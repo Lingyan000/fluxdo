@@ -87,6 +87,138 @@ class _StubOcrService extends Fake implements LocalOcrService {
 }
 
 void main() {
+  testWidgets('横向滚动画廊时高亮随图移动，点选使用移动后的图片位置', (tester) async {
+    tester.view.devicePixelRatio = 1;
+    tester.view.physicalSize = const Size(400, 800);
+    addTearDown(tester.view.reset);
+    final png = Uint8List.fromList(
+      img.encodePng(img.Image(width: 800, height: 400)),
+    );
+    const ocr = OcrResult(
+      imageWidth: 800,
+      imageHeight: 400,
+      lines: [
+        OcrTextLine(
+          text: 'Hello',
+          bounds: Rect.fromLTWH(40, 80, 120, 24),
+          charBounds: [],
+          rowIndex: 0,
+        ),
+      ],
+    );
+    SharedPreferences.setMockInitialValues({});
+    final prefs = await SharedPreferences.getInstance();
+    final chromeVisible = ValueNotifier(false);
+    final pageController = ExtendedPageController(initialPage: 1);
+    final controllers = [ImageGestureController(), ImageGestureController()];
+    final overlayKey = GlobalKey<ImageLiveOverlayState>();
+    addTearDown(chromeVisible.dispose);
+    addTearDown(pageController.dispose);
+    for (final controller in controllers) {
+      addTearDown(controller.dispose);
+    }
+
+    await tester.pumpWidget(
+      ProviderScope(
+        overrides: [
+          sharedPreferencesProvider.overrideWithValue(prefs),
+          ocrModelStoreProvider.overrideWithValue(_ReadyModelStore()),
+          localOcrServiceProvider.overrideWithValue(_StubOcrService(ocr)),
+        ],
+        child: TranslationProvider(
+          child: MaterialApp(
+            navigatorKey: navigatorKey,
+            home: Scaffold(
+              body: Stack(
+                fit: StackFit.expand,
+                children: [
+                  ExtendedImageGesturePageView.builder(
+                    itemCount: 2,
+                    controller: pageController,
+                    itemBuilder: (context, index) => GestureImageView(
+                      image: MemoryImage(png),
+                      controller: controllers[index],
+                      fit: BoxFit.contain,
+                      inPageView: true,
+                    ),
+                  ),
+                  ImageLiveOverlay(
+                    key: overlayKey,
+                    mode: ImageLiveOverlayMode.liveText,
+                    loadImage: (_) async => png,
+                    gestureController: controllers.last,
+                    viewportChanges: pageController,
+                    chromeVisible: chromeVisible,
+                    onClose: () {},
+                    onModeChanged: (_) {},
+                  ),
+                ],
+              ),
+            ),
+          ),
+        ),
+      ),
+    );
+    await tester.runAsync(() async {
+      await precacheImage(MemoryImage(png), overlayKey.currentContext!);
+    });
+    for (var attempt = 0; attempt < 40; attempt++) {
+      await tester.runAsync(() async {
+        await Future<void>.delayed(const Duration(milliseconds: 25));
+      });
+      await tester.pump(const Duration(milliseconds: 50));
+      if (find.text('全选').evaluate().isNotEmpty) break;
+    }
+    expect(find.text('全选'), findsOneWidget);
+    await tester.pumpAndSettle();
+
+    final canvas = find
+        .descendant(
+          of: find.byKey(overlayKey),
+          matching: find.byWidgetPredicate(
+            (widget) => widget is CustomPaint && widget.painter != null,
+          ),
+        )
+        .first;
+    void expectHighlight(Rect rect) {
+      expect(
+        canvas,
+        paints..something(
+          (method, arguments) =>
+              method == #drawRRect &&
+              (arguments.first as RRect).outerRect == rect,
+        ),
+      );
+    }
+
+    expectHighlight(const Rect.fromLTWH(20, 340, 60, 12));
+    // 停在未翻页的中间帧：图片向右移 100px，手势控制器没有通知。
+    pageController.jumpTo(300);
+    await tester.pump();
+    final rawImage = find.byWidgetPredicate(
+      (widget) =>
+          widget is RawGestureImage && widget.controller == controllers.last,
+    );
+    expect(tester.getTopLeft(rawImage).dx, closeTo(100, 0.001));
+    expect(
+      controllers.last.imageRectIn(
+        overlayKey.currentContext!.findRenderObject()! as RenderBox,
+      ),
+      const Rect.fromLTWH(100, 300, 400, 200),
+    );
+    expectHighlight(const Rect.fromLTWH(120, 340, 60, 12));
+    expect(
+      overlayKey.currentState!.selectTextAt(const Offset(40, 346)),
+      isFalse,
+    );
+    expect(
+      overlayKey.currentState!.selectTextAt(const Offset(140, 346)),
+      isTrue,
+    );
+    await tester.pumpWidget(const SizedBox.shrink());
+    expect(tester.takeException(), isNull);
+  });
+
   for (final kind in [PointerDeviceKind.mouse, PointerDeviceKind.touch]) {
     testWidgets(
       kind == PointerDeviceKind.mouse

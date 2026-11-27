@@ -3001,6 +3001,7 @@ class _ImageViewerPageState extends ConsumerState<ImageViewerPage>
       keepDockVisibleWhenZoomed: isDesktop,
       loadImage: (token) => _loadOcrImage(url, token),
       gestureController: _gestureControllers[pageIdx],
+      viewportChanges: _galleryPageController,
       chromeVisible: isDesktop ? _alwaysShowChrome : _showUI,
       initialTapGlobalPosition: passive ? null : _liveOverlayTap,
       onInitialTapMissed: passive ? null : _liveOverlayTapMissed,

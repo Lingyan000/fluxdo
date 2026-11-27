@@ -56,11 +56,15 @@ class ImageLiveOverlay extends ConsumerStatefulWidget {
     this.onRequestToggleChrome,
     this.initialTapGlobalPosition,
     this.onInitialTapMissed,
+    this.viewportChanges,
   });
 
   final ImageLiveOverlayMode mode;
   final Future<Uint8List> Function(CancelToken) loadImage;
   final ImageGestureController? gestureController;
+
+  /// 画廊滚动只改变渲染树位置，不改变图片手势状态，需单独驱动覆盖层更新。
+  final Listenable? viewportChanges;
   final ValueListenable<bool> chromeVisible;
   final VoidCallback onClose;
   final ValueChanged<ImageLiveOverlayMode> onModeChanged;
@@ -253,6 +257,7 @@ class ImageLiveOverlayState extends ConsumerState<ImageLiveOverlay>
     _engine = ref.read(preferencesProvider).translationEngine;
     _targetCode = ref.read(aiTranslationTargetLanguageProvider);
     widget.gestureController?.addListener(_onGestureChanged);
+    widget.viewportChanges?.addListener(_onGestureChanged);
     _startFlow();
   }
 
@@ -262,6 +267,10 @@ class ImageLiveOverlayState extends ConsumerState<ImageLiveOverlay>
     if (!identical(oldWidget.gestureController, widget.gestureController)) {
       oldWidget.gestureController?.removeListener(_onGestureChanged);
       widget.gestureController?.addListener(_onGestureChanged);
+    }
+    if (!identical(oldWidget.viewportChanges, widget.viewportChanges)) {
+      oldWidget.viewportChanges?.removeListener(_onGestureChanged);
+      widget.viewportChanges?.addListener(_onGestureChanged);
     }
     if (oldWidget.sourceKey != widget.sourceKey) {
       _resetForNewImage();
@@ -362,6 +371,7 @@ class ImageLiveOverlayState extends ConsumerState<ImageLiveOverlay>
   @override
   void dispose() {
     widget.gestureController?.removeListener(_onGestureChanged);
+    widget.viewportChanges?.removeListener(_onGestureChanged);
     _token.cancel();
     _sweepController.dispose();
     _pulseController.dispose();
@@ -392,6 +402,12 @@ class ImageLiveOverlayState extends ConsumerState<ImageLiveOverlay>
   }
 
   Rect _displayRect(Size viewport) {
+    final target = context.findRenderObject();
+    if (target is RenderBox && target.hasSize) {
+      final actual = widget.gestureController?.imageRectIn(target);
+      if (actual != null) return actual;
+    }
+
     final details = widget.gestureController?.details;
     final img = _decodedImage;
     Rect? fallbackRaw;
@@ -423,13 +439,7 @@ class ImageLiveOverlayState extends ConsumerState<ImageLiveOverlay>
         // 注意：RenderRawGestureImage.paint 在绘制前已将 rect 与 rawDest 同时平移了
         // -slidePageOffset，因此减去 layoutRect.topLeft 会同时消去 RepaintBoundary 原点偏移
         // 与旧帧的 slidePageOffset，得到精确的未滑动局部基线，再统一叠加最新 slideOffset/slideScale。
-        final probe = GestureDetails(
-          offset: details.offset,
-          totalScale: details.totalScale,
-          gestureDetails: details,
-          actionType: details.actionType,
-          userOffset: details.userOffset,
-        );
+        final probe = details.copy();
         var rect = probe.calculateFinalDestinationRect(layoutRect, rawDest);
         rect = rect.shift(-layoutRect.topLeft);
         if (!rect.isEmpty && rect.isFinite) {
@@ -1173,11 +1183,10 @@ class ImageLiveOverlayState extends ConsumerState<ImageLiveOverlay>
                   ?widget.gestureController,
                 ]),
                 builder: (context, _) {
-                  final liveDisplay = _displayRect(viewport);
                   return CustomPaint(
                     painter: widget.mode == ImageLiveOverlayMode.translate
                         ? _TranslatedOverlayPainter(
-                            displayRect: liveDisplay,
+                            resolveDisplayRect: _displayRect,
                             imageSize: imageSize,
                             blocks: _showOriginalPeek
                                 ? const []
@@ -1192,7 +1201,7 @@ class ImageLiveOverlayState extends ConsumerState<ImageLiveOverlay>
                             sweepOrigin: _sweepOrigin ?? Offset.zero,
                           )
                         : _LiveTextOverlayPainter(
-                            displayRect: liveDisplay,
+                            resolveDisplayRect: _displayRect,
                             imageSize: imageSize,
                             decodedImage: _decodedImage,
                             detectedBoxes: _detectedBoxes,
@@ -1850,7 +1859,7 @@ class _DockIconAction extends StatelessWidget {
 /// 实况选字画布绘制器：波纹点亮文字行 + 连续选区色带 + 首尾水滴手柄 + 圆形实时放大镜。
 class _LiveTextOverlayPainter extends CustomPainter {
   const _LiveTextOverlayPainter({
-    required this.displayRect,
+    required this.resolveDisplayRect,
     required this.imageSize,
     required this.decodedImage,
     required this.detectedBoxes,
@@ -1866,7 +1875,7 @@ class _LiveTextOverlayPainter extends CustomPainter {
     required this.shapes,
   });
 
-  final Rect displayRect;
+  final Rect Function(Size) resolveDisplayRect;
   final Size imageSize;
   final ui.Image? decodedImage;
   final List<Rect> detectedBoxes;
@@ -1883,6 +1892,8 @@ class _LiveTextOverlayPainter extends CustomPainter {
 
   @override
   void paint(Canvas canvas, Size size) {
+    // 在绘制阶段查询，确保读取的是本帧画廊布局和图片变换。
+    final displayRect = resolveDisplayRect(size);
     if (displayRect.isEmpty || imageSize.isEmpty) return;
     final k = displayRect.width / imageSize.width;
     Rect mapBox(Rect r) => Rect.fromLTRB(
@@ -1940,7 +1951,7 @@ class _LiveTextOverlayPainter extends CustomPainter {
     final finger = dragFinger;
     final img = decodedImage;
     if (finger != null && img != null) {
-      _drawLoupe(canvas, finger, img, k);
+      _drawLoupe(canvas, finger, img, k, displayRect);
     }
   }
 
@@ -1966,7 +1977,13 @@ class _LiveTextOverlayPainter extends CustomPainter {
     );
   }
 
-  void _drawLoupe(Canvas canvas, Offset finger, ui.Image image, double k) {
+  void _drawLoupe(
+    Canvas canvas,
+    Offset finger,
+    ui.Image image,
+    double k,
+    Rect displayRect,
+  ) {
     const radius = 50.0;
     const zoom = 1.8;
     final center = Offset(
@@ -2011,7 +2028,7 @@ class _LiveTextOverlayPainter extends CustomPainter {
 /// 覆盖式图片翻译绘制器：扫描中波纹提示，完成后高清矢量覆盖译文。
 class _TranslatedOverlayPainter extends CustomPainter {
   const _TranslatedOverlayPainter({
-    required this.displayRect,
+    required this.resolveDisplayRect,
     required this.imageSize,
     required this.blocks,
     required this.detectedBoxes,
@@ -2020,7 +2037,7 @@ class _TranslatedOverlayPainter extends CustomPainter {
     required this.sweepOrigin,
   });
 
-  final Rect displayRect;
+  final Rect Function(Size) resolveDisplayRect;
   final Size imageSize;
   final List<TranslatedTextBlock> blocks;
   final List<Rect> detectedBoxes;
@@ -2030,6 +2047,7 @@ class _TranslatedOverlayPainter extends CustomPainter {
 
   @override
   void paint(Canvas canvas, Size size) {
+    final displayRect = resolveDisplayRect(size);
     if (displayRect.isEmpty || imageSize.isEmpty) return;
 
     if (blocks.isNotEmpty) {
