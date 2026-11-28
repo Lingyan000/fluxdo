@@ -16,11 +16,12 @@ import '../pages/group_page.dart';
 import '../pages/groups_page.dart';
 import '../pages/webview_page.dart';
 import '../providers/preferences_provider.dart';
+import '../providers/core_providers.dart';
 import '../providers/selected_topic_provider.dart';
-import '../services/discourse/discourse_service.dart';
 import '../services/toast_service.dart';
 import '../l10n/s.dart';
 import '../widgets/common/external_link_confirm_dialog.dart';
+import '../widgets/common/loading_dialog.dart';
 import '../widgets/content/discourse_html_content/image_utils.dart';
 import '../widgets/layout/home_workspace_scope.dart';
 import 'discourse_url_parser.dart';
@@ -165,9 +166,17 @@ Future<void> launchContentLink(
   if (url.isEmpty) return;
   if (url.startsWith('//')) url = UrlHelper.resolveUrl(url);
   if (url.startsWith('upload://')) {
-    url = await DiscourseService().resolveShortUrlForLink(url) ?? url;
+    final service = ProviderScope.containerOf(
+      context,
+      listen: false,
+    ).read(discourseServiceProvider);
+    final resolved = await LoadingDialog.run(
+      context,
+      () async => await service.resolveShortUrlForLink(url) ?? url,
+    );
     // 短链解析期间列表项可能已离开缓存范围并被销毁，不能再使用旧 context。
-    if (!context.mounted) return;
+    if (!context.mounted || resolved == null) return;
+    url = resolved;
   }
 
   if (await openMiniAppLink(context, url)) return;

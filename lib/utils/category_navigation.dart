@@ -6,6 +6,7 @@ import '../pages/category_topics_page.dart';
 import '../providers/category_provider.dart';
 import '../providers/core_providers.dart';
 import '../services/toast_service.dart';
+import '../widgets/common/loading_dialog.dart';
 import '../widgets/layout/home_workspace_scope.dart';
 import 'error_utils.dart';
 
@@ -19,8 +20,12 @@ Future<void> openCategoryPage(
   try {
     final category =
         container.read(categoryMapProvider).value?[categoryId] ??
-        await container.read(discourseServiceProvider).getCategory(categoryId);
-    if (!context.mounted) return;
+        await LoadingDialog.run(
+          context,
+          () =>
+              container.read(discourseServiceProvider).getCategory(categoryId),
+        );
+    if (!context.mounted || category == null) return;
     final workspace = useWorkspace ? HomeWorkspaceScope.maybeOf(context) : null;
     if (workspace != null) {
       workspace.onShowCategory(category);
