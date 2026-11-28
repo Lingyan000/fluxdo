@@ -173,10 +173,13 @@ fn transfer_payload(payload: Vec<u8>, permit: Option<OwnedSemaphorePermit>) -> (
 }
 
 fn emit_error(events: &RequestEvents, error: &NetError) {
-    let payload = serde_json::json!({
+    let mut payload = serde_json::json!({
         "kind": error.kind(),
         "message": error.diagnostic_message(),
     });
+    if let Some(details) = error.transport() {
+        payload["transport"] = serde_json::json!(details);
+    }
     emit(events, EventKind::Error, payload.to_string().into_bytes());
 }
 
@@ -866,10 +869,7 @@ async fn run_request(
     } else {
         exchange.await
     }
-    .map_err(|e| match e.downcast::<NetError>() {
-        Ok(error) => *error,
-        Err(other) => NetError::Proxy(other.to_string()),
-    })?;
+    .map_err(NetError::response_head)?;
 
     let info = response.extensions().get_ref::<ExchangeInfo>().cloned();
     let ttfb = started.elapsed();
@@ -1421,6 +1421,58 @@ mod tests {
                     .contains("测试连接被重置")
             );
         }
+    }
+
+    #[test]
+    fn transport_error_event_preserves_protocol_and_connection_details() {
+        use crate::error::{Http2Failure, Http2FailureKind, TransportError, TransportFailure};
+        let _host = crate::host_callback::TEST_HOST_LOCK.lock();
+        static RECEIVED: Mutex<Vec<u8>> = Mutex::new(Vec::new());
+        extern "C" fn capture(_: u64, kind: u8, ptr: *mut u8, len: usize) {
+            if kind == EventKind::Error as u8 && len > 0 {
+                *RECEIVED.lock() = unsafe { std::slice::from_raw_parts(ptr, len).to_vec() };
+            }
+            unsafe { fluxdo_net_buffer_free(ptr, len) };
+        }
+        RECEIVED.lock().clear();
+        let events = RequestEvents::new(1, Some(Arc::new(HostCallback::with_value(capture))));
+        let error = NetError::from(TransportError::new(
+            std::io::Error::from(std::io::ErrorKind::BrokenPipe).into(),
+            TransportFailure {
+                connection_id: 17,
+                http_version: "2.0",
+                reused: true,
+                connection_evicted: true,
+                http2: Some(Http2Failure {
+                    kind: Http2FailureKind::Goaway,
+                    reason_code: Some(rama_http_core::h2::Reason::ENHANCE_YOUR_CALM.into()),
+                    reason: Some("ENHANCE_YOUR_CALM".into()),
+                    initiator: Some("remote"),
+                    stream_id: None,
+                    last_stream_id: Some(5),
+                }),
+            },
+            "proxy",
+        ));
+        emit_error(&events, &error);
+        let payload: serde_json::Value = serde_json::from_slice(&RECEIVED.lock()).unwrap();
+        assert_eq!(payload["kind"], "h2_goaway");
+        assert!(!payload["message"].as_str().unwrap().is_empty());
+        assert_eq!(payload["transport"]["connection_id"], 17);
+        assert_eq!(payload["transport"]["http_version"], "2.0");
+        assert_eq!(payload["transport"]["reused"], true);
+        assert_eq!(payload["transport"]["connection_evicted"], true);
+        assert_eq!(payload["transport"]["http2"]["kind"], "goaway");
+        assert_eq!(payload["transport"]["http2"]["reason_code"], 11);
+        assert_eq!(payload["transport"]["http2"]["reason"], "ENHANCE_YOUR_CALM");
+        assert_eq!(payload["transport"]["http2"]["initiator"], "remote");
+        assert_eq!(payload["transport"]["http2"]["last_stream_id"], 5);
+        assert!(payload["transport"]["http2"].get("stream_id").is_none());
+
+        emit_error(&events, &NetError::Cancelled);
+        let legacy: serde_json::Value = serde_json::from_slice(&RECEIVED.lock()).unwrap();
+        assert_eq!(legacy["kind"], "cancelled");
+        assert!(legacy.get("transport").is_none());
     }
 
     #[tokio::test]

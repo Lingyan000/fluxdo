@@ -9,6 +9,7 @@ import 'package:flutter/foundation.dart';
 import '../../network_logger.dart';
 import '../../log/log_policy.dart';
 import 'net_core_bindings.dart';
+import 'net_core_transport_error.dart';
 import '../cookie/csrf_session_trace.dart';
 import '../flux_request_spec.dart';
 import 'network_health_monitor.dart';
@@ -456,43 +457,16 @@ class _PendingRequest {
 
   /// 核心的错误分类 → dio 异常类型，不靠解析错误文本。
   DioException _toDioException(String json) {
-    String kind = 'unknown';
-    String message = json;
+    var details = NetCoreTransportError(kind: 'unknown', message: json);
     try {
       final decoded = jsonDecode(json) as Map<String, dynamic>;
-      kind = decoded['kind'] as String? ?? kind;
-      message = decoded['message'] as String? ?? message;
+      details = NetCoreTransportError.fromJson(decoded);
     } catch (_) {
       // 载荷不是预期 JSON 时按未知错误处理，保留原文便于排查
     }
-    observation.coreErrorKind = kind;
-    return switch (kind) {
-      'timeout' => DioException.connectionTimeout(
-        timeout: options.connectTimeout ?? Duration.zero,
-        requestOptions: options,
-        error: message,
-      ),
-      'send_timeout' => DioException.sendTimeout(
-        timeout: options.sendTimeout ?? Duration.zero,
-        requestOptions: options,
-      ),
-      'receive_timeout' => DioException.receiveTimeout(
-        timeout: options.receiveTimeout ?? Duration.zero,
-        requestOptions: options,
-        error: message,
-      ),
-      'cancelled' => DioException.requestCancelled(
-        requestOptions: options,
-        reason: message,
-      ),
-      'certificate' => DioException.badCertificate(
-        requestOptions: options,
-        error: message,
-      ),
-      _ => DioException.connectionError(
-        requestOptions: options,
-        reason: message,
-      ),
-    };
+    observation
+      ..coreErrorKind = details.kind
+      ..transportError = details;
+    return details.toDioException(options);
   }
 }

@@ -2,6 +2,7 @@ import 'package:flutter/foundation.dart';
 
 import '../../log/log_policy.dart';
 import '../../log/log_writer.dart';
+import 'net_core_transport_error.dart';
 
 /// 只观察真实核心请求，不发起探测，也不参与重试、降级或路由选择。
 /// 以 origin 聚合连续故障；成功响应、配置重建和连接重置结束当前记录。
@@ -196,6 +197,7 @@ class NetworkHealthMonitor extends ChangeNotifier {
               (observation.lastDataAtMs ?? headersAtMs),
         'coreErrorKind': ?observation.coreErrorKind,
         'error': ?observation.error,
+        ...?observation.transportError?.logFields,
       },
     });
   }
@@ -223,6 +225,7 @@ class CoreRequestObservation {
   int receivedBytes = 0, receivedChunks = 0;
   bool? reused;
   String? protocol, coreErrorKind, error;
+  NetCoreTransportError? transportError;
 }
 
 @immutable

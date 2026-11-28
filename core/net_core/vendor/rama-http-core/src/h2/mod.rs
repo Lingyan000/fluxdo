@@ -117,7 +117,7 @@ pub use rama_http_types::proto::h2::hpack;
 #[cfg_attr(feature = "unstable", allow(missing_docs))]
 pub mod fuzz_bridge;
 
-pub use crate::h2::error::{Error, Reason};
+pub use crate::h2::error::{Error, PeerGoAway, Reason};
 pub use crate::h2::share::{FlowControl, Ping, PingPong, Pong, RecvStream, SendStream};
 
 /// Internal re-export of the shared per-connection peer-SETTINGS state
