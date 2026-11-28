@@ -898,6 +898,30 @@ abstract final class ImageTranslationService {
     return result;
   }
 
+  /// 仅供测试统计文本排版触发次数，验证下滑/缩放期间命中缓存不重复排版。
+  @visibleForTesting
+  static int debugTextLayoutCount = 0;
+
+  /// 将覆盖式译文按 [canvasSize] 预先录制为矢量 [ui.Picture]。
+  /// 调用方负责在替换或销毁时调用 `picture.dispose()`。
+  static ui.Picture recordTranslatedBlocksPicture({
+    required Size canvasSize,
+    required Size imageSize,
+    required List<TranslatedTextBlock> blocks,
+    double opacity = 1.0,
+  }) {
+    final recorder = ui.PictureRecorder();
+    final canvas = Canvas(recorder);
+    paintTranslatedBlocks(
+      canvas,
+      displayRect: Offset.zero & canvasSize,
+      imageSize: imageSize,
+      blocks: blocks,
+      opacity: opacity,
+    );
+    return recorder.endRecording();
+  }
+
   /// 在任意画布上高清矢量绘制覆盖式译文（Smart Merge：逐行背景擦除 + 原文字号约束 + 对齐还原）。
   static void paintTranslatedBlocks(
     Canvas canvas, {
@@ -987,22 +1011,26 @@ abstract final class ImageTranslationService {
         maxFontCap: fontCap,
       );
 
-      canvas.save();
-      canvas.clipRRect(rrect);
-      final double dx;
-      switch (block.textAlign) {
-        case TextAlign.center:
-          dx = fillRect.left + 2.0 + math.max(0.0, (availW - painter.width) / 2);
-        case TextAlign.right:
-        case TextAlign.end:
-          dx = fillRect.left + 2.0 + math.max(0.0, availW - painter.width);
-        default:
-          dx = fillRect.left + 2.0;
+      try {
+        canvas.save();
+        canvas.clipRRect(rrect);
+        final double dx;
+        switch (block.textAlign) {
+          case TextAlign.center:
+            dx = fillRect.left + 2.0 + math.max(0.0, (availW - painter.width) / 2);
+          case TextAlign.right:
+          case TextAlign.end:
+            dx = fillRect.left + 2.0 + math.max(0.0, availW - painter.width);
+          default:
+            dx = fillRect.left + 2.0;
+        }
+        final dy =
+            fillRect.top + math.max(0.0, (fillRect.height - painter.height) / 2);
+        painter.paint(canvas, Offset(dx, dy));
+        canvas.restore();
+      } finally {
+        painter.dispose();
       }
-      final dy =
-          fillRect.top + math.max(0.0, (fillRect.height - painter.height) / 2);
-      painter.paint(canvas, Offset(dx, dy));
-      canvas.restore();
     }
   }
 
@@ -1027,6 +1055,7 @@ abstract final class ImageTranslationService {
     final lineHeight = lineCountHint > 1 ? 1.18 : 1.08;
 
     TextPainter build(double fontSize) {
+      debugTextLayoutCount++;
       final tp = TextPainter(
         text: TextSpan(
           text: text,
@@ -1050,9 +1079,11 @@ abstract final class ImageTranslationService {
       final mid = (lo + hi) / 2;
       final candidate = build(mid);
       if (candidate.height <= maxHeight && candidate.width <= maxWidth + 0.5) {
+        best.dispose();
         best = candidate;
         lo = mid;
       } else {
+        candidate.dispose();
         hi = mid;
       }
     }

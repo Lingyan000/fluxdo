@@ -131,6 +131,22 @@ class ImageLiveOverlayState extends ConsumerState<ImageLiveOverlay>
   late TranslationEngine _engine;
   late String _targetCode;
 
+  /// 译文矢量录制缓存：在基准展示尺寸下录制一次，下滑/缩放/平移期间零重排。
+  ui.Picture? _translatedPicture;
+  List<TranslatedTextBlock>? _pictureBlocks;
+  Size _pictureImageSize = Size.zero;
+  Size _pictureCanvasSize = Size.zero;
+
+  /// 细粒度重绘信号：避免下滑关闭/缩放每帧触发整棵覆盖层树 setState。
+  /// - [_baseCanvasRepaint]：仅在缩放/平移/翻页变化时通知，下滑期间保持静默，
+  ///   让译文 RepaintBoundary 直接交由外层 Transform 做 GPU 合成；
+  /// - [_liveCanvasRepaint]：驱动选字画布、底栏渐隐与选区工具栏局部更新。
+  final _RepaintSignal _baseCanvasRepaint = _RepaintSignal();
+  final _RepaintSignal _liveCanvasRepaint = _RepaintSignal();
+  double _lastObservedScale = 1.0;
+  Offset _lastObservedOffset = Offset.zero;
+  bool _wasSliding = false;
+
   /// 状态字段。
   bool _needsDownload = false;
   bool _downloading = false;
@@ -256,8 +272,9 @@ class ImageLiveOverlayState extends ConsumerState<ImageLiveOverlay>
     _pendingSelectionGlobalPosition = widget.initialTapGlobalPosition;
     _engine = ref.read(preferencesProvider).translationEngine;
     _targetCode = ref.read(aiTranslationTargetLanguageProvider);
+    _syncObservedGestureBaseline(widget.gestureController);
     widget.gestureController?.addListener(_onGestureChanged);
-    widget.viewportChanges?.addListener(_onGestureChanged);
+    widget.viewportChanges?.addListener(_onViewportChanged);
     _startFlow();
   }
 
@@ -266,11 +283,16 @@ class ImageLiveOverlayState extends ConsumerState<ImageLiveOverlay>
     super.didUpdateWidget(oldWidget);
     if (!identical(oldWidget.gestureController, widget.gestureController)) {
       oldWidget.gestureController?.removeListener(_onGestureChanged);
+      _syncObservedGestureBaseline(widget.gestureController);
       widget.gestureController?.addListener(_onGestureChanged);
+      _baseCanvasRepaint.notify();
+      _liveCanvasRepaint.notify();
     }
     if (!identical(oldWidget.viewportChanges, widget.viewportChanges)) {
-      oldWidget.viewportChanges?.removeListener(_onGestureChanged);
-      widget.viewportChanges?.addListener(_onGestureChanged);
+      oldWidget.viewportChanges?.removeListener(_onViewportChanged);
+      widget.viewportChanges?.addListener(_onViewportChanged);
+      _baseCanvasRepaint.notify();
+      _liveCanvasRepaint.notify();
     }
     if (oldWidget.sourceKey != widget.sourceKey) {
       _resetForNewImage();
@@ -345,6 +367,7 @@ class ImageLiveOverlayState extends ConsumerState<ImageLiveOverlay>
     _longPressDragGlobalPosition = null;
     _initialSelectionResolved = false;
     _translatedBlocks = const [];
+    _disposeTranslatedPicture();
     _showOriginalPeek = false;
     _needsDownload = false;
     _downloading = false;
@@ -371,16 +394,101 @@ class ImageLiveOverlayState extends ConsumerState<ImageLiveOverlay>
   @override
   void dispose() {
     widget.gestureController?.removeListener(_onGestureChanged);
-    widget.viewportChanges?.removeListener(_onGestureChanged);
+    widget.viewportChanges?.removeListener(_onViewportChanged);
     _token.cancel();
     _sweepController.dispose();
     _pulseController.dispose();
+    _disposeTranslatedPicture();
+    _baseCanvasRepaint.dispose();
+    _liveCanvasRepaint.dispose();
     _decodedImage?.dispose();
     super.dispose();
   }
 
+  void _disposeTranslatedPicture() {
+    _translatedPicture?.dispose();
+    _translatedPicture = null;
+    _pictureBlocks = null;
+    _pictureImageSize = Size.zero;
+    _pictureCanvasSize = Size.zero;
+  }
+
+  /// 获取或按基准展示尺寸录制一次译文矢量 [ui.Picture]。
+  ({ui.Picture picture, Size canvasSize})? _resolveTranslatedPicture(
+    Size viewport,
+    Size imageSize,
+    List<TranslatedTextBlock> blocks,
+  ) {
+    if (blocks.isEmpty || imageSize.isEmpty || viewport.isEmpty) {
+      return null;
+    }
+    final baseSize = applyBoxFit(
+      BoxFit.contain,
+      imageSize,
+      viewport,
+    ).destination;
+    if (baseSize.isEmpty) return null;
+
+    final existing = _translatedPicture;
+    if (existing != null &&
+        identical(_pictureBlocks, blocks) &&
+        _pictureImageSize == imageSize &&
+        (_pictureCanvasSize.width - baseSize.width).abs() < 0.5 &&
+        (_pictureCanvasSize.height - baseSize.height).abs() < 0.5) {
+      return (picture: existing, canvasSize: _pictureCanvasSize);
+    }
+
+    _translatedPicture?.dispose();
+    final recorded = ImageTranslationService.recordTranslatedBlocksPicture(
+      canvasSize: baseSize,
+      imageSize: imageSize,
+      blocks: blocks,
+    );
+    _translatedPicture = recorded;
+    _pictureBlocks = blocks;
+    _pictureImageSize = imageSize;
+    _pictureCanvasSize = baseSize;
+    return (picture: recorded, canvasSize: baseSize);
+  }
+
+  void _syncObservedGestureBaseline(ImageGestureController? controller) {
+    final details = controller?.details;
+    _lastObservedScale = details?.totalScale ?? 1.0;
+    _lastObservedOffset = details?.offset ?? Offset.zero;
+    final slideOffset = controller?.slideOffset ?? Offset.zero;
+    final slideScale = controller?.slideScale ?? 1.0;
+    _wasSliding = slideOffset != Offset.zero || (slideScale - 1.0).abs() > 1e-3;
+  }
+
+  void _onViewportChanged() {
+    if (!mounted) return;
+    _baseCanvasRepaint.notify();
+    _liveCanvasRepaint.notify();
+  }
+
   void _onGestureChanged() {
-    if (mounted) setState(() {});
+    if (!mounted) return;
+    final controller = widget.gestureController;
+    final details = controller?.details;
+    final scale = details?.totalScale ?? 1.0;
+    final offset = details?.offset ?? Offset.zero;
+    final slideOffset = controller?.slideOffset ?? Offset.zero;
+    final slideScale = controller?.slideScale ?? 1.0;
+    final isSliding =
+        slideOffset != Offset.zero || (slideScale - 1.0).abs() > 1e-3;
+
+    final baseChanged =
+        (scale - _lastObservedScale).abs() > 1e-4 ||
+        offset != _lastObservedOffset ||
+        (!isSliding && _wasSliding);
+    _lastObservedScale = scale;
+    _lastObservedOffset = offset;
+    _wasSliding = isSliding;
+
+    _liveCanvasRepaint.notify();
+    if (baseChanged) {
+      _baseCanvasRepaint.notify();
+    }
   }
 
   /// 将未滑动时的视口局部图片矩形同步到 [GestureImageView] 的下滑关闭变换
@@ -398,6 +506,28 @@ class ImageLiveOverlayState extends ConsumerState<ImageLiveOverlay>
       center.dy + (rect.top - center.dy) * slideScale + slideOffset.dy,
       center.dx + (rect.right - center.dx) * slideScale + slideOffset.dx,
       center.dy + (rect.bottom - center.dy) * slideScale + slideOffset.dy,
+    );
+  }
+
+  /// 撤销下滑关闭变换，返回供译文 [RepaintBoundary] 内部使用的未滑动基线矩形；
+  /// 外层 [Transform] 再施加与 [GestureImageView] 相同的下滑矩阵，实现下滑零重绘。
+  Rect _baseDisplayRect(Size viewport) {
+    final rect = _displayRect(viewport);
+    if (rect.isEmpty || !rect.isFinite || viewport.isEmpty) return rect;
+    final controller = widget.gestureController;
+    if (controller == null) return rect;
+    final slideOffset = controller.slideOffset;
+    final slideScale = controller.slideScale;
+    if ((slideOffset == Offset.zero && (slideScale - 1.0).abs() <= 1e-4) ||
+        slideScale.abs() <= 1e-3) {
+      return rect;
+    }
+    final center = viewport.center(Offset.zero);
+    return Rect.fromLTRB(
+      center.dx + (rect.left - slideOffset.dx - center.dx) / slideScale,
+      center.dy + (rect.top - slideOffset.dy - center.dy) / slideScale,
+      center.dx + (rect.right - slideOffset.dx - center.dx) / slideScale,
+      center.dy + (rect.bottom - slideOffset.dy - center.dy) / slideScale,
     );
   }
 
@@ -732,7 +862,9 @@ class ImageLiveOverlayState extends ConsumerState<ImageLiveOverlay>
       targetCode: _targetCode,
       targetName: aiTranslationLanguageLabel(_targetCode),
       translationService: ref.read(translationServiceProvider),
-      aiTranslationService: ref.read(aiTranslationServiceProvider),
+      aiTranslationService: _engine == TranslationEngine.ai
+          ? ref.read(aiTranslationServiceProvider)
+          : null,
       aiModel: aiModel,
       apiKey: apiKey,
       cancelToken: token,
@@ -928,6 +1060,7 @@ class ImageLiveOverlayState extends ConsumerState<ImageLiveOverlay>
                         _engine = engine;
                         _targetCode = target;
                         _translatedBlocks = const [];
+                        _disposeTranslatedPicture();
                       });
                       ref
                           .read(preferencesProvider.notifier)
@@ -1158,72 +1291,99 @@ class ImageLiveOverlayState extends ConsumerState<ImageLiveOverlay>
     return LayoutBuilder(
       builder: (context, constraints) {
         final viewport = constraints.biggest;
-        final display = _displayRect(viewport);
         final imageSize = _imageSize;
         final controller = widget.gestureController;
-        final isZoomed = (controller?.details?.totalScale ?? 1.0) > 1.02;
-        final slideOffset = controller?.slideOffset ?? Offset.zero;
-        final slideScale = controller?.slideScale ?? 1.0;
-        final isSliding =
-            slideOffset != Offset.zero || (slideScale - 1.0).abs() > 1e-3;
-        final dismissOpacity = viewport.height > 0
-            ? (1.0 - slideOffset.distance * 2.0 / viewport.height)
-                  .clamp(0.0, 1.0)
-            : 1.0;
+        final isTranslateMode = widget.mode == ImageLiveOverlayMode.translate;
+
+        Widget overlayCanvas;
+        if (isTranslateMode) {
+          final painted = RepaintBoundary(
+            child: CustomPaint(
+              painter: _TranslatedOverlayPainter(
+                repaint: Listenable.merge([
+                  _sweepController,
+                  _pulseController,
+                  _baseCanvasRepaint,
+                ]),
+                resolveDisplayRect: _baseDisplayRect,
+                resolvePicture: _resolveTranslatedPicture,
+                imageSize: imageSize,
+                blocks: _showOriginalPeek ? const [] : _translatedBlocks,
+                detectedBoxes:
+                    _reading || (_translating && _translatedBlocks.isEmpty)
+                    ? _detectedBoxes
+                    : const [],
+                pulse: _pulseController,
+                sweep: _sweepController,
+                sweepOrigin: _sweepOrigin ?? Offset.zero,
+              ),
+            ),
+          );
+          // 下滑关闭期间译文 RepaintBoundary 保持静止缓存，仅由外层 Transform
+          // 施加与 GestureImageView 同构的位移与缩放，避免每帧重新光栅化。
+          overlayCanvas = controller == null
+              ? painted
+              : ListenableBuilder(
+                  listenable: controller,
+                  child: painted,
+                  builder: (context, child) {
+                    final slideOffset = controller.slideOffset;
+                    final slideScale = controller.slideScale;
+                    if (slideOffset == Offset.zero &&
+                        (slideScale - 1.0).abs() <= 1e-4) {
+                      return child!;
+                    }
+                    return Transform.translate(
+                      offset: slideOffset,
+                      child: Transform.scale(scale: slideScale, child: child),
+                    );
+                  },
+                );
+        } else {
+          overlayCanvas = CustomPaint(
+            painter: _LiveTextOverlayPainter(
+              repaint: Listenable.merge([
+                _sweepController,
+                _pulseController,
+                _liveCanvasRepaint,
+              ]),
+              resolveDisplayRect: _displayRect,
+              imageSize: imageSize,
+              decodedImage: _decodedImage,
+              detectedBoxes: _detectedBoxes,
+              showDetectedHighlights: !widget.passive,
+              layout: _layout,
+              selection: _selection,
+              reading: _reading,
+              pulse: _pulseController,
+              sweep: _sweepController,
+              sweepOrigin: _sweepOrigin ?? Offset.zero,
+              dragFinger:
+                  _activeDrag != null &&
+                      _activeDragKind != PointerDeviceKind.mouse
+                  ? _dragFinger
+                  : null,
+              accentColor: Theme.of(context).colorScheme.primary,
+              shapes: context.shapes,
+            ),
+          );
+        }
+
+        final bottomDockChild = widget.passive
+            ? null
+            : Center(
+                child: MouseRegion(
+                  onEnter: (_) => widget.onChromeHoverChanged?.call(true),
+                  onExit: (_) => widget.onChromeHoverChanged?.call(false),
+                  child: _buildBottomGlassDock(context),
+                ),
+              );
 
         return Stack(
           fit: StackFit.expand,
           children: [
             // 1. 覆盖绘制层（翻译矢量文字 / 实况选字波纹、选区、手柄与放大镜）。
-            IgnorePointer(
-              child: AnimatedBuilder(
-                animation: Listenable.merge([
-                  _sweepController,
-                  _pulseController,
-                  ?widget.gestureController,
-                ]),
-                builder: (context, _) {
-                  return CustomPaint(
-                    painter: widget.mode == ImageLiveOverlayMode.translate
-                        ? _TranslatedOverlayPainter(
-                            resolveDisplayRect: _displayRect,
-                            imageSize: imageSize,
-                            blocks: _showOriginalPeek
-                                ? const []
-                                : _translatedBlocks,
-                            detectedBoxes:
-                                _reading ||
-                                    (_translating && _translatedBlocks.isEmpty)
-                                ? _detectedBoxes
-                                : const [],
-                            pulse: _pulseController.value,
-                            sweep: _sweepController.value,
-                            sweepOrigin: _sweepOrigin ?? Offset.zero,
-                          )
-                        : _LiveTextOverlayPainter(
-                            resolveDisplayRect: _displayRect,
-                            imageSize: imageSize,
-                            decodedImage: _decodedImage,
-                            detectedBoxes: _detectedBoxes,
-                            showDetectedHighlights: !widget.passive,
-                            layout: _layout,
-                            selection: _selection,
-                            reading: _reading,
-                            pulse: _pulseController.value,
-                            sweep: _sweepController.value,
-                            sweepOrigin: _sweepOrigin ?? Offset.zero,
-                            dragFinger:
-                                _activeDrag != null &&
-                                    _activeDragKind != PointerDeviceKind.mouse
-                                ? _dragFinger
-                                : null,
-                            accentColor: Theme.of(context).colorScheme.primary,
-                            shapes: context.shapes,
-                          ),
-                  );
-                },
-              ),
-            ),
+            IgnorePointer(child: overlayCanvas),
 
             // 2. 鼠标命中文字可拖选；触摸只认领手柄，普通滑动放行给画廊。
             if (widget.mode == ImageLiveOverlayMode.liveText &&
@@ -1276,46 +1436,65 @@ class ImageLiveOverlayState extends ConsumerState<ImageLiveOverlay>
             if (widget.mode == ImageLiveOverlayMode.liveText &&
                 _selection != null &&
                 _activeDrag == null &&
-                !isSliding &&
                 _layout != null &&
                 !imageSize.isEmpty)
-              _buildSelectionToolbar(context, viewport, display, imageSize),
+              ListenableBuilder(
+                listenable: _liveCanvasRepaint,
+                builder: (context, _) {
+                  final slideOffset = controller?.slideOffset ?? Offset.zero;
+                  final slideScale = controller?.slideScale ?? 1.0;
+                  final isSliding =
+                      slideOffset != Offset.zero ||
+                      (slideScale - 1.0).abs() > 1e-3;
+                  if (isSliding) return const SizedBox.shrink();
+                  return _buildSelectionToolbar(
+                    context,
+                    viewport,
+                    _displayRect(viewport),
+                    imageSize,
+                  );
+                },
+              ),
 
             // 4. 底部统一紧凑毛玻璃控制坞（静默直选模式下不显示，下滑关闭时随顶栏同步渐隐）。
             if (!widget.passive)
-              ValueListenableBuilder<bool>(
-                valueListenable: widget.chromeVisible,
-                builder: (context, chromeShown, _) {
-                  final visible =
-                      _hasBlockingStatus ||
-                      (chromeShown &&
-                          _activeDrag == null &&
-                          (widget.keepDockVisibleWhenZoomed || !isZoomed));
-                  return Positioned(
-                    left: 16,
-                    right: 16,
-                    bottom: MediaQuery.paddingOf(context).bottom + 16,
-                    child: IgnorePointer(
+              Positioned(
+                left: 16,
+                right: 16,
+                bottom: MediaQuery.paddingOf(context).bottom + 16,
+                child: ListenableBuilder(
+                  listenable: Listenable.merge([
+                    widget.chromeVisible,
+                    _liveCanvasRepaint,
+                  ]),
+                  child: bottomDockChild,
+                  builder: (context, child) {
+                    final chromeShown = widget.chromeVisible.value;
+                    final isZoomed =
+                        (controller?.details?.totalScale ?? 1.0) > 1.02;
+                    final slideOffset = controller?.slideOffset ?? Offset.zero;
+                    final dismissOpacity = viewport.height > 0
+                        ? (1.0 - slideOffset.distance * 2.0 / viewport.height)
+                              .clamp(0.0, 1.0)
+                        : 1.0;
+                    final visible =
+                        _hasBlockingStatus ||
+                        (chromeShown &&
+                            _activeDrag == null &&
+                            (widget.keepDockVisibleWhenZoomed || !isZoomed));
+                    return IgnorePointer(
                       ignoring: !visible || dismissOpacity == 0,
                       child: Opacity(
                         opacity: dismissOpacity,
                         child: AnimatedOpacity(
                           opacity: visible ? 1 : 0,
                           duration: const Duration(milliseconds: 180),
-                          child: Center(
-                            child: MouseRegion(
-                              onEnter: (_) =>
-                                  widget.onChromeHoverChanged?.call(true),
-                              onExit: (_) =>
-                                  widget.onChromeHoverChanged?.call(false),
-                              child: _buildBottomGlassDock(context),
-                            ),
-                          ),
+                          child: child,
                         ),
                       ),
-                    ),
-                  );
-                },
+                    );
+                  },
+                ),
               ),
           ],
         );
@@ -1856,9 +2035,14 @@ class _DockIconAction extends StatelessWidget {
   }
 }
 
+class _RepaintSignal extends ChangeNotifier {
+  void notify() => notifyListeners();
+}
+
 /// 实况选字画布绘制器：波纹点亮文字行 + 连续选区色带 + 首尾水滴手柄 + 圆形实时放大镜。
 class _LiveTextOverlayPainter extends CustomPainter {
   const _LiveTextOverlayPainter({
+    super.repaint,
     required this.resolveDisplayRect,
     required this.imageSize,
     required this.decodedImage,
@@ -1883,8 +2067,8 @@ class _LiveTextOverlayPainter extends CustomPainter {
   final PictureTextLayout? layout;
   final ({int start, int end})? selection;
   final bool reading;
-  final double pulse;
-  final double sweep;
+  final ValueListenable<double> pulse;
+  final ValueListenable<double> sweep;
   final Offset sweepOrigin;
   final Offset? dragFinger;
   final Color accentColor;
@@ -1904,7 +2088,8 @@ class _LiveTextOverlayPainter extends CustomPainter {
     );
 
     if (showDetectedHighlights && detectedBoxes.isNotEmpty) {
-      final litAlpha = reading ? (0.12 + 0.18 * pulse) : 0.12;
+      final litAlpha = reading ? (0.12 + 0.18 * pulse.value) : 0.12;
+      final sweepValue = sweep.value;
       final maxReach = math.max(
         1.0,
         math.sqrt(
@@ -1920,7 +2105,7 @@ class _LiveTextOverlayPainter extends CustomPainter {
       );
       for (final box in detectedBoxes) {
         final dist = (box.center - sweepOrigin).distance / maxReach;
-        final shown = ((sweep * 1.25 - dist) / 0.25).clamp(0.0, 1.0);
+        final shown = ((sweepValue * 1.25 - dist) / 0.25).clamp(0.0, 1.0);
         if (shown <= 0) continue;
         final r = mapBox(box);
         final radius = shapes.radius(math.min(6.0, r.height * 0.2));
@@ -2022,13 +2207,25 @@ class _LiveTextOverlayPainter extends CustomPainter {
   }
 
   @override
-  bool shouldRepaint(covariant _LiveTextOverlayPainter oldDelegate) => true;
+  bool shouldRepaint(covariant _LiveTextOverlayPainter oldDelegate) =>
+      imageSize != oldDelegate.imageSize ||
+      decodedImage != oldDelegate.decodedImage ||
+      !identical(detectedBoxes, oldDelegate.detectedBoxes) ||
+      showDetectedHighlights != oldDelegate.showDetectedHighlights ||
+      !identical(layout, oldDelegate.layout) ||
+      selection != oldDelegate.selection ||
+      reading != oldDelegate.reading ||
+      sweepOrigin != oldDelegate.sweepOrigin ||
+      dragFinger != oldDelegate.dragFinger ||
+      accentColor != oldDelegate.accentColor;
 }
 
-/// 覆盖式图片翻译绘制器：扫描中波纹提示，完成后高清矢量覆盖译文。
+/// 覆盖式图片翻译绘制器：扫描中波纹提示，完成后复用预录制矢量 Picture 绘制。
 class _TranslatedOverlayPainter extends CustomPainter {
   const _TranslatedOverlayPainter({
+    super.repaint,
     required this.resolveDisplayRect,
+    required this.resolvePicture,
     required this.imageSize,
     required this.blocks,
     required this.detectedBoxes,
@@ -2038,11 +2235,17 @@ class _TranslatedOverlayPainter extends CustomPainter {
   });
 
   final Rect Function(Size) resolveDisplayRect;
+  final ({ui.Picture picture, Size canvasSize})? Function(
+    Size viewport,
+    Size imageSize,
+    List<TranslatedTextBlock> blocks,
+  )
+  resolvePicture;
   final Size imageSize;
   final List<TranslatedTextBlock> blocks;
   final List<Rect> detectedBoxes;
-  final double pulse;
-  final double sweep;
+  final ValueListenable<double> pulse;
+  final ValueListenable<double> sweep;
   final Offset sweepOrigin;
 
   @override
@@ -2051,6 +2254,17 @@ class _TranslatedOverlayPainter extends CustomPainter {
     if (displayRect.isEmpty || imageSize.isEmpty) return;
 
     if (blocks.isNotEmpty) {
+      final cached = resolvePicture(size, imageSize, blocks);
+      if (cached != null) {
+        final sx = displayRect.width / cached.canvasSize.width;
+        final sy = displayRect.height / cached.canvasSize.height;
+        canvas.save();
+        canvas.translate(displayRect.left, displayRect.top);
+        canvas.scale(sx, sy);
+        canvas.drawPicture(cached.picture);
+        canvas.restore();
+        return;
+      }
       ImageTranslationService.paintTranslatedBlocks(
         canvas,
         displayRect: displayRect,
@@ -2062,7 +2276,8 @@ class _TranslatedOverlayPainter extends CustomPainter {
 
     if (detectedBoxes.isEmpty) return;
     final k = displayRect.width / imageSize.width;
-    final alpha = 0.14 + 0.18 * pulse;
+    final alpha = 0.14 + 0.18 * pulse.value;
+    final sweepValue = sweep.value;
     final maxReach = math.max(
       1.0,
       math.sqrt(
@@ -2075,7 +2290,7 @@ class _TranslatedOverlayPainter extends CustomPainter {
     );
     for (final box in detectedBoxes) {
       final dist = (box.center - sweepOrigin).distance / maxReach;
-      final shown = ((sweep * 1.25 - dist) / 0.25).clamp(0.0, 1.0);
+      final shown = ((sweepValue * 1.25 - dist) / 0.25).clamp(0.0, 1.0);
       if (shown <= 0) continue;
       final r = Rect.fromLTRB(
         displayRect.left + box.left * k,
@@ -2091,5 +2306,9 @@ class _TranslatedOverlayPainter extends CustomPainter {
   }
 
   @override
-  bool shouldRepaint(covariant _TranslatedOverlayPainter oldDelegate) => true;
+  bool shouldRepaint(covariant _TranslatedOverlayPainter oldDelegate) =>
+      imageSize != oldDelegate.imageSize ||
+      !identical(blocks, oldDelegate.blocks) ||
+      !identical(detectedBoxes, oldDelegate.detectedBoxes) ||
+      sweepOrigin != oldDelegate.sweepOrigin;
 }

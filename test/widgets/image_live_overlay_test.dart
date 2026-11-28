@@ -1,17 +1,22 @@
 import 'dart:typed_data';
 
+import 'package:app_icons/app_icons.dart';
 import 'package:dio/dio.dart';
 import 'package:extended_image_lite/extended_image_lite.dart';
 import 'package:flutter/gestures.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:fluxdo/l10n/s.dart';
+import 'package:fluxdo/models/translation_engine.dart';
+import 'package:fluxdo/providers/ai_translation_provider.dart';
 import 'package:fluxdo/providers/image_ocr_provider.dart';
 import 'package:fluxdo/providers/theme_provider.dart';
 import 'package:fluxdo/services/local_notification_service.dart'
     show navigatorKey;
+import 'package:fluxdo/services/ocr/image_translation_service.dart';
 import 'package:fluxdo/services/ocr/local_ocr_service.dart';
 import 'package:fluxdo/services/ocr/ocr_model_store.dart';
+import 'package:fluxdo/services/translation_service.dart';
 import 'package:fluxdo/widgets/common/image_live_overlay.dart';
 import 'package:image/image.dart' as img;
 import 'package:material_ui/material_ui.dart';
@@ -858,4 +863,156 @@ void main() {
     chromeVisible.dispose();
     gestureController.dispose();
   });
+
+  testWidgets('翻译图片后下滑关闭期间不重复执行文本排版，且译文层通过外层 Transform 跟随位移缩放', (
+    tester,
+  ) async {
+    tester.view.devicePixelRatio = 1;
+    tester.view.physicalSize = const Size(400, 800);
+    addTearDown(tester.view.reset);
+    ImageTranslationService.clearCache();
+
+    final png = Uint8List.fromList(
+      img.encodePng(img.Image(width: 400, height: 800)),
+    );
+    final ocr = OcrResult(
+      imageWidth: 400,
+      imageHeight: 800,
+      lines: [
+        for (var i = 0; i < 6; i++)
+          OcrTextLine(
+            text: 'Line $i sample english text',
+            bounds: Rect.fromLTWH(20, 40.0 + i * 70, 320, 28),
+            charBounds: const [],
+            rowIndex: i,
+          ),
+      ],
+      paragraphGroups: const [
+        [0],
+        [1],
+        [2],
+        [3],
+        [4],
+        [5],
+      ],
+    );
+
+    final fakeTranslation = _StubTranslationService();
+    addTearDown(fakeTranslation.dispose);
+
+    SharedPreferences.setMockInitialValues({
+      'translation_engine': TranslationEngine.google.name,
+    });
+    final prefs = await SharedPreferences.getInstance();
+    final chromeVisible = ValueNotifier(true);
+    final gestureController = ImageGestureController();
+    gestureController.details = GestureDetails(
+      offset: Offset.zero,
+      totalScale: 1.0,
+    )..calculateFinalDestinationRect(
+        const Rect.fromLTWH(0, 0, 400, 800),
+        const Rect.fromLTWH(0, 0, 400, 800),
+      );
+    final overlayKey = GlobalKey<ImageLiveOverlayState>();
+    addTearDown(chromeVisible.dispose);
+    addTearDown(gestureController.dispose);
+
+    await tester.pumpWidget(
+      ProviderScope(
+        overrides: [
+          sharedPreferencesProvider.overrideWithValue(prefs),
+          ocrModelStoreProvider.overrideWithValue(_ReadyModelStore()),
+          localOcrServiceProvider.overrideWithValue(_StubOcrService(ocr)),
+          translationServiceProvider.overrideWithValue(fakeTranslation),
+        ],
+        child: TranslationProvider(
+          child: MaterialApp(
+            navigatorKey: navigatorKey,
+            home: Scaffold(
+              body: ImageLiveOverlay(
+                key: overlayKey,
+                sourceKey: 'translate-slide-perf',
+                mode: ImageLiveOverlayMode.translate,
+                loadImage: (_) async => png,
+                gestureController: gestureController,
+                chromeVisible: chromeVisible,
+                onClose: () {},
+                onModeChanged: (_) {},
+              ),
+            ),
+          ),
+        ),
+      ),
+    );
+
+    for (var attempt = 0; attempt < 40; attempt++) {
+      await tester.runAsync(() async {
+        await Future<void>.delayed(const Duration(milliseconds: 25));
+      });
+      await tester.pump(const Duration(milliseconds: 50));
+      if (find.byIcon(Symbols.save_alt_rounded).evaluate().isNotEmpty) break;
+    }
+    expect(find.byIcon(Symbols.save_alt_rounded), findsOneWidget);
+    await tester.pumpAndSettle();
+
+    // 首帧录制完成后清零计数，连续模拟 12 帧下滑关闭。
+    ImageTranslationService.debugTextLayoutCount = 0;
+    for (var step = 1; step <= 12; step++) {
+      final dy = step * 18.0;
+      final scale = (1.0 - step * 0.02).clamp(0.7, 1.0);
+      gestureController.updateSlide(Offset(0, dy), scale);
+      await tester.pump(const Duration(milliseconds: 16));
+    }
+
+    expect(
+      ImageTranslationService.debugTextLayoutCount,
+      0,
+      reason: '下滑关闭期间译文必须命中 ui.Picture 缓存，不得重复触发 TextPainter.layout',
+    );
+
+    // 验证外层 Transform 正确同步了最后一帧下滑偏移。
+    final transforms = tester.widgetList<Transform>(
+      find.descendant(
+        of: find.byKey(overlayKey),
+        matching: find.byType(Transform),
+      ),
+    );
+    expect(
+      transforms.any(
+        (t) => (t.transform.getTranslation().y - 216.0).abs() < 0.01,
+      ),
+      isTrue,
+    );
+
+    // 双指缩放也不应重新排版。
+    gestureController.updateSlide(Offset.zero, 1.0);
+    gestureController.zoomTo(2.0);
+    await tester.pump();
+    expect(ImageTranslationService.debugTextLayoutCount, 0);
+
+    await tester.pumpWidget(const SizedBox.shrink());
+    expect(tester.takeException(), isNull);
+  });
+}
+
+class _StubTranslationService extends TranslationService {
+  _StubTranslationService() : super(dio: Dio());
+
+  @override
+  Stream<String> translate({
+    required TranslationEngine engine,
+    required String text,
+    required String targetCode,
+    required String targetName,
+    required CancelToken cancelToken,
+  }) async* {
+    final buffer = StringBuffer();
+    for (final line in text.split('\n')) {
+      final match = RegExp(r'^\[(\d+)\]').firstMatch(line.trim());
+      if (match != null) {
+        buffer.writeln('[${match.group(1)}] 译文内容${match.group(1)}');
+      }
+    }
+    yield buffer.toString();
+  }
 }
