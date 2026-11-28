@@ -17,7 +17,6 @@ import '../../../models/topic.dart';
 import '../../../models/pending_post.dart';
 import '../../../providers/message_bus_providers.dart';
 import '../../../services/toast_service.dart';
-import '../../../utils/fluxdo_render_callbacks.dart';
 import '../../../utils/frame_jank_monitor.dart';
 import '../../../utils/responsive.dart';
 import '../../../utils/scroll_busy_signal.dart';
@@ -723,7 +722,6 @@ class _TopicPostListState extends State<TopicPostList> {
         nodes: nodes,
         ctx: currentSnapshot,
         context: context,
-        mentionTapHandler: FluxdoRenderCallbacks.handlePrewarmedMentionTap,
         totalImagesInPost: 0,
         glyphBaker: _glyphBaker,
         devicePixelRatio: MediaQuery.devicePixelRatioOf(context),

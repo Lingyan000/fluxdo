@@ -347,16 +347,6 @@ class FluxdoRenderCallbacks {
     return RepaintBoundary(child: image);
   };
 
-  /// 预热缓存会保留点击回调。等段落挂载后，再交给当前正文处理提及。
-  static void handlePrewarmedMentionTap(
-    BuildContext context,
-    String username,
-    String href,
-  ) {
-    final render = context.findAncestorWidgetOfExactType<FluxdoRender>();
-    render?.mentionTapHandler?.call(context, username, href);
-  }
-
   static MentionTapHandler _mentionTapHandler({
     int? topicId,
     int? postNumber,
