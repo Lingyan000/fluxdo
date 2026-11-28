@@ -9,6 +9,7 @@ import '../utils/client_id_generator.dart';
 import '../utils/scroll_busy_signal.dart';
 import 'message_bus_latency_probe.dart';
 import 'network/discourse_dio.dart';
+import 'network/flux_request_spec.dart';
 import 'preloaded_data_service.dart';
 
 /// compute 入口:isolate 内解析大 chunk(结果经 Isolate.exit 转移,
@@ -377,9 +378,10 @@ class MessageBusService {
             responseType: ResponseType.stream,
             headers: extraHeaders,
             extra: {
-              'isSilent': true,
-              'skipCsrf': true,
-              'skipNetworkLog': true,
+              FluxRequestKeys.isSilent: true,
+              FluxRequestKeys.skipCsrf: true,
+              FluxRequestKeys.skipNetworkLog: true,
+              FluxRequestKeys.requestTag: 'message-bus',
             },
           ),
         );
