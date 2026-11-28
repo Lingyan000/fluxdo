@@ -131,7 +131,6 @@ class MediaCompatService {
   /// mime 包 magic 表覆盖 mp4 主流 brand(isom/iso2/avc1/mp41/mp42)与
   /// mp3(ID3/0xFFFB)/aac/wav/flac/ogg/webm 等;ISO-BMFF 其余 brand
   /// (qt/M4A/3gp 系)不在表内,按 `....ftyp` 容器结构补判。
-  @visibleForTesting
   static String? sniffMime(String url, Uint8List head) {
     final path = Uri.tryParse(url)?.path ?? url;
     final byMagic = lookupMimeType(path, headerBytes: head);
@@ -153,7 +152,6 @@ class MediaCompatService {
 
   /// mime → 播放器友好的扩展名。extensionFromMime 个别结果 AVFoundation
   /// 不认(audio/mpeg → mpga),覆盖为通行形态。
-  @visibleForTesting
   static String extensionForMimeType(String mime) {
     switch (mime) {
       case 'audio/mpeg':

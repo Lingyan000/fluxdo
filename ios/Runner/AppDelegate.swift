@@ -24,6 +24,7 @@ import workmanager_apple
     flutterViewController = controller
     MiniAppScenes.shared.presenter = { [weak self] in self?.flutterViewController }
     PublicFileHandler.shared.attach(viewController: controller)
+    LivePhotoHandler.shared.attach(viewController: controller)
   }
   override func application(
     _ application: UIApplication,
@@ -54,6 +55,7 @@ import workmanager_apple
 
     MiniAppScenes.shared.attach(messenger)
     PublicFileHandler.shared.register(messenger: messenger)
+    LivePhotoHandler.shared.register(messenger: messenger)
     // 媒体转码通道(音视频压缩到 4MB:AVAssetWriter 硬编,零依赖)
     MediaTranscodeHandler.shared.register(
       messenger: messenger

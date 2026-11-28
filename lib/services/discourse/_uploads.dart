@@ -425,12 +425,9 @@ mixin _UploadsMixin on _DiscourseServiceBase {
     UploadProgressCallback? onProgress,
   }) => uploadFile(filePath, cancelToken: cancelToken, onProgress: onProgress);
 
-  /// 媒体上传的站点体积上限(linux.do 4MB;超限服务端 413)。
-
-  /// 音视频改名上传(与社区「媒体上传」脚本同 hack):站点扩展名白名单
-  /// 不含音视频,把文件名换 `.xz`(application/x-xz)绕过 —— 播放端
-  /// (本 app MediaCompatService 嗅探 / 网页原生 audio·video 标签)不受
-  /// 扩展名影响。站点附件上限前置检查,超限直接抛(不做压缩,调用方提示)。
+  /// 受限站点的媒体附件路径，保留原字节并使用 `.xz` 名称上传。
+  /// App 播放经过 MediaCompatService；网页兼容性仍取决于服务端响应头。
+  /// 上传前按站点附件上限检查体积，压缩由调用方完成。
   Future<UploadResult> uploadMediaAsXz(
     String filePath, {
     CancelToken? cancelToken,

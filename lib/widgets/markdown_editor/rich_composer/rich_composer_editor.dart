@@ -52,6 +52,7 @@ import 'package:fluxdo_render/fluxdo_render.dart'
         CalloutKind,
         CodeBlockNode,
         PollNode,
+        VideoNode,
         EmojiRun,
         ImageRun,
         InlineNode,
@@ -61,7 +62,6 @@ import 'package:fluxdo_render/fluxdo_render.dart'
         NodeFactory;
 import 'package:font_awesome_flutter/font_awesome_flutter.dart';
 import 'package:file_picker/file_picker.dart';
-import 'package:image_picker/image_picker.dart';
 import 'package:path/path.dart' as p;
 import 'package:path_provider/path_provider.dart';
 import 'package:super_clipboard/super_clipboard.dart';
@@ -129,6 +129,9 @@ import 'rich_editor_tools.dart';
 import 'html_to_markdown.dart';
 import 'local_date_edit_dialog.dart';
 import '../media_upload_helper.dart';
+import '../live_photo_upload.dart';
+import '../../media_player/live_photo.dart';
+import '../../../services/live_photo/live_photo_picker.dart';
 import '../../../services/toast_service.dart';
 import '../cursor_swipe_control.dart';
 import '../voice_recorder_sheet.dart';
@@ -154,6 +157,8 @@ NodeFactory buildComposerNodeFactory(
     mathBlockBuilder: callbacks.mathBlockBuilder,
     mathInlineBuilder: callbacks.mathInlineBuilder,
     svgBuilder: callbacks.svgBuilder,
+    videoBuilder: (context, node) =>
+        node.livePhoto ? callbacks.videoBuilder(context, node) : null,
     // poll 岛:generic 场景是静态预览卡(从 rawHtml 解选项/属性),
     // 编辑器里插入投票后所见即所发,而非「接入主项目」fallback 占位
     pollBuilder: callbacks.pollBuilder,
@@ -174,6 +179,7 @@ class _UploadNodeFactory extends NodeFactory {
     super.mathBlockBuilder,
     super.mathInlineBuilder,
     super.svgBuilder,
+    super.videoBuilder,
     super.pollBuilder,
   });
   final Widget? Function(BuildContext, BlockNode)? uploadBuilder;
@@ -637,7 +643,7 @@ class RichComposerEditorState extends State<RichComposerEditor> {
     }
     final session = _session!;
     final size = result.humanFilesize;
-    final fragment = task.isImage
+    final fragment = task.isImage && !_uploadMedia.containsKey(task.id)
         ? SemanticNode(
             'doc',
             content: [
@@ -2370,9 +2376,10 @@ class RichComposerEditorState extends State<RichComposerEditor> {
       return;
     }
     final bookmark = InsertionBookmark(editor);
+    setState(() => _uploadingCount++);
     if (gridId != null) setState(() => _addingImageGrids.add(gridId));
     try {
-      final images = await ImagePicker().pickMultiImage();
+      final images = await LivePhotoPicker.pickImages();
       if (images.isEmpty || !mounted || !identical(editor, _editor)) return;
       for (final img in images) {
         if (!mounted || !identical(editor, _editor)) return;
@@ -2380,6 +2387,8 @@ class RichComposerEditorState extends State<RichComposerEditor> {
           context,
           imagePath: img.path,
           imageName: img.name,
+          motionPath: img.motionPath,
+          allowMotion: gridId == null,
         );
         if (confirmed == null) continue;
         if (!mounted || !identical(editor, _editor)) return;
@@ -2388,11 +2397,17 @@ class RichComposerEditorState extends State<RichComposerEditor> {
           return;
         }
         if (!bookmark.valid) return;
+        final live = confirmed.motionPath == null
+            ? null
+            : await prepareLivePhotoUpload(context, confirmed);
+        if (!mounted || !identical(editor, _editor) || !bookmark.valid) return;
+        if (confirmed.motionPath != null && live == null) continue;
         _queueUpload(
           confirmed.path,
           confirmed.originalName,
           image: true,
           gridId: gridId,
+          media: live,
           insertionSelection: bookmark.selection,
         );
         bookmark.moveTo(editor.selection);
@@ -2401,6 +2416,7 @@ class RichComposerEditorState extends State<RichComposerEditor> {
       AppErrorHandler.handleUnexpected(e, s);
     } finally {
       bookmark.dispose();
+      if (mounted) setState(() => _uploadingCount--);
       if (mounted && gridId != null) {
         setState(() => _addingImageGrids.remove(gridId));
       }
@@ -2768,9 +2784,19 @@ class RichComposerEditorState extends State<RichComposerEditor> {
     return true;
   }
 
-  Future<void> _editIsland(IslandBlock island) async {
+  Future<void> _editIsland(IslandBlock island, {bool preview = false}) async {
     final editor = _editor;
     if (editor == null) return;
+
+    final media = island.node;
+    if (preview && media is VideoNode && media.livePhoto && media.poster != null) {
+      await LivePhoto.openViewer(
+        context,
+        poster: media.poster!,
+        motion: media.src,
+      );
+      return;
+    }
 
     final islandSelection = EditorSelection(
       base: EditorPosition(blockId: island.id, offset: 0),
@@ -4031,7 +4057,8 @@ class RichComposerEditorState extends State<RichComposerEditor> {
                                             semanticRichPasteInserter:
                                                 _importRichPaste,
                                             // 双击岛 → 源码编辑对话框
-                                            onIslandEditRequest: _editIsland,
+                                            onIslandEditRequest: (island) =>
+                                                _editIsland(island, preview: true),
                                             // 点 details/callout 壳标题 → 原位改标题
                                             onContainerTitleEdit:
                                                 _editContainerTitle,

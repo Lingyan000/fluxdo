@@ -28,6 +28,8 @@ import '../utils/screenshot_utils.dart';
 import '../utils/svg_utils.dart';
 import '../widgets/content/animated_svg_view.dart';
 import '../widgets/layout/immersive_insets_hold.dart';
+import '../widgets/media_player/live_photo_playback.dart';
+import '../widgets/media_player/live_photo_viewer_overlay.dart';
 
 import 'package:flutter/services.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
@@ -58,6 +60,9 @@ class ImageViewerPage extends ConsumerStatefulWidget {
   final Uint8List? imageBytes;
   final String? heroTag;
   final List<String>? galleryImages;
+
+  /// 按图片地址关联的动态片段；未配对的图片仍使用原有查看流程。
+  final Map<String, LivePhotoSource> livePhotos;
 
   /// 每张图片对应的 Hero tag 列表，用于切换图片后正确返回
   final List<String>? heroTags;
@@ -91,6 +96,7 @@ class ImageViewerPage extends ConsumerStatefulWidget {
     this.imageBytes,
     this.heroTag,
     this.galleryImages,
+    this.livePhotos = const {},
     this.heroTags,
     this.initialIndex = 0,
     this.enableShare = false,
@@ -181,6 +187,7 @@ class ImageViewerPage extends ConsumerStatefulWidget {
     String imageUrl, {
     String? heroTag,
     List<String>? galleryImages,
+    Map<String, LivePhotoSource> livePhotos = const {},
     List<String>? heroTags,
     int initialIndex = 0,
     bool enableShare = false,
@@ -215,6 +222,7 @@ class ImageViewerPage extends ConsumerStatefulWidget {
           imageUrl: imageUrl,
           heroTag: heroTag,
           galleryImages: galleryImages,
+          livePhotos: livePhotos,
           heroTags: heroTags,
           initialIndex: initialIndex,
           enableShare: enableShare,
@@ -2316,6 +2324,7 @@ class _ImageViewerPageState extends ConsumerState<ImageViewerPage>
 
                 if (hasExplicitOverlay || hasPassiveOverlay)
                   _buildActiveLiveOverlay(passive: hasPassiveOverlay),
+                if (_currentLivePhoto != null) _buildLivePhotoOverlay(),
                 if (heroTag == null) _buildControls(),
               ],
             ),
@@ -2685,6 +2694,7 @@ class _ImageViewerPageState extends ConsumerState<ImageViewerPage>
             ),
             if (hasExplicitOverlay || hasPassiveOverlay)
               _buildActiveLiveOverlay(passive: hasPassiveOverlay),
+            if (_currentLivePhoto != null) _buildLivePhotoOverlay(),
           ],
         ),
       ),
@@ -2983,6 +2993,38 @@ class _ImageViewerPageState extends ConsumerState<ImageViewerPage>
       ),
     );
     return tooltip != null ? Tooltip(message: tooltip, child: button) : button;
+  }
+
+  LivePhotoSource? get _currentLivePhoto => widget.imageBytes == null
+      ? widget.livePhotos[_currentImageUrl]
+      : null;
+
+  Widget _buildLivePhotoOverlay() {
+    final padding = MediaQuery.paddingOf(context);
+    final desktop = PlatformUtils.isDesktop;
+    return ValueListenableBuilder<bool>(
+      valueListenable: _isEditing,
+      builder: (context, editing, _) => LivePhotoViewerOverlay(
+        key: ValueKey('live:$currentIndex:$_currentImageUrl'),
+        source: _currentLivePhoto!,
+        gestureController: _obtainGestureController(
+          _activePageIndex,
+          inPageView: (widget.galleryImages?.length ?? 1) > 1,
+        ),
+        viewportChanges: _galleryPageController,
+        dismissOffset: _dismissOffset,
+        dismissOpacity: (offset) =>
+            _dismissOpacity(offset, MediaQuery.sizeOf(context)),
+        zoomScale: desktop ? null : _zoomScale,
+        chromeVisible: desktop ? _alwaysShowChrome : _showUI,
+        quarterTurns: _rotationForPage(_activePageIndex),
+        enabled: !editing && _liveOverlayMode.value == null,
+        buttonPadding: EdgeInsets.only(
+          top: desktop ? 12 : padding.top + 10,
+          left: desktop ? 16 : padding.left + 16,
+        ),
+      ),
+    );
   }
 
   Widget _buildActiveLiveOverlay({required bool passive}) {
@@ -3383,6 +3425,7 @@ class _ImageViewerPageState extends ConsumerState<ImageViewerPage>
 
   bool get _currentImageMayBeAnimated {
     if (widget.imageBytes != null) return false;
+    if (_currentLivePhoto != null) return true;
     final ext = BlobImageCache.httpUrlExtension(_currentImageUrl).toLowerCase();
     return ext == 'gif' || ext == 'webp' || ext == 'avif';
   }

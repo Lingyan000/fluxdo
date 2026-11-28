@@ -7,6 +7,8 @@ import 'package:fluxdo_render/fluxdo_render.dart';
 import 'composer_image_properties.dart';
 import 'composer_object_action.dart';
 import 'composer_object_adapter.dart';
+import '../../l10n/s.dart';
+import '../media_player/live_photo.dart';
 
 /// 一个选择会话服务所有块。类型适配器声明能力，通用操作只实现一次。
 class ComposerObjectController extends ValueNotifier<ComposerObjectSelection?> {
@@ -293,6 +295,10 @@ class ComposerObjectController extends ValueNotifier<ComposerObjectSelection?> {
     ResolvedEditorObject object,
   ) => switch (command) {
     ComposerObjectCommand.viewImage => ('查看', Icons.open_in_full_rounded),
+    ComposerObjectCommand.previewLivePhoto => (
+      context().l10n.common_preview,
+      Icons.play_circle_outline_rounded,
+    ),
     ComposerObjectCommand.imageSize => (
       '图片尺寸',
       Icons.photo_size_select_large_rounded,
@@ -332,6 +338,15 @@ class ComposerObjectController extends ValueNotifier<ComposerObjectSelection?> {
     final state = editor();
     if (object == null || state == null) return;
     switch (command) {
+      case ComposerObjectCommand.previewLivePhoto:
+        final node = (object.block as IslandBlock).node as VideoNode;
+        if (node.poster != null) {
+          LivePhoto.openViewer(
+            context(),
+            poster: node.poster!,
+            motion: node.src,
+          );
+        }
       case ComposerObjectCommand.viewImage:
         final suffix = switch (target) {
           EditorImageTarget(:final offset) => 'img_${target.blockId}_$offset',

@@ -4,6 +4,7 @@ library;
 import 'dart:io';
 import 'dart:math' as math;
 
+import '../../l10n/s.dart';
 import 'media_transcoder.dart';
 
 /// 为封装开销留余量，小上限按比例保留，避免预算变负。
@@ -51,6 +52,7 @@ Future<CompressResult> compressMediaToFit(
   required int maxBytes,
   MediaCompressionCancellation? cancellation,
   bool voice = false,
+  bool forceTranscode = false,
   MediaCompressionMode mode = MediaCompressionMode.compatible,
   void Function(String status)? onStatus,
 }) async {
@@ -71,18 +73,23 @@ Future<CompressResult> compressMediaToFit(
     if (info == null) {
       return const CompressResult.failed('无法读取媒体信息(文件可能损坏)');
     }
+    if (forceTranscode && !isAudio && !info.hasVideo) {
+      return CompressResult.failed(S.current.livePhoto_missingVideo);
+    }
     // 纯音频文件走音频档(即使调用方按扩展名误判也纠正)
     final audioOnly = isAudio || !info.hasVideo;
     final stamp = DateTime.now().millisecondsSinceEpoch;
 
     final sourceBytes = await File(inputPath).length();
-    if (sourceBytes > 0 && sourceBytes < maxBytes) {
+    if (!forceTranscode && sourceBytes > 0 && sourceBytes < maxBytes) {
       return CompressResult.ok(inputPath);
     }
     if (info.duration <= Duration.zero) {
       return const CompressResult.failed('媒体时长无效');
     }
-    final target = mediaTargetBytes(maxBytes);
+    final target = forceTranscode
+        ? math.min(mediaTargetBytes(maxBytes), sourceBytes * 2)
+        : mediaTargetBytes(maxBytes);
     var totalBitrate = (target * 8 / (info.duration.inMilliseconds / 1000))
         .floor();
     final minimum = audioOnly ? (voice ? 12000 : 32000) : 56000;
@@ -176,7 +183,7 @@ Future<CompressResult> compressMediaToFit(
           await _deleteOutput(out);
           return const CompressResult.failed('压缩产物无效或时长异常，已停止上传');
         }
-        if (size < maxBytes && size < sourceBytes) {
+        if (size < maxBytes && (forceTranscode || size < sourceBytes)) {
           onStatus?.call('压缩完成 ${(size / 1048576).toStringAsFixed(1)} MiB');
           return CompressResult.ok(out);
         }

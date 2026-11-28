@@ -46,6 +46,18 @@
 	<false/>
 	<key>LSRequiresIPhoneOS</key>
 	<true/>
+	<key>NSAppTransportSecurity</key>
+	<dict>
+		<!-- iOS 17 起 IP 地址需显式例外，仅放行 Live 缓存的本机回环。 -->
+		<key>NSExceptionDomains</key>
+		<dict>
+			<key>127.0.0.1</key>
+			<dict>
+				<key>NSExceptionAllowsInsecureHTTPLoads</key>
+				<true/>
+			</dict>
+		</dict>
+	</dict>
 	<key>NSCameraUsageDescription</key>
 	<string>需要使用相机扫描登录二维码</string>
 	<key>NSPhotoLibraryUsageDescription</key>

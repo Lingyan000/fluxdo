@@ -140,6 +140,10 @@ abstract final class AppIcons {
   static const camera = Symbols.photo_camera_rounded;
   static const brush = Symbols.brush_rounded;
   static const gallery = Symbols.photo_library_rounded;
+  static final AppCustomIcon livePhoto = AppCustomIcon(
+    ({required color, required fill, required strokeWidth}) =>
+        LivePhotoPainter(color: color, fill: fill, strokeWidth: strokeWidth),
+  );
 
   // ─── 状态类（同一 IconData，fill 切实/空） ────────────────────────
   // 用法：`Icon(AppIcons.bookmark, fill: isBookmarked ? 1 : 0)`
