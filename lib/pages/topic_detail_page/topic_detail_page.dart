@@ -43,6 +43,7 @@ import '../../providers/app_state_refresher.dart';
 import '../login_page.dart';
 import '../topic_reader_page/topic_reader_page.dart';
 import '../../utils/share_utils.dart';
+import '../../widgets/common/hero_image.dart';
 import '../../providers/preferences_provider.dart';
 import '../../providers/theme_provider.dart';
 import '../reading_settings_page.dart';
@@ -3664,7 +3665,22 @@ class _TopicDetailPageState extends ConsumerState<TopicDetailPage>
         // 使用 Offstage 保持帖子列表存在但在搜索模式下隐藏，保留滚动位置
         ValueListenableBuilder<TopicProgressLoad?>(
           valueListenable: _controller.progressLoad,
-          child: content,
+          child: HeroClipInsetsScope(
+            insetsBuilder: () {
+              if (!mounted ||
+                  detail == null ||
+                  isSearchMode ||
+                  railMode ||
+                  _dockedComposer.isOpen ||
+                  !_controller.showBottomBarNotifier.value) {
+                return EdgeInsets.zero;
+              }
+              return EdgeInsets.only(
+                bottom: TopicBottomBarMetrics.occupiedHeight(context),
+              );
+            },
+            child: content,
+          ),
           builder: (context, load, child) => Stack(
             fit: StackFit.expand,
             children: [

@@ -1215,31 +1215,37 @@ class _ChatChannelPageState extends ConsumerState<ChatChannelPage>
             // Expanded 切在条上沿。静止时的底部避让由列表自己的
             // 避让位承担(见 _buildMessageList),值取 _composerHeight
             Positioned.fill(
-              child: NotificationListener<ScrollMetricsNotification>(
-                onNotification: (notification) {
-                  if (notification.depth == 0) {
-                    _updateAwayFromBottom(notification.metrics);
-                  }
-                  return false;
-                },
-                child: NotificationListener<ScrollNotification>(
-                  onNotification: _onScrollNotification,
-                  child: messagesAsync.when(
-                    // 回到最新/手动刷新需要明确的加载反馈，不沿用旧窗口。
-                    skipLoadingOnRefresh: false,
-                    // 跳转换窗口期间同样整屏转圈(与首屏加载一个观感)。
-                    // 由页面自己的 _jumping 驱动、不进 provider 状态:标志位
-                    // 放进 state 会被 MessageBus 广播的 copyWith 带着走,
-                    // 广播频繁的大频道里极易固化成永久 loading
-                    data: (state) => _jumping
-                        ? const Center(child: LoadingSpinner())
-                        : _buildMessageList(theme, state),
-                    loading: () => const Center(child: LoadingSpinner()),
-                    error: (error, stack) => ErrorView(
-                      error: error,
-                      stackTrace: stack,
-                      onRetry: () =>
-                          ref.invalidate(chatMessagesProvider(_streamKey)),
+              child: HeroClipInsetsScope(
+                insetsBuilder: () => EdgeInsets.only(
+                  top: _pins.isNotEmpty ? _pinnedBannerHeight : 0,
+                  bottom: _composerHeight.value,
+                ),
+                child: NotificationListener<ScrollMetricsNotification>(
+                  onNotification: (notification) {
+                    if (notification.depth == 0) {
+                      _updateAwayFromBottom(notification.metrics);
+                    }
+                    return false;
+                  },
+                  child: NotificationListener<ScrollNotification>(
+                    onNotification: _onScrollNotification,
+                    child: messagesAsync.when(
+                      // 回到最新/手动刷新需要明确的加载反馈，不沿用旧窗口。
+                      skipLoadingOnRefresh: false,
+                      // 跳转换窗口期间同样整屏转圈(与首屏加载一个观感)。
+                      // 由页面自己的 _jumping 驱动、不进 provider 状态:标志位
+                      // 放进 state 会被 MessageBus 广播的 copyWith 带着走,
+                      // 广播频繁的大频道里极易固化成永久 loading
+                      data: (state) => _jumping
+                          ? const Center(child: LoadingSpinner())
+                          : _buildMessageList(theme, state),
+                      loading: () => const Center(child: LoadingSpinner()),
+                      error: (error, stack) => ErrorView(
+                        error: error,
+                        stackTrace: stack,
+                        onRetry: () =>
+                            ref.invalidate(chatMessagesProvider(_streamKey)),
+                      ),
                     ),
                   ),
                 ),

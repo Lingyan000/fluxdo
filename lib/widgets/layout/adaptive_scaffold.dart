@@ -22,6 +22,7 @@ import 'category_shortcuts.dart';
 import '../topic/category_tab_manager_sheet.dart';
 import '../topic/category_drawer.dart';
 import '../browser/browser_dock_content_layout.dart';
+import '../common/hero_image.dart';
 import '../../theme/theme_style.dart';
 
 /// 自适应 Scaffold
@@ -190,28 +191,65 @@ class AdaptiveScaffold extends ConsumerWidget {
                     child: Padding(
                       padding: EdgeInsets.only(bottom: dockInset),
                       child: Builder(
-                        builder: (bodyContext) => MediaQuery(
-                          data: browserDockContentMedia(
-                            MediaQuery.of(bodyContext).copyWith(
-                              // 投影详情时导航已移出屏幕，只需避让系统安全区。
-                              // 列表仍使用 extendBody 注入的导航栏高度。
-                              padding: hideBottomNavigation
-                                  ? MediaQuery.paddingOf(context)
-                                  : null,
-                              viewPadding: MediaQuery.viewPaddingOf(context),
+                        builder: (bodyContext) {
+                          final bottomBarExtent =
+                              showRail ||
+                                  hideNavigationRail ||
+                                  hideBottomNavigation
+                              ? 0.0
+                              : MediaQuery.of(bodyContext).padding.bottom;
+                          return MediaQuery(
+                            data: browserDockContentMedia(
+                              MediaQuery.of(bodyContext).copyWith(
+                                // 投影详情时导航已移出屏幕，只需避让系统安全区。
+                                // 列表仍使用 extendBody 注入的导航栏高度。
+                                padding: hideBottomNavigation
+                                    ? MediaQuery.paddingOf(context)
+                                    : null,
+                                viewPadding: MediaQuery.viewPaddingOf(context),
+                              ),
+                              dockInset,
                             ),
-                            dockInset,
-                          ),
-                          child: Material(
-                            type: useAcrylicRail
-                                ? MaterialType.canvas
-                                : MaterialType.transparency,
-                            color: useAcrylicRail
-                                ? Theme.of(context).colorScheme.surface
-                                : null,
-                            child: body,
-                          ),
-                        ),
+                            child: HeroClipInsetsScope(
+                              insetsBuilder: () {
+                                if (bottomBarExtent <= 0 ||
+                                    !bodyContext.mounted) {
+                                  return EdgeInsets.zero;
+                                }
+                                final container = ProviderScope.containerOf(
+                                  bodyContext,
+                                  listen: false,
+                                );
+                                final hideBarOnScroll = container
+                                    .read(preferencesProvider)
+                                    .hideBarOnScroll;
+                                final barVisibility = container.read(
+                                  barVisibilityProvider,
+                                );
+                                final visibility =
+                                    (selectedIndex == 0 && hideBarOnScroll) ||
+                                        barVisibility == 0.0
+                                    ? barVisibility
+                                    : 1.0;
+                                final visibleExtent =
+                                    bottomBarExtent *
+                                    visibility.clamp(0.0, 1.0);
+                                return visibleExtent > 0
+                                    ? EdgeInsets.only(bottom: visibleExtent)
+                                    : EdgeInsets.zero;
+                              },
+                              child: Material(
+                                type: useAcrylicRail
+                                    ? MaterialType.canvas
+                                    : MaterialType.transparency,
+                                color: useAcrylicRail
+                                    ? Theme.of(context).colorScheme.surface
+                                    : null,
+                                child: body,
+                              ),
+                            ),
+                          );
+                        },
                       ),
                     ),
                   ),
