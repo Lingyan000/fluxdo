@@ -16,6 +16,7 @@ jobs:
     timeout-minutes: 5
     outputs:
       mobile: ${{ steps.plan.outputs.mobile }}
+      flutter: ${{ steps.plan.outputs.flutter }}
     steps:
       - uses: actions/checkout@v4
         with:
@@ -46,7 +47,7 @@ jobs:
           java-version: '17'
       - uses: subosito/flutter-action@v2
         with:
-          flutter-version: '3.50.0'
+          flutter-version: ${{ needs.changes.outputs.flutter }}
           cache: true
       - run: dart tool/plugin_tools/create_mobile_smoke.dart
       - name: Enable emulator acceleration
@@ -72,7 +73,7 @@ jobs:
           persist-credentials: false
       - uses: subosito/flutter-action@v2
         with:
-          flutter-version: '3.50.0'
+          flutter-version: ${{ needs.changes.outputs.flutter }}
           cache: true
       - run: dart tool/plugin_tools/create_mobile_smoke.dart
       - name: Boot iOS simulator

@@ -3,6 +3,7 @@ import {appendFileSync, globSync, mkdirSync} from 'node:fs';
 import {spawnSync} from 'node:child_process';
 import {resolve, dirname} from 'node:path';
 import {fileURLToPath, pathToFileURL} from 'node:url';
+import {readFlutterVersion} from '../plugin_tools/toolchain.mjs';
 
 const root = fileURLToPath(new URL('../../', import.meta.url));
 
@@ -66,7 +67,7 @@ export function main(task) {
   switch (task) {
     case 'plan': {
       const paths = changedPaths({event: process.env.GITHUB_EVENT_NAME, base: process.env.BASE_SHA, head: process.env.HEAD_SHA});
-      const selected = plan(paths ?? [], paths === null);
+      const selected = {...plan(paths ?? [], paths === null), flutter: readFlutterVersion()};
       console.log(JSON.stringify(selected));
       if (process.env.GITHUB_OUTPUT) appendFileSync(process.env.GITHUB_OUTPUT,
         Object.entries(selected).map(([key, value]) => `${key}=${value}\n`).join(''));

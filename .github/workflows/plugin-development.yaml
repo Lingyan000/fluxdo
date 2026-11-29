@@ -20,6 +20,7 @@ jobs:
     timeout-minutes: 5
     outputs:
       desktop: ${{ steps.plan.outputs.desktop }}
+      flutter: ${{ steps.plan.outputs.flutter }}
     steps:
       - uses: actions/checkout@v4
         with:
@@ -62,7 +63,7 @@ jobs:
           persist-credentials: false
       - uses: subosito/flutter-action@v2
         with:
-          flutter-version: '3.50.0'
+          flutter-version: ${{ needs.changes.outputs.flutter }}
           cache: true
       - run: npm install --global pnpm@12.21.0
       - run: pnpm install --frozen-lockfile
@@ -139,7 +140,7 @@ jobs:
         run: sudo apt-get update && sudo apt-get install -y clang cmake ninja-build pkg-config libgtk-3-dev liblzma-dev
       - uses: subosito/flutter-action@v2
         with:
-          flutter-version: '3.50.0'
+          flutter-version: ${{ needs.changes.outputs.flutter }}
           cache: true
       - run: flutter pub get
       - run: dart tool/project_prep.dart test
@@ -172,7 +173,7 @@ jobs:
           persist-credentials: false
       - uses: subosito/flutter-action@v2
         with:
-          flutter-version: '3.50.0'
+          flutter-version: ${{ needs.changes.outputs.flutter }}
           cache: true
       - run: flutter pub get
       - run: dart tool/project_prep.dart test

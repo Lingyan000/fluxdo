@@ -4,6 +4,17 @@ import {mkdtempSync, mkdirSync, writeFileSync, rmSync} from 'node:fs';
 import {tmpdir} from 'node:os';
 import {join} from 'node:path';
 import {plan, changedPaths, discover, checkResults} from './plugin_checks.mjs';
+import {readFlutterVersion} from '../plugin_tools/toolchain.mjs';
+
+test('设备与桌面检查共用 mise 固定版本，缺失或浮动配置不能静默回退', () => {
+  assert.equal(readFlutterVersion('[tools]\nflutter = "3.50.0"\nrust = "1.96.0"\n\n[tasks.dev]\nflutter = "1.0.0"'), '3.50.0');
+  assert.equal(readFlutterVersion("[tools]\r\nflutter = '3.51.1' # fixed\r\n[hooks]\r\n"), '3.51.1');
+  assert.equal(readFlutterVersion('[tools]\nflutter = "3.52.0"'), '3.52.0');
+  for (const text of ['[tools]\nflutter = "latest"', '[tools]\nrust = "1.96.0"',
+    '[tasks.dev]\nflutter = "3.50.0"', '[tools]\nflutter = "3.50.0"\nflutter = "3.51.0"']) {
+    assert.throws(() => readFlutterVersion(text));
+  }
+});
 
 test('公共组件、主题、子模块指针和新增测试触发桌面回归', () => {
   for (const path of ['lib/widgets/common/skeleton.dart', 'lib/widgets/common/fading_edge_scroll_view.dart',
