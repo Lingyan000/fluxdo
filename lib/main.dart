@@ -730,6 +730,7 @@ class MainApp extends ConsumerWidget {
                 _routeInteractionObserver,
                 browserDockObserver,
                 appRouteObserver,
+                contentPageRouteObserver,
                 keyboardFocusGuard,
                 JankNavObserver(),
                 EscFallbackObserver(),

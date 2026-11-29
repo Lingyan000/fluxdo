@@ -18,6 +18,8 @@ import 'app_bottom_sheet.dart';
 import 'image_lift_menu.dart';
 import '../../utils/quote_builder.dart';
 import '../content/discourse_html_content/image_utils.dart';
+import '../content/image_refresh_scope.dart';
+import '../content/svg_view.dart';
 
 import 'package:common_ui/common_ui.dart';
 
@@ -90,9 +92,17 @@ class ImageContextMenu {
       final previewTap =
           lift.onPreviewTap ??
           actions.where((action) => action.id == 'viewFull').firstOrNull?.run;
+      final svgSession = SvgPresentationScope.of(lift.sourceContext);
+      final svgRevision = SvgPresentationScope.revisionOf(lift.sourceContext);
       final opened = ImageLiftMenu.show(
         context: lift.sourceContext,
-        previewBuilder: lift.previewBuilder,
+        previewBuilder: (context) => SvgPresentationScope(
+          session: svgSession,
+          revision: svgRevision,
+          child: DiscourseSvgView.isKnownSvg(imageUrl)
+              ? DiscourseSvgView(url: imageUrl)
+              : Builder(builder: lift.previewBuilder),
+        ),
         sourceRadius: lift.sourceRadius,
         onPreviewTap: previewTap,
         press: press,
@@ -362,7 +372,9 @@ class ImageContextMenu {
       buffer.dispose();
       final name =
           ShareUtils.safeFileBaseName(fileName) ??
-          Uri.tryParse(originalUrl)?.pathSegments.lastOrNull?.split('.').first ??
+          Uri.tryParse(originalUrl)?.pathSegments.lastOrNull
+              ?.split('.')
+              .first ??
           'sticker';
       final item = StickerItem(
         id: 'fav:$originalUrl',

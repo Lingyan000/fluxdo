@@ -13,6 +13,7 @@ import '../../../../services/image_decode_spec_memo.dart';
 import '../../../../utils/image_zoom_cursor.dart';
 import '../../../common/hero_image.dart';
 import '../image_utils.dart';
+import '../../svg_view.dart';
 import 'image_grid_builder.dart';
 
 /// 轮播单页的展示方式:contain 完整展示(圆角属于轨道 ClipRSuperellipse,不是单图)。
@@ -25,6 +26,7 @@ Widget buildImageCarousel({
   required ThemeData theme,
   required List<GridImageData> images,
   required GalleryInfo galleryInfo,
+  Widget? Function(BuildContext context, int index)? linkedImageBuilder,
 }) {
   return Padding(
     padding: const EdgeInsets.symmetric(vertical: 8),
@@ -32,6 +34,7 @@ Widget buildImageCarousel({
       theme: theme,
       images: images,
       galleryInfo: galleryInfo,
+      linkedImageBuilder: linkedImageBuilder,
     ),
   );
 }
@@ -42,11 +45,13 @@ class _ImageCarousel extends StatefulWidget {
   final ThemeData theme;
   final List<GridImageData> images;
   final GalleryInfo galleryInfo;
+  final Widget? Function(BuildContext context, int index)? linkedImageBuilder;
 
   const _ImageCarousel({
     required this.theme,
     required this.images,
     required this.galleryInfo,
+    this.linkedImageBuilder,
   });
 
   @override
@@ -136,7 +141,7 @@ class _ImageCarouselState extends State<_ImageCarousel> {
     final end = math.min(widget.images.length - 1, centerIndex + _preloadRange);
     for (int i = start; i <= end; i++) {
       final url = _resolvedUrls[i];
-      if (url != null) {
+      if (url != null && !DiscourseSvgView.isKnownSvg(url)) {
         unawaited(BlobImageCache.precache(BlobImageCache.contentBucket, url));
       }
     }
@@ -246,6 +251,7 @@ class _ImageCarouselState extends State<_ImageCarousel> {
                         carouselHeight: _carouselHeight,
                         theme: widget.theme,
                         onTap: _openViewer,
+                        linkedImageBuilder: widget.linkedImageBuilder,
                       );
                     },
                   ),
@@ -315,6 +321,7 @@ class _CarouselSlide extends StatefulWidget {
   final GalleryInfo galleryInfo;
   final double carouselHeight;
   final ThemeData theme;
+  final Widget? Function(BuildContext context, int index)? linkedImageBuilder;
   final void Function(
     BuildContext context,
     int imageIndex,
@@ -330,6 +337,7 @@ class _CarouselSlide extends StatefulWidget {
     required this.carouselHeight,
     required this.theme,
     required this.onTap,
+    this.linkedImageBuilder,
   });
 
   @override
@@ -344,6 +352,15 @@ class _CarouselSlideState extends State<_CarouselSlide>
   @override
   Widget build(BuildContext context) {
     super.build(context);
+
+    final linkedImage = widget.linkedImageBuilder?.call(context, widget.index);
+    if (linkedImage != null) {
+      // 链接图片复用正文的 SVG、加载占位和点击处理；尺寸仍按轮播槽位收拢。
+      final aspect = _imageAspect;
+      return aspect == null
+          ? SizedBox.expand(child: linkedImage)
+          : Center(child: AspectRatio(aspectRatio: aspect, child: linkedImage));
+    }
 
     final url = widget.resolvedUrl;
     if (url == null) {
