@@ -1,6 +1,9 @@
 import 'package:flutter_test/flutter_test.dart';
 import 'package:fluxdo/modules/metaverse/market/metaverse_market_catalog.dart';
 import 'package:fluxdo_plugin_runtime/fluxdo_plugin_runtime.dart';
+import 'package:fluxdo/modules/metaverse/plugin/metaverse_plugin_manifest.dart';
+import 'package:fluxdo/modules/metaverse/plugin/metaverse_plugin_installer.dart';
+import 'package:fluxdo/modules/metaverse/plugin/metaverse_package_signature.dart';
 
 void main() {
   const source = MetaverseMarketSource(MetaverseMarketSource.defaultUrl);
@@ -31,6 +34,31 @@ void main() {
       {'permissions':['network'],'networkHosts':['127.0.0.1'],'linkHosts':[]}]) {
       expect(()=>MetaverseMarketEntry.parse({...entry(),'permissionsSummary':summary},source),throwsFormatException);
     }
+  });
+
+  test('下载和缓存安装共同核对来源、能力及声明的权限签名摘要', () {
+    final manifest=MetaversePluginManifest.parse({
+      'schema':12,'apiVersion':2,'id':'example.notes','version':'1.0.0',
+      'name':'Notes','author':'Example','ui':'ui.rfwtxt','script':'main.js',
+      'permissions':{'network':[]},'card':{'widget':'Card'},
+    });
+    MetaversePluginPackage package({String? key, String? origin}) => MetaversePluginPackage(
+      manifest:manifest,source:origin ?? source.id,code:(ui:'',script:''),
+      signature:key == null ? null : MetaversePackageSignature(key));
+    final raw={...entry(),'apiVersion':2};
+    expect(MetaverseMarketEntry.parse(raw,source).matchesPackage(package()),isTrue);
+    expect(MetaverseMarketEntry.parse(raw,source).matchesPackage(package(origin:'file:example.notes')),isFalse);
+    for(final change in [
+      {'version':'1.0.1'}, {'requiredFeatures':['storageScopes']}, {'publisherKeyFingerprint':'b'*64},
+      {'permissionsSummary':{'permissions':['sandbox','identity'],'networkHosts':[],'linkHosts':[]}},
+    ]) {
+      expect(MetaverseMarketEntry.parse({...raw,...change},source).matchesPackage(package()),isFalse);
+    }
+    final unsigned=MetaverseMarketEntry.parse({...raw,'publisherKeyFingerprint':null},source);
+    expect(unsigned.matchesPackage(package()),isTrue);
+    expect(unsigned.matchesPackage(package(key:'a'*64)),isFalse);
+    final signed=MetaverseMarketEntry.parse({...raw,'publisherKeyFingerprint':'a'*64},source);
+    expect(signed.matchesPackage(package(key:'a'*64)),isTrue);
   });
 
   test('必需能力影响市场兼容判断且无声明的旧插件仍兼容', () {

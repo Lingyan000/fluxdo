@@ -41,6 +41,7 @@ import '../metaverse_plugin_host.dart';
 import '../metaverse_connect_capability.dart';
 import '../metaverse_credential.dart';
 import '../metaverse_plugin_installer.dart';
+import '../metaverse_package_identity.dart';
 import '../metaverse_plugin_manifest.dart';
 import '../metaverse_plugin_permission.dart';
 import '../metaverse_plugin_capabilities.dart';
@@ -172,8 +173,7 @@ class MetaversePluginsController
     final previous = byId(package.manifest.id);
     return InstalledMetaversePlugin.reviewPermissions(
       package.manifest,
-      previous?.source == package.source && (previous?.publisherKey == null ||
-        previous?.publisherKey == package.signature?.fingerprint || previous?.publisherKey == package.signature?.previousFingerprint) ? previous : null,
+      previous != null && package.canRetainDataFrom(previous) ? previous : null,
     );
   }
 
@@ -183,10 +183,7 @@ class MetaversePluginsController
 
   /// 显式替换只继承同来源、连续签名和兼容数据；审阅期间发生变化则重新审阅。
   void validateReplacement(MetaversePluginPackage package, InstalledMetaversePlugin expected) {
-    if (!identical(byId(expected.id), expected) || package.manifest.id != expected.id ||
-        package.source != expected.source || expected.publisherKey == null ||
-        (package.signature?.fingerprint != expected.publisherKey &&
-          package.signature?.previousFingerprint != expected.publisherKey)) {
+    if (!identical(byId(expected.id), expected) || !package.hasContinuousSignature(expected)) {
       throw MetaversePluginInstallException(S.current.metaverse_replaceIdentityChanged);
     }
     if (package.manifest.dataVersion < expected.manifest.dataVersion) {
@@ -204,10 +201,8 @@ class MetaversePluginsController
   Future<bool> installAutomatic(MetaversePluginPackage package,
       InstalledMetaversePlugin expected, bool Function() canApply) => _mutations.run('index', () async {
     bool valid() => identical(byId(expected.id), expected) && canApply() &&
-        package.manifest.id == expected.id && package.source == expected.source &&
+        package.canUpdateIdentityWithoutApproval(expected) &&
         package.manifest.runtimeSupported && package.manifest.canUpdateWithoutApproval(expected.manifest) &&
-        (package.signature?.fingerprint == expected.publisherKey ||
-          (expected.publisherKey != null && package.signature?.previousFingerprint == expected.publisherKey)) &&
         package.manifest.apiVersion == expected.manifest.apiVersion &&
         PluginVersion.parse(package.manifest.version).compareTo(PluginVersion.parse(expected.manifest.version)) > 0;
     if (!valid()) return false;
@@ -377,9 +372,7 @@ class MetaversePluginsController
     if (previous == null && state.length >= maxPlugins) {
       throw const MetaversePluginInstallException('已达到插件数量上限');
     }
-    final changedSource = previous != null && (previous.source != package.source ||
-      (previous.publisherKey != null && package.signature?.fingerprint != previous.publisherKey &&
-        package.signature?.previousFingerprint != previous.publisherKey));
+    final changedSource = previous != null && !package.canRetainDataFrom(previous);
     final blocked = manifest.applyPermissionChoices(
       restoreData == null ? reviewPermissions(package) : InstalledMetaversePlugin.reviewPermissions(manifest, null), choices);
     final changedPermissions =

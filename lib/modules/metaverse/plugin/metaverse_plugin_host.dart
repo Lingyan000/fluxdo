@@ -216,11 +216,7 @@ class MetaversePluginHost implements MetaversePluginBridge {
       (_runtime != null && !_runtime!.isIdle) || (_starting != null && _runtime == null);
 
   void notifyConfiguration(String event) {
-    final runtime = _runtime;
-    if (runtime == null) return;
-    for (final surface in runtime.surfaces.where((s) => s.foreground)) {
-      runtime.dispatch(surface, event, const {});
-    }
+    _runtime?.dispatchVisible(event);
   }
 
   MetaversePluginRuntime? _runtime;
@@ -425,20 +421,11 @@ class MetaversePluginHost implements MetaversePluginBridge {
 
   /// 元宇宙入口由用户刷新时，只通知当前可见卡片，不启动隐藏界面。
   void refreshVisibleCards() {
-    for (final surface in _runtime?.surfaces.toList() ?? <MetaversePluginSurface>[]) {
-      if (surface.kind == 'card' && surface.foreground) {
-        // 批量刷新不把一次底栏点击授权给多个插件弹出界面。
-        _runtime!.dispatch(surface, 'card.refresh', const {});
-      }
-    }
+    _runtime?.invalidateCards(visibleOnly: true);
   }
 
   void notifyTaskUpdated() {
-    final runtime = _runtime;
-    if (runtime == null) return;
-    for (final surface in runtime.surfaces.where((surface) => surface.foreground)) {
-      runtime.dispatch(surface, 'task.updated', const {});
-    }
+    _runtime?.dispatchVisible('task.updated');
   }
 
   /// 停止脚本并释放引擎；之后 [open] 会重新启动。
@@ -839,13 +826,11 @@ class MetaversePluginHost implements MetaversePluginBridge {
       throw const MetaversePluginCallException('forum_account_changed');
     }
     if (_taskActive != null && !_taskActive!()) throw const MetaversePluginCallException('task_cancelled');
-    if (_taskActive != null && !const {
-      'forum.read', 'storage.get', 'storage.set', 'storage.setMany', 'storage.remove', 'storage.compareAndSet',
-      'host.features', 'host.environment', 'preferences.get', 'permissions.status', 'credentials.status', 'user.get', 'tasks.list', 'navigation.setBadge',
-      'notifications.show', 'notifications.cancel', 'notifications.isAllowed', 'notifications.status', 'crypto.uuid', 'crypto.sha256', 'fetch',
-    }.contains(method)) {
+    final operation = PluginMethod.parse(method);
+    if (_taskActive != null && operation?.taskAllowed != true) {
       throw const MetaversePluginCallException('task_has_no_ui');
     }
+    if (operation == null) throw MetaversePluginCallException('未知的调用 $method');
     final callGeneration = _generation;
     final callAccount = _delegate.currentAccountId();
     void checkActive() {
@@ -859,8 +844,8 @@ class MetaversePluginHost implements MetaversePluginBridge {
       await _ensureAccountMigration();
       checkActive();
     }
-    switch (method) {
-      case 'captcha.request':
+    switch (operation) {
+      case PluginMethod.captchaRequest:
         final request = MetaverseCaptchaRequest.parse(manifest, params);
         final sourceId = PluginExecutionContext.current?.surfaceId;
         final source = _runtime?.surfaces.where((s) => s.id == sourceId).firstOrNull;
@@ -873,16 +858,16 @@ class MetaversePluginHost implements MetaversePluginBridge {
           checkCaptcha();
           return result;
         });
-      case 'files.pick':
-      case 'files.upload':
-      case 'files.preview':
-      case 'files.cancel':
-      case 'files.release':
+      case PluginMethod.filesPick:
+      case PluginMethod.filesUpload:
+      case PluginMethod.filesPreview:
+      case PluginMethod.filesCancel:
+      case PluginMethod.filesRelease:
         return _fileCall(method, params);
-      case 'streams.open':
-      case 'streams.close':
+      case PluginMethod.streamsOpen:
+      case PluginMethod.streamsClose:
         return _streamCall(method, params);
-      case 'navigation.dismiss':
+      case PluginMethod.navigationDismiss:
         final id = PluginExecutionContext.current?.surfaceId;
         final source = _runtime?.surfaces.where((surface) => surface.id == id).firstOrNull;
         final page = source?.page;
@@ -892,9 +877,9 @@ class MetaversePluginHost implements MetaversePluginBridge {
           return false;
         }
         return _delegate.dismissModal(context, page);
-      case 'permissions.status':
+      case PluginMethod.permissionsStatus:
         return {for (final p in manifest.declaredPermissions) p.name: !blockedPermissions.contains(p)};
-      case 'permissions.request':
+      case PluginMethod.permissionsRequest:
         final names = params['names'];
         if (names is! List || names.isEmpty || names.length > MetaversePluginPermission.values.length) {
           throw const MetaversePluginCallException('permission_invalid_request');
@@ -907,7 +892,7 @@ class MetaversePluginHost implements MetaversePluginBridge {
         }
         if (missing.isEmpty) return true;
         return _askPermissions(missing, checkActive);
-      case 'tasks.schedule':
+      case PluginMethod.tasksSchedule:
         final request = MetaverseTaskSchedule.parse(params);
         if (request.background) _requirePermission(MetaversePluginPermission.background);
         if (!manifest.tasks.any((t) => t.id == request.id)) throw const MetaversePluginCallException('task_not_declared');
@@ -917,11 +902,11 @@ class MetaversePluginHost implements MetaversePluginBridge {
           checkActive();
           return _delegate.taskOperation(method, params, checkActive: checkActive);
         });
-      case 'tasks.cancel':
-      case 'tasks.list':
+      case PluginMethod.tasksCancel:
+      case PluginMethod.tasksList:
         if (manifest.tasks.isEmpty) throw const MetaversePluginCallException('task_not_declared');
         return _delegate.taskOperation(method, params, checkActive: checkActive);
-      case 'notifications.requestPermission':
+      case PluginMethod.notificationsRequestPermission:
         if (!manifest.capabilities.notifications) throw const MetaversePluginCallException('notification_permission_denied');
         final needsGrant = blockedPermissions.contains(MetaversePluginPermission.notifications);
         if (needsGrant && !await _askPermissions({MetaversePluginPermission.notifications}, checkActive)) return false;
@@ -930,29 +915,29 @@ class MetaversePluginHost implements MetaversePluginBridge {
           checkActive();
           return _delegate.taskOperation(method, params, checkActive: checkActive);
         });
-      case 'notifications.status':
+      case PluginMethod.notificationsStatus:
         if (!manifest.capabilities.notifications) throw const MetaversePluginCallException('notification_permission_denied');
         final status = await _delegate.taskOperation(method, params, checkActive: checkActive);
         checkActive();
         return {...(status as Map<String, Object?>), if (blockedPermissions.contains(MetaversePluginPermission.notifications)) 'authorized': false};
-      case 'notifications.openSettings':
+      case PluginMethod.notificationsOpenSettings:
         if (!manifest.capabilities.notifications) throw const MetaversePluginCallException('notification_permission_denied');
         return _userInitiatedUi((_) => _delegate.taskOperation(method, params, checkActive: checkActive));
-      case 'notifications.show':
-      case 'notifications.cancel':
-      case 'notifications.isAllowed':
-      case 'notifications.revoke':
+      case PluginMethod.notificationsShow:
+      case PluginMethod.notificationsCancel:
+      case PluginMethod.notificationsIsAllowed:
+      case PluginMethod.notificationsRevoke:
         if (!manifest.capabilities.notifications) throw const MetaversePluginCallException('notification_permission_denied');
         if (method == 'notifications.isAllowed' && blockedPermissions.contains(MetaversePluginPermission.notifications)) return false;
         if (method == 'notifications.show') _requirePermission(MetaversePluginPermission.notifications);
         return _delegate.taskOperation(method, params, checkActive: checkActive);
-      case 'navigation.setBadge':
+      case PluginMethod.navigationSetBadge:
         final page = params['page'], count = params['count'];
         if (page is! String || manifest.page(page)?.navigation == null || count is! int || count < 0 || count > 99999) {
           throw const MetaversePluginCallException('badge_invalid');
         }
         return _delegate.taskOperation(method, params, checkActive: checkActive);
-      case 'forum.read':
+      case PluginMethod.forumRead:
         final request = MetaverseForumRequest.parse(params);
         if (!manifest.capabilities.forum.contains(request.resource.scope)) {
           throw const MetaversePluginCallException('forum_permission_denied');
@@ -977,10 +962,10 @@ class MetaversePluginHost implements MetaversePluginBridge {
         checkActive();
         _rememberForumAvatars(result);
         return result;
-      case 'forum.open':
+      case PluginMethod.forumOpen:
         final destination = MetaverseForumDestination.parse(params);
         return _userInitiatedUi((context) => _delegate.openForum(context, destination));
-      case 'fetch':
+      case PluginMethod.fetch:
         if (_taskActive != null && !{'GET', 'HEAD'}.contains((params['method'] ?? 'GET').toString().toUpperCase())) {
           throw const MetaversePluginCallException('task_read_only');
         }
@@ -1045,7 +1030,7 @@ class MetaversePluginHost implements MetaversePluginBridge {
           rethrow;
         }
 
-      case 'storage.get':
+      case PluginMethod.storageGet:
         final key = _accountStorageKey(_storageKey(params), params);
         final generation = _generation;
         final account = _delegate.currentAccountId();
@@ -1055,16 +1040,16 @@ class MetaversePluginHost implements MetaversePluginBridge {
         }
         checkActive();
         return data[key];
-      case 'storage.set':
+      case PluginMethod.storageSet:
         return _writeStorage(_storageKey(params), params['value'], params);
-      case 'storage.compareAndSet':
+      case PluginMethod.storageCompareAndSet:
         if (!params.containsKey('expected') || !params.containsKey('value')) {
           throw const MetaversePluginCallException('storage_invalid_arguments');
         }
         return _store.compareAndSet(id, _accountStorageKey(_storageKey(params), params), params['expected'], params['value'], checkActive: checkActive);
-      case 'storage.remove':
+      case PluginMethod.storageRemove:
         return _writeStorage(_storageKey(params), null, params);
-      case 'storage.setMany':
+      case PluginMethod.storageSetMany:
         final entries = params['entries'];
         if (entries is! Map<String, dynamic> || entries.length > 128) {
           throw const MetaversePluginCallException('存储批次不合法');
@@ -1079,7 +1064,7 @@ class MetaversePluginHost implements MetaversePluginBridge {
         }
         return null;
 
-      case 'credentials.status':
+      case PluginMethod.credentialsStatus:
         _credentials.spec(params['name']);
         if (blockedPermissions.contains(MetaversePluginPermission.serviceAccount)) {
           return {'authorized': false, 'expiresAt': null};
@@ -1087,7 +1072,7 @@ class MetaversePluginHost implements MetaversePluginBridge {
         final status = await _credentials.status(params['name'], _delegate.currentAccountId(), includeClaims: params['jwt'] == true);
         checkActive();
         return status;
-      case 'credentials.capture':
+      case PluginMethod.credentialsCapture:
         _requirePermission(MetaversePluginPermission.serviceAccount);
         _credentials.spec(params['name']);
         _closeStreams((stream) => stream.credential == params['name']);
@@ -1103,7 +1088,7 @@ class MetaversePluginHost implements MetaversePluginBridge {
         checkActive();
         _runtime?.invalidateCards();
         return captured;
-      case 'credentials.remove':
+      case PluginMethod.credentialsRemove:
         final name = _credentials.spec(params['name']).name;
         _invalidateFiles();
         _closeStreams((stream) => stream.credential == name);
@@ -1113,7 +1098,7 @@ class MetaversePluginHost implements MetaversePluginBridge {
         checkActive();
         if (existed) _runtime?.invalidateCards();
         return null;
-      case 'credentials.request':
+      case PluginMethod.credentialsRequest:
         _requirePermission(MetaversePluginPermission.serviceAccount);
         final name = _credentials.spec(params['name']).name;
         final accepted = await _userInitiatedUi(
@@ -1122,7 +1107,7 @@ class MetaversePluginHost implements MetaversePluginBridge {
         checkActive();
         if (accepted == true) _runtime?.invalidateCards();
         return accepted;
-      case 'crypto.pkce':
+      case PluginMethod.cryptoPkce:
         final random = Random.secure();
         final verifier = base64Url
             .encode(List.generate(32, (_) => random.nextInt(256)))
@@ -1134,19 +1119,19 @@ class MetaversePluginHost implements MetaversePluginBridge {
               .replaceAll('=', ''),
           'method': 'S256',
         };
-      case 'crypto.uuid':
+      case PluginMethod.cryptoUuid:
         return const Uuid().v4();
-      case 'crypto.sha256':
+      case PluginMethod.cryptoSha256:
         final input = params['text'];
         if (input is! String || utf8.encode(input).length > 1024 * 1024) {
           throw const MetaversePluginCallException('hash_input_invalid');
         }
         return sha256.convert(utf8.encode(input)).toString();
-      case 'host.features':
+      case PluginMethod.hostFeatures:
         return PluginFeatures.supported.toList();
-      case 'host.environment': return _delegate.environment();
-      case 'preferences.get': return _store.preferences(manifest);
-      case 'dialogs.confirm':
+      case PluginMethod.hostEnvironment: return _delegate.environment();
+      case PluginMethod.preferencesGet: return _store.preferences(manifest);
+      case PluginMethod.dialogsConfirm:
         for (final key in ['title', 'message', 'confirmLabel']) {
           if (params[key] is! String || (params[key] as String).isEmpty || (params[key] as String).length > 4096) {
             throw const MetaversePluginCallException('confirmation_invalid');
@@ -1161,7 +1146,7 @@ class MetaversePluginHost implements MetaversePluginBridge {
           }
         }
         return _userInitiatedUi((context) => _delegate.confirm(context, params), renewOnAcceptance: true);
-      case 'connect.authorize':
+      case PluginMethod.connectAuthorize:
         _requirePermission(MetaversePluginPermission.serviceAccount);
         final raw = params['url'];
         final uri = raw is String && raw.length <= 16384
@@ -1173,7 +1158,7 @@ class MetaversePluginHost implements MetaversePluginBridge {
         return _userInitiatedUi(
           (context) => _delegate.authorizeConnect(context, uri),
         );
-      case 'payments.request':
+      case PluginMethod.paymentsRequest:
         _requirePermission(MetaversePluginPermission.payments);
         final provider = manifest.capabilities.payments
             .where((value) => value.name == params['provider'])
@@ -1203,12 +1188,12 @@ class MetaversePluginHost implements MetaversePluginBridge {
           ),
         );
 
-      case 'auth.status':
+      case PluginMethod.authStatus:
         final authorized = manifest.auth.required && !blockedPermissions.contains(MetaversePluginPermission.serviceAccount) &&
             ((await _store.readToken(id))?.isNotEmpty ?? false);
         checkActive();
         return {'required': manifest.auth.required, 'authorized': authorized};
-      case 'auth.request':
+      case PluginMethod.authRequest:
         _requirePermission(MetaversePluginPermission.serviceAccount);
         if (!manifest.auth.required) {
           throw const MetaversePluginCallException('清单未声明授权方式');
@@ -1216,12 +1201,12 @@ class MetaversePluginHost implements MetaversePluginBridge {
         return _userInitiatedUi(
           (context) => _delegate.requestAuth(context, manifest),
         );
-      case 'auth.signOut':
+      case PluginMethod.authSignOut:
         _invalidateFiles();
         await _store.deleteToken(id);
         return null;
 
-      case 'user.get':
+      case PluginMethod.userGet:
         if (!manifest.identity) {
           throw const MetaversePluginCallException(
             '清单未声明 permissions.identity',
@@ -1234,7 +1219,7 @@ class MetaversePluginHost implements MetaversePluginBridge {
           if (manifest.apiVersion >= 2) 'id': _delegate.currentAccountId(),
         };
 
-      case 'navigation.prepare':
+      case PluginMethod.navigationPrepare:
         final page = params['page'];
         final surface = _activatedSurface;
         final activated = _activatedAt;
@@ -1258,7 +1243,7 @@ class MetaversePluginHost implements MetaversePluginBridge {
         );
         return token;
 
-      case 'navigate':
+      case PluginMethod.navigate:
         final page = params['page'];
         if (page is! String || manifest.page(page) == null) {
           throw MetaversePluginCallException('页面 $page 未在清单中声明');
@@ -1302,8 +1287,8 @@ class MetaversePluginHost implements MetaversePluginBridge {
         });
         return null;
 
-      case 'session.login':
-      case 'session.open':
+      case PluginMethod.sessionLogin:
+      case PluginMethod.sessionOpen:
         _requirePermission(MetaversePluginPermission.serviceAccount);
         final path = params['path'];
         final target = method == 'session.login'
@@ -1319,8 +1304,8 @@ class MetaversePluginHost implements MetaversePluginBridge {
         );
         return null;
 
-      case 'openUrl':
-      case 'browser.open':
+      case PluginMethod.openUrl:
+      case PluginMethod.browserOpen:
         final rawUrl = params['url'];
         final url = rawUrl is String ? Uri.tryParse(rawUrl) : null;
         if (url == null ||
@@ -1341,7 +1326,7 @@ class MetaversePluginHost implements MetaversePluginBridge {
         );
         return null;
 
-      case 'toast':
+      case PluginMethod.toast:
         // 需要有可见界面，且限速：后台插件不能刷提示。
         if (_runtime?.surfaces.any(
               (s) => s.foreground && _surfaceContexts[s]?.mounted == true,
@@ -1362,7 +1347,6 @@ class MetaversePluginHost implements MetaversePluginBridge {
         );
         return null;
     }
-    throw MetaversePluginCallException('未知的调用 $method');
   }
 
   String _storageKey(Map<String, Object?> params) {
