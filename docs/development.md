@@ -110,7 +110,7 @@ mise l10n -- --force
 - `mise test` 会自动执行测试所需的 `pub get + 增量 l10n`
 - `mise release` / `mise prerelease` 会在真正写入版本号和打 tag 前自动执行发版前检查
 - `mise r sync` 不是 hook，而是手动的显式预热命令；日常直接 `mise dev` / `mise build` 即可
-- 插件界面的 rfw 核心组件包含动态图标解码，统一入口对 profile/release 默认传入 `--no-tree-shake-icons`。直接调用 `flutter build` 时需要自行传入该选项，命令行显式指定的裁剪选项会保留。
+- 插件界面的 rfw 核心组件包含动态图标解码，统一入口仅对 `flutter build` 的 profile/release 默认传入 `--no-tree-shake-icons`。直接调用 `flutter build` 时需要自行传入该选项，命令行显式指定的裁剪选项会保留。`flutter run` / `drive` 不接受该选项，也不启用图标裁剪。
 
 ## 国际化工作流
 
