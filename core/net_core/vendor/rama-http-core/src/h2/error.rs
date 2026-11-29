@@ -22,10 +22,18 @@ pub struct Error {
     kind: Kind,
 }
 
+/// 连接最近收到的 GOAWAY，不保存可能含敏感信息的 debug data。
+#[derive(Debug, Clone, Copy, rama_core::extensions::Extension)]
+pub struct PeerGoAway {
+    /// 对端最后处理的流号。
+    pub last_stream_id: u32,
+    /// 对端发送的关闭原因。
+    pub reason: Reason,
+}
+
 #[derive(Debug)]
 enum Kind {
     /// A RST_STREAM frame was received or sent.
-    #[expect(dead_code)]
     Reset(StreamId, Reason, Initiator),
 
     /// A GO_AWAY frame was received or sent.
@@ -106,6 +114,14 @@ impl Error {
     /// Returns true if the error is from a `RST_STREAM`.
     pub fn is_reset(&self) -> bool {
         matches!(self.kind, Kind::Reset(..))
+    }
+
+    /// RST_STREAM 对应的流号，其他错误没有流号。
+    pub fn stream_id(&self) -> Option<u32> {
+        match self.kind {
+            Kind::Reset(id, _, _) => Some(id.into()),
+            _ => None,
+        }
     }
 
     /// Returns true if the error was received in a frame from the remote.

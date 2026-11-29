@@ -14,6 +14,7 @@ import 'package:fluxdo/services/local_notification_service.dart'
 import 'package:fluxdo/utils/fluxdo_render_callbacks.dart';
 import 'package:fluxdo/utils/platform_utils.dart';
 import 'package:fluxdo_render/fluxdo_render.dart';
+import 'package:fluxdo_render/src/render/cached_paragraph_text.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 
 class _UserCardService extends Fake implements DiscourseService {
@@ -41,13 +42,76 @@ Future<void> _prewarmPost(WidgetTester tester, List<BlockNode> nodes) async {
     ctx: ParagraphWarmupProbe.snapshot()!,
     context: tester.element(find.byType(FluxdoRender)),
     totalImagesInPost: 0,
-    mentionTapHandler: FluxdoRenderCallbacks.handlePrewarmedMentionTap,
     budgetMicros: const Duration(seconds: 1).inMicroseconds,
   );
   expect(next, -1);
 }
 
 void main() {
+  testWidgets('预热正文同时显示在两个分栏时，链接只压入点击所在栈', (tester) async {
+    final container = ProviderContainer();
+    addTearDown(container.dispose);
+    container.read(selectedTopicProvider.notifier).select(topicId: 1);
+    container.read(selectedMessageProvider.notifier).select(topicId: 2);
+    final nodes = ParagraphParser().parse(
+      '<p><a href="https://linux.do/t/topic/42/7">打开站内链接</a></p>',
+    );
+    final callbacks = FluxdoRenderCallbacks.generic(
+      heroTagNamespace: 'parallel_cached_link_test',
+    );
+    await _prewarmPost(tester, nodes);
+    await tester.pumpWidget(
+      UncontrolledProviderScope(
+        container: container,
+        child: MaterialApp(
+          home: Scaffold(
+            body: Row(
+              children: [
+                for (final provider in [
+                  selectedTopicProvider,
+                  selectedMessageProvider,
+                ])
+                  SizedBox(
+                    width: 300,
+                    child: EmbeddedStackScope(
+                      stackProvider: provider,
+                      child: callbacks.render(
+                        cookedHtml: '',
+                        parsedNodes: nodes,
+                      ),
+                    ),
+                  ),
+              ],
+            ),
+          ),
+        ),
+      ),
+    );
+    final paragraphs = tester.renderObjectList<RenderCachedParagraph>(
+      find.byType(CachedParagraphText),
+    ).toList();
+    expect(paragraphs, hasLength(2));
+    for (var i = 0; i < paragraphs.length; i++) {
+      final paragraph = paragraphs[i];
+      final box = paragraph.getBoxesForSelection(
+        const TextSelection(baseOffset: 0, extentOffset: 1),
+      ).single;
+      await tester.tapAt(
+        paragraph.localToGlobal(box.toRect().center),
+        kind: PointerDeviceKind.mouse,
+      );
+      await tester.pumpAndSettle();
+      final topic = container.read(selectedTopicProvider);
+      final message = container.read(selectedMessageProvider);
+      expect(topic.stack, hasLength(2));
+      expect(topic.topicId, 42);
+      expect(topic.scrollToPostNumber, 7);
+      expect(message.stack, hasLength(i == 0 ? 1 : 2));
+      expect(message.topicId, i == 0 ? 2 : 42);
+      if (i == 1) expect(message.scrollToPostNumber, 7);
+    }
+  });
+
   testWidgets('正文站内链接压入当前平行视界栈', (tester) async {
     final container = ProviderContainer();
     addTearDown(container.dispose);
@@ -185,7 +249,13 @@ void main() {
           ),
         ),
       );
-      if (desktop) expect(FlattenCache.misses, missesBeforeMount);
+      if (desktop) {
+        expect(
+          FlattenCache.misses,
+          greaterThan(missesBeforeMount),
+          reason: '提及使用当前宿主重新构建，不复用预热时的默认回调',
+        );
+      }
 
       final range = find.textRange.ofSubstring('@Alice').evaluate().single;
       final box = range.renderObject

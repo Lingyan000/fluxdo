@@ -4,6 +4,7 @@ import 'dart:async';
 
 import 'package:app_links/app_links.dart';
 import 'package:material_ui/material_ui.dart';
+import 'package:flutter_riverpod/flutter_riverpod.dart';
 
 import '../pages/topic_detail_page/topic_detail_page.dart';
 import '../pages/user_profile_page.dart';
@@ -16,7 +17,8 @@ import '../constants.dart';
 import '../modules/mini_apps/mini_app_navigation.dart';
 import '../modules/metaverse/plugin/metaverse_plugin_file_service.dart';
 import '../utils/discourse_url_parser.dart';
-import 'discourse/discourse_service.dart';
+import '../providers/core_providers.dart';
+import '../widgets/common/loading_dialog.dart';
 import 'user_api_key_login_flow.dart';
 import 'user_api_key_service.dart';
 
@@ -281,8 +283,15 @@ class DeepLinkService {
   Future<void> _handleTopicBySlug(BuildContext context, String slug) async {
     try {
       debugPrint('DeepLinkService: 通过 slug 获取话题: $slug');
-      final service = DiscourseService();
-      final detail = await service.getTopicDetailBySlug(slug);
+      final service = ProviderScope.containerOf(
+        context,
+        listen: false,
+      ).read(discourseServiceProvider);
+      final detail = await LoadingDialog.run(
+        context,
+        () => service.getTopicDetailBySlug(slug),
+      );
+      if (detail == null) return;
 
       if (context.mounted) {
         Navigator.of(context).push(

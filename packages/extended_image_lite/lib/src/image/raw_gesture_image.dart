@@ -117,10 +117,12 @@ class RenderRawGestureImage extends RenderBox {
     }
     if (attached) {
       _controller.removeListener(markNeedsPaint);
+      _controller.detachImageRectResolver(_imageRectIn);
     }
     _controller = value;
     if (attached) {
       _controller.addListener(markNeedsPaint);
+      _controller.attachImageRectResolver(_imageRectIn);
     }
     markNeedsPaint();
   }
@@ -201,12 +203,14 @@ class RenderRawGestureImage extends RenderBox {
   void attach(covariant PipelineOwner owner) {
     super.attach(owner);
     _controller.addListener(markNeedsPaint);
+    _controller.attachImageRectResolver(_imageRectIn);
     _opacity?.addListener(markNeedsPaint);
   }
 
   @override
   void detach() {
     _controller.removeListener(markNeedsPaint);
+    _controller.detachImageRectResolver(_imageRectIn);
     _opacity?.removeListener(markNeedsPaint);
     super.detach();
   }
@@ -222,8 +226,42 @@ class RenderRawGestureImage extends RenderBox {
     size = constraints.biggest;
   }
 
+  Offset _paintOffset = Offset.zero;
+
+  Rect? _imageRectIn(RenderBox target) {
+    final image = _image;
+    if (!attached ||
+        !hasSize ||
+        size.isEmpty ||
+        !target.attached ||
+        image == null ||
+        (_opacity?.value ?? 1.0) <= 0) {
+      return null;
+    }
+
+    // 手势状态中的矩形属于最近一次绘制的画布，先恢复同一坐标系计算，
+    // 再用渲染树变换映射到覆盖层，不能仅减去 layoutRect 的起点。
+    final details = _controller.details;
+    final slideOffset = details?.slidePageOffset ?? Offset.zero;
+    final layout = (_paintOffset & size).shift(-slideOffset);
+    final fitted = applyBoxFit(
+      _fit ?? BoxFit.scaleDown,
+      Size(image.width.toDouble(), image.height.toDouble()) / _scale,
+      size,
+    );
+    var rect = _alignment.inscribe(fitted.destination, layout);
+    if (details != null) {
+      // 查询不能修改控制器，且要使用当前手势，避免缩放时落后绘制一帧。
+      rect = details.copy().calculateFinalDestinationRect(layout, rect);
+    }
+    rect = rect.shift(slideOffset - _paintOffset);
+    final transformed = MatrixUtils.transformRect(getTransformTo(target), rect);
+    return transformed.isFinite && !transformed.isEmpty ? transformed : null;
+  }
+
   @override
   void paint(PaintingContext context, Offset offset) {
+    _paintOffset = offset;
     final ui.Image? image = _image;
     if (image == null) {
       return;

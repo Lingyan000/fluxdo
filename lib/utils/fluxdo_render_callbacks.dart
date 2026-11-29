@@ -1,6 +1,7 @@
 import 'package:common_ui/common_ui.dart';
 import 'dart:async';
 import 'dart:convert';
+import '../widgets/media_player/live_photo.dart';
 
 import 'package:archive/archive.dart' show ZLibEncoder;
 import 'package:flutter/foundation.dart' show kIsWeb;
@@ -347,16 +348,6 @@ class FluxdoRenderCallbacks {
     return RepaintBoundary(child: image);
   };
 
-  /// 预热缓存会保留点击回调。等段落挂载后，再交给当前正文处理提及。
-  static void handlePrewarmedMentionTap(
-    BuildContext context,
-    String username,
-    String href,
-  ) {
-    final render = context.findAncestorWidgetOfExactType<FluxdoRender>();
-    render?.mentionTapHandler?.call(context, username, href);
-  }
-
   static MentionTapHandler _mentionTapHandler({
     int? topicId,
     int? postNumber,
@@ -479,6 +470,15 @@ class FluxdoRenderCallbacks {
   static VideoBuilder get _videoBuilder => (ctx, node) {
     final rawSrc = node.src;
     if (rawSrc.isEmpty) return null; // 让子包出占位卡
+    if (node.livePhoto && node.poster?.isNotEmpty == true) {
+      return LivePhoto(
+        key: ValueKey('live:${node.poster}:$rawSrc'),
+        poster: node.poster!,
+        motion: rawSrc,
+        width: node.width,
+        height: node.height,
+      );
+    }
     // poster 只接受能解析成绝对 http(s) 的:手写 <video poster="cover.jpg">
     // 的相对路径解析不出来(resolveUrlWithCdn 原样返回),upload:// 缓存
     // miss 也拿不到真实地址 —— 这类喂给 Image 必失败,而 poster 的 Image

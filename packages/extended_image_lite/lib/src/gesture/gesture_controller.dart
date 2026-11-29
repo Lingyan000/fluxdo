@@ -2,6 +2,9 @@ import 'package:flutter/widgets.dart';
 
 import 'utils.dart';
 
+/// 将图片当前绘制范围转换到指定覆盖层的局部坐标。
+typedef ImageRectResolver = Rect? Function(RenderBox target);
+
 /// 双击缩放动画的驱动目标。
 ///
 /// 动画本体由手势层持有并驱动(与其他动画同受指针打断管理,避免
@@ -68,6 +71,27 @@ class ImageGestureController extends ChangeNotifier {
     _details = value;
     _config.gestureDetailsIsChanged?.call(value);
     notifyListeners();
+  }
+
+  final List<ImageRectResolver> _imageRectResolvers = [];
+
+  /// 图片绘制节点挂载时注册，支持缩略图与原图交接时同时存在多个节点。
+  void attachImageRectResolver(ImageRectResolver resolver) {
+    _imageRectResolvers.add(resolver);
+  }
+
+  /// 图片绘制节点卸载或更换控制器时解除注册。
+  void detachImageRectResolver(ImageRectResolver resolver) {
+    _imageRectResolvers.remove(resolver);
+  }
+
+  /// 优先使用最上层可见图片，包含画廊滚动和下滑关闭的祖先变换。
+  Rect? imageRectIn(RenderBox target) {
+    for (final resolver in _imageRectResolvers.reversed) {
+      final rect = resolver(target);
+      if (rect != null) return rect;
+    }
+    return null;
   }
 
   Offset _slideOffset = Offset.zero;

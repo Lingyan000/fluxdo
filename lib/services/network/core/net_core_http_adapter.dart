@@ -10,6 +10,7 @@ import 'package:fluxdo_plugin_runtime/fluxdo_plugin_runtime.dart';
 import '../../network_logger.dart';
 import '../../log/log_policy.dart';
 import 'net_core_bindings.dart';
+import 'net_core_transport_error.dart';
 import '../cookie/csrf_session_trace.dart';
 import '../flux_request_spec.dart';
 import 'network_health_monitor.dart';
@@ -339,6 +340,8 @@ class _PendingRequest {
       options.uri,
       traceId: options.extra['traceId']?.toString(),
       requestId: options.extra['coreRequestId'] as int?,
+      requestTag: options.spec.requestTag,
+      isSilent: options.spec.isSilent,
     );
     // 订阅、暂停、恢复转给核心；异步回调在途的数据另由 Rust 字节预算约束。
     _body = StreamController<Uint8List>(
@@ -399,6 +402,8 @@ class _PendingRequest {
       protocol: decoded['http_version'] as String?,
       connectMs: decoded['connect_ms'] as int?,
       ttfbMs: decoded['ttfb_ms'] as int?,
+      connectionId: decoded['connection_id'] as int?,
+      reused: decoded['reused'] as bool?,
     );
     if ((decoded['status'] as int) >= 400) stopUpload();
     final trace = options.extra[CsrfSessionTrace.extraKey];
@@ -437,6 +442,7 @@ class _PendingRequest {
 
   void onData(Uint8List chunk) {
     if (isDone || _body.isClosed) return;
+    NetworkHealthMonitor.instance.received(observation, chunk.length);
     _body.add(chunk);
   }
 
@@ -457,7 +463,12 @@ class _PendingRequest {
     if (error.type != DioExceptionType.cancel &&
         !(options.spec.isSilent &&
             error.type == DioExceptionType.receiveTimeout)) {
-      NetworkHealthMonitor.instance.failed(observation, kind: error.type.name);
+      NetworkHealthMonitor.instance.failed(
+        observation,
+        kind: error.type.name,
+        coreErrorKind: observation.coreErrorKind,
+        error: error.error?.toString() ?? error.message,
+      );
     }
     if (!_head.isCompleted) {
       _head.completeError(error);
@@ -474,42 +485,16 @@ class _PendingRequest {
 
   /// 核心的错误分类 → dio 异常类型，不靠解析错误文本。
   DioException _toDioException(String json) {
-    String kind = 'unknown';
-    String message = json;
+    var details = NetCoreTransportError(kind: 'unknown', message: json);
     try {
       final decoded = jsonDecode(json) as Map<String, dynamic>;
-      kind = decoded['kind'] as String? ?? kind;
-      message = decoded['message'] as String? ?? message;
+      details = NetCoreTransportError.fromJson(decoded);
     } catch (_) {
       // 载荷不是预期 JSON 时按未知错误处理，保留原文便于排查
     }
-    return switch (kind) {
-      'timeout' => DioException.connectionTimeout(
-        timeout: options.connectTimeout ?? Duration.zero,
-        requestOptions: options,
-        error: message,
-      ),
-      'send_timeout' => DioException.sendTimeout(
-        timeout: options.sendTimeout ?? Duration.zero,
-        requestOptions: options,
-      ),
-      'receive_timeout' => DioException.receiveTimeout(
-        timeout: options.receiveTimeout ?? Duration.zero,
-        requestOptions: options,
-        error: message,
-      ),
-      'cancelled' => DioException.requestCancelled(
-        requestOptions: options,
-        reason: message,
-      ),
-      'certificate' => DioException.badCertificate(
-        requestOptions: options,
-        error: message,
-      ),
-      _ => DioException.connectionError(
-        requestOptions: options,
-        reason: message,
-      ),
-    };
+    observation
+      ..coreErrorKind = details.kind
+      ..transportError = details;
+    return details.toDioException(options);
   }
 }

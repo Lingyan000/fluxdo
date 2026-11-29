@@ -179,6 +179,20 @@ void main() {
     );
     expect(result.isOk, false);
   });
+  test('Live 兼容转换在未超限时仍输出 H264，允许比源文件大', () async {
+    final transcoder = FakeTranscoder()..sizes = [35000];
+    final result = await compressMediaToFit(
+      transcoder,
+      input.path,
+      isAudio: false,
+      outputDir: dir.path,
+      maxBytes: 40000,
+      forceTranscode: true,
+    );
+    expect(result.isOk, true);
+    expect(result.path, isNot(input.path));
+    expect(transcoder.specs.single.videoCodec, 'h264');
+  });
   test('语音和普通音频使用不同参数', () async {
     for (final voice in [true, false]) {
       final transcoder = FakeTranscoder()..sizes = [8000];

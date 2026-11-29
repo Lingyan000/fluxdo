@@ -67,12 +67,13 @@ class TopicScrollState {
 
 typedef PostSegmentRange = ({int firstScrollIndex, int lastScrollIndex});
 
-/// 一次远端选楼。即使两次选中同一楼，也只接收当前请求的结果。
+/// 一次远端选楼。按楼层号加载时，目标 ID 和流索引尚未知。
+/// 即使两次选中同一楼，也只接收当前请求的结果。
 class TopicProgressLoad {
-  TopicProgressLoad(this.postId, this.streamIndex);
+  TopicProgressLoad({this.postId, this.streamIndex});
 
-  final int postId;
-  final int streamIndex;
+  final int? postId;
+  final int? streamIndex;
   bool _awaitingLayout = false;
 }
 
@@ -327,9 +328,13 @@ class TopicDetailController extends ChangeNotifier {
       return false;
     }
 
+    if (notification is ScrollStartNotification &&
+        notification.dragDetails != null) {
+      _handleUserScroll();
+    }
     if (notification is ScrollUpdateNotification &&
         notification.dragDetails != null) {
-      onUserScroll?.call();
+      _handleUserScroll();
       _handleBottomBarScrollDelta(notification.scrollDelta ?? 0);
     }
 
@@ -342,8 +347,17 @@ class TopicDetailController extends ChangeNotifier {
 
   /// 处理桌面端鼠标滚轮/触控板滚动，避免依赖 dragDetails。
   void handlePointerScroll(double delta) {
-    if (delta != 0) onUserScroll?.call();
+    if (delta != 0) _handleUserScroll();
     _handleBottomBarScrollDelta(delta);
+  }
+
+  void _handleUserScroll() {
+    if (hasPendingPostScroll) {
+      _cancelPostScroll();
+      // 用户接管后，调用方不能把取消误作映射未就绪而重新定位。
+      selectKeyboardPostNumber(null);
+    }
+    onUserScroll?.call();
   }
 
   /// 主动跳转记录了返回锚点时展开底栏，让用户知道已记住来源；后续下滑会照常自动收起。
@@ -417,7 +431,7 @@ class TopicDetailController extends ChangeNotifier {
   }
 
   /// 按楼层号定位到已显示数据中的帖子，允许目标尚未物化。
-  /// 返回 false 时调用方需先应用新的数据窗口。
+  /// 到达目标或自然边界时返回 true；目标不可用或定位中断时返回 false。
   Future<bool> scrollToPost(
     int postNumber,
     List<Post> posts, {
@@ -497,8 +511,23 @@ class TopicDetailController extends ChangeNotifier {
       await done;
       if (!identical(_pendingPostScroll, request)) return false;
       if (identical(done, request.done)) {
+        // 底层取消也会完成 Future，成功必须由实际落点确认。
+        final index = request.scrollIndex;
+        final reveal = index == null
+            ? null
+            : scrollController.topAlignOffsetForScrollIndex(index);
+        var reached = false;
+        if (reveal != null) {
+          final position = scrollController.position;
+          // 窗口末尾不足一屏时接受自然边界，不补空白或等待分页。
+          final target = (reveal - request.offset).clamp(
+            position.minScrollExtent,
+            position.maxScrollExtent,
+          );
+          reached = (target - position.pixels).abs() <= 0.5;
+        }
         _setPendingPostScroll(null);
-        return request.scrollIndex != null;
+        return reached;
       }
     }
     return false;
@@ -800,8 +829,8 @@ class TopicDetailController extends ChangeNotifier {
     }
   }
 
-  TopicProgressLoad beginProgressLoad(int postId, int streamIndex) {
-    final load = TopicProgressLoad(postId, streamIndex);
+  TopicProgressLoad beginProgressLoad({int? postId, int? streamIndex}) {
+    final load = TopicProgressLoad(postId: postId, streamIndex: streamIndex);
     progressLoad.value = load;
     _syncReadingProgress();
     return load;

@@ -1097,11 +1097,16 @@ impl Inner {
 
         let last_stream_id = frame.last_stream_id();
 
+        actions.send.recv_go_away(last_stream_id)?;
+
+        // 先保存关闭原因，再发布健康状态；发送通道关闭时仍可查到原始 GOAWAY。
+        self.extensions.insert(crate::h2::PeerGoAway {
+            last_stream_id: last_stream_id.into(),
+            reason: frame.reason(),
+        });
         self.extensions
             .get_ref_or_insert(ConnectionHealthWatcher::default)
             .mark_broken();
-
-        actions.send.recv_go_away(last_stream_id)?;
 
         let err = Error::remote_go_away(frame.debug_data().clone(), frame.reason());
 

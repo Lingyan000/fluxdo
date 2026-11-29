@@ -49,6 +49,7 @@ import 'services/toast_service.dart';
 import 'l10n/s.dart';
 
 import 'services/network/doh/network_settings_service.dart';
+import 'services/network/network_lifecycle_coordinator.dart';
 import 'services/network/proxy/proxy_settings_service.dart';
 import 'services/network/webview/webview_adapter_settings_service.dart';
 import 'services/eruda_settings_service.dart';
@@ -1032,7 +1033,7 @@ class _MainPageState extends ConsumerState<MainPage>
   DateTime? _lastTapTime;
   Timer? _pendingSingleTap;
   List<NavEntry> _lastResolvedEntries = const [];
-  Timer? _resumeDebounceTimer;
+  late final NetworkLifecycleCoordinator _networkLifecycle;
   final BackExitGuard _backExitGuard = BackExitGuard();
   bool _clipboardCheckInFlight = false;
 
@@ -1041,6 +1042,35 @@ class _MainPageState extends ConsumerState<MainPage>
   @override
   void initState() {
     super.initState();
+    _networkLifecycle = NetworkLifecycleCoordinator(
+      enterBackground: _enterBackground,
+      enableBackground: () async {
+        if (!mounted) return;
+        final user = ref.read(currentUserProvider).value;
+        if (user != null) {
+          await BackgroundNotificationService().enable(user.id);
+        }
+      },
+      disableBackground: BackgroundNotificationService().disable,
+      restoreNetwork: NetworkSettingsService.instance.ensureProxyAlive,
+      reloadSession: () async {
+        // iOS 后台 isolate 可能轮换 Cookie，恢复请求前先吸收磁盘上的新值。
+        if (Platform.isIOS) await CookieJarService().reloadPersistedCookies();
+      },
+      suspendPolling: MessageBusService().suspendForNetworkRecovery,
+      foregroundReady: _resumeFromBackground,
+      onError: (stage, error, stack) {
+        AppLogger.warning(
+          '网络生命周期恢复失败: $stage',
+          tag: 'NetworkLifecycle',
+          fields: {
+            'stage': stage,
+            'error': error.toString(),
+            'stackTrace': stack.toString(),
+          },
+        );
+      },
+    );
     WidgetsBinding.instance.addObserver(this);
     UserPresenceService().setForeground(true, countAsActivity: true);
     HardwareKeyboard.instance.addHandler(_handlePresenceKeyEvent);
@@ -1438,7 +1468,7 @@ class _MainPageState extends ConsumerState<MainPage>
     }
     HardwareKeyboard.instance.removeHandler(_handlePresenceKeyEvent);
     WidgetsBinding.instance.removeObserver(this);
-    _resumeDebounceTimer?.cancel();
+    _networkLifecycle.dispose();
     _pendingSingleTap?.cancel();
     _authErrorSub?.close();
     _authStateSub?.close();
@@ -1472,22 +1502,7 @@ class _MainPageState extends ConsumerState<MainPage>
       UserPresenceService().setForeground(false);
     }
 
-    if (state == AppLifecycleState.hidden) {
-      // hidden 比 paused 更早触发，在系统挂起 Dart isolate 之前启动前台服务
-      // 取消待执行的 resume 操作（防止配置变更等假 resume）
-      _resumeDebounceTimer?.cancel();
-      _resumeDebounceTimer = null;
-      _enterBackground();
-      BrowserTrustCoordinator.instance.pauseForBackground();
-    } else if (state == AppLifecycleState.resumed) {
-      // 延迟执行，避免系统配置变更（主题切换等）触发的假 resume
-      _resumeDebounceTimer?.cancel();
-      _resumeDebounceTimer = Timer(const Duration(milliseconds: 500), () {
-        if (!mounted) return;
-        _resumeDebounceTimer = null;
-        unawaited(_resumeFromBackground());
-      });
-    }
+    _networkLifecycle.didChangeAppLifecycleState(state);
   }
 
   @override
@@ -1510,28 +1525,14 @@ class _MainPageState extends ConsumerState<MainPage>
     debugPrint('[MainPage] 内存压力:已清理解析/flatten 缓存');
   }
 
-  Future<void> _resumeFromBackground() async {
-    // App 回到前台 — 停止后台保活 + 恢复所有频道 + 刷新通知。
-    try {
-      await BackgroundNotificationService().disable();
-      MessageBusService().exitBackgroundMode();
-      if (Platform.isIOS) {
-        // iOS 后台轮询任务在独立 isolate 写 cookie 文件，回前台时重载
-        // 磁盘值，避免主 isolate 用旧缓存覆盖后台轮换的 token
-        CookieJarService().reloadPersistedCookies();
-      }
-      if (!mounted) return;
-      ref.invalidate(notificationListProvider);
-      // 检查 DOH 代理是否在后台期间失效，若失效则自动重启
-      NetworkSettingsService.instance.ensureProxyAlive();
-      // 回到前台时主动检查连通性（等同 Discourse 的 visibilitychange）
-      unawaited(ConnectivityService().check());
-      unawaited(_checkClipboardTopicLink());
-    } catch (e) {
-      debugPrint('[MainPage] 恢复前台失败: $e');
-    } finally {
-      BrowserTrustCoordinator.instance.resumeFromBackground(reason: 'resume');
-    }
+  void _resumeFromBackground() {
+    if (!mounted) return;
+    // 等连接池、系统代理和 Cookie 的恢复步骤结束，再恢复信任维护和前台请求。
+    BrowserTrustCoordinator.instance.resumeFromBackground(reason: 'resume');
+    MessageBusService().exitBackgroundMode();
+    ref.invalidate(notificationListProvider);
+    unawaited(ConnectivityService().check());
+    unawaited(_checkClipboardTopicLink());
   }
 
   bool _handlePresenceKeyEvent(KeyEvent event) {
@@ -1594,8 +1595,10 @@ class _MainPageState extends ConsumerState<MainPage>
     }
   }
 
-  /// App 进入后台：先启动前台服务保活，再切换到只轮询通知频道
-  Future<void> _enterBackground() async {
+  /// 立即登记后台模式；保活服务的异步交接由网络生命周期协调器串行执行。
+  void _enterBackground() {
+    MessageBusService().enterBackgroundMode();
+    BrowserTrustCoordinator.instance.pauseForBackground();
     // 清后台图片内存缓存按平台分派:
     // - 桌面端跳过——最小化即触发本回调,一次性并发销毁大量 GPU 贴图
     //   (SkImage_Ganesh/GrTextureProxy)疑撞 Skia disposal 问题
@@ -1612,19 +1615,6 @@ class _MainPageState extends ConsumerState<MainPage>
     // 诊断快照落盘:进程随后被杀时环形缓冲现场不再全丢(监控未启用
     // 或无记录时内部直接返回;静默失败,不干扰退后台路径)
     unawaited(FrameJankMonitor.persistSnapshot());
-
-    try {
-      final user = ref.read(currentUserProvider).value;
-      if (user != null) {
-        // 先启动前台服务，确保进程不被杀死
-        await BackgroundNotificationService().enable(user.id);
-      }
-      // 服务就绪后再切换轮询模式
-      MessageBusService().enterBackgroundMode();
-    } catch (e) {
-      // 自签名应用可能不支持 BGTaskScheduler，静默忽略
-      debugPrint('[MainPage] 进入后台失败: $e');
-    }
   }
 
   Future<void> _handleAuthError(String message) async {

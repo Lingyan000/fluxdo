@@ -173,10 +173,13 @@ fn transfer_payload(payload: Vec<u8>, permit: Option<OwnedSemaphorePermit>) -> (
 }
 
 fn emit_error(events: &RequestEvents, error: &NetError) {
-    let payload = serde_json::json!({
+    let mut payload = serde_json::json!({
         "kind": error.kind(),
-        "message": error.to_string(),
+        "message": error.diagnostic_message(),
     });
+    if let Some(details) = error.transport() {
+        payload["transport"] = serde_json::json!(details);
+    }
     emit(events, EventKind::Error, payload.to_string().into_bytes());
 }
 
@@ -801,9 +804,10 @@ fn start_request(meta_json: *const c_char, pinned: bool, proxy_resolves_host: bo
                         );
                     }
                     Err(error) => warn!(
-                        "Request #{id} {label} failed after {}ms [{}]: {error}",
+                        "Request #{id} {label} failed after {}ms [{}]: {}",
                         started.elapsed().as_millis(),
-                        error.kind()
+                        error.kind(),
+                        error.diagnostic_message()
                     ),
                 }
                 if let Err(error) = outcome {
@@ -897,10 +901,7 @@ async fn run_request(
     } else {
         exchange.await
     }
-    .map_err(|e| match e.downcast::<NetError>() {
-        Ok(error) => *error,
-        Err(other) => NetError::Proxy(other.to_string()),
-    })?;
+    .map_err(NetError::response_head)?;
 
     let info = response.extensions().get_ref::<ExchangeInfo>().cloned();
     let ttfb = started.elapsed();
@@ -960,15 +961,31 @@ async fn run_request(
         serde_json::to_vec(&head).map_err(|e| NetError::Parse(e.to_string()))?,
     );
 
-    let mut stream = response.into_body().into_data_stream();
-    let body_error = |e: rama::error::BoxError| NetError::Io(std::io::Error::other(e.to_string()));
+    stream_response_body(
+        events,
+        response.into_body().into_data_stream(),
+        &mut paused,
+        receive_timeout,
+    )
+    .await
+}
+
+async fn stream_response_body<S>(
+    events: &RequestEvents,
+    mut stream: S,
+    paused: &mut watch::Receiver<bool>,
+    receive_timeout: Option<Duration>,
+) -> Result<(), NetError>
+where
+    S: rama::futures::Stream<Item = Result<bytes::Bytes, rama::error::BoxError>> + Unpin,
+{
     let budget = Arc::new(Semaphore::new(MAX_PENDING_RESPONSE_BYTES));
     let mut remainder = bytes::Bytes::new();
     let mut finished = false;
     while !finished || !remainder.is_empty() {
-        wait_until_resumed(&mut paused).await?;
+        wait_until_resumed(paused).await?;
         if remainder.is_empty() {
-            let next = next_response_chunk(&mut stream, &mut paused, receive_timeout).await?;
+            let next = next_response_chunk(&mut stream, paused, receive_timeout).await?;
             let Some(chunk) = next else {
                 break;
             };
@@ -977,12 +994,18 @@ async fn run_request(
         // 已经到手的后续块并成一次回调：HTTP/2 数据帧多在 16KB 以内，
         // 逐帧回调会让一张大图拆成几十次跨线程投递
         let mut payload = Vec::new();
+        let mut pending_error = None;
         append_response_chunk(&mut payload, &mut remainder);
         while payload.len() < MAX_EVENT_PAYLOAD {
             match stream.next().now_or_never() {
-                Some(Some(more)) => {
-                    remainder = more.map_err(body_error)?;
+                Some(Some(Ok(more))) => {
+                    remainder = more;
                     append_response_chunk(&mut payload, &mut remainder);
+                }
+                Some(Some(Err(error))) => {
+                    // 先交付已读到的数据，再报告失败；长轮询可能已包含完整消息。
+                    pending_error = Some(NetError::response_body(error));
+                    break;
                 }
                 Some(None) => {
                     finished = true;
@@ -991,18 +1014,20 @@ async fn run_request(
                 None => break,
             }
         }
-        if payload.is_empty() {
-            continue;
+        if !payload.is_empty() {
+            // 字节预算覆盖异步回调尚未执行的窗口；小块至少占 4 KiB，限制回调数量。
+            // 等宿主归还缓冲/恢复读取均不计接收超时，外层 cancellation 仍可中断。
+            let permit = budget
+                .clone()
+                .acquire_many_owned(payload.len().max(4096) as u32)
+                .await
+                .map_err(|_| NetError::Cancelled)?;
+            wait_until_resumed(paused).await?;
+            emit_with_permit(events, EventKind::Data, payload, Some(permit));
         }
-        // 字节预算覆盖异步回调尚未执行的窗口；小块至少占 4 KiB，限制回调数量。
-        // 等宿主归还缓冲/恢复读取均不计接收超时，外层 cancellation 仍可中断。
-        let permit = budget
-            .clone()
-            .acquire_many_owned(payload.len().max(4096) as u32)
-            .await
-            .map_err(|_| NetError::Cancelled)?;
-        wait_until_resumed(&mut paused).await?;
-        emit_with_permit(events, EventKind::Data, payload, Some(permit));
+        if let Some(error) = pending_error {
+            return Err(error);
+        }
     }
     emit(events, EventKind::Done, Vec::new());
     Ok(())
@@ -1039,7 +1064,7 @@ where
                     None => Ok(stream.next().await),
                 }
             } => return next?.transpose()
-                .map_err(|e| NetError::Io(std::io::Error::other(e.to_string()))),
+                .map_err(NetError::response_body),
         }
     }
 }
@@ -1367,6 +1392,119 @@ mod tests {
         assert_eq!(payload.len(), MAX_EVENT_PAYLOAD);
         assert_eq!(payload.last(), Some(&2));
         assert_eq!(&chunk[..], &[3]);
+    }
+
+    #[tokio::test]
+    async fn response_body_delivers_buffered_data_before_error() {
+        let _host = crate::host_callback::TEST_HOST_LOCK.lock();
+        static RECEIVED: Mutex<Vec<(u8, Vec<u8>)>> = Mutex::new(Vec::new());
+        extern "C" fn capture(_: u64, kind: u8, ptr: *mut u8, len: usize) {
+            let bytes = if len == 0 {
+                Vec::new()
+            } else {
+                unsafe { std::slice::from_raw_parts(ptr, len).to_vec() }
+            };
+            RECEIVED.lock().push((kind, bytes));
+            unsafe { fluxdo_net_buffer_free(ptr, len) };
+        }
+        let events = RequestEvents::new(1, Some(Arc::new(HostCallback::with_value(capture))));
+        for chunks in [
+            vec![],
+            vec![Vec::new()],
+            vec![b"message\r\n|\r\n".to_vec(), b"next".to_vec()],
+            vec![vec![7; MAX_EVENT_PAYLOAD + 17], b"tail".to_vec()],
+        ] {
+            RECEIVED.lock().clear();
+            let expected = chunks.concat();
+            let stream = rama::futures::stream::iter(
+                chunks
+                    .into_iter()
+                    .map(|chunk| Ok(bytes::Bytes::from(chunk)))
+                    .chain([Err(rama::error::BoxError::from(std::io::Error::new(
+                        std::io::ErrorKind::ConnectionReset,
+                        "测试连接被重置",
+                    )))]),
+            );
+            let (_tx, mut paused) = watch::channel(false);
+            let error = stream_response_body(&events, stream, &mut paused, None)
+                .await
+                .unwrap_err();
+            emit_error(&events, &error);
+            let received = std::mem::take(&mut *RECEIVED.lock());
+            let (last, data) = received.split_last().unwrap();
+            assert_eq!(last.0, EventKind::Error as u8);
+            assert!(data.iter().all(|(kind, bytes)| {
+                *kind == EventKind::Data as u8 && bytes.len() <= MAX_EVENT_PAYLOAD
+            }));
+            let actual: Vec<_> = data
+                .iter()
+                .flat_map(|(_, bytes)| bytes.iter().copied())
+                .collect();
+            assert_eq!(
+                actual, expected,
+                "错误前的数据必须先交付，不能报告正常完成"
+            );
+            let payload: serde_json::Value = serde_json::from_slice(&last.1).unwrap();
+            assert_eq!(payload["kind"], "io");
+            assert!(
+                payload["message"]
+                    .as_str()
+                    .unwrap()
+                    .contains("测试连接被重置")
+            );
+        }
+    }
+
+    #[test]
+    fn transport_error_event_preserves_protocol_and_connection_details() {
+        use crate::error::{Http2Failure, Http2FailureKind, TransportError, TransportFailure};
+        let _host = crate::host_callback::TEST_HOST_LOCK.lock();
+        static RECEIVED: Mutex<Vec<u8>> = Mutex::new(Vec::new());
+        extern "C" fn capture(_: u64, kind: u8, ptr: *mut u8, len: usize) {
+            if kind == EventKind::Error as u8 && len > 0 {
+                *RECEIVED.lock() = unsafe { std::slice::from_raw_parts(ptr, len).to_vec() };
+            }
+            unsafe { fluxdo_net_buffer_free(ptr, len) };
+        }
+        RECEIVED.lock().clear();
+        let events = RequestEvents::new(1, Some(Arc::new(HostCallback::with_value(capture))));
+        let error = NetError::from(TransportError::new(
+            std::io::Error::from(std::io::ErrorKind::BrokenPipe).into(),
+            TransportFailure {
+                connection_id: 17,
+                http_version: "2.0",
+                reused: true,
+                connection_evicted: true,
+                http2: Some(Http2Failure {
+                    kind: Http2FailureKind::Goaway,
+                    reason_code: Some(rama_http_core::h2::Reason::ENHANCE_YOUR_CALM.into()),
+                    reason: Some("ENHANCE_YOUR_CALM".into()),
+                    initiator: Some("remote"),
+                    stream_id: None,
+                    last_stream_id: Some(5),
+                }),
+            },
+            "proxy",
+        ));
+        emit_error(&events, &error);
+        let payload: serde_json::Value = serde_json::from_slice(&RECEIVED.lock()).unwrap();
+        assert_eq!(payload["kind"], "h2_goaway");
+        assert!(!payload["message"].as_str().unwrap().is_empty());
+        assert_eq!(payload["transport"]["connection_id"], 17);
+        assert_eq!(payload["transport"]["http_version"], "2.0");
+        assert_eq!(payload["transport"]["reused"], true);
+        assert_eq!(payload["transport"]["connection_evicted"], true);
+        assert_eq!(payload["transport"]["http2"]["kind"], "goaway");
+        assert_eq!(payload["transport"]["http2"]["reason_code"], 11);
+        assert_eq!(payload["transport"]["http2"]["reason"], "ENHANCE_YOUR_CALM");
+        assert_eq!(payload["transport"]["http2"]["initiator"], "remote");
+        assert_eq!(payload["transport"]["http2"]["last_stream_id"], 5);
+        assert!(payload["transport"]["http2"].get("stream_id").is_none());
+
+        emit_error(&events, &NetError::Cancelled);
+        let legacy: serde_json::Value = serde_json::from_slice(&RECEIVED.lock()).unwrap();
+        assert_eq!(legacy["kind"], "cancelled");
+        assert!(legacy.get("transport").is_none());
     }
 
     #[tokio::test]

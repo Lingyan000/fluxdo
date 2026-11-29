@@ -610,6 +610,7 @@ impl Http3Upgrade {
             _h3_endpoint: Some(endpoint),
             tls_backend: "QUIC",
             id: NEXT_CONNECTION_ID.fetch_add(1, Ordering::Relaxed),
+            retired: std::sync::atomic::AtomicBool::new(false),
             service: established.conn,
             version: Version::HTTP_3,
             resumed,

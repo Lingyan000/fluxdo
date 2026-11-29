@@ -1,9 +1,398 @@
 import 'dart:math' as math;
 import 'dart:ui' as ui;
 
+import 'package:flutter/rendering.dart';
 import 'package:material_ui/material_ui.dart';
 
 import '../../utils/hero_visibility_controller.dart';
+
+/// 可选的显式遮挡内边距作用域：绝大多数标准顶栏、SliverAppBar 及 Stack 悬浮
+/// 顶栏/底栏会由 [resolveHeroSourceClipRect] 自动从渲染树推导；仅当某页面存在
+/// 无法从渲染树材质识别的自定义遮挡区域时，可用本组件显式补充。
+class HeroClipInsetsScope extends InheritedWidget {
+  const HeroClipInsetsScope({
+    super.key,
+    required this.insetsBuilder,
+    required super.child,
+  });
+
+  final EdgeInsets Function() insetsBuilder;
+
+  static EdgeInsets? readInsets(BuildContext context) {
+    final element = context
+        .getElementForInheritedWidgetOfExactType<HeroClipInsetsScope>();
+    final widget = element?.widget;
+    if (widget is HeroClipInsetsScope) {
+      return widget.insetsBuilder();
+    }
+    return null;
+  }
+
+  @override
+  bool updateShouldNotify(HeroClipInsetsScope oldWidget) => false;
+}
+
+/// 自动推导源端 Hero 在底层页面中的确定性可见裁剪窗口（全局坐标系）。
+///
+/// 仅依赖渲染树确定性几何，不靠启发式猜测：
+/// 1. 祖先滚动视口（[RenderAbstractViewport]）：自动扣掉标准 AppBar、
+///    bottomNavigationBar 及嵌套滚动容器（轮播、双栏等）边界；
+/// 2. 吸顶 Sliver（[RenderSliverPersistentHeader]）：自动扣掉 SliverAppBar 等
+///    在视口顶部遮挡的区域；
+/// 3. 可选的 [HeroClipInsetsScope] 显式补充（如自定义 Stack 悬浮底栏/顶栏）。
+///
+/// 若源缩略图完整落在可见窗口内（未被遮挡），返回 `null` 以走零裁剪快路径。
+@visibleForTesting
+Rect? resolveHeroSourceClipRect(BuildContext sourceContext) {
+  final sourceRo = sourceContext.findRenderObject();
+  if (sourceRo is! RenderBox || !sourceRo.attached || !sourceRo.hasSize) {
+    return null;
+  }
+  final sourceRect = _globalRectOf(sourceRo);
+  if (sourceRect.isEmpty || !sourceRect.isFinite) return null;
+
+  final media = MediaQuery.maybeOf(sourceContext);
+  final screenSize = media?.size;
+  final routeRoot = ModalRoute.of(
+    sourceContext,
+  )?.subtreeContext?.findRenderObject();
+
+  Rect clip;
+  if (screenSize != null && !screenSize.isEmpty) {
+    clip = Offset.zero & screenSize;
+  } else if (routeRoot is RenderBox && routeRoot.attached && routeRoot.hasSize) {
+    clip = _globalRectOf(routeRoot);
+  } else {
+    return null;
+  }
+  if (clip.isEmpty || !clip.isFinite) return null;
+
+  // 1. 沿祖先链收集滚动视口裁剪与吸顶 Sliver 遮挡。
+  final path = <RenderObject>[];
+  RenderObject? current = sourceRo;
+  while (current != null) {
+    path.add(current);
+    if (current is RenderAbstractViewport && current is RenderBox) {
+      final RenderBox vpBox = current as RenderBox;
+      if (vpBox.attached && vpBox.hasSize) {
+        final vpRect = _globalRectOf(vpBox);
+        if (!vpRect.isEmpty && vpRect.isFinite) {
+          clip = clip.intersect(vpRect);
+          if (clip.isEmpty) return Rect.zero;
+          final pinnedTop = _pinnedHeaderBottomInViewport(
+            current,
+            vpRect,
+            path,
+          );
+          if (pinnedTop > clip.top) {
+            clip = Rect.fromLTRB(
+              clip.left,
+              math.min(pinnedTop, clip.bottom),
+              clip.right,
+              clip.bottom,
+            );
+          }
+        }
+      }
+    }
+    if (identical(current, routeRoot)) break;
+    current = current.parent;
+  }
+
+  // 2. 可选的显式作用域补充。
+  final extraInsets = HeroClipInsetsScope.readInsets(sourceContext);
+  if (extraInsets != null && extraInsets != EdgeInsets.zero) {
+    clip = Rect.fromLTRB(
+      clip.left + extraInsets.left,
+      clip.top + extraInsets.top,
+      clip.right - extraInsets.right,
+      clip.bottom - extraInsets.bottom,
+    );
+  }
+
+  if (clip.width <= 0 || clip.height <= 0) return Rect.zero;
+
+  // 源图完整落在可见窗口内时无需裁剪（零开销快路径）。
+  const eps = 0.5;
+  final fullyVisible =
+      sourceRect.left >= clip.left - eps &&
+      sourceRect.top >= clip.top - eps &&
+      sourceRect.right <= clip.right + eps &&
+      sourceRect.bottom <= clip.bottom + eps;
+  return fullyVisible ? null : clip;
+}
+
+/// 计算源端 Hero 四边被遮挡的归一化内缩比例（各分量在 `[0, 1]`，相对源图自身宽高）。
+///
+/// 未被遮挡时返回 `null`。飞行中将该比例随 Hero 进度从 `1 → 0` 线性同步插值，
+/// 把遮挡裁剪均匀分摊到整段飞行帧，贴源端像素级对齐栏位边沿，飞行全程平滑展开/收起。
+@visibleForTesting
+EdgeInsets? resolveHeroSourceClipFractions(BuildContext sourceContext) {
+  final clip = resolveHeroSourceClipRect(sourceContext);
+  if (clip == null) return null;
+  final sourceRo = sourceContext.findRenderObject();
+  if (sourceRo is! RenderBox || !sourceRo.attached || !sourceRo.hasSize) {
+    return null;
+  }
+  final sourceRect = _globalRectOf(sourceRo);
+  if (sourceRect.width <= 0 || sourceRect.height <= 0) return null;
+
+  final left = ((clip.left - sourceRect.left) / sourceRect.width).clamp(
+    0.0,
+    1.0,
+  );
+  final top = ((clip.top - sourceRect.top) / sourceRect.height).clamp(0.0, 1.0);
+  final right = ((sourceRect.right - clip.right) / sourceRect.width).clamp(
+    0.0,
+    1.0,
+  );
+  final bottom = ((sourceRect.bottom - clip.bottom) / sourceRect.height).clamp(
+    0.0,
+    1.0,
+  );
+  if (left <= 0.001 && top <= 0.001 && right <= 0.001 && bottom <= 0.001) {
+    return null;
+  }
+  return EdgeInsets.fromLTRB(left, top, right, bottom);
+}
+
+Rect _globalRectOf(RenderBox box) =>
+    MatrixUtils.transformRect(box.getTransformTo(null), Offset.zero & box.size);
+
+double _pinnedHeaderBottomInViewport(
+  RenderAbstractViewport viewport,
+  Rect vpRect,
+  List<RenderObject> ancestorPath,
+) {
+  if (viewport is! RenderViewportBase || viewport.axis != Axis.vertical) {
+    return vpRect.top;
+  }
+  final pathSet = ancestorPath.toSet();
+  double topBottom = vpRect.top;
+  RenderSliver? sliver = viewport.firstChild;
+  while (sliver != null) {
+    if (pathSet.contains(sliver)) {
+      // 到达包含源图的 sliver：其后的 sliver 绘制在它之下或下方，不再检查。
+      break;
+    }
+    if (sliver is RenderSliverPersistentHeader) {
+      final geom = sliver.geometry;
+      if (geom != null && geom.visible && geom.paintExtent > 0) {
+        final top = vpRect.top + sliver.constraints.overlap + geom.paintOrigin;
+        final bottom = top + geom.paintExtent;
+        if (top <= vpRect.top + 2.0 && bottom > topBottom) {
+          topBottom = bottom;
+        }
+      }
+    }
+    sliver = viewport.childAfter(sliver);
+  }
+  return topBottom;
+}
+
+/// 方向感知曲线动画：在标准 [CurvedAnimation] 的中途换向防跳变基础上，
+/// 修复手势驱动返回（如 Android 预测返回直接修改 `controller.value`）时
+/// `parent.status` 误报 `AnimationStatus.forward` 导致退场错走正向曲线的问题。
+///
+/// 规则（由最近一次触达的端点决定真实方向）：
+/// - 从 `0.0 (dismissed)` 离开 → 锁定正向 [curve]；
+/// - 从 `1.0 (completed)` 离开 → 锁定反向 [reverseCurve]（无论驱动方是 `reverse()`
+///   还是手势直接赋值 `controller.value`）；
+/// - 未触达端点前中途换向（打开途中关闭、手势返回中途取消）→ 保持已锁定曲线，
+///   确保换向瞬间零跳变、连续单调。
+class DirectionalCurvedAnimation extends Animation<double>
+    with AnimationWithParentMixin<double> {
+  DirectionalCurvedAnimation({
+    required this.parent,
+    required this.curve,
+    this.reverseCurve,
+    bool? initialForward,
+  }) {
+    if (initialForward != null) {
+      _lockedForward = initialForward;
+    } else if (parent.value <= 0.0 ||
+        parent.status == AnimationStatus.dismissed) {
+      _lastRestAtEnd = false;
+    } else if (parent.value >= 1.0 ||
+        parent.status == AnimationStatus.completed) {
+      _lastRestAtEnd = true;
+    } else {
+      _lockedForward = parent.status != AnimationStatus.reverse;
+    }
+    parent.addListener(_onParentChanged);
+    parent.addStatusListener(_onStatusChanged);
+  }
+
+  @override
+  final Animation<double> parent;
+  final Curve curve;
+  final Curve? reverseCurve;
+
+  /// 最近一次触达的端点：`false` 表示 0.0，`true` 表示 1.0。
+  bool? _lastRestAtEnd;
+
+  /// 当前行程锁定的曲线方向：`true` 走 [curve]，`false` 走 [reverseCurve]。
+  bool? _lockedForward;
+
+  void _onParentChanged() {
+    final v = parent.value;
+    if (v <= 0.0) {
+      _lastRestAtEnd = false;
+      _lockedForward = null;
+    } else if (v >= 1.0) {
+      _lastRestAtEnd = true;
+      _lockedForward = null;
+    } else {
+      _lockedForward ??= _lastRestAtEnd != null
+          ? !_lastRestAtEnd!
+          : parent.status != AnimationStatus.reverse;
+    }
+  }
+
+  void _onStatusChanged(AnimationStatus status) {
+    if (status == AnimationStatus.dismissed) {
+      _lastRestAtEnd = false;
+      _lockedForward = null;
+    } else if (status == AnimationStatus.completed) {
+      _lastRestAtEnd = true;
+      _lockedForward = null;
+    } else {
+      _lockedForward ??= _lastRestAtEnd != null
+          ? !_lastRestAtEnd!
+          : status != AnimationStatus.reverse;
+    }
+  }
+
+  bool get _useForwardCurve {
+    if (reverseCurve == null) return true;
+    if (_lockedForward != null) return _lockedForward!;
+    if (_lastRestAtEnd != null) return !_lastRestAtEnd!;
+    return parent.status != AnimationStatus.reverse;
+  }
+
+  @override
+  double get value {
+    final t = parent.value;
+    if (t <= 0.0) return 0.0;
+    if (t >= 1.0) return 1.0;
+    final active = _useForwardCurve ? curve : reverseCurve!;
+    return active.transform(t);
+  }
+
+  void dispose() {
+    parent.removeListener(_onParentChanged);
+    parent.removeStatusListener(_onStatusChanged);
+  }
+}
+
+/// 在 Hero 飞行期间对图像层施加局部四边内缩裁剪，与飞行进度 1:1 同步插值：
+/// - `t = 0`（贴源端）：按 [sourceClipFractions] 裁切四边，可见区域严丝合缝贴合源端视口；
+/// - `t ∈ (0, 1)`（飞行中）：内缩量随 `1 - t` 均匀展开/收起，把遮挡裁剪分摊到整段帧；
+/// - `t = 1`（查看器端）：内缩归零，完整显示全图。
+class _HeroFlightInsetClip extends SingleChildRenderObjectWidget {
+  const _HeroFlightInsetClip({
+    required this.animation,
+    required this.sourceClipFractions,
+    super.child,
+  });
+
+  final Animation<double> animation;
+  final EdgeInsets sourceClipFractions;
+
+  @override
+  _RenderHeroFlightInsetClip createRenderObject(BuildContext context) =>
+      _RenderHeroFlightInsetClip(
+        animation: animation,
+        sourceClipFractions: sourceClipFractions,
+      );
+
+  @override
+  void updateRenderObject(
+    BuildContext context,
+    _RenderHeroFlightInsetClip renderObject,
+  ) {
+    renderObject
+      ..animation = animation
+      ..sourceClipFractions = sourceClipFractions;
+  }
+}
+
+class _RenderHeroFlightInsetClip extends RenderProxyBox {
+  _RenderHeroFlightInsetClip({
+    required this._animation,
+    required this._sourceClipFractions,
+  });
+
+  Animation<double> _animation;
+  set animation(Animation<double> value) {
+    if (identical(_animation, value)) return;
+    if (attached) _animation.removeListener(markNeedsPaint);
+    _animation = value;
+    if (attached) _animation.addListener(markNeedsPaint);
+    markNeedsPaint();
+  }
+
+  EdgeInsets _sourceClipFractions;
+  set sourceClipFractions(EdgeInsets value) {
+    if (_sourceClipFractions == value) return;
+    _sourceClipFractions = value;
+    markNeedsPaint();
+  }
+
+  final LayerHandle<ClipRectLayer> _clipRectLayer =
+      LayerHandle<ClipRectLayer>();
+
+  @override
+  void attach(PipelineOwner owner) {
+    super.attach(owner);
+    _animation.addListener(markNeedsPaint);
+  }
+
+  @override
+  void detach() {
+    _animation.removeListener(markNeedsPaint);
+    super.detach();
+  }
+
+  @override
+  void dispose() {
+    _clipRectLayer.layer = null;
+    super.dispose();
+  }
+
+  @override
+  void paint(PaintingContext context, Offset offset) {
+    final child = this.child;
+    if (child == null) {
+      _clipRectLayer.layer = null;
+      return;
+    }
+    final remain = 1.0 - _animation.value.clamp(0.0, 1.0);
+    if (remain <= 0.001) {
+      _clipRectLayer.layer = null;
+      context.paintChild(child, offset);
+      return;
+    }
+    final left = size.width * _sourceClipFractions.left * remain;
+    final top = size.height * _sourceClipFractions.top * remain;
+    final right = math.max(
+      left,
+      size.width * (1.0 - _sourceClipFractions.right * remain),
+    );
+    final bottom = math.max(
+      top,
+      size.height * (1.0 - _sourceClipFractions.bottom * remain),
+    );
+    final localClip = Rect.fromLTRB(left, top, right, bottom);
+    _clipRectLayer.layer = context.pushClipRect(
+      needsCompositing,
+      offset,
+      localClip,
+      (context, offset) => context.paintChild(child, offset),
+      oldLayer: _clipRectLayer.layer,
+    );
+  }
+}
 
 /// 把查看器的固定前景挂在图片所在的 Overlay。图片飞行时，前景仍覆盖整个视口。
 class ViewerHeroForeground extends StatefulWidget {
@@ -18,19 +407,29 @@ class ViewerHeroForeground extends StatefulWidget {
   final Widget Function(bool inFlight) foregroundBuilder;
   final bool inFlight;
 
-  /// 打开取查看器端的飞行体，返回通常取缩略图端。两端都从查看器接过同一份前景。
+  /// 打开取查看器端的飞行体，返回通常取缩略图端。两端都从查看器接过同一份前景，
+  /// 并对图像层自动施加源端局部内缩同步裁剪（不影响前景工具栏）。
   static HeroFlightShuttleBuilder wrapFlight(
     HeroFlightShuttleBuilder buildImage,
   ) {
     return (context, animation, direction, from, to) {
       final image = buildImage(context, animation, direction, from, to);
+      final sourceContext = direction == HeroFlightDirection.pop ? to : from;
+      final sourceClipFractions = resolveHeroSourceClipFractions(sourceContext);
+      final clippedImage = sourceClipFractions == null
+          ? image
+          : _HeroFlightInsetClip(
+              animation: animation,
+              sourceClipFractions: sourceClipFractions,
+              child: image,
+            );
       final viewer = direction == HeroFlightDirection.pop ? from : to;
       final content = (viewer.widget as Hero).child;
-      if (content is! ViewerHeroForeground) return image;
+      if (content is! ViewerHeroForeground) return clippedImage;
       return ViewerHeroForeground(
         foregroundBuilder: content.foregroundBuilder,
         inFlight: true,
-        child: image,
+        child: clippedImage,
       );
     };
   }

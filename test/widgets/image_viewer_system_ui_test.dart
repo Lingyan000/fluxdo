@@ -485,4 +485,50 @@ void main() {
     await toggleControls(tester);
     expect(controlsOpacity(tester, scrim), 1);
   });
+
+  testWidgets('退场黑底淡出与下拉露底页时提前撤掉查看器浅色状态栏覆盖，取消下拉后恢复', (
+    tester,
+  ) async {
+    await openViewer(tester);
+
+    bool hasViewerLightStatusBar() => tester
+        .widgetList<AnnotatedRegion<SystemUiOverlayStyle>>(
+          find.descendant(
+            of: find.byType(ImageViewerPage),
+            matching: find.byType(AnnotatedRegion<SystemUiOverlayStyle>),
+          ),
+        )
+        .any((r) => r.value.statusBarIconBrightness == Brightness.light);
+
+    expect(hasViewerLightStatusBar(), isTrue);
+
+    // 1. 下拉超过半透明阈值后撤掉状态栏覆盖，反向甩回取消下拉后恢复。
+    final slide = tester.state<ExtendedImageSlidePageState>(
+      find.byType(ExtendedImageSlidePage),
+    );
+    final image = tester.widget<GestureImageView>(
+      find.byType(GestureImageView),
+    );
+    slide.slide(const Offset(0, 460), controller: image.controller);
+    await tester.pump();
+    expect(hasViewerLightStatusBar(), isFalse);
+
+    // 反向甩回（惯性投影回落阈值内），触发回弹取消关闭而非 pop。
+    slide.endSlide(
+      ScaleEndDetails(velocity: const Velocity(pixelsPerSecond: Offset(0, -2600))),
+    );
+    await tester.pumpAndSettle();
+    expect(find.byType(ImageViewerPage), findsOneWidget);
+    expect(hasViewerLightStatusBar(), isTrue);
+
+    // 2. pop 退场进行到黑底淡出阶段时，提前让渡状态栏样式给底页。
+    navigator.currentState!.pop();
+    await tester.pump();
+    await tester.pump(const Duration(milliseconds: 90));
+    expect(find.byType(ImageViewerPage), findsOneWidget);
+    expect(hasViewerLightStatusBar(), isFalse);
+
+    await tester.pumpAndSettle();
+    expect(find.byType(ImageViewerPage), findsNothing);
+  });
 }

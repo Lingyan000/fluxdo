@@ -168,7 +168,6 @@ VideoFormat? videoFormatHintFromMime(String? mimeType) {
 }
 
 /// Android 使用原生视频表面处理解码器裁切，避免 ImageReader 全缓冲区采样。
-@visibleForTesting
 VideoViewType videoViewTypeForPlatform(TargetPlatform platform) =>
     !kIsWeb && platform == TargetPlatform.android
     ? VideoViewType.platformView

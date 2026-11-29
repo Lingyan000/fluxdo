@@ -1,9 +1,11 @@
 import 'package:common_ui/common_ui.dart';
+
 import 'dart:io';
 
 import 'package:material_ui/material_ui.dart';
 import 'package:flutter/services.dart';
 import 'package:app_icons/app_icons.dart';
+import 'package:m3e_ui/m3e_ui.dart';
 import 'package:path_provider/path_provider.dart';
 import 'package:path/path.dart' as p;
 import 'package:pro_image_editor/pro_image_editor.dart';
@@ -12,6 +14,7 @@ import 'package:shared_preferences/shared_preferences.dart';
 import '../../services/toast_service.dart';
 import '../../utils/dialog_utils.dart';
 import '../common/app_bottom_sheet.dart';
+import '../media_player/live_photo.dart';
 import 'image_compression_strategy.dart';
 import 'app_image_editor.dart';
 import 'image_privacy_mask_page.dart';
@@ -60,15 +63,30 @@ class ImageUploadResult {
   /// 原始文件名
   final String originalName;
 
-  ImageUploadResult({required this.path, required this.originalName});
+  /// 选择静态上传、编辑或打码后为空，不携带原视频。
+  final String? motionPath;
+
+  ImageUploadResult({
+    required this.path,
+    required this.originalName,
+    this.motionPath,
+  });
 }
 
 /// 图片上传确认弹框
 class ImageUploadDialog extends StatefulWidget {
   final String imagePath;
   final String? imageName;
+  final String? motionPath;
+  final bool allowMotion;
 
-  const ImageUploadDialog({super.key, required this.imagePath, this.imageName});
+  const ImageUploadDialog({
+    super.key,
+    required this.imagePath,
+    this.imageName,
+    this.motionPath,
+    this.allowMotion = true,
+  });
 
   @override
   State<ImageUploadDialog> createState() => _ImageUploadDialogState();
@@ -83,6 +101,14 @@ class _ImageUploadDialogState extends State<ImageUploadDialog> {
   int? _originalSize;
   int? _estimatedSize;
   bool _isProcessing = false;
+  bool _uploadAsLive = true;
+
+  bool get _canUploadLive =>
+      widget.motionPath != null &&
+      widget.allowMotion &&
+      _currentImagePath == widget.imagePath;
+
+  bool get _hasMotion => _canUploadLive && _uploadAsLive;
 
   @override
   void initState() {
@@ -233,6 +259,7 @@ class _ImageUploadDialogState extends State<ImageUploadDialog> {
         ImageUploadResult(
           path: compressedPath,
           originalName: widget.imageName ?? p.basename(widget.imagePath),
+          motionPath: _hasMotion ? widget.motionPath : null,
         ),
       );
     } catch (e) {
@@ -249,175 +276,220 @@ class _ImageUploadDialogState extends State<ImageUploadDialog> {
     return _enterToSubmit(
       onSubmit: _isProcessing ? null : _submit,
       child: AlertDialog(
+        insetPadding: const EdgeInsets.symmetric(horizontal: 20, vertical: 24),
         title: Text(S.current.imageUpload_confirmTitle),
-        content: SingleChildScrollView(
-          child: Column(
-            mainAxisSize: MainAxisSize.min,
-            crossAxisAlignment: CrossAxisAlignment.stretch,
-            children: [
-              // 图片预览
-              Container(
-                height: 200,
-                decoration: ShapeDecoration(
-                  color: theme.colorScheme.surfaceContainerHighest,
-                  shape: RoundedSuperellipseBorder(
-                    borderRadius: context.shapes.borderRadius(8),
-                  ),
-                ),
-                clipBehavior: Clip.antiAlias,
-                child: Image.file(
-                  File(_currentImagePath),
-                  fit: BoxFit.contain,
-                  errorBuilder: (context, error, stackTrace) {
-                    return Center(
-                      child: Icon(
-                        Symbols.broken_image_rounded,
-                        size: 48,
-                        color: theme.colorScheme.outline,
+        content: SizedBox(
+          width: 400,
+          child: SingleChildScrollView(
+            child: Column(
+              mainAxisSize: MainAxisSize.min,
+              crossAxisAlignment: CrossAxisAlignment.stretch,
+              children: [
+                // 图片预览
+                if (_canUploadLive)
+                  Center(
+                    child: LivePhoto.file(
+                      key: ValueKey(_currentImagePath),
+                      poster: _currentImagePath,
+                      motion: widget.motionPath!,
+                      maxHeight: 240,
+                      motionEnabled: _uploadAsLive,
+                    ),
+                  )
+                else
+                  Container(
+                    height: 200,
+                    decoration: ShapeDecoration(
+                      color: theme.colorScheme.surfaceContainerHighest,
+                      shape: RoundedSuperellipseBorder(
+                        borderRadius: context.shapes.borderRadius(8),
                       ),
-                    );
-                  },
-                ),
-              ),
-              const SizedBox(height: 16),
+                    ),
+                    clipBehavior: Clip.antiAlias,
+                    child: Image.file(
+                      File(_currentImagePath),
+                      fit: BoxFit.contain,
+                      errorBuilder: (context, error, stackTrace) {
+                        return Center(
+                          child: Icon(
+                            Symbols.broken_image_rounded,
+                            size: 48,
+                            color: theme.colorScheme.outline,
+                          ),
+                        );
+                      },
+                    ),
+                  ),
+                const SizedBox(height: 16),
 
-              if (!_compressionStrategy.supportsCompression)
-                Padding(
-                  padding: const EdgeInsets.only(bottom: 12),
-                  child: Text(
-                    S.current.imageUpload_keepOriginal(
-                      _compressionStrategy.displayName,
-                    ),
-                    style: theme.textTheme.bodySmall?.copyWith(
-                      color: theme.colorScheme.outline,
-                    ),
+                if (_canUploadLive)
+                  M3eSwitchListTile(
+                    value: _uploadAsLive,
+                    onChanged: _isProcessing
+                        ? null
+                        : (value) => setState(() => _uploadAsLive = value),
+                    contentPadding: EdgeInsets.zero,
+                    title: Text(context.l10n.livePhoto_uploadAsLive),
                   ),
-                ),
 
-              // 压缩质量滑块
-              Row(
-                children: [
-                  Text(
-                    S.current.imageUpload_compressionQuality,
-                    style: theme.textTheme.bodyMedium,
-                  ),
-                  Expanded(
-                    child: Slider(
-                      value: _quality.toDouble(),
-                      min: 10,
-                      max: 100,
-                      divisions: 18,
-                      label: '$_quality%',
-                      onChangeEnd:
-                          _isProcessing ||
-                              !_compressionStrategy.supportsCompression
-                          ? null
-                          : (value) => _saveQualityPreference(value.round()),
-                      onChanged:
-                          _isProcessing ||
-                              !_compressionStrategy.supportsCompression
-                          ? null
-                          : (value) {
-                              final nextQuality = value.round();
-                              setState(() {
-                                _quality = nextQuality;
-                                if (_originalSize != null) {
-                                  _estimatedSize = _compressionStrategy
-                                      .estimateCompressedSize(
-                                        _originalSize!,
-                                        nextQuality,
-                                      );
-                                }
-                              });
-                            },
-                    ),
-                  ),
-                  SizedBox(
-                    width: 48,
+                if (widget.motionPath != null && !_canUploadLive)
+                  Padding(
+                    padding: const EdgeInsets.only(bottom: 12),
                     child: Text(
-                      '$_quality%',
-                      style: theme.textTheme.bodyMedium?.copyWith(
-                        fontWeight: FontWeight.w600,
+                      !widget.allowMotion
+                          ? context.l10n.livePhoto_gridStill
+                          : context.l10n.livePhoto_editedStill,
+                      style: theme.textTheme.bodySmall,
+                    ),
+                  ),
+
+                if (!_compressionStrategy.supportsCompression)
+                  Padding(
+                    padding: const EdgeInsets.only(bottom: 12),
+                    child: Text(
+                      S.current.imageUpload_keepOriginal(
+                        _compressionStrategy.displayName,
+                      ),
+                      style: theme.textTheme.bodySmall?.copyWith(
+                        color: theme.colorScheme.outline,
                       ),
                     ),
                   ),
-                ],
-              ),
 
-              // 文件大小信息
-              if (_originalSize != null)
-                Padding(
-                  padding: const EdgeInsets.symmetric(vertical: 8),
-                  child: Row(
-                    children: [
-                      Icon(
-                        Symbols.photo_size_select_large_rounded,
-                        size: 16,
-                        color: theme.colorScheme.outline,
-                      ),
-                      const SizedBox(width: 8),
-                      Text(
-                        S.current.imageUpload_originalSize(
-                          _formatFileSize(_originalSize!),
-                        ),
-                        style: theme.textTheme.bodySmall?.copyWith(
-                          color: theme.colorScheme.outline,
-                        ),
-                      ),
-                      if (_compressionStrategy.supportsCompression &&
-                          _quality < 100 &&
-                          _estimatedSize != null) ...[
-                        const SizedBox(width: 8),
-                        Icon(
-                          Symbols.arrow_forward_rounded,
-                          size: 14,
-                          color: theme.colorScheme.outline,
-                        ),
-                        const SizedBox(width: 8),
-                        Text(
-                          S.current.imageUpload_estimatedSize(
-                            _formatFileSize(_estimatedSize!),
-                          ),
-                          style: theme.textTheme.bodySmall?.copyWith(
-                            color: theme.colorScheme.primary,
-                            fontWeight: FontWeight.w500,
-                          ),
-                        ),
-                      ],
-                    ],
-                  ),
-                ),
-
-              const SizedBox(height: 8),
-
-              // 隐私打码与编辑图片按钮
-              if (_compressionStrategy.canEdit)
+                // 压缩质量滑块
                 Row(
                   children: [
+                    Text(
+                      S.current.imageUpload_compressionQuality,
+                      style: theme.textTheme.bodyMedium,
+                    ),
                     Expanded(
-                      child: FilledButton.tonalIcon(
-                        onPressed: _isProcessing ? null : _maskPrivacy,
-                        icon: const Icon(Symbols.shield_lock_rounded, size: 18),
-                        label: Text(S.current.imageMask_entryButton),
+                      child: Slider(
+                        value: _quality.toDouble(),
+                        min: 10,
+                        max: 100,
+                        divisions: 18,
+                        label: '$_quality%',
+                        onChangeEnd:
+                            _isProcessing ||
+                                !_compressionStrategy.supportsCompression
+                            ? null
+                            : (value) => _saveQualityPreference(value.round()),
+                        onChanged:
+                            _isProcessing ||
+                                !_compressionStrategy.supportsCompression
+                            ? null
+                            : (value) {
+                                final nextQuality = value.round();
+                                setState(() {
+                                  _quality = nextQuality;
+                                  if (_originalSize != null) {
+                                    _estimatedSize = _compressionStrategy
+                                        .estimateCompressedSize(
+                                          _originalSize!,
+                                          nextQuality,
+                                        );
+                                  }
+                                });
+                              },
                       ),
                     ),
-                    const SizedBox(width: 8),
-                    Expanded(
-                      child: OutlinedButton.icon(
-                        onPressed: _isProcessing ? null : _editImage,
-                        icon: const Icon(Symbols.edit_rounded, size: 18),
-                        label: Text(S.current.imageUpload_editImage),
+                    SizedBox(
+                      width: 48,
+                      child: Text(
+                        '$_quality%',
+                        style: theme.textTheme.bodyMedium?.copyWith(
+                          fontWeight: FontWeight.w600,
+                        ),
                       ),
                     ),
                   ],
-                )
-              else
-                OutlinedButton.icon(
-                  onPressed: null,
-                  icon: const Icon(Symbols.edit_rounded),
-                  label: Text(S.current.imageUpload_editNotSupportedLabel),
                 ),
-            ],
+
+                // 文件大小信息
+                if (_originalSize != null)
+                  Padding(
+                    padding: const EdgeInsets.symmetric(vertical: 8),
+                    child: Wrap(
+                      spacing: 8,
+                      runSpacing: 4,
+                      crossAxisAlignment: WrapCrossAlignment.center,
+                      children: [
+                        Icon(
+                          Symbols.photo_size_select_large_rounded,
+                          size: 16,
+                          color: theme.colorScheme.outline,
+                        ),
+                        Text(
+                          S.current.imageUpload_originalSize(
+                            _formatFileSize(_originalSize!),
+                          ),
+                          style: theme.textTheme.bodySmall?.copyWith(
+                            color: theme.colorScheme.outline,
+                          ),
+                        ),
+                        if (_compressionStrategy.supportsCompression &&
+                            _quality < 100 &&
+                            _estimatedSize != null) ...[
+                          Icon(
+                            Symbols.arrow_forward_rounded,
+                            size: 14,
+                            color: theme.colorScheme.outline,
+                          ),
+                          Text(
+                            S.current.imageUpload_estimatedSize(
+                              _formatFileSize(_estimatedSize!),
+                            ),
+                            style: theme.textTheme.bodySmall?.copyWith(
+                              color: theme.colorScheme.primary,
+                              fontWeight: FontWeight.w500,
+                            ),
+                          ),
+                        ],
+                      ],
+                    ),
+                  ),
+
+                const SizedBox(height: 8),
+
+                // 隐私打码与编辑图片按钮
+                if (_compressionStrategy.canEdit)
+                  Row(
+                    children: [
+                      Expanded(
+                        child: FilledButton.tonalIcon(
+                          onPressed: _isProcessing ? null : _maskPrivacy,
+                          style: FilledButton.styleFrom(
+                            padding: const EdgeInsets.symmetric(horizontal: 12),
+                          ),
+                          icon: const Icon(
+                            Symbols.shield_lock_rounded,
+                            size: 18,
+                          ),
+                          label: Text(S.current.imageMask_entryButton),
+                        ),
+                      ),
+                      const SizedBox(width: 8),
+                      Expanded(
+                        child: OutlinedButton.icon(
+                          onPressed: _isProcessing ? null : _editImage,
+                          style: OutlinedButton.styleFrom(
+                            padding: const EdgeInsets.symmetric(horizontal: 12),
+                          ),
+                          icon: const Icon(Symbols.edit_rounded, size: 18),
+                          label: Text(S.current.imageUpload_editImage),
+                        ),
+                      ),
+                    ],
+                  )
+                else
+                  OutlinedButton.icon(
+                    onPressed: null,
+                    icon: const Icon(Symbols.edit_rounded),
+                    label: Text(S.current.imageUpload_editNotSupportedLabel),
+                  ),
+              ],
+            ),
           ),
         ),
         actions: [
@@ -446,12 +518,18 @@ Future<ImageUploadResult?> showImageUploadDialog(
   BuildContext context, {
   required String imagePath,
   String? imageName,
+  String? motionPath,
+  bool allowMotion = true,
 }) {
   return showAppDialog<ImageUploadResult>(
     context: context,
     barrierDismissible: false,
-    builder: (context) =>
-        ImageUploadDialog(imagePath: imagePath, imageName: imageName),
+    builder: (context) => ImageUploadDialog(
+      imagePath: imagePath,
+      imageName: imageName,
+      motionPath: motionPath,
+      allowMotion: allowMotion,
+    ),
   );
 }
 
@@ -609,7 +687,11 @@ class _MultiImageUploadDialogState extends State<MultiImageUploadDialog> {
     final bytes = await File(item.path).readAsBytes();
     if (!mounted) return;
     final Uint8List? result = isMask
-        ? await showImagePrivacyMaskPage(context, bytes: bytes, encodePng: isPng)
+        ? await showImagePrivacyMaskPage(
+            context,
+            bytes: bytes,
+            encodePng: isPng,
+          )
         : await showAppImageEditor(
             context,
             bytes: bytes,

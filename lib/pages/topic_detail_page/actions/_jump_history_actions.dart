@@ -60,6 +60,10 @@ extension _JumpHistoryActions on _TopicDetailPageState {
       return false;
     } finally {
       if (mounted) {
+        // 失败或目标不可用时恢复原列表，旧请求不得收起新跳转的骨架。
+        if (_jumpHistory.isCurrent(attempt)) {
+          _controller.cancelProgressLoad();
+        }
         if (_jumpHistory.isCurrent(attempt) && (returning || !succeeded)) {
           _controller.selectKeyboardPostNumber(null);
           _controller.updateSelectedPostIndicator(null);
@@ -200,11 +204,14 @@ extension _JumpHistoryActions on _TopicDetailPageState {
     TopicJumpAttempt attempt, {
     NestedReadingPosition? restorePosition,
     TopicReadingPosition? returnPosition,
+    TopicProgressLoad? load,
   }) async {
     if (postNumber <= 1 && returnPosition == null && _isNestedView) {
       await _controller.scrollToTop();
       return _jumpHistory.isCurrent(attempt);
     }
+    // 上下文、排序和分支补载共用一次加载状态，定位结束后统一收起。
+    load ??= _controller.beginProgressLoad();
     final contextTarget = returnPosition == null
         ? postNumber
         : returnPosition.contextTarget;
@@ -219,15 +226,27 @@ extension _JumpHistoryActions on _TopicDetailPageState {
       // 先加载目标，失败时保留仍可阅读的原列表。
       if (ref.read(provider).hasError) ref.invalidate(provider);
       final state = await ref.read(provider.future);
-      if (!mounted || !_jumpHistory.isCurrent(attempt)) return false;
+      if (!mounted ||
+          !_jumpHistory.isCurrent(attempt) ||
+          _controller.progressLoad.value != load) {
+        return false;
+      }
       if (restorePosition != null && state.sort != restorePosition.sort) {
         await ref.read(provider.notifier).changeSort(restorePosition.sort);
-        if (!mounted || !_jumpHistory.isCurrent(attempt)) return false;
+        if (!mounted ||
+            !_jumpHistory.isCurrent(attempt) ||
+            _controller.progressLoad.value != load) {
+          return false;
+        }
       }
       final fullTargetPath = contextTarget == null && postNumber > 1
           ? await ref.read(provider.notifier).revealPost(postNumber)
           : null;
-      if (!mounted || !_jumpHistory.isCurrent(attempt)) return false;
+      if (!mounted ||
+          !_jumpHistory.isCurrent(attempt) ||
+          _controller.progressLoad.value != load) {
+        return false;
+      }
       final completion = Completer<bool>();
       _nestedJumpCompletion = completion;
       setState(() {

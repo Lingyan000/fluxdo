@@ -4,6 +4,7 @@ import 'package:path_provider/path_provider.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 
 import '../discourse_cache_manager.dart';
+import '../live_photo/live_photo_cache.dart';
 import '../plugin_image_cache.dart';
 
 /// 图片缓存分类(Telegram Storage Usage 式明细的口径)。
@@ -25,6 +26,7 @@ class CacheSizeService {
   /// (v9 迁移后为空,防被杀断残留)。都在 `getTemporaryDirectory()` 下。
   static const _cacheKeys = [
     BlobImageCache.dirName,
+    LivePhotoCache.dirName,
     ...kLegacyImageCacheKeys,
   ];
 
@@ -74,6 +76,7 @@ class CacheSizeService {
       dirsSize([
         '$t/$blob/${BlobImageCache.contentBucket}',
         '$t/$blob/${BlobImageCache.originalBucket}',
+        '$t/${LivePhotoCache.dirName}',
       ]),
       dirsSize(['$t/$blob/${BlobImageCache.emojiBucket}']),
       dirsSize(['$t/$blob/${BlobImageCache.avatarBucket}']),
@@ -110,6 +113,7 @@ class CacheSizeService {
       case ImageCacheCategory.content:
         await BlobImageCache.clearBucket(BlobImageCache.contentBucket);
         await BlobImageCache.clearBucket(BlobImageCache.originalBucket);
+        await LivePhotoCache.instance.clear();
       case ImageCacheCategory.emoji:
         await BlobImageCache.clearBucket(BlobImageCache.emojiBucket);
       case ImageCacheCategory.avatar:
@@ -176,8 +180,11 @@ class CacheSizeService {
   /// 不等后台清扫)。
   static Future<void> deleteImageCacheDirs() async {
     await PluginImageCache.shared.clear();
+    await LivePhotoCache.instance.clear();
     final tempDir = await getTemporaryDirectory();
     for (final key in _cacheKeys) {
+      // Live 缓存由服务等待在途任务后清理，不能再次删除新一轮下载目录。
+      if (key == LivePhotoCache.dirName) continue;
       final dir = Directory('${tempDir.path}/$key');
       if (await dir.exists()) {
         await dir.delete(recursive: true);

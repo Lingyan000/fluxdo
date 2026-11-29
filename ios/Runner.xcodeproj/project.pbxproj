@@ -8,6 +8,7 @@
 
 /* Begin PBXBuildFile section */
 		F17ED00C0000000000000001 /* PluginFileHandler.swift in Sources */ = {isa = PBXBuildFile; fileRef = F17ED00C0000000000000002 /* PluginFileHandler.swift */; };
+		C4F54EBE17D344208414E801 /* LivePhotoHandler.swift in Sources */ = {isa = PBXBuildFile; fileRef = C4F54EBE17D344208414E802 /* LivePhotoHandler.swift */; };
 		B58DD7628A130A0FB0491071 /* BrowserIdentity.swift in Sources */ = {isa = PBXBuildFile; fileRef = B58DD7628A130A0FB0491072 /* BrowserIdentity.swift */; };
 		1498D2341E8E89220040F4C2 /* GeneratedPluginRegistrant.m in Sources */ = {isa = PBXBuildFile; fileRef = 1498D2331E8E89220040F4C2 /* GeneratedPluginRegistrant.m */; };
 		331C808B294A63AB00263BE5 /* RunnerTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = 331C807B294A618700263BE5 /* RunnerTests.swift */; };
@@ -50,6 +51,7 @@
 
 /* Begin PBXFileReference section */
 		F17ED00C0000000000000002 /* PluginFileHandler.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; name = PluginFileHandler.swift; path = ../../darwin/PluginFileHandler.swift; sourceTree = "<group>"; };
+		C4F54EBE17D344208414E802 /* LivePhotoHandler.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = LivePhotoHandler.swift; sourceTree = "<group>"; };
 		B58DD7628A130A0FB0491072 /* BrowserIdentity.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = BrowserIdentity.swift; sourceTree = "<group>"; };
 		1498D2321E8E86230040F4C2 /* GeneratedPluginRegistrant.h */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.c.h; path = GeneratedPluginRegistrant.h; sourceTree = "<group>"; };
 		1498D2331E8E89220040F4C2 /* GeneratedPluginRegistrant.m */ = {isa = PBXFileReference; fileEncoding = 4; lastKnownFileType = sourcecode.c.objc; path = GeneratedPluginRegistrant.m; sourceTree = "<group>"; };
@@ -181,6 +183,7 @@
 				A1B2C3D4E5F6000B /* MediaTranscodeHandler.swift */,
 				A1B2C3D4E5F6000F /* VisionOcrHandler.swift */,
 				A1B2C3D4E5F6000D /* PublicFileHandler.swift */,
+				C4F54EBE17D344208414E802 /* LivePhotoHandler.swift */,
 				74858FAD1ED2DC5600515810 /* Runner-Bridging-Header.h */,
 			);
 			path = Runner;
@@ -427,6 +430,7 @@
 				A1B2C3D4E5F6000A /* MediaTranscodeHandler.swift in Sources */,
 				A1B2C3D4E5F6000E /* VisionOcrHandler.swift in Sources */,
 				A1B2C3D4E5F6000C /* PublicFileHandler.swift in Sources */,
+				C4F54EBE17D344208414E801 /* LivePhotoHandler.swift in Sources */,
 				1498D2341E8E89220040F4C2 /* GeneratedPluginRegistrant.m in Sources */,
 			);
 			runOnlyForDeploymentPostprocessing = 0;

@@ -9,6 +9,7 @@ import '../utils/client_id_generator.dart';
 import '../utils/scroll_busy_signal.dart';
 import 'message_bus_latency_probe.dart';
 import 'network/discourse_dio.dart';
+import 'network/flux_request_spec.dart';
 import 'preloaded_data_service.dart';
 
 /// compute 入口:isolate 内解析大 chunk(结果经 Isolate.exit 转移,
@@ -77,6 +78,8 @@ class MessageBusService {
   bool _shouldStop = false;
   int _pollGeneration = 0; // 每次启动轮询递增,旧循环通过比对自动退出
   bool _backgroundMode = false;
+  bool _disposed = false;
+  final Set<Object> _pollingPauses = {};
   CancelToken? _currentCancelToken;
   int _failureCount = 0;
   int _totalPollCalls = 0; // 对齐官方 totalAjaxCalls,用于 __seq
@@ -109,6 +112,11 @@ class MessageBusService {
   MessageBusService._internal()
       : _clientId = ClientIdGenerator.generate(),
         _dio = _createPollingDio();
+
+  @visibleForTesting
+  MessageBusService.withDio(Dio dio)
+      : _clientId = ClientIdGenerator.generate(),
+        _dio = dio;
 
   /// 当前前台/后台轮询间隔(从 PreloadedDataService 读取站点设置)
   Duration get _callbackInterval {
@@ -258,7 +266,7 @@ class MessageBusService {
   }
 
   void _startPolling() {
-    if (_isPolling) return;
+    if (_isPolling || _disposed || _pollingPauses.isNotEmpty) return;
     _isPolling = true;
     _shouldStop = false;
     _pollGeneration++;
@@ -370,9 +378,10 @@ class MessageBusService {
             responseType: ResponseType.stream,
             headers: extraHeaders,
             extra: {
-              'isSilent': true,
-              'skipCsrf': true,
-              'skipNetworkLog': true,
+              FluxRequestKeys.isSilent: true,
+              FluxRequestKeys.skipCsrf: true,
+              FluxRequestKeys.skipNetworkLog: true,
+              FluxRequestKeys.requestTag: 'message-bus',
             },
           ),
         );
@@ -388,8 +397,9 @@ class MessageBusService {
           gotData = await _readWholeBodyResponse(response, cancelToken);
         }
 
-        _failureCount = 0;
+        if (generation == _pollGeneration) _failureCount = 0;
       } on DioException catch (e) {
+        if (generation != _pollGeneration) break;
         if (e.type == DioExceptionType.cancel) {
           abortedByClient = true;
         } else if (e.response?.statusCode == 429) {
@@ -407,12 +417,16 @@ class MessageBusService {
           debugPrint('[MessageBus] 轮询失败: ${e.type}, ${e.message}');
         }
       } catch (e, stack) {
+        if (generation != _pollGeneration) break;
         requestFailed = true;
         _failureCount += 1;
         debugPrint('[MessageBus] 未知错误: $e');
         debugPrint('[MessageBus] $stack');
       } finally {
-        _currentCancelToken = null;
+        // 暂停后可能已经启动新一代轮询，旧请求结束不能清掉新请求的取消令牌。
+        if (identical(_currentCancelToken, cancelToken)) {
+          _currentCancelToken = null;
+        }
       }
 
       if (_shouldStop || generation != _pollGeneration) break;
@@ -729,6 +743,17 @@ class MessageBusService {
   /// 当前是否正在轮询
   bool get isPolling => _isPolling;
 
+  /// 网络恢复期间停止请求，保留订阅和已收消息序号；最后一个暂停权释放后续接。
+  VoidCallback suspendForNetworkRecovery() {
+    final pause = Object();
+    _pollingPauses.add(pause);
+    _stopPolling();
+    return () {
+      if (!_pollingPauses.remove(pause)) return;
+      if (_subscriptions.isNotEmpty) _startPolling();
+    };
+  }
+
   /// 进入后台模式:下一轮使用 backgroundCallbackInterval
   void enterBackgroundMode() {
     if (_backgroundMode) return;
@@ -761,6 +786,7 @@ class MessageBusService {
 
   /// 释放资源
   void dispose() {
+    _disposed = true;
     _stopPolling();
     _restartPollTimer?.cancel();
     _deferredDrainTimer?.cancel();

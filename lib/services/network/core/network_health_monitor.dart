@@ -1,6 +1,8 @@
 import 'package:flutter/foundation.dart';
 
+import '../../log/log_policy.dart';
 import '../../log/log_writer.dart';
+import 'net_core_transport_error.dart';
 
 /// 只观察真实核心请求，不发起探测，也不参与重试、降级或路由选择。
 /// 以 origin 聚合连续故障；成功响应、配置重建和连接重置结束当前记录。
@@ -19,14 +21,21 @@ class NetworkHealthMonitor extends ChangeNotifier {
   int _generation = 0;
   int _sequence = 0;
 
-  CoreRequestObservation begin(Uri uri, {String? traceId, int? requestId}) =>
-      CoreRequestObservation._(
-        uri.origin,
-        _generation,
-        ++_sequence,
-        traceId,
-        requestId,
-      );
+  CoreRequestObservation begin(
+    Uri uri, {
+    String? traceId,
+    int? requestId,
+    String? requestTag,
+    bool isSilent = false,
+  }) => CoreRequestObservation._(
+    uri.origin,
+    _generation,
+    ++_sequence,
+    traceId,
+    requestId,
+    requestTag,
+    isSilent,
+  );
 
   NetworkHealthSnapshot? get problem {
     for (final state in _origins.values.toList().reversed) {
@@ -43,16 +52,30 @@ class NetworkHealthMonitor extends ChangeNotifier {
     String? protocol,
     int? connectMs,
     int? ttfbMs,
+    int? connectionId,
+    bool? reused,
   }) {
     observation
       ..statusCode = statusCode
       ..protocol = protocol
       ..connectMs = connectMs
-      ..ttfbMs = ttfbMs;
+      ..ttfbMs = ttfbMs
+      ..connectionId = connectionId
+      ..reused = reused
+      ..headersAtMs = observation.elapsed.elapsedMilliseconds;
     final state = _state(observation);
     if (state == null || state.failures > 0 || state.responded) return;
     state.responded = true;
     notifyListeners();
+  }
+
+  /// 仅累计核心交付的解压后字节，不逐块通知界面或记录日志。
+  void received(CoreRequestObservation observation, int byteCount) {
+    if (byteCount <= 0) return;
+    observation
+      ..receivedBytes += byteCount
+      ..receivedChunks += 1
+      ..lastDataAtMs = observation.elapsed.elapsedMilliseconds;
   }
 
   /// 读完响应体才结束故障记录，避免慢响应体在每次拿到头时被误报恢复。
@@ -75,7 +98,12 @@ class NetworkHealthMonitor extends ChangeNotifier {
     if (changed) notifyListeners();
   }
 
-  void failed(CoreRequestObservation observation, {required String kind}) {
+  void failed(
+    CoreRequestObservation observation, {
+    required String kind,
+    String? coreErrorKind,
+    String? error,
+  }) {
     if (kind == 'cancelled') return;
     final state = _state(observation);
     if (state == null || observation.sequence < state.lastSuccessSequence) {
@@ -87,6 +115,9 @@ class NetworkHealthMonitor extends ChangeNotifier {
     state.failures++;
     state.firstFailure ??= _now();
     state.lastKind = kind;
+    observation
+      ..coreErrorKind = coreErrorKind
+      ..error = error == null ? null : LogPolicy.cleanText(error);
     state.phase = observation.statusCode == null
         ? 'before_response'
         : 'response_body';
@@ -148,11 +179,25 @@ class NetworkHealthMonitor extends ChangeNotifier {
       if (observation != null) ...{
         'traceId': observation.traceId,
         'coreRequestId': observation.requestId,
+        'requestTag': ?observation.requestTag,
+        'isSilent': observation.isSilent,
         'requestMs': observation.elapsed.elapsedMilliseconds,
         'statusCode': observation.statusCode,
         'httpVersion': observation.protocol,
         'connectMs': observation.connectMs,
         'ttfbMs': observation.ttfbMs,
+        'connectionId': ?observation.connectionId,
+        'connReused': ?observation.reused,
+        'receivedBytes': observation.receivedBytes,
+        'receivedChunks': observation.receivedChunks,
+        // 宿主侧观测的间隔包含后台挂起和消费暂停，不等同于网络接收超时。
+        if (observation.headersAtMs case final int headersAtMs)
+          'bodyIdleMs':
+              observation.elapsed.elapsedMilliseconds -
+              (observation.lastDataAtMs ?? headersAtMs),
+        'coreErrorKind': ?observation.coreErrorKind,
+        'error': ?observation.error,
+        ...?observation.transportError?.logFields,
       },
     });
   }
@@ -165,14 +210,22 @@ class CoreRequestObservation {
     this.sequence,
     this.traceId,
     this.requestId,
+    this.requestTag,
+    this.isSilent,
   );
   final String origin;
   final int generation, sequence;
   final String? traceId;
   final int? requestId;
+  final String? requestTag;
+  final bool isSilent;
   final Stopwatch elapsed = Stopwatch()..start();
   int? statusCode, connectMs, ttfbMs;
-  String? protocol;
+  int? connectionId, headersAtMs, lastDataAtMs;
+  int receivedBytes = 0, receivedChunks = 0;
+  bool? reused;
+  String? protocol, coreErrorKind, error;
+  NetCoreTransportError? transportError;
 }
 
 @immutable
