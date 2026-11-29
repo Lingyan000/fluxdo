@@ -98,5 +98,6 @@ jobs:
             build/plugin-mobile-smoke/ios-smoke.log
             build/plugin-mobile-smoke/ios-build.log
             build/plugin-mobile-smoke/ios-console.log
+            build/plugin-mobile-smoke/ios-vm-service.log
             build/plugin-mobile-smoke/diagnostics/
           if-no-files-found: ignore

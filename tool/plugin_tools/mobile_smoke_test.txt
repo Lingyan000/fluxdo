@@ -7,7 +7,25 @@ import 'package:fluxdo_plugin_runtime/fluxdo_plugin_runtime.dart';
 import 'package:plugin_mobile_smoke/script_engine.dart';
 
 void main() {
-  IntegrationTestWidgetsFlutterBinding.ensureInitialized();
+  final binding = IntegrationTestWidgetsFlutterBinding.ensureInitialized();
+  setUpAll(() async {
+    // 在用例记录句柄基线前完成首帧与系统无障碍握手，保留各用例的泄漏检查。
+    final semantics = binding.ensureSemantics();
+    addTearDown(semantics.dispose);
+    final policy = binding.framePolicy;
+    binding.framePolicy = LiveTestWidgetsFlutterBindingFramePolicy.fullyLive;
+    try {
+      runApp(const Directionality(textDirection:TextDirection.ltr,child:Center(child:Text('Plugin runtime setup'))));
+      await binding.endOfFrame.timeout(const Duration(seconds: 30));
+      await binding.waitUntilFirstFrameRasterized.timeout(const Duration(seconds: 30));
+      final ready = Stopwatch()..start();
+      while (!binding.platformDispatcher.semanticsEnabled && ready.elapsed < const Duration(seconds: 5)) {
+        await Future<void>.delayed(const Duration(milliseconds: 20));
+      }
+    } finally {
+      binding.framePolicy = policy;
+    }
+  });
   testWidgets('设备超时终止脚本并通知宿主', (tester) async {
     await tester.pumpWidget(const Directionality(textDirection:TextDirection.ltr,child:Center(child:Text('Plugin deadline smoke'))));
     final engine=await IsolateScriptEngine.spawn(timeout:const Duration(milliseconds:100));

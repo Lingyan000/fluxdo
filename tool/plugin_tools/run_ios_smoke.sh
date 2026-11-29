@@ -19,17 +19,27 @@ flutter build ios --simulator --debug --target integration_test/runtime_test.dar
   2>&1 | tee ios-build.log
 xcrun simctl install "$device" build/ios/iphonesimulator/Runner.app
 
-# 直接收集应用输出，避免系统日志订阅晚于 VM 启动而丢失唯一的地址通知。
+# 保留控制台，并按本次启动时间查询历史日志，避免系统日志订阅丢失启动通知。
+launch_time=$(date '+%Y-%m-%d %H:%M:%S')
 xcrun simctl launch --console "$device" "$bundle" \
   --enable-dart-profiling --disable-vm-service-publication \
   --enable-checked-mode --verify-entry-points > ios-console.log 2>&1 &
 console_pid=$!
 
 vm_service=''
-for ((attempt = 0; attempt < 120; attempt++)); do
+startup_deadline=$((SECONDS + 120))
+while ((SECONDS < startup_deadline)); do
   vm_service=$(sed -nE \
     's#.*The Dart VM service is listening on (http://(127\.0\.0\.1|\[::1\]):[0-9]+/[^[:space:]]*).*#\1#p' \
     ios-console.log | head -n 1)
+  if [[ -z "$vm_service" ]]; then
+    xcrun simctl spawn "$device" log show --start "$launch_time" --style compact \
+      --predicate 'process == "Runner" AND eventMessage CONTAINS "The Dart VM service is listening on"' \
+      > ios-vm-service.log 2>&1
+    vm_service=$(sed -nE \
+      's#.*The Dart VM service is listening on (http://(127\.0\.0\.1|\[::1\]):[0-9]+/[^[:space:]]*).*#\1#p' \
+      ios-vm-service.log | tail -n 1)
+  fi
   if [[ -n "$vm_service" ]]; then
     break
   fi
