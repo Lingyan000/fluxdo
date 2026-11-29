@@ -116,7 +116,7 @@ jobs:
       - uses: actions/checkout@v4
         with:
           repository: Lingyan000/fluxdo-plugin-tools
-          ref: 304ac06de9c3343b87dc6eb7cf85dc4e12922ab1
+          ref: 4df2687f27656f6ff54569f2f8caf5ecb39d8776
           path: tools
           persist-credentials: false
       - uses: actions/setup-node@v4
