@@ -43,6 +43,7 @@ class AppSheetScaffold extends StatelessWidget {
     this.contentPadding = const EdgeInsets.fromLTRB(16, 0, 16, 16),
     this.maxHeightFactor = 0.9,
     this.expandToFill = false,
+    this.bottomSafeArea = true,
     this.borderRadius,
     this.footer,
     required this.child,
@@ -78,6 +79,9 @@ class AppSheetScaffold extends StatelessWidget {
   /// 是否撑满给定高度。用于 [DraggableScrollableSheet] 等已经定高的场景:
   /// 此时内容用 [Expanded] 撑满,且不再叠加键盘内边距(交由内容自身处理)。
   final bool expandToFill;
+
+  /// 内容自带贴底操作栏时可自行消费底部安全区，让背景延伸至屏幕边缘。
+  final bool bottomSafeArea;
 
   /// 可展开的内容面板沿用公共外壳，仅在全屏或桌面时调整边角。
   final BorderRadiusGeometry? borderRadius;
@@ -123,6 +127,7 @@ class AppSheetScaffold extends StatelessWidget {
       clipBehavior: Clip.antiAlias,
       child: SafeArea(
         top: false,
+        bottom: bottomSafeArea,
         child: Column(
           mainAxisSize: expandToFill ? MainAxisSize.max : MainAxisSize.min,
           children: [
