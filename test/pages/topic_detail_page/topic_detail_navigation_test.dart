@@ -1,6 +1,7 @@
 import 'dart:async';
 
 import 'package:ai_model_manager/ai_model_manager.dart';
+import 'package:flutter/gestures.dart';
 import 'package:material_ui/material_ui.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:flutter_test/flutter_test.dart';
@@ -63,6 +64,7 @@ class _DetailNotifier extends TopicDetailNotifier {
   _DetailNotifier(super.arg, this.initialDetail);
   final TopicDetail initialDetail;
   bool previousEnabled = false;
+  bool nextEnabled = false;
   int get firstLoadedPost =>
       state.requireValue.postStream.posts.first.postNumber;
 
@@ -80,7 +82,7 @@ class _DetailNotifier extends TopicDetailNotifier {
   @override
   bool get hasMoreBefore => previousEnabled && super.hasMoreBefore;
   @override
-  bool get hasMoreAfter => false;
+  bool get hasMoreAfter => nextEnabled && super.hasMoreAfter;
 
   void publish(TopicDetail detail) => state = AsyncData(detail);
 }
@@ -88,6 +90,7 @@ class _DetailNotifier extends TopicDetailNotifier {
 class _PagingService extends Fake implements DiscourseService {
   late Completer<PostStream> previous;
   int previousCalls = 0;
+  final nextPages = <Completer<PostStream>>[];
   final windows = <({List<int> ids, Completer<PostStream> result})>[];
   late Completer<TopicDetail> refresh;
   late Completer<NestedContextResponse> nestedContext;
@@ -136,6 +139,11 @@ class _PagingService extends Fake implements DiscourseService {
     required bool asc,
     bool includeSuggested = false,
   }) {
+    if (asc) {
+      final next = Completer<PostStream>();
+      nextPages.add(next);
+      return next.future;
+    }
     expect(asc, isFalse);
     previousCalls++;
     previous = Completer<PostStream>();
@@ -186,6 +194,7 @@ void main() {
   late TopicDetail initialDetail;
   late NestedTopicState nestedState;
   var enablePrevious = false;
+  var enableNext = false;
   var failNestedContext = false;
   final pendingContexts = <int, Completer<void>>{};
 
@@ -197,6 +206,7 @@ void main() {
     initialDetail = _detail(40, 99);
     nestedState = const NestedTopicState();
     enablePrevious = false;
+    enableNext = false;
     failNestedContext = false;
     pendingContexts.clear();
     container = ProviderContainer(
@@ -239,7 +249,9 @@ void main() {
           () => notifier = _DetailNotifier(
             const TopicDetailParams(42, instanceId: 'navigation-test'),
             initialDetail,
-          )..previousEnabled = enablePrevious,
+          )
+            ..previousEnabled = enablePrevious
+            ..nextEnabled = enableNext,
         ),
       ],
     );
@@ -1372,6 +1384,71 @@ void main() {
     tester.widget<TopicPostList>(find.byType(TopicPostList)).onJumpToPost(85);
     await tester.pumpAndSettle();
     expectFloorAtTop(tester, 85);
+    await disposePage(tester);
+  });
+
+  for (final wheel in [false, true]) {
+    testWidgets('本地跳楼布局前${wheel ? '滚轮' : '拖动'}接管，分页不恢复旧目标', (tester) async {
+      await tester.pumpWidget(app());
+      await tester.pumpAndSettle();
+      final list = tester.widget<TopicPostList>(find.byType(TopicPostList));
+      list.onJumpToPost(85);
+      TestGesture? finger;
+      if (wheel) {
+        await tester.sendEventToBinding(
+          PointerScrollEvent(
+            position: tester.getCenter(find.byType(TopicPostList)),
+            scrollDelta: const Offset(0, 80),
+          ),
+        );
+      } else {
+        finger = await tester.startGesture(
+          tester.getCenter(find.byType(TopicPostList)),
+        );
+        await finger.moveBy(const Offset(0, -80));
+      }
+      notifier.publish(_detail(20, 99));
+      await tester.pump();
+      expect(floor(85), findsNothing);
+      expect(find.byType(PostListSkeleton), findsNothing);
+      final current = tester.widget<TopicPostList>(find.byType(TopicPostList));
+      expect(current.positionRevision, list.positionRevision);
+      expect(current.highlightPostNumber, isNot(85));
+      await tester.pump(const Duration(seconds: 1));
+      await finger?.up();
+      await tester.pumpAndSettle();
+      expect(floor(85), findsNothing);
+      expect(find.text('回到 #60'), findsNothing);
+      list.onJumpToPost(85);
+      await tester.pumpAndSettle();
+      expectFloorAtTop(tester, 85);
+      await disposePage(tester);
+    });
+  }
+
+  testWidgets('窗口末尾跳楼立即按边界完成，补页不再拉动目标', (tester) async {
+    enableNext = true;
+    await tester.pumpWidget(app());
+    await tester.pumpAndSettle();
+    final list = tester.widget<TopicPostList>(find.byType(TopicPostList));
+    list.onJumpToPost(99);
+    await tester.pump(const Duration(milliseconds: 16));
+    await tester.pump(const Duration(milliseconds: 16));
+    expect(service.nextPages, hasLength(1));
+    expect(service.nextPages.single.isCompleted, isFalse);
+    expect(find.byType(PostListSkeleton), findsNothing);
+    expect(find.text('回到 #60'), findsOneWidget);
+    final current = tester.widget<TopicPostList>(find.byType(TopicPostList));
+    expect(current.positionRevision, list.positionRevision);
+    expect(current.highlightPostNumber, 99);
+    expect(current.listController.overscrollSpace, (leading: 0.0, trailing: 0.0));
+    final top = tester.getTopLeft(floor(99)).dy;
+    expect(top, greaterThan(tester.getTopLeft(find.byType(TopicPostList)).dy + 1));
+
+    service.nextPages.single.complete(_detail(100, 120).postStream);
+    await tester.pumpAndSettle();
+    expect(tester.getTopLeft(floor(99)).dy, closeTo(top, .5));
+    expect(service.nextPages, hasLength(1));
     await disposePage(tester);
   });
 
