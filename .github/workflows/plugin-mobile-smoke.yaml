@@ -3,30 +3,38 @@ on:
   workflow_dispatch:
   pull_request:
     branches: [dev, main]
-    paths:
-      - '.github/workflows/plugin-mobile-smoke.yaml'
-      - 'tool/plugin_tools/create_mobile_smoke.dart'
-      - 'tool/plugin_tools/mobile_smoke_test.txt'
-      - 'tool/plugin_tools/run_ios_smoke.sh'
-      - 'tool/plugin_tools/ios_smoke.test.mjs'
-      - 'packages/qjs/**'
-      - 'packages/fluxdo_plugin_runtime/**'
-      - 'lib/modules/metaverse/plugin/runtime/**'
   push:
     branches: [dev, main]
-    paths:
-      - '.github/workflows/plugin-mobile-smoke.yaml'
-      - 'tool/plugin_tools/create_mobile_smoke.dart'
-      - 'tool/plugin_tools/mobile_smoke_test.txt'
-      - 'tool/plugin_tools/run_ios_smoke.sh'
-      - 'tool/plugin_tools/ios_smoke.test.mjs'
-      - 'packages/qjs/**'
-      - 'packages/fluxdo_plugin_runtime/**'
-      - 'lib/modules/metaverse/plugin/runtime/**'
 permissions:
   contents: read
+concurrency:
+  group: plugin-mobile-${{ github.event.pull_request.number || github.ref }}
+  cancel-in-progress: true
 jobs:
+  changes:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    outputs:
+      mobile: ${{ steps.plan.outputs.mobile }}
+      flutter: ${{ steps.plan.outputs.flutter }}
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '24'
+      - run: node --test tool/ci/*.test.mjs
+      - id: plan
+        env:
+          BASE_SHA: ${{ github.event.pull_request.base.sha || github.event.before }}
+          HEAD_SHA: ${{ github.event.pull_request.head.sha || github.sha }}
+        run: node tool/ci/plugin_checks.mjs plan
+
   android:
+    needs: changes
+    if: needs.changes.outputs.mobile == 'true'
     runs-on: ubuntu-latest
     timeout-minutes: 35
     steps:
@@ -39,7 +47,7 @@ jobs:
           java-version: '17'
       - uses: subosito/flutter-action@v2
         with:
-          flutter-version: '3.50.0'
+          flutter-version: ${{ needs.changes.outputs.flutter }}
           cache: true
       - run: dart tool/plugin_tools/create_mobile_smoke.dart
       - name: Enable emulator acceleration
@@ -55,6 +63,8 @@ jobs:
           working-directory: build/plugin-mobile-smoke
           script: flutter test integration_test/runtime_test.dart -d emulator-5554
   ios:
+    needs: changes
+    if: needs.changes.outputs.mobile == 'true'
     runs-on: macos-latest
     timeout-minutes: 30
     steps:
@@ -63,7 +73,7 @@ jobs:
           persist-credentials: false
       - uses: subosito/flutter-action@v2
         with:
-          flutter-version: '3.50.0'
+          flutter-version: ${{ needs.changes.outputs.flutter }}
           cache: true
       - run: dart tool/plugin_tools/create_mobile_smoke.dart
       - name: Boot iOS simulator
@@ -101,3 +111,19 @@ jobs:
             build/plugin-mobile-smoke/ios-vm-service.log
             build/plugin-mobile-smoke/diagnostics/
           if-no-files-found: ignore
+
+  result:
+    name: Plugin mobile runtime result
+    needs: [changes, android, ios]
+    if: always()
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '24'
+      - env:
+          RESULTS: ${{ toJSON(needs) }}
+        run: node tool/ci/plugin_checks.mjs result

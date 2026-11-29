@@ -15,4 +15,10 @@
 
 RFW CLI 校验器：dart compile js -O2 tool/plugin_tools/rfw_validator.dart -o build/rfw-validator.js；复制至工具 packages/cli/vendor/rfw-validator.cjs。保留官方 RFW 与 Dart 许可证。CLI 使用官方解析器，不要求插件作者安装 Flutter。
 
-SDK 测试宿主的 prelude.js 来自生产 metaverse_plugin_prelude.dart；check_sdk_contract.mjs 同时核对组件契约、前导脚本、SDK 类型和 API 示例覆盖。工具依赖版本由 .github/workflows/plugin-development.yaml 固定。
+SDK 测试宿主的 prelude.js 来自生产 metaverse_plugin_prelude.dart；check_sdk_contract.mjs 同时核对组件契约、前导脚本、SDK 类型和 API 示例覆盖。它实际调用 JS 导出并对照 `PluginMethod`，防止公开 API 有声明却没有生产处理器。后台任务调用策略由该枚举定义，处理器仍负责清单、权限及参数校验。
+
+工具仓库与不可变提交由 `toolchain.json` 固定，CI 通过 `toolchain.mjs` 读取。更新工具引用时同时同步 SDK 夹具；完整契约（含兼容宿主引用）必须一致。已公开的 SDK 和插件包保持不可变，不为宿主内部重构重新签署同版本产物。工具仓的兼容宿主提交与应用联调使用的工具提交各自固定，避免两个仓库跟随浮动分支形成循环。
+
+常规回归入口为 `node tool/ci/plugin_checks.mjs analyze|test|business`。Dart 模块和模拟业务测试按目录发现，新增测试无需修改工作流。测试内的真实网络、原生网络核心和外部脚手架用例仍要求显式环境开关；默认回归不访问真实账号或外部业务服务。跨平台运行时和固定视觉基线保留专门任务。
+
+工作流先运行轻量的变更判断，并从 `mise.toml` 的 `[tools]` 读取固定 Flutter 版本，桌面和设备任务不再各自维护版本号。公共代码、主题、资源或构建输入变化时保守执行桌面回归；手机模拟器只覆盖引擎、运行时与设备壳输入。路径判断或版本读取失败会使汇总失败，不能当作“无关变更”跳过。分支保护可使用稳定的 `Plugin development result` 和 `Plugin mobile runtime result` 检查名。

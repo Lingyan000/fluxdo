@@ -77,6 +77,7 @@ MetaverseMarketEntry updateEntry(
   MetaversePluginPackage package, {
   String? digest,
   List<String> features = const [],
+  Map<String, Object?> preview = const {},
 }) => MetaverseMarketEntry.parse({
   'id': package.manifest.id,
   'name': package.manifest.name,
@@ -88,6 +89,7 @@ MetaverseMarketEntry updateEntry(
   'repository': 'https://example.org/repo',
   'packageUrl': 'https://example.org/update.fluxplugin',
   'sha256': digest ?? sha256.convert(updateBytes(package)).toString(),
+  ...preview,
 }, MetaverseMarketSource(package.source));
 
 class _NoAccount extends CurrentUserNotifier {
@@ -278,6 +280,24 @@ void main() {
     expect(downloads, 0);
     expect(updates.snapshot().failed, isTrue);
   });
+  for (final preview in [
+    {'publisherKeyFingerprint': 'b' * 64},
+    {'permissionsSummary': {'permissions': ['sandbox'], 'networkHosts': [], 'linkHosts': []}},
+  ]) {
+    test('缓存安装前目录 ${preview.keys.single} 改变，保留旧版并清除候选', () async {
+      final old = controller.byId('example.updates')!;
+      await plugins.updateStorage(old.id, 'draft', '保留');
+      await updater.check();
+      expect(updates.pending(old.id), isNotNull);
+      entries = [updateEntry(latest, preview: preview)];
+      await apply();
+      expect(controller.byId(old.id), same(old));
+      expect(await plugins.readStorage(old.id), {'draft': '保留'});
+      expect(await plugins.readCode(old.id), updatePackage('1.0.0').code);
+      expect(updates.pending(old.id), isNull);
+      expect(updates.snapshot().reports[old.id]!['status'], 'failed');
+    });
+  }
   test('关闭计划或单插件排除不会自动检查，手动检查不绕过安装关闭', () async {
     updates.setFrequency(MetaverseUpdateFrequency.disabled);
     await updater.check();

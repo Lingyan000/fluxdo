@@ -127,16 +127,35 @@ class MetaversePluginRuntime {
   final _activeEvents = <int>{};
   bool get isIdle => _pendingCalls == 0 && _activeEvents.isEmpty;
   final _staleCards = <MetaversePluginSurface>{};
+  bool _cardRefreshScheduled = false;
+
+  void dispatchVisible(String event) {
+    for (final surface in _surfaces.values.toList()) {
+      if (surface.foreground && surface.appForeground) {
+        dispatch(surface, event, const {});
+      }
+    }
+  }
 
   /// 凭证发生变化后合并刷新本插件的卡片。等当前业务事件完成再刷新，
   /// 隐藏卡片保留失效标记，恢复时只刷新一次，不赋予交互授权。
-  void invalidateCards() {
-    _staleCards.addAll(_surfaces.values.where((s) => s.kind == 'card'));
+  void invalidateCards({bool visibleOnly = false}) {
+    _staleCards.addAll(_surfaces.values.where((s) => s.kind == 'card' &&
+        (!visibleOnly || (s.foreground && s.appForeground))));
     _refreshStaleCards();
   }
 
   void _refreshStaleCards() {
-    if (_disposed || !isIdle) return;
+    if (_disposed || !isIdle || _staleCards.isEmpty || _cardRefreshScheduled) return;
+    // 凭证变更与入口刷新共用一次调度，避免同一轮多个失效来源并发刷新。
+    _cardRefreshScheduled = true;
+    scheduleMicrotask(() {
+      _cardRefreshScheduled = false;
+      if (!_disposed && isIdle) _flushStaleCards();
+    });
+  }
+
+  void _flushStaleCards() {
     for (final surface in _staleCards.toList()) {
       if (!owns(surface)) {
         _staleCards.remove(surface);
@@ -264,6 +283,7 @@ class MetaversePluginRuntime {
     }
     _surfaces.clear();
     _staleCards.clear();
+    _activeEvents.clear();
     for (final pending in _tasks.values) {
       if (!pending.isCompleted) pending.completeError(const MetaversePluginCallException('task_cancelled'));
     }

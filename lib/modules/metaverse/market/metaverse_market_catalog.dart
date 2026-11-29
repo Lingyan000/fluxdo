@@ -1,5 +1,6 @@
 import 'package:fluxdo_plugin_runtime/fluxdo_plugin_runtime.dart';
 import '../plugin/metaverse_plugin_manifest.dart';
+import '../plugin/metaverse_plugin_installer.dart';
 import '../plugin/metaverse_manifest_localization.dart';
 import '../plugin/metaverse_plugin_permission.dart';
 import '../core/metaverse_link_rule.dart';
@@ -156,6 +157,15 @@ class MetaverseMarketEntry {
   bool newerThan(String installed) =>
       PluginVersion.parse(version).compareTo(PluginVersion.parse(installed)) >
       0;
+
+  /// 首次下载与缓存更新使用同一契约，目录预览不能在等待安装期间漂移。
+  bool matchesPackage(MetaversePluginPackage package) =>
+      package.source == source.id && package.manifest.id == id &&
+      package.manifest.version == version && package.manifest.apiVersion == apiVersion &&
+      package.manifest.requiredFeatures.toSet().length == requiredFeatures.toSet().length &&
+      package.manifest.requiredFeatures.toSet().containsAll(requiredFeatures) &&
+      (permissionsSummary == null || permissionsSummary!.matches(package.manifest)) &&
+      (!publisherPreviewAvailable || publisherKeyFingerprint == package.signature?.fingerprint);
 
   factory MetaverseMarketEntry.parse(
     Object? value,

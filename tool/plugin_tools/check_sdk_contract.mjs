@@ -4,17 +4,22 @@ import vm from 'node:vm';
 import {createHash} from 'node:crypto';
 import {pathToFileURL} from 'node:url';
 import {resolve} from 'node:path';
+import {fileURLToPath} from 'node:url';
+import {execFileSync} from 'node:child_process';
+import {readToolchain} from './toolchain.mjs';
 const root=new URL('../../',import.meta.url);
 const dts=readFileSync(new URL('test/fixtures/metaverse/sdk/fluxdo.d.ts',root),'utf8').replaceAll('\r\n','\n');
 const contract=JSON.parse(readFileSync(new URL('test/fixtures/metaverse/sdk/contract.json',root),'utf8'));
+assert.equal(contract.sdkVersion, readToolchain().sdkVersion, 'SDK 夹具必须与固定工具版本一致');
 assert.equal(createHash('sha256').update(dts).digest('hex'),contract.typesSha256);
 if(process.env.FLUXDO_PLUGIN_TOOLS){
  const sdk=pathToFileURL(resolve(process.env.FLUXDO_PLUGIN_TOOLS,'packages/sdk/types/global.d.ts'));
  assert.equal(readFileSync(sdk,'utf8').replaceAll('\r\n','\n'),dts,'工具 SDK 与宿主兼容夹具不同步');
+ assert.deepEqual(JSON.parse(readFileSync(resolve(process.env.FLUXDO_PLUGIN_TOOLS,'packages/sdk/contract.json'),'utf8')),contract,'SDK 完整契约与宿主夹具不同步');
 }
-const featureSource=readFileSync(new URL('packages/fluxdo_plugin_runtime/lib/src/plugin_features.dart',root),'utf8');
-const featureBody=/enum PluginFeature\s*{([^}]+)}/.exec(featureSource)[1];
-assert.deepEqual([...featureBody.matchAll(/\b(\w+)\s*,/g)].map(m=>m[1]).sort(),[...contract.features].sort());
+const host=JSON.parse(execFileSync(process.env.FLUXDO_DART || (process.platform==='win32'?'dart.exe':'dart'),
+ [fileURLToPath(new URL('tool/plugin_tools/export_api.dart',root))],{encoding:'utf8',windowsHide:true}));
+assert.deepEqual(host.features,[...contract.features].sort());
 // tsc 负责语法和类型检查；此处只提取 Api 的成员层级，与实际 JS 导出核对。
 const declarations=dts.replace(/\/\*[\s\S]*?\*\//g,'');
 const declaredFeatures=[.../type Feature\s*=([^;]+);/.exec(declarations)[1].matchAll(/'([^']+)'/g)].map(m=>m[1]).sort();
@@ -49,6 +54,21 @@ const prelude=readFileSync(new URL('packages/fluxdo_plugin_runtime/lib/src/metav
 const context=vm.createContext({sendMessage:()=>{}});vm.runInContext(prelude,context);
 const actual=Object.entries(context.fluxdo).flatMap(([name,value])=>typeof value==='function'?[name]:Object.keys(value).map(method=>name+'.'+method));
 assert.deepEqual(signatures.sort(),actual.sort(),'SDK 声明必须覆盖真实桥接方法');
+// 实际调用 JS 导出并观察协议消息，覆盖 prepareNavigation 等公开名与协议名不同的接口。
+const calls=[];
+const probe=vm.createContext({sendMessage:(_channel,payload)=>calls.push(JSON.parse(payload))});
+vm.runInContext(prelude,probe);
+const wires=[];
+for(const name of actual.filter(name=>name!=='on')){
+ calls.length=0;
+ const parts=name.split('.');
+ const fn=parts.reduce((object,key)=>object[key],probe.fluxdo);
+ fn({}, {}, {}).catch(()=>{});
+ assert.equal(calls.length,1,`${name} 必须发起一次宿主调用`);
+ assert.equal(calls[0].t,'call');
+ wires.push(calls[0].m);
+}
+assert.deepEqual(wires.sort(),Object.keys(host.methods).sort(),'生产宿主必须实现全部 JS 协议方法');
 const examples=readFileSync(new URL('lib/modules/metaverse/developer/metaverse_api_examples.dart',root),'utf8');
 const documented=[...examples.matchAll(/MetaverseApiExample\(\s*'([^']+)'/g)].map(match=>match[1]);
 assert.deepEqual(documented.sort(),actual.filter(name=>name!=='on').sort(),'开发中心必须覆盖全部公开异步 API');

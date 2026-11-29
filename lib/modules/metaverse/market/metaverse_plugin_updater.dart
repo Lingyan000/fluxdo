@@ -3,6 +3,7 @@ import 'dart:typed_data';
 import 'package:fluxdo_plugin_runtime/fluxdo_plugin_runtime.dart';
 
 import '../plugin/metaverse_plugin_installer.dart';
+import '../plugin/metaverse_package_identity.dart';
 import '../plugin/metaverse_plugin_store.dart';
 import '../plugin/metaverse_approval_change.dart';
 import 'metaverse_market_catalog.dart';
@@ -99,8 +100,7 @@ class MetaversePluginUpdater {
           }
           final status =
               result.package.manifest.canUpdateWithoutApproval(current.manifest) &&
-              (result.package.signature?.fingerprint == current.publisherKey ||
-                (current.publisherKey != null && result.package.signature?.previousFingerprint == current.publisherKey))
+              result.package.canUpdateIdentityWithoutApproval(current)
               ? 'ready'
               : 'review';
           store.report(
@@ -175,10 +175,7 @@ class MetaversePluginUpdater {
           expectedDigest: candidate.digest,
         );
         if (!allowed()) continue;
-        if (package.manifest.id != plugin.id || package.manifest.version != entry.version ||
-            package.manifest.apiVersion != entry.apiVersion ||
-            !package.manifest.requiredFeatures.toSet().containsAll(entry.requiredFeatures) ||
-            !entry.requiredFeatures.toSet().containsAll(package.manifest.requiredFeatures)) {
+        if (!entry.matchesPackage(package)) {
           throw const FormatException('待更新包与市场记录不一致');
         }
         if (!package.manifest.canUpdateWithoutApproval(plugin.manifest)) {

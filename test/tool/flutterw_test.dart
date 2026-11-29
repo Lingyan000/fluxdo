@@ -151,7 +151,7 @@ void main(List<String> args) {
         ],
         [
           'fake_flutter.dart', 'run', '--profile', releaseVersion,
-          '--no-tree-shake-icons', '-d', 'phone-1234',
+          '-d', 'phone-1234',
         ],
       ]);
     },
@@ -285,6 +285,18 @@ void main(List<String> args) {
     });
   }
 
+  for (final command in ['run', 'drive']) {
+    for (final mode in ['--debug', '--profile', '--release']) {
+      test('$command $mode 不传入仅 build 支持的图标裁剪参数', () async {
+        final result = await run([command, '-d', 'phone-1234', mode]);
+        expect(result.exitCode, 0, reason: '${result.stdout}\n${result.stderr}');
+        expect(calls().last, [
+          'fake_flutter.dart', command, '-d', 'phone-1234', mode, releaseVersion,
+        ]);
+      });
+    }
+  }
+
   test('debug 构建保留发布版本，测试命令不附加构建参数', () async {
     final debug = await run(['build', 'apk', '--debug']);
     expect(debug.exitCode, 0, reason: '${debug.stdout}\n${debug.stderr}');
@@ -304,7 +316,7 @@ void main(List<String> args) {
         ['project_tasks.dart', 'native:prepare', 'windows', '--release'],
         [
           'fake_flutter.dart', 'run', '-d', 'windows', '--release',
-          releaseVersion, '--no-tree-shake-icons',
+          releaseVersion,
         ],
       ]);
     },

@@ -30,6 +30,26 @@ void main() {
     expect(violations, isEmpty);
   });
 
+  test('正式业务包的身份和服务地址不能进入宿主模块或纯运行时', () {
+    final business = <String>{};
+    for (final file in Directory('test/fixtures/metaverse/release').listSync().whereType<File>()) {
+      if (!file.path.endsWith('.fluxplugin')) continue;
+      final manifest = (jsonDecode(file.readAsStringSync()) as Map)['manifest'] as Map;
+      business.add(manifest['id'] as String);
+      business.addAll(((manifest['permissions'] as Map)['network'] as List? ?? const []).cast<String>());
+    }
+    expect(business, isNotEmpty);
+    for (final directory in ['lib/modules/metaverse', 'packages/fluxdo_plugin_runtime/lib']) {
+      for (final file in Directory(directory).listSync(recursive:true).whereType<File>()) {
+        if (!file.path.endsWith('.dart')) continue;
+        final source=file.readAsStringSync();
+        for(final value in business) {
+          expect(source, isNot(contains(value)), reason:'${file.path} 不应携带第三方业务身份 $value');
+        }
+      }
+    }
+  });
+
   test('宿主桥与脚本 SDK 仅导出公共能力，服务查询和订单由插件实现', () {
     final sources = [
       File('lib/modules/metaverse/plugin/metaverse_plugin_host.dart'),
