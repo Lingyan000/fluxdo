@@ -764,7 +764,9 @@ class MainActivity : FlutterActivity() {
                                     var isHttpOnly: Boolean? = null
                                     var expiresMillis: Long? = null
                                     var sameSite: String? = null
-                                    var isPartitioned: Boolean? = null
+                                    // GET_COOKIE_INFO 返回完整属性；缺少 Partitioned 即明确非分区。
+                                    // 旧 WebView 的 name/value 回退仍不提供此字段。
+                                    var isPartitioned = false
 
                                     fun parseExpires(value: String): Long? {
                                         val patterns = listOf(

@@ -3,12 +3,13 @@ import '../utils/image_format.dart';
 import 'android_avif_decoder.dart';
 
 import 'dart:async';
-import 'dart:convert' show utf8;
+import 'dart:convert' show utf8, jsonDecode, jsonEncode;
 import 'dart:io';
 import 'dart:isolate';
 import 'dart:ui' as ui;
 
 import 'package:crypto/crypto.dart' show md5;
+import 'package:dio/dio.dart' show Headers;
 import 'package:flutter/foundation.dart';
 import 'package:flutter/painting.dart';
 import 'package:path_provider/path_provider.dart';
@@ -17,7 +18,11 @@ import 'package:shared_preferences/shared_preferences.dart';
 import 'image_stream_lifecycle.dart';
 import 'dio_http_client.dart';
 import 'image_cache_write_queue.dart';
+import 'image_http_cache_policy.dart';
+import 'svg_image_cookies.dart';
+import 'auth_session.dart';
 import 'app_logger.dart';
+import '../utils/svg_utils.dart';
 
 /// 图片的内容寻址文件缓存(Telegram ImageLoader 形态)。
 ///
@@ -99,6 +104,42 @@ class BlobImageCache {
   static int _clearingAll = 0;
   static DioHttpClient? _testClient;
   static Future<void> Function()? _beforeWriteForTesting;
+  static final _svgPolicies = <String, ImageHttpCachePolicy>{};
+
+  /// 渲染产物只能在对应网络响应仍新鲜时按 URL 复用。
+  static ImageHttpCachePolicy? svgPolicy(String bucket, String url) =>
+      _svgPolicies[_requestKey(bucket, url)];
+
+  static void _rememberSvgPolicy(String key, ImageHttpCachePolicy policy) {
+    _svgPolicies.remove(key);
+    _svgPolicies[key] = policy;
+    while (_svgPolicies.length > 256) {
+      _svgPolicies.remove(_svgPolicies.keys.first);
+    }
+  }
+
+  static Future<ImageHttpCachePolicy?> _readSvgPolicy(
+    String bucket,
+    String url,
+  ) async {
+    final key = _requestKey(bucket, url);
+    final known = _svgPolicies[key];
+    if (known != null) return known;
+    try {
+      final file = await _fileFor(bucket, url);
+      final json = jsonDecode(
+        await File('${file.path}.http.json').readAsString(),
+      );
+      final policy = ImageHttpCachePolicy.fromJson(
+        json as Map<String, dynamic>,
+      );
+      if (key == _requestKey(bucket, url)) _rememberSvgPolicy(key, policy);
+      return policy;
+    } catch (_) {
+      // 旧版本只有图片文件；没有响应头就不能认定同 URL 的 SVG 仍有效。
+      return null;
+    }
+  }
 
   static String _requestKey(String bucket, String url) =>
       '$bucket|$_generation|${_bucketGenerations[bucket] ?? 0}|$url';
@@ -121,6 +162,7 @@ class BlobImageCache {
     _beforeWriteForTesting = beforeWrite;
     _touched.clear();
     _missingPrimaries.clear();
+    _svgPolicies.clear();
     _generation++;
   }
 
@@ -231,6 +273,9 @@ class BlobImageCache {
   /// [fallbackUrl]:[url] 返回 404 时改取的地址(emoji 展示表情集缺图回退
   /// 站点表情集)。**只认 404** —— 网络错误也回退会把临时故障固化成另一
   /// 套画风落盘。确认缺图的地址本次运行内记住,后续直接取回退地址。
+  ///
+  /// SVG 按响应的 HTTP 有效期缓存；[revalidate] 在主动刷新时跳过有效期，
+  /// 仍可用 ETag / Last-Modified 校验。普通位图沿用现有文件缓存策略。
   static Future<Uint8List> fetch(
     String bucket,
     String url, {
@@ -238,20 +283,42 @@ class BlobImageCache {
     void Function(int received, int? total)? onProgress,
     CancelToken? cancellation,
     String? fallbackUrl,
+    bool revalidate = false,
   }) async {
     if (fallbackUrl == null || fallbackUrl == url) {
-      return _fetchOne(bucket, url, priority, onProgress, cancellation);
+      return _fetchOne(
+        bucket,
+        url,
+        priority,
+        onProgress,
+        cancellation,
+        revalidate,
+      );
     }
     final missingKey = _requestKey(bucket, url);
     if (!_missingPrimaries.contains(missingKey)) {
       try {
-        return await _fetchOne(bucket, url, priority, onProgress, cancellation);
+        return await _fetchOne(
+          bucket,
+          url,
+          priority,
+          onProgress,
+          cancellation,
+          revalidate,
+        );
       } on HttpStatusException catch (e) {
         if (e.statusCode != 404) rethrow;
         _missingPrimaries.add(missingKey);
       }
     }
-    return _fetchOne(bucket, fallbackUrl, priority, onProgress, cancellation);
+    return _fetchOne(
+      bucket,
+      fallbackUrl,
+      priority,
+      onProgress,
+      cancellation,
+      revalidate,
+    );
   }
 
   /// [fetch] 回退语义下已确认 404 的主地址(bucket + url)。
@@ -263,16 +330,41 @@ class BlobImageCache {
     DownloadPriority priority,
     void Function(int received, int? total)? onProgress,
     CancelToken? cancellation,
+    bool revalidate,
   ) async {
     cancellation?.throwIfCancellationRequested();
     final cached = await read(bucket, url);
     cancellation?.throwIfCancellationRequested();
-    if (cached != null) return cached;
+    ImageHttpCachePolicy? policy;
+    SvgImageCookieSnapshot? cookies;
+    if (httpUrlExtension(url, '') == 'svg' ||
+        svgPolicy(bucket, url) != null ||
+        (cached != null && SvgUtils.isSvgBytes(cached))) {
+      cookies = await SvgImageCookies.forRequest(
+        Uri.parse(url),
+        refresh: revalidate,
+      );
+      cancellation?.throwIfCancellationRequested();
+    }
+    if (cached != null) {
+      if (!_isSvg(url, cached)) return cached;
+      policy = await _readSvgPolicy(bucket, url);
+      cancellation?.throwIfCancellationRequested();
+      // 图片与响应头分别原子落盘，崩溃或并发更新时可能读到不同版本。
+      // 元数据必须与字节匹配，才可复用有效期或发起条件请求。
+      if (policy?.contentHash != md5.convert(cached).toString()) policy = null;
+      // 登录、退出或会话轮换后不能沿用另一个身份的 ETag 和正文。
+      if (policy?.cookieKey != cookies?.cacheKey) policy = null;
+      if (!revalidate && policy?.isFresh(DateTime.now()) == true) return cached;
+    }
 
-    final inflightKey = _requestKey(bucket, url);
+    final requestKey = _requestKey(bucket, url);
+    final inflightKey = '$requestKey|${cookies?.cacheKey ?? 'unknown'}';
     // read 的异步文件读取期间，另一请求可能刚完成下载并开始落盘。
-    final pending = _writes[inflightKey];
-    if (pending != null) return pending.bytes;
+    final pending = _writes[requestKey];
+    if (cached == null && pending != null && !_isSvg(url, pending.bytes)) {
+      return pending.bytes;
+    }
     // 高优请求复用后台下载时仍需提升队列位置，而不是只复用 Future。
     if (priority == DownloadPriority.high) bump(bucket, url);
     var flight = _inflight[inflightKey];
@@ -281,13 +373,23 @@ class BlobImageCache {
       final created = flight;
       _inflight[inflightKey] = created;
       created.future =
-          _download(bucket, url, inflightKey, priority, (received, total) {
-            created.received = received;
-            created.total = total;
-            for (final callback in List.of(created.progress)) {
-              callback(received, total);
-            }
-          }, created.cancellation).whenComplete(() {
+          _download(
+            bucket,
+            url,
+            requestKey,
+            priority,
+            (received, total) {
+              created.received = received;
+              created.total = total;
+              for (final callback in List.of(created.progress)) {
+                callback(received, total);
+              }
+            },
+            created.cancellation,
+            cached: cached,
+            previousPolicy: policy,
+            cookies: cookies,
+          ).whenComplete(() {
             created.completed = true;
             if (identical(_inflight[inflightKey], created)) {
               _inflight.remove(inflightKey);
@@ -325,38 +427,123 @@ class BlobImageCache {
   static void Function() retainForeground(String bucket, String url) =>
       DioHttpClient.retainForeground(_channelOf(bucket, url), url);
 
+  static bool _isSvg(String url, Uint8List bytes) =>
+      httpUrlExtension(url, '') == 'svg' || SvgUtils.isSvgBytes(bytes);
+
   static Future<Uint8List> _download(
     String bucket,
     String url,
     String requestKey,
     DownloadPriority priority,
     void Function(int received, int? total)? onProgress,
-    CancelToken cancellation,
-  ) async {
+    CancelToken cancellation, {
+    Uint8List? cached,
+    ImageHttpCachePolicy? previousPolicy,
+    SvgImageCookieSnapshot? cookies,
+  }) async {
+    final authGeneration = AuthSession().generation;
+    Headers? responseHeaders;
+    DateTime? receivedAt;
+    var notModified = false;
+    SvgImageCookieSnapshot? retryCookies;
     final bytes = await (_testClient ?? DioHttpClient()).fetchBytes(
       Uri.parse(url),
       channel: _channelOf(bucket, url),
       priority: priority,
       onProgress: onProgress,
       cancellation: cancellation,
+      headers: {
+        ...?previousPolicy?.validationHeaders,
+        if (cached != null) 'Cache-Control': 'no-cache',
+      },
+      acceptNotModified: cached != null && previousPolicy != null,
+      svgCookies: cookies,
+      onHead: (status, headers) {
+        notModified = status == 304;
+        responseHeaders = headers;
+        receivedAt = DateTime.now();
+      },
       onBytesReady: (bytes) async {
+        if (!AuthSession().isValid(authGeneration)) {
+          throw StateError('图片请求期间登录身份已变更');
+        }
+        if (notModified) bytes = cached!;
         if (bytes.isEmpty) {
           throw HttpException(
             'BlobImageCache: empty body',
             uri: Uri.parse(url),
           );
         }
-        await _writes.schedule(
-          requestKey,
-          bytes,
-          () => write(bucket, url, bytes),
-          isCurrent: () =>
-              _clearingAll == 0 &&
-              !_clearing.containsKey(bucket) &&
-              requestKey == _requestKey(bucket, url),
-        );
+        final isSvg = _isSvg(url, bytes);
+        if (isSvg && cookies == null) {
+          cookies = await SvgImageCookies.forRequest(Uri.parse(url));
+          // 无后缀 SVG 仅在首次发现且确有可用会话时补一次身份请求。
+          if (cookies!.header.isNotEmpty) {
+            retryCookies = cookies;
+            return;
+          }
+        }
+        if (isSvg && cookies?.header.isNotEmpty == true) {
+          responseHeaders!.set('cache-control', 'no-store');
+        }
+        final policy = isSvg
+            ? ImageHttpCachePolicy.fromResponse(
+                responseHeaders!,
+                receivedAt: receivedAt!,
+                previous: notModified ? previousPolicy : null,
+                contentHash: md5.convert(bytes).toString(),
+                cookieKey: cookies?.cacheKey,
+              )
+            : null;
+        // 校验后的内容不能被上一轮仍在写入的旧内容覆盖。
+        final pending = _writes[requestKey];
+        if (pending != null) await pending.completed;
+        bool isCurrent() =>
+            _clearingAll == 0 &&
+            AuthSession().isValid(authGeneration) &&
+            !_clearing.containsKey(bucket) &&
+            requestKey == _requestKey(bucket, url);
+        if (!isCurrent()) return;
+        if (policy != null) _rememberSvgPolicy(requestKey, policy);
+        if (policy?.noStore == true) {
+          final file = await _fileFor(bucket, url);
+          // 删除旧版曾落盘的动态快照；当前响应只交给请求者显示。
+          for (final stale in [file, File('${file.path}.http.json')]) {
+            try {
+              await stale.delete();
+            } on FileSystemException {
+              /* 缓存可不存在。 */
+            }
+          }
+          return;
+        }
+        await _writes.schedule(requestKey, bytes, () async {
+          await write(bucket, url, bytes);
+          if (policy != null) {
+            final file = await _fileFor(bucket, url);
+            final metadata = File('${file.path}.http.json');
+            final temporary = File('${metadata.path}.tmp');
+            await temporary.writeAsString(
+              jsonEncode(policy.toJson()),
+              flush: true,
+            );
+            await temporary.rename(metadata.path);
+          }
+        }, isCurrent: isCurrent);
       },
     );
+    if (retryCookies != null) {
+      return _download(
+        bucket,
+        url,
+        requestKey,
+        priority,
+        onProgress,
+        cancellation,
+        cookies: retryCookies,
+      );
+    }
+    if (notModified) return cached!;
     if (bytes.isEmpty) {
       throw HttpException(
         'BlobImageCache: empty body for $url',
@@ -373,7 +560,17 @@ class BlobImageCache {
     String url, {
     void Function(int received, int? total)? onProgress,
   }) async {
-    await fetch(bucket, url, onProgress: onProgress);
+    final bytes = await fetch(bucket, url, onProgress: onProgress);
+    if (svgPolicy(bucket, url)?.noStore == true) {
+      // 用户主动保存/分享需要文件。另存一次性副本，后续展示仍请求原 URL。
+      final exportKey = '$url#export-${DateTime.now().microsecondsSinceEpoch}';
+      await write(bucket, exportKey, bytes);
+      final file = await _fileFor(bucket, exportKey);
+      if (!await file.exists()) {
+        throw FileSystemException('图片导出文件未写入', file.path);
+      }
+      return file;
+    }
     final pending = _writes[_requestKey(bucket, url)];
     if (pending != null) await pending.completed;
     final file = await _fileFor(bucket, url);
@@ -393,7 +590,10 @@ class BlobImageCache {
   static Future<void> precache(String bucket, String url) async {
     try {
       final key = _requestKey(bucket, url);
-      if (_inflight.containsKey(key) || _writes[key] != null) return;
+      if (_inflight.keys.any((flightKey) => flightKey.startsWith('$key|')) ||
+          _writes[key] != null) {
+        return;
+      }
       if (await contains(bucket, url)) return;
       await fetch(bucket, url);
     } catch (e) {
@@ -481,6 +681,7 @@ class BlobImageCache {
 
   /// 清空单个 bucket(数据管理页分类清理)。
   static Future<void> clearBucket(String bucket) async {
+    _svgPolicies.removeWhere((key, _) => key.startsWith('$bucket|'));
     _bucketGenerations.update(bucket, (n) => n + 1, ifAbsent: () => 1);
     _clearing.update(bucket, (n) => n + 1, ifAbsent: () => 1);
     try {
@@ -505,6 +706,7 @@ class BlobImageCache {
 
   /// 清空全部 blob 缓存(清缓存入口)。
   static Future<void> clearAll() async {
+    _svgPolicies.clear();
     _generation++;
     _clearingAll++;
     try {
@@ -604,6 +806,8 @@ class BlobImageProvider extends ImageProvider<BlobImageProvider> {
         },
       );
       cancellation.throwIfCancellationRequested();
+      // SVG 不交给位图解码器；把本次响应交给嗅探兜底，no-store 也只下载一次。
+      if (SvgUtils.isSvgBytes(bytes)) throw SvgImageResponse(bytes);
       // 内容其实是 AVIF(后缀不是 .avif 的地址也可能返回 AVIF):Android
       // 上交给原生 libavif,不走会让 UI 线程等 IO 线程的系统解码器。
       if (bytesLookLikeAvif(bytes) && AndroidAvifDecoder.isAvailable) {
@@ -646,6 +850,15 @@ class BlobImageProvider extends ImageProvider<BlobImageProvider> {
 
   @override
   String toString() => 'BlobImageProvider("$url", bucket: $bucket)';
+}
+
+/// 位图入口收到 SVG 时携带原始响应，供统一 SVG 渲染入口接管。
+class SvgImageResponse implements Exception {
+  const SvgImageResponse(this.bytes);
+  final Uint8List bytes;
+
+  @override
+  String toString() => '图片响应为 SVG，需要矢量渲染';
 }
 
 /// 每个调用者持有一个租约，取消一个调用者不影响其他视图/保存任务。
