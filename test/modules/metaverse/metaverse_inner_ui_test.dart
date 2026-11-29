@@ -10,6 +10,7 @@ import 'package:fluxdo/l10n/s.dart';
 import 'package:fluxdo/services/local_notification_service.dart'
     show navigatorKey;
 import 'package:fluxdo/modules/metaverse/plugin/ui/metaverse_widget_library.dart';
+import 'package:fluxdo/modules/metaverse/plugin/ui/metaverse_plugin_page.dart';
 import 'package:material_ui/material_ui.dart';
 import 'package:rfw/formats.dart';
 import 'package:rfw/rfw.dart';
@@ -49,6 +50,7 @@ void main() {
     TextDirection direction = TextDirection.ltr,
     String imports = '',
     Color? background,
+    bool modal = false,
   }) async {
     runtime.update(
       metaversePluginLibraryName,
@@ -83,7 +85,11 @@ void main() {
           home: RepaintBoundary(
             key: capture,
             child: RoutePageBackground(
-              child: Scaffold(
+              child: modal ? MetaversePluginPageFrame(
+                title: '商品详情', modal: true, child: RemoteWidget(
+                  runtime: runtime, widget: const FullyQualifiedWidgetName(metaversePluginLibraryName, 'Test'), data: data,
+                ),
+              ) : Scaffold(
                 backgroundColor: background == null ? null : Colors.transparent,
                 body: RemoteWidget(
                   runtime: runtime,
@@ -187,6 +193,55 @@ void main() {
     data.update('visible', false);
     await tester.pumpAndSettle();
     expect(tester.getRect(find.byType(SingleChildScrollView)).bottom, 720);
+    expect(tester.takeException(), isNull);
+  });
+  for (final dark in [false, true]) {
+    testWidgets('真实弹框底栏背景延伸到手势区且键盘不重复留白 dark=$dark', (tester) async {
+      tester.view.devicePixelRatio = 1;
+      tester.view.physicalSize = const Size(390, 844);
+      tester.view.padding = const FakeViewPadding(bottom: 34);
+      tester.view.viewPadding = const FakeViewPadding(bottom: 34);
+      addTearDown(tester.view.reset);
+      const source = 'PageLayout(children:[Label(text:"商品说明")],footer:Button(label:"立即兑换"))';
+      await show(tester, source, dark: dark, modal: true);
+      expect(tester.getRect(find.text('立即兑换')).bottom, lessThan(844 - 34));
+      final pixels = await tester.runAsync(() async {
+        final image = await tester.renderObject<RenderRepaintBoundary>(find.byKey(capture)).toImage();
+        final bytes = await image.toByteData(format: ui.ImageByteFormat.rawRgba);
+        image.dispose();return bytes!;
+      });
+      // 操作栏左缘和导航手势区必须为同一个表面，而非外壳的页面底色。
+      final above = (790 * 390 + 2) * 4, bottom = (838 * 390 + 2) * 4;
+      expect(pixels!.buffer.asUint8List(above, 4), pixels.buffer.asUint8List(bottom, 4));
+      await snapshot(tester, 'sheet-bottom-${dark ? 'dark' : 'light'}');
+      await show(tester, 'Align(alignment:{x:0.0,y:1.0},child:Button(label:"原始页面"))', modal:true, dark:dark);
+      expect(tester.getRect(find.byType(FilledButton)).bottom, lessThanOrEqualTo(844 - 34));
+      // 页面组件切回原始布局后，外壳重新提供安全间距。
+      expect(tester.takeException(), isNull);
+      tester.view.padding = FakeViewPadding.zero;
+      tester.view.viewInsets = const FakeViewPadding(bottom: 300);
+      await tester.pumpAndSettle();
+      expect(tester.takeException(), isNull);
+    });
+  }
+  testWidgets('惰性页面千条内容只构建视口，追加和局部更新保留位置', (tester) async {
+    tester.view.devicePixelRatio = 1;
+    tester.view.physicalSize = const Size(390, 800);
+    addTearDown(tester.view.reset);
+    final rows = List.generate(1000, (i) => {'id': 'row$i', 'text': '条目 $i'});
+    data.updateAll({'rows': rows, 'keys': rows.map((r) => r['id']!).toList()});
+    await show(tester, 'PageLayout(lazy:true,itemKeys:data.keys,children:[...for row in data.rows:SizedBox(height:100.0,child:Label(text:row.text))])');
+    expect(find.byType(Text).evaluate().length, lessThan(20));
+    final position = tester.state<ScrollableState>(find.byType(Scrollable)).position;
+    position.jumpTo(30000); await tester.pumpAndSettle();
+    expect(find.byType(Text).evaluate().length, lessThan(20));
+    final before = position.pixels;
+    rows[300]['text']='已更新条目';rows.add({'id':'row1000','text':'追加内容'});
+    data.updateAll({'rows': rows, 'keys': rows.map((r) => r['id']!).toList()});
+    await tester.pumpAndSettle();
+    expect(position.pixels, before);
+    expect(find.text('已更新条目'), findsOneWidget);
+    expect(find.byType(Text).evaluate().length, lessThan(20));
     expect(tester.takeException(), isNull);
   });
   testWidgets('内容行大字长元信息与任意详情插槽不溢出，强调语义由显式状态驱动', (tester) async {

@@ -206,6 +206,7 @@ void main() {
     Brightness brightness = Brightness.light,
     double scale = 1,
     bool reducedMotion = false,
+    bool modal = false,
     SegmentedCardMode? cardMode,
     Widget? barActions,
     _FixtureCodeStore? pluginStore,
@@ -262,7 +263,7 @@ void main() {
               ),
               child: child!,
             ),
-            home: MetaversePluginPageFrame(title: title, actions: barActions, child: child),
+            home: MetaversePluginPageFrame(title: title, actions: barActions, modal: modal, child: child),
           ),
         ),
       ),
@@ -1711,6 +1712,40 @@ fluxdo.on('card.refresh',ctx=>{ctx.setData('stats',[{value:'3',label:'待付款'
     ],
   };
   for (final brightness in Brightness.values) {
+    testWidgets('商品弹框评论与回复大量数据保持懒加载，底栏无空错误行 ${brightness.name}', (tester) async {
+      tester.view.physicalSize = const Size(390, 844);tester.view.devicePixelRatio = 1;
+      tester.view.padding=const FakeViewPadding(bottom:34);tester.view.viewPadding=const FakeViewPadding(bottom:34);
+      addTearDown(tester.view.reset);
+      final runtime=Runtime()..update(metaverseWidgetLibraryName,createMetaverseWidgetLibrary(loadImage: (_) async=>Uint8List(0)))
+        ..update(metaversePluginLibraryName,parseLibraryFile(File('test/fixtures/metaverse/ld-store/ui.rfwtxt').readAsStringSync().replaceAll('\r\n','\n')));
+      addTearDown(runtime.dispose);
+      Map<String,Object> row(int i)=>{'id':'c$i','key':'comment:c$i','kind':i.isOdd?'reply':'comment','author':'买家 $i','avatar':'','handle':'','content':'评论内容 $i','time':'2026-11-29T00:00:00Z','rating':'','badge':'','moderation':'','interactive':false,'canDelete':false,'repliesOpen':false,'replyLabel':''};
+      final rows=List.generate(500,row);
+      final content=DynamicContent({...data,'image':'','authorized':true,'buyerError':'','loginError':'','restockError':'','externalError':'','restockAvailable':false,'commentStatsReady':false,'commentsInitialLoading':false,'commentsLoading':false,'commentsError':'','commentsMessage':'','comments':rows,'productKeys':['loading','product','comments',...rows.map((r)=>r['key']!),'status','error']});
+      await tester.pumpWidget(app(RemoteWidget(runtime:runtime,widget:const FullyQualifiedWidgetName(metaversePluginLibraryName,'Product'),data:content),modal:true,title:'商品详情',brightness:brightness,reducedMotion:true));await tester.pumpAndSettle();
+      final position=tester.state<ScrollableState>(find.byType(Scrollable).first).position;
+      position.jumpTo(3000);await tester.pumpAndSettle();
+      expect(find.byType(SelectableText).evaluate().length,lessThan(20));
+      final offset=position.pixels;rows.add(row(500));
+      content.updateAll({'comments':rows,'productKeys':['loading','product','comments',...rows.map((r)=>r['key']!),'status','error']});await tester.pumpAndSettle();
+      expect(position.pixels,offset);expect(find.byType(SelectableText).evaluate().length,lessThan(20));
+      expect(tester.getRect(find.text('立即兑换')).bottom,lessThan(810));
+      await snapshot(tester,'product-comments-many-${brightness.name}');
+      content.updateAll({'comments':<Object>[],'productKeys':['loading','product','comments','status','error'],'commentsMessage':'暂无评论'});await tester.pumpAndSettle();
+      position.jumpTo(position.maxScrollExtent);await tester.pumpAndSettle();
+      await snapshot(tester,'product-sheet-empty-${brightness.name}');
+      tester.view.physicalSize=const Size(320,844);
+      content.updateAll({'reminderPrompt':true,'reminderHint':'补货订阅已保存，设备通知尚未开启。','restockAvailable':true,'restockSubscribed':true,'restockLabel':'已订阅补货提醒','buy':false,'buyLabel':'已售罄'});
+      await tester.pumpWidget(app(RemoteWidget(runtime:runtime,widget:const FullyQualifiedWidgetName(metaversePluginLibraryName,'Product'),data:content),modal:true,title:'商品详情',brightness:brightness,scale:1.4,reducedMotion:true));await tester.pumpAndSettle();
+      expect(find.text('设置提醒').hitTestable(),findsOneWidget);expect(find.text('暂不开启').hitTestable(),findsOneWidget);
+      await snapshot(tester,'product-restock-reminder-${brightness.name}');
+      await tester.pumpWidget(app(RemoteWidget(runtime:runtime,widget:const FullyQualifiedWidgetName(metaversePluginLibraryName,'BuyerOrder'),data:DynamicContent({...data,'ready':true,'canCancel':false,'canPay':false,'canRepurchase':true})),modal:true,title:'订单详情',brightness:brightness,reducedMotion:true));await tester.pumpAndSettle();
+      expect(tester.getRect(find.text('重新兑换')).bottom,lessThan(810));
+      await snapshot(tester,'order-sheet-${brightness.name}');
+      expect(tester.takeException(),isNull);
+    });
+  }
+  for (final brightness in Brightness.values) {
     for (final layout in [(320.0, 1.0), (320.0, 1.6), (390.0, 1.0), (800.0, 1.0)]) {
       testWidgets('商品评论空态间距与加载错误互斥 ${brightness.name} $layout', (tester) async {
         final (width, scale) = layout;
@@ -1731,6 +1766,7 @@ fluxdo.on('card.refresh',ctx=>{ctx.setData('stats',[{value:'3',label:'待付款'
           widget: const FullyQualifiedWidgetName(metaversePluginLibraryName, 'Product'), data: content,
           onEvent: (name, _) => events.add(name)), title: '商品详情', brightness: brightness, scale: scale, reducedMotion: true));
         await tester.pumpAndSettle();
+        await tester.scrollUntilVisible(find.text('商品评论'), 200, scrollable: find.byType(Scrollable).first);
         await tester.ensureVisible(find.text('商品评论'));
         await tester.pumpAndSettle();
         expect(find.byType(SkeletonBox), findsWidgets);
@@ -1741,13 +1777,16 @@ fluxdo.on('card.refresh',ctx=>{ctx.setData('stats',[{value:'3',label:'待付款'
         await tester.pumpAndSettle();
         expect(find.byType(SkeletonBox), findsNothing);
         expect(find.text('重新加载评论'), findsOneWidget);
-        await tester.ensureVisible(find.text('重新加载评论'));
+        await Scrollable.ensureVisible(tester.element(find.text('重新加载评论')), alignment: .5);
+        await tester.pumpAndSettle();
         await tester.tap(find.text('重新加载评论'));
         expect(events.last, 'commentsRetry');
         if (width == 390) await snapshot(tester, 'comments-error-${brightness.name}');
 
         content.updateAll({'commentsError': '', 'commentsMessage': '暂无评论', 'canComment': true, 'commentStatsReady': true,
           'commentStats': [{'value':'—','label':'评分'},{'value':'0','label':'已评分'},{'value':'2','label':'收藏'},{'value':'0 / 0','label':'评论 / 回复'}]});
+        await tester.pumpAndSettle();
+        await tester.scrollUntilVisible(find.text('暂无评论'),150,scrollable:find.byType(Scrollable).first);
         await tester.pumpAndSettle();
         expect(find.byType(AppEmptyState), findsOneWidget);
         expect(find.text('暂无评论'), findsOneWidget);
@@ -1772,8 +1811,11 @@ fluxdo.on('card.refresh',ctx=>{ctx.setData('stats',[{value:'3',label:'待付款'
 
         content.updateAll({'commentsMessage': '', 'commentsMore': true, 'commentsLoading': true, 'comments': [
           {'id':'c1','author':'买家','handle':'@buyer','avatar':'','content':'说明清楚，兑换顺利。','time':'2026-11-24T12:00:00Z','rating':'','badge':'已购','moderation':'',
-            'interactive':false,'canDelete':false,'repliesOpen':true,'replies':<Object>[],'repliesEmpty':true,'repliesError':'','repliesMore':false,'repliesLoading':false},
+            'interactive':false,'canDelete':false,'kind':'comment','repliesOpen':true},
+          {'kind':'replies','id':'c1','repliesEmpty':true,'repliesError':'','repliesMore':false,'repliesLoading':false},
         ]});
+        await tester.pump();
+        await tester.scrollUntilVisible(find.byType(LoadingSpinner),150,scrollable:find.byType(Scrollable).first);
         await tester.pump();
         expect(find.byType(LoadingSpinner), findsOneWidget);
         expect(find.byType(SkeletonBox), findsNothing);
@@ -1789,7 +1831,8 @@ fluxdo.on('card.refresh',ctx=>{ctx.setData('stats',[{value:'3',label:'待付款'
         content.update('commentsError', '');
         await tester.pumpAndSettle();
         expect(find.text('更多评论'), findsOneWidget);
-        await tester.ensureVisible(find.text('更多评论'));
+        await Scrollable.ensureVisible(tester.element(find.text('更多评论')), alignment: .5);
+        await tester.pumpAndSettle();
         await tester.tap(find.text('更多评论'));
         expect(events.last, 'commentsMore');
         if (width == 390) await snapshot(tester, 'comments-content-${brightness.name}');
@@ -1961,7 +2004,7 @@ fluxdo.on('card.refresh',ctx=>{ctx.setData('stats',[{value:'3',label:'待付款'
       values.updateAll({
         'image':'', 'authorized':true, 'commentsMessage':'', 'commentStatsReady':true,
         'commentStats':[{'label':'评分','value':'4.0 / 5'},{'label':'已评分','value':'1'},{'label':'收藏','value':'4'},{'label':'评论 / 回复','value':'1 / 1'}],
-        'comments':[{'id':'comment','author':'买家昵称','handle':'@buyer','avatar':'https://images.example/buyer-avatar.png','time':'2026-11-08T17:03:21Z','content':'兑换顺利，说明很清楚。','badge':'已购','rating':'4 / 5','moderation':'','repliesOpen':true,'repliesError':'','replies':[{'author':'店主','handle':'@seller','avatar':'','time':'2026-11-08T17:18:13Z','content':'谢谢反馈。','badge':'卖家','rating':'','moderation':''}]}],
+        'comments':[{'id':'comment','author':'买家昵称','handle':'@buyer','avatar':'https://images.example/buyer-avatar.png','time':'2026-11-08T17:03:21Z','content':'兑换顺利，说明很清楚。','badge':'已购','rating':'4 / 5','moderation':'','kind':'comment','repliesOpen':true},{'kind':'reply','author':'店主','handle':'@seller','avatar':'','time':'2026-11-08T17:18:13Z','content':'谢谢反馈。','badge':'卖家','rating':'','moderation':''}],
       });
       await tester.pumpWidget(app(render('Product'),title:'商品详情',brightness:brightness));
       await tester.pumpAndSettle();

@@ -1207,6 +1207,8 @@ const metaverseComponentContract = {
       "children",
       "footer",
       "hasMore",
+      "itemKeys",
+      "lazy",
       "loadMoreError",
       "loading",
       "loadingMore",
@@ -1222,6 +1224,15 @@ const metaverseComponentContract = {
         "widget"
       ],
       "hasMore": [
+        "boolean"
+      ],
+      "itemKeys": [
+        "list"
+      ],
+      "itemKeys.*": [
+        "string"
+      ],
+      "lazy": [
         "boolean"
       ],
       "loadMoreError": [

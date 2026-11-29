@@ -107,12 +107,12 @@ widget Filters = PageLayout(loading: false, footer: Row(children: [
   Gap(size: 16), Label(text: data.filterError, color: "error"),
 ]);
 
-widget Product = PageLayout(loading: data.loading, onRefresh: event "retry" {},
+widget Product = PageLayout(lazy: true, itemKeys: data.productKeys, loading: data.loading, onRefresh: event "retry" {},
   hasMore: data.commentsMore, loadingMore: data.commentsLoading, loadMoreError: data.commentsError, onLoadMore: event "commentsMore" {},
   footer: switch data.ready {true: Column(mainAxisSize: "min", crossAxisAlignment: "stretch", children: [
-    ExternalFeedback(),
+    ExternalFeedback(), RestockReminder(),
     switch data.loginError {"": SizedBoxShrink(), default: Padding(padding: [0.0, 0.0, 0.0, 8.0], child: Label(text: data.loginError, color: "error"))},
-    switch data.restockAvailable {true: Button(label: data.restockLabel, icon: "notifications", enabled: switch data.restockSubscribed {true: false, default: true}, loading: data.restockLoading, variant: "tonal", onPressed: event "subscribeRestock" {}), default: SizedBoxShrink()},
+    switch data.restockAvailable {true: switch data.reminderPrompt {true: SizedBoxShrink(), default: Button(label: data.restockLabel, icon: "notifications", enabled: switch data.restockSubscribed {true: false, default: true}, loading: data.restockLoading, variant: "tonal", onPressed: event "subscribeRestock" {})}, default: SizedBoxShrink()},
     switch data.restockError {"": SizedBoxShrink(), default: ListItem(title: data.restockError, trailing: Button(label: data.i18n.sb8784c8dd5636ff2, variant: "text", onPressed: event "restockRetry" {}))},
     Row(children: [Expanded(child: Amount(value: data.value, unit: "LDC")), Gap(size: 12),
       Expanded(flex: 2, child: switch data.linkProduct {
@@ -137,32 +137,39 @@ widget Product = PageLayout(loading: data.loading, onRefresh: event "retry" {},
       Gap(size: 12), Label(text: data.listedAt, style: "bodySmall", color: "onSurfaceVariant"), BuyerFeedback(),
       ...for rule in data.rules: Padding(padding: [0.0, 4.0, 0.0, 4.0], child: Row(crossAxisAlignment: "start", children: [Symbol(name: "info", size: 18.0, color: "onSurfaceVariant"), Gap(size: 8), Expanded(child: Label(text: rule, color: "onSurfaceVariant"))])),
       Gap(size: 24), SectionTitle(title: data.i18n.s64717955bcfdb7ca), Gap(size: 12), Markdown(text: data.description, onLink: event "contentLink" {}),
-      Gap(size: 28), ProductComments(),
+      Gap(size: 28),
     ]), default: SizedBoxShrink()},
+    switch data.ready {true: ProductCommentsHeader(), default: SizedBoxShrink()},
+    ...for row in data.comments: switch row.kind {
+      "reply": Padding(padding: [20.0, 12.0, 0.0, 16.0], child: CommentBody(item: row)),
+      "replies": CommentRepliesStatus(item: row),
+      default: ProductComment(item: row),
+    },
+    switch data.ready {true: CommentsStatus(), default: SizedBoxShrink()},
     switch data.error {"": SizedBoxShrink(), default: EmptyState(icon: "error", title: data.error, action: ActionBar(actions: [Button(label: data.i18n.sb8784c8dd5636ff2, onPressed: event "retry" {}), Button(label: data.i18n.s7f281f3b43f16289, variant: "text", onPressed: event "webProduct" {})]))},
   ],
 );
 
-widget ProductComments = Column(crossAxisAlignment: "stretch", children: [
+widget ProductCommentsHeader = Column(crossAxisAlignment: "stretch", children: [
   Wrap(spacing: 16.0, runSpacing: 8.0, crossAxisAlignment: "center", children: [
     SectionTitle(title: data.i18n.s68fe685324cbdee2),
     switch data.canComment {true: Button(label: data.i18n.s1d345684bc1e9c7f, icon: "edit", variant: "text", onPressed: event "comment" {}), default: SizedBoxShrink()},
   ]), Gap(size: 16),
   switch data.commentStatsReady {true: Padding(padding: [0.0, 0.0, 0.0, 16.0], child: Surface(child: Statistics(items: data.commentStats))), default: SizedBoxShrink()},
-  ...for comment in data.comments: Padding(padding: [0.0, 4.0, 0.0, 20.0], child: Column(crossAxisAlignment: "stretch", children: [
-    CommentBody(item: comment),
-    Wrap(spacing: 4.0, runSpacing: 8.0, children: [
-      switch comment.interactive {true: Wrap(spacing: 2.0, runSpacing: 8.0, crossAxisAlignment: "center", children: [IconButton(icon: "thumb_up", tooltip: data.i18n.se27882c866cfb391, selected: comment.votedUp, enabled: switch data.buyerBusy {true: false, default: true}, onPressed: event "commentVote" {id: comment.id, vote: "up"}), Label(text: comment.upLabel), IconButton(icon: "thumb_down", tooltip: data.i18n.s25be83fba61bb37d, selected: comment.votedDown, enabled: switch data.buyerBusy {true: false, default: true}, onPressed: event "commentVote" {id: comment.id, vote: "down"}), Label(text: comment.downLabel), Button(label: data.i18n.scf945e21ddefbb46, variant: "text", onPressed: event "reply" {id: comment.id}), IconButton(icon: "flag", tooltip: data.i18n.s4899a3328d1fa181, onPressed: event "reportComment" {id: comment.id})]), default: SizedBoxShrink()},
-      switch comment.canDelete {true: IconButton(icon: "delete", tooltip: data.i18n.sdd75eaf740e691db, onPressed: event "commentDelete" {id: comment.id}), default: SizedBoxShrink()},
-    ]),
-    switch comment.repliesOpen {true: Padding(padding: [20.0, 12.0, 0.0, 0.0], child: Column(crossAxisAlignment: "stretch", children: [
-      ...for reply in comment.replies: Padding(padding: [0.0, 0.0, 0.0, 16.0], child: CommentBody(item: reply)),
-      switch comment.repliesEmpty {true: Padding(padding: [0.0, 8.0, 0.0, 8.0], child: Label(text: data.i18n.s1eb1a110e96f31ca, style: "bodySmall", color: "onSurfaceVariant")), default: SizedBoxShrink()},
-      switch comment.repliesError {"": switch comment.repliesMore {true: Button(label: data.i18n.s6d1cc8074d748015, variant: "text", loading: comment.repliesLoading, onPressed: event "commentReplies" {id: comment.id, more: true}), default: switch comment.repliesLoading {true: TextSkeleton(), default: SizedBoxShrink()}}, default: Column(crossAxisAlignment: "stretch", children: [Label(text: comment.repliesError, color: "error"), Gap(size: 8), Button(label: data.i18n.sb8784c8dd5636ff2, variant: "text", onPressed: event "commentReplies" {id: comment.id, more: comment.repliesMore})])},
-    ])), default: switch comment.replyLabel {"": SizedBoxShrink(), default: Padding(padding: [0.0, 8.0, 0.0, 0.0], child: Button(label: comment.replyLabel, variant: "text", onPressed: event "commentReplies" {id: comment.id}))}},
-  ])),
-  CommentsStatus(),
 ]);
+widget ProductComment = Padding(padding: [0.0, 4.0, 0.0, 20.0], child: Column(crossAxisAlignment: "stretch", children: [
+    CommentBody(item: args.item),
+    Wrap(spacing: 4.0, runSpacing: 8.0, children: [
+      switch args.item.interactive {true: Wrap(spacing: 2.0, runSpacing: 8.0, crossAxisAlignment: "center", children: [IconButton(icon: "thumb_up", tooltip: data.i18n.se27882c866cfb391, selected: args.item.votedUp, enabled: switch data.buyerBusy {true: false, default: true}, onPressed: event "commentVote" {id: args.item.id, vote: "up"}), Label(text: args.item.upLabel), IconButton(icon: "thumb_down", tooltip: data.i18n.s25be83fba61bb37d, selected: args.item.votedDown, enabled: switch data.buyerBusy {true: false, default: true}, onPressed: event "commentVote" {id: args.item.id, vote: "down"}), Label(text: args.item.downLabel), Button(label: data.i18n.scf945e21ddefbb46, variant: "text", onPressed: event "reply" {id: args.item.id}), IconButton(icon: "flag", tooltip: data.i18n.s4899a3328d1fa181, onPressed: event "reportComment" {id: args.item.id})]), default: SizedBoxShrink()},
+      switch args.item.canDelete {true: IconButton(icon: "delete", tooltip: data.i18n.sdd75eaf740e691db, onPressed: event "commentDelete" {id: args.item.id}), default: SizedBoxShrink()},
+    ]),
+
+    switch args.item.repliesOpen {true: SizedBoxShrink(), default: switch args.item.replyLabel {"": SizedBoxShrink(), default: Padding(padding: [0.0, 8.0, 0.0, 0.0], child: Button(label: args.item.replyLabel, variant: "text", onPressed: event "commentReplies" {id: args.item.id}))}},
+]));
+widget CommentRepliesStatus = Padding(padding: [20.0, 0.0, 0.0, 20.0], child: Column(crossAxisAlignment: "stretch", children: [
+  switch args.item.repliesEmpty {true: Padding(padding: [0.0, 8.0, 0.0, 8.0], child: Label(text: data.i18n.s1eb1a110e96f31ca, style: "bodySmall", color: "onSurfaceVariant")), default: SizedBoxShrink()},
+  switch args.item.repliesError {"": switch args.item.repliesMore {true: Button(label: data.i18n.s6d1cc8074d748015, variant: "text", loading: args.item.repliesLoading, onPressed: event "commentReplies" {id: args.item.id, more: true}), default: switch args.item.repliesLoading {true: TextSkeleton(), default: SizedBoxShrink()}}, default: Column(crossAxisAlignment: "stretch", children: [Label(text: args.item.repliesError, color: "error"), Gap(size: 8), Button(label: data.i18n.sb8784c8dd5636ff2, variant: "text", onPressed: event "commentReplies" {id: args.item.id, more: args.item.repliesMore})])},
+]));
 widget CommentsSkeleton = Skeleton(child: Column(crossAxisAlignment: "stretch", children: [
   Row(children: [SkeletonBox(width: 32, height: 32, radius: 16), Gap(size: 12), SkeletonBox(width: 112, height: 16)]),
   Gap(size: 16), SkeletonBox(height: 16), Gap(size: 8),
@@ -315,7 +322,6 @@ widget Account = ListPage(loading: data.overviewLoading, onRefresh: event "overv
     ListItem(title: data.i18n.s731c8bf2f14a1505, subtitle: data.couponHint, leading: Symbol(name: "gift"), trailing: Symbol(name: "chevron_right"), onTap: event "coupons" {}),
     ListItem(title: data.i18n.s29d8e8ee6822135d, leading: Symbol(name: "flag"), trailing: Symbol(name: "chevron_right"), onTap: event "reports" {}),
     switch data.authorized {true: ListItem(title: data.i18n.s03671d6ddf237f70, leading: Symbol(name: "notifications"), trailing: Symbol(name: "chevron_right"), onTap: event "reminders" {}), default: SizedBoxShrink()},
-    switch data.remindersOpen {true: Padding(padding: [16.0], child: Reminders()), default: SizedBoxShrink()},
     ListItem(title: data.i18n.s76d90cc920c904c8, leading: Symbol(name: "mail"), trailing: Symbol(name: "chevron_right"), onTap: event "chats" {}),
     ListItem(title: data.i18n.sb3761fb805dae671, leading: Symbol(name: "mail"), trailing: Symbol(name: "chevron_right"), onTap: event "messages" {}),
     switch data.authorized {true: ListItem(title: data.i18n.s06662ffb634d236a, subtitle: data.spendingSummary, leading: Symbol(name: "payments"), trailing: Label(text: switch data.spendingOpen {true: data.i18n.safd4b783536b8297, default: data.i18n.s00bd3960fea8ea98}, style: "labelMedium", color: "primary"), onTap: event "spending" {}), default: SizedBoxShrink()},
@@ -482,5 +488,9 @@ widget Chat = TimelinePage(shortContentAlignment: "start", identity: data.chatId
           ]))))))
   ]
 );
+
+widget RestockReminder = switch data.reminderPrompt {true: Padding(padding: [0.0, 0.0, 0.0, 12.0], child: Column(crossAxisAlignment: "stretch", children: [Label(text: data.reminderHint, style: "bodySmall", color: "onSurfaceVariant"), Gap(size: 8), ActionBar(actions: [Button(label: data.i18n.sa2666f3942988efd, variant: "text", onPressed: event "restockReminderLater" {}), Button(label: data.i18n.sb505f2e67d2915cf, variant: "tonal", onPressed: event "restockReminder" {})])])), default: SizedBoxShrink()};
+
+widget ReminderPage = PageLayout(children: [Reminders()]);
 
 widget LocalizedTitle = Label(text: data.pageTitle, style: "titleLarge", maxLines: 1);

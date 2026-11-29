@@ -9,6 +9,7 @@ import '../../../../utils/link_launcher.dart';
 import '../../../../utils/dialog_utils.dart';
 import '../providers/metaverse_plugin_providers.dart';
 import 'metaverse_plugin_surface_view.dart';
+import 'metaverse_page_insets.dart';
 
 /// 插件声明的一个独立页面。
 ///
@@ -230,13 +231,15 @@ class MetaversePluginPageFrame extends StatelessWidget {
         actions: buttons,
         showDragHandle: MediaQuery.sizeOf(context).width < 600,
         expandToFill: true,
+        // 与普通页面一致，由宿主滚动容器或页面级组件消费底部安全区。
+        bottomSafeArea: false,
         contentPadding: EdgeInsets.zero,
-        child: child,
+        child: MetaverseInsetFrame(child: child),
       );
     }
     return Scaffold(
       appBar: AppBar(title: titleWidget, actions: buttons, automaticallyImplyLeading: !workspace),
-      body: SafeArea(top: false, bottom: false, child: child),
+      body: MetaverseInsetFrame(child: child),
     );
   }
 }

@@ -1094,24 +1094,34 @@ class MetaversePluginHost implements MetaversePluginBridge {
         if (_taskActive != null) throw const MetaversePluginCallException('task_read_only');
         final generation = _generation;
         final accountId = _delegate.currentAccountId();
-        return _credentials.capture(
+        final captured = await _credentials.capture(
           params,
           accountId: accountId,
           isActive: () => generation == _generation &&
               accountId == _delegate.currentAccountId(),
         );
+        checkActive();
+        _runtime?.invalidateCards();
+        return captured;
       case 'credentials.remove':
         final name = _credentials.spec(params['name']).name;
         _invalidateFiles();
         _closeStreams((stream) => stream.credential == name);
+        final existed = await _store.readCredential(id, name) != null;
+        checkActive();
         await _store.removeCredential(id, name);
+        checkActive();
+        if (existed) _runtime?.invalidateCards();
         return null;
       case 'credentials.request':
         _requirePermission(MetaversePluginPermission.serviceAccount);
         final name = _credentials.spec(params['name']).name;
-        return _userInitiatedUi(
+        final accepted = await _userInitiatedUi(
           (context) => _delegate.requestCredential(context, name),
         );
+        checkActive();
+        if (accepted == true) _runtime?.invalidateCards();
+        return accepted;
       case 'crypto.pkce':
         final random = Random.secure();
         final verifier = base64Url

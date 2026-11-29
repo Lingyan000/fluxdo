@@ -34,13 +34,15 @@ widget SearchPage = PageLayout(
 );
 ```
 
+声明 `lazyPageLayout` 后，`PageLayout(lazy: true)` 按视口构建顶层 `children`。长评论与展开回复应平铺为独立条目，不能将整批数据嵌在一个 Column 中。`itemKeys` 与条目一一对应，必须是非空且唯一的字符串；用于追加、插入和局部更新时复用条目状态。无界嵌套内容仍需完整布局，长列表应使用 `scroll: false` 的独立页面。
+
 输入事件通过 `args.value` 传值，脚本应回写对应数据。`PageLayout` 管理滚动时，清单页面使用 `scroll: false`，避免嵌套两个页面滚动容器。示例的 loading、query 和 items 由 `page.open` 初始化。
 
 ## 宿主组件
 
 | 组件 | 参数与默认值 | 事件及行为 |
 | --- | --- | --- |
-| `PageLayout` | `children`、可选 `toolbar`、`footer`、`loading: false`、`hasMore: false`、`loadingMore: false`、`loadMoreError: ""` | `onRefresh`、`onLoadMore`。有界页面提供滚动内容和底部操作区域，最大内容宽度 960。刷新完成需把 loading 改回 false |
+| `PageLayout` | `children`、`lazy: false`、可选 `itemKeys`、`toolbar`、`footer`、`loading: false`、`hasMore: false`、`loadingMore: false`、`loadMoreError: ""` | `onRefresh`、`onLoadMore`。有界页面提供滚动内容和底部操作区域，最大内容宽度 960。刷新完成需把 loading 改回 false |
 | `TimelinePage` | `identity`、`items`、`itemKeys`、`header`、`footer`、`loadingPlaceholder`、`loading`、`loadingMore`、`hasMore`、`error`、`emptyTitle`、`moreLabel`、`endRevision`、`shortContentAlignment: end / start` | `onLoadMore`、`onRetry`。需要 `timelinePages`，使用下方时间线顺序与定位约定 |
 | `ListPage` | `items`、可选 `toolbar`、`search`、`header`、`actions`、`emptyTitle`、`error`、`loading: false`、`hasMore: false`、`loadingMore: false`、`moreLabel` | `onRefresh`、`onRetry`、`onLoadMore`。分组列表按需构建，上滑接近底部时加载下一页，也保留手动加载入口，刷新保留已有条目 |
 | `DetailPage` | `sections`、可选 `toolbar`、`header`、`actions`、`emptyTitle`、`error`、`loading: false` | `onRefresh`、`onRetry`。分区间距与底部操作由页面管理，刷新保留已有内容 |

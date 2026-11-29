@@ -38,6 +38,7 @@ enum PluginFeature {
   horizontalScroll,
   timelineAlignment,
   contentEmphasis,
+  lazyPageLayout,
 }
 
 class PluginFeatures {

@@ -12,6 +12,7 @@ import 'dart:ui' as ui;
 
 import 'package:app_icons/app_icons.dart';
 import 'package:common_ui/common_ui.dart';
+import 'package:m3e_ui/m3e_ui.dart';
 import 'package:material_ui/material_ui.dart';
 import 'package:flutter/rendering.dart';
 import 'package:flutter/services.dart';
@@ -615,6 +616,20 @@ void main() {
     });
   }
 
+  for(final dark in [false,true]) {
+    testWidgets('整理卡片两行遵循公共分段间距与排序 dark=$dark',(tester) async {
+      tester.view.physicalSize=const Size(320,720);tester.view.devicePixelRatio=1;addTearDown(tester.view.reset);
+      final network=MetaversePluginNetwork();
+      final package=(await tester.runAsync(()=>MetaversePluginInstaller(network:network).importBundle(File('test/fixtures/metaverse/release/activity-feed-1.0.0.fluxplugin').openRead(),source:updateSource.id)))!;
+      network.dispose();await tester.runAsync(()=>container.read(metaversePluginsProvider.notifier).install(package));
+      await tester.pumpWidget(app(const MetaverseCardLayoutPage(),dark:dark,scale:1.4));await tester.pumpAndSettle();
+      final items=find.byType(SegmentedCardItem);expect(items,findsNWidgets(2));
+      final tiles=tester.widgetList<SegmentedCardItem>(items).toList();expect(tiles.first.index,0);expect(tiles.last.index,1);expect(tiles.every((t)=>t.gap==3),isTrue);
+      final list=tester.widget<ReorderableListView>(find.byType(ReorderableListView));list.onReorderItem!(0,1);await tester.pumpAndSettle();
+      expect(container.read(metaverseCardLayoutProvider).first.id,package.manifest.id);
+      await capture(tester,'cards-two-${dark ? "dark" : "light"}');expect(tester.takeException(),isNull);
+    });
+  }
   testWidgets('卡片隐藏不关闭插件，暂停状态与更新状态可识别', (tester) async {
     tester.view.physicalSize = const Size(390, 844);
     tester.view.devicePixelRatio = 1;

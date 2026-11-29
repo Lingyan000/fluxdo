@@ -126,6 +126,26 @@ class MetaversePluginRuntime {
   bool get isDisposed => _disposed;
   final _activeEvents = <int>{};
   bool get isIdle => _pendingCalls == 0 && _activeEvents.isEmpty;
+  final _staleCards = <MetaversePluginSurface>{};
+
+  /// 凭证发生变化后合并刷新本插件的卡片。等当前业务事件完成再刷新，
+  /// 隐藏卡片保留失效标记，恢复时只刷新一次，不赋予交互授权。
+  void invalidateCards() {
+    _staleCards.addAll(_surfaces.values.where((s) => s.kind == 'card'));
+    _refreshStaleCards();
+  }
+
+  void _refreshStaleCards() {
+    if (_disposed || !isIdle) return;
+    for (final surface in _staleCards.toList()) {
+      if (!owns(surface)) {
+        _staleCards.remove(surface);
+      } else if (surface.foreground && surface.appForeground) {
+        _staleCards.remove(surface);
+        dispatch(surface, 'card.refresh', const {});
+      }
+    }
+  }
 
   Iterable<MetaversePluginSurface> get surfaces => _surfaces.values;
   bool owns(MetaversePluginSurface surface) =>
@@ -146,6 +166,7 @@ class MetaversePluginRuntime {
       'reason': surface._appBackgrounded ? 'app' : 'route',
     });
     if (foreground) surface._appBackgrounded = false;
+    if (foreground) _refreshStaleCards();
   }
 
   /// 打开一块界面并通知脚本（`card.load` / `page.open`）。
@@ -189,6 +210,7 @@ class MetaversePluginRuntime {
   void closeSurface(MetaversePluginSurface surface) {
     if (!identical(_surfaces[surface.id], surface)) return;
     if (_surfaces.remove(surface.id) == null) return;
+    _staleCards.remove(surface);
     surface.onData = null;
     for (final delivery in _deliveries.values.where((v) => v.surface == surface.id)) {
       if (!delivery.done.isCompleted) delivery.done.completeError(const MetaversePluginCallException('stream_cancelled'));
@@ -241,6 +263,7 @@ class MetaversePluginRuntime {
       surface.onData = null;
     }
     _surfaces.clear();
+    _staleCards.clear();
     for (final pending in _tasks.values) {
       if (!pending.isCompleted) pending.completeError(const MetaversePluginCallException('task_cancelled'));
     }
@@ -308,6 +331,7 @@ class MetaversePluginRuntime {
           _activeEvents.add(id);
         } else {
           _activeEvents.remove(id);
+          _refreshStaleCards();
         }
       case 'task.done':
         final done = _tasks[message['s']];
@@ -362,6 +386,7 @@ class MetaversePluginRuntime {
       _settle(id, false, '宿主处理失败');
     } finally {
       _pendingCalls--;
+      _refreshStaleCards();
     }
   }
 

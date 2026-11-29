@@ -57,13 +57,14 @@ List<MetaverseComponentExample> metaverseComponentExamples(AppLocalizations l) {
     MetaverseComponentExample(
       'PageLayout',
       description: l.metaverse_componentPageLayout,
-      'PageLayout(toolbar: SearchInput(hint: data.title), loading: data.loading, hasMore: data.hasMore, loadingMore: data.loadingMore, loadMoreError: data.loadMoreError, onLoadMore: event "loadMore" {}, onRefresh: event "refresh" {}, children: [Label(text: data.title), Gap(), Button(label: data.message, onPressed: event "action" {})], footer: Button(label: data.title, onPressed: event "footer" {}))',
+      'PageLayout(lazy: data.lazy, itemKeys: ["title", "gap", "action"], toolbar: SearchInput(hint: data.title), loading: data.loading, hasMore: data.hasMore, loadingMore: data.loadingMore, loadMoreError: data.loadMoreError, onLoadMore: event "loadMore" {}, onRefresh: event "refresh" {}, children: [Label(text: data.title), Gap(), Button(label: data.message, onPressed: event "action" {})], footer: Button(label: data.title, onPressed: event "footer" {}))',
       {
         ...title,
         'loading': false,
         'hasMore': true,
         'loadingMore': false,
         'loadMoreError': '',
+        'lazy': true,
       },
       previewHeight: 360,
     ),

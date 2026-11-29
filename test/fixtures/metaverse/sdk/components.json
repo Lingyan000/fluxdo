@@ -1206,6 +1206,8 @@
       "children",
       "footer",
       "hasMore",
+      "itemKeys",
+      "lazy",
       "loadMoreError",
       "loading",
       "loadingMore",
@@ -1221,6 +1223,15 @@
         "widget"
       ],
       "hasMore": [
+        "boolean"
+      ],
+      "itemKeys": [
+        "list"
+      ],
+      "itemKeys.*": [
+        "string"
+      ],
+      "lazy": [
         "boolean"
       ],
       "loadMoreError": [

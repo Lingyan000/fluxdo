@@ -62,6 +62,7 @@ class _CardLayoutState extends ConsumerState<MetaverseCardLayoutPage> {
                   key: ValueKey(item.id),
                   index: index,
                   count: layout.length,
+                  gap: 3,
                   color: PageBackgroundScope.contentColor(
                     context,
                     Theme.of(context).colorScheme.surfaceContainerLow,

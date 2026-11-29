@@ -263,6 +263,12 @@ void main() {
       );
       expect(tester.takeException(), isNull);
       await snapshot(tester, wide ? 'desktop-dark' : 'mobile-large');
+      data.updateAll({'reminderPrompt':true,'reminderHint':'订阅已保存，新动态通知尚未开启。'});
+      await tester.pumpAndSettle();
+      expect(find.text('设置提醒'),findsOneWidget);
+      await tester.tap(find.text('设置提醒'));expect(events.last,'manage');
+      await tester.tap(find.text('暂不开启'));expect(events.last,'reminderLater');
+      await snapshot(tester, wide ? 'reminder-desktop-dark' : 'reminder-mobile-large');
       await tester.pumpWidget(const SizedBox.shrink());
     });
   }

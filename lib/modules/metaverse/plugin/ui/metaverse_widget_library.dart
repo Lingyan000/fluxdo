@@ -26,6 +26,7 @@ import '../../../../utils/time_utils.dart';
 import '../../../../widgets/common/relative_time_text.dart';
 import '../../../../widgets/layout/master_detail_layout.dart';
 import '../../../../services/toast_service.dart';
+import 'metaverse_page_insets.dart';
 
 part 'metaverse_page_components.dart';
 part 'metaverse_list_page.dart';
@@ -362,6 +363,11 @@ Map<String, LocalWidgetBuilder> _hostWidgets(
     dateTime: TimeUtils.parseUtcTime(source.v<String>(['value'])),
     style: Theme.of(context).textTheme.labelSmall?.copyWith(color: Theme.of(context).colorScheme.onSurfaceVariant)),
   'PageLayout': (context, source) => _PluginPageLayout(
+    lazy: source.v<bool>(['lazy']) == true,
+    itemKeys: source.isList(['itemKeys']) ? [
+      for (var i = 0; i < source.length(['itemKeys']); i++)
+        source.v<String>(['itemKeys', i]) ?? '',
+    ] : null,
     toolbar: source.optionalChild(['toolbar']),
     loading: source.v<bool>(['loading']) == true,
     onRefresh: source.voidHandler(['onRefresh']),
@@ -650,6 +656,7 @@ class _PluginPageLayout extends StatefulWidget {
     this.onRefresh,
     required this.loading,
     this.lazy = false,
+    this.itemKeys,
     this.slivers,
     this.itemCount,
     this.onLoadMore,
@@ -665,6 +672,7 @@ class _PluginPageLayout extends StatefulWidget {
   final VoidCallback? onRefresh;
   final bool loading;
   final bool lazy;
+  final List<String>? itemKeys;
   final List<Widget>? slivers;
   final int? itemCount;
   int get paginationCount => itemCount ?? children.length;
@@ -681,6 +689,18 @@ class _PluginPageLayout extends StatefulWidget {
 class _PluginPageLayoutState extends State<_PluginPageLayout> {
   Completer<void>? _refresh;
   bool _moreRequested = false;
+  bool _footerVisible = false;
+  MetaversePageInsets? _insets;
+  bool _ownsInsets = false;
+  @override
+  void didChangeDependencies() {
+    super.didChangeDependencies();
+    final next = MetaversePageInsets.maybeOf(context);
+    if (identical(_insets, next)) return;
+    _insets?.claim(this, false);
+    _insets = next;
+    _ownsInsets = false;
+  }
 
   bool _onScroll(ScrollNotification notification) {
     final delta = switch (notification) {
@@ -724,6 +744,7 @@ class _PluginPageLayoutState extends State<_PluginPageLayout> {
 
   @override
   void dispose() {
+    _insets?.claim(this, false);
     _refresh?.complete();
     super.dispose();
   }
@@ -731,8 +752,12 @@ class _PluginPageLayoutState extends State<_PluginPageLayout> {
   @override
   Widget build(BuildContext context) => LayoutBuilder(
     builder: (context, constraints) {
+      if (_ownsInsets != constraints.hasBoundedHeight) {
+        _ownsInsets = constraints.hasBoundedHeight;
+        _insets?.claim(this, _ownsInsets);
+      }
       final bottomInset = MediaQuery.paddingOf(context).bottom;
-      final scrollPadding = EdgeInsets.fromLTRB(16, 16, 16, 16 + bottomInset);
+      final scrollPadding = EdgeInsets.fromLTRB(16, 16, 16, 16 + (_footerVisible ? 0 : bottomInset));
       final content = Center(
         child: ConstrainedBox(
           constraints: const BoxConstraints(maxWidth: 960),
@@ -758,6 +783,10 @@ class _PluginPageLayoutState extends State<_PluginPageLayout> {
         child: content,
       );
       if (widget.lazy) {
+        final keys = widget.itemKeys;
+        final indexes = keys != null && keys.length == widget.children.length &&
+            keys.every((key) => key.isNotEmpty) && keys.toSet().length == keys.length
+            ? {for (var i = 0; i < keys.length; i++) keys[i]: i} : null;
         scroll = Center(
           child: ConstrainedBox(
             constraints: const BoxConstraints(maxWidth: 960),
@@ -767,7 +796,10 @@ class _PluginPageLayoutState extends State<_PluginPageLayout> {
               physics: const AlwaysScrollableScrollPhysics(),
               keyboardDismissBehavior: ScrollViewKeyboardDismissBehavior.onDrag,
               itemCount: widget.children.length,
-              itemBuilder: (_, index) => widget.children[index],
+              findChildIndexCallback: indexes == null ? null : (key) =>
+                  key is ValueKey<String> ? indexes[key.value] : null,
+              itemBuilder: (_, index) => indexes == null ? widget.children[index] :
+                  KeyedSubtree(key: ValueKey(keys![index]), child: widget.children[index]),
             ),
           ),
         );
@@ -829,7 +861,10 @@ class _PluginPageLayoutState extends State<_PluginPageLayout> {
                 padding: EdgeInsets.fromLTRB(16, 12, 16, 16 + bottomInset),
                 topBorder: BorderSide(color: Theme.of(context).colorScheme.outlineVariant.withValues(alpha: .45), width: .5),
                 surface: PageBackgroundScope.contentColor(context, Theme.of(context).colorScheme.surfaceContainerLow),
-                onVisibility: widget.onFooterVisibility,
+                onVisibility: (visible) {
+                  if (mounted && visible != _footerVisible) setState(() => _footerVisible = visible);
+                  widget.onFooterVisibility?.call(visible);
+                },
                 child: Center(heightFactor: 1, child: ConstrainedBox(
                   constraints: const BoxConstraints(maxWidth: 928),
                   child: SizedBox(width: double.infinity, child: widget.footer),

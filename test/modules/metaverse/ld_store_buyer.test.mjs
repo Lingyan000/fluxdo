@@ -757,8 +757,8 @@ test('评论使用嵌套作者资料、购买标识、评分摘要及毫秒时�
   assert.equal(row.author,'买家');assert.equal(row.handle,'@buyer');assert.equal(row.avatar,'https://cdn.example/buyer.png');assert.equal(row.badge,'已购');assert.equal(row.rating,'4 / 5');assert.equal(row.time,new Date(1794155801631).toISOString());
   assert.equal(product.data.commentStats[0].value,'4.0 / 5');assert.equal(product.data.commentStats[2].value,'4');assert.equal(shop.calls.some(request=>request.url.pathname.endsWith('/replies')),false);
   await shop.fire(product,'commentReplies',{id:row.id});row=product.data.comments[0];assert.equal(row.repliesMore,true);
-  assert.match(decodeURIComponent(row.replies[0].avatar),/\/128\/1.png/);assert.equal(row.replies[0].time,new Date(1794155801000).toISOString());
-  await shop.fire(product,'commentReplies',{id:row.id,more:true});row=product.data.comments[0];assert.equal(row.replies[1].badge,'卖家');assert.equal(row.replies.length,2);assert.equal(row.repliesMore,false);
+  assert.match(decodeURIComponent(product.data.comments.filter(r=>r.kind==='reply')[0].avatar),/\/128\/1.png/);assert.equal(product.data.comments.filter(r=>r.kind==='reply')[0].time,new Date(1794155801000).toISOString());
+  await shop.fire(product,'commentReplies',{id:row.id,more:true});row=product.data.comments[0];assert.equal(product.data.comments.filter(r=>r.kind==='reply')[1].badge,'卖家');assert.equal(product.data.comments.filter(r=>r.kind==='reply').length,2);assert.equal(row.repliesMore,false);
 });
 test('优惠券数量保留零，过期与已用但无订单的券不能跳到商品',async()=>{
   const shop=setup({respond:request=>request.url.pathname.includes('/my-coupons') ? {items:[{claim_id:1,claim_status:'used',actual_discount_amount:0,campaign}],pagination:{totalPages:1}} : {...campaign,remaining_quantity:0,total_quantity:30,state:'expired',claimed:true,claim:{status:'available'}}});

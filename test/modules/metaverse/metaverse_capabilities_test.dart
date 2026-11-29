@@ -200,6 +200,48 @@ Future<void> main() async {
     );
   }, skip: engineUnavailable);
 
+  test('凭证改变只刷新本插件卡片，隐藏期间合并且普通恢复不重复刷新', () async {
+    await store.writeCode(manifest.id, (
+      ui: 'import fluxdo; widget Card = Label(text: "Example");',
+      script: '''let count=0; fluxdo.on('card.load',ctx=>ctx.setData('count',count));
+        fluxdo.on('card.refresh',async ctx=>{ctx.setData('count',++count);
+          ctx.setData('auth',(await ctx.api.credentials.status('account')).authorized);});''',
+    ));
+    final host = MetaversePluginHost(manifest: manifest, store: store, network: network,
+      engineFactory: createMetaverseScriptEngine, delegate: _Delegate());
+    addTearDown(host.shutdown);
+    final card = await host.open(kind: 'card');
+    Future<void> countIs(int value) async {
+      for (var i=0; i<200 && card.data['count']!=value; i++) {
+        await Future<void>.delayed(const Duration(milliseconds: 5));
+      }
+      expect(card.data['count'], value);
+    }
+    await countIs(0);
+    host.setSurfaceForeground(card, false);
+    await host.call('credentials.capture', request);
+    await host.call('credentials.remove', {'name':'account'});
+    await host.call('credentials.capture', request);
+    expect(card.data['count'], 0);
+    host.setSurfaceForeground(card, true);
+    await countIs(1);
+    host.setSurfaceForeground(card, false);
+    host.setSurfaceForeground(card, true);
+    await Future<void>.delayed(const Duration(milliseconds: 50));
+    expect(card.data['count'], 1);
+    await host.call('credentials.remove', {'name':'account'});
+    await countIs(2);
+    await Future<void>.delayed(const Duration(milliseconds: 20));
+    expect(card.data['auth'], false);
+    await host.call('credentials.remove', {'name':'account'});
+    await Future<void>.delayed(const Duration(milliseconds: 30));
+    expect(card.data['count'], 2);
+    await expectLater(host.call('credentials.capture', {...request,'tokenPath':['missing']}),
+      throwsA(isA<MetaversePluginCallException>()));
+    await Future<void>.delayed(const Duration(milliseconds: 30));
+    expect(card.data['count'], 2);
+  }, skip: engineUnavailable);
+
   test('凭证捕获适配任意 JSON 结构，返回状态且绑定插件和账号', () async {
     final result = await manager.capture(
       request,
