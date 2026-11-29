@@ -1,0 +1,46 @@
+import {test} from 'node:test';
+import assert from 'node:assert/strict';
+import {mkdtempSync, mkdirSync, writeFileSync, rmSync} from 'node:fs';
+import {tmpdir} from 'node:os';
+import {join} from 'node:path';
+import {plan, changedPaths, discover, checkResults} from './plugin_checks.mjs';
+
+test('公共组件、主题、子模块指针和新增测试触发桌面回归', () => {
+  for (const path of ['lib/widgets/common/skeleton.dart', 'lib/widgets/common/fading_edge_scroll_view.dart',
+    'packages/fluxdo_render', 'packages/common_ui/lib/new.dart', 'assets/themes/new.json',
+    'test/modules/metaverse/new_test.dart', 'tool/flutterw.dart', 'pubspec.lock']) {
+    assert.equal(plan([path]).desktop, true, path);
+  }
+  assert.deepEqual(plan(['docs/plugins/api.md', 'README.md']), {desktop:false, mobile:false});
+});
+test('设备壳覆盖运行时、实际 SDK 输入与测试脚本，普通 UI 不启动模拟器', () => {
+  for (const path of ['packages/qjs/src/qjs.c', 'packages/fluxdo_plugin_runtime/lib/src/plugin_method.dart',
+    'test/fixtures/metaverse/sdk/data.mjs', 'tool/plugin_tools/create_mobile_smoke.dart']) {
+    assert.equal(plan([path]).mobile, true, path);
+  }
+  assert.equal(plan(['lib/modules/metaverse/plugin/ui/metaverse_widget_library.dart']).mobile, false);
+  assert.deepEqual(plan([], true), {desktop:true, mobile:true});
+});
+test('PR 比较共同祖先，push 比较快照；无基线与手动运行完整检查', () => {
+  const calls=[];
+  const git=args => { calls.push(args); return 'old.dart\0new.dart\0'; };
+  assert.deepEqual(changedPaths({event:'pull_request',base:'base',head:'head',git}), ['old.dart','new.dart']);
+  assert.ok(calls[0].includes('base...head'));
+  changedPaths({event:'push',base:'base',head:'head',git});
+  assert.deepEqual(calls[1].slice(-3), ['base','head','--']);
+  assert.equal(changedPaths({event:'workflow_dispatch',base:'base',git}), null);
+  assert.equal(changedPaths({event:'push',base:'000000',git}), null);
+  assert.throws(() => changedPaths({event:'push',base:'base',git:()=>{throw Error('missing');}}), /missing/);
+});
+test('新增测试自动发现、跨分组去重；空目标与失败任务不能静默成功', () => {
+  const root=mkdtempSync(join(tmpdir(),'plugin-checks-'));
+  try {
+    mkdirSync(join(root,'tests'));
+    writeFileSync(join(root,'tests','new_test.dart'),'');
+    assert.equal(discover(['tests/**/*_test.dart','tests/*'],root).length,1);
+    assert.throws(()=>discover(['missing/*'],root),/没有发现/);
+  } finally { rmSync(root,{recursive:true,force:true}); }
+  checkResults({changes:{result:'success'},mobile:{result:'skipped'}});
+  for(const result of ['failure','cancelled','skipped']) assert.throws(()=>checkResults({changes:{result}}));
+  assert.throws(()=>checkResults({changes:{result:'success'},desktop:{result:'failure'}}));
+});

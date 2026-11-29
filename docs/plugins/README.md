@@ -4,7 +4,7 @@
 
 ## 快速上手
 
-工具首发候选为 **1.0.0，目前仍是草稿**。下列固定 URL 在 Release 公开后才可匿名下载；发行前维护者使用同批本地 tgz 验证，不要把草稿地址配置到在线市场。可用版本以[工具发行页](https://github.com/Lingyan000/fluxdo-plugin-tools/releases)为准，npm registry 尚未发布。
+工具 **1.0.0 已正式发布**，通过 [GitHub Release](https://github.com/Lingyan000/fluxdo-plugin-tools/releases/tag/v1.0.0) 的固定版本 tgz 分发，npm registry 尚未发布。下列命令直接使用这份公开发行包。
 
 ```sh
 npx --yes --package=https://github.com/Lingyan000/fluxdo-plugin-tools/releases/download/v1.0.0/create-fluxdo-plugin-1.0.0.tgz create-fluxdo-plugin my-plugin --id example.myplugin --template basic
