@@ -7,6 +7,8 @@ on:
       - '.github/workflows/plugin-mobile-smoke.yaml'
       - 'tool/plugin_tools/create_mobile_smoke.dart'
       - 'tool/plugin_tools/mobile_smoke_test.txt'
+      - 'tool/plugin_tools/run_ios_smoke.sh'
+      - 'tool/plugin_tools/ios_smoke.test.mjs'
       - 'packages/qjs/**'
       - 'packages/fluxdo_plugin_runtime/**'
       - 'lib/modules/metaverse/plugin/runtime/**'
@@ -16,6 +18,8 @@ on:
       - '.github/workflows/plugin-mobile-smoke.yaml'
       - 'tool/plugin_tools/create_mobile_smoke.dart'
       - 'tool/plugin_tools/mobile_smoke_test.txt'
+      - 'tool/plugin_tools/run_ios_smoke.sh'
+      - 'tool/plugin_tools/ios_smoke.test.mjs'
       - 'packages/qjs/**'
       - 'packages/fluxdo_plugin_runtime/**'
       - 'lib/modules/metaverse/plugin/runtime/**'
@@ -76,9 +80,7 @@ jobs:
       - name: Run iOS simulator smoke
         timeout-minutes: 18
         working-directory: build/plugin-mobile-smoke
-        run: |
-          set -o pipefail
-          flutter test --verbose --reporter expanded integration_test/runtime_test.dart -d "$PLUGIN_SMOKE_DEVICE" 2>&1 | tee ios-smoke.log
+        run: bash ../../tool/plugin_tools/run_ios_smoke.sh "$PLUGIN_SMOKE_DEVICE"
       - name: Collect iOS startup diagnostics
         if: failure() && env.PLUGIN_SMOKE_DEVICE != ''
         timeout-minutes: 2
@@ -94,5 +96,7 @@ jobs:
           name: plugin-ios-smoke
           path: |
             build/plugin-mobile-smoke/ios-smoke.log
+            build/plugin-mobile-smoke/ios-build.log
+            build/plugin-mobile-smoke/ios-console.log
             build/plugin-mobile-smoke/diagnostics/
           if-no-files-found: ignore

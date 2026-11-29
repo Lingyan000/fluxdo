@@ -173,7 +173,7 @@ jobs:
         run: dart run tool/plugin_tools/quickjs_peer.dart --check
       - name: Run real QuickJS HMR regression
         working-directory: app
-        run: node --test tool/plugin_tools/native.test.mjs
+        run: node --test tool/plugin_tools/native.test.mjs tool/plugin_tools/ios_smoke.test.mjs
       - name: Verify buyer workflows with simulated services
         working-directory: app
         run: node --test test/modules/metaverse/ld_store_buyer.test.mjs test/modules/metaverse/activity_feed.test.mjs

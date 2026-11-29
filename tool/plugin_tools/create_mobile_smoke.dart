@@ -50,5 +50,13 @@ flutter:
   await Directory('${target.path}/integration_test').create();
   await File(path('tool/plugin_tools/mobile_smoke_test.txt'))
       .copy('${target.path}/integration_test/runtime_test.dart');
+  await Directory('${target.path}/test_driver').create();
+  await File('${target.path}/test_driver/runtime_test.dart').writeAsString('''
+import 'package:integration_test/integration_test_driver.dart';
+
+Future<void> main() async {
+  await integrationDriver(timeout: const Duration(seconds: 90));
+}
+''');
   stdout.writeln(target.path);
 }
