@@ -1,12 +1,11 @@
-// 离屏首帧管线直接使用 full_svg_flutter 的内部实现(见文件尾
-// _parseFirstFrameTask):公开 API 只有"挂 widget 同步解析"一条路,
+// 离屏首帧管线通过 AnimatedSvgDocumentCache 使用 full_svg_flutter 内部实现:
+// 公开 API 只有"挂 widget 同步解析"一条路,
 // 而实测该 SVG parse 400ms+ 必须移出 UI isolate。升级包版本若内部
 // API 变动,编译期即暴露;运行期任何异常自动回退活体截帧路径。
 // ignore_for_file: implementation_imports
 
 import 'dart:async';
 import 'dart:io';
-import 'dart:isolate';
 import 'dart:ui' as ui;
 
 import 'package:common_ui/common_ui.dart';
@@ -17,16 +16,15 @@ import 'package:flutter/scheduler.dart';
 import 'package:app_icons/app_icons.dart';
 import 'package:full_svg_flutter/full_svg_flutter.dart';
 import 'package:full_svg_flutter/src/animation/animated_svg_painter.dart';
-import 'package:full_svg_flutter/src/animation/smil/smil_animation.dart';
-import 'package:full_svg_flutter/src/animation/smil/smil_parser.dart';
 import 'package:full_svg_flutter/src/animation/smil/smil_timeline.dart';
 import 'package:full_svg_flutter/src/animation/svg_dom.dart';
-import 'package:full_svg_flutter/src/animation/svg_parser.dart';
-import 'package:full_svg_flutter/src/animation/svg_theme_apply.dart';
 import 'package:path_provider/path_provider.dart';
 import 'package:visibility_detector/visibility_detector.dart';
 
 import '../../services/signature_frame_scheduler.dart';
+import '../../services/animated_svg_document_cache.dart';
+import '../../utils/svg_animation_timeline.dart';
+import '../../utils/svg_text_layout.dart';
 import '../../utils/svg_utils.dart';
 import 'signature_animation_scope.dart';
 
@@ -36,10 +34,11 @@ import 'signature_animation_scope.dart';
 /// - 首帧走**离屏管线**:strip+parse+动画装配+seek(0)(~460ms)整体在后台
 ///   isolate;UI isolate 只付一次 Picture 录制(~60ms,且避开快滚窗口),
 ///   光栅化在引擎 raster 线程 —— 首次滚到也不再有 400ms 级 build 尖峰;
-/// - 快照进内存 LRU + 磁盘 PNG(按内容摘要寻址),同一张图一生只付一次;
+/// - 快照进内存 LRU + 磁盘 PNG(按内容摘要寻址),命中时不重复绘制;
+/// - 后台 DOM 按内容限量复用，首帧、查看器、再次播放免重复解析;
 /// - 同 key 并发挂载只选举一个实例渲染,其余等快照;
 /// - 离屏管线任何异常自动回退"挂活体冻结帧 + boundary 截图"旧路径;
-/// - 点击播放先出反馈帧(角标转圈),下一帧再挂活体付 parse;
+/// - 点击播放先出反馈帧，后台取得独立 DOM 后挂载播放器;
 /// - 暂停不卸载活体(controller.pause,ticker 停),再播零成本;滚出视口自动暂停;
 /// - 全局同屏最多 1 个实例在播(新播放抢占旧的)。
 ///
@@ -74,12 +73,16 @@ class AnimatedSvgView extends StatefulWidget {
   /// (全屏一张图,吃满一核也值);帖子流一律 false。
   final bool autoPlay;
 
+  /// no-store 或个性化网络响应不持久化首帧。
+  final bool cacheToDisk;
+
   const AnimatedSvgView({
     super.key,
     required this.svgSource,
     this.fit = BoxFit.contain,
     this.alignment = Alignment.centerLeft,
     this.autoPlay = false,
+    this.cacheToDisk = true,
   });
 
   /// 该 SVG 源码是否含动画(CSS animation/SMIL),
@@ -103,16 +106,18 @@ class AnimatedSvgView extends StatefulWidget {
 ///   notifier 等快照;渲染者中途 dispose 会退选,唤醒等待者重新选举。
 /// - master 归缓存所有,替换/淘汰时 dispose;使用方持 clone,生命周期自管。
 class _SvgFirstFrameCache {
-  static final Map<int, ui.Image> _images = <int, ui.Image>{};
+  static final Map<int, ({ui.Image image, bool hasAnimations})> _images = {};
   static final Map<int, Object> _renderer = <int, Object>{};
   static final Map<int, _BumpNotifier> _notifiers = <int, _BumpNotifier>{};
   static const int _cap = 12;
+  static const int _maxBytes = 32 << 20;
+  static int _bytes = 0;
 
   // 磁盘层
   static const int _diskCap = 32;
   static Future<Directory>? _dirFuture;
 
-  static ui.Image? peek(int key) {
+  static ({ui.Image image, bool hasAnimations})? peek(int key) {
     final img = _images.remove(key);
     if (img != null) _images[key] = img; // LRU 触摸
     return img;
@@ -137,19 +142,44 @@ class _SvgFirstFrameCache {
     }
   }
 
-  static void put(int key, ui.Image master) {
+  static void put(int key, ui.Image master, {required bool hasAnimations}) {
     _renderer.remove(key);
-    _images.remove(key)?.dispose();
-    _images[key] = master;
-    while (_images.length > _cap) {
+    final previous = _images.remove(key);
+    if (previous != null) {
+      _bytes -= previous.image.width * previous.image.height * 4;
+      previous.image.dispose();
+    }
+    _images[key] = (image: master, hasAnimations: hasAnimations);
+    _bytes += master.width * master.height * 4;
+    while (_images.length > 1 &&
+        (_images.length > _cap || _bytes > _maxBytes)) {
       final evictKey = _images.keys.first;
-      _images.remove(evictKey)?.dispose();
+      final image = _images.remove(evictKey)!.image;
+      _bytes -= image.width * image.height * 4;
+      image.dispose();
     }
     _notifiers[key]?.bump();
   }
 
   static _BumpNotifier notifierFor(int key) =>
       _notifiers[key] ??= _BumpNotifier();
+
+  static void releaseNotifier(int key, VoidCallback listener) {
+    final notifier = _notifiers[key];
+    notifier?.removeListener(listener);
+    if (notifier != null && !notifier.isObserved) {
+      _notifiers.remove(key);
+      notifier.dispose();
+    }
+  }
+
+  static void clear() {
+    for (final entry in _images.values) {
+      entry.image.dispose();
+    }
+    _images.clear();
+    _bytes = 0;
+  }
 
   // ---- 磁盘持久化(PNG 解码在引擎 IO 线程,UI isolate 零阻塞) ----
 
@@ -160,12 +190,17 @@ class _SvgFirstFrameCache {
     return dir;
   }();
 
-  static Future<File> _fileFor(String digest) async =>
-      File('${(await _dir()).path}/$digest.png');
+  static Future<File> _fileFor(String digest, bool hasAnimations) async => File(
+    '${(await _dir()).path}/$digest.${hasAnimations ? 'animated' : 'static'}.png',
+  );
 
-  static Future<ui.Image?> loadFromDisk(String digest) async {
+  static Future<({ui.Image image, bool hasAnimations})?> loadFromDisk(
+    String digest,
+  ) async {
     try {
-      final file = await _fileFor(digest);
+      var file = await _fileFor(digest, true);
+      final hasAnimations = await file.exists();
+      if (!hasAnimations) file = await _fileFor(digest, false);
       if (!await file.exists()) return null;
       final bytes = await file.readAsBytes();
       // 触摸 mtime,配合 prune 做磁盘 LRU
@@ -175,18 +210,22 @@ class _SvgFirstFrameCache {
       final codec = await ui.instantiateImageCodec(bytes);
       final frame = await codec.getNextFrame();
       codec.dispose();
-      return frame.image;
+      return (image: frame.image, hasAnimations: hasAnimations);
     } catch (_) {
       return null;
     }
   }
 
   /// 持久化 master(接管所有权,保存后 dispose)。
-  static Future<void> saveToDisk(String digest, ui.Image master) async {
+  static Future<void> saveToDisk(
+    String digest,
+    ui.Image master, {
+    required bool hasAnimations,
+  }) async {
     try {
       final data = await master.toByteData(format: ui.ImageByteFormat.png);
       if (data == null) return;
-      final file = await _fileFor(digest);
+      final file = await _fileFor(digest, hasAnimations);
       await file.writeAsBytes(data.buffer.asUint8List(), flush: false);
       unawaited(_prune());
     } catch (_) {
@@ -216,9 +255,11 @@ class _SvgFirstFrameCache {
 
 class _BumpNotifier extends ChangeNotifier {
   void bump() => notifyListeners();
+  bool get isObserved => hasListeners;
 }
 
-class _AnimatedSvgViewState extends State<AnimatedSvgView> {
+class _AnimatedSvgViewState extends State<AnimatedSvgView>
+    with WidgetsBindingObserver {
   /// 全局单播放注册表:同屏最多一个实例在播。
   static _AnimatedSvgViewState? _playing;
 
@@ -245,6 +286,7 @@ class _AnimatedSvgViewState extends State<AnimatedSvgView> {
   bool _liveMounted = false; // 包活体已挂载(仅回退路径使用)
   bool _isPlaying = false;
   bool _pendingPlay = false; // 点击后等待挂活体的过渡帧(角标转圈)
+  bool _hasAnimations = false; // 以实际装配的时间轴为准，不以源码关键词判断
   bool _electArmed = false; // 允许参与选举(驻留 300ms + 非快滚)
   bool _offscreenRunning = false; // 离屏首帧管线进行中
   bool _offscreenFailed = false; // 离屏失败,回退活体截帧路径
@@ -269,12 +311,24 @@ class _AnimatedSvgViewState extends State<AnimatedSvgView> {
   @override
   void initState() {
     super.initState();
+    WidgetsBinding.instance.addObserver(this);
     _initSource();
   }
 
   @override
+  void didChangeAppLifecycleState(AppLifecycleState state) {
+    if (state == AppLifecycleState.paused || state == AppLifecycleState.hidden) {
+      _pause();
+    }
+  }
+
+  @override
+  void didHaveMemoryPressure() => _SvgFirstFrameCache.clear();
+
+  @override
   void didChangeDependencies() {
     super.didChangeDependencies();
+    if (!TickerMode.valuesOf(context).enabled) _pause();
     final adaptive =
         !widget.autoPlay &&
         SignatureAnimationScope.adaptiveFrameRateOf(context);
@@ -301,6 +355,11 @@ class _AnimatedSvgViewState extends State<AnimatedSvgView> {
         geo.naturalH ??
         (geo.naturalW != null ? geo.naturalW! / geo.aspect : null);
     _stretchContent = geo.stretch;
+    final master = _SvgFirstFrameCache.peek(_cacheKey);
+    if (master != null) {
+      _snapshot = master.image.clone();
+      _hasAnimations = master.hasAnimations;
+    }
     if (widget.autoPlay) {
       // 查看器场景:直接起自持播放器,不走快照/选举
       _playing?._pause();
@@ -309,13 +368,10 @@ class _AnimatedSvgViewState extends State<AnimatedSvgView> {
       unawaited(_mountPlayer());
       return;
     }
-    final master = _SvgFirstFrameCache.peek(_cacheKey);
-    if (master != null) {
-      _snapshot = master.clone();
-    } else {
+    if (master == null) {
       _listenForSnapshot();
       _scheduleArm(const Duration(milliseconds: 300));
-      unawaited(_loadFromDiskFlow());
+      if (widget.cacheToDisk) unawaited(_loadFromDiskFlow());
     }
   }
 
@@ -325,15 +381,16 @@ class _AnimatedSvgViewState extends State<AnimatedSvgView> {
     final digest = await _computeDigest();
     if (!mounted || key != _cacheKey) return;
     _digest = digest;
-    final img = await _SvgFirstFrameCache.loadFromDisk(digest);
-    if (img == null) return;
+    final cached = await _SvgFirstFrameCache.loadFromDisk(digest);
+    if (cached == null) return;
+    final img = cached.image;
     if (!mounted || key != _cacheKey || _liveMounted || _snapshot != null) {
       img.dispose();
       return;
     }
     unawaited(_probeSnapshotVisible(key, img.clone()));
     // 入内存缓存(唤醒同 key 等待者,含本实例的 listener)
-    _SvgFirstFrameCache.put(key, img);
+    _SvgFirstFrameCache.put(key, img, hasAnimations: cached.hasAnimations);
   }
 
   /// 快照可见性探测:抽样扫 alpha,全透明 = 画面空白,不显示播放
@@ -356,6 +413,9 @@ class _AnimatedSvgViewState extends State<AnimatedSvgView> {
         }
       }
       _snapshotVisibleByKey[key] = visible;
+      while (_snapshotVisibleByKey.length > 64) {
+        _snapshotVisibleByKey.remove(_snapshotVisibleByKey.keys.first);
+      }
       if (mounted && key == _cacheKey && !visible) {
         setState(() {}); // 已经出快照的实例收掉角标
       }
@@ -402,7 +462,10 @@ class _AnimatedSvgViewState extends State<AnimatedSvgView> {
     final master = _SvgFirstFrameCache.peek(_cacheKey);
     if (master != null) {
       if (_snapshot == null) {
-        setState(() => _snapshot = master.clone());
+        setState(() {
+          _snapshot = master.image.clone();
+          _hasAnimations = master.hasAnimations;
+        });
       }
     } else if (_electArmed &&
         !_offscreenRunning &&
@@ -423,18 +486,26 @@ class _AnimatedSvgViewState extends State<AnimatedSvgView> {
         oldWidget.svgSource != widget.svgSource) {
       _teardownSource();
       _initSource();
+    } else if (oldWidget.autoPlay != widget.autoPlay) {
+      if (widget.autoPlay) {
+        if (!_isPlaying && !_pendingPlay) unawaited(_togglePlay());
+      } else {
+        _pause();
+      }
     }
   }
 
   void _teardownSource() {
     _stopAdaptivePlayback();
     _SvgFirstFrameCache.resign(_cacheKey, _token);
-    _waitNotifier?.removeListener(_onCacheBump);
+    _SvgFirstFrameCache.releaseNotifier(_cacheKey, _onCacheBump);
     _waitNotifier = null;
     _armTimer?.cancel();
     _armTimer = null;
     _stopPlaybackClock();
     _playClock.reset();
+    if (_playing == this) _playing = null;
+    _playerDoc?.dispose();
     _playerDoc = null;
     _playerTimeline = null;
     _hiddenByUs.clear();
@@ -446,15 +517,20 @@ class _AnimatedSvgViewState extends State<AnimatedSvgView> {
     _liveMounted = false;
     _isPlaying = false;
     _pendingPlay = false;
+    _hasAnimations = false;
     _electArmed = false;
+    _offscreenRunning = false;
+    _offscreenFailed = false;
     _captureScheduled = false;
     _captureRetries = 0;
   }
 
   @override
   void dispose() {
+    WidgetsBinding.instance.removeObserver(this);
     if (_playing == this) _playing = null;
     _teardownSource();
+    _frameBump.dispose();
     super.dispose();
   }
 
@@ -465,11 +541,21 @@ class _AnimatedSvgViewState extends State<AnimatedSvgView> {
     if (_offscreenRunning) return;
     _offscreenRunning = true;
     final key = _cacheKey;
+    SvgDocument? parsedDocument;
     try {
-      final (doc, hasAnims) = await _parseFirstFrameInBg(widget.svgSource);
+      final (doc, animations) = await AnimatedSvgDocumentCache.load(
+        widget.svgSource,
+        preview: true,
+      );
+      parsedDocument = doc;
+      final hasAnims = animations.isNotEmpty;
       if (!mounted || key != _cacheKey || _snapshot != null || _liveMounted) {
         return;
       }
+      _hasAnimations = hasAnims;
+      _pruneInvisible(doc.root);
+      _unwrapCssPathValues(doc.root);
+      resolveSvgTextChunks(doc);
 
       // 录制虽只有几十 ms,仍避开惯性快滚窗口
       var guard = 0;
@@ -487,7 +573,15 @@ class _AnimatedSvgViewState extends State<AnimatedSvgView> {
         throw StateError('invalid intrinsic size');
       }
       final dpr = MediaQuery.of(context).devicePixelRatio;
-      final scale = dpr.clamp(1.0, 2048 / size.longestSide);
+      final box = context.findRenderObject();
+      final width = box is RenderBox && box.hasSize
+          ? box.size.width.clamp(1.0, size.width)
+          : size.width;
+      final wanted = (width / size.width * dpr).clamp(1.0, dpr.clamp(1.0, 8.0));
+      final scale = wanted.clamp(
+        0.01,
+        (2048 / size.longestSide).clamp(0.01, wanted),
+      );
       final recorder = ui.PictureRecorder();
       final canvas = ui.Canvas(recorder)..scale(scale);
       AnimatedSvgPainter(
@@ -507,8 +601,8 @@ class _AnimatedSvgViewState extends State<AnimatedSvgView> {
         }
         // put 会 bump notifier,本实例经 _onCacheBump clone 出 _snapshot
         unawaited(_probeSnapshotVisible(key, master.clone()));
-        _SvgFirstFrameCache.put(key, master);
-        unawaited(_persistSnapshot(master.clone()));
+        _SvgFirstFrameCache.put(key, master, hasAnimations: hasAnims);
+        unawaited(_persistSnapshot(master.clone(), hasAnimations: hasAnims));
       } finally {
         picture.dispose();
       }
@@ -518,7 +612,8 @@ class _AnimatedSvgViewState extends State<AnimatedSvgView> {
         setState(() => _offscreenFailed = true);
       }
     } finally {
-      _offscreenRunning = false;
+      parsedDocument?.dispose();
+      if (key == _cacheKey) _offscreenRunning = false;
     }
   }
 
@@ -535,6 +630,7 @@ class _AnimatedSvgViewState extends State<AnimatedSvgView> {
 
   Future<void> _capture() async {
     if (!mounted || _snapshot != null) return;
+    final key = _cacheKey;
     final boundary =
         _boundaryKey.currentContext?.findRenderObject()
             as RenderRepaintBoundary?;
@@ -556,13 +652,15 @@ class _AnimatedSvgViewState extends State<AnimatedSvgView> {
           : boundary.size.longestSide;
       final ratio = dpr.clamp(1.0, 2048 / longest);
       final master = await boundary.toImage(pixelRatio: ratio.toDouble());
-      if (!mounted) {
+      if (!mounted || key != _cacheKey) {
         master.dispose();
         return;
       }
       unawaited(_probeSnapshotVisible(_cacheKey, master.clone()));
-      _SvgFirstFrameCache.put(_cacheKey, master);
-      unawaited(_persistSnapshot(master.clone()));
+      _SvgFirstFrameCache.put(_cacheKey, master, hasAnimations: _hasAnimations);
+      unawaited(
+        _persistSnapshot(master.clone(), hasAnimations: _hasAnimations),
+      );
       if (!_liveMounted) {
         // 冻结选举者:换成快照位图,卸掉活体(释放解析产物)
         setState(() => _snapshot = master.clone());
@@ -574,7 +672,14 @@ class _AnimatedSvgViewState extends State<AnimatedSvgView> {
     }
   }
 
-  Future<void> _persistSnapshot(ui.Image img) async {
+  Future<void> _persistSnapshot(
+    ui.Image img, {
+    required bool hasAnimations,
+  }) async {
+    if (!widget.cacheToDisk) {
+      img.dispose();
+      return;
+    }
     final String digest;
     try {
       digest = _digest ??= await _computeDigest();
@@ -582,7 +687,11 @@ class _AnimatedSvgViewState extends State<AnimatedSvgView> {
       img.dispose();
       return;
     }
-    await _SvgFirstFrameCache.saveToDisk(digest, img);
+    await _SvgFirstFrameCache.saveToDisk(
+      digest,
+      img,
+      hasAnimations: hasAnimations,
+    );
   }
 
   // ---- 播放控制 ----
@@ -672,27 +781,52 @@ class _AnimatedSvgViewState extends State<AnimatedSvgView> {
   /// 层随时间轴显隐),UI isolate 只挂一个 CustomPaint。
   Future<void> _mountPlayer() async {
     final key = _cacheKey;
-    final (doc, anims) = await _parseFirstFrameInBgForPlayback(
-      widget.svgSource,
-    );
-    if (!mounted || key != _cacheKey) return;
-    if (anims.isEmpty) {
-      // 无可播放时间轴:保持快照态
+    try {
+      final (doc, anims) = await AnimatedSvgDocumentCache.load(
+        widget.svgSource,
+      );
+      if (!mounted || key != _cacheKey) {
+        doc.dispose();
+        return;
+      }
+      resolveSvgTextChunks(doc);
+      _playerDoc = doc;
+      _playerTimeline = SvgAnimationTimeline(
+        animations: anims,
+        rootNode: doc.root,
+      );
+      _playerTimeline!.seek(Duration.zero);
+      _unwrapCssPathValues(doc.root);
+      _syncHiddenLayers(doc.root);
+      setState(() {
+        _hasAnimations = anims.isNotEmpty;
+        _pendingPlay = false;
+        _isPlaying =
+            _hasAnimations &&
+            _playing == this &&
+            TickerMode.valuesOf(context).enabled &&
+            WidgetsBinding.instance.lifecycleState !=
+                AppLifecycleState.paused &&
+            WidgetsBinding.instance.lifecycleState != AppLifecycleState.hidden;
+      });
+      if (_isPlaying) {
+        _startPlaybackClock();
+      } else if (_playing == this) {
+        _playing = null;
+      }
+    } catch (_) {
+      if (!mounted || key != _cacheKey) return;
+      // 解析失败也结束等待，已有快照仍可展示，下一次点击允许重试。
       setState(() {
         _pendingPlay = false;
         _isPlaying = false;
       });
-      return;
+      if (_playing == this) _playing = null;
+      if (_snapshot == null) {
+        _listenForSnapshot();
+        _scheduleArm(Duration.zero);
+      }
     }
-    _playerDoc = doc;
-    _playerTimeline = SvgTimeline(animations: anims, rootNode: doc.root);
-    _playerTimeline!.seek(Duration.zero);
-    _syncHiddenLayers(doc.root);
-    setState(() {
-      _pendingPlay = false;
-      _isPlaying = true;
-    });
-    _startPlaybackClock();
   }
 
   Future<void> _togglePlay() async {
@@ -720,9 +854,10 @@ class _AnimatedSvgViewState extends State<AnimatedSvgView> {
   }
 
   void _pause() {
+    // 后台解析尚未完成时也撤销播放意图，避免翻到下一张后旧图才开始播放。
+    if (_playing == this) _playing = null;
     if (!_isPlaying) return;
     _stopPlaybackClock();
-    if (_playing == this) _playing = null;
     if (mounted) {
       setState(() => _isPlaying = false);
     } else {
@@ -808,7 +943,7 @@ class _AnimatedSvgViewState extends State<AnimatedSvgView> {
     final theme = Theme.of(context);
 
     Widget body;
-    var showBadge = true;
+    var showBadge = _hasAnimations;
 
     if (_playerMounted) {
       // 自持播放器(播放/暂停均常驻,重绘不走 build)
@@ -885,7 +1020,7 @@ class _AnimatedSvgViewState extends State<AnimatedSvgView> {
       key: ValueKey('animated-svg-$hashCode'),
       onVisibilityChanged: (info) {
         // 滚出视口过半即暂停,回收 CPU
-        if (_isPlaying && info.visibleFraction < 0.5) {
+        if ((_isPlaying || _pendingPlay) && info.visibleFraction < 0.5) {
           _pause();
         }
       },
@@ -984,7 +1119,7 @@ class _AnimatedSvgViewState extends State<AnimatedSvgView> {
 /// 顶层函数以便 compute() 派发大字符串;'v1' 为快照格式版本盐,
 /// 截帧/剥离逻辑变更时递增使旧盘缓存自然失效。
 String _contentDigestTask(String s) {
-  const salt = 0x76322e; // 'v2.'(v1→v2:采样时刻改周期中点+path()解包,旧盘快照失效)
+  const salt = 0x76342e; // 'v4.'：CSS 级联、稳定预览与连续文字锚点。
   var h1 = 0x811c9dc5 ^ salt;
   var h2 = 0x01935c1f ^ salt;
   for (var i = 0; i < s.length; i++) {
@@ -995,42 +1130,6 @@ String _contentDigestTask(String s) {
   return '${h1.toRadixString(16).padLeft(8, '0')}'
       '${h2.toRadixString(16).padLeft(8, '0')}'
       '-${s.length}';
-}
-
-/// 后台 isolate 的首帧准备:防注入剥离 + parse + theme + 动画装配 + seek(0)。
-/// 只碰纯 Dart 结构,不碰 dart:ui(SvgDocument 可跨 isolate 传输,已实测)。
-(SvgDocument, bool) _parseFirstFrameTask(String rawSource) {
-  final safe = SvgUtils.stripActiveContent(rawSource);
-  final doc = SvgParser.parse(safe);
-  applySvgTheme(doc);
-  final anims = SmilParser.parseAnimations(doc);
-  if (anims.isNotEmpty) {
-    // seek 到能代表画面的时刻(手写体 path 动画 t=0 是空白起笔,
-    // 取周期中点让首帧有内容;非周期/未知时长回退 0)
-    SvgTimeline(
-      animations: anims,
-      rootNode: doc.root,
-    ).seek(_representativeTime(anims));
-    _pruneInvisible(doc.root);
-    _unwrapCssPathValues(doc.root);
-  }
-  return (doc, anims.isNotEmpty);
-}
-
-/// 选取首帧快照的采样时刻:所有动画共同短周期的中点。
-/// 轮播类(互斥 opacity)在任意时刻都只亮一层,中点无损;
-/// 手写类(d:path 逐帧)中点=写到一半,比 t=0 的空白有信息量。
-Duration _representativeTime(List<SmilAnimation> anims) {
-  Duration shortest = Duration.zero;
-  for (final a in anims) {
-    if (a.dur > Duration.zero &&
-        (shortest == Duration.zero || a.dur < shortest)) {
-      shortest = a.dur;
-    }
-  }
-  return shortest == Duration.zero
-      ? Duration.zero
-      : Duration(microseconds: shortest.inMicroseconds ~/ 2);
 }
 
 final RegExp _cssPathFnRe = RegExp(r'''^path\(\s*["']([\s\S]*)["']\s*\)$''');
@@ -1071,29 +1170,6 @@ void _pruneInvisible(SvgNode node) {
     _pruneInvisible(c);
   }
 }
-
-/// 顶层派发器:闭包只捕获 String(async 上下文里创建的闭包会连带
-/// _AsyncCompleter 被拒收,已实测踩坑)。
-Future<(SvgDocument, bool)> _parseFirstFrameInBg(String source) =>
-    Isolate.run<(SvgDocument, bool)>(() => _parseFirstFrameTask(source));
-
-/// 播放用后台 parse:与首帧任务同构但**不剪层**(播放需要全部层随
-/// 时间轴显隐,隐藏交给 _syncHiddenLayers 的 display:none 标记)。
-/// animations 随文档一起传回(isolate 拷贝保持对象图,动画里的
-/// targetNode 引用与文档节点是同一批拷贝),UI isolate 零重解析。
-(SvgDocument, List<SmilAnimation>) _parsePlaybackTask(String rawSource) {
-  final safe = SvgUtils.stripActiveContent(rawSource);
-  final doc = SvgParser.parse(safe);
-  applySvgTheme(doc);
-  final anims = SmilParser.parseAnimations(doc);
-  return (doc, anims);
-}
-
-Future<(SvgDocument, List<SmilAnimation>)> _parseFirstFrameInBgForPlayback(
-  String source,
-) => Isolate.run<(SvgDocument, List<SmilAnimation>)>(
-  () => _parsePlaybackTask(source),
-);
 
 /// 自持播放器的 painter:包装包的 AnimatedSvgPainter,重绘由外部
 /// repaint listenable(每 tick bump)驱动 —— 播放帧不经过 setState/

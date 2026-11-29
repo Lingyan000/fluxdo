@@ -13,12 +13,12 @@ import 'package:material_ui/material_ui.dart';
 import 'package:app_icons/app_icons.dart';
 import 'package:common_ui/common_ui.dart';
 import 'package:extended_image_lite/extended_image_lite.dart';
-import 'package:jovial_svg/jovial_svg.dart';
 import 'package:mime/mime.dart';
 import 'package:share_plus/share_plus.dart' show XFile;
 import 'package:super_clipboard/super_clipboard.dart';
 
 import '../services/discourse_cache_manager.dart';
+import '../services/blob_image_cache.dart' show SvgImageResponse;
 import '../services/dynamic_content_suspension_service.dart';
 import '../services/image_decode_spec_memo.dart';
 import '../services/image_predecode_controller.dart';
@@ -28,7 +28,9 @@ import '../utils/hero_visibility_controller.dart';
 import '../utils/image_save_utils.dart';
 import '../utils/image_format.dart';
 import '../utils/svg_utils.dart';
-import '../widgets/content/animated_svg_view.dart';
+import '../widgets/content/svg_view.dart';
+import '../widgets/content/image_refresh_scope.dart';
+import '../services/navigation/app_route_observer.dart';
 import '../widgets/layout/immersive_insets_hold.dart';
 import '../widgets/media_player/live_photo_playback.dart';
 import '../widgets/media_player/live_photo_viewer_overlay.dart';
@@ -236,33 +238,40 @@ class ImageViewerPage extends ConsumerStatefulWidget {
     final hasRouteHero =
         heroTag != null || (heroTags?.isNotEmpty ?? false);
     final reply = ImageReplyScope.resolve(context);
+    final svgSession = SvgPresentationScope.of(context);
+    final svgRevision = SvgPresentationScope.revisionOf(context);
     final route = InteractionPageRouteBuilder<String>(
+      settings: RouteSettings(arguments: ImagePresentationRoute()),
       opaque: false,
       barrierColor: Colors.transparent,
       transitionDuration: const Duration(milliseconds: 250),
       reverseTransitionDuration: const Duration(milliseconds: 190),
       pageBuilder: (context, animation, secondaryAnimation) {
-        return ImageViewerPage(
-          imageUrl: imageUrl,
-          heroTag: heroTag,
-          galleryImages: galleryImages,
-          livePhotos: livePhotos,
-          heroTags: heroTags,
-          initialIndex: initialIndex,
-          enableShare: enableShare,
-          onReply: reply == null
-              ? null
-              : (markdown) {
-                  if (ModalRoute.of(context)?.isCurrent ?? false) {
-                    Navigator.of(context).pop(markdown);
-                  }
-                },
-          thumbnailUrl: thumbnailUrl,
-          thumbnailUrls: thumbnailUrls,
-          filenames: filenames,
-          heroSourceFit: heroSourceFit,
-          heroSourceRadius: heroSourceRadius,
-          heroSourceCircular: heroSourceCircular,
+        return SvgPresentationScope(
+          session: svgSession,
+          revision: svgRevision,
+          child: ImageViewerPage(
+            imageUrl: imageUrl,
+            heroTag: heroTag,
+            galleryImages: galleryImages,
+            livePhotos: livePhotos,
+            heroTags: heroTags,
+            initialIndex: initialIndex,
+            enableShare: enableShare,
+            onReply: reply == null
+                ? null
+                : (markdown) {
+                    if (ModalRoute.of(context)?.isCurrent ?? false) {
+                      Navigator.of(context).pop(markdown);
+                    }
+                  },
+            thumbnailUrl: thumbnailUrl,
+            thumbnailUrls: thumbnailUrls,
+            filenames: filenames,
+            heroSourceFit: heroSourceFit,
+            heroSourceRadius: heroSourceRadius,
+            heroSourceCircular: heroSourceCircular,
+          ),
         );
       },
       transitionsBuilder: (context, animation, secondaryAnimation, child) =>
@@ -310,6 +319,7 @@ class ImageViewerPage extends ConsumerStatefulWidget {
   static Future<void> _openMemory(BuildContext context, ImageViewerPage page, {Future<void>? closeWhen}) {
     final navigator = Navigator.of(context);
     final route = InteractionPageRouteBuilder<void>(
+        settings: RouteSettings(arguments: ImagePresentationRoute()),
         opaque: false,
         barrierColor: Colors.transparent,
         transitionDuration: const Duration(milliseconds: 220),
@@ -713,7 +723,8 @@ class _ImageViewerPageState extends ConsumerState<ImageViewerPage>
     final bool coverSource =
         widget.heroSourceFit == BoxFit.cover || widget.heroSourceCircular;
     // 自绘飞行体需要一个位图源;没有缩略图只能退回 child
-    final bool useFlightImage = thumbUrl != null;
+    final bool useFlightImage = thumbUrl != null &&
+        !DiscourseSvgView.isKnownSvg(thumbUrl);
     return Hero(
       tag: tag,
       // 预测返回是 user gesture 转场,不开这个标记 Hero 不飞
@@ -1576,6 +1587,7 @@ class _ImageViewerPageState extends ConsumerState<ImageViewerPage>
       preloadUrls.add(images[currentIndex + 1]);
     }
     for (final url in preloadUrls) {
+      if (DiscourseSvgView.isKnownSvg(url)) continue;
       unawaited(BlobImageCache.precache(BlobImageCache.originalBucket, url));
     }
   }
@@ -1603,6 +1615,7 @@ class _ImageViewerPageState extends ConsumerState<ImageViewerPage>
     }
     final next = currentIndex + _pageDirection;
     if (next < 0 || next >= images.length) return;
+    if (DiscourseSvgView.isKnownSvg(images[next])) return;
     // 转场结束、翻页停稳后再解码，快速连续翻页只保留最终方向的一张。
     _predecodeDelay = Timer(const Duration(milliseconds: 300), () {
       if (!mounted || _route?.isCurrent != true) return;
@@ -2372,6 +2385,10 @@ class _ImageViewerPageState extends ConsumerState<ImageViewerPage>
                     ),
                     child: GestureImageView(
                       image: _clampedViewerProvider(widget.imageUrl!),
+                      contentBuilder:
+                          DiscourseSvgView.isKnownSvg(widget.imageUrl!)
+                          ? (context, _) => _buildSvgFallback(widget.imageUrl!)
+                          : null,
                       // 即使缩略图 URL 与原图 URL 相同也要传：两者分别走
                       // content/original bucket，且源页面已经把 content 版本
                       // 解码进缓存。旧代码按 URL 相等直接丢掉占位，弱网下只剩
@@ -2410,8 +2427,8 @@ class _ImageViewerPageState extends ConsumerState<ImageViewerPage>
                           ),
                         );
                       },
-                      failedBuilder: (context, _) =>
-                          _buildSvgFallback(widget.imageUrl!),
+                      decodeFallbackBuilder: (context, _, error) =>
+                          _buildSvgFallback(widget.imageUrl!, error),
                       progressBuilder: _buildImageLoadingProgress,
                     ),
                   )
@@ -2487,6 +2504,9 @@ class _ImageViewerPageState extends ConsumerState<ImageViewerPage>
 
                             return GestureImageView(
                               image: _clampedViewerProvider(url),
+                              contentBuilder: DiscourseSvgView.isKnownSvg(url)
+                                  ? (context, _) => _buildSvgFallback(url)
+                                  : null,
                               placeholder: _resolvePlaceholderProvider(
                                 url,
                                 thumbUrl,
@@ -2522,8 +2542,8 @@ class _ImageViewerPageState extends ConsumerState<ImageViewerPage>
                                   ),
                                 );
                               },
-                              failedBuilder: (context, _) =>
-                                  _buildSvgFallback(url),
+                              decodeFallbackBuilder: (context, _, error) =>
+                                  _buildSvgFallback(url, error),
                               progressBuilder: _buildImageLoadingProgress,
                             );
                           },
@@ -2783,6 +2803,9 @@ class _ImageViewerPageState extends ConsumerState<ImageViewerPage>
           quarterTurns: turns,
           child: GestureImageView(
             image: _clampedViewerProvider(url),
+            contentBuilder: DiscourseSvgView.isKnownSvg(url)
+                ? (context, _) => _buildSvgFallback(url)
+                : null,
             placeholder: _resolvePlaceholderProvider(url, widget.thumbnailUrl),
             controller: _obtainGestureController(0, inPageView: false),
             fit: BoxFit.contain,
@@ -2803,7 +2826,8 @@ class _ImageViewerPageState extends ConsumerState<ImageViewerPage>
               cacheImageSize(url, size);
               _recordNaturalSize(0, size);
             },
-            failedBuilder: (context, _) => _buildSvgFallback(url),
+            decodeFallbackBuilder: (context, _, error) =>
+                _buildSvgFallback(url, error),
             progressBuilder: _buildImageLoadingProgress,
           ),
         ),
@@ -2860,6 +2884,9 @@ class _ImageViewerPageState extends ConsumerState<ImageViewerPage>
                   quarterTurns: turns,
                   child: GestureImageView(
                     image: _clampedViewerProvider(url),
+                    contentBuilder: DiscourseSvgView.isKnownSvg(url)
+                        ? (context, _) => _buildSvgFallback(url)
+                        : null,
                     placeholder: _resolvePlaceholderProvider(url, thumbUrl),
                     controller: _obtainGestureController(
                       index,
@@ -2885,7 +2912,8 @@ class _ImageViewerPageState extends ConsumerState<ImageViewerPage>
                       cacheImageSize(url, size);
                       _recordNaturalSize(index, size);
                     },
-                    failedBuilder: (context, _) => _buildSvgFallback(url),
+                    decodeFallbackBuilder: (context, _, error) =>
+                        _buildSvgFallback(url, error),
                     progressBuilder: _buildImageLoadingProgress,
                   ),
                 );
@@ -3119,6 +3147,9 @@ class _ImageViewerPageState extends ConsumerState<ImageViewerPage>
                           right: i == images.length - 1 ? 0 : 8,
                         ),
                         child: _DesktopThumbTile(
+                          svgUrl: DiscourseSvgView.isKnownSvg(images[i])
+                              ? images[i]
+                              : null,
                           provider: _thumbnailProvider(
                             _getThumbnailForIndex(i) ?? images[i],
                           ),
@@ -3784,7 +3815,21 @@ class _ImageViewerPageState extends ConsumerState<ImageViewerPage>
       );
 
   /// 构建图片解码 fallback 组件（SVG / AVIF）
-  Widget _buildSvgFallback(String imageUrl) {
+  Widget _buildSvgFallback(String imageUrl, [Object? error]) {
+    if (DiscourseSvgView.isKnownSvg(imageUrl) || error is SvgImageResponse) {
+      return SvgPresentationScope(
+        session: SvgPresentationScope.of(context),
+        revision: SvgPresentationScope.revisionOf(context),
+        child: Center(
+          child: DiscourseSvgView(
+            url: imageUrl,
+            initialBytes: error is SvgImageResponse ? error.bytes : null,
+            alignment: Alignment.center,
+            autoPlayAnimated: imageUrl == _currentImageUrl,
+          ),
+        ),
+      );
+    }
     return _ImageDecodeFallback(imageUrl: imageUrl);
   }
 }
@@ -3801,8 +3846,7 @@ class _ImageDecodeFallback extends StatefulWidget {
 }
 
 class _ImageDecodeFallbackState extends State<_ImageDecodeFallback> {
-  ScalableImage? _svgSi;
-  String? _animatedSvgSource;
+  Uint8List? _svgBytes;
   bool _checked = false;
   bool _isSvg = false;
   bool _isAvif = false;
@@ -3823,31 +3867,14 @@ class _ImageDecodeFallbackState extends State<_ImageDecodeFallback> {
       if (bytes.isEmpty || !mounted) return;
 
       // 1. 先检测 SVG
-      if (_isSvgContent(bytes)) {
-        final raw = SvgUtils.decodeSvgBytes(bytes);
-        // 动画 SVG 走 full_svg_flutter;查看器是用户主动打开的单图,直接播
-        if (AnimatedSvgView.hasAnimations(raw)) {
-          if (mounted) {
-            setState(() {
-              _animatedSvgSource = raw;
-              _isSvg = true;
-              _checked = true;
-            });
-          }
-          return;
-        }
-        final svgString = SvgUtils.sanitize(raw);
-        final si = await SvgImageCache.load(svgString);
-        if (mounted) {
-          setState(() {
-            _svgSi = si;
-            _isSvg = true;
-            _checked = true;
-          });
-        }
+      if (SvgUtils.isSvgBytes(bytes)) {
+        setState(() {
+          _svgBytes = bytes;
+          _isSvg = true;
+          _checked = true;
+        });
         return;
       }
-
       // 2. 检测 AVIF magic bytes，交给 AvifImageProvider 解码（支持动画）
       if (_isAvifContent(bytes)) {
         if (mounted) {
@@ -3869,24 +3896,6 @@ class _ImageDecodeFallbackState extends State<_ImageDecodeFallback> {
     }
   }
 
-  bool _isSvgContent(List<int> bytes) {
-    if (bytes.length < 5) return false;
-
-    int start = 0;
-    while (start < bytes.length &&
-        (bytes[start] <= 32 ||
-            bytes[start] == 0xEF ||
-            bytes[start] == 0xBB ||
-            bytes[start] == 0xBF)) {
-      start++;
-    }
-
-    if (start >= bytes.length - 4) return false;
-
-    final prefix = String.fromCharCodes(bytes.sublist(start, start + 5));
-    return prefix.startsWith('<svg') || prefix.startsWith('<?xml');
-  }
-
   /// 检测 AVIF magic bytes
   /// AVIF 文件: offset 4-7 为 "ftyp"，offset 8-11 为 "avif"/"avis"/"mif1"
   bool _isAvifContent(List<int> bytes) {
@@ -3903,22 +3912,16 @@ class _ImageDecodeFallbackState extends State<_ImageDecodeFallback> {
 
   @override
   Widget build(BuildContext context) {
-    if (_isSvg && _animatedSvgSource != null) {
+    if (_isSvg) {
       return Center(
-        child: AnimatedSvgView(
-          svgSource: _animatedSvgSource!,
+        child: DiscourseSvgView(
+          url: widget.imageUrl,
+          initialBytes: _svgBytes,
           alignment: Alignment.center,
-          autoPlay: true,
+          autoPlayAnimated: true,
         ),
       );
     }
-
-    if (_isSvg && _svgSi != null) {
-      return Center(
-        child: ScalableImageWidget(si: _svgSi!, fit: BoxFit.contain),
-      );
-    }
-
     if (_isAvif) {
       // 使用 AvifImageProvider 解码并渲染，自动支持动画 AVIF
       return Center(
@@ -4055,9 +4058,11 @@ class _DesktopThumbTile extends StatefulWidget {
     required this.selected,
     required this.borderRadius,
     required this.onTap,
+    this.svgUrl,
   });
 
   final ImageProvider provider;
+  final String? svgUrl;
   final bool selected;
   final BorderRadius borderRadius;
   final VoidCallback onTap;
@@ -4100,18 +4105,26 @@ class _DesktopThumbTileState extends State<_DesktopThumbTile> {
               padding: EdgeInsets.all(widget.selected ? 2 : 1),
               child: ClipRSuperellipse(
                 borderRadius: widget.borderRadius,
-                child: Image(
-                  image: widget.provider,
-                  fit: BoxFit.cover,
-                  filterQuality: FilterQuality.low,
-                  errorBuilder: (_, _, _) => const Center(
-                    child: Icon(
-                      Symbols.image_rounded,
-                      size: 18,
-                      color: Colors.white38,
-                    ),
-                  ),
-                ),
+                child: widget.svgUrl != null
+                    ? IgnorePointer(
+                        child: DiscourseSvgView(
+                          url: widget.svgUrl!,
+                          width: 44,
+                          height: 44,
+                        ),
+                      )
+                    : Image(
+                        image: widget.provider,
+                        fit: BoxFit.cover,
+                        filterQuality: FilterQuality.low,
+                        errorBuilder: (_, _, _) => const Center(
+                          child: Icon(
+                            Symbols.image_rounded,
+                            size: 18,
+                            color: Colors.white38,
+                          ),
+                        ),
+                      ),
               ),
             ),
           ),

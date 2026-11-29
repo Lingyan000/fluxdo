@@ -119,6 +119,7 @@ import '../../utils/platform_utils.dart';
 import '../../models/shortcut_binding.dart';
 import '../../providers/shortcut_provider.dart';
 import '../../widgets/desktop_refresh_indicator.dart';
+import '../../widgets/content/image_refresh_scope.dart';
 import '../../widgets/topic/assign_sheet.dart';
 import '../../theme/app_colors.dart';
 
@@ -214,6 +215,7 @@ class TopicDetailPage extends ConsumerStatefulWidget {
 class _TopicDetailPageState extends ConsumerState<TopicDetailPage>
     with WidgetsBindingObserver, SingleTickerProviderStateMixin, RouteAware {
   late ProviderContainer _providerContainer;
+  final _imageRefreshRevision = ValueNotifier<int>(0);
 
   /// 唯一实例 ID，确保每次打开页面都创建新的 provider 实例
   /// 支持外部传入以在布局切换时复用同一个 provider
@@ -1016,6 +1018,7 @@ class _TopicDetailPageState extends ConsumerState<TopicDetailPage>
       appRouteObserver.unsubscribe(this);
     }
     WidgetsBinding.instance.removeObserver(this);
+    _imageRefreshRevision.dispose();
     _expandController.dispose();
     _showTitleNotifier.dispose();
     _isScrolledUnderNotifier.dispose();
@@ -3366,22 +3369,25 @@ class _TopicDetailPageState extends ConsumerState<TopicDetailPage>
           },
         ),
       ),
-      body: Consumer(
-        builder: (context, ref, _) {
-          final detailAsync = ref.watch(topicDetailProvider(params));
-          // 按页面自身宽度分档(平行视界右栏、窗口缩放都以实际宽度为准)
-          return LayoutBuilder(
-            builder: (context, constraints) => _buildBody(
-              context,
-              detailAsync,
-              detailAsync.value,
-              notifier,
-              isLoggedIn,
-              pageWidth: constraints.maxWidth,
-              pageHeight: constraints.maxHeight,
-            ),
-          );
-        },
+      body: ImageRefreshScope(
+        revision: _imageRefreshRevision,
+        child: Consumer(
+          builder: (context, ref, _) {
+            final detailAsync = ref.watch(topicDetailProvider(params));
+            // 按页面自身宽度分档(平行视界右栏、窗口缩放都以实际宽度为准)
+            return LayoutBuilder(
+              builder: (context, constraints) => _buildBody(
+                context,
+                detailAsync,
+                detailAsync.value,
+                notifier,
+                isLoggedIn,
+                pageWidth: constraints.maxWidth,
+                pageHeight: constraints.maxHeight,
+              ),
+            );
+          },
+        ),
       ),
     );
 

@@ -8,6 +8,7 @@ extension _UserActions on _TopicDetailPageState {
     final params = _params;
     final detailAsync = ref.read(topicDetailProvider(params));
     if (detailAsync.isLoading) return;
+    _imageRefreshRevision.value++;
     _cancelReadingJump();
 
     final detail = ref.read(topicDetailProvider(params)).value;

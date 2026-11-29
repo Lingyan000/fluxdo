@@ -29,6 +29,8 @@ class SvgUtils {
       start++;
     }
     if (start >= bytes.length) return false;
+    // 图片缓存也按内容识别 SVG；位图文件头无需 UTF-8 解码与字符串分配。
+    if (bytes[start] != 0x3C) return false;
 
     final end = math.min(bytes.length, start + 4096);
     final sample = utf8

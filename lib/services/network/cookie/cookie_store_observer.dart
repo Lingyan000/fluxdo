@@ -6,6 +6,7 @@ import 'package:flutter/services.dart';
 
 import 'session_cookie_sentinel.dart';
 import 'raw_cookie_writer.dart';
+import '../../svg_image_cookies.dart';
 
 /// 监听 WV cookie store 的外部变化,触发 sweep。
 ///
@@ -90,6 +91,7 @@ class CookieStoreObserver {
   }
 
   void _onCookiesChanged() {
+    SvgImageCookies.invalidate();
     RawCookieWriter.instance.invalidateReads();
     _debounce?.cancel();
     _debounce = Timer(_debounceWindow, _doSweep);

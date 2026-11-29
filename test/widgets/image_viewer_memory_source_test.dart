@@ -16,7 +16,9 @@ import 'package:fluxdo/providers/image_ocr_provider.dart';
 import 'package:fluxdo/providers/theme_provider.dart';
 import 'package:fluxdo/services/local_notification_service.dart'
     show navigatorKey;
+import 'package:fluxdo/services/navigation/app_route_observer.dart';
 import 'package:fluxdo/services/ocr/ocr_model_store.dart';
+import 'package:fluxdo/services/svg_image_cookies.dart';
 import 'package:fluxdo/utils/platform_utils.dart';
 import 'package:fluxdo/utils/share_utils.dart';
 import 'package:fluxdo/widgets/layout/immersive_insets_hold.dart';
@@ -124,6 +126,7 @@ void main() {
         child: TranslationProvider(
           child: MaterialApp(
             navigatorKey: navigatorKey,
+            navigatorObservers: [appRouteObserver, contentPageRouteObserver],
             theme: ThemeData(
               brightness: dark ? Brightness.dark : Brightness.light,
               fontFamily: 'MiSans',
@@ -238,6 +241,20 @@ void main() {
     expect(find.byType(ImageViewerPage), findsNothing);
     expect(find.text('查看图片'), findsOneWidget);
     expect((await MemoryImage(bytes).obtainCacheStatus(configuration:ImageConfiguration.empty))?.keepAlive, isNot(true));
+  });
+
+  testWidgets('关闭受控大图更新路由可见性但不使原页 SVG 失效', (tester) async {
+    final bytes = img.encodeJpg(img.Image(width: 24, height: 32));
+    await show(tester, () async => bytes);
+    final cookieRevision = SvgImageCookies.revision;
+    final routeRevision = appRouteObserver.topRouteRevision.value;
+    await tester.tap(find.byIcon(Symbols.close_rounded));
+    await tester.pumpAndSettle();
+    expect(find.byType(ImageViewerPage), findsNothing);
+    expect(appRouteObserver.topRouteRevision.value, greaterThan(routeRevision));
+    expect(SvgImageCookies.revision, cookieRevision);
+    expect(loads, 1);
+    expect(tester.takeException(), isNull);
   });
 
   for (final format in ['jpeg', 'gif']) {
