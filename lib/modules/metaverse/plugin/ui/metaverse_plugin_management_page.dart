@@ -311,8 +311,13 @@ class _PluginSettingsState extends ConsumerState<MetaversePluginSettingsPage> {
                             ),
                     ),
                     if (plugin.suspendedReason != null)
-                      Padding(padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 8),
-                        child: MetaversePluginStatus(plugin: plugin)),
+                      SizedBox(
+                        width: double.infinity,
+                        child: Padding(
+                          padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 8),
+                          child: MetaversePluginStatus(plugin: plugin),
+                        ),
+                      ),
                     if (plugin.enabled && plugin.suspendedReason == null && plugin.manifest.pages.isNotEmpty)
                       ListTile(leading: const Icon(Symbols.open_in_new_rounded), title: Text(l.metaverse_openPlugin),
                         trailing: const Icon(Symbols.chevron_right_rounded), onTap: () => MetaversePluginPage.open(context, plugin.id,

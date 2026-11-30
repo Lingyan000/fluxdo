@@ -129,6 +129,12 @@ void main() {
       overrides: [
         sharedPreferencesProvider.overrideWithValue(prefs),
         secretStoreProvider.overrideWithValue(InMemorySecretStore()),
+        metaversePluginStoreProvider.overrideWith((ref) => MetaversePluginStore(
+          preferences: prefs,
+          secretStore: ref.watch(secretStoreProvider),
+          rootDirectory: () async => root,
+          reservedHosts: const ['linux.do'],
+        )),
         currentUserProvider.overrideWith(_Account.new),
         metaversePluginDirectoryProvider.overrideWith((_) async => root),
         metaversePluginsProvider.overrideWith(_ObservedPlugins.new),
@@ -630,6 +636,28 @@ void main() {
       await capture(tester,'cards-two-${dark ? "dark" : "light"}');expect(tester.takeException(),isNull);
     });
   }
+  testWidgets('暂停状态行在桌面和窄屏均与相邻设置项等宽', (tester) async {
+    tester.view.devicePixelRatio = 1;
+    addTearDown(tester.view.reset);
+    await tester.runAsync(() => container
+        .read(metaversePluginsProvider.notifier)
+        .suspend(installed.id, 'plugin_start_failed'));
+    for (final width in [1080.0, 320.0]) {
+      tester.view.physicalSize = Size(width, 900);
+      await tester.pumpWidget(app(MetaversePluginSettingsPage(pluginId: installed.id)));
+      await tester.pumpAndSettle();
+      Rect row(String label) => tester.getRect(find.ancestor(
+        of: find.text(label),
+        matching: find.byType(SegmentedCardItem),
+      ));
+      final enabled = row(S.current.common_enable);
+      final paused = row(S.current.metaverse_suspendedStatus);
+      expect(paused.left, enabled.left);
+      expect(paused.right, enabled.right);
+      expect(tester.takeException(), isNull);
+    }
+  });
+
   testWidgets('卡片隐藏不关闭插件，暂停状态与更新状态可识别', (tester) async {
     tester.view.physicalSize = const Size(390, 844);
     tester.view.devicePixelRatio = 1;
