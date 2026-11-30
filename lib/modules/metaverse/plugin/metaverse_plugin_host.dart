@@ -462,15 +462,19 @@ class MetaversePluginHost implements MetaversePluginBridge {
   Future<void> _start(int generation) async {
     _accountAtStart = _delegate.currentAccountId();
     _accountBound = true;
+    var stage = 'prepare';
     try {
       await _delegate.prepareStart();
       if (!manifest.runtimeSupported) {
         throw const MetaversePluginCallException('plugin_api_upgrade_required');
       }
+      stage = 'read_code';
       final code = await (codeLoader?.call() ?? _store.readCode(id));
       if (generation != _generation) throw const PluginOperationCancelled();
       _storageMigrationScript = code.script;
+      stage = 'validate_ui';
       final library = _taskActive == null ? MetaversePluginInstaller.validateUi(manifest, code.ui) : null;
+      stage = 'start_runtime';
       final runtime = await MetaversePluginRuntime.start(
         engineFactory: _engineFactory,
         script: code.script,
@@ -516,8 +520,15 @@ class MetaversePluginHost implements MetaversePluginBridge {
           ),
         )
         ..update(metaversePluginLibraryName, library);
-    } catch (_) {
-      if (generation == _generation) { _starting = null; _delegate.onStartFailed(); }
+    } catch (error) {
+      if (generation == _generation) {
+        _starting = null;
+        _writeLog('error', 'plugin_start_failed', '插件启动失败', fields: {
+          'stage': stage,
+          'errorType': error.runtimeType.toString(),
+        }, emitter: 'framework');
+        _delegate.onStartFailed();
+      }
       rethrow;
     }
   }
@@ -527,7 +538,7 @@ class MetaversePluginHost implements MetaversePluginBridge {
     final now = _clock();
     if (_logWindow == null || now.difference(_logWindow!) >= const Duration(minutes: 1)) {
       if (_suppressedLogs > 0) {
-        _writeLog('warning', 'plugin_log_throttled', '插件日志已合并', {
+        _writeLog('warning', 'plugin_log_throttled', '插件日志已合并', fields: {
           'suppressed': _suppressedLogs,
         });
       }
@@ -542,13 +553,16 @@ class MetaversePluginHost implements MetaversePluginBridge {
     _writeLog(level, 'plugin_console', message);
   }
 
-  void _writeLog(String level, String event, String message, [Map<String, Object?> fields = const {}]) {
+  void _writeLog(String level, String event, String message, {
+    Map<String, Object?> fields = const {},
+    String emitter = 'plugin',
+  }) {
     LogWriter.instance.write({
       ...fields,
       'pluginId': id,
       'pluginVersion': manifest.version,
       'runtimeId': _runtimeId,
-      'emitter': 'plugin',
+      'emitter': emitter,
       'type': 'plugin',
       'event': event,
       'level': level,
