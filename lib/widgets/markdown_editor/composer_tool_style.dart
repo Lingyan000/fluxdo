@@ -22,9 +22,11 @@ ButtonStyle composerToolButtonStyle(
     padding: EdgeInsets.zero,
     visualDensity: VisualDensity.standard,
     tapTargetSize: MaterialTapTargetSize.shrinkWrap,
-    shape: RoundedSuperellipseBorder(
-      borderRadius: context.shapes.borderRadius(12),
-    ),
+    shape: compact
+        ? context.shapes.circle() as OutlinedBorder
+        : RoundedSuperellipseBorder(
+            borderRadius: context.shapes.borderRadius(12),
+          ),
     foregroundColor: active
         ? colors.onSecondaryContainer
         : colors.onSurfaceVariant,
