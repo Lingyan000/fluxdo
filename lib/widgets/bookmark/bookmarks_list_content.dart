@@ -1,4 +1,5 @@
-import 'package:flutter/gestures.dart';
+import 'package:common_ui/common_ui.dart'
+    show AppDropdown, AppDropdownItem, UiShapesContext;
 import 'package:material_ui/material_ui.dart';
 import 'package:app_icons/app_icons.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
@@ -15,7 +16,6 @@ import '../topic/topic_card_layout.dart';
 import '../topic/topic_card_prewarmer.dart';
 import '../topic/painted_topic_card.dart';
 import '../../utils/blocked_user_filter.dart';
-import '../../utils/platform_utils.dart';
 import '../../utils/time_utils.dart';
 import 'bookmark_preview_quick_editor.dart';
 import '../common/error_view.dart';
@@ -50,6 +50,9 @@ class BookmarksListContent extends ConsumerWidget {
     required this.hasMore,
     required this.isLoadMoreFailed,
     required this.isLoadingMore,
+    this.isLoadingAll = false,
+    this.onLoadAll,
+    this.onCancelLoadAll,
     this.syncState = const BookmarkSyncState(),
     this.onRetrySync,
     required this.onRetryLoadMore,
@@ -73,6 +76,9 @@ class BookmarksListContent extends ConsumerWidget {
   final bool hasMore;
   final bool isLoadMoreFailed;
   final bool isLoadingMore;
+  final bool isLoadingAll;
+  final VoidCallback? onLoadAll;
+  final VoidCallback? onCancelLoadAll;
 
   /// 全局同步状态:空态据此区分「正在同步」「同步失败」「真没有书签」。
   final BookmarkSyncState syncState;
@@ -212,7 +218,6 @@ class BookmarksListContent extends ConsumerWidget {
       return _buildEmptyState(context);
     }
 
-    final summaries = _memoSummaries(topics);
     final filteredTopics = _memoFiltered(topics, selectedBookmarkName);
     // 每卡入参一次性算好(此前在 itemBuilder 里逐卡算 + 逐卡注册
     // MediaQuery 依赖)
@@ -224,9 +229,7 @@ class BookmarksListContent extends ConsumerWidget {
       // 书签卡无 keepalive 使用者,默认的 AutomaticKeepAlive 两层 State
       // 对滚动单卡首建是纯税(与首页话题列表同款处理)
       addAutomaticKeepAlives: false,
-      // 顶部 padding 由上方 summary bar（如有）接管，避免双重间距；非工作区模式
-      // 下若不显示 summary bar，下方 swipeRegion 直接返回 listView，仍走全 12。
-      // 底部让出 extendBody 注入的底栏高度。
+      // 顶部间距随筛选栏调整，底部让出 extendBody 注入的底栏高度。
       padding: EdgeInsets.fromLTRB(
         12,
         showSummaryBar ? 8 : 12,
@@ -369,53 +372,87 @@ class BookmarksListContent extends ConsumerWidget {
       },
     );
 
-    final swipeRegion = _BookmarkFilterSwipeRegion(
-      summaries: summaries,
-      selectedBookmarkName: selectedBookmarkName,
-      onSelectedBookmarkName: onSelectedBookmarkName,
-      // 空闲预热:书签卡绕开 buildTopicItem 走专用接线(色带/摘要),
-      // 排版取用经 _obtainBookmarkLayout 与 itemBuilder 同源;含两行
-      // 摘要的卡排版更贵,不预热则 miss 全落在滚入帧,叠加头像补画
-      // 潮即"拖影感"
-      child: CardPrewarmScope<Topic>(
-        items: filteredTopics,
-        signature: (
-          identityHashCode(filteredTopics),
-          TopicCardLayout.themeSignature(Theme.of(context)),
-          topicCardWidthFor(context),
-          statsAvailableWidth,
-          identityHashCode(categoryMap),
-          TopicCardStyleScope.current,
-        ),
-        warmItem: (context, topic) => _obtainBookmarkLayout(
-          context,
-          topic,
-          categoryMap,
-          statsAvailableWidth,
-        ),
-        child: listView,
+    // 空闲时按列表实际使用的布局预热书签卡，避免滚动时重新排版摘要。
+    final bookmarkList = CardPrewarmScope<Topic>(
+      items: filteredTopics,
+      signature: (
+        identityHashCode(filteredTopics),
+        TopicCardLayout.themeSignature(Theme.of(context)),
+        topicCardWidthFor(context),
+        statsAvailableWidth,
+        identityHashCode(categoryMap),
+        TopicCardStyleScope.current,
       ),
+      warmItem: (context, topic) => _obtainBookmarkLayout(
+        context,
+        topic,
+        categoryMap,
+        statsAvailableWidth,
+      ),
+      child: listView,
     );
 
     if (!showSummaryBar) {
-      return swipeRegion;
+      return bookmarkList;
     }
 
     final theme = Theme.of(context);
+    final showLoadAll =
+        (hasMore || isLoadingAll) && onLoadAll != null && topics.isNotEmpty;
     return Column(
       children: [
-        DecoratedBox(
-          decoration: BoxDecoration(color: theme.colorScheme.surface),
-          child: Padding(
-            padding: const EdgeInsets.fromLTRB(12, 8, 12, 8),
-            child: _BookmarkSummaryBar(
-              summaries: summaries,
-              selectedBookmarkName: selectedBookmarkName,
-              onSelectedBookmarkName: onSelectedBookmarkName,
-            ),
+        Padding(
+          padding: const EdgeInsets.fromLTRB(12, 6, 12, 4),
+          child: Row(
+            children: [
+              Flexible(
+                child: _BookmarkSummaryBar(
+                  summaries: _memoSummaries(topics),
+                  selectedBookmarkName: selectedBookmarkName,
+                  onSelectedBookmarkName: onSelectedBookmarkName,
+                ),
+              ),
+              const Spacer(),
+              if (showLoadAll)
+                InkWell(
+                  borderRadius: context.shapes.borderRadius(8),
+                  onTap: isLoadingAll ? onCancelLoadAll : onLoadAll,
+                  child: Padding(
+                    padding: const EdgeInsets.symmetric(
+                      horizontal: 10,
+                      vertical: 6,
+                    ),
+                    child: Row(
+                      mainAxisSize: MainAxisSize.min,
+                      children: [
+                        if (isLoadingAll)
+                          const LoadingSpinner(size: 13)
+                        else
+                          Icon(
+                            Symbols.download_rounded,
+                            size: 16,
+                            color: theme.colorScheme.onSurfaceVariant,
+                          ),
+                        const SizedBox(width: 4),
+                        Text(
+                          isLoadingAll
+                              ? context.l10n.bookmarks_loadingAllProgress(
+                                  topics.length,
+                                )
+                              : context.l10n.bookmarks_loadAll,
+                          style: theme.textTheme.labelMedium?.copyWith(
+                            color: theme.colorScheme.onSurfaceVariant,
+                            fontWeight: FontWeight.w500,
+                          ),
+                        ),
+                      ],
+                    ),
+                  ),
+                ),
+            ],
           ),
         ),
-        Expanded(child: swipeRegion),
+        Expanded(child: bookmarkList),
       ],
     );
   }
@@ -636,222 +673,61 @@ class BookmarksListContent extends ConsumerWidget {
   }
 }
 
-class _BookmarkSummaryBar extends StatefulWidget {
+class _BookmarkSummaryBar extends StatelessWidget {
   const _BookmarkSummaryBar({
     required this.summaries,
     required this.selectedBookmarkName,
     required this.onSelectedBookmarkName,
   });
 
+  static const String _allSummaryKey = '__bookmark_summary_all__';
+
   final List<BookmarkNameSummary> summaries;
   final String? selectedBookmarkName;
   final ValueChanged<String?> onSelectedBookmarkName;
 
   @override
-  State<_BookmarkSummaryBar> createState() => _BookmarkSummaryBarState();
-}
-
-class _BookmarkSummaryBarState extends State<_BookmarkSummaryBar> {
-  static const String _allSummaryKey = '__bookmark_summary_all__';
-
-  final ScrollController _scrollController = ScrollController();
-  final Map<String, GlobalKey> _summaryKeys = <String, GlobalKey>{};
-
-  @override
-  void didUpdateWidget(covariant _BookmarkSummaryBar oldWidget) {
-    super.didUpdateWidget(oldWidget);
-    WidgetsBinding.instance.addPostFrameCallback((_) {
-      if (mounted) {
-        _ensureSelectedChipVisible();
-      }
-    });
-  }
-
-  @override
-  void dispose() {
-    _scrollController.dispose();
-    super.dispose();
-  }
-
-  GlobalKey _keyForSummary(String key) {
-    return _summaryKeys.putIfAbsent(key, GlobalKey.new);
-  }
-
-  String _selectedSummaryKey() {
-    return widget.selectedBookmarkName ?? _allSummaryKey;
-  }
-
-  void _ensureSelectedChipVisible() {
-    final key = _summaryKeys[_selectedSummaryKey()];
-    final chipContext = key?.currentContext;
-    if (chipContext == null) {
-      return;
-    }
-    Scrollable.ensureVisible(
-      chipContext,
-      alignment: 0.5,
-      duration: const Duration(milliseconds: 180),
-      curve: Curves.easeOutCubic,
-      alignmentPolicy: ScrollPositionAlignmentPolicy.keepVisibleAtEnd,
-    );
-  }
-
-  void _handlePointerSignal(PointerSignalEvent event) {
-    if (!PlatformUtils.isDesktop ||
-        event is! PointerScrollEvent ||
-        !_scrollController.hasClients) {
-      return;
-    }
-    final delta = event.scrollDelta;
-    final scrollDelta = delta.dy.abs() >= delta.dx.abs() ? delta.dy : delta.dx;
-    if (scrollDelta == 0) {
-      return;
-    }
-    GestureBinding.instance.pointerSignalResolver.register(event, (_) {
-      final target = (_scrollController.offset + scrollDelta).clamp(
-        0.0,
-        _scrollController.position.maxScrollExtent,
-      );
-      _scrollController.jumpTo(target);
-    });
-  }
-
-  @override
   Widget build(BuildContext context) {
-    final chipChildren = <Widget>[
-      KeyedSubtree(
-        key: _keyForSummary(_allSummaryKey),
-        child: ChoiceChip(
-          label: Text(context.l10n.common_all),
-          selected: widget.selectedBookmarkName == null,
-          onSelected: (_) => widget.onSelectedBookmarkName(null),
-        ),
+    final items = <AppDropdownItem<String>>[
+      AppDropdownItem<String>(
+        value: _allSummaryKey,
+        label: context.l10n.common_all,
+        leading: const Icon(Symbols.bookmark_rounded, size: 16),
       ),
-      for (final summary in widget.summaries)
-        KeyedSubtree(
-          key: _keyForSummary(summary.filterKey),
-          child: ChoiceChip(
-            label: Text(
-              summary.isUnset
-                  ? '${context.l10n.common_notSet} (${summary.count})'
-                  : summary.label,
-            ),
-            selected: widget.selectedBookmarkName == summary.filterKey,
-            onSelected: (_) => widget.onSelectedBookmarkName(summary.filterKey),
+      for (final summary in summaries)
+        AppDropdownItem<String>(
+          value: summary.filterKey,
+          label: summary.isUnset
+              ? '${context.l10n.common_notSet} (${summary.count})'
+              : summary.label,
+          leading: Icon(
+            summary.isUnset
+                ? Symbols.label_off_rounded
+                : Symbols.label_rounded,
+            size: 16,
           ),
         ),
     ];
 
-    const spacing = SizedBox(width: 6);
-    return Listener(
-      key: const ValueKey('bookmark-summary-wheel-region'),
-      behavior: HitTestBehavior.opaque,
-      onPointerSignal: _handlePointerSignal,
-      child: SizedBox(
-        height: 36,
-        child: ListView.separated(
-          controller: _scrollController,
-          scrollDirection: Axis.horizontal,
-          itemCount: chipChildren.length,
-          separatorBuilder: (_, _) => spacing,
-          itemBuilder: (_, index) => chipChildren[index],
-        ),
-      ),
-    );
-  }
-}
+    final currentKey = selectedBookmarkName ?? _allSummaryKey;
+    final resolvedValue = items.any((item) => item.value == currentKey)
+        ? currentKey
+        : _allSummaryKey;
 
-class _BookmarkFilterSwipeRegion extends StatefulWidget {
-  const _BookmarkFilterSwipeRegion({
-    required this.summaries,
-    required this.selectedBookmarkName,
-    required this.onSelectedBookmarkName,
-    required this.child,
-  });
-
-  final List<BookmarkNameSummary> summaries;
-  final String? selectedBookmarkName;
-  final ValueChanged<String?> onSelectedBookmarkName;
-  final Widget child;
-
-  @override
-  State<_BookmarkFilterSwipeRegion> createState() =>
-      _BookmarkFilterSwipeRegionState();
-}
-
-class _BookmarkFilterSwipeRegionState
-    extends State<_BookmarkFilterSwipeRegion> {
-  static const String _allSummaryKey = '__bookmark_summary_all__';
-  static const double _swipeDistanceThreshold = 72;
-  static const double _swipeVelocityThreshold = 320;
-
-  double _horizontalDragDelta = 0;
-
-  String _selectedSummaryKey() {
-    return widget.selectedBookmarkName ?? _allSummaryKey;
-  }
-
-  List<String> _orderedSummaryKeys() {
-    return [
-      _allSummaryKey,
-      ...widget.summaries.map((summary) => summary.filterKey),
-    ];
-  }
-
-  void _selectSummaryByOffset(int offset) {
-    if (offset == 0) {
-      return;
-    }
-    final keys = _orderedSummaryKeys();
-    final currentIndex = keys.indexOf(_selectedSummaryKey());
-    if (currentIndex == -1) {
-      return;
-    }
-    final nextIndex = (currentIndex + offset).clamp(0, keys.length - 1);
-    if (nextIndex == currentIndex) {
-      return;
-    }
-    final nextKey = keys[nextIndex];
-    widget.onSelectedBookmarkName(nextKey == _allSummaryKey ? null : nextKey);
-  }
-
-  void _handleHorizontalDragStart(DragStartDetails details) {
-    _horizontalDragDelta = 0;
-  }
-
-  void _handleHorizontalDragUpdate(DragUpdateDetails details) {
-    _horizontalDragDelta += details.primaryDelta ?? 0;
-  }
-
-  void _handleHorizontalDragEnd(DragEndDetails details) {
-    if (!PlatformUtils.isMobile) {
-      _horizontalDragDelta = 0;
-      return;
-    }
-    final velocity = details.primaryVelocity ?? 0;
-    final delta = _horizontalDragDelta;
-    _horizontalDragDelta = 0;
-
-    if (delta <= -_swipeDistanceThreshold ||
-        velocity <= -_swipeVelocityThreshold) {
-      _selectSummaryByOffset(1);
-      return;
-    }
-    if (delta >= _swipeDistanceThreshold ||
-        velocity >= _swipeVelocityThreshold) {
-      _selectSummaryByOffset(-1);
-    }
-  }
-
-  @override
-  Widget build(BuildContext context) {
-    return GestureDetector(
-      key: const ValueKey('bookmark-content-swipe-region'),
-      behavior: HitTestBehavior.translucent,
-      onHorizontalDragStart: _handleHorizontalDragStart,
-      onHorizontalDragUpdate: _handleHorizontalDragUpdate,
-      onHorizontalDragEnd: _handleHorizontalDragEnd,
-      child: widget.child,
+    return AppDropdown<String>(
+      key: const ValueKey('bookmark-summary-dropdown'),
+      compact: true,
+      isDense: true,
+      menuMinWidth: 180,
+      value: resolvedValue,
+      items: items,
+      onChanged: (value) {
+        if (value == null || value == _allSummaryKey) {
+          onSelectedBookmarkName(null);
+        } else {
+          onSelectedBookmarkName(value);
+        }
+      },
     );
   }
 }
