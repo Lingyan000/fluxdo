@@ -32,6 +32,7 @@
 		517E403AC91B40A6814CE706 /* ImageZoomCursor.swift in Sources */ = {isa = PBXBuildFile; fileRef = C31383F2D3B54C8BAD44BF83 /* ImageZoomCursor.swift */; };
 		A1B2C3D400000001000NET01 /* NetCoreLibraryHost.swift in Sources */ = {isa = PBXBuildFile; fileRef = A1B2C3D400000002000NET01 /* NetCoreLibraryHost.swift */; };
 		A1B2C3D400000001000CERT0 /* DohProxyCertHandler.swift in Sources */ = {isa = PBXBuildFile; fileRef = A1B2C3D400000002000CERT0 /* DohProxyCertHandler.swift */; };
+		5855C1B88AA0469C84D7BB91 /* LocalKeychainKeys.swift in Sources */ = {isa = PBXBuildFile; fileRef = D324C7E179E841418BD883A7 /* LocalKeychainKeys.swift */; };
 		A1B2C3D400000001000PASTE /* SyntheticPasteFix.swift in Sources */ = {isa = PBXBuildFile; fileRef = A1B2C3D400000002000PASTE /* SyntheticPasteFix.swift */; };
 		A1B2C3D400000001000AC001 /* MediaTranscodeHandler.swift in Sources */ = {isa = PBXBuildFile; fileRef = A1B2C3D400000002000AC001 /* MediaTranscodeHandler.swift */; };
 		A1B2C3D400000001000AC002 /* VisionOcrHandler.swift in Sources */ = {isa = PBXBuildFile; fileRef = A1B2C3D400000002000AC002 /* VisionOcrHandler.swift */; };
@@ -74,6 +75,7 @@
 		C31383F2D3B54C8BAD44BF83 /* ImageZoomCursor.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = ImageZoomCursor.swift; sourceTree = "<group>"; };
 		A1B2C3D400000002000NET01 /* NetCoreLibraryHost.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = NetCoreLibraryHost.swift; sourceTree = "<group>"; };
 		A1B2C3D400000002000CERT0 /* DohProxyCertHandler.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = DohProxyCertHandler.swift; sourceTree = "<group>"; };
+		D324C7E179E841418BD883A7 /* LocalKeychainKeys.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = LocalKeychainKeys.swift; sourceTree = "<group>"; };
 		A1B2C3D400000002000PASTE /* SyntheticPasteFix.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = SyntheticPasteFix.swift; sourceTree = "<group>"; };
 		A1B2C3D400000002000AC001 /* MediaTranscodeHandler.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = MediaTranscodeHandler.swift; sourceTree = "<group>"; };
 		A1B2C3D400000002000AC002 /* VisionOcrHandler.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = VisionOcrHandler.swift; sourceTree = "<group>"; };
@@ -192,6 +194,7 @@
 				C31383F2D3B54C8BAD44BF83 /* ImageZoomCursor.swift */,
 				A1B2C3D400000002000NET01 /* NetCoreLibraryHost.swift */,
 				A1B2C3D400000002000CERT0 /* DohProxyCertHandler.swift */,
+				D324C7E179E841418BD883A7 /* LocalKeychainKeys.swift */,
 				A1B2C3D400000002000PASTE /* SyntheticPasteFix.swift */,
 				A1B2C3D400000002000AC001 /* MediaTranscodeHandler.swift */,
 				A1B2C3D400000002000AC002 /* VisionOcrHandler.swift */,
@@ -507,6 +510,7 @@
 				F17ED00C0000000000000001 /* PluginFileHandler.swift in Sources */,
 				335BBD1B22A9A15E00E9071D /* GeneratedPluginRegistrant.swift in Sources */,
 				A1B2C3D400000001000CERT0 /* DohProxyCertHandler.swift in Sources */,
+				5855C1B88AA0469C84D7BB91 /* LocalKeychainKeys.swift in Sources */,
 				A1B2C3D400000001000PASTE /* SyntheticPasteFix.swift in Sources */,
 				A1B2C3D400000001000AC001 /* MediaTranscodeHandler.swift in Sources */,
 				A1B2C3D400000001000AC002 /* VisionOcrHandler.swift in Sources */,

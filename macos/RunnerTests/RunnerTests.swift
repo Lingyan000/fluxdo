@@ -1,9 +1,29 @@
 import Cocoa
 import FlutterMacOS
+import Security
 import XCTest
 @testable import fluxdo
 
 class RunnerTests: XCTestCase {
+
+  func testLocalKeychainListsOnlyAccountsInRequestedScope() throws {
+    let service = "dev.fluxdo.keychain-test." + UUID().uuidString
+    let prefix = "fluxdo:example:device:"
+    let base: [CFString: Any] = [
+      kSecClass: kSecClassGenericPassword, kSecAttrService: service,
+      kSecAttrSynchronizable: false,
+    ]
+    defer { SecItemDelete(base as CFDictionary) }
+    XCTAssertEqual(try LocalKeychainKeys.keys(service: service, prefix: prefix), [])
+    let expected = [prefix + "v1:first", prefix + "v1:second"]
+    for account in expected + ["fluxdo:other:device:v1:first"] {
+      var item = base
+      item[kSecAttrAccount] = account
+      item[kSecValueData] = Data("fixture".utf8)
+      XCTAssertEqual(SecItemAdd(item as CFDictionary, nil), errSecSuccess)
+    }
+    XCTAssertEqual(Set(try LocalKeychainKeys.keys(service: service, prefix: prefix)), Set(expected))
+  }
 
   func testClosingMiniAppStopsOnlyItsEngineAfterCloseReturns() {
     let window = NSWindow(

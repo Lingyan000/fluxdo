@@ -44,11 +44,13 @@ class MainFlutterWindow: NSWindow {
     self.setFrame(windowFrame, display: true)
 
     RegisterGeneratedPlugins(registry: flutterViewController)
+    LocalKeychainKeys.register(with: flutterViewController.engine)
     PluginFileHandler.shared.register(messenger: flutterViewController.engine.binaryMessenger)
     ImageZoomCursor.register(with: flutterViewController.engine)
     MacOSUpdateHandler.shared.register(messenger: flutterViewController.engine.binaryMessenger)
     FlutterMultiWindowPlugin.setOnWindowCreatedCallback { controller in
       RegisterGeneratedPlugins(registry: controller)
+      LocalKeychainKeys.register(with: controller.engine)
       ImageZoomCursor.register(with: controller.engine)
       VisionOcrHandler.shared.register(messenger: controller.engine.binaryMessenger)
       let channel = FlutterMethodChannel(name: "com.fluxdo/mini_app_window_controls",
