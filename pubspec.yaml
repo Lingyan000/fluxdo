@@ -1,7 +1,7 @@
 name: fluxdo
 description: "A new Flutter project."
 publish_to: 'none'
-version: 0.2.32-beta.5+2026112718
+version: 0.2.32-beta.6+2026113016
 
 environment:
   sdk: ^3.14.0
