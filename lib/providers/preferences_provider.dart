@@ -28,9 +28,10 @@ import 'theme_provider.dart';
 
 /// 嵌套视图连接线样式
 enum NestedLineStyle {
-  auto, // 自适应（移动端竖线，桌面端 L 线）
-  lLine, // 始终 L 形连接线
-  straight; // 始终简化竖线
+  auto, // 自适应（移动端紧凑时间线，宽屏舒展时间线）
+  timeline, // 时间线（根楼层大头像与楼层标签，极细圆弧支线）
+  lLine, // 经典 L 形连接线
+  straight; // 极简竖线（内联头像，最大正文宽度）
 
   static NestedLineStyle fromString(String? value) {
     return NestedLineStyle.values.firstWhere(

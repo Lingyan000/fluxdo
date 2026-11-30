@@ -55,8 +55,22 @@
   "nested_fallbackToFlat": "Tree view unavailable, switched to flat view",
   "nested_lineStyle": "Thread connector style",
   "nested_lineStyleAuto": "Adaptive",
+  "nested_lineStyleAutoDesc": "Compact timeline on mobile, spacious on wide screens",
+  "nested_lineStyleTimeline": "Timeline",
+  "nested_lineStyleTimelineDesc": "Prominent root avatars with floor tags and curved branch lines",
   "nested_lineStyleL": "L-shaped connectors",
+  "nested_lineStyleLDesc": "Uniform avatars with classic L-shaped connectors",
   "nested_lineStyleStraight": "Simple vertical lines",
+  "nested_lineStyleStraightDesc": "Inline avatars with slim vertical bars for maximum width",
+  "nested_replyHeaderCount": "{count} Replies",
+  "@nested_replyHeaderCount": {
+    "placeholders": {
+      "count": {
+        "type": "int"
+      }
+    }
+  },
+  "nested_collapseReplies": "Collapse",
   "poll_closed": "Closed",
   "poll_count": "Count",
   "poll_percentage": "Percentage",

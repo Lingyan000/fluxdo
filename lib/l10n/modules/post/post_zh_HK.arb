@@ -360,5 +360,19 @@
       }
     }
   },
-  "nested_restoreFailed": "暫時無法恢復此位置，請重試"
+  "nested_restoreFailed": "暫時無法恢復此位置，請重試",
+  "nested_lineStyleAutoDesc": "流動端緊湊時間線，寬屏舒展時間線",
+  "nested_lineStyleTimeline": "時間線",
+  "nested_lineStyleTimelineDesc": "主回覆大頭像配樓層標籤，細圓弧支線串聯子回覆",
+  "nested_lineStyleLDesc": "統一頭像尺寸，經典 L 形圓角支線",
+  "nested_lineStyleStraightDesc": "內聯頭像配極窄豎線，保留最大正文寬度",
+  "nested_replyHeaderCount": "回覆 {count}",
+  "@nested_replyHeaderCount": {
+    "placeholders": {
+      "count": {
+        "type": "int"
+      }
+    }
+  },
+  "nested_collapseReplies": "收起"
 }

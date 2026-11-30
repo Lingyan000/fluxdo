@@ -55,8 +55,22 @@
   "nested_fallbackToFlat": "树形视图暂不可用，已切换为平铺视图",
   "nested_lineStyle": "树形连接线样式",
   "nested_lineStyleAuto": "自适应",
+  "nested_lineStyleAutoDesc": "移动端紧凑时间线，宽屏舒展时间线",
+  "nested_lineStyleTimeline": "时间线",
+  "nested_lineStyleTimelineDesc": "根回复大头像与楼层标签，细圆弧支线串联子回复",
   "nested_lineStyleL": "L 形连接线",
+  "nested_lineStyleLDesc": "统一头像尺寸，经典 L 形圆角支线",
   "nested_lineStyleStraight": "简化竖线",
+  "nested_lineStyleStraightDesc": "内联头像加极窄竖线，保留最大正文宽度",
+  "nested_replyHeaderCount": "回复 {count}",
+  "@nested_replyHeaderCount": {
+    "placeholders": {
+      "count": {
+        "type": "int"
+      }
+    }
+  },
+  "nested_collapseReplies": "收起",
   "poll_closed": "已关闭",
   "poll_count": "计数",
   "poll_percentage": "百分比",

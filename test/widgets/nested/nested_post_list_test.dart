@@ -15,9 +15,12 @@ import 'package:fluxdo/pages/topic_detail_page/widgets/nested_post_list.dart';
 import 'package:fluxdo/providers/nested_reading_provider.dart';
 import 'package:fluxdo/providers/nested_topic_provider.dart';
 import 'package:fluxdo/providers/message_bus_providers.dart';
+import 'package:fluxdo/providers/preferences_provider.dart';
 import 'package:fluxdo/providers/theme_provider.dart';
 import 'package:fluxdo/providers/category_provider.dart';
+import 'package:fluxdo/widgets/nested/nested_collapsed_bar.dart';
 import 'package:fluxdo/widgets/nested/nested_post_card.dart';
+import 'package:fluxdo/widgets/nested/nested_post_gutter.dart';
 import 'package:fluxdo/widgets/post/post_item/post_item.dart';
 import 'package:fluxdo/widgets/nested/nested_reading_scope.dart';
 import 'package:fluxdo/widgets/nested/nested_thread_sheet.dart';
@@ -27,9 +30,9 @@ import 'package:fluxdo/services/local_notification_service.dart';
 import 'package:fluxdo/services/preloaded_data_service.dart';
 import 'package:fluxdo/services/discourse_cook_service.dart';
 
-Post _post(int number, {bool long = false}) => Post(
+Post _post(int number, {bool long = false, String username = 'tester'}) => Post(
   id: number,
-  username: 'tester',
+  username: username,
   avatarTemplate: '',
   cooked:
       '<p>Reply $number</p>${long ? List.filled(30, '<p>A paragraph for testing reading position.</p>').join() : ''}',
@@ -54,8 +57,10 @@ class _MessageBusInit extends MessageBusInitNotifier {
 }
 
 class _Nested extends NestedTopicNotifier {
-  _Nested(this.preset) : super(const NestedTopicParams(topicId: 1));
+  _Nested(this.preset, {this.onLoadMoreRoots})
+    : super(const NestedTopicParams(topicId: 1));
   final NestedTopicState preset;
+  final Future<void> Function(_Nested notifier)? onLoadMoreRoots;
   void replace(NestedTopicState value) => state = AsyncData(value);
   void deliver(NestedChildCreatedEvent event) {
     state = AsyncData(state.requireValue.copyWith(lastChildCreated: event));
@@ -63,6 +68,15 @@ class _Nested extends NestedTopicNotifier {
 
   @override
   Future<NestedTopicState> build() async => preset;
+
+  @override
+  Future<void> loadMoreRoots() async {
+    if (onLoadMoreRoots != null) {
+      await onLoadMoreRoots!(this);
+      return;
+    }
+    await super.loadMoreRoots();
+  }
 }
 
 Future<void> _pump(
@@ -82,8 +96,11 @@ Future<void> _pump(
   AutoScrollController? controller,
   NestedPostListController? navigationController,
   _Nested? notifier,
+  NestedLineStyle lineStyle = NestedLineStyle.auto,
 }) async {
-  SharedPreferences.setMockInitialValues({});
+  SharedPreferences.setMockInitialValues({
+    'pref_nested_line_style': lineStyle.name,
+  });
   final prefs = await SharedPreferences.getInstance();
   final store = NestedReadingStore(prefs, 'test');
   await tester.binding.setSurfaceSize(size);
@@ -586,6 +603,209 @@ void main() {
     await _pump(tester, state: state, session: session);
     expect(session.position?.postNumber, original.postNumber);
     expect(session.position?.offset, closeTo(original.offset, 1));
+    expect(tester.takeException(), isNull);
+  });
+
+  testWidgets('回复区顶栏展示回复数与排序分段，支持收起为叠放头像胶囊再展开', (tester) async {
+    final state = NestedTopicState(
+      roots: [
+        NestedNode(
+          post: _post(2, username: 'alice'),
+          directReplyCount: 2,
+          totalDescendantCount: 2,
+          children: [
+            NestedNode(post: _post(3, username: 'bob')),
+            NestedNode(post: _post(4, username: 'carol')),
+          ],
+        ),
+      ],
+    );
+    await _pump(tester, state: state);
+
+    // 回复区顶栏（posts_count=30 -> 29 条回复）
+    expect(find.text('回复 29'), findsOneWidget);
+    expect(find.text('热门'), findsOneWidget);
+    expect(find.text('最新'), findsOneWidget);
+    expect(find.text('最旧'), findsOneWidget);
+
+    // 时间线默认模式下，根回复带大头像楼层胶囊，子回复在底部元信息栏展示楼层号
+    expect(find.byType(NestedRootFloorBadge), findsOneWidget);
+    expect(find.text('#2'), findsOneWidget);
+    expect(find.textContaining('#3'), findsOneWidget);
+    expect(find.text('收起'), findsOneWidget);
+
+    // 点击收起 -> 折叠成带不重复回复者头像的胶囊
+    await tester.ensureVisible(find.text('收起'));
+    await tester.tap(find.text('收起'));
+    await tester.pumpAndSettle();
+
+    expect(find.byType(NestedRepliesCapsule), findsOneWidget);
+    final capsule = tester.widget<NestedRepliesCapsule>(
+      find.byType(NestedRepliesCapsule),
+    );
+    expect(capsule.replyCount, 2);
+    expect(capsule.repliers.map((r) => r.username).toList(), ['bob', 'carol']);
+    expect(find.textContaining('#3'), findsNothing);
+
+    // 点击胶囊 -> 原地展开
+    await tester.tap(find.byType(NestedRepliesCapsule));
+    await tester.pumpAndSettle();
+    expect(find.byType(NestedRepliesCapsule), findsNothing);
+    expect(find.textContaining('#3'), findsOneWidget);
+    expect(tester.takeException(), isNull);
+  });
+
+  testWidgets('多层线性嵌套底部只展示一个根级收起按钮，不会纵向堆叠多个收起', (tester) async {
+    final state = NestedTopicState(
+      roots: [
+        NestedNode(
+          post: _post(2, username: 'alice'),
+          directReplyCount: 1,
+          children: [
+            NestedNode(
+              post: _post(3, username: 'bob'),
+              directReplyCount: 1,
+              children: [
+                NestedNode(
+                  post: _post(4, username: 'carol'),
+                  directReplyCount: 1,
+                  children: [NestedNode(post: _post(5, username: 'dave'))],
+                ),
+              ],
+            ),
+          ],
+        ),
+      ],
+    );
+    await _pump(tester, state: state);
+    expect(find.text('收起'), findsOneWidget);
+    expect(tester.takeException(), isNull);
+  });
+
+  testWidgets('时间线长分支滚动时根楼层头像与楼层号粘性停靠在视口顶部下方', (tester) async {
+    final scroll = AutoScrollController();
+    final state = NestedTopicState(
+      roots: [
+        NestedNode(
+          post: _post(2, long: true, username: 'alice'),
+          children: [NestedNode(post: _post(3, long: true, username: 'bob'))],
+        ),
+        NestedNode(post: _post(4, long: true, username: 'carol')),
+      ],
+    );
+    await _pump(tester, state: state, controller: scroll);
+
+    final badgeFinder = find.byWidgetPredicate(
+      (w) => w is NestedRootFloorBadge && w.post.postNumber == 2,
+    );
+    expect(badgeFinder, findsOneWidget);
+    final initialTop = tester.getTopLeft(badgeFinder).dy;
+    expect(initialTop, greaterThan(40));
+
+    // 向下滚动超过根楼层初始位置，根头像应粘性停靠在视口顶部下方而非滚出屏外
+    scroll.jumpTo(initialTop + 360);
+    await tester.pumpAndSettle();
+    final stickyTop = tester.getTopLeft(badgeFinder).dy;
+    expect(stickyTop, greaterThanOrEqualTo(0));
+    expect(stickyTop, lessThanOrEqualTo(24));
+    expect(tester.takeException(), isNull);
+  });
+
+  for (final style in NestedLineStyle.values) {
+    for (final viewport in [const Size(375, 812), const Size(1024, 800)]) {
+      testWidgets('树形连接线配置 $style 在 $viewport 下正常渲染', (tester) async {
+        final state = NestedTopicState(
+          roots: [
+            NestedNode(
+              post: _post(2, username: 'alice'),
+              directReplyCount: 1,
+              totalDescendantCount: 1,
+              children: [NestedNode(post: _post(3, username: 'bob'))],
+            ),
+          ],
+        );
+        await _pump(tester, state: state, size: viewport, lineStyle: style);
+
+        final expectTimeline =
+            style == NestedLineStyle.auto || style == NestedLineStyle.timeline;
+        expect(
+          find.byType(NestedRootFloorBadge),
+          expectTimeline ? findsOneWidget : findsNothing,
+        );
+        expect(
+          find.byType(NestedStickyGutterBadge),
+          expectTimeline ? findsOneWidget : findsNothing,
+        );
+        expect(find.textContaining('#2'), findsOneWidget);
+        expect(find.textContaining('#3'), findsOneWidget);
+        expect(tester.takeException(), isNull);
+      });
+    }
+  }
+
+  testWidgets('滚近底部自动加载更多根回复，失败后展示点击重试', (tester) async {
+    var loadCalls = 0;
+    var shouldFail = true;
+    final initialState = NestedTopicState(
+      roots: [for (var n = 2; n <= 16; n++) NestedNode(post: _post(n))],
+      hasMoreRoots: true,
+    );
+    final notifier = _Nested(
+      initialState,
+      onLoadMoreRoots: (n) async {
+        loadCalls++;
+        final current = n.state.requireValue;
+        if (shouldFail) {
+          n.replace(current.copyWith(isLoadingMore: false, loadMoreFailed: true));
+          return;
+        }
+        n.replace(
+          current.copyWith(
+            roots: [...current.roots, NestedNode(post: _post(17))],
+            hasMoreRoots: false,
+            isLoadingMore: false,
+            loadMoreFailed: false,
+          ),
+        );
+      },
+    );
+    final scroll = AutoScrollController();
+    await _pump(
+      tester,
+      state: initialState,
+      notifier: notifier,
+      controller: scroll,
+    );
+
+    // 初始位置在顶部且列表可滚动，不展示手动「加载更多」按钮，也不误触发加载
+    expect(find.text('加载更多'), findsNothing);
+    expect(loadCalls, 0);
+
+    // 滚到底部附近自动触发加载，本次模拟失败 -> 展示重试入口且不无限重试
+    scroll.jumpTo(scroll.position.maxScrollExtent);
+    await tester.pumpAndSettle();
+    expect(loadCalls, 1);
+    expect(find.text('加载失败，点击重试'), findsOneWidget);
+
+    // 再次轻微滚动不会在失败态自动重试
+    scroll.jumpTo(scroll.position.maxScrollExtent - 10);
+    await tester.pumpAndSettle();
+    expect(loadCalls, 1);
+
+    // 点击重试后加载下一页并展示新回复
+    shouldFail = false;
+    await tester.tap(find.text('加载失败，点击重试'));
+    await tester.pumpAndSettle();
+    expect(loadCalls, 2);
+    expect(find.text('加载失败，点击重试'), findsNothing);
+    scroll.jumpTo(scroll.position.maxScrollExtent);
+    await tester.pumpAndSettle();
+    expect(
+      find.byWidgetPredicate(
+        (w) => w is NestedPostCard && w.node.post.postNumber == 17,
+      ),
+      findsOneWidget,
+    );
     expect(tester.takeException(), isNull);
   });
 }
