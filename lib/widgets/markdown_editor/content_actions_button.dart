@@ -53,7 +53,9 @@ class ContentActionsButton extends StatelessWidget {
     super.key,
     required this.provider,
     required this.listenable,
-    this.iconSize = 20,
+    this.iconSize = 18,
+    this.width = 36,
+    this.height = 30,
   });
 
   final ContentActionsProvider provider;
@@ -62,6 +64,8 @@ class ContentActionsButton extends StatelessWidget {
   final Listenable listenable;
 
   final double iconSize;
+  final double width;
+  final double height;
 
   @override
   Widget build(BuildContext context) {
@@ -77,8 +81,8 @@ class ContentActionsButton extends StatelessWidget {
           child: Tooltip(
             message: S.current.toolbar_contentActions,
             child: SizedBox(
-              width: 48,
-              height: 48,
+              width: width,
+              height: height,
               child: Center(
                 child: AppIcon(
                   AppIcons.contentActions,

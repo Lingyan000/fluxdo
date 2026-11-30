@@ -1662,13 +1662,13 @@ void main() {
       final cursor = find.byType(CursorSwipeControl);
       final originalState = tester.state(cursor);
       final expandedWidth = tester.getSize(info).width;
-      final workbench = find.byType(ComposerWorkbench);
-      final toolbarHeight = tester.getSize(workbench).height;
+      final surface = find.byKey(const ValueKey('composer-island-surface'));
+      final toolbarHeight = tester.getSize(surface).height;
 
       tester.view.viewInsets = const FakeViewPadding(bottom: 32);
       await tester.pump(const Duration(milliseconds: 16));
       expect(tester.getSize(info).width, expandedWidth);
-      expect(tester.getSize(workbench).height, toolbarHeight);
+      expect(tester.getSize(surface).height, toolbarHeight);
       expect(cursor.hitTestable(), findsOneWidget);
       expect(tester.state(cursor), same(originalState));
 
@@ -1682,7 +1682,7 @@ void main() {
       tester.view.viewInsets = const FakeViewPadding(bottom: 0);
       await tester.pump(const Duration(milliseconds: 16));
       expect(tester.getSize(info).width, expandedWidth);
-      expect(tester.getSize(workbench).height, toolbarHeight);
+      expect(tester.getSize(surface).height, toolbarHeight);
       expect(cursor.hitTestable(), findsOneWidget);
       expect(focus.hasFocus, isTrue);
       await tester.pumpWidget(const SizedBox.shrink());
@@ -2033,12 +2033,14 @@ void main() {
         final viewport = tester.getRect(find.byType(CustomScrollView).first);
         expect(viewport.bottom, canvas.bottom);
         expect(viewport.bottom, greaterThan(island.top + 48));
-        expect(island.left, greaterThan(canvas.left));
-        expect(island.right, lessThan(canvas.right));
-        expect(island.bottom, lessThan(canvas.bottom));
+        // 键盘弹起时底栏平贴键盘顶边并铺满全宽，消除底缝漏字。
+        expect(island.left, canvas.left);
+        expect(island.right, canvas.right);
+        expect(island.bottom, canvas.bottom);
         expect(find.byType(GlassSurface), findsOneWidget);
         final bold = find.byTooltip(S.current.toolPanel_bold);
-        expect(tester.getSize(bold).width, greaterThanOrEqualTo(48));
+        expect(tester.getSize(bold).width, greaterThanOrEqualTo(38));
+        expect(tester.getSize(bold).height, greaterThanOrEqualTo(36));
 
         await tester.pumpWidget(const SizedBox.shrink());
         await tester.pump(const Duration(seconds: 1));
@@ -2168,7 +2170,11 @@ void main() {
         expect(tester.takeException(), isNull);
 
         // 返回浮动/外接键盘时不能继续占住兜底面板的 280 高度。
-        await tester.tap(emojiToggle);
+        final keyboardToggle = find.descendant(
+          of: formats,
+          matching: find.byTooltip(S.current.topicDetail_quickReplyKeyboard),
+        );
+        await tester.tap(keyboardToggle);
         await tester.pump();
         ChatBottomContainerListenerManager().flutterApi.keyboardHeight(48);
         await tester.pump();
@@ -2242,9 +2248,10 @@ void main() {
         tester.view.viewInsets = FakeViewPadding(bottom: height);
         await tester.pump(const Duration(milliseconds: 16));
         expect(tester.getSize(space).height, height);
+        final expectedGap = height > 20.0 ? 0.0 : kComposerIslandBottomGap;
         expect(
           tester.getRect(surface).bottom,
-          closeTo(760 - height - kComposerIslandBottomGap, .1),
+          closeTo(760 - height - expectedGap, .1),
         );
         expect(tester.getSize(surface).height, initial.height);
       }
@@ -2260,9 +2267,10 @@ void main() {
         await tester.pump(const Duration(milliseconds: 16));
         final reserved = height < 20 ? 20.0 : height;
         expect(tester.getSize(space).height, reserved);
+        final expectedGap = height > 20.0 ? 0.0 : kComposerIslandBottomGap;
         expect(
           tester.getRect(surface).bottom,
-          closeTo(760 - reserved - kComposerIslandBottomGap, .1),
+          closeTo(760 - reserved - expectedGap, .1),
         );
         expect(tester.getSize(surface).height, initial.height);
       }
@@ -2311,6 +2319,10 @@ void main() {
         of: formats,
         matching: find.byTooltip(S.current.emoji_tab),
       );
+      final keyboardToggle = find.descendant(
+        of: formats,
+        matching: find.byTooltip(S.current.topicDetail_quickReplyKeyboard),
+      );
       expect(formats, findsOneWidget, reason: '没有软键盘也能使用格式工具');
       await keyboardHeight(260);
       final toolbarBottom = tester.getRect(formats).bottom;
@@ -2324,7 +2336,7 @@ void main() {
       expect(find.byIcon(Symbols.keyboard_rounded), findsOneWidget);
       expect(tester.getRect(formats).bottom, closeTo(toolbarBottom, .1));
 
-      await tester.tap(emojiToggle);
+      await tester.tap(keyboardToggle);
       await tester.pump();
       expect(formats, findsOneWidget, reason: '原生键盘高度回报前不能闪退');
       await tester.pump(const Duration(milliseconds: 160));
@@ -2347,7 +2359,7 @@ void main() {
       await tester.tap(emojiToggle);
       await tester.pump();
       await keyboardHeight(0);
-      await tester.tap(emojiToggle);
+      await tester.tap(keyboardToggle);
       await tester.pump();
       final keyboardSpace = find.byKey(
         const ValueKey('composer-keyboard-space'),
@@ -2414,10 +2426,11 @@ void main() {
       );
       await tester.pump(const Duration(milliseconds: 300));
       final island = find.byKey(const ValueKey('composer-workbench'));
+      final surface = find.byKey(const ValueKey('composer-island-surface'));
       final grid = find.byKey(const ValueKey('composer-tools-panel'));
       final handle = find.byKey(const ValueKey('composer-tools-handle'));
       final formats = find.byKey(const ValueKey('composer-format-row'));
-      final closedHeight = tester.getSize(island).height;
+      final closedHeight = tester.getSize(surface).height;
       expect(handle, findsOneWidget);
       expect(formats, findsOneWidget);
       focus.requestFocus();
@@ -2426,11 +2439,11 @@ void main() {
       ChatBottomContainerListenerManager().flutterApi.keyboardHeight(260);
       await tester.pump();
       await tester.pump(const Duration(milliseconds: 60));
-      expect(tester.getSize(island).height, closedHeight);
+      expect(tester.getSize(surface).height, closedHeight);
       tester.view.viewInsets = const FakeViewPadding(bottom: 260);
       await tester.pump();
       await tester.pump(const Duration(milliseconds: 140));
-      expect(tester.getSize(island).height, closedHeight);
+      expect(tester.getSize(surface).height, closedHeight);
       await tester.tap(find.byTooltip(S.current.composer_expandToolbar));
       await tester.pump();
       await tester.pump(const Duration(milliseconds: 450));
@@ -2456,7 +2469,7 @@ void main() {
       expect(grid, findsNothing);
       expect(formats, findsOneWidget);
       expect(handle, findsOneWidget);
-      expect(tester.getSize(island).height, closedHeight);
+      expect(tester.getSize(surface).height, closedHeight);
 
       tester.testTextInput.log.clear();
       await tester.tap(find.byTooltip(S.current.composer_expandToolbar));
@@ -2468,7 +2481,7 @@ void main() {
       await tester.pump();
       await tester.pump(const Duration(milliseconds: 300));
       expect(grid, findsNothing);
-      expect(tester.getSize(island).height, closedHeight);
+      expect(tester.getSize(surface).height, closedHeight);
       expect(
         tester.testTextInput.log.where(
           (call) => call.method == 'TextInput.show',

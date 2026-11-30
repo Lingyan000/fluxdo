@@ -710,49 +710,41 @@ class ComposerMetaBar extends StatelessWidget {
           : Tooltip(message: tooltip, child: segment);
     }
     if (!desktop) {
-      final pill = Material(
+      final pillRadius = (theme.extension<UiShapes>() ?? UiShapes.standard)
+          .borderRadius(11);
+      final pill = GestureDetector(
         key: key,
-        color: Colors.transparent,
-        child: InkWell(
-          onTap: enabled ? onTap : null,
-          customBorder: RoundedSuperellipseBorder(
-            borderRadius: (theme.extension<UiShapes>() ?? UiShapes.standard)
-                .borderRadius(20),
-          ),
-          child: ConstrainedBox(
-            constraints: const BoxConstraints(minHeight: 48),
-            child: Center(
-              widthFactor: 1,
-              heightFactor: 1,
-              child: DecoratedBox(
-                decoration: ShapeDecoration(
-                  color: theme.colorScheme.surfaceContainerHighest.withValues(
-                    alpha: .42,
-                  ),
-                  shape: RoundedSuperellipseBorder(
-                    borderRadius: BorderRadius.all(
-                      (theme.extension<UiShapes>() ?? UiShapes.standard).radius(
-                        9999,
-                      ),
-                    ),
-                    side: BorderSide(
-                      color:
-                          borderColor ??
-                          theme.colorScheme.outlineVariant.withValues(
-                            alpha: .55,
-                          ),
-                      width: .6,
-                    ),
-                  ),
+        behavior: HitTestBehavior.opaque,
+        onTap: enabled ? onTap : null,
+        child: ConstrainedBox(
+          constraints: const BoxConstraints(minWidth: 48, minHeight: 48),
+          child: Center(
+            widthFactor: 1,
+            heightFactor: 1,
+            child: Material(
+              color: theme.colorScheme.surfaceContainerHighest.withValues(
+                alpha: .46,
+              ),
+              clipBehavior: Clip.antiAlias,
+              shape: RoundedSuperellipseBorder(
+                borderRadius: pillRadius,
+                side: borderColor == null
+                    ? BorderSide.none
+                    : BorderSide(color: borderColor, width: .8),
+              ),
+              child: InkWell(
+                onTap: enabled ? onTap : null,
+                customBorder: RoundedSuperellipseBorder(
+                  borderRadius: pillRadius,
                 ),
-                child: Padding(
-                  padding: const EdgeInsets.symmetric(
-                    horizontal: 8,
-                    vertical: 6,
-                  ),
-                  child: Row(
-                    mainAxisSize: MainAxisSize.min,
-                    children: children,
+                child: SizedBox(
+                  height: 30,
+                  child: Padding(
+                    padding: const EdgeInsets.symmetric(horizontal: 9),
+                    child: Row(
+                      mainAxisSize: MainAxisSize.min,
+                      children: children,
+                    ),
                   ),
                 ),
               ),
@@ -950,70 +942,103 @@ class ComposerMetaBar extends StatelessWidget {
 
   Widget _mobileBar(BuildContext context, ThemeData theme) => LayoutBuilder(
     builder: (context, bounds) {
-      double textWidth(String text) {
+      double textWidth(String text, {FontWeight? fontWeight}) {
+        final style = fontWeight == null
+            ? theme.textTheme.labelMedium
+            : theme.textTheme.labelMedium?.copyWith(fontWeight: fontWeight);
         final painter = TextPainter(
-          text: TextSpan(text: text, style: theme.textTheme.labelMedium),
+          text: TextSpan(text: text, style: style),
           textDirection: Directionality.of(context),
           textScaler: MediaQuery.textScalerOf(context),
           maxLines: 1,
         )..layout();
-        final width = painter.width;
+        final width = painter.width.ceilToDouble();
         painter.dispose();
         return width;
       }
 
+      // 与 _pill 真实水平内边距（9*2）、描边与图标宽度对齐，避免误判宽度导致提前截断。
       final categoryWidth =
-          textWidth(category?.name ?? S.current.topic_selectCategory) +
-          (category == null ? 32 : 47);
+          textWidth(
+            category?.name ?? S.current.topic_selectCategory,
+            fontWeight: category == null ? FontWeight.w600 : FontWeight.w500,
+          ) +
+          (category == null ? 40.0 : 53.0);
       if (!showTags) {
         return Align(
           alignment: Alignment.centerLeft,
-          child: SizedBox(
-            width: math.min(categoryWidth, bounds.maxWidth),
+          child: ConstrainedBox(
+            constraints: BoxConstraints(maxWidth: bounds.maxWidth),
             child: _categoryPill(context, theme),
           ),
         );
       }
       const gap = 6.0;
+      final minTags = category?.minimumRequiredTags ?? 0;
+      final groupsSatisfied =
+          !(category != null &&
+              category!.requiredTagGroups.isNotEmpty &&
+              selectedTags.isEmpty);
+      final satisfied = selectedTags.length >= minTags && groupsSatisfied;
+      final emptyTagLabel = satisfied
+          ? S.current.topic_addTags
+          : S.current.topic_minTagsRequired(minTags > 0 ? minTags : 1);
       final tagWidth =
           textWidth(
-            selectedTags.isEmpty ? S.current.topic_addTags : selectedTags.first,
+            selectedTags.isEmpty ? emptyTagLabel : selectedTags.first,
           ) +
-          34 +
+          42.0 +
           (selectedTags.length > 1
-              ? textWidth('+${selectedTags.length - 1}') + 4
-              : 0);
+              ? textWidth('+${selectedTags.length - 1}') + 4.0
+              : 0.0);
       final available = math.max(0.0, bounds.maxWidth - gap);
       final bothFit = categoryWidth + tagWidth <= available;
-      final tagBudget = bothFit ? tagWidth : available * .48;
-      final compact =
-          !bothFit &&
-          tagBudget < 100 * MediaQuery.textScalerOf(context).scale(12) / 12;
-      final tags = compact
-          ? math.min(
-              tagBudget,
-              math.max(
-                48.0,
-                textWidth(
-                      selectedTags.isEmpty
-                          ? S.current.tag_tabTags
-                          : '${selectedTags.length}',
-                    ) +
-                    34,
+      if (bothFit) {
+        return Row(
+          children: [
+            ConstrainedBox(
+              constraints: BoxConstraints(
+                maxWidth: math.max(0.0, available - tagWidth),
               ),
-            )
+              child: _categoryPill(context, theme),
+            ),
+            const SizedBox(width: gap),
+            Flexible(child: _tagsPill(context, theme)),
+          ],
+        );
+      }
+      // 空间不足时优先满足较短一侧，再把剩余宽度全部分配给较长一侧。
+      final double tagBudget;
+      if (categoryWidth <= available * 0.52) {
+        tagBudget = math.max(0.0, available - categoryWidth);
+      } else if (tagWidth <= available * 0.48) {
+        tagBudget = tagWidth;
+      } else {
+        tagBudget = available * 0.48;
+      }
+      final compact =
+          tagBudget < 100 * MediaQuery.textScalerOf(context).scale(12) / 12;
+      final compactTagWidth = math.max(
+        48.0,
+        textWidth(
+              selectedTags.isEmpty
+                  ? (satisfied ? S.current.tag_tabTags : emptyTagLabel)
+                  : '${selectedTags.length}',
+            ) +
+            42.0,
+      );
+      final tagMax = compact
+          ? math.min(available, math.max(48.0, math.min(tagBudget, compactTagWidth)))
           : tagBudget;
+      final categoryMax = math.max(0.0, available - tagMax);
       return Row(
         children: [
-          SizedBox(
-            width: math.min(categoryWidth, math.max(0, available - tags)),
+          ConstrainedBox(
+            constraints: BoxConstraints(maxWidth: categoryMax),
             child: _categoryPill(context, theme),
           ),
           const SizedBox(width: gap),
-          SizedBox(
-            width: tags,
-            child: _tagsPill(context, theme, compact: compact),
-          ),
+          Flexible(child: _tagsPill(context, theme, compact: compact)),
         ],
       );
     },

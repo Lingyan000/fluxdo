@@ -10,6 +10,7 @@ import 'package:flutter/services.dart';
 import 'package:flutter/rendering.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 
+import '../../constants/composer_tool_defaults.dart';
 import '../../providers/preferences_provider.dart';
 import '../../services/discourse_cook_service.dart';
 import '../../services/emoji_handler.dart';
@@ -265,6 +266,7 @@ class MarkdownEditorState extends ConsumerState<MarkdownEditor> {
       );
       if (!ids.remove(id)) ids.add(id);
       ref.read(preferencesProvider.notifier).setEditorToolbarTools(ids);
+      _toolsAnchor.updatePinnedIds(ids);
     }
 
     const formatTools = {
@@ -322,9 +324,13 @@ class MarkdownEditorState extends ConsumerState<MarkdownEditor> {
                     if (item.value != null)
                       ComposerToolAction(
                         id: '${tool.id}.${item.value}',
-                        label:
-                            '${tool.id == 'callout' ? '${tool.label(S.current)} · ' : ''}${item.child is Text ? (item.child as Text).data : item.value}',
-                        icon: tool.icon,
+                        label: item.child is Text
+                            ? ((item.child as Text).data ?? item.value!)
+                            : item.value!,
+                        quickLabel: tool.id == 'callout'
+                            ? '${tool.label(S.current)} · ${item.child is Text ? (item.child as Text).data : item.value}'
+                            : null,
+                        icon: _submenuToolIcon(tool, item.value!),
                         searchText: '${tool.id} ${item.value}',
                         group: formatTools.contains(tool.id)
                             ? ComposerToolGroup.format
@@ -351,10 +357,11 @@ class MarkdownEditorState extends ConsumerState<MarkdownEditor> {
       if (widget.onSwitchToRich != null)
         ComposerToolAction(
           id: 'switch-mode',
-          label:
+          label: S.current.composerView_rich,
+          quickLabel:
               '${S.current.composerView_switch}: ${S.current.composerView_rich}',
           icon: const Icon(Icons.swap_horiz_rounded),
-          searchText: 'rich text',
+          searchText: 'rich text ${S.current.composerView_switch}',
           group: ComposerToolGroup.editing,
           run: widget.onSwitchToRich!,
         ),
@@ -377,6 +384,42 @@ class MarkdownEditorState extends ConsumerState<MarkdownEditor> {
     } finally {
       if (mounted) setState(() => _toolsOpen = false);
     }
+  }
+
+  Widget _submenuToolIcon(EditorTool tool, String value) {
+    if (tool.id == 'callout') {
+      return Icon(switch (value) {
+        'tip' => Icons.lightbulb_outline_rounded,
+        'info' => Icons.info_outline_rounded,
+        'warning' => Icons.warning_amber_rounded,
+        'danger' => Icons.bolt_rounded,
+        'bug' => Icons.bug_report_outlined,
+        'example' => Icons.science_outlined,
+        'quote' => Icons.format_quote_rounded,
+        'abstract' => Icons.subject_rounded,
+        'todo' => Icons.check_box_outlined,
+        'success' => Icons.check_circle_outline_rounded,
+        'question' => Icons.help_outline_rounded,
+        'failure' => Icons.cancel_outlined,
+        _ => Icons.sticky_note_2_outlined,
+      });
+    }
+    if (tool.id == 'insertBlock') {
+      return Icon(switch (value) {
+        'table' => Icons.table_chart_outlined,
+        'math' => Icons.functions_rounded,
+        'hr' => Icons.horizontal_rule_rounded,
+        _ => Icons.expand_circle_down_outlined,
+      });
+    }
+    if (tool.id == 'media') {
+      return Icon(switch (value) {
+        'audio' => Icons.audiotrack_rounded,
+        'video' => Icons.videocam_outlined,
+        _ => Icons.mic_rounded,
+      });
+    }
+    return tool.icon;
   }
 
   void _onEmojiPopoverChanged() {
@@ -1157,6 +1200,16 @@ class MarkdownEditorState extends ConsumerState<MarkdownEditor> {
           emojiPopover: _emojiPopover,
           // 桌面更多工具使用锚定弹层；常用工具按用户固定列表显示。
           onToggleTools: showTools,
+          onQuickSearch: showQuickPanel,
+          onResetPinned: () {
+            ref
+                .read(preferencesProvider.notifier)
+                .setEditorToolbarTools(kDefaultSourceVisibleTools);
+            _toolsAnchor.updatePinnedIds(
+              kDefaultSourceVisibleTools,
+              regroup: true,
+            );
+          },
           toolsAnchor: _toolsAnchor,
           isToolsPanelVisible: _toolsOpen,
           // 移动端中部只显示用户自定义的外显工具（按偏好选择）

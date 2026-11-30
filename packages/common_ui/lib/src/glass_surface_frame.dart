@@ -14,6 +14,7 @@ class GlassSurfaceFrame extends StatelessWidget {
     required this.child,
     this.enabled = true,
     this.recipe = GlassRecipe.navigation,
+    this.bottomFlat = false,
   });
 
   /// Design radius; converted once for the clip, shader and fallback border.
@@ -22,13 +23,17 @@ class GlassSurfaceFrame extends StatelessWidget {
   final bool enabled;
   final GlassRecipe recipe;
 
+  /// 底边平贴键盘或面板时仅保留顶部圆角，避免底部露出缝隙。
+  final bool bottomFlat;
+
   @override
   Widget build(BuildContext context) {
     final isDark = Theme.of(context).brightness == Brightness.dark;
     final resolvedRadius = context.shapes.resolve(radius);
-    final shape = RoundedSuperellipseBorder(
-      borderRadius: BorderRadius.circular(resolvedRadius),
-    );
+    final borderRadius = bottomFlat
+        ? BorderRadius.vertical(top: Radius.circular(resolvedRadius))
+        : BorderRadius.circular(resolvedRadius);
+    final shape = RoundedSuperellipseBorder(borderRadius: borderRadius);
     return DecoratedBox(
       decoration: ShapeDecoration(
         shape: shape,
@@ -41,6 +46,7 @@ class GlassSurfaceFrame extends StatelessWidget {
                   ),
                   blurRadius: isDark ? 7 : 8,
                   spreadRadius: -0.75,
+                  offset: bottomFlat ? const Offset(0, -1) : Offset.zero,
                 ),
                 BoxShadow(
                   color: Colors.black.withValues(
@@ -53,13 +59,13 @@ class GlassSurfaceFrame extends StatelessWidget {
             : null,
       ),
       child: ClipRSuperellipse(
-        borderRadius: BorderRadius.circular(resolvedRadius),
+        borderRadius: borderRadius,
         child: GlassSurface(
           recipe: recipe,
           shape: shape,
           enabled: enabled,
           drawFallbackBorder: false,
-          fallbackBorderRadius: resolvedRadius,
+          fallbackBorderRadius: bottomFlat ? null : resolvedRadius,
           child: child,
         ),
       ),

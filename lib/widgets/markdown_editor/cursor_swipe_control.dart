@@ -302,27 +302,31 @@ class _CursorSwipeControlState extends State<CursorSwipeControl> {
         label: _selecting ? '选择模式:滑动选择文本,单击退出' : '按住滑动移动光标,单击进入选择模式',
         child: Container(
           key: const ValueKey('cursor-swipe-knob'),
-          width: 48,
-          height: 48,
+          width: 36,
+          height: 30,
           alignment: Alignment.center,
           decoration: ShapeDecoration(
             color: active
-                ? context.emphasis.accent.withValues(alpha: _dragging ? 0.18 : 0.12)
+                ? context.emphasis.accent.withValues(
+                    alpha: _dragging ? 0.18 : 0.12,
+                  )
                 : Colors.transparent,
             shape: RoundedSuperellipseBorder(
-              borderRadius: context.shapes.borderRadius(18),
+              borderRadius: context.shapes.borderRadius(11),
             ),
           ),
           child: _selecting
               ? Icon(
                   Symbols.text_select_start_rounded,
-                  size: 20,
+                  size: 18,
                   color: context.emphasis.accent,
                 )
               : FaIcon(
                   FontAwesomeIcons.iCursor,
-                  size: 19,
-                  color: active ? context.emphasis.selected : scheme.onSurfaceVariant,
+                  size: 16,
+                  color: active
+                      ? context.emphasis.selected
+                      : scheme.onSurfaceVariant,
                 ),
         ),
       ),

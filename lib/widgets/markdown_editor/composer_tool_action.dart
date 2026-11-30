@@ -19,6 +19,7 @@ class ComposerToolAction {
     required this.icon,
     required this.run,
     this.id = '',
+    this.quickLabel,
     this.children = const [],
     this.searchText = '',
     this.group = ComposerToolGroup.format,
@@ -30,6 +31,10 @@ class ComposerToolAction {
   });
   String get keyId => id.isEmpty ? label : id;
   final String id;
+
+  /// 快捷搜索面板展平展示时使用的完整名称（例如「标注 · Note」），
+  /// 网格二级页仍展示简洁的 [label]，避免窄单元格截断撞脸。
+  final String? quickLabel;
   final List<ComposerToolAction> children;
   final String label;
   final Widget icon;
