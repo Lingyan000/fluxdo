@@ -886,6 +886,11 @@ void main() {
     );
     overlay.filter.onShowNestedView!();
     await tester.pumpAndSettle();
+    final nestedList = tester.widget<NestedPostList>(
+      find.byType(NestedPostList),
+    );
+    expect(nestedList.params.targetPostNumber, isNull);
+    expect(nestedList.nestedState.contextMode, isFalse);
     await tester.tap(find.text('回到 #60'));
     await tester.pump();
     service.refresh.completeError(StateError('暂时离线'));

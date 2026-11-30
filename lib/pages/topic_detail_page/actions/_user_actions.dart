@@ -1699,6 +1699,9 @@ extension _UserActions on _TopicDetailPageState {
     setState(() {
       _isNestedView = true;
       _nestedReadingSession.enabled = true;
+      // 手动切到树形视图时加载完整话题，不沿用进入平铺页时的初始跳转楼层进入局部上下文模式
+      _nestedTargetPostNumber = null;
+      _nestedReadingSession.contextTarget = null;
       // 手动开启:失败时显示错误页可重试,不做静默回落
       _nestedAutoEnabled = false;
     });

@@ -447,7 +447,9 @@ class _TopicDetailPageState extends ConsumerState<TopicDetailPage>
     _nestedAutoEnabled = _isNestedView;
     _nestedTargetPostNumber = _hadNestedSession
         ? _nestedReadingSession.contextTarget
-        : (widget.scrollToPostNumber != null && widget.scrollToPostNumber! > 1
+        : (_isNestedView &&
+                  widget.scrollToPostNumber != null &&
+                  widget.scrollToPostNumber! > 1
               ? widget.scrollToPostNumber
               : null);
     _searchFocusNode = FocusNode(onKeyEvent: _handleSearchKeyEvent);
