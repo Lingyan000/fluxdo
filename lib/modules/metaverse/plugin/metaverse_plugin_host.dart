@@ -1033,7 +1033,7 @@ class MetaversePluginHost implements MetaversePluginBridge {
             throw const MetaversePluginCallException('auth_required');
           }
           return response;
-        } on MetaverseIpv6ReadTimeout catch (e) {
+        } on MetaverseDnsRetryException catch (e) {
           if (generation == _generation &&
               publicRead &&
               e.host != _dohHost &&

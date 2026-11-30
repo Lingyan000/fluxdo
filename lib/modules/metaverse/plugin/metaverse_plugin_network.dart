@@ -33,10 +33,10 @@ typedef _PluginTarget = ({
   String? directError,
 });
 
-/// 已校验的候选地址均为 IPv6，且匿名读取在建连阶段超时。
-class MetaverseIpv6ReadTimeout extends MetaversePluginCallException {
-  const MetaverseIpv6ReadTimeout(this.host)
-    : super('网络请求失败: connectionTimeout');
+/// 当前解析结果未能建立连接，可让用户为该域名的公开读取选择备用解析。
+class MetaverseDnsRetryException extends MetaversePluginCallException {
+  MetaverseDnsRetryException(this.host, DioExceptionType type)
+    : super('网络请求失败: ${type.name}');
   final String host;
 }
 
@@ -638,13 +638,14 @@ class MetaversePluginNetwork {
         if (error.error case final MetaversePluginCallException denied) {
           throw denied;
         }
-        if (method == 'GET' &&
-            body == null &&
-            headers.isEmpty &&
-            error.type == DioExceptionType.connectionTimeout &&
-            pins.isNotEmpty &&
-            pins.every((a) => a.type == InternetAddressType.IPv6)) {
-          throw MetaverseIpv6ReadTimeout(uri.host);
+        if (method == 'GET' && body == null && headers.isEmpty && pins.isNotEmpty) {
+          final ipv6Timeout = error.type == DioExceptionType.connectionTimeout &&
+              pins.every((a) => a.type == InternetAddressType.IPv6);
+          final fakeIpFailure = error.type == DioExceptionType.connectionError &&
+              target.fakeIpCount == pins.length;
+          if (ipv6Timeout || fakeIpFailure) {
+            throw MetaverseDnsRetryException(uri.host, error.type);
+          }
         }
         throw MetaversePluginCallException('网络请求失败: ${error.type.name}');
       }

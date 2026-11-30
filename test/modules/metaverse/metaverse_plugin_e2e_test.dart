@@ -106,7 +106,7 @@ class _Api implements HttpClientAdapter {
 class _ShopApi extends _Api {
   // 业务请求计数继续检查原流程，实时连接使用独立记录并显式返回停止状态。
   final notificationRequests = <RequestOptions>[];
-  bool connectTimeout = false;
+  DioExceptionType? connectFailure;
   bool expired = false;
   String orderStatus = 'completed';
   String orderFormat = 'snake';
@@ -164,11 +164,8 @@ class _ShopApi extends _Api {
         200,
       );
     }
-    if (connectTimeout) {
-      throw DioException.connectionTimeout(
-        timeout: const Duration(seconds: 5),
-        requestOptions: options,
-      );
+    if (connectFailure case final type?) {
+      throw DioException(requestOptions: options, type: type);
     }
     if (uri.host == 'packages.example.org') {
       final file = File('test/fixtures/metaverse/ld-store/${uri.pathSegments.last}');
@@ -692,52 +689,57 @@ fluxdo.on('increase',async ctx=>{ctx.setData('count','2');ctx.setData('title','�
       );
     }
 
-    test('仅 IPv6 超时后，手动切换只影响本插件该域名的公开读取', () async {
-      final first = _ShopApi()..connectTimeout = true;
-      final retry = _ShopApi();
-      final alternate = MetaversePluginNetwork(
-        dio: Dio()..httpClientAdapter = retry,
-        lookup: (_) async => [InternetAddress('8.8.8.8')],
-      );
-      addTearDown(alternate.dispose);
-      await openShop(
-        (_) async => [InternetAddress('2606:4700:4700::1111')],
-        primary: first,
-        alternate: alternate,
-        idleScript: true,
-      );
-      await host.open(kind:'card');
-      const domain = 'api2.ldspro.qzz.io';
-      const read = {'url': 'https://$domain/api/shop/products'};
-      await expectLater(
-        host.call('fetch', read),
-        throwsA(isA<MetaverseIpv6ReadTimeout>()),
-      );
-      expect(host.dnsRetryHost.value, domain);
-      host.enableDohForFailedHost('other.example');
-      expect(host.dnsRetryHost.value, domain);
-      host.enableDohForFailedHost(domain);
-      expect(retry.requests, isEmpty);
-      expect((await host.call('fetch', read) as Map)['status'], 200);
-      await expectLater(
-        host.call('fetch', {...read, 'method': 'POST'}),
-        throwsA(isA<MetaversePluginCallException>()),
-      );
-      expect(first.requests, hasLength(2));
-      expect(retry.requests.single.method, 'GET');
-      host.shutdown();
-      await host.open(kind:'card');
-      await expectLater(
-        host.call('fetch', read),
-        throwsA(isA<MetaverseIpv6ReadTimeout>()),
-      );
-    });
+    for (final (address, failure) in [
+      ('2606:4700:4700::1111', DioExceptionType.connectionTimeout),
+      ('198.19.3.192', DioExceptionType.connectionError),
+    ]) {
+      test('$address 建连失败后，手动切换只影响本插件该域名的公开读取', () async {
+        final first = _ShopApi()..connectFailure = failure;
+        final retry = _ShopApi();
+        final alternate = MetaversePluginNetwork(
+          dio: Dio()..httpClientAdapter = retry,
+          lookup: (_) async => [InternetAddress('8.8.8.8')],
+        );
+        addTearDown(alternate.dispose);
+        await openShop(
+          (_) async => [InternetAddress(address)],
+          primary: first,
+          alternate: alternate,
+          idleScript: true,
+        );
+        await host.open(kind:'card');
+        const domain = 'api2.ldspro.qzz.io';
+        const read = {'url': 'https://$domain/api/shop/products'};
+        await expectLater(
+          host.call('fetch', read),
+          throwsA(isA<MetaverseDnsRetryException>()),
+        );
+        expect(host.dnsRetryHost.value, domain);
+        host.enableDohForFailedHost('other.example');
+        expect(host.dnsRetryHost.value, domain);
+        host.enableDohForFailedHost(domain);
+        expect(retry.requests, isEmpty);
+        expect((await host.call('fetch', read) as Map)['status'], 200);
+        await expectLater(
+          host.call('fetch', {...read, 'method': 'POST'}),
+          throwsA(isA<MetaversePluginCallException>()),
+        );
+        expect(first.requests, hasLength(2));
+        expect(retry.requests.single.method, 'GET');
+        host.shutdown();
+        await host.open(kind:'card');
+        await expectLater(
+          host.call('fetch', read),
+          throwsA(isA<MetaverseDnsRetryException>()),
+        );
+      });
+    }
 
     pluginTest('Fake-IP 出口读取失败时，广场与商品详情均可手动转到官网', (tester) async {
       await tester.runAsync(
         () => openShop(
           (_) async => [InternetAddress('198.18.0.2')],
-          primary: _ShopApi()..connectTimeout = true,
+          primary: _ShopApi()..connectFailure = DioExceptionType.connectionTimeout,
         ),
       );
       const id = 'd553779c-83ef-48e4-98c5-a8446c78d5ec';
