@@ -30,12 +30,13 @@ extension _PostFooterBookmarkActions on _PostFooterSectionState {
         ),
       );
 
-      // 触发 Notion 自动同步:post 级 -> 只同步这一条,独立 page
+      // 触发云端书签跟随同步（若用户开启）：复用当前内存中的 post
       unawaited(
         NotionBookmarkAutoSync.tryTriggerPost(
           ref: ref,
           topicId: widget.topicId,
           postId: widget.post.id,
+          post: widget.post,
         ),
       );
 

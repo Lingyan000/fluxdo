@@ -19,9 +19,9 @@ import '../widgets/layout/master_detail_layout.dart';
 import 'about_page.dart';
 import 'appearance_page.dart';
 import 'bottom_nav_settings_page.dart';
+import 'cloud_bookmark_settings_page.dart';
 import 'data_management_page.dart';
 import 'network_settings_page/network_settings_page.dart';
-import 'notion_settings_page.dart';
 import 'preferences_page.dart';
 import 'reading_settings_page.dart';
 import 'shortcut_settings_page.dart';
@@ -389,10 +389,12 @@ class _SettingsPageState extends ConsumerState<SettingsPage> {
               onTap: () => _openSettingsPage((_) => const DataManagementPage()),
             ),
             _buildOptionTile(
-              icon: Symbols.cloud_sync_rounded,
+              icon: Symbols.bookmarks_rounded,
               iconColor: context.appColors.deepPurple,
-              title: l10n.notion_title,
-              onTap: () => _openSettingsPage((_) => const NotionSettingsPage()),
+              title: l10n.bookmarkSync_settingsTitle,
+              onTap: () => _openSettingsPage(
+                (_) => const CloudBookmarkSettingsPage(),
+              ),
             ),
             // 快捷键（仅桌面端）
             if (PlatformUtils.isDesktop)

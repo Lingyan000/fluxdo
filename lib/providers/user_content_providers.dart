@@ -113,42 +113,37 @@ final browsingHistoryProvider =
       return BrowsingHistoryNotifier();
     });
 
-/// 书签 Notifier:本地缓存 + 本地分页,**不再管对账**。
+/// 论坛书签 Notifier：轻量首屏缓存 + 在线按需分页。
 ///
-/// 数据来源是 [BookmarksRepository](Hive 本地缓存),通过 watch 订阅变更。
-/// 网络对账/节流/失败态收口在全局 [BookmarkSyncController]——对账状态
-/// 曾寄生在本 autoDispose notifier 里,逼出 keepAlive 补丁、同步转圈
-/// 串到列表 footer、每次进页面重复开跑对账,已整体迁出。
-///
-/// **本地分页**:build 时先拿 [BookmarksRepository.idsOrderedByUpdated](仅 id
-/// 顺序,不反序列化 payload),首屏 hydrate [_pageSize] 条;UI 滚到底调
-/// [loadMore] 反序列化下一批。reconcile / 编辑触发的刷新只重新 hydrate 当前
-/// 已展示的窗口大小,避免一次性 jsonDecode 全量。
-///
-/// 本地为空(首次)也**不阻塞**:直接返回空表并交给 controller 后台全量
-/// 对账,每页 upsert 经 repository.watch 推回来,列表第一页落地即可见,
-/// 空态期间的「正在同步」提示由页面读 sync 状态展示。
+/// 已移除后台自动全量翻页对账：
+/// - 首屏从本地首屏缓存快速展示，并仅在进入列表后按节流刷第 0 页；
+/// - 往下滚动时按需在线请求下一页（不再把整个论坛书签库扫进本地）；
+/// - 分类、多标签与高级过滤能力由云端书签库（Notion / 飞书）独立承接。
 class BookmarksNotifier extends AsyncNotifier<List<Topic>> {
   late BookmarksRepository _repo;
   String? _accountId;
   bool _isLoadingMore = false;
+  bool _isLoadingAll = false;
+  bool _cancelLoadAllRequested = false;
   bool _isLoadMoreFailed = false;
+  bool _hasMoreRemote = true;
+  int _nextRemotePage = 1;
   StreamSubscription<void>? _repoSubscription;
 
-  /// 当前账号下所有 bookmark_id 的完整顺序(按 updated_at DESC)。
+  /// 本地首屏缓存的 id 顺序（用于快速秒开与编辑写穿）。
   List<int> _orderedIds = const <int>[];
 
-  /// 已 hydrate(反序列化)的条目数,等同于 state 列表长度。
-  int _loadedCount = 0;
+  /// 首屏展示窗口上限。
+  static const int _pageSize = 20;
 
-  /// 单次 hydrate 的批量大小。
-  static const int _pageSize = 30;
+  /// 是否还有更多页可在线加载。
+  bool get hasMore => _hasMoreRemote;
 
-  /// 本地缓存里是否还有未 hydrate 的条目。
-  bool get hasMore => _loadedCount < _orderedIds.length;
-
-  /// 本地分页 hydrate 是否进行中(列表 footer 的转圈只看它)。
+  /// 在线分页加载是否进行中。
   bool get isLoadingMore => _isLoadingMore;
+
+  /// 是否正在一键加载全部论坛书签。
+  bool get isLoadingAll => _isLoadingAll;
 
   /// 上一次 [loadMore] 是否失败。
   bool get isLoadMoreFailed => _isLoadMoreFailed;
@@ -158,14 +153,20 @@ class BookmarksNotifier extends AsyncNotifier<List<Topic>> {
     _repo = ref.read(bookmarksRepositoryProvider);
     final username = await ref.read(currentUsernameProvider.future);
     if (username == null) {
-      // 未登录或测试环境读不到 username:直接返回空表,不阻塞 UI。
+      _hasMoreRemote = false;
       return const <Topic>[];
     }
     _accountId = username;
+    _nextRemotePage = 1;
+    _hasMoreRemote = true;
+    _isLoadingMore = false;
+    _isLoadingAll = false;
+    _cancelLoadAllRequested = false;
+    _isLoadMoreFailed = false;
 
     _repoSubscription = _repo.watch().listen((_) {
       if (!ref.mounted) return;
-      unawaited(_refreshFromRepository());
+      unawaited(_refreshFirstPageFromRepository());
     });
     ref.onDispose(() {
       _repoSubscription?.cancel();
@@ -173,8 +174,7 @@ class BookmarksNotifier extends AsyncNotifier<List<Topic>> {
 
     _orderedIds = await _repo.idsOrderedByUpdated(username);
 
-    // 数据保鲜交给全局同步控制器:节流/全量判定/失败态都在它那边,
-    // 这里只是"提示可以考虑同步",不 await、不影响本地首屏。
+    // 仅轻刷首屏第 0 页（不再后台全量翻页对账）
     unawaited(
       ref.read(bookmarkSyncControllerProvider.notifier).ensureFreshness(),
     );
@@ -188,59 +188,85 @@ class BookmarksNotifier extends AsyncNotifier<List<Topic>> {
         : _pageSize;
     final ids = _orderedIds.sublist(0, take);
     final records = await _repo.readByIds(accountId, ids);
-    _loadedCount = records.length;
-    return records.map((r) => r.topic).toList(growable: false);
+    final list = records.map((r) => r.topic).toList(growable: false);
+    if (list.isNotEmpty && list.length < _pageSize) {
+      _hasMoreRemote = false;
+    }
+    return list;
   }
 
-  Future<void> _refreshFromRepository() async {
+  Future<void> _refreshFirstPageFromRepository() async {
     final accountId = _accountId;
     if (accountId == null) return;
     final newIds = await _repo.idsOrderedByUpdated(accountId);
     if (!ref.mounted) return;
     _orderedIds = newIds;
-    // 保持用户已展示的窗口大小(_loadedCount)重新 hydrate;剩余条目走 loadMore。
-    final windowSize = _loadedCount == 0 ? _pageSize : _loadedCount;
-    final take = _orderedIds.length < windowSize
+    final take = _orderedIds.length < _pageSize
         ? _orderedIds.length
-        : windowSize;
+        : _pageSize;
     final ids = _orderedIds.sublist(0, take);
     final records = await _repo.readByIds(accountId, ids);
     if (!ref.mounted) return;
-    _loadedCount = records.length;
-    state = AsyncValue.data(
-      records.map((r) => r.topic).toList(growable: false),
-    );
+    final firstPage = records.map((r) => r.topic).toList(growable: false);
+    final current = state.value ?? const <Topic>[];
+    if (_nextRemotePage <= 1 || current.length <= _pageSize) {
+      _hasMoreRemote = firstPage.length >= _pageSize;
+      state = AsyncValue.data(firstPage);
+      return;
+    }
+    // 用户已经翻过后续在线页时，合并更新首屏并保留后续已翻页条目
+    final firstKeys = {for (final t in firstPage) bookmarkTopicIdentity(t)};
+    final tail = current
+        .where((t) => !firstKeys.contains(bookmarkTopicIdentity(t)))
+        .toList(growable: false);
+    state = AsyncValue.data(List<Topic>.unmodifiable([...firstPage, ...tail]));
   }
 
-  /// 下拉刷新:拉第一页 upsert,不翻多页、不删除(spec 中明确不是"对账")。
-  Future<void> refresh() {
-    // 写入会经由 repository.watch 通知 _refreshFromRepository。
-    return ref.read(bookmarkSyncControllerProvider.notifier).pullFirstPage();
+  /// 下拉刷新：拉取最新第 0 页并重置在线翻页游标。
+  Future<void> refresh() async {
+    _cancelLoadAllRequested = true;
+    _nextRemotePage = 1;
+    _hasMoreRemote = true;
+    _isLoadMoreFailed = false;
+    await ref.read(bookmarkSyncControllerProvider.notifier).pullFirstPage();
   }
 
-  /// 加载下一批本地缓存中的书签条目。
+  /// 在线按需加载下一页论坛书签（不再依赖本地全量对账）。
   Future<void> loadMore() async {
     final accountId = _accountId;
     if (accountId == null) return;
-    if (_isLoadingMore) return;
-    if (!hasMore) return;
+    if (_isLoadingMore || !_hasMoreRemote) return;
+
     _isLoadingMore = true;
     _isLoadMoreFailed = false;
     _emit();
     try {
-      final end = (_loadedCount + _pageSize) > _orderedIds.length
-          ? _orderedIds.length
-          : _loadedCount + _pageSize;
-      final ids = _orderedIds.sublist(_loadedCount, end);
-      final records = await _repo.readByIds(accountId, ids);
+      final loader = ref.read(bookmarksPageLoaderProvider);
+      final response = await loader(_nextRemotePage, _pageSize);
       if (!ref.mounted) return;
+
       final current = state.value ?? const <Topic>[];
-      final merged = <Topic>[
-        ...current,
-        ...records.map((r) => r.topic),
-      ];
-      _loadedCount = merged.length;
-      state = AsyncValue.data(List<Topic>.unmodifiable(merged));
+      final seenKeys = {for (final t in current) bookmarkTopicIdentity(t)};
+      final appended = <Topic>[];
+      for (final topic in response.topics) {
+        if (seenKeys.add(bookmarkTopicIdentity(topic))) {
+          appended.add(topic);
+        }
+      }
+
+      final hasMoreUrl =
+          response.moreTopicsUrl != null && response.moreTopicsUrl!.isNotEmpty;
+      if (appended.isEmpty || !hasMoreUrl) {
+        _hasMoreRemote = false;
+      } else {
+        _nextRemotePage++;
+      }
+
+      if (appended.isNotEmpty) {
+        state = AsyncValue.data(
+          List<Topic>.unmodifiable([...current, ...appended]),
+        );
+      }
     } catch (_) {
       _isLoadMoreFailed = true;
       _emit();
@@ -255,6 +281,46 @@ class BookmarksNotifier extends AsyncNotifier<List<Topic>> {
     if (_isLoadingMore) return;
     if (!_isLoadMoreFailed) return;
     unawaited(loadMore());
+  }
+
+  /// 用户主动触发：逐页加载剩余全部论坛书签（用于补全分类汇总与列表，可随时取消）。
+  ///
+  /// 仅拉取书签元数据列表，不抓帖子正文；每页之间保留温和间隔避免触发限流。
+  Future<void> loadAllPages({
+    Duration pageDelay = const Duration(milliseconds: 250),
+  }) async {
+    if (_isLoadingAll || !_hasMoreRemote) return;
+    if (_accountId == null) return;
+    _isLoadingAll = true;
+    _cancelLoadAllRequested = false;
+    _isLoadMoreFailed = false;
+    _emit();
+
+    try {
+      while (ref.mounted && _hasMoreRemote && !_cancelLoadAllRequested) {
+        await loadMore();
+        if (!ref.mounted ||
+            !_hasMoreRemote ||
+            _cancelLoadAllRequested ||
+            _isLoadMoreFailed) {
+          break;
+        }
+        if (pageDelay > Duration.zero) {
+          await Future<void>.delayed(pageDelay);
+        }
+      }
+    } finally {
+      _isLoadingAll = false;
+      _cancelLoadAllRequested = false;
+      if (ref.mounted) _emit();
+    }
+  }
+
+  /// 中断正在进行的 [loadAllPages]，已加载的页面保留在列表中。
+  void cancelLoadAll() {
+    if (!_isLoadingAll) return;
+    _cancelLoadAllRequested = true;
+    _emit();
   }
 
   /// 本地写穿透:编辑书签元数据(name / reminderAt)后调用,写入 repository。

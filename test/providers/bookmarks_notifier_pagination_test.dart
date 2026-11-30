@@ -9,14 +9,6 @@ import 'package:shared_preferences/shared_preferences.dart';
 
 import '../storage/bookmark_hive_test_support.dart';
 
-// 验证 BookmarksNotifier 的本地分页行为：
-// - build 首屏 hydrate 前 _pageSize=30 条
-// - hasMore / loadMore / retryLoadMore 真实生效
-// - repository.watch 触发的刷新只 hydrate 当前 _loadedCount 范围
-//
-// 不验证对账网络路径（见 bookmarks_reconciler_test.dart）；测试中把 fetchPage
-// loader 替换为永远返回空页的 stub，避免 build 里的 fullReconcile 拉真实 HTTP。
-
 BookmarkCacheEntry _entry({
   required int bookmarkId,
   required DateTime updatedAt,
@@ -38,37 +30,16 @@ BookmarkCacheEntry _entry({
   );
 }
 
-ProviderContainer _container({
-  required BookmarksRepository repo,
-  required String username,
-}) {
-  final container = ProviderContainer(
-    overrides: [
-      bookmarksRepositoryProvider.overrideWithValue(repo),
-      currentUsernameProvider.overrideWith((ref) async => username),
-      // 让 reconciler 看到 empty page 立即停止，不发 HTTP。
-      bookmarkRawPageLoaderProvider.overrideWithValue(
-        (_) async => BookmarkPageParseResult(
-          topics: const [],
-          entries: const [],
-          moreUrl: null,
-        ),
-      ),
-    ],
-  );
-  // 模拟 UI 一直在 watch（否则 autoDispose 在 await 间隙触发，
-  // notifier 被销毁 → 下次 read 是新实例处于 AsyncLoading）。
-  final sub = container.listen<AsyncValue<List<Topic>>>(
-    bookmarksProvider,
-    (_, _) {},
-  );
-  addTearDown(sub.close);
-  addTearDown(container.dispose);
-  return container;
+Topic _remoteTopic(int id) {
+  return Topic.fromJson({
+    'id': id,
+    'title': 'Remote Topic $id',
+    'slug': 'remote-$id',
+    '_bookmark_id': id,
+  });
 }
 
 Future<List<BookmarkCacheEntry>> _preset(int count) async {
-  // updated_at 递减：bookmark_id=count 最新，=1 最旧。
   return [
     for (var i = count; i >= 1; i--)
       _entry(
@@ -86,14 +57,7 @@ void main() {
 
   setUp(() async {
     TestWidgetsFlutterBinding.ensureInitialized();
-    // 预设 last_full_sync 为最近时间 → isFullReconcileDue=false → 后台跑
-    // incremental reconcile，stub loader 返回 empty 时会立即停止且不删除本地。
-    // 否则 full reconcile 会把 remoteIds 视作空 → 误删全部本地缓存。
-    SharedPreferences.setMockInitialValues({
-      'bookmark_last_full_sync_$username': DateTime.now()
-          .toUtc()
-          .toIso8601String(),
-    });
+    SharedPreferences.setMockInitialValues({});
     storage = await BookmarkHiveTestSupport.create();
     repo = BookmarksRepository(BookmarkCacheDao(boxFactory: storage.openBox));
   });
@@ -103,98 +67,163 @@ void main() {
     await storage.dispose();
   });
 
-  test('首屏只 hydrate 前 30 条（_pageSize），hasMore=true', () async {
-    await repo.upsertEntries(username, await _preset(70));
+  test('首屏仅 hydrate 前 20 条本地缓存，且后台最多只拉第 0 页不做全量翻页', () async {
+    await repo.upsertEntries(username, await _preset(25));
+    final fetchedRawPages = <int>[];
 
-    final container = _container(repo: repo, username: username);
+    final container = ProviderContainer(
+      overrides: [
+        bookmarksRepositoryProvider.overrideWithValue(repo),
+        currentUsernameProvider.overrideWith((ref) async => username),
+        bookmarkRawPageLoaderProvider.overrideWithValue((page) async {
+          fetchedRawPages.add(page);
+          return BookmarkPageParseResult(
+            topics: const [],
+            entries: const [],
+            moreUrl: null,
+          );
+        }),
+      ],
+    );
+    final sub = container.listen<AsyncValue<List<Topic>>>(
+      bookmarksProvider,
+      (_, _) {},
+    );
+    addTearDown(sub.close);
+    addTearDown(container.dispose);
+
     final topics = await container.read(bookmarksProvider.future);
+    await Future<void>.delayed(const Duration(milliseconds: 30));
 
-    expect(topics, hasLength(30));
-    // bookmark_id=70 是最新的 → 应排第一。
-    expect(topics.first.bookmarkId, 70);
-    expect(topics.last.bookmarkId, 70 - 29);
+    expect(topics, hasLength(20));
+    expect(topics.first.bookmarkId, 25);
     expect(container.read(bookmarksProvider.notifier).hasMore, isTrue);
-    expect(container.read(bookmarksProvider.notifier).isLoadMoreFailed, isFalse);
+    // 后台仅保鲜第 0 页，不会触发全量多页扫描
+    expect(fetchedRawPages, [0]);
   });
 
-  test('本地总数 ≤ pageSize 时首屏全量 + hasMore=false', () async {
+  test('首屏缓存少于一页（20 条）时 hasMore=false', () async {
     await repo.upsertEntries(username, await _preset(12));
 
-    final container = _container(repo: repo, username: username);
-    final topics = await container.read(bookmarksProvider.future);
+    final container = ProviderContainer(
+      overrides: [
+        bookmarksRepositoryProvider.overrideWithValue(repo),
+        currentUsernameProvider.overrideWith((ref) async => username),
+        bookmarkRawPageLoaderProvider.overrideWithValue(
+          (_) async => BookmarkPageParseResult(
+            topics: const [],
+            entries: const [],
+            moreUrl: null,
+          ),
+        ),
+      ],
+    );
+    final sub = container.listen<AsyncValue<List<Topic>>>(
+      bookmarksProvider,
+      (_, _) {},
+    );
+    addTearDown(sub.close);
+    addTearDown(container.dispose);
 
+    final topics = await container.read(bookmarksProvider.future);
     expect(topics, hasLength(12));
     expect(container.read(bookmarksProvider.notifier).hasMore, isFalse);
   });
 
-  test('loadMore 按批追加，最后一批正确收尾', () async {
-    await repo.upsertEntries(username, await _preset(70));
+  test('loadMore 在线按需拉取下一页并在无 moreTopicsUrl 时收尾', () async {
+    await repo.upsertEntries(username, await _preset(20));
+    final requestedPages = <int>[];
 
-    final container = _container(repo: repo, username: username);
+    final container = ProviderContainer(
+      overrides: [
+        bookmarksRepositoryProvider.overrideWithValue(repo),
+        currentUsernameProvider.overrideWith((ref) async => username),
+        bookmarkRawPageLoaderProvider.overrideWithValue(
+          (_) async => BookmarkPageParseResult(
+            topics: const [],
+            entries: const [],
+            moreUrl: null,
+          ),
+        ),
+        bookmarksPageLoaderProvider.overrideWithValue((page, limit) async {
+          requestedPages.add(page);
+          if (page == 1) {
+            return TopicListResponse(
+              topics: [for (var i = 101; i <= 105; i++) _remoteTopic(i)],
+              moreTopicsUrl: '/u/acct/bookmarks.json?page=2',
+            );
+          }
+          return TopicListResponse(
+            topics: [for (var i = 201; i <= 203; i++) _remoteTopic(i)],
+            moreTopicsUrl: null,
+          );
+        }),
+      ],
+    );
+    final sub = container.listen<AsyncValue<List<Topic>>>(
+      bookmarksProvider,
+      (_, _) {},
+    );
+    addTearDown(sub.close);
+    addTearDown(container.dispose);
+
     await container.read(bookmarksProvider.future);
     final notifier = container.read(bookmarksProvider.notifier);
 
-    expect(container.read(bookmarksProvider).value, hasLength(30));
-
     await notifier.loadMore();
-    expect(container.read(bookmarksProvider).value, hasLength(60));
+    expect(container.read(bookmarksProvider).value, hasLength(25));
     expect(notifier.hasMore, isTrue);
 
     await notifier.loadMore();
-    expect(container.read(bookmarksProvider).value, hasLength(70));
+    expect(container.read(bookmarksProvider).value, hasLength(28));
     expect(notifier.hasMore, isFalse);
-
-    // 已到底再 loadMore 是 noop。
-    await notifier.loadMore();
-    expect(container.read(bookmarksProvider).value, hasLength(70));
+    expect(requestedPages, [1, 2]);
   });
 
-  test('loadMore 接续顺序与全量 readAll 一致', () async {
-    await repo.upsertEntries(username, await _preset(70));
+  test('loadAllPages 逐页拉完剩余全部书签并在完成后收尾', () async {
+    await repo.upsertEntries(username, await _preset(20));
+    final requestedPages = <int>[];
 
-    final container = _container(repo: repo, username: username);
-    await container.read(bookmarksProvider.future);
-    final notifier = container.read(bookmarksProvider.notifier);
-
-    await notifier.loadMore();
-    await notifier.loadMore();
-
-    final actualIds = container
-        .read(bookmarksProvider)
-        .value!
-        .map((t) => t.bookmarkId)
-        .toList();
-    // updated_at DESC：70, 69, ..., 1。
-    expect(actualIds, [for (var i = 70; i >= 1; i--) i]);
-  });
-
-  test('编辑书签（applyMetadataChange）后 listener 只 hydrate 当前窗口', () async {
-    await repo.upsertEntries(username, await _preset(70));
-
-    final container = _container(repo: repo, username: username);
-    await container.read(bookmarksProvider.future);
-    final notifier = container.read(bookmarksProvider.notifier);
-
-    // 加载到 60 条
-    await notifier.loadMore();
-    expect(container.read(bookmarksProvider).value, hasLength(60));
-
-    // 编辑某条已加载书签的 name → repository.watch 触发刷新
-    await repo.applyMetadataChange(
-      username,
-      50,
-      name: 'renamed',
-      reminderAt: null,
-      bookmarkUpdatedAt: DateTime.utc(2026, 6, 1),
+    final container = ProviderContainer(
+      overrides: [
+        bookmarksRepositoryProvider.overrideWithValue(repo),
+        currentUsernameProvider.overrideWith((ref) async => username),
+        bookmarkRawPageLoaderProvider.overrideWithValue(
+          (_) async => BookmarkPageParseResult(
+            topics: const [],
+            entries: const [],
+            moreUrl: null,
+          ),
+        ),
+        bookmarksPageLoaderProvider.overrideWithValue((page, limit) async {
+          requestedPages.add(page);
+          if (page == 1) {
+            return TopicListResponse(
+              topics: [for (var i = 101; i <= 105; i++) _remoteTopic(i)],
+              moreTopicsUrl: '/u/acct/bookmarks.json?page=2',
+            );
+          }
+          return TopicListResponse(
+            topics: [for (var i = 201; i <= 204; i++) _remoteTopic(i)],
+            moreTopicsUrl: null,
+          );
+        }),
+      ],
     );
-    // 让事件循环跑一下 broadcast + async readByIds（_refreshFromRepository
-    // 有多个 await，单个 microtask 不够）
-    await Future<void>.delayed(const Duration(milliseconds: 50));
+    final sub = container.listen<AsyncValue<List<Topic>>>(
+      bookmarksProvider,
+      (_, _) {},
+    );
+    addTearDown(sub.close);
+    addTearDown(container.dispose);
 
-    // 列表大小保持在已展示窗口（60），不会一次性 hydrate 全部 70 条
-    expect(container.read(bookmarksProvider).value, hasLength(60));
-    // 被改的那条因 updated_at 变成 2026-06-01 应排到最前
-    expect(container.read(bookmarksProvider).value!.first.bookmarkId, 50);
-    expect(notifier.hasMore, isTrue); // 70 - 60 = 10 条未 hydrate
+    await container.read(bookmarksProvider.future);
+    final notifier = container.read(bookmarksProvider.notifier);
+
+    await notifier.loadAllPages(pageDelay: Duration.zero);
+    expect(container.read(bookmarksProvider).value, hasLength(29));
+    expect(notifier.hasMore, isFalse);
+    expect(notifier.isLoadingAll, isFalse);
+    expect(requestedPages, [1, 2]);
   });
 }

@@ -494,11 +494,12 @@ extension _UserActions on _TopicDetailPageState {
       if (!mounted) return;
       ToastService.showSuccess(S.current.common_bookmarkAdded);
 
-      // 触发 Notion 自动同步:话题级 -> 按 syncScope 同步整篇
+      // 触发云端书签跟随同步（若用户开启）：复用当前内存中的 detail，避免重复拉详情
       unawaited(
         NotionBookmarkAutoSync.tryTriggerTopic(
           ref: ref,
           topicId: widget.topicId,
+          detail: detail,
         ),
       );
 

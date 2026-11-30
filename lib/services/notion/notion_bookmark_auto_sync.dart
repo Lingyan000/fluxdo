@@ -6,26 +6,22 @@ import 'package:uuid/uuid.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 
 import '../../l10n/s.dart';
+import '../../models/cloud_bookmark.dart';
 import '../../models/topic.dart';
+import '../../providers/cloud_bookmark_providers.dart';
+import '../../providers/discourse_providers.dart';
 import '../../providers/export_history_provider.dart';
 import '../../providers/notion_config_provider.dart';
 import '../../services/discourse/discourse_service.dart';
 import '../../services/toast_service.dart';
 import '../../storage/export_history_dao.dart';
-import 'notion_client.dart';
 import 'notion_config.dart';
-import 'notion_sync_service.dart';
 
-/// 收藏后的「自动同步到 Notion」触发器。
+/// 论坛书签后的可选联动触发器：
+/// 1. 若用户开启了「收藏论坛书签时自动收入本地收藏」（默认关闭），静默记入本地收藏；
+/// 2. 若用户配置了 Notion 并开启「加入书签时自动同步到 Notion」，推送到 Notion。
 ///
-/// 区分两种语义,严格按用户的收藏意图触发:
-/// - [tryTriggerTopic]:用户「收藏话题」时调用,按 NotionConfig.syncScope 同步
-///   (仅主帖 / 全部回复)
-/// - [tryTriggerPost]:用户「收藏单条 post」时调用,永远只同步那一条,
-///   生成独立 page,不受 syncScope 影响,即便那条 post 是 1 楼主帖
-///
-/// 两种触发都遵守 NotionConfig.autoSyncOnBookmark 开关。
-/// fire-and-forget,失败用 toast 但不抛。
+/// 优先复用当前页内存中的 [TopicDetail] / [Post]，避免重复请求 L 站。
 class NotionBookmarkAutoSync {
   NotionBookmarkAutoSync._();
 
@@ -33,11 +29,23 @@ class NotionBookmarkAutoSync {
   static Future<void> tryTriggerTopic({
     required WidgetRef ref,
     required int topicId,
+    TopicDetail? detail,
   }) async {
-    debugPrint('[NotionAutoSync] tryTriggerTopic topicId=$topicId');
-    final cfg = await _resolveActiveConfig(ref);
-    if (cfg == null) return;
-    unawaited(_runTopic(ref: ref, topicId: topicId, cfg: cfg));
+    await ref.read(notionConfigProvider.notifier).ensureLoaded();
+    final autoLocal = ref.read(autoCollectOfficialBookmarkProvider);
+    final notionCfg = ref.read(notionConfigProvider);
+    final autoNotion = notionCfg.isComplete && notionCfg.autoSyncOnBookmark;
+    if (!autoLocal && !autoNotion) return;
+
+    unawaited(
+      _runTopic(
+        ref: ref,
+        topicId: topicId,
+        cachedDetail: detail,
+        autoLocal: autoLocal,
+        notionCfg: autoNotion ? notionCfg : null,
+      ),
+    );
   }
 
   /// 「收藏单条 post」入口。
@@ -45,76 +53,82 @@ class NotionBookmarkAutoSync {
     required WidgetRef ref,
     required int topicId,
     required int postId,
+    TopicDetail? detail,
+    Post? post,
   }) async {
-    debugPrint(
-      '[NotionAutoSync] tryTriggerPost topicId=$topicId postId=$postId',
-    );
-    final cfg = await _resolveActiveConfig(ref);
-    if (cfg == null) return;
-    unawaited(
-      _runPost(ref: ref, topicId: topicId, postId: postId, cfg: cfg),
-    );
-  }
-
-  /// 共用的"配置可用性"检查。返回 null 表示不触发同步。
-  static Future<NotionConfig?> _resolveActiveConfig(WidgetRef ref) async {
     await ref.read(notionConfigProvider.notifier).ensureLoaded();
-    final cfg = ref.read(notionConfigProvider);
-    debugPrint(
-      '[NotionAutoSync] cfg autoSync=${cfg.autoSyncOnBookmark} complete=${cfg.isComplete}',
+    final autoLocal = ref.read(autoCollectOfficialBookmarkProvider);
+    final notionCfg = ref.read(notionConfigProvider);
+    final autoNotion = notionCfg.isComplete && notionCfg.autoSyncOnBookmark;
+    if (!autoLocal && !autoNotion) return;
+
+    unawaited(
+      _runPost(
+        ref: ref,
+        topicId: topicId,
+        postId: postId,
+        cachedDetail: detail,
+        cachedPost: post,
+        autoLocal: autoLocal,
+        notionCfg: autoNotion ? notionCfg : null,
+      ),
     );
-    if (!cfg.autoSyncOnBookmark) {
-      debugPrint('[NotionAutoSync] skip: autoSyncOnBookmark is off');
-      return null;
-    }
-    if (!cfg.isComplete) {
-      debugPrint('[NotionAutoSync] skip: config not complete');
-      return null;
-    }
-    return cfg;
   }
 
   static Future<void> _runTopic({
     required WidgetRef ref,
     required int topicId,
-    required NotionConfig cfg,
+    required TopicDetail? cachedDetail,
+    required bool autoLocal,
+    required NotionConfig? notionCfg,
   }) async {
-    final handle = ToastService.showDownload(S.current.notion_syncing);
-    handle.updateProgress(-1);
+    final handle = notionCfg != null
+        ? ToastService.showDownload(S.current.notion_syncing)
+        : null;
+    handle?.updateProgress(-1);
     try {
-      final detail = await DiscourseService().getTopicDetail(topicId);
-      handle.updateFileName(detail.title);
-      final svc = NotionSyncService(config: cfg);
-      final result = await svc.syncTopic(
+      final detail =
+          cachedDetail ?? await DiscourseService().getTopicDetail(topicId);
+      handle?.updateFileName(detail.title);
+
+      final categoryMap = ref.read(categoryMapProvider).value;
+      final siteCategoryName = categoryMap?[detail.categoryId]?.name;
+      final store = ref.read(cloudBookmarksProvider.notifier);
+
+      final draft = CloudBookmarkItem.fromTopicDetail(
         detail: detail,
-        scope: cfg.syncScope,
-        onDuplicate: DuplicateAction.skip,
-        onProgress: (p) {
-          handle.updateFileName(_progressLabel(detail.title, p));
-          if (p.total > 0) {
-            handle.updateProgress(p.current / p.total);
-          } else {
-            handle.updateProgress(-1);
-          }
-        },
+        siteCategoryName: siteCategoryName,
       );
-      await _writeHistory(
-        ref: ref,
-        topicId: topicId,
-        title: detail.title,
-        pageUrl: result.pageUrl,
-        postCount: result.postCount,
-      );
-      handle.complete(S.current.notion_syncSucceed);
-    } on NotionApiException catch (e) {
-      handle.complete(
-        S.current.notion_syncFailed(e.message),
-        type: ToastType.error,
-      );
+
+      if (autoLocal) {
+        await store.upsertLocal(draft);
+      }
+
+      if (notionCfg != null) {
+        final saved = await store.syncToNotionSingle(
+          item: draft,
+          detail: detail,
+          syncContent: notionCfg.syncContentOnBookmark,
+          includeAllPosts: notionCfg.syncScope == NotionSyncScope.allPosts,
+          onProgress: (cur, total) {
+            if (total > 0) handle?.updateProgress(cur / total);
+          },
+        );
+        if (saved.effectiveDocumentUrl != null) {
+          await _writeNotionHistory(
+            ref: ref,
+            topicId: topicId,
+            title: detail.title,
+            pageUrl: saved.effectiveDocumentUrl!,
+            postCount: notionCfg.syncContentOnBookmark ? 1 : 0,
+          );
+        }
+        handle?.complete(S.current.notion_syncSucceed);
+      }
     } catch (e, st) {
-      debugPrint('[NotionAutoSync] topic unexpected: $e\n$st');
-      handle.complete(
-        S.current.notion_syncFailed(e.toString()),
+      debugPrint('[BookmarkAutoSync] topic failed: $e\n$st');
+      handle?.complete(
+        S.current.notion_syncFailed(formatBookmarkErrorMessage(e)),
         type: ToastType.error,
       );
     }
@@ -124,53 +138,67 @@ class NotionBookmarkAutoSync {
     required WidgetRef ref,
     required int topicId,
     required int postId,
-    required NotionConfig cfg,
+    required TopicDetail? cachedDetail,
+    required Post? cachedPost,
+    required bool autoLocal,
+    required NotionConfig? notionCfg,
   }) async {
-    final handle = ToastService.showDownload(S.current.notion_syncing);
-    handle.updateProgress(-1);
+    final handle = notionCfg != null
+        ? ToastService.showDownload(S.current.notion_syncing)
+        : null;
+    handle?.updateProgress(-1);
     try {
-      final detail = await DiscourseService().getTopicDetail(topicId);
-      final post = _findPost(detail, postId);
+      final detail =
+          cachedDetail ?? await DiscourseService().getTopicDetail(topicId);
+      final post = cachedPost ?? _findPost(detail, postId);
       if (post == null) {
-        // 列表里没拉到这条,试着按这条 post 定位一次详情
-        // 简化处理:直接报错
-        throw NotionApiException(
-          'post #$postId not found in topic detail',
-        );
+        throw StateError('post #$postId not found in topic detail');
       }
-      final headline = '${detail.title} · @${post.username} #${post.postNumber}';
-      handle.updateFileName(headline);
-      final svc = NotionSyncService(config: cfg);
-      final result = await svc.syncPost(
+
+      final headline =
+          '${detail.title} · @${post.username} #${post.postNumber}';
+      handle?.updateFileName(headline);
+
+      final categoryMap = ref.read(categoryMapProvider).value;
+      final siteCategoryName = categoryMap?[detail.categoryId]?.name;
+      final store = ref.read(cloudBookmarksProvider.notifier);
+
+      final draft = CloudBookmarkItem.fromTopicDetail(
         detail: detail,
         post: post,
-        onDuplicate: DuplicateAction.skip,
-        onProgress: (p) {
-          handle.updateFileName(_progressLabel(headline, p));
-          if (p.total > 0) {
-            handle.updateProgress(p.current / p.total);
-          } else {
-            handle.updateProgress(-1);
-          }
-        },
+        siteCategoryName: siteCategoryName,
       );
-      await _writeHistory(
-        ref: ref,
-        topicId: topicId,
-        title: headline,
-        pageUrl: result.pageUrl,
-        postCount: 1,
-      );
-      handle.complete(S.current.notion_syncSucceed);
-    } on NotionApiException catch (e) {
-      handle.complete(
-        S.current.notion_syncFailed(e.message),
-        type: ToastType.error,
-      );
+
+      if (autoLocal) {
+        await store.upsertLocal(draft);
+      }
+
+      if (notionCfg != null) {
+        final saved = await store.syncToNotionSingle(
+          item: draft,
+          detail: detail,
+          post: post,
+          syncContent: notionCfg.syncContentOnBookmark,
+          includeAllPosts: false,
+          onProgress: (cur, total) {
+            if (total > 0) handle?.updateProgress(cur / total);
+          },
+        );
+        if (saved.effectiveDocumentUrl != null) {
+          await _writeNotionHistory(
+            ref: ref,
+            topicId: topicId,
+            title: headline,
+            pageUrl: saved.effectiveDocumentUrl!,
+            postCount: notionCfg.syncContentOnBookmark ? 1 : 0,
+          );
+        }
+        handle?.complete(S.current.notion_syncSucceed);
+      }
     } catch (e, st) {
-      debugPrint('[NotionAutoSync] post unexpected: $e\n$st');
-      handle.complete(
-        S.current.notion_syncFailed(e.toString()),
+      debugPrint('[BookmarkAutoSync] post failed: $e\n$st');
+      handle?.complete(
+        S.current.notion_syncFailed(formatBookmarkErrorMessage(e)),
         type: ToastType.error,
       );
     }
@@ -183,45 +211,33 @@ class NotionBookmarkAutoSync {
     return null;
   }
 
-  static Future<void> _writeHistory({
+  static Future<void> _writeNotionHistory({
     required WidgetRef ref,
     required int topicId,
     required String title,
     required String pageUrl,
     required int postCount,
-  }) {
-    return ref.read(exportHistoryProvider.notifier).add(
-      ExportHistoryEntry(
-        id: const Uuid().v4(),
-        sourceType: ExportHistorySource.topic,
-        sourceTopicId: topicId,
-        sourceTitle: title,
-        format: ExportHistoryFormat.notion,
-        targetType: ExportHistoryTarget.notion,
-        targetRef: pageUrl,
-        status: ExportHistoryStatus.success,
-        createdAt: DateTime.now(),
-        postCount: postCount,
-      ),
-    );
-  }
-
-  static String _progressLabel(String title, NotionSyncProgress p) {
-    final base = title.length > 30 ? '${title.substring(0, 30)}…' : title;
-    switch (p.phase) {
-      case SyncPhase.fetch:
-        if (p.total > 0) {
-          return '$base · ${S.current.notion_syncingFetch(p.current, p.total)}';
-        }
-        return '$base · ${S.current.notion_syncing}';
-      case SyncPhase.convert:
-        return '$base · ${S.current.notion_syncingConvert}';
-      case SyncPhase.create:
-        return '$base · ${S.current.notion_syncingCreate}';
-      case SyncPhase.append:
-        return '$base · ${S.current.notion_syncingAppend(p.current, p.total)}';
-      case SyncPhase.done:
-        return '$base · ${S.current.notion_syncing}';
+  }) async {
+    try {
+      await ref
+          .read(exportHistoryProvider.notifier)
+          .add(
+            ExportHistoryEntry(
+              id: const Uuid().v4(),
+              sourceType: ExportHistorySource.topic,
+              sourceTopicId: topicId,
+              sourceTitle: title,
+              format: ExportHistoryFormat.notion,
+              targetType: ExportHistoryTarget.notion,
+              targetRef: pageUrl,
+              status: ExportHistoryStatus.success,
+              createdAt: DateTime.now(),
+              size: 0,
+              postCount: postCount,
+            ),
+          );
+    } catch (e) {
+      debugPrint('[BookmarkAutoSync] write history failed: $e');
     }
   }
 }
