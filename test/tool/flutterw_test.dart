@@ -263,16 +263,16 @@ void main(List<String> args) {
         '--release',
         '--target-platform=android-arm64',
       ]);
-      expect(calls().last, contains('--no-tree-shake-icons'));
+      expect(calls().last, isNot(contains('--no-tree-shake-icons')));
     },
   );
 
   for (final target in ['appbundle', 'ios', 'macos', 'linux', 'windows', 'web']) {
-    test('$target 默认构建保留动态组件图标', () async {
+    test('$target 默认构建启用 Flutter 默认图标裁剪', () async {
       final result = await run(['build', target]);
       expect(result.exitCode, 0, reason: '${result.stdout}\n${result.stderr}');
       expect(calls().last, [
-        'fake_flutter.dart', 'build', target, releaseVersion, '--no-tree-shake-icons',
+        'fake_flutter.dart', 'build', target, releaseVersion,
       ]);
     });
   }

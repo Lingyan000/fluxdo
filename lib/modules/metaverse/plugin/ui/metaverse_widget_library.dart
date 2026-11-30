@@ -1,5 +1,6 @@
 import 'dart:math' as math;
 import 'dart:async';
+import 'package:flutter/gestures.dart' show DragStartBehavior;
 import 'package:flutter/services.dart';
 
 import 'package:app_icons/app_icons.dart';
@@ -28,6 +29,7 @@ import '../../../../widgets/layout/master_detail_layout.dart';
 import '../../../../services/toast_service.dart';
 import 'metaverse_page_insets.dart';
 
+part 'metaverse_core_widgets.dart';
 part 'metaverse_page_components.dart';
 part 'metaverse_list_page.dart';
 part 'metaverse_form_component.dart';
@@ -43,47 +45,6 @@ const metaverseWidgetLibraryName = LibraryName(<String>['fluxdo']);
 /// 插件自己的界面库。
 const metaversePluginLibraryName = LibraryName(<String>['main']);
 
-/// 从 rfw 自带组件里放行的部分：只有布局、文本和手势。
-///
-/// 刻意不放行的：`Image`（任意地址的网络图片，绕过网络白名单）、
-/// `Container`（装饰里同样能挂网络图片）和整个 Material 组件库（样式不跟随
-/// 应用主题，`DrawerHeader` 也带装饰图）。它们由下面的宿主组件替代。
-const _allowedCoreWidgets = {
-  'Align',
-  'AspectRatio',
-  'Center',
-  'ClipRRect',
-  'ColoredBox',
-  'Column',
-  'DefaultTextStyle',
-  'Directionality',
-  'Expanded',
-  'Flexible',
-  'FittedBox',
-  'FractionallySizedBox',
-  'GestureDetector',
-  'GridView',
-  'IntrinsicHeight',
-  'IntrinsicWidth',
-  'ListBody',
-  'ListView',
-  'Opacity',
-  'Padding',
-  'Positioned',
-  'Rotation',
-  'Row',
-  'SafeArea',
-  'Scale',
-  'SingleChildScrollView',
-  'SizedBox',
-  'SizedBoxExpand',
-  'SizedBoxShrink',
-  'Spacer',
-  'Stack',
-  'Text',
-  'Wrap',
-};
-
 /// 构建某个插件可用的宿主组件库。
 ///
 /// 图片由宿主按清单权限获取，脚本不能读取图片响应。
@@ -91,9 +52,8 @@ LocalWidgetLibrary createMetaverseWidgetLibrary({
   required Future<Uint8List> Function(Uri) loadImage,
   Future<Uint8List> Function(Uri)? reloadImage,
 }) {
-  final core = createCoreWidgets().widgets;
   return LocalWidgetLibrary({
-    for (final name in _allowedCoreWidgets) name: core[name]!,
+    ..._coreWidgetsDefinitions(),
     ..._hostWidgets(loadImage, reloadImage),
   });
 }

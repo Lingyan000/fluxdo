@@ -7,24 +7,12 @@ import 'package:analyzer/dart/ast/visitor.dart';
 
 /// 从实际 DataSource 读取位置导出参数名，不维护第二份组件白名单。
 Future<void> main(List<String> args) async {
-  final config = jsonDecode(
-    await File('.dart_tool/package_config.json').readAsString(),
-  ) as Map;
-  final rfw = (config['packages'] as List).cast<Map>().firstWhere(
-    (p) => p['name'] == 'rfw',
-  );
-  final base = File('.dart_tool/package_config.json').absolute.uri
-      .resolve('${rfw['rootUri']}/');
-  final files = [
-    ...Directory('lib/modules/metaverse/plugin/ui')
-        .listSync()
-        .whereType<File>()
-        .where((f) => f.path.endsWith('.dart')),
-    File.fromUri(base.resolve('lib/src/flutter/core_widgets.dart')),
-  ];
+  final files = Directory('lib/modules/metaverse/plugin/ui')
+      .listSync()
+      .whereType<File>()
+      .where((f) => f.path.endsWith('.dart'));
   final functions = <String, FunctionDeclaration>{};
   final definitions = <String, Expression>{};
-  final allowed = <String>{};
   for (final file in files) {
     final unit = parseString(
       content: file.readAsStringSync(),
@@ -37,14 +25,6 @@ Future<void> main(List<String> args) async {
     }
     unit.accept(
       _Visitor((node) {
-        if (node is VariableDeclaration &&
-            node.name.lexeme == '_allowedCoreWidgets') {
-          node.initializer?.accept(
-            _Visitor((value) {
-              if (value is SimpleStringLiteral) allowed.add(value.value);
-            }),
-          );
-        }
         if (node is MapLiteralEntry && node.key is SimpleStringLiteral) {
           final parent = node.thisOrAncestorOfType<FunctionDeclaration>();
           final body = parent?.functionExpression.body;
@@ -67,13 +47,6 @@ Future<void> main(List<String> args) async {
   }
   final result = <String, Object>{};
   for (final entry in definitions.entries) {
-    // 宿主组件来自两个注册函数；核心组件按生产注册表筛选。
-    final parent = entry.value.thisOrAncestorOfType<FunctionDeclaration>();
-    if (!allowed.contains(entry.key) &&
-        parent?.name.lexeme != '_hostWidgets' &&
-        parent?.name.lexeme != '_pageWidgets') {
-      continue;
-    }
     final fields = <String>{};
     final types = <String, Set<String>>{};
     final visiting = <String>{};

@@ -44,13 +44,6 @@ Future<void> runFlutterWrapper(
   var requireAndroidJava = false;
   if (command != null && _commandsRequiringAppPrep.contains(command)) {
     _addReleaseVersion(args);
-    // rfw 的核心组件注册会保留动态图标解码，AOT 图标裁剪无法分析该入口。
-    // 只有 build 接受图标裁剪选项；run/drive 本身不启用该裁剪。
-    if (command == 'build' && _detectBuildMode(command, args) != '--debug' &&
-        !args.contains('--tree-shake-icons') &&
-        !args.contains('--no-tree-shake-icons')) {
-      args.add('--no-tree-shake-icons');
-    }
     if (onProjectPrep != null) {
       await onProjectPrep('app');
     } else {
