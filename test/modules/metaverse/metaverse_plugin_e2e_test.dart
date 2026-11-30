@@ -26,6 +26,7 @@ import 'package:fluxdo/modules/metaverse/plugin/metaverse_plugin_network.dart';
 import 'package:fluxdo/modules/metaverse/plugin/metaverse_plugin_store.dart';
 import 'package:fluxdo/modules/metaverse/plugin/runtime/flutter_js_script_engine.dart';
 import 'package:fluxdo_plugin_runtime/fluxdo_plugin_runtime.dart';
+import 'package:fluxdo/modules/metaverse/plugin/ui/metaverse_plugin_icon.dart';
 import 'package:fluxdo/modules/metaverse/plugin/ui/metaverse_plugin_surface_view.dart';
 import 'package:fluxdo/modules/metaverse/plugin/ui/metaverse_plugin_page.dart';
 import 'package:fluxdo/l10n/s.dart';
@@ -1122,7 +1123,15 @@ fluxdo.on('increase',async ctx=>{ctx.setData('count','2');ctx.setData('title','�
         tester,
         () =>
             find.widgetWithText(ListTile, '不使用优惠券').evaluate().isNotEmpty &&
-            find.descendant(of:find.widgetWithText(ListTile, '不使用优惠券'),matching:find.byIcon(Symbols.check_circle_rounded)).evaluate().isNotEmpty,
+            find
+                .descendant(
+                  of: find.widgetWithText(ListTile, '不使用优惠券'),
+                  matching: find.byWidgetPredicate(
+                    (w) => w is MetaversePluginIcon && w.name == 'check_circle',
+                  ),
+                )
+                .evaluate()
+                .isNotEmpty,
       );
       expect(find.text('2.00 LDC'), findsNothing);
       final best = find.text('模拟券 · 2.00 LDC');

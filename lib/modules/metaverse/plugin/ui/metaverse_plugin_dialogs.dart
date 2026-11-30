@@ -13,9 +13,10 @@ import '../../../../utils/dialog_utils.dart';
 import '../../../../utils/link_launcher.dart';
 import '../../../../widgets/common/app_bottom_sheet.dart';
 import '../metaverse_plugin_manifest.dart';
+import '../metaverse_plugin_icons.dart';
 import '../metaverse_plugin_installer.dart';
 import '../metaverse_approval_change.dart';
-import 'metaverse_widget_library.dart';
+import 'metaverse_plugin_icon.dart';
 
 /// 输入清单地址。
 typedef PluginInstallChoice = ({String? url});
@@ -185,6 +186,10 @@ Future<Map<MetaversePluginPermission, bool>?> showMetaversePluginInstallSheet(
     bodyBuilder: (ctx, controller) => StatefulBuilder(
       builder: (_, update) => _InstallReview(
         manifest: manifest,
+        iconAsset:
+            package?.icons.resolve(manifest.icon) ??
+            restoredRelease?.shellIcons.resolve(manifest.icon) ??
+            previous?.shellIcons.resolve(manifest.icon),
         notice: notice,
         publisherKnown: package != null || restoredRelease != null,
         fingerprint: fingerprint,
@@ -211,6 +216,7 @@ Future<Map<MetaversePluginPermission, bool>?> showMetaversePluginInstallSheet(
 class _InstallReview extends StatelessWidget {
   const _InstallReview({
     required this.manifest,
+    this.iconAsset,
     required this.controller,
     required this.blocked,
     required this.onChanged,
@@ -224,6 +230,7 @@ class _InstallReview extends StatelessWidget {
   final void Function(MetaversePluginPermission, bool) onChanged;
 
   final MetaversePluginManifest manifest;
+  final MetaversePluginIconAsset? iconAsset;
   final ScrollController controller;
   final String? notice, fingerprint, publisherWarning;
   final bool publisherKnown;
@@ -239,8 +246,8 @@ class _InstallReview extends StatelessWidget {
       children: [
         Row(
           children: [
-            Icon(
-              metaversePluginIcon(manifest.icon),
+            MetaversePluginIcon(
+              asset: iconAsset,
               size: 32,
               color: context.emphasis.accent,
             ),

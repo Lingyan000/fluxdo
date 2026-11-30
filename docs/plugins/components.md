@@ -82,7 +82,11 @@ widget SearchPage = PageLayout(
 
 颜色也接受 `0xAARRGGBB` 字符串；优先使用主题 token，让明暗主题和自定义背景保持一致。
 
-图标名支持 add、arrow_forward、bolt、bookmark、calendar、chart、check、check_circle、chevron_right、close、cloud、code、copy、credit_card、delete、done_all、download、edit、error、extension、favorite、filter_list、flag、gift、group、history、home、hub、image、info、key、link、lock、mail、more_horiz、notifications、open_in_new、payments、person、public、refresh、schedule、search、settings、share、shopping_cart、star、storefront、sync、tag、thumb_up、thumb_down、token、trending_up、tune、verified、visibility、wallet、warning。
+图标采用静态 SVG 随 `.fluxplugin` 打包的方式提供，由构建工具在打包期自动提取并纳入包签名，运行时完全离线渲染：
+
+- 无前缀名称（如 `storefront`、`favorite`）默认从 Material Symbols Rounded（400 / 24px）提取；显式前缀支持 `ms:<name>`（Material Symbols）、`lucide:<name>`（Lucide）以及 `local:<name>`（项目 `icons/<name>.svg` 自定义静态 SVG）。
+- 单色图标（默认 `monochrome: true`）自动继承宿主 `IconTheme` 的尺寸、颜色与禁用态透明度；`IconButton(selected: true)` 与底栏选中态在提供 `filledSvg` 时自动切换为实心变体；多色自定义图标（`monochrome: false`）保留自身配色。
+- 每个图标 SVG 须为安全静态矢量（不含 `<script>`、`<image>`、`<use>`、`<foreignObject>`、事件属性或外部 `href`/`url()`），单图标不超过 8 KiB，单插件最多 64 个图标；未提供或未命中的图标统一回退为默认扩展图标。
 
 ## 页面标题栏
 

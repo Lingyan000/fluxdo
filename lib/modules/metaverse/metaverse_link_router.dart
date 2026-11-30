@@ -220,7 +220,7 @@ class _LinkChooserState extends State<_LinkChooser> {
           children: [
             for (final match in widget.matches)
               ListTile(
-                leading: Icon(match.service.icon),
+                leading: match.service.buildIcon(context),
                 title: Text(match.service.title(context)),
                 subtitle: Text(match.service.pageTitle(context, match.page)),
                 onTap: () => Navigator.pop(context, (

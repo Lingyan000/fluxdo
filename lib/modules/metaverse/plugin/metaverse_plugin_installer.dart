@@ -5,6 +5,7 @@ import 'package:crypto/crypto.dart';
 import 'package:flutter/foundation.dart';
 import 'package:rfw/formats.dart';
 
+import 'metaverse_plugin_icons.dart';
 import 'metaverse_plugin_manifest.dart';
 import 'metaverse_plugin_network.dart';
 import 'metaverse_plugin_store.dart';
@@ -18,12 +19,14 @@ class MetaversePluginPackage {
     required this.manifest,
     required this.source,
     required this.code,
+    this.icons = const MetaversePluginIconSet.empty(),
     this.signature,
   });
 
   final MetaversePluginManifest manifest;
   final String source;
   final MetaversePluginCode code;
+  final MetaversePluginIconSet icons;
   final MetaversePackageSignature? signature;
 }
 
@@ -79,9 +82,20 @@ class MetaversePluginInstaller {
       reservedHosts: reservedHosts,
     );
     final files = bundle['files'] as Map<String, dynamic>;
+    final MetaversePluginIconSet icons;
+    try {
+      icons = MetaversePluginIconSet.parse(bundle['icons']);
+    } on FormatException catch (error) {
+      throw MetaversePluginInstallException('插件图标无效: ${error.message}');
+    }
     final package = _checkedFiles(manifest, files, source ?? 'file:${manifest.id}');
-    return MetaversePluginPackage(manifest: package.manifest, source: package.source, code: package.code,
-      signature: MetaversePackageSignature.verify(bundle));
+    return MetaversePluginPackage(
+      manifest: package.manifest,
+      source: package.source,
+      code: package.code,
+      icons: icons,
+      signature: MetaversePackageSignature.verify(bundle),
+    );
   }
 
   MetaversePluginPackage _checkedFiles(

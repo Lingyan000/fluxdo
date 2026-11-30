@@ -20,6 +20,7 @@ import '../../../services/log/log_policy.dart';
 import '../../../services/log/log_writer.dart';
 import '../../../utils/link_launcher.dart' show LinkOpenMode;
 
+import 'metaverse_plugin_icons.dart';
 import 'metaverse_plugin_installer.dart';
 import 'metaverse_plugin_manifest.dart';
 import 'metaverse_plugin_permission.dart';
@@ -129,6 +130,8 @@ class MetaversePluginHost implements MetaversePluginBridge {
     this.idleTimeout = const Duration(seconds: 30),
     this._clock = DateTime.now,
     this.codeLoader,
+    this.codeRevision,
+    this._icons = const MetaversePluginIconSet.empty(),
     this.imageCacheSource,
     this._blockedPermissions = const {},
   });
@@ -221,6 +224,8 @@ class MetaversePluginHost implements MetaversePluginBridge {
 
   MetaversePluginRuntime? _runtime;
   Runtime? _widgets;
+  MetaversePluginIconSet _icons;
+  Future<Uint8List> Function(Uri, {bool reload})? _imageLoader;
   final _surfaceContexts = <MetaversePluginSurface, BuildContext>{};
   final _surfaceData = <MetaversePluginSurface, DynamicContent>{};
 
@@ -306,15 +311,30 @@ class MetaversePluginHost implements MetaversePluginBridge {
   bool get hasActiveUi => _uiBusy;
   String get runtimeId => _runtimeId;
   final Future<MetaversePluginCode> Function()? codeLoader;
+  final String? codeRevision;
 
   /// 仅开发协调器使用；等本轮事件及宿主调用结束后再替换模块。
   bool get canApplyDevelopmentUpdate => !_uiBusy && (_runtime?.isIdle ?? false);
 
-  void updateDevelopmentUi(String source) {
+  void updateDevelopmentUi(String source, {MetaversePluginIconSet? icons}) {
     if (codeLoader == null) throw StateError('当前不是开发实例');
     final checked = validatePluginUiContract(source, metaverseComponentContract);
     if ((checked['diagnostics'] as List).isNotEmpty) throw FormatException((checked['diagnostics'] as List).join('\n'));
     final library = MetaversePluginInstaller.validateUi(manifest, source);
+    if (icons != null && icons != _icons) {
+      _icons = icons;
+      final loader = _imageLoader;
+      if (loader != null) {
+        _widgets?.update(
+          metaverseWidgetLibraryName,
+          createMetaverseWidgetLibrary(
+            loadImage: loader,
+            reloadImage: (uri) => loader(uri, reload: true),
+            icons: _icons,
+          ),
+        );
+      }
+    }
     _widgets?.update(metaversePluginLibraryName, library);
   }
 
@@ -469,8 +489,13 @@ class MetaversePluginHost implements MetaversePluginBridge {
         throw const MetaversePluginCallException('plugin_api_upgrade_required');
       }
       stage = 'read_code';
-      final code = await (codeLoader?.call() ?? _store.readCode(id));
+      final loader = codeLoader;
+      final bundle = loader == null
+          ? await _store.readCodeBundle(id, revision: codeRevision)
+          : (code: await loader(), icons: _icons);
       if (generation != _generation) throw const PluginOperationCancelled();
+      final code = bundle.code;
+      _icons = bundle.icons;
       _storageMigrationScript = code.script;
       stage = 'validate_ui';
       final library = _taskActive == null ? MetaversePluginInstaller.validateUi(manifest, code.ui) : null;
@@ -512,11 +537,14 @@ class MetaversePluginHost implements MetaversePluginBridge {
             },
           ));
       }
+      _imageLoader = image;
       _widgets = Runtime()
         ..update(
           metaverseWidgetLibraryName,
           createMetaverseWidgetLibrary(
-            loadImage: image, reloadImage: (uri) => image(uri, reload: true),
+            loadImage: image,
+            reloadImage: (uri) => image(uri, reload: true),
+            icons: _icons,
           ),
         )
         ..update(metaversePluginLibraryName, library);

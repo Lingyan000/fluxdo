@@ -334,8 +334,8 @@ class _MetaversePageState extends ConsumerState<MetaversePage> {
                     borderRadius: context.shapes.borderRadius(16),
                   ),
                 ),
-                child: Icon(
-                  service.icon,
+                child: service.buildIcon(
+                  context,
                   size: 32,
                   color: service.useTertiaryTone
                       ? scheme.onTertiaryContainer

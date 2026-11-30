@@ -13,10 +13,10 @@ import 'metaverse_plugin_manifest.dart';
 import 'metaverse_plugin_permission.dart';
 import 'metaverse_plugin_store.dart';
 import 'ui/metaverse_plugin_dialogs.dart';
+import 'ui/metaverse_plugin_icon.dart';
 import 'ui/metaverse_plugin_management_page.dart';
 import 'ui/metaverse_plugin_page.dart';
 import 'ui/metaverse_plugin_surface_view.dart';
-import 'ui/metaverse_widget_library.dart';
 
 /// 第三方插件在元宇宙里的服务实现。
 ///
@@ -49,7 +49,16 @@ class MetaversePluginService extends MetaverseService {
   }
 
   @override
-  IconData get icon => metaversePluginIcon(manifest.icon);
+  IconData get icon => Symbols.extension_rounded;
+
+  @override
+  Widget buildIcon(BuildContext context, {double? size, Color? color}) =>
+      MetaversePluginIcon(
+        icons: plugin.shellIcons,
+        name: manifest.icon,
+        size: size,
+        color: color,
+      );
 
   @override
   bool get useTertiaryTone => true;
@@ -234,8 +243,9 @@ class MetaversePluginCard extends ConsumerWidget {
                 borderRadius: context.shapes.borderRadius(12),
               ),
             ),
-            child: Icon(
-              metaversePluginIcon(manifest.icon),
+            child: MetaversePluginIcon(
+              icons: plugin.shellIcons,
+              name: manifest.icon,
               size: 22,
               color: theme.colorScheme.onSecondaryContainer,
             ),

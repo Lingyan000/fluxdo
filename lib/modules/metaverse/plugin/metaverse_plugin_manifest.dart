@@ -399,7 +399,7 @@ class MetaversePluginManifest {
         }
         navigation = MetaverseNavigationSpec(
           label: _string(raw, 'label', max: 12, prefix: '$field.navigation'),
-          icon: raw.containsKey('icon') ? _string(raw, 'icon', max: 40, prefix: '$field.navigation') : null,
+          icon: raw.containsKey('icon') ? _string(raw, 'icon', max: 64, prefix: '$field.navigation') : null,
         );
       }
       pages.add(
@@ -529,7 +529,7 @@ class MetaversePluginManifest {
       author: _string(json, 'author', max: 40),
       description: _optionalString(json, 'description', max: 200) ?? '',
       homepage: _httpsUrl(json, 'homepage'),
-      icon: _optionalString(json, 'icon', max: 40),
+      icon: _optionalString(json, 'icon', max: 64),
       uiPath: _relativePath(json, 'ui'),
       scriptPath: _relativePath(json, 'script'),
       networkHosts: networkHosts,

@@ -48,6 +48,10 @@ abstract class MetaverseService {
 
   IconData get icon;
 
+  /// 构建服务图标。官方服务使用 [icon]，第三方插件可覆写为随包静态 SVG 渲染。
+  Widget buildIcon(BuildContext context, {double? size, Color? color}) =>
+      Icon(icon, size: size, color: color);
+
   /// 未开启卡片上图标底色用主色系还是第三色系，仅用于区分相邻服务。
   bool get useTertiaryTone => false;
 

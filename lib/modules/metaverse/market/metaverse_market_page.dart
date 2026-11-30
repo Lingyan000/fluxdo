@@ -15,10 +15,10 @@ import '../../../widgets/common/image_placeholder.dart';
 import '../../../widgets/common/skeleton.dart';
 import '../plugin/providers/metaverse_plugin_providers.dart';
 import '../plugin/ui/metaverse_plugin_dialogs.dart';
+import '../plugin/ui/metaverse_plugin_icon.dart';
 import '../plugin/ui/metaverse_plugin_management_page.dart';
 import '../plugin/ui/metaverse_plugin_tile.dart';
 import '../plugin/ui/metaverse_permission_list.dart';
-import '../plugin/ui/metaverse_widget_library.dart';
 import 'metaverse_market_catalog.dart';
 import 'metaverse_market_provider.dart';
 import 'metaverse_update_page.dart';
@@ -232,7 +232,7 @@ class _MarketPageState extends ConsumerState<MetaverseMarketPage>
                         ),
                         child: MetaversePluginTile(
                           name: entry.localized('name', context.l10n.localeName),
-                          icon: entry.icon,
+                          iconAsset: entry.iconAsset,
                           description: entry.localized('summary', context.l10n.localeName),
                           metadata: '${entry.author} · ${entry.version}',
                           trailing: hasUpdate(entry)
@@ -407,8 +407,8 @@ class _MarketDetailState extends ConsumerState<MetaverseMarketDetailPage> {
         children: [
           Row(
             children: [
-              Icon(
-                metaversePluginIcon(entry.icon),
+              MetaversePluginIcon(
+                asset: entry.iconAsset,
                 size: 48,
                 color: context.emphasis.accent,
               ),

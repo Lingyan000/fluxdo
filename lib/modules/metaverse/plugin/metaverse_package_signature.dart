@@ -11,6 +11,14 @@ class MetaversePackageSignature {
   final String? previousFingerprint;
 
   static MetaversePackageSignature? verify(Map<String, dynamic> bundle) {
+    final manifest = bundle['manifest'] as Map;
+    if (bundle.containsKey('icons') || manifest.containsKey('iconsSha256')) {
+      final icons = bundle['icons'];
+      if (icons is! Map ||
+          manifest['iconsSha256'] != sha256.convert(utf8.encode(_canonical(icons))).toString()) {
+        throw const FormatException('插件图标与清单摘要不一致');
+      }
+    }
     final raw = bundle['publisher'];
     if (raw == null) return null;
     if (raw is! Map || raw['algorithm'] != 'RSA-SHA256') {
@@ -18,10 +26,10 @@ class MetaversePackageSignature {
     }
     final key = _key(raw['key']);
     final fingerprint = _fingerprint(raw['key'] as Map);
-    final manifest = bundle['manifest'] as Map;
     final files = bundle['files'] as Map;
     final payload = utf8.encode(
-      'fluxdo-package-v1\n${sha256.convert(utf8.encode(_canonical(manifest)))}\n'
+      'fluxdo-package-v1\n'
+      '${sha256.convert(utf8.encode(_canonical(manifest)))}\n'
       '${sha256.convert(utf8.encode(files[manifest['ui']] as String))}\n'
       '${sha256.convert(utf8.encode(files[manifest['script']] as String))}\n',
     );

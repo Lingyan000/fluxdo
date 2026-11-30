@@ -27,7 +27,9 @@ import '../../../../utils/time_utils.dart';
 import '../../../../widgets/common/relative_time_text.dart';
 import '../../../../widgets/layout/master_detail_layout.dart';
 import '../../../../services/toast_service.dart';
+import '../metaverse_plugin_icons.dart';
 import 'metaverse_page_insets.dart';
+import 'metaverse_plugin_icon.dart';
 
 part 'metaverse_core_widgets.dart';
 part 'metaverse_page_components.dart';
@@ -47,87 +49,22 @@ const metaversePluginLibraryName = LibraryName(<String>['main']);
 
 /// 构建某个插件可用的宿主组件库。
 ///
-/// 图片由宿主按清单权限获取，脚本不能读取图片响应。
+/// 图片由宿主按清单权限获取，脚本不能读取图片响应；
+/// 图标由插件包内的静态 SVG 提供，未命中时统一回退通用插件图标。
 LocalWidgetLibrary createMetaverseWidgetLibrary({
   required Future<Uint8List> Function(Uri) loadImage,
   Future<Uint8List> Function(Uri)? reloadImage,
+  MetaversePluginIconSet icons = const MetaversePluginIconSet.empty(),
 }) {
   return LocalWidgetLibrary({
     ..._coreWidgetsDefinitions(),
-    ..._hostWidgets(loadImage, reloadImage),
+    ..._hostWidgets(loadImage, reloadImage, icons),
   });
 }
 
 /// 开发文档守卫由生产注册表推导组件集合。
 Set<String> get metaverseHostWidgetNames =>
     _hostWidgets((_) async => Uint8List(0)).keys.toSet();
-
-/// 可在界面描述里按名字引用的图标（`Symbol(name: "wallet")`）。
-const metaverseIcons = <String, IconData>{
-  'add': Symbols.add_rounded,
-  'arrow_forward': Symbols.arrow_forward_rounded,
-  'bolt': Symbols.bolt_rounded,
-  'bookmark': Symbols.bookmark_rounded,
-  'calendar': Symbols.calendar_today_rounded,
-  'chart': Symbols.bar_chart_rounded,
-  'check': Symbols.check_rounded,
-  'check_circle': Symbols.check_circle_rounded,
-  'chevron_right': Symbols.chevron_right_rounded,
-  'close': Symbols.close_rounded,
-  'cloud': Symbols.cloud_rounded,
-  'code': Symbols.code_rounded,
-  'copy': Symbols.content_copy_rounded,
-  'credit_card': Symbols.credit_card_rounded,
-  'delete': Symbols.delete_rounded,
-  'download': Symbols.download_rounded,
-  'done_all': Symbols.done_all_rounded,
-  'edit': Symbols.edit_rounded,
-  'error': Symbols.error_rounded,
-  'extension': Symbols.extension_rounded,
-  'favorite': Symbols.favorite_rounded,
-  'filter_list': Symbols.filter_list_rounded,
-  'flag': Symbols.flag_rounded,
-  'gift': Symbols.redeem_rounded,
-  'group': Symbols.group_rounded,
-  'history': Symbols.history_rounded,
-  'home': Symbols.home_rounded,
-  'hub': Symbols.hub_rounded,
-  'image': Symbols.image_rounded,
-  'info': Symbols.info_rounded,
-  'key': Symbols.key_rounded,
-  'link': Symbols.link_rounded,
-  'lock': Symbols.lock_rounded,
-  'mail': Symbols.mail_rounded,
-  'more_horiz': Symbols.more_horiz_rounded,
-  'notifications': Symbols.notifications_rounded,
-  'open_in_new': Symbols.open_in_new_rounded,
-  'payments': Symbols.payments_rounded,
-  'person': Symbols.person_rounded,
-  'public': Symbols.public_rounded,
-  'refresh': Symbols.refresh_rounded,
-  'schedule': Symbols.schedule_rounded,
-  'search': Symbols.search_rounded,
-  'settings': Symbols.settings_rounded,
-  'share': Symbols.share_rounded,
-  'shopping_cart': Symbols.shopping_cart_rounded,
-  'star': Symbols.star_rounded,
-  'storefront': Symbols.storefront_rounded,
-  'sync': Symbols.sync_rounded,
-  'tag': Symbols.tag_rounded,
-  'thumb_up': Symbols.thumb_up_rounded,
-  'thumb_down': Symbols.thumb_down_rounded,
-  'token': Symbols.token_rounded,
-  'trending_up': Symbols.trending_up_rounded,
-  'tune': Symbols.tune_rounded,
-  'verified': Symbols.verified_rounded,
-  'visibility': Symbols.visibility_rounded,
-  'wallet': Symbols.wallet_rounded,
-  'warning': Symbols.warning_rounded,
-};
-
-/// 清单声明的图标名 → 图标；未知名字退回通用插件图标。
-IconData metaversePluginIcon(String? name) =>
-    metaverseIcons[name] ?? Symbols.extension_rounded;
 
 /// 颜色参数：主题色名（`"primary"`）或 0xAARRGGBB 整数。
 Color? _color(BuildContext context, DataSource source, List<Object> key) {
@@ -210,14 +147,23 @@ TextStyle? _textStyle(BuildContext context, String? name) {
   };
 }
 
-Widget? _icon(BuildContext context, DataSource source, List<Object> key) {
-  final icon = metaverseIcons[source.v<String>(key)];
-  return icon == null ? null : Icon(icon);
+Widget? _icon(
+  MetaversePluginIconSet icons,
+  DataSource source,
+  List<Object> key, {
+  bool requireBundled = false,
+}) {
+  final name = source.v<String>(key);
+  if (name == null || name.isEmpty) return null;
+  final asset = icons.resolve(name);
+  if (requireBundled && asset == null) return null;
+  return MetaversePluginIcon(asset: asset, icons: icons, name: name);
 }
 
 Map<String, LocalWidgetBuilder> _hostWidgets(
   Future<Uint8List> Function(Uri) loadImage, [
   Future<Uint8List> Function(Uri)? reloadImage,
+  MetaversePluginIconSet icons = const MetaversePluginIconSet.empty(),
 ]) => {
   ..._pageWidgets(),
   'GridPage': _buildGridPage,
@@ -390,7 +336,7 @@ Map<String, LocalWidgetBuilder> _hostWidgets(
   },
   'EmptyState': (context, source) => AppEmptyState(
     icon:
-        _icon(context, source, ['icon']) ??
+        _icon(icons, source, ['icon'], requireBundled: true) ??
         const Icon(Symbols.shopping_bag_rounded),
     title: _text(source, ['title']),
     message: source.v<String>(['message']),
@@ -456,7 +402,7 @@ Map<String, LocalWidgetBuilder> _hostWidgets(
     final label = Text(_text(source, ['label']));
     final icon = loading
         ? const LoadingSpinner(size: 16)
-        : _icon(context, source, ['icon']);
+        : _icon(icons, source, ['icon']);
     final button = switch (source.v<String>(['variant'])) {
       'tonal' => FilledButton.tonalIcon(
         onPressed: onPressed,
@@ -478,20 +424,26 @@ Map<String, LocalWidgetBuilder> _hostWidgets(
 
   'IconButton': (context, source) {
     final loading = source.v<bool>(['loading']) == true;
-    final icon = metaversePluginIcon(source.v<String>(['icon']));
+    final iconName = source.v<String>(['icon']);
     final child = source.optionalChild(['child']);
     return IconButton(
       onPressed: source.v<bool>(['enabled']) == false || loading
-          ? null : source.voidHandler(['onPressed']),
+          ? null
+          : source.voidHandler(['onPressed']),
       tooltip: source.v<String>(['tooltip']),
       isSelected: source.v<bool>(['selected']),
-      selectedIcon: loading ? const LoadingSpinner(size: 20) : child ?? Icon(icon, fill: 1),
-      icon: loading ? const LoadingSpinner(size: 20) : child ?? Icon(icon),
+      selectedIcon: loading
+          ? const LoadingSpinner(size: 20)
+          : child ?? MetaversePluginIcon(icons: icons, name: iconName, filled: true),
+      icon: loading
+          ? const LoadingSpinner(size: 20)
+          : child ?? MetaversePluginIcon(icons: icons, name: iconName),
     );
   },
 
-  'Symbol': (context, source) => Icon(
-    metaverseIcons[source.v<String>(['name'])] ?? Symbols.extension_rounded,
+  'Symbol': (context, source) => MetaversePluginIcon(
+    icons: icons,
+    name: source.v<String>(['name']),
     size: _number(source, ['size']),
     color: _color(context, source, ['color']),
   ),

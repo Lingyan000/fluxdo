@@ -4,6 +4,7 @@ import 'dart:convert';
 import 'dart:typed_data';
 import 'package:file_picker/file_picker.dart';
 import '../metaverse_plugin_files.dart';
+import '../metaverse_plugin_icons.dart';
 import '../metaverse_captcha_request.dart';
 import '../ui/metaverse_captcha_sheet.dart';
 import '../../../../pages/image_viewer_page.dart';
@@ -207,15 +208,17 @@ class MetaversePluginsController
         PluginVersion.parse(package.manifest.version).compareTo(PluginVersion.parse(expected.manifest.version)) > 0;
     if (!valid()) return false;
     final status = await _store.releaseStatus(expected.id);
-    if ((status['rejected'] as List? ?? []).contains(MetaversePluginStore.revisionOf(package.code))) {
+    final revision = MetaversePluginStore.revisionOf(package.code, icons: package.icons);
+    if ((status['rejected'] as List? ?? []).contains(revision)) {
       throw const MetaversePluginCallException('update_rejected_version');
     }
-    await _store.writeCode(expected.id, package.code);
+    await _store.writeCode(expected.id, package.code, icons: package.icons);
     if (!valid()) return false;
     final next = InstalledMetaversePlugin(manifest: package.manifest, source: expected.source,
       publisherKey: package.signature?.fingerprint,
       installationId: InstalledMetaversePlugin.newInstallationId(),
-      codeRevision: MetaversePluginStore.revisionOf(package.code), enabled: expected.enabled,
+      shellIcons: package.icons.pick(InstalledMetaversePlugin.shellIconNamesOf(package.manifest)),
+      codeRevision: revision, enabled: expected.enabled,
       suspendedReason: expected.suspendedReason, blockedPermissions: expected.blockedPermissions);
     final control = expected.manifest.tasks.isEmpty ? null : await ref.read(metaverseTaskStoreProvider.future);
     if (!valid()) return false;
@@ -383,13 +386,19 @@ class MetaversePluginsController
     if (!changedSource && previous?.manifest.apiVersion == 1 && manifest.apiVersion == 2) {
       await _store.importLegacyStorage(manifest.id);
     }
-    await _store.writeCode(manifest.id, package.code);
+    await _store.writeCode(manifest.id, package.code, icons: package.icons);
     final next = InstalledMetaversePlugin(
       manifest: manifest,
       publisherKey: package.signature?.fingerprint,
       installationId: InstalledMetaversePlugin.newInstallationId(),
+      shellIcons: package.icons.pick(
+        InstalledMetaversePlugin.shellIconNamesOf(manifest),
+      ),
       source: package.source,
-      codeRevision: MetaversePluginStore.revisionOf(package.code),
+      codeRevision: MetaversePluginStore.revisionOf(
+        package.code,
+        icons: package.icons,
+      ),
       enabled: restoreData == null && !changedSource && (previous?.enabled ?? false),
       blockedPermissions: blocked,
     );
@@ -656,7 +665,7 @@ class MetaversePluginHosts with WidgetsBindingObserver {
       imageCacheSource: jsonEncode([plugin.source, plugin.publisherKey]),
       blockedPermissions: plugin.blockedPermissions,
       store: _ref.read(metaversePluginStoreProvider),
-      codeLoader: plugin.codeRevision == null ? null : () => _ref.read(metaversePluginStoreProvider).readCodeRevision(plugin.id, plugin.codeRevision!),
+      codeRevision: plugin.codeRevision,
       network: _ref.read(metaversePluginNetworkProvider),
       dohNetwork: _ref.read(_pluginDohNetworkProvider),
       canSuggestDoh: () => !NetworkSettingsService.instance.current.dohEnabled,
@@ -1019,6 +1028,7 @@ MetaversePluginHost createDevelopmentPluginHost(Ref ref, {
   required MetaversePluginStore store,
   required MetaverseScriptEngineFactory engineFactory,
   required Future<MetaversePluginCode> Function() codeLoader,
+  MetaversePluginIconSet icons = const MetaversePluginIconSet.empty(),
   required bool Function() active,
   required void Function(BuildContext, String, Map<String, Object?>) navigate,
   void Function(BuildContext, String, Map<String, Object?>)? replace,
@@ -1026,7 +1036,7 @@ MetaversePluginHost createDevelopmentPluginHost(Ref ref, {
 }) => MetaversePluginHost(
   manifest: manifest, store: store, blockedPermissions: blockedPermissions,
   network: ref.read(metaversePluginNetworkProvider),
-  engineFactory: engineFactory, codeLoader: codeLoader,
+  engineFactory: engineFactory, codeLoader: codeLoader, icons: icons,
   delegate: _HostDelegate(ref, manifest, developmentStore: store,
     developmentActive: active, developmentNavigate: navigate, developmentReplace: replace, developmentSuspended: suspended),
 );

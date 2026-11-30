@@ -1,11 +1,12 @@
+import 'package:app_icons/app_icons.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:material_ui/material_ui.dart';
 
 import '../l10n/s.dart';
 import '../modules/metaverse/plugin/metaverse_plugin_store.dart';
 import '../modules/metaverse/plugin/providers/metaverse_plugin_providers.dart';
+import '../modules/metaverse/plugin/ui/metaverse_plugin_icon.dart';
 import '../modules/metaverse/plugin/ui/metaverse_plugin_page.dart';
-import '../modules/metaverse/plugin/ui/metaverse_widget_library.dart';
 import 'nav_entry.dart';
 import 'nav_entry_registry.dart';
 
@@ -26,16 +27,22 @@ List<NavEntry> pluginNavigationEntries(
         NavEntry(
           id: pluginNavigationId(plugin.id, page.id),
           kind: NavEntryKind.page,
-          iconData: metaversePluginIcon(
-            navigation.icon ?? plugin.manifest.icon,
+          iconData: Symbols.extension_rounded,
+          selectedIconData: Symbols.extension_rounded,
+          customIconBuilder: (_, ref) => _navIcon(
+            ref,
+            plugin,
+            page.id,
+            navigation.icon,
+            selected: false,
           ),
-          selectedIconData: metaversePluginIcon(
-            navigation.icon ?? plugin.manifest.icon,
+          customSelectedIconBuilder: (_, ref) => _navIcon(
+            ref,
+            plugin,
+            page.id,
+            navigation.icon,
+            selected: true,
           ),
-          customIconBuilder: plugin.manifest.requiredFeatures.contains('navigationBadge')
-              ? (_, ref) => _badgeIcon(ref, plugin, page.id, navigation.icon) : null,
-          customSelectedIconBuilder: plugin.manifest.requiredFeatures.contains('navigationBadge')
-              ? (_, ref) => _badgeIcon(ref, plugin, page.id, navigation.icon) : null,
           label: (context) => plugin.manifest.text('pages.${page.id}.navigation.label', navigation.label, context.l10n.localeName),
           description: (context) =>
               plugin.enabled &&
@@ -57,13 +64,29 @@ List<NavEntry> pluginNavigationEntries(
         ),
 ];
 
-Widget _badgeIcon(WidgetRef ref, InstalledMetaversePlugin plugin, String page, String? name) {
+Widget _navIcon(
+  WidgetRef ref,
+  InstalledMetaversePlugin plugin,
+  String page,
+  String? name, {
+  required bool selected,
+}) {
+  final icon = MetaversePluginIcon(
+    icons: plugin.shellIcons,
+    name: name ?? plugin.manifest.icon,
+    filled: selected,
+  );
+  if (!plugin.manifest.requiredFeatures.contains('navigationBadge')) {
+    return icon;
+  }
   final driver = ref.watch(metaverseTaskDriverProvider);
-  final icon = Icon(metaversePluginIcon(name ?? plugin.manifest.icon));
   if (driver == null) return icon;
-  return ValueListenableBuilder<Map<String, int>>(valueListenable: driver.badges, child: icon,
+  return ValueListenableBuilder<Map<String, int>>(
+    valueListenable: driver.badges,
+    child: icon,
     builder: (_, counts, child) {
       final count = counts[pluginNavigationId(plugin.id, page)] ?? 0;
       return Badge.count(count: count, isLabelVisible: count > 0, child: child);
-    });
+    },
+  );
 }

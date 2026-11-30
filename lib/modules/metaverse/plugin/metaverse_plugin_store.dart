@@ -12,6 +12,7 @@ import 'package:shared_preferences/shared_preferences.dart';
 
 import '../../../services/storage/secret_store.dart';
 import '../../../services/plugin_image_cache.dart';
+import 'metaverse_plugin_icons.dart';
 import 'metaverse_plugin_manifest.dart';
 import 'metaverse_plugin_permission.dart';
 import 'metaverse_credential.dart';
@@ -31,6 +32,7 @@ class InstalledMetaversePlugin {
     this.blockedPermissions = const {},
     this.publisherKey,
     this.installationId,
+    this.shellIcons = const MetaversePluginIconSet.empty(),
   });
 
   final MetaversePluginManifest manifest;
@@ -40,8 +42,12 @@ class InstalledMetaversePlugin {
   final String? codeRevision;
   final String? publisherKey;
   final String? installationId;
+  final MetaversePluginIconSet shellIcons;
   static String newInstallationId() => "${DateTime.now().microsecondsSinceEpoch}-${Random.secure().nextInt(1 << 32)}";
   final Set<MetaversePluginPermission> blockedPermissions;
+
+  static Iterable<String?> shellIconNamesOf(MetaversePluginManifest manifest) =>
+      [manifest.icon, for (final page in manifest.pages) page.navigation?.icon];
   List<String> get blockedPermissionNames => blockedPermissions.map((p) => p.name).toList()..sort();
 
   bool allows(MetaversePluginPermission permission) =>
@@ -76,6 +82,7 @@ class InstalledMetaversePlugin {
     codeRevision: codeRevision,
     publisherKey: publisherKey,
     installationId: installationId,
+    shellIcons: shellIcons,
     enabled: enabled ?? this.enabled,
     blockedPermissions: blockedPermissions ?? this.blockedPermissions,
     suspendedReason: clearSuspended
@@ -88,6 +95,7 @@ class InstalledMetaversePlugin {
     'codeRevision': ?codeRevision,
     'publisherKey': ?publisherKey,
     'installationId': ?installationId,
+    if (shellIcons.isNotEmpty) 'shellIcons': shellIcons.toJson(),
     'enabled': enabled,
     'blockedPermissions': blockedPermissionNames,
     'suspended': ?suspendedReason,
@@ -96,8 +104,14 @@ class InstalledMetaversePlugin {
 
   static InstalledMetaversePlugin fromJson(Map<String, dynamic> value, {List<String> reservedHosts = const []}) {
     final manifest = MetaversePluginManifest.parse(value['manifest'], reservedHosts: reservedHosts, allowLegacyMetadata: true);
+    MetaversePluginIconSet shellIcons = const MetaversePluginIconSet.empty();
+    try {
+      shellIcons = MetaversePluginIconSet.parse(value['shellIcons']);
+    } on FormatException {
+      shellIcons = const MetaversePluginIconSet.empty();
+    }
     return InstalledMetaversePlugin(manifest: manifest, source: value['source'] as String,
-      installationId: value['installationId'] as String?, codeRevision: value['codeRevision'] as String?, publisherKey: value['publisherKey'] as String?, enabled: value['enabled'] == true,
+      installationId: value['installationId'] as String?, codeRevision: value['codeRevision'] as String?, publisherKey: value['publisherKey'] as String?, shellIcons: shellIcons, enabled: value['enabled'] == true,
       suspendedReason: value['suspended'] as String?, blockedPermissions: Set.unmodifiable({
         for (final p in MetaversePluginPermission.values)
           if (p.manageable && (value['blockedPermissions'] is! List || (value['blockedPermissions'] as List).contains(p.name))) p,
@@ -107,6 +121,10 @@ class InstalledMetaversePlugin {
 
 /// 插件包的两个代码文件。
 typedef MetaversePluginCode = ({String ui, String script});
+typedef MetaversePluginCodeBundle = ({
+  MetaversePluginCode code,
+  MetaversePluginIconSet icons,
+});
 
 /// 第三方插件的本地持久化。
 ///
@@ -174,12 +192,19 @@ class MetaversePluginStore {
         final blocks = item['blockedPermissions'];
         // 缺字段是旧索引；新字段损坏时不得恢复敏感权限。
         final valid = blocks is List && blocks.every((entry) => entry is String);
+        MetaversePluginIconSet shellIcons = const MetaversePluginIconSet.empty();
+        try {
+          shellIcons = MetaversePluginIconSet.parse(item['shellIcons']);
+        } on FormatException {
+          shellIcons = const MetaversePluginIconSet.empty();
+        }
         plugins.add(
           InstalledMetaversePlugin(
             manifest: manifest,
             source: source,
             publisherKey: item['publisherKey'] as String?,
             installationId: item['installationId'] as String?,
+            shellIcons: shellIcons,
             codeRevision: item['codeRevision'] is String
                 ? item['codeRevision'] as String
                 : null,
@@ -273,46 +298,84 @@ class MetaversePluginStore {
     return Directory(p.join((await _rootDirectory()).path, id));
   }
 
-  static String revisionOf(MetaversePluginCode code) => sha256
-      .convert(utf8.encode(jsonEncode({'ui': code.ui, 'script': code.script})))
+  static String revisionOf(
+    MetaversePluginCode code, {
+    MetaversePluginIconSet icons = const MetaversePluginIconSet.empty(),
+  }) => sha256
+      .convert(
+        utf8.encode(
+          jsonEncode({
+            'ui': code.ui,
+            'script': code.script,
+            if (icons.isNotEmpty) 'icons': icons.toJson(),
+          }),
+        ),
+      )
       .toString();
 
-  Future<void> writeCode(String id, MetaversePluginCode code) => _operations.run(id, () async {
+  Future<void> writeCode(
+    String id,
+    MetaversePluginCode code, {
+    MetaversePluginIconSet icons = const MetaversePluginIconSet.empty(),
+  }) => _operations.run(id, () async {
     final dir = await _directory(id);
     await dir.create(recursive: true);
-    final revision = revisionOf(code);
+    final revision = revisionOf(code, icons: icons);
     await _atomicWrite(
       File(p.join(dir.path, 'code-$revision.json')),
-      jsonEncode({'ui': code.ui, 'script': code.script}),
+      jsonEncode({
+        'ui': code.ui,
+        'script': code.script,
+        if (icons.isNotEmpty) 'icons': icons.toJson(),
+      }),
     );
     _stagedCode[id] = revision;
   });
 
-  Future<MetaversePluginCode> readCode(String id) async {
-    final dir = await _directory(id);
-    String? revision;
-    for (final installed in loadIndex()) {
-      if (installed.id == id) revision = installed.codeRevision;
-    }
-    revision ??= _stagedCode[id];
-    if (revision != null) {
-      return readCodeRevision(id, revision);
-    }
-    return (
-      ui: await File(p.join(dir.path, 'ui.rfwtxt')).readAsString(),
-      script: await File(p.join(dir.path, 'main.js')).readAsString(),
-    );
-  }
+  Future<MetaversePluginCode> readCode(String id) async =>
+      (await readCodeBundle(id)).code;
 
-  Future<MetaversePluginCode> readCodeRevision(String id, String revision) async {
+  Future<MetaversePluginCode> readCodeRevision(String id, String revision) async =>
+      (await readCodeBundle(id, revision: revision)).code;
+
+  /// 代码和图标来自同一份已校验的版本文件，旧安装仍可读取分开的代码文件。
+  Future<MetaversePluginCodeBundle> readCodeBundle(String id, {String? revision}) async {
+    final dir = await _directory(id);
+    if (revision == null) {
+      for (final installed in loadIndex()) {
+        if (installed.id == id) {
+          revision = installed.codeRevision;
+          break;
+        }
+      }
+      revision ??= _stagedCode[id];
+    }
+    if (revision == null) {
+      return (
+        code: (
+          ui: await File(p.join(dir.path, 'ui.rfwtxt')).readAsString(),
+          script: await File(p.join(dir.path, 'main.js')).readAsString(),
+        ),
+        icons: const MetaversePluginIconSet.empty(),
+      );
+    }
     if (!RegExp(r'^[a-f0-9]{64}$').hasMatch(revision)) {
       throw const FormatException('插件代码版本无效');
     }
-    final dir = await _directory(id);
-    final decoded = jsonDecode(await File(p.join(dir.path, 'code-$revision.json')).readAsString()) as Map<String, dynamic>;
-    final code = (ui: decoded['ui'] as String, script: decoded['script'] as String);
-    if (revisionOf(code) != revision) throw const FormatException('插件代码摘要不匹配');
-    return code;
+    final decoded =
+        jsonDecode(
+              await File(p.join(dir.path, 'code-$revision.json')).readAsString(),
+            )
+            as Map<String, dynamic>;
+    final code = (
+      ui: decoded['ui'] as String,
+      script: decoded['script'] as String,
+    );
+    final icons = MetaversePluginIconSet.parse(decoded['icons']);
+    if (revisionOf(code, icons: icons) != revision) {
+      throw const FormatException('插件代码摘要不匹配');
+    }
+    return (code: code, icons: icons);
   }
 
   /// 事务在一个同步区间完成，前台与系统后台 isolate 不能覆盖彼此的键。

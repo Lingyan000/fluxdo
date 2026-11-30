@@ -16,6 +16,7 @@ import '../../../../services/log/log_writer.dart';
 import '../../../../services/log/log_policy.dart';
 import '../../../../services/storage/secret_store.dart';
 import '../../plugin/metaverse_plugin_host.dart';
+import '../../plugin/metaverse_plugin_icons.dart';
 import '../../plugin/metaverse_plugin_installer.dart';
 import '../../plugin/metaverse_plugin_manifest.dart';
 import '../../plugin/metaverse_plugin_permission.dart';
@@ -48,10 +49,12 @@ class DevelopmentProject {
     this.ui,
     this.runner,
     this.entry,
+    this.icons,
   );
   final String session, ui, runner, entry;
   final int revision;
   final MetaversePluginManifest manifest;
+  final MetaversePluginIconSet icons;
   static DevelopmentProject parse(Map<String, dynamic> packet) {
     if (packet['protocolVersion'] != 1 ||
         packet['session'] is! String ||
@@ -75,6 +78,7 @@ class DevelopmentProject {
     if (manifest.apiVersion != 2) {
       throw const FormatException('development_requires_api2');
     }
+    final icons = MetaversePluginIconSet.parse(packet['icons']);
     MetaversePluginInstaller.validateUi(manifest, packet['ui'] as String);
     final checked = validatePluginUiContract(
       packet['ui'] as String,
@@ -90,6 +94,7 @@ class DevelopmentProject {
       packet['ui'],
       packet['runner'],
       packet['entry'],
+      icons,
     );
   }
 }
@@ -259,6 +264,9 @@ class DevelopmentSession extends ChangeNotifier {
             project!.manifest,
             packet['ui'] as String,
           );
+          if (packet.containsKey('icons')) {
+            MetaversePluginIconSet.parse(packet['icons']);
+          }
           _enqueue(packet);
         case 'vite':
           if (restartRequired || pendingProject != null) {
@@ -317,7 +325,10 @@ class DevelopmentSession extends ChangeNotifier {
     final packet = _updates.removeAt(0);
     try {
       if (packet['type'] == 'ui') {
-        host!.updateDevelopmentUi(packet['ui'] as String);
+        final nextIcons = packet.containsKey('icons')
+            ? MetaversePluginIconSet.parse(packet['icons'])
+            : null;
+        host!.updateDevelopmentUi(packet['ui'] as String, icons: nextIcons);
         revision = packet['revision'] as int;
         final current = project!;
         project = DevelopmentProject._(
@@ -327,6 +338,7 @@ class DevelopmentSession extends ChangeNotifier {
           packet['ui'] as String,
           current.runner,
           current.entry,
+          nextIcons ?? current.icons,
         );
         connection.send({
           'type': 'status',
@@ -429,6 +441,7 @@ class DevelopmentSession extends ChangeNotifier {
         ui: next.ui,
         script: DevelopmentEngine.bootstrap(next.runner, next.entry),
       ),
+      icons: next.icons,
       active: () =>
           !_closed && generation == _generation && identical(host, created),
       navigate: (context, page, params) =>

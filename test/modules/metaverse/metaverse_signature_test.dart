@@ -15,9 +15,12 @@ void main() {
       final p=await MetaversePluginInstaller(network:network).importBundle(File('test/fixtures/metaverse/${row['path']}.fluxplugin').openRead());
       expect(MetaverseMarketPermissions.parse(row['permissionsSummary']).matches(p.manifest),isTrue);
       expect(row['publisherKeyFingerprint'],p.signature?.fingerprint);
+      final icon = p.icons.resolve(p.manifest.icon)!;
+      expect(row['iconSvg'], icon.svg);
+      expect(row['iconMonochrome'], icon.monochrome);
     }
   });
-  test('首发候选包通过原生签名和安装结构校验',() async {
+  test('市场发行包通过原生签名和安装结构校验',() async {
     final network=MetaversePluginNetwork();addTearDown(network.dispose);
     for(final name in ['ld-store','activity-feed','quick-notes']) {
       final result=await MetaversePluginInstaller(network:network).importBundle(File('test/fixtures/metaverse/release/$name-1.0.0.fluxplugin').openRead());
@@ -35,6 +38,7 @@ void main() {
     final signed = fixture('signed'), rotated = fixture('rotated');
     final original = MetaversePackageSignature.verify(signed)!;
     final next = MetaversePackageSignature.verify(rotated)!;
+    expect(rotated['manifest']['iconsSha256'], isNotEmpty);
     expect(next.fingerprint, isNot(original.fingerprint));
     expect(next.previousFingerprint, original.fingerprint);
     final network = MetaversePluginNetwork();

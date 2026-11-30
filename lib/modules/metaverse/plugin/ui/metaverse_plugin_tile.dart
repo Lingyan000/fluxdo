@@ -1,23 +1,24 @@
 import 'package:common_ui/common_ui.dart';
 import 'package:material_ui/material_ui.dart';
 
-import 'metaverse_widget_library.dart';
+import '../metaverse_plugin_icons.dart';
+import 'metaverse_plugin_icon.dart';
 
 /// 市场、安装选择和管理列表共用插件身份与简介的展示层级。
 class MetaversePluginTile extends StatelessWidget {
   const MetaversePluginTile({
     super.key,
     required this.name,
-    required this.icon,
     required this.metadata,
     required this.onTap,
+    this.iconAsset,
     this.description,
     this.trailing,
     this.status,
   });
 
   final String name;
-  final String? icon;
+  final MetaversePluginIconAsset? iconAsset;
   final String metadata;
   final String? description;
   final Widget? trailing;
@@ -42,7 +43,10 @@ class MetaversePluginTile extends StatelessWidget {
             borderRadius: context.shapes.borderRadius(12),
           ),
         ),
-        child: Icon(metaversePluginIcon(icon), color: context.emphasis.accent),
+        child: MetaversePluginIcon(
+          asset: iconAsset,
+          color: context.emphasis.accent,
+        ),
       ),
       title: Text(name, style: theme.textTheme.titleMedium),
       subtitle: Padding(

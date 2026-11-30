@@ -1,5 +1,6 @@
 import 'package:fluxdo_plugin_runtime/fluxdo_plugin_runtime.dart';
 import '../plugin/metaverse_plugin_manifest.dart';
+import '../plugin/metaverse_plugin_icons.dart';
 import '../plugin/metaverse_plugin_installer.dart';
 import '../plugin/metaverse_manifest_localization.dart';
 import '../plugin/metaverse_plugin_permission.dart';
@@ -116,6 +117,7 @@ class MetaverseMarketEntry {
     required this.apiVersion,
     required this.source,
     this.icon,
+    this.iconAsset,
     this.requiredFeatures = const [],
     this.channel = 'stable',
     this.withdrawn = false,
@@ -140,6 +142,7 @@ class MetaverseMarketEntry {
       sha256,
       changelog;
   final String? icon;
+  final MetaversePluginIconAsset? iconAsset;
   final int apiVersion;
   final List<String> requiredFeatures;
   final List<String> categories, screenshots;
@@ -165,7 +168,16 @@ class MetaverseMarketEntry {
       package.manifest.requiredFeatures.toSet().length == requiredFeatures.toSet().length &&
       package.manifest.requiredFeatures.toSet().containsAll(requiredFeatures) &&
       (permissionsSummary == null || permissionsSummary!.matches(package.manifest)) &&
-      (!publisherPreviewAvailable || publisherKeyFingerprint == package.signature?.fingerprint);
+      (!publisherPreviewAvailable || publisherKeyFingerprint == package.signature?.fingerprint) &&
+      (iconAsset == null || _matchesIcon(package));
+
+  bool _matchesIcon(MetaversePluginPackage package) {
+    final bundled = package.icons.resolve(package.manifest.icon);
+    return (icon == null || icon == package.manifest.icon) &&
+        bundled != null &&
+        bundled.svg == iconAsset!.svg &&
+        bundled.monochrome == iconAsset!.monochrome;
+  }
 
   factory MetaverseMarketEntry.parse(
     Object? value,
@@ -218,6 +230,20 @@ class MetaverseMarketEntry {
     for (final url in screenshots) {
       MetaverseMarketSource.httpsUri(url);
     }
+    final iconSvg = value['iconSvg'];
+    final iconMonochrome = value['iconMonochrome'];
+    if (value.containsKey('iconMonochrome') &&
+        (iconSvg == null || iconMonochrome is! bool)) {
+      throw const FormatException('市场图标 monochrome 字段无效');
+    }
+    final iconAsset = iconSvg == null
+        ? null
+        : iconSvg is String
+            ? MetaversePluginIconAsset.fromSvg(
+                iconSvg,
+                monochrome: iconMonochrome as bool? ?? true,
+              )
+            : throw const FormatException('市场图标 SVG 字段无效');
     return MetaverseMarketEntry(
       id: id,
       name: text('name', max: 100),
@@ -238,6 +264,7 @@ class MetaverseMarketEntry {
       screenshots: screenshots,
       changelog: text('changelog', max: 32768, optional: true),
       icon: value['icon'] is String ? text('icon', max: 64) : null,
+      iconAsset: iconAsset,
       source: source,
       permissionsSummary: value['permissionsSummary'] == null ? null : MetaverseMarketPermissions.parse(value['permissionsSummary']),
       publisherKeyFingerprint: fingerprint as String?,

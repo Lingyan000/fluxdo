@@ -30,6 +30,7 @@ import '../../ldc_payment/ldc_payment_sheet.dart';
 import '../plugin/ui/metaverse_plugin_dialogs.dart';
 import '../plugin/ui/metaverse_confirmation_sheet.dart';
 import '../plugin/runtime/flutter_js_script_engine.dart';
+import '../plugin/metaverse_plugin_icons.dart';
 import '../plugin/ui/metaverse_widget_library.dart';
 import '../plugin/ui/metaverse_plugin_page.dart';
 import '../plugin/metaverse_component_contract.dart';
@@ -185,7 +186,10 @@ class _ComponentPreviewState extends State<MetaverseComponentPreviewPage> {
     _widgets = Runtime()
       ..update(
         metaverseWidgetLibraryName,
-        createMetaverseWidgetLibrary(loadImage: _previewImage),
+        createMetaverseWidgetLibrary(
+          loadImage: _previewImage,
+          icons: _developerPreviewIcons,
+        ),
       )
       ..update(
         metaversePluginLibraryName,
@@ -606,6 +610,43 @@ class _DeveloperGuides extends StatelessWidget {
     );
   }
 }
+
+final _developerPreviewIcons = MetaversePluginIconSet.fromMap({
+  'bookmark': MetaversePluginIconAsset.fromSvg(
+    '<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24">'
+    '<path fill="currentColor" d="M6 19.5V5.616q0-.691.463-1.153T7.616 4h8.769q.69 0 1.152.463T18 5.616V19.5l-6-2.577zm1-1.55l5-2.15l5 2.15V5.616q0-.231-.192-.424T16.384 5H7.616q-.231 0-.424.192T7 5.616z"/>'
+    '</svg>',
+  ),
+  'cloud': MetaversePluginIconAsset.fromSvg(
+    '<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24">'
+    '<path fill="currentColor" d="M6.5 19q-1.871 0-3.185-1.306Q2 16.39 2 14.517q0-1.719 1.175-3.051t2.921-1.431q.337-2.185 2.01-3.61T12 5q2.502 0 4.251 1.749T18 11v1h.616q1.436.046 2.41 1.055T22 15.5q0 1.471-1.014 2.486Q19.97 19 18.5 19zm0-1h12q1.05 0 1.775-.725T21 15.5t-.725-1.775T18.5 13H17v-2q0-2.075-1.463-3.538T12 6T8.463 7.463T7 11h-.5q-1.45 0-2.475 1.025T3 14.5t1.025 2.475T6.5 18"/>'
+    '</svg>',
+  ),
+  'check': MetaversePluginIconAsset.fromSvg(
+    '<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24">'
+    '<path fill="currentColor" d="m9.55 17.654l-5.3-5.3l.714-.714l4.586 4.586l9.486-9.486l.714.714z"/>'
+    '</svg>',
+  ),
+  'favorite': MetaversePluginIconAsset.fromSvg(
+    '<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24">'
+    '<path fill="currentColor" d="m12 20.325l-1.15-1.05q-2.85-2.6-4.7-4.55t-2.925-3.488T1.8 8.375t-.425-2.55q0-2.025 1.388-3.413T6.175 1.025q1.325 0 2.513.575T10.8 3.25q.925-1.075 2.113-1.65t2.512-.575q2.025 0 3.413 1.388T20.225 5.825q0 1.25-.425 2.55t-1.425 2.863t-2.925 3.487t-4.7 4.55zm0-1.35q2.65-2.425 4.4-4.275t2.75-3.275t1.338-2.575t.337-2.025q0-1.575-1.063-2.638T17.125 3.125q-1.075 0-2.063.563T13.45 5.25h-.9q-.625-1-.613-1t-1.6-.962T8.275 3.125q-1.575 0-2.637 1.063T4.575 6.825q0 .925.338 2.025T6.25 11.425t2.75 3.275T12 18.975"/>'
+    '</svg>',
+    filledSvg:
+        '<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24">'
+        '<path fill="currentColor" d="m12 20.325l-1.15-1.05q-2.85-2.6-4.7-4.55t-2.925-3.488T1.8 8.375t-.425-2.55q0-2.025 1.388-3.413T6.175 1.025q1.325 0 2.513.575T10.8 3.25q.925-1.075 2.113-1.65t2.512-.575q2.025 0 3.413 1.388T20.225 5.825q0 1.25-.425 2.55t-1.425 2.863t-2.925 3.487t-4.7 4.55z"/>'
+        '</svg>',
+  ),
+  'extension': MetaversePluginIconAsset.fromSvg(
+    '<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24">'
+    '<path fill="currentColor" d="M8.5 21H5q-.825 0-1.412-.587T3 19v-3.5q1.05 0 1.775-.725T5.5 13t-.725-1.775T3 10.5V7q0-.825.588-1.412T5 5h3.5q0-1.05.725-1.775T11 2.5t1.775.725T13.5 5H17q.825 0 1.413.588T19 7v3.5q1.05 0 1.775.725T21.5 13t-.725 1.775T19 15.5V19q0 .825-.587 1.413T17 21h-3.5q0-1.05-.725-1.775T11 18.5t-1.775.725T8.5 21"/>'
+    '</svg>',
+  ),
+  'chevron_right': MetaversePluginIconAsset.fromSvg(
+    '<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24">'
+    '<path fill="currentColor" d="M12.6 12L8.7 8.1q-.275-.275-.275-.7t.275-.7t.7-.275t.7.275l4.6 4.6q.15.15.213.325t.062.375t-.062.375t-.213.325l-4.6 4.6q-.275.275-.7.275t-.7-.275t-.275-.7t.275-.7z"/>'
+    '</svg>',
+  ),
+});
 
 class _PageChromePreview extends StatefulWidget {
   const _PageChromePreview();

@@ -30,6 +30,7 @@ import 'package:fluxdo/modules/ldc_reward/models/ldc_reward_credentials.dart';
 import 'package:fluxdo/modules/ldc_reward/providers/ldc_reward_provider.dart';
 import 'package:fluxdo/modules/ldc_reward/widgets/ldc_reward_config_tile.dart';
 import 'package:fluxdo/modules/metaverse/plugin/metaverse_plugin_file_service.dart';
+import 'package:fluxdo/modules/metaverse/plugin/metaverse_plugin_icons.dart';
 import 'package:fluxdo/modules/metaverse/plugin/metaverse_plugin_store.dart';
 import 'package:fluxdo/modules/metaverse/plugin/metaverse_plugin_manifest.dart';
 import 'package:fluxdo/modules/metaverse/plugin/metaverse_plugin_permission.dart';
@@ -37,6 +38,7 @@ import 'package:fluxdo/modules/metaverse/plugin/ui/metaverse_plugin_management_p
 import 'package:fluxdo/modules/metaverse/plugin/ui/metaverse_plugin_dialogs.dart';
 import 'package:fluxdo/modules/metaverse/plugin/providers/metaverse_plugin_providers.dart';
 import 'package:fluxdo/modules/metaverse/plugin/ui/metaverse_plugin_page.dart';
+import 'package:fluxdo/modules/metaverse/plugin/ui/metaverse_plugin_icon.dart';
 import 'package:fluxdo/modules/ldc_payment/ldc_payment_sheet.dart';
 import 'package:fluxdo/modules/metaverse/plugin/ui/metaverse_widget_library.dart';
 import 'package:fluxdo/modules/metaverse/plugin/ui/metaverse_confirmation_sheet.dart';
@@ -108,14 +110,23 @@ class _FixtureCodeStore extends MetaversePluginStore {
   final Directory root;
   MetaversePluginCode? written;
   @override
-  Future<void> writeCode(String id, MetaversePluginCode code) async {
-    await super.writeCode(id, code);
+  Future<void> writeCode(
+    String id,
+    MetaversePluginCode code, {
+    MetaversePluginIconSet icons = const MetaversePluginIconSet.empty(),
+  }) async {
+    await super.writeCode(id, code, icons: icons);
     written = code;
   }
 
   @override
-  Future<MetaversePluginCode> readCode(String id) async =>
-      written ?? await super.readCode(id);
+  Future<MetaversePluginCodeBundle> readCodeBundle(String id, {String? revision}) async {
+    final code = written;
+    if (code != null && revision == null) {
+      return (code: code, icons: const MetaversePluginIconSet.empty());
+    }
+    return super.readCodeBundle(id, revision: revision);
+  }
 }
 
 class _EmptyPlugins extends MetaversePluginsController {
@@ -2265,15 +2276,29 @@ fluxdo.on('card.refresh',ctx=>{ctx.setData('stats',[{value:'3',label:'待付款'
       }
     });
   }
-  test('首发插件候选的静态图标均有原生映射', () {
-    final sources = [File('test/fixtures/metaverse/ld-store/ui.rfwtxt').readAsStringSync(),
-      (jsonDecode(File('test/fixtures/metaverse/release/activity-feed-1.0.0.fluxplugin').readAsStringSync()) as Map)['files']['ui.rfwtxt'] as String];
-    for (final source in sources) {
-      for (final match in RegExp(r'(?:icon:|Symbol\(name:)\s*"([a-z_]+)"').allMatches(source)) {
-        expect(metaverseIcons, contains(match[1]), reason: match[0]);
+  final releaseBundles = Directory('test/fixtures/metaverse/release')
+      .listSync()
+      .whereType<File>()
+      .where((file) => file.path.endsWith('.fluxplugin'));
+  for (final file in releaseBundles) {
+    testWidgets('市场发行包图标可渲染 ${file.uri.pathSegments.last}', (tester) async {
+      final package = jsonDecode(file.readAsStringSync()) as Map;
+      final manifest = MetaversePluginManifest.parse(package['manifest']);
+      final icons = MetaversePluginIconSet.parse(package['icons']);
+      final source = package['files']['ui.rfwtxt'] as String;
+      final literalIcons = RegExp(r'(?:\bicon\s*:|\bSymbol\s*\(\s*name\s*:)\s*"([^"]+)"');
+      final names = {
+        ...InstalledMetaversePlugin.shellIconNamesOf(manifest).whereType<String>(),
+        for (final match in literalIcons.allMatches(source)) match[1]!,
+      };
+      for (final name in names) {
+        expect(icons.resolve(name), isNotNull, reason: name);
       }
-    }
-  });
+      await tester.pumpWidget(app(MetaversePluginIcon(icons: icons, name: manifest.icon)));
+      expect(find.byWidgetPredicate((widget) => widget is ScalableImageWidget), findsOneWidget);
+      expect(tester.takeException(), isNull);
+    });
+  }
   for (final fixture in communityFixtures) {
     final locale = fixture['locale'] as String, name = fixture['widget'] as String;
     testWidgets('社区页面四语小屏 $locale/$name', (tester) async {
