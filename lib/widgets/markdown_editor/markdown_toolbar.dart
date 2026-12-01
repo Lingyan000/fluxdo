@@ -1261,6 +1261,7 @@ class MarkdownToolbarState extends State<MarkdownToolbar> {
     if (tool.hasMenu) {
       final theme = Theme.of(context);
       return SwipeDismissiblePopupMenuButton<String>(
+        requestFocus: PlatformUtils.isDesktop,
         icon: IconTheme.merge(
           data: IconThemeData(
             size: 17,

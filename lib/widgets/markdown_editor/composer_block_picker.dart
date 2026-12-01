@@ -319,7 +319,17 @@ class _BlockPickerPopoverState extends State<_BlockPickerPopover>
 class ComposerBlockPicker extends StatefulWidget {
   const ComposerBlockPicker({super.key, required this.controller});
   final ComposerBlockPickerController controller;
-  static const formatIds = {'paragraph', 'h1', 'h2', 'h3', 'h4', 'ul', 'ol'};
+  static const formatIds = {
+    'paragraph',
+    'h1',
+    'h2',
+    'h3',
+    'h4',
+    'h5',
+    'h6',
+    'ul',
+    'ol',
+  };
   @override
   State<ComposerBlockPicker> createState() => _ComposerBlockPickerState();
 }

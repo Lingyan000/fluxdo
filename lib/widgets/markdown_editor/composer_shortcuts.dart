@@ -133,6 +133,8 @@ List<ComposerShortcutSpec> buildComposerShortcutSpecs() {
       (2, LogicalKeyboardKey.digit2),
       (3, LogicalKeyboardKey.digit3),
       (4, LogicalKeyboardKey.digit4),
+      (5, LogicalKeyboardKey.digit5),
+      (6, LogicalKeyboardKey.digit6),
     ])
       ComposerShortcutSpec(
         toolId: 'heading$level',
@@ -140,7 +142,9 @@ List<ComposerShortcutSpec> buildComposerShortcutSpecs() {
           1 => s.toolbar_h1,
           2 => s.toolbar_h2,
           3 => s.toolbar_h3,
-          _ => s.toolbar_h4,
+          4 => s.toolbar_h4,
+          5 => s.toolbar_h5,
+          _ => s.toolbar_h6,
         },
         activator: _primary(key, alt: true),
         sourceAction: (t) => t.applyLinePrefix('${'#' * level} '),

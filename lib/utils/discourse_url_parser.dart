@@ -256,8 +256,16 @@ class DiscourseUrlParser {
 
   static String? parseTag(String url) {
     final match = _tagRegex.firstMatch(url);
-    final encoded = match?.group(1);
-    return encoded == null ? null : Uri.decodeComponent(encoded);
+    final raw = match?.group(1);
+    if (raw == null) return null;
+    // Dart 的 Uri.decodeComponent 遇到未百分号编码的非 ASCII 字符（如裸中文）
+    // 或畸形 % 序列会抛 ArgumentError；仅在含 % 时尝试解码并安全回退。
+    if (!raw.contains('%')) return raw;
+    try {
+      return Uri.decodeComponent(raw);
+    } on ArgumentError {
+      return raw;
+    }
   }
 
   /// 解析标题中的单独 HTTP(S) URL。

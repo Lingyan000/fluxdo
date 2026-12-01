@@ -14,6 +14,85 @@ import 'mention_candidate_list.dart';
 /// 搜索用户的数据源类型
 typedef MentionDataSource = Future<MentionSearchResult> Function(String term);
 
+/// `@` 提及触发匹配结果
+class MentionTriggerMatch {
+  const MentionTriggerMatch({
+    required this.start,
+    required this.query,
+    this.trailingSpace = false,
+  });
+
+  /// `@` 在文本中的起始偏移
+  final int start;
+
+  /// `@` 后的查询词（不含 `@`）
+  final String query;
+
+  /// 查询词是否以单个空格结尾（用于支持含空格昵称搜索）
+  final bool trailingSpace;
+}
+
+/// 允许紧邻在 `@` 之前的前置边界字符（空白、英文/中文开括号及常见分隔标点）
+final RegExp _mentionAllowedPrecedingRe = RegExp(
+  r'[\s(\[{+（【「『《，。、；：！？,;:!?]',
+);
+
+/// `@` 查询词最大扫描长度
+const int _maxMentionQueryLength = 40;
+
+/// 从光标前文本匹配 `@` 提及触发片段（对齐 Discourse `d-autocomplete` 规则）：
+/// - 支持任意 Unicode 字符（用户名、中文昵称等），不局限于 ASCII；
+/// - 校验 `@` 前置边界，避免邮箱（如 `a@b.com`）误触发；
+/// - 当 [allowSingleSpace] 为 `true` 时允许查询词包含最多 1 个普通空格（用于搜索
+///   含空格昵称如 `John Doe`），遇连续空格、换行、制表符或内联原子占位符退出。
+MentionTriggerMatch? matchMentionTrigger(
+  String textBeforeCursor, {
+  bool allowSingleSpace = false,
+}) {
+  if (textBeforeCursor.isEmpty) return null;
+
+  var spaceCount = 0;
+  final minScan = textBeforeCursor.length > _maxMentionQueryLength + 1
+      ? textBeforeCursor.length - _maxMentionQueryLength - 1
+      : 0;
+
+  for (var i = textBeforeCursor.length - 1; i >= minScan; i--) {
+    final codeUnit = textBeforeCursor.codeUnitAt(i);
+    // 换行、回车、制表符、行内原子占位符立即终止扫描
+    if (codeUnit == 0x0A ||
+        codeUnit == 0x0D ||
+        codeUnit == 0x09 ||
+        codeUnit == 0xFFFC) {
+      return null;
+    }
+
+    if (codeUnit == 0x20) {
+      if (!allowSingleSpace) return null;
+      spaceCount++;
+      if (spaceCount > 1) return null;
+      continue;
+    }
+
+    if (codeUnit == 0x40 /* @ */) {
+      if (i > 0) {
+        final prevChar = textBeforeCursor[i - 1];
+        if (!_mentionAllowedPrecedingRe.hasMatch(prevChar)) {
+          return null;
+        }
+      }
+      final query = textBeforeCursor.substring(i + 1);
+      // `@ ` 紧跟空格不触发
+      if (query.startsWith(' ')) return null;
+      return MentionTriggerMatch(
+        start: i,
+        query: query,
+        trailingSpace: query.endsWith(' '),
+      );
+    }
+  }
+  return null;
+}
+
 /// 用户提及自动补全组件
 ///
 /// 监听文本输入中的 @ 符号触发自动补全搜索
@@ -65,6 +144,9 @@ class _MentionAutocompleteState extends State<MentionAutocomplete> {
   // @ 触发的起始位置
   int? _mentionStartIndex;
 
+  // 已触发 @ 会话并刚敲下单个空格时保留的 @ 位置（用于继续输入含空格的昵称）
+  int? _pendingSpaceStart;
+
   // 记录上次的文本，用于判断是否真的有变化
   String _lastText = '';
 
@@ -95,8 +177,9 @@ class _MentionAutocompleteState extends State<MentionAutocomplete> {
     final selection = widget.controller.selection;
 
     // 1. 检查光标位置 (即使文本没变，光标移出范围也应关闭)
-    if (_overlayEntry != null && _mentionStartIndex != null) {
-      if (!selection.isValid || selection.baseOffset <= _mentionStartIndex!) {
+    final activeStart = _mentionStartIndex ?? _pendingSpaceStart;
+    if (activeStart != null) {
+      if (!selection.isValid || selection.baseOffset <= activeStart) {
         _removeOverlay();
         return;
       }
@@ -119,29 +202,40 @@ class _MentionAutocompleteState extends State<MentionAutocomplete> {
       return;
     }
 
-    // 查找光标前的 @ 符号
+    // 查找光标前的 @ 符号（支持昵称 Unicode 与会话内单个空格）
     final textBeforeCursor = text.substring(0, cursorPos);
-
-    // 使用正则匹配 @用户名 模式（@ 后面跟字母数字下划线）
-    final match = RegExp(r'@([\w_-]*)$').firstMatch(textBeforeCursor);
+    final allowSingleSpace =
+        _mentionStartIndex != null || _pendingSpaceStart != null;
+    final match = matchMentionTrigger(
+      textBeforeCursor,
+      allowSingleSpace: allowSingleSpace,
+    );
 
     if (match == null) {
       _removeOverlay();
       return;
     }
 
-    // 检查 @ 前面是否是合法的边界（空格、换行或开头）
-    final atIndex = match.start;
-    if (atIndex > 0) {
-      final charBefore = textBeforeCursor[atIndex - 1];
-      if (!RegExp(r'[\s\n]').hasMatch(charBefore)) {
+    final sameSession =
+        match.start == _mentionStartIndex || match.start == _pendingSpaceStart;
+    if (match.trailingSpace) {
+      if (sameSession) {
+        // 敲下单个空格时先收起弹窗，保留 @ 起点以待继续输入含空格昵称
+        _hideOverlayKeepingPendingSpace(match.start);
+      } else {
         _removeOverlay();
-        return;
       }
+      return;
     }
 
-    _mentionStartIndex = atIndex;
-    final searchTerm = match.group(1) ?? '';
+    if (match.query.contains(' ') && !sameSession) {
+      _removeOverlay();
+      return;
+    }
+
+    _mentionStartIndex = match.start;
+    _pendingSpaceStart = null;
+    final searchTerm = match.query;
     _currentSearchTerm = searchTerm;
 
     // 防抖搜索（空字符串也会触发请求，与官方行为一致）
@@ -159,7 +253,9 @@ class _MentionAutocompleteState extends State<MentionAutocomplete> {
 
     try {
       final result = await widget.dataSource(term);
-      if (!mounted) return;
+      if (!mounted || _mentionStartIndex == null || _currentSearchTerm != term) {
+        return;
+      }
 
       setState(() {
         _results = result.items;
@@ -169,7 +265,9 @@ class _MentionAutocompleteState extends State<MentionAutocomplete> {
 
       _updateOverlay();
     } catch (e) {
-      if (!mounted) return;
+      if (!mounted || _mentionStartIndex == null || _currentSearchTerm != term) {
+        return;
+      }
       setState(() {
         _results = [];
         _isLoading = false;
@@ -189,6 +287,19 @@ class _MentionAutocompleteState extends State<MentionAutocomplete> {
     _overlayEntry?.markNeedsBuild();
   }
 
+  void _hideOverlayKeepingPendingSpace(int atIndex) {
+    _debounceTimer?.cancel();
+    final hadOverlay = _overlayEntry != null;
+    _overlayEntry?.remove();
+    _overlayEntry?.dispose();
+    _overlayEntry = null;
+    _results = [];
+    _mentionStartIndex = null;
+    _pendingSpaceStart = atIndex;
+    _currentSearchTerm = '';
+    if (hadOverlay) setState(() {});
+  }
+
   void _removeOverlay({bool rebuild = true}) {
     _debounceTimer?.cancel();
     final hadOverlay = _overlayEntry != null;
@@ -197,6 +308,7 @@ class _MentionAutocompleteState extends State<MentionAutocomplete> {
     _overlayEntry = null;
     _results = [];
     _mentionStartIndex = null;
+    _pendingSpaceStart = null;
     _currentSearchTerm = '';
     if (hadOverlay && rebuild) setState(() {});
   }

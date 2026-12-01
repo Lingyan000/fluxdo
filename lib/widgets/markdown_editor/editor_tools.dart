@@ -87,6 +87,7 @@ final List<EditorTool> editorTools = [
       PopupMenuItem(value: '3', child: Text(s.toolbar_h3)),
       PopupMenuItem(value: '4', child: Text(s.toolbar_h4)),
       PopupMenuItem(value: '5', child: Text(s.toolbar_h5)),
+      PopupMenuItem(value: '6', child: Text(s.toolbar_h6)),
     ],
     onMenuSelected: (t, value) =>
         t.applyLinePrefix('${'#' * int.parse(value)} '),
