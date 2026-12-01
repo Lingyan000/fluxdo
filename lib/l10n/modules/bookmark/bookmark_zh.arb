@@ -51,6 +51,131 @@
   },
   "bookmarks_syncUpToDate": "书签已是最新",
   "bookmarks_syncFailed": "同步失败，请稍后重试",
+  "cloudBookmark_tabOfficial": "论坛书签",
+  "cloudBookmark_tabCloud": "云端书签",
+  "cloudBookmark_notionName": "Notion",
+  "cloudBookmark_feishuName": "飞书",
+  "cloudBookmark_feishuTitle": "飞书云端书签",
+  "cloudBookmark_feishuSubtitle": "多维表格管理分类与多标签，按需备份帖子正文到飞书云文档",
+  "cloudBookmark_notionSubtitle": "Notion 数据库管理分类与多标签，按需备份帖子正文到页面",
+  "cloudBookmark_quickSetup": "快速接入",
+  "cloudBookmark_manualSetup": "手动填写",
+  "cloudBookmark_pasteUrlOrId": "支持粘贴完整网页链接或 ID",
+  "cloudBookmark_scanResources": "自动扫描已授权页面与数据库",
+  "cloudBookmark_scanEmpty": "未发现已授权的页面或数据库。请先在 Notion 中打开任意页面，点右上角 ··· → Connections 添加刚创建的 Integration，然后点重试。",
+  "cloudBookmark_selectExistingDb": "已有数据库（点击直接绑定）",
+  "cloudBookmark_selectParentPage": "选择父页面一键创建书签库",
+  "cloudBookmark_pasteFromClipboard": "从剪贴板识别 Token",
+  "cloudBookmark_clipboardNoToken": "剪贴板中未检测到 Notion Token（ntn_ 或 secret_ 开头）",
+  "cloudBookmark_syncContentOnBookmark": "收藏时同时备份正文",
+  "cloudBookmark_syncContentOnBookmarkDesc": "关闭后仅保存书签分类与链接，正文可在需要时单条手动备份",
+  "cloudBookmark_followOfficialBookmark": "论坛收藏时跟随保存",
+  "cloudBookmark_followOfficialBookmarkDesc": "开启后，在帖子中点击论坛收藏时会顺手单向写入云端库（不做双向对账）",
+  "cloudBookmark_readyToMigrateTitle": "Notion 已就绪",
+  "cloudBookmark_readyToMigrateDesc": "现在可以直接把本地收藏双向同步到 Notion 数据库，并在导出文章时一键同步正文。",
+  "cloudBookmark_goMigrate": "挑选迁移论坛书签",
+  "cloudBookmark_bannerTitle": "书签管理升级：支持 Notion / 飞书云端书签库",
+  "cloudBookmark_bannerDesc": "为降低论坛风控与请求压力，论坛书签已切换为轻量在线分页。接入 Notion 或飞书即可使用多分类、多标签、备注与高级过滤，并分批迁入旧书签。",
+  "cloudBookmark_bannerNotionUpgradeDesc": "检测到你已连接 Notion，升级书签库字段后即可在书签页内使用分类、多标签、高级过滤，并分批导入论坛书签。",
+  "cloudBookmark_bannerActionSetup": "去接入并迁移",
+  "cloudBookmark_bannerActionUpgrade": "去升级并迁移",
+  "cloudBookmark_bannerDismiss": "不再提示",
+  "cloudBookmark_filterAll": "全部",
+  "cloudBookmark_filterUnsetCategory": "未分类",
+  "cloudBookmark_filterTitle": "高级筛选",
+  "cloudBookmark_filterReset": "重置筛选",
+  "cloudBookmark_filterCategory": "我的分类",
+  "cloudBookmark_filterTags": "我的标签",
+  "cloudBookmark_filterTagsMatchAll": "同时包含所有已选标签",
+  "cloudBookmark_filterSiteCategory": "原站分类",
+  "cloudBookmark_filterSiteTag": "原站标签",
+  "cloudBookmark_filterContentState": "正文备份状态",
+  "cloudBookmark_filterContentAll": "全部",
+  "cloudBookmark_filterContentSynced": "已存正文",
+  "cloudBookmark_filterContentUnsynced": "未存正文",
+  "cloudBookmark_filterSort": "排序方式",
+  "cloudBookmark_sortBookmarkedAt": "按收藏时间",
+  "cloudBookmark_sortUpdatedAt": "按最近更新",
+  "cloudBookmark_searchLocalHint": "搜索标题、备注、作者或标签...",
+  "cloudBookmark_badgeContentSynced": "已存正文",
+  "cloudBookmark_badgeMetadataOnly": "仅链接",
+  "cloudBookmark_saveToCloud": "收入本地收藏",
+  "cloudBookmark_editCloudBookmark": "编辑收藏",
+  "cloudBookmark_categoryLabel": "我的分类",
+  "cloudBookmark_categoryHint": "输入或选择分类名称",
+  "cloudBookmark_tagsLabel": "我的标签",
+  "cloudBookmark_tagsHint": "输入标签按回车或点 + 添加",
+  "cloudBookmark_noteLabel": "备注",
+  "cloudBookmark_noteHint": "记录为什么收藏或后续用途...",
+  "cloudBookmark_alsoSyncContent": "同时离线保存当前正文",
+  "cloudBookmark_saved": "已保存到本地收藏",
+  "cloudBookmark_deleted": "已从本地收藏移除",
+  "cloudBookmark_backupContent": "备份正文",
+  "cloudBookmark_backupCurrentContent": "顺手备份当前正文到云端库",
+  "cloudBookmark_openDoc": "打开云端文档",
+  "cloudBookmark_contentBackupSuccess": "正文已备份到云端文档",
+  "cloudBookmark_contentBackupFailed": "正文备份失败：{error}",
+  "@cloudBookmark_contentBackupFailed": {
+    "placeholders": {
+      "error": {
+        "type": "String"
+      }
+    }
+  },
+  "cloudBookmark_empty": "云端书签库暂无条目",
+  "cloudBookmark_emptyFiltered": "没有符合当前筛选条件的书签",
+  "cloudBookmark_migrateTitle": "从论坛书签迁移",
+  "cloudBookmark_migrateSafetyNote": "仅导入书签信息与原分类，不会批量抓取帖子正文（避免触发风控），且不会删除论坛原书签。",
+  "cloudBookmark_migrateAlreadyImported": "已迁入",
+  "cloudBookmark_migrateSelectPage": "全选当前页",
+  "cloudBookmark_migrateOverrideCategory": "统一指定分类（留空则沿用原书签名）",
+  "cloudBookmark_migrateExtraTag": "统一追加标签（可选）",
+  "cloudBookmark_migrateStart": "导入选中 ({count})",
+  "@cloudBookmark_migrateStart": {
+    "placeholders": {
+      "count": {
+        "type": "int"
+      }
+    }
+  },
+  "cloudBookmark_migrateResult": "导入完成：成功 {imported} 条，跳过已有 {skipped} 条，失败 {failed} 条",
+  "@cloudBookmark_migrateResult": {
+    "placeholders": {
+      "imported": {
+        "type": "int"
+      },
+      "skipped": {
+        "type": "int"
+      },
+      "failed": {
+        "type": "int"
+      }
+    }
+  },
+  "cloudBookmark_feishuStep1Title": "第 1 步：一键创建个人应用",
+  "cloudBookmark_feishuStep1Desc": "点击下方按钮在飞书确认创建个人免审应用，App 会自动取回凭据，无需手动填写密钥。",
+  "cloudBookmark_feishuStep2Title": "第 2 步：授权读写多维表格与云文档",
+  "cloudBookmark_feishuStep2Desc": "打开飞书设备授权页同意权限，完成后自动获取长期刷新令牌。",
+  "cloudBookmark_feishuStep3Title": "第 3 步：创建或绑定多维表格",
+  "cloudBookmark_feishuStep3Desc": "一键在你的个人云空间创建「FluxDO 书签」多维表格，或粘贴已有表格链接绑定。",
+  "cloudBookmark_feishuStartCreateApp": "一键创建个人应用",
+  "cloudBookmark_feishuStartAuthorize": "发起飞书授权登录",
+  "cloudBookmark_feishuCreateBitable": "一键创建飞书书签表",
+  "cloudBookmark_feishuBindBitable": "绑定已有表格链接",
+  "cloudBookmark_feishuWaitingConfirm": "等待你在飞书页面点击确认…",
+  "cloudBookmark_feishuOpenVerifyLink": "打开确认链接",
+  "cloudBookmark_feishuCopyVerifyLink": "复制链接",
+  "cloudBookmark_feishuNoRefreshTokenWarn": "本次授权未下发 refresh_token，登录态约 2 小时后失效。若为手动配置的旧应用，请在飞书开放平台安全设置中开启「刷新 user_access_token」并发布版本。",
+  "cloudBookmark_feishuDisconnected": "已断开飞书连接",
+  "cloudBookmark_feishuConnected": "已连接飞书：{name}",
+  "@cloudBookmark_feishuConnected": {
+    "placeholders": {
+      "name": {
+        "type": "String"
+      }
+    }
+  },
+  "cloudBookmark_chooseBackend": "选择云端书签库",
   "readLater_title": "稍后阅读",
   "readLater_continueReading": "继续阅读",
   "readLater_readAt": "读到 #{postNumber}",
@@ -68,5 +193,205 @@
         "type": "String"
       }
     }
-  }
+  },
+  "cloudBookmark_settingsSubtitle": "将书签与自定义分类、标签、正文备份保存在你自己的 Notion 或飞书空间，独立于论坛原书签、零第三方中转。",
+  "cloudBookmark_defaultBackend": "默认云端后端",
+  "cloudBookmark_servicesSection": "云端服务",
+  "cloudBookmark_statusConnected": "已连接",
+  "cloudBookmark_statusNotConfigured": "未配置",
+  "cloudBookmark_migrateBatchOptions": "批量分类与标签选项",
+  "cloudBookmark_migrateLoadMore": "加载更多论坛书签",
+  "cloudBookmark_migrateProgress": "正在导入 ({done}/{total})…",
+  "@cloudBookmark_migrateProgress": {
+    "placeholders": {
+      "done": {
+        "type": "int"
+      },
+      "total": {
+        "type": "int"
+      }
+    }
+  },
+  "bookmarkSync_settingsTitle": "书签与同步",
+  "bookmarkSync_settingsSubtitle": "本地收藏开箱即用，支持分类、多标签、备注与离线正文；可按需配置 WebDAV 或 Notion 同步，也可随时导出为 JSON / Markdown。",
+  "bookmarkSync_localTab": "本地收藏",
+  "bookmarkSync_localCountTitle": "本地收藏（{count} 条）",
+  "@bookmarkSync_localCountTitle": {
+    "placeholders": {
+      "count": {
+        "type": "int"
+      }
+    }
+  },
+  "bookmarkSync_localEmpty": "本地收藏暂无条目",
+  "bookmarkSync_localEmptyDesc": "在帖子「导出」菜单中可随时收入本地收藏，或直接从论坛书签挑选导入",
+  "bookmarkSync_behaviorSection": "收藏行为",
+  "bookmarkSync_autoCollectTitle": "收藏论坛书签时自动收入本地收藏",
+  "bookmarkSync_autoCollectDesc": "在帖子中点击论坛书签时，静默同步一份到本地收藏（默认关闭）",
+  "bookmarkSync_syncSection": "可选云端同步",
+  "bookmarkSync_dataSection": "数据导出与导入",
+  "bookmarkSync_syncNow": "立即同步",
+  "bookmarkSync_syncWithLocal": "与本地收藏双向同步",
+  "bookmarkSync_importFromForum": "从论坛书签导入",
+  "bookmarkSync_importFromForumDesc": "按页挑选导入元信息与原分类，不抓正文、不删原书签",
+  "bookmarkSync_exportJson": "导出为 JSON 备份",
+  "bookmarkSync_exportJsonDesc": "完整保存分类、标签与备注，可用于跨设备恢复",
+  "bookmarkSync_exportMarkdown": "导出为 Markdown 清单",
+  "bookmarkSync_exportMarkdownDesc": "按分类分组生成 .md 目录，方便阅读或归档",
+  "bookmarkSync_importJson": "从 JSON 备份导入",
+  "bookmarkSync_importJsonDesc": "选择备份文件并与当前本地收藏智能合并",
+  "bookmarkSync_exportEmpty": "当前还没有可导出的本地收藏",
+  "bookmarkSync_importJsonSuccess": "已导入 {imported} 条，合并后共 {total} 条收藏",
+  "@bookmarkSync_importJsonSuccess": {
+    "placeholders": {
+      "imported": {
+        "type": "int"
+      },
+      "total": {
+        "type": "int"
+      }
+    }
+  },
+  "bookmarkSync_importJsonFailed": "导入失败：{error}",
+  "@bookmarkSync_importJsonFailed": {
+    "placeholders": {
+      "error": {
+        "type": "String"
+      }
+    }
+  },
+  "bookmarkSync_saveToLocal": "收入本地收藏",
+  "bookmarkSync_saveToLocalDesc": "0 配置即用，可设分类、多标签、备注并离线保存正文",
+  "bookmarkSync_alreadyInLocal": "已在本地收藏（点击编辑或更新正文）",
+  "bookmarkSync_savedWithOfflineArticle": "已收入本地收藏并保存离线正文",
+  "bookmarkSync_offlineArticleSaved": "离线正文已保存",
+  "bookmarkSync_offlineArticleMissing": "本地离线正文文件不存在，请重新保存",
+  "bookmarkSync_viewOfflineArticle": "查看离线正文",
+  "bookmarkSync_saveOfflineArticle": "离线保存正文",
+  "bookmarkSync_updateOfflineArticle": "更新离线正文",
+  "bookmarkSync_badgeOffline": "已离线",
+  "bookmarkSync_pushToNotion": "同步正文到 Notion",
+  "bookmarkSync_updateNotionContent": "更新正文到 Notion",
+  "bookmarkSync_openInNotion": "在 Notion 打开",
+  "bookmarkSync_notionSyncSuccess": "Notion 同步完成：拉取 {pulled} 条、推送 {pushed} 条，当前共 {total} 条",
+  "@bookmarkSync_notionSyncSuccess": {
+    "placeholders": {
+      "pulled": {
+        "type": "int"
+      },
+      "pushed": {
+        "type": "int"
+      },
+      "total": {
+        "type": "int"
+      }
+    }
+  },
+  "bookmarkSync_webdavTitle": "WebDAV 同步",
+  "bookmarkSync_webdavSubtitle": "支持坚果云、Nextcloud、Alist 等标准 WebDAV 服务",
+  "bookmarkSync_webdavIntro": "同步书签索引（bookmarks.json）及离线正文（articles/*.md）到你的 WebDAV 目录，跨设备按最新修改自动合并。",
+  "bookmarkSync_webdavUrlLabel": "服务器地址",
+  "bookmarkSync_webdavUserLabel": "用户名",
+  "bookmarkSync_webdavPasswordLabel": "密码 / 应用专用密码",
+  "bookmarkSync_webdavPasswordHint": "坚果云请在网页端「安全选项 → 第三方应用管理」生成应用密码",
+  "bookmarkSync_webdavPathLabel": "远程目录",
+  "bookmarkSync_webdavSyncArticles": "同时同步离线正文（articles/*.md）",
+  "bookmarkSync_webdavSyncArticlesDesc": "关闭后仅同步 bookmarks.json 索引文件",
+  "bookmarkSync_webdavTestAndSave": "测试并保存",
+  "bookmarkSync_webdavFieldsRequired": "请填写服务器地址、用户名和密码",
+  "bookmarkSync_webdavTestOk": "WebDAV 连接成功并已保存",
+  "bookmarkSync_webdavTestFailed": "连接失败：{error}",
+  "@bookmarkSync_webdavTestFailed": {
+    "placeholders": {
+      "error": {
+        "type": "String"
+      }
+    }
+  },
+  "bookmarkSync_webdavSyncSuccess": "WebDAV 同步完成（共 {total} 条，上传正文 {uploaded} 篇，下载正文 {downloaded} 篇）",
+  "@bookmarkSync_webdavSyncSuccess": {
+    "placeholders": {
+      "total": {
+        "type": "int"
+      },
+      "uploaded": {
+        "type": "int"
+      },
+      "downloaded": {
+        "type": "int"
+      }
+    }
+  },
+  "bookmarkSync_webdavSyncFailed": "WebDAV 同步失败：{error}",
+  "@bookmarkSync_webdavSyncFailed": {
+    "placeholders": {
+      "error": {
+        "type": "String"
+      }
+    }
+  },
+  "bookmarkSync_webdavClearButton": "清除配置",
+  "bookmarkSync_webdavClearTitle": "清除 WebDAV 配置",
+  "bookmarkSync_webdavClearConfirm": "将移除本机的 WebDAV 账号与密码，不会删除本地收藏或远程文件。",
+  "bookmarkSync_webdavCleared": "已清除 WebDAV 配置",
+  "bookmarks_loadAll": "加载全部",
+  "bookmarks_loadingAllProgress": "已加载 {count}",
+  "@bookmarks_loadingAllProgress": {
+    "placeholders": {
+      "count": {
+        "type": "int"
+      }
+    }
+  },
+  "cloudBookmark_migrateAllButton": "一键导入全部论坛书签",
+  "cloudBookmark_migrateAllShort": "导入全部",
+  "cloudBookmark_migrateAllRunning": "正在导入全部书签…",
+  "cloudBookmark_migrateAllProgress": "正在同步第 {page} 页 · 已读取 {loaded} 条 · 新增 {imported} 条",
+  "@cloudBookmark_migrateAllProgress": {
+    "placeholders": {
+      "page": {
+        "type": "int"
+      },
+      "loaded": {
+        "type": "int"
+      },
+      "imported": {
+        "type": "int"
+      }
+    }
+  },
+  "cloudBookmark_migrateStopped": "已停止导入（本次已新增 {imported} 条，跳过 {skipped} 条）",
+  "@cloudBookmark_migrateStopped": {
+    "placeholders": {
+      "imported": {
+        "type": "int"
+      },
+      "skipped": {
+        "type": "int"
+      }
+    }
+  },
+  "bookmarkSync_syncing": "正在同步收藏…",
+  "bookmarkSync_syncProgress": "正在同步收藏（{done}/{total}）",
+  "@bookmarkSync_syncProgress": {
+    "placeholders": {
+      "done": {
+        "type": "int"
+      },
+      "total": {
+        "type": "int"
+      }
+    }
+  },
+  "bookmarks_pin": "置顶",
+  "bookmarks_unpin": "取消置顶",
+  "bookmarks_pinned": "已置顶",
+  "bookmarks_unpinned": "已取消置顶",
+  "bookmarks_sortDefault": "默认排序",
+  "bookmarks_sortOldest": "最早收藏",
+  "bookmarks_sortLastActive": "最近活跃",
+  "bookmarks_sortTitle": "按标题",
+  "cloudBookmark_sortNewest": "最新收藏",
+  "cloudBookmark_sortBookmarkedAtAsc": "最早收藏",
+  "cloudBookmark_sortFrequentlyOpened": "最近常看"
 }

@@ -9,222 +9,14 @@ import '../models/web_bookmark.dart';
 import '../models/web_history_item.dart';
 import '../providers/web_bookmark_provider.dart';
 import '../providers/web_history_provider.dart';
-import '../services/browser_navigation.dart';
 import '../utils/time_utils.dart';
 import '../l10n/s.dart';
 import '../utils/dialog_utils.dart';
 
-import 'package:m3e_ui/m3e_ui.dart';
-
-import 'webview_page.dart';
-import 'download_list_page.dart';
 import '../theme/app_colors.dart';
 
-// ---------------------------------------------------------------------------
-// 内置浏览器主页 — 地址栏 + 功能入口
-// ---------------------------------------------------------------------------
-
-class MyBrowserPage extends ConsumerWidget {
-  const MyBrowserPage({super.key});
-
-  @override
-  Widget build(BuildContext context, WidgetRef ref) {
-    final bookmarkCount = ref.watch(
-      webBookmarkProvider.select((list) => list.length),
-    );
-
-    return Scaffold(
-      appBar: AppBar(title: Text(context.l10n.myBrowser_title)),
-      body: ListView(
-        padding: const EdgeInsets.all(16),
-        children: [
-          // 地址栏
-          _AddressBar(onSubmit: (url) => _openUrl(context, url)),
-          const SizedBox(height: 24),
-          // 功能入口
-          SegmentedCardGroup(
-            children: [
-              _EntryTile(
-                icon: Symbols.star_rounded,
-                iconColor: context.appColors.amber,
-                title: context.l10n.myBrowser_bookmarks,
-                subtitle: context.l10n.myBrowser_bookmarkCount(bookmarkCount),
-                onTap: () => Navigator.push(
-                  context,
-                  InteractionPageRoute(builder: (_) => const _BookmarkListPage()),
-                ),
-              ),
-              _EntryTile(
-                icon: Symbols.history_rounded,
-                iconColor: context.appColors.purple,
-                title: context.l10n.myBrowser_history,
-                subtitle: context.l10n.myBrowser_historyDesc,
-                onTap: () => Navigator.push(
-                  context,
-                  InteractionPageRoute(builder: (_) => const _WebHistoryPage()),
-                ),
-              ),
-              _EntryTile(
-                icon: Symbols.download_rounded,
-                iconColor: context.appColors.teal,
-                title: context.l10n.myBrowser_downloads,
-                subtitle: context.l10n.myBrowser_downloadsDesc,
-                onTap: () => Navigator.push(
-                  context,
-                  InteractionPageRoute(builder: (_) => const DownloadListPage()),
-                ),
-              ),
-            ],
-          ),
-        ],
-      ),
-    );
-  }
-
-  void _openUrl(BuildContext context, String input) {
-    final engine = ProviderScope.containerOf(
-      context,
-      listen: false,
-    ).read(browserSearchEngineProvider);
-    final target = BrowserNavigationTarget.parse(input, engine);
-    if (target != null) WebViewPage.open(context, target.uri.toString());
-  }
-}
-
-/// 地址输入栏
-class _AddressBar extends StatefulWidget {
-  final ValueChanged<String> onSubmit;
-
-  const _AddressBar({required this.onSubmit});
-
-  @override
-  State<_AddressBar> createState() => _AddressBarState();
-}
-
-class _AddressBarState extends State<_AddressBar> {
-  final _controller = TextEditingController();
-
-  @override
-  void dispose() {
-    _controller.dispose();
-    super.dispose();
-  }
-
-  @override
-  Widget build(BuildContext context) {
-    final theme = Theme.of(context);
-
-    return TextField(
-      controller: _controller,
-      keyboardType: TextInputType.text,
-      textInputAction: TextInputAction.go,
-      decoration: InputDecoration(
-        hintText: context.l10n.webview_addressHint,
-        prefixIcon: const Icon(Symbols.language_rounded),
-        suffixIcon: IconButton(
-          icon: const Icon(Symbols.arrow_forward_rounded),
-          onPressed: () => _submit(),
-        ),
-        filled: true,
-        fillColor: theme.colorScheme.surfaceContainerHighest.withValues(
-          alpha: 0.5,
-        ),
-        border: OutlineInputBorder(
-          borderRadius: context.shapes.borderRadius(28),
-          borderSide: BorderSide.none,
-        ),
-        contentPadding: const EdgeInsets.symmetric(
-          horizontal: 20,
-          vertical: 14,
-        ),
-      ),
-      onSubmitted: (_) => _submit(),
-    );
-  }
-
-  void _submit() {
-    final text = _controller.text.trim();
-    if (text.isEmpty) return;
-    widget.onSubmit(text);
-  }
-}
-
-/// 功能入口行
-class _EntryTile extends StatelessWidget {
-  final IconData icon;
-  final Color iconColor;
-  final String title;
-  final String subtitle;
-  final VoidCallback onTap;
-
-  const _EntryTile({
-    required this.icon,
-    required this.iconColor,
-    required this.title,
-    required this.subtitle,
-    required this.onTap,
-  });
-
-  @override
-  Widget build(BuildContext context) {
-    final theme = Theme.of(context);
-
-    return InkWell(
-      onTap: onTap,
-      child: Padding(
-        padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 16),
-        child: Row(
-          children: [
-            Container(
-              padding: const EdgeInsets.all(8),
-              decoration: ShapeDecoration(
-                color: iconColor.withValues(alpha: 0.1),
-                shape: RoundedSuperellipseBorder(
-                  borderRadius: context.shapes.borderRadius(10),
-                ),
-              ),
-              child: Icon(icon, color: iconColor, size: 20),
-            ),
-            const SizedBox(width: 16),
-            Expanded(
-              child: Column(
-                crossAxisAlignment: CrossAxisAlignment.start,
-                children: [
-                  Text(
-                    title,
-                    style: theme.textTheme.bodyMedium?.copyWith(
-                      fontSize: 15,
-                      fontWeight: FontWeight.w500,
-                    ),
-                  ),
-                  const SizedBox(height: 2),
-                  Text(
-                    subtitle,
-                    style: theme.textTheme.bodySmall?.copyWith(
-                      color: theme.colorScheme.onSurfaceVariant,
-                    ),
-                  ),
-                ],
-              ),
-            ),
-            Icon(
-              Symbols.chevron_right_rounded,
-              color: theme.colorScheme.outline.withValues(alpha: 0.4),
-              size: 20,
-            ),
-          ],
-        ),
-      ),
-    );
-  }
-}
-
-// ---------------------------------------------------------------------------
-// 收藏列表页（二级页面）
-// ---------------------------------------------------------------------------
-
-class _BookmarkListPage extends ConsumerWidget {
-  const _BookmarkListPage();
+class WebBookmarkListPage extends ConsumerWidget {
+  const WebBookmarkListPage({super.key});
 
   @override
   Widget build(BuildContext context, WidgetRef ref) {
@@ -292,11 +84,7 @@ class _BookmarkListPage extends ConsumerWidget {
                       ],
                       child: _BookmarkCard(
                         item: item,
-                        onTap: () => WebViewPage.open(
-                          context,
-                          item.url,
-                          title: item.title,
-                        ),
+                        onTap: () => Navigator.of(context).pop(item.url),
                       ),
                     ),
                   );
@@ -435,8 +223,8 @@ class _BookmarkListPage extends ConsumerWidget {
 // 浏览历史页（二级页面）
 // ---------------------------------------------------------------------------
 
-class _WebHistoryPage extends ConsumerWidget {
-  const _WebHistoryPage();
+class WebHistoryPage extends ConsumerWidget {
+  const WebHistoryPage({super.key});
 
   @override
   Widget build(BuildContext context, WidgetRef ref) {
@@ -503,11 +291,7 @@ class _WebHistoryPage extends ConsumerWidget {
                       ],
                       child: _HistoryCard(
                         item: item,
-                        onTap: () => WebViewPage.open(
-                          context,
-                          item.url,
-                          title: item.title,
-                        ),
+                        onTap: () => Navigator.of(context).pop(item.url),
                       ),
                     ),
                   );

@@ -44,11 +44,15 @@ class MainFlutterWindow: NSWindow {
     self.setFrame(windowFrame, display: true)
 
     RegisterGeneratedPlugins(registry: flutterViewController)
+    LocalKeychainKeys.register(with: flutterViewController.engine)
+    PluginFileHandler.shared.register(messenger: flutterViewController.engine.binaryMessenger)
     ImageZoomCursor.register(with: flutterViewController.engine)
     MacOSUpdateHandler.shared.register(messenger: flutterViewController.engine.binaryMessenger)
     FlutterMultiWindowPlugin.setOnWindowCreatedCallback { controller in
       RegisterGeneratedPlugins(registry: controller)
+      LocalKeychainKeys.register(with: controller.engine)
       ImageZoomCursor.register(with: controller.engine)
+      VisionOcrHandler.shared.register(messenger: controller.engine.binaryMessenger)
       let channel = FlutterMethodChannel(name: "com.fluxdo/mini_app_window_controls",
                                          binaryMessenger: controller.engine.binaryMessenger)
       channel.setMethodCallHandler { [weak controller] call, result in
@@ -93,6 +97,10 @@ class MainFlutterWindow: NSWindow {
 
     // 媒体转码通道(音视频压缩到 4MB:AVAssetWriter 硬编,零依赖)
     MediaTranscodeHandler.shared.register(
+      messenger: flutterViewController.engine.binaryMessenger
+    )
+    // Apple Vision 原生 OCR 通道（神经网络引擎加速，免模型下载）
+    VisionOcrHandler.shared.register(
       messenger: flutterViewController.engine.binaryMessenger
     )
 

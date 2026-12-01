@@ -1,6 +1,7 @@
 import 'dart:async';
 
 import 'package:common_ui/common_ui.dart';
+import 'package:flutter/services.dart';
 import 'package:material_ui/material_ui.dart';
 import 'package:app_icons/app_icons.dart';
 
@@ -27,6 +28,10 @@ class ComposerToolsAnchor extends ChangeNotifier {
 
   bool restoreInput = true;
   bool customizing = false;
+  bool searching = false;
+  String searchQuery = '';
+  int _pinnedRevision = 0;
+  int get pinnedRevision => _pinnedRevision;
   ComposerToolAction? _picked;
   Animation<double>? animation;
   bool get presenting => _result != null;
@@ -41,6 +46,9 @@ class ComposerToolsAnchor extends ChangeNotifier {
     targets.clear();
     _picked = null;
     customizing = false;
+    searching = false;
+    searchQuery = '';
+    _pinnedRevision = 0;
     restoreInput = true;
     _result = Completer<ComposerToolAction?>();
     expanded = true;
@@ -78,6 +86,8 @@ class ComposerToolsAnchor extends ChangeNotifier {
     final result = _result;
     _result = null;
     expanded = false;
+    searching = false;
+    searchQuery = '';
     animation = null;
     targets.clear();
     contextPanel = null;
@@ -88,6 +98,34 @@ class ComposerToolsAnchor extends ChangeNotifier {
 
   void toggleCustomizing() {
     customizing = !customizing;
+    if (customizing) {
+      searching = false;
+      searchQuery = '';
+    }
+    notifyListeners();
+  }
+
+  void setSearching(bool value) {
+    if (searching == value && (value || searchQuery.isEmpty)) return;
+    searching = value;
+    if (value) {
+      customizing = false;
+    } else {
+      searchQuery = '';
+    }
+    notifyListeners();
+  }
+
+  void setSearchQuery(String query) {
+    if (searchQuery == query) return;
+    searchQuery = query;
+    notifyListeners();
+  }
+
+  /// 同步最新固定工具顺序并通知面板刷新；[regroup] 为 true 时立即重排分组。
+  void updatePinnedIds(List<String> ids, {bool regroup = false}) {
+    pinnedIds = List<String>.unmodifiable(ids);
+    if (regroup) _pinnedRevision++;
     notifyListeners();
   }
 
@@ -132,13 +170,18 @@ class ComposerToolsToggle extends StatelessWidget {
             : expanded
             ? Symbols.expand_more_rounded
             : Symbols.expand_less_rounded,
+        size: 20,
       ),
       tooltip: done
           ? S.current.common_done
           : expanded
           ? S.current.composer_collapseToolbar
           : S.current.composer_expandToolbar,
-      style: composerToolButtonStyle(context, active: expanded || done),
+      style: composerToolButtonStyle(
+        context,
+        active: expanded || done,
+        compact: compact,
+      ),
       onPressed: done ? anchor?.toggleCustomizing : onPressed,
     );
   }
@@ -158,9 +201,13 @@ class ComposerCompactTools extends StatelessWidget {
     super.key,
     required this.anchor,
     required this.child,
+    this.onSearch,
+    this.onResetPinned,
   });
   final ComposerToolsAnchor? anchor;
   final Widget child;
+  final VoidCallback? onSearch;
+  final VoidCallback? onResetPinned;
   @override
   Widget build(BuildContext context) {
     final controller = anchor;
@@ -192,49 +239,86 @@ class ComposerCompactTools extends StatelessWidget {
             ),
             if (controller.presenting)
               Positioned.fill(
-                child: Align(
-                  alignment: Alignment.centerLeft,
-                  child: AnimatedBuilder(
-                    animation:
-                        controller.animation ??
-                        const AlwaysStoppedAnimation(1.0),
-                    builder: (_, child) {
-                      // 与格式按钮错开淡入淡出，收起时先让出自定义入口。
-                      final opacity = const Interval(
-                        .8,
-                        1,
-                        curve: Curves.easeInCubic,
-                      ).transform(controller.animation?.value ?? 1);
-                      final interactive = controller.expanded && opacity == 1;
-                      return IgnorePointer(
-                        ignoring: !interactive,
-                        child: ExcludeFocus(
-                          excluding: !interactive,
-                          child: Opacity(
-                            key: const ValueKey(
-                              'composer-customize-visibility',
-                            ),
-                            opacity: opacity,
-                            child: child,
+                child: AnimatedBuilder(
+                  animation:
+                      controller.animation ??
+                      const AlwaysStoppedAnimation(1.0),
+                  builder: (_, child) {
+                    // 与格式按钮错开淡入淡出，收起时先让出自定义入口。
+                    final opacity = const Interval(
+                      .8,
+                      1,
+                      curve: Curves.easeInCubic,
+                    ).transform(controller.animation?.value ?? 1);
+                    final interactive = controller.expanded && opacity == 1;
+                    return IgnorePointer(
+                      ignoring: !interactive,
+                      child: ExcludeFocus(
+                        excluding: !interactive,
+                        child: Opacity(
+                          key: const ValueKey(
+                            'composer-customize-visibility',
                           ),
+                          opacity: opacity,
+                          child: child,
                         ),
-                      );
-                    },
-                    child: TextButton.icon(
-                      onPressed: controller.toggleCustomizing,
-                      icon: Icon(
-                        controller.customizing
-                            ? Icons.check
-                            : Icons.edit_outlined,
-                        size: 16,
                       ),
-                      label: Text(
-                        controller.customizing
-                            ? S.current.common_done
-                            : S.current.toolPanel_customize,
-                      ),
-                    ),
-                  ),
+                    );
+                  },
+                  child: controller.searching
+                      ? _InlineToolsSearchField(anchor: controller)
+                      : Row(
+                          children: [
+                            TextButton.icon(
+                              onPressed: controller.toggleCustomizing,
+                              style: TextButton.styleFrom(
+                                minimumSize: const Size(0, 34),
+                                padding: const EdgeInsets.symmetric(
+                                  horizontal: 10,
+                                ),
+                                tapTargetSize: MaterialTapTargetSize.shrinkWrap,
+                              ),
+                              icon: Icon(
+                                controller.customizing
+                                    ? Icons.check
+                                    : Icons.edit_outlined,
+                                size: 16,
+                              ),
+                              label: Text(
+                                controller.customizing
+                                    ? S.current.common_done
+                                    : S.current.toolPanel_customize,
+                              ),
+                            ),
+                            if (controller.customizing &&
+                                onResetPinned != null)
+                              TextButton(
+                                onPressed: onResetPinned,
+                                style: TextButton.styleFrom(
+                                  minimumSize: const Size(0, 34),
+                                  padding: const EdgeInsets.symmetric(
+                                    horizontal: 8,
+                                  ),
+                                  tapTargetSize:
+                                      MaterialTapTargetSize.shrinkWrap,
+                                ),
+                                child: Text(S.current.common_reset),
+                              ),
+                            const Spacer(),
+                            if (!controller.customizing && onSearch != null)
+                              IconButton(
+                                key: const ValueKey(
+                                  'composer-tools-quick-search',
+                                ),
+                                tooltip: S.current.composer_searchTools,
+                                onPressed: () => controller.setSearching(true),
+                                icon: const Icon(
+                                  Symbols.search_rounded,
+                                  size: 19,
+                                ),
+                              ),
+                          ],
+                        ),
                 ),
               ),
           ],
@@ -263,10 +347,112 @@ class ComposerToolsHandle extends StatefulWidget {
   final GestureDragUpdateCallback? onDragUpdate;
   final GestureDragEndCallback? onDragEnd;
   final VoidCallback? onDragCancel;
-  // 整个工具栏也可竖向拖动；这里只保留轻量的顶部握柄。
+  // 整个工具栏也可竖向拖动；横杠偏上放置，下方自然留出呼吸区避免压顶网格。
   static const height = 16.0;
   @override
   State<ComposerToolsHandle> createState() => _ComposerToolsHandleState();
+}
+
+class _InlineToolsSearchField extends StatefulWidget {
+  const _InlineToolsSearchField({required this.anchor});
+
+  final ComposerToolsAnchor anchor;
+
+  @override
+  State<_InlineToolsSearchField> createState() =>
+      _InlineToolsSearchFieldState();
+}
+
+class _InlineToolsSearchFieldState extends State<_InlineToolsSearchField> {
+  late final TextEditingController _controller = TextEditingController(
+    text: widget.anchor.searchQuery,
+  );
+  final FocusNode _focusNode = FocusNode();
+
+  @override
+  void initState() {
+    super.initState();
+    // 编辑器正文本身仍持有焦点，autofocus 不会跨节点抢焦点，需在挂载后显式聚焦并唤起键盘。
+    WidgetsBinding.instance.addPostFrameCallback((_) {
+      if (!mounted) return;
+      _focusNode.requestFocus();
+      SystemChannels.textInput.invokeMethod<void>('TextInput.show');
+    });
+  }
+
+  @override
+  void dispose() {
+    _focusNode.dispose();
+    _controller.dispose();
+    super.dispose();
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final theme = Theme.of(context);
+    final colors = theme.colorScheme;
+    return Padding(
+      padding: const EdgeInsets.symmetric(horizontal: 4, vertical: 3),
+      child: DecoratedBox(
+        decoration: ShapeDecoration(
+          color: colors.surfaceContainerHighest.withValues(alpha: 0.48),
+          shape: RoundedSuperellipseBorder(
+            borderRadius: context.shapes.borderRadius(11),
+          ),
+        ),
+        child: Row(
+          children: [
+            const SizedBox(width: 10),
+            Icon(
+              Symbols.search_rounded,
+              size: 16,
+              color: colors.onSurfaceVariant,
+            ),
+            const SizedBox(width: 6),
+            Expanded(
+              child: TextField(
+                key: const ValueKey('composer-tools-inline-search'),
+                controller: _controller,
+                focusNode: _focusNode,
+                autofocus: true,
+                textAlignVertical: TextAlignVertical.center,
+                style: theme.textTheme.bodySmall,
+                decoration: InputDecoration(
+                  hintText: S.current.composer_searchTools,
+                  hintStyle: theme.textTheme.bodySmall?.copyWith(
+                    color: colors.onSurfaceVariant,
+                  ),
+                  isDense: true,
+                  filled: false,
+                  contentPadding: const EdgeInsets.symmetric(vertical: 8),
+                ).withoutBorder(),
+                onChanged: widget.anchor.setSearchQuery,
+              ),
+            ),
+            IconButton(
+              tooltip: S.current.common_cancel,
+              style: IconButton.styleFrom(
+                minimumSize: const Size(32, 32),
+                maximumSize: const Size(32, 32),
+                padding: EdgeInsets.zero,
+                tapTargetSize: MaterialTapTargetSize.shrinkWrap,
+              ),
+              onPressed: () {
+                _controller.clear();
+                _focusNode.unfocus();
+                widget.anchor.setSearching(false);
+              },
+              icon: Icon(
+                Symbols.close_rounded,
+                size: 16,
+                color: colors.onSurfaceVariant,
+              ),
+            ),
+          ],
+        ),
+      ),
+    );
+  }
 }
 
 class _ComposerToolsHandleState extends State<ComposerToolsHandle> {
@@ -306,15 +492,19 @@ class _ComposerToolsHandleState extends State<ComposerToolsHandle> {
         child: SizedBox(
           height: ComposerToolsHandle.height,
           width: double.infinity,
-          child: Center(
-            child: Container(
-              width: 28,
-              height: 3,
-              decoration: ShapeDecoration(
-                color: Theme.of(context).colorScheme.onSurfaceVariant
-                    .withValues(alpha: .35),
-                shape: RoundedSuperellipseBorder(
-                  borderRadius: context.shapes.borderRadius(2),
+          child: Align(
+            alignment: Alignment.topCenter,
+            child: Padding(
+              padding: const EdgeInsets.only(top: 5),
+              child: Container(
+                width: 28,
+                height: 3,
+                decoration: ShapeDecoration(
+                  color: Theme.of(context).colorScheme.onSurfaceVariant
+                      .withValues(alpha: .35),
+                  shape: RoundedSuperellipseBorder(
+                    borderRadius: context.shapes.borderRadius(2),
+                  ),
                 ),
               ),
             ),

@@ -1259,6 +1259,7 @@ class Post {
     int? bookmarkId,
     String? bookmarkName,
     DateTime? bookmarkReminderAt,
+    bool clearBookmarkId = false,
     bool clearBookmarkName = false,
     bool clearBookmarkReminderAt = false,
     bool? read,
@@ -1346,7 +1347,7 @@ class Post {
       canRecover: canRecover ?? this.canRecover,
       canWiki: canWiki ?? this.canWiki,
       bookmarked: bookmarked ?? this.bookmarked,
-      bookmarkId: bookmarkId ?? this.bookmarkId,
+      bookmarkId: clearBookmarkId ? null : (bookmarkId ?? this.bookmarkId),
       bookmarkName: clearBookmarkName
           ? null
           : (bookmarkName ?? this.bookmarkName),

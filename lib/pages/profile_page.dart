@@ -15,12 +15,17 @@ import 'forum_preferences/forum_preferences_page.dart';
 import 'groups_page.dart';
 import 'forum_preferences/status_dialog.dart';
 import '../services/preloaded_data_service.dart';
+import '../services/browser_tabs.dart';
+import '../widgets/browser/browser_entry_scope.dart';
 import 'login_page.dart';
 import '../widgets/auth/qr_login_sheet.dart';
 import 'browsing_history_page.dart';
 import 'bookmarks_page.dart';
 import 'export_history_page.dart';
-import 'my_browser_page.dart';
+import 'webview_page.dart';
+import 'download_list_page.dart';
+import '../models/download_item.dart';
+import '../providers/download_provider.dart';
 import 'my_topics_page.dart';
 import 'my_badges_page.dart';
 import 'user_profile_page.dart';
@@ -33,6 +38,7 @@ import '../widgets/common/notification_icon_button.dart';
 import '../widgets/common/flair_badge.dart';
 import '../widgets/common/smart_avatar.dart';
 import '../providers/app_state_refresher.dart';
+import '../modules/metaverse/metaverse_registry.dart';
 import 'metaverse_page.dart';
 
 import 'package:ai_model_manager/ai_model_manager.dart';
@@ -51,8 +57,6 @@ import '../widgets/cdk_balance_card.dart';
 import '../widgets/profile_stats_card.dart';
 import '../widgets/common/spotlight_overlay.dart';
 import 'profile_stats_edit_page.dart';
-import '../services/ldc_oauth_service.dart';
-import '../services/cdk_oauth_service.dart';
 import '../l10n/s.dart';
 import '../navigation/nav_action_bus.dart';
 import '../services/toast_service.dart';
@@ -129,8 +133,8 @@ class _ProfilePageState extends ConsumerState<ProfilePage> {
       // LDC/CDK provider 现在只 watch currentUser.username，
       // refreshSilently 不会再连带触发它们 rebuild，需要显式刷新
       final prefs = ref.read(sharedPreferencesProvider);
-      final ldcEnabled = prefs.getBool('ldc_enabled') ?? false;
-      final cdkEnabled = prefs.getBool('cdk_enabled') ?? false;
+      final ldcEnabled = prefs.getBool(LdcUserInfoNotifier.enabledKey) ?? false;
+      final cdkEnabled = prefs.getBool(CdkUserInfoNotifier.enabledKey) ?? false;
       await Future.wait([
         ref.read(currentUserProvider.notifier).refreshSilently(force: true),
         ref.read(userSummaryProvider.notifier).refresh(),
@@ -311,43 +315,38 @@ class _ProfilePageState extends ConsumerState<ProfilePage> {
 
   Future<void> _reauthorizeLdc() async {
     if (!mounted || _ldcProcessing) return;
-    setState(() => _ldcProcessing = true);
-    try {
-      final service = LdcOAuthService();
-      final result = await service.reauthorize(context);
-      if (result && mounted) {
-        await ref.read(ldcUserInfoProvider.notifier).refresh();
-        if (mounted) {
-          ToastService.showSuccess(S.current.profile_ldcReauthSuccess);
-        }
-      }
-    } catch (e) {
-      if (mounted) {
-        ToastService.showError(S.current.metaverse_authFailed(e.toString()));
-      }
-    } finally {
-      if (mounted) setState(() => _ldcProcessing = false);
-    }
+    await _reauthorizeBuiltin('ldc', (value) => _ldcProcessing = value);
   }
 
   Future<void> _reauthorizeCdk() async {
     if (!mounted || _cdkProcessing) return;
-    setState(() => _cdkProcessing = true);
+    await _reauthorizeBuiltin('cdk', (value) => _cdkProcessing = value);
+  }
+
+  /// 重新授权内置服务。
+  ///
+  /// 授权流程、会话刷新与提示文案都由服务自己提供，个人页只管转圈和提示，
+  /// 与元宇宙页共用同一套 [MetaverseService] 实现。
+  Future<void> _reauthorizeBuiltin(
+    String id,
+    void Function(bool value) setProcessing,
+  ) async {
+    final service = builtinMetaverseServices.firstWhere((s) => s.id == id);
+    setState(() => setProcessing(true));
     try {
-      final service = CdkOAuthService();
-      final result = await service.reauthorize(context);
-      if (result && mounted) {
-        await ref.read(cdkUserInfoProvider.notifier).refresh();
-        if (mounted) {
-          ToastService.showSuccess(S.current.profile_cdkReauthSuccess);
-        }
+      final done = await service.reauthorize(
+        context,
+        ProviderScope.containerOf(context, listen: false),
+      );
+      if (done && mounted) {
+        ToastService.showSuccess(service.reauthorizedMessage());
       }
     } catch (e) {
       if (mounted) {
         ToastService.showError(S.current.metaverse_authFailed(e.toString()));
       }
     } finally {
-      if (mounted) setState(() => _cdkProcessing = false);
+      if (mounted) setState(() => setProcessing(false));
     }
   }
 
@@ -642,8 +641,8 @@ class _ProfilePageState extends ConsumerState<ProfilePage> {
     return Consumer(
       builder: (context, ref, _) {
         final prefs = ref.watch(sharedPreferencesProvider);
-        final ldcEnabled = prefs.getBool('ldc_enabled') ?? false;
-        final cdkEnabled = prefs.getBool('cdk_enabled') ?? false;
+        final ldcEnabled = prefs.getBool(LdcUserInfoNotifier.enabledKey) ?? false;
+        final cdkEnabled = prefs.getBool(CdkUserInfoNotifier.enabledKey) ?? false;
 
         if (!ldcEnabled && !cdkEnabled) return const SizedBox.shrink();
 
@@ -948,6 +947,14 @@ class _ProfilePageState extends ConsumerState<ProfilePage> {
   }
 
   Widget _buildSystemAndToolsCard(ThemeData theme) {
+    final browserTabs = ref.watch(browserTabsProvider);
+    final activeDownloads = ref.watch(
+      downloadProvider.select(
+        (items) => items
+            .where((item) => item.status == DownloadItemStatus.downloading)
+            .length,
+      ),
+    );
     return SegmentedCardGroup(
       children: [
         _buildOptionTile(
@@ -955,13 +962,36 @@ class _ProfilePageState extends ConsumerState<ProfilePage> {
           title: context.l10n.miniApp_title,
           onTap: () => openMiniAppGallery(context),
         ),
+        ListenableBuilder(
+          listenable: browserTabs,
+          builder: (context, _) {
+            final count = browserTabs.minimizedBrowserPageCount;
+            return _buildOptionTile(
+              icon: Symbols.language_rounded,
+              iconColor: context.appColors.blue,
+              title: context.l10n.webview_browser,
+              subtitle: count > 0
+                  ? context.l10n.webview_continueBrowsing
+                  : null,
+              status: count > 0
+                  ? context.l10n.webview_minimizedCount(count)
+                  : null,
+              onTap: () => WebViewPage.openBrowser(
+                context, entry: BrowserEntry.profile,
+              ),
+            );
+          },
+        ),
         _buildOptionTile(
-          icon: Symbols.language_rounded,
-          iconColor: context.appColors.blue,
-          title: context.l10n.profile_myBrowser,
+          icon: Symbols.download_rounded,
+          iconColor: context.appColors.teal,
+          title: context.l10n.webview_downloadEntry,
+          status: activeDownloads > 0
+              ? context.l10n.webview_downloadActiveCount(activeDownloads)
+              : null,
           onTap: () => Navigator.push(
             context,
-            InteractionPageRoute(builder: (_) => const MyBrowserPage()),
+            InteractionPageRoute(builder: (_) => const DownloadListPage()),
           ),
         ),
         _buildOptionTile(
@@ -1005,6 +1035,7 @@ class _ProfilePageState extends ConsumerState<ProfilePage> {
     Color? iconColor,
     required String title,
     String? subtitle,
+    String? status,
     required VoidCallback onTap,
   }) {
     final theme = Theme.of(context);
@@ -1049,6 +1080,21 @@ class _ProfilePageState extends ConsumerState<ProfilePage> {
                 ],
               ),
             ),
+            if (status != null)
+              Expanded(
+                child: Padding(
+                  padding: const EdgeInsetsDirectional.only(end: 8),
+                  child: Text(
+                    status,
+                    textAlign: TextAlign.end,
+                    maxLines: 1,
+                    overflow: TextOverflow.ellipsis,
+                    style: theme.textTheme.labelMedium?.copyWith(
+                      color: context.emphasis.accent,
+                    ),
+                  ),
+                ),
+              ),
             Icon(
               Symbols.chevron_right_rounded,
               color: theme.colorScheme.outline.withValues(alpha: 0.4),

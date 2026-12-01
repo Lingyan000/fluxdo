@@ -85,7 +85,12 @@ mixin _UsersMixin on _DiscourseServiceBase {
     final response = await _dio.get(
       '/u/$username/card.json',
       queryParameters: {'include_post_count_for': ?includePostCountFor},
-      options: isSilent ? Options(extra: const {'isSilent': true}) : null,
+      options: Options(
+        extra: {
+          FluxRequestKeys.allowCoalescing: true,
+          if (isSilent) FluxRequestKeys.isSilent: true,
+        },
+      ),
     );
     final data = response.data as Map<String, dynamic>;
     return User.fromJson(data['user'] ?? data);
@@ -291,8 +296,8 @@ mixin _UsersMixin on _DiscourseServiceBase {
   }
 
   /// 获取用户关注列表
-  Future<List<FollowUser>> getFollowing(String username) async {
-    final response = await _dio.get('/u/$username/follow/following');
+  Future<List<FollowUser>> getFollowing(String username, {bool isSilent = false}) async {
+    final response = await _dio.get('/u/$username/follow/following', options: _userRequestOptions(isSilent));
     return (response.data as List)
         .map((json) => FollowUser.fromJson(json))
         .toList();

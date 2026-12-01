@@ -43,6 +43,7 @@ import 'package:fluxdo/widgets/topic/topic_card.dart';
 import 'package:fluxdo/theme/app_theme.dart';
 import 'package:fluxdo/theme/theme_resolver.dart';
 import 'package:fluxdo/theme/theme_registry.dart';
+import 'package:fluxdo/utils/platform_utils.dart';
 import 'package:m3e_ui/m3e_ui.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 
@@ -682,6 +683,83 @@ void main() {
       expect(tester.takeException(), isNull);
     });
   }
+
+  testWidgets('我的工具中可以分别进入下载和浏览器起始页', (tester) async {
+    PlatformUtils.debugDesktopOverride = false;
+    addTearDown(() => PlatformUtils.debugDesktopOverride = null);
+    final (context, _) = await _pump(
+      tester,
+      _Service(),
+      home: const ProfilePage(),
+    );
+    final downloads = find.text(context.l10n.webview_downloadEntry);
+    final browser = find.text(context.l10n.webview_browser);
+    await tester.scrollUntilVisible(
+      downloads,
+      420,
+      scrollable: find
+          .descendant(of: find.byType(ListView), matching: find.byType(Scrollable))
+          .first,
+    );
+    await tester.tap(downloads);
+    await tester.pumpAndSettle();
+    expect(find.text(context.l10n.myBrowser_downloadEmpty), findsOneWidget);
+    await navigatorKey.currentState!.maybePop();
+    await tester.pumpAndSettle();
+    await tester.ensureVisible(browser);
+    await tester.tap(browser);
+    await tester.pumpAndSettle();
+    expect(find.byKey(const ValueKey('browser-start-search')), findsOneWidget);
+    expect(find.byKey(const ValueKey('browser-tabs-button')), findsOneWidget);
+    expect(downloads, findsNothing);
+    await tester.tap(find.byTooltip(context.l10n.webview_minimize));
+    await tester.pumpAndSettle();
+    expect(find.text(context.l10n.webview_continueBrowsing), findsOneWidget);
+    expect(find.text(context.l10n.webview_minimizedCount(1)), findsOneWidget);
+    await tester.ensureVisible(find.text(context.l10n.miniApp_title));
+    await tester.pumpAndSettle();
+    await _capture(tester, 'browser-profile-entry');
+    await tester.ensureVisible(browser);
+    await tester.tap(browser);
+    await tester.pumpAndSettle();
+    expect(find.byKey(const ValueKey('browser-start-search')), findsOneWidget);
+    await navigatorKey.currentState!.maybePop();
+    await tester.pumpAndSettle();
+    expect(downloads, findsOneWidget);
+  });
+
+  testWidgets('桌面我的工具打开浏览器即聚焦地址，返回我的可继续上次的标签', (tester) async {
+    PlatformUtils.debugDesktopOverride = true;
+    addTearDown(() => PlatformUtils.debugDesktopOverride = null);
+    final (context, _) = await _pump(
+      tester,
+      _Service(),
+      home: const ProfilePage(),
+      width: 1000,
+    );
+    final browser = find.text(context.l10n.webview_browser);
+    await tester.scrollUntilVisible(
+      browser,
+      380,
+      scrollable: find
+          .descendant(of: find.byType(ListView), matching: find.byType(Scrollable))
+          .first,
+    );
+    await tester.tap(browser);
+    await tester.pumpAndSettle();
+    final address = find.byKey(const ValueKey('browser-address-input'));
+    expect(tester.widget<TextField>(address).focusNode!.hasFocus, isTrue);
+    final back = find.text(context.l10n.webview_returnToProfile);
+    await tester.tap(back);
+    await tester.pumpAndSettle();
+    expect(browser, findsOneWidget);
+    await tester.tap(browser);
+    await tester.pumpAndSettle();
+    expect(back, findsOneWidget);
+    expect(address, findsOneWidget);
+    await tester.tap(back);
+    await tester.pumpAndSettle();
+  });
 
   for (final width in [390.0, 1000.0]) {
     testWidgets('我的 $width 原生编辑资料并刷新、进入用户组目录', (tester) async {

@@ -1,3 +1,5 @@
+import 'dart:async';
+
 import 'package:material_ui/material_ui.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 
@@ -98,10 +100,16 @@ Future<BookmarkEditResult?> showBookmarkEditSheetWithCachedNames(
 
   // 统一写穿透 BookmarksRepository：所有书签编辑入口（书签页 / 详情页 /
   // 帖子 footer / 预览卡）共用 launcher，本地缓存的同步收敛在这一处。
-  await _syncToBookmarkRepository(
-    ref,
-    bookmarkId: bookmarkId,
-    result: result,
+  // 不阻塞返回，让调用方可以立刻更新界面状态；若乐观删除服务端失败则回滚缓存。
+  final service = ref.read(discourseServiceProvider);
+  final repo = ref.read(bookmarksRepositoryProvider);
+  unawaited(
+    _syncToBookmarkRepository(
+      service: service,
+      repo: repo,
+      bookmarkId: bookmarkId,
+      result: result,
+    ),
   );
 
   writeBookmarkEditTrace(
@@ -119,24 +127,35 @@ Future<BookmarkEditResult?> showBookmarkEditSheetWithCachedNames(
   return result;
 }
 
-Future<void> _syncToBookmarkRepository(
-  WidgetRef ref, {
+Future<void> _syncToBookmarkRepository({
+  required DiscourseService service,
+  required BookmarksRepository repo,
   required int bookmarkId,
   required BookmarkEditResult result,
 }) async {
-  final DiscourseService service = ref.read(discourseServiceProvider);
-  final accountId = await service.getUsername();
-  if (accountId == null) return;
-  final repo = ref.read(bookmarksRepositoryProvider);
-  if (result.deleted) {
-    await repo.deleteOne(accountId, bookmarkId);
-    return;
+  try {
+    final accountId = await service.getUsername();
+    if (accountId == null) return;
+    if (result.deleted) {
+      final backup = await repo.findOne(accountId, bookmarkId);
+      await repo.deleteOne(accountId, bookmarkId);
+      final deleteCompleted = result.deleteCompleted;
+      if (deleteCompleted != null) {
+        final succeeded = await deleteCompleted;
+        if (!succeeded && backup != null) {
+          await repo.upsertOne(accountId, backup);
+        }
+      }
+      return;
+    }
+    await repo.applyMetadataChange(
+      accountId,
+      bookmarkId,
+      name: result.name,
+      reminderAt: result.reminderAt,
+      bookmarkUpdatedAt: DateTime.now().toUtc(),
+    );
+  } catch (_) {
+    // 缓存同步失败无害，下次刷新会纠正
   }
-  await repo.applyMetadataChange(
-    accountId,
-    bookmarkId,
-    name: result.name,
-    reminderAt: result.reminderAt,
-    bookmarkUpdatedAt: DateTime.now().toUtc(),
-  );
 }

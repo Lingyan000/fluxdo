@@ -13,9 +13,12 @@ import 'package:fluxdo/providers/bookmark_name_suggestions_provider.dart';
 import 'package:fluxdo/providers/bookmarks_reconciler.dart';
 import 'package:fluxdo/providers/bookmarks_repository.dart';
 import 'package:fluxdo/providers/category_provider.dart';
+import 'package:fluxdo/providers/cloud_bookmark_providers.dart';
+import 'package:fluxdo/providers/preferences_provider.dart';
 import 'package:fluxdo/providers/theme_provider.dart';
 import 'package:fluxdo/providers/user_content_providers.dart';
 import 'package:fluxdo/services/local_notification_service.dart';
+import 'package:fluxdo/services/webdav/webdav_config.dart';
 import 'package:fluxdo/storage/bookmark_cache_dao.dart';
 import 'package:fluxdo/utils/platform_utils.dart';
 import 'package:fluxdo/widgets/bookmark/bookmarks_list_content.dart';
@@ -123,6 +126,10 @@ Future<ProviderContainer> _createContainer({
       ),
       bookmarksRepositoryProvider.overrideWithValue(repo),
       currentUsernameProvider.overrideWith((ref) async => 'test_user'),
+      cloudBookmarksProvider.overrideWithBuild(
+        (_, _) => const CloudBookmarkStoreState(),
+      ),
+      webDavConfigProvider.overrideWithBuild((_, _) => const WebDavConfig()),
       bookmarkRawPageLoaderProvider.overrideWithValue(
         (_) async => BookmarkPageParseResult(
           topics: const [],
@@ -222,6 +229,57 @@ void _testPage(String description, Future<void> Function(WidgetTester) body) {
 }
 
 void main() {
+  for (final mode in BookmarksOpenMode.values) {
+    _testPage('${mode.name} 中横滑和点按都能切换书签页签，并保留所选分类', (tester) async {
+      PlatformUtils.debugDesktopOverride = false;
+      addTearDown(() => PlatformUtils.debugDesktopOverride = null);
+      addTearDown(() => tester.binding.setSurfaceSize(null));
+      await tester.binding.setSurfaceSize(const Size(390, 844));
+
+      final container = await _createContainerForWidgetTest(tester);
+      await container
+          .read(preferencesProvider.notifier)
+          .setBookmarksOpenMode(mode);
+      await tester.pumpWidget(
+        UncontrolledProviderScope(
+          container: container,
+          child: const _BookmarksPageTestApp(),
+        ),
+      );
+      await _pumpPage(tester);
+
+      final tabBar = tester.widget<TabBar>(find.byType(TabBar));
+      final category = find.text('image (1)');
+      final localEmpty = find.text('本地收藏暂无条目');
+      await tester.tap(find.byKey(const ValueKey('bookmark-summary-dropdown')));
+      await tester.pumpAndSettle();
+      await tester.tap(category);
+      await tester.pumpAndSettle();
+
+      await tester.fling(
+        _findBookmarkInList(_alphaBookmark),
+        const Offset(-160, 0),
+        1000,
+      );
+      await tester.pumpAndSettle();
+      expect(tabBar.controller!.index, 1);
+      expect(localEmpty.hitTestable(), findsOneWidget);
+
+      await tester.fling(localEmpty, const Offset(160, 0), 1000);
+      await tester.pumpAndSettle();
+      expect(tabBar.controller!.index, 0);
+      expect(category.hitTestable(), findsOneWidget);
+      expect(_findBookmarkInList(_alphaBookmark).hitTestable(), findsOneWidget);
+
+      await tester.tap(find.text('本地收藏'));
+      await tester.pumpAndSettle();
+      expect(localEmpty.hitTestable(), findsOneWidget);
+      await tester.tap(find.text('论坛书签'));
+      await tester.pumpAndSettle();
+      expect(category.hitTestable(), findsOneWidget);
+    });
+  }
+
   _testPage('工作区会复用同一话题标签并在关闭后回到书签页', (tester) async {
     PlatformUtils.debugDesktopOverride = true;
     addTearDown(() => PlatformUtils.debugDesktopOverride = null);

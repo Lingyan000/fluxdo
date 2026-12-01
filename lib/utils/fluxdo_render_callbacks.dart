@@ -1,6 +1,7 @@
 import 'package:common_ui/common_ui.dart';
 import 'dart:async';
 import 'dart:convert';
+import '../widgets/media_player/live_photo.dart';
 
 import 'package:archive/archive.dart' show ZLibEncoder;
 import 'package:flutter/foundation.dart' show kIsWeb;
@@ -26,12 +27,16 @@ import '../pages/image_viewer_page.dart';
 import '../pages/mermaid_viewer_page.dart';
 import '../pages/topic_detail_page/topic_detail_page.dart';
 import '../models/topic.dart' show Post, MentionedUser, LinkCount;
+import '../providers/core_providers.dart';
 import '../providers/download_provider.dart';
+import '../providers/preferences_provider.dart';
 import '../providers/selected_topic_provider.dart';
 import '../services/discourse/discourse_service.dart';
+import '../services/auth_session.dart';
 import '../services/discourse_cache_manager.dart';
 import '../services/emoji_handler.dart';
 import '../services/highlighter_service.dart';
+import '../services/image_decode_spec_memo.dart';
 import '../services/svg_image_cache.dart';
 import '../theme/app_colors.dart';
 import '../services/media_compat_service.dart';
@@ -46,6 +51,7 @@ import '../widgets/common/image_context_menu.dart';
 import '../widgets/common/image_lift_menu.dart';
 import '../widgets/common/smart_avatar.dart';
 import '../widgets/post/quote_image_scope.dart';
+import '../widgets/post/interactive_quote_card.dart';
 import '../widgets/content/animated_svg_view.dart';
 import '../widgets/content/audio/discourse_audio_player.dart';
 import '../widgets/content/svg_view.dart';
@@ -70,12 +76,13 @@ import '../widgets/media_player/video/discourse_video_player.dart';
 import '../widgets/content/discourse_html_content/image_utils.dart';
 import '../widgets/content/discourse_html_content/lazy_image.dart';
 import '../widgets/content/lazy_load_scope.dart';
+import '../widgets/user/user_card.dart';
 
 /// 把 fluxdo_render 的全部 callback 一次性创建好,给 FluxdoRender 用。
 ///
 /// 这是主项目侧的"接入层" —— 子包不依赖任何主项目 service,所有真实
 /// 体系(emojiImageProvider / SmartAvatar / DiscourseImageUtils.openViewer /
-/// HighlighterService / UserProfilePage 路由 / launchContentLink 等)
+/// HighlighterService / showUserCard / launchContentLink 等)
 /// 都在这里组装。
 ///
 /// 两个入口:
@@ -103,6 +110,7 @@ class FluxdoRenderCallbacks {
     required this.codeBlockHighlighter,
     required this.codeBlockBuilder,
     required this.quoteAvatarBuilder,
+    this.quoteCardBuilder,
     required this.footnoteTapHandler,
     required this.lazyVideoBuilder,
     required this.iframeBuilder,
@@ -127,6 +135,7 @@ class FluxdoRenderCallbacks {
   final CodeBlockHighlighter codeBlockHighlighter;
   final CodeBlockBuilder codeBlockBuilder;
   final QuoteAvatarBuilder quoteAvatarBuilder;
+  final QuoteCardBuilder? quoteCardBuilder;
   final FootnoteTapHandler footnoteTapHandler;
   final LazyVideoBuilder lazyVideoBuilder;
   final IframeBuilder iframeBuilder;
@@ -196,6 +205,7 @@ class FluxdoRenderCallbacks {
       codeBlockHighlighter: codeBlockHighlighter,
       codeBlockBuilder: codeBlockBuilder,
       quoteAvatarBuilder: quoteAvatarBuilder,
+      quoteCardBuilder: quoteCardBuilder,
       oneboxBuilder: oneboxBuilder,
       imageGridBuilder: imageGridBuilder,
       footnoteTapHandler: footnoteTapHandler,
@@ -338,15 +348,34 @@ class FluxdoRenderCallbacks {
     return RepaintBoundary(child: image);
   };
 
-  /// Mention chip 点击 → 在当前平行视界栈或普通导航中打开用户资料。
-  static MentionTapHandler get _mentionTapHandler => (ctx, username, href) {
-    // 优先 href 解析(group/user 路由不同);兜底走 username
+  static MentionTapHandler _mentionTapHandler({
+    int? topicId,
+    int? postNumber,
+  }) => (ctx, username, href) {
+    final position = lastInlineTapGlobalPosition;
+    lastInlineTapGlobalPosition = null;
     if (DiscourseUrlParser.parseGroup(href) != null) {
       launchContentLink(ctx, href);
       return;
     }
-    final user = DiscourseUrlParser.parseUser(href);
-    EmbeddedStackScope.openProfile(ctx, user?.username ?? username);
+    final user = DiscourseUrlParser.parseUser(href)?.username ?? username;
+    if (user.isEmpty) return;
+    // 文字提及没有独立的布局框，优先锚定点击位置。无指针操作时用段落中心。
+    final anchor =
+        position ??
+        switch (ctx.findRenderObject()) {
+          final RenderBox box when box.hasSize => box.localToGlobal(
+            box.size.center(Offset.zero),
+          ),
+          _ => Offset.zero,
+        };
+    showUserCard(
+      context: ctx,
+      anchorRect: anchor & Size.zero,
+      username: user,
+      topicId: topicId,
+      postNumber: postNumber,
+    );
   };
 
   /// 代码块高亮:走 HighlighterService(mermaid 不会到这里 ——
@@ -441,6 +470,15 @@ class FluxdoRenderCallbacks {
   static VideoBuilder get _videoBuilder => (ctx, node) {
     final rawSrc = node.src;
     if (rawSrc.isEmpty) return null; // 让子包出占位卡
+    if (node.livePhoto && node.poster?.isNotEmpty == true) {
+      return LivePhoto(
+        key: ValueKey('live:${node.poster}:$rawSrc'),
+        poster: node.poster!,
+        motion: rawSrc,
+        width: node.width,
+        height: node.height,
+      );
+    }
     // poster 只接受能解析成绝对 http(s) 的:手写 <video poster="cover.jpg">
     // 的相对路径解析不出来(resolveUrlWithCdn 原样返回),upload:// 缓存
     // miss 也拿不到真实地址 —— 这类喂给 Image 必失败,而 poster 的 Image
@@ -641,7 +679,10 @@ class FluxdoRenderCallbacks {
 
   /// 图片网格 carousel:复用 legacy buildImageCarousel(分页 / 计数器 /
   /// 预加载 / upload:// 异步解析 / 画廊左右切)。不依赖 Post。
-  static ImageGridBuilder get _imageGridBuilder => (ctx, node) {
+  static ImageGridBuilder _imageGridBuilder(
+    ImageContentBuilder imageBuilder,
+    LinkActionHandler linkHandler,
+  ) => (ctx, node) {
     // 仅 carousel 形态会被子包调用(grid 形态子包内置 Wrap 渲染)。
     if (node.images.isEmpty) return null;
     // 缩略图用 src、原图用 lightboxUrl(无 lightbox 时回退 src)。
@@ -670,6 +711,24 @@ class FluxdoRenderCallbacks {
       theme: Theme.of(ctx),
       images: gridImages,
       galleryInfo: GalleryInfo.fromImages(galleryUrls),
+      linkedImageBuilder: (context, index) {
+        final image = node.images[index];
+        final href = image.linkHref;
+        if (href == null || href.isEmpty) return null;
+        return ImageLinkScope(
+          onTap: () => linkHandler(context, href),
+          child: LayoutBuilder(
+            builder: (context, constraints) => imageBuilder(
+              context,
+              image.copyWith(
+                width: constraints.maxWidth,
+                height: constraints.maxHeight,
+              ),
+              node.images.length,
+            ),
+          ),
+        );
+      },
     );
   };
 
@@ -835,21 +894,25 @@ class FluxdoRenderCallbacks {
                   image.width ?? 120,
                   image.height ?? 80,
                 );
-                return SizedBox(
-                  width: width,
-                  height: height,
-                  child: Center(
-                    child: loading
-                        ? const SizedBox(
-                            width: 16,
-                            height: 16,
-                            child: CircularProgressIndicator(strokeWidth: 2),
-                          )
-                        : Icon(
-                            Symbols.broken_image_rounded,
-                            color: Theme.of(context).colorScheme.outline,
-                            size: 24,
-                          ),
+                return ContentTapTarget(
+                  onTap: ImageLinkScope.maybeOf(context),
+                  behavior: HitTestBehavior.opaque,
+                  child: SizedBox(
+                    width: width,
+                    height: height,
+                    child: Center(
+                      child: loading
+                          ? const SizedBox(
+                              width: 16,
+                              height: 16,
+                              child: CircularProgressIndicator(strokeWidth: 2),
+                            )
+                          : Icon(
+                              Symbols.broken_image_rounded,
+                              color: Theme.of(context).colorScheme.outline,
+                              size: 24,
+                            ),
+                    ),
                   ),
                 );
               },
@@ -910,6 +973,7 @@ class FluxdoRenderCallbacks {
   /// 监听 CurrentPostScope 的 post 状态变化)。
   factory FluxdoRenderCallbacks.forPost({
     required Post post,
+    String? heroTagNamespace,
     // 链接点击追踪 + 图片引用菜单需要 topicId(Post 模型本身不含 topicId,
     // 由调用方透传)。为 null 时(如分享截图场景)不追踪点击、图片菜单隐藏
     // 「引用」「复制引用」,对齐 legacy 在 topicId==null 时的降级行为。
@@ -926,7 +990,7 @@ class FluxdoRenderCallbacks {
     List<ImageRun> Function()? lightboxImageRunsProvider,
   }) {
     final postId = post.id;
-    final heroNamespace = 'post_$postId';
+    final heroNamespace = heroTagNamespace ?? 'post_$postId';
     // 画廊数据惰性构建:预解析 cooked 收集 Discourse lightbox 口径的画廊项
     // (Web 版 PhotoSwipe 的 dataSource 来自 `a.lightbox`,不是所有 <img>;
     // 裸图只能单图打开,不参与左右切换)。
@@ -979,32 +1043,66 @@ class FluxdoRenderCallbacks {
       );
     }
 
+    void linkHandler(BuildContext ctx, String href) {
+      // 先追踪链接点击(fire-and-forget,对齐 legacy
+      // discourse_html_content_widget._trackClick:在 launchContentLink
+      // 之前调用,topicId 为 null 时内部直接跳过)。
+      _trackClick(href, post.id, topicId);
+      launchContentLink(
+        ctx,
+        href,
+        onInternalLinkTap: (innerTopicId, topicSlug, postNumber) {
+          _defaultInternalLinkTap(ctx, innerTopicId, topicSlug, postNumber);
+        },
+      );
+    }
+
+    final imageBuilder = _imageContentBuilder(
+      heroNamespace: heroNamespace,
+      galleryResolver: resolveGallery,
+      post: post,
+      topicId: topicId,
+      onQuoteImage: onQuoteImage,
+    );
     return FluxdoRenderCallbacks(
-      linkHandler: (ctx, href) {
-        // 先追踪链接点击(fire-and-forget,对齐 legacy
-        // discourse_html_content_widget._trackClick:在 launchContentLink
-        // 之前调用,topicId 为 null 时内部直接跳过)。
-        _trackClick(href, post.id, topicId);
-        launchContentLink(
-          ctx,
-          href,
-          onInternalLinkTap: (innerTopicId, topicSlug, postNumber) {
-            _defaultInternalLinkTap(ctx, innerTopicId, topicSlug, postNumber);
-          },
-        );
-      },
+      linkHandler: linkHandler,
       emojiImageBuilder: _emojiBuilder,
-      mentionTapHandler: _mentionTapHandler,
-      imageContentBuilder: _imageContentBuilder(
-        heroNamespace: heroNamespace,
-        galleryResolver: resolveGallery,
-        post: post,
+      mentionTapHandler: _mentionTapHandler(
         topicId: topicId,
-        onQuoteImage: onQuoteImage,
+        postNumber: post.postNumber,
       ),
+      imageContentBuilder: imageBuilder,
       codeBlockHighlighter: _codeBlockHighlighter,
       codeBlockBuilder: _codeBlockBuilder,
       quoteAvatarBuilder: _quoteAvatarBuilder,
+      quoteCardBuilder: (context, quote, layout, bodyStyle) {
+        final sourceTopicId = quote.topicId ?? topicId;
+        return Consumer(
+          builder: (context, ref, _) {
+            final blocked = ref.watch(
+              preferencesProvider.select((prefs) => prefs.normalizedBlockedUsernames),
+            );
+            return ValueListenableBuilder<int>(
+              valueListenable: AuthSession().generationChanges,
+              builder: (context, generation, _) => InteractiveQuoteCard(
+                key: ValueKey((generation, postId, quote.id, sourceTopicId,
+                    quote.postNumber, quote.full, quote.sourceMissing)),
+                quote: quote,
+                layout: layout,
+                bodyStyle: bodyStyle,
+                topicId: sourceTopicId,
+                currentTopicId: topicId,
+                blockedUsernames: blocked,
+                loadPost: (topicId, number) => ref
+                    .read(discourseServiceProvider)
+                    .getPostByNumber(topicId, number),
+                openTopic: (context, topicId, number) =>
+                    _defaultInternalLinkTap(context, topicId, null, number),
+              ),
+            );
+          },
+        );
+      },
       footnoteTapHandler: _footnoteHandler(heroNamespace, topicId),
       lazyVideoBuilder: _lazyVideoHandler(post.linkCounts ?? const []),
       iframeBuilder: _iframeBuilder,
@@ -1012,7 +1110,7 @@ class FluxdoRenderCallbacks {
       mathBlockBuilder: _mathBlockBuilder,
       mathInlineBuilder: _mathInlineBuilder,
       oneboxBuilder: _oneboxHandler(post.linkCounts ?? const []),
-      imageGridBuilder: _imageGridBuilder,
+      imageGridBuilder: _imageGridBuilder(imageBuilder, linkHandler),
       policyBuilder: (ctx, node) {
         // 优先用 rawHtml(完整 cooked,legacy htmlBuilder 能渲染 body 富文本);
         // 没有时回退用反构造的占位 element(BlockNode toString 兜底)
@@ -1077,27 +1175,30 @@ class FluxdoRenderCallbacks {
     // 胶囊,点击回调宿主改 raw。阅读端不传(无控件,零成本)。
     void Function(ImageRun image, int scale)? onImageScaleChanged,
   }) {
+    void linkHandler(BuildContext ctx, String href) {
+      launchContentLink(
+        ctx,
+        href,
+        onInternalLinkTap: (innerTopicId, topicSlug, postNumber) {
+          if (onInternalLinkTap != null) {
+            onInternalLinkTap(innerTopicId, topicSlug, postNumber);
+          } else {
+            _defaultInternalLinkTap(ctx, innerTopicId, topicSlug, postNumber);
+          }
+        },
+      );
+    }
+
+    final imageBuilder = _imageContentBuilder(
+      heroNamespace: heroTagNamespace,
+      topicId: topicId,
+      onImageScaleChanged: onImageScaleChanged,
+    );
     return FluxdoRenderCallbacks(
-      linkHandler: (ctx, href) {
-        launchContentLink(
-          ctx,
-          href,
-          onInternalLinkTap: (innerTopicId, topicSlug, postNumber) {
-            if (onInternalLinkTap != null) {
-              onInternalLinkTap(innerTopicId, topicSlug, postNumber);
-            } else {
-              _defaultInternalLinkTap(ctx, innerTopicId, topicSlug, postNumber);
-            }
-          },
-        );
-      },
+      linkHandler: linkHandler,
       emojiImageBuilder: _emojiBuilder,
-      mentionTapHandler: _mentionTapHandler,
-      imageContentBuilder: _imageContentBuilder(
-        heroNamespace: heroTagNamespace,
-        topicId: topicId,
-        onImageScaleChanged: onImageScaleChanged,
-      ),
+      mentionTapHandler: _mentionTapHandler(topicId: topicId),
+      imageContentBuilder: imageBuilder,
       codeBlockHighlighter: _codeBlockHighlighter,
       codeBlockBuilder: _codeBlockBuilder,
       quoteAvatarBuilder: _quoteAvatarBuilder,
@@ -1108,7 +1209,7 @@ class FluxdoRenderCallbacks {
       mathBlockBuilder: _mathBlockBuilder,
       mathInlineBuilder: _mathInlineBuilder,
       oneboxBuilder: _oneboxHandler(const []),
-      imageGridBuilder: _imageGridBuilder,
+      imageGridBuilder: _imageGridBuilder(imageBuilder, linkHandler),
       // 无 post → 无法做接受/撤销交互,返回 null 让子包出 fallback 占位。
       policyBuilder: (ctx, node) => null,
       // 无 post 拿不到票数/投票交互,但 rawHtml(cooked div.poll)里
@@ -1245,9 +1346,11 @@ class FluxdoRenderCallbacks {
             ),
             child: ContentTapTarget(
               onTap: linkTap,
+              behavior: HitTestBehavior.opaque,
               child: SizedBox(
                 width: dispW,
                 height: dispH,
+                // 主体点击交给外层链接，播放按钮保留自己的手势。
                 child: DiscourseSvgView(
                   url: resolvedUrl,
                   width: dispW,
@@ -1823,6 +1926,13 @@ class _MermaidBlockState extends State<_MermaidBlock> {
     final imageUrl = onInk
         ? _buildMermaidInkUrl(widget.code, isDark)
         : _buildKrokiUrl(widget.code, isDark);
+    final previewProvider = ImageDecodeSpecMemo.remember(
+      imageUrl,
+      BlobImageProvider(
+        imageUrl,
+        bucket: BlobImageCache.externalBucket,
+      ),
+    );
     return ContentTapTarget(
       cursor: imageZoomCursor,
       onTap: () {
@@ -1832,16 +1942,18 @@ class _MermaidBlockState extends State<_MermaidBlock> {
         final hdUrl = onInk
             ? _buildMermaidInkUrl(widget.code, isDark, width: 2000)
             : imageUrl;
-        ImageViewerPage.open(context, hdUrl, enableShare: true);
+        ImageViewerPage.open(
+          context,
+          hdUrl,
+          thumbnailUrl: imageUrl,
+          enableShare: true,
+        );
       },
       child: Padding(
         padding: const EdgeInsets.all(12),
         child: Image(
           key: ValueKey('$imageUrl-$_retryCount'),
-          image: BlobImageProvider(
-            imageUrl,
-            bucket: BlobImageCache.externalBucket,
-          ),
+          image: previewProvider,
           fit: BoxFit.contain,
           gaplessPlayback: true,
           frameBuilder: (context, child, frame, wasSync) {

@@ -28,6 +28,40 @@ class AdaptiveMenuDivider<T> extends AdaptiveMenuItem<T?> {
     : super(value: null, icon: Icons.remove, label: '');
 }
 
+/// 声明式按钮和按坐标打开的菜单共用同一套菜单行。
+List<PopupMenuEntry<T>> adaptivePopupMenuEntries<T>(
+  BuildContext context,
+  List<AdaptiveMenuItem<T?>> items,
+) {
+  final colors = Theme.of(context).colorScheme;
+  return [
+    for (final item in items)
+      if (item is AdaptiveMenuDivider)
+        const PopupMenuDivider(height: 8) as PopupMenuEntry<T>
+      else
+        PopupMenuItem<T>(
+          value: item.value as T,
+          height: 42,
+          child: Row(
+            children: [
+              Icon(
+                item.icon,
+                size: 20,
+                color: item.destructive
+                    ? colors.error
+                    : colors.onSurfaceVariant,
+              ),
+              const SizedBox(width: 12),
+              Text(
+                item.label,
+                style: item.destructive ? TextStyle(color: colors.error) : null,
+              ),
+            ],
+          ),
+        ),
+  ];
+}
+
 /// 双模式菜单:桌面 = 锚点弹出菜单(showSwipeDismissibleMenu,项目标准
 /// 右键/按钮菜单外壳);移动 = AppBottomSheet 底部弹层。
 ///
@@ -93,36 +127,7 @@ Future<T?> showAdaptiveMenu<T>({
       return showSwipeDismissibleMenu<T>(
         context: context,
         position: position,
-        items: [
-          for (final item in items)
-            if (item is AdaptiveMenuDivider)
-              const PopupMenuDivider(height: 8) as PopupMenuEntry<T>
-            else
-              PopupMenuItem<T>(
-                value: item.value as T,
-                height: 42,
-                child: Row(
-                  children: [
-                    Icon(
-                      item.icon,
-                      size: 20,
-                      color: item.destructive
-                          ? Theme.of(context).colorScheme.error
-                          : Theme.of(context).colorScheme.onSurfaceVariant,
-                    ),
-                    const SizedBox(width: 12),
-                    Text(
-                      item.label,
-                      style: item.destructive
-                          ? TextStyle(
-                              color: Theme.of(context).colorScheme.error,
-                            )
-                          : null,
-                    ),
-                  ],
-                ),
-              ),
-        ],
+        items: adaptivePopupMenuEntries<T>(context, items),
       );
     }
   }

@@ -107,7 +107,8 @@ impl Core {
         let client = Arc::new(
             HttpEgressClient::new(connector.clone(), Some(templates.clone()))
                 .with_sessions(sessions)
-                .with_http3_cache(config.http3_cache_path.as_deref(), &namespace),
+                .with_http3_cache(config.http3_cache_path.as_deref(), &namespace)
+                .with_allow_uncalibrated_http3(config.allow_uncalibrated_http3),
         );
         let dns = connector.dns().cloned();
 
@@ -148,8 +149,36 @@ impl Core {
         self.client.clone()
     }
 
+    /// 每次插件请求使用独立客户端，不复用论坛会话、连接池或 Alt-Svc。
+    pub fn pinned_client(
+        &self,
+        ips: Vec<std::net::IpAddr>,
+        proxy_resolves_host: bool,
+    ) -> Arc<HttpEgressClient> {
+        let connector = EgressConnector::new(
+            None,
+            self.config.upstream_proxy.clone(),
+            self.config.system_proxy.clone(),
+            None,
+            Duration::from_secs(self.config.timeout_secs),
+        )
+        .with_pins(ips)
+        .with_proxy_resolution(proxy_resolves_host);
+        Arc::new(HttpEgressClient::new(Arc::new(connector), None))
+    }
+
     pub fn port(&self) -> Option<u16> {
         self.listener.port()
+    }
+
+    /// 判断当前运行中的核心配置是否与请求配置等价（`bind_port` 为 0 或等于当前端口视为一致）。
+    pub fn matches_config(&self, requested: &NetConfig) -> bool {
+        if requested.bind_port != 0 && self.port() != Some(requested.bind_port) {
+            return false;
+        }
+        let mut current = self.config.clone();
+        current.bind_port = requested.bind_port;
+        current == *requested
     }
 
     /// 停止本地监听并等端口释放。客户端不受影响：在途请求照常走完，
@@ -208,6 +237,7 @@ impl Core {
             "template_preset": template.as_ref().and_then(|template| template.source.id()),
             "user_agent": template.and_then(|template| template.user_agent),
             "webview_mitm": self.config.webview_mitm,
+            "allow_uncalibrated_http3": self.config.allow_uncalibrated_http3,
             "doh": self.config.enable_doh,
             "system_proxy": self.config.system_proxy.is_some() || system_proxy::configured(),
         })

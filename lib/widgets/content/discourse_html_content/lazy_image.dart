@@ -2,6 +2,8 @@ import 'package:common_ui/common_ui.dart';
 import 'package:material_ui/material_ui.dart';
 import 'package:app_icons/app_icons.dart';
 import 'package:m3e_ui/m3e_ui.dart';
+import 'package:fluxdo_render/fluxdo_render.dart'
+    show ContentTapTarget, ImageLinkScope;
 
 import '../../../services/blob_image_cache.dart';
 import '../../../services/image_decode_spec_memo.dart';
@@ -172,6 +174,9 @@ class _LazyImageState extends State<LazyImage> {
   /// ImageCache 条目,不产生第二次解码),记入比例记忆。仅无声明尺寸
   /// 的图需要;拿到首帧即移除监听。经 ScrollAware 包装,快滚中不首发。
   void _resolveRatioIfNeeded() {
+    if (widget.cacheKey case final url? when DiscourseSvgView.isKnownSvg(url)) {
+      return;
+    }
     if (_hasFixedBox || _ratioListener != null) return;
 
     final stream = ScrollAwareImageProvider(
@@ -308,91 +313,114 @@ class _LazyImageState extends State<LazyImage> {
     }
 
     final provider = _buildProvider(context);
-    final imageChild = Image(
-      // 解码目标宽 = 显示逻辑宽 × dpr(见 _buildProvider);与比例监听
-      // 使用同一 provider 参数,共享 ImageStream 与缓存条目
-      image: provider,
-      fit: widget.fit,
-      width: width,
-      height: height,
-      // provider 变化(如窗口宽变化导致解码宽变)时保留旧帧,避免闪白
-      gaplessPlayback: true,
-      frameBuilder: (context, child, frame, wasSynchronouslyLoaded) {
-        if (frame == null) return placeholderBox();
-        // 首绘闸门:缓存同步命中(纹理早已上传)与已获准的直接显示;
-        // 新解码完成的图申请本帧名额,拿不到先继续占位,获准回调里
-        // setState 放行 —— 多图同帧集中上传由此摊成逐帧一张
-        if (wasSynchronouslyLoaded) {
-          if (!_syncPaintNoted) {
-            _syncPaintNoted = true;
-            FrameJankMonitor.noteBuild('img≈${(width ?? 0).round()}w');
-          }
-          return child;
-        }
-        if (_paintAdmitted) return child;
-        if (_gateWaiter == null) {
-          final waiter = _handleGateAdmitted;
-          if (ImagePaintGate.admit(waiter)) {
-            _paintAdmitted = true;
-            FrameJankMonitor.noteBuild('img+${(width ?? 0).round()}w');
-            return child;
-          }
-          _gateWaiter = waiter;
-        }
-        return placeholderBox();
-      },
-      loadingBuilder: (context, child, loadingProgress) {
-        // 无进度事件(AVIF/native 动图全程、网络图首字节前)时,child 已由
-        // frameBuilder 决定(占位或图),直接透传;有进度时显示进度值。
-        if (loadingProgress == null) return child;
-        if (loadingProgress.expectedTotalBytes == null) return child;
-        return placeholderBox(
-          progress:
-              loadingProgress.cumulativeBytesLoaded /
-              loadingProgress.expectedTotalBytes!,
-        );
-      },
-      errorBuilder: (context, error, stackTrace) {
-        Widget broken(BuildContext ctx) => Container(
-          width: width,
-          height: height ?? 200,
-          alignment: Alignment.center,
-          decoration: ShapeDecoration(
-            color: theme.colorScheme.surfaceContainerHighest.withValues(
-              alpha: 0.2,
+    final knownSvg =
+        widget.cacheKey != null &&
+        DiscourseSvgView.isKnownSvg(widget.cacheKey!);
+    final imageChild = knownSvg
+        ? ContentTapTarget(
+            onTap: ImageLinkScope.maybeOf(context),
+            behavior: HitTestBehavior.opaque,
+            child: DiscourseSvgView(
+              url: widget.cacheKey!,
+              width: width,
+              height: height,
+              fit: widget.fit,
             ),
-            shape: RoundedSuperellipseBorder(
-              borderRadius: context.shapes.borderRadius(8),
-            ),
-          ),
-          child: Icon(
-            Symbols.broken_image_rounded,
-            color: theme.colorScheme.outline,
-            size: 32,
-          ),
-        );
-        // 解码失败兜底:无 .svg 扩展名的 SVG(动态徽章服务等)会流到
-        // 这里,按字节嗅探转入统一 SVG 管线;非 SVG 才显示破图。
-        final url = widget.cacheKey;
-        if (url != null && url.startsWith('http')) {
-          return SvgSniffFallback(
-            url: url,
+          )
+        : Image(
+            // 解码目标宽 = 显示逻辑宽 × dpr(见 _buildProvider);与比例监听
+            // 使用同一 provider 参数,共享 ImageStream 与缓存条目
+            image: provider,
+            fit: widget.fit,
             width: width,
             height: height,
-            fit: widget.fit,
-            brokenBuilder: broken,
+            // provider 变化(如窗口宽变化导致解码宽变)时保留旧帧,避免闪白
+            gaplessPlayback: true,
+            frameBuilder: (context, child, frame, wasSynchronouslyLoaded) {
+              if (frame == null) return placeholderBox();
+              // 首绘闸门:缓存同步命中(纹理早已上传)与已获准的直接显示;
+              // 新解码完成的图申请本帧名额,拿不到先继续占位,获准回调里
+              // setState 放行 —— 多图同帧集中上传由此摊成逐帧一张
+              if (wasSynchronouslyLoaded) {
+                if (!_syncPaintNoted) {
+                  _syncPaintNoted = true;
+                  FrameJankMonitor.noteBuild('img≈${(width ?? 0).round()}w');
+                }
+                return child;
+              }
+              if (_paintAdmitted) return child;
+              if (_gateWaiter == null) {
+                final waiter = _handleGateAdmitted;
+                if (ImagePaintGate.admit(waiter)) {
+                  _paintAdmitted = true;
+                  FrameJankMonitor.noteBuild('img+${(width ?? 0).round()}w');
+                  return child;
+                }
+                _gateWaiter = waiter;
+              }
+              return placeholderBox();
+            },
+            loadingBuilder: (context, child, loadingProgress) {
+              // 无进度事件(AVIF/native 动图全程、网络图首字节前)时,child 已由
+              // frameBuilder 决定(占位或图),直接透传;有进度时显示进度值。
+              if (loadingProgress == null) return child;
+              if (loadingProgress.expectedTotalBytes == null) return child;
+              return placeholderBox(
+                progress:
+                    loadingProgress.cumulativeBytesLoaded /
+                    loadingProgress.expectedTotalBytes!,
+              );
+            },
+            errorBuilder: (context, error, stackTrace) {
+              Widget broken(BuildContext ctx) => Container(
+                width: width,
+                height: height ?? 200,
+                alignment: Alignment.center,
+                decoration: ShapeDecoration(
+                  color: theme.colorScheme.surfaceContainerHighest.withValues(
+                    alpha: 0.2,
+                  ),
+                  shape: RoundedSuperellipseBorder(
+                    borderRadius: context.shapes.borderRadius(8),
+                  ),
+                ),
+                child: Icon(
+                  Symbols.broken_image_rounded,
+                  color: theme.colorScheme.outline,
+                  size: 32,
+                ),
+              );
+              // 解码失败兜底:无 .svg 扩展名的 SVG(动态徽章服务等)会流到
+              // 这里,按字节嗅探转入统一 SVG 管线;非 SVG 才显示破图。
+              final url = widget.cacheKey;
+              if (url != null && url.startsWith('http')) {
+                final linkTap = ImageLinkScope.maybeOf(context);
+                return ContentTapTarget(
+                  // 无扩展名的 SVG 主体也保留链接，内部播放按钮独立处理点击。
+                  onTap: linkTap,
+                  behavior: HitTestBehavior.opaque,
+                  child: SvgSniffFallback(
+                    url: url,
+                    initialBytes: error is SvgImageResponse
+                        ? error.bytes
+                        : null,
+                    width: width,
+                    height: height,
+                    fit: widget.fit,
+                    brokenBuilder: broken,
+                  ),
+                );
+              }
+              return broken(context);
+            },
           );
-        }
-        return broken(context);
-      },
-    );
 
     // 使用 HeroImage 封装 Hero 动画及可见性控制
     Widget imageWidget = HeroImage(
       heroTag: widget.heroTag,
       onTap: widget.onTap,
       coverFlight: widget.coverFlight,
-      flightImage: widget.coverFlight ? provider : null,
+      flightImage: widget.coverFlight && !knownSvg ? provider : null,
       flightRadius: widget.flightRadius,
       child: imageChild,
     );

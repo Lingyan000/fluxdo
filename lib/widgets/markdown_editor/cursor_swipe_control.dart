@@ -172,7 +172,12 @@ class _CursorSwipeControlState extends State<CursorSwipeControl> {
     _moved = false;
     _pointerLive = false;
     if (_moveHintLeft > 0) {
-      _showHint('滑动移动光标 · 单击切换选择');
+      final l10n = context.l10n;
+      _showHint(
+        widget.onMoveVertical != null
+            ? l10n.composer_cursorHintMenu
+            : l10n.composer_cursorHintSelect,
+      );
       _moveHintLeft--;
       _consume(_kMoveHintKey, _moveHintLeft);
     }
@@ -223,7 +228,10 @@ class _CursorSwipeControlState extends State<CursorSwipeControl> {
       setState(() => _selecting = !_selecting);
       HapticFeedback.selectionClick();
       if (_selecting && _selectHintLeft > 0) {
-        _showHint('选择模式:滑动即选择文本', autoHide: const Duration(milliseconds: 1800));
+        _showHint(
+          context.l10n.composer_cursorHintSelecting,
+          autoHide: const Duration(milliseconds: 1800),
+        );
         _selectHintLeft--;
         _consume(_kSelectHintKey, _selectHintLeft);
       }
@@ -238,13 +246,13 @@ class _CursorSwipeControlState extends State<CursorSwipeControl> {
   }
 
   Future<void> _showCursorMenu() async {
-    final s = S.current;
+    final l10n = context.l10n;
     final entries = [
-      (s.composer_cursorLeft, Icons.arrow_back_rounded),
-      (s.composer_cursorRight, Icons.arrow_forward_rounded),
-      (s.composer_cursorUp, Icons.arrow_upward_rounded),
-      (s.composer_cursorDown, Icons.arrow_downward_rounded),
-      (s.composer_cursorSelect, Icons.select_all_rounded),
+      (l10n.composer_cursorLeft, Icons.arrow_back_rounded),
+      (l10n.composer_cursorRight, Icons.arrow_forward_rounded),
+      (l10n.composer_cursorUp, Icons.arrow_upward_rounded),
+      (l10n.composer_cursorDown, Icons.arrow_downward_rounded),
+      (l10n.composer_cursorSelect, Icons.select_all_rounded),
     ];
     final picked = await showComposerActionMenu<int>(
       context: context,
@@ -256,8 +264,13 @@ class _CursorSwipeControlState extends State<CursorSwipeControl> {
               children: [
                 Icon(entries[i].$2, size: 20),
                 const SizedBox(width: 12),
-                Text(entries[i].$1),
-                if (i == 4 && _selecting) const Icon(Icons.check, size: 18),
+                Expanded(child: Text(entries[i].$1)),
+                if (i == 4 && _selecting)
+                  Icon(
+                    Icons.check,
+                    size: 18,
+                    color: context.emphasis.selected,
+                  ),
               ],
             ),
           ),
@@ -270,6 +283,15 @@ class _CursorSwipeControlState extends State<CursorSwipeControl> {
       widget.onMoveVertical?.call(picked == 2 ? -1 : 1, extend: _selecting);
     } else {
       setState(() => _selecting = !_selecting);
+      HapticFeedback.selectionClick();
+      if (_selecting && _selectHintLeft > 0) {
+        _showHint(
+          context.l10n.composer_cursorHintSelecting,
+          autoHide: const Duration(milliseconds: 1800),
+        );
+        _selectHintLeft--;
+        _consume(_kSelectHintKey, _selectHintLeft);
+      }
     }
   }
 
@@ -277,8 +299,10 @@ class _CursorSwipeControlState extends State<CursorSwipeControl> {
   Widget build(BuildContext context) {
     final scheme = Theme.of(context).colorScheme;
     final active = _dragging || _selecting;
+    final l10n = context.l10n;
+    final hasMenu = widget.onMoveVertical != null;
     // 单控件单识别器:按下即独占(外层左滑预览抢不走);位移 < 阈值
-    // 的按放 = 单击切换选择模式;越过阈值 = 拖动(移动/扩选)
+    // 的按放 = 单击打开菜单或切换选择模式;越过阈值 = 拖动(移动/扩选)
     return RawGestureDetector(
       behavior: HitTestBehavior.opaque,
       gestures: {
@@ -298,31 +322,41 @@ class _CursorSwipeControlState extends State<CursorSwipeControl> {
       // 拖不起来)。说明留给 Semantics(无障碍)。
       child: Semantics(
         button: true,
-        onTap: widget.onMoveVertical == null ? null : _showCursorMenu,
-        label: _selecting ? '选择模式:滑动选择文本,单击退出' : '按住滑动移动光标,单击进入选择模式',
+        onTap: hasMenu ? _showCursorMenu : null,
+        label: _selecting
+            ? (hasMenu
+                  ? l10n.composer_cursorSemanticsSelectingMenu
+                  : l10n.composer_cursorSemanticsSelecting)
+            : (hasMenu
+                  ? l10n.composer_cursorSemanticsMenu
+                  : l10n.composer_cursorSemantics),
         child: Container(
           key: const ValueKey('cursor-swipe-knob'),
-          width: 48,
-          height: 48,
+          width: 36,
+          height: 30,
           alignment: Alignment.center,
           decoration: ShapeDecoration(
             color: active
-                ? context.emphasis.accent.withValues(alpha: _dragging ? 0.18 : 0.12)
+                ? context.emphasis.accent.withValues(
+                    alpha: _dragging ? 0.18 : 0.12,
+                  )
                 : Colors.transparent,
             shape: RoundedSuperellipseBorder(
-              borderRadius: context.shapes.borderRadius(18),
+              borderRadius: context.shapes.borderRadius(11),
             ),
           ),
           child: _selecting
               ? Icon(
                   Symbols.text_select_start_rounded,
-                  size: 20,
+                  size: 18,
                   color: context.emphasis.accent,
                 )
               : FaIcon(
                   FontAwesomeIcons.iCursor,
-                  size: 19,
-                  color: active ? context.emphasis.selected : scheme.onSurfaceVariant,
+                  size: 16,
+                  color: active
+                      ? context.emphasis.selected
+                      : scheme.onSurfaceVariant,
                 ),
         ),
       ),

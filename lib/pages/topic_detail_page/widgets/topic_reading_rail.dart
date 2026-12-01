@@ -2,13 +2,16 @@ import 'dart:async';
 import 'dart:math' as math;
 
 import 'package:common_ui/common_ui.dart';
+import 'package:app_icons/app_icons.dart';
 import 'package:flutter/foundation.dart';
 import 'package:material_ui/material_ui.dart';
 
 import '../../../providers/preferences_provider.dart';
+import '../../../l10n/s.dart';
 import '../../../utils/time_utils.dart';
 import '../../../widgets/common/emoji_text.dart';
 import '../controllers/topic_position_info.dart';
+import '../controllers/topic_jump_history.dart';
 import 'progress_gesture_action_meta.dart';
 import 'topic_bottom_bar.dart';
 import 'topic_filter_controls.dart';
@@ -37,6 +40,10 @@ class TopicReadingRail extends StatefulWidget {
     required this.onAction,
     this.lastReadIndex,
     this.replyDraftListenable,
+    this.nextRootListenable,
+    this.returnButton,
+    this.jumpHistory,
+    this.onOpenReaderMode,
   });
 
   /// 栏宽（不含与帖子列的间距）
@@ -65,6 +72,10 @@ class TopicReadingRail extends StatefulWidget {
   final ValueChanged<ProgressGestureAction> onAction;
   final int? lastReadIndex;
   final ValueListenable<String?>? replyDraftListenable;
+  final ValueListenable<VoidCallback?>? nextRootListenable;
+  final Widget? returnButton;
+  final TopicJumpHistory? jumpHistory;
+  final VoidCallback? onOpenReaderMode;
 
   @override
   State<TopicReadingRail> createState() => _TopicReadingRailState();
@@ -99,9 +110,38 @@ class _TopicReadingRailState extends State<TopicReadingRail> {
         if (!TopicReadingRail._builtIn.contains(action)) action,
     ];
 
+    Widget? buildReturnEntry({double top = 0, double bottom = 0}) {
+      if (widget.returnButton == null || widget.jumpHistory == null) {
+        return null;
+      }
+      return ListenableBuilder(
+        listenable: widget.jumpHistory!,
+        child: Align(
+          alignment: Alignment.centerLeft,
+          child: widget.returnButton,
+        ),
+        builder: (context, child) {
+          final hasTarget = widget.jumpHistory!.target != null;
+          return AnimatedSize(
+            duration: const Duration(milliseconds: 180),
+            curve: Curves.easeOutCubic,
+            alignment: Alignment.topLeft,
+            child: Padding(
+              padding: EdgeInsets.only(
+                top: hasTarget ? top : 0,
+                bottom: hasTarget ? bottom : 0,
+              ),
+              child: child,
+            ),
+          );
+        },
+      );
+    }
+
     final tools = Column(
       crossAxisAlignment: CrossAxisAlignment.stretch,
       children: [
+        if (!showsProgress) ?buildReturnEntry(bottom: 8),
         TopicReplyEntry(
           state: widget.replyEntryState,
           draftListenable: widget.replyDraftListenable,
@@ -112,6 +152,43 @@ class _TopicReadingRailState extends State<TopicReadingRail> {
           alignment: Alignment.centerLeft,
           child: TopicFilterButton(controls: widget.filter, showLabel: true),
         ),
+        if (widget.onOpenReaderMode != null) ...[
+          const SizedBox(height: 4),
+          Align(
+            alignment: Alignment.centerLeft,
+            child: TextButton.icon(
+              key: const ValueKey('reading_rail_reader_mode'),
+              onPressed: widget.onOpenReaderMode,
+              style: TextButton.styleFrom(
+                foregroundColor: theme.colorScheme.onSurfaceVariant,
+                padding: const EdgeInsets.symmetric(
+                  horizontal: 10,
+                  vertical: 8,
+                ),
+                visualDensity: VisualDensity.compact,
+                shape: RoundedSuperellipseBorder(
+                  borderRadius: context.shapes.borderRadius(10),
+                ),
+              ),
+              icon: const Icon(Symbols.menu_book_rounded, size: 18),
+              label: Text(context.l10n.topicDetail_readerMode),
+            ),
+          ),
+        ],
+        if (widget.nextRootListenable != null)
+          ValueListenableBuilder<VoidCallback?>(
+            valueListenable: widget.nextRootListenable!,
+            builder: (context, nextRoot, _) => nextRoot == null
+                ? const SizedBox.shrink()
+                : Align(
+                    alignment: Alignment.centerLeft,
+                    child: IconButton(
+                      onPressed: nextRoot,
+                      tooltip: context.l10n.nested_nextRoot,
+                      icon: const Icon(Symbols.skip_next_rounded),
+                    ),
+                  ),
+          ),
         if (actions.isNotEmpty) ...[
           const SizedBox(height: 8),
           Wrap(
@@ -187,6 +264,7 @@ class _TopicReadingRailState extends State<TopicReadingRail> {
                     totalCount: widget.totalCount,
                     infoSource: widget.infoSource,
                   ),
+                  ?buildReturnEntry(top: 6),
                   const SizedBox(height: 16),
                   tools,
                 ],

@@ -33,7 +33,13 @@ class ComposerModeButton extends StatelessWidget {
         '${S.current.composerView_switch}: '
         '${rich ? S.current.composerView_source : S.current.composerView_rich}',
     onPressed: onPressed,
-    icon: Icon(rich ? Symbols.code_rounded : Symbols.wysiwyg_rounded, size: 21),
+    style: IconButton.styleFrom(
+      minimumSize: const Size(36, 36),
+      maximumSize: const Size(36, 36),
+      padding: EdgeInsets.zero,
+      tapTargetSize: MaterialTapTargetSize.shrinkWrap,
+    ),
+    icon: Icon(rich ? Symbols.code_rounded : Symbols.wysiwyg_rounded, size: 19),
   );
 }
 

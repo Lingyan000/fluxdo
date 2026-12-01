@@ -6,6 +6,7 @@ import 'package:material_ui/material_ui.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:fluxdo/l10n/s.dart';
+import 'package:fluxdo/models/download_item.dart';
 import 'package:fluxdo/providers/download_provider.dart';
 import 'package:fluxdo/services/download_service.dart';
 import 'package:fluxdo/services/log/log_writer.dart';
@@ -250,6 +251,33 @@ void main() {
     });
   }
 
+  test('重启后中断的任务可以重试，已完成的记录保留原状态', () async {
+    final items = [
+      for (final status in DownloadItemStatus.values)
+        DownloadItem(
+          id: status.name,
+          url: 'https://example.com/file',
+          fileName: 'file',
+          savePath: p.join(sandbox.path, 'file'),
+          createdAt: DateTime.utc(2026),
+          status: status,
+        ).toJson(),
+    ];
+    SharedPreferences.setMockInitialValues({
+      'download_items': jsonEncode(items),
+    });
+    final notifier = DownloadNotifier(await SharedPreferences.getInstance());
+    addTearDown(notifier.dispose);
+    expect(
+      {for (final item in notifier.state) item.id: item.status},
+      {
+        'downloading': DownloadItemStatus.failed,
+        'completed': DownloadItemStatus.completed,
+        'failed': DownloadItemStatus.failed,
+      },
+    );
+  });
+
   for (final stage in ['创建目录', '预留文件']) {
     testWidgets('目录准备阶段$stage失败时提示用户，不生成下载记录', (tester) async {
       if (stage == '创建目录') {
@@ -298,7 +326,10 @@ void main() {
         stage == '创建目录' ? 'createDirectory' : 'reserveFile',
       );
       expect(failure['osErrorCode'], stage == '创建目录' ? isNotNull : 1);
-      expect(failure['directory'], endsWith('Documents/Downloads'));
+      expect(
+        failure['directory'],
+        p.join(pathProvider.documentsPath, 'Downloads'),
+      );
       expect(failure['stackTrace'], isNotEmpty);
       await tester.pump(const Duration(seconds: 4));
       await tester.pumpAndSettle();

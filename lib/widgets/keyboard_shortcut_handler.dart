@@ -5,6 +5,7 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:fluxdo_render/editor.dart' show FluxdoEditor;
 
 import '../models/shortcut_binding.dart';
+import '../services/navigation/browser_dock_observer.dart';
 import '../navigation/nav_action_bus.dart';
 import '../pages/create_topic_page.dart';
 import '../pages/search_page.dart';
@@ -58,6 +59,8 @@ class _KeyboardShortcutHandlerState
 
   bool _handleKeyEvent(KeyEvent event) {
     if (event is! KeyDownEvent && event is! KeyRepeatEvent) return false;
+    // 浏览器自行处理窗口命令，如 Esc 取消地址编辑；网页输入也不能触发论坛快捷键。
+    if (_currentTopRoute()?.settings.name == browserPageRouteName) return false;
 
     final focusInTextInput = _isFocusInTextInput();
     final bindings = ref.read(shortcutProvider);

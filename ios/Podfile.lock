@@ -289,7 +289,7 @@ SPEC CHECKSUMS:
   flutter_inappwebview_ios: 9cde7869829d54b4110df350f3eedd192c5a4aea
   flutter_local_notifications: 643a3eda1ce1c0599413ca31672536d423dee214
   flutter_mailer: 5c481fe3462e71e805db32a8cb024135f5aa2586
-  flutter_secure_storage_darwin: acdb3f316ed05a3e68f856e0353b133eec373a23
+  flutter_secure_storage_darwin: 46e401699982ee74142909676535e0f6a7321e58
   flutter_timezone: 7c838e17ffd4645d261e87037e5bebf6d38fe544
   fluttertoast: 1a1c71b9fbdf68f5fef34d2c548d5038ac51c0ea
   gal: 49b4e48d0ffca13a414561eff9716a990c6260b6

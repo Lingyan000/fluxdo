@@ -1405,14 +1405,6 @@ class _ReplySheetState extends ConsumerState<ReplySheet>
                       Expanded(
                         child: ComposerPreviewPane(
                           previewing: _showPreview,
-                          previewFooter: ComposerPreviewFooter(
-                            metadata: _buildReplyContext(),
-                            rich:
-                                ref
-                                    .watch(preferencesProvider)
-                                    .useRichComposer &&
-                                !_richFallback,
-                          ),
                           preview: _buildPreview(theme),
                           editor: ComposerSwitchFade(
                             child:

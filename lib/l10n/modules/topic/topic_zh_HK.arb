@@ -1,4 +1,26 @@
 {
+  "topicAssign_title": "指定",
+  "topicAssign_current": "目前指定",
+  "topicAssign_unassigned": "尚未指定給任何人",
+  "topicAssign_toMe": "指定給我",
+  "topicAssign_toOther": "指定給其他用戶",
+  "topicAssign_toUser": "指定給用戶",
+  "topicAssign_edit": "編輯指定",
+  "topicAssign_unassign": "取消指定",
+  "topicAssign_suggestions": "推薦用戶",
+  "topicAssign_groups": "可指定的群組",
+  "topicAssign_assignee": "受理人",
+  "topicAssign_searchHint": "搜尋用戶名稱或暱稱",
+  "topicAssign_status": "狀態（選填）",
+  "topicAssign_note": "備註（選填）",
+  "topicAssign_noteHint": "新增備註",
+  "topicAssign_editNote": "編輯備註",
+  "topicAssign_notePlaceholder": "指定備註",
+  "topicAssign_success": "已指定",
+  "topicAssign_selfSuccess": "已指定給自己",
+  "topicAssign_unassignSuccess": "已取消指定",
+  "topicAssign_assignedTo": "已指定給 {name}",
+  "topicAssign_groupSuccess": "已指定給群組 {name}",
   "topicDetail_autoCloseNotice": "此話題將在 {duration}後自動關閉。",
   "topicDetail_autoOpenNotice": "此話題將在 {duration}後自動開啟。",
   "topicDetail_autoDeleteNotice": "此話題將在 {duration}後自動刪除。",
@@ -141,6 +163,9 @@
   "topicDetail_removeFromReadLaterSuccess": "已從浮窗移除",
   "topicDetail_replyLabel": "回覆",
   "topicDetail_scrollToTop": "回到頂部",
+  "topicDetail_returnToPost": "回到 #{number}",
+  "topicDetail_clearReturnHistory": "清除返回記錄",
+  "topicDetail_returnPostUnavailable": "原樓層已無法存取，已定位到附近樓層",
   "topicDetail_replyEntryHint": "寫下你的回覆…",
   "topicDetail_replyEntryPrivateHint": "回覆私人訊息…",
   "topicDetail_replyEntryLogin": "登入後參與討論",
@@ -362,5 +387,43 @@
     }
   },
   "topics_markPinnedRead": "置頂話題全部標為已讀",
-  "topics_markPinnedReadFailed": "置頂話題標為已讀失敗，請重試"
+  "topics_markPinnedReadFailed": "置頂話題標為已讀失敗，請重試",
+  "topicDetail_readerMode": "純淨閱讀",
+  "reader_estimatedMinutes": "約 {minutes} 分鐘",
+  "@reader_estimatedMinutes": {
+    "placeholders": {
+      "minutes": {
+        "type": "int"
+      }
+    }
+  },
+  "reader_toc": "目錄",
+  "reader_typesetting": "排版",
+  "reader_emptyToc": "本文暫無目錄標題",
+  "reader_backToDiscussion": "返回原帖查看討論",
+  "reader_backToDiscussionCount": "返回原帖查看討論（{count} 條回覆）",
+  "@reader_backToDiscussionCount": {
+    "placeholders": {
+      "count": {
+        "type": "int"
+      }
+    }
+  },
+  "reader_endOfMainPost": "正文已讀完",
+  "reader_fontSize": "字體大小",
+  "reader_lineSpacing": "行距",
+  "reader_spacingCompact": "緊湊",
+  "reader_spacingNormal": "標準",
+  "reader_spacingRelaxed": "寬鬆",
+  "reader_fontWeight": "字重",
+  "reader_weightNormal": "常規",
+  "reader_weightMedium": "適中",
+  "reader_weightSemiBold": "加粗",
+  "reader_fontFamily": "字體",
+  "reader_paperBackground": "紙張底色",
+  "reader_paperDefault": "預設",
+  "reader_paperWarm": "暖紙",
+  "reader_paperGreen": "護眼綠",
+  "reader_paperDarkHint": "深色模式下固定跟隨現時深色主題",
+  "reader_resetTypesetting": "重設預設"
 }

@@ -4,64 +4,6 @@ part of '../topic_detail_page.dart';
 
 /// 过滤模式相关方法
 extension _FilterActions on _TopicDetailPageState {
-  bool _detailHasTargetPost(
-    TopicDetail detail, {
-    int? postNumber,
-    int? postId,
-  }) {
-    if (postId != null) {
-      if (detail.postStream.stream.contains(postId)) return true;
-      if (detail.postStream.posts.any((p) => p.id == postId)) return true;
-    }
-    if (postNumber != null) {
-      if (detail.postStream.posts.any((p) => p.postNumber == postNumber))
-        return true;
-    }
-    return false;
-  }
-
-  Future<void> _reloadWithFilterFallback({
-    required int postNumber,
-    int? postId,
-  }) async {
-    final params = _params;
-    final notifier = ref.read(topicDetailProvider(params).notifier);
-    final wasSummaryMode = notifier.isSummaryMode;
-    final wasUsernameFilter = notifier.usernameFilter;
-    final wasTopLevelMode = notifier.isTopLevelMode;
-
-    setState(() => _isSwitchingMode = true);
-    _controller.resetVisibility();
-
-    try {
-      await notifier.reloadWithPostNumber(postNumber);
-      if (!mounted) return;
-
-      final detail = ref.read(topicDetailProvider(params)).value;
-      final hasTarget =
-          detail != null &&
-          _detailHasTargetPost(detail, postNumber: postNumber, postId: postId);
-      final shouldFallback =
-          detail != null &&
-          _shouldFallbackFilter(
-            detail,
-            wasSummaryMode,
-            wasUsernameFilter,
-            wasTopLevelMode,
-          );
-      if (!hasTarget || shouldFallback) {
-        _controller.resetVisibility();
-        _controller.prepareJumpToPost(postNumber);
-        await notifier.cancelFilterAndReloadWithPostNumber(postNumber);
-      }
-    } finally {
-      if (mounted) {
-        setState(() => _isSwitchingMode = false);
-        _scheduleCheckTitleVisibility();
-      }
-    }
-  }
-
   bool _shouldFallbackFilter(
     TopicDetail detail,
     bool wasSummaryMode,
@@ -92,6 +34,7 @@ extension _FilterActions on _TopicDetailPageState {
   }
 
   Future<void> _handleShowTopReplies() async {
+    _clearJumpHistory();
     final params = _params;
     final notifier = ref.read(topicDetailProvider(params).notifier);
 
@@ -115,6 +58,7 @@ extension _FilterActions on _TopicDetailPageState {
 
   /// 问答话题:切到按活动排序(默认视图为按票,activity 走时间流)
   Future<void> _handleShowByActivity() async {
+    _clearJumpHistory();
     final params = _params;
     final notifier = ref.read(topicDetailProvider(params).notifier);
 
@@ -136,6 +80,7 @@ extension _FilterActions on _TopicDetailPageState {
   }
 
   Future<void> _handleCancelFilter() async {
+    _clearJumpHistory();
     // 嵌套模式：直接退出，不需要重新加载
     if (_isNestedView) {
       setState(() => _isNestedView = false);
@@ -161,6 +106,7 @@ extension _FilterActions on _TopicDetailPageState {
   }
 
   Future<void> _handleShowTopLevelReplies() async {
+    _clearJumpHistory();
     final params = _params;
     final notifier = ref.read(topicDetailProvider(params).notifier);
 
@@ -201,6 +147,7 @@ extension _FilterActions on _TopicDetailPageState {
     final params = _params;
     final notifier = ref.read(topicDetailProvider(params).notifier);
     if (notifier.usernameFilter == username) return;
+    _clearJumpHistory();
 
     // 四项互斥单选：激活内容筛选时退出树形视图
     setState(() {

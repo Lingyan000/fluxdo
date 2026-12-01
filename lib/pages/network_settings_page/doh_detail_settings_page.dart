@@ -60,10 +60,15 @@ class _DohDetailSettingsPageState extends State<DohDetailSettingsPage> {
               // IPv6 开关
               SegmentedCardGroup(
                 children: [
-                  SwitchListTile(
+                  M3eSwitchListTile(
                     title: Text(context.l10n.dohDetail_ipv6Prefer),
                     subtitle: Text(context.l10n.dohDetail_ipv6PreferDesc),
-                    secondary: const Icon(Symbols.language_rounded),
+                    secondary: Icon(
+                      Symbols.language_rounded,
+                      color: settings.preferIPv6
+                          ? context.emphasis.selected
+                          : theme.colorScheme.onSurfaceVariant,
+                    ),
                     value: settings.preferIPv6,
                     onChanged: (value) => _service.setPreferIPv6(value),
                   ),

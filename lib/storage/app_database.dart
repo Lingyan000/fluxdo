@@ -21,6 +21,7 @@ class AppDatabase {
   AppDatabase._();
 
   static const String _bookmarkBoxPrefix = 'bookmark_cache_';
+  static const String _cloudBookmarkBoxPrefix = 'cloud_bookmark_mirror_';
   static const String _exportHistoryBoxPrefix = 'export_history_';
 
   static bool _initialized = false;
@@ -32,6 +33,11 @@ class AppDatabase {
   /// 测试可注入：替换 box 工厂（内存 box / 自定义临时目录等）。
   @visibleForTesting
   static Future<Box<Map>> Function(String accountId)? debugBoxFactory;
+
+  /// 测试可注入：替换云端书签镜像 box 工厂。
+  @visibleForTesting
+  static Future<Box<Map>> Function(String accountId, String backendCode)?
+  debugCloudBookmarkBoxFactory;
 
   /// 测试可注入：替换导出历史 box 工厂。
   @visibleForTesting
@@ -50,6 +56,7 @@ class AppDatabase {
     _initialized = false;
     _initializing = null;
     debugBoxFactory = null;
+    debugCloudBookmarkBoxFactory = null;
     debugExportHistoryBoxFactory = null;
     _openBoxes.clear();
     _openingBoxes.clear();
@@ -63,6 +70,18 @@ class AppDatabase {
       return factory(accountId);
     }
     return _openNamedBox(_bookmarkBoxName(accountId));
+  }
+
+  /// 获取某账号 + 后端对应的云端书签本地镜像 box。
+  static Future<Box<Map>> cloudBookmarkBox(
+    String accountId,
+    String backendCode,
+  ) async {
+    final factory = debugCloudBookmarkBoxFactory;
+    if (factory != null) {
+      return factory(accountId, backendCode);
+    }
+    return _openNamedBox(_cloudBookmarkBoxName(accountId, backendCode));
   }
 
   /// 获取某账号对应的导出历史 box。结构同 [bookmarkBox]。
@@ -151,6 +170,10 @@ class AppDatabase {
     return '$_bookmarkBoxPrefix${_sanitize(accountId)}';
   }
 
+  static String _cloudBookmarkBoxName(String accountId, String backendCode) {
+    return '$_cloudBookmarkBoxPrefix${_sanitize(backendCode)}_${_sanitize(accountId)}';
+  }
+
   static String _exportHistoryBoxName(String accountId) {
     return '$_exportHistoryBoxPrefix${_sanitize(accountId)}';
   }
@@ -165,6 +188,15 @@ class AppDatabase {
   static Future<void> closeBookmarkBox(String accountId) async {
     if (debugBoxFactory != null) return; // 测试自行管理生命周期
     await _closeBox(_bookmarkBoxName(accountId));
+  }
+
+  /// 释放某账号对应云端书签镜像 box 句柄。
+  static Future<void> closeCloudBookmarkBox(
+    String accountId,
+    String backendCode,
+  ) async {
+    if (debugCloudBookmarkBoxFactory != null) return;
+    await _closeBox(_cloudBookmarkBoxName(accountId, backendCode));
   }
 
   /// 释放某账号的导出历史 box 句柄。

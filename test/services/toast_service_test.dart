@@ -35,6 +35,23 @@ void main() {
     expect(find.text('已复制到剪贴板'), findsNothing);
   });
 
+  testWidgets('同文案重复触发时撤销最近一次操作', (tester) async {
+    await _pumpHost(tester);
+    final restored = <int>[];
+    for (final page in [1, 2]) {
+      ToastService.show(
+        '已关闭页面',
+        actionLabel: '撤销',
+        onAction: () => restored.add(page),
+      );
+      await tester.pump();
+      await tester.pump(_enter);
+    }
+    await tester.tap(find.text('撤销'));
+    await tester.pumpAndSettle();
+    expect(restored, [2]);
+  });
+
   testWidgets('新 Toast 直接替换旧 Toast', (tester) async {
     await _pumpHost(tester);
 

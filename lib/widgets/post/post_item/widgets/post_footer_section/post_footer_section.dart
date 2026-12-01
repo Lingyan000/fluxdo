@@ -10,7 +10,6 @@ import '../../../../../l10n/s.dart';
 import '../../../../../models/topic.dart';
 import '../../../../../modules/ldc_reward/ldc_reward.dart';
 import '../../../../../providers/discourse_providers.dart';
-import '../../../../../providers/ai_translation_provider.dart';
 import '../../../../../providers/preferences_provider.dart';
 import '../../../../../utils/blocked_user_filter.dart';
 import '../../../../../utils/reaction_toggle.dart';
@@ -102,6 +101,12 @@ class PostFooterSection extends ConsumerStatefulWidget {
   /// (只留评论区);长帖分段无左列,保留 footer 胶囊。
   final bool showVotingControl;
 
+  /// 紧凑无底色操作栏（树形视图使用）
+  final bool compactActions;
+
+  /// 紧凑操作栏左侧元信息（如时间与楼层号）
+  final Widget? actionMetaSlot;
+
   const PostFooterSection({
     super.key,
     required this.post,
@@ -131,6 +136,8 @@ class PostFooterSection extends ConsumerStatefulWidget {
     this.isPostVotingTopic = false,
     this.topicClosed = false,
     this.showVotingControl = true,
+    this.compactActions = false,
+    this.actionMetaSlot,
   });
 
   @override
@@ -382,7 +389,7 @@ class _PostFooterSectionState extends ConsumerState<PostFooterSection> {
           ],
           if (widget.post.iosDeviceName case final deviceName?)
             PostDeviceSource(deviceName: deviceName)
-          else
+          else if (!widget.compactActions)
             const SizedBox(height: 12),
           PostActionBar(
             post: widget.post,
@@ -408,6 +415,8 @@ class _PostFooterSectionState extends ConsumerState<PostFooterSection> {
             // 弹幕模式下 BoostList 不显示，把"+ Boost"按钮的位置让给 action bar
             hasBoosts: _boosts.isNotEmpty && !(widget.danmakuActive == true),
             isPostVotingTopic: widget.isPostVotingTopic,
+            compact: widget.compactActions,
+            metaSlot: widget.actionMetaSlot,
             // 问答话题:操作栏左侧赞成/反对控件(官方首帖也可投,不按楼层区分)。
             // 短帖正文左侧已有竖排投票列时不再放胶囊(showVotingControl=false)
             leadingSlot: (widget.isPostVotingTopic && widget.showVotingControl)

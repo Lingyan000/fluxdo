@@ -1,9 +1,13 @@
+import 'dart:ui' as ui;
+
 import 'package:material_ui/material_ui.dart';
 import 'package:app_icons/app_icons.dart';
 import 'package:flutter/services.dart';
 import 'package:super_clipboard/super_clipboard.dart';
 
 import '../../l10n/s.dart';
+import '../../models/sticker.dart';
+import '../markdown_editor/sticker_favorite_ui.dart';
 import '../../utils/image_save_utils.dart';
 import '../../utils/share_utils.dart';
 import '../../models/topic.dart';
@@ -14,6 +18,8 @@ import 'app_bottom_sheet.dart';
 import 'image_lift_menu.dart';
 import '../../utils/quote_builder.dart';
 import '../content/discourse_html_content/image_utils.dart';
+import '../content/image_refresh_scope.dart';
+import '../content/svg_view.dart';
 
 import 'package:common_ui/common_ui.dart';
 
@@ -45,6 +51,10 @@ class ImageContextMenu {
     void Function(String quote, Post post)? onQuoteImage,
     Offset? position,
     VoidCallback? onClose,
+    VoidCallback? onEdit,
+    VoidCallback? onRecognize,
+    VoidCallback? onTranslate,
+    String? editLabel,
     // 引用/复制引用用的 markdown(理想情况是 `![alt](upload://sha1.ext)`,
     // 对齐 Web 端「复制引用」原样保留图片格式的行为)。为 null 时(如
     // cooked 里找不到匹配 img)降级用 `![image](CDN 完整 URL)`。
@@ -69,6 +79,10 @@ class ImageContextMenu {
       heroTag: heroTag,
       fileName: fileName,
       onClose: onClose,
+      onEdit: onEdit,
+      onRecognize: onRecognize,
+      onTranslate: onTranslate,
+      editLabel: editLabel,
     );
 
     final press = position != null
@@ -78,9 +92,17 @@ class ImageContextMenu {
       final previewTap =
           lift.onPreviewTap ??
           actions.where((action) => action.id == 'viewFull').firstOrNull?.run;
+      final svgSession = SvgPresentationScope.of(lift.sourceContext);
+      final svgRevision = SvgPresentationScope.revisionOf(lift.sourceContext);
       final opened = ImageLiftMenu.show(
         context: lift.sourceContext,
-        previewBuilder: lift.previewBuilder,
+        previewBuilder: (context) => SvgPresentationScope(
+          session: svgSession,
+          revision: svgRevision,
+          child: DiscourseSvgView.isKnownSvg(imageUrl)
+              ? DiscourseSvgView(url: imageUrl)
+              : Builder(builder: lift.previewBuilder),
+        ),
         sourceRadius: lift.sourceRadius,
         onPreviewTap: previewTap,
         press: press,
@@ -136,8 +158,33 @@ class ImageContextMenu {
     String? heroTag,
     String? fileName,
     VoidCallback? onClose,
+    VoidCallback? onEdit,
+    VoidCallback? onRecognize,
+    VoidCallback? onTranslate,
+    String? editLabel,
   }) {
     return [
+      if (onEdit != null)
+        _ImageAction(
+          'edit',
+          Symbols.edit_rounded,
+          editLabel ?? S.current.imageUpload_editImage,
+          onEdit,
+        ),
+      if (onRecognize != null)
+        _ImageAction(
+          'recognize',
+          Symbols.document_scanner_rounded,
+          S.current.imageViewer_recognizeText,
+          onRecognize,
+        ),
+      if (onTranslate != null)
+        _ImageAction(
+          'translate',
+          Symbols.translate_rounded,
+          S.current.imageViewer_translateImage,
+          onTranslate,
+        ),
       if (showViewFullImage)
         _ImageAction(
           'viewFull',
@@ -174,6 +221,17 @@ class ImageContextMenu {
         Symbols.save_alt_rounded,
         ImageSaveUtils.actionLabel,
         () => _saveImage(originalUrl, fileName: fileName),
+      ),
+      _ImageAction(
+        'favoriteSticker',
+        Symbols.add_reaction_rounded,
+        S.current.sticker_saveImageAsSticker,
+        () => _saveAsSticker(
+          context,
+          originalUrl: originalUrl,
+          displayUrl: imageUrl,
+          fileName: fileName,
+        ),
       ),
       if (ShareUtils.canShareFiles)
         _ImageAction(
@@ -290,6 +348,49 @@ class ImageContextMenu {
     } catch (e) {
       debugPrint('[ImageContextMenu] saveImage error: $e');
       ToastService.showError(S.current.share_saveFailed);
+    }
+  }
+
+  /// 收藏为表情:图片本来就在论坛 CDN 上,只记录地址与尺寸,不重新上传。
+  /// 尺寸从原图字节读(通常已在缓存里),发送时生成带尺寸的图片语法。
+  static Future<void> _saveAsSticker(
+    BuildContext context, {
+    required String originalUrl,
+    required String displayUrl,
+    String? fileName,
+  }) async {
+    try {
+      final bytes = await BlobImageCache.fetch(
+        BlobImageCache.contentBucket,
+        originalUrl,
+      );
+      final buffer = await ui.ImmutableBuffer.fromUint8List(bytes);
+      final descriptor = await ui.ImageDescriptor.encoded(buffer);
+      final width = descriptor.width;
+      final height = descriptor.height;
+      descriptor.dispose();
+      buffer.dispose();
+      final name =
+          ShareUtils.safeFileBaseName(fileName) ??
+          Uri.tryParse(originalUrl)?.pathSegments.lastOrNull
+              ?.split('.')
+              .first ??
+          'sticker';
+      final item = StickerItem(
+        id: 'fav:$originalUrl',
+        name: name,
+        url: originalUrl,
+        // 帖子里显示的是压缩版,缩略图优先用它
+        displayUrl: displayUrl != originalUrl ? displayUrl : null,
+        width: width,
+        height: height,
+        groupId: '',
+      );
+      if (!context.mounted) return;
+      await favoriteSticker(context, item);
+    } catch (e) {
+      debugPrint('[ImageContextMenu] saveAsSticker error: $e');
+      ToastService.showError(S.current.sticker_favoriteFailed);
     }
   }
 

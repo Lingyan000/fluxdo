@@ -26,7 +26,16 @@ class BookmarkEditResult {
   final DateTime? reminderAt;
   final bool deleted;
 
-  const BookmarkEditResult({this.name, this.reminderAt, this.deleted = false});
+  /// 乐观删除时后台执行的服务端删除 Future；解析为 true 表示服务端删除成功，
+  /// false 表示删除失败（调用方应据此回滚本地状态）。
+  final Future<bool>? deleteCompleted;
+
+  const BookmarkEditResult({
+    this.name,
+    this.reminderAt,
+    this.deleted = false,
+    this.deleteCompleted,
+  });
 }
 
 /// 书签编辑 BottomSheet
@@ -259,9 +268,9 @@ class _BookmarkEditSheetState extends State<BookmarkEditSheet> {
       ),
     );
 
-    if (confirmed != true) return;
+    if (confirmed != true || !mounted) return;
 
-    setState(() => _isDeleting = true);
+    _isDeleting = true;
     writeBookmarkEditTrace(
       phase: 'sheet_delete_start',
       traceId: _traceId,
@@ -271,60 +280,73 @@ class _BookmarkEditSheetState extends State<BookmarkEditSheet> {
       postId: widget.postId,
       bookmarkId: widget.bookmarkId,
     );
+
+    // 乐观删除：确认后立刻关闭面板并返回结果，服务端 DELETE 在后台执行，
+    // 失败时由调用方根据 deleteCompleted 回滚本地状态。
+    final deleteCompleted = _runDeleteRequest(
+      service: _service,
+      bookmarkId: widget.bookmarkId,
+      traceId: _traceId,
+      traceSource: _traceSource,
+      topicId: widget.topicId,
+      postId: widget.postId,
+    );
+    Navigator.pop(
+      context,
+      BookmarkEditResult(deleted: true, deleteCompleted: deleteCompleted),
+    );
+  }
+
+  static Future<bool> _runDeleteRequest({
+    required DiscourseService service,
+    required int bookmarkId,
+    required String traceId,
+    required String traceSource,
+    int? topicId,
+    int? postId,
+  }) async {
     try {
-      await _service.deleteBookmark(widget.bookmarkId);
-      if (mounted) {
-        // 写穿透:书签列表 Hive 缓存同步删除
-        unawaited(
-          purgeBookmarkFromLocalCache(
-            ProviderScope.containerOf(context, listen: false),
-            widget.bookmarkId,
-          ),
-        );
-      }
-      if (mounted) {
-        writeBookmarkEditTrace(
-          phase: 'sheet_delete_success',
-          traceId: _traceId,
-          source: _traceSource,
-          message: '编辑书签面板删除书签成功',
-          topicId: widget.topicId,
-          postId: widget.postId,
-          bookmarkId: widget.bookmarkId,
-          deleted: true,
-        );
-        Navigator.pop(context, const BookmarkEditResult(deleted: true));
-        ToastService.showSuccess(S.current.bookmark_removed);
-      }
+      await service.deleteBookmark(bookmarkId);
+      writeBookmarkEditTrace(
+        phase: 'sheet_delete_success',
+        traceId: traceId,
+        source: traceSource,
+        message: '编辑书签面板删除书签成功',
+        topicId: topicId,
+        postId: postId,
+        bookmarkId: bookmarkId,
+        deleted: true,
+      );
+      ToastService.showSuccess(S.current.bookmark_removed);
+      return true;
     } on DioException catch (_) {
-      // ErrorInterceptor 默认对 DELETE 弹出错误 toast，这里故意不二次弹避免
-      // 重复；同时保留 sheet 打开让用户重试删除。
+      // ErrorInterceptor 默认对 DELETE 弹出错误 toast，这里不二次弹避免重复。
       writeBookmarkEditTrace(
         level: 'error',
         phase: 'sheet_delete_dio_error',
-        traceId: _traceId,
-        source: _traceSource,
+        traceId: traceId,
+        source: traceSource,
         message: '编辑书签面板删除书签失败',
-        topicId: widget.topicId,
-        postId: widget.postId,
-        bookmarkId: widget.bookmarkId,
+        topicId: topicId,
+        postId: postId,
+        bookmarkId: bookmarkId,
       );
+      return false;
     } catch (e, s) {
       writeBookmarkEditTrace(
         level: 'error',
         phase: 'sheet_delete_throw',
-        traceId: _traceId,
-        source: _traceSource,
+        traceId: traceId,
+        source: traceSource,
         message: '编辑书签面板删除书签时抛出异常',
-        topicId: widget.topicId,
-        postId: widget.postId,
-        bookmarkId: widget.bookmarkId,
+        topicId: topicId,
+        postId: postId,
+        bookmarkId: bookmarkId,
         error: e,
         stackTrace: s,
       );
       AppErrorHandler.handleUnexpected(e, s);
-    } finally {
-      if (mounted) setState(() => _isDeleting = false);
+      return false;
     }
   }
 

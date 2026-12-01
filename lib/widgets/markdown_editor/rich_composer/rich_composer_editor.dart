@@ -52,6 +52,7 @@ import 'package:fluxdo_render/fluxdo_render.dart'
         CalloutKind,
         CodeBlockNode,
         PollNode,
+        VideoNode,
         EmojiRun,
         ImageRun,
         InlineNode,
@@ -61,7 +62,6 @@ import 'package:fluxdo_render/fluxdo_render.dart'
         NodeFactory;
 import 'package:font_awesome_flutter/font_awesome_flutter.dart';
 import 'package:file_picker/file_picker.dart';
-import 'package:image_picker/image_picker.dart';
 import 'package:path/path.dart' as p;
 import 'package:path_provider/path_provider.dart';
 import 'package:super_clipboard/super_clipboard.dart';
@@ -91,6 +91,7 @@ import '../../common/fading_edge_scroll_view.dart';
 import '../../common/smart_avatar.dart';
 import '../../content/discourse_html_content/image_utils.dart';
 import '../../mention/mention_autocomplete.dart';
+import '../../mention/mention_candidate_list.dart';
 import '../composer_workbench.dart';
 import '../composer_table_panel.dart';
 import '../composer_anchored_panel.dart';
@@ -128,6 +129,9 @@ import 'rich_editor_tools.dart';
 import 'html_to_markdown.dart';
 import 'local_date_edit_dialog.dart';
 import '../media_upload_helper.dart';
+import '../live_photo_upload.dart';
+import '../../media_player/live_photo.dart';
+import '../../../services/live_photo/live_photo_picker.dart';
 import '../../../services/toast_service.dart';
 import '../cursor_swipe_control.dart';
 import '../voice_recorder_sheet.dart';
@@ -153,6 +157,8 @@ NodeFactory buildComposerNodeFactory(
     mathBlockBuilder: callbacks.mathBlockBuilder,
     mathInlineBuilder: callbacks.mathInlineBuilder,
     svgBuilder: callbacks.svgBuilder,
+    videoBuilder: (context, node) =>
+        node.livePhoto ? callbacks.videoBuilder(context, node) : null,
     // poll 岛:generic 场景是静态预览卡(从 rawHtml 解选项/属性),
     // 编辑器里插入投票后所见即所发,而非「接入主项目」fallback 占位
     pollBuilder: callbacks.pollBuilder,
@@ -173,6 +179,7 @@ class _UploadNodeFactory extends NodeFactory {
     super.mathBlockBuilder,
     super.mathInlineBuilder,
     super.svgBuilder,
+    super.videoBuilder,
     super.pollBuilder,
   });
   final Widget? Function(BuildContext, BlockNode)? uploadBuilder;
@@ -636,7 +643,7 @@ class RichComposerEditorState extends State<RichComposerEditor> {
     }
     final session = _session!;
     final size = result.humanFilesize;
-    final fragment = task.isImage
+    final fragment = task.isImage && !_uploadMedia.containsKey(task.id)
         ? SemanticNode(
             'doc',
             content: [
@@ -975,6 +982,7 @@ class RichComposerEditorState extends State<RichComposerEditor> {
       final ids = List<String>.of(_richVisibleToolIds);
       if (!ids.remove(id)) ids.add(id);
       container.read(preferencesProvider.notifier).setRichToolbarTools(ids);
+      _toolsAnchor.updatePinnedIds(ids);
     }
 
     try {
@@ -987,6 +995,10 @@ class RichComposerEditorState extends State<RichComposerEditor> {
           shortcut: composerShortcutHint('undo'),
           searchText: 'undo',
           group: ComposerToolGroup.editing,
+          isPinned: _isDesktop
+              ? null
+              : () => _richVisibleToolIds.contains('undo'),
+          togglePinned: _isDesktop ? null : () => togglePin('undo'),
           run: () => run(_contentActions.undo),
         ),
         ComposerToolAction(
@@ -997,13 +1009,19 @@ class RichComposerEditorState extends State<RichComposerEditor> {
           shortcut: composerShortcutHint('redo'),
           searchText: 'redo',
           group: ComposerToolGroup.editing,
+          isPinned: _isDesktop
+              ? null
+              : () => _richVisibleToolIds.contains('redo'),
+          togglePinned: _isDesktop ? null : () => togglePin('redo'),
           run: () => run(_contentActions.redo),
         ),
         for (final tool in richEditorTools)
           ComposerToolAction(
             id: tool.id,
             label: tool.label,
-            icon: FaIcon(tool.icon, size: 20),
+            icon: tool.iconLabel != null
+                ? _RichHeadingGlyph(tool.iconLabel!)
+                : FaIcon(tool.icon, size: 19),
             searchText: tool.id,
             group: tool.id == 'image' || tool.id == 'link'
                 ? ComposerToolGroup.insert
@@ -1018,6 +1036,7 @@ class RichComposerEditorState extends State<RichComposerEditor> {
           ComposerToolAction(
             id: 'insert:${action.searchText}',
             label: action.label,
+            quickLabel: action.quickLabel,
             icon: action.icon,
             searchText: action.searchText,
             group: ComposerToolGroup.insert,
@@ -1040,10 +1059,11 @@ class RichComposerEditorState extends State<RichComposerEditor> {
         if (widget.onSwitchToSource != null)
           ComposerToolAction(
             id: 'switch-mode',
-            label:
+            label: S.current.composerView_source,
+            quickLabel:
                 '${S.current.composerView_switch}: ${S.current.composerView_source}',
             icon: const Icon(Icons.swap_horiz_rounded),
-            searchText: 'markdown source',
+            searchText: 'markdown source ${S.current.composerView_switch}',
             group: ComposerToolGroup.editing,
             run: () {
               _switchToSource();
@@ -1108,7 +1128,7 @@ class RichComposerEditorState extends State<RichComposerEditor> {
     // 只在「空 ↔ 非空」翻转时重建(hint 显隐依赖它);普通打字不 setState ——
     // FluxdoEditor 内部自己监听 state 重建,整个 composer 跟着每字全量
     // rebuild 是纯浪费(打字卡顿嫌疑之一)。
-    final empty = _computeIsEmpty();
+    final empty = _editor?.isEmptyDocument ?? true;
     if (empty != _lastIsEmpty && mounted) {
       setState(() => _lastIsEmpty = empty);
     }
@@ -1138,17 +1158,6 @@ class RichComposerEditorState extends State<RichComposerEditor> {
       _updateMentionQuery();
       _updateEmojiQuery();
     }
-  }
-
-  bool _computeIsEmpty() {
-    final editor = _editor;
-    if (editor == null) return true;
-    if (editor.blocks.length != 1) return false;
-    final b = editor.blocks.first;
-    if (b is! TextBlock) return false;
-    // 空文档判定含块类型:'- ' 转成空列表项/'# ' 转成空标题/包了容器
-    // 都不算空 —— 否则 hint 与列表圆点/标题光标叠画(实测截图)。
-    return b.content.length == 0 && b.isParagraph && b.containers.isEmpty;
   }
 
   /// 导入期间尚未产生编辑，关闭可沿用原文；已有文档必须先回写最新内容。
@@ -1653,16 +1662,10 @@ class RichComposerEditorState extends State<RichComposerEditor> {
           final above = caret.top - safeTop;
           if (below >= menuMaxHeight + 16 || below >= above) {
             top = caret.bottom + 4;
-            menuMaxHeight = menuMaxHeight.clamp(
-              120.0,
-              (below - 12).clamp(120.0, 220.0),
-            );
+            menuMaxHeight = (below - 12).clamp(0.0, 220.0);
           } else {
             bottom = screen.height - caret.top + 4;
-            menuMaxHeight = menuMaxHeight.clamp(
-              120.0,
-              (above - 12).clamp(120.0, 220.0),
-            );
+            menuMaxHeight = (above - 12).clamp(0.0, 220.0);
           }
         } else {
           left = 16;
@@ -1675,18 +1678,17 @@ class RichComposerEditorState extends State<RichComposerEditor> {
           width: menuWidth,
           child: _FloatingPanel(
             maxHeight: menuMaxHeight,
-            child: ListView.builder(
-              shrinkWrap: true,
+            child: MentionCandidateList(
+              selectedIndex: _mentionSelected,
               padding: const EdgeInsets.all(4),
-              itemCount: _mentionCandidates.length,
-              itemBuilder: (context, i) {
-                final user = _mentionCandidates[i];
-                return _MentionRow(
-                  user: user,
-                  selected: i == _mentionSelected,
-                  onTap: () => _insertMention(user),
-                );
-              },
+              children: [
+                for (final (index, user) in _mentionCandidates.indexed)
+                  _MentionRow(
+                    user: user,
+                    selected: index == _mentionSelected,
+                    onTap: () => _insertMention(user),
+                  ),
+              ],
             ),
           ),
         );
@@ -2387,9 +2389,10 @@ class RichComposerEditorState extends State<RichComposerEditor> {
       return;
     }
     final bookmark = InsertionBookmark(editor);
+    setState(() => _uploadingCount++);
     if (gridId != null) setState(() => _addingImageGrids.add(gridId));
     try {
-      final images = await ImagePicker().pickMultiImage();
+      final images = await LivePhotoPicker.pickImages();
       if (images.isEmpty || !mounted || !identical(editor, _editor)) return;
       for (final img in images) {
         if (!mounted || !identical(editor, _editor)) return;
@@ -2397,6 +2400,8 @@ class RichComposerEditorState extends State<RichComposerEditor> {
           context,
           imagePath: img.path,
           imageName: img.name,
+          motionPath: img.motionPath,
+          allowMotion: gridId == null,
         );
         if (confirmed == null) continue;
         if (!mounted || !identical(editor, _editor)) return;
@@ -2405,11 +2410,17 @@ class RichComposerEditorState extends State<RichComposerEditor> {
           return;
         }
         if (!bookmark.valid) return;
+        final live = confirmed.motionPath == null
+            ? null
+            : await prepareLivePhotoUpload(context, confirmed);
+        if (!mounted || !identical(editor, _editor) || !bookmark.valid) return;
+        if (confirmed.motionPath != null && live == null) continue;
         _queueUpload(
           confirmed.path,
           confirmed.originalName,
           image: true,
           gridId: gridId,
+          media: live,
           insertionSelection: bookmark.selection,
         );
         bookmark.moveTo(editor.selection);
@@ -2418,6 +2429,7 @@ class RichComposerEditorState extends State<RichComposerEditor> {
       AppErrorHandler.handleUnexpected(e, s);
     } finally {
       bookmark.dispose();
+      if (mounted) setState(() => _uploadingCount--);
       if (mounted && gridId != null) {
         setState(() => _addingImageGrids.remove(gridId));
       }
@@ -2641,7 +2653,8 @@ class RichComposerEditorState extends State<RichComposerEditor> {
         ),
       ComposerToolAction(
         group: ComposerToolGroup.insert,
-        label: '标注 Callout',
+        label: S.current.toolPanel_callout,
+        quickLabel: '标注 Callout',
         icon: const Icon(Icons.sticky_note_2_outlined),
         searchText: 'callout',
         run: () => _runInsertAction('__callout__'),
@@ -2785,9 +2798,19 @@ class RichComposerEditorState extends State<RichComposerEditor> {
     return true;
   }
 
-  Future<void> _editIsland(IslandBlock island) async {
+  Future<void> _editIsland(IslandBlock island, {bool preview = false}) async {
     final editor = _editor;
     if (editor == null) return;
+
+    final media = island.node;
+    if (preview && media is VideoNode && media.livePhoto && media.poster != null) {
+      await LivePhoto.openViewer(
+        context,
+        poster: media.poster!,
+        motion: media.src,
+      );
+      return;
+    }
 
     final islandSelection = EditorSelection(
       base: EditorPosition(blockId: island.id, offset: 0),
@@ -3855,7 +3878,7 @@ class RichComposerEditorState extends State<RichComposerEditor> {
       );
     }
 
-    final isEmpty = _lastIsEmpty = _computeIsEmpty();
+    final isEmpty = _lastIsEmpty = editor.isEmptyDocument;
 
     return ComposerEditorLayout(
       onResumeKeyboard: resumeEditing,
@@ -4048,7 +4071,8 @@ class RichComposerEditorState extends State<RichComposerEditor> {
                                             semanticRichPasteInserter:
                                                 _importRichPaste,
                                             // 双击岛 → 源码编辑对话框
-                                            onIslandEditRequest: _editIsland,
+                                            onIslandEditRequest: (island) =>
+                                                _editIsland(island, preview: true),
                                             // 点 details/callout 壳标题 → 原位改标题
                                             onContainerTitleEdit:
                                                 _editContainerTitle,
@@ -4175,6 +4199,19 @@ class RichComposerEditorState extends State<RichComposerEditor> {
         contentActions: _contentActions,
         // 两端复用同一个浮岛展开态，固定工具由现有偏好驱动。
         onToggleTools: showTools,
+        onQuickSearch: showQuickPanel,
+        onResetPinned: () {
+          ProviderScope.containerOf(
+            context,
+            listen: false,
+          ).read(preferencesProvider.notifier).setRichToolbarTools(
+            kDefaultRichVisibleTools,
+          );
+          _toolsAnchor.updatePinnedIds(
+            kDefaultRichVisibleTools,
+            regroup: true,
+          );
+        },
         toolsAnchor: _toolsAnchor,
         isToolsPanelVisible: _toolsOpen,
         toolContext: _editor == null ? null : _buildToolContext(_editor!),
@@ -4345,6 +4382,8 @@ class _RichToolbar extends StatefulWidget {
     this.toolsAnchor,
     this.contentActions,
     this.onToggleTools,
+    this.onQuickSearch,
+    this.onResetPinned,
     this.isToolsPanelVisible = false,
     this.toolContext,
     this.visibleToolIds,
@@ -4382,6 +4421,8 @@ class _RichToolbar extends StatefulWidget {
 
   /// 展开/收起当前工具岛。
   final VoidCallback? onToggleTools;
+  final VoidCallback? onQuickSearch;
+  final VoidCallback? onResetPinned;
   final bool isToolsPanelVisible;
 
   /// 工具执行上下文(注册表驱动的中部工具需要)。
@@ -4466,19 +4507,24 @@ class _RichToolbarState extends State<_RichToolbar> {
     return '$label${composerShortcutHint(toolId) ?? ''}';
   }
 
-  Widget _buildEmojiButton(ThemeData theme) {
+  Widget _buildEmojiButton(ThemeData theme, {bool compact = false}) {
+    final showKeyboard = widget.isEmojiPanelVisible && widget.emojiPopover == null;
     final button = IconButton(
       icon: Icon(
-        widget.isEmojiPanelVisible && widget.emojiPopover == null
+        showKeyboard
             ? Symbols.keyboard_rounded
             : Symbols.sentiment_satisfied_rounded,
+        size: 20,
       ),
-      tooltip: S.current.emoji_tab,
+      tooltip: showKeyboard
+          ? S.current.topicDetail_quickReplyKeyboard
+          : S.current.emoji_tab,
       onPressed: widget.onToggleEmoji,
       isSelected: widget.isEmojiPanelVisible,
       style: composerToolButtonStyle(
         context,
         active: widget.isEmojiPanelVisible,
+        compact: compact,
       ),
     );
     final popover = widget.emojiPopover;
@@ -4513,13 +4559,17 @@ class _RichToolbarState extends State<_RichToolbar> {
       return ComposerDesktopWorkbench(
         anchor: widget.toolsAnchor,
         onExpandTools: widget.onToggleTools,
-        emoji: _buildEmojiButton(theme),
+        onResetPinned: widget.onResetPinned,
+        emoji: _buildEmojiButton(theme, compact: true),
         tools: _buildMiddleTools(theme, anchored: false),
         contentActions: widget.contentActions == null
             ? null
             : ContentActionsButton(
                 provider: RichContentActions(widget.contentActions!),
                 listenable: widget.state,
+                iconSize: 19,
+                width: 38,
+                height: 38,
               ),
         history: [
           for (final redo in [false, true])
@@ -4528,7 +4578,7 @@ class _RichToolbarState extends State<_RichToolbar> {
                 redo ? S.current.toolbar_redo : S.current.toolbar_undo,
                 redo ? 'redo' : 'undo',
               ),
-              icon: Icon(redo ? AppIcons.redo : AppIcons.undo, size: 20),
+              icon: Icon(redo ? AppIcons.redo : AppIcons.undo, size: 19),
               onPressed: (redo ? widget.state.canRedo : widget.state.canUndo)
                   ? () => _desktopAction(
                       redo ? widget.state.redo : widget.state.undo,
@@ -4555,6 +4605,9 @@ class _RichToolbarState extends State<_RichToolbar> {
                 ContentActionsButton(
                   provider: RichContentActions(widget.contentActions!),
                   listenable: widget.state,
+                  iconSize: 17,
+                  width: 36,
+                  height: 30,
                 ),
               if (widget.onPointerStart != null)
                 CursorSwipeControl(
@@ -4583,14 +4636,17 @@ class _RichToolbarState extends State<_RichToolbar> {
                         key: const ValueKey('table-format-tools'),
                         children: [
                           _buildEmojiButton(theme),
+                          const ComposerToolbarDivider(),
                           Expanded(
                             child: SingleChildScrollView(
                               scrollDirection: Axis.horizontal,
                               child: Row(children: _buildMiddleTools(theme)),
                             ),
                           ),
-                          if (widget.onToggleTools != null)
+                          if (widget.onToggleTools != null) ...[
+                            const ComposerToolbarDivider(),
                             _buildToolsButton(theme),
+                          ],
                         ],
                       ),
                     ),
@@ -4608,13 +4664,16 @@ class _RichToolbarState extends State<_RichToolbar> {
           child: Row(
             children: [
               _buildEmojiButton(theme),
-              const SizedBox(width: 3),
+              ComposerToolbarDivider(anchor: widget.toolsAnchor),
               Expanded(
                 child: ComposerCompactTools(
                   anchor: widget.toolsAnchor,
+                  onSearch: widget.onQuickSearch,
+                  onResetPinned: widget.onResetPinned,
                   child: FadingEdgeScrollView(
                     fadeLeft: true,
                     fadeRight: true,
+                    fadePixels: 14,
                     child: SingleChildScrollView(
                       scrollDirection: Axis.horizontal,
                       child: Row(children: _buildMiddleTools(theme)),
@@ -4622,7 +4681,19 @@ class _RichToolbarState extends State<_RichToolbar> {
                   ),
                 ),
               ),
-              if (widget.onToggleTools != null) _buildToolsButton(theme),
+              if (widget.uploading)
+                const Padding(
+                  padding: EdgeInsets.symmetric(horizontal: 8),
+                  child: SizedBox(
+                    width: 15,
+                    height: 15,
+                    child: CircularProgressIndicator(strokeWidth: 2),
+                  ),
+                ),
+              if (widget.onToggleTools != null) ...[
+                ComposerToolbarDivider(anchor: widget.toolsAnchor),
+                _buildToolsButton(theme),
+              ],
             ],
           ),
         ),
@@ -4644,50 +4715,69 @@ class _RichToolbarState extends State<_RichToolbar> {
     );
   }
 
-  /// 两端按固定偏好渲染工具；插入动作也可固定，和展开态共用同一执行出口。
+  /// 两端按固定偏好渲染工具；插入动作与移动端撤销/恢复也可固定，和展开态共用同一执行出口。
   List<Widget> _buildMiddleTools(ThemeData theme, {bool anchored = true}) {
     final ctx = widget.toolContext;
     // 现算:本 State 已监听 state 变化,build 时的值一定是最新光标态
     final snap = _snapshotFromState();
     final ids = widget.visibleToolIds;
-    final tools = ids == null ? richEditorTools : resolveVisibleRichTools(ids);
-
-    return [
-      if (!tools.any((tool) => tool.id == 'image'))
-        _btn(
-          FontAwesomeIcons.image,
-          richEditorTools.firstWhere((tool) => tool.id == 'image').label,
-          anchored: anchored,
-          onTap: widget.onPickImage,
-        ),
-      if (ctx != null)
-        for (final t in tools)
-          _btn(
-            t.icon,
-            _tip(t.label, t.id),
-            active: t.isActive?.call(snap) ?? false,
-            anchored: anchored,
-            onTap: () => t.run(ctx),
-          ),
+    if (ids == null) {
+      return [
+        if (ctx != null)
+          for (final t in richEditorTools)
+            _btn(
+              t.icon,
+              _tip(t.label, t.id),
+              iconLabel: t.iconLabel,
+              active: t.isActive?.call(snap) ?? false,
+              anchored: anchored,
+              onTap: () => t.run(ctx),
+            ),
+      ];
+    }
+    final richById = {for (final tool in richEditorTools) tool.id: tool};
+    final insertById = {
       for (final action in widget.insertTools)
-        if (ids?.contains('insert:${action.searchText}') == true)
-          _insertButton(action, anchored: anchored),
-      // 上传中的图片工具用转圈替代（外显了才需要）
-      if (widget.uploading)
-        const Padding(
-          padding: EdgeInsets.symmetric(horizontal: 12),
-          child: SizedBox(
-            width: 16,
-            height: 16,
-            child: CircularProgressIndicator(strokeWidth: 2),
-          ),
-        ),
+        'insert:${action.searchText}': action,
+    };
+    final actions = widget.contentActions;
+    return [
+      for (final id in ids.toSet())
+        if (anchored && actions != null && (id == 'undo' || id == 'redo'))
+          _buildPinnedHistoryButton(actions, redo: id == 'redo')
+        else if (ctx != null && richById[id] != null)
+          _btn(
+            richById[id]!.icon,
+            _tip(richById[id]!.label, richById[id]!.id),
+            iconLabel: richById[id]!.iconLabel,
+            active: richById[id]!.isActive?.call(snap) ?? false,
+            anchored: anchored,
+            onTap: () => richById[id]!.run(ctx),
+          )
+        else if (insertById[id] != null)
+          _insertButton(insertById[id]!, anchored: anchored),
     ];
   }
 
+  Widget _buildPinnedHistoryButton(
+    FluxdoEditorContentActions actions, {
+    required bool redo,
+  }) => ListenableBuilder(
+    listenable: widget.state,
+    builder: (context, _) {
+      final enabled = redo ? actions.canRedo : actions.canUndo;
+      return IconButton(
+        tooltip: redo ? S.current.toolbar_redo : S.current.toolbar_undo,
+        icon: Icon(redo ? AppIcons.redo : AppIcons.undo, size: 19),
+        style: composerToolButtonStyle(context),
+        onPressed: enabled ? (redo ? actions.redo : actions.undo) : null,
+      );
+    },
+  );
+
   Widget _insertButton(ComposerToolAction action, {required bool anchored}) {
     final icon = IconTheme.merge(
-      data: const IconThemeData(size: 20),
+      data: const IconThemeData(size: 19),
       child: action.icon,
     );
     if (action.children.isNotEmpty) {
@@ -4701,36 +4791,63 @@ class _RichToolbarState extends State<_RichToolbar> {
         onSelected: (child) =>
             anchored ? child.run() : _desktopAction(child.run),
         padding: EdgeInsets.zero,
-        iconSize: 20,
-        style: IconButton.styleFrom(minimumSize: const Size(48, 48)),
+        iconSize: 19,
+        style: composerToolButtonStyle(context, compact: !anchored),
       );
     }
-    final button = IconButton(
+    return IconButton(
       tooltip: action.label,
       icon: icon,
+      style: composerToolButtonStyle(context, compact: !anchored),
       onPressed: anchored ? action.run : () => _desktopAction(action.run),
     );
-    return button;
   }
 
-  /// 标准工具按钮(MarkdownToolbar._ToolbarButton 同参:FaIcon 16 +
-  /// compact + onSurfaceVariant;激活态 primary)。
+  /// 标准工具按钮：FaIcon 17 与 Material 图标 19-20 光学体积对齐，H1-H3 用紧凑字标区分。
   Widget _btn(
     FaIconData icon,
     String tooltip, {
+    String? iconLabel,
     bool active = false,
     bool anchored = true,
     required VoidCallback onTap,
   }) {
-    final button = IconButton(
+    return IconButton(
       visualDensity: VisualDensity.standard,
       isSelected: active,
-      icon: FaIcon(icon, size: 16),
+      icon: iconLabel != null
+          ? _RichHeadingGlyph(iconLabel)
+          : FaIcon(icon, size: 17),
       onPressed: anchored ? onTap : () => _desktopAction(onTap),
       tooltip: tooltip,
-      style: composerToolButtonStyle(context, active: active),
+      style: composerToolButtonStyle(
+        context,
+        active: active,
+        compact: !anchored,
+      ),
     );
-    return button;
+  }
+}
+
+/// 富文本 H1/H2/H3 紧凑单色字标，避免三个标题按钮共用相同 H 图标难以区分。
+class _RichHeadingGlyph extends StatelessWidget {
+  const _RichHeadingGlyph(this.label);
+
+  final String label;
+
+  @override
+  Widget build(BuildContext context) {
+    final color = IconTheme.of(context).color;
+    return Text(
+      label,
+      style: TextStyle(
+        fontSize: 13,
+        fontWeight: FontWeight.w800,
+        height: 1.0,
+        letterSpacing: -0.5,
+        color: color,
+      ),
+    );
   }
 }
 
@@ -4773,11 +4890,8 @@ class _MarkdownInputDialogState extends State<_MarkdownInputDialog> {
           autofocus: true,
           maxLines: 10,
           style: const TextStyle(fontFamily: 'monospace', fontSize: 13),
-          decoration: InputDecoration(
+          decoration: const InputDecoration(
             hintText: '任意 Discourse markdown/bbcode…',
-            border: OutlineInputBorder(
-              borderRadius: context.shapes.borderRadius(4),
-            ),
           ),
         ),
       ),
@@ -4827,11 +4941,6 @@ class _SingleLineInputDialogState extends State<_SingleLineInputDialog> {
       content: TextField(
         controller: _controller,
         autofocus: true,
-        decoration: InputDecoration(
-          border: OutlineInputBorder(
-            borderRadius: context.shapes.borderRadius(4),
-          ),
-        ),
         onSubmitted: (v) => Navigator.pop(context, v),
       ),
       actions: [

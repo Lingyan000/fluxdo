@@ -183,6 +183,146 @@ void main() {
     expect(renderedOpacity(tester), closeTo(1.0, 0.01));
     controller.stop();
   });
+
+  testWidgets('正常关闭退场:前段即平滑淡出、落地前柔和归零(防 reverseCurve 轴反转)', (
+    tester,
+  ) async {
+    final controller = AnimationController(
+      duration: const Duration(milliseconds: 250),
+      reverseDuration: const Duration(milliseconds: 190),
+      vsync: tester,
+    );
+    addTearDown(controller.dispose);
+
+    await tester.pumpWidget(
+      MaterialApp(
+        home: _EveryFrameRebuild(
+          animation: controller,
+          builder: heldFade,
+          child: const SizedBox(key: target, width: 10, height: 10),
+        ),
+      ),
+    );
+
+    controller.value = 1.0;
+    await tester.pump();
+
+    controller.reverse();
+    await tester.pump();
+    // 推进约 25% 退场时长（t ≈ 0.75）：背景必须已经明显开始透出，不能死锁 1.0。
+    await tester.pump(const Duration(milliseconds: 48));
+    final earlyOpacity = renderedOpacity(tester);
+    expect(
+      earlyOpacity,
+      lessThan(0.75),
+      reason: '退场前 25% 黑底死锁全黑说明退场曲线未生效: $earlyOpacity',
+    );
+    expect(earlyOpacity, greaterThan(0.15));
+
+    // 推进到 70% 退场时长（t ≈ 0.30）：落地前黑底应已归零，避免尾帧爆白闪。
+    await tester.pump(const Duration(milliseconds: 85));
+    final tailOpacity = renderedOpacity(tester);
+    expect(
+      tailOpacity,
+      lessThanOrEqualTo(0.05),
+      reason: '落地前仍有高透明度黑底会导致末帧白闪: $tailOpacity',
+    );
+    controller.stop();
+  });
+
+  testWidgets('飞行期工具栏独立曲线:打开同步淡入、关闭前期即退场、中途换向连续', (
+    tester,
+  ) async {
+    final controller = AnimationController(
+      duration: const Duration(milliseconds: 250),
+      reverseDuration: const Duration(milliseconds: 190),
+      vsync: tester,
+    );
+    final chromeFade = ImageViewerPage.debugBuildChromeFade(controller);
+    addTearDown(() {
+      chromeFade.dispose();
+      controller.dispose();
+    });
+
+    // Push：同步利落淡入，不滞后拖沓。
+    controller.forward();
+    await tester.pump();
+    await tester.pump(const Duration(milliseconds: 90)); // t = 0.36
+    expect(chromeFade.value, greaterThan(0.5));
+    await tester.pump(const Duration(milliseconds: 170)); // t = 1.0
+    expect(chromeFade.value, 1.0);
+
+    // Pop：起步 8ms 首帧仍保留高不透明度，随后前 40%（~76ms）干净退场。
+    controller.reverse();
+    await tester.pump();
+    await tester.pump(const Duration(milliseconds: 8));
+    expect(chromeFade.value, greaterThan(0.9));
+    await tester.pump(const Duration(milliseconds: 72)); // t ≈ 0.58
+    expect(chromeFade.value, 0.0);
+
+    // 中途反向无跳变。
+    await tester.pump(const Duration(milliseconds: 190));
+    controller.forward();
+    await tester.pump();
+    await tester.pump(const Duration(milliseconds: 100)); // t = 0.40
+    final before = chromeFade.value;
+    expect(before, greaterThan(0.5));
+    controller.reverse();
+    await tester.pump();
+    expect((chromeFade.value - before).abs(), lessThan(0.05));
+    controller.stop();
+  });
+
+  testWidgets('预测返回手势驱动(controller.value 递减)必须走退场曲线而非错锁正向曲线', (
+    tester,
+  ) async {
+    final controller = AnimationController(
+      duration: const Duration(milliseconds: 250),
+      reverseDuration: const Duration(milliseconds: 190),
+      vsync: tester,
+    );
+    addTearDown(controller.dispose);
+
+    await tester.pumpWidget(
+      MaterialApp(
+        home: _EveryFrameRebuild(
+          animation: controller,
+          builder: heldFade,
+          child: const SizedBox(key: target, width: 10, height: 10),
+        ),
+      ),
+    );
+
+    // 正常打开至 completed（内部 _direction 留在 forward）。
+    controller.forward();
+    await tester.pump();
+    await tester.pump(const Duration(milliseconds: 260));
+    expect(controller.status, AnimationStatus.completed);
+    expect(renderedOpacity(tester), 1.0);
+
+    // 模拟 Android 预测返回：框架直接给 controller.value 赋递减值，status 会误报 forward。
+    controller.value = 0.75;
+    await tester.pump();
+    expect(
+      controller.status,
+      AnimationStatus.forward,
+      reason: '前置条件：AnimationController.value= 保留 forward 方向',
+    );
+    final gestureOpacity = renderedOpacity(tester);
+    expect(
+      gestureOpacity,
+      lessThan(0.75),
+      reason: '预测返回拖动到 0.75 时应走退场曲线透出底页，而非锁死正向曲线: $gestureOpacity',
+    );
+
+    // 松手提交返回（reverse）：继续沿退场曲线平滑归零，落地前（t<=0.35）已全透明无白闪。
+    controller.reverse();
+    await tester.pump();
+    expect((renderedOpacity(tester) - gestureOpacity).abs(), lessThan(0.02));
+    await tester.pump(const Duration(milliseconds: 85)); // t ≈ 0.30
+    expect(renderedOpacity(tester), lessThanOrEqualTo(0.05));
+    controller.stop();
+  });
 }
 
 /// 复现 `_ModalScopeState` 的关键行为:用 ListenableBuilder 监听路由

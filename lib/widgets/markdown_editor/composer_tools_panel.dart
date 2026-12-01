@@ -2,6 +2,8 @@ import 'dart:math' as math;
 
 import 'package:material_ui/material_ui.dart';
 
+import '../../l10n/s.dart';
+import '../common/fading_edge_scroll_view.dart';
 import 'composer_chrome.dart';
 import 'composer_tool_action.dart';
 import 'composer_tool_cell.dart';
@@ -32,12 +34,16 @@ class ComposerExpandedTools extends StatefulWidget {
   const ComposerExpandedTools({
     super.key,
     required this.anchor,
+    this.filterQuery = '',
+    this.showBottomDivider = false,
     this.onCollapseStart,
     this.onCollapseUpdate,
     this.onCollapseEnd,
     this.onCollapseCancel,
   });
   final ComposerToolsAnchor anchor;
+  final String filterQuery;
+  final bool showBottomDivider;
   final GestureDragStartCallback? onCollapseStart;
 
   /// 返回未被面板消耗的距离，用于反向还原后继续滚动工具列表。
@@ -108,7 +114,12 @@ class _ComposerExpandedToolsState extends State<ComposerExpandedTools> {
     return false;
   }
 
-  late final _initialPinned = <ComposerToolAction>[
+  late List<ComposerToolAction> _pinned = _computePinned();
+  late bool _wasCustomizing = widget.anchor.customizing;
+  late int _lastPinnedRevision = widget.anchor.pinnedRevision;
+  ComposerToolAction? _parent;
+
+  List<ComposerToolAction> _computePinned() => <ComposerToolAction>[
     for (final id in widget.anchor.pinnedIds)
       ...widget.anchor.actions.where(
         (a) => a.keyId == id && a.isPinned?.call() == true,
@@ -119,7 +130,7 @@ class _ComposerExpandedToolsState extends State<ComposerExpandedTools> {
           !widget.anchor.pinnedIds.contains(a.keyId),
     ),
   ];
-  ComposerToolAction? _parent;
+
   @override
   void initState() {
     super.initState();
@@ -127,7 +138,17 @@ class _ComposerExpandedToolsState extends State<ComposerExpandedTools> {
   }
 
   void _refresh() {
-    if (mounted) setState(() {});
+    if (!mounted) return;
+    // 自定义期间保持网格原地不动方便连点；完成编辑或重置后立即重排分组。
+    final finishedCustomizing = _wasCustomizing && !widget.anchor.customizing;
+    final resetTriggered = _lastPinnedRevision != widget.anchor.pinnedRevision;
+    _wasCustomizing = widget.anchor.customizing;
+    _lastPinnedRevision = widget.anchor.pinnedRevision;
+    setState(() {
+      if (finishedCustomizing || resetTriggered) {
+        _pinned = _computePinned();
+      }
+    });
   }
 
   @override
@@ -184,14 +205,32 @@ class _ComposerExpandedToolsState extends State<ComposerExpandedTools> {
     );
   }
 
+  List<ComposerToolAction> _filteredActions(String query) {
+    final normalized = query.trim().toLowerCase();
+    if (normalized.isEmpty) return const [];
+    final tokens = normalized.split(RegExp(r'\s+'));
+    List<ComposerToolAction> flatten(List<ComposerToolAction> items) => [
+      for (final item in items)
+        if (item.children.isEmpty) item else ...flatten(item.children),
+    ];
+    final pool = widget.anchor.customizing
+        ? widget.anchor.actions
+        : flatten(widget.anchor.actions);
+    return pool.where((action) {
+      final text =
+          '${(action.quickLabel ?? action.label).toLowerCase()} ${action.label.toLowerCase()} ${action.searchText.toLowerCase()}';
+      return tokens.every(text.contains);
+    }).toList();
+  }
+
   @override
   Widget build(BuildContext context) => LayoutBuilder(
     builder: (context, bounds) {
       final scaler = MediaQuery.textScalerOf(context);
-      final columns = (bounds.maxWidth / math.max(80.0, scaler.scale(56) + 24))
+      final columns = (bounds.maxWidth / math.max(71.0, scaler.scale(48) + 23))
           .floor()
-          .clamp(2, 6);
-      const gridInset = 8.0;
+          .clamp(3, 6);
+      const gridInset = 4.0;
       final columnWidth = (bounds.maxWidth - gridInset * 2) / columns;
       // 图标卡片在列内居中，分类名对齐卡片边缘，而不是列的外边缘。
       final headingInset =
@@ -199,7 +238,7 @@ class _ComposerExpandedToolsState extends State<ComposerExpandedTools> {
           math.max(0.0, (columnWidth - ToolCellBody.iconExtent) / 2);
       final gridDelegate = SliverGridDelegateWithFixedCrossAxisCount(
         crossAxisCount: columns,
-        mainAxisExtent: math.max(84, scaler.scale(12) * 1.4 + 64),
+        mainAxisExtent: math.max(77, scaler.scale(11.5) * 2.35 + 50),
         mainAxisSpacing: 4,
       );
       Widget grid(List<ComposerToolAction> actions) => SliverPadding(
@@ -212,23 +251,56 @@ class _ComposerExpandedToolsState extends State<ComposerExpandedTools> {
           ),
         ),
       );
-      final nested = _parent != null && !widget.anchor.customizing;
+      final query =
+          (widget.filterQuery.isNotEmpty
+                  ? widget.filterQuery
+                  : widget.anchor.searchQuery)
+              .trim();
+      final filtering = query.isNotEmpty;
+      final filtered = filtering ? _filteredActions(query) : const <ComposerToolAction>[];
+      final nested = !filtering && _parent != null && !widget.anchor.customizing;
       final groups = {
         for (final group in ComposerToolGroup.values)
           group: widget.anchor.actions
-              .where((a) => a.group == group && !_initialPinned.contains(a))
+              .where((a) => a.group == group && !_pinned.contains(a))
               .toList(),
       };
+      final theme = Theme.of(context);
       return Column(
         key: const ValueKey('composer-tools-panel'),
         children: [
-          if (nested)
-            Align(
-              alignment: Alignment.centerLeft,
-              child: BackButton(
-                onPressed: () => setState(() => _parent = null),
+          if (nested) ...[
+            Padding(
+              padding: const EdgeInsets.fromLTRB(4, 2, 12, 2),
+              child: Row(
+                children: [
+                  BackButton(
+                    onPressed: () => setState(() => _parent = null),
+                  ),
+                  Expanded(
+                    child: Text(
+                      _parent!.label,
+                      maxLines: 1,
+                      overflow: TextOverflow.ellipsis,
+                      style: theme.textTheme.titleSmall,
+                    ),
+                  ),
+                  Text(
+                    '${_parent!.children.length}',
+                    style: theme.textTheme.labelMedium?.copyWith(
+                      color: theme.colorScheme.onSurfaceVariant,
+                    ),
+                  ),
+                ],
               ),
             ),
+            Divider(
+              height: 1,
+              indent: 12,
+              endIndent: 12,
+              color: theme.colorScheme.outlineVariant.withValues(alpha: 0.35),
+            ),
+          ],
           Expanded(
             child: ClipRect(
               child: Listener(
@@ -243,58 +315,85 @@ class _ComposerExpandedToolsState extends State<ComposerExpandedTools> {
                       }
                       return false;
                     },
-                    child: CustomScrollView(
-                      controller: _scroll,
-                      physics: widget.onCollapseUpdate == null
-                          ? null
-                          : _physics,
-                      slivers: [
-                        const SliverToBoxAdapter(child: SizedBox(height: 4)),
-                        if (nested)
-                          grid(_parent!.children)
-                        else ...[
-                          // 固定工具保留底栏顺序，方便展开后继续定位。
-                          if (_initialPinned.isNotEmpty) grid(_initialPinned),
-                          for (final entry in groups.entries)
-                            if (entry.value.isNotEmpty) ...[
-                              SliverToBoxAdapter(
-                                child: Padding(
-                                  padding: EdgeInsets.fromLTRB(
-                                    headingInset,
-                                    10,
-                                    headingInset,
-                                    4,
-                                  ),
-                                  child: Semantics(
-                                    headingLevel: 2,
-                                    child: Text(
-                                      entry.key.label,
-                                      key: ValueKey(
-                                        'composer-tools-group-${entry.key.name}',
-                                      ),
-                                      style: Theme.of(context)
-                                          .textTheme
-                                          .labelMedium
-                                          ?.copyWith(
-                                            color: Theme.of(context)
-                                                .colorScheme
-                                                .onSurfaceVariant,
-                                          ),
+                    child: FadingEdgeScrollView(
+                      scrollDirection: Axis.vertical,
+                      fadeLeft: true,
+                      fadeRight: true,
+                      fadePixels: 10,
+                      child: CustomScrollView(
+                        controller: _scroll,
+                        physics: widget.onCollapseUpdate == null
+                            ? null
+                            : _physics,
+                        slivers: [
+                          const SliverToBoxAdapter(child: SizedBox(height: 8)),
+                          if (filtering)
+                            if (filtered.isEmpty)
+                              SliverFillRemaining(
+                                hasScrollBody: false,
+                                child: Center(
+                                  child: Text(
+                                    S.current.composer_noTools,
+                                    style: theme.textTheme.bodyMedium?.copyWith(
+                                      color: theme.colorScheme.onSurfaceVariant,
                                     ),
                                   ),
                                 ),
-                              ),
-                              grid(entry.value),
-                            ],
+                              )
+                            else
+                              grid(filtered)
+                          else if (nested)
+                            grid(_parent!.children)
+                          else ...[
+                            // 固定工具保留底栏顺序，方便展开后继续定位。
+                            if (_pinned.isNotEmpty) grid(_pinned),
+                            for (final entry in groups.entries)
+                              if (entry.value.isNotEmpty) ...[
+                                SliverToBoxAdapter(
+                                  child: Padding(
+                                    padding: EdgeInsets.fromLTRB(
+                                      headingInset,
+                                      10,
+                                      headingInset,
+                                      4,
+                                    ),
+                                    child: Semantics(
+                                      headingLevel: 2,
+                                      child: Text(
+                                        entry.key.label,
+                                        key: ValueKey(
+                                          'composer-tools-group-${entry.key.name}',
+                                        ),
+                                        style: theme.textTheme.labelMedium
+                                            ?.copyWith(
+                                              color: theme
+                                                  .colorScheme
+                                                  .onSurfaceVariant,
+                                            ),
+                                      ),
+                                    ),
+                                  ),
+                                ),
+                                grid(entry.value),
+                              ],
+                          ],
+                          const SliverToBoxAdapter(child: SizedBox(height: 10)),
                         ],
-                        const SliverToBoxAdapter(child: SizedBox(height: 8)),
-                      ],
+                      ),
                     ),
                   ),
                 ),
               ),
             ),
           ),
+          if (widget.showBottomDivider)
+            Divider(
+              height: 1,
+              thickness: 0.6,
+              indent: 10,
+              endIndent: 10,
+              color: theme.colorScheme.outlineVariant.withValues(alpha: 0.32),
+            ),
         ],
       );
     },

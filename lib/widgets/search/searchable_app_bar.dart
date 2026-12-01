@@ -9,6 +9,12 @@ class SearchableAppBar extends StatefulWidget implements PreferredSizeWidget {
   /// 正常模式下显示的标题
   final String title;
 
+  /// 搜索模式下是否显示右侧提交搜索图标（即时过滤场景可关闭）。
+  final bool showSubmitSearchButton;
+
+  /// 非搜索模式下附加在底部的组件（如 [MenuTabBar] / [TabBar]）。
+  final PreferredSizeWidget? bottom;
+
   /// 是否处于搜索模式
   final bool isSearchMode;
 
@@ -51,6 +57,8 @@ class SearchableAppBar extends StatefulWidget implements PreferredSizeWidget {
   const SearchableAppBar({
     super.key,
     required this.title,
+    this.showSubmitSearchButton = true,
+    this.bottom,
     required this.isSearchMode,
     required this.onSearchPressed,
     required this.onCloseSearch,
@@ -70,7 +78,10 @@ class SearchableAppBar extends StatefulWidget implements PreferredSizeWidget {
   State<SearchableAppBar> createState() => _SearchableAppBarState();
 
   @override
-  Size get preferredSize => const Size.fromHeight(kToolbarHeight);
+  Size get preferredSize => Size.fromHeight(
+    kToolbarHeight +
+        (!isSearchMode && bottom != null ? bottom!.preferredSize.height : 0),
+  );
 }
 
 class _SearchableAppBarState extends State<SearchableAppBar>
@@ -195,11 +206,12 @@ class _SearchableAppBarState extends State<SearchableAppBar>
       ),
       actions: widget.isSearchMode
           ? [
-              IconButton(
-                icon: const Icon(Symbols.search_rounded),
-                onPressed: () => _handleSubmit(_searchController.text),
-                tooltip: context.l10n.common_search,
-              ),
+              if (widget.showSubmitSearchButton)
+                IconButton(
+                  icon: const Icon(Symbols.search_rounded),
+                  onPressed: () => _handleSubmit(_searchController.text),
+                  tooltip: context.l10n.common_search,
+                ),
               if (widget.showFilterButton) _buildFilterButton(theme),
             ]
           : [
@@ -212,6 +224,7 @@ class _SearchableAppBarState extends State<SearchableAppBar>
               if (widget.showFilterButton) _buildFilterButton(theme),
               ...widget.trailingActions,
             ],
+      bottom: widget.isSearchMode ? null : widget.bottom,
     );
   }
 

@@ -9,6 +9,52 @@ import 'dart:ui' as ui show PathOperation;
 
 import 'package:material_ui/material_ui.dart';
 
+/// 动态照片：同心圆与点状外环，实心圆心表示正在播放。
+class LivePhotoPainter extends CustomPainter {
+  const LivePhotoPainter({
+    required this.color,
+    required this.fill,
+    required this.strokeWidth,
+  });
+
+  final Color color;
+  final double fill;
+  final double strokeWidth;
+
+  @override
+  void paint(Canvas canvas, Size size) {
+    final scale = size.shortestSide / 24;
+    canvas.save();
+    canvas.translate(size.width / 2, size.height / 2);
+    canvas.scale(scale);
+    final stroke = Paint()
+      ..color = color
+      ..style = PaintingStyle.stroke
+      ..strokeWidth = strokeWidth * .75;
+    canvas.drawCircle(Offset.zero, 6.8, stroke);
+    canvas.drawCircle(Offset.zero, 3, stroke);
+    final dot = Paint()..color = color;
+    for (var i = 0; i < 24; i++) {
+      final angle = i * math.pi / 12;
+      canvas.drawCircle(
+        Offset(math.cos(angle), math.sin(angle)) * 10.2,
+        strokeWidth * .4,
+        dot,
+      );
+    }
+    if (fill > 0) {
+      canvas.drawCircle(Offset.zero, 2.4 * fill.clamp(0, 1), dot);
+    }
+    canvas.restore();
+  }
+
+  @override
+  bool shouldRepaint(covariant LivePhotoPainter oldDelegate) =>
+      color != oldDelegate.color ||
+      fill != oldDelegate.fill ||
+      strokeWidth != oldDelegate.strokeWidth;
+}
+
 /// 对称的摊开书本；中间书脊和左右书页使用同一套线宽。
 class OpenBookPainter extends CustomPainter {
   const OpenBookPainter({required this.color, required this.strokeWidth});

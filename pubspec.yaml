@@ -1,7 +1,7 @@
 name: fluxdo
 description: "A new Flutter project."
 publish_to: 'none'
-version: 0.2.31+2026112011
+version: 0.2.32-beta.7+2026120111
 
 environment:
   sdk: ^3.14.0
@@ -23,7 +23,9 @@ workspace:
   - packages/enhanced_cookie_jar
   - packages/extended_image_lite
   - packages/fluxdo_js_runtime
+  - packages/fluxdo_ocr
   - packages/fluxdo_render
+  - packages/fluxdo_plugin_runtime
   - packages/m3e_ui
   - packages/pangutext
   - packages/paper_shaders
@@ -40,9 +42,20 @@ dependencies:
   slang: 4.19.2
   slang_flutter: 4.19.0
   collection: ^1.19.1
+  pub_semver: ^2.2.1
   synchronized: ^3.6.1+1
   dio: ^5.11.1
   http: ^1.6.0
+  local_auth: ^3.0.2
+  local_auth_android: ^2.3.0
+  local_auth_darwin: ^2.0.5
+  # 第三方插件使用可原生中断且限制内存的独立 QuickJS 运行时。
+  qjs:
+    path: packages/qjs
+  flutter_staggered_grid_view: ^0.7.0
+  # 元宇宙第三方插件的原生界面:插件下发声明式界面描述,由宿主预置的
+  # Flutter 组件渲染(区别于 WebView 小程序);插件逻辑跑在独立 QuickJS 运行时里
+  rfw: ^2.0.0
   dio_cookie_manager: ^3.5.0
   cookie_jar: ^4.0.9
   # Android 旧版曾用 9.x 保存凭据；保留 10.x 的迁移能力，支持跨版本升级。
@@ -105,6 +118,9 @@ dependencies:
     path: packages/paper_shaders
   fluxdo_render:
     path: packages/fluxdo_render
+  fluxdo_plugin_runtime:
+    path: packages/fluxdo_plugin_runtime
+  sqlite3: ^3.9.1 # 插件任务与数据跨引擎事务
   flutter_local_notifications: ^23.0.2
   jovial_svg: ^1.1.31
   # kroki.io mermaid 出图的 zlib+base64url 编码(纯 Dart,web 可用;
@@ -133,6 +149,9 @@ dependencies:
   jni: ^1.1.2
   package_info_plus: ^10.2.2
   pro_image_editor: ^14.29.0
+  fluxdo_ocr:
+    path: packages/fluxdo_ocr
+  yaml: ^3.1.4
   flutter_image_compress: ^2.5.1
   image: ^4.13.1
   flutter_math_fork: ^0.7.4
@@ -201,6 +220,8 @@ dependencies:
   vm_service: ^15.4.0
   full_svg_flutter: ^1.5.4
 dependency_overrides:
+  # macOS 本地钥匙串模式下，清理凭证时只查询本地条目。
+  flutter_secure_storage_darwin: 0.4.3
   # Android 12+ 标准免确认自更新，保留系统确认回退。
   ota_update:
     path: third_party/ota_update
@@ -219,6 +240,7 @@ dev_dependencies:
   flutter_test:
     sdk: flutter
   flutter_lints: ^6.0.0
+  analyzer: ^14.7.0 # 从实际组件实现生成插件参数契约
   jovial_svg_transformer: ^1.0.5
   melos: ^8.6.0
   dart_console: ^5.1.2

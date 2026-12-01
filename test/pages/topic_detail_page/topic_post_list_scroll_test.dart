@@ -965,6 +965,53 @@ void main() {
     await disposeList(tester);
   });
 
+  for (final target in [61, 85]) {
+    testWidgets('取消定位后不会把未到达的 $target 楼报告为成功', (tester) async {
+      await tester.pumpWidget(app());
+      await tester.pumpAndSettle();
+      final before = tester.getTopLeft(floor(60)).dy;
+      final done = controller.scrollToPost(
+        target,
+        details.value.postStream.posts,
+      );
+      controller.postListController.cancelPositioning();
+      await tester.pumpAndSettle();
+      expect(await done, isFalse);
+      expect(controller.hasPendingPostScroll, isFalse);
+      expect(tester.getTopLeft(floor(60)).dy, closeTo(before, .5));
+
+      final retry = controller.scrollToPost(
+        target,
+        details.value.postStream.posts,
+      );
+      await tester.pump();
+      expect(await retry, isTrue);
+      expect(tester.getTopLeft(floor(target)).dy, closeTo(0, .5));
+      await disposeList(tester);
+    });
+  }
+
+  testWidgets('目标下方不足一屏时首帧到达自然边界，不补空白或保留定位', (tester) async {
+    await tester.pumpWidget(app());
+    await tester.pumpAndSettle();
+    final done = controller.scrollToPost(99, details.value.postStream.posts);
+    await tester.pump();
+    expect(await done, isTrue);
+    expect(controller.hasPendingPostScroll, isFalse);
+    final position = controller.scrollController.position;
+    expect(position.pixels, closeTo(position.maxScrollExtent, .5));
+    expect(
+      controller.postListController.overscrollSpace,
+      (leading: 0.0, trailing: 0.0),
+    );
+    final top = tester.getTopLeft(floor(99)).dy;
+    expect(top, greaterThan(1));
+    details.value = topic([for (var i = 40; i <= 120; i++) post(i)]);
+    await tester.pump();
+    expect(tester.getTopLeft(floor(99)).dy, closeTo(top, .5));
+    await disposeList(tester);
+  });
+
   testWidgets('手机宽度下拖动分页及键盘收放保持阅读位置', (tester) async {
     tester.view.devicePixelRatio = 1;
     tester.view.physicalSize = const Size(390, 844);
@@ -1016,6 +1063,47 @@ void main() {
     details.value = topic(originalPosts);
     await tester.pump();
     expect(tester.getTopLeft(floor(60)).dy, closeTo(0, 0.5));
+    await disposeList(tester);
+  });
+
+  testWidgets('返回锚点跨分页恢复长帖分段及段内偏移', (tester) async {
+    final longPost = post(
+      60,
+      cooked: List.generate(
+        100,
+        (i) =>
+            '<p>Paragraph $i with enough text for segmentation and reading.</p>',
+      ).join(),
+    );
+    details.value = topic([
+      for (var i = 40; i < 100; i++) i == 60 ? longPost : post(i),
+    ]);
+    await tester.pumpWidget(app());
+    await tester.pumpAndSettle();
+    final jump = controller.scrollToPostChunk(
+      60,
+      1,
+      details.value.postStream.posts,
+    );
+    await tester.pumpAndSettle();
+    expect(await jump, isTrue);
+    controller.scrollController.jumpTo(controller.scrollController.offset + 47);
+    await tester.pumpAndSettle();
+    final saved = controller.captureReadingPosition()!;
+    expect(saved.postNumber, 60);
+    expect(saved.segmentIndex, greaterThan(0));
+    await jumpToFloor(tester, 85);
+    details.value = topic([
+      for (var i = 20; i < 100; i++) i == 60 ? longPost : post(i),
+    ]);
+    await tester.pumpAndSettle();
+    final restore = controller.restoreReadingPosition(saved);
+    await tester.pumpAndSettle();
+    expect(await restore, isTrue);
+    final restored = controller.captureReadingPosition()!;
+    expect(restored.postNumber, saved.postNumber);
+    expect(restored.segmentIndex, saved.segmentIndex);
+    expect(restored.offset, closeTo(saved.offset, .5));
     await disposeList(tester);
   });
 

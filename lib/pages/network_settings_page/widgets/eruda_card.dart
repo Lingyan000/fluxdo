@@ -26,15 +26,19 @@ class ErudaCard extends StatelessWidget {
               ? theme.colorScheme.primaryContainer.withValues(alpha: 0.3)
               : null,
           children: [
-            SwitchListTile(
+            M3eSwitchListTile(
               title: const Text('Eruda 调试控制台'),
               subtitle: Text(
                 enabled
                     ? '已开启：页面右下角 ⚙ 可看 Console / Network / Elements'
                     : '关闭（默认）。开启后可在页面内查看网络 / 控制台 / 元素',
               ),
-              secondary: Icon(Symbols.terminal_rounded, fill: enabled ? 1 : 0,
-                color: enabled ? context.emphasis.selected : null,
+              secondary: Icon(
+                Symbols.terminal_rounded,
+                fill: enabled ? 1 : 0,
+                color: enabled
+                    ? context.emphasis.selected
+                    : theme.colorScheme.onSurfaceVariant,
               ),
               value: enabled,
               onChanged: (value) => service.setEnabled(value),

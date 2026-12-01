@@ -1,0 +1,216 @@
+name: Plugin development
+
+on:
+  pull_request:
+    branches: [dev, main]
+  push:
+    branches: [dev, main]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: plugin-development-${{ github.event.pull_request.number || github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  changes:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    outputs:
+      desktop: ${{ steps.plan.outputs.desktop }}
+      flutter: ${{ steps.plan.outputs.flutter }}
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '24'
+      - run: node --test tool/ci/*.test.mjs
+      - id: plan
+        env:
+          BASE_SHA: ${{ github.event.pull_request.base.sha || github.event.before }}
+          HEAD_SHA: ${{ github.event.pull_request.head.sha || github.sha }}
+        run: node tool/ci/plugin_checks.mjs plan
+
+  native-development:
+    needs: changes
+    if: needs.changes.outputs.desktop == 'true'
+    runs-on: windows-latest
+    timeout-minutes: 25
+    steps:
+      - run: git config --global core.symlinks true
+      - uses: actions/checkout@v4
+        with:
+          path: app
+          submodules: recursive
+          persist-credentials: false
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '24'
+      - name: Read pinned plugin toolchain
+        id: toolchain
+        working-directory: app
+        run: node tool/plugin_tools/toolchain.mjs
+      - uses: actions/checkout@v4
+        with:
+          repository: ${{ steps.toolchain.outputs.repository }}
+          ref: ${{ steps.toolchain.outputs.commit }}
+          path: tools
+          persist-credentials: false
+      - uses: subosito/flutter-action@v2
+        with:
+          flutter-version: ${{ needs.changes.outputs.flutter }}
+          cache: true
+      - run: npm install --global pnpm@12.21.0
+      - run: pnpm install --frozen-lockfile
+        working-directory: tools
+      - run: pnpm build
+        working-directory: tools
+      # 显式解析应用依赖，再生成本地化和其他测试资源。
+      - name: Install application dependencies
+        working-directory: app
+        run: flutter pub get
+      - name: Prepare application
+        working-directory: app
+        run: dart tool/project_prep.dart test
+      - name: Prepare test assets and tool path
+        run: |
+          New-Item -ItemType Directory -Force app/assets/certs | Out-Null
+          "FLUXDO_PLUGIN_TOOLS=$((Resolve-Path tools).Path)" >> $env:GITHUB_ENV
+          "FLUXDO_DART=$env:FLUTTER_ROOT/bin/cache/dart-sdk/bin/dart.exe" >> $env:GITHUB_ENV
+      - name: Check SDK against real host APIs
+        working-directory: app
+        run: node tool/plugin_tools/check_sdk_contract.mjs
+      - name: Check generated component contract
+        working-directory: app
+        run: dart run tool/plugin_tools/export_components.dart test/fixtures/metaverse/sdk/components.json --check
+      - name: Analyze plugin modules and shared integration
+        working-directory: app
+        run: node tool/ci/plugin_checks.mjs analyze
+      - name: Build and verify native script engine
+        working-directory: app
+        run: dart run tool/plugin_tools/quickjs_peer.dart --check
+      - name: Run real QuickJS HMR regression
+        working-directory: app
+        run: node --test tool/plugin_tools/native.test.mjs tool/plugin_tools/ios_smoke.test.mjs
+      - name: Verify buyer workflows with simulated services
+        working-directory: app
+        run: node tool/ci/plugin_checks.mjs business
+      - name: Prepare SVG transformer before parallel asset compilation
+        working-directory: app
+        timeout-minutes: 2
+        run: |
+          New-Item -ItemType Directory -Force build/plugin-ci | Out-Null
+          dart run jovial_svg_transformer --input=assets/logo.svg --output=build/plugin-ci/logo.si
+          exit $LASTEXITCODE
+      - name: Test plugin modules, shared integration and architecture
+        working-directory: app
+        run: node tool/ci/plugin_checks.mjs test
+      - name: Upload native test events
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: plugin-test-events
+          path: |
+            app/build/plugin-ci/tests.json
+            app/build/plugin-performance.json
+          if-no-files-found: ignore
+
+  portable-runtime:
+    needs: changes
+    if: needs.changes.outputs.desktop == 'true'
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-24.04, macos-latest]
+    runs-on: ${{ matrix.os }}
+    # macOS ARM 首次资源构建约需 17 分钟，为测试与清理保留独立余量。
+    timeout-minutes: ${{ matrix.os == 'macos-latest' && 30 || 20 }}
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          submodules: recursive
+          persist-credentials: false
+      - name: Linux native dependencies
+        if: runner.os == 'Linux'
+        run: sudo apt-get update && sudo apt-get install -y clang cmake ninja-build pkg-config libgtk-3-dev liblzma-dev
+      - uses: subosito/flutter-action@v2
+        with:
+          flutter-version: ${{ needs.changes.outputs.flutter }}
+          cache: true
+      - run: flutter pub get
+      - run: dart tool/project_prep.dart test
+      # 先串行生成转换器快照，避免资源批量转换时争抢冷启动编译。
+      - name: Prepare SVG transformer before parallel asset compilation
+        timeout-minutes: 2
+        run: |
+          mkdir -p build/plugin-ci
+          dart run jovial_svg_transformer --input=assets/logo.svg --output=build/plugin-ci/logo.si
+      - name: Test real engine, storage and native component layout
+        run: |
+          mkdir -p assets/certs
+          flutter test --reporter expanded test/modules/metaverse/metaverse_script_engine_test.dart test/modules/metaverse/metaverse_data_tools_test.dart test/modules/metaverse/metaverse_storage_scopes_test.dart test/modules/metaverse/metaverse_pagination_test.dart test/modules/metaverse/metaverse_visual_baseline_test.dart
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: plugin-runtime-${{ runner.os }}
+          path: build/plugin-performance.json
+
+  visual-baseline:
+    needs: changes
+    if: needs.changes.outputs.desktop == 'true'
+    runs-on: windows-latest
+    timeout-minutes: 15
+    steps:
+      - run: git config --global core.symlinks true
+      - uses: actions/checkout@v4
+        with:
+          submodules: recursive
+          persist-credentials: false
+      - uses: subosito/flutter-action@v2
+        with:
+          flutter-version: ${{ needs.changes.outputs.flutter }}
+          cache: true
+      - run: flutter pub get
+      - run: dart tool/project_prep.dart test
+      - name: Prepare SVG transformer before parallel asset compilation
+        timeout-minutes: 2
+        run: |
+          New-Item -ItemType Directory -Force build/plugin-ci | Out-Null
+          dart run jovial_svg_transformer --input=assets/logo.svg --output=build/plugin-ci/logo.si
+          exit $LASTEXITCODE
+      - name: Compare fixed component baselines
+        env:
+          PLUGIN_GOLDENS: '1'
+        run: |
+          New-Item -ItemType Directory -Force assets/certs | Out-Null
+          flutter test --verbose --reporter expanded test/modules/metaverse/metaverse_visual_baseline_test.dart 2>&1 | Tee-Object -FilePath plugin-visual-build.log
+          exit $LASTEXITCODE
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: plugin-visual-diagnostics
+          path: |
+            plugin-visual-build.log
+            test/modules/metaverse/failures/**
+          if-no-files-found: ignore
+
+  result:
+    name: Plugin development result
+    needs: [changes, native-development, portable-runtime, visual-baseline]
+    if: always()
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '24'
+      - env:
+          RESULTS: ${{ toJSON(needs) }}
+        run: node tool/ci/plugin_checks.mjs result

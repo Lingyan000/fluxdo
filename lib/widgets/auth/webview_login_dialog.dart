@@ -1,30 +1,35 @@
+import 'dart:async';
 import 'dart:convert';
 import 'dart:io';
-import 'dart:math' as math;
 
 import 'package:material_ui/material_ui.dart';
-import 'package:common_ui/common_ui.dart'
-    show showInteractionDialog, UiShapesContext, UiEmphasisContext;
-import 'package:app_icons/app_icons.dart';
 import 'package:flutter_inappwebview/flutter_inappwebview.dart';
 
 import '../../constants.dart';
+import '../../l10n/s.dart';
 import '../../services/auth_session.dart';
 import '../../services/cf_challenge_service.dart';
+import '../../services/cf_clearance_refresh_service.dart';
 import '../../services/discourse/discourse_service.dart';
+import '../../services/log/log_writer.dart';
 import '../../services/network/cookie/boundary_sync_service.dart';
 import '../../services/network/cookie/cookie_jar_service.dart';
+import '../../services/network/cookie/session_cookie_sentinel.dart';
 import '../../services/network/cookie/webview_cookie_priming.dart';
 import '../../services/preloaded_data_service.dart';
 import '../../services/toast_service.dart';
 import '../../services/webview_session_cookie_refresh_service.dart';
 import '../../services/webview_settings.dart';
 import '../../services/windows_webview_environment_service.dart';
+import '../common/captcha_panel.dart';
+import '../common/hcaptcha_layout_script.dart';
 
 /// 登录对话框结果状态。
 enum WebViewLoginStatus { success, failure, canceled }
 
-/// [showWebViewLoginDialog] 的返回结果。
+enum LoginSubmissionPhase { verifying, signingIn }
+
+/// [WebViewLoginHostState.show] 的返回结果。
 class WebViewLoginDialogResult {
   const WebViewLoginDialogResult.success()
     : status = WebViewLoginStatus.success,
@@ -59,48 +64,162 @@ class WebViewLoginNeed2FA {
   final String? message;
 }
 
-/// 显示 WebView 内 JS 全流程登录对话框。
-///
-/// 在一个**与 CF 验证共享 WebView 环境**的 mini WebView 里, 用 data:url
-/// (baseUrl=linux.do, **不加载 Discourse Ember bundle**) 渲染 hcaptcha, 并在
-/// 同一个 WebView 内核里用 JS 同源 `fetch` 跑完整个登录:
-/// `GET /session/csrf` → `POST /hcaptcha/create.json` → `POST /session.json`。
-///
-/// 这样三个请求都由 WebView 内核发出, TLS/JA3 指纹与 CF 签发 `cf_clearance`
-/// 时一致, 避开 dio 与 WebView 指纹不一致导致的 403 (BAD CSRF)。
-///
-/// 返回结构化结果; 取消返回 [WebViewLoginStatus.canceled]。
-/// [onNeedSecondFactor] 在检测到 2FA 时回调出去 (由 caller 弹 TOTP 对话框),
-/// 返回 6 位 code (null=取消)。
-Future<WebViewLoginDialogResult?> showWebViewLoginDialog(
-  BuildContext context, {
-  required String siteKey,
-  required String identifier,
-  required String password,
-  required Future<String?> Function(WebViewLoginNeed2FA need)
-  onNeedSecondFactor,
-  String? hcaptchaCreateEndpoint,
-}) {
-  return showInteractionDialog<WebViewLoginDialogResult>(
-    context: context,
-    barrierColor: Colors.black54,
-    barrierDismissible: false,
-    builder: (_) => _WebViewLoginDialog(
+/// 在登录页内持有验证会话。勾选结束时关闭弹层，把同一棵平台视图子树
+/// 移回页面，直到提交、二步验证和会话同步都结束。
+class WebViewLoginHost extends StatefulWidget {
+  const WebViewLoginHost({super.key});
+
+  @override
+  WebViewLoginHostState createState() => WebViewLoginHostState();
+}
+
+class WebViewLoginHostState extends State<WebViewLoginHost> {
+  Widget? _parked;
+  VoidCallback? _cancel;
+  Future<WebViewLoginDialogResult>? _pending;
+
+  void cancel() => _cancel?.call();
+
+  Future<WebViewLoginDialogResult> show({
+    required String siteKey,
+    required String identifier,
+    required String password,
+    required Future<String?> Function(WebViewLoginNeed2FA need)
+    onNeedSecondFactor,
+    required ValueChanged<LoginSubmissionPhase> onProgress,
+    String? hcaptchaCreateEndpoint,
+  }) async {
+    final pending = _pending;
+    if (pending != null) return pending;
+    final result = Completer<WebViewLoginDialogResult>();
+    _pending = result.future;
+    final inSheet = ValueNotifier(true);
+    final expanded = ValueNotifier(false);
+    final key = GlobalKey<_WebViewLoginDialogState>();
+    ModalRoute<void>? sheet;
+    Size? retiringSize;
+
+    void finish(WebViewLoginDialogResult value) {
+      if (!result.isCompleted) result.complete(value);
+    }
+
+    void closeSheet() {
+      final route = sheet;
+      sheet = null;
+      if (route == null || !route.isActive) return;
+      if (route.isCurrent) {
+        route.navigator!.pop();
+      } else {
+        route.navigator!.removeRoute(route);
+      }
+    }
+
+    void cancelFlow() {
+      key.currentState?._abandon();
+      finish(const WebViewLoginDialogResult.canceled());
+    }
+
+    _cancel = () {
+      cancelFlow();
+      // 页面也可能由导航器整体移除，等导航锁释放后只清理自己的弹层。
+      scheduleMicrotask(closeSheet);
+    };
+    late final Widget session;
+    session = _WebViewLoginDialog(
+      key: key,
       siteKey: siteKey,
       identifier: identifier,
       password: password,
       onNeedSecondFactor: onNeedSecondFactor,
       hcaptchaCreateEndpoint: hcaptchaCreateEndpoint,
+      onChallengeChanged: (value) => expanded.value = value,
+      onVerified: () {
+        if (!mounted || result.isCompleted || !inSheet.value) return;
+        retiringSize = key.currentContext?.size;
+        inSheet.value = false;
+        setState(() => _parked = session);
+        closeSheet();
+        onProgress(LoginSubmissionPhase.verifying);
+      },
+      onSigningIn: () {
+        if (!result.isCompleted) onProgress(LoginSubmissionPhase.signingIn);
+      },
+      onResult: finish,
+    );
+    try {
+      final dismissed = showCaptchaSheet<void>(
+        context: context,
+        title: context.l10n.login_captchaTitle,
+        useRootNavigator: true,
+        barrierDismissible: false,
+        challengeExpanded: expanded,
+        onDisposed: () {
+          if (inSheet.value) cancelFlow();
+          inSheet.dispose();
+          expanded.dispose();
+        },
+        builder: (context) {
+          sheet = ModalRoute.of(context);
+          if (result.isCompleted) {
+            WidgetsBinding.instance.addPostFrameCallback((_) => closeSheet());
+            return const SizedBox.shrink();
+          }
+          return PopScope<void>(
+            onPopInvokedWithResult: (didPop, _) {
+              if (didPop && inSheet.value) cancelFlow();
+            },
+            child: ValueListenableBuilder<bool>(
+              valueListenable: inSheet,
+              builder: (_, visible, _) =>
+                  visible ? session : SizedBox.fromSize(size: retiringSize),
+            ),
+          );
+        },
+      );
+      // 路由随整个导航器销毁时 popped 可能不会完成，页面的取消同样能结束等待。
+      return await Future.any([
+        result.future,
+        dismissed.then((_) {
+          if (inSheet.value) cancelFlow();
+          return result.future;
+        }),
+      ]);
+    } finally {
+      _pending = null;
+      _cancel = null;
+      if (_parked != null && mounted) setState(() => _parked = null);
+    }
+  }
+
+  @override
+  void dispose() {
+    cancel();
+    super.dispose();
+  }
+
+  @override
+  Widget build(BuildContext context) => ExcludeFocus(
+    child: Offstage(
+      child: SizedBox(
+        width: CaptchaPanel.normalCheckboxWidth,
+        height: 100,
+        child: _parked,
+      ),
     ),
   );
 }
 
 class _WebViewLoginDialog extends StatefulWidget {
   const _WebViewLoginDialog({
+    super.key,
     required this.siteKey,
     required this.identifier,
     required this.password,
     required this.onNeedSecondFactor,
+    required this.onChallengeChanged,
+    required this.onVerified,
+    required this.onSigningIn,
+    required this.onResult,
     this.hcaptchaCreateEndpoint,
   });
 
@@ -108,6 +227,10 @@ class _WebViewLoginDialog extends StatefulWidget {
   final String identifier;
   final String password;
   final Future<String?> Function(WebViewLoginNeed2FA need) onNeedSecondFactor;
+  final ValueChanged<bool> onChallengeChanged;
+  final VoidCallback onVerified;
+  final VoidCallback onSigningIn;
+  final ValueChanged<WebViewLoginDialogResult> onResult;
   final String? hcaptchaCreateEndpoint;
 
   @override
@@ -116,26 +239,94 @@ class _WebViewLoginDialog extends StatefulWidget {
 
 class _WebViewLoginDialogState extends State<_WebViewLoginDialog> {
   InAppWebViewController? _controller;
-  bool _loading = true;
-  bool _processing = false; // hcaptcha 通过后登录请求进行中
+  Widget? _attemptWebView;
+  CaptchaPanelPhase _phase = CaptchaPanelPhase.loading;
+  double? _checkboxHeight;
+  double? _challengeHeight;
+  Timer? _loadTimeout;
+  int _attempt = 0;
+  bool _expired = false;
+  final _abandonment = Completer<void>();
+  bool get _abandoned => _abandonment.isCompleted;
   bool _finished = false; // 防止重复 pop / 回调重入
   bool _cookiesPrimed = false; // 方案 A: 是否已从 jar 预灌 cookie
   bool _windowsInlineHtmlInjected = false;
-  bool _cfRetryUsed = false; // CSRF 403 自动重验证只做一次, 避免死循环
+  bool _cfRetryUsed = false; // CF 拦截自动重验证只做一次, 避免死循环
+  bool _badCsrfRetryUsed = false; // BAD CSRF 同 WebView 重取 CSRF 重试只做一次
+  VoidCallback? _releaseAuthBackSyncGuard;
   final int _flowGeneration = AuthSession().generation;
-  // 最近一次 _runLogin 的参数, CSRF 403 重新过 CF 后用同样参数重跑。
-  // CSRF 失败发生在 JS __fluxdoLogin 第一步 (fetch /session/csrf), 此时
-  // hcaptchaToken 还没被 hcaptcha/create 消费, 可直接重用; secondFactorToken
-  // 也未用过。
+  // 最近一次 _runLogin 的参数, 重试时按阶段决定是否复用 hcaptchaToken。
   String? _lastHcaptchaToken;
   String? _lastSecondFactorToken;
 
   @override
+  void initState() {
+    super.initState();
+    // 登录期间挂起 Jar → WebView 的认证 Cookie 回写，避免后台任务覆盖
+    // 登录 WebView 刚拿到的 _forum_session，破坏与 CSRF token 的对应关系。
+    _releaseAuthBackSyncGuard = SessionCookieSentinel.instance
+        .suspendAuthBackSync();
+    _startLoadTimeout();
+  }
+
+  void _releaseAuthGuard() {
+    final release = _releaseAuthBackSyncGuard;
+    _releaseAuthBackSyncGuard = null;
+    release?.call();
+  }
+
+  void _startLoadTimeout() {
+    _loadTimeout?.cancel();
+    _loadTimeout = Timer(const Duration(seconds: 45), () {
+      if (_phase == CaptchaPanelPhase.loading) _failVerification();
+    });
+  }
+
+  bool get _verifying =>
+      mounted &&
+      !_finished &&
+      _phase != CaptchaPanelPhase.failed &&
+      _phase != CaptchaPanelPhase.submitting;
+
+  void _failVerification({bool expired = false}) {
+    if (!_verifying) return;
+    _loadTimeout?.cancel();
+    setState(() {
+      _expired = expired;
+      _phase = CaptchaPanelPhase.failed;
+      _attemptWebView = null;
+      _controller = null;
+    });
+    widget.onChallengeChanged(false);
+  }
+
+  void _retryVerification() {
+    if (_finished || _phase != CaptchaPanelPhase.failed) return;
+    setState(() {
+      _attempt++;
+      _checkboxHeight = null;
+      _challengeHeight = null;
+      _controller = null;
+      _windowsInlineHtmlInjected = false;
+      _phase = CaptchaPanelPhase.loading;
+    });
+    _startLoadTimeout();
+  }
+
+  @override
   void dispose() {
+    _abandon();
     // 对话框关闭后立即释放 WebView2 原生控制器，避免不可见的平台视图
     // 继续参与外部视图合成并长期占用资源。
     _controller?.dispose();
     super.dispose();
+  }
+
+  void _abandon() {
+    if (!_abandoned) _abandonment.complete();
+    _finished = true;
+    _loadTimeout?.cancel();
+    _releaseAuthGuard();
   }
 
   /// data:url 内嵌页面: hcaptcha widget + 登录全流程 JS。
@@ -159,69 +350,112 @@ class _WebViewLoginDialogState extends State<_WebViewLoginDialog> {
   WebUri get _windowsBootstrapUrl =>
       WebUri('${AppConstants.baseUrl}/robots.txt');
 
-  String get _inlineHtml {
-    final scheme = Theme.of(context).colorScheme;
-    String hex(Color c) =>
-        '#${(c.toARGB32() & 0xFFFFFF).toRadixString(16).padLeft(6, '0')}';
-    final titleColor = hex(scheme.onSurface);
-    final subColor = hex(scheme.onSurfaceVariant);
-    final accent = hex(scheme.primary);
+  String _inlineHtml({required bool compact}) {
+    final dark = Theme.of(context).brightness == Brightness.dark;
+    final surface = Theme.of(context).colorScheme.surface
+        .toARGB32()
+        .toRadixString(16)
+        .padLeft(8, '0')
+        .substring(2);
+    final locale = Localizations.localeOf(context);
+    final language =
+        locale.languageCode == 'zh' &&
+            (locale.scriptCode == 'Hant' ||
+                locale.countryCode == 'HK' ||
+                locale.countryCode == 'TW')
+        ? 'zh-TW'
+        : locale.languageCode;
     final endpointsJson = jsonEncode(_hcaptchaCreateEndpoints);
     return '''
 <!DOCTYPE html>
 <html>
 <head>
   <meta charset="utf-8">
-  <meta name="viewport" content="width=device-width, initial-scale=1, user-scalable=no">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
   <style>
-    html, body { margin: 0; padding: 0; height: 100%; background: transparent;
-      font-family: -apple-system, system-ui, sans-serif; -webkit-text-size-adjust: 100%; }
-    body { overflow: hidden; }
-    .wrap { box-sizing: border-box; min-height: 100vh; display: flex; flex-direction: column;
-      align-items: center; justify-content: center; gap: 22px; padding: 24px; text-align: center; }
-    .badge { width: 60px; height: 60px; border-radius: 50%; display: flex;
-      align-items: center; justify-content: center; background: ${accent}1f; font-size: 30px; }
-    .tip { font-size: 14px; line-height: 1.6; color: $subColor; margin: 0; max-width: 260px; }
-    .tip b { color: $titleColor; font-weight: 600; }
-    .h-captcha { min-height: 78px; }
+    html, body { margin: 0; min-height: 100%; background: #$surface; color-scheme: ${dark ? 'dark' : 'light'}; }
+    main { min-height: 100vh; display: grid; align-items: center; justify-content: center; justify-content: safe center; }
   </style>
 </head>
 <body>
-  <div class="wrap">
-    <div class="badge">🛡️</div>
-    <p class="tip">勾选下方方框，<b>确认你不是机器人</b>即可继续登录</p>
-    <div id="cap" class="h-captcha"
-      data-sitekey="${widget.siteKey}"
-      data-callback="onPass"
-      data-error-callback="onErr"
-      data-expired-callback="onExp"
-      data-size="normal"></div>
-  </div>
+  <main><div id="cap" data-sitekey="${const HtmlEscape().convert(widget.siteKey)}"></div></main>
   <script>
+    $hCaptchaLayoutScript
     function call(name, payload) {
-      try { window.flutter_inappwebview.callHandler(name, payload); } catch (e) {}
+      const send = () => window.flutter_inappwebview.callHandler(name, payload);
+      if (window.flutter_inappwebview && window.flutter_inappwebview.callHandler) send();
+      else window.addEventListener('flutterInAppWebViewPlatformReady', send, { once: true });
     }
-    function notifyPageReady() {
+    function renderCheckbox() {
       try {
-        requestAnimationFrame(function() {
-          requestAnimationFrame(function() { call('hcaptcha_page_ready', null); });
+        const container = document.getElementById('cap');
+        let stopLayout;
+        function finish(name, value) {
+          stopLayout?.();
+          stopLayout = null;
+          call(name, value);
+        }
+        let checkboxLoaded = false;
+        const ready = () => {
+          const height = Math.ceil(container.getBoundingClientRect().height);
+          if (checkboxLoaded && height > 0) call('hcaptcha_ready', height);
+        };
+        container.addEventListener('load', event => {
+          if (event.target.tagName === 'IFRAME') {
+            checkboxLoaded = true;
+            ready();
+          }
+        }, true);
+        hcaptcha.render(container, {
+          sitekey: container.dataset.sitekey,
+          theme: '${dark ? 'dark' : 'light'}',
+          hl: ${jsonEncode(language)},
+          size: '${compact ? 'compact' : 'normal'}',
+          callback: token => finish('hcaptcha_pass', token),
+          'open-callback': () => {
+            call('hcaptcha_open', null);
+            stopLayout?.();
+            stopLayout = watchHCaptchaLayout(container, height => call('hcaptcha_height', height));
+          },
+          'close-callback': () => finish('hcaptcha_close', null),
+          'expired-callback': () => finish('hcaptcha_expired', null),
+          'chalexpired-callback': () => finish('hcaptcha_expired', null),
+          'error-callback': () => finish('hcaptcha_error', null)
         });
+        if (typeof ResizeObserver === 'function') new ResizeObserver(ready).observe(container);
+        ready();
       } catch (e) {
-        setTimeout(function() { call('hcaptcha_page_ready', null); }, 80);
+        call('hcaptcha_error', null);
       }
     }
-    if (document.readyState === 'loading') {
-      document.addEventListener('DOMContentLoaded', notifyPageReady, { once: true });
-    } else {
-      notifyPageReady();
-    }
-    function onPass(token) { call('hcaptcha_pass', token); }
-    function onErr(err)    { call('hcaptcha_error', String(err || 'unknown')); }
-    function onExp()       { call('hcaptcha_expired', null); }
 
     // WebView 内核同源全流程登录。所有请求 credentials:'include' 带 store cookie。
     // 只设 X-CSRF-Token / X-Requested-With / Content-Type / Accept;
     // Cookie / User-Agent / Origin / Referer / sec-* 由内核自管, 不手设。
+    function isCfChallengeResponse(response, text) {
+      const status = response ? response.status : 0;
+      if (status !== 403 && status !== 429) return false;
+      const cfMitigated = (response.headers && response.headers.get('cf-mitigated') || '').trim().toLowerCase();
+      if (cfMitigated === 'challenge') return true;
+      const contentType = (response.headers && response.headers.get('content-type') || '').toLowerCase();
+      if (contentType && contentType.indexOf('text/html') < 0) return false;
+      const body = String(text || '');
+      if (body.indexOf('cf_chl_opt') >= 0) return true;
+      if (body.indexOf('challenge-platform') >= 0 && body.indexOf('cloudflare') >= 0) return true;
+      if (body.indexOf('Just a moment') >= 0 && (body.indexOf('cloudflare') >= 0 || body.indexOf('cf-challenge') >= 0)) return true;
+      return false;
+    }
+    function isBadCsrfResponse(status, text) {
+      if (status !== 403) return false;
+      const body = String(text || '').trim();
+      if (body === '["BAD CSRF"]') return true;
+      try {
+        const parsed = JSON.parse(body);
+        return Array.isArray(parsed) && parsed.some(item => String(item) === 'BAD CSRF');
+      } catch (_) {
+        return false;
+      }
+    }
     window.__fluxdoLogin = async function(identifier, password, hcaptchaToken, secondFactorToken) {
       function done(p) {
         try { window.flutter_inappwebview.callHandler('login_result', JSON.stringify(p)); } catch (e) {}
@@ -234,10 +468,42 @@ class _WebViewLoginDialogState extends State<_WebViewLoginDialog> {
           credentials: 'include',
           cache: 'no-store'
         });
-        if (c.status !== 200) { return done({ phase: 'csrf', status: c.status, body: await c.text() }); }
-        var csrf = (await c.json()).csrf;
+        var cBody = await c.text();
+        var cMitigated = (c.headers && c.headers.get('cf-mitigated')) || '';
+        var cContentType = (c.headers && c.headers.get('content-type')) || '';
+        var cCfRay = (c.headers && c.headers.get('cf-ray')) || '';
+        if (c.status !== 200) {
+          return done({
+            phase: 'csrf',
+            status: c.status,
+            body: cBody,
+            cfBlocked: isCfChallengeResponse(c, cBody),
+            badCsrf: false,
+            cfMitigated: cMitigated,
+            contentType: cContentType,
+            cfRay: cCfRay
+          });
+        }
+        var csrf = null;
+        try {
+          var cJson = JSON.parse(cBody);
+          csrf = cJson && typeof cJson.csrf === 'string' && cJson.csrf.length > 0 ? cJson.csrf : null;
+        } catch (_) {}
+        if (!csrf) {
+          return done({
+            phase: 'csrf',
+            status: c.status,
+            body: cBody,
+            cfBlocked: isCfChallengeResponse(c, cBody),
+            badCsrf: false,
+            invalidJson: true,
+            cfMitigated: cMitigated,
+            contentType: cContentType,
+            cfRay: cCfRay
+          });
+        }
 
-        // 2. hcaptcha/create — 仅首次 (有 token) 调; 2FA 重试 token=null 跳过。
+        // 2. hcaptcha/create — 仅首次 (有 token) 调; 2FA/BAD CSRF 重试 token=null 跳过。
         //    按 endpoint 列表顺序尝试: caller 配置 → /captcha/hcaptcha/create.json → /hcaptcha/create.json
         //    任意一个返 200 即成功, 其他 (404 / 网络错误) 继续 fallback。
         if (hcaptchaToken) {
@@ -257,20 +523,46 @@ class _WebViewLoginDialogState extends State<_WebViewLoginDialog> {
                 },
                 body: 'token=' + encodeURIComponent(hcaptchaToken)
               });
-              hcaptchaLast = { endpoint: ep, status: h.status, body: await h.text() };
+              var hBody = await h.text();
+              hcaptchaLast = {
+                endpoint: ep,
+                status: h.status,
+                body: hBody,
+                cfBlocked: isCfChallengeResponse(h, hBody),
+                badCsrf: isBadCsrfResponse(h.status, hBody),
+                cfMitigated: (h.headers && h.headers.get('cf-mitigated')) || '',
+                contentType: (h.headers && h.headers.get('content-type')) || ''
+              };
               if (h.status === 200) { hcaptchaOk = true; break; }
               // 404 视为路径不对, 继续 fallback
               if (h.status !== 404) break;
             } catch (e) {
-              hcaptchaLast = { endpoint: ep, status: 0, body: String(e) };
+              hcaptchaLast = {
+                endpoint: ep,
+                status: 0,
+                body: String(e),
+                cfBlocked: false,
+                badCsrf: false,
+                cfMitigated: '',
+                contentType: ''
+              };
             }
           }
           if (!hcaptchaOk) {
-            return done({ phase: 'hcaptcha', status: hcaptchaLast ? hcaptchaLast.status : 0, body: 'tried=' + JSON.stringify(hcaptchaEndpoints) + ' last=' + JSON.stringify(hcaptchaLast) });
+            return done({
+              phase: 'hcaptcha',
+              status: hcaptchaLast ? hcaptchaLast.status : 0,
+              body: 'tried=' + JSON.stringify(hcaptchaEndpoints) + ' last=' + JSON.stringify(hcaptchaLast),
+              cfBlocked: hcaptchaLast ? Boolean(hcaptchaLast.cfBlocked) : false,
+              badCsrf: hcaptchaLast ? Boolean(hcaptchaLast.badCsrf) : false,
+              cfMitigated: hcaptchaLast ? hcaptchaLast.cfMitigated : '',
+              contentType: hcaptchaLast ? hcaptchaLast.contentType : ''
+            });
           }
         }
 
         // 3. session.json — 真正登录
+        call('login_submitting', null);
         var form = 'login=' + encodeURIComponent(identifier) + '&password=' + encodeURIComponent(password);
         if (secondFactorToken) {
           form += '&second_factor_token=' + encodeURIComponent(secondFactorToken) + '&second_factor_method=1';
@@ -286,52 +578,116 @@ class _WebViewLoginDialogState extends State<_WebViewLoginDialog> {
           },
           body: form
         });
-        return done({ phase: 'session', status: s.status, body: await s.text() });
+        var sBody = await s.text();
+        return done({
+          phase: 'session',
+          status: s.status,
+          body: sBody,
+          cfBlocked: isCfChallengeResponse(s, sBody),
+          badCsrf: isBadCsrfResponse(s.status, sBody),
+          cfMitigated: (s.headers && s.headers.get('cf-mitigated')) || '',
+          contentType: (s.headers && s.headers.get('content-type')) || '',
+          cfRay: (s.headers && s.headers.get('cf-ray')) || ''
+        });
       } catch (e) {
-        return done({ phase: 'exception', status: 0, body: String(e) });
+        return done({ phase: 'exception', status: 0, body: String(e), cfBlocked: false, badCsrf: false });
       }
     };
   </script>
-  <script src="https://js.hcaptcha.com/1/api.js" async defer></script>
+  <script src="https://js.hcaptcha.com/1/api.js?onload=renderCheckbox&amp;render=explicit"
+    onerror="call('hcaptcha_error', null)" async defer></script>
 </body>
 </html>
 ''';
   }
 
-  void _setupHandlers(InAppWebViewController controller) {
+  void _setupHandlers(InAppWebViewController controller, int attempt) {
+    bool current() => attempt == _attempt && _verifying;
+    void onCaptcha(String name, VoidCallback accept) {
+      controller.addJavaScriptHandler(
+        handlerName: name,
+        callback: (args) {
+          if (current()) accept();
+          return null;
+        },
+      );
+    }
+
+    void show(CaptchaPanelPhase phase) {
+      _loadTimeout?.cancel();
+      setState(() {
+        if (_phase != phase) _challengeHeight = null;
+        _phase = phase;
+      });
+      if (phase != CaptchaPanelPhase.submitting) {
+        widget.onChallengeChanged(phase == CaptchaPanelPhase.challenge);
+      }
+    }
+
     controller.addJavaScriptHandler(
-      handlerName: 'hcaptcha_page_ready',
+      handlerName: 'hcaptcha_ready',
       callback: (args) {
-        if (mounted && _loading) {
-          setState(() => _loading = false);
+        if (!current() ||
+            (_phase != CaptchaPanelPhase.loading &&
+                _phase != CaptchaPanelPhase.checkbox)) {
+          return null;
+        }
+        final height = args is List && args.isNotEmpty ? args.first : null;
+        final measured = height is num && height.isFinite && height > 0
+            ? height.toDouble()
+            : null;
+        if (_phase == CaptchaPanelPhase.loading ||
+            (measured != null && measured != _checkboxHeight)) {
+          _loadTimeout?.cancel();
+          setState(() {
+            _phase = CaptchaPanelPhase.checkbox;
+            _checkboxHeight = measured ?? _checkboxHeight;
+          });
         }
         return null;
       },
     );
+    onCaptcha('hcaptcha_open', () => show(CaptchaPanelPhase.challenge));
+    controller.addJavaScriptHandler(
+      handlerName: 'hcaptcha_height',
+      callback: (args) {
+        final height = args is List && args.isNotEmpty ? args.first : null;
+        if (current() &&
+            _phase == CaptchaPanelPhase.challenge &&
+            height is num &&
+            height.isFinite &&
+            height > 0 &&
+            height != _challengeHeight) {
+          setState(() => _challengeHeight = height.toDouble());
+        }
+        return null;
+      },
+    );
+    onCaptcha('hcaptcha_close', () => show(CaptchaPanelPhase.checkbox));
+    onCaptcha('hcaptcha_error', _failVerification);
+    onCaptcha('hcaptcha_expired', () => _failVerification(expired: true));
     // hcaptcha 通过 → 首次驱动登录 (带 hcaptcha token)
     controller.addJavaScriptHandler(
       handlerName: 'hcaptcha_pass',
       callback: (args) {
-        final token = args.isNotEmpty ? args.first?.toString() : null;
-        if (token != null && token.isNotEmpty) {
-          _runLogin(hcaptchaToken: token, secondFactorToken: null);
+        final token = args.isNotEmpty ? args.first : null;
+        if (current() && token is String && token.isNotEmpty) {
+          show(CaptchaPanelPhase.submitting);
+          widget.onVerified();
+          unawaited(_runLogin(hcaptchaToken: token, secondFactorToken: null));
         }
         return null;
       },
     );
     controller.addJavaScriptHandler(
-      handlerName: 'hcaptcha_error',
-      callback: (args) {
-        debugPrint(
-          '[WebViewLogin] hcaptcha error: ${args.isNotEmpty ? args.first : ""}',
-        );
-        return null;
-      },
-    );
-    controller.addJavaScriptHandler(
-      handlerName: 'hcaptcha_expired',
-      callback: (args) {
-        debugPrint('[WebViewLogin] hcaptcha expired');
+      handlerName: 'login_submitting',
+      callback: (_) {
+        if (mounted &&
+            !_finished &&
+            attempt == _attempt &&
+            _phase == CaptchaPanelPhase.submitting) {
+          widget.onSigningIn();
+        }
         return null;
       },
     );
@@ -339,6 +695,9 @@ class _WebViewLoginDialogState extends State<_WebViewLoginDialog> {
     controller.addJavaScriptHandler(
       handlerName: 'login_result',
       callback: (args) {
+        if (attempt != _attempt || _phase != CaptchaPanelPhase.submitting) {
+          return null;
+        }
         final raw = args.isNotEmpty ? args.first?.toString() : null;
         if (raw != null) _onLoginResult(raw);
         return null;
@@ -358,8 +717,13 @@ class _WebViewLoginDialogState extends State<_WebViewLoginDialog> {
     if (_cookiesPrimed) return;
     _cookiesPrimed = true;
     try {
-      await WebViewCookiePriming.instance.prime(AppConstants.baseUrl);
-      debugPrint('[WebViewLogin] 已从 jar 预灌 cookie 到登录 WebView store');
+      // 只同步非认证 Cookie，绝不把 Jar 里可能残留的旧 _forum_session / _t
+      // 写进登录 WebView，避免破坏登录会话与 CSRF token 的对应关系。
+      await WebViewCookiePriming.instance.prime(
+        AppConstants.baseUrl,
+        excludeAuthCookies: true,
+      );
+      debugPrint('[WebViewLogin] 已从 jar 预灌非认证 cookie 到登录 WebView store');
     } catch (e) {
       debugPrint('[WebViewLogin] 预灌 cookie 失败 (继续, 依赖共享 store): $e');
     }
@@ -371,9 +735,10 @@ class _WebViewLoginDialogState extends State<_WebViewLoginDialog> {
   /// linux.do 的轻量静态资源拿真实 origin, 再写入同一份内嵌登录页。
   Future<void> _injectWindowsInlineHtml(
     InAppWebViewController controller,
+    int attempt,
+    String document,
   ) async {
-    if (_finished) return;
-    if (_windowsInlineHtmlInjected) {
+    if (!_verifying || attempt != _attempt || _windowsInlineHtmlInjected) {
       return;
     }
     try {
@@ -388,12 +753,15 @@ class _WebViewLoginDialogState extends State<_WebViewLoginDialog> {
 ''',
       );
       final origin = probe is Map ? probe['origin']?.toString() : null;
+      if (!_verifying || attempt != _attempt || _windowsInlineHtmlInjected) {
+        return;
+      }
       if (origin != AppConstants.baseUrl) {
         debugPrint('[WebViewLogin] Windows bootstrap origin not ready: $probe');
         return;
       }
 
-      final html = jsonEncode(_inlineHtml);
+      final html = jsonEncode(document);
       _windowsInlineHtmlInjected = true;
       await controller.evaluateJavascript(
         source:
@@ -405,7 +773,7 @@ document.close();
       );
     } catch (e) {
       debugPrint('[WebViewLogin] Windows hcaptcha bootstrap 失败: $e');
-      _finishFailure(LoginErrorKind.unknown, '人机验证页面初始化失败');
+      if (attempt == _attempt) _failVerification();
     }
   }
 
@@ -416,7 +784,6 @@ document.close();
   }) async {
     final controller = _controller;
     if (controller == null || _finished) return;
-    if (mounted) setState(() => _processing = true);
 
     // 记录参数, CSRF 403 自动重验证后用同样参数重跑
     _lastHcaptchaToken = hcaptchaToken;
@@ -425,6 +792,10 @@ document.close();
     // 方案 A: fetch 发出前确保登录 WebView store 有 cf_clearance (只灌一次)
     await _primeCookiesFromJar();
     if (_finished) return;
+    if (!AuthSession().isValid(_flowGeneration)) {
+      _finishCanceled();
+      return;
+    }
 
     final id = jsonEncode(widget.identifier);
     final pwd = jsonEncode(widget.password);
@@ -456,23 +827,96 @@ document.close();
     final phase = payload['phase']?.toString();
     final status = (payload['status'] as num?)?.toInt() ?? 0;
     final body = payload['body']?.toString() ?? '';
+    final cfBlocked = payload['cfBlocked'] == true;
+    final badCsrf = payload['badCsrf'] == true;
+    final invalidJson = payload['invalidJson'] == true;
+    final cfMitigated = payload['cfMitigated']?.toString() ?? '';
+    final contentType = payload['contentType']?.toString() ?? '';
+    final cfRay = payload['cfRay']?.toString() ?? '';
+
+    LogWriter.instance.write({
+      'timestamp': DateTime.now().toIso8601String(),
+      'level': phase == 'session' && status >= 200 && status < 300
+          ? 'info'
+          : 'warning',
+      'type': 'auth',
+      'event': 'native_login_step_result',
+      'message': '原生登录 WebView 步骤结果: phase=$phase status=$status',
+      'phase': phase,
+      'status': status,
+      'cfBlocked': cfBlocked,
+      'badCsrf': badCsrf,
+      if (invalidJson) 'invalidJson': true,
+      if (cfMitigated.isNotEmpty) 'cfMitigated': cfMitigated,
+      if (contentType.isNotEmpty) 'contentType': contentType,
+      if (cfRay.isNotEmpty) 'cfRay': cfRay,
+      'cfRetryUsed': _cfRetryUsed,
+      'badCsrfRetryUsed': _badCsrfRetryUsed,
+      'attempt': _attempt,
+    });
 
     switch (phase) {
       case 'csrf':
-        // CF 在 fetch 时拦截 (store 里 cf_clearance 失效 / IP 漂移 / TLS 指纹
-        // 不一致)。第一次自动重过一次 CF 再试; 仍失败才报错给用户。
-        await _handleCsrfFailure(status);
+        // 只有确认命中 CF 挑战才拉起 CF 验证；普通 403/429/5xx 或解析异常直接报错。
+        if (cfBlocked) {
+          await _handleCfRetry(
+            phase: 'csrf',
+            status: status,
+            reuseHcaptchaToken: true,
+          );
+          return;
+        }
+        _finishFailure(
+          LoginErrorKind.network,
+          invalidJson
+              ? '获取登录令牌失败，请重试 (CSRF 响应异常)'
+              : '获取登录令牌失败，请重试 (CSRF $status)',
+        );
         return;
       case 'hcaptcha':
+        if (badCsrf && !_badCsrfRetryUsed) {
+          await _handleBadCsrfRetry(
+            phase: 'hcaptcha',
+            reuseHcaptchaToken: true,
+          );
+          return;
+        }
+        if (cfBlocked && !_cfRetryUsed) {
+          await _handleCfRetry(
+            phase: 'hcaptcha',
+            status: status,
+            reuseHcaptchaToken: true,
+          );
+          return;
+        }
         _finishFailure(
           LoginErrorKind.unknown,
-          '人机验证失败, 请重试 (hcaptcha $status)',
+          badCsrf
+              ? '会话校验失败 (BAD CSRF)，请重试'
+              : '人机验证失败, 请重试 (hcaptcha $status)',
         );
         return;
       case 'exception':
         _finishFailure(LoginErrorKind.network, '登录请求异常: $body');
         return;
       case 'session':
+        if (badCsrf && !_badCsrfRetryUsed) {
+          // hcaptcha/create 已成功并写入 2 分钟 TTL 的 h_captcha_temp_id，
+          // 重试时跳过 hcaptcha/create，重新取 CSRF 后再提交 /session.json。
+          await _handleBadCsrfRetry(
+            phase: 'session',
+            reuseHcaptchaToken: false,
+          );
+          return;
+        }
+        if (cfBlocked && !_cfRetryUsed) {
+          await _handleCfRetry(
+            phase: 'session',
+            status: status,
+            reuseHcaptchaToken: false,
+          );
+          return;
+        }
         break;
       default:
         _finishFailure(LoginErrorKind.unknown, '未知登录阶段: $phase');
@@ -493,63 +937,120 @@ document.close();
     _finishFailure(failure.kind, failure.message);
   }
 
-  /// CSRF 阶段 403 处理: 自动重过一次 CF 验证, 再用同样参数重跑登录。
-  ///
-  /// 触发场景:
-  /// - jar 里的 cf_clearance 已被 CF 拒 (IP 漂移 / TLS 指纹不一致 / 自然过期)
-  /// - 普通 toast "请重试" 没用 — cookie 已废, 再点登录还是同样的 403
-  ///
-  /// 策略: 重过一次 CF, 把新 cf_clearance 同步到 jar, 重新灌进 dialog WV
-  /// 的 cookie store, 再调一次 __fluxdoLogin。只重试一次, 仍失败 toast 原错。
-  Future<void> _handleCsrfFailure(int status) async {
+  /// 确认命中 BAD CSRF 后，在当前同一 WebView 会话内重拉 CSRF 重试一次。
+  Future<void> _handleBadCsrfRetry({
+    required String phase,
+    required bool reuseHcaptchaToken,
+  }) async {
+    if (_finished) return;
+    _badCsrfRetryUsed = true;
+    LogWriter.instance.write({
+      'timestamp': DateTime.now().toIso8601String(),
+      'level': 'warning',
+      'type': 'auth',
+      'event': 'native_login_bad_csrf_retry',
+      'message': '原生登录收到 BAD CSRF，重取 CSRF 后重试一次',
+      'phase': phase,
+      'reuseHcaptchaToken': reuseHcaptchaToken,
+    });
+    await _runLogin(
+      hcaptchaToken: reuseHcaptchaToken ? _lastHcaptchaToken : null,
+      secondFactorToken: _lastSecondFactorToken,
+    );
+  }
+
+  /// 确认命中 CF 挑战后: 自动重过一次 CF 验证, 再按阶段决定是否复用参数重跑登录。
+  Future<void> _handleCfRetry({
+    required String phase,
+    required int status,
+    required bool reuseHcaptchaToken,
+  }) async {
     if (_finished) return;
     if (_cfRetryUsed) {
       _finishFailure(
         LoginErrorKind.network,
-        'Cloudflare 验证已失效, 请重试 (CSRF $status)',
+        'Cloudflare 验证已失效, 请重试 (${phase.toUpperCase()} $status)',
       );
       return;
     }
     _cfRetryUsed = true;
+    LogWriter.instance.write({
+      'timestamp': DateTime.now().toIso8601String(),
+      'level': 'warning',
+      'type': 'auth',
+      'event': 'native_login_cf_retry',
+      'message': '原生登录命中 CF 挑战，准备拉起验证并重试',
+      'phase': phase,
+      'status': status,
+      'reuseHcaptchaToken': reuseHcaptchaToken,
+    });
 
     if (mounted) {
       ToastService.showInfo('Cloudflare 验证已失效, 正在重新验证...');
     }
 
-    // 1. 拉起 CF 手动验证页, 用户过完后 sync cookie 到 jar
-    final ok = await CfChallengeService().showManualVerify(context, true);
+    // 1. 拉起 CF 手动验证页（固定使用站点 /challenge 入口），拿到本轮验证状态
+    final cfService = CfChallengeService();
+    final verifyState = await cfService.verifyPage(
+      context: context,
+      presentation: CfVerifyPresentation.foreground,
+    );
     if (_finished) return;
-    if (ok != true) {
+    if (verifyState == null || !verifyState.reachedOrigin) {
       _finishFailure(
         LoginErrorKind.network,
-        'Cloudflare 验证已失效, 请重试 (CSRF $status)',
+        'Cloudflare 验证已失效, 请重试 (${phase.toUpperCase()} $status)',
       );
       return;
     }
 
-    // 2. 等 WV 网络栈把 Set-Cookie 写完, 再同步 CF/验证码相关 cookie。
-    //    session cookie 只在登录成功收口时同步，避免旧会话回写。
-    await Future<void>.delayed(const Duration(milliseconds: 1500));
+    // 等待验证页发起的完成同步落库，避免重复空等。
+    await cfService.waitForCompletionCookieSync();
     if (_finished) return;
-    for (var i = 0; i < 3; i++) {
+
+    // 2. 同步非认证 cookie；若 /challenge 本轮无盾直出 404 且尚无 cf_clearance，
+    //    主动拉起 Turnstile 静默铸造并给短窗口等待其落库，拿到即立即重试。
+    var clearance = await CookieJarService().getCfClearance();
+    final needsTurnstileMint =
+        (clearance == null || clearance.isEmpty) &&
+        verifyState.stage == CfVerificationStage.noChallengeObserved;
+    if (needsTurnstileMint) {
+      CfClearanceRefreshService().start();
+    }
+
+    final maxSyncPolls = needsTurnstileMint ? 6 : 3;
+    for (var i = 0; i < maxSyncPolls; i++) {
       await BoundarySyncService.instance.syncFromWebView(
         cookieNames: null,
         excludeCookieNames: CookieJarService.authCookieNames,
         requestGeneration: _flowGeneration,
       );
-      final clearance = await CookieJarService().getCfClearance();
+      clearance = await CookieJarService().getCfClearance();
       if (clearance != null && clearance.isNotEmpty) break;
-      await Future<void>.delayed(const Duration(milliseconds: 500));
+      if (i + 1 < maxSyncPolls) {
+        await Future<void>.delayed(const Duration(milliseconds: 500));
+      }
+      if (_finished) return;
     }
     if (_finished) return;
 
-    // 3. 把 jar 里的新 cookie 重新灌进 dialog WV (清掉一次锁, 否则跳过)
+    LogWriter.instance.write({
+      'timestamp': DateTime.now().toIso8601String(),
+      'level': 'info',
+      'type': 'auth',
+      'event': 'native_login_cf_retry_ready',
+      'message': '原生登录 CF 验证收尾，准备重试',
+      'phase': phase,
+      'verifyStage': verifyState.stage.name,
+      'hasCfClearance': clearance != null && clearance.isNotEmpty,
+    });
+
+    // 3. 把 jar 里的新非认证 cookie 重新灌进 dialog WV (清掉一次锁, 否则跳过)
     _cookiesPrimed = false;
 
-    // 4. 重跑登录: hcaptcha token 还没被 hcaptcha/create 消费 (上次卡在
-    //    csrf 阶段, 是 hcaptcha 之前的步骤), 直接复用即可。
+    // 4. 重跑登录，实际重试原请求以验证是否真正放行
     await _runLogin(
-      hcaptchaToken: _lastHcaptchaToken,
+      hcaptchaToken: reuseHcaptchaToken ? _lastHcaptchaToken : null,
       secondFactorToken: _lastSecondFactorToken,
     );
   }
@@ -581,9 +1082,7 @@ document.close();
     _finished = true;
     if (!AuthSession().isValid(_flowGeneration)) {
       debugPrint('[WebViewLogin] 登录对话框流程已过期，跳过会话同步');
-      if (mounted) {
-        Navigator.of(context).pop(const WebViewLoginDialogResult.canceled());
-      }
+      _returnResult(const WebViewLoginDialogResult.canceled());
       return;
     }
     // pop 前在同源轻量页里跑站点 session bootstrap，再把 cookie 落 jar。
@@ -597,9 +1096,16 @@ document.close();
             .runOnController(
               controller,
               reason: 'native_login_success',
+              isCancelled: () =>
+                  _abandoned || !AuthSession().isValid(_flowGeneration),
+              cancellationSignal: _abandonment.future,
               pluginCandidates: PreloadedDataService().pluginCandidatesSync,
             );
         bootstrapped = bootstrapResult.ok;
+      }
+      if (_abandoned || !AuthSession().isValid(_flowGeneration)) {
+        _returnResult(const WebViewLoginDialogResult.canceled());
+        return;
       }
       await BoundarySyncService.instance.syncFromWebView(
         controller: controller,
@@ -631,246 +1137,128 @@ document.close();
       );
     } catch (e) {
       debugPrint('[WebViewLogin] syncFromWebView 失败: $e');
+    } finally {
+      _releaseAuthGuard();
     }
-    if (mounted) {
-      Navigator.of(context).pop(const WebViewLoginDialogResult.success());
-    }
+    _returnResult(
+      AuthSession().isValid(_flowGeneration)
+          ? const WebViewLoginDialogResult.success()
+          : const WebViewLoginDialogResult.canceled(),
+    );
   }
 
   void _finishFailure(LoginErrorKind kind, String? message) {
     if (_finished) return;
     _finished = true;
-    if (mounted) {
-      Navigator.of(context)
-          .pop(WebViewLoginDialogResult.failure(kind, message));
-    }
+    _releaseAuthGuard();
+    _returnResult(WebViewLoginDialogResult.failure(kind, message));
   }
 
   void _finishCanceled() {
     if (_finished) return;
     _finished = true;
-    if (mounted) {
-      Navigator.of(context).pop(const WebViewLoginDialogResult.canceled());
-    }
+    _releaseAuthGuard();
+    _returnResult(const WebViewLoginDialogResult.canceled());
+  }
+
+  void _returnResult(WebViewLoginDialogResult result) {
+    if (mounted && !_abandoned) widget.onResult(result);
   }
 
   @override
   Widget build(BuildContext context) {
-    final theme = Theme.of(context);
-    final scheme = theme.colorScheme;
-
-    return Material(
-      type: MaterialType.transparency,
-      child: SafeArea(
-        child: LayoutBuilder(
-          builder: (context, constraints) {
-            final isCompact = constraints.maxWidth < 640;
-            final horizontalMargin = isCompact ? 12.0 : 24.0;
-            final verticalMargin = isCompact ? 12.0 : 24.0;
-            final availableHeight = math.max(
-              360.0,
-              constraints.maxHeight - verticalMargin * 2,
-            );
-            // hcaptcha 的 challenge 九宫格弹层约需 ~600px 高, 面板给足高度避免
-            // 出滚动条; 小屏则占满可用高度。
-            final panelHeight = math.min(availableHeight, 640.0);
-
-            return Align(
-              alignment: isCompact ? Alignment.bottomCenter : Alignment.center,
-              child: Padding(
-                padding: EdgeInsets.symmetric(
-                  horizontal: horizontalMargin,
-                  vertical: verticalMargin,
-                ),
-                child: ConstrainedBox(
-                  constraints: const BoxConstraints(maxWidth: 560),
-                  child: SizedBox(
-                    width: double.infinity,
-                    height: panelHeight,
-                    child: DecoratedBox(
-                      decoration: ShapeDecoration(
-                        color: scheme.surface,
-                        shadows: [
-                          BoxShadow(
-                            color: Colors.black.withValues(alpha: 0.15),
-                            blurRadius: 24,
-                            offset: const Offset(0, 8),
-                          ),
-                        ],
-                        shape: RoundedSuperellipseBorder(
-                          borderRadius: context.shapes.borderRadius(20),
-                        ),
-                      ),
-                      child: ClipRSuperellipse(
-                        borderRadius: context.shapes.borderRadius(20),
-                        child: Column(
-                          children: [
-                            _Header(onClose: _finishCanceled, scheme: scheme),
-                            Expanded(
-                              child: Stack(
-                                children: [
-                                  Positioned.fill(
-                                    child: InAppWebView(
-                                      webViewEnvironment: Platform.isWindows
-                                          ? WindowsWebViewEnvironmentService
-                                                .instance
-                                                .environment
-                                          : null,
-                                      initialUrlRequest: Platform.isWindows
-                                          ? URLRequest(
-                                              url: _windowsBootstrapUrl,
-                                            )
-                                          : null,
-                                      initialData: Platform.isWindows
-                                          ? null
-                                          : InAppWebViewInitialData(
-                                              data: _inlineHtml,
-                                              baseUrl: WebUri(
-                                                AppConstants.baseUrl,
-                                              ),
-                                              mimeType: 'text/html',
-                                              encoding: 'utf-8',
-                                            ),
-                                      initialSettings: InAppWebViewSettings(
-                                        javaScriptEnabled: true,
-                                        transparentBackground: true,
-                                        supportZoom: false,
-                                        sharedCookiesEnabled: true,
-                                        thirdPartyCookiesEnabled: true,
-                                        userAgent: AppConstants
-                                            .webViewUserAgentOverride,
-                                      ),
-                                      initialUserScripts:
-                                          WebViewSettings.compatPolyfillScripts,
-                                      onReceivedServerTrustAuthRequest:
-                                          (_, challenge) =>
-                                              WebViewSettings.handleServerTrustAuthRequest(
-                                                challenge,
-                                              ),
-                                      onWebViewCreated: (controller) {
-                                        _controller = controller;
-                                        WebViewSettings.registerJsErrorReporter(
-                                          controller,
-                                        );
-                                        _setupHandlers(controller);
-                                      },
-                                      onLoadStop: (controller, _) async {
-                                        if (Platform.isWindows) {
-                                          await _injectWindowsInlineHtml(
-                                            controller,
-                                          );
-                                          return;
-                                        }
-                                        if (mounted) {
-                                          setState(() => _loading = false);
-                                        }
-                                      },
-                                      onProgressChanged:
-                                          (controller, progress) async {
-                                            if (Platform.isWindows &&
-                                                progress >= 100) {
-                                              await _injectWindowsInlineHtml(
-                                                controller,
-                                              );
-                                            }
-                                          },
-                                      onReceivedError:
-                                          (controller, request, error) async {
-                                            if (Platform.isWindows &&
-                                                request.isForMainFrame ==
-                                                    true) {
-                                              await _injectWindowsInlineHtml(
-                                                controller,
-                                              );
-                                            }
-                                          },
-                                    ),
-                                  ),
-                                  if (_loading)
-                                    Positioned.fill(
-                                      child: ColoredBox(
-                                        color: scheme.surface,
-                                        child: const Center(
-                                          child: CircularProgressIndicator(),
-                                        ),
-                                      ),
-                                    ),
-                                  if (_processing)
-                                    Positioned.fill(
-                                      child: ColoredBox(
-                                        color: scheme.surface.withValues(
-                                          alpha: 0.92,
-                                        ),
-                                        child: Center(
-                                          child: Column(
-                                            mainAxisSize: MainAxisSize.min,
-                                            children: [
-                                              const CircularProgressIndicator(),
-                                              const SizedBox(height: 16),
-                                              Text(
-                                                '正在登录…',
-                                                style:
-                                                    theme.textTheme.bodyMedium,
-                                              ),
-                                            ],
-                                          ),
-                                        ),
-                                      ),
-                                    ),
-                                ],
-                              ),
-                            ),
-                          ],
-                        ),
-                      ),
-                    ),
+    final l = context.l10n;
+    final message = switch (_phase) {
+      CaptchaPanelPhase.loading => l.captcha_loading,
+      CaptchaPanelPhase.checkbox => l.login_captchaCheckbox,
+      CaptchaPanelPhase.challenge => l.captcha_challengeHint,
+      CaptchaPanelPhase.submitting => l.login_captchaSubmitting,
+      CaptchaPanelPhase.failed =>
+        _expired ? l.captcha_expired : l.captcha_unavailable,
+    };
+    return CaptchaPanel(
+      phase: _phase,
+      expectsCheckbox: true,
+      contentHeight: _phase == CaptchaPanelPhase.checkbox
+          ? _checkboxHeight
+          : _challengeHeight,
+      message: message,
+      onRetry: _retryVerification,
+      child: _phase == CaptchaPanelPhase.failed
+          ? null
+          : LayoutBuilder(
+              builder: (context, bounds) {
+                if (bounds.maxWidth <= 0) return const SizedBox.shrink();
+                return _attemptWebView ??= _webView(
+                  _attempt,
+                  _inlineHtml(
+                    compact: bounds.maxWidth < CaptchaPanel.normalCheckboxWidth,
                   ),
-                ),
-              ),
-            );
-          },
-        ),
-      ),
-    );
-  }
-}
-
-class _Header extends StatelessWidget {
-  const _Header({required this.onClose, required this.scheme});
-
-  final VoidCallback onClose;
-  final ColorScheme scheme;
-
-  @override
-  Widget build(BuildContext context) {
-    return Container(
-      padding: const EdgeInsets.fromLTRB(16, 12, 8, 12),
-      decoration: BoxDecoration(
-        border: Border(
-          bottom: BorderSide(
-            color: scheme.outlineVariant.withValues(alpha: 0.5),
-          ),
-        ),
-      ),
-      child: Row(
-        children: [
-          Icon(Symbols.verified_user_rounded, size: 20, color: context.emphasis.accent),
-          const SizedBox(width: 8),
-          Expanded(
-            child: Text(
-              '完成人机验证',
-              style: Theme.of(context).textTheme.titleMedium
-                  ?.copyWith(fontWeight: FontWeight.w600),
+                );
+              },
             ),
-          ),
-          IconButton(
-            icon: const Icon(Symbols.close_rounded, size: 22),
-            tooltip: '取消',
-            onPressed: onClose,
-            visualDensity: VisualDensity.compact,
-          ),
-        ],
-      ),
     );
   }
+
+  Widget _webView(int attempt, String document) => InAppWebView(
+    key: ValueKey(attempt),
+    webViewEnvironment: Platform.isWindows
+        ? WindowsWebViewEnvironmentService.instance.environment
+        : null,
+    initialUrlRequest: Platform.isWindows
+        ? URLRequest(url: _windowsBootstrapUrl)
+        : null,
+    initialData: Platform.isWindows
+        ? null
+        : InAppWebViewInitialData(
+            data: document,
+            baseUrl: WebUri(AppConstants.baseUrl),
+            mimeType: 'text/html',
+            encoding: 'utf-8',
+          ),
+    initialSettings: InAppWebViewSettings(
+      javaScriptEnabled: true,
+      transparentBackground: true,
+      supportZoom: false,
+      sharedCookiesEnabled: true,
+      thirdPartyCookiesEnabled: true,
+      userAgent: AppConstants.webViewUserAgentOverride,
+      javaScriptHandlersForMainFrameOnly: true,
+      javaScriptHandlersOriginAllowList: {
+        '^${RegExp.escape(AppConstants.baseUrl)}\$',
+      },
+    ),
+    initialUserScripts: WebViewSettings.compatPolyfillScripts,
+    onReceivedServerTrustAuthRequest: (_, challenge) =>
+        WebViewSettings.handleServerTrustAuthRequest(challenge),
+    onWebViewCreated: (controller) {
+      if (attempt != _attempt || !_verifying) return;
+      _controller = controller;
+      WebViewSettings.registerJsErrorReporter(controller);
+      _setupHandlers(controller, attempt);
+    },
+    onLoadStop: (controller, _) async {
+      if (Platform.isWindows) {
+        await _injectWindowsInlineHtml(controller, attempt, document);
+      }
+    },
+    onProgressChanged: (controller, progress) async {
+      if (Platform.isWindows && progress >= 100) {
+        await _injectWindowsInlineHtml(controller, attempt, document);
+      }
+    },
+    onReceivedError: (controller, request, _) async {
+      if (request.isForMainFrame != true || attempt != _attempt) return;
+      if (Platform.isWindows) {
+        await _injectWindowsInlineHtml(controller, attempt, document);
+      } else {
+        _failVerification();
+      }
+    },
+    onReceivedHttpError: (controller, request, _) {
+      if (request.isForMainFrame == true && attempt == _attempt) {
+        _failVerification();
+      }
+    },
+  );
 }

@@ -14,7 +14,7 @@ use std::{
     pin::Pin,
     sync::{
         Arc, Weak,
-        atomic::{AtomicU64, Ordering},
+        atomic::{AtomicBool, AtomicU64, Ordering},
     },
     time::{Duration, Instant},
 };
@@ -52,7 +52,9 @@ mod h3;
 use crate::BoxStream;
 use crate::browser_tls::{self, ClientSessions};
 use crate::egress::{EGRESS_TLS_TIMEOUT, EgressConnector, HandshakeFailure};
-use crate::error::NetError;
+use crate::error::{
+    Http2Failure, Http2FailureKind, NetError, TransportError, TransportFailure, breaks_connection,
+};
 use crate::mirror::{FingerprintTemplate, FingerprintTemplates};
 
 /// 逐跳头：不随请求转发到上游。
@@ -82,6 +84,8 @@ static NEXT_CONNECTION_ID: AtomicU64 = AtomicU64::new(1);
 struct Conn {
     _h3_endpoint: Option<Arc<rama::quic::Endpoint>>,
     id: u64,
+    /// 已确认连接级故障后禁止再次借出，不中断仍在读取的其他响应。
+    retired: AtomicBool,
     service: HttpClientService<Body>,
     version: Version,
     /// TLS 握手恢复了之前的会话（省掉证书校验与完整密钥交换）
@@ -284,13 +288,15 @@ impl PoolState {
 
     fn discard(&self, key: &str, conn: &Sender) {
         let mut hosts = self.hosts.lock();
-        if let Some(host) = hosts.get_mut(key)
-            && host
+        if let Some(host) = hosts.get_mut(key) {
+            if host
                 .shared
                 .as_ref()
                 .is_some_and(|shared| Arc::ptr_eq(shared, conn))
-        {
-            host.shared = None;
+            {
+                host.shared = None;
+            }
+            host.idle.retain(|(idle, _)| !Arc::ptr_eq(idle, conn));
         }
     }
 
@@ -370,6 +376,7 @@ pub struct HttpEgressClient {
     sessions: ClientSessions,
     exec: Executor,
     h3: Arc<h3::Http3Upgrade>,
+    allow_uncalibrated_http3: bool,
     #[cfg(test)]
     test_tls: parking_lot::Mutex<Option<TlsClientConfig>>,
 }
@@ -385,6 +392,7 @@ impl HttpEgressClient {
             sessions: ClientSessions::default(),
             exec: Executor::new(),
             h3: Arc::default(),
+            allow_uncalibrated_http3: false,
             #[cfg(test)]
             test_tls: Default::default(),
         }
@@ -399,6 +407,11 @@ impl HttpEgressClient {
         if let Some(path) = path {
             self.h3 = Arc::new(h3::Http3Upgrade::with_cache(path.into(), namespace));
         }
+        self
+    }
+
+    pub(crate) fn with_allow_uncalibrated_http3(mut self, allow: bool) -> Self {
+        self.allow_uncalibrated_http3 = allow;
         self
     }
 
@@ -482,6 +495,7 @@ impl HttpEgressClient {
             key: &key,
             template: template.as_ref(),
             uses_browser_fingerprint: self.templates.is_some(),
+            allow_uncalibrated_http3: self.allow_uncalibrated_http3,
             h3_template: h3_profile.map(|(_,p)|p),
             host: &host,
             port,
@@ -503,9 +517,7 @@ impl HttpEgressClient {
         {
             Err(Failure::Stale(error)) => match replay {
                 Some((method, uri, headers)) => {
-                    info!(
-                        "Reused connection to {host}:{port} was closed by peer ({error}), retrying"
-                    );
+                    info!("Retrying bodyless idempotent request to {host}:{port} once after transport failure: {error}");
                     let mut request = Request::new(Body::empty());
                     *request.method_mut() = method;
                     *request.uri_mut() = uri;
@@ -568,7 +580,12 @@ impl HttpEgressClient {
         let request_trace = crate::request_trace::PreparedRequestTrace::capture(&request);
         let client = DecompressionLayer::new()
             .with_insert_accept_encoding_header(false)
-            .into_layer(SharedSender(checkout.conn.clone()));
+            .into_layer(SharedSender(ConnectionContext {
+                conn: checkout.conn.clone(),
+                key: target.key.to_owned(),
+                pool: Arc::downgrade(&self.pool),
+                reused: checkout.reused,
+            }));
         let exchange = client.serve(request);
         let result = match head_timeout {
             // 等头超时多半是服务端慢，HTTP/2 连接本身未必坏，不移出连接池
@@ -589,7 +606,10 @@ impl HttpEgressClient {
                     self.h3
                         .observe_at(target.key, target.host, response.headers(), h3_generation);
                 }
-                if target.secure && checkout.conn.version != Version::HTTP_3 {
+                if target.secure
+                    && checkout.conn.version != Version::HTTP_3
+                    && !self.egress.is_pinned()
+                {
                     self.h3.observe_and_upgrade(
                         target,
                         response.headers(),
@@ -615,6 +635,8 @@ impl HttpEgressClient {
                 Ok(response)
             }
             Err(error) => {
+                // 解压中间件会添加上下文包装，先取回结构化传输错误再决定重试。
+                let error: BoxError = NetError::response_head(error).into();
                 // 请求体可能已被消费，这里不重试；是否可重放由调用方判断
                 if checkout.conn.version == Version::HTTP_3 {
                     self.h3.failed(target.key, h3_generation);
@@ -622,7 +644,21 @@ impl HttpEgressClient {
                     return Err(Failure::Stale(error));
                 }
                 self.pool.evict(target.key, &checkout.conn);
-                if checkout.reused && !is_alive(&checkout.conn) {
+                let h2 = error
+                    .downcast_ref::<NetError>()
+                    .and_then(NetError::transport)
+                    .and_then(|details| details.http2.as_ref());
+                let retry = match h2 {
+                    // CANCEL、限流和协议错误不做核心即时重试；GOAWAY 与 REFUSED 有界处理。
+                    Some(h2) => {
+                        h2.permits_head_retry()
+                            || (h2.kind == Http2FailureKind::Io
+                                && checkout.reused
+                                && !is_alive(&checkout.conn))
+                    }
+                    None => checkout.reused && !is_alive(&checkout.conn),
+                };
+                if retry {
                     Err(Failure::Stale(error))
                 } else {
                     Err(Failure::Fatal(error))
@@ -801,6 +837,7 @@ impl HttpEgressClient {
         Ok(Arc::new(Conn {
             _h3_endpoint: None,
             id: NEXT_CONNECTION_ID.fetch_add(1, Ordering::Relaxed),
+            retired: AtomicBool::new(false),
             service: established.conn,
             version: Version::HTTP_11,
             resumed: false,
@@ -877,6 +914,7 @@ impl HttpEgressClient {
                     return Ok((Arc::new(Conn {
                         _h3_endpoint: None,
                         id: NEXT_CONNECTION_ID.fetch_add(1, Ordering::Relaxed),
+                        retired: AtomicBool::new(false),
                         service: established.conn, version, resumed, ech_applied: false,
                         ech_accepted: false, tls_backend: "GnuTLS", _capacity: None,
                     }), version, false, resumed));
@@ -953,6 +991,7 @@ impl HttpEgressClient {
                 let conn = Conn {
                     _h3_endpoint: None,
                     id: NEXT_CONNECTION_ID.fetch_add(1, Ordering::Relaxed),
+                    retired: AtomicBool::new(false),
                     service: established.conn,
                     version,
                     resumed,
@@ -998,6 +1037,8 @@ struct Target<'a> {
     template: Option<&'a FingerprintTemplate>,
     /// 区分尚无样本的浏览器客户端与不使用指纹的普通/DoH 客户端。
     uses_browser_fingerprint: bool,
+    /// 用户显式允许在缺少 H3 模板时按默认 QUIC 参数尝试 HTTP/3。
+    allow_uncalibrated_http3: bool,
     h3_template: Option<Arc<crate::h3_template::Profile>>,
     host: &'a str,
     port: u16,
@@ -1159,6 +1200,9 @@ fn pool_key(template: Option<&FingerprintTemplate>, host: &str, port: u16) -> St
 
 /// HTTP/2 连接结束后其准入状态随之释放，尝试准入即可判断连接是否仍可用。
 fn is_alive(sender: &Sender) -> bool {
+    if sender.retired.load(Ordering::Acquire) {
+        return false;
+    }
     let extensions = sender.service.extensions();
     if extensions
         .get_ref::<ConnectionHealthWatcher>()
@@ -1173,14 +1217,104 @@ fn is_alive(sender: &Sender) -> bool {
 
 /// 让池中共享的发送端可被外层中间件按值持有。
 #[derive(Clone)]
-struct SharedSender(Sender);
+struct SharedSender(ConnectionContext);
 
 impl Service<Request<Body>> for SharedSender {
     type Output = Response;
     type Error = BoxError;
 
     async fn serve(&self, request: Request<Body>) -> Result<Self::Output, Self::Error> {
-        self.0.service.serve(request).await
+        let response = self
+            .0
+            .conn
+            .service
+            .serve(request)
+            .await
+            .map_err(|error| self.0.failure(error, "proxy"))?;
+        // 必须放在解压层内侧，损坏的 gzip/br 内容不是连接故障。
+        Ok(response.map(|body| {
+            Body::new(TransportBody {
+                inner: body,
+                connection: Some(self.0.clone()),
+            })
+        }))
+    }
+}
+
+#[derive(Clone)]
+struct ConnectionContext {
+    conn: Sender,
+    pool: Weak<PoolState>,
+    key: String,
+    reused: bool,
+}
+
+impl ConnectionContext {
+    fn failure(&self, error: BoxError, fallback_kind: &'static str) -> BoxError {
+        let extensions = self.conn.service.extensions();
+        let http2 = Http2Failure::for_connection(
+            error.as_ref(),
+            extensions
+                .get_ref::<rama_http_core::h2::PeerGoAway>()
+                .as_deref(),
+        );
+        let evicted = breaks_connection(error.as_ref()) || !is_alive(&self.conn);
+        if evicted {
+            self.conn.retired.store(true, Ordering::Release);
+            if let Some(pool) = self.pool.upgrade() {
+                pool.discard(&self.key, &self.conn);
+            }
+        }
+        let details = TransportFailure {
+            connection_id: self.conn.id,
+            http_version: match self.conn.version {
+                Version::HTTP_2 => "2.0",
+                Version::HTTP_3 => "3.0",
+                Version::HTTP_10 => "1.0",
+                _ => "1.1",
+            },
+            reused: self.reused,
+            connection_evicted: evicted,
+            http2,
+        };
+        NetError::from(TransportError::new(error, details, fallback_kind)).into()
+    }
+}
+
+/// 响应正文的传输错误在核心内定向退役连接，不依赖 FFI 消费方上报。
+struct TransportBody {
+    inner: Body,
+    connection: Option<ConnectionContext>,
+}
+
+impl StreamingBody for TransportBody {
+    type Data = bytes::Bytes;
+    type Error = BoxError;
+
+    fn poll_frame(
+        mut self: Pin<&mut Self>,
+        cx: &mut std::task::Context<'_>,
+    ) -> std::task::Poll<Option<Result<Frame<Self::Data>, Self::Error>>> {
+        use std::task::Poll;
+        match Pin::new(&mut self.inner).poll_frame(cx) {
+            Poll::Ready(Some(Err(error))) => Poll::Ready(Some(Err(match self.connection.take() {
+                Some(connection) => connection.failure(error, "io"),
+                None => error,
+            }))),
+            Poll::Ready(None) => {
+                self.connection.take();
+                Poll::Ready(None)
+            }
+            other => other,
+        }
+    }
+
+    fn is_end_stream(&self) -> bool {
+        self.inner.is_end_stream()
+    }
+
+    fn size_hint(&self) -> SizeHint {
+        self.inner.size_hint()
     }
 }
 
@@ -1306,6 +1440,14 @@ fn build_request(
                     headers.insert(name, value);
                 }
             }
+            if template.is_calibrated()
+                && let Some(value) = template
+                    .accept_language
+                    .as_deref()
+                    .and_then(|value| HeaderValue::from_str(value).ok())
+            {
+                headers.insert("accept-language", value);
+            }
         }
         if headers.contains_key("range") {
             // 区间请求不能套用普通 fetch 的压缩列表；保留调用方的显式编码协商。
@@ -1348,6 +1490,10 @@ fn reorder_headers(headers: &HeaderMap, order: &[String]) -> HeaderMap {
     }
     reordered
 }
+
+#[cfg(test)]
+#[path = "client_http2_tests.rs"]
+mod http2_tests;
 
 #[cfg(test)]
 mod tests {
@@ -1638,6 +1784,52 @@ mod tests {
                 assert_eq!(request.headers()["if-none-match"].hpack_indexing(), None);
             }
         }
+    }
+
+    #[test]
+    fn sampled_accept_language_replays_only_for_calibrated_same_ua_https() {
+        let mut template = crate::presets::by_id("android-webview133").unwrap();
+        assert!(template.accept_language.is_none());
+        template.user_agent = Some("Probe-UA".into());
+        template.tls_permute_extensions = Some(true);
+        template.low_entropy_client_hints = Some(Vec::new());
+        template.accept_language = Some("zh-CN,zh;q=0.9,en-US;q=0.8,en;q=0.7".into());
+
+        let make = |tmpl: &FingerprintTemplate, scheme: &str, ua: &str| {
+            let request = Request::builder()
+                .uri(format!("{scheme}://example.test/latest.json"))
+                .header("user-agent", ua)
+                .header("accept-language", "zh-CN,zh;q=0.9,en;q=0.8")
+                .body(Body::empty())
+                .unwrap();
+            build_request(Some(tmpl), request, "example.test", 443, Version::HTTP_2).unwrap()
+        };
+
+        let matched = make(&template, "https", "Probe-UA");
+        assert_eq!(
+            matched.headers()["accept-language"],
+            "zh-CN,zh;q=0.9,en-US;q=0.8,en;q=0.7"
+        );
+
+        let wrong_scheme = make(&template, "http", "Probe-UA");
+        assert_eq!(
+            wrong_scheme.headers()["accept-language"],
+            "zh-CN,zh;q=0.9,en;q=0.8"
+        );
+
+        let wrong_ua = make(&template, "https", "Other-UA");
+        assert_eq!(
+            wrong_ua.headers()["accept-language"],
+            "zh-CN,zh;q=0.9,en;q=0.8"
+        );
+
+        let mut uncalibrated = template.clone();
+        uncalibrated.tls_permute_extensions = None;
+        let not_ready = make(&uncalibrated, "https", "Probe-UA");
+        assert_eq!(
+            not_ready.headers()["accept-language"],
+            "zh-CN,zh;q=0.9,en;q=0.8"
+        );
     }
 
     #[test]

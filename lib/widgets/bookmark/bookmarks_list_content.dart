@@ -1,4 +1,5 @@
-import 'package:flutter/gestures.dart';
+import 'package:common_ui/common_ui.dart'
+    show AppDropdown, AppDropdownItem, UiShapesContext;
 import 'package:material_ui/material_ui.dart';
 import 'package:app_icons/app_icons.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
@@ -15,7 +16,6 @@ import '../topic/topic_card_layout.dart';
 import '../topic/topic_card_prewarmer.dart';
 import '../topic/painted_topic_card.dart';
 import '../../utils/blocked_user_filter.dart';
-import '../../utils/platform_utils.dart';
 import '../../utils/time_utils.dart';
 import 'bookmark_preview_quick_editor.dart';
 import '../common/error_view.dart';
@@ -50,6 +50,13 @@ class BookmarksListContent extends ConsumerWidget {
     required this.hasMore,
     required this.isLoadMoreFailed,
     required this.isLoadingMore,
+    this.isLoadingAll = false,
+    this.onLoadAll,
+    this.onCancelLoadAll,
+    this.sortBy = OfficialBookmarkSortBy.defaultOrder,
+    this.onSortChanged,
+    this.pinnedBookmarkIds = const [],
+    this.onTogglePinBookmark,
     this.syncState = const BookmarkSyncState(),
     this.onRetrySync,
     required this.onRetryLoadMore,
@@ -73,6 +80,13 @@ class BookmarksListContent extends ConsumerWidget {
   final bool hasMore;
   final bool isLoadMoreFailed;
   final bool isLoadingMore;
+  final bool isLoadingAll;
+  final VoidCallback? onLoadAll;
+  final VoidCallback? onCancelLoadAll;
+  final OfficialBookmarkSortBy sortBy;
+  final ValueChanged<OfficialBookmarkSortBy>? onSortChanged;
+  final List<int> pinnedBookmarkIds;
+  final Future<void> Function(Topic topic)? onTogglePinBookmark;
 
   /// 全局同步状态:空态据此区分「正在同步」「同步失败」「真没有书签」。
   final BookmarkSyncState syncState;
@@ -130,6 +144,35 @@ class BookmarksListContent extends ConsumerWidget {
     return _filterResult = filterBookmarksByName(topics, name);
   }
 
+  static List<Topic>? _sortSrc;
+  static OfficialBookmarkSortBy? _sortMode;
+  static List<int>? _sortPinnedRef;
+  static List<Topic>? _sortResult;
+
+  static List<Topic> _memoSorted(
+    List<Topic> topics,
+    OfficialBookmarkSortBy sortBy,
+    List<int> pinnedBookmarkIds,
+  ) {
+    if (identical(_sortSrc, topics) &&
+        _sortMode == sortBy &&
+        identical(_sortPinnedRef, pinnedBookmarkIds) &&
+        _sortResult != null) {
+      return _sortResult!;
+    }
+    _sortSrc = topics;
+    _sortMode = sortBy;
+    _sortPinnedRef = pinnedBookmarkIds;
+    return _sortResult = sortOfficialBookmarks(
+      topics,
+      sortBy: sortBy,
+      pinnedBookmarkIds: pinnedBookmarkIds,
+    );
+  }
+
+  bool _isPinned(Topic topic) =>
+      topic.bookmarkId != null && pinnedBookmarkIds.contains(topic.bookmarkId);
+
   /// 卡片 widget 实例签名缓存(首页 _topicItemCache 同款机制):分页
   /// 落地/页面 setState 引发的 delegate 重建里,签名未变的卡返回同一
   /// widget 实例 → Element.updateChild 短路,零重建。签名涵盖构建
@@ -184,6 +227,7 @@ class BookmarksListContent extends ConsumerWidget {
     // 桌面端对齐 widget 版 buildTopicItem 的列宽约束:内容居中、
     // 卡宽 ≤ maxContentWidth;排版宽随之
     final cardWidth = topicCardWidthFor(context);
+    final isPinned = _isPinned(topic);
     return TopicCardLayout.obtain(
       identity: bookmarkTopicIdentity(topic),
       topic: topic,
@@ -191,6 +235,8 @@ class BookmarksListContent extends ConsumerWidget {
       theme: Theme.of(context),
       category: categoryMap?[categoryId],
       excerptText: _cleanedExcerptOf(topic),
+      bandPinned: isPinned,
+      bandPinnedLabel: isPinned ? context.l10n.bookmarks_pinned : null,
       bandName: normalizeBookmarkName(topic.bookmarkName),
       bandReminder: reminderAt == null
           ? null
@@ -212,8 +258,11 @@ class BookmarksListContent extends ConsumerWidget {
       return _buildEmptyState(context);
     }
 
-    final summaries = _memoSummaries(topics);
-    final filteredTopics = _memoFiltered(topics, selectedBookmarkName);
+    final filteredTopics = _memoSorted(
+      _memoFiltered(topics, selectedBookmarkName),
+      sortBy,
+      pinnedBookmarkIds,
+    );
     // 每卡入参一次性算好(此前在 itemBuilder 里逐卡算 + 逐卡注册
     // MediaQuery 依赖)
     final double? statsAvailableWidth = Responsive.isMobile(context)
@@ -224,9 +273,7 @@ class BookmarksListContent extends ConsumerWidget {
       // 书签卡无 keepalive 使用者,默认的 AutomaticKeepAlive 两层 State
       // 对滚动单卡首建是纯税(与首页话题列表同款处理)
       addAutomaticKeepAlives: false,
-      // 顶部 padding 由上方 summary bar（如有）接管，避免双重间距；非工作区模式
-      // 下若不显示 summary bar，下方 swipeRegion 直接返回 listView，仍走全 12。
-      // 底部让出 extendBody 注入的底栏高度。
+      // 顶部间距随筛选栏调整，底部让出 extendBody 注入的底栏高度。
       padding: EdgeInsets.fromLTRB(
         12,
         showSummaryBar ? 8 : 12,
@@ -324,13 +371,15 @@ class BookmarksListContent extends ConsumerWidget {
         // 提醒过期态进签名:色带颜色依赖 now,跨过提醒时刻要重建。
         // 主题恒等也进签名:色带/摘要的颜色在构造参数里烤死(不同于
         // 卡内 build 时现读),深浅色切换必须换代。
+        final isPinned = _isPinned(topic);
         final sig = (
           topic: topic,
+          isPinned: isPinned,
           enableLongPress: enableLongPress,
           statsAvailableWidth: statsAvailableWidth,
           suggestions: bookmarkNameSuggestions,
           reminderExpired: reminderExpired,
-          themeId: identityHashCode(Theme.of(context)),
+          themeSig: TopicCardLayout.themeSignature(Theme.of(context)),
           categoryMap: categoryMap,
           cardStyle: TopicCardStyleScope.current,
         );
@@ -369,53 +418,125 @@ class BookmarksListContent extends ConsumerWidget {
       },
     );
 
-    final swipeRegion = _BookmarkFilterSwipeRegion(
-      summaries: summaries,
-      selectedBookmarkName: selectedBookmarkName,
-      onSelectedBookmarkName: onSelectedBookmarkName,
-      // 空闲预热:书签卡绕开 buildTopicItem 走专用接线(色带/摘要),
-      // 排版取用经 _obtainBookmarkLayout 与 itemBuilder 同源;含两行
-      // 摘要的卡排版更贵,不预热则 miss 全落在滚入帧,叠加头像补画
-      // 潮即"拖影感"
-      child: CardPrewarmScope<Topic>(
-        items: filteredTopics,
-        signature: (
-          identityHashCode(filteredTopics),
-          identityHashCode(Theme.of(context)),
-          topicCardWidthFor(context),
-          statsAvailableWidth,
-          identityHashCode(categoryMap),
-          TopicCardStyleScope.current,
-        ),
-        warmItem: (context, topic) => _obtainBookmarkLayout(
-          context,
-          topic,
-          categoryMap,
-          statsAvailableWidth,
-        ),
-        child: listView,
+    // 空闲时按列表实际使用的布局预热书签卡，避免滚动时重新排版摘要。
+    final bookmarkList = CardPrewarmScope<Topic>(
+      items: filteredTopics,
+      signature: (
+        identityHashCode(filteredTopics),
+        identityHashCode(pinnedBookmarkIds),
+        TopicCardLayout.themeSignature(Theme.of(context)),
+        topicCardWidthFor(context),
+        statsAvailableWidth,
+        identityHashCode(categoryMap),
+        TopicCardStyleScope.current,
       ),
+      warmItem: (context, topic) => _obtainBookmarkLayout(
+        context,
+        topic,
+        categoryMap,
+        statsAvailableWidth,
+      ),
+      child: listView,
     );
 
     if (!showSummaryBar) {
-      return swipeRegion;
+      return bookmarkList;
     }
 
     final theme = Theme.of(context);
+    final showLoadAll =
+        (hasMore || isLoadingAll) && onLoadAll != null && topics.isNotEmpty;
     return Column(
       children: [
-        DecoratedBox(
-          decoration: BoxDecoration(color: theme.colorScheme.surface),
-          child: Padding(
-            padding: const EdgeInsets.fromLTRB(12, 8, 12, 8),
-            child: _BookmarkSummaryBar(
-              summaries: summaries,
-              selectedBookmarkName: selectedBookmarkName,
-              onSelectedBookmarkName: onSelectedBookmarkName,
-            ),
+        Padding(
+          padding: const EdgeInsets.fromLTRB(12, 6, 12, 4),
+          child: Row(
+            children: [
+              Expanded(
+                child: Align(
+                  alignment: Alignment.centerLeft,
+                  child: _BookmarkSummaryBar(
+                    summaries: _memoSummaries(topics),
+                    selectedBookmarkName: selectedBookmarkName,
+                    onSelectedBookmarkName: onSelectedBookmarkName,
+                  ),
+                ),
+              ),
+              const SizedBox(width: 4),
+              if (onSortChanged != null) ...[
+                AppDropdown<OfficialBookmarkSortBy>(
+                  compact: true,
+                  isDense: true,
+                  menuMinWidth: 148,
+                  value: sortBy,
+                  items: [
+                    AppDropdownItem<OfficialBookmarkSortBy>(
+                      value: OfficialBookmarkSortBy.defaultOrder,
+                      label: context.l10n.bookmarks_sortDefault,
+                      leading: const Icon(Symbols.sort_rounded, size: 16),
+                    ),
+                    AppDropdownItem<OfficialBookmarkSortBy>(
+                      value: OfficialBookmarkSortBy.oldestFirst,
+                      label: context.l10n.bookmarks_sortOldest,
+                      leading: const Icon(Symbols.history_rounded, size: 16),
+                    ),
+                    AppDropdownItem<OfficialBookmarkSortBy>(
+                      value: OfficialBookmarkSortBy.lastActiveDesc,
+                      label: context.l10n.bookmarks_sortLastActive,
+                      leading: const Icon(Symbols.schedule_rounded, size: 16),
+                    ),
+                    AppDropdownItem<OfficialBookmarkSortBy>(
+                      value: OfficialBookmarkSortBy.titleAsc,
+                      label: context.l10n.bookmarks_sortTitle,
+                      leading: const Icon(Symbols.title_rounded, size: 16),
+                    ),
+                  ],
+                  onChanged: (value) {
+                    if (value != null) onSortChanged!(value);
+                  },
+                ),
+                if (showLoadAll) const SizedBox(width: 2),
+              ],
+              if (showLoadAll)
+                InkWell(
+                  borderRadius: context.shapes.borderRadius(8),
+                  onTap: isLoadingAll ? onCancelLoadAll : onLoadAll,
+                  child: Padding(
+                    padding: const EdgeInsets.symmetric(
+                      horizontal: 10,
+                      vertical: 6,
+                    ),
+                    child: Row(
+                      mainAxisSize: MainAxisSize.min,
+                      children: [
+                        if (isLoadingAll)
+                          const LoadingSpinner(size: 13)
+                        else
+                          Icon(
+                            Symbols.download_rounded,
+                            size: 16,
+                            color: theme.colorScheme.onSurfaceVariant,
+                          ),
+                        const SizedBox(width: 4),
+                        Text(
+                          isLoadingAll
+                              ? context.l10n.bookmarks_loadingAllProgress(
+                                  topics.length,
+                                )
+                              : context.l10n.bookmarks_loadAll,
+                          style: theme.textTheme.labelMedium?.copyWith(
+                            color: theme.colorScheme.onSurfaceVariant,
+                            fontWeight: FontWeight.w500,
+                          ),
+                        ),
+                      ],
+                    ),
+                  ),
+                ),
+            ],
           ),
         ),
-        Expanded(child: swipeRegion),
+        Expanded(child: bookmarkList),
       ],
     );
   }
@@ -497,7 +618,16 @@ class BookmarksListContent extends ConsumerWidget {
       return [];
     }
 
+    final pinned = _isPinned(topic);
     return [
+      if (onTogglePinBookmark != null)
+        PreviewAction(
+          icon: pinned ? Symbols.keep_off_rounded : Symbols.keep_rounded,
+          label: pinned
+              ? context.l10n.bookmarks_unpin
+              : context.l10n.bookmarks_pin,
+          onTap: () => onTogglePinBookmark!(topic),
+        ),
       PreviewAction(
         icon: Symbols.edit_rounded,
         label: context.l10n.bookmark_editBookmark,
@@ -519,10 +649,11 @@ class BookmarksListContent extends ConsumerWidget {
   }
 
   Widget? _buildBookmarkTopBar(BuildContext context, Topic topic) {
+    final isPinned = _isPinned(topic);
     final bookmarkName = normalizeBookmarkName(topic.bookmarkName);
     final hasName = bookmarkName != null;
     final hasReminder = topic.bookmarkReminderAt != null;
-    if (!hasName && !hasReminder) {
+    if (!isPinned && !hasName && !hasReminder) {
       return null;
     }
 
@@ -536,45 +667,65 @@ class BookmarksListContent extends ConsumerWidget {
         ? colorScheme.error
         : colorScheme.onSecondaryContainer;
 
+    final spans = <InlineSpan>[];
+    void appendSeparator() {
+      spans.add(
+        TextSpan(
+          text: '  ·  ',
+          style: TextStyle(color: foregroundColor.withValues(alpha: 0.4)),
+        ),
+      );
+    }
+
+    if (isPinned) {
+      spans.add(
+        iconGlyphSpan(
+          context,
+          Symbols.keep_rounded,
+          size: 13,
+          color: foregroundColor,
+        ),
+      );
+      spans.add(TextSpan(text: ' ${context.l10n.bookmarks_pinned}'));
+    }
+    if (hasName) {
+      if (spans.isNotEmpty) appendSeparator();
+      // 字形 span 替代 WidgetSpan(Icon):见 iconGlyphSpan 注释
+      spans.add(
+        iconGlyphSpan(
+          context,
+          Symbols.bookmark_rounded,
+          size: 13,
+          color: foregroundColor,
+        ),
+      );
+      spans.add(TextSpan(text: ' $bookmarkName'));
+    }
+    if (hasReminder) {
+      if (spans.isNotEmpty) appendSeparator();
+      spans.add(
+        iconGlyphSpan(
+          context,
+          Symbols.alarm_rounded,
+          size: 13,
+          color: foregroundColor,
+        ),
+      );
+      spans.add(
+        TextSpan(
+          text: isExpired
+              ? context.l10n.bookmarks_expired
+              : ' ${TimeUtils.formatDetailTime(topic.bookmarkReminderAt!)}',
+        ),
+      );
+    }
+
     return Container(
       width: double.infinity,
       padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 5),
       color: backgroundColor,
       child: Text.rich(
-        TextSpan(
-          children: [
-            if (hasName) ...[
-              // 字形 span 替代 WidgetSpan(Icon):见 iconGlyphSpan 注释
-              iconGlyphSpan(
-                context,
-                Symbols.bookmark_rounded,
-                size: 13,
-                color: foregroundColor,
-              ),
-              TextSpan(text: ' $bookmarkName'),
-            ],
-            if (hasReminder) ...[
-              if (hasName)
-                TextSpan(
-                  text: '  ·  ',
-                  style: TextStyle(
-                    color: foregroundColor.withValues(alpha: 0.4),
-                  ),
-                ),
-              iconGlyphSpan(
-                context,
-                Symbols.alarm_rounded,
-                size: 13,
-                color: foregroundColor,
-              ),
-              TextSpan(
-                text: isExpired
-                    ? context.l10n.bookmarks_expired
-                    : ' ${TimeUtils.formatDetailTime(topic.bookmarkReminderAt!)}',
-              ),
-            ],
-          ],
-        ),
+        TextSpan(children: spans),
         style: TextStyle(fontSize: 12, color: foregroundColor, height: 1.3),
       ),
     );
@@ -636,222 +787,61 @@ class BookmarksListContent extends ConsumerWidget {
   }
 }
 
-class _BookmarkSummaryBar extends StatefulWidget {
+class _BookmarkSummaryBar extends StatelessWidget {
   const _BookmarkSummaryBar({
     required this.summaries,
     required this.selectedBookmarkName,
     required this.onSelectedBookmarkName,
   });
 
+  static const String _allSummaryKey = '__bookmark_summary_all__';
+
   final List<BookmarkNameSummary> summaries;
   final String? selectedBookmarkName;
   final ValueChanged<String?> onSelectedBookmarkName;
 
   @override
-  State<_BookmarkSummaryBar> createState() => _BookmarkSummaryBarState();
-}
-
-class _BookmarkSummaryBarState extends State<_BookmarkSummaryBar> {
-  static const String _allSummaryKey = '__bookmark_summary_all__';
-
-  final ScrollController _scrollController = ScrollController();
-  final Map<String, GlobalKey> _summaryKeys = <String, GlobalKey>{};
-
-  @override
-  void didUpdateWidget(covariant _BookmarkSummaryBar oldWidget) {
-    super.didUpdateWidget(oldWidget);
-    WidgetsBinding.instance.addPostFrameCallback((_) {
-      if (mounted) {
-        _ensureSelectedChipVisible();
-      }
-    });
-  }
-
-  @override
-  void dispose() {
-    _scrollController.dispose();
-    super.dispose();
-  }
-
-  GlobalKey _keyForSummary(String key) {
-    return _summaryKeys.putIfAbsent(key, GlobalKey.new);
-  }
-
-  String _selectedSummaryKey() {
-    return widget.selectedBookmarkName ?? _allSummaryKey;
-  }
-
-  void _ensureSelectedChipVisible() {
-    final key = _summaryKeys[_selectedSummaryKey()];
-    final chipContext = key?.currentContext;
-    if (chipContext == null) {
-      return;
-    }
-    Scrollable.ensureVisible(
-      chipContext,
-      alignment: 0.5,
-      duration: const Duration(milliseconds: 180),
-      curve: Curves.easeOutCubic,
-      alignmentPolicy: ScrollPositionAlignmentPolicy.keepVisibleAtEnd,
-    );
-  }
-
-  void _handlePointerSignal(PointerSignalEvent event) {
-    if (!PlatformUtils.isDesktop ||
-        event is! PointerScrollEvent ||
-        !_scrollController.hasClients) {
-      return;
-    }
-    final delta = event.scrollDelta;
-    final scrollDelta = delta.dy.abs() >= delta.dx.abs() ? delta.dy : delta.dx;
-    if (scrollDelta == 0) {
-      return;
-    }
-    GestureBinding.instance.pointerSignalResolver.register(event, (_) {
-      final target = (_scrollController.offset + scrollDelta).clamp(
-        0.0,
-        _scrollController.position.maxScrollExtent,
-      );
-      _scrollController.jumpTo(target);
-    });
-  }
-
-  @override
   Widget build(BuildContext context) {
-    final chipChildren = <Widget>[
-      KeyedSubtree(
-        key: _keyForSummary(_allSummaryKey),
-        child: ChoiceChip(
-          label: Text(context.l10n.common_all),
-          selected: widget.selectedBookmarkName == null,
-          onSelected: (_) => widget.onSelectedBookmarkName(null),
-        ),
+    final items = <AppDropdownItem<String>>[
+      AppDropdownItem<String>(
+        value: _allSummaryKey,
+        label: context.l10n.common_all,
+        leading: const Icon(Symbols.bookmark_rounded, size: 16),
       ),
-      for (final summary in widget.summaries)
-        KeyedSubtree(
-          key: _keyForSummary(summary.filterKey),
-          child: ChoiceChip(
-            label: Text(
-              summary.isUnset
-                  ? '${context.l10n.common_notSet} (${summary.count})'
-                  : summary.label,
-            ),
-            selected: widget.selectedBookmarkName == summary.filterKey,
-            onSelected: (_) => widget.onSelectedBookmarkName(summary.filterKey),
+      for (final summary in summaries)
+        AppDropdownItem<String>(
+          value: summary.filterKey,
+          label: summary.isUnset
+              ? '${context.l10n.common_notSet} (${summary.count})'
+              : summary.label,
+          leading: Icon(
+            summary.isUnset
+                ? Symbols.label_off_rounded
+                : Symbols.label_rounded,
+            size: 16,
           ),
         ),
     ];
 
-    const spacing = SizedBox(width: 6);
-    return Listener(
-      key: const ValueKey('bookmark-summary-wheel-region'),
-      behavior: HitTestBehavior.opaque,
-      onPointerSignal: _handlePointerSignal,
-      child: SizedBox(
-        height: 36,
-        child: ListView.separated(
-          controller: _scrollController,
-          scrollDirection: Axis.horizontal,
-          itemCount: chipChildren.length,
-          separatorBuilder: (_, _) => spacing,
-          itemBuilder: (_, index) => chipChildren[index],
-        ),
-      ),
-    );
-  }
-}
+    final currentKey = selectedBookmarkName ?? _allSummaryKey;
+    final resolvedValue = items.any((item) => item.value == currentKey)
+        ? currentKey
+        : _allSummaryKey;
 
-class _BookmarkFilterSwipeRegion extends StatefulWidget {
-  const _BookmarkFilterSwipeRegion({
-    required this.summaries,
-    required this.selectedBookmarkName,
-    required this.onSelectedBookmarkName,
-    required this.child,
-  });
-
-  final List<BookmarkNameSummary> summaries;
-  final String? selectedBookmarkName;
-  final ValueChanged<String?> onSelectedBookmarkName;
-  final Widget child;
-
-  @override
-  State<_BookmarkFilterSwipeRegion> createState() =>
-      _BookmarkFilterSwipeRegionState();
-}
-
-class _BookmarkFilterSwipeRegionState
-    extends State<_BookmarkFilterSwipeRegion> {
-  static const String _allSummaryKey = '__bookmark_summary_all__';
-  static const double _swipeDistanceThreshold = 72;
-  static const double _swipeVelocityThreshold = 320;
-
-  double _horizontalDragDelta = 0;
-
-  String _selectedSummaryKey() {
-    return widget.selectedBookmarkName ?? _allSummaryKey;
-  }
-
-  List<String> _orderedSummaryKeys() {
-    return [
-      _allSummaryKey,
-      ...widget.summaries.map((summary) => summary.filterKey),
-    ];
-  }
-
-  void _selectSummaryByOffset(int offset) {
-    if (offset == 0) {
-      return;
-    }
-    final keys = _orderedSummaryKeys();
-    final currentIndex = keys.indexOf(_selectedSummaryKey());
-    if (currentIndex == -1) {
-      return;
-    }
-    final nextIndex = (currentIndex + offset).clamp(0, keys.length - 1);
-    if (nextIndex == currentIndex) {
-      return;
-    }
-    final nextKey = keys[nextIndex];
-    widget.onSelectedBookmarkName(nextKey == _allSummaryKey ? null : nextKey);
-  }
-
-  void _handleHorizontalDragStart(DragStartDetails details) {
-    _horizontalDragDelta = 0;
-  }
-
-  void _handleHorizontalDragUpdate(DragUpdateDetails details) {
-    _horizontalDragDelta += details.primaryDelta ?? 0;
-  }
-
-  void _handleHorizontalDragEnd(DragEndDetails details) {
-    if (!PlatformUtils.isMobile) {
-      _horizontalDragDelta = 0;
-      return;
-    }
-    final velocity = details.primaryVelocity ?? 0;
-    final delta = _horizontalDragDelta;
-    _horizontalDragDelta = 0;
-
-    if (delta <= -_swipeDistanceThreshold ||
-        velocity <= -_swipeVelocityThreshold) {
-      _selectSummaryByOffset(1);
-      return;
-    }
-    if (delta >= _swipeDistanceThreshold ||
-        velocity >= _swipeVelocityThreshold) {
-      _selectSummaryByOffset(-1);
-    }
-  }
-
-  @override
-  Widget build(BuildContext context) {
-    return GestureDetector(
-      key: const ValueKey('bookmark-content-swipe-region'),
-      behavior: HitTestBehavior.translucent,
-      onHorizontalDragStart: _handleHorizontalDragStart,
-      onHorizontalDragUpdate: _handleHorizontalDragUpdate,
-      onHorizontalDragEnd: _handleHorizontalDragEnd,
-      child: widget.child,
+    return AppDropdown<String>(
+      key: const ValueKey('bookmark-summary-dropdown'),
+      compact: true,
+      isDense: true,
+      menuMinWidth: 180,
+      value: resolvedValue,
+      items: items,
+      onChanged: (value) {
+        if (value == null || value == _allSummaryKey) {
+          onSelectedBookmarkName(null);
+        } else {
+          onSelectedBookmarkName(value);
+        }
+      },
     );
   }
 }

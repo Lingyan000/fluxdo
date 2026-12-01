@@ -106,6 +106,85 @@ List<Topic> filterBookmarksByName(
   }).toList();
 }
 
+/// 论坛书签客户端排序方式（作用于已加载条目，配合本地置顶生效）。
+enum OfficialBookmarkSortBy {
+  defaultOrder('default'),
+  oldestFirst('oldest'),
+  lastActiveDesc('last_active_desc'),
+  titleAsc('title_asc');
+
+  const OfficialBookmarkSortBy(this.code);
+  final String code;
+
+  static OfficialBookmarkSortBy fromCode(String? code) {
+    if (code == null || code.isEmpty) {
+      return OfficialBookmarkSortBy.defaultOrder;
+    }
+    for (final value in values) {
+      if (value.code == code) return value;
+    }
+    return OfficialBookmarkSortBy.defaultOrder;
+  }
+}
+
+/// 对论坛书签列表执行本地置顶与排序：
+/// - 置顶条目始终排在最前面，并按 [pinnedBookmarkIds] 顺序排列（最近置顶靠前）；
+/// - 其余条目按 [sortBy] 排序（默认顺序保持服务端返回的 `updated_at DESC`）。
+List<Topic> sortOfficialBookmarks(
+  List<Topic> topics, {
+  required OfficialBookmarkSortBy sortBy,
+  List<int> pinnedBookmarkIds = const [],
+}) {
+  if (topics.length <= 1) return topics;
+  final hasPins = pinnedBookmarkIds.isNotEmpty;
+  if (!hasPins && sortBy == OfficialBookmarkSortBy.defaultOrder) {
+    return topics;
+  }
+
+  final pinOrder = <int, int>{
+    for (var i = 0; i < pinnedBookmarkIds.length; i++) pinnedBookmarkIds[i]: i,
+  };
+  final indexed = <(int, Topic)>[
+    for (var i = 0; i < topics.length; i++) (i, topics[i]),
+  ];
+
+  indexed.sort((a, b) {
+    final aPin = a.$2.bookmarkId == null ? null : pinOrder[a.$2.bookmarkId!];
+    final bPin = b.$2.bookmarkId == null ? null : pinOrder[b.$2.bookmarkId!];
+    if (aPin != null || bPin != null) {
+      if (aPin == null) return 1;
+      if (bPin == null) return -1;
+      final pinCmp = aPin.compareTo(bPin);
+      if (pinCmp != 0) return pinCmp;
+    }
+
+    switch (sortBy) {
+      case OfficialBookmarkSortBy.defaultOrder:
+        return a.$1.compareTo(b.$1);
+      case OfficialBookmarkSortBy.oldestFirst:
+        return b.$1.compareTo(a.$1);
+      case OfficialBookmarkSortBy.lastActiveDesc:
+        final aTime = a.$2.lastPostedAt ?? a.$2.createdAt;
+        final bTime = b.$2.lastPostedAt ?? b.$2.createdAt;
+        if (aTime != null && bTime != null) {
+          final cmp = bTime.compareTo(aTime);
+          if (cmp != 0) return cmp;
+        } else if (aTime != null || bTime != null) {
+          return aTime != null ? -1 : 1;
+        }
+        return a.$1.compareTo(b.$1);
+      case OfficialBookmarkSortBy.titleAsc:
+        final cmp = a.$2.title.toLowerCase().compareTo(
+          b.$2.title.toLowerCase(),
+        );
+        if (cmp != 0) return cmp;
+        return a.$1.compareTo(b.$1);
+    }
+  });
+
+  return List<Topic>.unmodifiable([for (final entry in indexed) entry.$2]);
+}
+
 String bookmarkTopicIdentity(Topic topic) {
   final bookmarkId = topic.bookmarkId;
   if (bookmarkId != null) {

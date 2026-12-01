@@ -1,4 +1,6 @@
 import 'package:flutter_secure_storage/flutter_secure_storage.dart';
+import 'package:flutter/foundation.dart';
+import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:fluxdo/services/storage/secret_store.dart';
 import 'package:fluxdo/services/storage/system_secret_store.dart';
@@ -48,11 +50,55 @@ void main() {
     await store.write(alice, 'a');
     await store.write(bob, 'b');
 
+    expect(
+      await store.readScope(
+        const SecretScope(namespace: 'auth', accountId: 'alice'),
+      ),
+      {alice.storageKey: 'a'},
+    );
+
     await store.deleteScope(
       const SecretScope(namespace: 'auth', accountId: 'alice'),
     );
 
     expect(await store.read(alice), isNull);
     expect(await store.read(bob), 'b');
+  });
+
+  test('macOS 本地钥匙串按键名读取和清理插件授权范围', () async {
+    debugDefaultTargetPlatformOverride = TargetPlatform.macOS;
+    addTearDown(() => debugDefaultTargetPlatformOverride = null);
+    const channel = MethodChannel('com.fluxdo/local_keychain');
+    final messenger =
+        TestDefaultBinaryMessengerBinding.instance.defaultBinaryMessenger;
+    final store = SystemSecretStore();
+    const scope = SecretScope(namespace: 'metaverse_credentials:example.shop');
+    const key = SecretKey(
+      namespace: 'metaverse_credentials:example.shop',
+      name: 'account',
+    );
+    const other = SecretKey(
+      namespace: 'metaverse_credentials:example.other',
+      name: 'account',
+    );
+    await store.write(key, 'fixture');
+    await store.write(other, 'other');
+    var queries = 0;
+    messenger.setMockMethodCallHandler(channel, (call) async {
+      expect(call.method, 'listKeys');
+      expect(call.arguments, {
+        'service': AppleOptions.defaultAccountName,
+        'prefix': scope.storagePrefix,
+      });
+      queries++;
+      return await store.read(key) == null ? <String>[] : [key.storageKey];
+    });
+    addTearDown(() => messenger.setMockMethodCallHandler(channel, null));
+    expect(await store.readScope(scope), {key.storageKey: 'fixture'});
+    await store.deleteScope(scope);
+    await store.deleteScope(scope);
+    expect(await store.readScope(scope), isEmpty);
+    expect(await store.read(other), 'other');
+    expect(queries, 4);
   });
 }

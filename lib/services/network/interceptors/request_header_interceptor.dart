@@ -3,6 +3,7 @@ import 'package:dio/dio.dart';
 import '../../../constants.dart';
 import '../../log/log_writer.dart';
 import '../../user_presence_service.dart';
+import '../adapters/webview_http_adapter.dart';
 import '../cookie/csrf_token_service.dart';
 import '../flux_request_spec.dart';
 import '../health/network_health_controller.dart';
@@ -96,7 +97,11 @@ class RequestHeaderInterceptor extends Interceptor {
 
     // 4. API 请求（XHR）设置 Origin、Referer 和 Sec-Fetch-* 头
     if (options.headers['X-Requested-With'] == 'XMLHttpRequest') {
-      options.headers['Origin'] = AppConstants.baseUrl;
+      final method = options.method.toUpperCase();
+      // 按 Fetch/XHR 规范：同源 GET / HEAD 不发送 Origin，非幂等/写方法才携带 Origin
+      if (method != 'GET' && method != 'HEAD') {
+        options.headers['Origin'] = AppConstants.baseUrl;
+      }
       options.headers['Referer'] = '${AppConstants.baseUrl}/';
       // Sec-Fetch-* 系列头：Chrome 从 2019 年起每个请求都自动添加，
       // 缺失会被 Cloudflare Bot Management 识别为非浏览器客户端
@@ -110,6 +115,15 @@ class RequestHeaderInterceptor extends Interceptor {
       } else {
         options.headers.remove('Discourse-Present');
       }
+    } else if (options.extra[WebViewHttpAdapter.resourceKindExtraKey] ==
+        WebViewHttpAdapter.resourceKindHtml) {
+      // 主站 HTML 导航请求（如首页预加载）：补齐浏览器顶级导航头，
+      // 避免携带 Chrome UA + Sec-CH-UA 却缺失 Sec-Fetch-* 导航特征。
+      options.headers.putIfAbsent('Sec-Fetch-Dest', () => 'document');
+      options.headers.putIfAbsent('Sec-Fetch-Mode', () => 'navigate');
+      options.headers.putIfAbsent('Sec-Fetch-Site', () => 'none');
+      options.headers.putIfAbsent('Sec-Fetch-User', () => '?1');
+      options.headers.putIfAbsent('Upgrade-Insecure-Requests', () => '1');
     }
 
     handler.next(options);

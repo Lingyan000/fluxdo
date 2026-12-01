@@ -1,13 +1,18 @@
 import 'package:material_ui/material_ui.dart';
 import 'package:common_ui/common_ui.dart'
-    show showInteractionDialog, UiShapesContext, UiEmphasisContext;
+    show
+        showInteractionDialog,
+        UiShapesContext,
+        UiEmphasisContext;
 import 'package:app_icons/app_icons.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:url_launcher/url_launcher.dart';
 
 import '../l10n/s.dart';
+import '../providers/cloud_bookmark_providers.dart';
 import '../providers/notion_config_provider.dart';
+import '../services/notion/notion_bookmark_backend.dart';
 import '../services/notion/notion_client.dart';
 import '../services/notion/notion_config.dart';
 import '../services/notion/notion_sync_service.dart';
@@ -30,10 +35,12 @@ class _NotionSettingsPageState extends ConsumerState<NotionSettingsPage> {
   final _databaseIdController = TextEditingController();
   bool _obscureToken = true;
   bool _testing = false;
+  bool _scanning = false;
   bool _initialized = false;
   bool _editing = false;
   bool? _needsUpgrade; // null = 未检测;true/false = 检测结果
   bool _upgrading = false;
+  List<NotionAccessibleObject>? _scannedObjects;
 
   @override
   void dispose() {
@@ -79,6 +86,7 @@ class _NotionSettingsPageState extends ConsumerState<NotionSettingsPage> {
     try {
       final svc = NotionSyncService(config: cfg);
       await svc.upgradeDatabase();
+      NotionBookmarkBackend.clearSchemaCache(cfg.databaseId);
       if (!mounted) return;
       setState(() => _needsUpgrade = false);
       ToastService.showSuccess(S.current.notion_upgradeSucceed);
@@ -93,17 +101,24 @@ class _NotionSettingsPageState extends ConsumerState<NotionSettingsPage> {
 
   Future<void> _saveAndTest() async {
     final token = _tokenController.text.trim();
-    final dbId = _databaseIdController.text.trim();
+    final rawDb = _databaseIdController.text.trim();
+    final dbId = extractNotionIdFromInput(rawDb) ?? rawDb;
     if (token.isEmpty || dbId.isEmpty) {
       ToastService.showError(S.current.notion_fillTokenAndDb);
       return;
     }
+    _databaseIdController.text = dbId;
     setState(() => _testing = true);
     try {
       final svc = NotionSyncService(
         config: NotionConfig(integrationToken: token, databaseId: dbId),
       );
       final title = await svc.testConnection();
+      // 自动为老库增量补齐书签字段（失败不阻塞绑定）
+      try {
+        await svc.upgradeDatabase();
+      } catch (_) {}
+      NotionBookmarkBackend.clearSchemaCache(dbId);
       await ref
           .read(notionConfigProvider.notifier)
           .update(
@@ -112,6 +127,7 @@ class _NotionSettingsPageState extends ConsumerState<NotionSettingsPage> {
                 .copyWith(integrationToken: token, databaseId: dbId),
           );
       if (!mounted) return;
+      setState(() => _needsUpgrade = false);
       ToastService.showSuccess(S.current.notion_testOk(title));
     } on NotionApiException catch (e) {
       ToastService.showError(S.current.notion_testFailed(e.message));
@@ -122,7 +138,88 @@ class _NotionSettingsPageState extends ConsumerState<NotionSettingsPage> {
     }
   }
 
+  Future<void> _detectTokenFromClipboard() async {
+    final data = await Clipboard.getData('text/plain');
+    final text = data?.text?.trim() ?? '';
+    final match = RegExp(r'(?:ntn_|secret_)[A-Za-z0-9_-]{16,}').firstMatch(text);
+    if (match == null) {
+      ToastService.showError(S.current.cloudBookmark_clipboardNoToken);
+      return;
+    }
+    _tokenController.text = match.group(0)!;
+    if (mounted) {
+      await _scanAccessibleResources();
+    }
+  }
+
+  Future<void> _scanAccessibleResources() async {
+    final token = _tokenController.text.trim();
+    if (token.isEmpty) {
+      ToastService.showError(S.current.notion_tokenRequired);
+      return;
+    }
+    setState(() {
+      _scanning = true;
+      _scannedObjects = null;
+    });
+    try {
+      final client = NotionClient(token);
+      final found = await client.searchAccessibleObjects();
+      if (!mounted) return;
+      setState(() => _scannedObjects = found);
+      if (found.isEmpty) {
+        ToastService.showInfo(S.current.cloudBookmark_scanEmpty);
+      }
+    } on NotionApiException catch (e) {
+      ToastService.showError(S.current.notion_testFailed(e.message));
+    } catch (e) {
+      ToastService.showError(S.current.notion_testFailed(e.toString()));
+    } finally {
+      if (mounted) setState(() => _scanning = false);
+    }
+  }
+
+  Future<void> _bindDatabaseDirectly(String dbId) async {
+    _databaseIdController.text = dbId;
+    await _saveAndTest();
+    if (mounted && ref.read(notionConfigProvider).isComplete) {
+      setState(() => _editing = false);
+    }
+  }
+
+  Future<void> _createDatabaseInParentPage(String parentPageId) async {
+    final token = _tokenController.text.trim();
+    if (token.isEmpty) {
+      ToastService.showError(S.current.notion_tokenRequired);
+      return;
+    }
+    setState(() => _testing = true);
+    try {
+      final client = NotionClient(token);
+      final created = await client.createDatabaseForExport(
+        parentPageId: parentPageId,
+        title: 'FluxDO 书签',
+      );
+      final dbId = created['id'] as String?;
+      if (dbId == null) throw NotionApiException('No id in response');
+      _databaseIdController.text = dbId;
+      if (!mounted) return;
+      ToastService.showSuccess(S.current.notion_databaseCreated);
+      await _saveAndTest();
+      if (mounted && ref.read(notionConfigProvider).isComplete) {
+        setState(() => _editing = false);
+      }
+    } on NotionApiException catch (e) {
+      ToastService.showError(S.current.notion_dbCreateFailed(e.message));
+    } catch (e) {
+      ToastService.showError(S.current.notion_dbCreateFailed(e.toString()));
+    } finally {
+      if (mounted) setState(() => _testing = false);
+    }
+  }
+
   Future<void> _disconnect() async {
+    NotionBookmarkBackend.clearSchemaCache();
     await ref.read(notionConfigProvider.notifier).clear();
     if (!mounted) return;
     _tokenController.clear();
@@ -141,27 +238,10 @@ class _NotionSettingsPageState extends ConsumerState<NotionSettingsPage> {
       ToastService.showError(S.current.notion_tokenRequired);
       return;
     }
-    final parentId = await _askParentPageId();
-    if (parentId == null || parentId.isEmpty) return;
-    setState(() => _testing = true);
-    try {
-      final client = NotionClient(token);
-      final created = await client.createDatabaseForExport(
-        parentPageId: parentId,
-        title: 'FluxDO 导出',
-      );
-      final dbId = created['id'] as String?;
-      if (dbId == null) throw NotionApiException('No id in response');
-      _databaseIdController.text = dbId;
-      if (!mounted) return;
-      ToastService.showSuccess(S.current.notion_databaseCreated);
-    } on NotionApiException catch (e) {
-      ToastService.showError(S.current.notion_dbCreateFailed(e.message));
-    } catch (e) {
-      ToastService.showError(S.current.notion_dbCreateFailed(e.toString()));
-    } finally {
-      if (mounted) setState(() => _testing = false);
-    }
+    final rawParent = await _askParentPageId();
+    if (rawParent == null || rawParent.isEmpty) return;
+    final parentId = extractNotionIdFromInput(rawParent) ?? rawParent;
+    await _createDatabaseInParentPage(parentId);
   }
 
   Future<String?> _askParentPageId() async {
@@ -242,8 +322,75 @@ class _NotionSettingsPageState extends ConsumerState<NotionSettingsPage> {
 
           if (!showSteps) ...[
             _ConfiguredBanner(onEdit: () => setState(() => _editing = true)),
+            const SizedBox(height: 12),
+            Container(
+              padding: const EdgeInsets.all(14),
+              decoration: ShapeDecoration(
+                color: theme.colorScheme.primaryContainer.withValues(
+                  alpha: 0.4,
+                ),
+                shape: RoundedSuperellipseBorder(
+                  borderRadius: context.shapes.borderRadius(14),
+                ),
+              ),
+              child: Column(
+                crossAxisAlignment: CrossAxisAlignment.start,
+                children: [
+                  Text(
+                    context.l10n.cloudBookmark_readyToMigrateTitle,
+                    style: theme.textTheme.titleSmall?.copyWith(
+                      fontWeight: FontWeight.w600,
+                    ),
+                  ),
+                  const SizedBox(height: 4),
+                  Text(
+                    context.l10n.cloudBookmark_readyToMigrateDesc,
+                    style: theme.textTheme.bodySmall?.copyWith(
+                      color: theme.colorScheme.onSurfaceVariant,
+                      height: 1.45,
+                    ),
+                  ),
+                  const SizedBox(height: 10),
+                  FilledButton.icon(
+                    onPressed: _testing
+                        ? null
+                        : () async {
+                            setState(() => _testing = true);
+                            try {
+                              final report = await ref
+                                  .read(cloudBookmarksProvider.notifier)
+                                  .syncAllWithNotion();
+                              if (mounted) {
+                                ToastService.showSuccess(
+                                  S.current.bookmarkSync_notionSyncSuccess(
+                                    report.pulled,
+                                    report.pushed,
+                                    report.totalActive,
+                                  ),
+                                );
+                              }
+                            } catch (e) {
+                              if (mounted) {
+                                ToastService.showError(
+                                  S.current.notion_syncFailed(
+                                    formatBookmarkErrorMessage(e),
+                                  ),
+                                );
+                              }
+                            } finally {
+                              if (mounted) setState(() => _testing = false);
+                            }
+                          },
+                    icon: _testing
+                        ? const LoadingSpinner(size: 16)
+                        : const Icon(Symbols.sync_rounded, size: 18),
+                    label: Text(context.l10n.bookmarkSync_syncWithLocal),
+                  ),
+                ],
+              ),
+            ),
           ] else ...[
-            // Step 1: Token
+            // Step 1: Token（快速识别剪贴板 + 手动填写）
             _StepCard(
               index: 1,
               title: context.l10n.notion_step1Title,
@@ -253,13 +400,31 @@ class _NotionSettingsPageState extends ConsumerState<NotionSettingsPage> {
                   cfg.integrationToken!.isNotEmpty,
               children: [
                 const SizedBox(height: 8),
-                OutlinedButton.icon(
-                  icon: const Icon(Symbols.open_in_new_rounded, size: 16),
-                  onPressed: _openIntegrationsPage,
-                  label: Text(context.l10n.notion_openIntegrationsPage),
-                  style: OutlinedButton.styleFrom(
-                    visualDensity: VisualDensity.compact,
-                  ),
+                Wrap(
+                  spacing: 8,
+                  runSpacing: 8,
+                  children: [
+                    OutlinedButton.icon(
+                      icon: const Icon(Symbols.open_in_new_rounded, size: 16),
+                      onPressed: _openIntegrationsPage,
+                      label: Text(context.l10n.notion_openIntegrationsPage),
+                      style: OutlinedButton.styleFrom(
+                        visualDensity: VisualDensity.compact,
+                      ),
+                    ),
+                    FilledButton.tonalIcon(
+                      icon: const Icon(Symbols.content_paste_go_rounded, size: 16),
+                      onPressed: (_testing || _scanning)
+                          ? null
+                          : _detectTokenFromClipboard,
+                      label: Text(
+                        context.l10n.cloudBookmark_pasteFromClipboard,
+                      ),
+                      style: FilledButton.styleFrom(
+                        visualDensity: VisualDensity.compact,
+                      ),
+                    ),
+                  ],
                 ),
                 const SizedBox(height: 12),
                 TextField(
@@ -269,11 +434,7 @@ class _NotionSettingsPageState extends ConsumerState<NotionSettingsPage> {
                   enableSuggestions: false,
                   decoration: InputDecoration(
                     labelText: context.l10n.notion_tokenSection,
-                    hintText: 'secret_xxxxxxxxxxxxxxxx',
-                    filled: true,
-                    border: OutlineInputBorder(
-                      borderRadius: context.shapes.borderRadius(8),
-                    ),
+                    hintText: 'ntn_ / secret_xxxxxxxxxxxxxxxx',
                     suffixIcon: IconButton(
                       icon: Icon(
                         _obscureToken
@@ -290,13 +451,48 @@ class _NotionSettingsPageState extends ConsumerState<NotionSettingsPage> {
             ),
             const SizedBox(height: 12),
 
-            // Step 2: Database
+            // Step 2: Database（自动扫描选库/选父页一键建库 + 支持贴完整 URL）
             _StepCard(
               index: 2,
               title: context.l10n.notion_step2Title,
               body: context.l10n.notion_step2Body,
               done: cfg.databaseId != null && cfg.databaseId!.isNotEmpty,
               children: [
+                const SizedBox(height: 10),
+                Wrap(
+                  spacing: 8,
+                  runSpacing: 8,
+                  children: [
+                    FilledButton.tonalIcon(
+                      icon: _scanning
+                          ? const SizedBox(
+                              width: 14,
+                              height: 14,
+                              child: CircularProgressIndicator(strokeWidth: 2),
+                            )
+                          : const Icon(Symbols.search_rounded, size: 16),
+                      onPressed: (_testing || _scanning)
+                          ? null
+                          : _scanAccessibleResources,
+                      label: Text(context.l10n.cloudBookmark_scanResources),
+                      style: FilledButton.styleFrom(
+                        visualDensity: VisualDensity.compact,
+                      ),
+                    ),
+                    OutlinedButton.icon(
+                      icon: const Icon(Symbols.auto_awesome_rounded, size: 16),
+                      onPressed: _testing ? null : _createTemplateDatabase,
+                      label: Text(context.l10n.notion_createTemplateDb),
+                      style: OutlinedButton.styleFrom(
+                        visualDensity: VisualDensity.compact,
+                      ),
+                    ),
+                  ],
+                ),
+                if (_scannedObjects != null && _scannedObjects!.isNotEmpty) ...[
+                  const SizedBox(height: 12),
+                  ..._buildScannedPickers(theme, _scannedObjects!),
+                ],
                 const SizedBox(height: 12),
                 TextField(
                   controller: _databaseIdController,
@@ -304,11 +500,7 @@ class _NotionSettingsPageState extends ConsumerState<NotionSettingsPage> {
                   enableSuggestions: false,
                   decoration: InputDecoration(
                     labelText: context.l10n.notion_databaseSection,
-                    hintText: 'xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx',
-                    filled: true,
-                    border: OutlineInputBorder(
-                      borderRadius: context.shapes.borderRadius(8),
-                    ),
+                    hintText: context.l10n.cloudBookmark_pasteUrlOrId,
                     suffixIcon: IconButton(
                       tooltip: context.l10n.common_paste,
                       icon: const Icon(Symbols.content_paste_rounded, size: 18),
@@ -316,19 +508,11 @@ class _NotionSettingsPageState extends ConsumerState<NotionSettingsPage> {
                         final data = await Clipboard.getData('text/plain');
                         final text = data?.text?.trim();
                         if (text != null && text.isNotEmpty) {
-                          _databaseIdController.text = text;
+                          _databaseIdController.text =
+                              extractNotionIdFromInput(text) ?? text;
                         }
                       },
                     ),
-                  ),
-                ),
-                const SizedBox(height: 8),
-                OutlinedButton.icon(
-                  icon: const Icon(Symbols.auto_awesome_rounded, size: 16),
-                  onPressed: _testing ? null : _createTemplateDatabase,
-                  label: Text(context.l10n.notion_createTemplateDb),
-                  style: OutlinedButton.styleFrom(
-                    visualDensity: VisualDensity.compact,
                   ),
                 ),
               ],
@@ -382,15 +566,15 @@ class _NotionSettingsPageState extends ConsumerState<NotionSettingsPage> {
             const SizedBox(height: 8),
             SegmentedCardGroup(
               children: [
-                SwitchListTile(
+                M3eSwitchListTile(
                   title: Text(
-                    context.l10n.notion_autoSyncOnBookmark,
+                    context.l10n.cloudBookmark_followOfficialBookmark,
                     style: theme.textTheme.bodyMedium?.copyWith(
                       fontWeight: FontWeight.w500,
                     ),
                   ),
                   subtitle: Text(
-                    context.l10n.notion_autoSyncDesc,
+                    context.l10n.cloudBookmark_followOfficialBookmarkDesc,
                     style: theme.textTheme.bodySmall?.copyWith(
                       color: theme.colorScheme.onSurfaceVariant,
                     ),
@@ -400,6 +584,26 @@ class _NotionSettingsPageState extends ConsumerState<NotionSettingsPage> {
                     ref
                         .read(notionConfigProvider.notifier)
                         .update(cfg.copyWith(autoSyncOnBookmark: v));
+                  },
+                ),
+                M3eSwitchListTile(
+                  title: Text(
+                    context.l10n.cloudBookmark_syncContentOnBookmark,
+                    style: theme.textTheme.bodyMedium?.copyWith(
+                      fontWeight: FontWeight.w500,
+                    ),
+                  ),
+                  subtitle: Text(
+                    context.l10n.cloudBookmark_syncContentOnBookmarkDesc,
+                    style: theme.textTheme.bodySmall?.copyWith(
+                      color: theme.colorScheme.onSurfaceVariant,
+                    ),
+                  ),
+                  value: cfg.syncContentOnBookmark,
+                  onChanged: (v) {
+                    ref
+                        .read(notionConfigProvider.notifier)
+                        .update(cfg.copyWith(syncContentOnBookmark: v));
                   },
                 ),
                 Padding(
@@ -470,6 +674,66 @@ class _NotionSettingsPageState extends ConsumerState<NotionSettingsPage> {
         ],
       ),
     );
+  }
+
+  List<Widget> _buildScannedPickers(
+    ThemeData theme,
+    List<NotionAccessibleObject> objects,
+  ) {
+    final databases = objects.where((o) => o.isDatabase).toList();
+    final pages = objects.where((o) => o.isPage).toList();
+    return [
+      if (databases.isNotEmpty) ...[
+        Text(
+          context.l10n.cloudBookmark_selectExistingDb,
+          style: theme.textTheme.labelMedium?.copyWith(
+            color: theme.colorScheme.onSurfaceVariant,
+          ),
+        ),
+        const SizedBox(height: 6),
+        Wrap(
+          spacing: 8,
+          runSpacing: 6,
+          children: [
+            for (final db in databases)
+              ActionChip(
+                avatar: Icon(
+                  db.hasBookmarkSchema
+                      ? Symbols.verified_rounded
+                      : Symbols.database_rounded,
+                  size: 16,
+                ),
+                label: Text(db.title),
+                onPressed: _testing ? null : () => _bindDatabaseDirectly(db.id),
+              ),
+          ],
+        ),
+        const SizedBox(height: 10),
+      ],
+      if (pages.isNotEmpty) ...[
+        Text(
+          context.l10n.cloudBookmark_selectParentPage,
+          style: theme.textTheme.labelMedium?.copyWith(
+            color: theme.colorScheme.onSurfaceVariant,
+          ),
+        ),
+        const SizedBox(height: 6),
+        Wrap(
+          spacing: 8,
+          runSpacing: 6,
+          children: [
+            for (final page in pages.take(12))
+              ActionChip(
+                avatar: const Icon(Symbols.add_box_rounded, size: 16),
+                label: Text(page.title),
+                onPressed: _testing
+                    ? null
+                    : () => _createDatabaseInParentPage(page.id),
+              ),
+          ],
+        ),
+      ],
+    ];
   }
 }
 

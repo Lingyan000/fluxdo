@@ -13,7 +13,6 @@ import 'package:flutter/services.dart';
 import '../../widgets/crypto/crypto_encrypt_sheet.dart';
 
 import 'package:file_picker/file_picker.dart';
-import 'package:image_picker/image_picker.dart';
 import 'package:super_clipboard/super_clipboard.dart';
 import 'package:path_provider/path_provider.dart';
 import 'package:path/path.dart' as p;
@@ -21,6 +20,7 @@ import 'package:path/path.dart' as p;
 import 'package:dio/dio.dart';
 
 import '../../services/app_error_handler.dart';
+import '../../services/live_photo/live_photo_picker.dart';
 import '../../services/discourse/discourse_service.dart';
 import '../../services/toast_service.dart';
 import '../../utils/platform_utils.dart';
@@ -38,6 +38,7 @@ import 'ai_content_block.dart';
 import 'editor_tools.dart';
 import 'emoji_popover.dart';
 import 'media_upload_helper.dart';
+import 'live_photo_upload.dart';
 import 'uploads/task_controller.dart';
 import 'uploads/upload_task_panel.dart';
 import 'uploads/markdown_insertion_anchor.dart';
@@ -93,6 +94,12 @@ class MarkdownToolbar extends StatefulWidget {
   /// 展开/收起工具岛，两端共用。
   final VoidCallback? onToggleTools;
 
+  /// 工具展开态中的快速搜索回调。
+  final VoidCallback? onQuickSearch;
+
+  /// 自定义模式下恢复默认固定工具列表。
+  final VoidCallback? onResetPinned;
+
   /// 工具岛是否展开（控制入口高亮）。
   final bool isToolsPanelVisible;
 
@@ -124,6 +131,8 @@ class MarkdownToolbar extends StatefulWidget {
     this.onToggleEmoji,
     this.isEmojiPanelVisible = false,
     this.onToggleTools,
+    this.onQuickSearch,
+    this.onResetPinned,
     this.isToolsPanelVisible = false,
     this.visibleToolIds,
     this.emojiPopover,
@@ -138,8 +147,6 @@ class MarkdownToolbar extends StatefulWidget {
 }
 
 class MarkdownToolbarState extends State<MarkdownToolbar> {
-  final _picker = ImagePicker();
-
   /// 宿主未传 focusNode 时的兑底（只建一次，不能在 build 里 new）
   FocusNode? _fallbackFocusNode;
   int _uploadingCount = 0;
@@ -936,29 +943,35 @@ class MarkdownToolbarState extends State<MarkdownToolbar> {
     required String name,
     required MarkdownInsertionAnchor anchor,
     required bool image,
+    PreparedMediaUpload? media,
   }) {
     _uploads.add(
       UploadTaskRequest(
         path: path,
         name: name,
         isImage: image,
-        execute: (token, progress) => image
-            ? DiscourseService().uploadImage(
-                path,
-                cancelToken: token,
-                onProgress: progress,
-              )
-            : DiscourseService().uploadFile(
-                path,
-                cancelToken: token,
-                onProgress: progress,
-              ),
+        execute:
+            media?.execute ??
+            (token, progress) => image
+                ? DiscourseService().uploadImage(
+                    path,
+                    cancelToken: token,
+                    onProgress: progress,
+                  )
+                : DiscourseService().uploadFile(
+                    path,
+                    cancelToken: token,
+                    onProgress: progress,
+                  ),
         onCompleted: (task, result) {
           if (!mounted) return;
           _seedUploadCache(result);
           _uploadAnchors.insertBlock(
             anchor,
-            image ? result.toMarkdown(alt: name) : result.toAutoMarkdown(),
+            media?.markdown(result) ??
+                (image
+                    ? result.toMarkdown(alt: name)
+                    : result.toAutoMarkdown()),
           );
         },
       ),
@@ -968,6 +981,7 @@ class MarkdownToolbarState extends State<MarkdownToolbar> {
   Future<void> uploadImageFromPath({
     required String imagePath,
     required String imageName,
+    String? motionPath,
     MarkdownInsertionAnchor? insertionAnchor,
   }) async {
     final anchor = insertionAnchor ?? _uploadAnchors.capture();
@@ -975,17 +989,31 @@ class MarkdownToolbarState extends State<MarkdownToolbar> {
     _uploadingCount++;
     try {
       if (!mounted) return;
+      final photo = motionPath != null
+          ? PickedPhoto(
+              path: imagePath,
+              name: imageName,
+              motionPath: motionPath,
+            )
+          : await LivePhotoPicker.fromPath(imagePath, imageName);
+      if (!mounted) return;
       final result = await showImageUploadDialog(
         context,
-        imagePath: imagePath,
+        imagePath: photo.path,
         imageName: imageName,
+        motionPath: photo.motionPath,
       );
       if (result == null || !mounted) return;
+      final live = result.motionPath == null
+          ? null
+          : await prepareLivePhotoUpload(context, result);
+      if (!mounted || (result.motionPath != null && live == null)) return;
       _enqueueUpload(
         path: result.path,
         name: result.originalName,
         anchor: anchor,
         image: true,
+        media: live,
       );
       registered = true;
     } catch (e, s) {
@@ -1001,14 +1029,19 @@ class MarkdownToolbarState extends State<MarkdownToolbar> {
     final anchor = _uploadAnchors.capture();
     _uploadingCount++;
     try {
-      final images = await _picker.pickMultiImage();
+      final images = await LivePhotoPicker.pickImages();
       if (!mounted || images.isEmpty) return;
-      if (images.length == 1) {
-        await uploadImageFromPath(
-          imagePath: images.first.path,
-          imageName: images.first.name,
-          insertionAnchor: _uploadAnchors.fork(anchor),
-        );
+      if (images.length == 1 ||
+          images.any((image) => image.motionPath != null)) {
+        for (final image in images) {
+          if (!mounted) return;
+          await uploadImageFromPath(
+            imagePath: image.path,
+            imageName: image.name,
+            motionPath: image.motionPath,
+            insertionAnchor: _uploadAnchors.fork(anchor),
+          );
+        }
         return;
       }
       final results = await showMultiImageUploadDialog(
@@ -1184,16 +1217,43 @@ class MarkdownToolbarState extends State<MarkdownToolbar> {
   /// 两端按用户保存的顺序显示固定工具；null 仅作为独立使用时的兼容默认值。
   List<Widget> _buildToolButtons({bool anchored = true}) {
     final ids = widget.visibleToolIds;
-    final tools = ids == null ? editorTools : resolveVisibleTools(ids);
-
+    if (ids == null) {
+      return [
+        for (final tool in editorTools)
+          _buildToolButton(tool, anchored: anchored),
+      ];
+    }
+    final byId = {for (final tool in editorTools) tool.id: tool};
+    final undo = widget.undoController;
     return [
-      for (final tool in tools) _buildToolButton(tool, anchored: anchored),
+      for (final id in ids.toSet())
+        if (anchored && undo != null && (id == 'undo' || id == 'redo'))
+          _buildPinnedHistoryButton(undo, redo: id == 'redo')
+        else if (byId[id] != null)
+          _buildToolButton(byId[id]!, anchored: anchored),
     ];
   }
+
+  Widget _buildPinnedHistoryButton(
+    UndoHistoryController undo, {
+    required bool redo,
+  }) => ValueListenableBuilder<UndoHistoryValue>(
+    valueListenable: undo,
+    builder: (context, value, _) {
+      final enabled = redo ? value.canRedo : value.canUndo;
+      return IconButton(
+        tooltip: redo ? S.current.toolbar_redo : S.current.toolbar_undo,
+        icon: Icon(redo ? AppIcons.redo : AppIcons.undo, size: 19),
+        style: composerToolButtonStyle(context),
+        onPressed: enabled ? (redo ? undo.redo : undo.undo) : null,
+      );
+    },
+  );
 
   Widget _buildToolButton(EditorTool tool, {bool anchored = true}) {
     final icon = tool.icon;
     final s = S.current;
+    final compact = !anchored;
     // 桌面端 tooltip 标注快捷键(如「粗体 (⌘B)」;移动端无物理键盘不标)
     final hint = PlatformUtils.isDesktop ? composerShortcutHint(tool.id) : null;
     final tooltip = '${tool.label(s)}${hint ?? ''}';
@@ -1203,7 +1263,7 @@ class MarkdownToolbarState extends State<MarkdownToolbar> {
       return SwipeDismissiblePopupMenuButton<String>(
         icon: IconTheme.merge(
           data: IconThemeData(
-            size: 16,
+            size: 17,
             color: theme.colorScheme.onSurfaceVariant,
           ),
           child: icon,
@@ -1214,13 +1274,14 @@ class MarkdownToolbarState extends State<MarkdownToolbar> {
             ? tool.onMenuSelected!(this, value)
             : _desktopAction(() => tool.onMenuSelected!(this, value)),
         padding: EdgeInsets.zero,
-        iconSize: 20,
-        style: IconButton.styleFrom(minimumSize: const Size(48, 48)),
+        iconSize: 19,
+        style: composerToolButtonStyle(context, compact: compact),
       );
     }
 
     return _ToolbarButton(
       icon: icon,
+      compact: compact,
       onPressed: () => anchored
           ? tool.action!(this)
           : _desktopAction(() => tool.action!(this)),
@@ -1228,19 +1289,24 @@ class MarkdownToolbarState extends State<MarkdownToolbar> {
     );
   }
 
-  Widget _buildEmojiButton(ThemeData theme) {
+  Widget _buildEmojiButton(ThemeData theme, {bool compact = false}) {
+    final showKeyboard = widget.isEmojiPanelVisible && widget.emojiPopover == null;
     final button = IconButton(
       icon: Icon(
-        widget.isEmojiPanelVisible && widget.emojiPopover == null
+        showKeyboard
             ? Symbols.keyboard_rounded
             : Symbols.sentiment_satisfied_rounded,
+        size: 20,
       ),
-      tooltip: S.current.emoji_tab,
+      tooltip: showKeyboard
+          ? S.current.topicDetail_quickReplyKeyboard
+          : S.current.emoji_tab,
       onPressed: widget.onToggleEmoji,
       isSelected: widget.isEmojiPanelVisible,
       style: composerToolButtonStyle(
         context,
         active: widget.isEmojiPanelVisible,
+        compact: compact,
       ),
     );
     final popover = widget.emojiPopover;
@@ -1263,7 +1329,7 @@ class MarkdownToolbarState extends State<MarkdownToolbar> {
     if (next != null) widget.controller.selection = next;
   }
 
-  Widget _contentActions() {
+  Widget _contentActions({bool desktop = false}) {
     final undo = widget.undoController!;
     return ContentActionsButton(
       provider: SourceContentActions(
@@ -1272,6 +1338,9 @@ class MarkdownToolbarState extends State<MarkdownToolbar> {
         focusNode: widget.focusNode ?? (_fallbackFocusNode ??= FocusNode()),
       ),
       listenable: Listenable.merge([undo, widget.controller]),
+      iconSize: desktop ? 19 : 17,
+      width: desktop ? 38 : 36,
+      height: desktop ? 38 : 30,
     );
   }
 
@@ -1328,9 +1397,10 @@ class MarkdownToolbarState extends State<MarkdownToolbar> {
       return ComposerDesktopWorkbench(
         anchor: widget.toolsAnchor,
         onExpandTools: widget.onToggleTools,
-        emoji: _buildEmojiButton(theme),
+        onResetPinned: widget.onResetPinned,
+        emoji: _buildEmojiButton(theme, compact: true),
         tools: _buildToolButtons(anchored: false),
-        contentActions: undo == null ? null : _contentActions(),
+        contentActions: undo == null ? null : _contentActions(desktop: true),
         history: [
           if (undo != null)
             for (final redo in [false, true])
@@ -1339,7 +1409,7 @@ class MarkdownToolbarState extends State<MarkdownToolbar> {
                 builder: (context, value, _) => IconButton(
                   tooltip:
                       '${redo ? S.current.toolbar_redo : S.current.toolbar_undo}${composerShortcutHint(redo ? 'redo' : 'undo') ?? ''}',
-                  icon: Icon(redo ? AppIcons.redo : AppIcons.undo, size: 20),
+                  icon: Icon(redo ? AppIcons.redo : AppIcons.undo, size: 19),
                   onPressed: (redo ? value.canRedo : value.canUndo)
                       ? () => _desktopAction(redo ? undo.redo : undo.undo)
                       : null,
@@ -1383,13 +1453,16 @@ class MarkdownToolbarState extends State<MarkdownToolbar> {
       tools: Row(
         children: [
           _buildEmojiButton(theme),
-          const SizedBox(width: 3),
+          ComposerToolbarDivider(anchor: widget.toolsAnchor),
           Expanded(
             child: ComposerCompactTools(
               anchor: widget.toolsAnchor,
+              onSearch: widget.onQuickSearch,
+              onResetPinned: widget.onResetPinned,
               child: FadingEdgeScrollView(
                 fadeLeft: true,
                 fadeRight: true,
+                fadePixels: 14,
                 child: SingleChildScrollView(
                   scrollDirection: Axis.horizontal,
                   child: Row(children: _buildToolButtons()),
@@ -1397,7 +1470,10 @@ class MarkdownToolbarState extends State<MarkdownToolbar> {
               ),
             ),
           ),
-          if (widget.onToggleTools != null) _buildToolsButton(theme),
+          if (widget.onToggleTools != null) ...[
+            ComposerToolbarDivider(anchor: widget.toolsAnchor),
+            _buildToolsButton(theme),
+          ],
         ],
       ),
     );
@@ -1408,13 +1484,19 @@ class _ToolbarButton extends StatelessWidget {
   final Widget icon;
   final VoidCallback? onPressed;
   final String? tooltip;
+  final bool compact;
 
-  const _ToolbarButton({required this.icon, this.onPressed, this.tooltip});
+  const _ToolbarButton({
+    required this.icon,
+    this.onPressed,
+    this.tooltip,
+    this.compact = false,
+  });
 
   @override
   Widget build(BuildContext context) {
     final child = IconTheme.merge(
-      data: const IconThemeData(size: 16),
+      data: const IconThemeData(size: 17),
       child: icon,
     );
 
@@ -1423,7 +1505,7 @@ class _ToolbarButton extends StatelessWidget {
       icon: child,
       onPressed: onPressed,
       tooltip: tooltip,
-      style: composerToolButtonStyle(context),
+      style: composerToolButtonStyle(context, compact: compact),
     );
   }
 }

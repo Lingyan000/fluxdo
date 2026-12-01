@@ -17,7 +17,8 @@ class BrowserPageRoute<T> extends InteractionPageRoute<T> {
     this.session,
     String name = browserPageRouteName,
   }) : super(settings: RouteSettings(name: name), allowSnapshotting: false) {
-    useSnapshotMotion = !fromDock || session?.preview != null;
+    useSnapshotMotion =
+        !fromDock || session?.preview != null || session?.isStartPage == true;
     _restoringFromDock = fromDock;
   }
 

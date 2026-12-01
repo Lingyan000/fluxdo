@@ -31,13 +31,15 @@ class VpnAutoToggleCard extends StatelessWidget {
 
         return SegmentedCardGroup(
           children: [
-            SwitchListTile(
+            M3eSwitchListTile(
               title: Text(context.l10n.vpnToggle_title),
               subtitle: Text(context.l10n.vpnToggle_subtitle),
               secondary: Icon(
                 Symbols.swap_horiz_rounded,
                 fill: enabled ? 1 : 0,
-                color: enabled ? context.emphasis.selected : null,
+                color: enabled
+                    ? context.emphasis.selected
+                    : theme.colorScheme.onSurfaceVariant,
               ),
               value: enabled,
               onChanged: (value) => service.setEnabled(value),

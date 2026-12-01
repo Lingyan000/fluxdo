@@ -1,5 +1,6 @@
 import 'package:material_ui/material_ui.dart';
 import 'package:app_icons/app_icons.dart';
+import 'package:common_ui/common_ui.dart';
 
 import '../../../l10n/s.dart';
 import '../../../services/network/doh/network_settings_service.dart';
@@ -76,7 +77,7 @@ class _HttpProxyCardInner extends StatelessWidget {
               ? theme.colorScheme.tertiaryContainer.withValues(alpha: 0.3)
               : null,
           children: [
-            SwitchListTile(
+            M3eSwitchListTile(
               title: Text(context.l10n.httpProxy_title),
               subtitle: Text(
                 vpnLocked
@@ -88,12 +89,10 @@ class _HttpProxyCardInner extends StatelessWidget {
                         : context.l10n.httpProxy_disabledDesc,
               ),
               secondary: Icon(
-                (vpnLocked ? isSuppressedByVpn : proxySettings.enabled)
-                    ? Symbols.vpn_key_rounded
-                    : Symbols.vpn_key_rounded,
+                Symbols.vpn_key_rounded,
                 color: (vpnLocked ? isSuppressedByVpn : proxySettings.enabled)
-                    ? theme.colorScheme.tertiary
-                    : null,
+                    ? context.emphasis.selected
+                    : theme.colorScheme.onSurfaceVariant,
               ),
               // VPN 接管期间：开关照常可拨，但操作的是"VPN 断开后是否启用"的意图标记，
               // 不立即生效（功能仍由自动切换接管）。
@@ -275,14 +274,16 @@ class _HttpProxyCardInner extends StatelessWidget {
                 child: Column(
                   mainAxisSize: MainAxisSize.min,
                   children: [
-                    DropdownButtonFormField<UpstreamProxyProtocol>(
+                    AppDropdownFormField<UpstreamProxyProtocol>(
                       initialValue: selectedProtocol,
-                      decoration: InputDecoration(labelText: dialogContext.l10n.httpProxy_protocol),
+                      decoration: InputDecoration(
+                        labelText: dialogContext.l10n.httpProxy_protocol,
+                      ),
                       items: UpstreamProxyProtocol.values
                           .map(
-                            (item) => DropdownMenuItem<UpstreamProxyProtocol>(
+                            (item) => AppDropdownItem<UpstreamProxyProtocol>(
                               value: item,
-                              child: Text(item.displayName),
+                              label: item.displayName,
                             ),
                           )
                           .toList(),
@@ -354,14 +355,16 @@ class _HttpProxyCardInner extends StatelessWidget {
                     ),
                     const SizedBox(height: 12),
                     if (isShadowsocks) ...[
-                      DropdownButtonFormField<String>(
+                      AppDropdownFormField<String>(
                         initialValue: selectedCipher,
-                        decoration: InputDecoration(labelText: dialogContext.l10n.httpProxy_cipher),
+                        decoration: InputDecoration(
+                          labelText: dialogContext.l10n.httpProxy_cipher,
+                        ),
                         items: ProxySettingsService.supportedShadowsocksCiphers
                             .map(
-                              (item) => DropdownMenuItem<String>(
+                              (item) => AppDropdownItem<String>(
                                 value: item,
-                                child: Text(item),
+                                label: item,
                               ),
                             )
                             .toList(),
@@ -387,18 +390,17 @@ class _HttpProxyCardInner extends StatelessWidget {
                         obscureText: true,
                       ),
                     ] else ...[
-                      Row(
-                        children: [
-                          Checkbox(
-                            value: requireAuth,
-                            onChanged: (value) {
-                              setState(() {
-                                requireAuth = value ?? false;
-                              });
-                            },
-                          ),
-                          Text(dialogContext.l10n.httpProxy_requireAuth),
-                        ],
+                      CheckboxListTile(
+                        value: requireAuth,
+                        onChanged: (value) {
+                          setState(() {
+                            requireAuth = value ?? false;
+                          });
+                        },
+                        title: Text(dialogContext.l10n.httpProxy_requireAuth),
+                        dense: true,
+                        contentPadding: EdgeInsets.zero,
+                        controlAffinity: ListTileControlAffinity.leading,
                       ),
                       if (requireAuth) ...[
                         const SizedBox(height: 8),

@@ -1,5 +1,6 @@
 import 'log/log_policy.dart';
 import 'request_cancellation.dart';
+import 'svg_image_cookies.dart';
 import 'download_request_queue.dart';
 export 'download_request_queue.dart' show DownloadPriority;
 
@@ -32,7 +33,7 @@ class HttpStatusException extends http.ClientException {
 
 /// 包装 Dio 的 http.BaseClient 实现,给 flutter_cache_manager / image 下载用。
 ///
-/// **双 dio 策略**(按 request URL host 选)
+/// 普通图片按 request URL host 分流，SVG 额外读取目标站点的浏览器会话。
 /// - **主域** (`linux.do` 及其子域):用 `_mainDomainDio`,带 cookie。
 ///   原因:`/uploads/secure-uploads/*` 私密图、user_avatar 在某些配置下需要
 ///   session cookie 才能访问。关掉 cookie 会让这些图 403。
@@ -42,11 +43,23 @@ class HttpStatusException extends http.ClientException {
 ///   **完全不带 cookie**。CDN 根本不读 cookie header,带过去也无效;反而每张
 ///   图都触发 cookie jar 磁盘读写,30 张同屏 = 60 次磁盘 IO + cookie jar 锁
 ///   争用,这是"PNG 等半天"的根因。
+/// - **SVG**：通过独立的懒加载客户端携带符合 URL 和跨站规则的 Cookie，
+///   不扩展普通图片的 Cookie 查询范围。
 class DioHttpClient extends http.BaseClient {
   static DioHttpClient? _instance;
 
   final dio.Dio _mainDomainDio;
   final dio.Dio _cdnDio;
+  dio.Dio? _svgDioInstance;
+
+  dio.Dio get _svgDio => _svgDioInstance ??= DiscourseDio.create(
+    defaultHeaders: _imageHeaders,
+    maxConcurrent: null,
+    enableCookies: false,
+    enableCfChallenge: false,
+    enableRetry: false,
+    enableNetworkLog: false,
+  )..interceptors.insert(0, SvgImageCookieInterceptor());
 
   factory DioHttpClient() {
     _instance ??= DioHttpClient._internal();
@@ -54,7 +67,12 @@ class DioHttpClient extends http.BaseClient {
   }
 
   @visibleForTesting
-  DioHttpClient.withClients(this._mainDomainDio, this._cdnDio);
+  DioHttpClient.withClients(this._mainDomainDio, this._cdnDio) {
+    _svgDioInstance = _cdnDio;
+    if (!_cdnDio.interceptors.any((i) => i is SvgImageCookieInterceptor)) {
+      _cdnDio.interceptors.insert(0, SvgImageCookieInterceptor());
+    }
+  }
 
   DioHttpClient._internal()
     : _mainDomainDio = DiscourseDio.create(
@@ -82,7 +100,7 @@ class DioHttpClient extends http.BaseClient {
   /// 头像与 emoji 共享 12 槽小图池；静态头像最多 6 个、可能的动图
   /// 头像最多 2 个，组间公平轮转，避免大动图阻塞静态头像。
   /// 没有头像时 emoji 仍可使用原有 12 槽，不因固定分配而降低吞吐。
-  /// 正文/原图等 6 槽、贴纸原文件 3 槽各自独立，总上限仍为 21。
+  /// 正文/原图等 6 槽、贴纸原文件 3 槽、贴纸缩略图 12 槽各自独立，总上限 33。
   /// 槽位覆盖响应体消费及写盘背压，不随域名数量扩容；任务数约束
   /// 不等同于字节预算或进程总内存上限，动图头像也受头像组上限约束。
   static final DownloadRequestQueue _smallSemaphore = DownloadRequestQueue(
@@ -98,6 +116,12 @@ class DioHttpClient extends http.BaseClient {
     reservedHighSlots: 1,
   );
 
+  /// 贴纸缩略图源（缩放代理 / Range 首帧）：响应只有几 KB，耗时主要在
+  /// 服务端处理（冷请求约 0.9s/张），吞吐受并发数限制。实测 60 张冷请求
+  /// 6 槽 13.6s、12 槽约 6s；预留 2 槽给前台(预览页、面板可见格子)。
+  static final DownloadRequestQueue _stickerThumbSemaphore =
+      DownloadRequestQueue(12, reservedHighSlots: 2);
+
   /// [send](http.BaseClient 接口,现无常驻调用方)沿用内容通道。
   static DownloadRequestQueue get _downloadSemaphore => _contentSemaphore;
 
@@ -108,6 +132,7 @@ class DioHttpClient extends http.BaseClient {
         DownloadChannel.avatarAnimation => _smallSemaphore,
         DownloadChannel.content => _contentSemaphore,
         DownloadChannel.sticker => _stickerSemaphore,
+        DownloadChannel.stickerThumb => _stickerThumbSemaphore,
       };
 
   /// 把仍在 [channel] 等待队列中的 [url] 提到高优先级(滚入视野)。
@@ -234,6 +259,10 @@ class DioHttpClient extends http.BaseClient {
   ///
   /// 非 200 抛 [http.ClientException];[onProgress] 的 total 在响应无
   /// content-length(或 gzip)时为 null。
+  ///
+  /// [headers] 带 `Range` 时 206 也算成功;[onHead] 在读 body 前拿到状态码
+  /// 与响应头(Range 调用方据此读 `content-range`,判断服务端是否忽略了 Range)。
+  /// [acceptNotModified] 仅供持有旧响应的调用方校验缓存，304 返回空字节。
   Future<Uint8List> fetchBytes(
     Uri url, {
     DownloadChannel channel = DownloadChannel.content,
@@ -242,6 +271,10 @@ class DioHttpClient extends http.BaseClient {
     Future<void> Function(Uint8List bytes)? onBytesReady,
     dio.CancelToken? cancellation,
     Duration callTimeout = const Duration(minutes: 2),
+    Map<String, String>? headers,
+    void Function(int statusCode, dio.Headers headers)? onHead,
+    bool acceptNotModified = false,
+    SvgImageCookieSnapshot? svgCookies,
   }) async {
     try {
       return await DeadlineDio.withDeadline(
@@ -255,6 +288,10 @@ class DioHttpClient extends http.BaseClient {
           onBytesReady: onBytesReady,
           cancellation: request.cancelToken,
           requestExtra: request.extra,
+          headers: headers,
+          onHead: onHead,
+          acceptNotModified: acceptNotModified,
+          svgCookies: svgCookies,
         ),
       );
     } on dio.DioException catch (error) {
@@ -270,7 +307,13 @@ class DioHttpClient extends http.BaseClient {
     required Future<void> Function(Uint8List bytes)? onBytesReady,
     required dio.CancelToken? cancellation,
     required Map<String, dynamic> requestExtra,
+    Map<String, String>? headers,
+    void Function(int statusCode, dio.Headers headers)? onHead,
+    required bool acceptNotModified,
+    SvgImageCookieSnapshot? svgCookies,
   }) async {
+    final isRange =
+        headers?.keys.any((key) => key.toLowerCase() == 'range') ?? false;
     final elapsed = Stopwatch()..start();
     final semaphore = _semaphoreOf(channel);
     final group = switch (channel) {
@@ -306,21 +349,28 @@ class DioHttpClient extends http.BaseClient {
       cancelToken.throwIfCancellationRequested();
       final isMainDomain = _isMainDomain(url);
       final extra = diagnosticExtra;
-      if (isMainDomain) {
+      if (svgCookies != null) {
+        extra[SvgImageCookies.requestExtraKey] = true;
+        extra[SvgImageCookies.snapshotExtraKey] = svgCookies;
+      }
+      if (svgCookies == null && isMainDomain) {
         extra[WebViewHttpAdapter.resourceKindExtraKey] =
             WebViewHttpAdapter.resourceKindImage;
         extra[WebViewHttpAdapter.cookieModeExtraKey] =
             WebViewHttpAdapter.cookieModeReadOnly;
       }
-      final response = await _selectDio(url).get<dio.ResponseBody>(
-        url.toString(),
-        cancelToken: cancelToken,
-        options: dio.Options(
-          responseType: dio.ResponseType.stream,
-          extra: extra,
-          validateStatus: (status) => true,
-        ),
-      );
+      final response =
+          await (svgCookies == null ? _selectDio(url) : _svgDio)
+              .get<dio.ResponseBody>(
+                url.toString(),
+                cancelToken: cancelToken,
+                options: dio.Options(
+                  responseType: dio.ResponseType.stream,
+                  extra: extra,
+                  headers: headers,
+                  validateStatus: (status) => true,
+                ),
+              );
       diagnosticExtra.addAll(response.requestOptions.extra);
       headMs = elapsed.elapsedMilliseconds - queueMs;
       status = response.statusCode;
@@ -341,9 +391,12 @@ class DioHttpClient extends http.BaseClient {
             if (coreConnection.containsKey(key)) key: coreConnection[key],
         };
       }
-      if (response.statusCode != 200) {
+      if (response.statusCode != 200 &&
+          !(isRange && response.statusCode == 206) &&
+          !(acceptNotModified && response.statusCode == 304)) {
         throw HttpStatusException(response.statusCode, url);
       }
+      onHead?.call(response.statusCode!, response.headers);
       final contentLength = int.tryParse(
         response.headers.value('content-length') ?? '',
       );
@@ -428,4 +481,7 @@ enum DownloadChannel {
 
   /// 贴纸原文件 —— 面板预取型、单文件大,独立通道防挤占内容。
   sticker,
+
+  /// 贴纸缩略图源 —— 缩放代理与 Range 首帧,响应小、服务端耗时长。
+  stickerThumb,
 }

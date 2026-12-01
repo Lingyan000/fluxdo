@@ -318,14 +318,61 @@ class NotionSyncService {
         e.code == 'validation_error';
   }
 
-  /// 检查 database 是否已升级到新 schema(含 Post ID 字段)。
+  /// 检查 database 是否已升级到最新书签库 schema。
   Future<bool> isDatabaseUpToDate() {
-    return _client.hasProperty(config.databaseId!, 'Post ID');
+    return _client.hasBookmarkDatabaseSchema(config.databaseId!);
   }
 
-  /// 把老版本 database 升级到新 schema(自动加 Post ID 字段)。
+  /// 把老版本 database 升级到最新书签库 schema（增量补列，不破坏已有数据）。
   Future<void> upgradeDatabase() {
-    return _client.ensureNumberProperty(config.databaseId!, 'Post ID');
+    return _client.ensureBookmarkDatabaseSchema(config.databaseId!);
+  }
+
+  /// 复用 Markdown 渲染、短链替换、Emoji 与 BBCode 预处理，将帖子列表转为 Notion blocks。
+  Future<List<Map<String, dynamic>>> convertPostsToBlocks({
+    required TopicDetail detail,
+    required List<Post> posts,
+  }) async {
+    final markdown = await ExportUtils.renderMarkdown(
+      detail: detail,
+      posts: posts,
+    );
+    final resolved = _resolveUploadShortUrls(markdown, posts);
+    final withEmojis = resolved.emojis.fromShortcodes();
+    return markdownToNotionBlocks(_preprocessDiscourseBbcode(withEmojis));
+  }
+
+  /// 清理 page 下旧的正文块，再按 Notion 单次 ≤100 块限制分批写入新 blocks。
+  /// 不会归档/删除 page 本身，保证书签分类、标签、备注等属性完整保留。
+  /// [skipClearExisting] 为 true 时（如刚新建的空页面），跳过旧块查询与清理。
+  Future<void> replacePageContentBlocks({
+    required String pageId,
+    required List<Map<String, dynamic>> blocks,
+    bool skipClearExisting = false,
+    void Function(int current, int total)? onProgress,
+  }) async {
+    if (!skipClearExisting) {
+      final existingIds = await _client.listBlockChildIds(pageId);
+      for (var i = 0; i < existingIds.length; i++) {
+        if (i > 0) await Future<void>.delayed(_kRequestGap);
+        try {
+          await _client.deleteBlock(existingIds[i]);
+        } catch (e) {
+          debugPrint('[NotionSync] delete old block failed: $e');
+        }
+      }
+    }
+    if (blocks.isEmpty) return;
+    final batches = (blocks.length / _kChildrenPerRequest).ceil();
+    for (var i = 0; i < batches; i++) {
+      if (i > 0) await Future<void>.delayed(_kRequestGap);
+      final slice = blocks
+          .skip(i * _kChildrenPerRequest)
+          .take(_kChildrenPerRequest)
+          .toList();
+      onProgress?.call(i + 1, batches);
+      await _client.appendBlockChildren(pageId, slice);
+    }
   }
 
   /// 测试连接：拉一下 database meta。成功返回 database title,失败抛异常。

@@ -1,9 +1,11 @@
 import 'package:common_ui/common_ui.dart';
+
 import 'dart:io';
 
 import 'package:material_ui/material_ui.dart';
 import 'package:flutter/services.dart';
 import 'package:app_icons/app_icons.dart';
+import 'package:m3e_ui/m3e_ui.dart';
 import 'package:path_provider/path_provider.dart';
 import 'package:path/path.dart' as p;
 import 'package:pro_image_editor/pro_image_editor.dart';
@@ -11,8 +13,11 @@ import 'package:shared_preferences/shared_preferences.dart';
 
 import '../../services/toast_service.dart';
 import '../../utils/dialog_utils.dart';
+import '../common/app_bottom_sheet.dart';
+import '../media_player/live_photo.dart';
 import 'image_compression_strategy.dart';
-import 'image_editor_i18n_zh.dart';
+import 'app_image_editor.dart';
+import 'image_privacy_mask_page.dart';
 import '../../../../../l10n/s.dart';
 
 /// 回车 = 按当前设置直接上传(桌面端一键确认;移动端软键盘回车不经这条
@@ -58,15 +63,30 @@ class ImageUploadResult {
   /// 原始文件名
   final String originalName;
 
-  ImageUploadResult({required this.path, required this.originalName});
+  /// 选择静态上传、编辑或打码后为空，不携带原视频。
+  final String? motionPath;
+
+  ImageUploadResult({
+    required this.path,
+    required this.originalName,
+    this.motionPath,
+  });
 }
 
 /// 图片上传确认弹框
 class ImageUploadDialog extends StatefulWidget {
   final String imagePath;
   final String? imageName;
+  final String? motionPath;
+  final bool allowMotion;
 
-  const ImageUploadDialog({super.key, required this.imagePath, this.imageName});
+  const ImageUploadDialog({
+    super.key,
+    required this.imagePath,
+    this.imageName,
+    this.motionPath,
+    this.allowMotion = true,
+  });
 
   @override
   State<ImageUploadDialog> createState() => _ImageUploadDialogState();
@@ -81,6 +101,14 @@ class _ImageUploadDialogState extends State<ImageUploadDialog> {
   int? _originalSize;
   int? _estimatedSize;
   bool _isProcessing = false;
+  bool _uploadAsLive = true;
+
+  bool get _canUploadLive =>
+      widget.motionPath != null &&
+      widget.allowMotion &&
+      _currentImagePath == widget.imagePath;
+
+  bool get _hasMotion => _canUploadLive && _uploadAsLive;
 
   @override
   void initState() {
@@ -131,6 +159,42 @@ class _ImageUploadDialogState extends State<ImageUploadDialog> {
     return '${(bytes / (1024 * 1024)).toStringAsFixed(2)} MB';
   }
 
+  Future<void> _maskPrivacy() async {
+    if (!_compressionStrategy.canEdit) {
+      ToastService.showError(
+        S.current.imageUpload_editNotSupported(
+          _compressionStrategy.displayName,
+        ),
+      );
+      return;
+    }
+
+    final bytes = await File(_currentImagePath).readAsBytes();
+    if (!mounted) return;
+    final result = await showImagePrivacyMaskPage(
+      context,
+      bytes: bytes,
+      encodePng: _editorOutputFormat == OutputFormat.png,
+    );
+
+    if (result != null && mounted) {
+      final tempDir = await getTemporaryDirectory();
+      final maskedPath = p.join(
+        tempDir.path,
+        'masked_${DateTime.now().millisecondsSinceEpoch}.$_editorExtension',
+      );
+      await File(maskedPath).writeAsBytes(result);
+
+      setState(() {
+        _currentImagePath = maskedPath;
+        _compressionStrategy = ImageCompressionStrategyFactory.fromPath(
+          maskedPath,
+        );
+      });
+      await _loadImageInfo();
+    }
+  }
+
   Future<void> _editImage() async {
     if (!_compressionStrategy.canEdit) {
       ToastService.showError(
@@ -141,24 +205,12 @@ class _ImageUploadDialogState extends State<ImageUploadDialog> {
       return;
     }
 
-    final result = await Navigator.of(context).push<Uint8List>(
-      InteractionPageRoute(
-        builder: (context) => ProImageEditor.file(
-          File(_currentImagePath),
-          callbacks: ProImageEditorCallbacks(
-            onImageEditingComplete: (Uint8List bytes) async {
-              Navigator.of(context).pop(bytes);
-            },
-          ),
-          configs: ProImageEditorConfigs(
-            i18n: buildImageEditorI18nZh(),
-            imageGeneration: ImageGenerationConfigs(
-              outputFormat: _editorOutputFormat,
-              maxOutputSize: Size(1920, 1920),
-            ),
-          ),
-        ),
-      ),
+    final bytes = await File(_currentImagePath).readAsBytes();
+    if (!mounted) return;
+    final result = await showAppImageEditor(
+      context,
+      bytes: bytes,
+      outputFormat: _editorOutputFormat,
     );
 
     if (result != null && mounted) {
@@ -207,6 +259,7 @@ class _ImageUploadDialogState extends State<ImageUploadDialog> {
         ImageUploadResult(
           path: compressedPath,
           originalName: widget.imageName ?? p.basename(widget.imagePath),
+          motionPath: _hasMotion ? widget.motionPath : null,
         ),
       );
     } catch (e) {
@@ -223,160 +276,220 @@ class _ImageUploadDialogState extends State<ImageUploadDialog> {
     return _enterToSubmit(
       onSubmit: _isProcessing ? null : _submit,
       child: AlertDialog(
+        insetPadding: const EdgeInsets.symmetric(horizontal: 20, vertical: 24),
         title: Text(S.current.imageUpload_confirmTitle),
-        content: SingleChildScrollView(
-          child: Column(
-            mainAxisSize: MainAxisSize.min,
-            crossAxisAlignment: CrossAxisAlignment.stretch,
-            children: [
-              // 图片预览
-              Container(
-                height: 200,
-                decoration: ShapeDecoration(
-                  color: theme.colorScheme.surfaceContainerHighest,
-                  shape: RoundedSuperellipseBorder(
-                    borderRadius: context.shapes.borderRadius(8),
-                  ),
-                ),
-                clipBehavior: Clip.antiAlias,
-                child: Image.file(
-                  File(_currentImagePath),
-                  fit: BoxFit.contain,
-                  errorBuilder: (context, error, stackTrace) {
-                    return Center(
-                      child: Icon(
-                        Symbols.broken_image_rounded,
-                        size: 48,
-                        color: theme.colorScheme.outline,
+        content: SizedBox(
+          width: 400,
+          child: SingleChildScrollView(
+            child: Column(
+              mainAxisSize: MainAxisSize.min,
+              crossAxisAlignment: CrossAxisAlignment.stretch,
+              children: [
+                // 图片预览
+                if (_canUploadLive)
+                  Center(
+                    child: LivePhoto.file(
+                      key: ValueKey(_currentImagePath),
+                      poster: _currentImagePath,
+                      motion: widget.motionPath!,
+                      maxHeight: 240,
+                      motionEnabled: _uploadAsLive,
+                    ),
+                  )
+                else
+                  Container(
+                    height: 200,
+                    decoration: ShapeDecoration(
+                      color: theme.colorScheme.surfaceContainerHighest,
+                      shape: RoundedSuperellipseBorder(
+                        borderRadius: context.shapes.borderRadius(8),
                       ),
-                    );
-                  },
-                ),
-              ),
-              const SizedBox(height: 16),
+                    ),
+                    clipBehavior: Clip.antiAlias,
+                    child: Image.file(
+                      File(_currentImagePath),
+                      fit: BoxFit.contain,
+                      errorBuilder: (context, error, stackTrace) {
+                        return Center(
+                          child: Icon(
+                            Symbols.broken_image_rounded,
+                            size: 48,
+                            color: theme.colorScheme.outline,
+                          ),
+                        );
+                      },
+                    ),
+                  ),
+                const SizedBox(height: 16),
 
-              if (!_compressionStrategy.supportsCompression)
-                Padding(
-                  padding: const EdgeInsets.only(bottom: 12),
-                  child: Text(
-                    S.current.imageUpload_keepOriginal(
-                      _compressionStrategy.displayName,
-                    ),
-                    style: theme.textTheme.bodySmall?.copyWith(
-                      color: theme.colorScheme.outline,
-                    ),
+                if (_canUploadLive)
+                  M3eSwitchListTile(
+                    value: _uploadAsLive,
+                    onChanged: _isProcessing
+                        ? null
+                        : (value) => setState(() => _uploadAsLive = value),
+                    contentPadding: EdgeInsets.zero,
+                    title: Text(context.l10n.livePhoto_uploadAsLive),
                   ),
-                ),
 
-              // 压缩质量滑块
-              Row(
-                children: [
-                  Text(
-                    S.current.imageUpload_compressionQuality,
-                    style: theme.textTheme.bodyMedium,
-                  ),
-                  Expanded(
-                    child: Slider(
-                      value: _quality.toDouble(),
-                      min: 10,
-                      max: 100,
-                      divisions: 18,
-                      label: '$_quality%',
-                      onChangeEnd:
-                          _isProcessing ||
-                              !_compressionStrategy.supportsCompression
-                          ? null
-                          : (value) => _saveQualityPreference(value.round()),
-                      onChanged:
-                          _isProcessing ||
-                              !_compressionStrategy.supportsCompression
-                          ? null
-                          : (value) {
-                              final nextQuality = value.round();
-                              setState(() {
-                                _quality = nextQuality;
-                                if (_originalSize != null) {
-                                  _estimatedSize = _compressionStrategy
-                                      .estimateCompressedSize(
-                                        _originalSize!,
-                                        nextQuality,
-                                      );
-                                }
-                              });
-                            },
-                    ),
-                  ),
-                  SizedBox(
-                    width: 48,
+                if (widget.motionPath != null && !_canUploadLive)
+                  Padding(
+                    padding: const EdgeInsets.only(bottom: 12),
                     child: Text(
-                      '$_quality%',
-                      style: theme.textTheme.bodyMedium?.copyWith(
-                        fontWeight: FontWeight.w600,
+                      !widget.allowMotion
+                          ? context.l10n.livePhoto_gridStill
+                          : context.l10n.livePhoto_editedStill,
+                      style: theme.textTheme.bodySmall,
+                    ),
+                  ),
+
+                if (!_compressionStrategy.supportsCompression)
+                  Padding(
+                    padding: const EdgeInsets.only(bottom: 12),
+                    child: Text(
+                      S.current.imageUpload_keepOriginal(
+                        _compressionStrategy.displayName,
+                      ),
+                      style: theme.textTheme.bodySmall?.copyWith(
+                        color: theme.colorScheme.outline,
                       ),
                     ),
                   ),
-                ],
-              ),
 
-              // 文件大小信息
-              if (_originalSize != null)
-                Padding(
-                  padding: const EdgeInsets.symmetric(vertical: 8),
-                  child: Row(
-                    children: [
-                      Icon(
-                        Symbols.photo_size_select_large_rounded,
-                        size: 16,
-                        color: theme.colorScheme.outline,
+                // 压缩质量滑块
+                Row(
+                  children: [
+                    Text(
+                      S.current.imageUpload_compressionQuality,
+                      style: theme.textTheme.bodyMedium,
+                    ),
+                    Expanded(
+                      child: Slider(
+                        value: _quality.toDouble(),
+                        min: 10,
+                        max: 100,
+                        divisions: 18,
+                        label: '$_quality%',
+                        onChangeEnd:
+                            _isProcessing ||
+                                !_compressionStrategy.supportsCompression
+                            ? null
+                            : (value) => _saveQualityPreference(value.round()),
+                        onChanged:
+                            _isProcessing ||
+                                !_compressionStrategy.supportsCompression
+                            ? null
+                            : (value) {
+                                final nextQuality = value.round();
+                                setState(() {
+                                  _quality = nextQuality;
+                                  if (_originalSize != null) {
+                                    _estimatedSize = _compressionStrategy
+                                        .estimateCompressedSize(
+                                          _originalSize!,
+                                          nextQuality,
+                                        );
+                                  }
+                                });
+                              },
                       ),
-                      const SizedBox(width: 8),
-                      Text(
-                        S.current.imageUpload_originalSize(
-                          _formatFileSize(_originalSize!),
-                        ),
-                        style: theme.textTheme.bodySmall?.copyWith(
-                          color: theme.colorScheme.outline,
+                    ),
+                    SizedBox(
+                      width: 48,
+                      child: Text(
+                        '$_quality%',
+                        style: theme.textTheme.bodyMedium?.copyWith(
+                          fontWeight: FontWeight.w600,
                         ),
                       ),
-                      if (_compressionStrategy.supportsCompression &&
-                          _quality < 100 &&
-                          _estimatedSize != null) ...[
-                        const SizedBox(width: 8),
+                    ),
+                  ],
+                ),
+
+                // 文件大小信息
+                if (_originalSize != null)
+                  Padding(
+                    padding: const EdgeInsets.symmetric(vertical: 8),
+                    child: Wrap(
+                      spacing: 8,
+                      runSpacing: 4,
+                      crossAxisAlignment: WrapCrossAlignment.center,
+                      children: [
                         Icon(
-                          Symbols.arrow_forward_rounded,
-                          size: 14,
+                          Symbols.photo_size_select_large_rounded,
+                          size: 16,
                           color: theme.colorScheme.outline,
                         ),
-                        const SizedBox(width: 8),
                         Text(
-                          S.current.imageUpload_estimatedSize(
-                            _formatFileSize(_estimatedSize!),
+                          S.current.imageUpload_originalSize(
+                            _formatFileSize(_originalSize!),
                           ),
                           style: theme.textTheme.bodySmall?.copyWith(
-                            color: theme.colorScheme.primary,
-                            fontWeight: FontWeight.w500,
+                            color: theme.colorScheme.outline,
                           ),
                         ),
+                        if (_compressionStrategy.supportsCompression &&
+                            _quality < 100 &&
+                            _estimatedSize != null) ...[
+                          Icon(
+                            Symbols.arrow_forward_rounded,
+                            size: 14,
+                            color: theme.colorScheme.outline,
+                          ),
+                          Text(
+                            S.current.imageUpload_estimatedSize(
+                              _formatFileSize(_estimatedSize!),
+                            ),
+                            style: theme.textTheme.bodySmall?.copyWith(
+                              color: theme.colorScheme.primary,
+                              fontWeight: FontWeight.w500,
+                            ),
+                          ),
+                        ],
                       ],
-                    ],
+                    ),
                   ),
-                ),
 
-              const SizedBox(height: 8),
+                const SizedBox(height: 8),
 
-              // 编辑图片按钮
-              OutlinedButton.icon(
-                onPressed: _isProcessing || !_compressionStrategy.canEdit
-                    ? null
-                    : _editImage,
-                icon: const Icon(Symbols.edit_rounded),
-                label: Text(
-                  _compressionStrategy.canEdit
-                      ? S.current.imageUpload_editImage
-                      : S.current.imageUpload_editNotSupportedLabel,
-                ),
-              ),
-            ],
+                // 隐私打码与编辑图片按钮
+                if (_compressionStrategy.canEdit)
+                  Row(
+                    children: [
+                      Expanded(
+                        child: FilledButton.tonalIcon(
+                          onPressed: _isProcessing ? null : _maskPrivacy,
+                          style: FilledButton.styleFrom(
+                            padding: const EdgeInsets.symmetric(horizontal: 12),
+                          ),
+                          icon: const Icon(
+                            Symbols.shield_lock_rounded,
+                            size: 18,
+                          ),
+                          label: Text(S.current.imageMask_entryButton),
+                        ),
+                      ),
+                      const SizedBox(width: 8),
+                      Expanded(
+                        child: OutlinedButton.icon(
+                          onPressed: _isProcessing ? null : _editImage,
+                          style: OutlinedButton.styleFrom(
+                            padding: const EdgeInsets.symmetric(horizontal: 12),
+                          ),
+                          icon: const Icon(Symbols.edit_rounded, size: 18),
+                          label: Text(S.current.imageUpload_editImage),
+                        ),
+                      ),
+                    ],
+                  )
+                else
+                  OutlinedButton.icon(
+                    onPressed: null,
+                    icon: const Icon(Symbols.edit_rounded),
+                    label: Text(S.current.imageUpload_editNotSupportedLabel),
+                  ),
+              ],
+            ),
           ),
         ),
         actions: [
@@ -405,21 +518,28 @@ Future<ImageUploadResult?> showImageUploadDialog(
   BuildContext context, {
   required String imagePath,
   String? imageName,
+  String? motionPath,
+  bool allowMotion = true,
 }) {
   return showAppDialog<ImageUploadResult>(
     context: context,
     barrierDismissible: false,
-    builder: (context) =>
-        ImageUploadDialog(imagePath: imagePath, imageName: imageName),
+    builder: (context) => ImageUploadDialog(
+      imagePath: imagePath,
+      imageName: imageName,
+      motionPath: motionPath,
+      allowMotion: allowMotion,
+    ),
   );
 }
 
 /// 多图上传确认弹框中的单张图片信息
 class _MultiImageItem {
-  final String path;
+  String path;
   final String name;
-  final ImageCompressionStrategy strategy;
+  ImageCompressionStrategy strategy;
   int? size;
+  bool masked = false;
 
   _MultiImageItem({
     required this.path,
@@ -525,6 +645,78 @@ class _MultiImageUploadDialogState extends State<MultiImageUploadDialog> {
     setState(() => _items.removeAt(index));
   }
 
+  Future<void> _showItemActions(int index) async {
+    if (_isProcessing) return;
+    final item = _items[index];
+    if (!item.strategy.canEdit) {
+      ToastService.showError(
+        S.current.imageUpload_editNotSupported(item.strategy.displayName),
+      );
+      return;
+    }
+    final action = await AppBottomSheet.show<String>(
+      context: context,
+      contentPadding: EdgeInsets.zero,
+      builder: (ctx) => Column(
+        mainAxisSize: MainAxisSize.min,
+        children: [
+          ListTile(
+            leading: const Icon(Symbols.shield_lock_rounded),
+            title: Text(S.current.imageMask_entryButton),
+            onTap: () => Navigator.pop(ctx, 'mask'),
+          ),
+          ListTile(
+            leading: const Icon(Symbols.edit_rounded),
+            title: Text(S.current.imageUpload_editImage),
+            onTap: () => Navigator.pop(ctx, 'edit'),
+          ),
+        ],
+      ),
+    );
+    if (!mounted || action == null) return;
+    if (action == 'mask') {
+      await _processItem(index, isMask: true);
+    } else if (action == 'edit') {
+      await _processItem(index, isMask: false);
+    }
+  }
+
+  Future<void> _processItem(int index, {required bool isMask}) async {
+    final item = _items[index];
+    final isPng = p.extension(item.path).toLowerCase() == '.png';
+    final bytes = await File(item.path).readAsBytes();
+    if (!mounted) return;
+    final Uint8List? result = isMask
+        ? await showImagePrivacyMaskPage(
+            context,
+            bytes: bytes,
+            encodePng: isPng,
+          )
+        : await showAppImageEditor(
+            context,
+            bytes: bytes,
+            outputFormat: isPng ? OutputFormat.png : OutputFormat.jpg,
+          );
+    if (result == null || !mounted) return;
+
+    final tempDir = await getTemporaryDirectory();
+    final ext = isPng ? 'png' : 'jpg';
+    final prefix = isMask ? 'masked' : 'edited';
+    final outPath = p.join(
+      tempDir.path,
+      '${prefix}_${DateTime.now().millisecondsSinceEpoch}_$index.$ext',
+    );
+    await File(outPath).writeAsBytes(result);
+    final newSize = await File(outPath).length();
+    if (!mounted) return;
+    setState(() {
+      item.path = outPath;
+      item.strategy = ImageCompressionStrategyFactory.fromPath(outPath);
+      item.size = newSize;
+      if (isMask) item.masked = true;
+    });
+  }
+
   Future<void> _submit() async {
     setState(() => _isProcessing = true);
 
@@ -581,28 +773,53 @@ class _MultiImageUploadDialogState extends State<MultiImageUploadDialog> {
                     return Stack(
                       fit: StackFit.expand,
                       children: [
-                        Container(
-                          decoration: ShapeDecoration(
-                            color: theme.colorScheme.surfaceContainerHighest,
-                            shape: RoundedSuperellipseBorder(
-                              borderRadius: context.shapes.borderRadius(8),
+                        GestureDetector(
+                          onTap: _isProcessing
+                              ? null
+                              : () => _showItemActions(index),
+                          child: Container(
+                            decoration: ShapeDecoration(
+                              color: theme.colorScheme.surfaceContainerHighest,
+                              shape: RoundedSuperellipseBorder(
+                                borderRadius: context.shapes.borderRadius(8),
+                              ),
+                            ),
+                            clipBehavior: Clip.antiAlias,
+                            child: Image.file(
+                              File(item.path),
+                              fit: BoxFit.cover,
+                              errorBuilder: (context, error, stackTrace) {
+                                return Center(
+                                  child: Icon(
+                                    Symbols.broken_image_rounded,
+                                    size: 24,
+                                    color: theme.colorScheme.outline,
+                                  ),
+                                );
+                              },
                             ),
                           ),
-                          clipBehavior: Clip.antiAlias,
-                          child: Image.file(
-                            File(item.path),
-                            fit: BoxFit.cover,
-                            errorBuilder: (context, error, stackTrace) {
-                              return Center(
-                                child: Icon(
-                                  Symbols.broken_image_rounded,
-                                  size: 24,
-                                  color: theme.colorScheme.outline,
-                                ),
-                              );
-                            },
-                          ),
                         ),
+                        // 已打码角标
+                        if (item.masked)
+                          Positioned(
+                            top: 2,
+                            left: 2,
+                            child: Container(
+                              padding: const EdgeInsets.all(3),
+                              decoration: ShapeDecoration(
+                                color: theme.colorScheme.primary,
+                                shape: RoundedSuperellipseBorder(
+                                  borderRadius: context.shapes.borderRadius(8),
+                                ),
+                              ),
+                              child: Icon(
+                                Symbols.shield_lock_rounded,
+                                size: 12,
+                                color: theme.colorScheme.onPrimary,
+                              ),
+                            ),
+                          ),
                         // 删除按钮
                         Positioned(
                           top: 2,
@@ -656,7 +873,14 @@ class _MultiImageUploadDialogState extends State<MultiImageUploadDialog> {
                     );
                   },
                 ),
-                const SizedBox(height: 16),
+                const SizedBox(height: 8),
+                Text(
+                  S.current.imageMask_multiTapHint,
+                  style: theme.textTheme.bodySmall?.copyWith(
+                    color: theme.colorScheme.onSurfaceVariant,
+                  ),
+                ),
+                const SizedBox(height: 12),
 
                 // 压缩质量滑块
                 Row(

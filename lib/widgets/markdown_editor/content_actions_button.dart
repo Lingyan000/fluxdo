@@ -53,7 +53,9 @@ class ContentActionsButton extends StatelessWidget {
     super.key,
     required this.provider,
     required this.listenable,
-    this.iconSize = 20,
+    this.iconSize = 18,
+    this.width = 36,
+    this.height = 30,
   });
 
   final ContentActionsProvider provider;
@@ -62,6 +64,8 @@ class ContentActionsButton extends StatelessWidget {
   final Listenable listenable;
 
   final double iconSize;
+  final double width;
+  final double height;
 
   @override
   Widget build(BuildContext context) {
@@ -77,8 +81,8 @@ class ContentActionsButton extends StatelessWidget {
           child: Tooltip(
             message: S.current.toolbar_contentActions,
             child: SizedBox(
-              width: 48,
-              height: 48,
+              width: width,
+              height: height,
               child: Center(
                 child: AppIcon(
                   AppIcons.contentActions,
@@ -233,9 +237,16 @@ class _ContentActionsGridEntryState extends State<_ContentActionsGridEntry> {
                                       'composer-content-action-${row * 3 + col}',
                                     ),
                                     onPressed: items[row * 3 + col].enabled
-                                        ? () =>
-                                              Navigator.of(context)
-                                                  .pop(row * 3 + col)
+                                        ? () {
+                                            final index = row * 3 + col;
+                                            // 撤销与恢复保持操作板常开，方便连续多步回退或重做，
+                                            // 按钮可用态由外层 ListenableBuilder 实时更新。
+                                            if (index == 0 || index == 1) {
+                                              items[index].onSelected();
+                                            } else {
+                                              Navigator.of(context).pop(index);
+                                            }
+                                          }
                                         : null,
                                     style: TextButton.styleFrom(
                                       foregroundColor: colors.onSurface,

@@ -4,12 +4,9 @@ import 'package:app_icons/app_icons.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 
 import '../l10n/s.dart';
-import '../services/auth_session.dart';
-import '../services/cf_challenge_service.dart';
+import '../services/browser_trust_coordinator.dart';
 import '../services/credential_store_service.dart';
 import '../services/discourse/discourse_service.dart';
-import '../services/network/cookie/boundary_sync_service.dart';
-import '../services/network/cookie/cookie_jar_service.dart';
 import '../services/toast_service.dart';
 import '../services/user_api_key_login_flow.dart';
 import '../utils/blur_config.dart';
@@ -53,6 +50,9 @@ class _LoginPageState extends State<LoginPage> with TickerProviderStateMixin {
   String? _savedPassword;
   bool _credentialsLoaded = false;
   bool _browserAuthLaunching = false;
+  bool _passwordSubmitting = false;
+  LoginSubmissionPhase? _submissionPhase;
+  final _webLogin = GlobalKey<WebViewLoginHostState>();
 
   late final AnimationController _entryController;
   final List<Animation<double>> _fade = [];
@@ -63,6 +63,11 @@ class _LoginPageState extends State<LoginPage> with TickerProviderStateMixin {
     super.initState();
     _setupEntryAnimations();
     _loadSavedCredentials();
+    // 登出时会停止静默续期；进入登录页后若已有 sitekey，恢复 Turnstile 预热，
+    // 让用户在填写凭据与人机验证期间提前准备好 cf_clearance。
+    BrowserTrustCoordinator.instance.startClearanceRefresh(
+      reason: 'login_page_open',
+    );
   }
 
   /// staggered 入场动画 (对齐 onboarding 的节奏)
@@ -144,54 +149,36 @@ class _LoginPageState extends State<LoginPage> with TickerProviderStateMixin {
     }
   }
 
-  /// 确保 jar 里有 cf_clearance。没有 → 弹 fluxdo 现有的 CF 手动验证页让用户
-  /// 人机交互拿 cookie, 然后**显式 sync** 从 WebView cookie store 到 dart jar
-  /// (这步 [CfChallengeService.showManualVerify] 本身不做, sync 一般是
-  /// [CfChallengeInterceptor._syncCookiesOnce] 触发, 我们直接调 showManualVerify
-  /// 不经过 interceptor, 所以要手动 sync, 不然 jar 还是空)。
-  Future<bool> _ensureCfClearance() async {
-    final jar = CookieJarService();
-    var clearance = await jar.getCfClearance();
-    if (clearance != null && clearance.isNotEmpty) return true;
-    if (!mounted) return false;
-
-    final requestGeneration = AuthSession().generation;
-    final ok = await CfChallengeService().showManualVerify(context, true);
-    if (ok != true) return false;
-
-    // 等 1.5s 让 WV 网络栈把 Set-Cookie 写完, 然后同步 CF/验证码相关 cookie。
-    // 这里明确排除 Discourse session cookie，登录成功收口流程会单独同步它们。
-    await Future<void>.delayed(const Duration(milliseconds: 1500));
-    for (var i = 0; i < 3; i++) {
-      await BoundarySyncService.instance.syncFromWebView(
-        cookieNames: null,
-        excludeCookieNames: CookieJarService.authCookieNames,
-        requestGeneration: requestGeneration,
-      );
-      clearance = await jar.getCfClearance();
-      if (clearance != null && clearance.isNotEmpty) return true;
-      await Future<void>.delayed(const Duration(milliseconds: 500));
-    }
-    return false;
-  }
-
   /// 表单提交回调。返 true 表示走完成功路径并已 pop, false 留在表单。
   Future<bool> _handleSubmit({
     required String identifier,
     required String password,
     required bool rememberCredentials,
   }) async {
-    final service = DiscourseService();
-
-    // Step 0: jar 必须有 cf_clearance, 否则 native dio 任何请求都被 CF 当 bot
-    // 直接 403 (TLS 指纹不对). 没有就弹 CF 手动验证页让用户人机过一次。
-    if (!await _ensureCfClearance()) {
+    if (_passwordSubmitting) return false;
+    setState(() => _passwordSubmitting = true);
+    try {
+      return await _loginWithPassword(
+        identifier,
+        password,
+        rememberCredentials,
+      );
+    } finally {
       if (mounted) {
-        ToastService.showError(context.l10n.login_cfIncomplete);
+        setState(() {
+          _passwordSubmitting = false;
+          _submissionPhase = null;
+        });
       }
-      return false;
     }
-    if (!mounted) return false;
+  }
+
+  Future<bool> _loginWithPassword(
+    String identifier,
+    String password,
+    bool rememberCredentials,
+  ) async {
+    final service = DiscourseService();
 
     // hcaptcha endpoint: 从 SharedPreferences 拿 (站长改 mount 时填到设置里);
     // 没配就让 dialog 用内置 fallback 列表 (/captcha/hcaptcha/create.json →
@@ -199,18 +186,22 @@ class _LoginPageState extends State<LoginPage> with TickerProviderStateMixin {
     // riverpod, LoginPage 是普通 StatefulWidget)。
     final prefs = await SharedPreferences.getInstance();
     final hcaptchaEndpoint = prefs.getString('pref_hcaptcha_create_endpoint');
-    if (!mounted) return false;
+    if (!mounted || ModalRoute.of(context)?.isActive == false) return false;
 
     // Step 1-3: WebView 内 JS 全流程登录 (csrf → hcaptcha/create → session)。
-    // 三个请求都由 WebView 内核发出, TLS/JA3 指纹与 CF 签发 cf_clearance 时一致,
-    // 避开 dio 与 WebView 指纹不一致导致的 403 (BAD CSRF)。
-    // 2FA 通过 onNeedSecondFactor 回调弹 TOTP, 由 dialog 内同一 WebView 重试。
-    final result = await showWebViewLoginDialog(
-      context,
+    // 不在请求前强求 cf_clearance（源站无盾放行时 /challenge 返回 404 且不签发
+    // clearance，强求会死锁）；若登录请求真实命中 CF 挑战，由 WebViewLoginHost 内部
+    // 识别响应特征后按需拉起验证并重试。
+    final result = await _webLogin.currentState!.show(
       siteKey: _kLinuxDoHcaptchaSiteKey,
       identifier: identifier,
       password: password,
       hcaptchaCreateEndpoint: hcaptchaEndpoint,
+      onProgress: (phase) {
+        if (mounted && _submissionPhase != phase) {
+          setState(() => _submissionPhase = phase);
+        }
+      },
       onNeedSecondFactor: (need) => showTwoFactorDialog(
         context,
         hint: need.totpEnabled
@@ -219,8 +210,8 @@ class _LoginPageState extends State<LoginPage> with TickerProviderStateMixin {
         onUseBackupCode: () => _loginWithWebView(),
       ),
     );
-    if (!mounted) return false;
-    if (result == null || result.status == WebViewLoginStatus.canceled) {
+    if (!mounted || ModalRoute.of(context)?.isActive == false) return false;
+    if (result.status == WebViewLoginStatus.canceled) {
       return false;
     }
 
@@ -236,7 +227,7 @@ class _LoginPageState extends State<LoginPage> with TickerProviderStateMixin {
           debugPrint('[LoginPage] 保存账号失败,不影响登录: $e');
         }
       }
-      if (!mounted) return true;
+      if (!mounted || ModalRoute.of(context)?.isCurrent == false) return true;
       ToastService.showSuccess(S.current.webviewLogin_loginSuccess);
       Navigator.of(context).pop(true);
       return true;
@@ -299,6 +290,12 @@ class _LoginPageState extends State<LoginPage> with TickerProviderStateMixin {
       body: Stack(
         children: [
           const AmbientBackground(),
+          PopScope<Object?>(
+            onPopInvokedWithResult: (didPop, _) {
+              if (didPop) _webLogin.currentState?.cancel();
+            },
+            child: WebViewLoginHost(key: _webLogin),
+          ),
           SafeArea(
             child: Stack(
               children: [
@@ -325,7 +322,9 @@ class _LoginPageState extends State<LoginPage> with TickerProviderStateMixin {
                       AmbientIconButton(
                         icon: Symbols.delete_rounded,
                         tooltip: context.l10n.login_clearSavedCredentials,
-                        onPressed: _clearSavedCredentials,
+                        onPressed: _passwordSubmitting
+                            ? null
+                            : _clearSavedCredentials,
                       ),
                     ),
                   ),
@@ -440,6 +439,13 @@ class _LoginPageState extends State<LoginPage> with TickerProviderStateMixin {
                   )
                 : LoginForm(
                     onSubmit: _handleSubmit,
+                    progressLabel: switch (_submissionPhase) {
+                      LoginSubmissionPhase.verifying =>
+                        context.l10n.login_confirmingVerification,
+                      LoginSubmissionPhase.signingIn =>
+                        context.l10n.login_captchaSubmitting,
+                      null => null,
+                    },
                     onForgotPassword: () =>
                         _loginWithWebView('https://linux.do/password-reset'),
                     savedUsername: _savedUsername,
@@ -460,7 +466,7 @@ class _LoginPageState extends State<LoginPage> with TickerProviderStateMixin {
         _DividerWithLabel(label: context.l10n.login_or),
         const SizedBox(height: 16),
         OutlinedButton.icon(
-          onPressed: _loginWithQrScan,
+          onPressed: _passwordSubmitting ? null : _loginWithQrScan,
           icon: const Icon(Symbols.qr_code_scanner_rounded, size: 20),
           label: Text(context.l10n.login_scanToLogin),
           style: OutlinedButton.styleFrom(
@@ -475,7 +481,9 @@ class _LoginPageState extends State<LoginPage> with TickerProviderStateMixin {
         ),
         const SizedBox(height: 10),
         OutlinedButton.icon(
-          onPressed: _browserAuthLaunching ? null : _loginWithBrowserAuth,
+          onPressed: _browserAuthLaunching || _passwordSubmitting
+              ? null
+              : _loginWithBrowserAuth,
           icon: _browserAuthLaunching
               ? const SizedBox(
                   width: 20,
@@ -496,7 +504,7 @@ class _LoginPageState extends State<LoginPage> with TickerProviderStateMixin {
         ),
         const SizedBox(height: 10),
         OutlinedButton.icon(
-          onPressed: () => _loginWithWebView(),
+          onPressed: _passwordSubmitting ? null : () => _loginWithWebView(),
           icon: const Icon(Symbols.open_in_browser_rounded, size: 20),
           label: Text(context.l10n.login_otherMethods),
           style: OutlinedButton.styleFrom(

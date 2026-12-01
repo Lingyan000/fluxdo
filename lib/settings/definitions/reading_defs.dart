@@ -223,12 +223,7 @@ List<SettingsGroup> buildReadingGroups(BuildContext context) {
             );
             return ListTile(
               enabled: enabled,
-              leading: Icon(
-                Symbols.swap_horiz_rounded,
-                color: enabled
-                    ? Theme.of(context).colorScheme.primary
-                    : Theme.of(context).disabledColor,
-              ),
+              leading: const Icon(Symbols.swap_horiz_rounded),
               title: Text(context.l10n.progressGesture_dragToLocate),
               subtitle: Text(context.l10n.progressGesture_dragToLocateDesc),
             );
@@ -247,12 +242,7 @@ List<SettingsGroup> buildReadingGroups(BuildContext context) {
             final meta = progressGestureActionMeta(context, current);
             return ListTile(
               enabled: enabled,
-              leading: Icon(
-                Symbols.swipe_up_rounded,
-                color: enabled
-                    ? Theme.of(context).colorScheme.primary
-                    : Theme.of(context).disabledColor,
-              ),
+              leading: const Icon(Symbols.swipe_up_rounded),
               title: Text(context.l10n.progressGesture_swipeUp),
               subtitle: Text(meta.label),
               trailing: const Icon(Symbols.chevron_right_rounded),
@@ -282,12 +272,7 @@ List<SettingsGroup> buildReadingGroups(BuildContext context) {
             );
             return ListTile(
               enabled: enabled,
-              leading: Icon(
-                Symbols.fingerprint_rounded,
-                color: enabled
-                    ? Theme.of(context).colorScheme.primary
-                    : Theme.of(context).disabledColor,
-              ),
+              leading: const Icon(Symbols.fingerprint_rounded),
               title: Text(context.l10n.progressGesture_longPressMenu),
               subtitle: Text(
                 '${items.length}/$kProgressGestureMenuMax · '
@@ -335,6 +320,7 @@ List<SettingsGroup> buildReadingGroups(BuildContext context) {
               title: Text(l.nested_lineStyle),
               subtitle: Text(switch (currentStyle) {
                 NestedLineStyle.auto => l.nested_lineStyleAuto,
+                NestedLineStyle.timeline => l.nested_lineStyleTimeline,
                 NestedLineStyle.lLine => l.nested_lineStyleL,
                 NestedLineStyle.straight => l.nested_lineStyleStraight,
               }),
@@ -354,10 +340,28 @@ void _showLineStylePicker(
   NestedLineStyle current,
 ) {
   final l10n = context.l10n;
+  final theme = Theme.of(context);
   final options = [
-    (NestedLineStyle.auto, l10n.nested_lineStyleAuto),
-    (NestedLineStyle.lLine, l10n.nested_lineStyleL),
-    (NestedLineStyle.straight, l10n.nested_lineStyleStraight),
+    (
+      NestedLineStyle.auto,
+      l10n.nested_lineStyleAuto,
+      l10n.nested_lineStyleAutoDesc,
+    ),
+    (
+      NestedLineStyle.timeline,
+      l10n.nested_lineStyleTimeline,
+      l10n.nested_lineStyleTimelineDesc,
+    ),
+    (
+      NestedLineStyle.lLine,
+      l10n.nested_lineStyleL,
+      l10n.nested_lineStyleLDesc,
+    ),
+    (
+      NestedLineStyle.straight,
+      l10n.nested_lineStyleStraight,
+      l10n.nested_lineStyleStraightDesc,
+    ),
   ];
 
   showInteractionDialog<NestedLineStyle>(
@@ -365,22 +369,39 @@ void _showLineStylePicker(
     builder: (context) => SimpleDialog(
       title: Text(l10n.nested_lineStyle),
       children: [
-        for (final (style, label) in options)
+        for (final (style, label, desc) in options)
           SimpleDialogOption(
             onPressed: () => Navigator.pop(context, style),
             child: Row(
+              crossAxisAlignment: CrossAxisAlignment.start,
               children: [
-                Icon(
-                  style == current
-                      ? Symbols.radio_button_checked_rounded
-                      : Symbols.radio_button_unchecked_rounded,
-                  color: style == current
-                      ? Theme.of(context).colorScheme.primary
-                      : null,
-                  size: 20,
+                Padding(
+                  padding: const EdgeInsets.only(top: 2),
+                  child: Icon(
+                    style == current
+                        ? Symbols.radio_button_checked_rounded
+                        : Symbols.radio_button_unchecked_rounded,
+                    color: style == current ? context.emphasis.selected : null,
+                    size: 20,
+                  ),
                 ),
                 const SizedBox(width: 12),
-                Text(label),
+                Expanded(
+                  child: Column(
+                    crossAxisAlignment: CrossAxisAlignment.start,
+                    mainAxisSize: MainAxisSize.min,
+                    children: [
+                      Text(label, style: theme.textTheme.bodyMedium),
+                      const SizedBox(height: 2),
+                      Text(
+                        desc,
+                        style: theme.textTheme.bodySmall?.copyWith(
+                          color: theme.colorScheme.onSurfaceVariant,
+                        ),
+                      ),
+                    ],
+                  ),
+                ),
               ],
             ),
           ),

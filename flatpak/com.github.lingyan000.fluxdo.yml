@@ -100,6 +100,7 @@ modules:
       - bash source-tree/scripts/ci/flatpak/build_app.sh "$(pwd)/source-tree" /app/fluxdo
       - install -Dm755 source-tree/flatpak/fluxdo-wrapper.sh /app/bin/fluxdo
       - install -Dm644 source-tree/flatpak/com.github.lingyan000.fluxdo.desktop /app/share/applications/com.github.lingyan000.fluxdo.desktop
+      - install -Dm644 source-tree/linux/runner/com.github.lingyan000.fluxdo.xml /app/share/mime/packages/com.github.lingyan000.fluxdo.xml
       - install -Dm644 source-tree/flatpak/com.github.lingyan000.fluxdo.metainfo.xml /app/share/metainfo/com.github.lingyan000.fluxdo.metainfo.xml
       - install -Dm644 source-tree/flatpak/icons/com.github.lingyan000.fluxdo.png /app/share/icons/hicolor/512x512/apps/com.github.lingyan000.fluxdo.png
       # 媒体压缩:静态 ffmpeg 进 /app/bin(PATH),app 运行时按 PATH 查找。
@@ -112,6 +113,17 @@ modules:
       - type: dir
         path: stage/source-tree
         dest: source-tree
+      # 构建沙箱离线，从 Google 官方发布物预取 LiteRT CPU 库。
+      - type: file
+        url: https://files.pythonhosted.org/packages/4b/a9/87d838fbc6f9e4059158b92d3e6e355838af8ca14938d872c6b4d94b352b/ai_edge_litert-2.4.0-cp312-cp312-manylinux_2_27_x86_64.whl
+        sha256: 1ad7b17c7fd0267db96a58d48ae09c7a39738c181a3f23c414b5cb0555f9ee47
+        dest: source-tree/packages/fluxdo_ocr/.dart_tool/runtime
+        only-arches: [x86_64]
+      - type: file
+        url: https://files.pythonhosted.org/packages/03/7e/3887c67fa5235373f22fbe6ebf5378a68c3d6547441776b5654e8f8dff21/ai_edge_litert-2.4.0-cp312-cp312-manylinux_2_27_aarch64.whl
+        sha256: 575ff9fdd7fcdda0fe8b79f26bcc08dca2b98395d41d1b59771f87eda01bc6f0
+        dest: source-tree/packages/fluxdo_ocr/.dart_tool/runtime
+        only-arches: [aarch64]
       - type: file
         url: https://npmmirror.com/mirrors/ffmpeg-static/b6.0/ffmpeg-linux-x64
         sha256: ed652b2f32e0851d1946894fb8333f5b677c1b2ce6b9d187910a67f8b99da028

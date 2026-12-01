@@ -6,7 +6,10 @@ import 'package:flutter_inappwebview/flutter_inappwebview.dart';
 import 'cf_test_platform.dart' show CfTestCookieManager;
 
 class BrowserTestPlatform extends InAppWebViewPlatform {
-  final controller = BrowserTestController();
+  final _controllers = <InAppWebViewKeepAlive, BrowserTestController>{};
+  final _first = BrowserTestController();
+  BrowserTestController get controller =>
+      _controllers[view?.params.keepAlive] ?? _first;
   BrowserTestView? view;
   BrowserTestFindController? findController;
   final cookies = CfTestCookieManager();
@@ -31,10 +34,19 @@ class BrowserTestPlatform extends InAppWebViewPlatform {
   @override
   PlatformInAppWebViewWidget createPlatformInAppWebViewWidget(
     PlatformInAppWebViewWidgetCreationParams params,
-  ) => view = BrowserTestView(
-    params,
-    child: _MountProbe(platform: this, child: content),
-  );
+  ) {
+    final token = params.keepAlive;
+    if (token != null) {
+      _controllers.putIfAbsent(
+        token,
+        () => _controllers.isEmpty ? _first : BrowserTestController(),
+      );
+    }
+    return view = BrowserTestView(
+      params,
+      child: _MountProbe(platform: this, child: content),
+    );
+  }
 
   @override
   PlatformInAppWebViewController createPlatformInAppWebViewController(
@@ -67,6 +79,7 @@ class BrowserTestController extends PlatformInAppWebViewController {
   int stops = 0;
   int backs = 0;
   int forwards = 0;
+  bool historyBack = true;
   Uint8List? screenshot;
   Future<Uint8List?> Function()? screenshotCallback;
   Future<String?> Function()? titleCallback;
@@ -104,7 +117,7 @@ class BrowserTestController extends PlatformInAppWebViewController {
   Future<String?> getTitle() async =>
       titleCallback != null ? await titleCallback!() : title;
   @override
-  Future<bool> canGoBack() async => true;
+  Future<bool> canGoBack() async => historyBack;
   @override
   Future<bool> canGoForward() async => false;
   @override

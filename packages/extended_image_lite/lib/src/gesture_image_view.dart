@@ -1,3 +1,5 @@
+import 'dart:async' show Timer;
+
 import 'package:material_ui/material_ui.dart';
 import 'package:flutter/scheduler.dart';
 
@@ -39,8 +41,11 @@ class GestureImageView extends StatefulWidget {
     this.onDoubleTap,
     this.heroBuilder,
     this.failedBuilder,
+    this.contentBuilder,
+    this.decodeFallbackBuilder,
     this.loadingBuilder,
     this.progressBuilder,
+    this.progressDelay = const Duration(milliseconds: 220),
     this.onImageLoaded,
   });
 
@@ -64,12 +69,23 @@ class GestureImageView extends StatefulWidget {
   /// 主图解码失败时叠加的 fallback 层(缩略图层保持在底下)
   final GestureImageFailedBuilder? failedBuilder;
 
+  /// 已知为矢量等非位图内容时直接展示，复用外层 Hero 和手势容器。
+  final GestureImageFailedBuilder? contentBuilder;
+
+  /// 将解码异常交给宿主；异常可携带已下载内容，避免兜底重复请求。
+  final Widget Function(BuildContext, ImageGestureController, Object?)?
+  decodeFallbackBuilder;
+
   /// 无缩略图且主图未就绪时的加载指示。
   final WidgetBuilder? loadingBuilder;
 
   /// 主图未就绪时的下载进度层。与 [loadingBuilder] 不同，即使缩略图已
   /// 显示也会叠加，适合在缩略图上表达原图下载进度。
   final GestureImageProgressBuilder? progressBuilder;
+
+  /// 有缩略图占位时延迟显露进度指示器的时长：本地磁盘缓存解码（通常 15~60ms）
+  /// 在此窗口内出首帧，避免每次点开图片正中央闪一下黑圈菊花。
+  final Duration progressDelay;
 
   /// 主图首帧就绪回调(供 viewer 缓存尺寸做智能双击缩放)
   final void Function(ImageInfo info)? onImageLoaded;
@@ -85,7 +101,10 @@ class _GestureImageViewState extends State<GestureImageView>
   ImageInfo? _mainInfo;
   ImageChunkEvent? _mainChunkEvent;
   bool _mainFailed = false;
+  Object? _mainError;
   bool _mainFirstFrameNotified = false;
+  Timer? _progressDelayTimer;
+  bool _progressRevealed = false;
 
   ImageStream? _placeholderStream;
   ImageStreamListener? _placeholderListener;
@@ -117,24 +136,62 @@ class _GestureImageViewState extends State<GestureImageView>
   @override
   void didChangeDependencies() {
     super.didChangeDependencies();
-    _resolveStreams();
+    if (widget.contentBuilder == null) _resolveStreams();
   }
 
   @override
   void didUpdateWidget(GestureImageView oldWidget) {
     super.didUpdateWidget(oldWidget);
     if (widget.image != oldWidget.image ||
+        (widget.contentBuilder == null) != (oldWidget.contentBuilder == null) ||
         widget.placeholder != oldWidget.placeholder) {
-      if (widget.image != oldWidget.image) {
+      if (widget.image != oldWidget.image ||
+          (widget.contentBuilder == null) !=
+              (oldWidget.contentBuilder == null)) {
         // 主图换代:回到未就绪状态重新淡入
         _mainFailed = false;
+        _mainError = null;
         _mainFirstFrameNotified = false;
         _mainChunkEvent = null;
+        _cancelProgressReveal();
         _fadeController.value = 0.0;
         _replaceMainInfo(null);
       }
-      _resolveStreams();
+      if (widget.contentBuilder == null) {
+        _resolveStreams();
+      } else {
+        _detachMainStream();
+        _detachPlaceholderStream();
+      }
     }
+  }
+
+  void _cancelProgressReveal() {
+    _progressDelayTimer?.cancel();
+    _progressDelayTimer = null;
+    _progressRevealed = false;
+  }
+
+  void _armProgressRevealIfNeeded() {
+    if (_mainInfo != null || _mainFailed || widget.progressBuilder == null) {
+      _cancelProgressReveal();
+      return;
+    }
+    if (_progressRevealed || _progressDelayTimer != null) return;
+    final delay = widget.placeholder != null
+        ? widget.progressDelay
+        : (widget.progressDelay > const Duration(milliseconds: 80)
+              ? const Duration(milliseconds: 80)
+              : widget.progressDelay);
+    if (delay <= Duration.zero) {
+      _progressRevealed = true;
+      return;
+    }
+    _progressDelayTimer = Timer(delay, () {
+      _progressDelayTimer = null;
+      if (!mounted || _mainInfo != null || _mainFailed) return;
+      setState(() => _progressRevealed = true);
+    });
   }
 
   void _resolveStreams() {
@@ -173,9 +230,11 @@ class _GestureImageViewState extends State<GestureImageView>
       _detachPlaceholderStream();
       _replacePlaceholderInfo(null);
     }
+    _armProgressRevealIfNeeded();
   }
 
   void _handleMainFrame(ImageInfo info, bool synchronousCall) {
+    _cancelProgressReveal();
     _replaceMainInfo(info);
     _mainChunkEvent = null;
     _mainFailed = false;
@@ -208,6 +267,8 @@ class _GestureImageViewState extends State<GestureImageView>
   }
 
   void _handleMainError(Object exception, StackTrace? stackTrace) {
+    _mainError = exception;
+    _cancelProgressReveal();
     _mainChunkEvent = null;
     _mainFailed = true;
     if (mounted) {
@@ -301,6 +362,7 @@ class _GestureImageViewState extends State<GestureImageView>
 
   @override
   void dispose() {
+    _cancelProgressReveal();
     _detachMainStream();
     _detachPlaceholderStream();
     _mainInfo?.dispose();
@@ -318,12 +380,19 @@ class _GestureImageViewState extends State<GestureImageView>
   @override
   Widget build(BuildContext context) {
     final ImageGestureController controller = widget.controller;
-    final bool showFailed = _mainFailed && widget.failedBuilder != null;
-    final bool isLoading = !showFailed && _mainInfo == null && !_mainFailed;
-    final bool showProgress = isLoading && widget.progressBuilder != null;
+    final bool showFailed =
+        _mainFailed &&
+        (widget.failedBuilder != null || widget.decodeFallbackBuilder != null);
+    final bool isLoading =
+        widget.contentBuilder == null &&
+        !showFailed &&
+        _mainInfo == null &&
+        !_mainFailed;
+    final bool showProgress =
+        isLoading && widget.progressBuilder != null && _progressRevealed;
     final bool showLoading =
         isLoading &&
-        !showProgress &&
+        widget.progressBuilder == null &&
         _placeholderInfo == null &&
         widget.loadingBuilder != null;
 
@@ -349,9 +418,20 @@ class _GestureImageViewState extends State<GestureImageView>
             fit: widget.fit,
             filterQuality: widget.filterQuality,
           ),
-        if (showFailed) widget.failedBuilder!(context, controller),
+        if (widget.contentBuilder != null)
+          widget.contentBuilder!(context, controller)
+        else if (showFailed)
+          widget.decodeFallbackBuilder?.call(context, controller, _mainError) ??
+              widget.failedBuilder!(context, controller),
         if (showProgress)
-          widget.progressBuilder!(context, _mainChunkEvent)
+          TweenAnimationBuilder<double>(
+            tween: Tween(begin: 0.0, end: 1.0),
+            duration: const Duration(milliseconds: 120),
+            curve: Curves.easeOut,
+            builder: (context, opacity, child) =>
+                Opacity(opacity: opacity, child: child),
+            child: widget.progressBuilder!(context, _mainChunkEvent),
+          )
         else if (showLoading)
           widget.loadingBuilder!(context),
       ],

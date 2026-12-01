@@ -63,6 +63,7 @@ class RichEditorTool {
     required this.icon,
     required this.label,
     required this.run,
+    this.iconLabel,
     this.isActive,
   });
 
@@ -70,6 +71,10 @@ class RichEditorTool {
   final String id;
 
   final FaIconData icon;
+
+  /// 当同族图标难以区分时（如 H1/H2/H3），用紧凑文字字形替代通用图标。
+  final String? iconLabel;
+
   final String label;
 
   /// 执行动作。
@@ -161,6 +166,7 @@ final List<RichEditorTool> richEditorTools = [
   RichEditorTool(
     id: 'heading1',
     icon: FontAwesomeIcons.heading,
+    iconLabel: 'H1',
     label: '标题 1',
     run: (c) => c.onSetHeading(1),
     isActive: (s) => s.headingLevel == 1,
@@ -168,6 +174,7 @@ final List<RichEditorTool> richEditorTools = [
   RichEditorTool(
     id: 'heading2',
     icon: FontAwesomeIcons.heading,
+    iconLabel: 'H2',
     label: '标题 2',
     run: (c) => c.onSetHeading(2),
     isActive: (s) => s.headingLevel == 2,
@@ -175,6 +182,7 @@ final List<RichEditorTool> richEditorTools = [
   RichEditorTool(
     id: 'heading3',
     icon: FontAwesomeIcons.heading,
+    iconLabel: 'H3',
     label: '标题 3',
     run: (c) => c.onSetHeading(3),
     isActive: (s) => s.headingLevel == 3,

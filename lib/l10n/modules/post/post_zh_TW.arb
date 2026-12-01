@@ -18,6 +18,10 @@
   "post_collapseReplies": "收起回覆",
   "post_unfoldFullText": "展開全文",
   "post_foldFullText": "收起全文",
+  "post_quoteExpand": "展開",
+  "post_quoteCollapse": "收起",
+  "post_quoteBlocked": "已隱藏來自本機封鎖使用者的引用。",
+  "post_quoteGoToFloor": "前往原貼文第 {number} 樓",
   "post_contentRequired": "請輸入內容",
   "post_deleteReplyConfirm": "確定要刪除這條回覆嗎？此操作可以撤銷。",
   "post_deleteReplyTitle": "刪除回覆",
@@ -356,5 +360,19 @@
       }
     }
   },
-  "nested_restoreFailed": "暫時無法恢復此位置，請重試"
+  "nested_restoreFailed": "暫時無法恢復此位置，請重試",
+  "nested_lineStyleAutoDesc": "行動裝置緊湊時間軸，寬螢幕舒展時間軸",
+  "nested_lineStyleTimeline": "時間軸",
+  "nested_lineStyleTimelineDesc": "主回覆大頭像配樓層標籤，細圓弧支線串聯子回覆",
+  "nested_lineStyleLDesc": "統一頭像尺寸，經典 L 形圓角支線",
+  "nested_lineStyleStraightDesc": "內嵌頭像配極窄直線，保留最大內文寬度",
+  "nested_replyHeaderCount": "回覆 {count}",
+  "@nested_replyHeaderCount": {
+    "placeholders": {
+      "count": {
+        "type": "int"
+      }
+    }
+  },
+  "nested_collapseReplies": "收合"
 }

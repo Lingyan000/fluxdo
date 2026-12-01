@@ -1,14 +1,15 @@
-import 'package:common_ui/common_ui.dart' show UiShapesContext;
-
 import 'dart:io';
 
 import 'package:ai_model_manager/ai_model_manager.dart';
+import 'package:m3e_ui/m3e_ui.dart';
 import 'package:material_ui/material_ui.dart';
-import 'package:common_ui/common_ui.dart' show showInteractionDialog;
+import 'package:common_ui/common_ui.dart';
 import 'package:app_icons/app_icons.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 
 import '../../l10n/s.dart';
+import '../../models/ocr_engine_preference.dart';
+import '../../models/translation_engine.dart';
 import '../../modules/mini_apps/mini_app_engine_picker.dart';
 import '../../providers/ai_post_review_provider.dart';
 import '../../providers/ai_translation_provider.dart';
@@ -220,6 +221,83 @@ List<SettingsGroup> buildPreferencesGroups(BuildContext context) {
           ),
           condition: () => Platform.isAndroid,
         ),
+        SwitchModel(
+          id: 'imageDirectTextSelect',
+          title: l10n.imageViewer_directTextSelect,
+          subtitle: PlatformUtils.isDesktop
+              ? l10n.imageViewer_directTextSelectDescDesktop
+              : l10n.imageViewer_directTextSelectDescMobile,
+          subtitleBuilder: (ref) {
+            final useSystemOcr =
+                (Platform.isMacOS || Platform.isIOS) &&
+                ref.watch(preferencesProvider).ocrEngine ==
+                    OcrEnginePreference.system;
+            if (PlatformUtils.isDesktop) {
+              return useSystemOcr
+                  ? l10n.imageViewer_directTextSelectDescDesktopSystem
+                  : l10n.imageViewer_directTextSelectDescDesktop;
+            }
+            return useSystemOcr
+                ? l10n.imageViewer_directTextSelectDescMobileSystem
+                : l10n.imageViewer_directTextSelectDescMobile;
+          },
+          icon: Symbols.document_scanner_rounded,
+          getValue: (ref) =>
+              ref.watch(preferencesProvider).imageDirectTextSelect,
+          onChanged: (ref, v) => ref
+              .read(preferencesProvider.notifier)
+              .setImageDirectTextSelect(v),
+        ),
+        PlatformConditionalModel(
+          inner: ActionModel(
+            id: 'ocrEngine',
+            title: l10n.imageViewer_ocrEngine,
+            subtitle: l10n.imageViewer_ocrEngineSystemDesc,
+            icon: Symbols.memory_rounded,
+            getDynamicSubtitle: (ref) =>
+                ref.watch(preferencesProvider).ocrEngine ==
+                    OcrEnginePreference.system
+                ? l10n.imageViewer_ocrEngineSystem
+                : l10n.imageViewer_ocrEngineLitert,
+            onTap: (context, ref) async {
+              final current = ref.read(preferencesProvider).ocrEngine;
+              final selected = await showAppDialog<OcrEnginePreference>(
+                context: context,
+                builder: (ctx) => SimpleDialog(
+                  title: Text(l10n.imageViewer_ocrEngine),
+                  children: [
+                    for (final option in OcrEnginePreference.values)
+                      ListTile(
+                        title: Text(
+                          option == OcrEnginePreference.system
+                              ? l10n.imageViewer_ocrEngineSystem
+                              : l10n.imageViewer_ocrEngineLitert,
+                        ),
+                        subtitle: Text(
+                          option == OcrEnginePreference.system
+                              ? l10n.imageViewer_ocrEngineSystemDesc
+                              : l10n.imageViewer_ocrEngineLitertDesc,
+                        ),
+                        trailing: option == current
+                            ? Icon(
+                                Symbols.check_rounded,
+                                color: ctx.emphasis.accent,
+                              )
+                            : null,
+                        onTap: () => Navigator.pop(ctx, option),
+                      ),
+                  ],
+                ),
+              );
+              if (selected != null && context.mounted) {
+                await ref
+                    .read(preferencesProvider.notifier)
+                    .setOcrEngine(selected);
+              }
+            },
+          ),
+          condition: () => Platform.isMacOS || Platform.isIOS,
+        ),
       ],
     ),
     SettingsGroup(
@@ -276,6 +354,45 @@ List<SettingsGroup> buildPreferencesGroups(BuildContext context) {
               ref.watch(stickerMarketServiceProvider).baseUrl,
           onTap: (context, ref) => _showStickerBaseUrlDialog(context, ref),
         ),
+        SwitchModel(
+          id: 'stickerThumbnailProxy',
+          title: l10n.preferences_stickerThumbnailProxy,
+          subtitle: l10n.preferences_stickerThumbnailProxyDesc,
+          icon: Symbols.bolt_rounded,
+          getValue: (ref) => ref.watch(stickerThumbnailProxyProvider),
+          onChanged: (ref, v) =>
+              ref.read(stickerThumbnailProxyProvider.notifier).set(v),
+        ),
+        SwitchModel(
+          id: 'stickerDynamicOrder',
+          title: l10n.preferences_stickerDynamicOrder,
+          subtitle: l10n.preferences_stickerDynamicOrderDesc,
+          icon: Symbols.swap_vert_rounded,
+          getValue: (ref) => ref.watch(stickerDynamicOrderProvider),
+          onChanged: (ref, v) =>
+              ref.read(stickerDynamicOrderProvider.notifier).set(v),
+        ),
+        IntSliderModel(
+          id: 'stickerInsertScale',
+          title: l10n.preferences_stickerInsertScale,
+          subtitle: l10n.preferences_stickerInsertScaleDesc,
+          icon: Symbols.photo_size_select_large_rounded,
+          min: 10,
+          max: 100,
+          valueSuffix: '%',
+          getValue: (ref) => ref.watch(stickerInsertScaleProvider),
+          onChanged: (ref, v) =>
+              ref.read(stickerInsertScaleProvider.notifier).set(v),
+        ),
+        SwitchModel(
+          id: 'stickerTransferExternal',
+          title: l10n.preferences_stickerTransferExternal,
+          subtitle: l10n.preferences_stickerTransferExternalDesc,
+          icon: Symbols.cloud_upload_rounded,
+          getValue: (ref) => ref.watch(stickerTransferExternalProvider),
+          onChanged: (ref, v) =>
+              ref.read(stickerTransferExternalProvider.notifier).set(v),
+        ),
       ],
     ),
     SettingsGroup(
@@ -327,12 +444,43 @@ List<SettingsGroup> buildPreferencesGroups(BuildContext context) {
             await notifier.setAiTranslationEnabled(v);
             if (!v) return;
             final prefs = ref.read(preferencesProvider);
-            if (prefs.aiTranslationModelKey != null) return;
+            if (prefs.translationEngine != TranslationEngine.ai ||
+                prefs.aiTranslationModelKey != null) {
+              return;
+            }
             final selected = ref.read(aiTranslationSelectedModelProvider);
             if (selected == null) return;
             await notifier.setAiTranslationModelKey(
               buildAiModelKey(selected.provider.id, selected.model.id),
             );
+          },
+        ),
+        ActionModel(
+          id: 'translationEngine',
+          title: l10n.ai_translationEngine,
+          icon: Symbols.translate_rounded,
+          getDynamicSubtitle: (ref) => translationEngineLabel(
+            ref.watch(preferencesProvider).translationEngine,
+          ),
+          onTap: (context, ref) async {
+            final engine = await showAppDialog<TranslationEngine>(
+              context: context,
+              builder: (ctx) => SimpleDialog(
+                title: Text(l10n.ai_translationEngine),
+                children: [
+                  for (final engine in TranslationEngine.values)
+                    SimpleDialogOption(
+                      onPressed: () => Navigator.pop(ctx, engine),
+                      child: Text(translationEngineLabel(engine)),
+                    ),
+                ],
+              ),
+            );
+            if (engine != null && context.mounted) {
+              await ref
+                  .read(preferencesProvider.notifier)
+                  .setTranslationEngine(engine);
+            }
           },
         ),
         ActionModel(
@@ -695,7 +843,7 @@ class _TopicFilterKeywordsDialogState
               },
             ),
             const SizedBox(height: 8),
-            SwitchListTile.adaptive(
+            M3eSwitchListTile(
               contentPadding: EdgeInsets.zero,
               title: Text(l10n.preferences_topicFilterWholeWord),
               subtitle: Text(l10n.preferences_topicFilterWholeWordDesc),
@@ -941,9 +1089,6 @@ class _EntryChipsEditorState extends State<_EntryChipsEditor> {
             hintText: widget.hintText,
             helperText: widget.helperText,
             helperMaxLines: 2,
-            border: OutlineInputBorder(
-              borderRadius: context.shapes.borderRadius(4),
-            ),
           ),
           keyboardType: TextInputType.text,
           textInputAction: TextInputAction.done,
@@ -974,9 +1119,6 @@ void _showStickerBaseUrlDialog(BuildContext context, WidgetRef ref) {
             controller: controller,
             decoration: InputDecoration(
               hintText: context.l10n.preferences_enterUrl,
-              border: OutlineInputBorder(
-                borderRadius: context.shapes.borderRadius(4),
-              ),
             ),
             keyboardType: TextInputType.url,
             autofocus: true,

@@ -5,13 +5,16 @@ import 'dart:ffi';
 import 'package:dio/dio.dart';
 import 'package:ffi/ffi.dart';
 import 'package:flutter/foundation.dart';
+import 'package:fluxdo_plugin_runtime/fluxdo_plugin_runtime.dart';
 
 import '../../network_logger.dart';
 import '../../log/log_policy.dart';
 import 'net_core_bindings.dart';
+import 'net_core_transport_error.dart';
 import '../cookie/csrf_session_trace.dart';
 import '../flux_request_spec.dart';
 import 'network_health_monitor.dart';
+import 'core_request_log_context.dart';
 
 /// [Response.extra] 里网络核心附带的连接信息：
 /// `reused` / `tlsResumed` / `connectMs` / `ttfbMs`。
@@ -22,14 +25,21 @@ const String netCoreConnectionExtraKey = 'netCoreConnection';
 /// 相比旧的本地网关少一跳回环 socket，也不再需要系统网络栈：
 /// 核心按 WebView 的指纹直接出站。
 class NetCoreHttpAdapter implements HttpClientAdapter {
-  NetCoreHttpAdapter({NetCoreBindings? bindings})
-    : _bindings = bindings ?? NetCoreBindings.instance;
+  NetCoreHttpAdapter({
+    NetCoreBindings? bindings,
+    this.pinnedOnly = false,
+    this.pluginRequests = false,
+  }) : assert(!pinnedOnly || !pluginRequests),
+       _bindings = bindings ?? NetCoreBindings.instance;
 
   final NetCoreBindings _bindings;
+  final bool pinnedOnly;
+  final bool pluginRequests;
 
   /// 在途请求：核心的事件按 id 投递到这里。
   static final Map<int, _PendingRequest> _pending = {};
   static NativeCallable<NetCoreEventCallback>? _callback;
+  static int _hostId = 0;
 
   /// 请求体缓冲满时的退避区间（核心用非阻塞写，满了由这里重试）。
   /// 建连期间缓冲会一直满着，指数退避避免空转。
@@ -41,12 +51,44 @@ class NetCoreHttpAdapter implements HttpClientAdapter {
   final Set<int> _ownedRequests = {};
   bool _closed = false;
 
-  /// 每个 isolate 注册一次；原生宿主必须在热重启前解除旧回调。
-  static void _ensureCallback(NetCoreBindings bindings) {
-    if (_callback != null) return;
-    final callback = NativeCallable<NetCoreEventCallback>.listener(_onEvent);
-    bindings.setEventCallback(callback.nativeFunction);
+  /// 每个 isolate 注册一次独立事件宿主；同进程多个 isolate 互不覆盖回调。
+  static int _ensureCallback(NetCoreBindings bindings) {
+    if (_callback != null) return _hostId;
+    final callback = Zone.root.run(
+      () => NativeCallable<NetCoreEventCallback>.listener(_onEvent),
+    );
+    if (bindings.supportsEventHosts) {
+      final hostId = bindings.registerEventHost(callback.nativeFunction);
+      if (hostId == 0) {
+        callback.close();
+        throw StateError('注册网络核心事件宿主失败');
+      }
+      _hostId = hostId;
+    } else {
+      _hostId = 0;
+      bindings.setEventCallback(callback.nativeFunction);
+    }
     _callback = callback;
+    return _hostId;
+  }
+
+  /// 释放当前 isolate 在网络核心注册的事件宿主并取消本 isolate 遗留请求，
+  /// 不影响同进程内其他 isolate（供后台短任务退出前调用）。
+  static void releaseEventHost({NetCoreBindings? bindings}) {
+    final callback = _callback;
+    final hostId = _hostId;
+    if (callback == null) return;
+    _callback = null;
+    _hostId = 0;
+    final target = bindings ?? NetCoreBindings.instance;
+    if (hostId != 0 && target.supportsEventHosts) {
+      target.unregisterEventHost(hostId);
+    }
+    for (final pending in _pending.values.toList()) {
+      pending.onError('{"kind":"cancelled","message":"事件宿主已释放"}');
+    }
+    _pending.clear();
+    callback.close();
   }
 
   static void _onEvent(int id, int kindCode, Pointer<Uint8> ptr, int length) {
@@ -57,16 +99,18 @@ class NetCoreHttpAdapter implements HttpClientAdapter {
       if (ptr != nullptr) NetCoreBindings.instance.bufferFree(ptr, length);
       return;
     }
-    switch (kind) {
-      case NetCoreEventKind.head:
-        pending.onHead(_takeString(ptr, length));
-      case NetCoreEventKind.data:
-        pending.onData(_takeBytes(ptr, length));
-      case NetCoreEventKind.done:
-        pending.onDone();
-      case NetCoreEventKind.error:
-        pending.onError(_takeString(ptr, length));
-    }
+    pending.zone.run(() {
+      switch (kind) {
+        case NetCoreEventKind.head:
+          pending.onHead(_takeString(ptr, length));
+        case NetCoreEventKind.data:
+          pending.onData(_takeBytes(ptr, length));
+        case NetCoreEventKind.done:
+          pending.onDone();
+        case NetCoreEventKind.error:
+          pending.onError(_takeString(ptr, length));
+      }
+    });
   }
 
   /// 读走载荷并归还核心分配的缓冲区。
@@ -109,11 +153,13 @@ class NetCoreHttpAdapter implements HttpClientAdapter {
         reason: _bindings.lastInitError ?? '网络核心不可用',
       );
     }
-    _ensureCallback(_bindings);
+    final hostId = _ensureCallback(_bindings);
 
     options.extra.putIfAbsent('traceId', LogPolicy.newTraceId);
     options.extra.putIfAbsent('attemptId', LogPolicy.newTraceId);
-    final trace = CsrfSessionTrace.captureDispatch(options);
+    final trace = pinnedOnly || pluginRequests
+        ? null
+        : CsrfSessionTrace.captureDispatch(options);
     if (trace != null) {
       trace['sentBodyBytes'] = 0;
       trace['sentBodyChunks'] = 0;
@@ -121,7 +167,10 @@ class NetCoreHttpAdapter implements HttpClientAdapter {
       trace['bodyCountStage'] = 'core-input';
     }
     final meta = jsonEncode({
+      if (hostId != 0) 'host_id': hostId,
       'method': options.method.toUpperCase(),
+      if (pinnedOnly || pluginRequests)
+        'pinned_addresses': options.extra['pinnedAddresses'],
       'url': options.uri.toString(),
       'headers': _headerPairs(options.headers),
       'has_body': requestStream != null,
@@ -131,7 +180,11 @@ class NetCoreHttpAdapter implements HttpClientAdapter {
       'receive_timeout_ms': ?options.receiveTimeout?.inMilliseconds,
       'send_timeout_ms': ?options.sendTimeout?.inMilliseconds,
     });
-    final id = _bindings.requestStart(meta);
+    final id = pluginRequests
+        ? _bindings.pluginRequestStart(meta)
+        : pinnedOnly
+        ? _bindings.pinnedRequestStart(meta)
+        : _bindings.requestStart(meta);
     options.extra['coreRequestId'] = id;
     if (id == 0) {
       throw DioException.connectionError(
@@ -140,6 +193,12 @@ class NetCoreHttpAdapter implements HttpClientAdapter {
       );
     }
 
+    CoreRequestLogContext.instance.register(id, {
+      ...?PluginExecutionContext.current?.fields,
+      'traceId': options.extra['traceId'].toString(),
+      'attemptId': options.extra['attemptId'].toString(),
+    });
+
     final pending = _PendingRequest(
       options,
       onPause: () => _bindings.requestPause(id),
@@ -147,6 +206,7 @@ class NetCoreHttpAdapter implements HttpClientAdapter {
       // 消费方不要响应体了：连同上游请求一起中止，放掉连接上的流
       onAbandon: () => _bindings.requestCancel(id),
       onFinished: () {
+        CoreRequestLogContext.instance.complete(id);
         _pending.remove(id);
         _ownedRequests.remove(id);
       },
@@ -280,6 +340,8 @@ class _PendingRequest {
       options.uri,
       traceId: options.extra['traceId']?.toString(),
       requestId: options.extra['coreRequestId'] as int?,
+      requestTag: options.spec.requestTag,
+      isSilent: options.spec.isSilent,
     );
     // 订阅、暂停、恢复转给核心；异步回调在途的数据另由 Rust 字节预算约束。
     _body = StreamController<Uint8List>(
@@ -291,6 +353,7 @@ class _PendingRequest {
   }
 
   final RequestOptions options;
+  final Zone zone = Zone.current;
   late final CoreRequestObservation observation;
 
   /// 终态（完成、出错、被放弃）时调用一次，用于移出在途表。
@@ -339,6 +402,8 @@ class _PendingRequest {
       protocol: decoded['http_version'] as String?,
       connectMs: decoded['connect_ms'] as int?,
       ttfbMs: decoded['ttfb_ms'] as int?,
+      connectionId: decoded['connection_id'] as int?,
+      reused: decoded['reused'] as bool?,
     );
     if ((decoded['status'] as int) >= 400) stopUpload();
     final trace = options.extra[CsrfSessionTrace.extraKey];
@@ -377,6 +442,7 @@ class _PendingRequest {
 
   void onData(Uint8List chunk) {
     if (isDone || _body.isClosed) return;
+    NetworkHealthMonitor.instance.received(observation, chunk.length);
     _body.add(chunk);
   }
 
@@ -397,7 +463,12 @@ class _PendingRequest {
     if (error.type != DioExceptionType.cancel &&
         !(options.spec.isSilent &&
             error.type == DioExceptionType.receiveTimeout)) {
-      NetworkHealthMonitor.instance.failed(observation, kind: error.type.name);
+      NetworkHealthMonitor.instance.failed(
+        observation,
+        kind: error.type.name,
+        coreErrorKind: observation.coreErrorKind,
+        error: error.error?.toString() ?? error.message,
+      );
     }
     if (!_head.isCompleted) {
       _head.completeError(error);
@@ -414,42 +485,16 @@ class _PendingRequest {
 
   /// 核心的错误分类 → dio 异常类型，不靠解析错误文本。
   DioException _toDioException(String json) {
-    String kind = 'unknown';
-    String message = json;
+    var details = NetCoreTransportError(kind: 'unknown', message: json);
     try {
       final decoded = jsonDecode(json) as Map<String, dynamic>;
-      kind = decoded['kind'] as String? ?? kind;
-      message = decoded['message'] as String? ?? message;
+      details = NetCoreTransportError.fromJson(decoded);
     } catch (_) {
       // 载荷不是预期 JSON 时按未知错误处理，保留原文便于排查
     }
-    return switch (kind) {
-      'timeout' => DioException.connectionTimeout(
-        timeout: options.connectTimeout ?? Duration.zero,
-        requestOptions: options,
-        error: message,
-      ),
-      'send_timeout' => DioException.sendTimeout(
-        timeout: options.sendTimeout ?? Duration.zero,
-        requestOptions: options,
-      ),
-      'receive_timeout' => DioException.receiveTimeout(
-        timeout: options.receiveTimeout ?? Duration.zero,
-        requestOptions: options,
-        error: message,
-      ),
-      'cancelled' => DioException.requestCancelled(
-        requestOptions: options,
-        reason: message,
-      ),
-      'certificate' => DioException.badCertificate(
-        requestOptions: options,
-        error: message,
-      ),
-      _ => DioException.connectionError(
-        requestOptions: options,
-        reason: message,
-      ),
-    };
+    observation
+      ..coreErrorKind = details.kind
+      ..transportError = details;
+    return details.toDioException(options);
   }
 }

@@ -1,8 +1,11 @@
 import 'package:fluxdo_render/editor.dart';
 import 'package:fluxdo_render/fluxdo_render.dart';
 
+import '../../l10n/s.dart';
+
 enum ComposerObjectCommand {
   viewImage,
+  previewLivePhoto,
   imageSize,
   imageAlt,
   joinGrid,
@@ -79,6 +82,13 @@ class ComposerObjectAdapter {
       );
     }
     final node = (block as IslandBlock).node;
+    if (node is VideoNode && node.livePhoto) {
+      return ComposerObjectAdapter(
+        label,
+        primary: ComposerObjectCommand.previewLivePhoto,
+        commands: [if (copyable) ComposerObjectCommand.editSource],
+      );
+    }
     if (node is ImageGridNode) {
       return ComposerObjectAdapter(
         label,
@@ -141,7 +151,7 @@ String composerBlockLabel(EditorBlock block) => switch (block) {
     FootnotesSectionNode() => '脚注',
     LazyVideoNode() => '视频卡片',
     IframeNode() => '嵌入内容',
-    VideoNode() => '视频',
+    VideoNode(:final livePhoto) => livePhoto ? S.current.livePhoto_label : '视频',
     AudioNode(:final voice) => voice ? '语音' : '音频',
     TableNode() => '表格',
     PolicyNode() => '确认内容',

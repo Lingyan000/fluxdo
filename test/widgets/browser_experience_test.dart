@@ -7,6 +7,8 @@ import 'package:app_icons/app_icons.dart';
 import 'package:common_ui/common_ui.dart';
 import 'package:material_ui/material_ui.dart';
 import 'package:flutter/rendering.dart';
+import 'package:flutter/gestures.dart'
+    show kMiddleMouseButton, kSecondaryMouseButton, PointerDeviceKind;
 import 'package:flutter/services.dart';
 import 'package:flutter_inappwebview/flutter_inappwebview.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
@@ -17,15 +19,21 @@ import 'package:fluxdo/providers/theme_provider.dart';
 import 'package:fluxdo/services/browser_navigation.dart';
 import 'package:fluxdo/services/browser_safe_area.dart';
 import 'package:fluxdo/services/browser_tabs.dart';
+import 'package:fluxdo/utils/platform_utils.dart';
+import 'package:fluxdo/widgets/browser/browser_entry_scope.dart';
+import 'package:fluxdo/services/local_notification_service.dart'
+    show navigatorKey;
 import 'package:fluxdo/services/navigation/browser_dock_observer.dart';
 import 'package:fluxdo/services/network/cookie/cookie_store_observer.dart';
 import 'package:fluxdo/services/network/cookie/webview_cookie_priming.dart';
 import 'package:fluxdo/widgets/browser/browser_dock_host.dart';
+import 'package:fluxdo/widgets/browser/browser_tab_overview.dart';
 import 'package:fluxdo/widgets/browser/browser_toolbar.dart';
 import 'package:fluxdo/widgets/browser/browser_dock_motion.dart';
 import 'package:fluxdo/widgets/browser/browser_web_viewport.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 
+import '../helpers/preview_fonts.dart';
 import '../support/browser_test_platform.dart';
 import '../support/cf_test_platform.dart';
 
@@ -37,7 +45,7 @@ class _Harness {
   final platform = BrowserTestPlatform();
   final tabs = BrowserTabsController();
   final observer = BrowserDockObserver();
-  final navigator = GlobalKey<NavigatorState>();
+  late final GlobalKey<NavigatorState> navigator;
   final boundary = GlobalKey();
   final nativeBoundary = GlobalKey();
   int backgroundLayouts = 0;
@@ -51,8 +59,13 @@ class _Harness {
     Size size = const Size(390, 844),
     double textScale = 1,
     bool reduceMotion = false,
+    bool startPage = false,
+    bool withToast = false,
+    bool desktop = false,
     Brightness brightness = Brightness.light,
   }) async {
+    PlatformUtils.debugDesktopOverride = desktop;
+    navigator = withToast ? navigatorKey : GlobalKey<NavigatorState>();
     tester.view.devicePixelRatio = 1;
     tester.view.physicalSize = size;
     addTearDown(tester.view.reset);
@@ -123,10 +136,14 @@ class _Harness {
                   builder: (context, constraints) {
                     backgroundLayouts++;
                     return Center(
-                      child: Builder(
-                        builder: (context) => TextButton(
-                          onPressed: () => WebViewPage.open(context, ''),
-                          child: const Text('打开网页'),
+                      child: BrowserEntryScope.topic(
+                        child: Builder(
+                          builder: (context) => TextButton(
+                            onPressed: () => startPage
+                                ? WebViewPage.openBrowser(context)
+                                : WebViewPage.open(context, _url),
+                            child: const Text('打开网页'),
+                          ),
                         ),
                       ),
                     );
@@ -140,8 +157,13 @@ class _Harness {
     );
     await tester.tap(find.text('打开网页'));
     await tester.pumpAndSettle();
+    if (startPage) return;
     callbacks.onWebViewCreated!(platform.controller.wrapped);
     await tester.pumpAndSettle();
+    expect(platform.controller.loadRequests, [_url]);
+    // 后续断言只统计打开页面之后发生的导航。
+    platform.controller.loadRequests.clear();
+    platform.controller.loads = 0;
     start(_url);
     await finish(tester);
   }
@@ -196,8 +218,12 @@ class _Harness {
           boundary.currentContext!.findRenderObject()! as RenderRepaintBoundary;
       final image = await render.toImage();
       final bytes = await image.toByteData(format: ui.ImageByteFormat.png);
-      final directory = Directory('.artifacts/browser-motion/previews')
-        ..createSync(recursive: true);
+      final directory = Directory(
+        const String.fromEnvironment(
+          'BROWSER_CAPTURE_DIR',
+          defaultValue: '.artifacts/browser-motion/previews',
+        ),
+      )..createSync(recursive: true);
       await File('${directory.path}/$name.png')
           .writeAsBytes(bytes!.buffer.asUint8List());
       image.dispose();
@@ -236,6 +262,7 @@ void main() {
       ..setMockMethodCallHandler(surfaceChannel, (_) async => null);
   });
   tearDown(() {
+    PlatformUtils.debugDesktopOverride = null;
     TestDefaultBinaryMessengerBinding.instance.defaultBinaryMessenger
       ..setMockMethodCallHandler(safeAreaChannel, null)
       ..setMockMethodCallHandler(surfaceChannel, null);
@@ -247,6 +274,706 @@ void main() {
     await CfTestPlatform().initialize(cookieDirectory: directory.absolute.path);
     await WebViewCookiePriming.instance.prime(_url);
     CookieStoreObserver.instance.resetForTest();
+  });
+
+  testWidgets('桌面从帖子进入后就地编辑地址，方向键选择收藏，返回与继续浏览保留网页', (tester) async {
+    final h = _Harness();
+    await h.mount(tester, desktop: true, size: const Size(1120, 760));
+    final first = h.tabs.lastBrowserPage!;
+    final l10n = h.navigator.currentContext!.l10n;
+    expect(find.text(l10n.webview_returnToTopic), findsOneWidget);
+    expect(find.byType(BrowserBottomToolbar), findsNothing);
+    expect(find.byKey(ObjectKey(first)), findsOneWidget);
+    await tester.tap(_display);
+    await tester.pumpAndSettle();
+    final dropdown = find.byKey(const ValueKey('browser-desktop-suggestions'));
+    expect(dropdown, findsOneWidget);
+    expect(
+      tester.getRect(dropdown).top,
+      greaterThan(tester.getRect(_address).bottom),
+    );
+    expect(find.byKey(h.nativeBoundary), findsOneWidget);
+    await tester.enterText(_address, 'Flutter');
+    await tester.pumpAndSettle();
+    await tester.sendKeyEvent(LogicalKeyboardKey.arrowDown);
+    await tester.pump();
+    await tester.sendKeyEvent(LogicalKeyboardKey.arrowDown);
+    await tester.pump();
+    await tester.sendKeyEvent(LogicalKeyboardKey.enter);
+    await tester.pumpAndSettle();
+    expect(h.platform.controller.loadRequests, ['https://flutter.dev/']);
+    expect(dropdown, findsNothing);
+    h.start('https://flutter.dev/');
+    await h.finish(tester);
+    final token = first.keepAlive;
+    await tester.tap(find.byKey(const ValueKey('browser-desktop-return')));
+    await tester.pumpAndSettle();
+    expect(find.byKey(const ValueKey('browser-desktop-toolbar')), findsNothing);
+    expect(find.text('打开网页'), findsOneWidget);
+    await tester.tap(find.byKey(const ValueKey('browser-desktop-resume')));
+    await tester.pumpAndSettle();
+    expect(h.tabs.lastBrowserPage!.keepAlive, same(token));
+    expect(find.text(l10n.webview_returnToTopic), findsOneWidget);
+    expect(h.platform.controller.loadRequests, ['https://flutter.dev/']);
+    await h.dispose(tester);
+  });
+
+  testWidgets('桌面后台链接、标签拖动、右键与中键关闭共用一条标签栏', (tester) async {
+    final h = _Harness();
+    await h.mount(tester, desktop: true, size: const Size(1120, 760));
+    final first = h.tabs.lastBrowserPage!;
+    final handler =
+        h.platform.controller.handlers[first.desktopLinks.handlerName]!;
+    handler(['file:///']);
+    handler(['https://dart.dev/']);
+    await tester.pumpAndSettle();
+    expect(h.tabs.browserPages, hasLength(2));
+    expect(h.tabs.lastBrowserPage, same(first));
+    expect(h.platform.controller.loadRequests, isEmpty);
+    final background = h.tabs.browserPages.last;
+    await tester.tap(find.byKey(const ValueKey('browser-desktop-new')));
+    await tester.pumpAndSettle();
+    final blank = h.tabs.lastBrowserPage!;
+    expect(h.tabs.browserPages, [first, blank, background]);
+    expect(tester.widget<TextField>(_address).focusNode!.hasFocus, isTrue);
+    final start =
+        tester.getCenter(find.byKey(ObjectKey(background))) -
+        const Offset(18, 0);
+    final end =
+        tester.getCenter(find.byKey(ObjectKey(first))) - const Offset(55, 0);
+    final mouse = await tester.startGesture(
+      start,
+      kind: PointerDeviceKind.mouse,
+    );
+    await mouse.moveBy(const Offset(-24, 0));
+    await tester.pump();
+    for (var step = 1; step <= 14; step++) {
+      await mouse.moveTo(
+        Offset.lerp(start - const Offset(24, 0), end, step / 14)!,
+      );
+      await tester.pump(const Duration(milliseconds: 20));
+    }
+    await tester.pumpAndSettle();
+    await mouse.up();
+    await tester.pumpAndSettle();
+    expect(h.tabs.browserPages.map((page) => page.url).toList(), [
+      background.url,
+      first.url,
+      blank.url,
+    ]);
+    expect(h.tabs.lastBrowserPage, same(blank));
+    Future<void> click(BrowserTabSession tab, int button) async {
+      final at = tester.getCenter(find.byKey(ObjectKey(tab)));
+      final pointer = await tester.startGesture(
+        at,
+        kind: PointerDeviceKind.mouse,
+        buttons: button,
+      );
+      await pointer.up();
+      await tester.pumpAndSettle();
+    }
+
+    await click(first, kSecondaryMouseButton);
+    await tester.tap(
+      find.text(h.navigator.currentContext!.l10n.webview_moveTabLeft),
+    );
+    await tester.pumpAndSettle();
+    expect(h.tabs.browserPages.first, same(first));
+    await click(background, kMiddleMouseButton);
+    expect(h.tabs.browserPages, [first, blank]);
+    await tester.sendKeyDownEvent(LogicalKeyboardKey.controlLeft);
+    await tester.sendKeyDownEvent(LogicalKeyboardKey.shiftLeft);
+    await tester.sendKeyEvent(LogicalKeyboardKey.keyT);
+    await tester.sendKeyUpEvent(LogicalKeyboardKey.shiftLeft);
+    await tester.sendKeyUpEvent(LogicalKeyboardKey.controlLeft);
+    await tester.pumpAndSettle();
+    expect(h.tabs.lastBrowserPage, same(background));
+    await h.dispose(tester);
+  });
+
+  testWidgets('桌面更多菜单和打开的页面都能从入口按住划选', (tester) async {
+    final h = _Harness();
+    await h.mount(tester, desktop: true, size: const Size(1120, 760));
+    final first = h.tabs.lastBrowserPage;
+    Future<void> choose(String key, Finder option) async {
+      final gesture = await tester.startGesture(
+        tester.getCenter(find.byKey(ValueKey(key))),
+        kind: PointerDeviceKind.mouse,
+      );
+      await tester.pumpAndSettle();
+      await gesture.moveTo(tester.getCenter(option));
+      await tester.pump();
+      await gesture.up();
+      await tester.pumpAndSettle();
+      await gesture.removePointer();
+    }
+
+    await tester.tap(_display);
+    await tester.pumpAndSettle();
+    await choose(
+      'browser-menu',
+      find.widgetWithText(PopupMenuItem<String>, '新建页面'),
+    );
+    expect(h.tabs.browserPages, hasLength(2));
+    expect(h.tabs.lastBrowserPage, isNot(same(first)));
+    await choose(
+      'browser-tabs-button',
+      find.widgetWithText(CheckedPopupMenuItem<BrowserTabSession>, '恢复后的标题'),
+    );
+    expect(h.tabs.lastBrowserPage, same(first));
+    await h.dispose(tester);
+  });
+
+  testWidgets('起始页下拉跟手、反拖和取消均不弹键盘，超过阈值松手后聚焦', (tester) async {
+    final h = _Harness();
+    await h.mount(tester, startPage: true);
+    final origin = find.byKey(const ValueKey('browser-start-search'));
+    final initial = tester.getRect(origin);
+    final start = initial.center + const Offset(0, 80);
+    expect(h.platform.mounts, 0);
+    expect(find.text('Flutter 开发文档'), findsOneWidget);
+    expect(find.text('Dart 语言指南'), findsOneWidget);
+    Future<TestGesture> drag(double dy) async {
+      final finger = await tester.startGesture(start);
+      await finger.moveBy(const Offset(0, 22));
+      await finger.moveBy(Offset(0, dy));
+      await tester.pump();
+      return finger;
+    }
+
+    final short = await drag(32);
+    expect(tester.getRect(origin).top, greaterThan(initial.top));
+    expect(tester.getRect(origin).width, initial.width);
+    expect(
+      find.byKey(const ValueKey('browser-address-suggestions')),
+      findsNothing,
+    );
+    expect(tester.testTextInput.isVisible, isFalse);
+    await short.up();
+    await tester.pumpAndSettle();
+    expect(tester.getRect(origin), initial);
+
+    final reversed = await drag(108);
+    await reversed.moveBy(const Offset(0, -90));
+    await reversed.up();
+    await tester.pumpAndSettle();
+    expect(_address, findsNothing);
+    final cancelled = await drag(112);
+    await cancelled.cancel();
+    await tester.pumpAndSettle();
+    expect(_address, findsNothing);
+    final interrupted = await drag(30);
+    await interrupted.up();
+    await tester.pump(const Duration(milliseconds: 30));
+    final resumed = await drag(42);
+    await resumed.cancel();
+    await tester.pumpAndSettle();
+    expect(_address, findsNothing);
+    expect(tester.getRect(origin), initial);
+    final committed = await drag(100);
+    expect(_address, findsNothing);
+    expect(tester.testTextInput.isVisible, isFalse);
+    await committed.up();
+    await tester.pump();
+    // 输入连接随松手接入，不等待首页归位动画。
+    await tester.pump();
+    expect(tester.testTextInput.isVisible, isTrue);
+    await tester.pumpAndSettle();
+    expect(tester.getRect(origin), initial);
+    expect(tester.widget<TextField>(_address).focusNode!.hasFocus, isTrue);
+    expect(tester.testTextInput.isVisible, isTrue);
+    double caretY() {
+      final render = tester
+          .state<EditableTextState>(find.byType(EditableText))
+          .renderEditable;
+      return render
+          .localToGlobal(
+            render.getLocalRectForCaret(const TextPosition(offset: 0)).center,
+          )
+          .dy;
+    }
+
+    final emptyCaret = caretY();
+    expect(emptyCaret, closeTo(tester.getCenter(_address).dy, 4));
+    await tester.enterText(_address, 'F');
+    await tester.pump();
+    expect(caretY(), closeTo(emptyCaret, 1));
+    await h.navigator.currentState!.maybePop();
+    await tester.pump();
+    await tester.pumpAndSettle();
+    expect(_address, findsNothing);
+    await tester.sendKeyEvent(LogicalKeyboardKey.tab);
+    await tester.pump();
+    expect(tester.testTextInput.isVisible, isFalse);
+    expect(tester.getRect(origin), initial);
+    expect(h.tabs.tabs, isEmpty);
+    expect(h.platform.mounts, 0);
+    await h.dispose(tester);
+  });
+
+  testWidgets('编辑区在键盘、安全区和旋转变化后仍保留内容与焦点', (tester) async {
+    final h = _Harness();
+    await h.mount(tester, startPage: true);
+    tester.view.padding = const FakeViewPadding(top: 28, bottom: 24);
+    tester.view.viewPadding = const FakeViewPadding(top: 28, bottom: 24);
+    await tester.pumpAndSettle();
+    await tester.tap(find.byKey(const ValueKey('browser-start-search')));
+    await tester.pumpAndSettle();
+    await tester.tap(find.byKey(const ValueKey('browser-expand-address')));
+    await tester.pumpAndSettle();
+    await tester.enterText(_address, '旋转前的输入\n继续编辑');
+    await tester.pump();
+    final controller = tester.widget<TextField>(_address).controller!;
+    final before = controller.value;
+    tester.view.physicalSize = const Size(844, 390);
+    tester.view.padding = const FakeViewPadding(left: 28, right: 28);
+    tester.view.viewPadding = const FakeViewPadding(
+      left: 28,
+      right: 28,
+      bottom: 24,
+    );
+    tester.view.viewInsets = const FakeViewPadding(bottom: 220);
+    await tester.pumpAndSettle();
+    expect(tester.takeException(), isNull);
+    expect(controller.value, before);
+    expect(tester.widget<TextField>(_address).focusNode!.hasFocus, isTrue);
+    final field = tester.getRect(_address);
+    expect(field.left, greaterThanOrEqualTo(28));
+    expect(field.right, lessThanOrEqualTo(844 - 28));
+    expect(
+      tester
+          .getRect(find.byKey(const ValueKey('browser-expanded-submit')))
+          .bottom,
+      lessThanOrEqualTo(390 - 220),
+    );
+    await h.dispose(tester);
+  });
+
+  testWidgets('展开和收起共用输入节点，保留多行内容、选区、组合输入与键盘连接', (tester) async {
+    final h = _Harness();
+    await h.mount(tester, startPage: true);
+    await tester.tap(find.byKey(const ValueKey('browser-start-search')));
+    await tester.pumpAndSettle();
+    tester.view.viewInsets = const FakeViewPadding(bottom: 280);
+    await tester.pumpAndSettle();
+    const value = TextEditingValue(
+      text: '第一行搜索内容\n第二行正在输入',
+      selection: TextSelection(baseOffset: 11, extentOffset: 15),
+      composing: TextRange(start: 11, end: 15),
+    );
+    final editable = tester.state<EditableTextState>(find.byType(EditableText));
+    final controller = tester.widget<TextField>(_address).controller!;
+    final connections = tester.testTextInput.log
+        .where((call) => call.method == 'TextInput.setClient')
+        .length;
+    final expandButton = find.byKey(const ValueKey('browser-expand-address'));
+    expect(
+      find.descendant(
+        of: find.byKey(const ValueKey('browser-address-capsule')),
+        matching: expandButton,
+      ),
+      findsOneWidget,
+    );
+    expect(find.byTooltip('放大输入框'), findsOneWidget);
+    final compact = tester.getRect(_address);
+    await tester.tap(expandButton);
+    await tester.pumpAndSettle();
+    tester.testTextInput.updateEditingValue(value);
+    await tester.pump();
+    final before = controller.value;
+    expect(before, value);
+    expect(
+      tester.state<EditableTextState>(find.byType(EditableText)),
+      same(editable),
+    );
+    expect(controller.value, before);
+    expect(tester.widget<TextField>(_address).expands, isTrue);
+    expect(tester.getRect(_address).height, greaterThan(compact.height * 3));
+    expect(
+      tester
+          .getRect(find.byKey(const ValueKey('browser-expanded-submit')))
+          .bottom,
+      lessThanOrEqualTo(844 - 280),
+    );
+    expect(tester.testTextInput.isVisible, isTrue);
+    await tester.tap(find.byKey(const ValueKey('browser-collapse-address')));
+    await tester.pumpAndSettle();
+    expect(controller.value, before);
+    expect(tester.getRect(_address), compact);
+    expect(tester.widget<TextField>(_address).focusNode!.hasFocus, isTrue);
+    expect(
+      tester.state<EditableTextState>(find.byType(EditableText)),
+      same(editable),
+    );
+    expect(
+      tester.testTextInput.log
+          .where((call) => call.method == 'TextInput.setClient')
+          .length,
+      connections,
+    );
+    // 中途反向切换也不能重建输入连接。
+    await tester.tap(find.byKey(const ValueKey('browser-expand-address')));
+    await tester.pump();
+    await tester.pump(const Duration(milliseconds: 90));
+    // 操作按钮尚未出现时，可通过系统返回反向收起。
+    await h.navigator.currentState!.maybePop();
+    await tester.pumpAndSettle();
+    expect(controller.value, before);
+    expect(
+      tester.state<EditableTextState>(find.byType(EditableText)),
+      same(editable),
+    );
+    expect(h.platform.mounts, 0);
+    await h.dispose(tester);
+  });
+
+  testWidgets('展开编辑区返回先收起，清空与提交保持当前页面生命周期', (tester) async {
+    final h = _Harness();
+    await h.mount(tester);
+    final token = h.callbacks.keepAlive;
+    await tester.tap(_display);
+    await tester.pumpAndSettle();
+    await tester.enterText(_address, '待提交的内容');
+    await tester.tap(find.byKey(const ValueKey('browser-expand-address')));
+    await tester.pumpAndSettle();
+    await h.navigator.currentState!.maybePop();
+    await tester.pumpAndSettle();
+    expect(tester.widget<TextField>(_address).controller!.text, '待提交的内容');
+    expect(tester.widget<TextField>(_address).expands, isFalse);
+    expect(tester.widget<TextField>(_address).focusNode!.hasFocus, isTrue);
+    await tester.tap(find.byKey(const ValueKey('browser-expand-address')));
+    await tester.pumpAndSettle();
+    await tester.tap(find.byTooltip('清除'));
+    await tester.pump();
+    final submit = find.byKey(const ValueKey('browser-expanded-submit'));
+    expect(tester.widget<FilledButton>(submit).onPressed, isNull);
+    await tester.enterText(_address, '多行搜索\n保留上下文');
+    await tester.pump();
+    await tester.tap(submit);
+    await tester.pumpAndSettle();
+    expect(_address, findsNothing);
+    expect(h.callbacks.keepAlive, same(token));
+    expect(h.platform.mounts, 1);
+    expect(
+      Uri.parse(h.platform.controller.loadRequests.single).queryParameters['q'],
+      '多行搜索\n保留上下文',
+    );
+    await h.dispose(tester);
+  });
+
+  testWidgets('减少动画时也能从起始页搜索，输入和提交前保持原生视图未创建', (tester) async {
+    final h = _Harness();
+    await h.mount(
+      tester,
+      startPage: true,
+      reduceMotion: true,
+      size: const Size(320, 640),
+      textScale: 1.6,
+    );
+    await tester.tap(find.byKey(const ValueKey('browser-start-search')));
+    await tester.pumpAndSettle();
+    await tester.enterText(_address, '搜索测试');
+    expect(h.platform.mounts, 0);
+    await tester.testTextInput.receiveAction(TextInputAction.go);
+    await tester.pumpAndSettle();
+    expect(h.platform.mounts, 1);
+    h.callbacks.onWebViewCreated!(h.platform.controller.wrapped);
+    await tester.pumpAndSettle();
+    expect(
+      Uri.parse(h.platform.controller.loadRequests.single).queryParameters['q'],
+      '搜索测试',
+    );
+    expect(tester.takeException(), isNull);
+    await h.dispose(tester);
+  });
+
+  testWidgets('从网页后退到起始页可前进，改开新网址后替换原前进分支', (tester) async {
+    final h = _Harness();
+    await h.mount(tester, startPage: true);
+    final route = h.observer.currentRoute;
+    final original = h.tabs.browserPages.single;
+    await tester.tap(find.text('Flutter 开发文档'));
+    await tester.pumpAndSettle();
+    final controller = h.platform.controller..historyBack = false;
+    h.callbacks.onWebViewCreated!(controller.wrapped);
+    await tester.pumpAndSettle();
+    h.start(controller.currentUrl);
+    await h.finish(tester);
+    await h.navigator.currentState!.maybePop();
+    await tester.pumpAndSettle();
+    expect(find.byKey(const ValueKey('browser-start-search')), findsOneWidget);
+    await tester.tap(find.byTooltip('前进'));
+    await tester.pumpAndSettle();
+    expect(
+      tester.widget<BrowserToolbar>(find.byType(BrowserToolbar)).url,
+      'https://flutter.dev/',
+    );
+    expect(controller.loadRequests, ['https://flutter.dev/']);
+    await tester.tap(find.byTooltip('后退'));
+    await tester.pumpAndSettle();
+    await tester.tap(find.text('Dart 语言指南'));
+    await tester.pumpAndSettle();
+    expect(h.observer.currentRoute, same(route));
+    expect(h.tabs.browserPages.single, isNot(same(original)));
+    expect(original.isClosed, isTrue);
+    final next = h.platform.controller;
+    h.callbacks.onWebViewCreated!(next.wrapped);
+    await tester.pumpAndSettle();
+    expect(next.loadRequests, ['https://dart.dev/']);
+    expect(tester.takeException(), isNull);
+    await h.dispose(tester);
+  });
+
+  testWidgets('最后一页关闭后从页面外撤销，保留原生实例和网址', (tester) async {
+    final h = _Harness();
+    await h.mount(tester, withToast: true);
+    final original = h.tabs.browserPages.single;
+    final token = h.callbacks.keepAlive;
+    await tester.tap(find.byKey(const ValueKey('browser-menu')));
+    await tester.pumpAndSettle();
+    await tester.tap(find.text('关闭当前页'));
+    await tester.pumpAndSettle();
+    expect(find.byType(WebViewPage), findsNothing);
+    expect(h.tabs.browserPages, isEmpty);
+    await tester.tap(find.text('撤销'));
+    await tester.pumpAndSettle();
+    expect(h.tabs.browserPages.single, same(original));
+    expect(h.callbacks.keepAlive, same(token));
+    h.callbacks.onWebViewCreated!(h.platform.controller.wrapped);
+    await tester.pumpAndSettle();
+    expect(h.platform.controller.loadRequests, isEmpty);
+    expect(
+      tester.widget<BrowserToolbar>(find.byType(BrowserToolbar)).url,
+      _url,
+    );
+    expect(tester.takeException(), isNull);
+    await h.dispose(tester);
+  });
+
+  testWidgets('关闭最后一页后已重新进入浏览器，撤销将原页加回已有总览', (tester) async {
+    final h = _Harness();
+    await h.mount(tester, withToast: true);
+    final original = h.tabs.browserPages.single;
+    await tester.tap(find.byKey(const ValueKey('browser-menu')));
+    await tester.pumpAndSettle();
+    await tester.tap(find.text('关闭当前页'));
+    await tester.pumpAndSettle();
+    await tester.tap(find.text('打开网页'));
+    await tester.pumpAndSettle();
+    final active = h.tabs.lastBrowserPage;
+    final route = h.observer.currentRoute;
+    await tester.tap(find.text('撤销'));
+    await tester.pumpAndSettle();
+    expect(h.observer.currentRoute, same(route));
+    expect(h.tabs.browserPages, [original, active]);
+    expect(h.tabs.tabs, [original]);
+    await h.dispose(tester);
+  });
+
+  testWidgets('总览新建、底栏横滑和关闭当前卡片保留同一路由与独立网页', (tester) async {
+    final h = _Harness();
+    await h.mount(tester, withToast: true);
+    final first = h.tabs.browserPages.single;
+    final firstController = h.platform.controller;
+    final route = h.observer.currentRoute;
+    final pages = find.byKey(const ValueKey('browser-tabs-button'));
+    await tester.tap(pages);
+    await tester.pumpAndSettle();
+    expect(find.byType(Dismissible), findsOneWidget);
+    await tester.tap(find.text('新建页面'));
+    await tester.pumpAndSettle();
+    final second = h.tabs.lastBrowserPage!;
+    expect(second, isNot(same(first)));
+    expect(h.tabs.browserPages, [first, second]);
+    expect(h.platform.mounts, 1);
+    expect(h.platform.unmounts, 1);
+    await tester.tap(find.text('Flutter 开发文档'));
+    await tester.pumpAndSettle();
+    final secondController = h.platform.controller;
+    expect(secondController, isNot(same(firstController)));
+    h.callbacks.onWebViewCreated!(secondController.wrapped);
+    await tester.pumpAndSettle();
+    expect(secondController.loadRequests, ['https://flutter.dev/']);
+    h.start(secondController.currentUrl);
+    await h.finish(tester);
+    final area = find.byKey(const ValueKey('browser-tab-swipe-area'));
+    final interrupted = await tester.startGesture(tester.getCenter(area));
+    await interrupted.moveBy(const Offset(24, 0));
+    await interrupted.moveBy(const Offset(145, 0));
+    await tester.pump();
+    await interrupted.cancel();
+    await tester.pumpAndSettle();
+    expect(h.tabs.lastBrowserPage, same(second));
+    expect(h.platform.mounts, 2);
+    await tester.drag(area, const Offset(156, 0));
+    await tester.pumpAndSettle();
+    expect(h.tabs.lastBrowserPage, same(first));
+    expect(h.callbacks.keepAlive, same(first.keepAlive));
+    expect(h.platform.controller, same(firstController));
+    h.callbacks.onWebViewCreated!(firstController.wrapped);
+    await tester.pumpAndSettle();
+    expect(firstController.loadRequests, isEmpty);
+    expect(
+      tester.widget<BrowserToolbar>(find.byType(BrowserToolbar)).url,
+      _url,
+    );
+    expect(h.observer.currentRoute, same(route));
+
+    await tester.tap(pages);
+    await tester.pumpAndSettle();
+    Finder card(BrowserTabSession page) => find.byWidgetPredicate(
+      (widget) => widget is Dismissible && widget.key == ObjectKey(page),
+    );
+    await tester.drag(card(first), const Offset(-320, 0));
+    await tester.pumpAndSettle();
+    expect(h.tabs.browserPages, [second]);
+    expect(card(second), findsOneWidget);
+    await tester.tap(find.text('撤销'));
+    await tester.pumpAndSettle();
+    expect(h.tabs.browserPages, [first, second]);
+    await tester.tap(card(first));
+    await tester.pumpAndSettle();
+    expect(h.callbacks.keepAlive, same(first.keepAlive));
+    expect(h.observer.currentRoute, same(route));
+    expect(tester.takeException(), isNull);
+    await h.dispose(tester);
+  });
+
+  testWidgets('横滑松手后相邻页面被关闭，当前网页仍可操作', (tester) async {
+    final h = _Harness();
+    await h.mount(tester);
+    final current = h.tabs.browserPages.single;
+    final neighbor = h.tabs.openInBackground(Uri.parse('https://dart.dev/'))!;
+    await tester.pump();
+    await tester.drag(
+      find.byKey(const ValueKey('browser-tab-swipe-area')),
+      const Offset(-150, 0),
+    );
+    await tester.pump(const Duration(milliseconds: 40));
+    h.tabs.closeBrowserPage(neighbor);
+    await tester.pumpAndSettle();
+    expect(h.tabs.browserPages, [current]);
+    expect(h.tabs.lastBrowserPage, same(current));
+    expect(h.platform.mounts, 1);
+    await tester.tap(find.byKey(const ValueKey('browser-tabs-button')));
+    await tester.pumpAndSettle();
+    expect(find.text('打开的页面'), findsOneWidget);
+    await h.dispose(tester);
+  });
+
+  for (final reduced in [false, true]) {
+    testWidgets('底栏上滑和总览下滑跟手、可撤回，网页保持原实例（减少动画 $reduced）', (tester) async {
+      final h = _Harness();
+      await h.mount(tester, reduceMotion: reduced);
+      final route = h.observer.currentRoute;
+      final page = h.tabs.lastBrowserPage;
+      final toolbar = find.byKey(const ValueKey('browser-tab-swipe-area'));
+      final button = find.byKey(const ValueKey('browser-tabs-button'));
+      expect(
+        find.descendant(
+          of: button,
+          matching: find.byIcon(Symbols.filter_none_rounded),
+        ),
+        findsOneWidget,
+      );
+      expect(find.byTooltip('1 个网页'), findsOneWidget);
+      final overview = find.byWidgetPredicate(
+        (w) => w is BrowserTabOverview && w.activeTab != null,
+      );
+      double progress() =>
+          tester.widget<BrowserTabOverview>(overview).animation!.value;
+      Future<TestGesture> drag(Finder area, double distance) async {
+        final finger = await tester.startGesture(tester.getCenter(area));
+        await finger.moveBy(Offset(0, 24 * distance.sign));
+        await finger.moveBy(Offset(0, distance));
+        await tester.pump();
+        return finger;
+      }
+
+      final partial = await drag(toolbar, -70);
+      final opening = progress();
+      expect(opening, inExclusiveRange(0, 1));
+      await partial.moveBy(const Offset(0, 44));
+      await tester.pump();
+      expect(progress(), lessThan(opening));
+      await partial.up();
+      await tester.pumpAndSettle();
+      expect(overview, findsNothing);
+
+      final aborted = await drag(toolbar, -155);
+      await aborted.cancel();
+      await tester.pumpAndSettle();
+      expect(overview, findsNothing);
+
+      final swipe = await drag(toolbar, -155);
+      await swipe.up();
+      await tester.pumpAndSettle();
+      expect(progress(), 1);
+      final handle = find.descendant(
+        of: overview,
+        matching: find.byKey(const ValueKey('browser-overview-drag-area')),
+      );
+      final openTop = tester.getTopLeft(handle).dy;
+      final canceled = await drag(handle, 155);
+      expect(progress(), inExclusiveRange(0, 1));
+      expect(
+        tester.getTopLeft(handle).dy,
+        reduced ? closeTo(openTop, .01) : greaterThan(openTop),
+      );
+      await canceled.cancel();
+      await tester.pumpAndSettle();
+      expect(progress(), 1);
+
+      final close = await drag(handle, 155);
+      await close.up();
+      await tester.pumpAndSettle();
+      expect(overview, findsNothing);
+      expect(h.observer.currentRoute, same(route));
+      expect(h.tabs.lastBrowserPage, same(page));
+      expect(h.platform.mounts, 1);
+      expect(h.platform.unmounts, 0);
+      expect(h.platform.controller.loadRequests, isEmpty);
+      await h.dispose(tester);
+    });
+  }
+
+  testWidgets('网页新窗口接过原生请求，关闭后返回原标签', (tester) async {
+    final h = _Harness();
+    await h.mount(tester);
+    final first = h.tabs.browserPages.single;
+    CreateWindowAction request(bool gesture) => CreateWindowAction(
+      windowId: 42,
+      isForMainFrame: true,
+      hasGesture: gesture,
+      request: URLRequest(
+        url: WebUri('https://example.com/form'),
+        method: 'POST',
+      ),
+    );
+    expect(
+      await h.callbacks.onCreateWindow!(
+        h.platform.controller.wrapped,
+        request(false),
+      ),
+      isFalse,
+    );
+    expect(
+      await h.callbacks.onCreateWindow!(
+        h.platform.controller.wrapped,
+        request(true),
+      ),
+      isTrue,
+    );
+    await tester.pumpAndSettle();
+    expect(h.callbacks.windowId, 42);
+    h.callbacks.onWebViewCreated!(h.platform.controller.wrapped);
+    await tester.pumpAndSettle();
+    expect(h.platform.controller.loadRequests, isEmpty);
+    h.callbacks.onCloseWindow!(h.platform.controller.wrapped);
+    await tester.pumpAndSettle();
+    expect(h.tabs.browserPages, [first]);
+    expect(h.callbacks.keepAlive, same(first.keepAlive));
+    await h.dispose(tester);
   });
 
   testWidgets('地址栏就地展开、全选，取消和系统返回保留原网页', (tester) async {
@@ -729,13 +1456,12 @@ void main() {
     testWidgets('原生安全区随旋转更新，恢复时重新同步同一个保活实例', (tester) async {
       const channel = MethodChannel('com.fluxdo/browser_safe_area');
       final calls = <Map<dynamic, dynamic>>[];
-      tester.binding.defaultBinaryMessenger.setMockMethodCallHandler(
-        channel,
-        (call) async {
-          calls.add(call.arguments as Map);
-          return true;
-        },
-      );
+      tester.binding.defaultBinaryMessenger.setMockMethodCallHandler(channel, (
+        call,
+      ) async {
+        calls.add(call.arguments as Map);
+        return true;
+      });
       final h = _Harness();
       tester.view.padding = notch;
       await h.mount(tester, size: landscape);
@@ -922,18 +1648,26 @@ void main() {
       h.callbacks.onEnterFullscreen!(h.platform.controller.wrapped);
       await tester.pump();
       final before = h.platform.controller.evaluated
-          .where((source) => source == BrowserSafeAreaProbe.measureSource).length;
+          .where((source) => source == BrowserSafeAreaProbe.measureSource)
+          .length;
       await tester.pump(const Duration(seconds: 2));
       expect(viewport(tester).edgeToEdge, isTrue);
-      expect(h.platform.controller.evaluated
-          .where((source) => source == BrowserSafeAreaProbe.measureSource).length, before);
+      expect(
+        h.platform.controller.evaluated
+            .where((source) => source == BrowserSafeAreaProbe.measureSource)
+            .length,
+        before,
+      );
       h.callbacks.onExitFullscreen!(h.platform.controller.wrapped);
       await tester.pump();
       await tester.pump(const Duration(milliseconds: 400));
       await tester.pump(const Duration(milliseconds: 800));
       await tester.pump();
       expect(viewport(tester).edgeToEdge, isFalse);
-      expect(h.platform.controller.evaluated, contains(BrowserSafeAreaProbe.reportSource));
+      expect(
+        h.platform.controller.evaluated,
+        contains(BrowserSafeAreaProbe.reportSource),
+      );
       await h.dispose(tester);
     });
 
@@ -1027,6 +1761,128 @@ void main() {
     });
   });
 
+  for (final brightness in Brightness.values) {
+    testWidgets('桌面搜索引擎按钮的反馈只画在胶囊内，留白可点击，也可用键盘打开 ${brightness.name}', (
+      tester,
+    ) async {
+      final h = _Harness();
+      await h.mount(
+        tester,
+        desktop: true,
+        size: const Size(1120, 760),
+        brightness: brightness,
+      );
+      await tester.tap(_display);
+      await tester.pumpAndSettle();
+      final button = find.byKey(const ValueKey('browser-search-engine'));
+      final area = tester.getRect(button);
+      expect(area.height, greaterThanOrEqualTo(kMinInteractiveDimension));
+      final inside = Offset(area.left + 5, area.center.dy);
+      final corner = area.topLeft + const Offset(2, 9);
+      final padding = Offset(area.center.dx, area.top + 2);
+
+      Future<List<int>> colors() async {
+        return (await tester.runAsync(() async {
+          final boundary =
+              h.boundary.currentContext!.findRenderObject()!
+                  as RenderRepaintBoundary;
+          final image = await boundary.toImage();
+          try {
+            final bytes = (await image.toByteData(
+              format: ui.ImageByteFormat.rawRgba,
+            ))!;
+            return [
+              for (final point in [inside, corner, padding])
+                bytes.getUint32(
+                  (point.dy.floor() * image.width + point.dx.floor()) * 4,
+                ),
+            ];
+          } finally {
+            image.dispose();
+          }
+        }))!;
+      }
+
+      final idle = await colors();
+      final mouse = await tester.createGesture(kind: PointerDeviceKind.mouse);
+      await mouse.addPointer(location: area.bottomRight + const Offset(8, 8));
+      await mouse.moveTo(area.center);
+      await tester.pumpAndSettle();
+      Future<void> expectPillFeedback() async {
+        final active = await colors();
+        expect(active.first, isNot(idle.first), reason: '胶囊底色应呈现交互反馈');
+        expect(
+          active.skip(1),
+          orderedEquals(idle.skip(1)),
+          reason: '圆角外和触控留白应保持面板底色',
+        );
+      }
+
+      await expectPillFeedback();
+      await mouse.down(padding);
+      await tester.pump(const Duration(milliseconds: 48));
+      await expectPillFeedback();
+      await mouse.up();
+      await tester.pumpAndSettle();
+      final choices = find.byType(CheckedPopupMenuItem<BrowserSearchEngine>);
+      expect(choices, findsNWidgets(BrowserSearchEngine.values.length));
+      await tester.sendKeyEvent(LogicalKeyboardKey.escape);
+      await tester.pumpAndSettle();
+      await mouse.removePointer();
+
+      final label = find.descendant(of: button, matching: find.text('Google'));
+      await tester.sendKeyEvent(LogicalKeyboardKey.tab);
+      Focus.of(tester.element(label)).requestFocus();
+      await tester.pumpAndSettle();
+      await expectPillFeedback();
+      await tester.sendKeyEvent(LogicalKeyboardKey.enter);
+      await tester.pumpAndSettle();
+      expect(choices, findsNWidgets(BrowserSearchEngine.values.length));
+      await tester.tapAt(tester.getCenter(find.text('DuckDuckGo').last));
+      await tester.pumpAndSettle();
+      expect(h.preferences.getString('browser_search_engine'), 'duckDuckGo');
+      await h.dispose(tester);
+    });
+  }
+
+  for (final desktop in [false, true]) {
+    testWidgets('搜索引擎菜单按住入口连续划选，松手后保留地址输入（桌面 $desktop）', (tester) async {
+      final h = _Harness();
+      await h.mount(
+        tester,
+        desktop: desktop,
+        size: desktop ? const Size(1120, 760) : const Size(390, 844),
+      );
+      await tester.tap(_display);
+      await tester.pumpAndSettle();
+      await tester.enterText(_address, '搜索测试');
+      await tester.pumpAndSettle();
+      final engine = find.byKey(const ValueKey('browser-search-engine'));
+      final gesture = await tester.startGesture(
+        tester.getCenter(engine),
+        kind: desktop ? PointerDeviceKind.mouse : PointerDeviceKind.touch,
+      );
+      await tester.pump(const Duration(milliseconds: 150));
+      await tester.pumpAndSettle();
+      await gesture.moveTo(tester.getCenter(find.text('Bing')));
+      await tester.pump();
+      await gesture.moveTo(tester.getCenter(find.text('DuckDuckGo')));
+      await tester.pump();
+      await gesture.up();
+      await tester.pumpAndSettle();
+      expect(h.preferences.getString('browser_search_engine'), 'duckDuckGo');
+      expect(
+        find.descendant(of: engine, matching: find.text('DuckDuckGo')),
+        findsOneWidget,
+      );
+      expect(tester.widget<TextField>(_address).controller!.text, '搜索测试');
+      expect(tester.widget<TextField>(_address).focusNode!.hasFocus, isTrue);
+      expect(h.platform.controller.loadRequests, isEmpty);
+      await gesture.removePointer();
+      await h.dispose(tester);
+    });
+  }
+
   testWidgets('收藏可直接打开，历史可填入编辑，搜索引擎可手动切换', (tester) async {
     final h = _Harness();
     await h.mount(tester);
@@ -1054,7 +1910,7 @@ void main() {
     await tester.tap(find.byKey(const ValueKey('browser-search-engine')));
     await tester.pumpAndSettle();
     expect(find.text('默认搜索引擎'), findsOneWidget);
-    await tester.tap(find.text('DuckDuckGo').last);
+    await tester.tapAt(tester.getCenter(find.text('DuckDuckGo').last));
     await tester.pumpAndSettle();
     expect(h.preferences.getString('browser_search_engine'), 'duckDuckGo');
     await tester.enterText(_address, 'Dart 教程');
@@ -1072,7 +1928,7 @@ void main() {
     await h.mount(tester);
     await tester.tap(find.byTooltip('更多'));
     await tester.pumpAndSettle();
-    await tester.tap(find.text('在网页中查找'));
+    await tester.tap(find.text('页内查找'));
     await tester.pumpAndSettle();
     final input = find.byKey(const ValueKey('browser-find-input'));
     await tester.enterText(input, 'F');
@@ -1112,6 +1968,11 @@ void main() {
           reduceMotion: layout.reduceMotion,
         );
         expect(tester.takeException(), isNull);
+        await tester.tap(find.byKey(const ValueKey('browser-menu')));
+        await tester.pumpAndSettle();
+        expect(tester.takeException(), isNull);
+        h.navigator.currentState!.pop();
+        await tester.pumpAndSettle();
         await tester.tap(_display);
         await tester.pump();
         await tester.pump(const Duration(milliseconds: 100));
@@ -1131,6 +1992,20 @@ void main() {
           expect(capsule.left, closeTo(current.left, .1));
           expect(capsule.right, closeTo(current.right, .1));
         }
+        await tester.tap(find.byKey(const ValueKey('browser-expand-address')));
+        await tester.pumpAndSettle();
+        expect(tester.takeException(), isNull);
+        expect(
+          tester
+              .getRect(find.byKey(const ValueKey('browser-expanded-submit')))
+              .bottom,
+          lessThanOrEqualTo(layout.size.height - 280),
+        );
+        await tester.tap(
+          find.byKey(const ValueKey('browser-collapse-address')),
+        );
+        await tester.pumpAndSettle();
+        expect(tester.widget<TextField>(_address).focusNode!.hasFocus, isTrue);
         tester.view.viewInsets = const FakeViewPadding();
         await tester.tap(find.byKey(const ValueKey('browser-leading')));
         await tester.pumpAndSettle();
@@ -1151,24 +2026,96 @@ void main() {
 
   testWidgets('浏览器组件视觉预览', (tester) async {
     if (!const bool.fromEnvironment('BROWSER_PREVIEW')) return;
-    await (FontLoader(
-      'MiSans',
-    )..addFont(rootBundle.load('assets/fonts/MiSansVF.ttf'))).load();
-    final manifest =
-        jsonDecode(await rootBundle.loadString('FontManifest.json')) as List;
-    for (final entry in manifest) {
-      if (!(entry['family'] as String).contains('Material')) continue;
-      final loader = FontLoader(entry['family'] as String);
-      for (final font in entry['fonts'] as List) {
-        loader.addFont(rootBundle.load(font['asset'] as String));
+    await tester.runAsync(() async {
+      await loadPreviewCjkFont();
+      final manifest =
+          jsonDecode(await rootBundle.loadString('FontManifest.json')) as List;
+      for (final entry in manifest) {
+        if (!(entry['family'] as String).contains('Material')) continue;
+        final loader = FontLoader(entry['family'] as String);
+        for (final font in entry['fonts'] as List) {
+          loader.addFont(rootBundle.load(font['asset'] as String));
+        }
+        await loader.load();
       }
-      await loader.load();
-    }
+    });
     for (final brightness in [Brightness.light, Brightness.dark]) {
       final h = _Harness();
       h.platform.controller.title = '让浏览更轻松';
       await h.mount(tester, brightness: brightness);
       await h.capture(tester, '${brightness.name}-page');
+      await h.prepareSnapshot(tester);
+      final pages = find.byKey(const ValueKey('browser-tabs-button'));
+      final overviewDrag = await tester.startGesture(tester.getCenter(pages));
+      var overviewFrame = 0;
+      Future<void> captureOverviewFrame() async {
+        if (brightness == Brightness.light) {
+          await h.capture(
+            tester,
+            'overview-drag-${(overviewFrame++).toString().padLeft(2, '0')}',
+          );
+        }
+      }
+
+      await captureOverviewFrame();
+      for (var step = 0; step < 9; step++) {
+        await overviewDrag.moveBy(const Offset(0, -22));
+        await tester.pump(const Duration(milliseconds: 32));
+        await captureOverviewFrame();
+        if (step == 5) {
+          await h.capture(tester, '${brightness.name}-overview-swipe');
+        }
+      }
+      await overviewDrag.up();
+      for (var step = 0; step < 4; step++) {
+        await tester.pump(const Duration(milliseconds: 24));
+        await captureOverviewFrame();
+      }
+      await tester.pumpAndSettle();
+      await tester.tap(find.text('新建页面'));
+      await tester.pumpAndSettle();
+      await h.capture(tester, '${brightness.name}-start');
+      final search = find.byKey(const ValueKey('browser-start-search'));
+      final finger = await tester.startGesture(
+        tester.getCenter(search) + const Offset(0, 76),
+      );
+      var frame = 0;
+      Future<void> captureDragFrame() async {
+        if (brightness == Brightness.light) {
+          await h.capture(
+            tester,
+            'pull-${(frame++).toString().padLeft(2, '0')}',
+          );
+        }
+      }
+
+      await captureDragFrame();
+      await finger.moveBy(const Offset(0, 22));
+      for (var step = 0; step < 10; step++) {
+        await finger.moveBy(const Offset(0, 9));
+        await tester.pump(const Duration(milliseconds: 32));
+        await captureDragFrame();
+        if (step == 6) await h.capture(tester, '${brightness.name}-start-pull');
+      }
+      await finger.up();
+      for (var step = 0; step < 8; step++) {
+        await tester.pump(const Duration(milliseconds: 32));
+        await captureDragFrame();
+      }
+      expect(tester.widget<TextField>(_address).focusNode!.hasFocus, isTrue);
+      await tester.tap(find.byKey(const ValueKey('browser-leading')));
+      for (var step = 0; step < 9; step++) {
+        await tester.pump(const Duration(milliseconds: 32));
+        await captureDragFrame();
+      }
+      await tester.pumpAndSettle();
+      await tester.tap(pages);
+      await tester.pumpAndSettle();
+      await h.capture(tester, '${brightness.name}-overview');
+      await tester.tap(find.byType(Dismissible).first);
+      await tester.pumpAndSettle();
+      h.callbacks.onWebViewCreated!(h.platform.controller.wrapped);
+      await tester.pumpAndSettle();
       await tester.tap(_display);
       await tester.pumpAndSettle();
       await h.capture(tester, '${brightness.name}-address');
@@ -1177,6 +2124,34 @@ void main() {
       await tester.enterText(_address, 'Flutter 动画');
       await tester.pumpAndSettle();
       await h.capture(tester, '${brightness.name}-keyboard-inset');
+      await tester.tap(find.byKey(const ValueKey('browser-expand-address')));
+      for (var step = 0; step < 8; step++) {
+        await tester.pump(const Duration(milliseconds: 32));
+        if (brightness == Brightness.light) {
+          await h.capture(
+            tester,
+            'editor-expand-${step.toString().padLeft(2, '0')}',
+          );
+        }
+      }
+      await tester.pumpAndSettle();
+      await tester.enterText(
+        _address,
+        'Flutter 中如何实现自然的浏览器交互？\n希望下拉、编辑和页面切换都能保持连续。',
+      );
+      await tester.pumpAndSettle();
+      await h.capture(tester, '${brightness.name}-expanded-editor');
+      await tester.tap(find.byKey(const ValueKey('browser-collapse-address')));
+      for (var step = 0; step < 8; step++) {
+        await tester.pump(const Duration(milliseconds: 32));
+        if (brightness == Brightness.light) {
+          await h.capture(
+            tester,
+            'editor-collapse-${step.toString().padLeft(2, '0')}',
+          );
+        }
+      }
+      await tester.pumpAndSettle();
       tester.view.viewInsets = const FakeViewPadding();
       await tester.testTextInput.receiveAction(TextInputAction.go);
       await tester.pumpAndSettle();
@@ -1187,6 +2162,11 @@ void main() {
       await h.capture(tester, '${brightness.name}-fallback');
       h.start(_url);
       await h.finish(tester);
+      await tester.tap(find.byKey(const ValueKey('browser-menu')));
+      await tester.pumpAndSettle();
+      await h.capture(tester, '${brightness.name}-tools');
+      h.navigator.currentState!.pop();
+      await tester.pumpAndSettle();
       await h.prepareSnapshot(tester);
       await tester.tap(find.byTooltip('收起到底部'));
       await tester.pump();
@@ -1196,7 +2176,7 @@ void main() {
         await h.capture(tester, '${brightness.name}-minimize-$frame');
       }
       await tester.pumpAndSettle();
-      final session = (await h.tabs.take(h.tabs.tabs.single))!;
+      final session = (await h.tabs.take(h.tabs.lastBrowserPage!))!;
       WebViewPage.restore(h.navigator.currentState!, session);
       await tester.pump();
       h.callbacks.onWebViewCreated!(h.platform.controller.wrapped);
@@ -1209,10 +2189,33 @@ void main() {
     }
     final desktop = _Harness();
     desktop.platform.controller.title = '让浏览更轻松';
-    await desktop.mount(tester, size: const Size(1200, 800));
-    await tester.tap(_display);
-    await tester.pumpAndSettle();
-    await desktop.capture(tester, 'desktop-address');
+    final previousShadows = debugDisableShadows;
+    try {
+      debugDisableShadows = false;
+      await desktop.mount(tester, size: const Size(1200, 800), desktop: true);
+      await tester.tap(_display);
+      await tester.pumpAndSettle();
+      await desktop.capture(tester, 'desktop-address');
+      final mouse = await tester.createGesture(kind: PointerDeviceKind.mouse);
+      final engine = find.byKey(const ValueKey('browser-search-engine'));
+      await mouse.addPointer(location: tester.getCenter(engine));
+      await tester.pumpAndSettle();
+      await desktop.capture(tester, 'desktop-engine-hover');
+      await mouse.down(tester.getCenter(engine));
+      await tester.pump(const Duration(milliseconds: 150));
+      await tester.pumpAndSettle();
+      await mouse.moveTo(tester.getCenter(find.text('Bing')));
+      await tester.pumpAndSettle();
+      await desktop.capture(tester, 'desktop-engine-menu');
+      await mouse.up();
+      await tester.pumpAndSettle();
+      await mouse.removePointer();
+      await tester.tap(find.byKey(const ValueKey('browser-desktop-new')));
+      await tester.pumpAndSettle();
+      await desktop.capture(tester, 'desktop-start');
+    } finally {
+      debugDisableShadows = previousShadows;
+    }
     expect(tester.takeException(), isNull);
     await desktop.dispose(tester);
     final narrow = _Harness();
@@ -1248,7 +2251,7 @@ class _PreviewArticle extends StatelessWidget {
         Text('让浏览更轻松', style: Theme.of(context).textTheme.headlineLarge),
         const SizedBox(height: 16),
         Text(
-          '这是用于检查浏览器布局的示例文章。网页、地址栏与底部操作各有清晰的位置。',
+          '在阅读长文时，你可能想先看看引用的资料，再回到原文继续读。',
           style: Theme.of(context).textTheme.bodyLarge,
         ),
         const SizedBox(height: 28),
@@ -1267,7 +2270,7 @@ class _PreviewArticle extends StatelessWidget {
         const SizedBox(height: 28),
         Text('随时继续阅读', style: Theme.of(context).textTheme.titleLarge),
         const SizedBox(height: 12),
-        const Text('点击右上角收起网页，稍后从底栏恢复。点击地址栏，即可输入网址或搜索关键词。'),
+        const Text('记下读到的位置，回来时就能接着读下去。'),
       ],
     ),
   );

@@ -1,10 +1,8 @@
-/// 音视频改名上传公共链路(社区「媒体上传」脚本思路的 App 端实现):
-/// 选文件 → 站点附件大小前置检查 → `.xz` 改名上传(绕站点扩展名白名单)→
-/// 生成 `<audio>/<video>` HTML 标签文本插 raw(cook 原样保留)。
+/// 音视频改名上传公共链路：检查站点大小限制，使用 `.xz` 名称上传，
+/// 再生成 `<audio>/<video>` HTML 插入正文。
 ///
-/// 播放兼容:标签 `type` 写原文件真实 MIME(网页端浏览器/本 app
-/// AVFoundation 按它选解码器);`src` 用 `/uploads/short-url/<b62>.xz`
-/// 相对路径(Rails 动态路由 302 到真实存储,CDN 域名下会 404)。
+/// 标签声明真实 MIME；HTML 使用站内短链路由，不能使用 upload://。
+/// 附件路径的服务器响应可能影响 Safari，声明 source type 不改变响应头。
 library;
 
 import 'dart:async';
@@ -33,7 +31,7 @@ import '../../l10n/s.dart';
 /// `authorized_extensions`(staff 追加 `authorized_extensions_for_staff`)
 /// 动态派生,与网页端 `lib/uploads.js` 的 authorizedExtensions 同口径:
 /// 小写、剥空白与点、按 `|` 拆、滤掉带 `*` 的通配项。
-/// 音视频不走这里 —— 那条走 `.xz` 改名绕白名单,见文件头注释。
+/// 音视频沿用 `.xz` 附件上传，不走这里。
 ///
 /// 返回 null = 不设限(任一名单含 `*`,官方 authorizesAllExtensions
 /// 同款判定;或 siteSettings 未加载 —— 此时让服务端裁决,好过拿一份
@@ -235,6 +233,7 @@ Future<String?> compressMediaWithDialog(
   required bool isAudio,
   required int maxBytes,
   bool voice = false,
+  bool forceCompatible = false,
 }) async {
   final transcoder = MediaTranscoder.forCurrentPlatform();
   if (transcoder == null) {
@@ -248,7 +247,7 @@ Future<String?> compressMediaWithDialog(
     return null;
   }
   var mode = MediaCompressionMode.compatible;
-  if (!isAudio) {
+  if (!isAudio && !forceCompatible) {
     final selected = await showInteractionDialog<MediaCompressionMode>(
       context: context,
       builder: (dialogContext) => SimpleDialog(
@@ -303,6 +302,7 @@ Future<String?> compressMediaWithDialog(
     maxBytes: maxBytes,
     voice: voice,
     mode: mode,
+    forceTranscode: forceCompatible,
     cancellation: cancellation,
     onStatus: (s) => status.value = s,
   );

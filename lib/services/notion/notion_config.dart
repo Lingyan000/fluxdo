@@ -22,19 +22,22 @@ enum NotionSyncScope {
 ///
 /// [integrationToken] 用户从 notion.so/my-integrations 拿到的 secret_xxx。
 /// [databaseId] 目标 database 的 id（创建/查询页面都在它里面）。
-/// [autoSyncOnBookmark] 收藏一帖时是否自动同步。默认 false，避免意外消耗 API。
-/// [syncScope] 默认同步全部帖子（不受 MD 导出的 10 条上限影响）。
+/// [autoSyncOnBookmark] 收藏时是否跟随保存到 Notion。默认 false，避免意外消耗 API。
+/// [syncContentOnBookmark] 跟随保存或日常收藏时是否同时备份正文。默认 true。
+/// [syncScope] 同步范围（默认仅主帖或全部回复）。
 class NotionConfig {
   const NotionConfig({
     this.integrationToken,
     this.databaseId,
     this.autoSyncOnBookmark = false,
+    this.syncContentOnBookmark = true,
     this.syncScope = NotionSyncScope.allPosts,
   });
 
   final String? integrationToken;
   final String? databaseId;
   final bool autoSyncOnBookmark;
+  final bool syncContentOnBookmark;
   final NotionSyncScope syncScope;
 
   bool get isComplete =>
@@ -47,6 +50,7 @@ class NotionConfig {
     String? integrationToken,
     String? databaseId,
     bool? autoSyncOnBookmark,
+    bool? syncContentOnBookmark,
     NotionSyncScope? syncScope,
     bool clearToken = false,
     bool clearDatabaseId = false,
@@ -57,6 +61,8 @@ class NotionConfig {
           : (integrationToken ?? this.integrationToken),
       databaseId: clearDatabaseId ? null : (databaseId ?? this.databaseId),
       autoSyncOnBookmark: autoSyncOnBookmark ?? this.autoSyncOnBookmark,
+      syncContentOnBookmark:
+          syncContentOnBookmark ?? this.syncContentOnBookmark,
       syncScope: syncScope ?? this.syncScope,
     );
   }
@@ -65,6 +71,7 @@ class NotionConfig {
     if (integrationToken != null) 'token': integrationToken,
     if (databaseId != null) 'database_id': databaseId,
     'auto_sync_bookmark': autoSyncOnBookmark,
+    'sync_content_on_bookmark': syncContentOnBookmark,
     'sync_scope': syncScope.code,
   };
 
@@ -73,6 +80,7 @@ class NotionConfig {
       integrationToken: json['token'] as String?,
       databaseId: json['database_id'] as String?,
       autoSyncOnBookmark: json['auto_sync_bookmark'] as bool? ?? false,
+      syncContentOnBookmark: json['sync_content_on_bookmark'] as bool? ?? true,
       syncScope: NotionSyncScope.fromCode(json['sync_scope'] as String?),
     );
   }

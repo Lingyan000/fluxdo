@@ -1,4 +1,28 @@
 {
+  "topicAssign_title": "指定",
+  "topicAssign_current": "当前指定",
+  "topicAssign_unassigned": "尚未指定给任何人",
+  "topicAssign_toMe": "指定给我",
+  "topicAssign_toOther": "指定给其他用户",
+  "topicAssign_toUser": "指定给用户",
+  "topicAssign_edit": "编辑指定",
+  "topicAssign_unassign": "取消指定",
+  "topicAssign_suggestions": "推荐用户",
+  "topicAssign_groups": "可指定的群组",
+  "topicAssign_assignee": "受理人",
+  "topicAssign_searchHint": "搜索用户名或昵称",
+  "topicAssign_status": "状态（可选）",
+  "topicAssign_note": "备注（可选）",
+  "topicAssign_noteHint": "添加备注",
+  "topicAssign_editNote": "编辑备注",
+  "topicAssign_notePlaceholder": "指定备注",
+  "topicAssign_success": "已指定",
+  "topicAssign_selfSuccess": "已指定给自己",
+  "topicAssign_unassignSuccess": "已取消指定",
+  "topicAssign_assignedTo": "已指定给 {name}",
+  "@topicAssign_assignedTo": {"placeholders": {"name": {"type": "String"}}},
+  "topicAssign_groupSuccess": "已指定给群组 {name}",
+  "@topicAssign_groupSuccess": {"placeholders": {"name": {"type": "String"}}},
   "topicDetail_autoCloseNotice": "此话题将在 {duration}后自动关闭。",
   "@topicDetail_autoCloseNotice": {"placeholders": {"duration": {"type": "String"}}},
   "topicDetail_autoOpenNotice": "此话题将在 {duration}后自动开启。",
@@ -165,6 +189,10 @@
   "topicDetail_removeFromReadLaterSuccess": "已从浮窗移除",
   "topicDetail_replyLabel": "回复",
   "topicDetail_scrollToTop": "回到顶部",
+  "topicDetail_returnToPost": "回到 #{number}",
+  "@topicDetail_returnToPost": {"placeholders": {"number": {"type": "int"}}},
+  "topicDetail_clearReturnHistory": "清除返回记录",
+  "topicDetail_returnPostUnavailable": "原楼层已不可用，已定位到附近楼层",
   "topicDetail_replyEntryHint": "写下你的回复…",
   "topicDetail_replyEntryPrivateHint": "回复私信…",
   "topicDetail_replyEntryLogin": "登录后参与讨论",
@@ -387,5 +415,43 @@
     }
   },
   "topics_markPinnedRead": "置顶话题全部标为已读",
-  "topics_markPinnedReadFailed": "置顶话题标为已读失败，请重试"
+  "topics_markPinnedReadFailed": "置顶话题标为已读失败，请重试",
+  "topicDetail_readerMode": "纯净阅读",
+  "reader_estimatedMinutes": "约 {minutes} 分钟",
+  "@reader_estimatedMinutes": {
+    "placeholders": {
+      "minutes": {
+        "type": "int"
+      }
+    }
+  },
+  "reader_toc": "目录",
+  "reader_typesetting": "排版",
+  "reader_emptyToc": "本文暂无目录标题",
+  "reader_backToDiscussion": "返回原帖查看讨论",
+  "reader_backToDiscussionCount": "返回原帖查看讨论（{count} 条回复）",
+  "@reader_backToDiscussionCount": {
+    "placeholders": {
+      "count": {
+        "type": "int"
+      }
+    }
+  },
+  "reader_endOfMainPost": "正文已读完",
+  "reader_fontSize": "字号",
+  "reader_lineSpacing": "行距",
+  "reader_spacingCompact": "紧凑",
+  "reader_spacingNormal": "标准",
+  "reader_spacingRelaxed": "宽松",
+  "reader_fontWeight": "字重",
+  "reader_weightNormal": "常规",
+  "reader_weightMedium": "适中",
+  "reader_weightSemiBold": "加粗",
+  "reader_fontFamily": "字体",
+  "reader_paperBackground": "纸张底色",
+  "reader_paperDefault": "默认",
+  "reader_paperWarm": "暖纸",
+  "reader_paperGreen": "护眼绿",
+  "reader_paperDarkHint": "深色模式下固定跟随当前深色主题",
+  "reader_resetTypesetting": "恢复默认"
 }

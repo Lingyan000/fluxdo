@@ -14,6 +14,24 @@ import 'package:m3e_ui/m3e_ui.dart';
 /// LoadingDialog.hide(context);
 /// ```
 class LoadingDialog {
+  /// 导航前必须远端解析数据时使用；弹窗被取消或其他路由覆盖时取消旧导航。
+  /// 异常在加载弹窗关闭后交给调用方处理。
+  static Future<T?> run<T>(
+    BuildContext context,
+    Future<T> Function() action,
+  ) async {
+    final result = await showAppDialog<_LoadingResult<T>>(
+      context: context,
+      barrierDismissible: false,
+      barrierColor: Colors.black26,
+      builder: (_) => _LoadingTask<T>(action: action),
+    );
+    if (result?.error case final error?) {
+      Error.throwWithStackTrace(error, result!.stackTrace!);
+    }
+    return result?.value;
+  }
+
   static LoadingDialogController show(BuildContext context, {String? message}) {
     final navigator = Navigator.of(context, rootNavigator: true);
     final controller = LoadingDialogController._(navigator);
@@ -60,6 +78,58 @@ class LoadingDialogController {
   void _markClosed() {
     _closed = true;
   }
+}
+
+class _LoadingResult<T> {
+  const _LoadingResult({this.value, this.error, this.stackTrace});
+
+  final T? value;
+  final Object? error;
+  final StackTrace? stackTrace;
+}
+
+class _LoadingTask<T> extends StatefulWidget {
+  const _LoadingTask({required this.action});
+
+  final Future<T> Function() action;
+
+  @override
+  State<_LoadingTask<T>> createState() => _LoadingTaskState<T>();
+}
+
+class _LoadingTaskState<T> extends State<_LoadingTask<T>> {
+  @override
+  void initState() {
+    super.initState();
+    _run();
+  }
+
+  Future<void> _run() async {
+    final _LoadingResult<T> result;
+    try {
+      result = _LoadingResult(value: await Future<T>.sync(widget.action));
+    } catch (error, stackTrace) {
+      _finish(_LoadingResult(error: error, stackTrace: stackTrace));
+      return;
+    }
+    _finish(result);
+  }
+
+  void _finish(_LoadingResult<T> result) {
+    if (!mounted) return;
+    final route = ModalRoute.of(context);
+    if (route == null || !route.isActive) return;
+    final navigator = Navigator.of(context);
+    if (route.isCurrent) {
+      navigator.pop(result);
+    } else {
+      // 期间已打开别的页面，只移除自己的加载层，不再继续旧导航。
+      navigator.removeRoute(route);
+    }
+  }
+
+  @override
+  Widget build(BuildContext context) => const _LoadingDialogContent();
 }
 
 class _LoadingDialogContent extends StatelessWidget {

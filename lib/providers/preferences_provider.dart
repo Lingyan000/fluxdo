@@ -11,7 +11,9 @@ import 'package:flutter/services.dart';
 import 'package:flutter_riverpod/legacy.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 
+import '../models/ocr_engine_preference.dart';
 import '../models/topic_card_style.dart';
+import '../models/translation_engine.dart';
 import '../navigation/nav_action_bus.dart';
 import '../services/network/request_scheduler_config.dart';
 import '../services/uploads/upload_settings.dart';
@@ -26,9 +28,10 @@ import 'theme_provider.dart';
 
 /// 嵌套视图连接线样式
 enum NestedLineStyle {
-  auto, // 自适应（移动端竖线，桌面端 L 线）
-  lLine, // 始终 L 形连接线
-  straight; // 始终简化竖线
+  auto, // 自适应（移动端紧凑时间线，宽屏舒展时间线）
+  timeline, // 时间线（根楼层大头像与楼层标签，极细圆弧支线）
+  lLine, // 经典 L 形连接线
+  straight; // 极简竖线（内联头像，最大正文宽度）
 
   static NestedLineStyle fromString(String? value) {
     return NestedLineStyle.values.firstWhere(
@@ -230,8 +233,10 @@ class AppPreferences {
   /// 发帖前 AI 审核使用的模型 key（providerId:modelId）
   final String? aiPostReviewModelKey;
 
-  /// AI 翻译功能开关。关闭时帖子菜单不显示翻译入口。
+  /// 翻译功能开关。关闭时帖子菜单不显示翻译入口。
   final bool aiTranslationEnabled;
+
+  final TranslationEngine translationEngine;
 
   /// AI 翻译目标语言。null 表示跟随应用语言。
   final String? aiTranslationTargetLanguage;
@@ -340,6 +345,12 @@ class AppPreferences {
   /// 表情风格:[EmojiHandler.followSite] 或 [EmojiHandler.selectableSets] 之一
   final String emojiStyle;
 
+  /// 看图页免点按钮直接划选文字（桌面端静默识别后左键拖选，移动端长按文字直达）
+  final bool imageDirectTextSelect;
+
+  /// 图片文字识别引擎偏好（macOS / iOS 默认系统 Vision 引擎，可切回 PP-OCR 离线模型）
+  final OcrEnginePreference ocrEngine;
+
   AppPreferences({
     required this.autoPanguSpacing,
     required this.displayPanguSpacing,
@@ -374,6 +385,7 @@ class AppPreferences {
     this.aiPostReviewEnabled = false,
     this.aiPostReviewModelKey,
     this.aiTranslationEnabled = false,
+    this.translationEngine = TranslationEngine.google,
     this.aiTranslationTargetLanguage,
     this.aiTranslationModelKey,
     this.hcaptchaCreateEndpoint,
@@ -408,6 +420,8 @@ class AppPreferences {
     this.richToolbarTools = kDefaultRichVisibleTools,
     this.topicCardStyle = TopicCardStyle.defaults,
     this.emojiStyle = EmojiHandler.defaultPreference,
+    this.imageDirectTextSelect = true,
+    this.ocrEngine = OcrEnginePreference.system,
   });
 
   AppPreferences copyWith({
@@ -444,6 +458,7 @@ class AppPreferences {
     bool? aiPostReviewEnabled,
     Object? aiPostReviewModelKey = _unset,
     bool? aiTranslationEnabled,
+    TranslationEngine? translationEngine,
     Object? aiTranslationTargetLanguage = _unset,
     Object? aiTranslationModelKey = _unset,
     Object? hcaptchaCreateEndpoint = _unset,
@@ -478,6 +493,8 @@ class AppPreferences {
     List<String>? richToolbarTools,
     TopicCardStyle? topicCardStyle,
     String? emojiStyle,
+    bool? imageDirectTextSelect,
+    OcrEnginePreference? ocrEngine,
   }) {
     return AppPreferences(
       autoPanguSpacing: autoPanguSpacing ?? this.autoPanguSpacing,
@@ -518,6 +535,7 @@ class AppPreferences {
           ? this.aiPostReviewModelKey
           : aiPostReviewModelKey as String?,
       aiTranslationEnabled: aiTranslationEnabled ?? this.aiTranslationEnabled,
+      translationEngine: translationEngine ?? this.translationEngine,
       aiTranslationTargetLanguage:
           identical(aiTranslationTargetLanguage, _unset)
           ? this.aiTranslationTargetLanguage
@@ -571,6 +589,9 @@ class AppPreferences {
       richToolbarTools: richToolbarTools ?? this.richToolbarTools,
       topicCardStyle: topicCardStyle ?? this.topicCardStyle,
       emojiStyle: emojiStyle ?? this.emojiStyle,
+      imageDirectTextSelect:
+          imageDirectTextSelect ?? this.imageDirectTextSelect,
+      ocrEngine: ocrEngine ?? this.ocrEngine,
     );
   }
 }
@@ -617,6 +638,7 @@ class PreferencesNotifier extends StateNotifier<AppPreferences> {
   static const String _aiPostReviewEnabledKey = 'pref_ai_post_review_enabled';
   static const String _aiPostReviewModelPrefKey = 'pref_ai_post_review_model';
   static const String _aiTranslationEnabledKey = 'pref_ai_translation_enabled';
+  static const String _translationEngineKey = 'pref_translation_engine';
   static const String _aiTranslationTargetLanguageKey =
       'pref_ai_translation_target_language';
   static const String _aiTranslationModelPrefKey = 'pref_ai_translation_model';
@@ -662,6 +684,9 @@ class PreferencesNotifier extends StateNotifier<AppPreferences> {
   static const String _richToolbarToolsKey = 'pref_rich_toolbar_tools';
   static const String _topicCardStyleKey = 'pref_topic_card_style';
   static const String _emojiStyleKey = 'pref_emoji_style';
+  static const String _imageDirectTextSelectKey =
+      'pref_image_direct_text_select';
+  static const String _ocrEngineKey = 'pref_ocr_engine';
 
   static const _crashlyticsChannel = MethodChannel(
     'com.github.lingyan000.fluxdo/crashlytics',
@@ -712,6 +737,14 @@ class PreferencesNotifier extends StateNotifier<AppPreferences> {
           aiPostReviewModelKey: _prefs.getString(_aiPostReviewModelPrefKey),
           aiTranslationEnabled:
               _prefs.getBool(_aiTranslationEnabledKey) ?? false,
+          translationEngine:
+              TranslationEngine.tryParse(
+                _prefs.getString(_translationEngineKey),
+              ) ??
+              ((_prefs.getBool(_aiTranslationEnabledKey) ?? false) ||
+                      _prefs.getString(_aiTranslationModelPrefKey) != null
+                  ? TranslationEngine.ai
+                  : TranslationEngine.google),
           aiTranslationTargetLanguage: _prefs.getString(
             _aiTranslationTargetLanguageKey,
           ),
@@ -785,8 +818,15 @@ class PreferencesNotifier extends StateNotifier<AppPreferences> {
           emojiStyle:
               _prefs.getString(_emojiStyleKey) ??
               EmojiHandler.defaultPreference,
+          imageDirectTextSelect:
+              _prefs.getBool(_imageDirectTextSelectKey) ?? true,
+          ocrEngine: OcrEnginePreference.parse(_prefs.getString(_ocrEngineKey)),
         ),
       ) {
+    // 首次迁移即固定服务，避免新用户开启翻译后被识别成旧版 AI 用户。
+    if (!_prefs.containsKey(_translationEngineKey)) {
+      _prefs.setString(_translationEngineKey, state.translationEngine.name);
+    }
     isPortraitLocked = state.portraitLock;
     TopicCardStyleScope.current = state.topicCardStyle;
     EmojiHandler.setPreference(state.emojiStyle);
@@ -1026,6 +1066,11 @@ class PreferencesNotifier extends StateNotifier<AppPreferences> {
     if (state.aiTranslationEnabled == enabled) return;
     state = state.copyWith(aiTranslationEnabled: enabled);
     await _prefs.setBool(_aiTranslationEnabledKey, enabled);
+  }
+
+  Future<void> setTranslationEngine(TranslationEngine engine) async {
+    state = state.copyWith(translationEngine: engine);
+    await _prefs.setString(_translationEngineKey, engine.name);
   }
 
   Future<void> setAiTranslationTargetLanguage(String? language) async {
@@ -1271,6 +1316,20 @@ class PreferencesNotifier extends StateNotifier<AppPreferences> {
     }
     state = state.copyWith(editorToolbarTools: deduped);
     await _prefs.setStringList(_editorToolbarToolsKey, deduped);
+  }
+
+  /// 看图页免点按钮直接划选文字开关
+  Future<void> setImageDirectTextSelect(bool enabled) async {
+    if (state.imageDirectTextSelect == enabled) return;
+    state = state.copyWith(imageDirectTextSelect: enabled);
+    await _prefs.setBool(_imageDirectTextSelectKey, enabled);
+  }
+
+  /// 图片文字识别引擎偏好（macOS / iOS 可在系统 Vision 与离线 PP-OCR 之间切换）
+  Future<void> setOcrEngine(OcrEnginePreference engine) async {
+    if (state.ocrEngine == engine) return;
+    state = state.copyWith(ocrEngine: engine);
+    await _prefs.setString(_ocrEngineKey, engine.name);
   }
 
   void _syncSchedulerConfig() {

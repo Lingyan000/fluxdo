@@ -13,6 +13,10 @@ final linuxdoCustomization = SiteCustomization(
       glowColor: Color(0xFFF5BF03),
     ),
     AvatarGlowRule(
+      primaryGroupName: 'g-merchant2',
+      glowColor: Color(0xFFF5BF03),
+    ),
+    AvatarGlowRule(
       username: 'neo',
       glowColor: Color(0xFF00AEFF),
     ),

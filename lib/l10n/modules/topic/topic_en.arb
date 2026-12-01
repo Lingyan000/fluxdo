@@ -1,4 +1,26 @@
 {
+  "topicAssign_title": "Assign",
+  "topicAssign_current": "Current assignment",
+  "topicAssign_unassigned": "No one is assigned yet",
+  "topicAssign_toMe": "Assign to me",
+  "topicAssign_toOther": "Assign to someone else",
+  "topicAssign_toUser": "Assign to a user",
+  "topicAssign_edit": "Edit assignment",
+  "topicAssign_unassign": "Unassign",
+  "topicAssign_suggestions": "Suggested users",
+  "topicAssign_groups": "Available groups",
+  "topicAssign_assignee": "Assignee",
+  "topicAssign_searchHint": "Search username or name",
+  "topicAssign_status": "Status (optional)",
+  "topicAssign_note": "Note (optional)",
+  "topicAssign_noteHint": "Add a note",
+  "topicAssign_editNote": "Edit note",
+  "topicAssign_notePlaceholder": "Assignment note",
+  "topicAssign_success": "Assigned",
+  "topicAssign_selfSuccess": "Assigned to you",
+  "topicAssign_unassignSuccess": "Assignment removed",
+  "topicAssign_assignedTo": "Assigned to {name}",
+  "topicAssign_groupSuccess": "Assigned to group {name}",
   "topicDetail_autoCloseNotice": "This topic will automatically close in {duration}.",
   "topicDetail_autoOpenNotice": "This topic will automatically open in {duration}.",
   "topicDetail_autoDeleteNotice": "This topic will automatically be deleted in {duration}.",
@@ -133,6 +155,9 @@
   "topicDetail_removeFromReadLaterSuccess": "Removed from float",
   "topicDetail_replyLabel": "Replies",
   "topicDetail_scrollToTop": "Scroll to top",
+  "topicDetail_returnToPost": "Back to #{number}",
+  "topicDetail_clearReturnHistory": "Clear return history",
+  "topicDetail_returnPostUnavailable": "The original post is unavailable. Moved to a nearby post.",
   "topicDetail_replyEntryHint": "Write a reply…",
   "topicDetail_replyEntryPrivateHint": "Reply to message…",
   "topicDetail_replyEntryLogin": "Log in to join the discussion",
@@ -253,5 +278,43 @@
     }
   },
   "topics_markPinnedRead": "Mark pinned topics as read",
-  "topics_markPinnedReadFailed": "Could not mark pinned topics as read. Please try again."
+  "topics_markPinnedReadFailed": "Could not mark pinned topics as read. Please try again.",
+  "topicDetail_readerMode": "Reader mode",
+  "reader_estimatedMinutes": "~{minutes} min read",
+  "@reader_estimatedMinutes": {
+    "placeholders": {
+      "minutes": {
+        "type": "int"
+      }
+    }
+  },
+  "reader_toc": "Contents",
+  "reader_typesetting": "Appearance",
+  "reader_emptyToc": "No headings found",
+  "reader_backToDiscussion": "Back to discussion",
+  "reader_backToDiscussionCount": "Back to discussion ({count} replies)",
+  "@reader_backToDiscussionCount": {
+    "placeholders": {
+      "count": {
+        "type": "int"
+      }
+    }
+  },
+  "reader_endOfMainPost": "End of post",
+  "reader_fontSize": "Font size",
+  "reader_lineSpacing": "Line spacing",
+  "reader_spacingCompact": "Compact",
+  "reader_spacingNormal": "Standard",
+  "reader_spacingRelaxed": "Relaxed",
+  "reader_fontWeight": "Weight",
+  "reader_weightNormal": "Regular",
+  "reader_weightMedium": "Medium",
+  "reader_weightSemiBold": "Semibold",
+  "reader_fontFamily": "Typeface",
+  "reader_paperBackground": "Paper",
+  "reader_paperDefault": "Default",
+  "reader_paperWarm": "Warm paper",
+  "reader_paperGreen": "Soft green",
+  "reader_paperDarkHint": "Follows the active dark theme in dark mode",
+  "reader_resetTypesetting": "Reset"
 }
