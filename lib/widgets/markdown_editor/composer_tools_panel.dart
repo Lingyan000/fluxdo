@@ -230,7 +230,7 @@ class _ComposerExpandedToolsState extends State<ComposerExpandedTools> {
       final columns = (bounds.maxWidth / math.max(71.0, scaler.scale(48) + 23))
           .floor()
           .clamp(3, 6);
-      const gridInset = 8.0;
+      const gridInset = 4.0;
       final columnWidth = (bounds.maxWidth - gridInset * 2) / columns;
       // 图标卡片在列内居中，分类名对齐卡片边缘，而不是列的外边缘。
       final headingInset =

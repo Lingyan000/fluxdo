@@ -1,6 +1,7 @@
 import 'dart:async';
 
 import 'package:common_ui/common_ui.dart';
+import 'package:flutter/services.dart';
 import 'package:material_ui/material_ui.dart';
 import 'package:app_icons/app_icons.dart';
 
@@ -366,9 +367,22 @@ class _InlineToolsSearchFieldState extends State<_InlineToolsSearchField> {
   late final TextEditingController _controller = TextEditingController(
     text: widget.anchor.searchQuery,
   );
+  final FocusNode _focusNode = FocusNode();
+
+  @override
+  void initState() {
+    super.initState();
+    // 编辑器正文本身仍持有焦点，autofocus 不会跨节点抢焦点，需在挂载后显式聚焦并唤起键盘。
+    WidgetsBinding.instance.addPostFrameCallback((_) {
+      if (!mounted) return;
+      _focusNode.requestFocus();
+      SystemChannels.textInput.invokeMethod<void>('TextInput.show');
+    });
+  }
 
   @override
   void dispose() {
+    _focusNode.dispose();
     _controller.dispose();
     super.dispose();
   }
@@ -399,6 +413,7 @@ class _InlineToolsSearchFieldState extends State<_InlineToolsSearchField> {
               child: TextField(
                 key: const ValueKey('composer-tools-inline-search'),
                 controller: _controller,
+                focusNode: _focusNode,
                 autofocus: true,
                 textAlignVertical: TextAlignVertical.center,
                 style: theme.textTheme.bodySmall,
@@ -424,7 +439,7 @@ class _InlineToolsSearchFieldState extends State<_InlineToolsSearchField> {
               ),
               onPressed: () {
                 _controller.clear();
-                FocusScope.of(context).unfocus();
+                _focusNode.unfocus();
                 widget.anchor.setSearching(false);
               },
               icon: Icon(
