@@ -365,4 +365,105 @@ void main() {
       expect(props.containsKey('Content Synced At'), isFalse);
     });
   });
+
+  group('本地收藏置顶与多维排序', () {
+    final t1 = DateTime.utc(2026, 11, 1, 10, 0);
+    final t2 = DateTime.utc(2026, 11, 2, 10, 0);
+    final t3 = DateTime.utc(2026, 11, 3, 10, 0);
+    final t4 = DateTime.utc(2026, 11, 4, 10, 0);
+
+    final items = [
+      CloudBookmarkItem(
+        remoteId: '1:0',
+        topicId: 1,
+        title: '最早收藏但最常看',
+        url: 'https://linux.do/t/a/1',
+        bookmarkedAt: t1,
+        updatedAt: t2,
+        lastOpenedAt: t3,
+        openCount: 5,
+      ),
+      CloudBookmarkItem(
+        remoteId: '2:0',
+        topicId: 2,
+        title: '中间收藏且置顶',
+        url: 'https://linux.do/t/b/2',
+        bookmarkedAt: t2,
+        updatedAt: t2,
+        pinned: true,
+        pinnedAt: t3,
+        openCount: 1,
+      ),
+      CloudBookmarkItem(
+        remoteId: '3:0',
+        topicId: 3,
+        title: '最新收藏未打开',
+        url: 'https://linux.do/t/c/3',
+        bookmarkedAt: t3,
+        updatedAt: t4,
+      ),
+      CloudBookmarkItem(
+        remoteId: '4:0',
+        topicId: 4,
+        title: '后置顶的条目',
+        url: 'https://linux.do/t/d/4',
+        bookmarkedAt: t1,
+        updatedAt: t1,
+        pinned: true,
+        pinnedAt: t4,
+      ),
+    ];
+
+    test('置顶条目始终靠前且按最近置顶优先，其余按选定排序方式排列', () {
+      final newest = filterCloudBookmarks(
+        items,
+        const CloudBookmarkFilter(sortBy: CloudBookmarkSortBy.bookmarkedAtDesc),
+      );
+      expect(newest.map((e) => e.topicId), [4, 2, 3, 1]);
+
+      final oldest = filterCloudBookmarks(
+        items,
+        const CloudBookmarkFilter(sortBy: CloudBookmarkSortBy.bookmarkedAtAsc),
+      );
+      expect(oldest.map((e) => e.topicId), [4, 2, 1, 3]);
+
+      final updated = filterCloudBookmarks(
+        items,
+        const CloudBookmarkFilter(sortBy: CloudBookmarkSortBy.updatedAtDesc),
+      );
+      expect(updated.map((e) => e.topicId), [4, 2, 3, 1]);
+
+      final frequent = filterCloudBookmarks(
+        items,
+        const CloudBookmarkFilter(sortBy: CloudBookmarkSortBy.frequentlyOpened),
+      );
+      expect(frequent.map((e) => e.topicId), [4, 2, 1, 3]);
+    });
+
+    test('置顶与打开统计支持 JSON 序列化往返，并在与 Notion 合并时保留本地置顶与最大打开次数', () {
+      final local = items[1].copyWith(openCount: 4, lastOpenedAt: t4);
+      final restored = CloudBookmarkItem.fromCacheJson(local.toCacheJson());
+      expect(restored.pinned, isTrue);
+      expect(restored.pinnedAt?.toUtc(), t3);
+      expect(restored.lastOpenedAt?.toUtc(), t4);
+      expect(restored.openCount, 4);
+
+      final fromNotion = CloudBookmarkItem(
+        remoteId: 'notion-page-2',
+        notionPageId: 'notion-page-2',
+        backendType: CloudBookmarkBackendType.notion,
+        topicId: 2,
+        title: '远端更新标题',
+        url: 'https://linux.do/t/b/2',
+        bookmarkedAt: t2,
+        updatedAt: t4.add(const Duration(hours: 1)),
+      );
+      final merged = mergeBookmarkLists([local], [fromNotion]);
+      expect(merged.length, 1);
+      expect(merged.first.title, '远端更新标题');
+      expect(merged.first.pinned, isTrue);
+      expect(merged.first.openCount, 4);
+      expect(merged.first.lastOpenedAt?.toUtc(), t4);
+    });
+  });
 }

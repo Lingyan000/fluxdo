@@ -227,4 +227,87 @@ void main() {
     expect(await iterator.moveNext(), isTrue);
     expect(iterator.current.map((topic) => topic.bookmarkId), [101, 102]);
   });
+
+  group('论坛书签本地置顶与排序', () {
+    Topic topicWith({
+      required int topicId,
+      required int bookmarkId,
+      required String title,
+      DateTime? lastPostedAt,
+    }) {
+      return Topic(
+        id: topicId,
+        title: title,
+        slug: 'topic-$topicId',
+        postsCount: 1,
+        replyCount: 0,
+        views: 0,
+        likeCount: 0,
+        categoryId: '1',
+        bookmarkId: bookmarkId,
+        lastPostedAt: lastPostedAt,
+      );
+    }
+
+    final list = [
+      topicWith(
+        topicId: 1,
+        bookmarkId: 101,
+        title: 'Beta 话题',
+        lastPostedAt: DateTime.utc(2026, 11, 1),
+      ),
+      topicWith(
+        topicId: 2,
+        bookmarkId: 102,
+        title: 'Alpha 话题',
+        lastPostedAt: DateTime.utc(2026, 11, 3),
+      ),
+      topicWith(
+        topicId: 3,
+        bookmarkId: 103,
+        title: 'Gamma 话题',
+        lastPostedAt: DateTime.utc(2026, 11, 2),
+      ),
+    ];
+
+    test('支持默认、最早、最近活跃与标题排序', () {
+      expect(
+        sortOfficialBookmarks(
+          list,
+          sortBy: OfficialBookmarkSortBy.defaultOrder,
+        ).map((t) => t.bookmarkId),
+        [101, 102, 103],
+      );
+      expect(
+        sortOfficialBookmarks(
+          list,
+          sortBy: OfficialBookmarkSortBy.oldestFirst,
+        ).map((t) => t.bookmarkId),
+        [103, 102, 101],
+      );
+      expect(
+        sortOfficialBookmarks(
+          list,
+          sortBy: OfficialBookmarkSortBy.lastActiveDesc,
+        ).map((t) => t.bookmarkId),
+        [102, 103, 101],
+      );
+      expect(
+        sortOfficialBookmarks(
+          list,
+          sortBy: OfficialBookmarkSortBy.titleAsc,
+        ).map((t) => t.bookmarkId),
+        [102, 101, 103],
+      );
+    });
+
+    test('本地置顶条目始终靠前并遵循置顶先后顺序', () {
+      final sorted = sortOfficialBookmarks(
+        list,
+        sortBy: OfficialBookmarkSortBy.titleAsc,
+        pinnedBookmarkIds: const [103, 101],
+      );
+      expect(sorted.map((t) => t.bookmarkId), [103, 101, 102]);
+    });
+  });
 }

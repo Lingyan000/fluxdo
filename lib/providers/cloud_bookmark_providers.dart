@@ -350,7 +350,10 @@ class CloudBookmarkStoreNotifier extends Notifier<CloudBookmarkStoreState> {
   }
 
   /// 保存或更新单条本地收藏（0 网络等待，永远成功）。
-  Future<CloudBookmarkItem> upsertLocal(CloudBookmarkItem draft) async {
+  Future<CloudBookmarkItem> upsertLocal(
+    CloudBookmarkItem draft, {
+    bool preservePinAndUsage = true,
+  }) async {
     final accountId = await _resolveAccountId();
     final dao = ref.read(cloudBookmarkMirrorDaoProvider);
     final existingList = await dao.readAllIncludingDeleted(
@@ -360,6 +363,20 @@ class CloudBookmarkStoreNotifier extends Notifier<CloudBookmarkStoreState> {
     final existing = existingList
         .where((i) => i.dedupeKey == draft.dedupeKey)
         .firstOrNull;
+
+    final resolvedPinned = preservePinAndUsage && !draft.pinned
+        ? (existing?.pinned ?? false)
+        : draft.pinned;
+    final resolvedPinnedAt = resolvedPinned
+        ? (draft.pinnedAt ?? existing?.pinnedAt)
+        : null;
+    final resolvedLastOpenedAt = preservePinAndUsage
+        ? (draft.lastOpenedAt ?? existing?.lastOpenedAt)
+        : draft.lastOpenedAt;
+    final resolvedOpenCount =
+        preservePinAndUsage && existing != null && draft.openCount < existing.openCount
+        ? existing.openCount
+        : draft.openCount;
 
     final normalized = draft.copyWith(
       remoteId: draft.dedupeKey,
@@ -371,6 +388,11 @@ class CloudBookmarkStoreNotifier extends Notifier<CloudBookmarkStoreState> {
       localContentSavedAt:
           draft.localContentSavedAt ?? existing?.localContentSavedAt,
       contentSyncedAt: draft.contentSyncedAt ?? existing?.contentSyncedAt,
+      pinned: resolvedPinned,
+      pinnedAt: resolvedPinnedAt,
+      clearPinnedAt: !resolvedPinned,
+      lastOpenedAt: resolvedLastOpenedAt,
+      openCount: resolvedOpenCount,
       clearDeletedAt: true,
       updatedAt: DateTime.now(),
     );
@@ -381,6 +403,47 @@ class CloudBookmarkStoreNotifier extends Notifier<CloudBookmarkStoreState> {
     final updated = await dao.readAll(accountId, CloudBookmarkBackendType.local);
     state = state.copyWith(items: updated, clearError: true);
     return normalized;
+  }
+
+  /// 切换单条本地收藏的置顶状态（置顶条目在全部和分类视图中始终排最前）。
+  Future<bool> togglePin(CloudBookmarkItem item) async {
+    final nextPinned = !item.pinned;
+    final now = DateTime.now();
+    await upsertLocal(
+      item.copyWith(
+        pinned: nextPinned,
+        pinnedAt: nextPinned ? now : null,
+        clearPinnedAt: !nextPinned,
+        updatedAt: now,
+      ),
+      preservePinAndUsage: false,
+    );
+    return nextPinned;
+  }
+
+  /// 记录条目被打开一次（用于「最近常看」排序；不改写 `updatedAt`，不触发额外云同步）。
+  Future<void> recordOpened(CloudBookmarkItem item) async {
+    final accountId = await _resolveAccountId();
+    final dao = ref.read(cloudBookmarkMirrorDaoProvider);
+    final currentItem =
+        state.findByKey(item.topicId, item.postId) ?? item;
+    final updatedItem = currentItem.copyWith(
+      remoteId: currentItem.dedupeKey,
+      backendType: CloudBookmarkBackendType.local,
+      lastOpenedAt: DateTime.now(),
+      openCount: currentItem.openCount + 1,
+    );
+    await dao.upsertOne(accountId, CloudBookmarkBackendType.local, updatedItem);
+    if (!ref.mounted) return;
+
+    final nextItems = [
+      for (final existing in state.items)
+        if (existing.dedupeKey == updatedItem.dedupeKey)
+          updatedItem
+        else
+          existing,
+    ];
+    state = state.copyWith(items: List.unmodifiable(nextItems));
   }
 
   /// 软删除单条本地收藏（写墓碑供 WebDAV 多端同步删除，同时清理本地离线正文）。
@@ -829,16 +892,43 @@ final cloudBookmarksProvider =
 
 // ── 本地过滤条件与派生视图 Providers ────────────────────────────────
 
+const String _kLocalBookmarkSortPrefKey = 'local_bookmark_sort_v1';
+
 class CloudBookmarkFilterNotifier extends Notifier<CloudBookmarkFilter> {
   @override
-  CloudBookmarkFilter build() => const CloudBookmarkFilter();
+  CloudBookmarkFilter build() {
+    final prefs = ref.watch(sharedPreferencesProvider);
+    final savedSort = CloudBookmarkSortBy.fromCode(
+      prefs.getString(_kLocalBookmarkSortPrefKey),
+    );
+    return CloudBookmarkFilter(sortBy: savedSort);
+  }
 
   void update(CloudBookmarkFilter Function(CloudBookmarkFilter current) fn) {
-    state = fn(state);
+    final prevSort = state.sortBy;
+    final next = fn(state);
+    state = next;
+    if (next.sortBy != prevSort) {
+      unawaited(
+        ref
+            .read(sharedPreferencesProvider)
+            .setString(_kLocalBookmarkSortPrefKey, next.sortBy.code),
+      );
+    }
+  }
+
+  void setSortBy(CloudBookmarkSortBy sortBy) {
+    if (state.sortBy == sortBy) return;
+    state = state.copyWith(sortBy: sortBy);
+    unawaited(
+      ref
+          .read(sharedPreferencesProvider)
+          .setString(_kLocalBookmarkSortPrefKey, sortBy.code),
+    );
   }
 
   void reset() {
-    state = const CloudBookmarkFilter();
+    state = CloudBookmarkFilter(sortBy: state.sortBy);
   }
 }
 

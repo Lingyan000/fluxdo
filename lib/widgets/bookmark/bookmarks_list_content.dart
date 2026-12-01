@@ -53,6 +53,10 @@ class BookmarksListContent extends ConsumerWidget {
     this.isLoadingAll = false,
     this.onLoadAll,
     this.onCancelLoadAll,
+    this.sortBy = OfficialBookmarkSortBy.defaultOrder,
+    this.onSortChanged,
+    this.pinnedBookmarkIds = const [],
+    this.onTogglePinBookmark,
     this.syncState = const BookmarkSyncState(),
     this.onRetrySync,
     required this.onRetryLoadMore,
@@ -79,6 +83,10 @@ class BookmarksListContent extends ConsumerWidget {
   final bool isLoadingAll;
   final VoidCallback? onLoadAll;
   final VoidCallback? onCancelLoadAll;
+  final OfficialBookmarkSortBy sortBy;
+  final ValueChanged<OfficialBookmarkSortBy>? onSortChanged;
+  final List<int> pinnedBookmarkIds;
+  final Future<void> Function(Topic topic)? onTogglePinBookmark;
 
   /// 全局同步状态:空态据此区分「正在同步」「同步失败」「真没有书签」。
   final BookmarkSyncState syncState;
@@ -136,6 +144,35 @@ class BookmarksListContent extends ConsumerWidget {
     return _filterResult = filterBookmarksByName(topics, name);
   }
 
+  static List<Topic>? _sortSrc;
+  static OfficialBookmarkSortBy? _sortMode;
+  static List<int>? _sortPinnedRef;
+  static List<Topic>? _sortResult;
+
+  static List<Topic> _memoSorted(
+    List<Topic> topics,
+    OfficialBookmarkSortBy sortBy,
+    List<int> pinnedBookmarkIds,
+  ) {
+    if (identical(_sortSrc, topics) &&
+        _sortMode == sortBy &&
+        identical(_sortPinnedRef, pinnedBookmarkIds) &&
+        _sortResult != null) {
+      return _sortResult!;
+    }
+    _sortSrc = topics;
+    _sortMode = sortBy;
+    _sortPinnedRef = pinnedBookmarkIds;
+    return _sortResult = sortOfficialBookmarks(
+      topics,
+      sortBy: sortBy,
+      pinnedBookmarkIds: pinnedBookmarkIds,
+    );
+  }
+
+  bool _isPinned(Topic topic) =>
+      topic.bookmarkId != null && pinnedBookmarkIds.contains(topic.bookmarkId);
+
   /// 卡片 widget 实例签名缓存(首页 _topicItemCache 同款机制):分页
   /// 落地/页面 setState 引发的 delegate 重建里,签名未变的卡返回同一
   /// widget 实例 → Element.updateChild 短路,零重建。签名涵盖构建
@@ -190,6 +227,7 @@ class BookmarksListContent extends ConsumerWidget {
     // 桌面端对齐 widget 版 buildTopicItem 的列宽约束:内容居中、
     // 卡宽 ≤ maxContentWidth;排版宽随之
     final cardWidth = topicCardWidthFor(context);
+    final isPinned = _isPinned(topic);
     return TopicCardLayout.obtain(
       identity: bookmarkTopicIdentity(topic),
       topic: topic,
@@ -197,6 +235,8 @@ class BookmarksListContent extends ConsumerWidget {
       theme: Theme.of(context),
       category: categoryMap?[categoryId],
       excerptText: _cleanedExcerptOf(topic),
+      bandPinned: isPinned,
+      bandPinnedLabel: isPinned ? context.l10n.bookmarks_pinned : null,
       bandName: normalizeBookmarkName(topic.bookmarkName),
       bandReminder: reminderAt == null
           ? null
@@ -218,7 +258,11 @@ class BookmarksListContent extends ConsumerWidget {
       return _buildEmptyState(context);
     }
 
-    final filteredTopics = _memoFiltered(topics, selectedBookmarkName);
+    final filteredTopics = _memoSorted(
+      _memoFiltered(topics, selectedBookmarkName),
+      sortBy,
+      pinnedBookmarkIds,
+    );
     // 每卡入参一次性算好(此前在 itemBuilder 里逐卡算 + 逐卡注册
     // MediaQuery 依赖)
     final double? statsAvailableWidth = Responsive.isMobile(context)
@@ -327,8 +371,10 @@ class BookmarksListContent extends ConsumerWidget {
         // 提醒过期态进签名:色带颜色依赖 now,跨过提醒时刻要重建。
         // 主题恒等也进签名:色带/摘要的颜色在构造参数里烤死(不同于
         // 卡内 build 时现读),深浅色切换必须换代。
+        final isPinned = _isPinned(topic);
         final sig = (
           topic: topic,
+          isPinned: isPinned,
           enableLongPress: enableLongPress,
           statsAvailableWidth: statsAvailableWidth,
           suggestions: bookmarkNameSuggestions,
@@ -377,6 +423,7 @@ class BookmarksListContent extends ConsumerWidget {
       items: filteredTopics,
       signature: (
         identityHashCode(filteredTopics),
+        identityHashCode(pinnedBookmarkIds),
         TopicCardLayout.themeSignature(Theme.of(context)),
         topicCardWidthFor(context),
         statsAvailableWidth,
@@ -405,14 +452,51 @@ class BookmarksListContent extends ConsumerWidget {
           padding: const EdgeInsets.fromLTRB(12, 6, 12, 4),
           child: Row(
             children: [
-              Flexible(
-                child: _BookmarkSummaryBar(
-                  summaries: _memoSummaries(topics),
-                  selectedBookmarkName: selectedBookmarkName,
-                  onSelectedBookmarkName: onSelectedBookmarkName,
+              Expanded(
+                child: Align(
+                  alignment: Alignment.centerLeft,
+                  child: _BookmarkSummaryBar(
+                    summaries: _memoSummaries(topics),
+                    selectedBookmarkName: selectedBookmarkName,
+                    onSelectedBookmarkName: onSelectedBookmarkName,
+                  ),
                 ),
               ),
-              const Spacer(),
+              const SizedBox(width: 4),
+              if (onSortChanged != null) ...[
+                AppDropdown<OfficialBookmarkSortBy>(
+                  compact: true,
+                  isDense: true,
+                  menuMinWidth: 148,
+                  value: sortBy,
+                  items: [
+                    AppDropdownItem<OfficialBookmarkSortBy>(
+                      value: OfficialBookmarkSortBy.defaultOrder,
+                      label: context.l10n.bookmarks_sortDefault,
+                      leading: const Icon(Symbols.sort_rounded, size: 16),
+                    ),
+                    AppDropdownItem<OfficialBookmarkSortBy>(
+                      value: OfficialBookmarkSortBy.oldestFirst,
+                      label: context.l10n.bookmarks_sortOldest,
+                      leading: const Icon(Symbols.history_rounded, size: 16),
+                    ),
+                    AppDropdownItem<OfficialBookmarkSortBy>(
+                      value: OfficialBookmarkSortBy.lastActiveDesc,
+                      label: context.l10n.bookmarks_sortLastActive,
+                      leading: const Icon(Symbols.schedule_rounded, size: 16),
+                    ),
+                    AppDropdownItem<OfficialBookmarkSortBy>(
+                      value: OfficialBookmarkSortBy.titleAsc,
+                      label: context.l10n.bookmarks_sortTitle,
+                      leading: const Icon(Symbols.title_rounded, size: 16),
+                    ),
+                  ],
+                  onChanged: (value) {
+                    if (value != null) onSortChanged!(value);
+                  },
+                ),
+                if (showLoadAll) const SizedBox(width: 2),
+              ],
               if (showLoadAll)
                 InkWell(
                   borderRadius: context.shapes.borderRadius(8),
@@ -534,7 +618,16 @@ class BookmarksListContent extends ConsumerWidget {
       return [];
     }
 
+    final pinned = _isPinned(topic);
     return [
+      if (onTogglePinBookmark != null)
+        PreviewAction(
+          icon: pinned ? Symbols.keep_off_rounded : Symbols.keep_rounded,
+          label: pinned
+              ? context.l10n.bookmarks_unpin
+              : context.l10n.bookmarks_pin,
+          onTap: () => onTogglePinBookmark!(topic),
+        ),
       PreviewAction(
         icon: Symbols.edit_rounded,
         label: context.l10n.bookmark_editBookmark,
@@ -556,10 +649,11 @@ class BookmarksListContent extends ConsumerWidget {
   }
 
   Widget? _buildBookmarkTopBar(BuildContext context, Topic topic) {
+    final isPinned = _isPinned(topic);
     final bookmarkName = normalizeBookmarkName(topic.bookmarkName);
     final hasName = bookmarkName != null;
     final hasReminder = topic.bookmarkReminderAt != null;
-    if (!hasName && !hasReminder) {
+    if (!isPinned && !hasName && !hasReminder) {
       return null;
     }
 
@@ -573,45 +667,65 @@ class BookmarksListContent extends ConsumerWidget {
         ? colorScheme.error
         : colorScheme.onSecondaryContainer;
 
+    final spans = <InlineSpan>[];
+    void appendSeparator() {
+      spans.add(
+        TextSpan(
+          text: '  ·  ',
+          style: TextStyle(color: foregroundColor.withValues(alpha: 0.4)),
+        ),
+      );
+    }
+
+    if (isPinned) {
+      spans.add(
+        iconGlyphSpan(
+          context,
+          Symbols.keep_rounded,
+          size: 13,
+          color: foregroundColor,
+        ),
+      );
+      spans.add(TextSpan(text: ' ${context.l10n.bookmarks_pinned}'));
+    }
+    if (hasName) {
+      if (spans.isNotEmpty) appendSeparator();
+      // 字形 span 替代 WidgetSpan(Icon):见 iconGlyphSpan 注释
+      spans.add(
+        iconGlyphSpan(
+          context,
+          Symbols.bookmark_rounded,
+          size: 13,
+          color: foregroundColor,
+        ),
+      );
+      spans.add(TextSpan(text: ' $bookmarkName'));
+    }
+    if (hasReminder) {
+      if (spans.isNotEmpty) appendSeparator();
+      spans.add(
+        iconGlyphSpan(
+          context,
+          Symbols.alarm_rounded,
+          size: 13,
+          color: foregroundColor,
+        ),
+      );
+      spans.add(
+        TextSpan(
+          text: isExpired
+              ? context.l10n.bookmarks_expired
+              : ' ${TimeUtils.formatDetailTime(topic.bookmarkReminderAt!)}',
+        ),
+      );
+    }
+
     return Container(
       width: double.infinity,
       padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 5),
       color: backgroundColor,
       child: Text.rich(
-        TextSpan(
-          children: [
-            if (hasName) ...[
-              // 字形 span 替代 WidgetSpan(Icon):见 iconGlyphSpan 注释
-              iconGlyphSpan(
-                context,
-                Symbols.bookmark_rounded,
-                size: 13,
-                color: foregroundColor,
-              ),
-              TextSpan(text: ' $bookmarkName'),
-            ],
-            if (hasReminder) ...[
-              if (hasName)
-                TextSpan(
-                  text: '  ·  ',
-                  style: TextStyle(
-                    color: foregroundColor.withValues(alpha: 0.4),
-                  ),
-                ),
-              iconGlyphSpan(
-                context,
-                Symbols.alarm_rounded,
-                size: 13,
-                color: foregroundColor,
-              ),
-              TextSpan(
-                text: isExpired
-                    ? context.l10n.bookmarks_expired
-                    : ' ${TimeUtils.formatDetailTime(topic.bookmarkReminderAt!)}',
-              ),
-            ],
-          ],
-        ),
+        TextSpan(children: spans),
         style: TextStyle(fontSize: 12, color: foregroundColor, height: 1.3),
       ),
     );

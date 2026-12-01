@@ -227,5 +227,16 @@
   "cloudBookmark_migrateAllProgress": "Page {page} · {loaded} fetched · {imported} added",
   "cloudBookmark_migrateStopped": "Import stopped ({imported} added, {skipped} skipped)",
   "bookmarkSync_syncing": "Syncing bookmarks...",
-  "bookmarkSync_syncProgress": "Syncing bookmarks ({done}/{total})"
+  "bookmarkSync_syncProgress": "Syncing bookmarks ({done}/{total})",
+  "bookmarks_pin": "Pin",
+  "bookmarks_unpin": "Unpin",
+  "bookmarks_pinned": "Pinned",
+  "bookmarks_unpinned": "Unpinned",
+  "bookmarks_sortDefault": "Default",
+  "bookmarks_sortOldest": "Oldest first",
+  "bookmarks_sortLastActive": "Recently active",
+  "bookmarks_sortTitle": "By title",
+  "cloudBookmark_sortNewest": "Newest first",
+  "cloudBookmark_sortBookmarkedAtAsc": "Oldest first",
+  "cloudBookmark_sortFrequentlyOpened": "Frequently viewed"
 }

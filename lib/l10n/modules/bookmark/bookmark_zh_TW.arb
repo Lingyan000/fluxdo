@@ -234,5 +234,16 @@
   "cloudBookmark_migrateAllProgress": "正在同步第 {page} 頁 · 已讀取 {loaded} 筆 · 新增 {imported} 筆",
   "cloudBookmark_migrateStopped": "已停止匯入（本次已新增 {imported} 筆，略過 {skipped} 筆）",
   "bookmarkSync_syncing": "正在同步收藏…",
-  "bookmarkSync_syncProgress": "正在同步收藏（{done}/{total}）"
+  "bookmarkSync_syncProgress": "正在同步收藏（{done}/{total}）",
+  "bookmarks_pin": "釘選",
+  "bookmarks_unpin": "取消釘選",
+  "bookmarks_pinned": "已釘選",
+  "bookmarks_unpinned": "已取消釘選",
+  "bookmarks_sortDefault": "預設排序",
+  "bookmarks_sortOldest": "最早收藏",
+  "bookmarks_sortLastActive": "最近活躍",
+  "bookmarks_sortTitle": "依標題",
+  "cloudBookmark_sortNewest": "最新收藏",
+  "cloudBookmark_sortBookmarkedAtAsc": "最早收藏",
+  "cloudBookmark_sortFrequentlyOpened": "最近常看"
 }

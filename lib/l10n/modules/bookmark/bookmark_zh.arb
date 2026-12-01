@@ -382,5 +382,16 @@
         "type": "int"
       }
     }
-  }
+  },
+  "bookmarks_pin": "置顶",
+  "bookmarks_unpin": "取消置顶",
+  "bookmarks_pinned": "已置顶",
+  "bookmarks_unpinned": "已取消置顶",
+  "bookmarks_sortDefault": "默认排序",
+  "bookmarks_sortOldest": "最早收藏",
+  "bookmarks_sortLastActive": "最近活跃",
+  "bookmarks_sortTitle": "按标题",
+  "cloudBookmark_sortNewest": "最新收藏",
+  "cloudBookmark_sortBookmarkedAtAsc": "最早收藏",
+  "cloudBookmark_sortFrequentlyOpened": "最近常看"
 }

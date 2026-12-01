@@ -1,3 +1,5 @@
+import 'dart:async';
+
 import 'package:app_icons/app_icons.dart';
 import 'package:common_ui/common_ui.dart'
     show
@@ -243,6 +245,23 @@ class _CloudBookmarksViewState extends ConsumerState<CloudBookmarksView>
     }
   }
 
+  Future<void> _togglePin(CloudBookmarkItem item) async {
+    try {
+      final pinned = await ref
+          .read(cloudBookmarksProvider.notifier)
+          .togglePin(item);
+      if (mounted) {
+        ToastService.showSuccess(
+          pinned ? S.current.bookmarks_pinned : S.current.bookmarks_unpinned,
+        );
+      }
+    } catch (e) {
+      if (mounted) {
+        ToastService.showError(formatBookmarkErrorMessage(e));
+      }
+    }
+  }
+
   Future<void> _openNotionDoc(CloudBookmarkItem item) async {
     final url = item.effectiveDocumentUrl;
     if (url == null || url.isEmpty) return;
@@ -329,37 +348,76 @@ class _CloudBookmarksViewState extends ConsumerState<CloudBookmarksView>
 
     return Column(
       children: [
-        // 轻量筛选工具行：透明底分类下拉 + 右侧轻量筛选入口（取代横向 ChoiceChip）
+        // 轻量筛选工具行：分类下拉 + 快捷排序下拉 + 高级筛选入口
         if (facets.totalCount > 0)
           Padding(
             padding: const EdgeInsets.fromLTRB(12, 6, 12, 4),
             child: Row(
               children: [
-                Flexible(
-                  child: AppDropdown<String>(
-                    compact: true,
-                    isDense: true,
-                    menuMinWidth: 180,
-                    value: categoryItems.any(
-                          (item) => item.value == selectedCategoryValue,
-                        )
-                        ? selectedCategoryValue
-                        : allCategoryValue,
-                    items: categoryItems,
-                    onChanged: (val) {
-                      if (val == null || val == allCategoryValue) {
-                        ref
-                            .read(cloudBookmarkFilterProvider.notifier)
-                            .update((cur) => cur.copyWith(clearCategory: true));
-                      } else {
-                        ref
-                            .read(cloudBookmarkFilterProvider.notifier)
-                            .update((cur) => cur.copyWith(category: val));
-                      }
-                    },
+                Expanded(
+                  child: Align(
+                    alignment: Alignment.centerLeft,
+                    child: AppDropdown<String>(
+                      compact: true,
+                      isDense: true,
+                      menuMinWidth: 180,
+                      value: categoryItems.any(
+                            (item) => item.value == selectedCategoryValue,
+                          )
+                          ? selectedCategoryValue
+                          : allCategoryValue,
+                      items: categoryItems,
+                      onChanged: (val) {
+                        if (val == null || val == allCategoryValue) {
+                          ref
+                              .read(cloudBookmarkFilterProvider.notifier)
+                              .update((cur) => cur.copyWith(clearCategory: true));
+                        } else {
+                          ref
+                              .read(cloudBookmarkFilterProvider.notifier)
+                              .update((cur) => cur.copyWith(category: val));
+                        }
+                      },
+                    ),
                   ),
                 ),
-                const Spacer(),
+                const SizedBox(width: 4),
+                AppDropdown<CloudBookmarkSortBy>(
+                  compact: true,
+                  isDense: true,
+                  menuMinWidth: 148,
+                  value: filter.sortBy,
+                  items: [
+                    AppDropdownItem<CloudBookmarkSortBy>(
+                      value: CloudBookmarkSortBy.bookmarkedAtDesc,
+                      label: context.l10n.cloudBookmark_sortNewest,
+                      leading: const Icon(Symbols.schedule_rounded, size: 16),
+                    ),
+                    AppDropdownItem<CloudBookmarkSortBy>(
+                      value: CloudBookmarkSortBy.bookmarkedAtAsc,
+                      label: context.l10n.cloudBookmark_sortBookmarkedAtAsc,
+                      leading: const Icon(Symbols.history_rounded, size: 16),
+                    ),
+                    AppDropdownItem<CloudBookmarkSortBy>(
+                      value: CloudBookmarkSortBy.updatedAtDesc,
+                      label: context.l10n.cloudBookmark_sortUpdatedAt,
+                      leading: const Icon(Symbols.refresh_rounded, size: 16),
+                    ),
+                    AppDropdownItem<CloudBookmarkSortBy>(
+                      value: CloudBookmarkSortBy.frequentlyOpened,
+                      label: context.l10n.cloudBookmark_sortFrequentlyOpened,
+                      leading: const Icon(Symbols.visibility_rounded, size: 16),
+                    ),
+                  ],
+                  onChanged: (val) {
+                    if (val != null) {
+                      ref
+                          .read(cloudBookmarkFilterProvider.notifier)
+                          .setSortBy(val);
+                    }
+                  },
+                ),
+                const SizedBox(width: 2),
                 if (extraFilterCount > 0) ...[
                   InkWell(
                     borderRadius: context.shapes.borderRadius(8),
@@ -629,6 +687,11 @@ class _CloudBookmarksViewState extends ConsumerState<CloudBookmarksView>
                         isBusy: isBusy,
                         notionReady: notionReady,
                         onTap: () {
+                          unawaited(
+                            ref
+                                .read(cloudBookmarksProvider.notifier)
+                                .recordOpened(item),
+                          );
                           if (item.topicId > 0) {
                             widget.onOpenTopic(
                               topicId: item.topicId,
@@ -641,6 +704,7 @@ class _CloudBookmarksViewState extends ConsumerState<CloudBookmarksView>
                             _openNotionDoc(item);
                           }
                         },
+                        onTogglePin: () => _togglePin(item),
                         onEdit: () => _editItem(item),
                         onSaveOffline: () => _saveOfflineContent(item),
                         onViewOffline: () => _viewOfflineContent(item),
@@ -680,6 +744,7 @@ class _LocalBookmarkCard extends StatelessWidget {
     required this.isBusy,
     required this.notionReady,
     required this.onTap,
+    required this.onTogglePin,
     required this.onEdit,
     required this.onSaveOffline,
     required this.onViewOffline,
@@ -692,6 +757,7 @@ class _LocalBookmarkCard extends StatelessWidget {
   final bool isBusy;
   final bool notionReady;
   final VoidCallback onTap;
+  final VoidCallback onTogglePin;
   final VoidCallback onEdit;
   final VoidCallback onSaveOffline;
   final VoidCallback onViewOffline;
@@ -703,6 +769,7 @@ class _LocalBookmarkCard extends StatelessWidget {
   Widget build(BuildContext context) {
     final theme = Theme.of(context);
     final hasAnyPill =
+        item.pinned ||
         (item.category != null && item.category!.isNotEmpty) ||
         item.tags.isNotEmpty ||
         (item.siteCategory != null && item.siteCategory!.isNotEmpty) ||
@@ -744,6 +811,8 @@ class _LocalBookmarkCard extends StatelessWidget {
                       icon: const Icon(Symbols.more_vert_rounded, size: 18),
                       onSelected: (action) {
                         switch (action) {
+                          case 'toggle_pin':
+                            onTogglePin();
                           case 'edit':
                             onEdit();
                           case 'view_offline':
@@ -759,6 +828,25 @@ class _LocalBookmarkCard extends StatelessWidget {
                         }
                       },
                       itemBuilder: (ctx) => [
+                        PopupMenuItem(
+                          value: 'toggle_pin',
+                          child: Row(
+                            children: [
+                              Icon(
+                                item.pinned
+                                    ? Symbols.keep_off_rounded
+                                    : Symbols.keep_rounded,
+                                size: 18,
+                              ),
+                              const SizedBox(width: 8),
+                              Text(
+                                item.pinned
+                                    ? ctx.l10n.bookmarks_unpin
+                                    : ctx.l10n.bookmarks_pin,
+                              ),
+                            ],
+                          ),
+                        ),
                         PopupMenuItem(
                           value: 'edit',
                           child: Row(
@@ -874,6 +962,13 @@ class _LocalBookmarkCard extends StatelessWidget {
                   runSpacing: 6,
                   crossAxisAlignment: WrapCrossAlignment.center,
                   children: [
+                    if (item.pinned)
+                      _TagPill(
+                        icon: Symbols.keep_rounded,
+                        label: context.l10n.bookmarks_pinned,
+                        bg: theme.colorScheme.tertiaryContainer,
+                        fg: theme.colorScheme.onTertiaryContainer,
+                      ),
                     if (item.category != null && item.category!.isNotEmpty)
                       _TagPill(
                         icon: Symbols.folder_rounded,
@@ -1018,22 +1113,35 @@ class _CloudFilterSheetBodyState extends State<_CloudFilterSheetBody> {
             style: theme.textTheme.labelLarge,
           ),
           const SizedBox(height: 8),
-          M3eButtonGroup<CloudBookmarkSortBy>(
-            items: [
-              M3eButtonGroupItem(
-                value: CloudBookmarkSortBy.bookmarkedAtDesc,
-                label: Text(context.l10n.cloudBookmark_sortBookmarkedAt),
-              ),
-              M3eButtonGroupItem(
-                value: CloudBookmarkSortBy.updatedAtDesc,
-                label: Text(context.l10n.cloudBookmark_sortUpdatedAt),
-              ),
+          Wrap(
+            spacing: 6,
+            runSpacing: 6,
+            children: [
+              for (final option in [
+                (
+                  CloudBookmarkSortBy.bookmarkedAtDesc,
+                  context.l10n.cloudBookmark_sortNewest,
+                ),
+                (
+                  CloudBookmarkSortBy.bookmarkedAtAsc,
+                  context.l10n.cloudBookmark_sortBookmarkedAtAsc,
+                ),
+                (
+                  CloudBookmarkSortBy.updatedAtDesc,
+                  context.l10n.cloudBookmark_sortUpdatedAt,
+                ),
+                (
+                  CloudBookmarkSortBy.frequentlyOpened,
+                  context.l10n.cloudBookmark_sortFrequentlyOpened,
+                ),
+              ])
+                ChoiceChip(
+                  label: Text(option.$2),
+                  selected: _draft.sortBy == option.$1,
+                  onSelected: (_) =>
+                      setState(() => _draft = _draft.copyWith(sortBy: option.$1)),
+                ),
             ],
-            selected: _draft.sortBy,
-            onSelected: (v) {
-              setState(() => _draft = _draft.copyWith(sortBy: v));
-              return null;
-            },
           ),
 
           const SizedBox(height: 14),

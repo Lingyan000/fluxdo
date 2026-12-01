@@ -1036,6 +1036,7 @@ class _BookmarksPageState extends ConsumerState<BookmarksPage>
     final bookmarkNameSuggestionsLoader = ref
         .read(bookmarkNameSuggestionsProvider.notifier)
         .ensureLoaded;
+    final officialViewPrefs = ref.watch(officialBookmarkViewPrefsProvider);
 
     final officialList = BookmarksListContent(
       key: const PageStorageKey('forum-bookmarks'),
@@ -1060,6 +1061,12 @@ class _BookmarksPageState extends ConsumerState<BookmarksPage>
       isLoadingAll: bookmarksNotifier.isLoadingAll,
       onLoadAll: () => bookmarksNotifier.loadAllPages(),
       onCancelLoadAll: bookmarksNotifier.cancelLoadAll,
+      sortBy: officialViewPrefs.sortBy,
+      onSortChanged: (nextSort) => ref
+          .read(officialBookmarkViewPrefsProvider.notifier)
+          .setSortBy(nextSort),
+      pinnedBookmarkIds: officialViewPrefs.pinnedBookmarkIds,
+      onTogglePinBookmark: _togglePinOfficialBookmark,
       syncState: ref.watch(bookmarkSyncControllerProvider),
       onRetrySync: () => ref
           .read(bookmarkSyncControllerProvider.notifier)
@@ -1149,6 +1156,18 @@ class _BookmarksPageState extends ConsumerState<BookmarksPage>
     );
   }
 
+  Future<void> _togglePinOfficialBookmark(Topic topic) async {
+    final bookmarkId = topic.bookmarkId;
+    if (bookmarkId == null) return;
+    final pinned = await ref
+        .read(officialBookmarkViewPrefsProvider.notifier)
+        .togglePin(bookmarkId);
+    if (!mounted) return;
+    ToastService.showSuccess(
+      pinned ? S.current.bookmarks_pinned : S.current.bookmarks_unpinned,
+    );
+  }
+
   Future<void> _editBookmark(Topic topic) async {
     final bookmarkId = topic.bookmarkId;
     if (bookmarkId == null) return;
@@ -1170,11 +1189,25 @@ class _BookmarksPageState extends ConsumerState<BookmarksPage>
       if (deleteCompleted != null) {
         unawaited(
           deleteCompleted.then((succeeded) {
-            if (succeeded || !mounted) return;
+            if (succeeded) {
+              unawaited(
+                ref
+                    .read(officialBookmarkViewPrefsProvider.notifier)
+                    .removePinnedIfPresent(bookmarkId),
+              );
+              return;
+            }
+            if (!mounted) return;
             unawaited(
               notifier.restoreBookmark(backup, fallbackTopic: topic),
             );
           }),
+        );
+      } else {
+        unawaited(
+          ref
+              .read(officialBookmarkViewPrefsProvider.notifier)
+              .removePinnedIfPresent(bookmarkId),
         );
       }
     } else {
@@ -1216,6 +1249,11 @@ class _BookmarksPageState extends ConsumerState<BookmarksPage>
     try {
       await DiscourseService().deleteBookmark(bookmarkId);
       if (!mounted) return;
+      unawaited(
+        ref
+            .read(officialBookmarkViewPrefsProvider.notifier)
+            .removePinnedIfPresent(bookmarkId),
+      );
       ref.read(bookmarkNameSuggestionsProvider.notifier).markDirty();
       ToastService.showSuccess(S.current.bookmarks_deleted);
     } on DioException catch (_) {

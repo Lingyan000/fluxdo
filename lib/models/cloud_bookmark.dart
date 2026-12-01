@@ -29,8 +29,23 @@ enum CloudBookmarkContentFilter {
 
 /// 收藏排序方式。
 enum CloudBookmarkSortBy {
-  bookmarkedAtDesc,
-  updatedAtDesc,
+  bookmarkedAtDesc('bookmarked_at_desc'),
+  bookmarkedAtAsc('bookmarked_at_asc'),
+  updatedAtDesc('updated_at_desc'),
+  frequentlyOpened('frequently_opened');
+
+  const CloudBookmarkSortBy(this.code);
+  final String code;
+
+  static CloudBookmarkSortBy fromCode(String? code) {
+    if (code == null || code.isEmpty) {
+      return CloudBookmarkSortBy.bookmarkedAtDesc;
+    }
+    for (final value in values) {
+      if (value.code == code) return value;
+    }
+    return CloudBookmarkSortBy.bookmarkedAtDesc;
+  }
 }
 
 /// 本地收藏条目（本地主存，同时支持 WebDAV 双向同步、Notion 同步与 JSON/Markdown 导出）。
@@ -57,6 +72,10 @@ class CloudBookmarkItem {
     this.docUrl,
     this.remoteUrl,
     this.deletedAt,
+    this.pinned = false,
+    this.pinnedAt,
+    this.lastOpenedAt,
+    this.openCount = 0,
   });
 
   /// 条目持久化主键（本地默认等于 [dedupeKey]；Notion 单独记录在 [notionPageId]）。
@@ -109,6 +128,18 @@ class CloudBookmarkItem {
 
   /// 软删除时间戳（用于 WebDAV 跨设备同步墓碑，非空时在 UI 中隐藏）。
   final DateTime? deletedAt;
+
+  /// 是否置顶（置顶条目在全部和分类视图中始终排最前）。
+  final bool pinned;
+
+  /// 置顶时间（多条置顶按最近置顶优先排序）。
+  final DateTime? pinnedAt;
+
+  /// 最近打开时间（用于「最近常看」排序）。
+  final DateTime? lastOpenedAt;
+
+  /// 累计打开次数（用于「最近常看」排序）。
+  final int openCount;
 
   bool get isPostLevel => postId != null && postId! > 0;
 
@@ -195,6 +226,12 @@ class CloudBookmarkItem {
     bool clearRemoteUrl = false,
     DateTime? deletedAt,
     bool clearDeletedAt = false,
+    bool? pinned,
+    DateTime? pinnedAt,
+    bool clearPinnedAt = false,
+    DateTime? lastOpenedAt,
+    bool clearLastOpenedAt = false,
+    int? openCount,
   }) {
     return CloudBookmarkItem(
       remoteId: remoteId ?? this.remoteId,
@@ -226,6 +263,12 @@ class CloudBookmarkItem {
       docUrl: clearDocUrl ? null : (docUrl ?? this.docUrl),
       remoteUrl: clearRemoteUrl ? null : (remoteUrl ?? this.remoteUrl),
       deletedAt: clearDeletedAt ? null : (deletedAt ?? this.deletedAt),
+      pinned: pinned ?? this.pinned,
+      pinnedAt: clearPinnedAt ? null : (pinnedAt ?? this.pinnedAt),
+      lastOpenedAt: clearLastOpenedAt
+          ? null
+          : (lastOpenedAt ?? this.lastOpenedAt),
+      openCount: openCount ?? this.openCount,
     );
   }
 
@@ -254,6 +297,12 @@ class CloudBookmarkItem {
     if (docUrl != null && docUrl!.isNotEmpty) 'doc_url': docUrl,
     if (remoteUrl != null && remoteUrl!.isNotEmpty) 'remote_url': remoteUrl,
     if (deletedAt != null) 'deleted_at': deletedAt!.toUtc().toIso8601String(),
+    if (pinned) 'pinned': true,
+    if (pinned && pinnedAt != null)
+      'pinned_at': pinnedAt!.toUtc().toIso8601String(),
+    if (lastOpenedAt != null)
+      'last_opened_at': lastOpenedAt!.toUtc().toIso8601String(),
+    if (openCount > 0) 'open_count': openCount,
   };
 
   factory CloudBookmarkItem.fromCacheJson(Map<String, dynamic> json) {
@@ -307,6 +356,10 @@ class CloudBookmarkItem {
       docUrl: _normalizeOptionalString(json['doc_url'] as String?),
       remoteUrl: _normalizeOptionalString(json['remote_url'] as String?),
       deletedAt: TimeUtils.parseUtcTime(json['deleted_at'] as String?),
+      pinned: json['pinned'] == true,
+      pinnedAt: TimeUtils.parseUtcTime(json['pinned_at'] as String?),
+      lastOpenedAt: TimeUtils.parseUtcTime(json['last_opened_at'] as String?),
+      openCount: ((json['open_count'] as num?)?.toInt() ?? 0).clamp(0, 1 << 30),
     );
   }
 
@@ -452,7 +505,21 @@ List<CloudBookmarkItem> mergeBookmarkLists(
         : existing;
     final loser = identical(winner, incoming) ? existing : incoming;
 
-    // 保留两边已有的关联信息（如 Notion 链接或离线正文时间），避免单边覆盖丢失
+    // 保留两边已有的关联信息（如 Notion 链接或离线正文时间），避免单边覆盖丢失；
+    // 打开次数与最近打开时间按两边最大值合并，兼容跨设备同步与 Notion 拉取（远端无此字段）。
+    final mergedOpenCount = winner.openCount >= loser.openCount
+        ? winner.openCount
+        : loser.openCount;
+    final incomingFromNotion =
+        incoming.backendType == CloudBookmarkBackendType.notion;
+    final resolvedPinned = incomingFromNotion && identical(winner, incoming)
+        ? existing.pinned
+        : winner.pinned;
+    final resolvedPinnedAt = resolvedPinned
+        ? (incomingFromNotion && identical(winner, incoming)
+              ? existing.pinnedAt
+              : (winner.pinnedAt ?? loser.pinnedAt))
+        : null;
     merged[incoming.dedupeKey] = winner.copyWith(
       remoteId: winner.dedupeKey,
       backendType: CloudBookmarkBackendType.local,
@@ -467,6 +534,11 @@ List<CloudBookmarkItem> mergeBookmarkLists(
         winner.localContentSavedAt,
         loser.localContentSavedAt,
       ),
+      pinned: resolvedPinned,
+      pinnedAt: resolvedPinnedAt,
+      clearPinnedAt: !resolvedPinned,
+      lastOpenedAt: _maxDateTime(winner.lastOpenedAt, loser.lastOpenedAt),
+      openCount: mergedOpenCount,
     );
   }
   final out = merged.values.toList()
@@ -731,14 +803,39 @@ List<CloudBookmarkItem> filterCloudBookmarks(
   }).toList();
 
   out.sort((a, b) {
+    // 置顶条目始终排在最前面，多条置顶按最近置顶优先
+    if (a.pinned != b.pinned) return a.pinned ? -1 : 1;
+    if (a.pinned && b.pinned) {
+      final aPin = a.pinnedAt ?? a.updatedAt;
+      final bPin = b.pinnedAt ?? b.updatedAt;
+      final pinCmp = bPin.compareTo(aPin);
+      if (pinCmp != 0) return pinCmp;
+    }
+
     switch (filter.sortBy) {
       case CloudBookmarkSortBy.bookmarkedAtDesc:
         final cmp = b.bookmarkedAt.compareTo(a.bookmarkedAt);
         if (cmp != 0) return cmp;
         return b.updatedAt.compareTo(a.updatedAt);
+      case CloudBookmarkSortBy.bookmarkedAtAsc:
+        final cmp = a.bookmarkedAt.compareTo(b.bookmarkedAt);
+        if (cmp != 0) return cmp;
+        return a.updatedAt.compareTo(b.updatedAt);
       case CloudBookmarkSortBy.updatedAtDesc:
         final cmp = b.updatedAt.compareTo(a.updatedAt);
         if (cmp != 0) return cmp;
+        return b.bookmarkedAt.compareTo(a.bookmarkedAt);
+      case CloudBookmarkSortBy.frequentlyOpened:
+        final countCmp = b.openCount.compareTo(a.openCount);
+        if (countCmp != 0) return countCmp;
+        final aOpened = a.lastOpenedAt;
+        final bOpened = b.lastOpenedAt;
+        if (aOpened != null && bOpened != null) {
+          final openCmp = bOpened.compareTo(aOpened);
+          if (openCmp != 0) return openCmp;
+        } else if (aOpened != null || bOpened != null) {
+          return aOpened != null ? -1 : 1;
+        }
         return b.bookmarkedAt.compareTo(a.bookmarkedAt);
     }
   });

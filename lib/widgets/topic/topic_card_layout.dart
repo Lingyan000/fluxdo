@@ -197,6 +197,8 @@ class TopicCardLayout {
     double statsAvailableWidth = 460,
     bool messageStyle = false,
     String? excerptText,
+    bool bandPinned = false,
+    String? bandPinnedLabel,
     String? bandName,
     String? bandReminder,
     bool bandExpired = false,
@@ -213,6 +215,8 @@ class TopicCardLayout {
       themeSignature(theme),
       statsAvailableWidth,
       messageStyle,
+      bandPinned,
+      bandPinnedLabel,
       bandExpired,
       identityHashCode(category),
       initialTimeStr, // 按实际时间文案失效:文案不变的旧帖跨分钟继续命中
@@ -277,6 +281,8 @@ class TopicCardLayout {
       likeCount: topic.likeCount,
       replies: (topic.postsCount - 1).clamp(0, 999999),
       heatColor: _replyHeatColor(topic),
+      bandPinned: bandPinned,
+      bandPinnedLabel: bandPinnedLabel,
       bandName: bandName,
       bandReminder: bandReminder,
       bandExpired: bandExpired,
@@ -364,6 +370,8 @@ class TopicCardLayout {
       likeCount: post.likeCount,
       replies: topic != null ? (topic.postsCount - 1).clamp(0, 999999) : 0,
       heatColor: null,
+      bandPinned: false,
+      bandPinnedLabel: null,
       bandName: null,
       bandReminder: null,
       bandExpired: false,
@@ -485,6 +493,8 @@ class TopicCardLayout {
     required int likeCount,
     required int replies,
     required Color? heatColor,
+    required bool bandPinned,
+    required String? bandPinnedLabel,
     required String? bandName,
     required String? bandReminder,
     required bool bandExpired,
@@ -526,7 +536,7 @@ class TopicCardLayout {
     // ── 色带 ────────────────────────────────────────────────
     band = null;
     bandHeight = 0;
-    if (bandName != null || bandReminder != null) {
+    if (bandPinned || bandName != null || bandReminder != null) {
       bandColor = bandExpired
           ? scheme.errorContainer.withValues(alpha: 0.5)
           : scheme.secondaryContainer.withValues(alpha: 0.6);
@@ -539,17 +549,28 @@ class TopicCardLayout {
         b.addPlaceholder(13, 13, ui.PlaceholderAlignment.middle);
         pendingIcons.add(_iconParagraph(icon, 13, fg));
       }
+      void appendSeparator() {
+        b.pushStyle(ui.TextStyle(color: fg.withValues(alpha: 0.4)));
+        b.addText('  ·  ');
+        b.pop();
+      }
 
+      var hasSegment = false;
+      if (bandPinned) {
+        bandIcon(Symbols.keep_rounded);
+        if (bandPinnedLabel != null && bandPinnedLabel.isNotEmpty) {
+          b.addText(' $bandPinnedLabel');
+        }
+        hasSegment = true;
+      }
       if (bandName != null) {
+        if (hasSegment) appendSeparator();
         bandIcon(Symbols.bookmark_rounded);
         b.addText(' $bandName');
+        hasSegment = true;
       }
       if (bandReminder != null) {
-        if (bandName != null) {
-          b.pushStyle(ui.TextStyle(color: fg.withValues(alpha: 0.4)));
-          b.addText('  ·  ');
-          b.pop();
-        }
+        if (hasSegment) appendSeparator();
         bandIcon(Symbols.alarm_rounded);
         b.addText(bandReminder);
       }

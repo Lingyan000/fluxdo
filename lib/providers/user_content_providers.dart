@@ -10,6 +10,7 @@ import '../utils/pagination_helper.dart';
 import 'bookmark_sync_controller.dart';
 import 'bookmarks_repository.dart';
 import 'core_providers.dart';
+import 'theme_provider.dart';
 
 final bookmarksPageLoaderProvider = Provider<BookmarkPageLoader>((ref) {
   final service = ref.read(discourseServiceProvider);
@@ -583,3 +584,155 @@ final pmArchiveProvider =
       () => _PmArchiveNotifier(),
     );
 
+// ── 论坛书签本地置顶与排序偏好 ────────────────────────────────────────
+
+/// 论坛书签视图的本地置顶列表与排序方式（按账号隔离置顶，排序全局持久）。
+class OfficialBookmarkViewPrefs {
+  const OfficialBookmarkViewPrefs({
+    this.sortBy = OfficialBookmarkSortBy.defaultOrder,
+    this.pinnedBookmarkIds = const <int>[],
+  });
+
+  final OfficialBookmarkSortBy sortBy;
+
+  /// 按最近置顶优先排序的 `bookmarkId` 列表。
+  final List<int> pinnedBookmarkIds;
+
+  bool isPinned(int? bookmarkId) =>
+      bookmarkId != null && pinnedBookmarkIds.contains(bookmarkId);
+
+  OfficialBookmarkViewPrefs copyWith({
+    OfficialBookmarkSortBy? sortBy,
+    List<int>? pinnedBookmarkIds,
+  }) {
+    return OfficialBookmarkViewPrefs(
+      sortBy: sortBy ?? this.sortBy,
+      pinnedBookmarkIds: pinnedBookmarkIds ?? this.pinnedBookmarkIds,
+    );
+  }
+}
+
+class OfficialBookmarkViewPrefsNotifier
+    extends Notifier<OfficialBookmarkViewPrefs> {
+  static const String _kSortPrefKey = 'official_bookmark_sort_v1';
+  static const String _kPinnedPrefix = 'official_bookmark_pinned_ids_v1_';
+
+  String? _accountId;
+
+  @override
+  OfficialBookmarkViewPrefs build() {
+    final prefs = ref.watch(sharedPreferencesProvider);
+    final savedSort = OfficialBookmarkSortBy.fromCode(
+      prefs.getString(_kSortPrefKey),
+    );
+
+    ref.listen<AsyncValue<String?>>(currentUsernameProvider, (prev, next) {
+      final name = next.value;
+      if (name != _accountId) {
+        _accountId = name;
+        state = state.copyWith(pinnedBookmarkIds: _readPins(name));
+      }
+    });
+
+    final current = ref.read(currentUsernameProvider).value;
+    _accountId = current;
+    if (current != null && current.isNotEmpty) {
+      return OfficialBookmarkViewPrefs(
+        sortBy: savedSort,
+        pinnedBookmarkIds: _readPins(current),
+      );
+    }
+
+    unawaited(_hydratePinsAsync());
+    return OfficialBookmarkViewPrefs(sortBy: savedSort);
+  }
+
+  Future<void> _hydratePinsAsync() async {
+    final name = await ref.read(currentUsernameProvider.future);
+    if (!ref.mounted) return;
+    _accountId = name;
+    state = state.copyWith(pinnedBookmarkIds: _readPins(name));
+  }
+
+  List<int> _readPins(String? accountId) {
+    if (accountId == null || accountId.isEmpty) return const <int>[];
+    final prefs = ref.read(sharedPreferencesProvider);
+    final raw = prefs.getStringList('$_kPinnedPrefix$accountId');
+    if (raw == null || raw.isEmpty) return const <int>[];
+    final ids = <int>[];
+    for (final s in raw) {
+      final parsed = int.tryParse(s);
+      if (parsed != null && !ids.contains(parsed)) {
+        ids.add(parsed);
+      }
+    }
+    return List<int>.unmodifiable(ids);
+  }
+
+  Future<String?> _resolveAccountId() async {
+    final cached = _accountId;
+    if (cached != null && cached.isNotEmpty) return cached;
+    final name = await ref.read(currentUsernameProvider.future);
+    _accountId = name;
+    return name;
+  }
+
+  void setSortBy(OfficialBookmarkSortBy sortBy) {
+    if (state.sortBy == sortBy) return;
+    state = state.copyWith(sortBy: sortBy);
+    unawaited(
+      ref
+          .read(sharedPreferencesProvider)
+          .setString(_kSortPrefKey, sortBy.code),
+    );
+  }
+
+  /// 切换指定论坛书签的本地置顶状态，返回切换后的置顶结果。
+  Future<bool> togglePin(int bookmarkId) async {
+    final next = List<int>.from(state.pinnedBookmarkIds);
+    final bool pinnedNow;
+    if (next.remove(bookmarkId)) {
+      pinnedNow = false;
+    } else {
+      next.insert(0, bookmarkId);
+      pinnedNow = true;
+    }
+    final frozen = List<int>.unmodifiable(next);
+    state = state.copyWith(pinnedBookmarkIds: frozen);
+
+    final accountId = await _resolveAccountId();
+    if (accountId != null && accountId.isNotEmpty) {
+      await ref
+          .read(sharedPreferencesProvider)
+          .setStringList(
+            '$_kPinnedPrefix$accountId',
+            [for (final id in frozen) '$id'],
+          );
+    }
+    return pinnedNow;
+  }
+
+  /// 删除书签后顺手清理本地置顶记录。
+  Future<void> removePinnedIfPresent(int bookmarkId) async {
+    if (!state.pinnedBookmarkIds.contains(bookmarkId)) return;
+    final next = List<int>.unmodifiable(
+      state.pinnedBookmarkIds.where((id) => id != bookmarkId),
+    );
+    state = state.copyWith(pinnedBookmarkIds: next);
+    final accountId = await _resolveAccountId();
+    if (accountId != null && accountId.isNotEmpty) {
+      await ref
+          .read(sharedPreferencesProvider)
+          .setStringList(
+            '$_kPinnedPrefix$accountId',
+            [for (final id in next) '$id'],
+          );
+    }
+  }
+}
+
+final officialBookmarkViewPrefsProvider =
+    NotifierProvider<
+      OfficialBookmarkViewPrefsNotifier,
+      OfficialBookmarkViewPrefs
+    >(OfficialBookmarkViewPrefsNotifier.new);
