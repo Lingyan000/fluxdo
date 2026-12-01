@@ -6,7 +6,6 @@ import '../../utils/platform_utils.dart';
 import 'composer_island.dart';
 import 'composer_tools_anchor.dart';
 import '../../l10n/s.dart';
-import 'composer_view_mode_switcher.dart';
 import 'composer_chrome.dart';
 import 'composer_keyboard_dismiss.dart';
 import 'composer_input_handoff.dart';
@@ -1100,19 +1099,17 @@ class ComposerDesktopMetadata extends StatelessWidget {
   );
 }
 
-/// 预览覆盖当前编辑器，保留其输入状态、选区和撤销历史。
+/// 预览覆盖当前编辑器，保留其输入状态、选区和撤销历史；预览态保持纯粹查看，不挂编辑底栏。
 class ComposerPreviewPane extends StatelessWidget {
   const ComposerPreviewPane({
     super.key,
     required this.previewing,
     required this.editor,
     required this.preview,
-    this.previewFooter,
   });
   final bool previewing;
   final Widget editor;
   final Widget preview;
-  final Widget? previewFooter;
 
   @override
   Widget build(BuildContext context) => Stack(
@@ -1125,35 +1122,7 @@ class ComposerPreviewPane extends StatelessWidget {
           child: ExcludeFocus(excluding: previewing, child: editor),
         ),
       ),
-      if (previewing) ...[
-        preview,
-        if (previewFooter != null)
-          Positioned(left: 0, right: 0, bottom: 0, child: previewFooter!),
-      ],
+      if (previewing) preview,
     ],
   );
-}
-
-class ComposerPreviewFooter extends StatelessWidget {
-  const ComposerPreviewFooter({super.key, this.metadata, required this.rich});
-  final Widget? metadata;
-  final bool rich;
-  @override
-  Widget build(BuildContext context) {
-    if (PlatformUtils.isDesktop) return const SizedBox.shrink();
-    return ComposerChromeVisibility(
-      child: SafeArea(
-        top: false,
-        child: Align(
-          alignment: Alignment.bottomCenter,
-          child: ComposerWorkbench(
-            metadata: metadata == null ? null : IgnorePointer(child: metadata),
-            showFormatting: false,
-            controls: [ComposerModeButton(rich: rich)],
-            tools: const SizedBox.shrink(),
-          ),
-        ),
-      ),
-    );
-  }
 }

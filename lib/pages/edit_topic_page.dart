@@ -921,12 +921,6 @@ class _EditTopicPageState extends ConsumerState<EditTopicPage> {
             Expanded(
               child: ComposerPreviewPane(
                 previewing: _showPreview,
-                previewFooter: ComposerPreviewFooter(
-                  metadata: buildMetaBar(),
-                  rich:
-                      ref.watch(preferencesProvider).useRichComposer &&
-                      !_richFallback,
-                ),
                 editor: Form(
                   key: _formKey,
                   child: ComposerSwitchFade(

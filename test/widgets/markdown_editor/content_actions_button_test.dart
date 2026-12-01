@@ -149,6 +149,34 @@ void main() {
     expect(p.calls, ['undo']);
   });
 
+  testWidgets('操作板内撤销/恢复可连续点击不关闭，其他动作点完即关闭', (tester) async {
+    final p = _FakeProvider(canUndoValue: true, canRedoValue: true);
+    await _pump(tester, p);
+
+    await tester.tap(find.byType(ContentActionsButton));
+    await tester.pumpAndSettle();
+    await tester.tap(find.text('撤销'));
+    await tester.pump();
+    await tester.tap(find.text('撤销'));
+    await tester.pump();
+    await tester.tap(find.text('恢复'));
+    await tester.pump();
+
+    expect(p.calls, ['undo', 'undo', 'redo']);
+    expect(
+      find.byKey(const ValueKey('composer-content-actions-grid')),
+      findsOneWidget,
+    );
+
+    await tester.tap(find.text('全选'));
+    await tester.pumpAndSettle();
+    expect(p.calls, ['undo', 'undo', 'redo', 'selectAll']);
+    expect(
+      find.byKey(const ValueKey('composer-content-actions-grid')),
+      findsNothing,
+    );
+  });
+
   testWidgets('可用性变化后菜单内容跟着变', (tester) async {
     final p = _FakeProvider();
     await _pump(tester, p);

@@ -288,6 +288,13 @@ class MarkdownEditorState extends ConsumerState<MarkdownEditor> {
         shortcut: composerShortcutHint('undo'),
         searchText: 'undo',
         group: ComposerToolGroup.editing,
+        isPinned: _isDesktop
+            ? null
+            : () => ref
+                  .read(preferencesProvider)
+                  .editorToolbarTools
+                  .contains('undo'),
+        togglePinned: _isDesktop ? null : () => togglePin('undo'),
         run: () => run(_undoController.undo),
       ),
       ComposerToolAction(
@@ -298,6 +305,13 @@ class MarkdownEditorState extends ConsumerState<MarkdownEditor> {
         shortcut: composerShortcutHint('redo'),
         searchText: 'redo',
         group: ComposerToolGroup.editing,
+        isPinned: _isDesktop
+            ? null
+            : () => ref
+                  .read(preferencesProvider)
+                  .editorToolbarTools
+                  .contains('redo'),
+        togglePinned: _isDesktop ? null : () => togglePin('redo'),
         run: () => run(_undoController.redo),
       ),
       for (final tool in editorTools)

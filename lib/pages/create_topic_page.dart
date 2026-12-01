@@ -1390,18 +1390,6 @@ class _CreateTopicPageState extends ConsumerState<CreateTopicPage> {
                         Expanded(
                           child: ComposerPreviewPane(
                             previewing: _showPreview,
-                            previewFooter: ComposerPreviewFooter(
-                              metadata: _buildMetaBar(
-                                categories,
-                                canTagTopics,
-                                tagsAsync,
-                              ),
-                              rich:
-                                  ref
-                                      .watch(preferencesProvider)
-                                      .useRichComposer &&
-                                  !_richFallback,
-                            ),
                             editor: Form(
                               key: _formKey,
                               child: ComposerSwitchFade(

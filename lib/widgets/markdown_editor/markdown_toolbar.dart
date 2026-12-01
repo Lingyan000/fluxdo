@@ -1217,12 +1217,38 @@ class MarkdownToolbarState extends State<MarkdownToolbar> {
   /// 两端按用户保存的顺序显示固定工具；null 仅作为独立使用时的兼容默认值。
   List<Widget> _buildToolButtons({bool anchored = true}) {
     final ids = widget.visibleToolIds;
-    final tools = ids == null ? editorTools : resolveVisibleTools(ids);
-
+    if (ids == null) {
+      return [
+        for (final tool in editorTools)
+          _buildToolButton(tool, anchored: anchored),
+      ];
+    }
+    final byId = {for (final tool in editorTools) tool.id: tool};
+    final undo = widget.undoController;
     return [
-      for (final tool in tools) _buildToolButton(tool, anchored: anchored),
+      for (final id in ids.toSet())
+        if (anchored && undo != null && (id == 'undo' || id == 'redo'))
+          _buildPinnedHistoryButton(undo, redo: id == 'redo')
+        else if (byId[id] != null)
+          _buildToolButton(byId[id]!, anchored: anchored),
     ];
   }
+
+  Widget _buildPinnedHistoryButton(
+    UndoHistoryController undo, {
+    required bool redo,
+  }) => ValueListenableBuilder<UndoHistoryValue>(
+    valueListenable: undo,
+    builder: (context, value, _) {
+      final enabled = redo ? value.canRedo : value.canUndo;
+      return IconButton(
+        tooltip: redo ? S.current.toolbar_redo : S.current.toolbar_undo,
+        icon: Icon(redo ? AppIcons.redo : AppIcons.undo, size: 19),
+        style: composerToolButtonStyle(context),
+        onPressed: enabled ? (redo ? undo.redo : undo.undo) : null,
+      );
+    },
+  );
 
   Widget _buildToolButton(EditorTool tool, {bool anchored = true}) {
     final icon = tool.icon;

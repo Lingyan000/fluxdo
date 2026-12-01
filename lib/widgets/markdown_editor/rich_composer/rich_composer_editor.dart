@@ -995,6 +995,10 @@ class RichComposerEditorState extends State<RichComposerEditor> {
           shortcut: composerShortcutHint('undo'),
           searchText: 'undo',
           group: ComposerToolGroup.editing,
+          isPinned: _isDesktop
+              ? null
+              : () => _richVisibleToolIds.contains('undo'),
+          togglePinned: _isDesktop ? null : () => togglePin('undo'),
           run: () => run(_contentActions.undo),
         ),
         ComposerToolAction(
@@ -1005,6 +1009,10 @@ class RichComposerEditorState extends State<RichComposerEditor> {
           shortcut: composerShortcutHint('redo'),
           searchText: 'redo',
           group: ComposerToolGroup.editing,
+          isPinned: _isDesktop
+              ? null
+              : () => _richVisibleToolIds.contains('redo'),
+          togglePinned: _isDesktop ? null : () => togglePin('redo'),
           run: () => run(_contentActions.redo),
         ),
         for (final tool in richEditorTools)
@@ -4707,30 +4715,65 @@ class _RichToolbarState extends State<_RichToolbar> {
     );
   }
 
-  /// 两端按固定偏好渲染工具；插入动作也可固定，和展开态共用同一执行出口。
+  /// 两端按固定偏好渲染工具；插入动作与移动端撤销/恢复也可固定，和展开态共用同一执行出口。
   List<Widget> _buildMiddleTools(ThemeData theme, {bool anchored = true}) {
     final ctx = widget.toolContext;
     // 现算:本 State 已监听 state 变化,build 时的值一定是最新光标态
     final snap = _snapshotFromState();
     final ids = widget.visibleToolIds;
-    final tools = ids == null ? richEditorTools : resolveVisibleRichTools(ids);
-
-    return [
-      if (ctx != null)
-        for (final t in tools)
-          _btn(
-            t.icon,
-            _tip(t.label, t.id),
-            iconLabel: t.iconLabel,
-            active: t.isActive?.call(snap) ?? false,
-            anchored: anchored,
-            onTap: () => t.run(ctx),
-          ),
+    if (ids == null) {
+      return [
+        if (ctx != null)
+          for (final t in richEditorTools)
+            _btn(
+              t.icon,
+              _tip(t.label, t.id),
+              iconLabel: t.iconLabel,
+              active: t.isActive?.call(snap) ?? false,
+              anchored: anchored,
+              onTap: () => t.run(ctx),
+            ),
+      ];
+    }
+    final richById = {for (final tool in richEditorTools) tool.id: tool};
+    final insertById = {
       for (final action in widget.insertTools)
-        if (ids?.contains('insert:${action.searchText}') == true)
-          _insertButton(action, anchored: anchored),
+        'insert:${action.searchText}': action,
+    };
+    final actions = widget.contentActions;
+    return [
+      for (final id in ids.toSet())
+        if (anchored && actions != null && (id == 'undo' || id == 'redo'))
+          _buildPinnedHistoryButton(actions, redo: id == 'redo')
+        else if (ctx != null && richById[id] != null)
+          _btn(
+            richById[id]!.icon,
+            _tip(richById[id]!.label, richById[id]!.id),
+            iconLabel: richById[id]!.iconLabel,
+            active: richById[id]!.isActive?.call(snap) ?? false,
+            anchored: anchored,
+            onTap: () => richById[id]!.run(ctx),
+          )
+        else if (insertById[id] != null)
+          _insertButton(insertById[id]!, anchored: anchored),
     ];
   }
+
+  Widget _buildPinnedHistoryButton(
+    FluxdoEditorContentActions actions, {
+    required bool redo,
+  }) => ListenableBuilder(
+    listenable: widget.state,
+    builder: (context, _) {
+      final enabled = redo ? actions.canRedo : actions.canUndo;
+      return IconButton(
+        tooltip: redo ? S.current.toolbar_redo : S.current.toolbar_undo,
+        icon: Icon(redo ? AppIcons.redo : AppIcons.undo, size: 19),
+        style: composerToolButtonStyle(context),
+        onPressed: enabled ? (redo ? actions.redo : actions.undo) : null,
+      );
+    },
+  );
 
   Widget _insertButton(ComposerToolAction action, {required bool anchored}) {
     final icon = IconTheme.merge(
