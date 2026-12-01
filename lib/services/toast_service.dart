@@ -240,6 +240,8 @@ class ToastService {
     // 徽章弹一下——否则每次都从头展开，观感很抖
     final repeat = _findRepeat(data);
     if (repeat != null) {
+      // 连续关闭页面等操作可以同名，按钮应该作用于最近的一次。
+      if (data.onAction != null) repeat.data.value = data;
       repeat.scheduleDismiss(effective);
       repeat.pulse();
       return;

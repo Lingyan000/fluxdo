@@ -1728,7 +1728,6 @@ class SwipeDismissiblePopupMenuButton<T> extends StatefulWidget {
 
 class _SwipeDismissiblePopupMenuButtonState<T>
     extends State<SwipeDismissiblePopupMenuButton<T>> {
-  final _anchorKey = GlobalKey();
   bool _active = false;
   int? _pointer;
   Offset _pressOrigin = Offset.zero;
@@ -1850,13 +1849,10 @@ class _SwipeDismissiblePopupMenuButtonState<T>
       routeSettings: widget.routeSettings,
       requestFocus: widget.requestFocus,
       headerActions: widget.headerActions,
-      // 入口始终绘制实时内容；菜单只读取位置来形变，避免收回时闪回旧截图。
-      anchorRectOf: () {
-        final box = _anchorKey.currentContext?.findRenderObject();
-        return mounted && box is RenderBox && box.attached && box.hasSize
-            ? box.localToGlobal(Offset.zero) & box.size
-            : null;
-      },
+      // 选项可能立即替换入口页面。退场期间只读取仍挂载的锚点，否则沿用打开位置。
+      anchorRectOf: () => button.attached && button.hasSize
+          ? button.localToGlobal(Offset.zero) & button.size
+          : null,
       pressSession: _session,
       onCompleted: () {
         if (!mounted) return;
@@ -1892,7 +1888,7 @@ class _SwipeDismissiblePopupMenuButtonState<T>
                 ..onCancel = _cancelPress,
             ),
     },
-    child: RepaintBoundary(key: _anchorKey, child: _buildButton(context)),
+    child: RepaintBoundary(child: _buildButton(context)),
   );
 
   Widget _buildButton(BuildContext context) {
