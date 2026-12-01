@@ -21,6 +21,9 @@ import 'browsing_history_page.dart';
 import 'bookmarks_page.dart';
 import 'export_history_page.dart';
 import 'my_browser_page.dart';
+import 'download_list_page.dart';
+import '../models/download_item.dart';
+import '../providers/download_provider.dart';
 import 'my_topics_page.dart';
 import 'my_badges_page.dart';
 import 'user_profile_page.dart';
@@ -942,6 +945,13 @@ class _ProfilePageState extends ConsumerState<ProfilePage> {
   }
 
   Widget _buildSystemAndToolsCard(ThemeData theme) {
+    final activeDownloads = ref.watch(
+      downloadProvider.select(
+        (items) => items
+            .where((item) => item.status == DownloadItemStatus.downloading)
+            .length,
+      ),
+    );
     return SegmentedCardGroup(
       children: [
         _buildOptionTile(
@@ -956,6 +966,18 @@ class _ProfilePageState extends ConsumerState<ProfilePage> {
           onTap: () => Navigator.push(
             context,
             InteractionPageRoute(builder: (_) => const MyBrowserPage()),
+          ),
+        ),
+        _buildOptionTile(
+          icon: Symbols.download_rounded,
+          iconColor: context.appColors.teal,
+          title: context.l10n.webview_downloadEntry,
+          status: activeDownloads > 0
+              ? context.l10n.webview_downloadActiveCount(activeDownloads)
+              : null,
+          onTap: () => Navigator.push(
+            context,
+            InteractionPageRoute(builder: (_) => const DownloadListPage()),
           ),
         ),
         _buildOptionTile(
@@ -999,6 +1021,7 @@ class _ProfilePageState extends ConsumerState<ProfilePage> {
     Color? iconColor,
     required String title,
     String? subtitle,
+    String? status,
     required VoidCallback onTap,
   }) {
     final theme = Theme.of(context);
@@ -1043,6 +1066,21 @@ class _ProfilePageState extends ConsumerState<ProfilePage> {
                 ],
               ),
             ),
+            if (status != null)
+              Expanded(
+                child: Padding(
+                  padding: const EdgeInsetsDirectional.only(end: 8),
+                  child: Text(
+                    status,
+                    textAlign: TextAlign.end,
+                    maxLines: 1,
+                    overflow: TextOverflow.ellipsis,
+                    style: theme.textTheme.labelMedium?.copyWith(
+                      color: context.emphasis.accent,
+                    ),
+                  ),
+                ),
+              ),
             Icon(
               Symbols.chevron_right_rounded,
               color: theme.colorScheme.outline.withValues(alpha: 0.4),

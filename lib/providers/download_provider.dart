@@ -42,6 +42,12 @@ class DownloadNotifier extends StateNotifier<List<DownloadItem>> {
       final list = jsonDecode(jsonStr) as List;
       return list
           .map((e) => DownloadItem.fromJson(e as Map<String, dynamic>))
+          // 下载任务仅在当前进程运行。上次中断的文件可从下载列表重试。
+          .map(
+            (item) => item.status == DownloadItemStatus.downloading
+                ? item.copyWith(status: DownloadItemStatus.failed)
+                : item,
+          )
           .toList();
     } catch (_) {
       return [];

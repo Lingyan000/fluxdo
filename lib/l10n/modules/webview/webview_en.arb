@@ -97,6 +97,8 @@
   "webview_bookmarkAdded": "Bookmarked",
   "webview_bookmarkRemoved": "Bookmark removed",
   "webview_browser": "Browser",
+  "webview_downloadEntry": "Downloads",
+  "webview_downloadActiveCount": "Downloading · {count}",
   "webview_cannotOpenBrowser": "Cannot open external browser",
   "webview_go": "Go",
   "webview_goBack": "Back",
