@@ -7,6 +7,7 @@ import 'package:m3e_ui/m3e_ui.dart';
 import '../../l10n/s.dart';
 import '../../services/browser_tabs.dart';
 import '../../services/navigation/browser_dock_observer.dart';
+import '../../utils/platform_utils.dart';
 import 'browser_dock_motion.dart';
 import 'browser_dock_content_layout.dart';
 import 'browser_tab_overview.dart';
@@ -55,6 +56,13 @@ class _BrowserDockHostState extends State<BrowserDockHost>
   late final _overviewAnimation = AnimationController(vsync: this);
   static const _duration = Duration(milliseconds: 300);
   static final _curve = M3eMotion.defaultEffects.curveFor(_duration);
+
+  List<BrowserTabSession> get _dockTabs {
+    final parked = widget.controller.tabs;
+    if (!PlatformUtils.isDesktop) return parked;
+    final browser = widget.controller.browserPages.toSet();
+    return parked.where((tab) => !browser.contains(tab)).toList();
+  }
 
   void _setExpanded(bool value, {bool animate = true}) {
     if (_interactiveOverview && animate) {
@@ -119,7 +127,7 @@ class _BrowserDockHostState extends State<BrowserDockHost>
   }
 
   void _open() {
-    final tabs = widget.controller.tabs;
+    final tabs = _dockTabs;
     if (tabs.length == 1) {
       _restore(tabs.single);
     } else if (tabs.isNotEmpty) {
@@ -128,7 +136,7 @@ class _BrowserDockHostState extends State<BrowserDockHost>
   }
 
   void _startBarDrag(DragStartDetails details) {
-    final tabs = widget.controller.tabs;
+    final tabs = _dockTabs;
     if (tabs.length > 1) {
       _interactiveOverview = true;
       _overviewDragging = true;
@@ -235,7 +243,10 @@ class _BrowserDockHostState extends State<BrowserDockHost>
               : 0.0);
       final browserInFront =
           widget.observer.currentRoute?.settings.name == browserPageRouteName;
-      final tabs = widget.controller.tabs;
+      final tabs = _dockTabs;
+      final resume = PlatformUtils.isDesktop
+          ? widget.controller.lastBrowserPage
+          : null;
       final canSwipeOverview = tabs.isNotEmpty;
       final movingTab = _motion.tab;
       final barTabs = [
@@ -362,6 +373,25 @@ class _BrowserDockHostState extends State<BrowserDockHost>
                 builder: (context, child) =>
                     _buildMovingCard(context, media, dockLeft, child!),
               ),
+            if (resume != null &&
+                widget.controller.tabs.contains(resume) &&
+                !widget.observer.hidden.value &&
+                !expanded &&
+                !_motion.active &&
+                media.viewInsets.bottom == 0)
+              PositionedDirectional(
+                end: 16,
+                bottom: reservedHeight + media.padding.bottom + 12,
+                child: Material(
+                  type: MaterialType.transparency,
+                  child: ActionChip(
+                    key: const ValueKey('browser-desktop-resume'),
+                    avatar: const Icon(Symbols.language_rounded, size: 18),
+                    label: Text(context.l10n.webview_continueBrowsing),
+                    onPressed: () => _restore(resume),
+                  ),
+                ),
+              ),
             Overlay.wrap(
               child: Focus(
                 focusNode: _overviewFocus,
@@ -401,7 +431,9 @@ class _BrowserDockHostState extends State<BrowserDockHost>
                   },
                   onCloseAll: () {
                     _setExpanded(false);
-                    widget.controller.closeAll();
+                    for (final tab in tabs) {
+                      widget.controller.close(tab);
+                    }
                   },
                 ),
               ),
@@ -551,8 +583,9 @@ class _BrowserDockHostState extends State<BrowserDockHost>
     );
   }
 
-  String _title(BuildContext context, BrowserTabSession tab) =>
-      tab.title.isNotEmpty
+  String _title(BuildContext context, BrowserTabSession tab) => tab.isStartPage
+      ? context.l10n.webview_startPage
+      : tab.title.isNotEmpty
       ? tab.title
       : tab.url.isNotEmpty
       ? tab.url

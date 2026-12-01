@@ -7,6 +7,7 @@ import 'package:fluxdo/l10n/s.dart';
 import 'package:fluxdo/pages/webview_page.dart';
 import 'package:fluxdo/providers/theme_provider.dart';
 import 'package:fluxdo/services/browser_tabs.dart';
+import 'package:fluxdo/utils/platform_utils.dart';
 import 'package:fluxdo/services/navigation/browser_dock_observer.dart';
 import 'package:fluxdo/widgets/browser/browser_dock_host.dart';
 import 'package:shared_preferences/shared_preferences.dart';
@@ -15,6 +16,8 @@ import '../support/browser_test_platform.dart';
 
 void main() {
   testWidgets('真实浏览器路由收起与恢复共用 token、不重载，并在显式关闭后释放', (tester) async {
+    PlatformUtils.debugDesktopOverride = false;
+    addTearDown(() => PlatformUtils.debugDesktopOverride = null);
     const safeAreaChannel = MethodChannel('com.fluxdo/browser_safe_area');
     tester.binding.defaultBinaryMessenger.setMockMethodCallHandler(
       safeAreaChannel,
@@ -39,6 +42,11 @@ void main() {
       addTearDown(() => InAppWebViewPlatform.instance = previous);
     }
     final tabs = BrowserTabsController();
+    final saved = BrowserTabSession(url: platform.controller.currentUrl)
+      ..hasWebView = true
+      ..initialLoadRequested = true;
+    tabs.registerBrowserPage(saved);
+    tabs.minimize(saved);
     final observer = BrowserDockObserver();
     final navigator = GlobalKey<NavigatorState>();
     await tester.pumpWidget(
@@ -62,7 +70,7 @@ void main() {
               onGenerateRoute: (_) => MaterialPageRoute<void>(
                 builder: (context) => Scaffold(
                   body: TextButton(
-                    onPressed: () => WebViewPage.open(context, ''),
+                    onPressed: () => WebViewPage.openBrowser(context),
                     child: const Text('打开网页'),
                   ),
                 ),
@@ -98,7 +106,8 @@ void main() {
       find.byKey(const ValueKey('browser-route-surface')),
     );
     expect(shrinking.top, greaterThan(0));
-    expect(shrinking.height, inExclusiveRange(56, 844));
+    // 无截图的真实网页平移收起，同恢复一样保留原生视口尺寸。
+    expect(shrinking.size, const Size(390, 844));
     await tester.pumpAndSettle();
     final session = (await pending)!;
     expect(platform.controller.released, isEmpty);
@@ -131,13 +140,18 @@ void main() {
           .onPressed,
       isNotNull,
     );
-    await tester.tap(find.byKey(const ValueKey('browser-leading')));
+    await tester.tap(find.byKey(const ValueKey('browser-menu')));
+    await tester.pumpAndSettle();
+    await tester.tap(find.text('关闭当前页'));
     await tester.pump();
     expect(
       tester.getSize(find.byKey(const ValueKey('browser-route-surface'))),
       const Size(390, 844),
     );
     await tester.pumpAndSettle();
+    expect(tabs.browserPages, isEmpty);
+    expect(platform.controller.released, isEmpty);
+    await tester.pump(BrowserTabsController.undoDuration);
     expect(platform.controller.released, [token]);
     expect(platform.controller.defaultDisposals, 0);
     // 已卸载的旧回调不会 setState after dispose。

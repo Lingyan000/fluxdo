@@ -9,6 +9,7 @@ import 'package:material_ui/material_ui.dart';
 import 'package:flutter/services.dart';
 
 import '../../utils/idle_task.dart';
+import '../../widgets/browser/browser_entry_scope.dart';
 
 import 'package:app_icons/app_icons.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
@@ -3006,7 +3007,10 @@ class _TopicDetailPageState extends ConsumerState<TopicDetailPage>
   }
 
   @override
-  Widget build(BuildContext context) {
+  Widget build(BuildContext context) =>
+      BrowserEntryScope.topic(child: _buildTopicPage(context));
+
+  Widget _buildTopicPage(BuildContext context) {
     final theme = Theme.of(context);
     final isLoggedIn = ref.watch(currentUserProvider).value != null;
     final canShowDetailPane = MasterDetailLayout.canShowBothPanesFor(context);

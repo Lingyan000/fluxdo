@@ -1,4 +1,5 @@
 import 'package:material_ui/material_ui.dart';
+import 'package:flutter/gestures.dart' show PointerDeviceKind, kSecondaryMouseButton;
 import 'package:flutter_inappwebview/flutter_inappwebview.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:flutter_test/flutter_test.dart';
@@ -10,6 +11,10 @@ import 'package:fluxdo/l10n/s.dart';
 import 'package:fluxdo/pages/webview_page.dart';
 import 'package:fluxdo/providers/theme_provider.dart';
 import 'package:fluxdo/utils/link_launcher.dart';
+import 'package:fluxdo/services/browser_tabs.dart';
+import 'package:fluxdo/utils/platform_utils.dart';
+import 'package:fluxdo/widgets/browser/browser_entry_scope.dart';
+import 'package:fluxdo_render/fluxdo_render.dart' show CachedParagraphText, FluxdoRender;
 import 'package:fluxdo/widgets/common/external_link_confirm_dialog.dart';
 
 import '../support/browser_test_platform.dart';
@@ -18,6 +23,45 @@ import '../support/url_launcher_test_platform.dart';
 const _url = 'https://hb.lafi.sh/tips';
 
 void main() {
+  testWidgets('桌面帖子链接右键可在后台打开，保留当前帖子', (tester) async {
+    PlatformUtils.debugDesktopOverride = true;
+    addTearDown(() => PlatformUtils.debugDesktopOverride = null);
+    final (prefs, launcher) = await _setUpBrowser();
+    await tester.pumpWidget(
+      ProviderScope(
+        overrides: [sharedPreferencesProvider.overrideWithValue(prefs)],
+        child: TranslationProvider(
+          child: MaterialApp(
+            home: Scaffold(
+              body: BrowserEntryScope.topic(
+                child: const FluxdoRender(
+                  cookedHtml: '<p><a href="https://linux.do/about">浏览资料</a></p>',
+                ),
+              ),
+            ),
+          ),
+        ),
+      ),
+    );
+    await tester.pumpAndSettle();
+    final link = find.byType(CachedParagraphText);
+    final at = tester.getTopLeft(link) + Offset(8, tester.getSize(link).height / 2);
+    final mouse = await tester.startGesture(
+      at, kind: PointerDeviceKind.mouse, buttons: kSecondaryMouseButton,
+    );
+    await mouse.up();
+    await tester.pumpAndSettle();
+    await tester.tap(find.text(t.webview_openBackgroundTab));
+    await tester.pumpAndSettle();
+    expect(find.byType(WebViewPage), findsNothing);
+    expect(launcher.opened, isEmpty);
+    final tabs = ProviderScope.containerOf(
+      tester.element(link), listen: false,
+    ).read(browserTabsProvider);
+    expect(tabs.tabs.single.url, 'https://linux.do/about');
+    expect(tabs.tabs.single.hasWebView, isFalse);
+    await tester.pumpWidget(const SizedBox.shrink());
+  });
   testWidgets('网页登录默认使用内置浏览器，即使普通外链默认使用系统浏览器', (tester) async {
     const url = 'https://linux.do/about';
     final (prefs, launcher) = await _setUpBrowser(preferInApp: false);

@@ -22,6 +22,7 @@ import '../../utils/fluxdo_render_callbacks.dart';
 import '../../utils/idle_task.dart';
 import '../../utils/scroll_busy_signal.dart';
 import '../../widgets/common/app_bottom_sheet.dart';
+import '../../widgets/browser/browser_entry_scope.dart';
 import '../../widgets/common/emoji_text.dart';
 import '../../widgets/common/error_view.dart';
 import '../../widgets/common/paper_texture.dart';
@@ -814,7 +815,10 @@ class _TopicReaderPageState extends ConsumerState<TopicReaderPage> {
   }
 
   @override
-  Widget build(BuildContext context) {
+  Widget build(BuildContext context) =>
+      BrowserEntryScope.topic(child: _buildReader(context));
+
+  Widget _buildReader(BuildContext context) {
     final prefs = ref.watch(readerPreferencesProvider);
     final loadedFonts = ref.watch(themeProvider.select((t) => t.loadedFonts));
     final baseTheme = Theme.of(context);

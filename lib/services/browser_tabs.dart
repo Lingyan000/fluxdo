@@ -6,6 +6,7 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 
 import 'auth_session.dart';
 import 'browser_safe_area.dart';
+import 'browser_desktop_links.dart';
 
 /// 一个网页拥有一个原生实例；路由只是临时挂载它的宿主。
 class BrowserTabSession {
@@ -13,12 +14,17 @@ class BrowserTabSession {
     required this.url,
     this.title = '',
     this.injectCss,
+    this.windowId,
     this.accountGeneration,
     Future<void> Function(InAppWebViewKeepAlive)? release,
   }) : _release = release ?? InAppWebViewController.disposeKeepAlive;
 
   var keepAlive = InAppWebViewKeepAlive();
   final String? injectCss;
+  late final desktopLinks = BrowserDesktopLinks();
+
+  /// 网页请求的新窗口由原生引擎交接，可保留表单提交和 opener 关系。
+  final int? windowId;
 
   /// 普通网页不绑定账号；带身份的小程序在账号变化时立即关闭。
   final int? accountGeneration;
@@ -30,12 +36,23 @@ class BrowserTabSession {
   /// 最近一次网页上报的安全区声明；恢复时先按它布局，避免接回后跳动。
   BrowserPageSafeArea? safeArea;
   bool initialLoadRequested = false;
+
+  /// 准备 Cookie 时可能切去别页，恢复后仍应打开用户最后提交的地址。
+  String? pendingNavigation;
+
+  /// 起始页覆盖在当前网页上方，返回时仍能接回原网页及其历史。
+  bool showingStartPage = false;
+
+  /// 从空白起始页出发的网页，可以后退到起始页，再前进接回原生历史。
+  bool hasStartEntry = false;
+  bool backedToStart = false;
   bool hasWebView = false;
   bool _closed = false;
   Completer<void>? _detached;
   Future<void>? _closing;
 
   bool get isClosed => _closed;
+  bool get isStartPage => showingStartPage || (url.isEmpty && windowId == null);
   bool get supportsDragRestore => true;
   Future<void> get whenDetached => _detached?.future ?? Future.value();
 
@@ -86,7 +103,7 @@ class BrowserTabSession {
   }
 }
 
-/// 仅保存本次应用运行期间收起的网页，不写入收藏或稍后阅读。
+/// 网页按创建顺序排列。底部停靠栏另行保存已收起的网页和小程序。
 class BrowserTabsController extends ChangeNotifier {
   BrowserTabsController() {
     AuthSession().generationChanges.addListener(_accountChanged);
@@ -101,30 +118,180 @@ class BrowserTabsController extends ChangeNotifier {
   }
 
   final List<BrowserTabSession> _tabs = [];
-  final Set<BrowserTabSession> _restoring = {};
+  final Map<BrowserTabSession, Object> _restoring = {};
+  final List<BrowserTabSession> _browserPages = [];
+  BrowserTabSession? _lastBrowserPage;
+  final Map<BrowserTabSession, Timer> _recentlyClosed = {};
+  final List<({BrowserTabSession page, int index})> _desktopClosed = [];
+  static const undoDuration = Duration(seconds: 5);
+  bool _disposed = false;
+  bool _openingBrowser = false;
+  bool beginOpeningBrowser() {
+    if (_disposed || _openingBrowser) return false;
+    _openingBrowser = true;
+    return true;
+  }
+
+  void finishOpeningBrowser() => _openingBrowser = false;
   List<BrowserTabSession> get tabs => List.unmodifiable(_tabs);
+  int get minimizedBrowserPageCount =>
+      _tabs.where(_browserPages.contains).length;
+  List<BrowserTabSession> get browserPages => List.unmodifiable(
+    _browserPages.where((page) => !_recentlyClosed.containsKey(page)),
+  );
+  BrowserTabSession? get lastBrowserPage =>
+      _lastBrowserPage?.isClosed == false ? _lastBrowserPage : null;
+
+  void _insert(BrowserTabSession tab, BrowserTabSession? after) {
+    final index = after == null ? -1 : _browserPages.indexOf(after);
+    _browserPages.insert(index < 0 ? _browserPages.length : index + 1, tab);
+  }
+
+  void registerBrowserPage(BrowserTabSession tab, {BrowserTabSession? after}) {
+    if (_disposed || tab.isClosed) return;
+    if (!_browserPages.contains(tab)) _insert(tab, after);
+    _lastBrowserPage = tab;
+  }
+
+  /// 后台打开的普通链接只登记地址，选中时走正常的 Cookie 准备和原生加载。
+  BrowserTabSession? openInBackground(
+    Uri url, {
+    BrowserTabSession? after,
+    String title = '',
+  }) {
+    if (_disposed ||
+        !(url.isScheme('https') || url.isScheme('http')) ||
+        url.host.isEmpty) {
+      return null;
+    }
+    final page = BrowserTabSession(url: url.toString(), title: title);
+    _insert(page, after ?? _lastBrowserPage);
+    _lastBrowserPage ??= page;
+    minimize(page);
+    return page;
+  }
+
+  void moveBrowserPage(BrowserTabSession page, BrowserTabSession target) {
+    if (identical(page, target) ||
+        _recentlyClosed.containsKey(page) ||
+        _recentlyClosed.containsKey(target)) {
+      return;
+    }
+    final from = _browserPages.indexOf(page),
+        to = _browserPages.indexOf(target);
+    if (from < 0 || to < 0) return;
+    _browserPages.removeAt(from);
+    _browserPages.insert(to, page);
+    notifyListeners();
+  }
+
+  void forgetBrowserPage(BrowserTabSession tab) {
+    _restoring.remove(tab);
+    _recentlyClosed.remove(tab)?.cancel();
+    _browserPages.remove(tab);
+    _tabs.remove(tab);
+    if (_lastBrowserPage == tab) _lastBrowserPage = browserPages.lastOrNull;
+  }
+
+  /// 从历史开头另开网址时丢弃前进分支，标签仍在原位置。
+  void replaceForwardBranch(
+    BrowserTabSession previous,
+    BrowserTabSession next,
+  ) {
+    final index = _browserPages.indexOf(previous);
+    if (index < 0) return;
+    _browserPages[index] = next;
+    _lastBrowserPage = next;
+    unawaited(previous.close());
+    notifyListeners();
+  }
+
+  /// 撤销窗口内保留实例，超时后仍等待视图真正卸载再释放。
+  void closeBrowserPage(BrowserTabSession tab, {bool remember = false}) {
+    if (!_browserPages.contains(tab) || _recentlyClosed.containsKey(tab)) {
+      return;
+    }
+    _tabs.remove(tab);
+    _restoring.remove(tab);
+    if (remember && tab.accountGeneration == null && tab.injectCss == null) {
+      _desktopClosed.add((page: tab, index: browserPages.indexOf(tab)));
+      if (_desktopClosed.length > 15) _desktopClosed.removeAt(0);
+    }
+    // 在原位置保留到撤销期限；连续关闭多页后按任意顺序撤销，顺序都不变。
+    _recentlyClosed[tab] = Timer(undoDuration, () {
+      forgetBrowserPage(tab);
+      unawaited(tab.close());
+    });
+    if (_lastBrowserPage == tab) _lastBrowserPage = browserPages.lastOrNull;
+    notifyListeners();
+  }
+
+  bool undoCloseBrowserPage(BrowserTabSession tab) {
+    final entry = _recentlyClosed.remove(tab);
+    if (entry == null) return false;
+    entry.cancel();
+    if (_disposed || tab.isClosed) return false;
+    _desktopClosed.removeWhere((item) => item.page == tab);
+    _tabs.add(tab);
+    _lastBrowserPage ??= tab;
+    notifyListeners();
+    return true;
+  }
+
+  bool get canReopenBrowserPage =>
+      _recentlyClosed.isNotEmpty || _desktopClosed.isNotEmpty;
+
+  BrowserTabSession? reopenLastBrowserPage() {
+    final live = _recentlyClosed.keys.lastOrNull;
+    if (live != null && undoCloseBrowserPage(live)) return live;
+    if (_disposed || _desktopClosed.isEmpty) return null;
+    final saved = _desktopClosed.removeLast();
+    final page = BrowserTabSession(url: saved.page.url, title: saved.page.title)
+      ..showingStartPage = saved.page.showingStartPage;
+    final visible = browserPages;
+    final at = saved.index < visible.length
+        ? _browserPages.indexOf(visible[saved.index])
+        : _browserPages.length;
+    _browserPages.insert(at, page);
+    _lastBrowserPage ??= page;
+    minimize(page);
+    return page;
+  }
 
   void minimize(BrowserTabSession tab) {
-    if (tab.isClosed || _tabs.contains(tab)) return;
+    if (_disposed) {
+      unawaited(tab.close());
+      return;
+    }
+    if (tab.isClosed ||
+        _recentlyClosed.containsKey(tab) ||
+        _tabs.contains(tab)) {
+      return;
+    }
     _tabs.add(tab);
     notifyListeners();
   }
 
   /// 快速连点只允许一次恢复，且不能与旧路由退场同时挂载。
   Future<BrowserTabSession?> take(BrowserTabSession tab) async {
-    if (!_tabs.contains(tab) || !_restoring.add(tab)) return null;
+    if (!_tabs.contains(tab) || _restoring.containsKey(tab)) return null;
+    final request = Object();
+    _restoring[tab] = request;
     try {
       await tab.whenDetached;
-      if (tab.isClosed || !_tabs.remove(tab)) return null;
+      if (_restoring[tab] != request || tab.isClosed || !_tabs.remove(tab)) {
+        return null;
+      }
       notifyListeners();
       return tab;
     } finally {
-      _restoring.remove(tab);
+      if (_restoring[tab] == request) _restoring.remove(tab);
     }
   }
 
   void close(BrowserTabSession tab) {
     if (!_tabs.remove(tab)) return;
+    forgetBrowserPage(tab);
     unawaited(tab.close());
     notifyListeners();
   }
@@ -133,6 +300,7 @@ class BrowserTabsController extends ChangeNotifier {
     final tabs = List<BrowserTabSession>.of(_tabs);
     _tabs.clear();
     for (final tab in tabs) {
+      forgetBrowserPage(tab);
       unawaited(tab.close());
     }
     notifyListeners();
@@ -140,11 +308,19 @@ class BrowserTabsController extends ChangeNotifier {
 
   @override
   void dispose() {
+    _disposed = true;
     AuthSession().generationChanges.removeListener(_accountChanged);
-    for (final tab in _tabs) {
+    for (final entry in _recentlyClosed.values) {
+      entry.cancel();
+    }
+    for (final tab in {..._tabs, ..._browserPages}) {
       unawaited(tab.close());
     }
     _tabs.clear();
+    _browserPages.clear();
+    _recentlyClosed.clear();
+    _desktopClosed.clear();
+    _restoring.clear();
     super.dispose();
   }
 }

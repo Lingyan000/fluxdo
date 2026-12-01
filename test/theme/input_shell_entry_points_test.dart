@@ -6,7 +6,7 @@ import 'package:flutter_test/flutter_test.dart';
 import 'package:fluxdo/l10n/s.dart';
 import 'package:fluxdo/models/emoji.dart';
 import 'package:fluxdo/pages/forum_preferences/forum_preferences_page.dart';
-import 'package:fluxdo/pages/my_browser_page.dart';
+import 'package:fluxdo/pages/webview_page.dart';
 import 'package:fluxdo/pages/settings_page.dart';
 import 'package:fluxdo/providers/emoji_provider.dart';
 import 'package:fluxdo/providers/theme_provider.dart';
@@ -18,6 +18,7 @@ import 'package:fluxdo/services/preloaded_data_service.dart';
 import 'package:fluxdo/theme/app_colors.dart';
 import 'package:fluxdo/theme/app_theme.dart';
 import 'package:fluxdo/theme/theme_style.dart';
+import 'package:fluxdo/utils/platform_utils.dart';
 import 'package:fluxdo/widgets/ai/ai_model_select_sheet.dart';
 import 'package:fluxdo/widgets/crypto/crypto_algorithm_field.dart';
 import 'package:fluxdo/widgets/post/post_boost/boost_input.dart';
@@ -56,7 +57,7 @@ void main() {
     ),
     (
       name: '浏览器地址栏',
-      home: const MyBrowserPage(),
+      home: const WebViewPage(url: ''),
       hint: (AppLocalizations s) => s.webview_addressHint,
     ),
     (
@@ -86,6 +87,12 @@ void main() {
           if (entry.home is ForumPreferencesPage) _mockForumPreferences();
           final theme = _buildTheme(inputs, brightness);
           await _pumpEntry(tester, entry.home, theme);
+          if (entry.home is WebViewPage && !PlatformUtils.isDesktop) {
+            await tester.tap(
+              find.byKey(const ValueKey('browser-start-search')),
+            );
+            await tester.pumpAndSettle();
+          }
           final hint = entry.hint(S.current);
           final field = find.byWidgetPredicate(
             (widget) =>

@@ -28,11 +28,17 @@ import '../widgets/layout/home_workspace_scope.dart';
 import 'discourse_url_parser.dart';
 import 'category_navigation.dart';
 import 'link_security.dart';
+import 'platform_utils.dart';
 import 'url_helper.dart';
 
 const _browserChannel = MethodChannel('com.github.lingyan000.fluxdo/browser');
 
 enum LinkOpenMode { preference, inApp, ask, external }
+
+bool get _backgroundClick =>
+    PlatformUtils.isDesktop &&
+    (HardwareKeyboard.instance.isControlPressed ||
+        HardwareKeyboard.instance.isMetaPressed);
 
 /// 检查 URL 是否属于站点内部链接（主域名或子域名）
 bool isInternalUrl(Uri uri) {
@@ -85,7 +91,9 @@ Future<void> launchExternalLink(
   Future<void> Function(String url)? showBlocked,
   bool preferSessionBrowser = false,
   LinkOpenMode mode = LinkOpenMode.preference,
+  bool? background,
 }) async {
+  final inBackground = background ?? _backgroundClick;
   if (url.isEmpty) return;
   final uri = Uri.tryParse(url);
   if (uri == null) return;
@@ -108,7 +116,8 @@ Future<void> launchExternalLink(
         await (showBlocked?.call(url) ?? showLinkBlockedDialog(context, url));
         return;
       case LinkRiskLevel.normal:
-        needsConfirmation = needsConfirmation || mode == LinkOpenMode.preference;
+        needsConfirmation =
+            needsConfirmation || mode == LinkOpenMode.preference;
         break;
       case LinkRiskLevel.risky:
       case LinkRiskLevel.dangerous:
@@ -119,8 +128,9 @@ Future<void> launchExternalLink(
 
   if (!context.mounted) return;
   if (needsConfirmation) {
-    explicitChoice = await (confirm?.call(url, riskLevel) ??
-        showExternalLinkConfirmDialog(context, url, riskLevel));
+    explicitChoice =
+        await (confirm?.call(url, riskLevel) ??
+            showExternalLinkConfirmDialog(context, url, riskLevel));
     if (explicitChoice == null) return;
   }
 
@@ -141,7 +151,7 @@ Future<void> launchExternalLink(
   };
 
   if (preferInApp && (uri.scheme == 'http' || uri.scheme == 'https')) {
-    WebViewPage.open(context, url);
+    WebViewPage.open(context, url, background: inBackground);
     return;
   }
 
@@ -154,7 +164,7 @@ Future<void> launchExternalLink(
   }
   if (!context.mounted) return;
   if (uri.scheme == 'https' || uri.scheme == 'http') {
-    WebViewPage.open(context, url);
+    WebViewPage.open(context, url, background: inBackground);
   } else {
     ToastService.showError(context.l10n.common_cannotOpenBrowser);
   }
@@ -178,7 +188,9 @@ Future<void> launchContentLink(
   void Function(int topicId, String? topicSlug, int? postNumber)?
   onInternalLinkTap,
   void Function(String url)? onDownloadAttachment,
+  bool? background,
 }) async {
+  final inBackground = background ?? _backgroundClick;
   if (url.isEmpty) return;
   if (url.startsWith('//')) url = UrlHelper.resolveUrl(url);
   if (url.startsWith('upload://')) {
@@ -203,6 +215,18 @@ Future<void> launchContentLink(
     return;
   }
   if (!context.mounted) return;
+
+  if (inBackground &&
+      isInternalUrlString(url) &&
+      !_isUploadLink(url) &&
+      !_isImageLinkUrl(url)) {
+    await WebViewPage.open<void>(
+      context,
+      UrlHelper.resolveUrl(url),
+      background: true,
+    );
+    return;
+  }
 
   // 1. 识别用户链接 /u/username
   final userInfo = DiscourseUrlParser.parseUser(url);
@@ -293,7 +317,7 @@ Future<void> launchContentLink(
     }
     // 没有回调时用 WebView 打开
     final fullUrl = UrlHelper.resolveUrl(url);
-    WebViewPage.open(context, fullUrl);
+    WebViewPage.open(context, fullUrl, background: inBackground);
     return;
   }
 
@@ -340,12 +364,12 @@ Future<void> launchContentLink(
   // 6. 站点内部链接（主域名或子域名、相对路径）→ 内置浏览器
   if (isInternalUrlString(url)) {
     final fullUrl = UrlHelper.resolveUrl(url);
-    WebViewPage.open(context, fullUrl);
+    WebViewPage.open(context, fullUrl, background: inBackground);
     return;
   }
 
   // 7. 外部链接 → 根据用户偏好决定
-  await launchExternalLink(context, url);
+  await launchExternalLink(context, url, background: inBackground);
 }
 
 /// 强制在外部浏览器打开链接，绕过 App Links

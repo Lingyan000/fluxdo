@@ -15,12 +15,14 @@ import 'forum_preferences/forum_preferences_page.dart';
 import 'groups_page.dart';
 import 'forum_preferences/status_dialog.dart';
 import '../services/preloaded_data_service.dart';
+import '../services/browser_tabs.dart';
+import '../widgets/browser/browser_entry_scope.dart';
 import 'login_page.dart';
 import '../widgets/auth/qr_login_sheet.dart';
 import 'browsing_history_page.dart';
 import 'bookmarks_page.dart';
 import 'export_history_page.dart';
-import 'my_browser_page.dart';
+import 'webview_page.dart';
 import 'download_list_page.dart';
 import '../models/download_item.dart';
 import '../providers/download_provider.dart';
@@ -945,6 +947,7 @@ class _ProfilePageState extends ConsumerState<ProfilePage> {
   }
 
   Widget _buildSystemAndToolsCard(ThemeData theme) {
+    final browserTabs = ref.watch(browserTabsProvider);
     final activeDownloads = ref.watch(
       downloadProvider.select(
         (items) => items
@@ -959,14 +962,25 @@ class _ProfilePageState extends ConsumerState<ProfilePage> {
           title: context.l10n.miniApp_title,
           onTap: () => openMiniAppGallery(context),
         ),
-        _buildOptionTile(
-          icon: Symbols.language_rounded,
-          iconColor: context.appColors.blue,
-          title: context.l10n.profile_myBrowser,
-          onTap: () => Navigator.push(
-            context,
-            InteractionPageRoute(builder: (_) => const MyBrowserPage()),
-          ),
+        ListenableBuilder(
+          listenable: browserTabs,
+          builder: (context, _) {
+            final count = browserTabs.minimizedBrowserPageCount;
+            return _buildOptionTile(
+              icon: Symbols.language_rounded,
+              iconColor: context.appColors.blue,
+              title: context.l10n.webview_browser,
+              subtitle: count > 0
+                  ? context.l10n.webview_continueBrowsing
+                  : null,
+              status: count > 0
+                  ? context.l10n.webview_minimizedCount(count)
+                  : null,
+              onTap: () => WebViewPage.openBrowser(
+                context, entry: BrowserEntry.profile,
+              ),
+            );
+          },
         ),
         _buildOptionTile(
           icon: Symbols.download_rounded,
