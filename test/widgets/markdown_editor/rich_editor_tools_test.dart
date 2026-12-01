@@ -7,6 +7,9 @@ library;
 import 'package:material_ui/material_ui.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:fluxdo_render/editor.dart';
+import 'package:fluxdo/l10n/s.dart';
+import 'package:fluxdo/services/local_notification_service.dart'
+    show navigatorKey;
 import 'package:fluxdo/widgets/markdown_editor/ai_content_block.dart';
 import 'package:fluxdo/widgets/markdown_editor/rich_composer/rich_editor_tools.dart';
 
@@ -24,7 +27,7 @@ RichToolContext _ctx(
   VoidCallback? onLink,
   VoidCallback? onImage,
   VoidCallback? onSpoiler,
-  ValueChanged<int>? onHeading,
+  ValueChanged<int?>? onHeading,
 }) => RichToolContext(
   state: state,
   onInsertLink: onLink ?? () {},
@@ -49,6 +52,8 @@ RichEditorTool _tool(String id) =>
     richEditorTools.firstWhere((t) => t.id == id);
 
 void main() {
+  TestWidgetsFlutterBinding.ensureInitialized();
+
   test('注册表 id 唯一', () {
     final ids = richEditorTools.map((t) => t.id).toList();
     expect(ids.toSet().length, ids.length);
@@ -86,6 +91,20 @@ void main() {
         ['bold', kRichAiContentToolId, 'italic', 'insert:table'],
       );
     }
+  });
+
+  test('旧 heading1..3 固定记录归并到单个 heading 入口并去重', () {
+    expect(
+      normalizeRichToolbarTools([
+        'bold',
+        'heading2',
+        'italic',
+        'heading1',
+        'heading3',
+        'heading',
+      ]),
+      ['bold', 'heading', 'italic'],
+    );
   });
 
   group('工具动作真的改文档', () {
@@ -147,12 +166,66 @@ void main() {
       expect(_tool('quote').isActive!(_snap(s)), isTrue);
     });
 
-    test('标题：转发级别给宿主回调', () {
+    testWidgets('标题菜单：包含正文与 H1-H6 并转发级别给宿主回调', (tester) async {
+      await tester.pumpWidget(
+        TranslationProvider(
+          child: MaterialApp(
+            navigatorKey: navigatorKey,
+            locale: const Locale('zh'),
+            localizationsDelegates: GlobalMaterialLocalizations.delegates,
+            supportedLocales: AppLocaleUtils.supportedLocales,
+            home: const SizedBox.shrink(),
+          ),
+        ),
+      );
       final s = _makeState();
+      addTearDown(s.dispose);
       _caret(s, 0);
-      final levels = <int>[];
-      _tool('heading2').run(_ctx(s, onHeading: levels.add));
-      expect(levels, [2]);
+      final levels = <int?>[];
+      final headingTool = _tool('heading');
+      expect(headingTool.menuOptions, isNotNull);
+      final options = headingTool.menuOptions!();
+      expect(options.length, 7);
+      // 触发正文(null)与 H1..H6
+      for (final opt in options) {
+        opt.run(_ctx(s, onHeading: levels.add));
+      }
+      expect(levels, [null, 1, 2, 3, 4, 5, 6]);
+    });
+
+    test('跨块选区粗体：支持整段施加并正确反映激活态', () {
+      final s = EditorState.fromTexts(const ['第一段', '第二段']);
+      addTearDown(s.dispose);
+      s.updateSelection(
+        EditorSelection(
+          base: EditorPosition(blockId: s.blocks[0].id, offset: 0),
+          extent: EditorPosition(blockId: s.blocks[1].id, offset: 3),
+        ),
+      );
+      _tool('bold').run(_ctx(s));
+      expect(_tool('bold').isActive!(_snap(s)), isTrue);
+      _tool('bold').run(_ctx(s));
+      expect(_tool('bold').isActive!(_snap(s)), isFalse);
+    });
+
+    test('列表缩进工具：非列表态禁用，列表内可增减缩进', () {
+      final s = EditorState.fromTexts(const ['一项', '二项']);
+      addTearDown(s.dispose);
+      _caret(s, 0);
+      expect(_tool('indentList').isEnabled!(_snap(s)), isFalse);
+      expect(_tool('outdentList').isEnabled!(_snap(s)), isFalse);
+      _tool('bulletList').run(_ctx(s));
+      s.updateSelection(
+        EditorSelection.collapsed(
+          EditorPosition(blockId: s.blocks[1].id, offset: 0),
+        ),
+      );
+      _tool('bulletList').run(_ctx(s));
+      expect(_tool('indentList').isEnabled!(_snap(s)), isTrue);
+      _tool('indentList').run(_ctx(s));
+      expect((s.blocks[1] as TextBlock).depth, 1);
+      _tool('outdentList').run(_ctx(s));
+      expect((s.blocks[1] as TextBlock).depth, 0);
     });
 
     test('链接/图片/剧透：转发给宿主回调（需要弹窗或上传）', () {

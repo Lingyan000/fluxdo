@@ -332,6 +332,7 @@ class _ReplySheetState extends ConsumerState<ReplySheet>
 
   /// 富文本导入失败(cook 不可用)时本次会话降级纯文本
   bool _richFallback = false;
+  bool _pendingRichSwitch = false;
   bool _allowClose = false;
   bool _closePending = false;
   bool _richModeEnabled = false;
@@ -438,6 +439,7 @@ class _ReplySheetState extends ConsumerState<ReplySheet>
     _contentFocusNode.unfocus();
     setState(() {
       _showPreview = false;
+      _pendingRichSwitch = next == ComposerViewMode.rich;
       _richFallback = next == ComposerViewMode.source;
     });
     if (hadFocus) {
@@ -1459,9 +1461,17 @@ class _ReplySheetState extends ConsumerState<ReplySheet>
                                                       !_isInPrivateMessageContext,
                                                 ),
                                             onFallbackToPlain: () {
-                                              if (mounted) {
-                                                setState(
-                                                  () => _richFallback = true,
+                                              if (!mounted) return;
+                                              final notify = _pendingRichSwitch;
+                                              _pendingRichSwitch = false;
+                                              setState(
+                                                () => _richFallback = true,
+                                              );
+                                              if (notify) {
+                                                ToastService.showInfo(
+                                                  S
+                                                      .current
+                                                      .composer_richSwitchFailed,
                                                 );
                                               }
                                             },

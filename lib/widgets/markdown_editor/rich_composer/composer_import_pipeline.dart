@@ -81,9 +81,11 @@ class ComposerTokenImportPipeline<D> {
             ComposerImportFailure.unavailable,
           );
         }
-        // 严格比较：未知差异宁可降级，不抹去 pre/code 等真实空白。
-        if (original != cookedBack) {
-          onMismatch?.call(original!, cookedBack);
+        // 严格比较：未知差异宁可降级，不抹去 pre/code 等真实空白；
+        // 仅归一化 checklist 的源码行号属性（空行规范化会改变行号但不影响渲染语义）。
+        if (_normalizeCookForComparison(original!) !=
+            _normalizeCookForComparison(cookedBack)) {
+          onMismatch?.call(original, cookedBack);
           return const ComposerImportResult.failure(
             ComposerImportFailure.mismatch,
           );
@@ -101,3 +103,8 @@ class ComposerTokenImportPipeline<D> {
     }
   }
 }
+
+final _checklistSrcRe = RegExp(r' data-chk-src="\d+:\d+"');
+
+String _normalizeCookForComparison(String cooked) =>
+    cooked.replaceAll(_checklistSrcRe, ' data-chk-src="0:0"');

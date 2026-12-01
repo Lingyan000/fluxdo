@@ -757,11 +757,14 @@ class RichComposerEditorState extends State<RichComposerEditor> {
   // mention 补全状态
   final LayerLink _mentionLink = LayerLink();
   OverlayEntry? _mentionOverlay;
-  List<MentionUser> _mentionCandidates = const [];
+  List<MentionItem> _mentionCandidates = const [];
 
   /// mention 浮层的键盘选中项(回车/Tab 确认;候选刷新时归零)。
   int _mentionSelected = 0;
   String _mentionQuery = '';
+  String? _mentionActiveBlockId;
+  int? _mentionActiveStart;
+  int? _mentionPendingSpaceStart;
   Timer? _mentionDebounce;
 
   // `:` emoji 补全状态(与 mention 同构,但候选来自本地别名索引,不防抖 ——
@@ -1019,18 +1022,38 @@ class RichComposerEditorState extends State<RichComposerEditor> {
           ComposerToolAction(
             id: tool.id,
             label: tool.label,
-            icon: tool.iconLabel != null
-                ? _RichHeadingGlyph(tool.iconLabel!)
+            icon: (tool.iconLabelBuilder?.call(snapshot) ?? tool.iconLabel) !=
+                    null
+                ? _RichHeadingGlyph(
+                    tool.iconLabelBuilder?.call(snapshot) ?? tool.iconLabel!,
+                  )
                 : FaIcon(tool.icon, size: 19),
             searchText: tool.id,
             group: tool.id == 'image' || tool.id == 'link'
                 ? ComposerToolGroup.insert
                 : ComposerToolGroup.format,
             shortcut: composerShortcutHint(tool.id),
+            enabled: tool.isEnabled?.call(snapshot) ?? true,
             active: tool.isActive?.call(snapshot) ?? false,
             isPinned: () => _richVisibleToolIds.contains(tool.id),
             togglePinned: () => togglePin(tool.id),
-            run: () => run(() => tool.run(toolContext)),
+            run: tool.hasMenu ? () {} : () => run(() => tool.run(toolContext)),
+            children: [
+              if (tool.menuOptions != null)
+                for (final option in tool.menuOptions!())
+                  ComposerToolAction(
+                    id: '${tool.id}:${option.id}',
+                    label: option.label,
+                    icon: option.glyph != null
+                        ? _RichHeadingGlyph(option.glyph!)
+                        : FaIcon(tool.icon, size: 19),
+                    searchText: option.searchText,
+                    group: ComposerToolGroup.format,
+                    shortcut: composerShortcutHint(option.id),
+                    active: option.isActive?.call(snapshot) ?? false,
+                    run: () => run(() => option.run(toolContext)),
+                  ),
+            ],
           ),
         for (final action in _buildInsertActions())
           ComposerToolAction(
@@ -1219,7 +1242,8 @@ class RichComposerEditorState extends State<RichComposerEditor> {
   bool _pickerFromSlash = false;
   String? _pickerBlockId;
   String _slashPrefix = '';
-  (String, String)? _dismissedSlash;
+  int _slashLineStart = 0;
+  (String, int, String)? _dismissedSlash;
   bool _executingBlockCommand = false;
 
   /// 光标全局矩形(FluxdoEditor 帧后上抛;斜杠/mention 浮层锚定用)。
@@ -1363,6 +1387,32 @@ class RichComposerEditorState extends State<RichComposerEditor> {
     return false;
   }
 
+  /// 移动端软键盘 IME 回车前置钩子：复用浮层确认、岛编辑与块完成规则，
+  /// 返回 true 表示本次回车已被宿主消费，不再插入普通换行。
+  bool _handleImeNewline() {
+    final editor = _editor;
+    if (editor == null || editor.hasComposing) return false;
+    if (_blockPicker != null) {
+      return _blockPicker!.handleLogicalKey(LogicalKeyboardKey.enter);
+    }
+    if (_mentionOverlay != null && _mentionCandidates.isNotEmpty) {
+      final n = _mentionCandidates.length;
+      _insertMention(_mentionCandidates[_mentionSelected.clamp(0, n - 1)]);
+      return true;
+    }
+    if (_emojiOverlay != null && _emojiCandidates.isNotEmpty) {
+      if (_emojiSelected >= _emojiCandidates.length) {
+        _openEmojiPanelWithQuery();
+      } else {
+        _commitEmoji(_emojiCandidates[_emojiSelected].name);
+      }
+      return true;
+    }
+    if (_tryEditSelectedIsland()) return true;
+    if (_tryBlockCompletion()) return true;
+    return false;
+  }
+
   /// 候选:(关键字集, 标签, 图标, 动作)。关键字含中文与英文别名。
   List<(List<String>, String, IconData, Future<void> Function())>
   get _blockCommands => [
@@ -1395,6 +1445,18 @@ class RichComposerEditorState extends State<RichComposerEditor> {
       '标题 4',
       Icons.title_rounded,
       () async => _applyBlockCommand((s) => s.setHeading(4)),
+    ),
+    (
+      ['h5', '标题5'],
+      '标题 5',
+      Icons.title_rounded,
+      () async => _applyBlockCommand((s) => s.setHeading(5)),
+    ),
+    (
+      ['h6', '标题6'],
+      '标题 6',
+      Icons.title_rounded,
+      () async => _applyBlockCommand((s) => s.setHeading(6)),
     ),
     (
       ['ul', 'list', '列表', 'lb', 'wxlb'],
@@ -1532,24 +1594,29 @@ class RichComposerEditorState extends State<RichComposerEditor> {
     final block = selection == null || !selection.isCollapsed
         ? null
         : editor.textBlockById(selection.extent.blockId);
+    final caret = block == null
+        ? 0
+        : selection!.extent.offset.clamp(0, block.content.length);
+    final lineStart = block == null || caret == 0
+        ? 0
+        : block.content.text.lastIndexOf('\n', caret - 1) + 1;
     final prefix = block == null
         ? ''
-        : block.content.text.substring(
-            0,
-            selection!.extent.offset.clamp(0, block.content.length),
-          );
+        : block.content.text.substring(lineStart, caret);
     final match = _slashQueryRe.firstMatch(prefix);
     if (block == null || match == null) {
       _dismissSlash(restoreFocus: false, suppressReopen: false);
       _dismissedSlash = null;
       return;
     }
-    if (_dismissedSlash == (block.id, prefix)) return;
+    if (_dismissedSlash == (block.id, lineStart, prefix)) return;
     _dismissedSlash = null;
     // A new valid prefix may arrive before the old close animation ends.
     // Retire that session immediately so it cannot swallow the new trigger.
     if (_blockPicker?.isClosing == true) _removeBlockPicker();
-    if (_blockPicker != null && _pickerBlockId == block.id) {
+    if (_blockPicker != null &&
+        _pickerBlockId == block.id &&
+        _slashLineStart == lineStart) {
       _slashPrefix = prefix;
       _blockPicker!.updateQuery(match.group(1)!);
       _blockPicker!.refreshAnchor();
@@ -1565,6 +1632,7 @@ class RichComposerEditorState extends State<RichComposerEditor> {
             Rect.zero,
         fromSlash: true,
         prefix: prefix,
+        lineStart: lineStart,
       ),
     );
   }
@@ -1594,10 +1662,6 @@ class RichComposerEditorState extends State<RichComposerEditor> {
   // mention 补全(监听光标前缀 @word)
   // -----------------------------------------------------------------
 
-  /// `@查询` 正则。`_updateMentionQuery` 每次文档变更(≈每键)都跑,
-  /// 提到 static 免去现编;`_insertMention` 复用同一条。
-  static final _mentionQueryRe = RegExp(r'@([\w_-]*)$');
-
   void _updateMentionQuery() {
     final dataSource = widget.mentionDataSource;
     final editor = _editor;
@@ -1613,12 +1677,43 @@ class RichComposerEditorState extends State<RichComposerEditor> {
       return;
     }
     final before = block.content.text.substring(0, sel.extent.offset);
-    final m = _mentionQueryRe.firstMatch(before);
+    final sameBlock = _mentionActiveBlockId == block.id;
+    final allowSpace =
+        sameBlock &&
+        (_mentionActiveStart != null || _mentionPendingSpaceStart != null);
+    final m = matchMentionTrigger(before, allowSingleSpace: allowSpace);
     if (m == null) {
       _dismissMention();
       return;
     }
-    final query = m.group(1)!;
+    final sameSession =
+        sameBlock &&
+        (m.start == _mentionActiveStart ||
+            m.start == _mentionPendingSpaceStart);
+    if (m.trailingSpace) {
+      if (sameSession) {
+        // 敲下单个空格时先收起弹窗，保留 @ 起点以待继续输入含空格昵称
+        _mentionActiveStart = null;
+        _mentionPendingSpaceStart = m.start;
+        _mentionQuery = '';
+        _mentionSelected = 0;
+        _mentionCandidates = const [];
+        _mentionDebounce?.cancel();
+        _removeMentionOverlay();
+      } else {
+        _dismissMention();
+      }
+      return;
+    }
+    if (m.query.contains(' ') && !sameSession) {
+      _dismissMention();
+      return;
+    }
+
+    final query = m.query;
+    _mentionActiveBlockId = block.id;
+    _mentionActiveStart = m.start;
+    _mentionPendingSpaceStart = null;
     if (query == _mentionQuery && _mentionOverlay != null) return;
     _mentionQuery = query;
     _mentionDebounce?.cancel();
@@ -1626,16 +1721,22 @@ class RichComposerEditorState extends State<RichComposerEditor> {
       if (!mounted) return;
       try {
         final result = await dataSource(query);
-        if (!mounted || _mentionQuery != query) return;
-        _mentionCandidates = result.users;
+        if (!mounted ||
+            _mentionQuery != query ||
+            _mentionActiveBlockId != block.id ||
+            _mentionActiveStart != m.start) {
+          return;
+        }
+        _mentionCandidates = result.items;
         _mentionSelected = 0;
         if (_mentionCandidates.isEmpty) {
-          _dismissMention();
+          // 保留活跃会话起点，避免用户继续补全空格昵称或退格时断链
+          _removeMentionOverlay();
         } else {
           _showMentionOverlay();
         }
       } catch (_) {
-        _dismissMention();
+        _removeMentionOverlay();
       }
     });
   }
@@ -1682,11 +1783,11 @@ class RichComposerEditorState extends State<RichComposerEditor> {
               selectedIndex: _mentionSelected,
               padding: const EdgeInsets.all(4),
               children: [
-                for (final (index, user) in _mentionCandidates.indexed)
+                for (final (index, item) in _mentionCandidates.indexed)
                   _MentionRow(
-                    user: user,
+                    item: item,
                     selected: index == _mentionSelected,
-                    onTap: () => _insertMention(user),
+                    onTap: () => _insertMention(item),
                   ),
               ],
             ),
@@ -1697,7 +1798,7 @@ class RichComposerEditorState extends State<RichComposerEditor> {
     Overlay.of(context).insert(_mentionOverlay!);
   }
 
-  void _insertMention(MentionUser user) {
+  void _insertMention(MentionItem item) {
     final editor = _editor;
     if (editor == null) return;
     final sel = editor.selection;
@@ -1705,26 +1806,37 @@ class RichComposerEditorState extends State<RichComposerEditor> {
     final block = editor.textBlockById(sel.extent.blockId);
     if (block == null) return;
     final before = block.content.text.substring(0, sel.extent.offset);
-    final m = _mentionQueryRe.firstMatch(before);
+    final m = matchMentionTrigger(before, allowSingleSpace: true);
     if (m == null) return;
-    // 删掉 @query 前缀,插入 mention 原子 + 空格
-    editor.updateSelection(
-      EditorSelection(
-        base: EditorPosition(blockId: block.id, offset: m.start),
-        extent: EditorPosition(blockId: block.id, offset: sel.extent.offset),
-      ),
-    );
-    editor.deleteSelection();
-    editor.insertAtom(
-      MentionRun(username: user.username, href: '/u/${user.username}'),
-    );
-    editor.insertText(' ');
+    // 删掉 @query 前缀,插入 mention 原子 + 空格（合并为一次原子撤销）
+    editor.runAtomicEdit(() {
+      editor.updateSelection(
+        EditorSelection(
+          base: EditorPosition(blockId: block.id, offset: m.start),
+          extent: EditorPosition(blockId: block.id, offset: sel.extent.offset),
+        ),
+      );
+      editor.deleteSelection();
+      editor.insertAtom(
+        MentionRun(
+          username: item.mentionName,
+          href: item.isGroup
+              ? '/g/${item.mentionName}'
+              : '/u/${item.mentionName}',
+        ),
+      );
+      editor.insertText(' ');
+    });
     _dismissMention();
   }
 
   void _dismissMention() {
     _mentionQuery = '';
     _mentionSelected = 0;
+    _mentionCandidates = const [];
+    _mentionActiveBlockId = null;
+    _mentionActiveStart = null;
+    _mentionPendingSpaceStart = null;
     _mentionDebounce?.cancel();
     _removeMentionOverlay();
   }
@@ -2105,7 +2217,8 @@ class RichComposerEditorState extends State<RichComposerEditor> {
     onInsertLink: _insertLink,
     onPickImage: _pickAndUploadImages,
     onToggleInlineSpoiler: () => toggleInlineSpoilerOn(editor),
-    onSetHeading: (level) => editor.setHeading(level),
+    onSetHeading: (level) =>
+        level == null ? editor.setHeading(null) : editor.toggleHeading(level),
   );
 
   /// 光标状态快照，驱动工具格子/按钮的激活态。
@@ -2315,6 +2428,73 @@ class RichComposerEditorState extends State<RichComposerEditor> {
     }());
   }
 
+  /// 将 Markdown 按顶层空行拆段（避开围栏代码块与多行 HTML 注释内部），
+  /// 供 [insertMarkdownSnippet] 在整段导入失败时逐块导入并局部降级。
+  static List<String> _splitTopLevelMarkdownChunks(String markdown) {
+    final normalized = markdown.replaceAll('\r\n', '\n').replaceAll('\r', '\n');
+    final lines = normalized.split('\n');
+    final chunks = <String>[];
+    final buf = <String>[];
+    String? fenceChar;
+    var fenceLen = 0;
+    var inHtmlComment = false;
+
+    void flush() {
+      if (buf.isEmpty) return;
+      final text = buf.join('\n').trim();
+      if (text.isNotEmpty) chunks.add(text);
+      buf.clear();
+    }
+
+    for (final line in lines) {
+      final trimmed = line.trimLeft();
+      if (!inHtmlComment) {
+        if (fenceChar == null) {
+          final open = RegExp(r'^(`{3,}|~{3,})').firstMatch(trimmed);
+          if (open != null) {
+            fenceChar = open.group(1)![0];
+            fenceLen = open.group(1)!.length;
+          }
+        } else if (RegExp('^$fenceChar{$fenceLen,}\\s*\$').hasMatch(trimmed)) {
+          fenceChar = null;
+          fenceLen = 0;
+        }
+      }
+      if (fenceChar == null) {
+        if (!inHtmlComment &&
+            trimmed.contains('<!--') &&
+            !trimmed.contains('-->')) {
+          inHtmlComment = true;
+        } else if (inHtmlComment && trimmed.contains('-->')) {
+          inHtmlComment = false;
+        }
+      }
+
+      if (fenceChar == null && !inHtmlComment && line.trim().isEmpty) {
+        flush();
+      } else {
+        buf.add(line);
+      }
+    }
+    flush();
+    return chunks;
+  }
+
+  /// 将不支持语义导入的单个局部块转为纯文本段落节点（保留软换行）。
+  static SemanticNode _plainTextParagraph(String raw) {
+    final lines = raw.split('\n');
+    final content = <SemanticNode>[];
+    for (var i = 0; i < lines.length; i++) {
+      if (i > 0) {
+        content.add(SemanticNode('hard_break', attrs: {'soft': true}));
+      }
+      if (lines[i].isNotEmpty) {
+        content.add(SemanticNode('text', text: lines[i]));
+      }
+    }
+    return SemanticNode('paragraph', content: content);
+  }
+
   Future<void> insertMarkdownSnippet(
     String markdown, {
     InsertionBookmark? insertionBookmark,
@@ -2334,7 +2514,34 @@ class RichComposerEditorState extends State<RichComposerEditor> {
     final originalSelection = bookmark.selection;
     try {
       final imported = await _semanticCodec.import(markdown);
-      final fragment = imported.document;
+      var fragment = imported.document;
+      // 整段导入失败时按顶层空行逐块尝试：仅对个别不支持的块降级纯文本，
+      // 避免单处语法导致整份模板的标题、列表与分割线一起降级。
+      if (fragment == null) {
+        final chunks = _splitTopLevelMarkdownChunks(markdown);
+        if (chunks.length > 1) {
+          final merged = <SemanticNode>[];
+          var anyImported = false;
+          for (final chunk in chunks) {
+            final res = await _semanticCodec.import(chunk);
+            if (!mounted ||
+                !identical(editor, _editor) ||
+                _documentReplaced ||
+                !bookmark.valid) {
+              return;
+            }
+            if (res.document != null && res.document!.content.isNotEmpty) {
+              anyImported = true;
+              merged.addAll(res.document!.content);
+            } else {
+              merged.add(_plainTextParagraph(chunk));
+            }
+          }
+          if (anyImported && merged.isNotEmpty) {
+            fragment = SemanticNode('doc', content: merged);
+          }
+        }
+      }
       if (!mounted ||
           !identical(editor, _editor) ||
           _documentReplaced ||
@@ -3448,6 +3655,8 @@ class RichComposerEditorState extends State<RichComposerEditor> {
       'quote',
       'h3',
       'h4',
+      'h5',
+      'h6',
       'code',
       'hr',
       'details',
@@ -3475,7 +3684,7 @@ class RichComposerEditorState extends State<RichComposerEditor> {
             keywords: item.$1,
             glyph: item.$1.first == 'paragraph'
                 ? 'T'
-                : RegExp(r'^h[1-4]$').hasMatch(item.$1.first)
+                : RegExp(r'^h[1-6]$').hasMatch(item.$1.first)
                 ? item.$1.first.toUpperCase()
                 : null,
             group: order.indexOf(item.$1.first) < 8 ? '常用' : '更多',
@@ -3498,6 +3707,7 @@ class RichComposerEditorState extends State<RichComposerEditor> {
     required Rect anchor,
     bool fromSlash = false,
     String prefix = '',
+    int lineStart = 0,
   }) async {
     final editor = _editor;
     final block = editor?.textBlockById(target.blockId);
@@ -3523,12 +3733,13 @@ class RichComposerEditorState extends State<RichComposerEditor> {
     _pickerFromSlash = fromSlash;
     _pickerBlockId = block.id;
     _slashPrefix = prefix;
+    _slashLineStart = lineStart;
     var committedPrefix = prefix;
     picker.onClosing = () {
       if (fromSlash) {
         committedPrefix = _slashPrefix;
         _dismissedSlash = picker.suppressReopen
-            ? (block.id, committedPrefix)
+            ? (block.id, lineStart, committedPrefix)
             : null;
       }
     };
@@ -3566,15 +3777,18 @@ class RichComposerEditorState extends State<RichComposerEditor> {
       try {
         if (fromSlash) {
           if (chosen != null) {
-            // Only remove this session's slash prefix; never consume adjacent
-            // text or a later edit after the pointer moved to another block.
-            if (!current.content.text.startsWith(committedPrefix)) return;
+            // Only remove this session's slash prefix at its soft line start;
+            // never consume adjacent text or a later edit after the pointer moved.
+            if (lineStart > current.content.length ||
+                !current.content.text.startsWith(committedPrefix, lineStart)) {
+              return;
+            }
             editor.updateSelection(
               EditorSelection(
-                base: EditorPosition(blockId: block.id, offset: 0),
+                base: EditorPosition(blockId: block.id, offset: lineStart),
                 extent: EditorPosition(
                   blockId: block.id,
-                  offset: committedPrefix.length,
+                  offset: lineStart + committedPrefix.length,
                 ),
               ),
             );
@@ -3748,6 +3962,13 @@ class RichComposerEditorState extends State<RichComposerEditor> {
     final spec = await showCalloutEditDialog(context);
     if (spec == null || !mounted) return;
     await insertMarkdownSnippet('> ${spec.headerMarkdown}\n> 内容');
+  }
+
+  /// 手打 `[!type] ` 触发：复用同一 Callout 对话框预填类型并返回完整 markdown。
+  Future<String?> _onCalloutTypeTrigger(String type) async {
+    final spec = await showCalloutEditDialog(context, type: type);
+    if (spec == null || !mounted) return null;
+    return '> ${spec.headerMarkdown}\n> 内容';
   }
 
   /// 加解密工具箱:选区文本(若有)加密为 ```enc 代码块插入。
@@ -4000,6 +4221,10 @@ class RichComposerEditorState extends State<RichComposerEditor> {
                                               }
                                             },
                                             objectToolbarManaged: true,
+                                            suppressSelectionHandles:
+                                                _toolsOpen ||
+                                                _showEmojiPanel ||
+                                                _toolsAnchor.presenting,
                                             onAddGridImages: (id) =>
                                                 _pickAndUploadImages(
                                                   gridId: id,
@@ -4070,6 +4295,9 @@ class RichComposerEditorState extends State<RichComposerEditor> {
                                             // 无 html/转换落空回落上面纯文本路径
                                             semanticRichPasteInserter:
                                                 _importRichPaste,
+                                            // 手打 `[!type] ` 触发完整 Callout 对话框
+                                            onCalloutTypeTrigger:
+                                                _onCalloutTypeTrigger,
                                             // 双击岛 → 源码编辑对话框
                                             onIslandEditRequest: (island) =>
                                                 _editIsland(island, preview: true),
@@ -4132,11 +4360,14 @@ class RichComposerEditorState extends State<RichComposerEditor> {
                                               _caretGlobalRect = r;
                                               _blockPicker?.refreshAnchor();
                                               _mentionOverlay?.markNeedsBuild();
+                                              _emojiOverlay?.markNeedsBuild();
                                             },
                                             // 浮层激活时接管上下/回车/Esc(否则被编辑
                                             // 器拿去移光标)
                                             keyEventInterceptor:
                                                 _interceptKeyEvent,
+                                            // 移动端软键盘 IME 回车同样触发浮层确认与块完成
+                                            onImeNewline: _handleImeNewline,
                                             baseTextStyle: Theme.of(context)
                                                 .textTheme
                                                 .bodyLarge
@@ -4725,14 +4956,7 @@ class _RichToolbarState extends State<_RichToolbar> {
       return [
         if (ctx != null)
           for (final t in richEditorTools)
-            _btn(
-              t.icon,
-              _tip(t.label, t.id),
-              iconLabel: t.iconLabel,
-              active: t.isActive?.call(snap) ?? false,
-              anchored: anchored,
-              onTap: () => t.run(ctx),
-            ),
+            _buildRichToolWidget(t, ctx, snap, anchored: anchored),
       ];
     }
     final richById = {for (final tool in richEditorTools) tool.id: tool};
@@ -4746,17 +4970,94 @@ class _RichToolbarState extends State<_RichToolbar> {
         if (anchored && actions != null && (id == 'undo' || id == 'redo'))
           _buildPinnedHistoryButton(actions, redo: id == 'redo')
         else if (ctx != null && richById[id] != null)
-          _btn(
-            richById[id]!.icon,
-            _tip(richById[id]!.label, richById[id]!.id),
-            iconLabel: richById[id]!.iconLabel,
-            active: richById[id]!.isActive?.call(snap) ?? false,
-            anchored: anchored,
-            onTap: () => richById[id]!.run(ctx),
-          )
+          _buildRichToolWidget(richById[id]!, ctx, snap, anchored: anchored)
         else if (insertById[id] != null)
           _insertButton(insertById[id]!, anchored: anchored),
     ];
+  }
+
+  Widget _buildRichToolWidget(
+    RichEditorTool tool,
+    RichToolContext ctx,
+    RichToolSnapshot snap, {
+    required bool anchored,
+  }) {
+    final active = tool.isActive?.call(snap) ?? false;
+    final enabled = tool.isEnabled?.call(snap) ?? true;
+    final label = tool.iconLabelBuilder?.call(snap) ?? tool.iconLabel;
+    if (tool.hasMenu) {
+      final options = tool.menuOptions!();
+      return SwipeDismissiblePopupMenuButton<RichEditorToolOption>(
+        tooltip: _tip(tool.label, tool.id),
+        requestFocus: PlatformUtils.isDesktop,
+        padding: EdgeInsets.zero,
+        style: composerToolButtonStyle(
+          context,
+          active: active,
+          compact: !anchored,
+        ),
+        icon: label != null
+            ? _RichHeadingGlyph(label)
+            : FaIcon(tool.icon, size: 17),
+        itemBuilder: (context) {
+          final colors = Theme.of(context).colorScheme;
+          return [
+            for (final option in options)
+              PopupMenuItem<RichEditorToolOption>(
+                value: option,
+                child: Row(
+                  children: [
+                    if (option.glyph != null)
+                      SizedBox(
+                        width: 28,
+                        child: Text(
+                          option.glyph!,
+                          style: TextStyle(
+                            fontSize: 13,
+                            fontWeight: FontWeight.w700,
+                            color: option.isActive?.call(snap) == true
+                                ? colors.primary
+                                : colors.onSurfaceVariant,
+                          ),
+                        ),
+                      ),
+                    Expanded(
+                      child: Text(
+                        option.label,
+                        style: option.isActive?.call(snap) == true
+                            ? TextStyle(
+                                color: colors.primary,
+                                fontWeight: FontWeight.w600,
+                              )
+                            : null,
+                      ),
+                    ),
+                    if (option.isActive?.call(snap) == true)
+                      Icon(
+                        Icons.check_rounded,
+                        size: 16,
+                        color: context.emphasis.selected,
+                      ),
+                  ],
+                ),
+              ),
+          ];
+        },
+        onSelected: (option) {
+          void exec() => option.run(ctx);
+          anchored ? exec() : _desktopAction(exec);
+        },
+      );
+    }
+    return _btn(
+      tool.icon,
+      _tip(tool.label, tool.id),
+      iconLabel: label,
+      active: active,
+      enabled: enabled,
+      anchored: anchored,
+      onTap: () => tool.run(ctx),
+    );
   }
 
   Widget _buildPinnedHistoryButton(
@@ -4784,6 +5085,7 @@ class _RichToolbarState extends State<_RichToolbar> {
       return SwipeDismissiblePopupMenuButton<ComposerToolAction>(
         icon: icon,
         tooltip: action.label,
+        requestFocus: PlatformUtils.isDesktop,
         itemBuilder: (_) => [
           for (final child in action.children)
             PopupMenuItem(value: child, child: Text(child.label)),
@@ -4809,6 +5111,7 @@ class _RichToolbarState extends State<_RichToolbar> {
     String tooltip, {
     String? iconLabel,
     bool active = false,
+    bool enabled = true,
     bool anchored = true,
     required VoidCallback onTap,
   }) {
@@ -4818,7 +5121,9 @@ class _RichToolbarState extends State<_RichToolbar> {
       icon: iconLabel != null
           ? _RichHeadingGlyph(iconLabel)
           : FaIcon(icon, size: 17),
-      onPressed: anchored ? onTap : () => _desktopAction(onTap),
+      onPressed: !enabled
+          ? null
+          : (anchored ? onTap : () => _desktopAction(onTap)),
       tooltip: tooltip,
       style: composerToolButtonStyle(
         context,
@@ -5012,16 +5317,16 @@ class _LineAnchor {
   final int end;
 }
 
-/// mention 候选行:头像 + @用户名/显示名(纯文本编辑器 mention 面板
-/// 同视觉语言)。
+/// mention 候选行:头像/群组首字母 + @用户名/显示名 + 群组徽标
+/// (纯文本编辑器 mention 面板同视觉语言)。
 class _MentionRow extends StatelessWidget {
   const _MentionRow({
-    required this.user,
+    required this.item,
     required this.onTap,
     this.selected = false,
   });
 
-  final MentionUser user;
+  final MentionItem item;
   final VoidCallback onTap;
 
   /// 键盘选中项(回车确认的目标),画一层底色。
@@ -5030,9 +5335,12 @@ class _MentionRow extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     final scheme = Theme.of(context).colorScheme;
-    final avatarUrl = user.getAvatarUrl(AppConstants.baseUrl, size: 48);
-    final showName =
-        (user.name?.isNotEmpty ?? false) && user.name != user.username;
+    final mentionName = item.mentionName;
+    final displayName = item.displayName;
+    final showName = displayName.isNotEmpty && displayName != mentionName;
+    final avatarUrl = item.isUser
+        ? item.user?.getAvatarUrl(AppConstants.baseUrl, size: 48)
+        : null;
     return Padding(
       padding: const EdgeInsets.symmetric(horizontal: 2, vertical: 1),
       child: Material(
@@ -5055,20 +5363,24 @@ class _MentionRow extends StatelessWidget {
                   SmartAvatar(
                     imageUrl: avatarUrl,
                     radius: 12,
-                    fallbackText: user.username,
+                    fallbackText: mentionName,
                   )
                 else
                   CircleAvatar(
                     radius: 12,
-                    backgroundColor: scheme.primaryContainer,
+                    backgroundColor: item.isGroup
+                        ? scheme.secondaryContainer
+                        : scheme.primaryContainer,
                     child: Text(
-                      user.username.isEmpty
+                      mentionName.isEmpty
                           ? '?'
-                          : user.username[0].toUpperCase(),
+                          : mentionName[0].toUpperCase(),
                       style: TextStyle(
                         fontSize: 11,
                         fontWeight: FontWeight.w500,
-                        color: scheme.onPrimaryContainer,
+                        color: item.isGroup
+                            ? scheme.onSecondaryContainer
+                            : scheme.onPrimaryContainer,
                       ),
                     ),
                   ),
@@ -5079,7 +5391,7 @@ class _MentionRow extends StatelessWidget {
                     mainAxisSize: MainAxisSize.min,
                     children: [
                       Text(
-                        '@${user.username}',
+                        '@$mentionName',
                         style: const TextStyle(
                           fontSize: 13,
                           fontWeight: FontWeight.w500,
@@ -5088,7 +5400,7 @@ class _MentionRow extends StatelessWidget {
                       ),
                       if (showName)
                         Text(
-                          user.name!,
+                          displayName,
                           style: TextStyle(
                             fontSize: 11,
                             color: scheme.onSurfaceVariant,
@@ -5098,6 +5410,28 @@ class _MentionRow extends StatelessWidget {
                     ],
                   ),
                 ),
+                if (item.isGroup) ...[
+                  const SizedBox(width: 6),
+                  Container(
+                    padding: const EdgeInsets.symmetric(
+                      horizontal: 6,
+                      vertical: 2,
+                    ),
+                    decoration: ShapeDecoration(
+                      color: scheme.secondaryContainer,
+                      shape: RoundedSuperellipseBorder(
+                        borderRadius: context.shapes.borderRadius(4),
+                      ),
+                    ),
+                    child: Text(
+                      S.current.mention_group,
+                      style: TextStyle(
+                        fontSize: 10,
+                        color: scheme.onSecondaryContainer,
+                      ),
+                    ),
+                  ),
+                ],
               ],
             ),
           ),

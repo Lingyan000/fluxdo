@@ -82,7 +82,9 @@ function buildHashtagLookup({ categories, tagNames, baseUri }) {
     const parent = cat.parent_category_id
       ? byId.get(cat.parent_category_id)
       : null;
-    const slugPath = parent ? `${parent.slug}/${cat.slug}` : cat.slug;
+    const slugPath = parent
+      ? `${encodeURIComponent(parent.slug)}/${encodeURIComponent(cat.slug)}`
+      : encodeURIComponent(cat.slug);
     const result = {
       type: "category",
       id: cat.id,
@@ -133,7 +135,7 @@ function buildHashtagLookup({ categories, tagNames, baseUri }) {
       slug: ref,
       ref,
       text: ref,
-      relative_url: `${baseUri}/tag/${ref}`,
+      relative_url: `${baseUri}/tag/${encodeURIComponent(ref)}`,
     };
   }
 
@@ -252,8 +254,14 @@ function init(optJsonString) {
   const hashtagConfigurations = site.hashtag_configurations ?? {};
 
   // 每次独立构造选项，官方 setup 会修改 options，不能共享引擎或 renderer。
-  const createOptions = () => ({
-    siteSettings,
+  // 编辑器解析对齐 Discourse 官方 prosemirror/lib/markdown-it.js：
+  // - 关闭 enable_markdown_typographer，避免把 `--`/`...`/`""` 烘焙进源码；
+  // - 不注入 hashtagLookup，所有 #标签/#分类 统一产出 span.hashtag-raw，
+  //   避免展开为带 svg icon 的 hashtag-cooked 破坏编辑器 token 解析。
+  const createOptions = ({ forEditor = false } = {}) => ({
+    siteSettings: forEditor
+      ? { ...siteSettings, enable_markdown_typographer: false }
+      : siteSettings,
     getURL,
     formatUsername: (username) => username,
     customEmoji: normalizeCustomEmoji(d.customEmoji),
@@ -268,18 +276,22 @@ function init(optJsonString) {
     hashtagTypesInPriorityOrder:
       hashtagConfigurations["topic-composer"] ?? ["category", "tag"],
     hashtagIcons: site.hashtag_icons ?? null,
-    hashtagLookup: buildHashtagLookup({
-      categories: Array.isArray(site.categories) ? site.categories : [],
-      tagNames: Array.isArray(d.tagNames) ? d.tagNames : [],
-      baseUri,
-    }),
+    ...(forEditor
+      ? {}
+      : {
+          hashtagLookup: buildHashtagLookup({
+            categories: Array.isArray(site.categories) ? site.categories : [],
+            tagNames: Array.isArray(d.tagNames) ? d.tagNames : [],
+            baseUri,
+          }),
+        }),
   });
 
   engine = DiscourseMarkdownIt.withCustomFeatures(PLUGIN_FEATURES)
     .withOptions(createOptions());
   editorEngine = DiscourseMarkdownIt.withCustomFeatures(
     PLUGIN_FEATURES, ["onebox", "watched-words", "censored"]
-  ).withOptions(createOptions());
+  ).withOptions(createOptions({ forEditor: true }));
   installEditorSourceRanges(editorEngine.options.engine);
 
   return "ok";

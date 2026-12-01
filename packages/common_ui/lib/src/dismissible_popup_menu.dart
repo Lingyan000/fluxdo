@@ -1403,21 +1403,37 @@ class _SwipeDismissiblePopupRoute<T> extends PopupRoute<T>
                 onSwipe: () => _dismissMenuChain(context),
               ),
               // 上层：菜单内容（优先接收手势事件）
-              LayoutBuilder(
-                builder: (BuildContext context, BoxConstraints constraints) {
-                  return CustomSingleChildLayout(
-                    delegate: _PopupMenuRouteLayout(
-                      position,
-                      itemSizes,
-                      selectedItemIndex,
-                      Directionality.of(context),
-                      mediaQuery.padding,
-                      DisplayFeatureSubScreen.avoidBounds(mediaQuery).toSet(),
-                    ),
-                    child: capturedThemes.wrap(menu),
-                  );
-                },
-              ),
+                LayoutBuilder(
+                  builder: (BuildContext context, BoxConstraints constraints) {
+                    // 键盘保持展开时（requestFocus: false），将 viewInsets.bottom 纳入
+                    // 底部安全区，确保菜单自动避让键盘、弹在工具栏上方不被遮挡。
+                    final layoutPadding = mediaQuery.viewInsets.bottom >
+                            mediaQuery.padding.bottom
+                        ? EdgeInsets.only(
+                            left: mediaQuery.padding.left,
+                            top: mediaQuery.padding.top,
+                            right: mediaQuery.padding.right,
+                            bottom: mediaQuery.viewInsets.bottom,
+                          )
+                        : mediaQuery.padding;
+                    final wrapped = capturedThemes.wrap(menu);
+                    return CustomSingleChildLayout(
+                      delegate: _PopupMenuRouteLayout(
+                        position,
+                        itemSizes,
+                        selectedItemIndex,
+                        Directionality.of(context),
+                        layoutPadding,
+                        DisplayFeatureSubScreen.avoidBounds(mediaQuery).toSet(),
+                      ),
+                      // requestFocus == false 时保持输入焦点不丢失，点击菜单内不触发
+                      // TextField / FluxdoEditor 的 onTapOutside 失焦收键盘。
+                      child: requestFocus == false
+                          ? TextFieldTapRegion(child: wrapped)
+                          : wrapped,
+                    );
+                  },
+                ),
             ],
           );
         },

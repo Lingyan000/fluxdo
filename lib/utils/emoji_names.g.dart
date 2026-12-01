@@ -1,6 +1,6 @@
 // 由 tools/discourse-cook-bundle/gen-emoji-names.mjs 根据 Discourse 源码
 // pretty-text/emoji/data 生成，勿手改。升级后在该目录执行 `pnpm build`。
-// source: discourse@e036899dffc62ba5080435935e5174765518b672
+// source: discourse@7ef75abb25a7b8129e873024b96161aff9d91ede
 
 /// 标准表情名（规范名 + 别名，不含肤色后缀与站点自定义表情）。
 const standardEmojiNames = <String>{

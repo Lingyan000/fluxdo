@@ -18,15 +18,20 @@ import 'package:material_ui/material_ui.dart';
 import 'package:fluxdo_render/editor.dart';
 import 'package:font_awesome_flutter/font_awesome_flutter.dart';
 
+import '../../../l10n/s.dart';
 import '../ai_content_block.dart';
 
 const kRichAiContentToolId = 'insert:ai content';
 
-/// 旧版分别固定的 AI 类型合并到统一入口，保留首次出现的位置。
+/// 旧版分别固定的 AI 类型与旧版独立标题（heading1..heading3）合并到统一入口，
+/// 保留首次出现的位置。
 List<String> normalizeRichToolbarTools(List<String> ids) {
   final aliases = {
     for (final block in AiContentBlock.values)
       'insert:ai ${block.name}': kRichAiContentToolId,
+    'heading1': 'heading',
+    'heading2': 'heading',
+    'heading3': 'heading',
   };
   return ids.map((id) => aliases[id] ?? id).toSet().toList();
 }
@@ -52,8 +57,27 @@ class RichToolContext {
   /// 行内剧透（无选区时要插占位并整选，逻辑在宿主）
   final VoidCallback onToggleInlineSpoiler;
 
-  /// 设置标题级别（0 = 正文）
-  final ValueChanged<int> onSetHeading;
+  /// 设置标题级别（null = 正文，1..6 = H1..H6）
+  final ValueChanged<int?> onSetHeading;
+}
+
+/// 富文本二级菜单工具的子选项（如统一标题菜单的 正文 + H1–H6）。
+class RichEditorToolOption {
+  const RichEditorToolOption({
+    required this.id,
+    required this.label,
+    required this.run,
+    this.glyph,
+    this.searchText = '',
+    this.isActive,
+  });
+
+  final String id;
+  final String label;
+  final String? glyph;
+  final String searchText;
+  final void Function(RichToolContext ctx) run;
+  final bool Function(RichToolSnapshot snap)? isActive;
 }
 
 /// 一个富文本工具。
@@ -64,7 +88,10 @@ class RichEditorTool {
     required this.label,
     required this.run,
     this.iconLabel,
+    this.iconLabelBuilder,
     this.isActive,
+    this.isEnabled,
+    this.menuOptions,
   });
 
   /// 稳定 id，用于 pin 偏好存储与快捷键查表。
@@ -72,16 +99,27 @@ class RichEditorTool {
 
   final FaIconData icon;
 
-  /// 当同族图标难以区分时（如 H1/H2/H3），用紧凑文字字形替代通用图标。
+  /// 静态紧凑文字字形。
   final String? iconLabel;
+
+  /// 按当前光标快照动态计算的紧凑字形（如标题按钮显示 H1..H6）。
+  final String? Function(RichToolSnapshot snap)? iconLabelBuilder;
 
   final String label;
 
-  /// 执行动作。
+  /// 执行动作（带 [menuOptions] 的工具可为空实现）。
   final void Function(RichToolContext ctx) run;
 
   /// 当前是否处于激活态（如光标处已是粗体）。null = 无激活概念。
   final bool Function(RichToolSnapshot snap)? isActive;
+
+  /// 当前是否可执行（如列表缩进仅在列表项中可用）。null = 始终可用。
+  final bool Function(RichToolSnapshot snap)? isEnabled;
+
+  /// 二级菜单选项（如统一标题：正文 + H1–H6）。
+  final List<RichEditorToolOption> Function()? menuOptions;
+
+  bool get hasMenu => menuOptions != null;
 }
 
 /// 光标处的状态快照，驱动工具激活态显示。
@@ -106,25 +144,61 @@ class RichToolSnapshot {
   bool has(MarkKind k) => marks.contains(k);
 }
 
-/// 单块选区只有完整覆盖才高亮；折叠光标沿用内核的 pending marks。
-/// 跨块格式命令目前不支持，保持与其可操作范围一致。
+/// 单块与跨块选区只有完整覆盖才高亮；折叠光标沿用内核的 pending marks。
 Set<MarkKind> richToolbarMarks(EditorState state) {
   if (state.selection?.isCollapsed != false) {
     return state.effectiveMarksAtCaret();
   }
   final range = state.normalizedSelection();
-  if (range == null || range.$1.blockId != range.$2.blockId) return const {};
-  final content = state.textBlockById(range.$1.blockId)?.content;
-  if (content == null) return const {};
-  final start = range.$1.offset.clamp(0, content.length);
-  final end = range.$2.offset.clamp(0, content.length);
-  if (start >= end) return const {};
+  if (range == null) return const {};
+  final fromIdx = state.indexOfBlock(range.$1.blockId);
+  final toIdx = state.indexOfBlock(range.$2.blockId);
+  if (fromIdx < 0 || toIdx < 0) return const {};
+  final spans = <(EditableTextContent content, int start, int end)>[];
+  for (var i = fromIdx; i <= toIdx; i++) {
+    final block = state.blocks[i];
+    if (block is! TextBlock) continue;
+    final start = i == fromIdx ? range.$1.offset.clamp(0, block.content.length) : 0;
+    final end = i == toIdx
+        ? range.$2.offset.clamp(0, block.content.length)
+        : block.content.length;
+    if (start < end) spans.add((block.content, start, end));
+  }
+  if (spans.isEmpty) return const {};
   return {
     for (final kind in MarkKind.values)
-      if (kind != MarkKind.link && content.isRangeFullyMarked(start, end, kind))
+      if (kind != MarkKind.link &&
+          spans.every((s) => s.$1.isRangeFullyMarked(s.$2, s.$3, kind)))
         kind,
   };
 }
+
+List<RichEditorToolOption> _buildHeadingOptions() => [
+      RichEditorToolOption(
+        id: 'paragraph',
+        glyph: 'T',
+        label: S.current.toolbar_paragraph,
+        searchText: 'paragraph text 正文 段落',
+        run: (c) => c.onSetHeading(null),
+        isActive: (s) => s.headingLevel == 0,
+      ),
+      for (final level in const [1, 2, 3, 4, 5, 6])
+        RichEditorToolOption(
+          id: 'heading$level',
+          glyph: 'H$level',
+          label: switch (level) {
+            1 => S.current.toolbar_h1,
+            2 => S.current.toolbar_h2,
+            3 => S.current.toolbar_h3,
+            4 => S.current.toolbar_h4,
+            5 => S.current.toolbar_h5,
+            _ => S.current.toolbar_h6,
+          },
+          searchText: 'h$level heading$level 标题$level 标题 $level',
+          run: (c) => c.onSetHeading(level),
+          isActive: (s) => s.headingLevel == level,
+        ),
+    ];
 
 /// 全部富文本工具（顺序 = 工具栏外显与面板网格的展示顺序）。
 final List<RichEditorTool> richEditorTools = [
@@ -164,28 +238,13 @@ final List<RichEditorTool> richEditorTools = [
     isActive: (s) => s.has(MarkKind.spoilerInline),
   ),
   RichEditorTool(
-    id: 'heading1',
+    id: 'heading',
     icon: FontAwesomeIcons.heading,
-    iconLabel: 'H1',
-    label: '标题 1',
-    run: (c) => c.onSetHeading(1),
-    isActive: (s) => s.headingLevel == 1,
-  ),
-  RichEditorTool(
-    id: 'heading2',
-    icon: FontAwesomeIcons.heading,
-    iconLabel: 'H2',
-    label: '标题 2',
-    run: (c) => c.onSetHeading(2),
-    isActive: (s) => s.headingLevel == 2,
-  ),
-  RichEditorTool(
-    id: 'heading3',
-    icon: FontAwesomeIcons.heading,
-    iconLabel: 'H3',
-    label: '标题 3',
-    run: (c) => c.onSetHeading(3),
-    isActive: (s) => s.headingLevel == 3,
+    iconLabelBuilder: (s) => s.headingLevel > 0 ? 'H${s.headingLevel}' : null,
+    label: '标题',
+    run: (_) {},
+    isActive: (s) => s.headingLevel > 0,
+    menuOptions: _buildHeadingOptions,
   ),
   RichEditorTool(
     id: 'bulletList',
@@ -200,6 +259,20 @@ final List<RichEditorTool> richEditorTools = [
     label: '有序列表',
     run: (c) => c.state.toggleList(ordered: true),
     isActive: (s) => s.isListItem && s.ordered,
+  ),
+  RichEditorTool(
+    id: 'indentList',
+    icon: FontAwesomeIcons.indent,
+    label: '增加缩进',
+    run: (c) => c.state.indentListItem(),
+    isEnabled: (s) => s.isListItem,
+  ),
+  RichEditorTool(
+    id: 'outdentList',
+    icon: FontAwesomeIcons.outdent,
+    label: '减少缩进',
+    run: (c) => c.state.outdentListItem(),
+    isEnabled: (s) => s.isListItem,
   ),
   RichEditorTool(
     id: 'quote',

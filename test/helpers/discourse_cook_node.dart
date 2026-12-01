@@ -6,6 +6,7 @@ Future<Map<String, dynamic>> parseWithNode(
   String raw, {
   bool footnotes = false,
   Map<String, dynamic> siteSettings = const {},
+  List<String> tagNames = const [],
 }) async {
   final result = await Process.run(
     'node',
@@ -25,12 +26,14 @@ __fluxdoCook.init(JSON.stringify({
     ...JSON.parse(process.argv[2])
   },
   site: {categories: [], hashtag_configurations: {}},
+  tagNames: JSON.parse(process.argv[3]),
   customEmoji: [], baseUri: 'https://example.com'
 }));
 process.stdout.write(__fluxdoCook.parseForEditor(JSON.parse(process.argv[1])));
 ''',
       jsonEncode(raw),
       jsonEncode(siteSettings),
+      jsonEncode(tagNames),
     ],
     stdoutEncoding: utf8,
     stderrEncoding: utf8,
@@ -43,6 +46,7 @@ Future<String> cookWithNode(
   String raw, {
   bool footnotes = false,
   Map<String, dynamic> siteSettings = const {},
+  List<String> tagNames = const [],
 }) async {
   final result = await Process.run(
     'node',
@@ -62,12 +66,14 @@ __fluxdoCook.init(JSON.stringify({
     ...JSON.parse(process.argv[2])
   },
   site: {categories: [], hashtag_configurations: {}},
+  tagNames: JSON.parse(process.argv[3]),
   customEmoji: [], baseUri: 'https://example.com'
 }));
 process.stdout.write(__fluxdoCook.cook(JSON.parse(process.argv[1])));
 ''',
       jsonEncode(raw),
       jsonEncode(siteSettings),
+      jsonEncode(tagNames),
     ],
     stdoutEncoding: utf8,
     stderrEncoding: utf8,
