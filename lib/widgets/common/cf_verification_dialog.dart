@@ -287,10 +287,13 @@ class CfVerificationDialog extends StatelessWidget {
                 ),
               ),
             Expanded(
-              child: CfVerificationWebView(
-                visible: visible,
-                loadingBackground: Theme.of(context).colorScheme.surface,
-                child: webView,
+              // 平台视图单独按内容区裁剪，不依赖外层 Material 的形状裁剪。
+              child: ClipRect(
+                child: CfVerificationWebView(
+                  visible: visible,
+                  loadingBackground: Theme.of(context).colorScheme.surface,
+                  child: webView,
+                ),
               ),
             ),
           ],
@@ -370,6 +373,10 @@ class CfVerificationDialog extends StatelessWidget {
   Widget build(BuildContext context) {
     final scheme = Theme.of(context).colorScheme;
     final bar = _barHeight(context, bounds.height);
+    final shape = RoundedSuperellipseBorder(
+      borderRadius: context.shapes.borderRadius(20),
+      side: BorderSide(color: scheme.outlineVariant.withValues(alpha: 0.65)),
+    );
     final panel = Material(
       elevation: 5,
       color: scheme.surface,
@@ -377,17 +384,18 @@ class CfVerificationDialog extends StatelessWidget {
       // macOS 会按 Flutter 前景绘制的外接矩形屏蔽原生视图的点击。
       // 描边要画在 WebView 下方，否则整个网页都会被挡住。
       borderOnForeground: false,
-      shape: RoundedSuperellipseBorder(
-        borderRadius: context.shapes.borderRadius(20),
-        side: BorderSide(color: scheme.outlineVariant.withValues(alpha: 0.65)),
-      ),
+      shape: shape,
       clipBehavior: Clip.antiAlias,
-      child: Column(
-        children: [
-          SizedBox(height: bar, child: _header(context)),
-          Expanded(child: _body(context)),
-          SizedBox(height: bar, child: _actions(context)),
-        ],
+      // Material 不会自动为描边留出空间，内容内缩后 WebView 才不会盖住边缘。
+      child: Padding(
+        padding: shape.dimensions,
+        child: Column(
+          children: [
+            SizedBox(height: bar, child: _header(context)),
+            Expanded(child: _body(context)),
+            SizedBox(height: bar, child: _actions(context)),
+          ],
+        ),
       ),
     );
     final from = entryAnchor;
