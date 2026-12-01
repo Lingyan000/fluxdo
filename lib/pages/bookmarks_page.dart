@@ -1,3 +1,5 @@
+import 'dart:async';
+
 import 'package:common_ui/common_ui.dart';
 import 'package:dio/dio.dart';
 import 'package:material_ui/material_ui.dart';
@@ -1163,7 +1165,18 @@ class _BookmarksPageState extends ConsumerState<BookmarksPage>
 
     final notifier = ref.read(bookmarksProvider.notifier);
     if (result.deleted) {
-      notifier.removeBookmarkById(bookmarkId);
+      final backup = await notifier.removeBookmarkOptimistically(bookmarkId);
+      final deleteCompleted = result.deleteCompleted;
+      if (deleteCompleted != null) {
+        unawaited(
+          deleteCompleted.then((succeeded) {
+            if (succeeded || !mounted) return;
+            unawaited(
+              notifier.restoreBookmark(backup, fallbackTopic: topic),
+            );
+          }),
+        );
+      }
     } else {
       notifier.updateBookmarkMeta(
         bookmarkId,
@@ -1207,9 +1220,9 @@ class _BookmarksPageState extends ConsumerState<BookmarksPage>
       ToastService.showSuccess(S.current.bookmarks_deleted);
     } on DioException catch (_) {
       // 网络错误已由 ErrorInterceptor 处理;回滚本地条目
-      await notifier.restoreBookmark(backup);
+      await notifier.restoreBookmark(backup, fallbackTopic: topic);
     } catch (e, s) {
-      await notifier.restoreBookmark(backup);
+      await notifier.restoreBookmark(backup, fallbackTopic: topic);
       AppErrorHandler.handleUnexpected(e, s);
     }
   }

@@ -509,25 +509,49 @@ extension PostUpdateMethods on TopicDetailNotifier {
     );
   }
 
-  /// 添加话题书签
+  /// 添加话题书签（乐观高亮，接口失败自动回滚）
   Future<int> addTopicBookmark() async {
     final currentDetail = state.value;
-    if (currentDetail == null)
+    if (currentDetail == null) {
       throw Exception(S.current.error_topicDetailEmpty);
+    }
 
-    final service = ref.read(discourseServiceProvider);
-    final newBookmarkId = await service.bookmarkTopic(currentDetail.id);
-    if (!ref.mounted) throw Exception(S.current.error_providerDisposed);
+    final previousBookmarked = currentDetail.bookmarked;
+    final previousBookmarkId = currentDetail.bookmarkId;
+    final previousBookmarkName = currentDetail.bookmarkName;
+    final previousBookmarkReminderAt = currentDetail.bookmarkReminderAt;
 
-    // 写穿透:静默拉书签列表第一页,新书签立刻进本地缓存
-    unawaited(
-      ref.read(bookmarkSyncControllerProvider.notifier).pullFirstPage(),
-    );
+    // 乐观更新：点击瞬间点亮书签图标，消除等待网络往返的迟滞感
+    state = AsyncValue.data(currentDetail.copyWith(bookmarked: true));
 
-    state = AsyncValue.data(
-      currentDetail.copyWith(bookmarked: true, bookmarkId: newBookmarkId),
-    );
-    return newBookmarkId;
+    try {
+      final service = ref.read(discourseServiceProvider);
+      final newBookmarkId = await service.bookmarkTopic(currentDetail.id);
+      if (!ref.mounted) throw Exception(S.current.error_providerDisposed);
+
+      // 写穿透:静默拉书签列表第一页,新书签立刻进本地缓存
+      unawaited(
+        ref.read(bookmarkSyncControllerProvider.notifier).pullFirstPage(),
+      );
+
+      state = AsyncValue.data(
+        (state.value ?? currentDetail).copyWith(
+          bookmarked: true,
+          bookmarkId: newBookmarkId,
+        ),
+      );
+      return newBookmarkId;
+    } catch (_) {
+      if (ref.mounted) {
+        restoreTopicBookmarkLocally(
+          bookmarked: previousBookmarked,
+          bookmarkId: previousBookmarkId,
+          bookmarkName: previousBookmarkName,
+          bookmarkReminderAt: previousBookmarkReminderAt,
+        );
+      }
+      rethrow;
+    }
   }
 
   Future<void> _purgeBookmarkCache(int bookmarkId) {
@@ -537,7 +561,7 @@ extension PostUpdateMethods on TopicDetailNotifier {
         .purgeLocal(bookmarkId);
   }
 
-  /// 删除话题书签
+  /// 删除话题书签（乐观熄灭，接口失败自动回滚）
   Future<void> removeTopicBookmark() async {
     final currentDetail = state.value;
     if (currentDetail == null) return;
@@ -545,11 +569,35 @@ extension PostUpdateMethods on TopicDetailNotifier {
     final bookmarkId = currentDetail.bookmarkId;
     if (bookmarkId == null) return;
 
-    final service = ref.read(discourseServiceProvider);
-    await service.deleteBookmark(bookmarkId);
-    if (!ref.mounted) return;
-    // 写穿透:书签列表 Hive 缓存同步删除
-    unawaited(_purgeBookmarkCache(bookmarkId));
+    final previousBookmarked = currentDetail.bookmarked;
+    final previousBookmarkName = currentDetail.bookmarkName;
+    final previousBookmarkReminderAt = currentDetail.bookmarkReminderAt;
+
+    clearTopicBookmarkLocally();
+
+    try {
+      final service = ref.read(discourseServiceProvider);
+      await service.deleteBookmark(bookmarkId);
+      if (!ref.mounted) return;
+      // 写穿透:书签列表 Hive 缓存同步删除
+      unawaited(_purgeBookmarkCache(bookmarkId));
+    } catch (_) {
+      if (ref.mounted) {
+        restoreTopicBookmarkLocally(
+          bookmarked: previousBookmarked,
+          bookmarkId: bookmarkId,
+          bookmarkName: previousBookmarkName,
+          bookmarkReminderAt: previousBookmarkReminderAt,
+        );
+      }
+      rethrow;
+    }
+  }
+
+  /// 本地立即清除话题级书签状态（无需再发起二次拉取详情请求）
+  void clearTopicBookmarkLocally() {
+    final currentDetail = state.value;
+    if (currentDetail == null) return;
 
     state = AsyncValue.data(
       currentDetail.copyWith(
@@ -557,6 +605,107 @@ extension PostUpdateMethods on TopicDetailNotifier {
         clearBookmarkId: true,
         clearBookmarkName: true,
         clearBookmarkReminderAt: true,
+      ),
+    );
+  }
+
+  /// 恢复话题级书签状态（乐观增删失败时回滚）
+  void restoreTopicBookmarkLocally({
+    required bool bookmarked,
+    int? bookmarkId,
+    String? bookmarkName,
+    DateTime? bookmarkReminderAt,
+  }) {
+    final currentDetail = state.value;
+    if (currentDetail == null) return;
+
+    state = AsyncValue.data(
+      currentDetail.copyWith(
+        bookmarked: bookmarked,
+        bookmarkId: bookmarkId,
+        clearBookmarkId: bookmarkId == null,
+        bookmarkName: bookmarkName,
+        clearBookmarkName: bookmarkName == null,
+        bookmarkReminderAt: bookmarkReminderAt,
+        clearBookmarkReminderAt: bookmarkReminderAt == null,
+      ),
+    );
+  }
+
+  /// 本地立即清除指定帖子的书签状态；若当前无话题级书签且不再有其他已书签帖子，
+  /// 一并清除话题顶层 bookmarked 标记，让底栏图标同步熄灭。
+  void clearPostBookmarkLocally(int postId) {
+    final currentDetail = state.value;
+    if (currentDetail == null) return;
+
+    final currentPosts = currentDetail.postStream.posts;
+    final index = currentPosts.indexWhere((p) => p.id == postId);
+    final newPosts = index == -1
+        ? currentPosts
+        : [
+            ...currentPosts.sublist(0, index),
+            currentPosts[index].copyWith(
+              bookmarked: false,
+              clearBookmarkId: true,
+              clearBookmarkName: true,
+              clearBookmarkReminderAt: true,
+            ),
+            ...currentPosts.sublist(index + 1),
+          ];
+
+    final hasOtherBookmarkedPost = newPosts.any((p) => p.bookmarked);
+    final nextTopicBookmarked =
+        currentDetail.bookmarkId != null || hasOtherBookmarkedPost;
+
+    state = AsyncValue.data(
+      currentDetail.copyWith(
+        bookmarked: nextTopicBookmarked,
+        postStream: index == -1
+            ? currentDetail.postStream
+            : PostStream(
+                posts: newPosts,
+                stream: currentDetail.postStream.stream,
+                gaps: currentDetail.postStream.gaps,
+              ),
+      ),
+    );
+  }
+
+  /// 恢复单条帖子的书签状态（乐观删除失败时回滚）
+  void restorePostBookmarkLocally(
+    Post? previousPost, {
+    required bool previousTopicBookmarked,
+  }) {
+    final currentDetail = state.value;
+    if (currentDetail == null) return;
+
+    PostStream nextStream = currentDetail.postStream;
+    if (previousPost != null) {
+      final currentPosts = currentDetail.postStream.posts;
+      final index = currentPosts.indexWhere((p) => p.id == previousPost.id);
+      if (index != -1) {
+        final newPosts = [...currentPosts];
+        newPosts[index] = currentPosts[index].copyWith(
+          bookmarked: previousPost.bookmarked,
+          bookmarkId: previousPost.bookmarkId,
+          clearBookmarkId: previousPost.bookmarkId == null,
+          bookmarkName: previousPost.bookmarkName,
+          clearBookmarkName: previousPost.bookmarkName == null,
+          bookmarkReminderAt: previousPost.bookmarkReminderAt,
+          clearBookmarkReminderAt: previousPost.bookmarkReminderAt == null,
+        );
+        nextStream = PostStream(
+          posts: newPosts,
+          stream: currentDetail.postStream.stream,
+          gaps: currentDetail.postStream.gaps,
+        );
+      }
+    }
+
+    state = AsyncValue.data(
+      currentDetail.copyWith(
+        bookmarked: previousTopicBookmarked,
+        postStream: nextStream,
       ),
     );
   }

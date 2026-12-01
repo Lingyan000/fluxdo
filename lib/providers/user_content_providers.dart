@@ -343,15 +343,17 @@ class BookmarksNotifier extends AsyncNotifier<List<Topic>> {
 
   /// 本地写穿透:删除书签后调用。
   Future<void> removeBookmarkLocally(int bookmarkId) async {
+    _removeFromStateMemory(bookmarkId);
     final accountId = _accountId;
     if (accountId == null) return;
     await _repo.deleteOne(accountId, bookmarkId);
   }
 
-  /// 乐观删除:先删本地(列表立即响应),返回备份 entry 供失败回滚。
+  /// 乐观删除:先移内存列表与本地缓存(列表立即响应,含在线翻页条目),返回备份 entry 供失败回滚。
   Future<BookmarkCacheEntry?> removeBookmarkOptimistically(
     int bookmarkId,
   ) async {
+    _removeFromStateMemory(bookmarkId);
     final accountId = _accountId;
     if (accountId == null) return null;
     final backup = await _repo.findOne(accountId, bookmarkId);
@@ -359,12 +361,40 @@ class BookmarksNotifier extends AsyncNotifier<List<Topic>> {
     return backup;
   }
 
-  /// 乐观删除失败后的回滚:把备份 entry 写回本地缓存。
-  Future<void> restoreBookmark(BookmarkCacheEntry? backup) async {
-    if (backup == null) return;
-    final accountId = _accountId;
-    if (accountId == null) return;
-    await _repo.upsertOne(accountId, backup);
+  /// 乐观删除失败后的回滚:把备份 entry 写回本地缓存；若原条目不在首屏缓存中
+  /// (在线翻页条目)则按 [fallbackTopic] 直接恢复到当前列表。
+  Future<void> restoreBookmark(
+    BookmarkCacheEntry? backup, {
+    Topic? fallbackTopic,
+  }) async {
+    if (backup != null) {
+      final accountId = _accountId;
+      if (accountId != null) {
+        await _repo.upsertOne(accountId, backup);
+        return;
+      }
+    }
+    if (fallbackTopic != null && ref.mounted) {
+      final current = state.value ?? const <Topic>[];
+      final key = bookmarkTopicIdentity(fallbackTopic);
+      if (!current.any((t) => bookmarkTopicIdentity(t) == key)) {
+        state = AsyncValue.data(
+          List<Topic>.unmodifiable([fallbackTopic, ...current]),
+        );
+      }
+    }
+  }
+
+  void _removeFromStateMemory(int bookmarkId) {
+    if (!ref.mounted) return;
+    final current = state.value;
+    if (current == null) return;
+    final next = current
+        .where((t) => t.bookmarkId != bookmarkId)
+        .toList(growable: false);
+    if (next.length != current.length) {
+      state = AsyncValue.data(List<Topic>.unmodifiable(next));
+    }
   }
 
   /// 兼容旧 API:同步移除本地某条书签(实际异步写入 repository)。
@@ -552,3 +582,4 @@ final pmArchiveProvider =
     AsyncNotifierProvider.autoDispose<_PmArchiveNotifier, List<Topic>>(
       () => _PmArchiveNotifier(),
     );
+

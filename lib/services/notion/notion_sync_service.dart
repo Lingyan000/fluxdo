@@ -344,18 +344,22 @@ class NotionSyncService {
 
   /// 清理 page 下旧的正文块，再按 Notion 单次 ≤100 块限制分批写入新 blocks。
   /// 不会归档/删除 page 本身，保证书签分类、标签、备注等属性完整保留。
+  /// [skipClearExisting] 为 true 时（如刚新建的空页面），跳过旧块查询与清理。
   Future<void> replacePageContentBlocks({
     required String pageId,
     required List<Map<String, dynamic>> blocks,
+    bool skipClearExisting = false,
     void Function(int current, int total)? onProgress,
   }) async {
-    final existingIds = await _client.listBlockChildIds(pageId);
-    for (var i = 0; i < existingIds.length; i++) {
-      if (i > 0) await Future<void>.delayed(_kRequestGap);
-      try {
-        await _client.deleteBlock(existingIds[i]);
-      } catch (e) {
-        debugPrint('[NotionSync] delete old block failed: $e');
+    if (!skipClearExisting) {
+      final existingIds = await _client.listBlockChildIds(pageId);
+      for (var i = 0; i < existingIds.length; i++) {
+        if (i > 0) await Future<void>.delayed(_kRequestGap);
+        try {
+          await _client.deleteBlock(existingIds[i]);
+        } catch (e) {
+          debugPrint('[NotionSync] delete old block failed: $e');
+        }
       }
     }
     if (blocks.isEmpty) return;

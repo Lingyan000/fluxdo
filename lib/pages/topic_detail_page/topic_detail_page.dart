@@ -315,6 +315,7 @@ class _TopicDetailPageState extends ConsumerState<TopicDetailPage>
   bool _hasFirstPost = false;
   bool _isCheckTitleVisibilityScheduled = false;
   bool _isRefreshing = false;
+  bool _isBookmarking = false;
   ModalRoute<bool>? _membersRoute;
   int? _removedPrivateMessageId;
   bool _isTogglingArchiveMessage = false;

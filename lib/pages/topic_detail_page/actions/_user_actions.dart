@@ -412,6 +412,11 @@ extension _UserActions on _TopicDetailPageState {
       );
       if (result == null || !mounted) return;
 
+      final prevFallbackId = _fallbackBookmarkId;
+      final prevFallbackName = _fallbackBookmarkName;
+      final prevFallbackReminderAt = _fallbackBookmarkReminderAt;
+      final prevFallbackType = _fallbackBookmarkableType;
+
       if (editTarget.source == TopicBookmarkTargetSource.routeFallback) {
         // 用户在本页改/删了 fallback，标记后续 didUpdateWidget 不再用父级
         // 旧 initialBookmark* 覆盖回来。
@@ -431,8 +436,33 @@ extension _UserActions on _TopicDetailPageState {
 
       if (editTarget.isTopicBookmark) {
         if (result.deleted) {
-          // BookmarkEditSheet 已调用 API 删除，刷新元数据同步本地状态
-          notifier.reloadTopicMetadata();
+          final prevBookmarked = detail.bookmarked;
+          final prevId = detail.bookmarkId;
+          final prevName = detail.bookmarkName;
+          final prevReminderAt = detail.bookmarkReminderAt;
+          // 立即本地清除状态，不额外发起 reloadTopicMetadata 二次拉取
+          notifier.clearTopicBookmarkLocally();
+          final deleteCompleted = result.deleteCompleted;
+          if (deleteCompleted != null) {
+            unawaited(
+              deleteCompleted.then((succeeded) {
+                if (succeeded || !mounted) return;
+                if (editTarget.source ==
+                    TopicBookmarkTargetSource.routeFallback) {
+                  _fallbackBookmarkId = prevFallbackId;
+                  _fallbackBookmarkName = prevFallbackName;
+                  _fallbackBookmarkReminderAt = prevFallbackReminderAt;
+                  _fallbackBookmarkableType = prevFallbackType;
+                }
+                notifier.restoreTopicBookmarkLocally(
+                  bookmarked: prevBookmarked,
+                  bookmarkId: prevId,
+                  bookmarkName: prevName,
+                  bookmarkReminderAt: prevReminderAt,
+                );
+              }),
+            );
+          }
         } else {
           notifier.updateTopicBookmarkMeta(
             name: result.name,
@@ -448,12 +478,42 @@ extension _UserActions on _TopicDetailPageState {
                 .where((post) => post.id == editTarget.postId)
                 .firstOrNull;
       if (result.deleted) {
-        // 帖子级书签：优先按 postId 拉取该帖最新状态，避免 reloadTopicMetadata
-        // 只刷话题级元数据导致本地 post.bookmarked 与服务端不一致。
+        final prevTopicBookmarked = detail.bookmarked;
+        final prevId = detail.bookmarkId;
+        final prevName = detail.bookmarkName;
+        final prevReminderAt = detail.bookmarkReminderAt;
         if (editTarget.postId != null) {
-          notifier.refreshPost(editTarget.postId!, preserveCooked: true);
+          notifier.clearPostBookmarkLocally(editTarget.postId!);
         } else {
-          notifier.reloadTopicMetadata();
+          notifier.clearTopicBookmarkLocally();
+        }
+        final deleteCompleted = result.deleteCompleted;
+        if (deleteCompleted != null) {
+          unawaited(
+            deleteCompleted.then((succeeded) {
+              if (succeeded || !mounted) return;
+              if (editTarget.source ==
+                  TopicBookmarkTargetSource.routeFallback) {
+                _fallbackBookmarkId = prevFallbackId;
+                _fallbackBookmarkName = prevFallbackName;
+                _fallbackBookmarkReminderAt = prevFallbackReminderAt;
+                _fallbackBookmarkableType = prevFallbackType;
+              }
+              if (editTarget.postId != null) {
+                notifier.restorePostBookmarkLocally(
+                  targetPost,
+                  previousTopicBookmarked: prevTopicBookmarked,
+                );
+              } else {
+                notifier.restoreTopicBookmarkLocally(
+                  bookmarked: prevTopicBookmarked,
+                  bookmarkId: prevId,
+                  bookmarkName: prevName,
+                  bookmarkReminderAt: prevReminderAt,
+                );
+              }
+            }),
+          );
         }
       } else if (targetPost != null) {
         notifier.updatePost(
@@ -461,7 +521,9 @@ extension _UserActions on _TopicDetailPageState {
             bookmarked: true,
             bookmarkId: editTarget.bookmarkId,
             bookmarkName: result.name,
+            clearBookmarkName: result.name == null,
             bookmarkReminderAt: result.reminderAt,
+            clearBookmarkReminderAt: result.reminderAt == null,
           ),
         );
       } else if (editTarget.postId != null) {
@@ -488,51 +550,14 @@ extension _UserActions on _TopicDetailPageState {
       return;
     }
 
-    // 未书签 → 创建书签，然后弹出编辑 BottomSheet
+    // 未书签 → 防重入 + 触觉反馈 + 乐观高亮，创建书签后弹出编辑 BottomSheet
+    if (_isBookmarking) return;
+    _isBookmarking = true;
+    HapticFeedback.lightImpact();
+
+    final int newBookmarkId;
     try {
-      final newBookmarkId = await notifier.addTopicBookmark();
-      if (!mounted) return;
-      ToastService.showSuccess(S.current.common_bookmarkAdded);
-
-      // 触发云端书签跟随同步（若用户开启）：复用当前内存中的 detail，避免重复拉详情
-      unawaited(
-        NotionBookmarkAutoSync.tryTriggerTopic(
-          ref: ref,
-          topicId: widget.topicId,
-          detail: detail,
-        ),
-      );
-
-      writeBookmarkEditTrace(
-        phase: 'bookmark_created',
-        traceId: resolvedTraceId,
-        source: source,
-        message: '详情页已新建书签，准备打开编辑面板',
-        topicId: widget.topicId,
-        bookmarkId: newBookmarkId,
-        bookmarked: true,
-      );
-
-      // 弹出编辑 BottomSheet
-      final result = await showBookmarkEditSheetWithCachedNames(
-        context,
-        ref,
-        bookmarkId: newBookmarkId,
-        traceId: resolvedTraceId,
-        source: source,
-        topicId: widget.topicId,
-      );
-      if (result == null || !mounted) return;
-
-      if (result.deleted) {
-        // BookmarkEditSheet 已调用 API 删除，刷新元数据同步本地状态
-        notifier.reloadTopicMetadata();
-      } else {
-        notifier.updateTopicBookmarkMeta(
-          name: result.name,
-          reminderAt: result.reminderAt,
-        );
-      }
+      newBookmarkId = await notifier.addTopicBookmark();
     } on DioException catch (e) {
       // 网络错误的 toast 已由 ErrorInterceptor 对 POST/PUT/DELETE 默认弹出，
       // 这里只补记 trace 方便事后排障与其它分支保持一致。
@@ -545,6 +570,7 @@ extension _UserActions on _TopicDetailPageState {
         topicId: widget.topicId,
         error: e,
       );
+      return;
     } catch (e, s) {
       writeBookmarkEditTrace(
         level: 'error',
@@ -552,6 +578,110 @@ extension _UserActions on _TopicDetailPageState {
         traceId: resolvedTraceId,
         source: source,
         message: '详情页新建书签抛出异常',
+        topicId: widget.topicId,
+        error: e,
+        stackTrace: s,
+      );
+      AppErrorHandler.handleUnexpected(e, s);
+      return;
+    } finally {
+      _isBookmarking = false;
+    }
+
+    if (!mounted) return;
+
+    // 触发云端书签跟随同步（若用户开启）：复用当前内存中的 detail，避免重复拉详情
+    unawaited(
+      NotionBookmarkAutoSync.tryTriggerTopic(
+        ref: ref,
+        topicId: widget.topicId,
+        detail: detail,
+      ),
+    );
+
+    writeBookmarkEditTrace(
+      phase: 'bookmark_created',
+      traceId: resolvedTraceId,
+      source: source,
+      message: '详情页已新建书签',
+      topicId: widget.topicId,
+      bookmarkId: newBookmarkId,
+      bookmarked: true,
+    );
+
+    // 不再自动弹出编辑面板，改为顶部胶囊 Toast 带「编辑」按钮按需打开
+    ToastService.show(
+      S.current.common_bookmarkAdded,
+      type: ToastType.success,
+      actionLabel: S.current.common_edit,
+      onAction: () => unawaited(
+        _openCreatedTopicBookmarkSheet(
+          notifier: notifier,
+          bookmarkId: newBookmarkId,
+          traceId: resolvedTraceId,
+          source: source,
+        ),
+      ),
+    );
+  }
+
+  Future<void> _openCreatedTopicBookmarkSheet({
+    required TopicDetailNotifier notifier,
+    required int bookmarkId,
+    required String traceId,
+    required String source,
+  }) async {
+    if (!mounted) return;
+    final latest = ref.read(topicDetailProvider(_params)).value;
+    if (latest == null || latest.bookmarkId != bookmarkId) return;
+
+    try {
+      final result = await showBookmarkEditSheetWithCachedNames(
+        context,
+        ref,
+        bookmarkId: bookmarkId,
+        initialName: latest.bookmarkName,
+        initialReminderAt: latest.bookmarkReminderAt,
+        traceId: traceId,
+        source: source,
+        topicId: widget.topicId,
+      );
+      if (result == null || !mounted) return;
+
+      if (result.deleted) {
+        final prevBookmarked = latest.bookmarked;
+        final prevName = latest.bookmarkName;
+        final prevReminderAt = latest.bookmarkReminderAt;
+        notifier.clearTopicBookmarkLocally();
+        final deleteCompleted = result.deleteCompleted;
+        if (deleteCompleted != null) {
+          unawaited(
+            deleteCompleted.then((succeeded) {
+              if (succeeded || !mounted) return;
+              notifier.restoreTopicBookmarkLocally(
+                bookmarked: prevBookmarked,
+                bookmarkId: bookmarkId,
+                bookmarkName: prevName,
+                bookmarkReminderAt: prevReminderAt,
+              );
+            }),
+          );
+        }
+      } else {
+        notifier.updateTopicBookmarkMeta(
+          name: result.name,
+          clearName: result.name == null,
+          reminderAt: result.reminderAt,
+          clearReminderAt: result.reminderAt == null,
+        );
+      }
+    } catch (e, s) {
+      writeBookmarkEditTrace(
+        level: 'error',
+        phase: 'bookmark_create_throw',
+        traceId: traceId,
+        source: source,
+        message: '详情页新建书签后编辑抛出异常',
         topicId: widget.topicId,
         error: e,
         stackTrace: s,
@@ -969,69 +1099,168 @@ extension _UserActions on _TopicDetailPageState {
       if (result == null || !mounted) return;
 
       if (result.deleted) {
-        notifier.refreshPost(post.id, preserveCooked: true);
+        final prevTopicBookmarked =
+            ref.read(topicDetailProvider(_params)).value?.bookmarked ?? false;
+        notifier.clearPostBookmarkLocally(post.id);
+        final deleteCompleted = result.deleteCompleted;
+        if (deleteCompleted != null) {
+          unawaited(
+            deleteCompleted.then((succeeded) {
+              if (succeeded || !mounted) return;
+              notifier.restorePostBookmarkLocally(
+                post,
+                previousTopicBookmarked: prevTopicBookmarked,
+              );
+            }),
+          );
+        }
       } else {
         notifier.updatePost(
           post.copyWith(
             bookmarked: true,
             bookmarkId: post.bookmarkId,
             bookmarkName: result.name,
+            clearBookmarkName: result.name == null,
             bookmarkReminderAt: result.reminderAt,
+            clearBookmarkReminderAt: result.reminderAt == null,
           ),
         );
       }
       return;
     }
 
-    try {
-      final bookmarkId = await DiscourseService().bookmarkPost(post.id);
-      if (!mounted) return;
+    if (_isBookmarking) return;
+    _isBookmarking = true;
+    HapticFeedback.lightImpact();
 
-      notifier.updatePost(
-        post.copyWith(
-          bookmarked: true,
-          bookmarkId: bookmarkId,
-          bookmarkName: null,
-          bookmarkReminderAt: null,
-        ),
-      );
-      ToastService.showSuccess(S.current.common_bookmarkAdded);
-      writeBookmarkEditTrace(
-        phase: 'post_bookmark_created',
-        traceId: traceId,
-        source: 'topic_detail_post_action',
-        message: '帖子级书签已创建，准备打开编辑面板',
+    final prevTopicBookmarked =
+        ref.read(topicDetailProvider(_params)).value?.bookmarked ?? false;
+    notifier.updatePost(post.copyWith(bookmarked: true));
+
+    final int bookmarkId;
+    try {
+      bookmarkId = await DiscourseService().bookmarkPost(post.id);
+    } on DioException catch (_) {
+      if (mounted) {
+        notifier.restorePostBookmarkLocally(
+          post,
+          previousTopicBookmarked: prevTopicBookmarked,
+        );
+      }
+      return;
+    } catch (e, s) {
+      if (mounted) {
+        notifier.restorePostBookmarkLocally(
+          post,
+          previousTopicBookmarked: prevTopicBookmarked,
+        );
+      }
+      AppErrorHandler.handleUnexpected(e, s);
+      return;
+    } finally {
+      _isBookmarking = false;
+    }
+
+    if (!mounted) return;
+
+    final createdPost = post.copyWith(
+      bookmarked: true,
+      bookmarkId: bookmarkId,
+      clearBookmarkName: true,
+      clearBookmarkReminderAt: true,
+    );
+    notifier.updatePost(createdPost);
+
+    unawaited(refreshBookmarkListCacheSilently(_providerContainer));
+    unawaited(
+      NotionBookmarkAutoSync.tryTriggerPost(
+        ref: ref,
         topicId: widget.topicId,
         postId: post.id,
-        bookmarkId: bookmarkId,
-        bookmarked: true,
-      );
+        detail: ref.read(topicDetailProvider(_params)).value,
+        post: createdPost,
+      ),
+    );
 
+    writeBookmarkEditTrace(
+      phase: 'post_bookmark_created',
+      traceId: traceId,
+      source: 'topic_detail_post_action',
+      message: '帖子级书签已创建',
+      topicId: widget.topicId,
+      postId: post.id,
+      bookmarkId: bookmarkId,
+      bookmarked: true,
+    );
+
+    ToastService.show(
+      S.current.common_bookmarkAdded,
+      type: ToastType.success,
+      actionLabel: S.current.common_edit,
+      onAction: () => unawaited(
+        _openCreatedPostBookmarkSheet(
+          notifier: notifier,
+          postId: post.id,
+          bookmarkId: bookmarkId,
+          traceId: traceId,
+        ),
+      ),
+    );
+  }
+
+  Future<void> _openCreatedPostBookmarkSheet({
+    required TopicDetailNotifier notifier,
+    required int postId,
+    required int bookmarkId,
+    required String traceId,
+  }) async {
+    if (!mounted) return;
+    final latestDetail = ref.read(topicDetailProvider(_params)).value;
+    final latestPost = latestDetail?.postStream.posts
+        .where((p) => p.id == postId)
+        .firstOrNull;
+    if (latestPost == null || latestPost.bookmarkId != bookmarkId) return;
+
+    try {
       final result = await showBookmarkEditSheetWithCachedNames(
         context,
         ref,
         bookmarkId: bookmarkId,
+        initialName: latestPost.bookmarkName,
+        initialReminderAt: latestPost.bookmarkReminderAt,
         traceId: traceId,
         source: 'topic_detail_post_action',
         topicId: widget.topicId,
-        postId: post.id,
+        postId: postId,
       );
       if (result == null || !mounted) return;
 
       if (result.deleted) {
-        notifier.refreshPost(post.id, preserveCooked: true);
+        final topicBookmarkedBeforeDelete =
+            ref.read(topicDetailProvider(_params)).value?.bookmarked ?? false;
+        notifier.clearPostBookmarkLocally(postId);
+        final deleteCompleted = result.deleteCompleted;
+        if (deleteCompleted != null) {
+          unawaited(
+            deleteCompleted.then((succeeded) {
+              if (succeeded || !mounted) return;
+              notifier.restorePostBookmarkLocally(
+                latestPost,
+                previousTopicBookmarked: topicBookmarkedBeforeDelete,
+              );
+            }),
+          );
+        }
       } else {
         notifier.updatePost(
-          post.copyWith(
-            bookmarked: true,
-            bookmarkId: bookmarkId,
+          latestPost.copyWith(
             bookmarkName: result.name,
+            clearBookmarkName: result.name == null,
             bookmarkReminderAt: result.reminderAt,
+            clearBookmarkReminderAt: result.reminderAt == null,
           ),
         );
       }
-    } on DioException catch (_) {
-      // 网络错误已由 ErrorInterceptor 处理
     } catch (e, s) {
       AppErrorHandler.handleUnexpected(e, s);
     }

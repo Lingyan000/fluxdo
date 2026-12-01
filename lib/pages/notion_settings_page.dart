@@ -12,6 +12,7 @@ import 'package:url_launcher/url_launcher.dart';
 import '../l10n/s.dart';
 import '../providers/cloud_bookmark_providers.dart';
 import '../providers/notion_config_provider.dart';
+import '../services/notion/notion_bookmark_backend.dart';
 import '../services/notion/notion_client.dart';
 import '../services/notion/notion_config.dart';
 import '../services/notion/notion_sync_service.dart';
@@ -85,6 +86,7 @@ class _NotionSettingsPageState extends ConsumerState<NotionSettingsPage> {
     try {
       final svc = NotionSyncService(config: cfg);
       await svc.upgradeDatabase();
+      NotionBookmarkBackend.clearSchemaCache(cfg.databaseId);
       if (!mounted) return;
       setState(() => _needsUpgrade = false);
       ToastService.showSuccess(S.current.notion_upgradeSucceed);
@@ -116,6 +118,7 @@ class _NotionSettingsPageState extends ConsumerState<NotionSettingsPage> {
       try {
         await svc.upgradeDatabase();
       } catch (_) {}
+      NotionBookmarkBackend.clearSchemaCache(dbId);
       await ref
           .read(notionConfigProvider.notifier)
           .update(
@@ -216,6 +219,7 @@ class _NotionSettingsPageState extends ConsumerState<NotionSettingsPage> {
   }
 
   Future<void> _disconnect() async {
+    NotionBookmarkBackend.clearSchemaCache();
     await ref.read(notionConfigProvider.notifier).clear();
     if (!mounted) return;
     _tokenController.clear();

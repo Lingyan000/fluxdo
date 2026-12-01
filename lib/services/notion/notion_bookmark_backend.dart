@@ -35,13 +35,38 @@ class NotionBookmarkBackend implements CloudBookmarkBackend {
   String _titlePropertyName = 'Name';
   Map<String, String>? _propertyTypes;
 
+  /// 按 databaseId 进程内缓存已校验的 schema 元信息，避免每次单条同步都重复拉取 database。
+  static final Map<
+    String,
+    ({String titlePropertyName, Map<String, String> propertyTypes})
+  >
+  _schemaCache = {};
+
+  /// 清理已缓存的 database schema（数据库升级或重新绑定时调用）。
+  static void clearSchemaCache([String? databaseId]) {
+    if (databaseId == null) {
+      _schemaCache.clear();
+    } else {
+      _schemaCache.remove(databaseId);
+    }
+  }
+
   @override
   CloudBookmarkBackendType get type => CloudBookmarkBackendType.notion;
 
   Future<void> _ensureSchemaOnce() async {
     if (_schemaEnsured) return;
+    final dbId = config.databaseId!;
+    final cached = _schemaCache[dbId];
+    if (cached != null) {
+      _titlePropertyName = cached.titlePropertyName;
+      _propertyTypes = cached.propertyTypes;
+      _schemaEnsured = true;
+      return;
+    }
+
     // 1. 拉取数据库元信息，识别真实 title 属性名与现有列类型
-    var db = await _client.retrieveDatabase(config.databaseId!);
+    var db = await _client.retrieveDatabase(dbId);
     _captureSchemaMetadata(db);
 
     // 2. 尝试补齐缺失的标准书签列
@@ -55,12 +80,18 @@ class NotionBookmarkBackend implements CloudBookmarkBackend {
     }
     if (missing.isNotEmpty) {
       try {
-        await _client.ensureBookmarkDatabaseSchema(config.databaseId!);
-        db = await _client.retrieveDatabase(config.databaseId!);
+        await _client.ensureBookmarkDatabaseSchema(dbId);
+        db = await _client.retrieveDatabase(dbId);
         _captureSchemaMetadata(db);
       } catch (e) {
         debugPrint('[NotionBookmarkBackend] ensureSchema warning: $e');
       }
+    }
+    if (_propertyTypes != null) {
+      _schemaCache[dbId] = (
+        titlePropertyName: _titlePropertyName,
+        propertyTypes: Map<String, String>.unmodifiable(_propertyTypes!),
+      );
     }
     _schemaEnsured = true;
   }
@@ -127,6 +158,17 @@ class NotionBookmarkBackend implements CloudBookmarkBackend {
     CloudBookmarkItem draft, {
     bool skipRemoteLookup = false,
   }) async {
+    final result = await _upsertMetadataInternal(
+      draft,
+      skipRemoteLookup: skipRemoteLookup,
+    );
+    return result.item;
+  }
+
+  Future<({CloudBookmarkItem item, bool createdNew})> _upsertMetadataInternal(
+    CloudBookmarkItem draft, {
+    bool skipRemoteLookup = false,
+  }) async {
     await _ensureSchemaOnce();
 
     String? targetPageId = draft.effectiveNotionPageId;
@@ -160,16 +202,19 @@ class NotionBookmarkBackend implements CloudBookmarkBackend {
     }
 
     final parsed = parsePageToItem(pageJson);
-    if (parsed != null) return parsed;
+    if (parsed != null) return (item: parsed, createdNew: !isUpdate);
 
     final id = (pageJson['id'] as String?) ?? targetPageId ?? draft.remoteId;
     final url = (pageJson['url'] as String?) ?? _pageUrlFromId(id);
-    return draft.copyWith(
-      remoteId: id,
-      notionPageId: id,
-      remoteUrl: url,
-      docUrl: draft.hasContentBackup ? url : draft.docUrl,
-      updatedAt: DateTime.now(),
+    return (
+      item: draft.copyWith(
+        remoteId: id,
+        notionPageId: id,
+        remoteUrl: url,
+        docUrl: draft.hasContentBackup ? url : draft.docUrl,
+        updatedAt: DateTime.now(),
+      ),
+      createdNew: !isUpdate,
     );
   }
 
@@ -190,9 +235,16 @@ class NotionBookmarkBackend implements CloudBookmarkBackend {
     await _ensureSchemaOnce();
 
     // 1. 确保目标 Page 存在（不重建，不丢分类/标签/备注）
-    final ensured = item.effectiveNotionPageId != null
-        ? item
-        : await upsertMetadata(item);
+    final CloudBookmarkItem ensured;
+    final bool createdNew;
+    if (item.effectiveNotionPageId != null) {
+      ensured = item;
+      createdNew = false;
+    } else {
+      final res = await _upsertMetadataInternal(item);
+      ensured = res.item;
+      createdNew = res.createdNew;
+    }
     final pageId = ensured.effectiveNotionPageId ?? ensured.remoteId;
 
     // 2. 准备需要同步的帖子列表（优先直接复用内存中的 post / 主帖，零多余详情请求）
@@ -214,7 +266,7 @@ class NotionBookmarkBackend implements CloudBookmarkBackend {
       throw NotionApiException('No posts to sync');
     }
 
-    // 3. 转 blocks 并原地替换该 Page 的正文内容
+    // 3. 转 blocks 并原地替换该 Page 的正文内容（新建页面跳过冗余的旧块拉取）
     final blocks = await _syncService.convertPostsToBlocks(
       detail: detail,
       posts: posts,
@@ -222,6 +274,7 @@ class NotionBookmarkBackend implements CloudBookmarkBackend {
     await _syncService.replacePageContentBlocks(
       pageId: pageId,
       blocks: blocks,
+      skipClearExisting: createdNew,
       onProgress: onProgress,
     );
 
