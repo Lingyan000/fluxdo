@@ -3449,7 +3449,7 @@ class _TopicDetailPageState extends ConsumerState<TopicDetailPage>
                 }
               }
             },
-            child: PageView(
+            child: DirectionalPageView(
               controller: _pageController,
               physics: isSearchMode
                   ? const NeverScrollableScrollPhysics()

@@ -1215,7 +1215,7 @@ class _TopicsPageState extends ConsumerState<TopicsPage>
               // 收放只动 overlay 自身，不牵动列表布局
               Positioned.fill(
                 top: topPadding + _toolbarRowHeight,
-                child: TabBarView(
+                child: DirectionalTabBarView(
                   controller: _tabController,
                   // 首缘越界转交抽屉跟手拖出（拉抽屉模式中 PageView
                   // 冻结，回滑不切 tab）;其余走 clamping 默认

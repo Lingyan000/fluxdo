@@ -1,6 +1,7 @@
 import 'dart:async';
 
 import 'package:ai_model_manager/ai_model_manager.dart';
+import 'package:common_ui/common_ui.dart';
 import 'package:flutter/gestures.dart';
 import 'package:material_ui/material_ui.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
@@ -13,6 +14,7 @@ import 'package:fluxdo/models/user.dart';
 import 'package:fluxdo/pages/topic_detail_page/topic_detail_page.dart';
 import 'package:fluxdo/pages/topic_detail_page/widgets/topic_bar_gestures.dart';
 import 'package:fluxdo/pages/topic_detail_page/widgets/topic_post_list.dart';
+import 'package:fluxdo/pages/topic_detail_page/widgets/ai_chat_page.dart';
 import 'package:fluxdo/pages/topic_detail_page/widgets/nested_post_list.dart';
 import 'package:fluxdo/pages/topic_detail_page/widgets/topic_bottom_bar.dart';
 import 'package:fluxdo/pages/topic_detail_page/widgets/topic_detail_overlay.dart';
@@ -196,6 +198,7 @@ void main() {
   var enablePrevious = false;
   var enableNext = false;
   var failNestedContext = false;
+  var hasAiModel = false;
   final pendingContexts = <int, Completer<void>>{};
 
   setUp(() async {
@@ -208,10 +211,12 @@ void main() {
     enablePrevious = false;
     enableNext = false;
     failNestedContext = false;
+    hasAiModel = false;
     pendingContexts.clear();
     container = ProviderContainer(
       overrides: [
         aiSharedPreferencesProvider.overrideWithValue(prefs),
+        hasAvailableAiModelProvider.overrideWith((ref) => hasAiModel),
         sharedPreferencesProvider.overrideWithValue(prefs),
         discourseServiceProvider.overrideWithValue(service),
         currentUserProvider.overrideWith(_CurrentUser.new),
@@ -296,6 +301,44 @@ void main() {
     // 详情页销毁后，内联帖子缓存还有 30 秒的保活期。
     await tester.pump(const Duration(seconds: 31));
   }
+
+  testWidgets('帖子斜向竖滑不切 AI 页，明确横滑可往返且保留阅读位置', (tester) async {
+    tester.view.devicePixelRatio = 1;
+    tester.view.physicalSize = const Size(390, 812);
+    addTearDown(tester.view.reset);
+    addTearDown(() => disposePage(tester));
+    hasAiModel = true;
+    initialDetail = _detail(1, 120);
+    await prefs.setBool('ai_chat_guide_shown', true);
+    await container.read(preferencesProvider.notifier).setAiSwipeEntry(true);
+    await tester.pumpWidget(app());
+    await tester.pumpAndSettle();
+    final pager = tester.widget<DirectionalPageView>(
+      find.byType(DirectionalPageView),
+    ).controller!;
+    final scroll = tester.widget<TopicPostList>(
+      find.byType(TopicPostList),
+    ).scrollController;
+    final before = scroll.offset;
+    final diagonal = await tester.startGesture(const Offset(250, 400));
+    await diagonal.moveBy(const Offset(-24, -12));
+    await diagonal.moveBy(const Offset(-10, -40));
+    await diagonal.moveBy(const Offset(0, -100));
+    await tester.pump();
+    expect(scroll.offset, greaterThan(before + 60));
+    expect(pager.page, 0);
+    await diagonal.cancel();
+    await tester.pumpAndSettle();
+    final readingOffset = scroll.offset;
+    await tester.dragFrom(const Offset(320, 400), const Offset(-280, -20));
+    await tester.pumpAndSettle();
+    expect(pager.page, 1);
+    expect(find.byType(AiChatPage), findsOneWidget);
+    await tester.dragFrom(const Offset(70, 400), const Offset(280, -20));
+    await tester.pumpAndSettle();
+    expect(pager.page, 0);
+    expect(scroll.offset, closeTo(readingOffset, 0.5));
+  });
 
   testWidgets('手机连续跳转后逐级回到原楼内偏移，收起底栏同步隐藏、展开后可返回', (tester) async {
     tester.view.devicePixelRatio = 1;

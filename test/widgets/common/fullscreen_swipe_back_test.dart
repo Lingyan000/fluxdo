@@ -9,11 +9,15 @@ void main() {
   Future<(GlobalKey<NavigatorState>, MaterialPageRoute<void>)> openPage(
     WidgetTester tester, {
     ValueNotifier<bool>? canPop,
+    Widget? body,
+    TextDirection textDirection = TextDirection.ltr,
   }) async {
     final navigator = GlobalKey<NavigatorState>();
     await tester.pumpWidget(
       MaterialApp(
         navigatorKey: navigator,
+        builder: (context, child) =>
+            Directionality(textDirection: textDirection, child: child!),
         theme: ThemeData(
           platform: defaultTargetPlatform,
           pageTransitionsTheme: const PageTransitionsTheme(
@@ -32,7 +36,9 @@ void main() {
     );
     final route = MaterialPageRoute<void>(
       builder: (_) {
-        const page = Scaffold(body: SizedBox.expand(child: Text('detail')));
+        final page = Scaffold(
+          body: body ?? const SizedBox.expand(child: Text('detail')),
+        );
         if (canPop == null) return page;
         return ValueListenableBuilder<bool>(
           valueListenable: canPop,
@@ -56,6 +62,73 @@ void main() {
     await gesture.up();
     await tester.pump();
     await tester.pump(const Duration(milliseconds: 30));
+  }
+
+  for (final dx in [-24.0, 24.0]) {
+    testWidgets('全屏返回不截走起手略偏横向的竖滑 dx=$dx', (tester) async {
+      final list = ScrollController(initialScrollOffset: 100);
+      addTearDown(list.dispose);
+      final (navigator, route) = await openPage(
+        tester,
+        body: ListView.builder(
+          controller: list,
+          itemExtent: 60,
+          itemCount: 60,
+          itemBuilder: (_, i) => Text('row $i'),
+        ),
+      );
+      final gesture = await tester.startGesture(const Offset(400, 300));
+      await gesture.moveBy(Offset(dx, -12));
+      await gesture.moveBy(Offset(dx, -40));
+      await gesture.moveBy(const Offset(0, -100));
+      await tester.pump();
+      expect(list.offset, greaterThan(160));
+      expect(route.animation!.value, 1);
+      expect(navigator.currentState!.userGestureInProgress, isFalse);
+      await gesture.cancel();
+      await tester.pumpAndSettle();
+      await tester.pumpWidget(const SizedBox.shrink());
+    });
+  }
+
+  testWidgets('空白页竖滑后转横滑不启动返回，下次明确右滑仍可返回', (tester) async {
+    final (navigator, route) = await openPage(tester);
+    final gesture = await tester.startGesture(const Offset(250, 300));
+    await gesture.moveBy(const Offset(24, -12));
+    await gesture.moveBy(const Offset(0, -30));
+    await gesture.moveBy(const Offset(300, 0));
+    await tester.pump();
+    expect(route.animation!.value, 1);
+    expect(navigator.currentState!.userGestureInProgress, isFalse);
+    await gesture.up();
+    await tester.dragFrom(const Offset(100, 300), const Offset(500, -30));
+    await tester.pumpAndSettle();
+    expect(find.text('home'), findsOneWidget);
+  });
+
+  for (final direction in TextDirection.values) {
+    testWidgets('全屏返回只接受正确起手方向，支持 $direction', (tester) async {
+      final (navigator, route) = await openPage(
+        tester,
+        textDirection: direction,
+      );
+      final sign = direction == TextDirection.ltr ? 1.0 : -1.0;
+      final wrong = await tester.startGesture(const Offset(400, 300));
+      await wrong.moveBy(Offset(-30 * sign, 0));
+      await wrong.moveBy(Offset(200 * sign, 0));
+      await tester.pump();
+      expect(route.animation!.value, 1);
+      expect(navigator.currentState!.userGestureInProgress, isFalse);
+      await wrong.up();
+      final correct = await tester.startGesture(const Offset(400, 300));
+      await correct.moveBy(Offset(30 * sign, -5));
+      await correct.moveBy(Offset(150 * sign, -10));
+      await tester.pump();
+      expect(route.animation!.value, lessThan(0.9));
+      await correct.cancel();
+      await tester.pumpAndSettle();
+      expect(route.animation!.value, 1);
+    });
   }
 
   testWidgets(

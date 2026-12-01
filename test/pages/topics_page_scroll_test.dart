@@ -28,6 +28,7 @@ import 'package:fluxdo/widgets/common/positioned_stream_list.dart';
 import 'package:fluxdo/widgets/topic/topic_list_update_banner.dart';
 import 'package:fluxdo/widgets/topic/pinned_topics_header.dart';
 import 'package:fluxdo/widgets/topic/topic_card.dart';
+import 'package:fluxdo/widgets/topic/category_drawer.dart';
 import 'package:fluxdo/widgets/layout/adaptive_scaffold.dart';
 import 'package:fluxdo/widgets/layout/adaptive_navigation.dart';
 import 'package:m3e_ui/m3e_ui.dart';
@@ -238,6 +239,57 @@ void main() {
 
   void nextTopic(WidgetTester tester) =>
       invokeShortcut(tester, ShortcutAction.nextItem);
+
+  testWidgets('首页斜向竖滑不拉出抽屉，明确右滑仍跟手拉出', (tester) async {
+    PlatformUtils.debugDesktopOverride = false;
+    await mount(tester, size: const Size(390, 844), withBottomNavigation: true);
+    await jump(tester, 70);
+    final scroll = list(tester).scrollController;
+    final before = scroll.offset;
+    final diagonal = await tester.startGesture(const Offset(180, 450));
+    await diagonal.moveBy(const Offset(24, -12));
+    await diagonal.moveBy(const Offset(10, -40));
+    await diagonal.moveBy(const Offset(0, -100));
+    await tester.pump();
+    expect(scroll.offset, greaterThan(before + 60));
+    expect(CategoryDrawerHost.isOpen, isFalse);
+    await diagonal.cancel();
+    await tester.pumpAndSettle();
+
+    final horizontal = await tester.startGesture(const Offset(100, 450));
+    await horizontal.moveBy(const Offset(30, -5));
+    await horizontal.moveBy(const Offset(180, -10));
+    await tester.pump();
+    expect(CategoryDrawerHost.isOpen, isTrue);
+    await horizontal.up();
+    await tester.pumpAndSettle();
+    expect(CategoryDrawerHost.isOpen, isTrue);
+    CategoryDrawerHost.close();
+    await tester.pumpAndSettle();
+    await dispose(tester);
+  });
+
+  testWidgets('首页斜向竖滑不切分类，明确左滑仍切换分类', (tester) async {
+    PlatformUtils.debugDesktopOverride = false;
+    container.read(pinnedCategoriesProvider.notifier).add(2);
+    await mount(tester, size: const Size(390, 844));
+    await jump(tester, 70);
+    final scroll = list(tester).scrollController;
+    final before = scroll.offset;
+    final diagonal = await tester.startGesture(const Offset(250, 450));
+    await diagonal.moveBy(const Offset(-24, -12));
+    await diagonal.moveBy(const Offset(-10, -40));
+    await diagonal.moveBy(const Offset(0, -100));
+    await tester.pump();
+    expect(scroll.offset, greaterThan(before + 60));
+    expect(container.read(currentTabCategoryIdProvider), isNull);
+    await diagonal.cancel();
+    await tester.pumpAndSettle();
+    await tester.dragFrom(const Offset(320, 450), const Offset(-280, -20));
+    await tester.pumpAndSettle();
+    expect(container.read(currentTabCategoryIdProvider), 2);
+    await dispose(tester);
+  });
 
   testWidgets('手机滚到列表末端时页尾加载指示器保持可见', (tester) async {
     PlatformUtils.debugDesktopOverride = false;

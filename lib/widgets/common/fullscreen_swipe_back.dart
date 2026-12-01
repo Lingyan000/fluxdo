@@ -20,6 +20,8 @@
 //    上下左右滚动全部失效。这些区域让位后仍可用屏幕左缘官方手势返回。
 // 4. 取消返回后的回弹可再次按住接管,沿用当前进度与同一次 navigator
 //    手势计数;系统取消触摸始终回到当前页,不按过半阈值提交返回。
+// 5. 横向位移须超过纵向两倍,竖滑先成立则退出;新返回限定起手方向,
+//    回弹接管仍允许双向拖动,并遵循设备的触摸阈值。
 //
 // Copyright 2014 The Flutter Authors. All rights reserved.
 // Use of this source code is governed by a BSD-style license that can be
@@ -28,6 +30,8 @@
 import 'package:flutter/gestures.dart';
 import 'package:flutter/rendering.dart';
 import 'package:flutter/widgets.dart';
+import 'package:common_ui/common_ui.dart'
+    show DirectionalHorizontalDragGestureRecognizer;
 
 const double _kMinFlingVelocity = 1.0; // Screen widths per second.
 
@@ -138,17 +142,22 @@ class _FullscreenBackGestureDetectorState<T>
   int? _pointer;
   bool _pointerCanceled = false;
 
-  late HorizontalDragGestureRecognizer _recognizer;
+  late DirectionalHorizontalDragGestureRecognizer _recognizer;
 
   @override
   void initState() {
     super.initState();
-    _recognizer = HorizontalDragGestureRecognizer(debugOwner: this)
-      ..onlyAcceptDragOnThreshold = true
+    _recognizer = DirectionalHorizontalDragGestureRecognizer(debugOwner: this)
       ..onStart = _handleDragStart
       ..onUpdate = _handleDragUpdate
       ..onEnd = _handleDragEnd
       ..onCancel = _handleDragCancel;
+  }
+
+  @override
+  void didChangeDependencies() {
+    super.didChangeDependencies();
+    _recognizer.gestureSettings = MediaQuery.maybeGestureSettingsOf(context);
   }
 
   @override
@@ -228,6 +237,13 @@ class _FullscreenBackGestureDetectorState<T>
     }
     _pointer = event.pointer;
     _pointerCanceled = false;
+    // 新返回只接受朝关闭方向的起手；接管回弹时允许双向继续拖动。
+    _recognizer.startDirection = gesture != null
+        ? null
+        : switch (Directionality.of(context)) {
+            TextDirection.ltr => AxisDirection.right,
+            TextDirection.rtl => AxisDirection.left,
+          };
     _recognizer.addPointer(event);
   }
 

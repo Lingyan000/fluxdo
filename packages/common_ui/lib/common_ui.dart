@@ -19,6 +19,8 @@ export 'src/app_svg_asset.dart';
 export 'src/axis_stretch.dart';
 export 'src/dismissible_popup_menu.dart';
 export 'src/desktop_scroll_interaction.dart';
+export 'src/directional_horizontal_drag.dart';
+export 'src/directional_paging.dart';
 export 'src/glass_capture.dart' show GlassCaptureHost, GlassBackdrop;
 export 'src/glass_settings.dart';
 export 'src/glass_surface.dart';
