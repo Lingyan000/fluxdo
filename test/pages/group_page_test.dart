@@ -692,8 +692,8 @@ void main() {
       _Service(),
       home: const ProfilePage(),
     );
-    final downloads = find.text(context.l10n.webview_downloadEntry);
-    final browser = find.text(context.l10n.webview_browser);
+    final downloads = find.text('下载管理');
+    final browser = find.text('网页浏览');
     await tester.scrollUntilVisible(
       downloads,
       420,
@@ -737,7 +737,7 @@ void main() {
       home: const ProfilePage(),
       width: 1000,
     );
-    final browser = find.text(context.l10n.webview_browser);
+    final browser = find.text('网页浏览');
     await tester.scrollUntilVisible(
       browser,
       380,
