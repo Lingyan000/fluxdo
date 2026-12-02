@@ -111,6 +111,7 @@ python3 "${SCRIPT_DIR}/refresh_pub_advisories_cache.py" "${SOURCE_TREE_ROOT}/.pu
 
 echo "==> Copying Flutter SDK into source tree"
 rsync -a --delete "${FLUTTER_ROOT}/" "${SOURCE_TREE_ROOT}/flutter-sdk/"
+"${DART_BIN}" tool/flutter_sdk_patch.dart "${SOURCE_TREE_ROOT}/flutter-sdk"
 bash "${SCRIPT_DIR}/patch_staged_flutter_sdk.sh" "${SOURCE_TREE_ROOT}"
 
 echo "==> Writing Flatpak-local Flutter settings"

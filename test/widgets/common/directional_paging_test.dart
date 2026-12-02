@@ -93,6 +93,23 @@ void main() {
   }
 
   for (final tabs in [false, true]) {
+    testWidgets('空白分页只挂载原生滚动的手势探测器 tabs=$tabs', (tester) async {
+      await mount(tester, tabs: tabs, blank: true);
+      final detectors = find.descendant(
+        of: find.byType(PageView),
+        matching: find.byType(RawGestureDetector),
+      );
+      expect(detectors, findsOneWidget);
+      final state = tester.state<ScrollableState>(find.byType(Scrollable));
+      expect(state.notificationContext, tester.element(detectors));
+      expect(
+        tester
+            .widget<RawGestureDetector>(detectors)
+            .semanticsHorizontalDragType,
+        DirectionalHorizontalDragGestureRecognizer,
+      );
+    });
+
     for (final dx in [-24.0, 24.0]) {
       testWidgets('${tabs ? '首页分页' : 'AI 分页'}：横向先过阈值但未超过纵向两倍，继续竖滑不翻页 dx=$dx', (
         tester,
@@ -344,6 +361,52 @@ void main() {
     await gesture.up();
     enabled.value = true;
     await tester.pumpAndSettle();
+    await tester.dragFrom(const Offset(600, 300), const Offset(-500, 0));
+    await tester.pumpAndSettle();
+    expect(pages.page, 1);
+    await tester.pumpWidget(const SizedBox.shrink());
+  });
+
+  testWidgets('拖动中切换原生识别器会结束旧拖动，下次落指采用新规则', (tester) async {
+    final directional = ValueNotifier(false);
+    final pages = PageController();
+    addTearDown(directional.dispose);
+    addTearDown(pages.dispose);
+    await tester.pumpWidget(
+      MaterialApp(
+        home: ValueListenableBuilder<bool>(
+          valueListenable: directional,
+          builder: (_, value, _) => PageView(
+            controller: pages,
+            physics: value
+                ? const HorizontalDragScrollPhysics<
+                    DirectionalHorizontalDragGestureRecognizer
+                  >(DirectionalHorizontalDragGestureRecognizer.new)
+                : null,
+            children: const [SizedBox.expand(), SizedBox.expand()],
+          ),
+        ),
+      ),
+    );
+    final first = await tester.startGesture(const Offset(500, 300));
+    await first.moveBy(const Offset(-24, -12));
+    await first.moveBy(const Offset(-120, -60));
+    expect(pages.page, greaterThan(0.1));
+    directional.value = true;
+    await tester.pumpAndSettle();
+    final stoppedAt = pages.page;
+    await first.moveBy(const Offset(-200, 0));
+    expect(pages.page, stoppedAt);
+    await first.up();
+
+    pages.jumpToPage(0);
+    await tester.pumpAndSettle();
+    final second = await tester.startGesture(const Offset(500, 300));
+    await second.moveBy(const Offset(-24, -12));
+    await second.moveBy(const Offset(-120, -60));
+    await second.moveBy(const Offset(-200, 0));
+    expect(pages.page, 0);
+    await second.up();
     await tester.dragFrom(const Offset(600, 300), const Offset(-500, 0));
     await tester.pumpAndSettle();
     expect(pages.page, 1);

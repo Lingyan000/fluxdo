@@ -16,6 +16,8 @@
     "test/services/network/proxy_certificate_test.dart",
     "test/services/log/log_policy_test.dart",
     "test/services/webview_session_diagnostics_test.dart",
+    "test/tool/flutter_sdk_patch_test.dart",
+    "test/widgets/common/directional_paging_test.dart",
     "test/architecture"
   ],
   "dart_analyze": [

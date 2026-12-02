@@ -115,7 +115,11 @@ pub extern "C" fn clang_parseTranslationUnit2() {}
     }
     ndk = Directory('${workspace.path}/sdk/ndk/28.2.13676358')
       ..createSync(recursive: true);
-    for (final name in ['project_tasks.dart', '_workspace_cli.dart']) {
+    for (final name in [
+      'project_tasks.dart',
+      '_workspace_cli.dart',
+      'flutter_sdk_patch.dart',
+    ]) {
       File('${projectRoot.path}/tool/$name')
           .copySync('${workspace.path}/tool/$name');
     }

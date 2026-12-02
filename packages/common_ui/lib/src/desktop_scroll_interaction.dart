@@ -4,7 +4,6 @@ import 'package:flutter/rendering.dart';
 import 'package:flutter/services.dart' show LogicalKeyboardKey;
 
 import 'route_interaction.dart';
-import 'directional_paging.dart';
 
 /// Lets a mouse press stop scrolling and reach the control under the pointer
 /// in the same gesture. Pair with [DesktopScrollInteractionBehavior].
@@ -237,10 +236,7 @@ class _RenderScrollInteractionBoundary extends RenderProxyBox {
     final behavior =
         scrollable.widget.scrollBehavior ??
         ScrollConfiguration.of(scrollable.context);
-    final dragDevices = behavior is DirectionalPageScrollBehavior
-        ? behavior.directionalDragDevices
-        : behavior.dragDevices;
-    if (!dragDevices.contains(PointerDeviceKind.touch)) return false;
+    if (!behavior.dragDevices.contains(PointerDeviceKind.touch)) return false;
     // Use Scrollable's own setter so its flag and RenderIgnorePointer agree.
     // ignore: invalid_use_of_protected_member
     scrollable.setIgnorePointer(false);

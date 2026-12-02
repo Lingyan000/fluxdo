@@ -1,5 +1,7 @@
 import 'dart:io';
 
+import 'flutter_sdk_patch.dart';
+
 String get workspaceRootPath => _workspaceRootPath;
 
 const ideFlutterSdkLinkPath = '.tooling/flutter_sdk';
@@ -87,10 +89,10 @@ void enterWorkspaceRoot() {
 /// 解析当前激活的 Flutter SDK 根目录（用于 IDE 软链同步与诊断）。
 String? resolveFlutterHome() {
   final candidates = <String?>[
+    _flutterHomeFromExecutable(_readNonBlankEnv('FLUTTER_BIN')),
     _readNonBlankEnv('FLUXDO_FLUTTER_HOME'),
     _readNonBlankEnv('FLUTTER_ROOT'),
     _flutterHomeFromDartExecutable(),
-    _flutterHomeFromExecutable(_readNonBlankEnv('FLUTTER_BIN')),
     _flutterHomeFromIdeLink(),
     _flutterHomeFromIdeaDartSdk(),
   ];
@@ -108,19 +110,28 @@ String? resolveFlutterHome() {
 /// - macOS / Linux：使用符号链接；
 /// - Windows：使用目录联接（Junction，`mklink /J`），无需管理员或开发者模式权限。
 ///
-/// 返回 `true` 表示链接已创建或已更新，`false` 表示本就是最新或无法解析 SDK。
+/// 同时检查并准备当前 SDK 的分页补丁。只读检查时返回是否需要同步。
 Future<bool> syncIdeFlutterSdkLink({
   bool quiet = false,
   bool checkOnly = false,
 }) async {
   final sdkHome = resolveFlutterHome();
   if (sdkHome == null) {
-    if (!quiet) {
-      stderr.writeln('!! 未解析到 Flutter SDK 路径，跳过 $ideFlutterSdkLinkPath 同步');
-    }
-    return false;
+    throw StateError('未解析到 Flutter SDK，请先执行 mise install 或设置 FLUXDO_FLUTTER_HOME。');
   }
 
+  final patchChanged = await ensureFlutterSdkPatch(
+    Directory(sdkHome),
+    File('$workspaceRootPath/$flutterSdkPatchPath'),
+    checkOnly: checkOnly,
+  );
+  if (patchChanged) {
+    if (checkOnly) {
+      stderr.writeln('[STALE] Flutter SDK 缺少当前分页补丁，请执行 mise r sdk:link');
+    } else if (!quiet) {
+      stdout.writeln('==> 已应用 Flutter 分页补丁：$sdkHome');
+    }
+  }
   final linkFullPath =
       '$workspaceRootPath${Platform.pathSeparator}${ideFlutterSdkLinkPath.replaceAll('/', Platform.pathSeparator)}';
   final normalizedTarget = _normalizePath(
@@ -140,7 +151,7 @@ Future<bool> syncIdeFlutterSdkLink({
         if (!quiet) {
           stdout.writeln('==> IDE Flutter SDK 链接已是最新: $ideFlutterSdkLinkPath -> $sdkHome');
         }
-        return false;
+        return patchChanged;
       }
     } on FileSystemException {
       // 悬空链接，后续重建。
