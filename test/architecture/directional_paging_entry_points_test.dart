@@ -10,9 +10,6 @@ final _verticalAxis = RegExp(r'^(?:\w+\.)?Axis\.vertical$');
 final _disabledPhysics = RegExp(
   r'^(?:(?:const|new)\s+)?(?:\w+\.)?NeverScrollableScrollPhysics\(',
 );
-final _directionalBehavior = RegExp(
-  r'^(?:(?:const|new)\s+)?(?:\w+\.)?DirectionalPageScrollBehavior\(',
-);
 
 class _PagingVisitor extends RecursiveAstVisitor<void> {
   final entries = <(String, int)>[];
@@ -26,8 +23,7 @@ class _PagingVisitor extends RecursiveAstVisitor<void> {
     };
     if (_disabledPhysics.hasMatch(named['physics'] ?? '')) return;
     if (pager == 'PageView' &&
-        (_verticalAxis.hasMatch(named['scrollDirection'] ?? '') ||
-            _directionalBehavior.hasMatch(named['scrollBehavior'] ?? ''))) {
+        _verticalAxis.hasMatch(named['scrollDirection'] ?? '')) {
       return;
     }
     entries.add((pager, offset));
@@ -97,10 +93,6 @@ void build() {
   ui.PageView.builder(scrollDirection: ui.Axis.vertical, itemBuilder: builder);
   PageView(physics: const NeverScrollableScrollPhysics(), children: []);
   TabBarView(physics: const ui.NeverScrollableScrollPhysics(), children: []);
-  PageView.builder(
-    scrollBehavior: DirectionalPageScrollBehavior(delegate: behavior),
-    itemBuilder: builder,
-  );
 }
 '''),
       isEmpty,

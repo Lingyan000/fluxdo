@@ -32,7 +32,7 @@ raw = true
 run = "dart tool/project_prep.dart app"
 
 [tasks."sdk:link"]
-description = "同步 .tooling/flutter_sdk 指向当前激活的 Flutter SDK"
+description = "应用分页补丁并同步 IDE 的 Flutter SDK 链接"
 raw = true
 run = "dart tool/sync_ide_sdk.dart"
 
@@ -128,6 +128,7 @@ run = "dart tool/cli.dart certs"
 [tasks.analyze]
 description = "执行 flutter analyze"
 alias = "a"
+depends = ["sdk:link"]
 raw = true
 run = "flutter analyze"
 
@@ -139,6 +140,7 @@ run = "dart tool/cli.dart test"
 
 [tasks."test:arch"]
 description = "运行全部架构守卫测试（提交前必跑）"
+depends = ["sdk:link"]
 raw = true
 run = "flutter test test/architecture"
 

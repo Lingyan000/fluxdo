@@ -58,6 +58,7 @@ void main() {
     for (final name in [
       'flutterw.dart',
       '_workspace_cli.dart',
+      'flutter_sdk_patch.dart',
       '_cli_ui.dart',
     ]) {
       File('${projectRoot.path}/tool/$name')

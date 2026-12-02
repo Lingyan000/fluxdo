@@ -76,6 +76,7 @@ flutter config --enable-linux-desktop
 
 cd "${PROJECT_ROOT}"
 
+dart tool/flutter_sdk_patch.dart "${FLUTTER_ROOT}"
 flutter pub get
 
 echo "==> Generating l10n"

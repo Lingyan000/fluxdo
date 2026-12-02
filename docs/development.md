@@ -55,6 +55,10 @@ dart tool/cli.dart dev macos
 - VS Code 通过 `.vscode/settings.json` 直接指向 `.tooling/flutter_sdk`，无需个人配置；推荐安装 `.vscode/extensions.json` 中的 `mise-vscode` 扩展获得任务面板与 `mise.toml` 补全。
 - Android Studio / IntelliJ 只需在 `Settings -> Languages & Frameworks -> Flutter` 中将 Flutter SDK path 指向 `<repo>/.tooling/flutter_sdk` 一次，后续版本升级与切分支都会自动跟随。
 
+页面级横向分页通过一份补丁向 Flutter 的 `Scrollable` 提供方向识别器。首次使用已有 SDK 时执行 `mise r sdk:link`。安装、同步和构建流程也会自动应用补丁。脚本会修改当前 SDK 的框架源码，共用该安装的项目也会读到这些文件。需要隔离时，将 `FLUXDO_FLUTTER_HOME` 指向项目专用的同版本 SDK，再执行 `mise r sdk:link`。
+
+升级 Flutter 时，在新版本上重做补丁并更新补丁首行的 `base-commit`。准备脚本会检查这个提交，发现版本不符或补丁冲突时会报告错误。用 `dart tool/sync_ide_sdk.dart --check` 校验后，运行分页、话题进度条与全屏返回测试。[分页补丁](../tool/flutter_patches/horizontal_drag.patch)
+
 应用、公共 UI 包与 `fluxdo_render` 使用独立的 `material_ui` / `cupertino_ui`。
 主窗口和小程序启动窗口通过官方兼容桥为尚未迁移的第三方组件提供旧主题和本地化。
 独立的 `devtools_extension` 仍跟随 `devtools_extensions` 宿主使用旧 Material，
@@ -75,7 +79,7 @@ Apple 继续使用 CocoaPods；未启用 HCPP。
 - `mise init`：首次克隆或新建 git worktree 一键初始化（子模块 + SDK 链接 + bootstrap + sync）
 - `mise bootstrap`：初始化 workspace 依赖和包链接（`melos bootstrap`）
 - `mise r sync`：显式同步依赖、增量 l10n 生成物、代理证书资源与 IDE SDK 链接
-- `mise sdk:link`：把当前激活的 Flutter SDK 链接到 `.tooling/flutter_sdk`
+- `mise sdk:link` 同步分页补丁，并把当前激活的 Flutter SDK 链接到 `.tooling/flutter_sdk`
 - `mise l10n`：生成国际化代码（带增量指纹缓存；加 `-- --force` 强制重跑）
 - `mise l10n:check`：严格检查国际化生成物是否最新
 - `mise splash-motion` / `mise splash-motion:check`：生成或校验启动 logo 描线动画
