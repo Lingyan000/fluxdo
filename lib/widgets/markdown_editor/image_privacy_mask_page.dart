@@ -674,6 +674,13 @@ class _ImagePrivacyMaskPageState extends ConsumerState<ImagePrivacyMaskPage> {
           r.bottom * scale,
         );
 
+        final canDraw = _toolMode == _MaskToolMode.manual && !_applying;
+        void startDrawing(DragStartDetails d) =>
+            _handleManualPanStart(toImage(d.localPosition));
+        void updateDrawing(DragUpdateDetails d) =>
+            _handleManualPanUpdate(toImage(d.localPosition), imageSize);
+        void endDrawing(DragEndDetails _) => _handleManualPanEnd();
+
         final canvas = Center(
           child: SizedBox(
             width: displaySize.width,
@@ -683,19 +690,13 @@ class _ImagePrivacyMaskPageState extends ConsumerState<ImagePrivacyMaskPage> {
               onTapUp: _applying
                   ? null
                   : (details) => _handleCanvasTap(toImage(details.localPosition)),
-              onPanStart: _toolMode == _MaskToolMode.manual && !_applying
-                  ? (details) =>
-                        _handleManualPanStart(toImage(details.localPosition))
-                  : null,
-              onPanUpdate: _toolMode == _MaskToolMode.manual && !_applying
-                  ? (details) => _handleManualPanUpdate(
-                      toImage(details.localPosition),
-                      imageSize,
-                    )
-                  : null,
-              onPanEnd: _toolMode == _MaskToolMode.manual && !_applying
-                  ? (_) => _handleManualPanEnd()
-                  : null,
+              // 任一轴先过设备阈值即可起笔；之后用完整局部坐标画框。
+              onHorizontalDragStart: canDraw ? startDrawing : null,
+              onHorizontalDragUpdate: canDraw ? updateDrawing : null,
+              onHorizontalDragEnd: canDraw ? endDrawing : null,
+              onVerticalDragStart: canDraw ? startDrawing : null,
+              onVerticalDragUpdate: canDraw ? updateDrawing : null,
+              onVerticalDragEnd: canDraw ? endDrawing : null,
               child: Stack(
                 fit: StackFit.expand,
                 children: [
