@@ -289,6 +289,7 @@ class _BrowserPageState extends ConsumerState<_BrowserPage>
   late final BrowserTabSession _session;
   late final BrowserTabsController _tabs;
   late final AnimationController _searchMotion;
+  late final AnimationController _startPageDrag;
   late final AnimationController _tabMotion;
   late final AnimationController _overviewMotion;
   late final _overviewChromeOpacity = _overviewMotion.drive(
@@ -310,9 +311,8 @@ class _BrowserPageState extends ConsumerState<_BrowserPage>
   bool _detachWebView = false;
   BrowserTabSession? _handoffTarget;
   final _pageStackKey = GlobalKey();
-  Animation<double> get _startSearchProgress =>
-      _reduceMotion ? kAlwaysDismissedAnimation : _searchMotion;
-  double _searchPull = 0;
+  static const _searchPullThreshold = 76.0;
+  static const _searchPullLimit = 160.0;
   bool _startPage = false;
   bool _searchPulling = false;
   bool _overview = false;
@@ -615,6 +615,7 @@ class _BrowserPageState extends ConsumerState<_BrowserPage>
     _tabs.addListener(_pagesChanged);
     _startPage = _session.showingStartPage;
     _searchMotion = AnimationController(vsync: this);
+    _startPageDrag = AnimationController(vsync: this);
     _tabMotion = AnimationController.unbounded(vsync: this);
     _overview = widget.showOverview;
     _overviewMotion = AnimationController(
@@ -709,13 +710,11 @@ class _BrowserPageState extends ConsumerState<_BrowserPage>
     final watch = Stopwatch()..start();
     try {
       // Android 会把 snapshotWidth 再乘像素密度；预览限制为约 640 物理像素。
-      final media = MediaQuery.of(context);
+      final size = MediaQuery.sizeOf(context);
+      final pixelRatio = MediaQuery.devicePixelRatioOf(context);
       final preview = await _controller!.takeScreenshot(
         screenshotConfiguration: ScreenshotConfiguration(
-          snapshotWidth: media.size.width.clamp(
-            0.0,
-            640 / media.devicePixelRatio,
-          ),
+          snapshotWidth: size.width.clamp(0.0, 640 / pixelRatio),
           compressFormat: CompressFormat.JPEG,
           quality: 75,
         ),
@@ -785,6 +784,7 @@ class _BrowserPageState extends ConsumerState<_BrowserPage>
     if (_desktop) FocusManager.instance.removeEarlyKeyEventHandler(_desktopKey);
     _tabs.removeListener(_pagesChanged);
     _searchMotion.dispose();
+    _startPageDrag.dispose();
     _tabMotion.dispose();
     _overviewMotion.dispose();
     _previewIdle?.cancel();
@@ -1295,41 +1295,49 @@ class _BrowserPageState extends ConsumerState<_BrowserPage>
         _closing) {
       return 0;
     }
-    if (!_searchPulling && distance <= 0) return 0;
-    if (_searchMotion.isAnimating) {
-      _searchMotion.stop();
-      _searchPull = _searchMotion.value * 120;
+    if (!_searchPulling && (distance <= 0 || _searchMotion.isAnimating)) {
+      return 0;
     }
     if (!_searchPulling) setState(() => _searchPulling = true);
-    final consumed = distance.clamp(-_searchPull, double.infinity);
-    _searchPull = (_searchPull + consumed).clamp(0.0, 160.0);
-    _searchMotion.value = (_searchPull / 120).clamp(0.0, 1.0);
-    if (_searchPull == 0) setState(() => _searchPulling = false);
+    final current = _searchPullLimit * _startPageDrag.value;
+    final consumed = distance.clamp(-current, double.infinity);
+    final pulled = (current + consumed).clamp(0.0, _searchPullLimit);
+    _startPageDrag.value = pulled / _searchPullLimit;
+    if (!_reduceMotion) {
+      _searchMotion.value =
+          (pulled / _searchPullThreshold).clamp(0.0, 1.0) *
+          browserSearchPreviewLimit;
+    }
+    if (pulled == 0) setState(() => _searchPulling = false);
     return consumed;
   }
 
   void _endSearchPull() {
     if (!_searchPulling || _searchMotion.isAnimating) return;
-    if (_searchPull >= 76) _activateAddressEditing();
-    _settleSearchPull();
+    if (_startPageDrag.value * _searchPullLimit >= _searchPullThreshold) {
+      _activateAddressEditing();
+    } else {
+      _settleSearchPull();
+    }
   }
 
   Future<void> _settleSearchPull() async {
+    final duration = _reduceMotion
+        ? Duration.zero
+        : Duration(milliseconds: (95 + 125 * _searchMotion.value).round());
+    _startPageDrag.animateBack(
+      0,
+      duration: duration,
+      curve: Curves.easeOutCubic,
+    );
     try {
       await _searchMotion
-          .animateTo(
-            0,
-            duration: _reduceMotion
-                ? Duration.zero
-                : Duration(milliseconds: (180 * _searchMotion.value).round()),
-            curve: Curves.easeOutCubic,
-          )
+          .animateTo(0, duration: duration, curve: Curves.easeOutCubic)
           .orCancel;
     } on TickerCanceled {
       return;
     }
     if (!mounted || _closing || _minimizing || _switchingPage) return;
-    _searchPull = 0;
     setState(() => _searchPulling = false);
   }
 
@@ -1412,7 +1420,8 @@ class _BrowserPageState extends ConsumerState<_BrowserPage>
 
   Widget _buildStartPage() => BrowserStartPage(
     desktop: _desktop,
-    searchProgress: _desktop ? null : _startSearchProgress,
+    searchProgress: _desktop ? null : _searchMotion,
+    pullProgress: _desktop || _reduceMotion ? null : _startPageDrag,
     bookmarks: ref.watch(webBookmarkProvider),
     history: ref.watch(webHistoryProvider),
     pages: _availablePages
@@ -1538,7 +1547,8 @@ class _BrowserPageState extends ConsumerState<_BrowserPage>
             fit: StackFit.expand,
             children: [
               Scaffold(
-                resizeToAvoidBottomInset: true,
+                // 地址编辑器独立避让键盘，后方的起始页和原生网页保持原有尺寸。
+                resizeToAvoidBottomInset: _desktop || !_addressEditing,
                 appBar: _desktop
                     ? BrowserDesktopToolbar(
                         returnLabel: widget.entry.returnLabel(context.l10n),
@@ -1576,7 +1586,9 @@ class _BrowserPageState extends ConsumerState<_BrowserPage>
                         onMenuSelected: _handleMenuAction,
                       )
                     : PreferredSize(
-                        preferredSize: const Size.fromHeight(66),
+                        preferredSize: const Size.fromHeight(
+                          browserMobileToolbarHeight,
+                        ),
                         child: GestureDetector(
                           key: const ValueKey('browser-minimize-drag-area'),
                           behavior: HitTestBehavior.opaque,
@@ -1587,19 +1599,31 @@ class _BrowserPageState extends ConsumerState<_BrowserPage>
                           child: FadeTransition(
                             opacity: _overviewChromeOpacity,
                             child: SizedBox(
-                              height: 66 + MediaQuery.paddingOf(context).top,
-                              child: Offstage(
-                                offstage: _addressEditing,
-                                child: BrowserToolbar(
-                                  title: _currentTitle,
-                                  url: _currentUrl,
-                                  startPage: _showStart,
-                                  onAddressTap: _beginAddressEditing,
-                                  onMinimize: _minimizing ? null : _minimize,
-                                  onReload: _reloadOrStop,
-                                  onHistory: () => _showLibrary(history: true),
-                                  loading: _isLoading,
-                                  progress: _progress,
+                              height:
+                                  browserMobileToolbarHeight +
+                                  MediaQuery.paddingOf(context).top,
+                              child: IgnorePointer(
+                                ignoring: _addressEditing,
+                                child: ExcludeFocus(
+                                  excluding: _addressEditing,
+                                  child: ExcludeSemantics(
+                                    excluding: _addressEditing,
+                                    child: BrowserToolbar(
+                                      searchReveal: _searchMotion,
+                                      title: _currentTitle,
+                                      url: _currentUrl,
+                                      startPage: _showStart,
+                                      onAddressTap: _beginAddressEditing,
+                                      onMinimize: _minimizing
+                                          ? null
+                                          : _minimize,
+                                      onReload: _reloadOrStop,
+                                      onHistory: () =>
+                                          _showLibrary(history: true),
+                                      loading: _isLoading,
+                                      progress: _progress,
+                                    ),
+                                  ),
                                 ),
                               ),
                             ),
@@ -1608,37 +1632,39 @@ class _BrowserPageState extends ConsumerState<_BrowserPage>
                       ),
                 bottomNavigationBar: _desktop
                     ? null
-                    : BrowserAnimatedSize(
-                        child: _addressEditing
-                            ? const SizedBox.shrink()
-                            : GestureDetector(
-                                key: const ValueKey('browser-tab-swipe-area'),
-                                behavior: HitTestBehavior.opaque,
-                                dragStartBehavior: DragStartBehavior.down,
-                                onHorizontalDragStart: _startTabDrag,
-                                onHorizontalDragUpdate: _updateTabDrag,
-                                onHorizontalDragEnd: _endTabDrag,
-                                onHorizontalDragCancel: () =>
-                                    _settleTabDrag(commit: false),
-                                onVerticalDragStart: _startOverviewDrag,
-                                onVerticalDragUpdate: _updateOverviewDrag,
-                                onVerticalDragEnd: _endOverviewDrag,
-                                onVerticalDragCancel: _cancelOverviewDrag,
-                                child: FadeTransition(
-                                  opacity: _overviewChromeOpacity,
-                                  child: BrowserBottomToolbar(
-                                    startPage: _showStart,
-                                    canGoBack: _backAvailable,
-                                    canGoForward: _forwardAvailable,
-                                    tabCount: _availablePages.length,
-                                    onBack: _handleBackNavigation,
-                                    onForward: _forward,
-                                    onHome: _goHome,
-                                    onTabs: _showOverview,
-                                    onMenu: _showMenu,
-                                  ),
-                                ),
-                              ),
+                    : _addressEditing
+                    ? const SafeArea(
+                        top: false,
+                        maintainBottomViewPadding: true,
+                        child: SizedBox(height: BrowserBottomToolbar.height),
+                      )
+                    : GestureDetector(
+                        key: const ValueKey('browser-tab-swipe-area'),
+                        behavior: HitTestBehavior.opaque,
+                        dragStartBehavior: DragStartBehavior.down,
+                        onHorizontalDragStart: _startTabDrag,
+                        onHorizontalDragUpdate: _updateTabDrag,
+                        onHorizontalDragEnd: _endTabDrag,
+                        onHorizontalDragCancel: () =>
+                            _settleTabDrag(commit: false),
+                        onVerticalDragStart: _startOverviewDrag,
+                        onVerticalDragUpdate: _updateOverviewDrag,
+                        onVerticalDragEnd: _endOverviewDrag,
+                        onVerticalDragCancel: _cancelOverviewDrag,
+                        child: FadeTransition(
+                          opacity: _overviewChromeOpacity,
+                          child: BrowserBottomToolbar(
+                            startPage: _showStart,
+                            canGoBack: _backAvailable,
+                            canGoForward: _forwardAvailable,
+                            tabCount: _availablePages.length,
+                            onBack: _handleBackNavigation,
+                            onForward: _forward,
+                            onHome: _goHome,
+                            onTabs: _showOverview,
+                            onMenu: _showMenu,
+                          ),
+                        ),
                       ),
                 body: Column(
                   children: [
@@ -1782,8 +1808,8 @@ class _BrowserPageState extends ConsumerState<_BrowserPage>
                 const Positioned.fill(child: ModalBarrier(dismissible: false)),
               if (!_desktop)
                 Positioned.fill(
-                  bottom: MediaQuery.viewInsetsOf(context).bottom,
                   child: BrowserMobileAddressEditor(
+                    reveal: _searchMotion,
                     active: _addressEditing,
                     expanded: _addressExpanded,
                     controller: _addressController,
@@ -2390,7 +2416,6 @@ class _BrowserPageState extends ConsumerState<_BrowserPage>
       return;
     }
     _activateAddressEditing();
-    if (_searchPulling) _settleSearchPull();
   }
 
   void _activateAddressEditing({bool suggest = true}) {
@@ -2406,7 +2431,23 @@ class _BrowserPageState extends ConsumerState<_BrowserPage>
       _addressEditing = true;
       _addressExpanded = false;
       _desktopSuggestions = suggest;
+      _searchPulling = false;
     });
+    if (!_desktop) {
+      final duration = _reduceMotion
+          ? Duration.zero
+          : Duration(milliseconds: (280 * (1 - _searchMotion.value)).round());
+      _startPageDrag.animateBack(
+        0,
+        duration: duration,
+        curve: Curves.easeOutCubic,
+      );
+      _searchMotion.animateTo(
+        1,
+        duration: duration,
+        curve: Curves.easeInOutSine,
+      );
+    }
     WidgetsBinding.instance.addPostFrameCallback((_) {
       if (mounted && _addressEditing) _addressFocus.requestFocus();
     });
@@ -2419,7 +2460,7 @@ class _BrowserPageState extends ConsumerState<_BrowserPage>
       _addressEditing = false;
       _addressExpanded = false;
     });
-    if (_searchPulling) _settleSearchPull();
+    if (!_desktop) _settleSearchPull();
   }
 
   void _toggleAddressExpanded() {
@@ -2439,7 +2480,7 @@ class _BrowserPageState extends ConsumerState<_BrowserPage>
   void _dismissAddressImmediately() {
     _searchMotion.stop();
     _searchMotion.value = 0;
-    _searchPull = 0;
+    _startPageDrag.value = 0;
     _searchPulling = false;
     _addressEditing = false;
     _addressExpanded = false;

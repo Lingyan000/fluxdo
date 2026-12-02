@@ -13,6 +13,7 @@ class BrowserMobileAddressEditor extends StatefulWidget {
   const BrowserMobileAddressEditor({
     super.key,
     required this.active,
+    required this.reveal,
     required this.expanded,
     required this.controller,
     required this.focus,
@@ -23,6 +24,7 @@ class BrowserMobileAddressEditor extends StatefulWidget {
   });
 
   final bool active, expanded;
+  final Animation<double> reveal;
   final TextEditingController controller;
   final FocusNode focus;
   final Widget suggestions;
@@ -36,13 +38,13 @@ class BrowserMobileAddressEditor extends StatefulWidget {
 
 class _BrowserMobileAddressEditorState extends State<BrowserMobileAddressEditor>
     with TickerProviderStateMixin {
-  late final _reveal = AnimationController(
-    vsync: this,
-    value: widget.active ? 1 : 0,
-  );
   late final _expansion = AnimationController(
     vsync: this,
     value: widget.expanded ? 1 : 0,
+  );
+  late final _panel = AnimationController(
+    vsync: this,
+    value: widget.active ? 1 : 0,
   );
 
   bool get _reduceMotion =>
@@ -53,20 +55,33 @@ class _BrowserMobileAddressEditorState extends State<BrowserMobileAddressEditor>
   void didUpdateWidget(BrowserMobileAddressEditor oldWidget) {
     super.didUpdateWidget(oldWidget);
     if (oldWidget.active != widget.active) {
-      _reveal.animateTo(
-        widget.active ? 1 : 0,
+      final target = widget.active ? 1.0 : 0.0;
+      _panel.animateTo(
+        target,
         duration: _reduceMotion
             ? Duration.zero
-            : const Duration(milliseconds: 160),
-        curve: Curves.easeOutCubic,
+            : Duration(
+                milliseconds:
+                    ((widget.active ? 300 : 155) *
+                            (target - _panel.value).abs())
+                        .round(),
+              ),
+        // 入场时让下缘逐步加速，给系统键盘同时缩小可用高度留出空间。
+        curve: widget.active ? Curves.easeInOutSine : Curves.easeInOut,
       );
     }
     if (oldWidget.expanded != widget.expanded) {
+      final target = widget.expanded ? 1.0 : 0.0;
       _expansion.animateTo(
-        widget.expanded ? 1 : 0,
+        target,
         duration: _reduceMotion
             ? Duration.zero
-            : const Duration(milliseconds: 220),
+            : Duration(
+                milliseconds:
+                    ((widget.expanded ? 265 : 225) *
+                            (target - _expansion.value).abs())
+                        .round(),
+              ),
         curve: Curves.easeInOutCubic,
       );
     }
@@ -74,7 +89,7 @@ class _BrowserMobileAddressEditorState extends State<BrowserMobileAddressEditor>
 
   @override
   void dispose() {
-    _reveal.dispose();
+    _panel.dispose();
     _expansion.dispose();
     super.dispose();
   }
@@ -83,280 +98,320 @@ class _BrowserMobileAddressEditorState extends State<BrowserMobileAddressEditor>
   Widget build(BuildContext context) {
     final theme = Theme.of(context);
     final l10n = context.l10n;
-    return AnimatedBuilder(
-      animation: Listenable.merge([_reveal, _expansion]),
-      builder: (context, _) {
-        final t = _expansion.value;
-        final multiline = widget.expanded || t > 0;
-        final compactVisibility = 1 - const Interval(0, .5).transform(t);
-        final actionsVisibility = const Interval(.65, 1).transform(t);
-        return Offstage(
-          offstage: !widget.active && _reveal.value == 0,
-          child: ExcludeFocus(
-            excluding: !widget.active,
-            child: TextFieldTapRegion(
-              child: IgnorePointer(
-                ignoring: !widget.active,
-                child: ExcludeSemantics(
-                  excluding: !widget.active,
-                  child: Material(
-                    type: MaterialType.transparency,
-                    child: Stack(
-                      children: [
-                        Positioned.fill(
-                          child: ModalBarrier(
-                            key: const ValueKey('browser-address-scrim'),
-                            color: theme.colorScheme.scrim.withValues(
-                              alpha: .16 * _reveal.value,
+    return Padding(
+      padding: EdgeInsets.only(bottom: MediaQuery.viewInsetsOf(context).bottom),
+      child: AnimatedBuilder(
+        animation: Listenable.merge([widget.reveal, _expansion, _panel]),
+        builder: (context, _) {
+          final reveal = widget.reveal.value;
+          final toolbarReveal = const Interval(
+            .12,
+            .72,
+            curve: Curves.easeOut,
+          ).transform(reveal);
+          final t = _expansion.value;
+          final resizing = widget.expanded || t > 0;
+          final compactVisibility =
+              1 - const Interval(0, .50, curve: Curves.easeInOut).transform(t);
+          final suggestionsReveal = _panel.value * compactVisibility;
+          final actionsVisibility = const Interval(
+            .55,
+            .95,
+            curve: Curves.easeInOut,
+          ).transform(t);
+          return Offstage(
+            offstage: !widget.active && reveal == 0,
+            child: ExcludeFocus(
+              excluding: !widget.active,
+              child: TextFieldTapRegion(
+                child: IgnorePointer(
+                  ignoring: !widget.active,
+                  child: ExcludeSemantics(
+                    excluding: !widget.active,
+                    child: Material(
+                      type: MaterialType.transparency,
+                      child: Stack(
+                        children: [
+                          // 系统状态栏和普通顶栏共用底色，遮罩只从页面内容开始。
+                          Positioned.fill(
+                            top:
+                                MediaQuery.paddingOf(context).top +
+                                browserMobileToolbarHeight,
+                            child: ModalBarrier(
+                              key: const ValueKey('browser-address-scrim'),
+                              color: theme.colorScheme.scrim.withValues(
+                                alpha: .16 * reveal,
+                              ),
+                              onDismiss: widget.onCancel,
+                              semanticsLabel: l10n.common_cancel,
                             ),
-                            onDismiss: widget.onCancel,
-                            semanticsLabel: l10n.common_cancel,
                           ),
-                        ),
-                        SafeArea(
-                          child: LayoutBuilder(
-                            builder: (context, bounds) {
-                              final width = bounds.maxWidth;
-                              final height = bounds.maxHeight;
-                              final contentWidth = math.min(
-                                width,
-                                browserAddressMaxWidth + 120,
-                              );
-                              final inset = (width - contentWidth) / 2;
-                              final fieldWidth = math.min(
-                                width - 96,
-                                browserAddressMaxWidth -
-                                    browserAddressGutter * 2,
-                              );
-                              final fieldLeft = width >= browserWideToolbarWidth
-                                  ? (width - fieldWidth) / 2
-                                  : 48.0;
-                              final compact = Rect.fromLTWH(
-                                fieldLeft,
-                                8,
-                                fieldWidth,
-                                48,
-                              );
-                              final expanded = Rect.fromLTRB(
-                                inset + 12,
-                                12,
-                                width - inset - 12,
-                                math.max(60, height - 12),
-                              );
-                              final fieldRect = Rect.lerp(
-                                compact,
-                                expanded,
-                                t,
-                              )!;
-                              final send = widget.controller.text.trim().isEmpty
-                                  ? null
-                                  : () =>
-                                        widget.onSubmit(widget.controller.text);
-                              return Stack(
-                                fit: StackFit.expand,
-                                children: [
-                                  if (compactVisibility > 0)
-                                    Positioned(
-                                      top: 66,
-                                      left:
-                                          (width -
-                                              math.min(
-                                                width,
-                                                browserAddressMaxWidth,
-                                              )) /
-                                          2,
-                                      right:
-                                          (width -
-                                              math.min(
-                                                width,
-                                                browserAddressMaxWidth,
-                                              )) /
-                                          2,
-                                      bottom: 12,
-                                      child: IgnorePointer(
-                                        ignoring: multiline,
-                                        child: ExcludeSemantics(
-                                          excluding: multiline,
-                                          child: Align(
-                                            alignment: Alignment.topCenter,
-                                            child: ClipRSuperellipse(
-                                              key: const ValueKey(
-                                                'browser-address-panel-clip',
-                                              ),
-                                              borderRadius: BorderRadius.only(
-                                                bottomLeft: context.shapes
-                                                    .radius(24),
-                                                bottomRight: context.shapes
-                                                    .radius(24),
-                                              ),
-                                              child: Align(
-                                                heightFactor:
-                                                    _reveal.value *
-                                                    compactVisibility,
-                                                alignment: Alignment.topCenter,
-                                                child: widget.suggestions,
+                          if (t > 0)
+                            Positioned(
+                              top: 0,
+                              left: 0,
+                              right: 0,
+                              height:
+                                  MediaQuery.paddingOf(context).top +
+                                  browserMobileToolbarHeight,
+                              child: IgnorePointer(
+                                child: ColoredBox(
+                                  color: theme.colorScheme.scrim.withValues(
+                                    alpha: .16 * reveal * t,
+                                  ),
+                                ),
+                              ),
+                            ),
+                          SafeArea(
+                            child: LayoutBuilder(
+                              builder: (context, bounds) {
+                                final width = bounds.maxWidth;
+                                final height = bounds.maxHeight;
+                                final contentWidth = math.min(
+                                  width,
+                                  browserAddressMaxWidth + 120,
+                                );
+                                final inset = (width - contentWidth) / 2;
+                                final fieldWidth = math.min(
+                                  width - 96,
+                                  browserAddressMaxWidth -
+                                      browserAddressGutter * 2,
+                                );
+                                final fieldLeft =
+                                    width >= browserWideToolbarWidth
+                                    ? (width - fieldWidth) / 2
+                                    : 48.0;
+                                final compact = Rect.fromLTWH(
+                                  fieldLeft,
+                                  8 + 5 * (1 - toolbarReveal),
+                                  fieldWidth,
+                                  48,
+                                );
+                                final expanded = Rect.fromLTRB(
+                                  inset + 12,
+                                  12,
+                                  width - inset - 12,
+                                  math.max(60, height - 12),
+                                );
+                                final fieldRect = Rect.lerp(
+                                  compact,
+                                  expanded,
+                                  t,
+                                )!;
+                                final send =
+                                    widget.controller.text.trim().isEmpty
+                                    ? null
+                                    : () => widget.onSubmit(
+                                        widget.controller.text,
+                                      );
+                                return Stack(
+                                  fit: StackFit.expand,
+                                  children: [
+                                    // 确认搜索时先布局列表，入场期间复用同一棵内容子树。
+                                    if ((widget.active || _panel.value > 0) &&
+                                        compactVisibility > 0)
+                                      Positioned(
+                                        top: browserMobileToolbarHeight,
+                                        left:
+                                            (width -
+                                                math.min(
+                                                  width,
+                                                  browserAddressMaxWidth,
+                                                )) /
+                                            2,
+                                        right:
+                                            (width -
+                                                math.min(
+                                                  width,
+                                                  browserAddressMaxWidth,
+                                                )) /
+                                            2,
+                                        bottom: 12,
+                                        child: IgnorePointer(
+                                          ignoring:
+                                              resizing ||
+                                              suggestionsReveal == 0,
+                                          child: ExcludeSemantics(
+                                            excluding:
+                                                resizing ||
+                                                suggestionsReveal == 0,
+                                            child: Align(
+                                              alignment: Alignment.topCenter,
+                                              child: ClipRSuperellipse(
+                                                key: const ValueKey(
+                                                  'browser-address-panel-clip',
+                                                ),
+                                                clipper: _HistoryPanelClip(
+                                                  suggestionsReveal,
+                                                  context.shapes.radius(24),
+                                                ),
+                                                child: RepaintBoundary(
+                                                  child: widget.suggestions,
+                                                ),
                                               ),
                                             ),
                                           ),
                                         ),
                                       ),
-                                    ),
-                                  if (compactVisibility > 0)
-                                    Positioned(
-                                      left: 0,
-                                      right: 0,
-                                      top: 0,
-                                      height: 66,
+                                    // 保持输入节点挂载，只改变它的约束。
+                                    Positioned.fromRect(
+                                      key: const ValueKey(
+                                        'browser-address-field',
+                                      ),
+                                      rect: fieldRect,
                                       child: Opacity(
-                                        opacity: compactVisibility,
-                                        child: ColoredBox(
-                                          color: theme.colorScheme.surface,
-                                        ),
-                                      ),
-                                    ),
-                                  // 保持输入节点挂载，只改变它的约束。
-                                  Positioned.fromRect(
-                                    key: const ValueKey(
-                                      'browser-address-field',
-                                    ),
-                                    rect: fieldRect,
-                                    child: ClipRSuperellipse(
-                                      borderRadius: context.shapes.borderRadius(
-                                        24 - 8 * t,
-                                      ),
-                                      child: InputFieldShell(
-                                        key: const ValueKey(
-                                          'browser-address-capsule',
-                                        ),
-                                        radius: 24 - 8 * t,
-                                        color: theme
-                                            .colorScheme
-                                            .surfaceContainerLow,
-                                        child: Column(
-                                          children: [
-                                            Expanded(
-                                              child: BrowserAddressInput(
-                                                controller: widget.controller,
-                                                focus: widget.focus,
-                                                expanded: multiline,
-                                                onSubmit: widget.onSubmit,
-                                                trailing: Padding(
-                                                  padding:
-                                                      const EdgeInsets.only(
-                                                        right: 4,
+                                        opacity: toolbarReveal,
+                                        child: ClipRSuperellipse(
+                                          borderRadius: context.shapes
+                                              .borderRadius(24 - 8 * t),
+                                          child: InputFieldShell(
+                                            key: const ValueKey(
+                                              'browser-address-capsule',
+                                            ),
+                                            radius: 24 - 8 * t,
+                                            color: theme
+                                                .colorScheme
+                                                .surfaceContainerLow,
+                                            child: Column(
+                                              children: [
+                                                Expanded(
+                                                  child: BrowserAddressInput(
+                                                    controller:
+                                                        widget.controller,
+                                                    focus: widget.focus,
+                                                    expansion: t,
+                                                    toolbarVisibility:
+                                                        compactVisibility,
+                                                    toolbarInteractive:
+                                                        !resizing,
+                                                    onSubmit: widget.onSubmit,
+                                                    trailing: Padding(
+                                                      padding:
+                                                          const EdgeInsets.only(
+                                                            right: 4,
+                                                          ),
+                                                      child: _editorSizeButton(
+                                                        context,
+                                                        expanded: false,
                                                       ),
-                                                  child: _editorSizeButton(
-                                                    context,
-                                                    expanded: false,
+                                                    ),
                                                   ),
                                                 ),
-                                              ),
-                                            ),
-                                            // 操作跟随输入框出现，隐藏时不能抢焦点或接收点击。
-                                            Offstage(
-                                              offstage: actionsVisibility == 0,
-                                              child: ClipRect(
-                                                child: Align(
-                                                  heightFactor:
-                                                      actionsVisibility,
-                                                  child: IgnorePointer(
-                                                    ignoring:
-                                                        !widget.expanded ||
-                                                        actionsVisibility == 0,
-                                                    child: ExcludeFocus(
-                                                      excluding:
-                                                          !widget.expanded ||
-                                                          actionsVisibility ==
-                                                              0,
-                                                      child: ExcludeSemantics(
-                                                        excluding:
+                                                // 操作跟随输入框出现，隐藏时不能抢焦点或接收点击。
+                                                Offstage(
+                                                  offstage:
+                                                      actionsVisibility == 0,
+                                                  child: ClipRect(
+                                                    child: Align(
+                                                      heightFactor:
+                                                          actionsVisibility,
+                                                      child: IgnorePointer(
+                                                        ignoring:
                                                             !widget.expanded ||
                                                             actionsVisibility ==
                                                                 0,
-                                                        child: Opacity(
-                                                          opacity:
-                                                              actionsVisibility,
-                                                          child: Padding(
-                                                            padding:
-                                                                const EdgeInsets.fromLTRB(
-                                                                  8,
+                                                        child: ExcludeFocus(
+                                                          excluding:
+                                                              !widget
+                                                                  .expanded ||
+                                                              actionsVisibility ==
                                                                   0,
-                                                                  8,
-                                                                  8,
-                                                                ),
-                                                            child:
-                                                                _expandedActions(
-                                                                  context,
-                                                                  send,
-                                                                ),
+                                                          child: ExcludeSemantics(
+                                                            excluding:
+                                                                !widget
+                                                                    .expanded ||
+                                                                actionsVisibility ==
+                                                                    0,
+                                                            child: Opacity(
+                                                              opacity:
+                                                                  actionsVisibility,
+                                                              child: Padding(
+                                                                padding:
+                                                                    const EdgeInsets.fromLTRB(
+                                                                      8,
+                                                                      0,
+                                                                      8,
+                                                                      8,
+                                                                    ),
+                                                                child:
+                                                                    _expandedActions(
+                                                                      context,
+                                                                      send,
+                                                                    ),
+                                                              ),
+                                                            ),
                                                           ),
                                                         ),
                                                       ),
                                                     ),
                                                   ),
                                                 ),
-                                              ),
-                                            ),
-                                          ],
-                                        ),
-                                      ),
-                                    ),
-                                  ),
-                                  if (compactVisibility > 0)
-                                    Positioned(
-                                      left: compact.left - 48,
-                                      right: width - compact.right - 48,
-                                      top: 8,
-                                      child: IgnorePointer(
-                                        ignoring: multiline,
-                                        child: ExcludeSemantics(
-                                          excluding: multiline,
-                                          child: Opacity(
-                                            opacity: compactVisibility,
-                                            child: TopBarIconScope(
-                                              child: Row(
-                                                children: [
-                                                  IconButton(
-                                                    key: const ValueKey(
-                                                      'browser-leading',
-                                                    ),
-                                                    tooltip: l10n.common_cancel,
-                                                    onPressed: widget.onCancel,
-                                                    icon: const Icon(
-                                                      Symbols
-                                                          .arrow_back_rounded,
-                                                    ),
-                                                  ),
-                                                  const Spacer(),
-                                                  IconButton(
-                                                    tooltip: l10n.webview_go,
-                                                    onPressed: send,
-                                                    icon: const Icon(
-                                                      Symbols
-                                                          .arrow_forward_rounded,
-                                                    ),
-                                                  ),
-                                                ],
-                                              ),
+                                              ],
                                             ),
                                           ),
                                         ),
                                       ),
                                     ),
-                                ],
-                              );
-                            },
+                                    if (compactVisibility > 0)
+                                      Positioned(
+                                        left: compact.left - 48,
+                                        right: width - compact.right - 48,
+                                        top: compact.top,
+                                        child: IgnorePointer(
+                                          ignoring: resizing,
+                                          child: ExcludeSemantics(
+                                            excluding: resizing,
+                                            child: Opacity(
+                                              opacity:
+                                                  compactVisibility *
+                                                  toolbarReveal,
+                                              child: TopBarIconScope(
+                                                child: Row(
+                                                  children: [
+                                                    IconButton(
+                                                      key: const ValueKey(
+                                                        'browser-leading',
+                                                      ),
+                                                      tooltip:
+                                                          l10n.common_cancel,
+                                                      onPressed:
+                                                          widget.onCancel,
+                                                      icon: const Icon(
+                                                        Symbols
+                                                            .arrow_back_rounded,
+                                                      ),
+                                                    ),
+                                                    const Spacer(),
+                                                    IconButton(
+                                                      tooltip: l10n.webview_go,
+                                                      onPressed: send,
+                                                      icon: const Icon(
+                                                        Symbols
+                                                            .arrow_forward_rounded,
+                                                      ),
+                                                    ),
+                                                  ],
+                                                ),
+                                              ),
+                                            ),
+                                          ),
+                                        ),
+                                      ),
+                                  ],
+                                );
+                              },
+                            ),
                           ),
-                        ),
-                      ],
+                        ],
+                      ),
                     ),
                   ),
                 ),
               ),
             ),
-          ),
-        );
-      },
+          );
+        },
+      ),
     );
   }
 
@@ -421,4 +476,26 @@ class _BrowserMobileAddressEditorState extends State<BrowserMobileAddressEditor>
       ),
     );
   }
+}
+
+/// 保留面板的最终布局尺寸，只在绘制和命中测试时揭开实际可见的一段。
+class _HistoryPanelClip extends CustomClipper<RSuperellipse> {
+  const _HistoryPanelClip(this.progress, this.radius);
+  final double progress;
+  final Radius radius;
+
+  @override
+  Rect getApproximateClipRect(Size size) =>
+      Rect.fromLTWH(0, 0, size.width, size.height * progress);
+
+  @override
+  RSuperellipse getClip(Size size) => RSuperellipse.fromRectAndCorners(
+    getApproximateClipRect(size),
+    bottomLeft: radius,
+    bottomRight: radius,
+  );
+
+  @override
+  bool shouldReclip(_HistoryPanelClip oldClipper) =>
+      oldClipper.progress != progress || oldClipper.radius != radius;
 }
