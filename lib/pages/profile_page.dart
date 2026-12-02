@@ -977,7 +977,7 @@ class _ProfilePageState extends ConsumerState<ProfilePage> {
             return _buildOptionTile(
               icon: Symbols.language_rounded,
               iconColor: context.appColors.blue,
-              title: context.l10n.webview_browser,
+              title: context.l10n.profile_myBrowser,
               subtitle: count > 0
                   ? context.l10n.webview_continueBrowsing
                   : null,

@@ -80,7 +80,7 @@
   "webview_openPages": "開啟的分頁",
   "webview_pageClosed": "已關閉分頁",
   "webview_closeAllConfirm": "確定要關閉所有瀏覽器分頁嗎？",
-  "webview_downloadEntry": "下載",
+  "webview_downloadEntry": "下載管理",
   "webview_downloadActiveCount": "{count} 項進行中",
   "webview_cannotOpenBrowser": "無法打開外部瀏覽器",
   "webview_goBack": "後退",

@@ -122,7 +122,7 @@
   "webview_openPages": "Open tabs",
   "webview_pageClosed": "Tab closed",
   "webview_closeAllConfirm": "Close all browser tabs?",
-  "webview_downloadEntry": "Downloads",
+  "webview_downloadEntry": "Download Manager",
   "webview_downloadActiveCount": "Downloading · {count}",
   "webview_cannotOpenBrowser": "Cannot open external browser",
   "webview_go": "Go",
