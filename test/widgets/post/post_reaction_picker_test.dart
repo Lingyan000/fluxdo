@@ -236,15 +236,24 @@ void main() {
   });
 
   testWidgets('从点赞按钮起手滚动，不误弹面板或点赞', (tester) async {
+    tester.view.gestureSettings = ui.GestureSettings(
+      physicalTouchSlop: 8 * tester.view.devicePixelRatio,
+    );
+    addTearDown(tester.view.resetGestureSettings);
     final harness = _ActionBarHarness();
     addTearDown(harness.dispose);
     await tester.pumpWidget(harness.build(scrollable: true));
 
-    await tester.timedDrag(
-      find.byKey(harness.likeButtonKey),
-      const Offset(0, -120),
-      const Duration(milliseconds: 200),
+    final finger = await tester.startGesture(
+      tester.getCenter(find.byKey(harness.likeButtonKey)),
     );
+    await finger.moveBy(const Offset(7, -7));
+    await tester.pump(kReactionPickerLongPressDuration);
+    await tester.pump();
+    expect(_reactionImage('heart'), findsNothing);
+    await finger.moveBy(const Offset(0, -20));
+    await finger.moveBy(const Offset(0, -100));
+    await finger.up();
     await tester.pumpAndSettle();
 
     final scrollable = tester.state<ScrollableState>(find.byType(Scrollable));

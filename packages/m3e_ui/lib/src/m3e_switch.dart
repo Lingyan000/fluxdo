@@ -120,6 +120,7 @@ class _M3eSwitchState extends State<M3eSwitch> with TickerProviderStateMixin {
     }
     final theme = Theme.of(context);
     final switchTheme = SwitchTheme.of(context);
+    final gestureSettings = MediaQuery.maybeGestureSettingsOf(context);
     final target =
         widget.materialTapTargetSize ??
         switchTheme.materialTapTargetSize ??
@@ -166,6 +167,7 @@ class _M3eSwitchState extends State<M3eSwitch> with TickerProviderStateMixin {
                       >(
                         () => TapGestureRecognizer(),
                         (recognizer) => recognizer
+                          ..gestureSettings = gestureSettings
                           ..onTapDown = (_) {
                             _pressTo(1);
                           }
@@ -180,6 +182,7 @@ class _M3eSwitchState extends State<M3eSwitch> with TickerProviderStateMixin {
                       >(
                         () => _SwitchDragRecognizer(),
                         (recognizer) => recognizer
+                          ..gestureSettings = gestureSettings
                           ..onStart = (_) {
                             _dragging = true;
                             _position.stop();

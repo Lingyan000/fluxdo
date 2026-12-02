@@ -185,6 +185,7 @@ class _M3eButtonGroupState<T> extends State<M3eButtonGroup<T>> {
         showSelectedIcon: false,
       );
     }
+    final gestureSettings = MediaQuery.maybeGestureSettingsOf(context);
     return _ConnectedRow(
       children: [
         for (var i = 0; i < widget.items.length; i++)
@@ -197,7 +198,11 @@ class _M3eButtonGroupState<T> extends State<M3eButtonGroup<T>> {
                   _ConnectedDragRecognizer:
                       GestureRecognizerFactoryWithHandlers<
                         _ConnectedDragRecognizer
-                      >(() => _ConnectedDragRecognizer(), (_) {}),
+                      >(
+                        _ConnectedDragRecognizer.new,
+                        (recognizer) =>
+                            recognizer.gestureSettings = gestureSettings,
+                      ),
               },
               // 形变属于单个按钮，组容器和相邻按钮保持静止。
               child: _trackItem(

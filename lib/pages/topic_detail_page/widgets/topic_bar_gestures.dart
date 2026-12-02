@@ -558,6 +558,8 @@ class _TopicBarGesturesState extends ConsumerState<TopicBarGestures>
     );
     if (!enabled) return surface;
 
+    // 手写识别器须沿用设备阈值，否则小幅拖动会先被外层分页或返回接管。
+    final gestureSettings = mq.gestureSettings;
     return Listener(
       onPointerCancel: (_) {
         if (_tracker != null) _removeScrubOverlay();
@@ -570,6 +572,7 @@ class _TopicBarGesturesState extends ConsumerState<TopicBarGestures>
               GestureRecognizerFactoryWithHandlers<LongPressGestureRecognizer>(
                 () => LongPressGestureRecognizer(duration: _longPressTimeout),
                 (instance) {
+                  instance.gestureSettings = gestureSettings;
                   instance.onLongPressStart = (d) =>
                       _handleLongPressStart(d, prefs);
                   instance.onLongPressMoveUpdate = (d) =>
@@ -587,6 +590,7 @@ class _TopicBarGesturesState extends ConsumerState<TopicBarGestures>
                   () =>
                       _EdgeGuardedHorizontalDragRecognizer(_isOutsideEdgeZones),
                   (instance) {
+                    instance.gestureSettings = gestureSettings;
                     instance.dragStartBehavior = DragStartBehavior.down;
                     instance.onStart = (d) =>
                         _startScrub(d.globalPosition, Axis.horizontal);
@@ -601,6 +605,7 @@ class _TopicBarGesturesState extends ConsumerState<TopicBarGestures>
               GestureRecognizerFactoryWithHandlers<
                 VerticalDragGestureRecognizer
               >(() => VerticalDragGestureRecognizer(), (instance) {
+                instance.gestureSettings = gestureSettings;
                 instance.onDown = (d) => _verticalDown = d.globalPosition;
                 instance.onStart = (d) => _handleSwipeStart(d, prefs);
                 instance.onUpdate = (d) => _scrubAxis == Axis.vertical

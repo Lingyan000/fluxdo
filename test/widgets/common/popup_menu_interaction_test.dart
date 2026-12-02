@@ -1,3 +1,5 @@
+import 'dart:ui' show GestureSettings;
+
 import 'package:common_ui/common_ui.dart';
 import 'package:flutter/gestures.dart';
 import 'package:material_ui/material_ui.dart';
@@ -174,6 +176,10 @@ void main() {
   });
 
   testWidgets('菜单内部长列表仍能滚动，不触发划选；入口上的快速滚动不打开菜单', (tester) async {
+    tester.view.gestureSettings = GestureSettings(
+      physicalTouchSlop: 8 * tester.view.devicePixelRatio,
+    );
+    addTearDown(tester.view.resetGestureSettings);
     var calls = 0;
     final pageScroll = ScrollController();
     addTearDown(pageScroll.dispose);
@@ -194,8 +200,12 @@ void main() {
     final gesture = await tester.startGesture(
       tester.getCenter(find.text('Open')),
     );
-    await gesture.moveBy(const Offset(0, -30));
-    await tester.pump(const Duration(milliseconds: 16));
+    // 斜移已超过点击容差，纵向列表还在等起手。
+    await gesture.moveBy(const Offset(7, -7));
+    await tester.pump(kPressTimeout);
+    await tester.pump();
+    expect(find.text('One'), findsNothing);
+    await gesture.moveBy(const Offset(0, -23));
     await gesture.moveBy(const Offset(0, -100));
     await gesture.up();
     await tester.pumpAndSettle();

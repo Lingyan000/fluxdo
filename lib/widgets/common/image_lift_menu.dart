@@ -80,6 +80,7 @@ class ImageLiftSource extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
+    final gestureSettings = MediaQuery.maybeGestureSettingsOf(context);
     return Semantics(
       onLongPress: () => onShowMenu(context, const ImageMenuPress.longPress()),
       child: RawGestureDetector(
@@ -91,20 +92,22 @@ class ImageLiftSource extends StatelessWidget {
                   duration: const Duration(milliseconds: 350),
                   debugOwner: this,
                 ),
-                (recognizer) => recognizer.onLongPressStart = (event) =>
-                    onShowMenu(
-                      context,
-                      ImageMenuPress.longPress(event.globalPosition),
-                    ),
+                (recognizer) => recognizer
+                  ..gestureSettings = gestureSettings
+                  ..onLongPressStart = (event) => onShowMenu(
+                    context,
+                    ImageMenuPress.longPress(event.globalPosition),
+                  ),
               ),
           TapGestureRecognizer:
               GestureRecognizerFactoryWithHandlers<TapGestureRecognizer>(
                 TapGestureRecognizer.new,
-                (recognizer) => recognizer.onSecondaryTapUp = (event) =>
-                    onShowMenu(
-                      context,
-                      ImageMenuPress.secondaryTap(event.globalPosition),
-                    ),
+                (recognizer) => recognizer
+                  ..gestureSettings = gestureSettings
+                  ..onSecondaryTapUp = (event) => onShowMenu(
+                    context,
+                    ImageMenuPress.secondaryTap(event.globalPosition),
+                  ),
               ),
         },
         child: ValueListenableBuilder<BuildContext?>(

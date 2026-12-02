@@ -1894,6 +1894,7 @@ class _SwipeDismissiblePopupMenuButtonState<T>
             GestureRecognizerFactoryWithHandlers<_MenuAnchorRecognizer>(
               () => _MenuAnchorRecognizer(debugOwner: this),
               (recognizer) => recognizer
+                ..gestureSettings = MediaQuery.maybeGestureSettingsOf(context)
                 ..canOpen = (() => mounted && widget.enabled && !_active)
                 ..delay = Scrollable.maybeOf(context) == null
                     ? Duration.zero
