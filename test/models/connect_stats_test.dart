@@ -29,4 +29,32 @@ void main() {
       expect(stats.timePeriod, 100);
     });
   });
+
+  group('ConnectStats cache serialization', () {
+    test('toCacheJson 与 fromCacheJson 完整往返', () {
+      const original = ConnectStats(
+        daysVisited: 85,
+        topicsRepliedTo: 12,
+        topicsViewed: 340,
+        postsRead: 12500,
+        likesGiven: 66,
+        likesReceived: 99,
+        likesReceivedDays: 28,
+        likesReceivedUsers: 45,
+        timePeriod: 100,
+      );
+
+      final restored = ConnectStats.fromCacheJson(original.toCacheJson());
+
+      expect(restored.daysVisited, 85);
+      expect(restored.topicsRepliedTo, 12);
+      expect(restored.topicsViewed, 340);
+      expect(restored.postsRead, 12500);
+      expect(restored.likesGiven, 66);
+      expect(restored.likesReceived, 99);
+      expect(restored.likesReceivedDays, 28);
+      expect(restored.likesReceivedUsers, 45);
+      expect(restored.timePeriod, 100);
+    });
+  });
 }

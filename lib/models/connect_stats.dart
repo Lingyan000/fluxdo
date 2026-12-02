@@ -24,6 +24,32 @@ class ConnectStats {
     this.timePeriod = 100,
   });
 
+  Map<String, dynamic> toCacheJson() => {
+    'daysVisited': daysVisited,
+    'topicsRepliedTo': topicsRepliedTo,
+    'topicsViewed': topicsViewed,
+    'postsRead': postsRead,
+    'likesGiven': likesGiven,
+    'likesReceived': likesReceived,
+    'likesReceivedDays': likesReceivedDays,
+    'likesReceivedUsers': likesReceivedUsers,
+    'timePeriod': timePeriod,
+  };
+
+  factory ConnectStats.fromCacheJson(Map<String, dynamic> json) {
+    return ConnectStats(
+      daysVisited: (json['daysVisited'] as num?)?.toInt() ?? 0,
+      topicsRepliedTo: (json['topicsRepliedTo'] as num?)?.toInt() ?? 0,
+      topicsViewed: (json['topicsViewed'] as num?)?.toInt() ?? 0,
+      postsRead: (json['postsRead'] as num?)?.toInt() ?? 0,
+      likesGiven: (json['likesGiven'] as num?)?.toInt() ?? 0,
+      likesReceived: (json['likesReceived'] as num?)?.toInt() ?? 0,
+      likesReceivedDays: (json['likesReceivedDays'] as num?)?.toInt() ?? 0,
+      likesReceivedUsers: (json['likesReceivedUsers'] as num?)?.toInt() ?? 0,
+      timePeriod: (json['timePeriod'] as num?)?.toInt() ?? 100,
+    );
+  }
+
   /// 从 connect.linux.do HTML 解析
   /// 与 trust_level_requirements_page 使用完全相同的 CSS --val 解析方式
   factory ConnectStats.fromHtml(String htmlContent) {

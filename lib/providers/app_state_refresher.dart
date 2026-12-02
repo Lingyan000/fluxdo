@@ -16,6 +16,7 @@ import 'message_bus/session_channel_providers.dart';
 import 'message_bus/topic_tracking_providers.dart';
 import 'ldc_providers.dart';
 import 'cdk_providers.dart';
+import 'directory_providers.dart';
 import '../modules/metaverse/plugin/providers/metaverse_plugin_providers.dart';
 
 class AppStateRefresher {
@@ -50,6 +51,7 @@ class AppStateRefresher {
   static Future<void> resetForLogout(ProviderContainer container) async {
     container.read(currentUserProvider.notifier).clearCache();
     container.read(userSummaryProvider.notifier).clearCache();
+    container.read(connectStatsProvider.notifier).clearCache();
     container.read(bookmarkNameSuggestionsProvider.notifier).clearCache();
     container.read(bookmarkSyncControllerProvider.notifier).reset();
     // 登出时 invalidate 所有（不会发请求，因为数据被清空了）
@@ -129,5 +131,6 @@ class AppStateRefresher {
     (c) => c.invalidate(messageBusInitProvider),
     (c) => c.invalidate(ldcUserInfoProvider),
     (c) => c.invalidate(cdkUserInfoProvider),
+    (c) => c.invalidate(connectStatsProvider),
   ];
 }

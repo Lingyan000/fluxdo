@@ -54,6 +54,9 @@ import '../providers/ldc_providers.dart';
 import '../widgets/ldc_balance_card.dart';
 import '../providers/cdk_providers.dart';
 import '../widgets/cdk_balance_card.dart';
+import '../models/profile_stats_config.dart';
+import '../providers/directory_providers.dart';
+import '../providers/profile_stats_provider.dart';
 import '../widgets/profile_stats_card.dart';
 import '../widgets/common/spotlight_overlay.dart';
 import 'profile_stats_edit_page.dart';
@@ -85,10 +88,10 @@ class _ProfilePageState extends ConsumerState<ProfilePage> {
   bool _ldcProcessing = false;
   bool _cdkProcessing = false;
 
-  // 余额卡片(CDK/LDC)是否已可渲染:仅在本页首次成为活跃 tab 后置 true。
-  // 避免 IndexedStack 冷启动预构建本页时,balance card 的 watch 就触发
-  // cdk/ldc user-info 请求(撞上 cdk 子域冷启动的 CF 挑战窗口)。
-  bool _balanceEverActive = false;
+  // 子域卡片（CDK/LDC 余额、connect.linux.do 统计）是否已允许请求:
+  // 仅在本页首次成为活跃 tab 后置 true，避免 IndexedStack 冷启动预构建本页时
+  // 提前触发子域请求（撞上冷启动 CF 挑战窗口 / SSO 限流）。
+  bool _everActive = false;
 
   // 统计卡片引导
   static const String _guideKey = 'profile_stats_card_guide_shown';
@@ -101,8 +104,8 @@ class _ProfilePageState extends ConsumerState<ProfilePage> {
     _scrollController = ScrollController();
     _scrollController.addListener(_onScroll);
     _rightScrollController = ScrollController();
-    // 启动即为活跃 tab(如默认进入本页)时允许立即渲染;否则等首次切入。
-    _balanceEverActive = widget.isActive;
+    // 启动即为活跃 tab(如默认进入本页)时允许立即请求;否则等首次切入。
+    _everActive = widget.isActive;
   }
 
   @override
@@ -110,9 +113,9 @@ class _ProfilePageState extends ConsumerState<ProfilePage> {
     super.didUpdateWidget(oldWidget);
     // tab 切换时 isActive 变化
     if (widget.isActive && !oldWidget.isActive) {
-      // 首次切入本页才渲染余额卡片(触发 cdk/ldc 请求),避免冷启动预构建即请求。
+      // 首次切入本页才触发余额与 connect 统计请求,避免冷启动预构建即请求。
       // didUpdateWidget 后 framework 会自动 rebuild,无需 setState。
-      _balanceEverActive = true;
+      _everActive = true;
       if (!_guideShown) {
         WidgetsBinding.instance.addPostFrameCallback((_) {
           if (mounted) _tryShowStatsGuide();
@@ -130,14 +133,18 @@ class _ProfilePageState extends ConsumerState<ProfilePage> {
     if (!mounted) return;
     if (showAppBarIndicator) setState(() => _isRefreshing = true);
     try {
-      // LDC/CDK provider 现在只 watch currentUser.username，
+      // LDC/CDK 与 connectStats 现在都只 watch currentUser.username，
       // refreshSilently 不会再连带触发它们 rebuild，需要显式刷新
       final prefs = ref.read(sharedPreferencesProvider);
       final ldcEnabled = prefs.getBool(LdcUserInfoNotifier.enabledKey) ?? false;
       final cdkEnabled = prefs.getBool(CdkUserInfoNotifier.enabledKey) ?? false;
+      final useConnectStats =
+          ref.read(profileStatsConfigProvider).dataSource ==
+          StatsDataSource.connect;
       await Future.wait([
         ref.read(currentUserProvider.notifier).refreshSilently(force: true),
         ref.read(userSummaryProvider.notifier).refresh(),
+        if (useConnectStats) ref.read(connectStatsProvider.notifier).refresh(),
         if (ldcEnabled && !_ldcProcessing)
           ref.read(ldcUserInfoProvider.notifier).refresh(),
         if (cdkEnabled && !_cdkProcessing)
@@ -637,7 +644,7 @@ class _ProfilePageState extends ConsumerState<ProfilePage> {
   Widget _buildBalanceCards() {
     // 仅本页首次成为活跃 tab 后才渲染余额卡片;未激活时返回空,不建 Consumer、
     // 不 watch provider,从而不触发 cdk/ldc user-info 请求。
-    if (!_balanceEverActive) return const SizedBox.shrink();
+    if (!_everActive) return const SizedBox.shrink();
     return Consumer(
       builder: (context, ref, _) {
         final prefs = ref.watch(sharedPreferencesProvider);
@@ -703,6 +710,7 @@ class _ProfilePageState extends ConsumerState<ProfilePage> {
       children: [
         ProfileStatsCard(
           statsCardKey: _statsCardKey,
+          enableConnectFetch: _everActive,
           onEdit: () => Navigator.push(
             context,
             InteractionPageRoute(builder: (_) => const ProfileStatsEditPage()),
