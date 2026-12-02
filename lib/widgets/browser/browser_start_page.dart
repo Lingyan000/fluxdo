@@ -14,6 +14,7 @@ class BrowserStartPage extends StatelessWidget {
     super.key,
     this.desktop = false,
     this.searchProgress,
+    this.pullProgress,
     required this.bookmarks,
     required this.history,
     required this.pages,
@@ -27,7 +28,7 @@ class BrowserStartPage extends StatelessWidget {
     required this.onPullCancel,
   });
   final bool desktop;
-  final Animation<double>? searchProgress;
+  final Animation<double>? searchProgress, pullProgress;
   final List<WebBookmark> bookmarks;
   final List<WebHistoryItem> history;
   final List<BrowserTabSession> pages;
@@ -68,9 +69,19 @@ class BrowserStartPage extends StatelessWidget {
         ),
       ],
     );
-    final search = SizedBox(
-      height: 56,
-      child: BrowserStartSearch(onTap: onSearch),
+    final search = AnimatedBuilder(
+      animation: searchProgress ?? kAlwaysDismissedAnimation,
+      builder: (_, child) => Opacity(
+        opacity:
+            1 -
+            const Interval(
+              0,
+              .7,
+              curve: Curves.easeInOut,
+            ).transform(searchProgress?.value ?? 0),
+        child: child,
+      ),
+      child: SizedBox(height: 56, child: BrowserStartSearch(onTap: onSearch)),
     );
     final favorites = Column(
       crossAxisAlignment: CrossAxisAlignment.stretch,
@@ -267,14 +278,14 @@ class BrowserStartPage extends StatelessWidget {
                   onPointerCancel: (_) => onPullCancel(),
                   onPointerPanZoomEnd: (_) => onPullEnd(),
                   child: AnimatedBuilder(
-                    animation: searchProgress ?? kAlwaysDismissedAnimation,
+                    animation: pullProgress ?? kAlwaysDismissedAnimation,
                     child: content,
                     builder: (_, child) {
-                      final t = searchProgress?.value ?? 0;
                       return Transform.translate(
                         key: const ValueKey('browser-start-pull-content'),
-                        offset: Offset(0, 48 * t),
-                        child: Opacity(opacity: 1 - .65 * t, child: child),
+                        // 只有手指实际下拉才移动首页；点按搜索时内容留在原位。
+                        offset: Offset(0, 40 * (pullProgress?.value ?? 0)),
+                        child: child,
                       );
                     },
                   ),

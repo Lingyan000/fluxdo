@@ -16,6 +16,7 @@ import 'package:flutter_test/flutter_test.dart';
 import 'package:fluxdo/l10n/s.dart';
 import 'package:fluxdo/pages/webview_page.dart';
 import 'package:fluxdo/providers/theme_provider.dart';
+import 'package:fluxdo/providers/web_history_provider.dart';
 import 'package:fluxdo/services/browser_navigation.dart';
 import 'package:fluxdo/services/browser_safe_area.dart';
 import 'package:fluxdo/services/browser_tabs.dart';
@@ -63,6 +64,7 @@ class _Harness {
     bool withToast = false,
     bool desktop = false,
     Brightness brightness = Brightness.light,
+    List<Map<String, String>>? history,
   }) async {
     PlatformUtils.debugDesktopOverride = desktop;
     navigator = withToast ? navigatorKey : GlobalKey<NavigatorState>();
@@ -77,13 +79,16 @@ class _Harness {
           'createdAt': '2026-11-08T10:00:00',
         },
       ]),
-      'web_history_items': jsonEncode([
-        {
-          'url': 'https://dart.dev/',
-          'title': 'Dart 语言指南',
-          'visitedAt': '2026-11-08T09:00:00',
-        },
-      ]),
+      'web_history_items': jsonEncode(
+        history ??
+            [
+              {
+                'url': 'https://dart.dev/',
+                'title': 'Dart 语言指南',
+                'visitedAt': '2026-11-08T09:00:00',
+              },
+            ],
+      ),
     });
     preferences = await SharedPreferences.getInstance();
     InAppWebViewPlatform.instance = platform;
@@ -471,10 +476,20 @@ void main() {
     expect(_address, findsNothing);
     expect(tester.getRect(origin), initial);
     final committed = await drag(100);
-    expect(_address, findsNothing);
+    expect(_address, findsOneWidget);
+    expect(tester.widget<TextField>(_address).focusNode!.hasFocus, isFalse);
+    final scrim = find.byKey(const ValueKey('browser-address-scrim'));
+    final previewAlpha = tester.widget<ModalBarrier>(scrim).color!.a;
+    expect(previewAlpha, greaterThan(0));
+    final previewField = tester.getRect(_address);
     expect(tester.testTextInput.isVisible, isFalse);
     await committed.up();
     await tester.pump();
+    expect(
+      tester.widget<ModalBarrier>(scrim).color!.a,
+      closeTo(previewAlpha, .001),
+    );
+    expect(tester.getRect(_address), previewField);
     // 输入连接随松手接入，不等待首页归位动画。
     await tester.pump();
     expect(tester.testTextInput.isVisible, isTrue);
@@ -482,6 +497,13 @@ void main() {
     expect(tester.getRect(origin), initial);
     expect(tester.widget<TextField>(_address).focusNode!.hasFocus, isTrue);
     expect(tester.testTextInput.isVisible, isTrue);
+    final config = tester.testTextInput.setClientArgs!;
+    expect(config['inputType']['name'], 'TextInputType.webSearch');
+    expect(config['enableSuggestions'], isTrue);
+    expect(config['enableIMEPersonalizedLearning'], isFalse);
+    expect(config['obscureText'], isFalse);
+    expect(config['autocorrect'], isFalse);
+    expect(config['inputAction'], 'TextInputAction.go');
     double caretY() {
       final render = tester
           .state<EditableTextState>(find.byType(EditableText))
@@ -508,6 +530,134 @@ void main() {
     expect(tester.getRect(origin), initial);
     expect(h.tabs.tabs, isEmpty);
     expect(h.platform.mounts, 0);
+    await h.dispose(tester);
+  });
+
+  testWidgets('点击起始页搜索时立即聚焦，顶栏和建议连续展开，状态栏与顶栏同色', (tester) async {
+    for (final brightness in Brightness.values) {
+      final h = _Harness();
+      await h.mount(tester, startPage: true, brightness: brightness);
+      tester.view.padding = const FakeViewPadding(top: 32);
+      tester.view.viewPadding = const FakeViewPadding(top: 32);
+      await tester.pumpAndSettle();
+      final search = find.byKey(const ValueKey('browser-start-search'));
+      final rest = tester.getRect(search);
+      await tester.tap(search);
+      await tester.pump();
+      await tester.pump();
+      expect(tester.testTextInput.isVisible, isTrue);
+      final scrim = find.byKey(const ValueKey('browser-address-scrim'));
+      final suggestions = find.byKey(
+        const ValueKey('browser-address-panel-clip'),
+      );
+      expect(tester.widget<ModalBarrier>(scrim).color!.a, 0);
+      final clip = tester.renderObject<RenderClipRSuperellipse>(suggestions);
+      double visibleHeight() =>
+          clip.describeApproximatePaintClip(clip.child!)!.height;
+      expect(visibleHeight(), 0);
+      final contentSize = clip.size;
+      await tester.pump(const Duration(milliseconds: 40));
+      final earlyAlpha = tester.widget<ModalBarrier>(scrim).color!.a;
+      expect(earlyAlpha, greaterThan(0));
+      expect(tester.getRect(search), rest);
+      final partialHeight = visibleHeight();
+      expect(partialHeight, greaterThan(0));
+      await tester.pump(const Duration(milliseconds: 80));
+      expect(visibleHeight(), greaterThan(partialHeight));
+      await tester.pumpAndSettle();
+      expect(visibleHeight(), contentSize.height);
+      expect(clip.size, contentSize);
+      expect(
+        tester.widget<ModalBarrier>(scrim).color!.a,
+        greaterThan(earlyAlpha),
+      );
+      expect(
+        tester.getTopLeft(scrim).dy,
+        tester.getBottomLeft(find.byType(BrowserToolbar)).dy,
+      );
+      final bars = tester
+          .widget<AnnotatedRegion<SystemUiOverlayStyle>>(
+            find.descendant(
+              of: find.byType(BrowserToolbar),
+              matching: find.byType(AnnotatedRegion<SystemUiOverlayStyle>),
+            ),
+          )
+          .value;
+      expect(
+        bars.statusBarIconBrightness,
+        brightness == Brightness.light ? Brightness.dark : Brightness.light,
+      );
+      expect(bars.systemStatusBarContrastEnforced, isFalse);
+      await h.dispose(tester);
+    }
+  });
+
+  testWidgets('满额历史在键盘入场时只构建一次，仍能滚动和搜索旧记录', (tester) async {
+    final h = _Harness();
+    await h.mount(
+      tester,
+      startPage: true,
+      history: [
+        for (var i = 0; i < maxWebHistoryItems; i++)
+          {
+            'url': 'https://example.com/article/$i',
+            'title': '历史网页 $i',
+            'visitedAt': '2026-11-08T09:00:00',
+          },
+      ],
+    );
+    final panel = find.byKey(const ValueKey('browser-address-panel'));
+    var builds = 0;
+    final previous = debugOnRebuildDirtyWidget;
+    debugOnRebuildDirtyWidget = (element, builtOnce) {
+      previous?.call(element, builtOnce);
+      if (element.widget.key == const ValueKey('browser-address-panel')) {
+        builds++;
+      }
+    };
+    try {
+      await tester.tap(find.byKey(const ValueKey('browser-start-search')));
+      await tester.pump();
+      final clip = tester.renderObject<RenderClipRSuperellipse>(
+        find.byKey(const ValueKey('browser-address-panel-clip')),
+      );
+      var previousHeight = 0.0;
+      for (var frame = 1; frame <= 15; frame++) {
+        tester.view.viewInsets = FakeViewPadding(bottom: 288 * frame / 15);
+        await tester.pump(const Duration(milliseconds: 16));
+        final height = clip.describeApproximatePaintClip(clip.child!)!.height;
+        expect(
+          height,
+          greaterThanOrEqualTo(previousHeight - 1),
+          reason: '历史面板不应在键盘入场时先铺满再被顶回去',
+        );
+        previousHeight = height;
+      }
+      await tester.pumpAndSettle();
+    } finally {
+      debugOnRebuildDirtyWidget = previous;
+    }
+    expect(builds, 1, reason: '键盘动画只需调整可用高度，不改变历史数据');
+    final scrollable = find
+        .descendant(of: panel, matching: find.byType(Scrollable))
+        .first;
+    expect(
+      tester.state<ScrollableState>(scrollable).position.maxScrollExtent,
+      greaterThan(0),
+    );
+    final last = find.descendant(of: panel, matching: find.text('历史网页 7'));
+    await tester.scrollUntilVisible(last, 120, scrollable: scrollable);
+    await tester.ensureVisible(last);
+    expect(last.hitTestable(), findsOneWidget);
+    await tester.enterText(_address, '历史网页 ${maxWebHistoryItems - 1}');
+    await tester.pumpAndSettle();
+    expect(
+      find.descendant(
+        of: panel,
+        matching: find.text('example.com/article/${maxWebHistoryItems - 1}'),
+      ),
+      findsOneWidget,
+    );
     await h.dispose(tester);
   });
 
@@ -597,7 +747,27 @@ void main() {
     );
     expect(tester.testTextInput.isVisible, isTrue);
     await tester.tap(find.byKey(const ValueKey('browser-collapse-address')));
+    await tester.pump();
+    Rect caret() => MatrixUtils.transformRect(
+      editable.renderEditable.getTransformTo(null),
+      editable.renderEditable.getLocalRectForCaret(controller.selection.extent),
+    );
+    await tester.pump(const Duration(milliseconds: 211));
+    final nearEnd = caret();
+    final nearRect = tester.getRect(_address);
+    await tester.pump(const Duration(milliseconds: 16));
+    final atRest = caret();
+    // 最后两帧允许光标跟着仍在收缩的视口移动，额外位移至多一个物理像素。
+    final remaining = (nearRect.bottom - tester.getRect(_address).bottom).abs();
+    final pixel = 1 / tester.view.devicePixelRatio;
+    expect(
+      (nearEnd.center - atRest.center).distance,
+      lessThanOrEqualTo(remaining + pixel),
+    );
+    expect(tester.getRect(_address).inflate(1).contains(atRest.center), isTrue);
+    expect(atRest.center.dy, closeTo(tester.getCenter(_address).dy, 3));
     await tester.pumpAndSettle();
+    expect(caret(), atRest);
     expect(controller.value, before);
     expect(tester.getRect(_address), compact);
     expect(tester.widget<TextField>(_address).focusNode!.hasFocus, isTrue);
@@ -633,13 +803,26 @@ void main() {
     final token = h.callbacks.keepAlive;
     await tester.tap(_display);
     await tester.pumpAndSettle();
-    await tester.enterText(_address, '待提交的内容');
+    final longUrl =
+        'https://example.com/${List.filled(12, 'section').join('/')}';
+    await tester.enterText(_address, longUrl);
     await tester.tap(find.byKey(const ValueKey('browser-expand-address')));
     await tester.pumpAndSettle();
     await h.navigator.currentState!.maybePop();
     await tester.pumpAndSettle();
-    expect(tester.widget<TextField>(_address).controller!.text, '待提交的内容');
-    expect(tester.widget<TextField>(_address).expands, isFalse);
+    expect(tester.widget<TextField>(_address).controller!.text, longUrl);
+    expect(tester.getSize(_address).height, 48);
+    final render = tester
+        .state<EditableTextState>(find.byType(EditableText))
+        .renderEditable;
+    expect(render.maxLines, 1);
+    final caret = render.getLocalRectForCaret(
+      TextPosition(offset: longUrl.length),
+    );
+    expect(
+      (Offset.zero & render.size).inflate(1).contains(caret.center),
+      isTrue,
+    );
     expect(tester.widget<TextField>(_address).focusNode!.hasFocus, isTrue);
     await tester.tap(find.byKey(const ValueKey('browser-expand-address')));
     await tester.pumpAndSettle();
@@ -980,9 +1163,16 @@ void main() {
     final h = _Harness();
     await h.mount(tester);
     final token = h.callbacks.keepAlive;
+    final native = find.byKey(h.nativeBoundary);
+    final readingRect = tester.getRect(native);
     await tester.sendKeyDownEvent(LogicalKeyboardKey.controlLeft);
     await tester.sendKeyEvent(LogicalKeyboardKey.keyL);
     await tester.sendKeyUpEvent(LogicalKeyboardKey.controlLeft);
+    for (var frame = 1; frame <= 10; frame++) {
+      tester.view.viewInsets = FakeViewPadding(bottom: frame * 26.0);
+      await tester.pump(const Duration(milliseconds: 16));
+      expect(tester.getRect(native), readingRect);
+    }
     await tester.pumpAndSettle();
     final input = tester.widget<TextField>(_address);
     expect(input.focusNode!.hasFocus, isTrue);
@@ -2042,7 +2232,27 @@ void main() {
     for (final brightness in [Brightness.light, Brightness.dark]) {
       final h = _Harness();
       h.platform.controller.title = '让浏览更轻松';
-      await h.mount(tester, brightness: brightness);
+      await h.mount(
+        tester,
+        brightness: brightness,
+        history: [
+          for (final title in [
+            'Dart 语言指南',
+            'Flutter 布局',
+            '输入法与键盘',
+            '手势识别',
+            '主题与配色',
+            '导航与路由',
+            '无障碍设置',
+            '网页收藏',
+          ])
+            {
+              'url': 'https://example.com/docs/${Uri.encodeComponent(title)}',
+              'title': title,
+              'visitedAt': '2026-11-08T09:00:00',
+            },
+        ],
+      );
       await h.capture(tester, '${brightness.name}-page');
       await h.prepareSnapshot(tester);
       final pages = find.byKey(const ValueKey('browser-tabs-button'));
@@ -2074,8 +2284,31 @@ void main() {
       await tester.pumpAndSettle();
       await tester.tap(find.text('新建页面'));
       await tester.pumpAndSettle();
+      tester.view.padding = const FakeViewPadding(top: 32);
+      tester.view.viewPadding = const FakeViewPadding(top: 32);
+      await tester.pumpAndSettle();
       await h.capture(tester, '${brightness.name}-start');
       final search = find.byKey(const ValueKey('browser-start-search'));
+      if (brightness == Brightness.light) {
+        await h.capture(tester, 'search-tap-00');
+        await tester.tap(search);
+        await tester.pump();
+        for (var step = 1; step <= 9; step++) {
+          tester.view.viewInsets = FakeViewPadding(
+            bottom: (step * 36.0).clamp(0, 288).toDouble(),
+          );
+          await tester.pump(const Duration(milliseconds: 30));
+          await h.capture(
+            tester,
+            'search-tap-${step.toString().padLeft(2, '0')}',
+          );
+        }
+        await tester.pumpAndSettle();
+        await h.capture(tester, 'search-tap-10');
+        await h.navigator.currentState!.maybePop();
+        tester.view.viewInsets = const FakeViewPadding();
+        await tester.pumpAndSettle();
+      }
       final finger = await tester.startGesture(
         tester.getCenter(search) + const Offset(0, 76),
       );
@@ -2152,6 +2385,9 @@ void main() {
         }
       }
       await tester.pumpAndSettle();
+      if (brightness == Brightness.light) {
+        await h.capture(tester, 'editor-collapse-rest');
+      }
       tester.view.viewInsets = const FakeViewPadding();
       await tester.testTextInput.receiveAction(TextInputAction.go);
       await tester.pumpAndSettle();
