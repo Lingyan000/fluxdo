@@ -111,9 +111,13 @@ class OcrResult {
   /// 按段落规则与中英自动间距拼合后的可读纯文本。
   String get plainText => PictureTextLayout.fromOcr(this).fullText;
 
-  /// 按指定排版模式拼合后的纯文本。
-  String formatText(OcrTextLayoutMode mode) =>
-      PictureTextLayout.fromOcr(this).formatText(mode);
+  /// 按指定排版模式与标点规范拼合后的纯文本。
+  String formatText(
+    OcrTextLayoutMode mode, {
+    OcrPunctuationMode punctuation = OcrPunctuationMode.original,
+  }) => PictureTextLayout.fromOcr(
+    this,
+  ).formatText(mode, punctuation: punctuation);
 
   OcrResult copyWith({List<List<int>>? paragraphGroups}) => OcrResult(
     imageWidth: imageWidth,
@@ -447,6 +451,59 @@ class LocalOcrService {
     } finally {
       gate.complete();
     }
+  }
+
+  /// 对已完成的 [OcrResult] 独立运行 line2para 视觉段落归并并写入缓存：
+  /// 供首次拉取模型期间与 OCR 并行下载、就绪后无感升级段落布局使用，不阻塞首屏识字。
+  Future<OcrResult> applyParagraphModel(
+    Uint8List pngBytes,
+    OcrResult ocr, {
+    required String paragraphModelPath,
+    bool useSystemEngine = false,
+    CancelToken? cancelToken,
+    Future<OcrRgbaImage?> Function()? loadRgba,
+  }) async {
+    if (cancelToken?.isCancelled ?? false) throw cancelToken!.cancelError!;
+    if (ocr.paragraphGroups != null || ocr.lines.length < 2) return ocr;
+
+    final fingerprint = pngBytes.isNotEmpty ? _fingerprint(pngBytes) : null;
+    final enginePrefix = useSystemEngine ? 'vision' : 'litert';
+    final cacheKey = fingerprint != null
+        ? '$enginePrefix:l2p:$fingerprint'
+        : null;
+    if (cacheKey != null) {
+      final cached = _cache.remove(cacheKey);
+      if (cached != null && cached.paragraphGroups != null) {
+        _cache[cacheKey] = cached;
+        return cached;
+      }
+    }
+
+    OcrRgbaImage? predecodedRgba;
+    if (loadRgba != null) {
+      try {
+        predecodedRgba = await loadRgba();
+      } catch (_) {
+        predecodedRgba = null;
+      }
+      if (cancelToken?.isCancelled ?? false) throw cancelToken!.cancelError!;
+    }
+
+    final groups = await _groupParagraphsInWorker(
+      pngBytes: pngBytes,
+      predecodedRgba: predecodedRgba,
+      lines: ocr.lines,
+      paragraphModelPath: paragraphModelPath,
+      cancelToken: cancelToken,
+    );
+    if (cancelToken?.isCancelled ?? false) throw cancelToken!.cancelError!;
+    if (groups == null || groups.isEmpty) return ocr;
+
+    final upgraded = ocr.copyWith(paragraphGroups: groups);
+    if (cacheKey != null) {
+      _rememberResult(cacheKey, upgraded);
+    }
+    return upgraded;
   }
 
   Future<List<List<int>>?> _groupParagraphsInWorker({

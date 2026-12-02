@@ -249,4 +249,132 @@ void main() {
     expect(store.invalidated, isTrue);
     expect(tester.takeException(), isNull);
   });
+
+  testWidgets('全文识字支持标点全半角即时切换，且后台模型拉取不阻塞首屏出字', (tester) async {
+    final paragraphGate = Completer<String?>();
+    final store = _DelayedParagraphStore(paragraphGate);
+    final service = _UpgradingOcrService();
+    SharedPreferences.setMockInitialValues({});
+    final prefs = await SharedPreferences.getInstance();
+
+    await tester.pumpWidget(
+      ProviderScope(
+        overrides: [
+          sharedPreferencesProvider.overrideWithValue(prefs),
+          ocrModelStoreProvider.overrideWithValue(store),
+          localOcrServiceProvider.overrideWithValue(service),
+        ],
+        child: TranslationProvider(
+          child: MaterialApp(
+            navigatorKey: navigatorKey,
+            home: Scaffold(
+              body: ImageTextSheet(
+                loadImage: (_) async => Uint8List.fromList([1, 2, 3]),
+              ),
+            ),
+          ),
+        ),
+      ),
+    );
+
+    // 即使 paragraphGate 尚未完成，识字也必须立即开始并完成展示（不阻塞等待）。
+    await tester.pump();
+    service.result.complete(
+      const OcrResult(
+        imageWidth: 300,
+        imageHeight: 200,
+        lines: [
+          OcrTextLine(
+            text: '你好，世界！',
+            bounds: Rect.fromLTWH(20, 20, 200, 24),
+            charBounds: [],
+            rowIndex: 0,
+          ),
+          OcrTextLine(
+            text: '第二行，继续。',
+            bounds: Rect.fromLTWH(20, 90, 200, 24),
+            charBounds: [],
+            rowIndex: 1,
+          ),
+        ],
+      ),
+    );
+    await tester.pumpAndSettle();
+
+    expect(find.text('你好，世界！\n第二行，继续。'), findsOneWidget);
+
+    // 后台模型拉取完成后，自动无感应用段落归并结果。
+    paragraphGate.complete('/tmp/line2para.onnx');
+    await tester.pumpAndSettle();
+    expect(service.appliedParagraphModel, isTrue);
+    expect(find.text('你好，世界！第二行，继续。'), findsOneWidget);
+
+    // 换行与标点两个轻量下拉菜单独立呈现，点击后按选定项即时重排。
+    expect(find.text('换行'), findsOneWidget);
+    expect(find.text('智能分段'), findsOneWidget);
+    expect(find.text('标点'), findsOneWidget);
+    expect(find.text('原样'), findsOneWidget);
+
+    await tester.tap(find.text('智能分段'));
+    await tester.pumpAndSettle();
+    await tester.tap(find.text('保留换行'));
+    await tester.pumpAndSettle();
+    expect(find.text('你好，世界！\n第二行，继续。'), findsOneWidget);
+
+    await tester.tap(find.text('保留换行'));
+    await tester.pumpAndSettle();
+    await tester.tap(find.text('智能分段'));
+    await tester.pumpAndSettle();
+    expect(find.text('你好，世界！第二行，继续。'), findsOneWidget);
+
+    await tester.tap(find.text('原样'));
+    await tester.pumpAndSettle();
+    await tester.tap(find.text('半角'));
+    await tester.pumpAndSettle();
+    expect(find.text('你好,世界!第二行,继续.'), findsOneWidget);
+
+    await tester.tap(find.text('半角'));
+    await tester.pumpAndSettle();
+    await tester.tap(find.text('全角'));
+    await tester.pumpAndSettle();
+    expect(find.text('你好，世界！第二行，继续。'), findsOneWidget);
+
+    await tester.tap(find.text('全角'));
+    await tester.pumpAndSettle();
+    await tester.tap(find.text('原样'));
+    await tester.pumpAndSettle();
+    expect(find.text('你好，世界！第二行，继续。'), findsOneWidget);
+    expect(tester.takeException(), isNull);
+  });
+}
+
+class _DelayedParagraphStore extends _ModelStore {
+  _DelayedParagraphStore(this.gate) {
+    ready = true;
+  }
+  final Completer<String?> gate;
+
+  @override
+  Future<String?> ensureParagraphModel({Duration? waitTimeout}) => gate.future;
+}
+
+class _UpgradingOcrService extends _OcrService {
+  bool appliedParagraphModel = false;
+
+  @override
+  Future<OcrResult> applyParagraphModel(
+    Uint8List pngBytes,
+    OcrResult ocr, {
+    required String paragraphModelPath,
+    bool useSystemEngine = false,
+    CancelToken? cancelToken,
+    Future<OcrRgbaImage?> Function()? loadRgba,
+  }) async {
+    appliedParagraphModel = true;
+    return ocr.copyWith(
+      paragraphGroups: const [
+        [0, 1],
+      ],
+    );
+  }
 }

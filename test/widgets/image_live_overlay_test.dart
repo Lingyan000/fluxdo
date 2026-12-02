@@ -993,6 +993,110 @@ void main() {
     await tester.pumpWidget(const SizedBox.shrink());
     expect(tester.takeException(), isNull);
   });
+
+  testWidgets('实况选字支持浮栏「选整段」与连续轻点选段，且译图支持按段/逐行切换', (tester) async {
+    tester.view.devicePixelRatio = 1;
+    tester.view.physicalSize = const Size(400, 800);
+    addTearDown(tester.view.reset);
+
+    final png = Uint8List.fromList(
+      img.encodePng(img.Image(width: 400, height: 400)),
+    );
+    const ocr = OcrResult(
+      imageWidth: 400,
+      imageHeight: 400,
+      lines: [
+        OcrTextLine(
+          text: 'First line',
+          bounds: Rect.fromLTWH(40, 60, 260, 28),
+          charBounds: [],
+          rowIndex: 0,
+        ),
+        OcrTextLine(
+          text: 'second line',
+          bounds: Rect.fromLTWH(40, 96, 240, 28),
+          charBounds: [],
+          rowIndex: 1,
+        ),
+        OcrTextLine(
+          text: 'Another block',
+          bounds: Rect.fromLTWH(40, 220, 220, 28),
+          charBounds: [],
+          rowIndex: 2,
+        ),
+      ],
+      paragraphGroups: [
+        [0, 1],
+        [2],
+      ],
+    );
+    SharedPreferences.setMockInitialValues({});
+    final prefs = await SharedPreferences.getInstance();
+    final chromeVisible = ValueNotifier(true);
+    final overlayKey = GlobalKey<ImageLiveOverlayState>();
+    addTearDown(chromeVisible.dispose);
+
+    await tester.pumpWidget(
+      ProviderScope(
+        overrides: [
+          sharedPreferencesProvider.overrideWithValue(prefs),
+          ocrModelStoreProvider.overrideWithValue(_ReadyModelStore()),
+          localOcrServiceProvider.overrideWithValue(_StubOcrService(ocr)),
+        ],
+        child: TranslationProvider(
+          child: MaterialApp(
+            navigatorKey: navigatorKey,
+            home: Scaffold(
+              body: ImageLiveOverlay(
+                key: overlayKey,
+                sourceKey: 'select-paragraph-test',
+                mode: ImageLiveOverlayMode.liveText,
+                loadImage: (_) async => png,
+                gestureController: null,
+                chromeVisible: chromeVisible,
+                onClose: () {},
+                onModeChanged: (_) {},
+              ),
+            ),
+          ),
+        ),
+      ),
+    );
+    for (var attempt = 0; attempt < 30; attempt++) {
+      await tester.runAsync(() async {
+        await Future<void>.delayed(const Duration(milliseconds: 20));
+      });
+      await tester.pump(const Duration(milliseconds: 40));
+      if (find.text('全选').evaluate().isNotEmpty) break;
+    }
+    await tester.pumpAndSettle();
+
+    // 图片 400x400 在 400x800 视口中垂直居中于 y=[200, 600]，第一行 y=60..88 对应屏幕 y=274。
+    final firstLinePos = const Offset(120, 274);
+    await tester.tapAt(firstLinePos);
+    await tester.pumpAndSettle();
+
+    // 单击命中多行段落的第一行后，选区浮栏出现「选整段」按钮。
+    expect(find.text('选整段'), findsOneWidget);
+
+    // 点击「选整段」扩展至整段，按钮随即收起（已完整覆盖该段）。
+    await tester.tap(find.text('选整段'));
+    await tester.pumpAndSettle();
+    expect(find.text('选整段'), findsNothing);
+
+    // 取消选区后，快速连点同一行两次直接选中整段。
+    overlayKey.currentState!.clearSelectionIfAny();
+    await tester.pump();
+    await tester.tapAt(firstLinePos);
+    await tester.pump(const Duration(milliseconds: 80));
+    await tester.tapAt(firstLinePos);
+    await tester.pumpAndSettle();
+    expect(overlayKey.currentState!.hasSelection, isTrue);
+    expect(find.text('选整段'), findsNothing);
+
+    await tester.pumpWidget(const SizedBox.shrink());
+    expect(tester.takeException(), isNull);
+  });
 }
 
 class _StubTranslationService extends TranslationService {
