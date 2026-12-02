@@ -18,6 +18,18 @@ enum OcrTextLayoutMode {
   singleParagraph,
 }
 
+/// OCR 文本标点规范化模式（0ms 本地即时转换）。
+enum OcrPunctuationMode {
+  /// 保持原样。
+  original,
+
+  /// 转为半角标点（适合代码、终端与英文混排）。
+  halfWidth,
+
+  /// 转为全角中文标点（适合中文正文排版，自动保留小数点、时间与网址）。
+  fullWidth,
+}
+
 /// 智能排版归并后的逻辑段落（由一个或多个视觉连续行组成）。
 class OcrParagraph {
   const OcrParagraph({
@@ -216,17 +228,172 @@ class PictureTextLayout {
 
   String get fullText => isEmpty ? '' : extractText(0, glyphs.length - 1);
 
-  /// 按指定 [OcrTextLayoutMode] 输出完整文本（0ms 即时重排，无需重新识字）。
-  String formatText(OcrTextLayoutMode mode) {
+  /// 按指定 [OcrTextLayoutMode] 与 [OcrPunctuationMode] 输出完整文本（0ms 即时重排，无需重新识字）。
+  String formatText(
+    OcrTextLayoutMode mode, {
+    OcrPunctuationMode punctuation = OcrPunctuationMode.original,
+  }) {
     if (isEmpty) return '';
-    switch (mode) {
-      case OcrTextLayoutMode.smartParagraph:
-        return fullText;
-      case OcrTextLayoutMode.preserveLines:
-        return _formatPreserveLines();
-      case OcrTextLayoutMode.singleParagraph:
-        return _formatSingleParagraph();
+    final formatted = switch (mode) {
+      OcrTextLayoutMode.smartParagraph => fullText,
+      OcrTextLayoutMode.preserveLines => _formatPreserveLines(),
+      OcrTextLayoutMode.singleParagraph => _formatSingleParagraph(),
+    };
+    return transformPunctuation(formatted, punctuation);
+  }
+
+  /// 按指定模式转换标点全角/半角（0ms 本地即时处理）。
+  static String transformPunctuation(String text, OcrPunctuationMode mode) {
+    if (text.isEmpty || mode == OcrPunctuationMode.original) return text;
+    if (mode == OcrPunctuationMode.halfWidth) {
+      return _toHalfWidthPunctuation(text);
     }
+    return _toFullWidthPunctuation(text);
+  }
+
+  static String _toHalfWidthPunctuation(String text) {
+    final out = StringBuffer();
+    var i = 0;
+    while (i < text.length) {
+      final ch = text[i];
+      if (ch == '…') {
+        // 连续两个中文省略号（……）统一转为一个英文省略号（...）。
+        if (i + 1 < text.length && text[i + 1] == '…') {
+          out.write('...');
+          i += 2;
+        } else {
+          out.write('...');
+          i++;
+        }
+        continue;
+      }
+      final mapped = switch (ch) {
+        '，' || '、' => ',',
+        '。' => '.',
+        '；' => ';',
+        '：' => ':',
+        '？' => '?',
+        '！' => '!',
+        '（' => '(',
+        '）' => ')',
+        '【' || '［' => '[',
+        '】' || '］' => ']',
+        '｛' => '{',
+        '｝' => '}',
+        '《' => '<',
+        '》' => '>',
+        '“' || '”' || '「' || '」' => '"',
+        '‘' || '’' || '『' || '』' => "'",
+        '～' => '~',
+        '—' || '－' => '-',
+        '　' => ' ',
+        _ => null,
+      };
+      if (mapped != null) {
+        out.write(mapped);
+        i++;
+        continue;
+      }
+      final u = ch.codeUnitAt(0);
+      // 其余全角 ASCII 标点符号（排除全角数字与字母）转为半角。
+      if (u >= 0xFF01 &&
+          u <= 0xFF5E &&
+          !(u >= 0xFF10 && u <= 0xFF19) &&
+          !(u >= 0xFF21 && u <= 0xFF3A) &&
+          !(u >= 0xFF41 && u <= 0xFF5A)) {
+        out.writeCharCode(u - 0xFEE0);
+      } else {
+        out.write(ch);
+      }
+      i++;
+    }
+    return out.toString();
+  }
+
+  static String _toFullWidthPunctuation(String text) {
+    final out = StringBuffer();
+    var openDouble = true;
+    var openSingle = true;
+    var i = 0;
+    while (i < text.length) {
+      final ch = text[i];
+      if (ch == '.' &&
+          i + 2 < text.length &&
+          text[i + 1] == '.' &&
+          text[i + 2] == '.') {
+        out.write('……');
+        i += 3;
+        continue;
+      }
+      if (ch == '.') {
+        final prev = i > 0 ? text.codeUnitAt(i - 1) : null;
+        final next = i + 1 < text.length ? text.codeUnitAt(i + 1) : null;
+        // 保留小数点、版本号、域名与文件扩展名（如 3.14、v1.2、linux.do、main.dart）。
+        if (prev != null &&
+            next != null &&
+            _isAsciiWord(prev) &&
+            _isAsciiWord(next)) {
+          out.write('.');
+        } else {
+          out.write('。');
+        }
+        i++;
+        continue;
+      }
+      if (ch == ':') {
+        final prev = i > 0 ? text.codeUnitAt(i - 1) : null;
+        final next = i + 1 < text.length ? text.codeUnitAt(i + 1) : null;
+        final isTime =
+            prev != null &&
+            next != null &&
+            prev >= 0x30 &&
+            prev <= 0x39 &&
+            next >= 0x30 &&
+            next <= 0x39;
+        final isUrlScheme =
+            i + 2 < text.length && text[i + 1] == '/' && text[i + 2] == '/';
+        out.write(isTime || isUrlScheme ? ':' : '：');
+        i++;
+        continue;
+      }
+      if (ch == '"') {
+        out.write(openDouble ? '“' : '”');
+        openDouble = !openDouble;
+        i++;
+        continue;
+      }
+      if (ch == "'") {
+        final prev = i > 0 ? text.codeUnitAt(i - 1) : null;
+        final next = i + 1 < text.length ? text.codeUnitAt(i + 1) : null;
+        // 保留英文缩写撇号（如 don't / it's）。
+        if (prev != null &&
+            next != null &&
+            _isAsciiAlpha(prev) &&
+            _isAsciiAlpha(next)) {
+          out.write("'");
+        } else {
+          out.write(openSingle ? '‘' : '’');
+          openSingle = !openSingle;
+        }
+        i++;
+        continue;
+      }
+      final mapped = switch (ch) {
+        ',' => '，',
+        ';' => '；',
+        '?' => '？',
+        '!' => '！',
+        '(' => '（',
+        ')' => '）',
+        '[' => '【',
+        ']' => '】',
+        '~' => '～',
+        _ => null,
+      };
+      out.write(mapped ?? ch);
+      i++;
+    }
+    return out.toString();
   }
 
   String _formatPreserveLines() {
@@ -334,6 +501,9 @@ class PictureTextLayout {
   }
 
   /// 推断一组连续行的水平对齐方式（左对齐 / 居中 / 右对齐）。
+  ///
+  /// 多行段落通过忽略近似满宽的参考行、只依据较短行的边缘落点判定对齐，
+  /// 并专门规避「仅首行缩进的常规左对齐段落」被误判为右对齐。
   static TextAlign detectParagraphAlignment(
     List<OcrTextLine> lines, {
     required double regionLeft,
@@ -348,7 +518,8 @@ class PictureTextLayout {
       if (regionW > b.width + avgH * 2.5) {
         final leftMargin = b.left - regionLeft;
         final rightMargin = regionRight - b.right;
-        if ((leftMargin - rightMargin).abs() <= math.max(avgH * 0.9, regionW * 0.08) &&
+        if ((leftMargin - rightMargin).abs() <=
+                math.max(avgH * 0.9, regionW * 0.08) &&
             leftMargin > avgH * 1.2) {
           return TextAlign.center;
         }
@@ -359,35 +530,74 @@ class PictureTextLayout {
       return TextAlign.left;
     }
 
-    var leftSpread = 0.0;
-    var centerSpread = 0.0;
-    var rightSpread = 0.0;
-    final refLeft = lines.first.bounds.left;
-    final refCenter = lines.first.bounds.center.dx;
-    final refRight = lines.first.bounds.right;
-    // 若首行有明显中文缩进，左对齐离散度以第 2..N 行为准。
-    final hasFirstIndent =
-        lines.length >= 2 &&
-        (lines[0].bounds.left - lines[1].bounds.left) > avgH * 1.0 &&
-        (lines[0].bounds.left - lines[1].bounds.left) <= avgH * 3.4;
-    if (hasFirstIndent) return TextAlign.left;
-
+    var boxLeft = lines.first.bounds.left;
+    var boxRight = lines.first.bounds.right;
     for (var i = 1; i < lines.length; i++) {
-      leftSpread = math.max(leftSpread, (lines[i].bounds.left - refLeft).abs());
-      centerSpread = math.max(
-        centerSpread,
-        (lines[i].bounds.center.dx - refCenter).abs(),
-      );
-      rightSpread = math.max(
-        rightSpread,
-        (lines[i].bounds.right - refRight).abs(),
-      );
+      boxLeft = math.min(boxLeft, lines[i].bounds.left);
+      boxRight = math.max(boxRight, lines[i].bounds.right);
     }
-    if (leftSpread <= avgH * 0.85) return TextAlign.left;
-    if (centerSpread <= avgH * 0.85 && centerSpread < leftSpread * 0.65) {
+    final boxWidth = boxRight - boxLeft;
+    final boxCenter = (boxLeft + boxRight) / 2;
+    final tol = math.max(avgH * 0.65, 2.0);
+
+    // 1. 仅首行缩进（首行明显右移且次行紧贴段左缘）一律视为标准左对齐。
+    final firstIndent = lines[0].bounds.left - boxLeft;
+    if (firstIndent > avgH * 0.9 &&
+        firstIndent <= avgH * 4.0 &&
+        (lines[1].bounds.left - boxLeft).abs() <= tol * 1.3) {
+      return TextAlign.left;
+    }
+
+    // 2. 忽略近似满宽的行（满宽行同时贴近左/中/右，不能区分对齐方式），仅用较短行作为判据。
+    final evidence = <OcrTextLine>[
+      for (final line in lines)
+        if (boxWidth - line.bounds.width > tol * 2.0) line,
+    ];
+    if (evidence.isEmpty) {
+      // 全部等宽行时，退化为检测整段在区域内的相对位置。
+      final regionW = regionRight - regionLeft;
+      if (regionW > boxWidth + avgH * 2.5) {
+        final leftMargin = boxLeft - regionLeft;
+        final rightMargin = regionRight - boxRight;
+        if ((leftMargin - rightMargin).abs() <=
+                math.max(avgH * 0.9, regionW * 0.08) &&
+            leftMargin > avgH * 1.2) {
+          return TextAlign.center;
+        }
+        if (leftMargin > avgH * 2.5 && rightMargin <= avgH * 0.9) {
+          return TextAlign.right;
+        }
+      }
+      return TextAlign.left;
+    }
+
+    // 3. 若唯一较短行是首行且右缘贴齐段右缘，属于首行缩进（非右对齐）。
+    if (evidence.length == 1 &&
+        identical(evidence.first, lines.first) &&
+        lines.first.bounds.left > boxLeft + tol &&
+        (lines.first.bounds.right - boxRight).abs() <= tol * 1.6) {
+      return TextAlign.left;
+    }
+
+    var leftMaxErr = 0.0;
+    var centerMaxErr = 0.0;
+    var rightMaxErr = 0.0;
+    for (final line in evidence) {
+      leftMaxErr = math.max(leftMaxErr, (line.bounds.left - boxLeft).abs());
+      centerMaxErr = math.max(
+        centerMaxErr,
+        (line.bounds.center.dx - boxCenter).abs(),
+      );
+      rightMaxErr = math.max(rightMaxErr, (line.bounds.right - boxRight).abs());
+    }
+    final alignLimit = math.max(avgH * 0.85, tol * 1.5);
+    if (leftMaxErr <= alignLimit) return TextAlign.left;
+    if (centerMaxErr <= alignLimit &&
+        centerMaxErr < leftMaxErr * 0.7 &&
+        centerMaxErr < rightMaxErr * 0.7) {
       return TextAlign.center;
     }
-    if (rightSpread <= avgH * 0.85 && rightSpread < leftSpread * 0.65) {
+    if (rightMaxErr <= alignLimit && rightMaxErr < leftMaxErr * 0.7) {
       return TextAlign.right;
     }
     return TextAlign.left;
@@ -489,6 +699,58 @@ class PictureTextLayout {
       end++;
     }
     return (start: start, end: end);
+  }
+
+  /// 返回包含 [glyphIndex] 的逻辑段落（由 line2para 或本地几何排版归并得到）。
+  OcrParagraph? paragraphOf(int glyphIndex) {
+    if (glyphs.isEmpty || paragraphs.isEmpty) return null;
+    final clamped = glyphIndex.clamp(0, glyphs.length - 1);
+    final lineIdx = glyphs[clamped].lineIndex;
+    for (final para in paragraphs) {
+      if (para.lineIndices.isNotEmpty &&
+          lineIdx >= para.lineIndices.first &&
+          lineIdx <= para.lineIndices.last) {
+        return para;
+      }
+    }
+    return null;
+  }
+
+  /// 返回 [glyphIndex] 所属整个逻辑段落的字符闭区间 `(start, end)`。
+  ({int start, int end}) paragraphRangeOf(int glyphIndex) {
+    final para = paragraphOf(glyphIndex);
+    if (para == null || para.lineIndices.isEmpty) {
+      return lineRangeOf(glyphIndex);
+    }
+    final firstLine = para.lineIndices.first;
+    final lastLine = para.lineIndices.last;
+    var start = glyphIndex.clamp(0, glyphs.length - 1);
+    while (start > 0 && glyphs[start - 1].lineIndex >= firstLine) {
+      start--;
+    }
+    var end = glyphIndex.clamp(0, glyphs.length - 1);
+    while (end + 1 < glyphs.length && glyphs[end + 1].lineIndex <= lastLine) {
+      end++;
+    }
+    return (start: start, end: end);
+  }
+
+  /// 若当前选区 [selection] 尚未覆盖其所触及段落的完整起止范围，返回扩展后的整段闭区间；
+  /// 已对齐完整段落边界时返回 null。
+  ({int start, int end})? expandableParagraphRange(
+    ({int start, int end}) selection,
+  ) {
+    if (glyphs.isEmpty || paragraphs.isEmpty) return null;
+    final firstRange = paragraphRangeOf(selection.start);
+    final lastRange = paragraphRangeOf(selection.end);
+    final expanded = (
+      start: math.min(firstRange.start, lastRange.start),
+      end: math.max(firstRange.end, lastRange.end),
+    );
+    if (expanded.start < selection.start || expanded.end > selection.end) {
+      return expanded;
+    }
+    return null;
   }
 
   /// 计算闭区间 `[from, to]` 覆盖的逐行连续高亮矩形（原图坐标系）。
@@ -905,9 +1167,9 @@ class PictureTextLayout {
   }
 
   /// 基于 line2para 段落分组构建排版：
-  /// - 保留模型判定的段落归属与段内行序；
-  /// - 对段落块叠加递归 XY-Cut 分栏阅读顺序，避免双栏场景下按块中心 Y 误把短右栏排到长左栏前面；
-  /// - 复用英文软连字符修复、中英自动间距与对齐推断。
+  /// - 仅采信模型输出的段落归属（membership），段内行序与段间阅读顺序均由宿主按空间几何校准；
+  /// - 对段落块叠加递归 XY-Cut 分栏阅读顺序，并在横竖排混排叶区域按顶边交错排布；
+  /// - 复用英文软连字符修复、中英自动间距与防首行缩进误判的对齐推断。
   static PictureTextLayout? _buildFromParagraphGroups(
     OcrResult ocr,
     List<List<int>> rawGroups,
@@ -917,16 +1179,22 @@ class PictureTextLayout {
     final groups = <_ParagraphGroup>[];
 
     void addGroup(List<int> rawIndices) {
-      final lines = <OcrTextLine>[];
-      final dirs = <OcrTextDirection>[];
+      final rawItems = <_LayoutItem>[];
       for (final idx in rawIndices) {
         if (idx < 0 || idx >= total || !seen.add(idx)) continue;
         final line = ocr.lines[idx];
         if (line.text.trim().isEmpty) continue;
-        lines.add(line);
-        dirs.add(detectLineDirection(line));
+        rawItems.add(
+          _LayoutItem(line: line, direction: detectLineDirection(line)),
+        );
       }
-      if (lines.isEmpty) return;
+      if (rawItems.isEmpty) return;
+      // 宿主按空间几何重排段内行序（横排按视觉行从上到下、从左到右；竖排按列从右到左、从上到下）。
+      final orderedItems = rawItems.length > 1
+          ? _orderLeafRegion(rawItems)
+          : rawItems;
+      final lines = [for (final item in orderedItems) item.line];
+      final dirs = [for (final item in orderedItems) item.direction];
       var bounds = lines.first.bounds;
       var verticalCount = 0;
       for (var i = 0; i < lines.length; i++) {
@@ -1221,40 +1489,71 @@ class PictureTextLayout {
 
   static List<_ParagraphGroup> _orderLeafGroups(List<_ParagraphGroup> input) {
     if (input.length <= 1) return List<_ParagraphGroup>.of(input);
-    final verticalCount = input
-        .where((g) => g.direction == OcrTextDirection.vertical)
-        .length;
-    if (verticalCount > input.length / 2) {
-      final sorted = List<_ParagraphGroup>.of(input)
-        ..sort((a, b) {
+    final horizontal = <_ParagraphGroup>[];
+    final vertical = <_ParagraphGroup>[];
+    for (final g in input) {
+      if (g.direction == OcrTextDirection.vertical) {
+        vertical.add(g);
+      } else {
+        horizontal.add(g);
+      }
+    }
+
+    List<_ParagraphGroup> sortVertical(List<_ParagraphGroup> list) =>
+        List<_ParagraphGroup>.of(list)..sort((a, b) {
           final dx = b.bounds.right.compareTo(a.bounds.right);
           return dx != 0 ? dx : a.bounds.top.compareTo(b.bounds.top);
         });
-      return sorted;
+
+    List<_ParagraphGroup> sortHorizontal(List<_ParagraphGroup> list) {
+      final sorted = List<_ParagraphGroup>.of(list)
+        ..sort((a, b) => a.bounds.top.compareTo(b.bounds.top));
+      final rows = <List<_ParagraphGroup>>[];
+      for (final g in sorted) {
+        if (rows.isNotEmpty &&
+            rows.last.any((other) {
+              final ov =
+                  math.min(other.bounds.bottom, g.bounds.bottom) -
+                  math.max(other.bounds.top, g.bounds.top);
+              final minH = math.min(other.bounds.height, g.bounds.height);
+              return minH > 0 && ov >= 0.5 * minH;
+            })) {
+          rows.last.add(g);
+        } else {
+          rows.add([g]);
+        }
+      }
+      final ordered = <_ParagraphGroup>[];
+      for (final row in rows) {
+        row.sort((a, b) => a.bounds.left.compareTo(b.bounds.left));
+        ordered.addAll(row);
+      }
+      return ordered;
     }
-    final sorted = List<_ParagraphGroup>.of(input)
-      ..sort((a, b) => a.bounds.top.compareTo(b.bounds.top));
-    final rows = <List<_ParagraphGroup>>[];
-    for (final g in sorted) {
-      if (rows.isNotEmpty &&
-          rows.last.any((other) {
-            final ov =
-                math.min(other.bounds.bottom, g.bounds.bottom) -
-                math.max(other.bounds.top, g.bounds.top);
-            final minH = math.min(other.bounds.height, g.bounds.height);
-            return minH > 0 && ov >= 0.5 * minH;
-          })) {
-        rows.last.add(g);
+
+    if (horizontal.isEmpty) return sortVertical(vertical);
+    if (vertical.isEmpty) return sortHorizontal(horizontal);
+
+    // 横竖排混排区域：各自保持阅读序，并按段顶边从上到下交错合并。
+    final orderedH = sortHorizontal(horizontal);
+    final orderedV = sortVertical(vertical);
+    final merged = <_ParagraphGroup>[];
+    var hi = 0;
+    var vi = 0;
+    while (hi < orderedH.length && vi < orderedV.length) {
+      if (orderedH[hi].bounds.top <= orderedV[vi].bounds.top) {
+        merged.add(orderedH[hi++]);
       } else {
-        rows.add([g]);
+        merged.add(orderedV[vi++]);
       }
     }
-    final ordered = <_ParagraphGroup>[];
-    for (final row in rows) {
-      row.sort((a, b) => a.bounds.left.compareTo(b.bounds.left));
-      ordered.addAll(row);
+    while (hi < orderedH.length) {
+      merged.add(orderedH[hi++]);
     }
-    return ordered;
+    while (vi < orderedV.length) {
+      merged.add(orderedV[vi++]);
+    }
+    return merged;
   }
 
   static String _composeLinesText(

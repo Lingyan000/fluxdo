@@ -404,6 +404,26 @@ void main() {
       expect(blocks[1].sourceRows, hasLength(2));
       expect(blocks[1].textAlign, TextAlign.left);
     });
+
+    test('宿主主导段内行序：即使模型组内行索引乱序，仍按空间几何顺序重排', () {
+      final ocr = OcrResult(
+        imageWidth: 600,
+        imageHeight: 300,
+        lines: [
+          _line('第二行内容', left: 40, top: 60, right: 360, bottom: 84, rowIndex: 1),
+          _line('第三行结尾。', left: 40, top: 96, right: 280, bottom: 120, rowIndex: 2),
+          _line('第一行开头', left: 40, top: 24, right: 360, bottom: 48, rowIndex: 0),
+        ],
+        // 故意打乱组内索引顺序，验证宿主按空间几何校准行序。
+        paragraphGroups: const [
+          [1, 0, 2],
+        ],
+      );
+
+      final layout = PictureTextLayout.fromOcr(ocr);
+      expect(layout.paragraphs, hasLength(1));
+      expect(layout.paragraphs.first.text, '第一行开头第二行内容第三行结尾。');
+    });
   });
 
   group('OcrModelStore line2para 按需下载、校验与清理', () {

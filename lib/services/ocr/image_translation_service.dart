@@ -17,6 +17,15 @@ import '../translation_service.dart';
 import 'local_ocr_service.dart';
 import 'picture_text_layout.dart';
 
+/// 图片覆盖翻译的文本块分组模式。
+enum ImageTranslationGroupingMode {
+  /// 智能分段：按 line2para / 几何段落聚合后整段翻译，语义连贯。
+  smartParagraph,
+
+  /// 逐行翻译：保持每个 OCR 视觉行独立，适合表格、菜单、代码与标签。
+  byLine,
+}
+
 /// 待翻译的逻辑文本块（由一段或多段连续 OCR 文本行聚合而成）。
 class ImageTextBlock {
   const ImageTextBlock({
@@ -173,9 +182,34 @@ abstract final class ImageTranslationService {
     }
   }
 
-  /// 将 OCR 行聚合成适合原位翻译的区块（优先复用 line2para 视觉段落分组，未就绪时回退本地几何排版）。
-  static List<ImageTextBlock> groupBlocks(OcrResult ocr) {
+  /// 将 OCR 行聚合成适合原位翻译的区块：
+  /// - [ImageTranslationGroupingMode.smartParagraph]：优先复用 line2para 视觉段落分组，未就绪时回退本地几何排版；
+  /// - [ImageTranslationGroupingMode.byLine]：按阅读顺序逐行独立翻译（适合表格、菜单、代码）。
+  static List<ImageTextBlock> groupBlocks(
+    OcrResult ocr, {
+    ImageTranslationGroupingMode groupingMode =
+        ImageTranslationGroupingMode.smartParagraph,
+  }) {
     if (ocr.isEmpty) return const [];
+    if (groupingMode == ImageTranslationGroupingMode.byLine) {
+      final layout = PictureTextLayout.fromOcr(ocr);
+      final blocks = <ImageTextBlock>[];
+      for (final line in layout.lines) {
+        final text = line.text.trim();
+        if (text.isEmpty || _skipPattern.hasMatch(text)) continue;
+        blocks.add(
+          ImageTextBlock(
+            bounds: line.bounds,
+            originalText: text,
+            lineCount: 1,
+            sourceRows: [line.bounds],
+            textAlign: TextAlign.left,
+            sourceFontSize: line.bounds.height * 0.85,
+          ),
+        );
+      }
+      return blocks;
+    }
     if (ocr.paragraphGroups != null && ocr.paragraphGroups!.isNotEmpty) {
       final layout = PictureTextLayout.fromOcr(ocr);
       if (layout.paragraphs.isNotEmpty) {
@@ -525,9 +559,11 @@ abstract final class ImageTranslationService {
     ({AiProvider provider, AiModel model})? aiModel,
     String? apiKey,
     required CancelToken cancelToken,
+    ImageTranslationGroupingMode groupingMode =
+        ImageTranslationGroupingMode.smartParagraph,
     void Function(List<TranslatedTextBlock> partialBlocks)? onPartialBlocks,
   }) async {
-    final blocks = groupBlocks(ocr);
+    final blocks = groupBlocks(ocr, groupingMode: groupingMode);
     if (blocks.isEmpty) return const [];
 
     // 1. 过滤已是目标语言的块：
@@ -962,40 +998,7 @@ abstract final class ImageTranslationService {
       final radius = math.min(4.0, fillRect.height * 0.16);
       final rrect = RRect.fromRectAndRadius(fillRect, Radius.circular(radius));
 
-      // 1. 擦除原文：多行段落优先按逐行原背景色精确覆盖，避免把末行右侧空白处无关元素盖成大色块。
-      if (block.sourceRows.length > 1) {
-        for (var r = 0; r < block.sourceRows.length; r++) {
-          final rowDisp = mapToDisplay(block.sourceRows[r]);
-          final rPadX = math.max(1.5, rowDisp.height * 0.08);
-          final rPadY = math.max(1.5, rowDisp.height * 0.12);
-          final rowFill = Rect.fromLTRB(
-            math.max(displayRect.left, rowDisp.left - rPadX),
-            math.max(displayRect.top, rowDisp.top - rPadY),
-            math.min(displayRect.right, rowDisp.right + rPadX),
-            math.min(displayRect.bottom, rowDisp.bottom + rPadY),
-          );
-          final rowColor = r < block.sourceRowBackgrounds.length
-              ? block.sourceRowBackgrounds[r]
-              : block.backgroundColor;
-          final rowRadius = math.min(3.5, rowFill.height * 0.18);
-          canvas.drawRRect(
-            RRect.fromRectAndRadius(rowFill, Radius.circular(rowRadius)),
-            Paint()..color = rowColor.withValues(alpha: opacity),
-          );
-        }
-        // 在段落内部区域补充柔和底色以承载重排后的多行译文。
-        canvas.drawRRect(
-          rrect,
-          Paint()..color = block.backgroundColor.withValues(alpha: opacity * 0.94),
-        );
-      } else {
-        canvas.drawRRect(
-          rrect,
-          Paint()..color = block.backgroundColor.withValues(alpha: opacity),
-        );
-      }
-
-      // 2. 基于原文字号上限二分计算最舒适字号并按原文对齐方式矢量绘制。
+      // 1. 先按原文字号上限二分排版译文，精确获取重排后每行译文的实际占位。
       final availW = math.max(4.0, fillRect.width - 4.0);
       final availH = math.max(4.0, fillRect.height - 1.0);
       final fontCap = block.sourceFontSize != null
@@ -1012,12 +1015,13 @@ abstract final class ImageTranslationService {
       );
 
       try {
-        canvas.save();
-        canvas.clipRRect(rrect);
         final double dx;
         switch (block.textAlign) {
           case TextAlign.center:
-            dx = fillRect.left + 2.0 + math.max(0.0, (availW - painter.width) / 2);
+            dx =
+                fillRect.left +
+                2.0 +
+                math.max(0.0, (availW - painter.width) / 2);
           case TextAlign.right:
           case TextAlign.end:
             dx = fillRect.left + 2.0 + math.max(0.0, availW - painter.width);
@@ -1026,6 +1030,89 @@ abstract final class ImageTranslationService {
         }
         final dy =
             fillRect.top + math.max(0.0, (fillRect.height - painter.height) / 2);
+
+        // 2. 精准擦除原文与承载译文：
+        //    - 多行段落先按原每行实际位置逐行涂底擦除原文，再仅在重排后译文行实际落点下补底色，
+        //      避免把末行右侧、首行缩进左侧的空白区域或邻近图标盖成一整块大矩形；
+        //    - 单行块保持整洁圆角胶囊覆底。
+        if (block.sourceRows.length > 1) {
+          final dispRows = <Rect>[];
+          final dispColors = <Color>[];
+          for (var r = 0; r < block.sourceRows.length; r++) {
+            final rowDisp = mapToDisplay(block.sourceRows[r]);
+            final rPadX = math.max(1.5, rowDisp.height * 0.08);
+            final rPadY = math.max(1.5, rowDisp.height * 0.12);
+            final rowFill = Rect.fromLTRB(
+              math.max(displayRect.left, rowDisp.left - rPadX),
+              math.max(displayRect.top, rowDisp.top - rPadY),
+              math.min(displayRect.right, rowDisp.right + rPadX),
+              math.min(displayRect.bottom, rowDisp.bottom + rPadY),
+            );
+            final rowColor = r < block.sourceRowBackgrounds.length
+                ? block.sourceRowBackgrounds[r]
+                : block.backgroundColor;
+            dispRows.add(rowFill);
+            dispColors.add(rowColor);
+            final rowRadius = math.min(3.5, rowFill.height * 0.18);
+            canvas.drawRRect(
+              RRect.fromRectAndRadius(rowFill, Radius.circular(rowRadius)),
+              Paint()..color = rowColor.withValues(alpha: opacity),
+            );
+          }
+
+          Color nearestRowColor(double centerY) {
+            var bestIdx = 0;
+            var bestDist = double.infinity;
+            for (var r = 0; r < dispRows.length; r++) {
+              final d = (dispRows[r].center.dy - centerY).abs();
+              if (d < bestDist) {
+                bestDist = d;
+                bestIdx = r;
+              }
+            }
+            return dispColors[bestIdx];
+          }
+
+          final lineMetrics = painter.computeLineMetrics();
+          if (lineMetrics.isNotEmpty) {
+            for (final m in lineMetrics) {
+              if (m.width <= 0 || m.height <= 0) continue;
+              final lineTop = dy + m.baseline - m.ascent;
+              final lineBottom = dy + m.baseline + m.descent;
+              final lineLeft = dx + m.left;
+              final lineRight = lineLeft + m.width;
+              final lPadX = math.max(2.0, m.height * 0.1);
+              final lPadY = math.max(1.5, m.height * 0.12);
+              final lineFill = Rect.fromLTRB(
+                math.max(fillRect.left, lineLeft - lPadX),
+                math.max(fillRect.top, lineTop - lPadY),
+                math.min(fillRect.right, lineRight + lPadX),
+                math.min(fillRect.bottom, lineBottom + lPadY),
+              );
+              if (lineFill.width <= 0 || lineFill.height <= 0) continue;
+              final bgColor = nearestRowColor(lineFill.center.dy);
+              final lineRadius = math.min(3.5, lineFill.height * 0.18);
+              canvas.drawRRect(
+                RRect.fromRectAndRadius(lineFill, Radius.circular(lineRadius)),
+                Paint()..color = bgColor.withValues(alpha: opacity),
+              );
+            }
+          } else {
+            canvas.drawRRect(
+              rrect,
+              Paint()..color = block.backgroundColor.withValues(alpha: opacity),
+            );
+          }
+        } else {
+          canvas.drawRRect(
+            rrect,
+            Paint()..color = block.backgroundColor.withValues(alpha: opacity),
+          );
+        }
+
+        // 3. 按原文对齐方式高清矢量绘制译文。
+        canvas.save();
+        canvas.clipRRect(rrect);
         painter.paint(canvas, Offset(dx, dy));
         canvas.restore();
       } finally {

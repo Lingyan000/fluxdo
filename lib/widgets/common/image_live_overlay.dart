@@ -92,6 +92,9 @@ class ImageLiveOverlay extends ConsumerStatefulWidget {
 
 class ImageLiveOverlayState extends ConsumerState<ImageLiveOverlay>
     with TickerProviderStateMixin {
+  static ImageTranslationGroupingMode _lastGroupingMode =
+      ImageTranslationGroupingMode.smartParagraph;
+
   CancelToken _token = CancelToken();
 
   late final AnimationController _sweepController = AnimationController(
@@ -123,6 +126,8 @@ class ImageLiveOverlayState extends ConsumerState<ImageLiveOverlay>
   Offset? _pendingSelectionImagePosition;
   Offset? _longPressDragGlobalPosition;
   bool _initialSelectionResolved = false;
+  Timer? _quickTapTimer;
+  int? _lastTapGlyph;
 
   /// 覆盖翻译结果。
   List<TranslatedTextBlock> _translatedBlocks = const [];
@@ -130,6 +135,7 @@ class ImageLiveOverlayState extends ConsumerState<ImageLiveOverlay>
   bool _savingTranslated = false;
   late TranslationEngine _engine;
   late String _targetCode;
+  ImageTranslationGroupingMode _groupingMode = _lastGroupingMode;
 
   /// 译文矢量录制缓存：在基准展示尺寸下录制一次，下滑/缩放/平移期间零重排。
   ui.Picture? _translatedPicture;
@@ -366,6 +372,7 @@ class ImageLiveOverlayState extends ConsumerState<ImageLiveOverlay>
     _pendingSelectionImagePosition = null;
     _longPressDragGlobalPosition = null;
     _initialSelectionResolved = false;
+    _clearQuickTapWindow();
     _translatedBlocks = const [];
     _disposeTranslatedPicture();
     _showOriginalPeek = false;
@@ -395,6 +402,7 @@ class ImageLiveOverlayState extends ConsumerState<ImageLiveOverlay>
   void dispose() {
     widget.gestureController?.removeListener(_onGestureChanged);
     widget.viewportChanges?.removeListener(_onViewportChanged);
+    _clearQuickTapWindow();
     _token.cancel();
     _sweepController.dispose();
     _pulseController.dispose();
@@ -653,6 +661,14 @@ class ImageLiveOverlayState extends ConsumerState<ImageLiveOverlay>
         _needsDownload = false;
       });
 
+      // 在读图与 OCR 启动前并行检查/触发 line2para 模型拉取，绝不阻塞首次识字。
+      final readyParagraphPath = await store.paragraphModelPathIfReady();
+      if (!mounted || token.isCancelled) return;
+      final Future<String?>? backgroundParagraphTask =
+          (!widget.passive && readyParagraphPath == null)
+          ? store.ensureParagraphModel()
+          : null;
+
       var bytes = _imageBytes;
       if (bytes == null) {
         setState(() => _reading = true);
@@ -693,12 +709,23 @@ class ImageLiveOverlayState extends ConsumerState<ImageLiveOverlay>
         final paths = useSystemEngine
             ? (await store.isReady() ? await store.paths() : null)
             : await store.paths();
-        final paragraphModelPath = widget.passive
-            ? await store.paragraphModelPathIfReady()
-            : await store.ensureParagraphModel(
-                waitTimeout: const Duration(seconds: 4),
-              );
+        // 若后台并行拉取在读图期间已完成则直接复用，否则先 0ms 启动 OCR 并在就绪后无感升级段落。
+        final paragraphModelPath =
+            readyParagraphPath ?? await store.paragraphModelPathIfReady();
         if (!mounted || token.isCancelled) return;
+        Future<OcrRgbaImage?> readRgba() async {
+          if (decodedImg == null) return null;
+          final bd = await decodedImg.toByteData(
+            format: ui.ImageByteFormat.rawRgba,
+          );
+          if (bd == null) return null;
+          return OcrRgbaImage(
+            width: decodedImg.width,
+            height: decodedImg.height,
+            rgba: bd.buffer.asUint8List(bd.offsetInBytes, bd.lengthInBytes),
+          );
+        }
+
         ocr = await service.recognizeDetailed(
           bytes,
           paths,
@@ -709,20 +736,7 @@ class ImageLiveOverlayState extends ConsumerState<ImageLiveOverlay>
               (useSystemEngine && paragraphModelPath == null) ||
                   decodedImg == null
               ? null
-              : () async {
-                  final bd = await decodedImg.toByteData(
-                    format: ui.ImageByteFormat.rawRgba,
-                  );
-                  if (bd == null) return null;
-                  return OcrRgbaImage(
-                    width: decodedImg.width,
-                    height: decodedImg.height,
-                    rgba: bd.buffer.asUint8List(
-                      bd.offsetInBytes,
-                      bd.lengthInBytes,
-                    ),
-                  );
-                },
+              : readRgba,
           priorityPoint: priority,
           onProgress: (progress) {
             if (mounted && !token.isCancelled && !widget.passive) {
@@ -766,6 +780,20 @@ class ImageLiveOverlayState extends ConsumerState<ImageLiveOverlay>
           _ocrProgress = null;
         });
         _syncPulse();
+
+        if (ocr.paragraphGroups == null &&
+            backgroundParagraphTask != null &&
+            ocr.lines.length >= 2) {
+          _scheduleParagraphUpgrade(
+            bytes: bytes,
+            baseOcr: ocr,
+            modelTask: backgroundParagraphTask,
+            service: service,
+            useSystemEngine: useSystemEngine,
+            token: token,
+            loadRgba: decodedImg == null ? null : readRgba,
+          );
+        }
 
         if (hasMissFallback && (ocr.isEmpty || !_initialSelectionResolved)) {
           final onMissed = widget.onInitialTapMissed;
@@ -828,6 +856,46 @@ class ImageLiveOverlayState extends ConsumerState<ImageLiveOverlay>
     }
   }
 
+  void _scheduleParagraphUpgrade({
+    required Uint8List bytes,
+    required OcrResult baseOcr,
+    required Future<String?> modelTask,
+    required LocalOcrService service,
+    required bool useSystemEngine,
+    required CancelToken token,
+    Future<OcrRgbaImage?> Function()? loadRgba,
+  }) {
+    unawaited(() async {
+      try {
+        final modelPath = await modelTask;
+        if (modelPath == null ||
+            !mounted ||
+            token.isCancelled ||
+            !identical(_ocrResult, baseOcr)) {
+          return;
+        }
+        final upgraded = await service.applyParagraphModel(
+          bytes,
+          baseOcr,
+          paragraphModelPath: modelPath,
+          useSystemEngine: useSystemEngine,
+          cancelToken: token,
+          loadRgba: loadRgba,
+        );
+        if (!mounted ||
+            token.isCancelled ||
+            !identical(_ocrResult, baseOcr) ||
+            upgraded.paragraphGroups == null) {
+          return;
+        }
+        _ocrResult = upgraded;
+        _updateLayoutKeepingSelection(upgraded);
+      } catch (_) {
+        // 后台无感升级失败时保持当前本地几何排版即可。
+      }
+    }());
+  }
+
   Future<void> _runImageTranslation(
     Uint8List bytes,
     OcrResult ocr,
@@ -868,6 +936,7 @@ class ImageLiveOverlayState extends ConsumerState<ImageLiveOverlay>
       aiModel: aiModel,
       apiKey: apiKey,
       cancelToken: token,
+      groupingMode: _groupingMode,
       onPartialBlocks: (partial) {
         if (!mounted || token.isCancelled) return;
         setState(() => _translatedBlocks = partial);
@@ -950,6 +1019,55 @@ class ImageLiveOverlayState extends ConsumerState<ImageLiveOverlay>
     });
   }
 
+  void _selectParagraphRange(({int start, int end}) range) {
+    HapticFeedback.selectionClick();
+    setState(() => _selection = range);
+  }
+
+  void _applyTranslationConfig({
+    required TranslationEngine engine,
+    required String targetCode,
+    required ImageTranslationGroupingMode groupingMode,
+  }) {
+    final changed =
+        engine != _engine ||
+        targetCode != _targetCode ||
+        groupingMode != _groupingMode;
+    if (!changed) return;
+    final engineChanged = engine != _engine;
+    _lastGroupingMode = groupingMode;
+    setState(() {
+      _engine = engine;
+      _targetCode = targetCode;
+      _groupingMode = groupingMode;
+      _translatedBlocks = const [];
+      _disposeTranslatedPicture();
+    });
+    if (engineChanged) {
+      ref.read(preferencesProvider.notifier).setTranslationEngine(engine);
+    }
+    final bytes = _imageBytes;
+    final ocr = _ocrResult;
+    if (bytes != null && ocr != null) {
+      _token.cancel();
+      final token = _token = CancelToken();
+      _runImageTranslation(bytes, ocr, token);
+    } else {
+      _startFlow();
+    }
+  }
+
+  void _toggleGroupingMode() {
+    final next = _groupingMode == ImageTranslationGroupingMode.smartParagraph
+        ? ImageTranslationGroupingMode.byLine
+        : ImageTranslationGroupingMode.smartParagraph;
+    _applyTranslationConfig(
+      engine: _engine,
+      targetCode: _targetCode,
+      groupingMode: next,
+    );
+  }
+
   Future<void> _copySelection() async {
     final text = _selectedText;
     if (text.isEmpty) return;
@@ -1009,6 +1127,7 @@ class ImageLiveOverlayState extends ConsumerState<ImageLiveOverlay>
       builder: (ctx) {
         var engine = _engine;
         var target = _targetCode;
+        var grouping = _groupingMode;
         return StatefulBuilder(
           builder: (ctx, setSheetState) {
             return Column(
@@ -1051,30 +1170,46 @@ class ImageLiveOverlayState extends ConsumerState<ImageLiveOverlay>
                       ),
                   ],
                 ),
+                const SizedBox(height: 16),
+                Text(
+                  ctx.l10n.imageViewer_translateGrouping,
+                  style: Theme.of(ctx).textTheme.labelMedium,
+                ),
+                const SizedBox(height: 8),
+                Wrap(
+                  spacing: 8,
+                  runSpacing: 8,
+                  children: [
+                    ChoiceChip(
+                      selected:
+                          grouping ==
+                          ImageTranslationGroupingMode.smartParagraph,
+                      label: Text(
+                        ctx.l10n.imageViewer_translateGroupingParagraph,
+                      ),
+                      onSelected: (_) => setSheetState(
+                        () => grouping =
+                            ImageTranslationGroupingMode.smartParagraph,
+                      ),
+                    ),
+                    ChoiceChip(
+                      selected: grouping == ImageTranslationGroupingMode.byLine,
+                      label: Text(ctx.l10n.imageViewer_translateGroupingLine),
+                      onSelected: (_) => setSheetState(
+                        () => grouping = ImageTranslationGroupingMode.byLine,
+                      ),
+                    ),
+                  ],
+                ),
                 const SizedBox(height: 20),
                 FilledButton(
                   onPressed: () {
                     Navigator.pop(ctx);
-                    if (engine != _engine || target != _targetCode) {
-                      setState(() {
-                        _engine = engine;
-                        _targetCode = target;
-                        _translatedBlocks = const [];
-                        _disposeTranslatedPicture();
-                      });
-                      ref
-                          .read(preferencesProvider.notifier)
-                          .setTranslationEngine(engine);
-                      final bytes = _imageBytes;
-                      final ocr = _ocrResult;
-                      if (bytes != null && ocr != null) {
-                        _token.cancel();
-                        final token = _token = CancelToken();
-                        _runImageTranslation(bytes, ocr, token);
-                      } else {
-                        _startFlow();
-                      }
-                    }
+                    _applyTranslationConfig(
+                      engine: engine,
+                      targetCode: target,
+                      groupingMode: grouping,
+                    );
                   },
                   child: Text(ctx.l10n.common_confirm),
                 ),
@@ -1255,6 +1390,12 @@ class ImageLiveOverlayState extends ConsumerState<ImageLiveOverlay>
     });
   }
 
+  void _clearQuickTapWindow() {
+    _quickTapTimer?.cancel();
+    _quickTapTimer = null;
+    _lastTapGlyph = null;
+  }
+
   void _onCanvasTapUp(TapUpDetails details, Size viewport) {
     if (widget.mode != ImageLiveOverlayMode.liveText) return;
     final layout = _layout;
@@ -1271,10 +1412,31 @@ class ImageLiveOverlayState extends ConsumerState<ImageLiveOverlay>
     final hit = layout.glyphAt(imgX, imgY, reach: imageSize.width * 0.025);
     if (hit != null) {
       HapticFeedback.selectionClick();
-      setState(() => _selection = layout.lineRangeOf(hit));
+      final prevGlyph = _lastTapGlyph;
+      final isQuickSecondTap =
+          _quickTapTimer != null &&
+          prevGlyph != null &&
+          prevGlyph >= 0 &&
+          prevGlyph < layout.glyphs.length &&
+          layout.glyphs[prevGlyph].lineIndex == layout.glyphs[hit].lineIndex;
+      if (isQuickSecondTap) {
+        // 连续轻点同一行直接选中所属逻辑段落，零单击延迟且不干扰空白处双击缩放。
+        _clearQuickTapWindow();
+        setState(() => _selection = layout.paragraphRangeOf(hit));
+      } else {
+        _quickTapTimer?.cancel();
+        _lastTapGlyph = hit;
+        _quickTapTimer = Timer(
+          const Duration(milliseconds: 350),
+          _clearQuickTapWindow,
+        );
+        setState(() => _selection = layout.lineRangeOf(hit));
+      }
     } else if (_selection != null) {
+      _clearQuickTapWindow();
       setState(() => _selection = null);
     } else {
+      _clearQuickTapWindow();
       widget.onRequestToggleChrome?.call();
     }
   }
@@ -1523,8 +1685,13 @@ class ImageLiveOverlayState extends ConsumerState<ImageLiveOverlay>
       display.top + imgBounds.bottom * scale,
     );
 
+    final paraRange = _layout!.expandableParagraphRange(_selection!);
+    final fullEnd = _layout!.glyphs.length - 1;
+    final showSelectParagraph =
+        paraRange != null && (paraRange.start > 0 || paraRange.end < fullEnd);
+
     const toolbarHeight = 42.0;
-    const estWidth = 256.0;
+    final estWidth = showSelectParagraph ? 316.0 : 256.0;
     const gap = 14.0;
     const margin = 16.0;
     final padding = MediaQuery.paddingOf(context);
@@ -1569,6 +1736,11 @@ class ImageLiveOverlayState extends ConsumerState<ImageLiveOverlay>
                   label: l10n.ai_translationMenuLabel,
                   onTap: _translateSelection,
                 ),
+                if (showSelectParagraph)
+                  _DockTextAction(
+                    label: l10n.imageViewer_selectParagraph,
+                    onTap: () => _selectParagraphRange(paraRange),
+                  ),
                 _DockTextAction(
                   label: l10n.imageViewer_selectAll,
                   onTap: _selectAll,
@@ -1767,6 +1939,20 @@ class ImageLiveOverlayState extends ConsumerState<ImageLiveOverlay>
                   onTap: toggleOriginalPeek,
                 ),
               ),
+              if ((_ocrResult?.lines.length ?? 0) > 1)
+                _DockIconAction(
+                  icon:
+                      _groupingMode ==
+                          ImageTranslationGroupingMode.smartParagraph
+                      ? Symbols.view_agenda_rounded
+                      : Symbols.format_align_left_rounded,
+                  tooltip:
+                      _groupingMode ==
+                          ImageTranslationGroupingMode.smartParagraph
+                      ? l10n.imageViewer_translateGroupingParagraph
+                      : l10n.imageViewer_translateGroupingLine,
+                  onTap: _toggleGroupingMode,
+                ),
               _DockIconAction(
                 icon: Symbols.tune_rounded,
                 tooltip:

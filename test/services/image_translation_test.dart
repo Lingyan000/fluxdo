@@ -402,5 +402,132 @@ void main() {
       expect(cachedResult.map((b) => b.translatedText), ['你好世界', '快速流式']);
       expect(fakeService.payloads, hasLength(1));
     });
+
+    test('groupBlocks 支持按段翻译与逐行翻译两种模式切换', () {
+      final ocr = OcrResult(
+        imageWidth: 400,
+        imageHeight: 260,
+        lines: [
+          _line('First line of paragraph', left: 20, top: 20, width: 320, rowIndex: 0),
+          _line('second line continues.', left: 20, top: 50, width: 260, rowIndex: 1),
+          _line('Standalone caption', left: 20, top: 120, width: 200, rowIndex: 2),
+        ],
+        paragraphGroups: const [
+          [0, 1],
+          [2],
+        ],
+      );
+
+      final byParagraph = ImageTranslationService.groupBlocks(
+        ocr,
+        groupingMode: ImageTranslationGroupingMode.smartParagraph,
+      );
+      expect(byParagraph, hasLength(2));
+      expect(byParagraph[0].lineCount, 2);
+      expect(
+        byParagraph[0].originalText,
+        'First line of paragraph second line continues.',
+      );
+
+      final byLine = ImageTranslationService.groupBlocks(
+        ocr,
+        groupingMode: ImageTranslationGroupingMode.byLine,
+      );
+      expect(byLine, hasLength(3));
+      expect(byLine.every((b) => b.lineCount == 1), isTrue);
+      expect(byLine.map((b) => b.originalText), [
+        'First line of paragraph',
+        'second line continues.',
+        'Standalone caption',
+      ]);
+    });
+
+    test('detectParagraphAlignment 忽略满宽行并防止首行缩进误判右对齐', () {
+      // 两行段落：首行缩进（右缘与次行齐平），次行满宽 -> 必须判定为左对齐而非右对齐。
+      final indented = [
+        _line('首行缩进测试内容', left: 80, top: 20, width: 320, rowIndex: 0),
+        _line('第二行顶格写满整段宽度', left: 20, top: 50, width: 380, rowIndex: 1),
+      ];
+      expect(
+        PictureTextLayout.detectParagraphAlignment(
+          indented,
+          regionLeft: 20,
+          regionRight: 400,
+        ),
+        TextAlign.left,
+      );
+
+      // 居中段落：中间行满宽，首尾两行较短且中心对齐 -> 判定居中。
+      final centered = [
+        _line('Short Title', left: 130, top: 20, width: 140, rowIndex: 0),
+        _line('A much longer middle line spanning full box', left: 20, top: 50, width: 360, rowIndex: 1),
+        _line('Subtitle', left: 150, top: 80, width: 100, rowIndex: 2),
+      ];
+      expect(
+        PictureTextLayout.detectParagraphAlignment(
+          centered,
+          regionLeft: 20,
+          regionRight: 380,
+        ),
+        TextAlign.center,
+      );
+
+      // 真正的右对齐多行签名：多条短行均贴右缘。
+      final rightAligned = [
+        _line('Yours sincerely,', left: 240, top: 20, width: 140, rowIndex: 0),
+        _line('FluxDO Team', left: 260, top: 50, width: 120, rowIndex: 1),
+        _line('2026-12-02', left: 280, top: 80, width: 100, rowIndex: 2),
+      ];
+      expect(
+        PictureTextLayout.detectParagraphAlignment(
+          rightAligned,
+          regionLeft: 20,
+          regionRight: 380,
+        ),
+        TextAlign.right,
+      );
+    });
+
+    test('标点全半角转换正确处理中英文与数字/时间/网址保护', () {
+      expect(
+        PictureTextLayout.transformPunctuation(
+          '你好，世界！“测试”（1）；结尾……',
+          OcrPunctuationMode.halfWidth,
+        ),
+        '你好,世界!"测试"(1);结尾...',
+      );
+      expect(
+        PictureTextLayout.transformPunctuation(
+          "Visit https://linux.do at 12:30, version 3.14, don't miss it!",
+          OcrPunctuationMode.fullWidth,
+        ),
+        "Visit https://linux.do at 12:30， version 3.14， don't miss it！",
+      );
+    });
+
+    test('paragraphRangeOf 与 expandableParagraphRange 准确覆盖逻辑段落边界', () {
+      final ocr = OcrResult(
+        imageWidth: 400,
+        imageHeight: 260,
+        lines: [
+          _line('第一段第一行', left: 20, top: 20, width: 320, rowIndex: 0),
+          _line('第一段第二行', left: 20, top: 50, width: 220, rowIndex: 1),
+          _line('第二段单独行', left: 20, top: 120, width: 200, rowIndex: 2),
+        ],
+        paragraphGroups: const [
+          [0, 1],
+          [2],
+        ],
+      );
+      final layout = PictureTextLayout.fromOcr(ocr);
+      final line0 = layout.lineRangeOf(0);
+      final para0 = layout.paragraphRangeOf(0);
+      expect(layout.extractText(line0.start, line0.end), '第一段第一行');
+      expect(layout.extractText(para0.start, para0.end), '第一段第一行第一段第二行');
+
+      // 仅选第一行时可扩展到整段；选满整段后不再提示可扩展。
+      expect(layout.expandableParagraphRange(line0), para0);
+      expect(layout.expandableParagraphRange(para0), isNull);
+    });
   });
 }

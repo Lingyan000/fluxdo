@@ -1,3 +1,5 @@
+import 'dart:async';
+
 import 'package:app_icons/app_icons.dart';
 import 'package:common_ui/common_ui.dart';
 import 'package:dio/dio.dart';
@@ -55,13 +57,16 @@ class ImageTextSheet extends ConsumerStatefulWidget {
 
 class _ImageTextSheetState extends ConsumerState<ImageTextSheet> {
   static OcrTextLayoutMode _lastLayoutMode = OcrTextLayoutMode.smartParagraph;
+  static OcrPunctuationMode _lastPunctuationMode = OcrPunctuationMode.original;
 
   final _token = CancelToken();
   _OcrSheetPhase _phase = _OcrSheetPhase.checking;
   double? _downloadProgress;
   OcrProgress? _ocrProgress;
+  OcrResult? _ocrResult;
   PictureTextLayout? _layout;
   OcrTextLayoutMode _layoutMode = _lastLayoutMode;
+  OcrPunctuationMode _punctuationMode = _lastPunctuationMode;
   String? _text;
   String? _selectedText;
   String? _error;
@@ -74,8 +79,9 @@ class _ImageTextSheetState extends ConsumerState<ImageTextSheet> {
     final initial = widget.initialResult;
     if (initial != null) {
       final layout = PictureTextLayout.fromOcr(initial);
+      _ocrResult = initial;
       _layout = layout;
-      _text = layout.formatText(_layoutMode);
+      _text = layout.formatText(_layoutMode, punctuation: _punctuationMode);
       _phase = _OcrSheetPhase.done;
     } else {
       _recognize();
@@ -135,15 +141,20 @@ class _ImageTextSheetState extends ConsumerState<ImageTextSheet> {
         _downloadProgress = null;
         _ocrProgress = null;
       });
+      // 并行检查/触发 line2para 模型拉取，不阻塞读图与首屏识字。
+      final readyParagraphPath = await store.paragraphModelPathIfReady();
+      if (!mounted) return;
+      final Future<String?>? backgroundParagraphTask =
+          readyParagraphPath == null ? store.ensureParagraphModel() : null;
+
       final service = ref.read(localOcrServiceProvider);
       final bytes = await widget.loadImage(_token);
       if (!mounted) return;
       final paths = useSystemEngine
           ? (await store.isReady() ? await store.paths() : null)
           : await store.paths();
-      final paragraphModelPath = await store.ensureParagraphModel(
-        waitTimeout: const Duration(seconds: 4),
-      );
+      final paragraphModelPath =
+          readyParagraphPath ?? await store.paragraphModelPathIfReady();
       if (!mounted) return;
       final result = await service.recognizeDetailed(
         bytes,
@@ -160,11 +171,24 @@ class _ImageTextSheetState extends ConsumerState<ImageTextSheet> {
       if (!mounted) return;
       final layout = PictureTextLayout.fromOcr(result);
       setState(() {
+        _ocrResult = result;
         _layout = layout;
-        _text = layout.formatText(_layoutMode);
+        _text = layout.formatText(_layoutMode, punctuation: _punctuationMode);
         _selectedText = null;
         _phase = _OcrSheetPhase.done;
       });
+
+      if (result.paragraphGroups == null &&
+          backgroundParagraphTask != null &&
+          result.lines.length >= 2) {
+        _scheduleParagraphUpgrade(
+          bytes: bytes,
+          baseResult: result,
+          modelTask: backgroundParagraphTask,
+          service: service,
+          useSystemEngine: useSystemEngine,
+        );
+      }
     } catch (error, stackTrace) {
       if (!mounted || _token.isCancelled) return;
       AppLogger.error(
@@ -399,12 +423,70 @@ class _ImageTextSheetState extends ConsumerState<ImageTextSheet> {
     );
   }
 
+  void _scheduleParagraphUpgrade({
+    required Uint8List bytes,
+    required OcrResult baseResult,
+    required Future<String?> modelTask,
+    required LocalOcrService service,
+    required bool useSystemEngine,
+  }) {
+    unawaited(() async {
+      try {
+        final modelPath = await modelTask;
+        if (modelPath == null ||
+            !mounted ||
+            _token.isCancelled ||
+            !identical(_ocrResult, baseResult)) {
+          return;
+        }
+        final upgraded = await service.applyParagraphModel(
+          bytes,
+          baseResult,
+          paragraphModelPath: modelPath,
+          useSystemEngine: useSystemEngine,
+          cancelToken: _token,
+        );
+        if (!mounted ||
+            _token.isCancelled ||
+            !identical(_ocrResult, baseResult) ||
+            upgraded.paragraphGroups == null) {
+          return;
+        }
+        final layout = PictureTextLayout.fromOcr(upgraded);
+        setState(() {
+          _ocrResult = upgraded;
+          _layout = layout;
+          if (!_hasSelection) {
+            _text = layout.formatText(
+              _layoutMode,
+              punctuation: _punctuationMode,
+            );
+          }
+        });
+      } catch (_) {
+        // 后台无感升级失败时保持现有文本排版即可。
+      }
+    }());
+  }
+
   void _setLayoutMode(OcrTextLayoutMode mode) {
     if (_layoutMode == mode) return;
     _lastLayoutMode = mode;
     setState(() {
       _layoutMode = mode;
-      _text = _layout?.formatText(mode) ?? _text;
+      _text =
+          _layout?.formatText(mode, punctuation: _punctuationMode) ?? _text;
+      _selectedText = null;
+    });
+  }
+
+  void _setPunctuationMode(OcrPunctuationMode mode) {
+    if (_punctuationMode == mode) return;
+    _lastPunctuationMode = mode;
+    setState(() {
+      _punctuationMode = mode;
+      _text =
+          _layout?.formatText(_layoutMode, punctuation: mode) ?? _text;
       _selectedText = null;
     });
   }
@@ -416,6 +498,80 @@ class _ImageTextSheetState extends ConsumerState<ImageTextSheet> {
       OcrTextLayoutMode.preserveLines => l10n.imageViewer_ocrLayoutLines,
       OcrTextLayoutMode.singleParagraph => l10n.imageViewer_ocrLayoutSingle,
     };
+  }
+
+  String _punctuationModeLabel(BuildContext context, OcrPunctuationMode mode) {
+    final l10n = context.l10n;
+    return switch (mode) {
+      OcrPunctuationMode.original => l10n.imageViewer_ocrPunctuationOriginal,
+      OcrPunctuationMode.halfWidth => l10n.imageViewer_ocrPunctuationHalf,
+      OcrPunctuationMode.fullWidth => l10n.imageViewer_ocrPunctuationFull,
+    };
+  }
+
+  Widget _buildOptionMenu<T>({
+    required BuildContext context,
+    required String label,
+    required String valueLabel,
+    required bool highlighted,
+    required List<({T value, String label})> items,
+    required T selected,
+    required ValueChanged<T> onSelected,
+  }) {
+    final theme = Theme.of(context);
+    final scheme = theme.colorScheme;
+    final bgColor = highlighted
+        ? scheme.secondaryContainer.withValues(alpha: 0.55)
+        : scheme.surfaceContainerLow;
+    final labelColor = highlighted
+        ? scheme.onSecondaryContainer.withValues(alpha: 0.72)
+        : scheme.onSurfaceVariant.withValues(alpha: 0.78);
+    final valueColor = highlighted
+        ? scheme.onSecondaryContainer
+        : scheme.onSurface;
+
+    return SwipeDismissiblePopupMenuButton<T>(
+      tooltip: label,
+      initialValue: selected,
+      onSelected: onSelected,
+      itemBuilder: (_) => [
+        for (final item in items)
+          CheckedPopupMenuItem<T>(
+            value: item.value,
+            checked: item.value == selected,
+            child: Text(item.label),
+          ),
+      ],
+      child: Container(
+        constraints: const BoxConstraints(minHeight: 34),
+        padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 7),
+        decoration: ShapeDecoration(
+          color: bgColor,
+          shape: RoundedSuperellipseBorder(
+            borderRadius: context.shapes.borderRadius(10),
+          ),
+        ),
+        child: Row(
+          mainAxisSize: MainAxisSize.min,
+          children: [
+            Text(
+              label,
+              style: theme.textTheme.labelMedium?.copyWith(color: labelColor),
+            ),
+            const SizedBox(width: 4),
+            Text(
+              valueLabel,
+              style: theme.textTheme.labelMedium?.copyWith(
+                color: valueColor,
+                fontWeight: FontWeight.w500,
+              ),
+            ),
+            const SizedBox(width: 2),
+            Icon(Symbols.expand_more_rounded, size: 16, color: labelColor),
+          ],
+        ),
+      ),
+    );
   }
 
   Widget _buildResultView(BuildContext context) {
@@ -464,20 +620,48 @@ class _ImageTextSheetState extends ConsumerState<ImageTextSheet> {
                       : theme.colorScheme.onSurfaceVariant,
                 ),
               ),
-              if (_layout != null && _layout!.lines.length > 1)
-                Wrap(
-                  spacing: 6,
-                  runSpacing: 6,
+              if (_layout != null && !_layout!.isEmpty)
+                Row(
+                  mainAxisSize: MainAxisSize.min,
                   children: [
-                    for (final mode in OcrTextLayoutMode.values)
-                      ChoiceChip(
-                        selected: _layoutMode == mode,
-                        label: Text(_layoutModeLabel(context, mode)),
-                        visualDensity: VisualDensity.compact,
-                        materialTapTargetSize: MaterialTapTargetSize.shrinkWrap,
-                        showCheckmark: false,
-                        onSelected: (_) => _setLayoutMode(mode),
+                    if (_layout!.lines.length > 1) ...[
+                      _buildOptionMenu<OcrTextLayoutMode>(
+                        context: context,
+                        label: l10n.imageViewer_ocrLayoutLabel,
+                        valueLabel: _layoutModeLabel(context, _layoutMode),
+                        highlighted:
+                            _layoutMode != OcrTextLayoutMode.smartParagraph,
+                        items: [
+                          for (final mode in OcrTextLayoutMode.values)
+                            (
+                              value: mode,
+                              label: _layoutModeLabel(context, mode),
+                            ),
+                        ],
+                        selected: _layoutMode,
+                        onSelected: _setLayoutMode,
                       ),
+                      const SizedBox(width: 8),
+                    ],
+                    _buildOptionMenu<OcrPunctuationMode>(
+                      context: context,
+                      label: l10n.imageViewer_ocrPunctuationLabel,
+                      valueLabel: _punctuationModeLabel(
+                        context,
+                        _punctuationMode,
+                      ),
+                      highlighted:
+                          _punctuationMode != OcrPunctuationMode.original,
+                      items: [
+                        for (final mode in OcrPunctuationMode.values)
+                          (
+                            value: mode,
+                            label: _punctuationModeLabel(context, mode),
+                          ),
+                      ],
+                      selected: _punctuationMode,
+                      onSelected: _setPunctuationMode,
+                    ),
                   ],
                 ),
             ],
