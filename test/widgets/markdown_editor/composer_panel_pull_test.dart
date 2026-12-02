@@ -114,7 +114,7 @@ void main() {
     );
     final space = find.byKey(const ValueKey('composer-keyboard-space'));
     final island = find.byKey(const ValueKey('composer-workbench'));
-    expect(tester.getSize(space).height, 20);
+    expect(tester.getSize(space).height, 0);
     final expanded = tester.getSize(island).height;
     final gesture = await tester.startGesture(tester.getCenter(_list));
     await gesture.moveBy(const Offset(0, 24));

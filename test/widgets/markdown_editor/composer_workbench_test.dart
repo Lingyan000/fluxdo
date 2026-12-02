@@ -89,7 +89,7 @@ Future<void> _pump(
     ),
   );
   SharedPreferences.setMockInitialValues({
-    ChatBottomContainerPrefKey.keyboardHeight: ?cachedKeyboardHeight,
+    ChatBottomContainerPrefKey.keyboardHeightLandscape: ?cachedKeyboardHeight,
   });
   final prefs = await SharedPreferences.getInstance();
   await tester.runAsync(() async {
@@ -2184,7 +2184,7 @@ void main() {
           tester.getSize(
             find.byKey(const ValueKey('composer-keyboard-space')),
           ).height,
-          24,
+          0,
         );
         await tester.tap(find.byTooltip(S.current.composer_expandToolbar));
         await tester.pump();
@@ -2238,7 +2238,10 @@ void main() {
       final space = find.byKey(const ValueKey('composer-keyboard-space'));
       final surface = find.byKey(const ValueKey('composer-island-surface'));
       final initial = tester.getRect(surface);
-      expect(tester.getSize(space).height, 20);
+      final canvas = find.byKey(const ValueKey('composer-writing-canvas'));
+      expect(tester.getRect(canvas).bottom, 760);
+      expect(initial.bottom, 760 - 20 - kComposerIslandBottomGap);
+      expect(tester.getSize(space).height, 0);
 
       // Android 的终态通知可以早于原生动画第一帧，不能拿它直接占位。
       ChatBottomContainerListenerManager().flutterApi.keyboardHeight(300);
@@ -2266,7 +2269,7 @@ void main() {
         tester.view.viewInsets = FakeViewPadding(bottom: height);
         await tester.pump(const Duration(milliseconds: 16));
         final reserved = height < 20 ? 20.0 : height;
-        expect(tester.getSize(space).height, reserved);
+        expect(tester.getSize(space).height, height);
         final expectedGap = height > 20.0 ? 0.0 : kComposerIslandBottomGap;
         expect(
           tester.getRect(surface).bottom,

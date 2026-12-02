@@ -165,7 +165,7 @@ void main() {
           expect(tester.getRect(island), initialIsland);
         } else {
           expect(anchor.presenting, isTrue);
-          expect(tester.getSize(space).height, 20);
+          expect(tester.getSize(space).height, 0);
           expect(
             tester.getRect(island).top,
             greaterThan(160),
@@ -293,7 +293,7 @@ void main() {
       await tester.tap(handle);
       await tester.pumpAndSettle();
       expect(anchor.expanded, isTrue);
-      expect(tester.getSize(space).height, 20);
+      expect(tester.getSize(space).height, 0);
       expect(
         tester.getRect(island).top,
         greaterThanOrEqualTo(tester.getRect(find.byType(AppBar)).bottom),
@@ -317,7 +317,7 @@ void main() {
       anchor.dismiss();
       await tester.pumpAndSettle();
       expect(anchor.presenting, isFalse);
-      expect(tester.getSize(space).height, 20);
+      expect(tester.getSize(space).height, 0);
 
       // 从表情展开，再切回表情，共用同一块空间。
       rebuild(() => emoji = true);
@@ -340,7 +340,7 @@ void main() {
       await tester.pump(const Duration(milliseconds: 1000));
       await tester.pumpAndSettle();
       expect(anchor.presenting, isFalse, reason: '键盘拒绝唤起时最终释放占位');
-      expect(tester.getSize(space).height, 20);
+      expect(tester.getSize(space).height, 0);
       expect(tester.takeException(), isNull);
       await tester.pumpWidget(const SizedBox.shrink());
       anchor.dispose();

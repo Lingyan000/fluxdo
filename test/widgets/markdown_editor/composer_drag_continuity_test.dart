@@ -174,7 +174,7 @@ void main() {
           await tester.pump();
           expect(tester.getTopLeft(island).dy, closeTo(top, .5));
         }
-        expect(tester.getSize(space).height, 20);
+        expect(tester.getSize(space).height, 0);
         expect(anchor.animation!.value, 1, reason: '手指仍然按住时已经完成几何展开');
         if (releaseEarly) {
           anchor.collapse();

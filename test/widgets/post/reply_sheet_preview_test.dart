@@ -33,12 +33,14 @@ import 'package:fluxdo_render/editor.dart';
 import 'package:fluxdo_render/fluxdo_render.dart' show ImageRun;
 import 'package:shared_preferences/shared_preferences.dart';
 
+enum _ReplyEntry { embedded, modal, quickReply }
+
 Future<void> _pumpReply(
   WidgetTester tester, {
   bool rich = false,
   bool review = false,
   ReplySheet? sheet,
-  bool openFromQuickReply = false,
+  _ReplyEntry entry = _ReplyEntry.embedded,
   double? width,
   double scale = 1,
   bool dark = false,
@@ -138,14 +140,16 @@ Future<void> _pumpReply(
             child: child!,
           ),
           home: Scaffold(
-            body: openFromQuickReply
+            body: entry != _ReplyEntry.embedded
                 ? Builder(
                     builder: (context) => TextButton(
                       onPressed: () => showReplySheet(
                         context: context,
                         topicId: 1,
                         initialContentIsComplete: true,
-                        morphFrom: const Rect.fromLTWH(12, 280, 360, 160),
+                        morphFrom: entry == _ReplyEntry.quickReply
+                            ? const Rect.fromLTWH(12, 280, 360, 160)
+                            : null,
                         preloadedDraftFuture: Future.value(null),
                       ),
                       child: const Text('展开回复'),
@@ -157,7 +161,7 @@ Future<void> _pumpReply(
       ),
     ),
   );
-  if (openFromQuickReply) await tester.tap(find.text('展开回复'));
+  if (entry != _ReplyEntry.embedded) await tester.tap(find.text('展开回复'));
   await tester.pump();
   await tester.pump(const Duration(milliseconds: 600));
   // 草稿的本地存储读取需要让平台异步回调完成，再操作被遮罩覆盖的页头。
@@ -192,6 +196,28 @@ Future<void> _waitForRichDraft(WidgetTester tester, String text) async {
 }
 
 void main() {
+  for (final entry in [_ReplyEntry.modal, _ReplyEntry.quickReply]) {
+    testWidgets('回复弹框避开状态栏，画布延伸到手势区 $entry', (tester) async {
+      const safe = FakeViewPadding(top: 47, bottom: 24);
+      tester.view.padding = safe;
+      tester.view.viewPadding = safe;
+      addTearDown(tester.view.resetPadding);
+      addTearDown(tester.view.resetViewPadding);
+      await _pumpReply(tester, width: 390, entry: entry);
+
+      final sheet = find.descendant(
+        of: find.byType(ReplySheet),
+        matching: find.byType(Scaffold),
+      );
+      final canvas = find.byKey(const ValueKey('composer-writing-canvas'));
+      final toolbar = find.byKey(const ValueKey('composer-island-surface'));
+      expect(tester.getRect(sheet).top, closeTo(47 + (760 - 47) * .05, .1));
+      expect(tester.getRect(canvas).bottom, 760);
+      expect(tester.getRect(toolbar).bottom, lessThanOrEqualTo(760 - 24));
+      await tester.pumpWidget(const SizedBox.shrink());
+      await tester.pumpAndSettle();
+    });
+  }
   testWidgets('回复预览缩放图片后，返回编辑与再次预览保留尺寸', (tester) async {
     await _pumpReply(tester);
     final field = find.descendant(
@@ -667,7 +693,7 @@ void main() {
       tester,
       width: 390,
       draftStore: store,
-      openFromQuickReply: true,
+      entry: _ReplyEntry.quickReply,
     );
     final field = find.descendant(
       of: find.byType(MarkdownEditor),
