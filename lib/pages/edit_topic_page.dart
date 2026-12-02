@@ -8,7 +8,6 @@ import '../utils/platform_utils.dart';
 import 'package:common_ui/common_ui.dart';
 import 'package:material_ui/material_ui.dart';
 import 'package:app_icons/app_icons.dart';
-import 'package:flutter/services.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:fluxdo/widgets/common/error_view.dart';
 import 'package:fluxdo/widgets/common/top_fade_scrim.dart';
@@ -596,7 +595,8 @@ class _EditTopicPageState extends ConsumerState<EditTopicPage> {
         _richKey.currentState?.closeEmojiPanel();
       },
       child: Scaffold(
-        resizeToAvoidBottomInset: false,
+        // 仅编辑话题属性时没有底部编辑工具栏，由 Scaffold 避让键盘。
+        resizeToAvoidBottomInset: !_canEditContent,
         // 顶栏渐隐(创建页同款):AppBar 纯透明只承载功能件,
         // 遮罩由 body Stack 顶部的 TopFadeScrim 提供
         extendBodyBehindAppBar: true,
@@ -655,9 +655,9 @@ class _EditTopicPageState extends ConsumerState<EditTopicPage> {
             scrolledUnderElevation: 0,
             // 透明背景下 Material 推导不出状态栏图标亮暗(会给成浅色
             // 图标,浅色主题下隐形),按主题显式指定
-            systemOverlayStyle: theme.brightness == Brightness.dark
-                ? SystemUiOverlayStyle.light
-                : SystemUiOverlayStyle.dark,
+            systemOverlayStyle: ComposerAutoHideAppBar.overlayStyle(
+              theme.brightness,
+            ),
             actions: [
               ComposerHeaderActions(
                 availableWidth:
@@ -895,15 +895,16 @@ class _EditTopicPageState extends ConsumerState<EditTopicPage> {
 
     // 如果没有内容编辑权限，不需要 PageView，直接显示表单 + 渲染后的内容
     if (!_canEditContent) {
+      final safePadding = MediaQuery.paddingOf(context);
       return Form(
         key: _formKey,
         child: ListView(
           padding: EdgeInsets.fromLTRB(
-            20,
+            20 + safePadding.left,
             // 透明 AppBar 避让
             _topChromeInset + ComposerChromeScope.contentGap,
-            20,
-            16,
+            20 + safePadding.right,
+            16 + safePadding.bottom,
           ),
           children: [
             buildMetadataSection(),

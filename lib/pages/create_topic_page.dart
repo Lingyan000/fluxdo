@@ -11,7 +11,6 @@ import '../utils/platform_utils.dart';
 import 'dart:async';
 
 import 'package:material_ui/material_ui.dart';
-import 'package:flutter/services.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 
 import '../providers/draft_store_provider.dart';
@@ -1340,9 +1339,9 @@ class _CreateTopicPageState extends ConsumerState<CreateTopicPage> {
             scrolledUnderElevation: 0,
             // 透明背景下 Material 推导不出状态栏图标亮暗(会给成浅色
             // 图标,浅色主题下隐形),按主题显式指定
-            systemOverlayStyle: theme.brightness == Brightness.dark
-                ? SystemUiOverlayStyle.light
-                : SystemUiOverlayStyle.dark,
+            systemOverlayStyle: ComposerAutoHideAppBar.overlayStyle(
+              theme.brightness,
+            ),
             actions: [
               ComposerHeaderActions(
                 availableWidth:

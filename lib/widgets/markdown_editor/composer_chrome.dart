@@ -355,6 +355,17 @@ class ComposerChromeVisibility extends StatelessWidget {
 class ComposerAutoHideAppBar extends StatelessWidget
     implements PreferredSizeWidget {
   const ComposerAutoHideAppBar({super.key, required this.child});
+
+  static SystemUiOverlayStyle overlayStyle(Brightness brightness) =>
+      SystemUiOverlayStyle(
+        statusBarColor: Colors.transparent,
+        systemStatusBarContrastEnforced: false,
+        statusBarBrightness: brightness,
+        statusBarIconBrightness: brightness == Brightness.dark
+            ? Brightness.light
+            : Brightness.dark,
+      );
+
   final PreferredSizeWidget child;
   @override
   Size get preferredSize => child.preferredSize;
