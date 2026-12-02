@@ -220,6 +220,7 @@ class _PostActionBarState extends State<PostActionBar>
         GestureRecognizerFactoryWithHandlers<TapGestureRecognizer>(
           TapGestureRecognizer.new,
           (instance) {
+            instance.gestureSettings = MediaQuery.maybeGestureSettingsOf(context);
             instance.onTap = onTap;
             if (!PlatformUtils.isDesktop) {
               instance.onTapDown = (_) => _setPressed(true);
@@ -235,6 +236,7 @@ class _PostActionBarState extends State<PostActionBar>
               duration: kReactionPickerLongPressDuration,
             ),
             (instance) {
+              instance.gestureSettings = MediaQuery.maybeGestureSettingsOf(context);
               instance.onLongPressStart = _handleLongPressStart;
               instance.onLongPressMoveUpdate = (d) =>
                   _pickerController.updateHighlight(d.globalPosition);

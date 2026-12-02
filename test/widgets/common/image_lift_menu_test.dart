@@ -1,7 +1,12 @@
 /// 图片长按预览的手势、过渡、布局与返回行为。
 library;
 
-import 'dart:ui' show DisplayFeature, DisplayFeatureState, DisplayFeatureType;
+import 'dart:ui'
+    show
+        DisplayFeature,
+        DisplayFeatureState,
+        DisplayFeatureType,
+        GestureSettings;
 
 import 'package:material_ui/material_ui.dart';
 import 'package:flutter/services.dart';
@@ -126,6 +131,10 @@ void main() {
   });
 
   testWidgets('短按和拖动不触发菜单，按住后松手不会打开大图', (tester) async {
+    tester.view.gestureSettings = GestureSettings(
+      physicalTouchSlop: 8 * tester.view.devicePixelRatio,
+    );
+    addTearDown(tester.view.resetGestureSettings);
     var taps = 0;
     final source = find.byKey(const ValueKey('lift_source'));
     await tester.pumpWidget(
@@ -147,9 +156,10 @@ void main() {
     expect(taps, 1);
 
     final scroll = await tester.startGesture(tester.getCenter(source));
-    await scroll.moveBy(const Offset(0, -35));
+    await scroll.moveBy(const Offset(7, -7));
     await tester.pump(const Duration(milliseconds: 400));
     expect(ImageLiftMenu.activeSource.value, isNull);
+    await scroll.moveBy(const Offset(0, -28));
     await scroll.up();
     final held = await tester.startGesture(tester.getCenter(source));
     await tester.pump(const Duration(milliseconds: 360));

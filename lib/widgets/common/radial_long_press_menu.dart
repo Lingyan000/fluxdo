@@ -1169,6 +1169,7 @@ class _RadialLongPressMenuState extends State<RadialLongPressMenu> {
 
   @override
   Widget build(BuildContext context) {
+    final gestureSettings = MediaQuery.maybeGestureSettingsOf(context);
     return RawGestureDetector(
       behavior: HitTestBehavior.deferToChild,
       gestures: <Type, GestureRecognizerFactory>{
@@ -1176,6 +1177,7 @@ class _RadialLongPressMenuState extends State<RadialLongPressMenu> {
             GestureRecognizerFactoryWithHandlers<TapGestureRecognizer>(
               () => TapGestureRecognizer(),
               (instance) {
+                instance.gestureSettings = gestureSettings;
                 instance.onTap = widget.onTap;
               },
             ),
@@ -1185,6 +1187,7 @@ class _RadialLongPressMenuState extends State<RadialLongPressMenu> {
                 duration: widget.longPressDuration,
               ),
               (instance) {
+                instance.gestureSettings = gestureSettings;
                 instance.onLongPressStart = _handleLongPressStart;
                 instance.onLongPressMoveUpdate = (d) =>
                     _session.updatePointer(d.globalPosition);

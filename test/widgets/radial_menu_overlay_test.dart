@@ -1,3 +1,5 @@
+import 'dart:ui' show GestureSettings;
+
 import 'package:material_ui/material_ui.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:fluxdo/widgets/common/radial_long_press_menu.dart';
@@ -12,6 +14,48 @@ void main() {
     for (final label in labels)
       RadialMenuItem(icon: Icons.circle, label: label, onSelected: () {}),
   ];
+
+  testWidgets('列表中的头像斜移超过设备点击容差后可继续滚动', (tester) async {
+    tester.view.gestureSettings = GestureSettings(
+      physicalTouchSlop: 8 * tester.view.devicePixelRatio,
+    );
+    addTearDown(tester.view.resetGestureSettings);
+    final scroll = ScrollController();
+    addTearDown(scroll.dispose);
+    var taps = 0;
+    await tester.pumpWidget(
+      MaterialApp(
+        home: Scaffold(
+          body: ListView(
+            controller: scroll,
+            children: [
+              RadialLongPressMenu(
+                itemsBuilder: () => items,
+                onTap: () => taps++,
+                child: const SizedBox(
+                  height: 120,
+                  child: ColoredBox(color: Colors.blue),
+                ),
+              ),
+              const SizedBox(height: 1200),
+            ],
+          ),
+        ),
+      ),
+    );
+    final finger = await tester.startGesture(
+      tester.getCenter(find.byType(RadialLongPressMenu)),
+    );
+    await finger.moveBy(const Offset(7, -7));
+    await tester.pump(const Duration(milliseconds: 500));
+    await tester.pump();
+    expect(find.byType(RadialMenuOverlay), findsNothing);
+    await finger.moveBy(const Offset(0, -20));
+    await finger.moveBy(const Offset(0, -60));
+    await finger.up();
+    expect(scroll.offset, greaterThan(0));
+    expect(taps, 0);
+  });
 
   Future<void> pumpOverlay(
     WidgetTester tester, {

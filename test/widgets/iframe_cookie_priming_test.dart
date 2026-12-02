@@ -1,5 +1,10 @@
 import 'dart:async';
+import 'dart:io' show Platform;
+import 'dart:ui' show GestureSettings;
 
+import 'package:common_ui/common_ui.dart';
+import 'package:flutter/rendering.dart';
+import 'package:flutter/services.dart';
 import 'package:material_ui/material_ui.dart';
 import 'package:flutter_inappwebview/flutter_inappwebview.dart';
 import 'package:flutter_test/flutter_test.dart';
@@ -101,4 +106,91 @@ void main() {
     expect(writer.reads, 0);
     await tester.pumpWidget(const SizedBox.shrink());
   });
+
+  testWidgets('设备阈值更新后 iframe 横拖实时交给网页，竖拖仍滚动帖子', (tester) async {
+    final pages = PageController();
+    final posts = ScrollController();
+    addTearDown(pages.dispose);
+    addTearDown(posts.dispose);
+    final input = _IframeInput();
+    platform.content = Builder(
+      builder: (_) => PlatformViewSurface(
+        controller: input,
+        hitTestBehavior: PlatformViewHitTestBehavior.opaque,
+        gestureRecognizers: platform.view!.params.gestureRecognizers!,
+      ),
+    );
+    await tester.pumpWidget(
+      TranslationProvider(
+        child: MaterialApp(
+          navigatorKey: navigatorKey,
+          home: Scaffold(
+            body: DirectionalPageView(
+              controller: pages,
+              children: [
+                ListView(
+                  controller: posts,
+                  children: [
+                    IframeWidget(
+                      attributes: IframeAttributes(
+                        src: 'https://example.test/embed',
+                      ),
+                    ),
+                    const SizedBox(height: 1600),
+                  ],
+                ),
+                const SizedBox.expand(),
+              ],
+            ),
+          ),
+        ),
+      ),
+    );
+    final surface = find.byType(PlatformViewSurface);
+    platform.view!.params.onLoadStop!(platform.controller.wrapped, null);
+    await tester.pump();
+    if (Platform.isMacOS) {
+      await tester.tap(find.byType(IframeWidget));
+      await tester.pump();
+    }
+    tester.view.gestureSettings = GestureSettings(
+      physicalTouchSlop: 8 * tester.view.devicePixelRatio,
+    );
+    addTearDown(tester.view.resetGestureSettings);
+    await tester.pump();
+    final start = tester.getCenter(surface);
+    final horizontal = await tester.startGesture(start);
+    await horizontal.moveBy(const Offset(-5, 0));
+    await horizontal.moveBy(const Offset(-6, 0));
+    await horizontal.moveBy(const Offset(-40, 0));
+    await tester.pump();
+    expect(input.events.whereType<PointerMoveEvent>(), isNotEmpty);
+    expect(pages.page, 0);
+    await horizontal.up();
+    await tester.pumpAndSettle();
+    expect(input.events.last, isA<PointerUpEvent>());
+    input.events.clear();
+    final vertical = await tester.startGesture(start);
+    await vertical.moveBy(const Offset(0, -11));
+    await vertical.moveBy(const Offset(0, -60));
+    await vertical.up();
+    await tester.pumpAndSettle();
+    expect(posts.offset, greaterThan(0));
+    expect(input.events, isEmpty);
+    expect(pages.page, 0);
+    await tester.pumpWidget(const SizedBox.shrink());
+  });
+}
+
+class _IframeInput extends PlatformViewController {
+  final events = <PointerEvent>[];
+  @override
+  int get viewId => 1;
+  @override
+  Future<void> dispatchPointerEvent(PointerEvent event) async =>
+      events.add(event);
+  @override
+  Future<void> dispose() async {}
+  @override
+  Future<void> clearFocus() async {}
 }

@@ -160,6 +160,8 @@ class _IframeWidgetState extends State<IframeWidget> with RouteAware {
   bool _webViewActivated = false;
   int _webViewEpoch = 0;
   EmbeddedBrowserLease? _browserLease;
+  DeviceGestureSettings? _gestureSettings;
+  HorizontalDragGestureRecognizer? _webViewDrag;
 
   /// 桌面平台：是否进入交互模式
   bool _interacting = false;
@@ -186,6 +188,9 @@ class _IframeWidgetState extends State<IframeWidget> with RouteAware {
   @override
   void didChangeDependencies() {
     super.didChangeDependencies();
+    // 平台视图按工厂类型复用识别器，设备阈值变化时也要更新已有实例。
+    _gestureSettings = MediaQuery.maybeGestureSettingsOf(context);
+    _webViewDrag?.gestureSettings = _gestureSettings;
     final route = ModalRoute.of(context);
     if (route != null) {
       appRouteObserver.subscribe(this, route);
@@ -235,6 +240,7 @@ class _IframeWidgetState extends State<IframeWidget> with RouteAware {
   void _deactivateWindowsWebView() {
     if (!mounted || !_webViewActivated) return;
     _webViewEpoch++;
+    _webViewDrag = null;
     // release() 幂等:onRevoked 路径 pool 已释放,重复调用无害;
     // 挂起路径(_handleDynamicContentSuspension)必须在此归还,否则槽位泄漏。
     _browserLease?.release();
@@ -373,7 +379,9 @@ class _IframeWidgetState extends State<IframeWidget> with RouteAware {
                 // 允许 WebView 接收水平滑动手势
                 gestureRecognizers: {
                   Factory<HorizontalDragGestureRecognizer>(
-                    () => HorizontalDragGestureRecognizer(),
+                    () =>
+                        _webViewDrag = HorizontalDragGestureRecognizer()
+                          ..gestureSettings = _gestureSettings,
                   ),
                 },
                 onEnterFullscreen: (controller) {

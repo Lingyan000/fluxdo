@@ -45,6 +45,66 @@ void main() {
     matching: find.byType(Material),
   );
 
+  Future<void> dragControlInPager(
+    WidgetTester tester,
+    Widget control,
+    Finder target,
+  ) async {
+    tester.view.gestureSettings = ui.GestureSettings(
+      physicalTouchSlop: 8 * tester.view.devicePixelRatio,
+    );
+    addTearDown(tester.view.resetGestureSettings);
+    final pages = PageController();
+    addTearDown(pages.dispose);
+    await tester.pumpWidget(
+      host(
+        DirectionalPageView(
+          controller: pages,
+          children: [
+            Center(child: control),
+            const SizedBox.expand(),
+          ],
+        ),
+      ),
+    );
+    final drag = await tester.startGesture(tester.getCenter(target));
+    await drag.moveBy(const Offset(-5, 0));
+    await drag.moveBy(const Offset(-6, 0));
+    await drag.moveBy(const Offset(-40, 0));
+    await tester.pump();
+    expect(pages.page, 0);
+    await drag.up();
+    await tester.pumpAndSettle();
+    expect(pages.page, 0);
+  }
+
+  testWidgets('小触摸阈值下慢拖开关只切换开关', (tester) async {
+    final changes = <bool>[];
+    await dragControlInPager(
+      tester,
+      M3eSwitch(value: true, onChanged: changes.add),
+      find.byType(M3eSwitch),
+    );
+    expect(changes, [false]);
+  });
+
+  testWidgets('小触摸阈值下慢拖固定按钮组取消点选并保留当前页', (tester) async {
+    final selections = <int>[];
+    await dragControlInPager(
+      tester,
+      M3eButtonGroup<int>(
+        items: _items,
+        selected: 0,
+        onSelected: selections.add,
+      ),
+      find.text('已收藏'),
+    );
+    expect(selections, isEmpty);
+    await tester.tap(find.text('已收藏'));
+    await tester.pumpAndSettle();
+    expect(selections, [1]);
+  });
+
   testWidgets('独立按钮形变不重复激活，保留长按和起手滚动', (tester) async {
     final scroll = ScrollController();
     addTearDown(scroll.dispose);

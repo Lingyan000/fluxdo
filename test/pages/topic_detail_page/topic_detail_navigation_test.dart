@@ -1,4 +1,5 @@
 import 'dart:async';
+import 'dart:ui' show GestureSettings;
 
 import 'package:ai_model_manager/ai_model_manager.dart';
 import 'package:common_ui/common_ui.dart';
@@ -32,6 +33,7 @@ import 'package:fluxdo/providers/theme_provider.dart';
 import 'package:fluxdo/providers/topic_detail_provider.dart';
 import 'package:fluxdo/services/local_notification_service.dart';
 import 'package:fluxdo/services/discourse/discourse_service.dart';
+import 'package:fluxdo/widgets/common/fullscreen_swipe_back.dart';
 import 'package:fluxdo/widgets/nested/nested_reading_scope.dart';
 import 'package:fluxdo/widgets/post/inline_posts_scope.dart';
 import 'package:fluxdo/widgets/post/post_item/widgets/embedded_posts.dart';
@@ -264,24 +266,45 @@ void main() {
 
   tearDown(() => container.dispose());
 
-  Widget app({int initialFloor = 60, bool embedded = true}) =>
-      UncontrolledProviderScope(
-        container: container,
-        child: TranslationProvider(
-          child: MaterialApp(
-            navigatorKey: navigatorKey,
-            locale: const Locale('zh'),
-            supportedLocales: AppLocaleUtils.supportedLocales,
-            localizationsDelegates: GlobalMaterialLocalizations.delegates,
-            home: TopicDetailPage(
-              topicId: 42,
-              scrollToPostNumber: initialFloor,
-              embeddedMode: embedded,
-              instanceId: 'navigation-test',
-            ),
-          ),
+  Widget app({
+    int initialFloor = 60,
+    bool embedded = true,
+    bool withFullscreenBack = false,
+  }) {
+    final detail = TopicDetailPage(
+      topicId: 42,
+      scrollToPostNumber: initialFloor,
+      embeddedMode: embedded,
+      instanceId: 'navigation-test',
+    );
+    return UncontrolledProviderScope(
+      container: container,
+      child: TranslationProvider(
+        child: MaterialApp(
+          navigatorKey: navigatorKey,
+          locale: const Locale('zh'),
+          supportedLocales: AppLocaleUtils.supportedLocales,
+          localizationsDelegates: GlobalMaterialLocalizations.delegates,
+          theme: withFullscreenBack
+              ? ThemeData(
+                  platform: TargetPlatform.android,
+                  pageTransitionsTheme: const PageTransitionsTheme(
+                    builders: {
+                      TargetPlatform.android:
+                          FullscreenSwipeBackTransitionsBuilder(
+                            PredictiveBackCupertinoPageTransitionsBuilder(),
+                          ),
+                    },
+                  ),
+                )
+              : null,
+          home: withFullscreenBack ? const SizedBox.shrink() : detail,
+          initialRoute: withFullscreenBack ? '/topic' : null,
+          routes: {if (withFullscreenBack) '/topic': (_) => detail},
         ),
-      );
+      ),
+    );
+  }
 
   Finder floor(int number) => find.byWidgetPredicate(
     (widget) =>
@@ -300,6 +323,64 @@ void main() {
     await tester.pumpWidget(const SizedBox.shrink());
     // 详情页销毁后，内联帖子缓存还有 30 秒的保活期。
     await tester.pump(const Duration(seconds: 31));
+  }
+
+  for (final aiPaging in [true, false]) {
+    testWidgets('底栏缓慢横拖可定位楼层，${aiPaging ? '左拖时 AI 分页保持原位' : '右拖时详情页保持打开'}', (
+      tester,
+    ) async {
+      tester.view.devicePixelRatio = 1;
+      tester.view.physicalSize = const Size(390, 812);
+      tester.view.gestureSettings = const GestureSettings(physicalTouchSlop: 8);
+      addTearDown(tester.view.reset);
+      hasAiModel = aiPaging;
+      initialDetail = _detail(1, 120);
+      await prefs.setBool('ai_chat_guide_shown', true);
+      await container
+          .read(preferencesProvider.notifier)
+          .setAiSwipeEntry(aiPaging);
+      await tester.pumpWidget(app(embedded: false, withFullscreenBack: true));
+      await tester.pumpAndSettle();
+
+      final bar = find.byType(TopicBarGestures);
+      final route = ModalRoute.of(tester.element(bar))!;
+      final progress = tester.widget<TopicBarGestures>(bar);
+      final start = progress.streamIndexListenable.value;
+      final dx = aiPaging ? -1.0 : 1.0;
+      expect(route.popGestureEnabled, isTrue);
+      final finger = await tester.startGesture(tester.getCenter(bar));
+      await finger.moveBy(Offset(dx * 5, 1));
+      await tester.pump(const Duration(milliseconds: 16));
+      final beforeThreshold = progress.scrubIndexNotifier.value;
+      // 累计横移 11，超过设备阈值 8，仍低于框架的默认阈值 18。
+      await finger.moveBy(Offset(dx * 6, 1));
+      await tester.pump(const Duration(milliseconds: 16));
+      final firstPreview = progress.scrubIndexNotifier.value;
+      await finger.moveBy(Offset(dx * 54, 0));
+      await tester.pump();
+
+      final pageDuringDrag = aiPaging
+          ? tester
+                .widget<DirectionalPageView>(find.byType(DirectionalPageView))
+                .controller!
+                .page
+          : null;
+      final backDuringDrag = route.navigator!.userGestureInProgress;
+      final target = progress.scrubIndexNotifier.value;
+      await finger.up();
+      await tester.pumpAndSettle();
+      try {
+        if (aiPaging) expect(pageDuringDrag, 0);
+        expect(backDuringDrag, isFalse);
+        expect(beforeThreshold, isNull);
+        expect(firstPreview, isNotNull);
+        expect(target, aiPaging ? lessThan(start) : greaterThan(start));
+        expect(route.isCurrent, isTrue);
+        expectFloorAtTop(tester, target!);
+      } finally {
+        await disposePage(tester);
+      }
+    });
   }
 
   testWidgets('帖子斜向竖滑不切 AI 页，明确横滑可往返且保留阅读位置', (tester) async {
