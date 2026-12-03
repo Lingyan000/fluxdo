@@ -3,6 +3,7 @@ import 'dart:ffi';
 import 'dart:io';
 
 import '_workspace_cli.dart';
+import 'release.dart' show selectLatestReleaseTag;
 
 enum _BuildMode { debug, release }
 
@@ -288,16 +289,14 @@ Future<List<String>?> _changedLibDartFilesSinceLastTag() async {
     'tag',
     '--list',
     'v*',
-    '--sort=-v:refname',
   ]);
   if (tagResult.exitCode != 0) {
     return null;
   }
-  final latestTag = tagResult.combinedOutput
-      .split(RegExp(r'\r?\n'))
-      .map((line) => line.trim())
-      .firstWhere((line) => line.isNotEmpty, orElse: () => '');
-  if (latestTag.isEmpty) {
+  final latestTag = selectLatestReleaseTag(
+    tagResult.combinedOutput.split(RegExp(r'\r?\n')),
+  );
+  if (latestTag == null) {
     return null;
   }
 

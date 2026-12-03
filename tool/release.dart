@@ -579,48 +579,91 @@ String _readCurrentVersion(File pubspecFile) {
   return match.group(1)!.split('+').first.trim();
 }
 
+String? selectLatestReleaseTag(Iterable<String> tags) {
+  return _selectLatestReleaseTagEntry(tags)?.tagName;
+}
+
+({String version, String source, String? latestTagName})
+resolveReleaseBaseline({
+  required String pubspecVersion,
+  required Iterable<String> tags,
+}) {
+  final baseline = _resolveBaselineFromTags(
+    pubspecVersion: pubspecVersion,
+    tags: tags,
+  );
+  return (
+    version: baseline.version.toString(),
+    source: baseline.source,
+    latestTagName: baseline.latestTagName,
+  );
+}
+
 Future<_VersionBaseline> _resolveCurrentBaseline(String pubspecVersion) async {
+  final tags = await _readReleaseTags();
+  return _resolveBaselineFromTags(
+    pubspecVersion: pubspecVersion,
+    tags: tags,
+  );
+}
+
+_VersionBaseline _resolveBaselineFromTags({
+  required String pubspecVersion,
+  required Iterable<String> tags,
+}) {
   final pubspecSemver = _SemVersion.parse(pubspecVersion);
-  final latestTag = await _readLatestReleaseTag();
+  final latestTag = _selectLatestReleaseTagEntry(tags);
   if (latestTag == null) {
     return _VersionBaseline(pubspecSemver, 'pubspec.yaml', latestTagName: null);
   }
 
-  final tagName = 'v${latestTag.toString()}';
-  if (latestTag.coreString == pubspecSemver.coreString) {
-    return _VersionBaseline(latestTag, 'latest git tag', latestTagName: tagName);
-  }
-
-  return latestTag.compareCore(pubspecSemver) > 0
-      ? _VersionBaseline(latestTag, 'latest git tag', latestTagName: tagName)
-      : _VersionBaseline(pubspecSemver, 'pubspec.yaml', latestTagName: tagName);
+  return latestTag.version.compareTo(pubspecSemver) >= 0
+      ? _VersionBaseline(
+          latestTag.version,
+          'latest git tag',
+          latestTagName: latestTag.tagName,
+        )
+      : _VersionBaseline(
+          pubspecSemver,
+          'pubspec.yaml',
+          latestTagName: latestTag.tagName,
+        );
 }
 
-Future<_SemVersion?> _readLatestReleaseTag() async {
+({String tagName, _SemVersion version})? _selectLatestReleaseTagEntry(
+  Iterable<String> tags,
+) {
+  ({String tagName, _SemVersion version})? latest;
+  for (final rawTag in tags) {
+    final tag = rawTag.trim();
+    if (tag.isEmpty) continue;
+    final normalized = tag.startsWith('v') ? tag.substring(1) : tag;
+    final version = _SemVersion.tryParse(normalized);
+    if (version == null) continue;
+    if (latest == null || version.compareTo(latest.version) > 0) {
+      latest = (tagName: tag, version: version);
+    }
+  }
+  return latest;
+}
+
+Future<List<String>> _readReleaseTags() async {
   final result = await Process.run(
     'git',
-    const ['tag', '--list', 'v*', '--sort=-v:refname'],
+    const ['tag', '--list', 'v*'],
     runInShell: Platform.isWindows,
     workingDirectory: workspaceRootPath,
   );
   if (result.exitCode != 0) {
-    return null;
+    return const [];
   }
 
-  final tags = result.stdout
+  return result.stdout
       .toString()
       .split(RegExp(r'\r?\n'))
       .map((line) => line.trim())
-      .where((line) => line.isNotEmpty);
-
-  for (final tag in tags) {
-    final normalized = tag.startsWith('v') ? tag.substring(1) : tag;
-    final version = _SemVersion.tryParse(normalized);
-    if (version != null) {
-      return version;
-    }
-  }
-  return null;
+      .where((line) => line.isNotEmpty)
+      .toList();
 }
 
 _SemVersion _resolveTargetVersion({
