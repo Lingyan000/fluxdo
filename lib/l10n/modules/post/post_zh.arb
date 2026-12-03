@@ -175,6 +175,13 @@
   "post_replySent": "回复已发送",
   "post_replySentAction": "查看",
   "post_replyToTopic": "回复话题",
+  "post_switchReplyType": "切换回复类型",
+  "post_replyAsLinkedTopic": "作为链接话题回复",
+  "post_replyAsLinkedTopicHint": "创建链接到此话题的新话题",
+  "post_continueDiscussion": "从{link}继续讨论：",
+  "@post_continueDiscussion": {
+    "placeholders": { "link": { "type": "String" } }
+  },
   "post_replyToUser": "回复 @{username}",
   "@post_replyToUser": {
     "placeholders": {

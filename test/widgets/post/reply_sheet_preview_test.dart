@@ -10,6 +10,7 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:fluxdo/l10n/s.dart';
 import 'package:fluxdo/models/draft.dart';
+import 'package:fluxdo/pages/create_topic_page.dart';
 import 'package:fluxdo/providers/theme_provider.dart';
 import 'package:fluxdo/services/local_notification_service.dart';
 import 'package:fluxdo/services/preloaded_data_service.dart';
@@ -45,6 +46,8 @@ Future<void> _pumpReply(
   double scale = 1,
   bool dark = false,
   bool desktop = false,
+  bool canCreateTopic = false,
+  Post? modalReplyToPost,
   Draft? Function()? remoteDraft,
   MemoryDraftStore? draftStore,
   List<Map>? draftWrites,
@@ -107,7 +110,11 @@ Future<void> _pumpReply(
     final loaded = await PreloadedDataService().hydrateFromHtml(
       '<meta id="data-discourse-setup">'
       '<script id="data-preloaded" type="application/json">${jsonEncode({
-        'currentUser': {'id': 1, 'username': 'tester'},
+        'currentUser': {
+          'id': 1,
+          'username': 'tester',
+          'can_create_topic': canCreateTopic,
+        },
         'siteSettings': {'min_post_length': 1, 'max_post_length': 10000},
         'site': {'categories': [], 'top_tags': []},
       })}</script>',
@@ -146,6 +153,10 @@ Future<void> _pumpReply(
                       onPressed: () => showReplySheet(
                         context: context,
                         topicId: 1,
+                        topicTitle: '编辑器 [讨论]',
+                        isPrivateMessageTopic: false,
+                        categoryId: 7,
+                        replyToPost: modalReplyToPost,
                         initialContentIsComplete: true,
                         morphFrom: entry == _ReplyEntry.quickReply
                             ? const Rect.fromLTWH(12, 280, 360, 160)
@@ -196,6 +207,124 @@ Future<void> _waitForRichDraft(WidgetTester tester, String text) async {
 }
 
 void main() {
+  for (final (canCreate, isPrivate) in [(false, false), (true, true)]) {
+    testWidgets('私信或没有发帖权限时隐藏链接话题入口 $canCreate/$isPrivate', (tester) async {
+      await _pumpReply(
+        tester,
+        canCreateTopic: canCreate,
+        sheet: ReplySheet(
+          topicId: 1,
+          topicTitle: '原话题',
+          isPrivateMessageTopic: isPrivate,
+          preloadedDraftFuture: Future.value(null),
+        ),
+      );
+      expect(find.byTooltip(S.current.post_switchReplyType), findsNothing);
+      await tester.pumpWidget(const SizedBox.shrink());
+      await tester.pumpAndSettle();
+    });
+  }
+  for (final entry in [_ReplyEntry.modal, _ReplyEntry.quickReply]) {
+    testWidgets('在回复标题菜单切换为链接话题，保留楼层和正文 $entry', (tester) async {
+      final floor = entry == _ReplyEntry.quickReply
+          ? Post.fromJson({'id': 11, 'post_number': 8, 'username': 'tester'})
+          : null;
+      await _pumpReply(
+        tester,
+        entry: entry,
+        width: 390,
+        canCreateTopic: true,
+        modalReplyToPost: floor,
+      );
+      final field = find.descendant(
+        of: find.byType(MarkdownEditor),
+        matching: find.byType(TextField),
+      );
+      tester.widget<TextField>(field).controller!.text = '已经写好的内容';
+      await tester.tap(find.byTooltip(S.current.post_switchReplyType));
+      await tester.pumpAndSettle();
+      await tester.tap(find.text(S.current.post_replyAsLinkedTopic));
+      await tester.pumpAndSettle();
+      final page = tester.widget<CreateTopicPage>(find.byType(CreateTopicPage));
+      final path = floor == null ? '/t/topic/1' : '/t/topic/1/8';
+      expect(
+        page.initialContent,
+        '从[编辑器 \\[讨论\\]](https://linux.do$path)继续讨论：\n\n已经写好的内容',
+      );
+      expect(page.initialCategoryId, 7);
+      expect(page.draftKey, startsWith('new_topic_'));
+      expect(find.byType(ReplySheet), findsNothing);
+      navigatorKey.currentState!.pop();
+      await tester.pumpAndSettle();
+      expect(find.text('展开回复'), findsOneWidget);
+      await tester.pumpWidget(const SizedBox.shrink());
+      await tester.pumpAndSettle();
+    });
+  }
+  testWidgets('宽屏单行与窄屏双行回复标题都可清晰切换链接话题', (tester) async {
+    final shortUser = Post.fromJson({
+      'id': 11,
+      'post_number': 8,
+      'username': 'm1chael',
+    });
+    await _pumpReply(
+      tester,
+      width: 640,
+      desktop: true,
+      canCreateTopic: true,
+      sheet: ReplySheet(
+        topicId: 1,
+        topicTitle: '原话题',
+        isPrivateMessageTopic: false,
+        replyToPost: shortUser,
+        preloadedDraftFuture: Future.value(null),
+      ),
+    );
+    expect(
+      find.byKey(const ValueKey('reply-composer-recipient-row')),
+      findsNothing,
+    );
+    final title = find.byKey(const ValueKey('reply-composer-title-text'));
+    expect(tester.widget<Text>(title).data, S.current.post_replyToUser('m1chael'));
+    await tester.tap(title);
+    await tester.pumpAndSettle();
+    expect(find.text(S.current.post_replyAsLinkedTopic), findsOneWidget);
+    await tester.tapAt(const Offset(2, 300));
+    await tester.pumpAndSettle();
+    await tester.pumpWidget(const SizedBox.shrink());
+    await tester.pumpAndSettle();
+
+    final longUser = Post.fromJson({
+      'id': 12,
+      'post_number': 9,
+      'username': 'a_very_long_reply_recipient_username',
+    });
+    await _pumpReply(
+      tester,
+      width: 320,
+      scale: 2,
+      canCreateTopic: true,
+      sheet: ReplySheet(
+        topicId: 1,
+        topicTitle: '原话题',
+        isPrivateMessageTopic: false,
+        replyToPost: longUser,
+        preloadedDraftFuture: Future.value(null),
+      ),
+    );
+    expect(
+      find.byKey(const ValueKey('reply-composer-recipient-row')),
+      findsOneWidget,
+    );
+    final recipient = find.byKey(const ValueKey('reply-composer-title-text'));
+    expect(tester.widget<Text>(recipient).data, '@${longUser.username}');
+    await tester.tap(find.byTooltip(S.current.post_switchReplyType));
+    await tester.pumpAndSettle();
+    expect(find.text(S.current.post_replyAsLinkedTopic), findsOneWidget);
+    expect(tester.takeException(), isNull);
+    await tester.pumpWidget(const SizedBox.shrink());
+    await tester.pumpAndSettle();
+  });
   for (final entry in [_ReplyEntry.modal, _ReplyEntry.quickReply]) {
     testWidgets('回复弹框避开状态栏，画布延伸到手势区 $entry', (tester) async {
       const safe = FakeViewPadding(top: 47, bottom: 24);

@@ -107,6 +107,10 @@
   "post_replySent": "回覆已傳送",
   "post_replySentAction": "檢視",
   "post_replyToTopic": "回覆話題",
+  "post_switchReplyType": "切換回覆類型",
+  "post_replyAsLinkedTopic": "以連結話題回覆",
+  "post_replyAsLinkedTopicHint": "建立連結到此話題的新話題",
+  "post_continueDiscussion": "延續{link}的討論：",
   "post_replyToUser": "回覆 @{username}",
   "@post_replyToUser": {
     "placeholders": {
