@@ -8,6 +8,7 @@ import '../../pages/topic_detail_page/topic_detail_page.dart';
 import '../../providers/selected_topic_provider.dart';
 import '../../utils/discourse_url_parser.dart';
 import '../common/emoji_text.dart';
+import 'quote_navigation_scope.dart';
 
 /// 帖子相关链接组件
 ///
@@ -80,10 +81,18 @@ class _PostLinksState extends State<PostLinks>
   void _onLinkTap(LinkCount link) {
     final topicInfo = DiscourseUrlParser.parseTopic(link.url);
     if (topicInfo != null) {
+      if (QuoteNavigationScope.maybeJumpToPost(
+        context,
+        topicInfo.topicId,
+        topicInfo.postNumber,
+      )) {
+        return;
+      }
       if (EmbeddedStackScope.maybePushTopic(
         context,
         topicId: topicInfo.topicId,
         initialTitle: link.title,
+        scrollToPostNumber: topicInfo.postNumber,
       )) {
         return;
       }
@@ -92,6 +101,7 @@ class _PostLinksState extends State<PostLinks>
           builder: (_) => TopicDetailPage(
             topicId: topicInfo.topicId,
             initialTitle: link.title,
+            scrollToPostNumber: topicInfo.postNumber,
           ),
         ),
       );
