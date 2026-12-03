@@ -2,6 +2,633 @@
 
 所有版本的变更记录。beta / rc 版本提交在 stable 发版时会折叠并入对应 stable 版本。
 
+## [0.2.32] - 2026-12-02
+
+
+### 🌟 新功能
+
+- 增强 OCR 段落选区、译图精准擦除、模型并行拉取与标点转换 by @Lingyan000
+
+- 全面优化移动端富文本输入、模板往返、@ 提及与预览渲染体验 by @Lingyan000
+
+- 书签页支持置顶与多维快捷排序 (#423) by @Lingyan000
+
+- 完善浏览器起始页、页面切换和桌面交互 by @Lingyan000
+
+- 增加独立下载入口并修复中断任务状态 by @Lingyan000
+
+- 增加横向手势约束与分页架构守卫 by @Lingyan000
+
+- 优化编辑器底栏撤销操作、预览态展示与光标提示国际化 by @Lingyan000
+
+- 支持插件随包分发和验证 SVG 图标 by @Lingyan000
+
+- 增加本地收藏库和 Notion、WebDAV 同步 by @Lingyan000
+
+- 引入原生插件框架与首发接入能力 (#436) ([#436](https://github.com/lingyan000/fluxdo/pull/436)) by @Lingyan000
+
+- 支持 Live 图片上传、预览与分段缓存播放 by @Lingyan000
+
+- 接入 line2para 原生段落归并引擎、三种 OCR 排版模式与实况下滑同步 by @Lingyan000
+
+- 新增显式在途 GET 请求合并（Request Coalescing）与写屏障 by @Lingyan000
+
+- 升级 OCR 智能排版引擎与译图 Smart Merge by @Lingyan000
+
+- 接入 macOS / iOS 原生 Apple Vision OCR 并支持引擎切换 by @Lingyan000
+
+- 优化图片查看器开合动画并修复打开首帧黑洞闪烁 by @Lingyan000
+
+- Turnstile 后台续期现场新铸的 cf_clearance 立即替换在位值 by @Lingyan000
+
+- 新增主站协议对齐开关、无模板强制 HTTP/3 与通道错配提示 by @Lingyan000
+
+- 重构桌面端图片查看器为三分区工作台布局 by @Lingyan000
+
+- 新增 CF 验证无效时自动切换 WebView 兼容模式及关闭提示 by @Lingyan000
+
+- 升级图片查看器：原图实况选字、覆盖译图、直接划选开关与跨端交互优化 by @Lingyan000
+
+- 新增发图前自动隐私打码与交互式马赛克遮挡 by @Lingyan000
+
+- 图片查看器支持编辑后回复和识字翻译 by @Lingyan000
+
+- 接入按需下载的 PP-OCRv6 small 离线识字 by @Lingyan000
+
+- 翻译支持 Google、哔哩哔哩与 AI 服务切换 by @Lingyan000
+
+- 新增话题首贴纯净阅读模式 by @Lingyan000
+
+- 支持跳转后逐级返回阅读位置 by @Lingyan000
+
+- 话题底栏支持原地展开双排宫格面板 by @Lingyan000
+
+- 补齐帖子引用卡跳楼、原帖展开并优化紧凑排版样式 by @Lingyan000
+
+- 在启动页和通用弹框中呈现 Cloudflare 验证 by @Lingyan000
+
+- 支持 Beta 预发布并按核心版本复用 Release by @Lingyan000
+
+- 表情包外站转存、插入大小可调与面板搜索 by @Lingyan000
+
+- 收藏表情包：按分类收藏、管理与上传本地图片 by @Lingyan000
+
+- 表情面板长按菜单、表情包排序管理与动态排序 by @Lingyan000
+
+- 表情包市场改版：卡片预览条与分组预览页 by @Lingyan000
+
+
+### 🐛 修复
+
+- 更新渲染子模块以修复选区拖动与滚动冲突 by @Lingyan000
+
+- 修复慢拖控件时误触分页与返回 by @Lingyan000
+
+- 修复手动打码画框触发全屏返回 by @Lingyan000
+
+- 修复浏览器地址栏输入与搜索面板动效 by @Lingyan000
+
+- 修复 connect 统计卡片冷启动并发请求触发连续 CF 挑战 by @Lingyan000
+
+- 修复话题编辑器和回复弹框的安全区布局 by @Lingyan000
+
+- 修复屏幕帧率设置重复显示 0 Hz by @Lingyan000
+
+- 优化书签增删响应速度、静默 Notion 自动同步并改为 Toast 按需编辑 by @Lingyan000
+
+- 修复重复撤销提示和菜单退场锚点 by @Lingyan000
+
+- 修复 CF 验证弹框网页覆盖边缘 by @Lingyan000
+
+- 减少分页与全屏返回的斜向滑动误触 by @Lingyan000
+
+- 恢复富可敌国头衔的头像光晕 by @Lingyan000
+
+- 修复内联搜索收起键盘与工具抽屉底部安全区贴合问题 by @Lingyan000
+
+- 修复 macOS 插件登录授权时清理钥匙串失败 by @Lingyan000
+
+- 支持插件公开请求在 Fake-IP 建连失败后切换解析 by @Lingyan000
+
+- 记录元宇宙插件启动失败的阶段和异常类型 by @Lingyan000
+
+- 修复跳转进入平铺视图后手动切到树形仅加载局部上下文 by @Lingyan000
+
+- 修复 SVG 动画时序与文字布局并复用解析结果 by @Lingyan000
+
+- 修正 SVG HTTP 缓存并收紧 Cookie 作用域 by @Lingyan000
+
+- 修复话题跳楼定位误判与滚动接管 by @Lingyan000
+
+- 优化图片查看器遮挡裁切与退场过渡闪烁 by @Lingyan000
+
+- 细分 HTTP/2 故障并定向淘汰失效连接 by @Lingyan000
+
+- 保留响应中断前的数据并补齐传输诊断 by @Lingyan000
+
+- 串行恢复前台网络并安全续接消息轮询 by @Lingyan000
+
+- 补齐导航前远程解析的加载反馈 by @Lingyan000
+
+- 修复话题远程跳转缺少加载反馈 by @Lingyan000
+
+- 修复正文预热后的链接交互并更新渲染缓存 by @Lingyan000
+
+- 修复图片提取文字后高亮与原图错位 by @Lingyan000
+
+- 修复富文本首行聚焦与续写提示 by @Lingyan000
+
+- 修复弹框顶部渐变遮罩覆盖固定工具栏的问题 by @Lingyan000
+
+- 修复点击正文 @ 提及时打开用户卡片 by @Lingyan000
+
+- 修复反复开关图片等覆盖路由高频触发 POST /topics/timings by @Lingyan000
+
+- 加固 Turnstile 续期基线门禁与过盾短保护窗 by @Lingyan000
+
+- 修复通知快捷面板首次打开重复触发 GET /notifications by @Lingyan000
+
+- 修复桌面端图片查看器点击空白暗幕经常无法关闭的问题 by @Lingyan000
+
+- 对齐同源 GET XHR 请求头与采样 Accept-Language 重放 by @Lingyan000
+
+- 修复 Android WebView 删除 cf_clearance 遗漏分区属性变体 by @Lingyan000
+
+- 修复冷环境下 project_prep 静态导入 package:slang 导致 CI 失败 by @Lingyan000
+
+- 修复 LiteRT 模型下载 302/403 失败、错误提示被遮挡及 macOS 构包问题 by @Lingyan000
+
+- 对齐网页端 Turnstile 预通行逻辑并修复登录前无 cf_clearance 易撞盾 by @Lingyan000
+
+- 补齐首页 HTML 预加载请求的浏览器导航请求头 by @Lingyan000
+
+- 修复图片识字连续长按与横滑切图 by @Lingyan000
+
+- 修复开启或临时开启兼容模式时首页预加载仍绕过 WebView 适配器 by @Lingyan000
+
+- 修复 WebView 会话补全将 not_logged_in 等 403/429 误判为 CF 拦截 by @Lingyan000
+
+- 修复原生登录无盾死锁并保障会话 Cookie 与 CSRF 对应 by @Lingyan000
+
+- 隔离网络核心多 Isolate 回调并避免并发启动误拆监听 by @Lingyan000
+
+- 修复聊天分页后阅读位置跳动 by @Lingyan000
+
+- 修复图标主题继承导致的同款图标粗细不一致 by @Lingyan000
+
+- 修复启动页检查验证结果时空白 by @Lingyan000
+
+- 修复 macOS 验证弹窗网页无法点击 by @Lingyan000
+
+- 引用卡片圆角改走主题形状 token by @Lingyan000
+
+- 修复输入框边线未跟随主题风格 by @Lingyan000
+
+- 修复分组列表行距未跟随主题 by @Lingyan000
+
+- 修复树形视图悬浮按钮重叠 by @Lingyan000
+
+- 为前台请求单独计算 Cloudflare 验证等待时限 by @Lingyan000
+
+- 补齐 Linux WebView 的导航响应头 by @Lingyan000
+
+- 修复 @ 候选键盘选择时未自动滚动的问题 by @Lingyan000
+
+- 修复话题进度选楼后的定位和加载反馈 by @Lingyan000
+
+- 修复 Beta 版本比较并支持预发布更新开关 by @Lingyan000
+
+- 修复标题里形似短代码的文本被当成表情导致反复换行 by @Lingyan000
+
+- 修复图片查看器显隐工具栏时画廊图片右移 by @Lingyan000
+
+- 修复自定义表情包市场地址设置后不生效 by @Lingyan000
+
+
+### ⚡ 性能
+
+- ️ 恢复宿主发布构建的图标字体裁剪 by @Lingyan000
+
+- ️ 统一 SVG 展示缓存并修复图片链接与刷新行为 by @Lingyan000
+
+- ️ 优化图片翻译层下滑关闭性能并修复 TextPainter 泄漏 by @Lingyan000
+
+- ️ 新增微软必应免费翻译并全面优化全文与图片翻译速度 by @Lingyan000
+
+- ️ 离线 LiteRT OCR 下沉原生 C 预处理/后处理并开启 ARM64 FP16 by @Lingyan000
+
+- ️ 优化跨平台 LiteRT 离线 OCR 推理速度并补充耗时埋点 by @Lingyan000
+
+- ️ 优化阅读页局部进度刷新、分块预热与性能监控留存 by @Lingyan000
+
+- ️ 楼中楼、回复弹层与聊天正文补接解析缓存 by @Lingyan000
+
+- ️ 优化全局主题缓存判定、空闲预热让路与 DPR 字形预烤 by @Lingyan000
+
+- ️ 优化 WebView 会话 bootstrap 的插件并发发现与指纹引擎提取 by @Lingyan000
+
+- ️ 将离线图片识字迁移到 LiteRT 并接入模型下载源 by @Lingyan000
+
+- ️ 优化离线识字流式推理、模型清理与错误详情展示 by @Lingyan000
+
+- ️ 启动首页默认通过 Core 加载 by @Lingyan000
+
+- ️ 缩短启动页退场并减少重绘 by @Lingyan000
+
+- ️ 表情缩略图冷加载不再占用光栅线程与主线程 by @Lingyan000
+
+- ️ Android 上 AVIF 改用 libavif 后台解码，不再卡 UI 线程 by @Lingyan000
+
+- ️ 表情包分组详情缓存改存文件 by @Lingyan000
+
+- ️ 表情缩略图按需取小图，不再下载 2000px 原图 by @Lingyan000
+
+
+### ♻️ 重构
+
+- 使用原生 Scrollable 处理页面横向分页手势 by @Lingyan000
+
+- 收敛插件框架维护规则并修复开发启动参数 (#437) ([#437](https://github.com/lingyan000/fluxdo/pull/437)) by @Lingyan000
+
+- 迁移脚本与工具链管理至 mise 并优化执行性能 by @Lingyan000
+
+- 统一 AI 模型服务的弹层与公共组件 by @Lingyan000
+
+
+### 📝 文档
+
+- 添加 v0.2.32 版本亮点 by @Lingyan000
+
+- 补充指纹 TLS 能力审计日志与双通道脱敏对照探针 by @Lingyan000
+
+
+### 🎨 样式
+
+- 统一优化下拉列表、表单输入框与开关的现代视觉样式 by @Lingyan000
+
+- 优化图片隐私马赛克渲染算法与预览质感 by @Lingyan000
+
+
+### 🔧 其他
+
+- 发布 0.2.32 by @Lingyan000
+
+- 💄 将我的页面入口更名为网页浏览和下载管理 by @Lingyan000
+
+- 🧪 补充浏览器与下载入口回归测试 by @Lingyan000
+
+- 🖼️ 使用真实插件组件生成市场展示图 (#439) ([#439](https://github.com/lingyan000/fluxdo/pull/439)) by @Lingyan000
+
+- 发布 0.2.32-beta.7 by @Lingyan000
+
+- 💄 支持横滑切换书签页签和下拉选择分类 by @Lingyan000
+
+- 发布 0.2.32-beta.6 by @Lingyan000
+
+- 💄 对齐元宇宙插件设置页的暂停状态行 by @Lingyan000
+
+- 💄 桌面端胶囊工具条按钮恢复同心圆形样式 by @Lingyan000
+
+- 💄 优化编辑器底栏布局、工具展开岛与搜索体验 by @Lingyan000
+
+- 💄 优化树形视图时间线展示、紧凑操作栏与触底自动加载 by @Lingyan000
+
+- 发布 0.2.32-beta.5 by @Lingyan000
+
+- 💄 桌面端多图左右切换移至底部缩略图条两侧，避免遮挡画布 by @Lingyan000
+
+- 💄 移动端图片查看器补充顶部状态栏轻量保护渐隐 by @Lingyan000
+
+- 💄 更新正文分类和标签的行内样式 by @Lingyan000
+
+- 发布 0.2.32-beta.4 by @Lingyan000
+
+- 发布 0.2.32-beta.3 by @Lingyan000
+
+- 💄 优化阅读位置返回入口的视觉层级与智能消退逻辑 by @Lingyan000
+
+- 发布 0.2.32-beta.2 by @Lingyan000
+
+- 💄 优化发版与 CLI 交互体验并修复上下键重复渲染 by @Lingyan000
+
+- 💄 统一动态页面与全应用列表交互和视觉体验 by @Lingyan000
+
+- 💄 统一表情与表情包面板的搜索入口和弹层，精简表情包顶栏 by @Lingyan000
+
+- 💄 首页分类侧栏接入悬浮胶囊顶栏与渐隐遮罩 by @Lingyan000
+
+- 💄 让阅读设置的手势子项沿用列表图标色 by @Lingyan000
+
+- 💄 统一网络设置开关图标状态颜色 by @Lingyan000
+
+- 💄 恢复登录按钮的加载动画并精简等待提示 by @Lingyan000
+
+- 💄 用等高骨架和登录按钮呈现人机验证进度 by @Lingyan000
+
+- 💄 按控件尺寸呈现登录验证并收紧弹层留白 by @Lingyan000
+
+- 💄 统一人机验证面板并优化论坛登录体验 by @Lingyan000
+
+- 🔀 合并远端 dev 最新更新 by @Lingyan000
+
+- 🔀 合并远端 dev 更新 by @Lingyan000
+
+- 💄 优化话题指定面板与受理人搜索交互 by @Lingyan000
+
+- 👷 Flatpak 源准备阶段不再使用 Flutter 缓存 by @Lingyan000
+
+
+
+
+**Full Changelog**: https://github.com/lingyan000/fluxdo/compare/v0.2.31...v0.2.32
+
+## [0.2.31] - 2026-11-20
+
+
+### 🌟 新功能
+
+- 支持为引用、代码和折叠详情添加 AI 标识 by @Lingyan000
+
+- 在私信末尾展示相关消息 by @Lingyan000
+
+- 支持话题底栏分档选楼与渐变预览 by @Lingyan000
+
+- 打磨话题底栏：拖动定位手感与指示、快捷回复细节 by @Lingyan000
+
+- 快捷回复支持键盘内切换表情并提示最低字数 by @Lingyan000
+
+- 快捷回复支持发送快捷键 by @Lingyan000
+
+- 重做话题底栏：拖动定位、时间线、快捷回复与宽屏阅读栏 by @Lingyan000
+
+- 话题数据补充时间线日期、楼层摘要与回复权限 by @Lingyan000
+
+- 长按扇形菜单任何位置完整展示，展开与底盘同步 by @Lingyan000
+
+- 用关注动态替换追觅并完善迁移引导 by @Lingyan000
+
+- 通知支持分类与已读筛选，卡片改为动作者优先 by @Lingyan000
+
+- 栏目导航支持常驻文字形态与未读数 by @Lingyan000
+
+- 话题浏览量可点开查看近 30 天每日趋势 by @Lingyan000
+
+- 支持选择全部或本次启动的日志导出范围 by @Lingyan000
+
+
+### 🐛 修复
+
+- 优化编辑器关闭确认与草稿保护 by @Lingyan000
+
+- HTTP/2 请求优先级按 Chromium 链式依赖 by @Lingyan000
+
+- 修复滚动帖子时底栏进度线逐楼跳动 by @Lingyan000
+
+- 更新器单测跳过资源转换 by @Lingyan000
+
+- 修复动态页迁移提示间距和重复加载指示 by @Lingyan000
+
+- 修复图片查看器渐变闪烁与拖动回弹跳位 by @Lingyan000
+
+- 修复图片画廊页间距与旋转后的对齐 by @Lingyan000
+
+- 按帖子内容切换鼠标光标并修复触屏选词选段 by @Lingyan000
+
+- 修复聊天输入栏在打开菜单、收起键盘后下沉 by @Lingyan000
+
+- 修复桌面端聊天输入框底色偏上 by @Lingyan000
+
+- 话题进度拖动从当前楼层起步 by @Lingyan000
+
+- 快捷回复展开为完整编辑器时由面板截图接替，消除闪烁 by @Lingyan000
+
+- 修复全屏回复编辑器的退场动画与下拉关闭 by @Lingyan000
+
+- 修复快捷回复和 Boost 的键盘切换卡顿 by @Lingyan000
+
+- 修复首页 FAB 的主题配色与菜单动效 by @Lingyan000
+
+- 修复话题详情切回竖屏后回复栏下方的留白 by @Lingyan000
+
+- 补齐网络回归 CI 的 Linux 原生依赖 by @Lingyan000
+
+- 修复 Android profile 构建兼容性 by @Lingyan000
+
+- 让 just 使用项目固定的 Flutter SDK by @Lingyan000
+
+- 修复通知未读总数和全部已读后的状态同步 by @Lingyan000
+
+- 长回复区或长父帖从底部收起时不再越过其后的帖子 by @Lingyan000
+
+- 修复收起小程序广场后首页列表无法连续滑动 by @Lingyan000
+
+- 帖子内联展开状态改为跟随话题页实例，关闭页面后不再保留 by @Lingyan000
+
+- 长按菜单功能标签固定在扇形外侧 by @Lingyan000
+
+- 修复 Android 发布包卡在启动画面 by @Lingyan000
+
+- 修复旧 Android 插件编译 SDK 过低导致的发布构建失败 by @Lingyan000
+
+- 修复关闭内置 Kotlin 时插件漏编译 by @Lingyan000
+
+- 兼容 Gradle 9 下的 Cargokit 原生构建 by @Lingyan000
+
+- 修复 Android 无 OCSP 地址时误拒绝证书 by @Lingyan000
+
+- 解决方案横幅直接展示答案内容，长答案只渲染开头 by @Lingyan000
+
+- 表情输入组字不闪回短代码、补位不占宽 by @Lingyan000
+
+- 修复长帖脚注内容提取并同步脚注展示逻辑 by @Lingyan000
+
+- 修复关闭大图时重复切换系统栏导致聊天底栏抖动 by @Lingyan000
+
+- 修复聊天与私信 FAB 未避让底栏 by @Lingyan000
+
+- 补齐 Android 不支持撤销接口时的 OCSP 本地验证 by @Lingyan000
+
+- 修复设备 CA 并发存储与失效回退处理 by @Lingyan000
+
+- 修复 Android 可选撤销检查不支持时误拒绝证书 by @Lingyan000
+
+- 修正统计项图标偏高，同步更新话题统计测试 by @Lingyan000
+
+- 修复跨平台指纹校准与 H3 回放并接入网络回归 CI (#432) ([#432](https://github.com/lingyan000/fluxdo/pull/432)) by @Lingyan000
+
+- 统一全站 emoji 短代码识别，补齐漏渲染的标题与摘要 by @Lingyan000
+
+- 修复用户资料页切换 tab 时先闪空状态再出骨架 by @Lingyan000
+
+- 修复浏览器安全区未转发到 WebView 内核 by @Lingyan000
+
+- 按实际视口处理浏览器动态安全区和全屏切换 by @Lingyan000
+
+- 修复内置浏览器网页重复避让上下安全区 by @Lingyan000
+
+- 修复 WebView 信任等级跳转与过盾请求恢复 by @Lingyan000
+
+- 修复编辑器浮动面板在键盘弹出时的布局异常 by @Lingyan000
+
+- 修复过盾后的 Cookie 同步竞态并完善诊断 by @Lingyan000
+
+- 悬浮底栏上方不再出现横贯全屏的细线 by @Lingyan000
+
+- 恢复首页下拉刷新与小程序入口的专属动画 by @Lingyan000
+
+- 随 Windows 安装包分发 VC++ 运行库 by @Lingyan000
+
+
+### ⚡ 性能
+
+- ️ 出站 TCP 关闭 Nagle 并在桌面端开启保活 by @Lingyan000
+
+- ️ 冷启动重新校准指纹时复用已建立的连接 by @Lingyan000
+
+- ️ 握手时不再联网查询证书吊销 by @Lingyan000
+
+- ️ 原生平台剔除依赖包的 Web 专用资源 by @Lingyan000
+
+- ️ Android 原生库压缩打包，安装包缩小约 40MB by @Lingyan000
+
+- ️ 构建时将内置 SVG 编译为 SI by @Lingyan000
+
+- ️ 应用广场翻页只重建底部与新增卡片 by @Lingyan000
+
+- ️ SVG 解析结果全局复用，较大的源码移到后台解析 by @Lingyan000
+
+- ️ 应用广场卡片水印预先栅格化，下拉显现不再整页离屏合成 by @Lingyan000
+
+- ️ 提高玻璃背景截取精度，滚动时背景不再一格一格地跳 by @Lingyan000
+
+- ️ Android WebView 取样改为原生缩小绘制，小程序侧栏不再卡主线程 by @Lingyan000
+
+- ️ 玻璃改为根部统一截取背景，折射全平台可用 by @Lingyan000
+
+- ️ shader 空闲预加载、玻璃复用 shader，剧透与光标去掉空帧 by @Lingyan000
+
+- ️ 展开完整编辑器时在后台交接快捷回复草稿 by @Lingyan000
+
+- ️ 适配减少动态效果并优化列表与键盘跟手 by @Lingyan000
+
+- ️ 复用图片解码缓存并预解码相邻静态图 by @Lingyan000
+
+
+### ♻️ 重构
+
+- 重构关注动态迁移引导与旧名单入口 by @Lingyan000
+
+- 抽出后台 QuickJS 运行时并接入编辑器预览 by @Lingyan000
+
+- 回复编辑器：共用发送流程、停靠形态与变形展开 by @Lingyan000
+
+- 升级 Flutter 3.50 并迁移独立界面组件 by @Lingyan000
+
+
+### 📝 文档
+
+- 添加 v0.2.31 版本亮点 by @Lingyan000
+
+- 新增 docs 写作规范 skill by @Lingyan000
+
+- 精简 docs，只保留长期参考文档 by @Lingyan000
+
+- 补充 Homebrew 安装命令并精简更新说明 by @Lingyan000
+
+- 补充 BrowserStack 测试声明与验证记录 by @Lingyan000
+
+
+### 🔧 其他
+
+- 发布 0.2.31 by @Lingyan000
+
+- 💄 优化长按径向菜单的选中反馈、标签位置与背景 by @Lingyan000
+
+- 💄 用双色分界标示底栏阅读进度 by @Lingyan000
+
+- 发布 0.2.31-beta.10 by @Lingyan000
+
+- 💄 合并富文本 AI 内容工具为分级入口 by @Lingyan000
+
+- 发布 0.2.31-beta.9 by @Lingyan000
+
+- 💄 优化图片长按预览动效并适配宽屏菜单 by @Lingyan000
+
+- 💄 父帖改用分段卡片，展开回复改为头像串在竖线上 by @Lingyan000
+
+- 💄 优化话题目录布局与章节导航 by @Lingyan000
+
+- 💄 统一私信页头与成员入口的布局 by @Lingyan000
+
+- 💄 让话题悬浮底栏的进度线和渐变沿顶边衔接 by @Lingyan000
+
+- 💄 平滑话题拖动摘要在帖子图片上的渐变 by @Lingyan000
+
+- 💄 统一话题进度条的展开动效与拖动预览 by @Lingyan000
+
+- 💄 优化私信成员展示和邀请体验 by @Lingyan000
+
+- 💄 重做编辑页顶栏：实色胶囊、渐隐遮罩与统一布局网格 by @Lingyan000
+
+- 💄 统一通知弹框、历史列表和栏目选中态 by @Lingyan000
+
+- ⬆️ 更新 Rust 网络核心兼容范围内的依赖 by @Lingyan000
+
+- ⬆️ 升级 Markdown 预览、编辑器校验和兼容脚本工具链 by @Lingyan000
+
+- ⬆️ 升级 Flutter 插件与 AI SDK 并适配平台接口 by @Lingyan000
+
+- 💄 将追觅迁移提示收进关注动态入口 by @Lingyan000
+
+- 💄 父帖卡与回复收起按钮改为 M3E 样式 by @Lingyan000
+
+- 🔧 使用 JDK 21 运行 Android 发布构建 by @Lingyan000
+
+- 🚀 发布修复构建的 0.2.31-beta.8 by @Lingyan000
+
+- 🚀 重新发布 0.2.31-beta.8 by @Lingyan000
+
+- 🚀 发布 0.2.31-beta.9 by @Lingyan000
+
+- 🔧 对齐 Flutter 3.50 的 Android 构建工具版本 by @Lingyan000
+
+- 💄 父帖改为引用卡，展开的回复改为与主帖同构的迷你帖 by @Lingyan000
+
+- 🚀 发布 0.2.31-beta.8 by @Lingyan000
+
+- 🔒 补齐会话失败诊断并脱敏日志中的用户名 by @Lingyan000
+
+- 💄 回复与父帖改为竖线串联样式，展开状态滑出屏幕后保留 by @Lingyan000
+
+- 💄 统一分页加载指示器的标准尺寸与留白 by @Lingyan000
+
+- 🔧 补齐 macOS 多窗口与更新组件依赖锁文件 by @Lingyan000
+
+- 🚀 发布 0.2.31-beta.7 by @Lingyan000
+
+- 🔒 限制代理 CA 信任范围并补充真实 TLS 回归 by @Lingyan000
+
+- 🔒 补齐 WebView 证书用途与代理 CA 材料校验 by @Lingyan000
+
+- 🔒 避免请求路径和 DoH 错误回显泄露密钥 by @Lingyan000
+
+- 🔒 脱敏日志导出头与网络配置摘要 by @Lingyan000
+
+- 🔎 保留上游证书拒绝原因与失败连接诊断 ([#434](https://github.com/lingyan000/fluxdo/pull/434)) by @Lingyan000
+
+- 💄 资料页活动卡片在卡片形态下与栏边留出间距 by @Lingyan000
+
+- 💄 话题统计弹层改用分段卡片，修正统计项图标与文字对齐 by @Lingyan000
+
+- 💄 M3E 下拉刷新改为同一形状贯穿拉动与加载 by @Lingyan000
+
+- 💄 话题统计区改为常驻统计行，明细在底部弹层浏览 by @Lingyan000
+
+
+
+
+**Full Changelog**: https://github.com/lingyan000/fluxdo/compare/v0.2.30...v0.2.31
+
 ## [0.2.30] - 2026-11-13
 
 
@@ -612,11 +1239,11 @@
 
 - 修 iOS 保存落点:撤销 Documents 暴露,改走另存为 by @Lingyan000
 
-- 修复下载文件名路径穿越 (#387) by @KIDA-MNESIA
+- 修复下载文件名路径穿越 (#387) by @yescomputer
 
 - 修复下载目标路径竞态 by @Lingyan000
 
-- 修复下载文件名路径穿越 by @KIDA-MNESIA
+- 修复下载文件名路径穿越 by @yescomputer
 
 - 修 Base64 CESU-8 文本误判与乱码 (#386) ([#386](https://github.com/lingyan000/fluxdo/pull/386)) by @soaringmz
 
