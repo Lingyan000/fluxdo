@@ -1,3 +1,4 @@
+#include <cctype>
 #include <nlohmann/json.hpp>
 
 #include "cookie_manager.h"
@@ -8,11 +9,90 @@
 #include "utils/flutter.h"
 #include "utils/log.h"
 #include "utils/timer.h"
+#include "utils/uri.h"
 
 
 namespace flutter_inappwebview_plugin
 {
   using namespace Microsoft::WRL;
+
+  namespace {
+    bool tryParseHttpsUrlContext(const std::string& url, std::string& hostOut, int& portOut)
+    {
+      try {
+        winrt::Windows::Foundation::Uri const uri{ utf8_to_wide(url) };
+        auto scheme = winrt::to_string(uri.SchemeName());
+        std::transform(scheme.begin(), scheme.end(), scheme.begin(), [](unsigned char c) {
+          return static_cast<char>(std::tolower(c));
+        });
+        if (scheme != "https") {
+          return false;
+        }
+        auto host = winrt::to_string(uri.Host());
+        if (host.empty()) {
+          return false;
+        }
+        hostOut = std::move(host);
+        portOut = uri.Port();
+        return true;
+      } catch (...) {
+      }
+
+      auto schemeEnd = url.find("://");
+      if (schemeEnd == std::string::npos) {
+        return false;
+      }
+      auto scheme = url.substr(0, schemeEnd);
+      std::transform(scheme.begin(), scheme.end(), scheme.begin(), [](unsigned char c) {
+        return static_cast<char>(std::tolower(c));
+      });
+      if (scheme != "https") {
+        return false;
+      }
+
+      auto authorityStart = schemeEnd + 3;
+      auto authorityEnd = url.find_first_of("/?#", authorityStart);
+      auto authority = authorityEnd == std::string::npos
+          ? url.substr(authorityStart)
+          : url.substr(authorityStart, authorityEnd - authorityStart);
+      auto atPos = authority.rfind('@');
+      if (atPos != std::string::npos) {
+        authority = authority.substr(atPos + 1);
+      }
+      if (authority.empty()) {
+        return false;
+      }
+
+      portOut = 443;
+      if (authority.front() == '[') {
+        auto closeBracket = authority.find(']');
+        if (closeBracket == std::string::npos) {
+          return false;
+        }
+        hostOut = authority.substr(0, closeBracket + 1);
+        if (closeBracket + 1 < authority.size() && authority[closeBracket + 1] == ':') {
+          try {
+            portOut = std::stoi(authority.substr(closeBracket + 2));
+          } catch (...) {
+            portOut = 443;
+          }
+        }
+      } else {
+        auto colonPos = authority.rfind(':');
+        if (colonPos != std::string::npos) {
+          hostOut = authority.substr(0, colonPos);
+          try {
+            portOut = std::stoi(authority.substr(colonPos + 1));
+          } catch (...) {
+            portOut = 443;
+          }
+        } else {
+          hostOut = authority;
+        }
+      }
+      return !hostOut.empty();
+    }
+  }
 
   CookieManager::CookieManager(const FlutterInappwebviewWindowsPlugin* plugin)
     : plugin(plugin), ChannelDelegate(plugin->registrar->messenger(), CookieManager::METHOD_CHANNEL_NAME_PREFIX)
@@ -138,13 +218,37 @@ namespace flutter_inappwebview_plugin
     auto sameSite = get_optional_fl_map_value<std::string>(map, "sameSite");
 
     nlohmann::json parameters = {
-      {"url", url},
       {"name", name},
       {"value", value},
       {"path", path}
     };
-    if (domain.has_value()) {
-      parameters["domain"] = domain.value();
+    // Chromium 的 Network.setCookie 在收到 https:// 的 url 时会强制执行
+    // secure = secure || source_url.SchemeIsCryptographic()，导致显式
+    // isSecure=false 的 Cookie 被改写成 Secure=true。此时省略 url、改传
+    // 显式 domain（带前导点为域 Cookie，无前导点为 host-only）与
+    // sourceScheme=Secure，保留来源安全上下文且不改写 Secure 属性。
+    bool omittedHttpsUrlForNonSecure = false;
+    if (isSecure.has_value() && !isSecure.value()) {
+      std::string urlHost;
+      int urlPort = 0;
+      if (tryParseHttpsUrlContext(url, urlHost, urlPort)) {
+        const std::string effectiveDomain =
+            (domain.has_value() && !domain->empty()) ? domain.value() : urlHost;
+        if (!effectiveDomain.empty()) {
+          parameters["domain"] = effectiveDomain;
+          parameters["sourceScheme"] = "Secure";
+          if (urlPort > 0) {
+            parameters["sourcePort"] = urlPort;
+          }
+          omittedHttpsUrlForNonSecure = true;
+        }
+      }
+    }
+    if (!omittedHttpsUrlForNonSecure) {
+      parameters["url"] = url;
+      if (domain.has_value()) {
+        parameters["domain"] = domain.value();
+      }
     }
     if (expiresDate.has_value()) {
       parameters["expires"] = expiresDate.value() / 1000;
@@ -176,8 +280,23 @@ namespace flutter_inappwebview_plugin
         auto hr = webView->CallDevToolsProtocolMethod(L"Network.setCookie", utf8_to_wide(parameters.dump()).c_str(), Callback<ICoreWebView2CallDevToolsProtocolMethodCompletedHandler>(
           [=](HRESULT errorCode, LPCWSTR returnObjectAsJson)
           {
+            bool success = succeededOrLog(errorCode);
+            if (success && returnObjectAsJson != nullptr) {
+              try {
+                nlohmann::json json = nlohmann::json::parse(wide_to_utf8(returnObjectAsJson));
+                if (json.contains("success") && json["success"].is_boolean()) {
+                  success = json["success"].get<bool>();
+                  if (!success) {
+                    debugLog("Network.setCookie returned success=false");
+                  }
+                }
+              } catch (...) {
+                success = false;
+                debugLog("Network.setCookie failed to parse response JSON");
+              }
+            }
             if (completionHandler) {
-              completionHandler(succeededOrLog(errorCode));
+              completionHandler(success);
             }
 
             if (shouldDestroyWebView && webViewController) {

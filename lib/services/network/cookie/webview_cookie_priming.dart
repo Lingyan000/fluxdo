@@ -153,7 +153,10 @@ class WebViewCookiePriming {
           final result = await _sentinel.syncFromJar(url, name);
           if (result.status == SweepStatus.failed ||
               result.status == SweepStatus.cancelled) {
-            throw StateError('Cookie 同步未完成: $name (${result.status.name})');
+            final detail = result.reason != null
+                ? '${result.status.name}: ${result.reason}'
+                : result.status.name;
+            throw StateError('Cookie 同步未完成: $name ($detail)');
           }
           if (result.status == SweepStatus.swept) injected++;
         }

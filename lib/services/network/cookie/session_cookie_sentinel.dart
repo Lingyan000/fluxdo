@@ -155,6 +155,9 @@ class SessionCookieSentinel {
                         url: targetUrl,
                         name: name,
                         intent: 'syncFromJar',
+                        variantsBefore: result.variantsBefore,
+                        variantsAfter: result.variantsAfter,
+                        reason: result.reason,
                         elapsedMs: result.elapsed.inMilliseconds,
                       );
                     }
@@ -276,6 +279,96 @@ class SessionCookieSentinel {
     return true;
   }
 
+  /// 返回单条 Cookie 回读校验不匹配的字段说明（不包含 Cookie 值）。
+  static List<String> describeCanonicalMismatches(
+    CookieFullInfo actual,
+    CanonicalCookie expected, {
+    bool compareValue = true,
+  }) {
+    final mismatches = <String>[];
+    if (actual.name != expected.name) {
+      mismatches.add('name');
+    }
+    if (compareValue &&
+        actual.value != expected.value &&
+        actual.value != CookieValueCodec.decode(expected.value)) {
+      mismatches.add(
+        'value(len:${actual.value.length}!=${expected.value.length})',
+      );
+    }
+    if (actual.path != null && actual.path != expected.path) {
+      mismatches.add('path(${actual.path}!=${expected.path})');
+    }
+    final domain = actual.domain;
+    if (domain != null &&
+        domain.isNotEmpty &&
+        (domain.replaceFirst(RegExp(r'^\.'), '').toLowerCase() !=
+                expected.normalizedDomain ||
+            (expected.hostOnly && domain.startsWith('.')))) {
+      mismatches.add(
+        'domain($domain!=${expected.normalizedDomain},hostOnly=${expected.hostOnly})',
+      );
+    }
+    if (actual.isSecure != null && actual.isSecure != expected.secure) {
+      mismatches.add('secure(${actual.isSecure}!=${expected.secure})');
+    }
+    if (actual.isHttpOnly != null && actual.isHttpOnly != expected.httpOnly) {
+      mismatches.add('httpOnly(${actual.isHttpOnly}!=${expected.httpOnly})');
+    }
+    if (actual.sameSite != null &&
+        expected.sameSite != CookieSameSite.unspecified &&
+        actual.sameSite!.toLowerCase() != expected.sameSite.name) {
+      mismatches.add('sameSite(${actual.sameSite}!=${expected.sameSite.name})');
+    }
+    if (actual.isPartitioned != null &&
+        actual.isPartitioned != expected.partitioned) {
+      mismatches.add(
+        'partitioned(${actual.isPartitioned}!=${expected.partitioned})',
+      );
+    }
+    return mismatches;
+  }
+
+  /// 汇总快照校验失败原因（不包含 Cookie 值），用于线上诊断日志。
+  static String describeSnapshotMismatch(
+    String url,
+    List<CookieFullInfo> stored,
+    List<CanonicalCookie> expected, {
+    bool compareValues = true,
+  }) {
+    final uri = Uri.parse(url);
+    final path = uri.path.isEmpty ? '/' : uri.path;
+    final applicable = expected
+        .where((cookie) => _pathMatches(path, cookie.path))
+        .toList();
+    final remaining = stored
+        .where(
+          (cookie) => cookie.path == null || _pathMatches(path, cookie.path!),
+        )
+        .toList();
+    if (remaining.length != applicable.length) {
+      return 'count(observed=${remaining.length},expected=${applicable.length})';
+    }
+    for (final cookie in applicable) {
+      final index = remaining.indexWhere(
+        (actual) =>
+            matchesCanonical(actual, cookie, compareValue: compareValues),
+      );
+      if (index < 0) {
+        final diffs = remaining.isEmpty
+            ? const ['missing']
+            : describeCanonicalMismatches(
+                remaining.first,
+                cookie,
+                compareValue: compareValues,
+              );
+        return 'mismatch[${diffs.join(',')}]';
+      }
+      remaining.removeAt(index);
+    }
+    return 'matched';
+  }
+
   Future<SweepResult> _syncFromJarLocked(
     String url,
     String name,
@@ -284,6 +377,7 @@ class SessionCookieSentinel {
     final watch = Stopwatch()..start();
     var before = 0;
     var after = 0;
+    String? failureReason;
     if (_isCancelled(session)) return _emitCancelled(url, name, session, watch);
     if (_isAuthBackSyncBlocked(name)) {
       return SweepResult(
@@ -378,12 +472,15 @@ class SessionCookieSentinel {
           elapsed: watch.elapsed,
         );
       }
+      final mismatch = describeSnapshotMismatch(url, observed, latest);
+      failureReason = 'written=$written; $mismatch';
     }
     return SweepResult(
       name: name,
       status: SweepStatus.failed,
       variantsBefore: before,
       variantsAfter: after,
+      reason: failureReason,
       elapsed: watch.elapsed,
     );
   }
@@ -1345,6 +1442,7 @@ class SweepResult {
     required this.variantsBefore,
     required this.variantsAfter,
     this.winnerSource,
+    this.reason,
     required this.elapsed,
   });
 
@@ -1358,13 +1456,18 @@ class SweepResult {
   /// winner 来源：'jar' / 'webview' / null。
   final String? winnerSource;
 
+  /// 失败诊断摘要（不含 Cookie 值）。
+  final String? reason;
+
   final Duration elapsed;
 
   @override
   String toString() {
     return 'SweepResult(name=$name, status=$status, '
         'before=$variantsBefore, after=$variantsAfter, '
-        'winner=$winnerSource, elapsed=${elapsed.inMilliseconds}ms)';
+        'winner=$winnerSource'
+        '${reason != null ? ', reason=$reason' : ''}, '
+        'elapsed=${elapsed.inMilliseconds}ms)';
   }
 }
 

@@ -399,4 +399,123 @@ void main() {
       'old-jar-session',
     );
   });
+
+  test('syncFromJar 失败时记录写入状态与不匹配字段且不泄露 Cookie 值', () async {
+    final forcingWriter = _SecureForcingWriter();
+    sentinel.replaceDependenciesForTest(
+      jar: jar,
+      writer: forcingWriter,
+      auth: AuthSession(),
+    );
+    jar.cookies = [
+      CanonicalCookie(
+        name: 'linux_do_credit_session_id',
+        value: 'super-secret-credit-token',
+        domain: '.linux.do',
+        path: '/',
+        hostOnly: false,
+        secure: false,
+        httpOnly: false,
+        originUrl: 'https://credit.linux.do/api/v1/oauth/callback',
+      ),
+    ];
+
+    final result = await sentinel.syncFromJar(
+      'https://credit.linux.do/home',
+      'linux_do_credit_session_id',
+    );
+    expect(result.status, SweepStatus.failed);
+    expect(result.reason, contains('written=true'));
+    expect(result.reason, contains('secure(true!=false)'));
+    expect(result.reason, isNot(contains('super-secret-credit-token')));
+
+    forcingWriter.acceptWrites = false;
+    forcingWriter.cookies.clear();
+    final writeFailed = await sentinel.syncFromJar(
+      'https://credit.linux.do/home',
+      'linux_do_credit_session_id',
+    );
+    expect(writeFailed.status, SweepStatus.failed);
+    expect(writeFailed.reason, contains('written=false'));
+    expect(writeFailed.reason, contains('count(observed=0,expected=1)'));
+  });
+
+  test('预热遇到任意适用 Cookie 校验不匹配时仍严格失败并附带字段诊断', () async {
+    final forcingWriter = _SecureForcingWriter();
+    sentinel.replaceDependenciesForTest(
+      jar: jar,
+      writer: forcingWriter,
+      auth: AuthSession(),
+    );
+    priming.replaceDependenciesForTest(
+      jar: jar,
+      writer: forcingWriter,
+      sentinel: sentinel,
+    );
+    final creditSession = CanonicalCookie(
+      name: 'linux_do_credit_session_id',
+      value: 'credit-secret',
+      domain: '.linux.do',
+      path: '/',
+      hostOnly: false,
+      secure: false,
+      httpOnly: false,
+      originUrl: 'https://credit.linux.do/api/v1/oauth/callback',
+    );
+    jar.cookies = [token('forum-token'), creditSession];
+
+    await expectLater(
+      priming.prime('$origin/t/topic/3287280/37'),
+      throwsA(
+        isA<WebViewPrimingException>().having(
+          (e) => e.cause.toString(),
+          'cause',
+          allOf(
+            contains('linux_do_credit_session_id'),
+            contains('written=true'),
+            contains('secure(true!=false)'),
+            isNot(contains('credit-secret')),
+          ),
+        ),
+      ),
+    );
+    expect(priming.isPrimed, isFalse);
+  });
+}
+
+/// 模拟将 HTTPS URL 下非 Secure Cookie 强行改写为 Secure=true 的存储行为。
+class _SecureForcingWriter extends MemoryWriter {
+  @override
+  Future<bool> setRawCookie(
+    String url,
+    String header, {
+    bool writeSharedStorage = true,
+  }) async {
+    final ok = await super.setRawCookie(
+      url,
+      header,
+      writeSharedStorage: writeSharedStorage,
+    );
+    if (!ok) return false;
+    final uri = Uri.parse(url);
+    if (uri.scheme == 'https') {
+      final parsed = SetCookieParser.parse(header, uri: uri);
+      final idx = cookies.lastIndexWhere((c) => c.name == parsed.name);
+      if (idx >= 0) {
+        final current = cookies[idx];
+        cookies[idx] = CookieFullInfo(
+          name: current.name,
+          value: current.value,
+          domain: current.domain,
+          path: current.path,
+          isSecure: true,
+          isHttpOnly: current.isHttpOnly,
+          expiresMillis: current.expiresMillis,
+          sameSite: current.sameSite,
+          isPartitioned: current.isPartitioned,
+        );
+      }
+    }
+    return true;
+  }
 }
