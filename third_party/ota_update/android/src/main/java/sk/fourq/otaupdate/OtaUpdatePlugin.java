@@ -1,18 +1,19 @@
 package sk.fourq.otaupdate;
 
 import android.app.Activity;
+import android.app.Application;
 import android.app.PendingIntent;
 import android.content.Context;
 import android.content.Intent;
-import android.content.pm.PackageInstaller;
 import android.content.pm.PackageInfo;
+import android.content.pm.PackageInstaller;
 import android.content.pm.PackageManager;
 import android.net.Uri;
 import android.os.Build;
 import android.os.Bundle;
 import android.os.Handler;
 import android.os.Looper;
-import android.os.Message;
+import android.os.SystemClock;
 import android.util.Log;
 import androidx.core.content.FileProvider;
 import io.flutter.embedding.engine.plugins.FlutterPlugin;
@@ -24,20 +25,19 @@ import io.flutter.plugin.common.MethodCall;
 import io.flutter.plugin.common.MethodChannel;
 import io.flutter.plugin.common.MethodChannel.MethodCallHandler;
 import io.flutter.plugin.common.MethodChannel.Result;
-import io.flutter.plugin.common.PluginRegistry;
 import okhttp3.Call;
 import okhttp3.Callback;
 import okhttp3.OkHttpClient;
 import okhttp3.Request;
 import okhttp3.Response;
-import okio.BufferedSink;
-import okio.Okio;
+import okhttp3.ResponseBody;
 import org.jetbrains.annotations.NotNull;
 import org.json.JSONException;
 import org.json.JSONObject;
 
 import java.io.File;
 import java.io.FileInputStream;
+import java.io.FileOutputStream;
 import java.io.IOException;
 import java.io.InputStream;
 import java.io.OutputStream;
@@ -46,6 +46,8 @@ import java.util.Iterator;
 import java.util.List;
 import java.util.Map;
 import java.util.Objects;
+import java.util.concurrent.ExecutorService;
+import java.util.concurrent.Executors;
 
 /**
  * OtaUpdatePlugin
@@ -54,14 +56,9 @@ public class OtaUpdatePlugin implements
         FlutterPlugin,
         ActivityAware,
         EventChannel.StreamHandler,
-        MethodCallHandler,
-        PluginRegistry.RequestPermissionsResultListener,
-        ProgressListener {
+        MethodCallHandler {
 
-    //CONSTANTS
-    private static final String BYTES_DOWNLOADED = "BYTES_DOWNLOADED";
-    private static final String BYTES_TOTAL = "BYTES_TOTAL";
-    private static final String ERROR = "ERROR";
+    // CONSTANTS
     private static final String ARG_URL = "url";
     private static final String ARG_USE_PACKAGE_INSTALLER = "usePackageInstaller";
     private static final String ARG_CONFIRMATION_NOTIFICATION_TEXT = "confirmationNotificationText";
@@ -71,28 +68,36 @@ public class OtaUpdatePlugin implements
     private static final String ARG_ANDROID_PROVIDER_AUTHORITY = "androidProviderAuthority";
     public static final String TAG = "FLUTTER OTA";
     private static final String DEFAULT_APK_NAME = "ota_update.apk";
+    private static final String PART_SUFFIX = ".part";
     private static final String STREAM_CHANNEL = "sk.fourq.ota_update/stream";
     private static final String METHOD_CHANNEL = "sk.fourq.ota_update/method";
+    private static final long FAST_ABORT_FALLBACK_WINDOW_MS = 1500L;
+    private static final int FALLBACK_NOTIFICATION_ID = 0x4F544101;
 
     // THIS IS TEMPORARY ACCESSOR, THAT IS CLEARED WHEN PLUGIN IS DETACHED FROM ENGINE
     private static OtaUpdatePlugin instance;
-    private Long contentLength;
 
     public static OtaUpdatePlugin getInstance() {
         return instance;
     }
 
-    //BASIC PLUGIN STATE
+    // BASIC PLUGIN STATE
     private Context context;
+    private Application application;
     private Activity activity;
+    private boolean lifecycleTracked = false;
+    private boolean activityResumed = false;
+    private Application.ActivityLifecycleCallbacks activityLifecycleCallbacks;
     private EventChannel.EventSink progressSink;
     private Handler handler;
     private String androidProviderAuthority;
     private BinaryMessenger messanger;
     private OkHttpClient client;
+    private ExecutorService ioExecutor;
     private InstallSessionCallback installSessionCallback;
 
-    //DOWNLOAD SPECIFIC PLUGIN STATE. PLUGIN SUPPORT ONLY ONE DOWNLOAD AT A TIME
+    // DOWNLOAD & INSTALL STATE. PLUGIN SUPPORTS ONLY ONE UPDATE AT A TIME.
+    private volatile long activeOperationId = 0L;
     private volatile Call currentCall;
     private String downloadUrl;
     private JSONObject headers;
@@ -100,9 +105,13 @@ public class OtaUpdatePlugin implements
     private String checksum;
     private boolean usePackageInstaller = false;
     private String confirmationNotificationText;
-    private int installSessionId = -1;
+    private volatile int installSessionId = -1;
+    private File activeInstallFile;
+    private boolean activeConfirmationLaunched = false;
+    private long activeConfirmationShownAtMs = 0L;
+    private boolean activeFallbackAttempted = false;
 
-    //FLUTTER EMBEDDING V2 - PLUGIN BINDING
+    // FLUTTER EMBEDDING V2 - PLUGIN BINDING
     @Override
     public void onAttachedToEngine(FlutterPluginBinding binding) {
         Log.d(TAG, "onAttachedToEngine");
@@ -113,47 +122,125 @@ public class OtaUpdatePlugin implements
     public void onDetachedFromEngine(FlutterPluginBinding binding) {
         Log.d(TAG, "onDetachedFromEngine");
         closeSink();
+        unregisterActivityLifecycleCallbacks();
+        if (ioExecutor != null) {
+            ioExecutor.shutdownNow();
+            ioExecutor = null;
+        }
         context = null;
+        application = null;
         messanger = null;
         OtaUpdatePlugin.instance = null;
     }
 
-    //FLUTTER EMBEDDING V2 - ACTIVITY BINDING. PLUGIN USES ACTIVITY FOR PERMISSION REQUESTS
+    // FLUTTER EMBEDDING V2 - ACTIVITY BINDING
     @Override
     public void onAttachedToActivity(ActivityPluginBinding activityPluginBinding) {
         Log.d(TAG, "onAttachedToActivity");
-        activityPluginBinding.addRequestPermissionsResultListener(this);
-        activity = activityPluginBinding.getActivity();
+        attachActivity(activityPluginBinding.getActivity());
     }
 
     @Override
     public void onDetachedFromActivityForConfigChanges() {
         Log.d(TAG, "onDetachedFromActivityForConfigChanges");
-        activity = null;
+        detachActivity();
     }
 
     @Override
     public void onReattachedToActivityForConfigChanges(ActivityPluginBinding activityPluginBinding) {
         Log.d(TAG, "onReattachedToActivityForConfigChanges");
-        activity = activityPluginBinding.getActivity();
+        attachActivity(activityPluginBinding.getActivity());
     }
 
     @Override
     public void onDetachedFromActivity() {
         Log.d(TAG, "onDetachedFromActivity");
-        activity = null;
+        detachActivity();
     }
 
-    //METHOD LISTENER
+    private void attachActivity(Activity target) {
+        activity = target;
+        lifecycleTracked = false;
+        activityResumed = target != null && !target.isFinishing() && !target.isDestroyed();
+    }
+
+    private void detachActivity() {
+        activity = null;
+        lifecycleTracked = false;
+        activityResumed = false;
+    }
+
+    private void registerActivityLifecycleCallbacks(Context appContext) {
+        if (!(appContext instanceof Application)) return;
+        application = (Application) appContext;
+        activityLifecycleCallbacks = new Application.ActivityLifecycleCallbacks() {
+            @Override
+            public void onActivityCreated(@NotNull Activity a, Bundle savedInstanceState) {
+            }
+
+            @Override
+            public void onActivityStarted(@NotNull Activity a) {
+            }
+
+            @Override
+            public void onActivityResumed(@NotNull Activity a) {
+                if (a == activity) {
+                    lifecycleTracked = true;
+                    activityResumed = true;
+                }
+            }
+
+            @Override
+            public void onActivityPaused(@NotNull Activity a) {
+                if (a == activity) {
+                    lifecycleTracked = true;
+                    activityResumed = false;
+                }
+            }
+
+            @Override
+            public void onActivityStopped(@NotNull Activity a) {
+                if (a == activity) {
+                    lifecycleTracked = true;
+                    activityResumed = false;
+                }
+            }
+
+            @Override
+            public void onActivitySaveInstanceState(@NotNull Activity a, @NotNull Bundle outState) {
+            }
+
+            @Override
+            public void onActivityDestroyed(@NotNull Activity a) {
+                if (a == activity) {
+                    detachActivity();
+                }
+            }
+        };
+        application.registerActivityLifecycleCallbacks(activityLifecycleCallbacks);
+    }
+
+    private void unregisterActivityLifecycleCallbacks() {
+        if (application != null && activityLifecycleCallbacks != null) {
+            application.unregisterActivityLifecycleCallbacks(activityLifecycleCallbacks);
+        }
+        activityLifecycleCallbacks = null;
+    }
+
+    // METHOD LISTENER
     @Override
     public void onMethodCall(MethodCall call, Result result) {
         Log.d(TAG, "onMethodCall " + call.method);
         if (call.method.equals("getAbi")) {
             result.success(Build.SUPPORTED_ABIS[0]);
         } else if (call.method.equals("cancel")) {
-            if (currentCall != null) {
-                currentCall.cancel();
-                currentCall = null;
+            boolean hadActive = currentCall != null || installSessionId != -1 || progressSink != null;
+            if (hadActive) {
+                abandonActiveInstallSession();
+                if (currentCall != null) {
+                    currentCall.cancel();
+                    currentCall = null;
+                }
                 reportStatus(true, OtaStatus.CANCELED, "Call was canceled using cancel()", null, null);
             }
             result.success(null);
@@ -162,7 +249,7 @@ public class OtaUpdatePlugin implements
         }
     }
 
-    //STREAM LISTENER
+    // STREAM LISTENER
     @Override
     public void onListen(Object arguments, EventChannel.EventSink events) {
         if (progressSink != null) {
@@ -172,7 +259,8 @@ public class OtaUpdatePlugin implements
         }
         Log.d(TAG, "STREAM OPENED");
         progressSink = events;
-        //READ ARGUMENTS FROM CALL
+        final long operationId = ++activeOperationId;
+
         Map<String, String> argumentsMap;
         try {
             argumentsMap = parseArgumentsMap(arguments);
@@ -182,12 +270,9 @@ public class OtaUpdatePlugin implements
         }
         downloadUrl = argumentsMap.get(ARG_URL);
         confirmationNotificationText = argumentsMap.get(ARG_CONFIRMATION_NOTIFICATION_TEXT);
-        checksum = argumentsMap.get(ARG_CHECKSUM);
+        checksum = normalizeChecksum(argumentsMap.get(ARG_CHECKSUM));
         headers = null;
-        String rawUsePackageInstaller = argumentsMap.get(ARG_USE_PACKAGE_INSTALLER);
-        if (rawUsePackageInstaller != null) {
-            usePackageInstaller = rawUsePackageInstaller.equals("true");
-        }
+        usePackageInstaller = "true".equals(argumentsMap.get(ARG_USE_PACKAGE_INSTALLER));
         try {
             String headersJson = argumentsMap.get(ARG_HEADERS);
             if (headersJson != null && !headersJson.isEmpty()) {
@@ -196,18 +281,18 @@ public class OtaUpdatePlugin implements
         } catch (JSONException e) {
             Log.e(TAG, "ERROR: " + e.getMessage(), e);
         }
-        if (argumentsMap.containsKey(ARG_FILENAME) && argumentsMap.get(ARG_FILENAME) != null) {
-            filename = argumentsMap.get(ARG_FILENAME);
+        String rawFilename = argumentsMap.get(ARG_FILENAME);
+        if (rawFilename != null && !rawFilename.isEmpty()) {
+            filename = rawFilename;
         } else {
             filename = DEFAULT_APK_NAME;
         }
-        if (argumentsMap.containsKey(ARG_CHECKSUM) && argumentsMap.get(ARG_CHECKSUM) != null) {
-            checksum = argumentsMap.get(ARG_CHECKSUM);
-        }
-        // user-provided provider authority
         String authority = argumentsMap.get(ARG_ANDROID_PROVIDER_AUTHORITY);
-        androidProviderAuthority = Objects.requireNonNullElseGet(authority, () -> context.getPackageName() + "." + "ota_update_provider");
-        executeDownload();
+        androidProviderAuthority = Objects.requireNonNullElseGet(
+                authority,
+                () -> context.getPackageName() + ".ota_update_provider"
+        );
+        executeDownload(operationId);
     }
 
     @SuppressWarnings("unchecked")
@@ -224,90 +309,70 @@ public class OtaUpdatePlugin implements
         closeSink();
     }
 
-    @Override
-    public boolean onRequestPermissionsResult(int requestCode, String[] strings, int[] grantResults) {
-        Log.d(TAG, "REQUEST PERMISSIONS RESULT RECEIVED");
-        if (requestCode == 0 && grantResults.length > 0) {
-            for (int grantResult : grantResults) {
-                if (grantResult != PackageManager.PERMISSION_GRANTED) {
-                    reportStatus(true, OtaStatus.PERMISSION_NOT_GRANTED_ERROR, "Permission not granted", null, null);
-                    return false;
-                }
-            }
-            executeDownload();
-            return true;
-        } else {
-            reportStatus(true, OtaStatus.PERMISSION_NOT_GRANTED_ERROR, "Permission not granted", null, null);
-            return false;
-        }
+    private File getOtaDir() {
+        return new File(context.getFilesDir(), "ota_update");
+    }
+
+    private static String normalizeChecksum(String raw) {
+        if (raw == null) return null;
+        String trimmed = raw.trim();
+        return trimmed.isEmpty() ? null : trimmed;
     }
 
     /**
-     * Execute download and start installation. This method is called either from onListen method
-     * or from onRequestPermissionsResult if user had to grant permissions.
+     * 先在后台检查本地是否已有完整且校验通过的同版本 APK；命中则跳过下载直接安装。
      */
-    private void executeDownload() {
+    private void executeDownload(final long operationId) {
         try {
             if (currentCall != null) {
                 reportStatus(true, OtaStatus.ALREADY_RUNNING_ERROR, "Another download (call) is already running", null, null);
                 return;
             }
+            if (downloadUrl == null || downloadUrl.isEmpty()) {
+                reportStatus(true, OtaStatus.INTERNAL_ERROR, "Download URL is empty", null, null);
+                return;
+            }
+            if (filename == null || filename.contains("/") || filename.contains("..")) {
+                reportStatus(true, OtaStatus.INTERNAL_ERROR, "Invalid filename: " + filename, null, null);
+                return;
+            }
 
-            String dataDir = context.getApplicationInfo().dataDir + "/files/ota_update";
-            //PREPARE URLS
-            final String destination = dataDir + "/" + filename;
-            final Uri fileUri = Uri.parse("file://" + destination);
+            final String targetUrl = downloadUrl;
+            final JSONObject requestHeaders = headers;
+            final String targetFilename = filename;
             final String expectedChecksum = checksum;
 
-            //DELETE APK FILE IF IT ALREADY EXISTS
-            final File file = new File(destination);
-            if (file.exists()) {
-                if (!file.delete()) {
-                    Log.e(TAG, "WARNING: unable to delete old apk file before starting OTA");
-                }
-            } else if (file.getParentFile() != null && !file.getParentFile().exists()) {
-                if (!file.getParentFile().mkdirs()) {
-                    reportStatus(true, OtaStatus.INTERNAL_ERROR, "unable to create ota_update folder in internal storage", null, null);
-                }
-            }
-
-            Log.d(TAG, "DOWNLOAD STARTING");
-            Request.Builder request = new Request.Builder()
-                    .url(downloadUrl);
-            if (headers != null) {
-                Iterator<String> jsonKeys = headers.keys();
-                while (jsonKeys.hasNext()) {
-                    String headerName = jsonKeys.next();
-                    String headerValue = headers.getString(headerName);
-                    request.addHeader(headerName, headerValue);
-                }
-            }
-
-            currentCall = client.newCall(request.build());
-            currentCall.enqueue(new Callback() {
-                @Override
-                public void onFailure(@NotNull Call call, @NotNull IOException e) {
-                    reportDownloadFailure(call, OtaStatus.DOWNLOAD_ERROR, e.getMessage(), e);
+            ioExecutor.execute(() -> {
+                if (!ownsOperation(operationId)) return;
+                File otaDir = getOtaDir();
+                if (!otaDir.exists() && !otaDir.mkdirs()) {
+                    reportStatus(true, OtaStatus.INTERNAL_ERROR,
+                            "unable to create ota_update folder in internal storage", null, null);
+                    return;
                 }
 
-                @Override
-                public void onResponse(@NotNull Call call, @NotNull Response response) {
-                    try (Response ignored = response) {
-                        if (call.isCanceled()) return;
-                        if (!response.isSuccessful() || response.body() == null) {
-                            reportDownloadFailure(call, OtaStatus.DOWNLOAD_ERROR,
-                                    "下载响应不可用，HTTP " + response.code(), null);
-                            return;
-                        }
-                        try (BufferedSink sink = Okio.buffer(Okio.sink(file))) {
-                            sink.writeAll(response.body().source());
-                        }
-                    } catch (IOException | RuntimeException ex) {
-                        reportDownloadFailure(call, OtaStatus.DOWNLOAD_ERROR, ex.getMessage(), ex);
-                        return;
-                    }
-                    if (!call.isCanceled()) onDownloadComplete(destination, fileUri, call, expectedChecksum);
+                File targetFile = new File(otaDir, targetFilename);
+                File partFile = new File(otaDir, targetFilename + PART_SUFFIX);
+
+                // 清理其他旧文件名残留，避免空间堆积；保留当前目标文件供校验复用。
+                cleanupOtherFiles(otaDir, targetFile.getName());
+                deleteQuietly(partFile);
+
+                if (canReuseCachedApk(targetFile, expectedChecksum)) {
+                    Log.d(TAG, "命中已校验的本地更新包，跳过重复下载: " + targetFile.getName());
+                    handler.post(() -> {
+                        if (!ownsOperation(operationId)) return;
+                        reportStatus(false, OtaStatus.DOWNLOADING, "", null, "100");
+                        executeInstallation(operationId, targetFile);
+                    });
+                    return;
                 }
+
+                // 未命中有效缓存时清理旧目标文件，随后写入临时 .part 文件。
+                deleteQuietly(targetFile);
+
+                handler.post(() -> startNetworkDownload(
+                        operationId, targetUrl, requestHeaders, targetFile, partFile, expectedChecksum));
             });
         } catch (Exception e) {
             reportStatus(true, OtaStatus.INTERNAL_ERROR, e.getMessage(), e, null);
@@ -315,51 +380,269 @@ public class OtaUpdatePlugin implements
         }
     }
 
+    private void startNetworkDownload(
+            final long operationId,
+            final String targetUrl,
+            final JSONObject requestHeaders,
+            final File targetFile,
+            final File partFile,
+            final String expectedChecksum
+    ) {
+        if (!ownsOperation(operationId)) return;
+        try {
+            Log.d(TAG, "DOWNLOAD STARTING");
+            Request.Builder request = new Request.Builder().url(targetUrl);
+            if (requestHeaders != null) {
+                Iterator<String> jsonKeys = requestHeaders.keys();
+                while (jsonKeys.hasNext()) {
+                    String headerName = jsonKeys.next();
+                    String headerValue = requestHeaders.getString(headerName);
+                    request.addHeader(headerName, headerValue);
+                }
+            }
+
+            final Call call = client.newCall(request.build());
+            currentCall = call;
+            call.enqueue(new Callback() {
+                @Override
+                public void onFailure(@NotNull Call c, @NotNull IOException e) {
+                    deleteQuietly(partFile);
+                    reportDownloadFailure(operationId, c, OtaStatus.DOWNLOAD_ERROR, e.getMessage(), e);
+                }
+
+                @Override
+                public void onResponse(@NotNull Call c, @NotNull Response response) {
+                    int lastPercent = -1;
+                    try (Response ignored = response) {
+                        if (c.isCanceled() || !ownsOperation(operationId)) {
+                            deleteQuietly(partFile);
+                            return;
+                        }
+                        ResponseBody body = response.body();
+                        if (!response.isSuccessful() || body == null) {
+                            deleteQuietly(partFile);
+                            reportDownloadFailure(operationId, c, OtaStatus.DOWNLOAD_ERROR,
+                                    "下载响应不可用，HTTP " + response.code(), null);
+                            return;
+                        }
+                        long totalBytes = body.contentLength();
+                        long bytesReadTotal = 0L;
+                        byte[] buffer = new byte[65536];
+                        try (InputStream in = body.byteStream();
+                             OutputStream out = new FileOutputStream(partFile)) {
+                            int count;
+                            while ((count = in.read(buffer)) != -1) {
+                                if (c.isCanceled() || !ownsOperation(operationId)) {
+                                    deleteQuietly(partFile);
+                                    return;
+                                }
+                                out.write(buffer, 0, count);
+                                bytesReadTotal += count;
+                                if (totalBytes > 0) {
+                                    int percent = (int) Math.min(100L, (bytesReadTotal * 100L) / totalBytes);
+                                    if (percent != lastPercent) {
+                                        lastPercent = percent;
+                                        final int reportedPercent = percent;
+                                        handler.post(() -> {
+                                            if (ownsOperation(operationId) && currentCall == c && !c.isCanceled()) {
+                                                reportStatus(false, OtaStatus.DOWNLOADING, "", null,
+                                                        String.valueOf(reportedPercent));
+                                            }
+                                        });
+                                    }
+                                }
+                            }
+                            out.flush();
+                        }
+                    } catch (IOException | RuntimeException ex) {
+                        deleteQuietly(partFile);
+                        reportDownloadFailure(operationId, c, OtaStatus.DOWNLOAD_ERROR, ex.getMessage(), ex);
+                        return;
+                    }
+                    if (!c.isCanceled() && ownsOperation(operationId)) {
+                        onDownloadComplete(operationId, targetFile, partFile, c, expectedChecksum, lastPercent);
+                    } else {
+                        deleteQuietly(partFile);
+                    }
+                }
+            });
+        } catch (Exception e) {
+            deleteQuietly(partFile);
+            reportStatus(true, OtaStatus.INTERNAL_ERROR, e.getMessage(), e, null);
+            currentCall = null;
+        }
+    }
+
     /**
-     * Download has been completed
-     * <p>
-     * 1. Check if file exists
-     * 2. If checksum was provided, compute downloaded file checksum and compare with provided value
-     * 3. If checks above pass, trigger installation
-     *
-     * @param destination Destination path
-     * @param fileUri     Uri to file
+     * 校验临时文件并原子落盘为正式目标 APK，随后触发安装。
      */
-    private void onDownloadComplete(final String destination, final Uri fileUri, final Call call,
-                                    final String expectedChecksum) {
-        //DOWNLOAD IS COMPLETE, UNREGISTER RECEIVER AND CLOSE PROGRESS SINK
-        final File downloadedFile = new File(destination);
-        if (!downloadedFile.exists()) {
-            reportDownloadFailure(call, OtaStatus.DOWNLOAD_ERROR, "File was not downloaded", null);
+    private void onDownloadComplete(
+            final long operationId,
+            final File targetFile,
+            final File partFile,
+            final Call call,
+            final String expectedChecksum,
+            final int lastPercent
+    ) {
+        if (!partFile.exists()) {
+            reportDownloadFailure(operationId, call, OtaStatus.DOWNLOAD_ERROR, "File was not downloaded", null);
             return;
         }
         if (expectedChecksum != null) {
-            //IF the user provided checksum verify file integrity
             try {
-                if (!Sha256ChecksumValidator.validateChecksum(expectedChecksum, downloadedFile)) {
-                    //SEND CHECKSUM ERROR EVENT
-                    reportDownloadFailure(call, OtaStatus.CHECKSUM_ERROR, "Checksum verification failed", null);
+                if (!Sha256ChecksumValidator.validateChecksum(expectedChecksum, partFile)) {
+                    deleteQuietly(partFile);
+                    reportDownloadFailure(operationId, call, OtaStatus.CHECKSUM_ERROR, "Checksum verification failed", null);
                     return;
                 }
             } catch (RuntimeException ex) {
-                //SEND CHECKSUM ERROR EVENT
-                reportDownloadFailure(call, OtaStatus.CHECKSUM_ERROR, ex.getMessage(), ex);
+                deleteQuietly(partFile);
+                reportDownloadFailure(operationId, call, OtaStatus.CHECKSUM_ERROR, ex.getMessage(), ex);
                 return;
             }
         }
-        //TRIGGER APK INSTALLATION
+        if (!isValidSelfApk(partFile)) {
+            deleteQuietly(partFile);
+            reportDownloadFailure(operationId, call, OtaStatus.INSTALLATION_ERROR, "更新 APK 的包名与当前应用不一致", null);
+            return;
+        }
+        if (!promotePartFile(partFile, targetFile)) {
+            deleteQuietly(partFile);
+            reportDownloadFailure(operationId, call, OtaStatus.INTERNAL_ERROR, "无法保存已下载的安装包", null);
+            return;
+        }
+
         handler.post(() -> {
-            // 下载结束到主线程提交安装之间仍允许取消。
-            if (currentCall != call || call.isCanceled()) return;
+            if (!ownsOperation(operationId) || currentCall != call || call.isCanceled()) return;
             currentCall = null;
-            executeInstallation(fileUri, downloadedFile);
+            if (lastPercent < 100) {
+                reportStatus(false, OtaStatus.DOWNLOADING, "", null, "100");
+            }
+            executeInstallation(operationId, targetFile);
         });
     }
 
-    private void reportDownloadFailure(Call call, OtaStatus status, String message, Exception error) {
+    boolean canReuseCachedApk(File targetFile, String expectedChecksum) {
+        if (expectedChecksum == null || expectedChecksum.isEmpty()) return false;
+        if (targetFile == null || !targetFile.exists() || !targetFile.isFile()) return false;
+        try {
+            if (!Sha256ChecksumValidator.validateChecksum(expectedChecksum, targetFile)) {
+                return false;
+            }
+            return isValidSelfApk(targetFile);
+        } catch (RuntimeException e) {
+            Log.w(TAG, "校验本地缓存 APK 失败，改为重新下载", e);
+            return false;
+        }
+    }
+
+    private boolean isValidSelfApk(File apkFile) {
+        if (context == null || apkFile == null || !apkFile.exists()) return false;
+        try {
+            PackageInfo archive = context.getPackageManager()
+                    .getPackageArchiveInfo(apkFile.getAbsolutePath(), 0);
+            return archive != null && context.getPackageName().equals(archive.packageName);
+        } catch (RuntimeException e) {
+            Log.w(TAG, "解析更新 APK 包信息失败", e);
+            return false;
+        }
+    }
+
+    private boolean promotePartFile(File partFile, File targetFile) {
+        deleteQuietly(targetFile);
+        if (partFile.renameTo(targetFile)) {
+            return true;
+        }
+        try (InputStream in = new FileInputStream(partFile);
+             OutputStream out = new FileOutputStream(targetFile)) {
+            byte[] buffer = new byte[65536];
+            int count;
+            while ((count = in.read(buffer)) != -1) {
+                out.write(buffer, 0, count);
+            }
+            out.flush();
+            deleteQuietly(partFile);
+            return true;
+        } catch (IOException e) {
+            Log.w(TAG, "保存安装包失败", e);
+            deleteQuietly(targetFile);
+            return false;
+        }
+    }
+
+    private void cleanupOtherFiles(File otaDir, String keepName) {
+        File[] files = otaDir.listFiles();
+        if (files == null) return;
+        for (File child : files) {
+            if (child.isFile() && !keepName.equals(child.getName())) {
+                deleteQuietly(child);
+            }
+        }
+    }
+
+    private void cleanupStaleFilesAsync() {
+        if (ioExecutor == null || context == null) return;
+        final Context appContext = context;
+        ioExecutor.execute(() -> {
+            if (activeOperationId != 0L) return;
+            File otaDir = new File(appContext.getFilesDir(), "ota_update");
+            File[] files = otaDir.listFiles();
+            if (files == null || files.length == 0) return;
+
+            long currentVersionCode = getInstalledVersionCode(appContext);
+            for (File file : files) {
+                if (!file.isFile()) continue;
+                String name = file.getName();
+                if (name.endsWith(PART_SUFFIX)) {
+                    deleteQuietly(file);
+                    continue;
+                }
+                if (!name.endsWith(".apk")) continue;
+                try {
+                    PackageInfo archive = appContext.getPackageManager()
+                            .getPackageArchiveInfo(file.getAbsolutePath(), 0);
+                    if (archive == null || !appContext.getPackageName().equals(archive.packageName)) {
+                        deleteQuietly(file);
+                        continue;
+                    }
+                    if (currentVersionCode > 0 && getVersionCode(archive) <= currentVersionCode) {
+                        deleteQuietly(file);
+                    }
+                } catch (RuntimeException e) {
+                    Log.w(TAG, "清理旧更新包失败: " + name, e);
+                }
+            }
+        });
+    }
+
+    @SuppressWarnings("deprecation")
+    private static long getVersionCode(PackageInfo info) {
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.P) {
+            return info.getLongVersionCode();
+        }
+        return info.versionCode;
+    }
+
+    private static long getInstalledVersionCode(Context appContext) {
+        try {
+            PackageInfo current = appContext.getPackageManager()
+                    .getPackageInfo(appContext.getPackageName(), 0);
+            return getVersionCode(current);
+        } catch (Exception e) {
+            return -1L;
+        }
+    }
+
+    private static void deleteQuietly(File file) {
+        if (file != null && file.exists() && !file.delete()) {
+            Log.w(TAG, "删除临时或过期安装包失败: " + file.getName());
+        }
+    }
+
+    private void reportDownloadFailure(long operationId, Call call, OtaStatus status, String message, Exception error) {
         handler.post(() -> {
             // 旧下载取消后的迟到回调不能覆盖重试中的状态。
-            if (currentCall != call || call.isCanceled()) return;
+            if (!ownsOperation(operationId) || currentCall != call || call.isCanceled()) return;
             currentCall = null;
             reportStatus(true, status, message, error, null);
         });
@@ -380,122 +663,201 @@ public class OtaUpdatePlugin implements
         }
     }
 
+    private boolean canUseSilentSelfUpdate() {
+        if (hasInstallPackagesPermission()) return true;
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
+            try {
+                return context.getPackageManager().canRequestPackageInstalls();
+            } catch (RuntimeException e) {
+                Log.w(TAG, "检查安装未知应用权限失败", e);
+                return false;
+            }
+        }
+        return true;
+    }
+
     /**
-     * Execute installation
-     * <p>
-     * If app has INSTALL_PACKAGES permission, use package installer (will be silent if possible)
-     * For android API level >= 24 use package installer (will be silent if possible)
-     * For android API level < 24 start intent ACTION_VIEW (open file, android should prompt for installation)
-     *
-     * @param fileUri        Uri for file path
-     * @param downloadedFile Downloaded file
+     * 执行安装：优先按请求模式走 PackageInstaller，不满足或失败时回退到标准系统安装器。
      */
-    private void executeInstallation(Uri fileUri, File downloadedFile) {
-        // Try silent installation for system apps first
-        if (hasInstallPackagesPermission()) {
-            Log.d(TAG, "App has INSTALL_PACKAGES, using package installer");
-            installUsingPackageInstaller(downloadedFile);
+    private void executeInstallation(long operationId, File downloadedFile) {
+        if (!ownsOperation(operationId)) return;
+        activeInstallFile = downloadedFile;
+        activeConfirmationLaunched = false;
+        activeConfirmationShownAtMs = 0L;
+        activeFallbackAttempted = false;
+
+        if (hasInstallPackagesPermission() || (Build.VERSION.SDK_INT >= Build.VERSION_CODES.N && usePackageInstaller)) {
+            installUsingPackageInstaller(operationId, downloadedFile);
             return;
         }
-        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.N) {
-            if (usePackageInstaller) {
-                installUsingPackageInstaller(downloadedFile);
-            } else {
-                installUsingActionInstallPackage(downloadedFile);
-            }
-        } else {
-            installUsingVndPackageArchive(fileUri);
-        }
+        installUsingSystemInstaller(operationId, downloadedFile);
     }
 
-    /** 使用标准安装会话更新自身，确认需求由系统决定。 */
-    private void installUsingPackageInstaller(File downloadedFile) {
-        PackageInstaller installer = context.getPackageManager().getPackageInstaller();
-        int sessionId = -1;
-        boolean committed = false;
-        try {
-            PackageInfo archive = context.getPackageManager()
-                    .getPackageArchiveInfo(downloadedFile.getAbsolutePath(), 0);
-            if (archive == null || !context.getPackageName().equals(archive.packageName)) {
-                throw new IOException("更新 APK 的包名与当前应用不一致");
-            }
-            PackageInstaller.SessionParams params = new PackageInstaller.SessionParams(
-                    PackageInstaller.SessionParams.MODE_FULL_INSTALL);
-            params.setAppPackageName(context.getPackageName());
-            params.setSize(downloadedFile.length());
-            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
-                // Android 12+ 支持普通应用免确认自更新，权限与目标 API 仍由系统校验。
-                params.setRequireUserAction(PackageInstaller.SessionParams.USER_ACTION_NOT_REQUIRED);
-            }
-            sessionId = installer.createSession(params);
-            installSessionId = sessionId;
-            installer.registerSessionCallback(installSessionCallback);
-            reportStatus(false, OtaStatus.INSTALLING, "", null, null);
-            try (PackageInstaller.Session session = installer.openSession(sessionId)) {
-                try (OutputStream out = session.openWrite("base.apk", 0, downloadedFile.length());
-                     InputStream in = new FileInputStream(downloadedFile)) {
-                    byte[] buffer = new byte[65536];
-                    int count;
-                    while ((count = in.read(buffer)) != -1) {
-                        out.write(buffer, 0, count);
+    /** 使用标准安装会话更新自身，写入与提交在后台线程执行，失败时按策略回退到系统安装器。 */
+    private void installUsingPackageInstaller(final long operationId, final File downloadedFile) {
+        if (!ownsOperation(operationId)) return;
+        final PackageInstaller installer = context.getPackageManager().getPackageInstaller();
+        installer.registerSessionCallback(installSessionCallback);
+        reportStatus(false, OtaStatus.INSTALLING, "", null, null);
+
+        final String notificationText = confirmationNotificationText;
+        final boolean allowSilentUpdate = Build.VERSION.SDK_INT >= Build.VERSION_CODES.S && canUseSilentSelfUpdate();
+
+        ioExecutor.execute(() -> {
+            int sessionId = -1;
+            boolean committed = false;
+            try {
+                if (!ownsOperation(operationId)) return;
+                if (!isValidSelfApk(downloadedFile)) {
+                    throw new PackageMismatchException("更新 APK 的包名与当前应用不一致");
+                }
+                PackageInstaller.SessionParams params = new PackageInstaller.SessionParams(
+                        PackageInstaller.SessionParams.MODE_FULL_INSTALL);
+                params.setAppPackageName(context.getPackageName());
+                params.setSize(downloadedFile.length());
+                if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
+                    params.setInstallReason(PackageManager.INSTALL_REASON_USER);
+                }
+                if (allowSilentUpdate) {
+                    // Android 12+ 在具备未知来源许可时尝试免确认自更新，其余仍由系统校验。
+                    params.setRequireUserAction(PackageInstaller.SessionParams.USER_ACTION_NOT_REQUIRED);
+                }
+                sessionId = installer.createSession(params);
+                if (!ownsOperation(operationId)) return;
+                installSessionId = sessionId;
+
+                try (PackageInstaller.Session session = installer.openSession(sessionId)) {
+                    try (OutputStream out = session.openWrite("base.apk", 0, downloadedFile.length());
+                         InputStream in = new FileInputStream(downloadedFile)) {
+                        byte[] buffer = new byte[65536];
+                        int count;
+                        while ((count = in.read(buffer)) != -1) {
+                            if (!ownsOperation(operationId)) return;
+                            out.write(buffer, 0, count);
+                        }
+                        session.fsync(out);
                     }
-                    session.fsync(out);
+                    if (!ownsOperation(operationId)) return;
+                    Intent resultIntent = new Intent(context, InstallResultReceiver.class)
+                            .setAction(context.getPackageName() + "." + InstallResultReceiver.ACTION_INSTALL_COMPLETE)
+                            .putExtra(InstallResultReceiver.EXTRA_SESSION_ID, sessionId)
+                            .putExtra(InstallResultReceiver.EXTRA_NOTIFICATION_TEXT, notificationText);
+                    int flags = PendingIntent.FLAG_UPDATE_CURRENT;
+                    // 系统需要往回调 Intent 中写入安装结果；Android 15+ 也要求可变回调。
+                    if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) flags |= PendingIntent.FLAG_MUTABLE;
+                    PendingIntent result = PendingIntent.getBroadcast(context, sessionId, resultIntent, flags);
+                    session.commit(result.getIntentSender());
+                    committed = true;
                 }
-                Intent resultIntent = new Intent(context, InstallResultReceiver.class)
-                        .setAction(context.getPackageName() + "." + InstallResultReceiver.ACTION_INSTALL_COMPLETE)
-                        .putExtra(InstallResultReceiver.EXTRA_SESSION_ID, sessionId)
-                        .putExtra(InstallResultReceiver.EXTRA_NOTIFICATION_TEXT, confirmationNotificationText);
-                int flags = PendingIntent.FLAG_UPDATE_CURRENT;
-                // 系统需要往回调 Intent 中写入安装结果；Android 15+ 也要求可变回调。
-                if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) flags |= PendingIntent.FLAG_MUTABLE;
-                PendingIntent result = PendingIntent.getBroadcast(context, sessionId, resultIntent, flags);
-                session.commit(result.getIntentSender());
-                committed = true;
+            } catch (Exception e) {
+                final boolean canFallback = !(e instanceof PackageMismatchException);
+                handler.post(() -> {
+                    if (!ownsOperation(operationId)) return;
+                    if (canFallback && tryFallbackToSystemInstaller(operationId, "PackageInstaller 提交失败: " + e.getMessage())) {
+                        return;
+                    }
+                    reportStatus(true, OtaStatus.INSTALLATION_ERROR, e.getMessage(), e, null);
+                });
+            } finally {
+                // 写入、取消或提交失败时释放系统会话，防止重试积累半成品。
+                if (!committed && sessionId != -1) {
+                    if (installSessionId == sessionId) {
+                        installSessionId = -1;
+                    }
+                    try {
+                        installer.abandonSession(sessionId);
+                    } catch (RuntimeException e) {
+                        Log.w(TAG, "清理更新安装会话失败", e);
+                    }
+                }
             }
-        } catch (Exception e) {
+        });
+    }
+
+    /** 标准系统安装器入口（ACTION_VIEW + FileProvider），兼容各厂商 ROM。 */
+    private void installUsingSystemInstaller(long operationId, File downloadedFile) {
+        if (!ownsOperation(operationId)) return;
+        try {
+            Intent intent = createSystemInstallerIntent(downloadedFile);
+            if (isActivityForeground()) {
+                Activity host = activity;
+                if (host != null) {
+                    host.startActivity(intent);
+                } else {
+                    context.startActivity(intent);
+                }
+                reportStatus(true, OtaStatus.INSTALLATION_DONE, "Installation started", null, null);
+            } else {
+                reportStatus(false, OtaStatus.INSTALLING, "", null, null);
+                InstallResultReceiver.postSystemInstallerFallback(
+                        context,
+                        intent,
+                        FALLBACK_NOTIFICATION_ID,
+                        operationId,
+                        confirmationNotificationText
+                );
+            }
+        } catch (RuntimeException e) {
             reportStatus(true, OtaStatus.INSTALLATION_ERROR, e.getMessage(), e, null);
-        } finally {
-            // 写入或提交失败时释放系统会话，防止重试积累半成品。
-            if (!committed && sessionId != -1) {
-                try {
-                    installer.abandonSession(sessionId);
-                } catch (RuntimeException e) {
-                    Log.w(TAG, "清理更新安装会话失败", e);
-                }
-            }
         }
     }
 
-    @SuppressWarnings("deprecation")
-    private void installUsingActionInstallPackage(File downloadedFile) {
-        Intent intent;
-        Uri apkUri = FileProvider.getUriForFile(context, androidProviderAuthority, downloadedFile);
-        intent = new Intent(Intent.ACTION_INSTALL_PACKAGE);
-        intent.setData(apkUri);
-        intent.setFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
-                .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK);
-        context.startActivity(intent);
-        reportStatus(true, OtaStatus.INSTALLING, "Installation started", null, null);
+    private Intent createSystemInstallerIntent(File downloadedFile) {
+        Intent intent = new Intent(Intent.ACTION_VIEW);
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.N) {
+            Uri apkUri = FileProvider.getUriForFile(context, androidProviderAuthority, downloadedFile);
+            intent.setDataAndType(apkUri, "application/vnd.android.package-archive");
+            intent.addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION);
+        } else {
+            intent.setDataAndType(Uri.fromFile(downloadedFile), "application/vnd.android.package-archive");
+        }
+        intent.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK);
+        return intent;
     }
 
-    @SuppressWarnings("deprecation")
-    private void installUsingVndPackageArchive(Uri fileUri) {
-        Intent intent;
-        intent = new Intent(Intent.ACTION_VIEW);
-        intent.setDataAndType(fileUri, "application/vnd.android.package-archive");
-        intent.setFlags(Intent.FLAG_ACTIVITY_NEW_TASK);
-        context.startActivity(intent);
-        reportStatus(true, OtaStatus.INSTALLING, "Installation started", null, null);
+    private boolean tryFallbackToSystemInstaller(long operationId, String reason) {
+        if (activeFallbackAttempted || activeInstallFile == null || !activeInstallFile.exists()) {
+            return false;
+        }
+        Log.w(TAG, reason + "，自动回退到标准系统安装器");
+        activeFallbackAttempted = true;
+        installSessionId = -1;
+        installUsingSystemInstaller(operationId, activeInstallFile);
+        return true;
     }
-
 
     /**
-     * Report error to the dart code
-     *
-     * @param closeSink Indicates whether to close the progress sink after reporting status
-     * @param otaStatus Status to report
-     * @param s         Error message to report
-     * @param e         Exception to report
+     * 判断 PackageInstaller 失败是否适合自动回退到标准系统安装器。
+     * 签名/版本冲突、不兼容、文件无效、空间不足等明确问题不回退；
+     * 系统拦截、未展示确认页即中止、或拉起确认页瞬间被 ROM 拦截中止时自动回退。
+     */
+    static boolean shouldFallbackToSystemInstaller(
+            int status,
+            boolean confirmationLaunched,
+            long elapsedSinceConfirmationMs
+    ) {
+        if (status == PackageInstaller.STATUS_FAILURE_CONFLICT
+                || status == PackageInstaller.STATUS_FAILURE_INCOMPATIBLE
+                || status == PackageInstaller.STATUS_FAILURE_INVALID
+                || status == PackageInstaller.STATUS_FAILURE_STORAGE) {
+            return false;
+        }
+        if (status == PackageInstaller.STATUS_FAILURE_BLOCKED) {
+            return true;
+        }
+        if (status == PackageInstaller.STATUS_FAILURE_ABORTED
+                || status == PackageInstaller.STATUS_FAILURE) {
+            if (!confirmationLaunched) {
+                return true;
+            }
+            return elapsedSinceConfirmationMs >= 0
+                    && elapsedSinceConfirmationMs < FAST_ABORT_FALLBACK_WINDOW_MS;
+        }
+        return false;
+    }
+
+    /**
+     * Report status or error to Dart code on the main thread.
      */
     private void reportStatus(final boolean closeSink, final OtaStatus otaStatus, final String s, final Exception e, Object arg) {
         if (Looper.getMainLooper().isCurrentThread()) {
@@ -520,95 +882,103 @@ public class OtaUpdatePlugin implements
                 }
             }
         } else {
-            //REPORT ERROR ON UI THREAD
-            handler.post(new Runnable() {
-                @Override
-                public void run() {
-                    reportStatus(closeSink, otaStatus, s, e, null);
-                }
-            });
+            handler.post(() -> reportStatus(closeSink, otaStatus, s, e, arg));
         }
     }
 
-    /**
-     * Initialization. Shared for embedding v1 and v2
-     *
-     * @param context   ApplicationContext
-     * @param messanger BinaryMessanger for communication with dart
-     */
     private void initialize(Context context, BinaryMessenger messanger) {
         this.context = context;
+        this.messanger = messanger;
         OtaUpdatePlugin.instance = this;
-        handler = new Handler(context.getMainLooper()) {
-            @Override
-            public void handleMessage(Message msg) {
-                super.handleMessage(msg);
-                if (progressSink != null) {
-                    Bundle data = msg.getData();
-                    if (data.containsKey(ERROR)) {
-                        reportStatus(true, OtaStatus.DOWNLOAD_ERROR, data.getString(ERROR), null, null);
-                    } else {
-                        long bytesDownloaded = data.getLong(BYTES_DOWNLOADED);
-                        long bytesTotal = data.getLong(BYTES_TOTAL);
-                        reportStatus(false, OtaStatus.DOWNLOADING, "", null, "" + ((bytesDownloaded * 100) / bytesTotal));
-                    }
-                }
-            }
-        };
+        handler = new Handler(context.getMainLooper());
+        ioExecutor = Executors.newSingleThreadExecutor(r -> {
+            Thread thread = new Thread(r, "fluxdo-ota-io");
+            thread.setDaemon(true);
+            return thread;
+        });
         installSessionCallback = new InstallSessionCallback();
+        registerActivityLifecycleCallbacks(context);
+
         final EventChannel progressChannel = new EventChannel(messanger, STREAM_CHANNEL);
         progressChannel.setStreamHandler(this);
 
         final MethodChannel methodChannel = new MethodChannel(messanger, METHOD_CHANNEL);
         methodChannel.setMethodCallHandler(this);
 
-        client = new OkHttpClient.Builder()
-                .addNetworkInterceptor(chain -> {
-                    Response originalResponse = chain.proceed(chain.request());
-                    return originalResponse.newBuilder()
-                            .body(new ProgressResponseBody(originalResponse.body(), OtaUpdatePlugin.this))
-                            .build();
-                })
-                .build();
+        client = new OkHttpClient.Builder().build();
+        cleanupStaleFilesAsync();
     }
 
-    @Override
-    public void onDownloadProgress(long bytesRead, long contentLength, boolean done) {
-        if (done) {
-            Log.d(TAG, "Download is complete");
-        } else {
-            if (contentLength < 1) {
-                Log.d(TAG, "Content-length header is missing. Cannot compute progress.");
-            } else {
-                if (progressSink != null) {
-                    Message message = new Message();
-                    Bundle data = new Bundle();
-                    data.putLong(BYTES_DOWNLOADED, bytesRead);
-                    data.putLong(BYTES_TOTAL, contentLength);
-                    message.setData(data);
-                    handler.sendMessage(message);
-                    this.contentLength = contentLength;
-                }
-            }
-        }
+    public long getActiveOperationId() {
+        return activeOperationId;
     }
 
-    public void onInstallSuccess(String message) {
-        reportStatus(true, OtaStatus.INSTALLATION_DONE, message, null, null);
-    }
-
-    public void onInstallFailure(String message) {
-        reportStatus(true, OtaStatus.INSTALLATION_ERROR, message, null, null);
+    public boolean ownsOperation(long operationId) {
+        return operationId > 0L && activeOperationId == operationId && progressSink != null;
     }
 
     public boolean ownsInstallSession(int sessionId) {
-        return installSessionId == sessionId;
+        return installSessionId != -1 && installSessionId == sessionId;
     }
 
-    public boolean showInstallConfirmation(Intent intent) {
-        if (activity == null || activity.isFinishing() || !activity.hasWindowFocus()) return false;
+    public boolean isActivityForeground() {
+        if (activity == null || activity.isFinishing() || activity.isDestroyed()) {
+            return false;
+        }
+        return !lifecycleTracked || activityResumed;
+    }
+
+    public boolean showInstallConfirmation(Intent intent, int sessionId) {
+        if (!isActivityForeground()) return false;
         activity.startActivity(intent);
+        markConfirmationLaunched(sessionId);
         return true;
+    }
+
+    public void markConfirmationLaunched(int sessionId) {
+        if (!ownsInstallSession(sessionId)) return;
+        activeConfirmationLaunched = true;
+        activeConfirmationShownAtMs = SystemClock.elapsedRealtime();
+    }
+
+    public void onConfirmationLaunchFailure(int sessionId, Exception e) {
+        if (!ownsInstallSession(sessionId)) return;
+        abandonActiveInstallSession();
+        if (!tryFallbackToSystemInstaller(activeOperationId, "打开安装确认页失败: " + e.getMessage())) {
+            reportStatus(true, OtaStatus.INSTALLATION_ERROR, e.getMessage(), e, null);
+        }
+    }
+
+    public void onSystemInstallerLaunched(long operationId) {
+        if (!ownsOperation(operationId)) return;
+        reportStatus(true, OtaStatus.INSTALLATION_DONE, "Installation started", null, null);
+    }
+
+    public void onSystemInstallerLaunchFailure(long operationId, Exception e) {
+        if (!ownsOperation(operationId)) return;
+        reportStatus(true, OtaStatus.INSTALLATION_ERROR, e.getMessage(), e, null);
+    }
+
+    public void onInstallResult(int sessionId, int status, String message) {
+        if (!ownsInstallSession(sessionId)) return;
+        if (status == PackageInstaller.STATUS_SUCCESS) {
+            reportStatus(true, OtaStatus.INSTALLATION_DONE, message, null, null);
+            return;
+        }
+        long elapsed = activeConfirmationLaunched
+                ? (SystemClock.elapsedRealtime() - activeConfirmationShownAtMs)
+                : -1L;
+        if (shouldFallbackToSystemInstaller(status, activeConfirmationLaunched, elapsed)
+                && tryFallbackToSystemInstaller(
+                        activeOperationId,
+                        "PackageInstaller 返回失败(status=" + status + ", message=" + message + ")"
+                )) {
+            return;
+        }
+        String errorText = (message != null && !message.isEmpty())
+                ? message
+                : ("系统未能完成安装，状态码：" + status);
+        reportStatus(true, OtaStatus.INSTALLATION_ERROR, errorText, null, null);
     }
 
     public void onInstallProgress(int sessionId, float progress) {
@@ -616,7 +986,20 @@ public class OtaUpdatePlugin implements
         reportStatus(false, OtaStatus.INSTALLING, "", null, (int) Math.floor(progress * 100));
     }
 
+    private void abandonActiveInstallSession() {
+        int sessionId = installSessionId;
+        installSessionId = -1;
+        if (sessionId == -1 || context == null) return;
+        try {
+            PackageInstaller installer = context.getPackageManager().getPackageInstaller();
+            installer.abandonSession(sessionId);
+        } catch (RuntimeException e) {
+            Log.w(TAG, "取消安装会话失败", e);
+        }
+    }
+
     private void closeSink() {
+        activeOperationId++;
         if (currentCall != null) {
             currentCall.cancel();
             currentCall = null;
@@ -625,13 +1008,25 @@ public class OtaUpdatePlugin implements
             progressSink.endOfStream();
         }
         progressSink = null;
-        contentLength = null;
         installSessionId = -1;
-        try {
-            PackageInstaller packageInstaller = context.getPackageManager().getPackageInstaller();
-            packageInstaller.unregisterSessionCallback(installSessionCallback);
-        } catch (RuntimeException e) {
-            Log.e(TAG, "Error unregistering session callback", e);
+        activeInstallFile = null;
+        activeConfirmationLaunched = false;
+        activeConfirmationShownAtMs = 0L;
+        activeFallbackAttempted = false;
+        if (context != null) {
+            InstallResultReceiver.clearPendingConfirmation(context);
+            try {
+                PackageInstaller packageInstaller = context.getPackageManager().getPackageInstaller();
+                packageInstaller.unregisterSessionCallback(installSessionCallback);
+            } catch (RuntimeException e) {
+                Log.e(TAG, "Error unregistering session callback", e);
+            }
+        }
+    }
+
+    private static final class PackageMismatchException extends IOException {
+        PackageMismatchException(String message) {
+            super(message);
         }
     }
 
@@ -650,23 +1045,12 @@ public class OtaUpdatePlugin implements
         CHECKSUM_ERROR(true),
         CANCELED(false);
 
-        /**
-         * Indicates whether status represents an error
-         */
         private final boolean error;
 
-        /**
-         * Constructor
-         *
-         * @param error Indicates whether status represents an error
-         */
         OtaStatus(boolean error) {
             this.error = error;
         }
 
-        /**
-         * @return true if status represents an error, false otherwise
-         */
         public boolean isError() {
             return error;
         }

@@ -17,6 +17,7 @@ import 'windows_update_service.dart';
 ///
 /// 负责处理自动更新检查的 UI 逻辑
 class UpdateCheckerHelper {
+  static bool _androidUpdateOpen = false;
   static bool _windowsUpdateOpen = false;
 
   /// 在应用启动时自动检查更新
@@ -117,26 +118,32 @@ class UpdateCheckerHelper {
     BuildContext context,
     UpdateInfo updateInfo,
   ) async {
-    final updateService = UpdateService();
-    final apkAsset = await updateService.getMatchingApkAsset(updateInfo);
+    if (_androidUpdateOpen) return;
+    _androidUpdateOpen = true;
+    try {
+      final updateService = UpdateService();
+      final apkAsset = await updateService.getMatchingApkAsset(updateInfo);
 
-    if (apkAsset == null) {
-      _openInBrowser(updateInfo.releaseUrl);
-      return;
+      if (apkAsset == null) {
+        _openInBrowser(updateInfo.releaseUrl);
+        return;
+      }
+
+      if (!context.mounted) return;
+
+      final container = ProviderScope.containerOf(context);
+      await container.read(apkUpdateProvider.notifier).start(apkAsset);
+
+      if (!context.mounted) return;
+
+      await showAppDialog<void>(
+        context: context,
+        barrierDismissible: false,
+        builder: (_) => const DownloadProgressDialog(),
+      );
+    } finally {
+      _androidUpdateOpen = false;
     }
-
-    if (!context.mounted) return;
-
-    final container = ProviderScope.containerOf(context);
-    await container.read(apkUpdateProvider.notifier).start(apkAsset);
-
-    if (!context.mounted) return;
-
-    showAppDialog(
-      context: context,
-      barrierDismissible: false,
-      builder: (_) => const DownloadProgressDialog(),
-    );
   }
 
   /// 在浏览器中打开

@@ -13,6 +13,7 @@ import '../l10n/app_localizations.dart';
 class ApkAsset {
   final String downloadUrl;
   final String? sha256Url;
+  final String? sha256;
   final String architecture;
   final int size;
   final String name;
@@ -20,14 +21,19 @@ class ApkAsset {
   ApkAsset({
     required this.downloadUrl,
     this.sha256Url,
+    this.sha256,
     required this.architecture,
     required this.size,
     required this.name,
   });
 
+  /// 区分不同版本同名 APK（Release 产物文件名固定不含版本号）。
+  String get identityKey => '$name|$downloadUrl|${sha256 ?? sha256Url ?? size}';
+
   Map<String, dynamic> toJson() => {
     'downloadUrl': downloadUrl,
     'sha256Url': sha256Url,
+    'sha256': sha256,
     'architecture': architecture,
     'size': size,
     'name': name,
@@ -36,6 +42,7 @@ class ApkAsset {
   factory ApkAsset.fromJson(Map<String, dynamic> json) => ApkAsset(
     downloadUrl: json['downloadUrl'] as String,
     sha256Url: json['sha256Url'] as String?,
+    sha256: json['sha256'] as String?,
     architecture: json['architecture'] as String,
     size: json['size'] as int,
     name: json['name'] as String,
@@ -497,16 +504,19 @@ class UpdateService {
       }
     }
     if (installer == null) return null;
-    final digest = installer['digest'] as String?;
-    final match = RegExp(r'^sha256:([a-fA-F0-9]{64})$')
-        .firstMatch(digest ?? '');
     return WindowsUpdateAsset(
       name: installerName,
       downloadUrl: installer['browser_download_url'] as String,
       size: installer['size'] as int? ?? 0,
       sha256Url: checksumUrl,
-      sha256: match?.group(1)?.toLowerCase(),
+      sha256: _extractSha256Digest(installer['digest']),
     );
+  }
+
+  static String? _extractSha256Digest(Object? digest) {
+    if (digest is! String) return null;
+    final match = RegExp(r'^sha256:([a-fA-F0-9]{64})$').firstMatch(digest);
+    return match?.group(1)?.toLowerCase();
   }
 
   /// 解析 GitHub Release 中的 APK 资源
@@ -529,7 +539,7 @@ class UpdateService {
       if (!name.endsWith('.apk')) continue;
 
       // 从文件名中提取架构
-      // 例如：fluxdo-0.1.11-arm64-v8a.apk
+      // 例如：fluxdo-arm64-v8a.apk
       final architecture = _extractArchitecture(name);
       if (architecture == null) continue;
 
@@ -537,6 +547,7 @@ class UpdateService {
         ApkAsset(
           downloadUrl: asset['browser_download_url'] as String,
           sha256Url: sha256Map[name],
+          sha256: _extractSha256Digest(asset['digest']),
           architecture: architecture,
           size: asset['size'] as int? ?? 0,
           name: name,

@@ -1,9 +1,11 @@
 import 'dart:async';
 
+import 'package:dio/dio.dart';
 import 'package:material_ui/material_ui.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:fluxdo/l10n/s.dart';
+import 'package:fluxdo/providers/apk_update_provider.dart';
 import 'package:fluxdo/services/apk_download_service.dart';
 import 'package:fluxdo/services/local_notification_service.dart';
 import 'package:fluxdo/services/update_service.dart';
@@ -177,4 +179,198 @@ void main() {
       await canceled.future;
     });
   });
+
+  testWidgets('ApkAsset 自带 sha256 时直接透传给原生且不额外请求校验文件', (tester) async {
+    await tester.pumpWidget(
+      TranslationProvider(
+        child: MaterialApp(navigatorKey: navigatorKey, home: const SizedBox()),
+      ),
+    );
+    const digest =
+        'cfc1691e2d485435d44526b1c4e3c5fedb0a09f6dfa72f67f972e0d6a01277af';
+    var dioCalled = false;
+    final dio = Dio()
+      ..interceptors.add(
+        InterceptorsWrapper(
+          onRequest: (options, handler) {
+            dioCalled = true;
+            handler.reject(
+              DioException(requestOptions: options, error: 'unexpected'),
+            );
+          },
+        ),
+      );
+    final assetWithDigest = ApkAsset(
+      downloadUrl: 'https://example.com/v2/fluxdo-arm64-v8a.apk',
+      sha256Url: 'https://example.com/v2/fluxdo-arm64-v8a.apk.sha256',
+      sha256: digest.toUpperCase(),
+      architecture: 'arm64-v8a',
+      size: 2048,
+      name: 'fluxdo-arm64-v8a.apk',
+    );
+    await tester.runAsync(() async {
+      final result = ApkDownloadService(dio: dio)
+          .downloadAndInstall(assetWithDigest, usePackageInstaller: false)
+          .toList();
+      final arguments = await listening.future;
+      expect(dioCalled, isFalse);
+      expect(arguments['checksum'], digest);
+      expect(arguments['usePackageInstaller'], 'false');
+      await sendEvent(2);
+      await finish();
+      final events = await result;
+      expect(events.last.status, ApkDownloadStatus.completed);
+    });
+  });
+
+  test('ApkAsset 序列化保留 sha256 且同名不同版本拥有不同 identityKey', () {
+    final a = ApkAsset(
+      downloadUrl: 'https://example.com/v1/fluxdo-arm64-v8a.apk',
+      sha256:
+          'aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa',
+      architecture: 'arm64-v8a',
+      size: 100,
+      name: 'fluxdo-arm64-v8a.apk',
+    );
+    final b = ApkAsset(
+      downloadUrl: 'https://example.com/v2/fluxdo-arm64-v8a.apk',
+      sha256:
+          'bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb',
+      architecture: 'arm64-v8a',
+      size: 100,
+      name: 'fluxdo-arm64-v8a.apk',
+    );
+    final roundTrip = ApkAsset.fromJson(a.toJson());
+    expect(roundTrip.sha256, a.sha256);
+    expect(roundTrip.identityKey, a.identityKey);
+    expect(a.identityKey, isNot(b.identityKey));
+  });
+
+  testWidgets('ApkUpdateNotifier 并发重复 start 不会重复发起下载，且安装阶段失败后重试自动切换系统安装器', (
+    tester,
+  ) async {
+    await tester.pumpWidget(
+      TranslationProvider(
+        child: MaterialApp(navigatorKey: navigatorKey, home: const SizedBox()),
+      ),
+    );
+    await tester.runAsync(() async {
+      final fakeService = _FakeApkDownloadService();
+      final fakeNotification = _NoopLocalNotificationService();
+      final notifier = ApkUpdateNotifier(
+        service: fakeService,
+        notification: fakeNotification,
+      );
+      addTearDown(notifier.dispose);
+
+      final target = ApkAsset(
+        downloadUrl: 'https://example.com/v2/fluxdo-arm64-v8a.apk',
+        sha256:
+            'cfc1691e2d485435d44526b1c4e3c5fedb0a09f6dfa72f67f972e0d6a01277af',
+        architecture: 'arm64-v8a',
+        size: 4096,
+        name: 'fluxdo-arm64-v8a.apk',
+      );
+
+      // 连续并发调用两次 start，第二次应直接复用，不能重复触发下载。
+      await Future.wait([notifier.start(target), notifier.start(target)]);
+      expect(fakeService.startedFlags, [true]);
+
+      // 下载阶段失败：重试仍保留 usePackageInstaller=true。
+      fakeService.emit(
+        ApkDownloadProgress(
+          status: ApkDownloadStatus.downloading,
+          progress: 40,
+        ),
+      );
+      fakeService.emit(
+        ApkDownloadProgress(status: ApkDownloadStatus.error, error: 'network'),
+      );
+      await fakeService.closeCurrent();
+      await Future<void>.delayed(Duration.zero);
+
+      await notifier.start(target);
+      expect(fakeService.startedFlags, [true, true]);
+
+      // 进入安装阶段后失败（如系统拦截 PackageInstaller）：下次重试自动降级为系统安装器。
+      fakeService.emit(
+        ApkDownloadProgress(
+          status: ApkDownloadStatus.downloading,
+          progress: 100,
+        ),
+      );
+      fakeService.emit(
+        ApkDownloadProgress(
+          status: ApkDownloadStatus.installing,
+          progress: 100,
+        ),
+      );
+      fakeService.emit(
+        ApkDownloadProgress(
+          status: ApkDownloadStatus.error,
+          error: 'INSTALL_FAILED_ABORTED: User rejected permissions',
+        ),
+      );
+      await fakeService.closeCurrent();
+      await Future<void>.delayed(Duration.zero);
+
+      await notifier.start(target);
+      expect(fakeService.startedFlags, [true, true, false]);
+    });
+  });
+}
+
+class _FakeApkDownloadService extends ApkDownloadService {
+  final List<bool> startedFlags = <bool>[];
+  StreamController<ApkDownloadProgress>? _controller;
+
+  @override
+  Stream<ApkDownloadProgress> downloadAndInstall(
+    ApkAsset asset, {
+    bool usePackageInstaller = true,
+  }) {
+    startedFlags.add(usePackageInstaller);
+    final controller = StreamController<ApkDownloadProgress>();
+    _controller = controller;
+    return controller.stream;
+  }
+
+  void emit(ApkDownloadProgress progress) {
+    _controller?.add(progress);
+  }
+
+  Future<void> closeCurrent() async {
+    final c = _controller;
+    _controller = null;
+    await c?.close();
+  }
+
+  @override
+  Future<void> cancelDownload() async {
+    await closeCurrent();
+  }
+}
+
+class _NoopLocalNotificationService implements LocalNotificationService {
+  @override
+  Future<void> showApkProgress({
+    required String title,
+    String? body,
+    int progress = 0,
+    bool indeterminate = false,
+    int id = apkUpdateNotificationId,
+  }) async {}
+
+  @override
+  Future<void> showApkComplete({
+    required String title,
+    required String body,
+    int id = apkUpdateNotificationId,
+  }) async {}
+
+  @override
+  Future<void> cancelNotification(int id) async {}
+
+  @override
+  dynamic noSuchMethod(Invocation invocation) => null;
 }

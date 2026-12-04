@@ -25,6 +25,8 @@ class ApkDownloadProgress {
 
 /// APK 下载安装服务
 class ApkDownloadService {
+  static final RegExp _sha256Pattern = RegExp(r'^[a-fA-F0-9]{64}$');
+
   final Dio _dio;
   bool _cancelled = false;
   OtaUpdate? _activeUpdate;
@@ -33,8 +35,12 @@ class ApkDownloadService {
 
   /// 下载并安装 APK
   ///
-  /// 返回进度 Stream
-  Stream<ApkDownloadProgress> downloadAndInstall(ApkAsset asset) async* {
+  /// [usePackageInstaller] 为 true 时优先使用 Android 12+ 安装会话（异常或被系统拦截时
+  /// 原生侧自动回退系统安装器）；为 false 时直接交由标准系统安装器处理。
+  Stream<ApkDownloadProgress> downloadAndInstall(
+    ApkAsset asset, {
+    bool usePackageInstaller = true,
+  }) async* {
     _cancelled = false;
 
     // 应用用户配置的 GitHub 反代前缀（未配置时保持直连）
@@ -44,17 +50,19 @@ class ApkDownloadService {
       githubProxy,
     );
 
-    // 阶段 1：获取 SHA256 校验和（如果有）
-    String? expectedSha256;
-    if (asset.sha256Url != null) {
+    // 阶段 1：优先使用 Release API 自带的 SHA256 digest，缺失时再请求 .sha256 文件
+    String? expectedSha256 = _normalizeSha256(asset.sha256);
+    if (expectedSha256 == null && asset.sha256Url != null) {
       yield ApkDownloadProgress(
         status: ApkDownloadStatus.verifying,
         progress: 0,
       );
 
       try {
-        expectedSha256 = await _fetchSha256Checksum(
-          UpdateService.applyGithubProxy(asset.sha256Url!, githubProxy),
+        expectedSha256 = _normalizeSha256(
+          await _fetchSha256Checksum(
+            UpdateService.applyGithubProxy(asset.sha256Url!, githubProxy),
+          ),
         );
       } catch (e) {
         // SHA256 获取失败不影响下载
@@ -76,8 +84,8 @@ class ApkDownloadService {
         downloadUrl,
         destinationFilename: asset.name,
         sha256checksum: expectedSha256,
-        // Android 12+ 尝试免确认自更新；系统要求确认时仍显示安装界面。
-        usePackageInstaller: true,
+        // Android 12+ 尝试免确认自更新；系统要求确认或失败时回退标准安装器。
+        usePackageInstaller: usePackageInstaller,
         confirmationNotificationText: S.current.update_notification_ready,
       );
 
@@ -168,6 +176,13 @@ class ApkDownloadService {
     } finally {
       if (identical(_activeUpdate, update)) _activeUpdate = null;
     }
+  }
+
+  static String? _normalizeSha256(String? raw) {
+    if (raw == null) return null;
+    final trimmed = raw.trim();
+    if (!_sha256Pattern.hasMatch(trimmed)) return null;
+    return trimmed.toLowerCase();
   }
 
   /// 获取 SHA256 校验和

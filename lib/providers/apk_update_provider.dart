@@ -45,31 +45,62 @@ class ApkUpdateNotifier extends StateNotifier<ApkUpdateState> {
 
   int _lastNotifiedProgress = -1;
   ApkDownloadStatus? _lastNotifiedStatus;
+  bool _starting = false;
+  String? _activeTargetKey;
+  bool _reachedInstalling = false;
+  final Set<String> _fallbackToSystemInstallerKeys = <String>{};
 
-  /// 启动下载。如果当前正在下载同一个 asset，则直接复用（不重启）。
+  /// 启动下载。如果当前正在启动或下载同一个版本资源，则直接复用（不重启）。
   Future<void> start(ApkAsset asset) async {
-    if (state.isActive && state.asset?.name == asset.name) return;
+    final targetKey = asset.identityKey;
+    if (_activeTargetKey == targetKey &&
+        (_starting || _sub != null || state.isActive)) {
+      return;
+    }
+
+    _starting = true;
+    _activeTargetKey = targetKey;
+    _reachedInstalling = false;
 
     await _stopInternal(clearNotification: false);
+    if (!mounted || _activeTargetKey != targetKey) return;
+
     _resetNotificationCache();
     state = ApkUpdateState(asset: asset);
 
-    _sub = _service.downloadAndInstall(asset).listen(
-      (progress) => _emit(progress, asset),
-      onError: (Object error, StackTrace _) {
-        _emit(
-          ApkDownloadProgress(
-            status: ApkDownloadStatus.error,
-            error: error.toString(),
-          ),
-          asset,
+    final usePackageInstaller =
+        !_fallbackToSystemInstallerKeys.contains(targetKey);
+    _starting = false;
+
+    _sub = _service
+        .downloadAndInstall(asset, usePackageInstaller: usePackageInstaller)
+        .listen(
+          (progress) => _emit(progress, asset, targetKey),
+          onError: (Object error, StackTrace _) {
+            _emit(
+              ApkDownloadProgress(
+                status: ApkDownloadStatus.error,
+                error: error.toString(),
+              ),
+              asset,
+              targetKey,
+            );
+          },
+          onDone: () {
+            if (_activeTargetKey == targetKey) {
+              _sub = null;
+              _activeTargetKey = null;
+              _reachedInstalling = false;
+            }
+          },
         );
-      },
-    );
   }
 
   /// 用户主动取消：关闭通知、清空状态
   Future<void> cancel() async {
+    _starting = false;
+    _activeTargetKey = null;
+    _reachedInstalling = false;
     await _stopInternal(clearNotification: true);
     _resetNotificationCache();
     state = const ApkUpdateState();
@@ -77,7 +108,9 @@ class ApkUpdateNotifier extends StateNotifier<ApkUpdateState> {
 
   /// 清空状态（仅在非 active 时有效，例如错误确认后回到初始）
   void reset() {
-    if (state.isActive) return;
+    if (_starting || state.isActive) return;
+    _activeTargetKey = null;
+    _reachedInstalling = false;
     _resetNotificationCache();
     unawaited(_notification.cancelNotification(apkUpdateNotificationId));
     state = const ApkUpdateState();
@@ -97,7 +130,24 @@ class ApkUpdateNotifier extends StateNotifier<ApkUpdateState> {
     _lastNotifiedStatus = null;
   }
 
-  void _emit(ApkDownloadProgress p, ApkAsset asset) {
+  void _emit(ApkDownloadProgress p, ApkAsset asset, String targetKey) {
+    if (_activeTargetKey != targetKey) return;
+
+    if (p.status == ApkDownloadStatus.installing) {
+      _reachedInstalling = true;
+    } else if (p.status == ApkDownloadStatus.error) {
+      if (_reachedInstalling) {
+        // 本版本在 PackageInstaller 安装阶段失败过，下次重试直接切换系统安装器并复用本地包。
+        _fallbackToSystemInstallerKeys.add(targetKey);
+      }
+      _activeTargetKey = null;
+      _reachedInstalling = false;
+    } else if (p.status == ApkDownloadStatus.completed) {
+      _fallbackToSystemInstallerKeys.remove(targetKey);
+      _activeTargetKey = null;
+      _reachedInstalling = false;
+    }
+
     state = ApkUpdateState(
       status: p.status,
       progress: p.progress,

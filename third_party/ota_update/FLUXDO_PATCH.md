@@ -9,6 +9,9 @@
 - 使用可变、显式且按会话区分的安装结果 PendingIntent；提交失败释放会话，安装进度只接受当前会话。
 - 修正上游 Java 与 Dart 对 `ALREADY_RUNNING_ERROR` / `INSTALLATION_ERROR` 的枚举顺序差异；错误流和订阅取消正确向下游传递。取消下载会通知原生停止；取消到提交之间检查下载归属，避免取消后继续安装。
 - 安装会话只接受本应用包名；下载失败不会提交安装，重试不继承旧的 checksum 和 headers。
+- 下载目录对齐 `context.getFilesDir()/ota_update`；先写 `.part` 临时文件并校验 SHA-256 与包名后再原子落盘。提供有效 SHA-256 且本地已有完整匹配的 APK 时直接跳过下载复用缓存；插件初始化时后台清理过期 `.part` 及 `versionCode <= 当前版本` 的旧包。
+- 移除已无调用方的 `RequestPermissionsResultListener` 与插件清单中多余的 `INSTALL_PACKAGES`、`WRITE_EXTERNAL_STORAGE`；下载进度在拷贝流内按百分比变化节流上报，并用操作序号隔离每次任务。
+- 安装会话写入与提交移至后台单线程执行；以 `ActivityLifecycleCallbacks` 跟踪前台状态，仅在具备未知来源许可时设置 `USER_ACTION_NOT_REQUIRED`。当 `PackageInstaller` 会话提交抛异常、打开确认页失败、被系统拦截（`STATUS_FAILURE_BLOCKED`）或未展示确认页/拉起确认页瞬间被中止时，自动回退到标准系统安装器（`Intent.ACTION_VIEW` + `FileProvider`）。
 
 已完成的验证：
 

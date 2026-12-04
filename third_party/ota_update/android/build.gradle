@@ -40,6 +40,9 @@ android {
     lintOptions {
         disable 'InvalidPackage'
     }
+    testOptions {
+        unitTests.includeAndroidResources = true
+    }
 }
 
 dependencies {
@@ -48,4 +51,6 @@ dependencies {
     implementation group: 'commons-codec', name: 'commons-codec', version: '1.14'
     implementation 'com.squareup.okhttp3:okhttp:4.11.0'
     coreLibraryDesugaring 'com.android.tools:desugar_jdk_libs:2.1.4'
+    testImplementation 'junit:junit:4.13.2'
+    testImplementation 'org.robolectric:robolectric:4.18'
 }
