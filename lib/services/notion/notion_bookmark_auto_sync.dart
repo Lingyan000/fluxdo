@@ -18,7 +18,8 @@ import '../../storage/export_history_dao.dart';
 import 'notion_config.dart';
 
 /// 论坛书签后的可选联动触发器：
-/// 1. 若用户开启了「收藏论坛书签时自动收入本地收藏」（默认关闭），静默记入本地收藏；
+/// 1. 若用户开启了「收藏论坛书签时自动收入本地收藏」（默认关闭），静默记入本地收藏，
+///    并按「同时保存离线正文」开关（默认开启）保存正文；
 /// 2. 若用户配置了 Notion 并开启「加入书签时自动同步到 Notion」，推送到 Notion。
 ///
 /// 优先复用当前页内存中的 [TopicDetail] / [Post]，避免重复请求 L 站。
@@ -107,7 +108,7 @@ class NotionBookmarkAutoSync {
       );
 
       if (autoLocal) {
-        await store.upsertLocal(draft);
+        await _collectLocal(ref: ref, draft: draft, detail: detail);
       }
 
       if (notionCfg != null) {
@@ -168,7 +169,12 @@ class NotionBookmarkAutoSync {
       );
 
       if (autoLocal) {
-        await store.upsertLocal(draft);
+        await _collectLocal(
+          ref: ref,
+          draft: draft,
+          detail: detail,
+          post: post,
+        );
       }
 
       if (notionCfg != null) {
@@ -196,6 +202,33 @@ class NotionBookmarkAutoSync {
           S.current.notion_syncFailed(formatBookmarkErrorMessage(e)),
         );
       }
+    }
+  }
+
+  /// 收入本地收藏；开启「同时保存离线正文」时一并保存首帖或该楼正文。
+  /// 正文保存失败不影响收藏本身，也不打扰用户。
+  static Future<void> _collectLocal({
+    required WidgetRef ref,
+    required CloudBookmarkItem draft,
+    required TopicDetail detail,
+    Post? post,
+  }) async {
+    final store = ref.read(cloudBookmarksProvider.notifier);
+    if (!ref.read(autoCollectSaveArticleProvider)) {
+      await store.upsertLocal(draft);
+      return;
+    }
+    try {
+      await store.saveOfflineArticle(
+        item: draft,
+        detail: detail,
+        post: post,
+        includeAllPosts: false,
+      );
+    } catch (e, st) {
+      debugPrint('[BookmarkAutoSync] save offline article failed: $e\n$st');
+      // saveOfflineArticle 会先写入收藏再保存正文，这里兜底确保收藏已入库
+      await store.upsertLocal(draft);
     }
   }
 

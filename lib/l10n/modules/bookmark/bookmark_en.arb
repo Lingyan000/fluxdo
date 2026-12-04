@@ -170,6 +170,8 @@
   "bookmarkSync_behaviorSection": "Behavior",
   "bookmarkSync_autoCollectTitle": "Auto-save forum bookmarks locally",
   "bookmarkSync_autoCollectDesc": "Silently add a copy to Local Bookmarks when bookmarking a post on the forum (off by default)",
+  "bookmarkSync_autoCollectSaveArticleTitle": "Also save article offline",
+  "bookmarkSync_autoCollectSaveArticleDesc": "Saves the first post for topics, or the bookmarked reply itself",
   "bookmarkSync_syncSection": "Optional Sync",
   "bookmarkSync_dataSection": "Export & Import",
   "bookmarkSync_syncNow": "Sync now",

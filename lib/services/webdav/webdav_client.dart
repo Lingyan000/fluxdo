@@ -171,6 +171,18 @@ class WebDavClient {
     }
   }
 
+  /// 删除远程文件；文件不存在（404）视为已删除。
+  Future<void> deleteFile(List<String> pathSegments) async {
+    final url = buildUrl(pathSegments);
+    final res = await _request('DELETE', url);
+    final code = res.statusCode ?? 0;
+    if (code == 404 || (code >= 200 && code < 300)) return;
+    if (code == 401 || code == 403) {
+      throw WebDavException('无权删除远程文件，请检查凭证', statusCode: code);
+    }
+    throw WebDavException('删除远程文件失败（HTTP $code）', statusCode: code);
+  }
+
   /// 列出远程目录下的直属文件名（排除目录本身）。
   Future<Set<String>> listFileNames(List<String> dirSegments) async {
     final url = buildUrl(dirSegments, trailingSlash: true);

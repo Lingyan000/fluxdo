@@ -177,6 +177,8 @@
   "bookmarkSync_behaviorSection": "收藏行為",
   "bookmarkSync_autoCollectTitle": "收藏論壇書籤時自動收入本地收藏",
   "bookmarkSync_autoCollectDesc": "在帖子中點擊論壇書籤時，靜默同步一份到本地收藏（預設關閉）",
+  "bookmarkSync_autoCollectSaveArticleTitle": "同時保存離線正文",
+  "bookmarkSync_autoCollectSaveArticleDesc": "收藏話題時保存首帖，收藏單條回覆時保存該樓正文",
   "bookmarkSync_syncSection": "可選雲端同步",
   "bookmarkSync_dataSection": "資料匯出與匯入",
   "bookmarkSync_syncNow": "立即同步",

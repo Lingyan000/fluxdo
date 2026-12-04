@@ -181,6 +181,7 @@ class _CloudBookmarkSettingsPageState
     final notionCfg = ref.watch(notionConfigProvider);
     final webDavCfg = ref.watch(webDavConfigProvider);
     final autoCollect = ref.watch(autoCollectOfficialBookmarkProvider);
+    final autoCollectSaveArticle = ref.watch(autoCollectSaveArticleProvider);
     final localCount = ref.watch(
       cloudBookmarksProvider.select((s) => s.items.length),
     );
@@ -248,6 +249,16 @@ class _CloudBookmarkSettingsPageState
                 onChanged: (val) => ref
                     .read(autoCollectOfficialBookmarkProvider.notifier)
                     .setEnabled(val),
+              ),
+              SwitchListTile(
+                title: Text(l10n.bookmarkSync_autoCollectSaveArticleTitle),
+                subtitle: Text(l10n.bookmarkSync_autoCollectSaveArticleDesc),
+                value: autoCollectSaveArticle,
+                onChanged: autoCollect
+                    ? (val) => ref
+                          .read(autoCollectSaveArticleProvider.notifier)
+                          .setEnabled(val)
+                    : null,
               ),
             ],
           ),

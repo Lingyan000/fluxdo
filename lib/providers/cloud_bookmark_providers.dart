@@ -128,6 +128,30 @@ final autoCollectOfficialBookmarkProvider =
       AutoCollectOfficialBookmarkNotifier.new,
     );
 
+// ── 自动收入本地收藏时同时保存离线正文（默认开启）───────────────────
+
+const String _kAutoCollectSaveArticlePrefKey =
+    'local_bookmark_auto_collect_save_article_v1';
+
+class AutoCollectSaveArticleNotifier extends Notifier<bool> {
+  @override
+  bool build() {
+    final prefs = ref.watch(sharedPreferencesProvider);
+    return prefs.getBool(_kAutoCollectSaveArticlePrefKey) ?? true;
+  }
+
+  Future<void> setEnabled(bool enabled) async {
+    final prefs = ref.read(sharedPreferencesProvider);
+    await prefs.setBool(_kAutoCollectSaveArticlePrefKey, enabled);
+    state = enabled;
+  }
+}
+
+final autoCollectSaveArticleProvider =
+    NotifierProvider<AutoCollectSaveArticleNotifier, bool>(
+      AutoCollectSaveArticleNotifier.new,
+    );
+
 // ── 本地收藏 DAO / 离线正文仓库 / Store ─────────────────────────────
 
 final cloudBookmarkMirrorDaoProvider = Provider<CloudBookmarkMirrorDao>((ref) {
@@ -481,7 +505,9 @@ class CloudBookmarkStoreNotifier extends Notifier<CloudBookmarkStoreState> {
     final List<Post> posts;
     if (post != null) {
       posts = [post];
-    } else if (!includeAllPosts && detail.postStream.posts.isNotEmpty) {
+    } else if (!includeAllPosts &&
+        detail.postStream.posts.firstOrNull?.postNumber == 1) {
+      // 只存首帖且首帖已在内存中时直接复用，不再请求论坛
       posts = [detail.postStream.posts.first];
     } else {
       posts = await ExportUtils.fetchPostsForExport(

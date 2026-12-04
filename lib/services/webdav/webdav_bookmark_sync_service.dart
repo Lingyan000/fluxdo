@@ -30,6 +30,10 @@ class WebDavSyncReport {
 /// 远程目录结构：
 /// - `<remotePath>/bookmarks.json`：完整书签索引（含软删除墓碑）
 /// - `<remotePath>/articles/topic_<id>.md`：按需保存的离线帖子 Markdown 正文
+///
+/// 正文版本以条目的 `localContentSavedAt` 为准：本地记录的是本机文件的保存时间，
+/// `bookmarks.json` 记录的是远端文件的保存时间，两边都有文件时较新的一方覆盖另一方。
+/// 已删除的条目会清理两端的正文文件。
 class WebDavBookmarkSyncService {
   WebDavBookmarkSyncService({
     required this.config,
@@ -60,72 +64,130 @@ class WebDavBookmarkSyncService {
         ? BookmarkExportImportService.decodeBookmarksJson(remoteRaw)
         : const <CloudBookmarkItem>[];
 
-    var merged = mergeBookmarkLists(localItemsIncludingDeleted, remoteItems);
+    final merged = mergeBookmarkLists(localItemsIncludingDeleted, remoteItems);
+    final localByKey = {
+      for (final i in localItemsIncludingDeleted) i.dedupeKey: i,
+    };
+    final remoteByKey = {for (final i in remoteItems) i.dedupeKey: i};
+
+    // 2. 离线正文（articles/*.md）。未开启正文同步时只整理本地文件，不读写远端正文
+    final localFiles = await articleStore.listArticleFileNames(accountId);
+    final articlesDir = [...baseSegments, articlesDirName];
+    Set<String>? remoteFiles;
+    if (config.syncArticles) {
+      await _client.ensureDirectory(articlesDir);
+      remoteFiles = await _client.listFileNames(articlesDir);
+    }
 
     var uploadedArticles = 0;
     var downloadedArticles = 0;
+    var removedLocalArticles = 0;
+    // 两份结果只在正文时间上可能不同：本地按本机文件，远端索引按远端文件
+    final localResult = <CloudBookmarkItem>[];
+    final remoteResult = <CloudBookmarkItem>[];
 
-    // 2. 可选同步离线正文（articles/*.md）
-    if (config.syncArticles) {
-      final articlesDir = [...baseSegments, articlesDirName];
-      await _client.ensureDirectory(articlesDir);
+    for (final item in merged) {
+      final key = item.dedupeKey;
+      final fileName = item.localArticleFileName;
+      final hasLocal = localFiles.contains(fileName);
+      final hasRemote = remoteFiles?.contains(fileName) ?? false;
 
-      final localFiles = await articleStore.listArticleFileNames(accountId);
-      final remoteFiles = await _client.listFileNames(articlesDir);
-      final updatedList = <CloudBookmarkItem>[];
-
-      for (final item in merged) {
-        if (item.isDeleted) {
-          updatedList.add(item);
-          continue;
+      if (item.isDeleted) {
+        if (hasLocal) {
+          await articleStore.deleteByFileName(accountId, fileName);
+          removedLocalArticles++;
         }
-        final fileName = item.localArticleFileName;
-        final hasLocal = localFiles.contains(fileName);
-        final hasRemote = remoteFiles.contains(fileName);
-
-        if (hasLocal && !hasRemote) {
-          final md = await articleStore.readByFileName(accountId, fileName);
-          if (md != null && md.isNotEmpty) {
-            await _client.putText(
-              [...articlesDir, fileName],
-              md,
-              contentType: 'text/markdown',
-            );
-            uploadedArticles++;
-          }
-          updatedList.add(
-            item.localContentSavedAt == null
-                ? item.copyWith(localContentSavedAt: DateTime.now())
-                : item,
-          );
-        } else if (!hasLocal && hasRemote) {
+        if (hasRemote) {
           try {
-            final md = await _client.getText([...articlesDir, fileName]);
-            if (md != null && md.isNotEmpty) {
-              await articleStore.writeByFileName(accountId, fileName, md);
-              downloadedArticles++;
-              updatedList.add(
-                item.copyWith(
-                  localContentSavedAt:
-                      item.localContentSavedAt ?? DateTime.now(),
-                ),
-              );
-              continue;
-            }
+            await _client.deleteFile([...articlesDir, fileName]);
           } catch (e) {
-            debugPrint('[WebDavSync] download article $fileName failed: $e');
+            debugPrint('[WebDavSync] delete remote article $fileName failed: $e');
           }
-          updatedList.add(item);
-        } else {
-          updatedList.add(item);
         }
+        final cleared = item.copyWith(clearLocalContentSavedAt: true);
+        localResult.add(cleared);
+        remoteResult.add(cleared);
+        continue;
       }
-      merged = updatedList;
+
+      final localSavedAt = hasLocal
+          ? localByKey[key]?.localContentSavedAt
+          : null;
+      final remoteSavedAt = remoteByKey[key]?.localContentSavedAt;
+
+      if (remoteFiles == null) {
+        // 远端索引保留原有正文时间，本地以实际文件为准
+        localResult.add(
+          _withSavedAt(
+            item,
+            hasLocal ? (localSavedAt ?? item.localContentSavedAt) : null,
+            fallbackNow: hasLocal,
+          ),
+        );
+        remoteResult.add(_withSavedAt(item, remoteSavedAt));
+        continue;
+      }
+
+      DateTime? localVersion = localSavedAt;
+      DateTime? remoteVersion = remoteSavedAt;
+      var localExists = hasLocal;
+      var remoteExists = hasRemote;
+
+      if (hasLocal && (!hasRemote || _isNewer(localSavedAt, remoteSavedAt))) {
+        final md = await articleStore.readByFileName(accountId, fileName);
+        if (md != null && md.isNotEmpty) {
+          await _client.putText(
+            [...articlesDir, fileName],
+            md,
+            contentType: 'text/markdown',
+          );
+          uploadedArticles++;
+          localVersion ??= DateTime.now();
+          remoteVersion = localVersion;
+          remoteExists = true;
+        } else {
+          localExists = false;
+        }
+      } else if (hasRemote &&
+          (!hasLocal || _isNewer(remoteSavedAt, localSavedAt))) {
+        try {
+          final md = await _client.getText([...articlesDir, fileName]);
+          if (md != null && md.isNotEmpty) {
+            await articleStore.writeByFileName(accountId, fileName, md);
+            downloadedArticles++;
+            remoteVersion ??= DateTime.now();
+            localVersion = remoteVersion;
+            localExists = true;
+          }
+        } catch (e) {
+          debugPrint('[WebDavSync] download article $fileName failed: $e');
+        }
+      } else if (hasLocal && hasRemote) {
+        // 两边版本一致（或都没有记录时间）：视为同一份
+        final version = localSavedAt ?? remoteSavedAt;
+        localVersion = version;
+        remoteVersion = version;
+      }
+
+      localResult.add(
+        _withSavedAt(
+          item,
+          localExists ? localVersion : null,
+          fallbackNow: localExists,
+        ),
+      );
+      remoteResult.add(
+        _withSavedAt(
+          item,
+          remoteExists ? remoteVersion : null,
+          fallbackNow: remoteExists,
+        ),
+      );
     }
 
     // 3. 回写最新合并索引到远端
     final encoded = BookmarkExportImportService.encodeBookmarksJson(
-      merged,
+      remoteResult,
       includeDeleted: true,
     );
     await _client.putText(
@@ -134,19 +196,38 @@ class WebDavBookmarkSyncService {
       contentType: 'application/json',
     );
 
-    final activeCount = merged.where((i) => !i.isDeleted).length;
-    final afterSnapshot = _snapshotSignature(merged);
+    final activeCount = localResult.where((i) => !i.isDeleted).length;
+    final afterSnapshot = _snapshotSignature(localResult);
     final hasChanges =
         beforeSnapshot != afterSnapshot ||
         uploadedArticles > 0 ||
-        downloadedArticles > 0;
+        downloadedArticles > 0 ||
+        removedLocalArticles > 0;
     return WebDavSyncReport(
-      mergedItems: merged,
+      mergedItems: localResult,
       totalActive: activeCount,
       uploadedArticles: uploadedArticles,
       downloadedArticles: downloadedArticles,
       hasChanges: hasChanges,
     );
+  }
+
+  /// [a] 是否比 [b] 新；没有时间记录的一方视为更旧。
+  static bool _isNewer(DateTime? a, DateTime? b) {
+    if (a == null) return false;
+    return b == null || a.isAfter(b);
+  }
+
+  /// 写入正文时间；文件存在但历史数据没有记录时间时，用当前时间补齐。
+  static CloudBookmarkItem _withSavedAt(
+    CloudBookmarkItem item,
+    DateTime? savedAt, {
+    bool fallbackNow = false,
+  }) {
+    final resolved = savedAt ?? (fallbackNow ? DateTime.now() : null);
+    return resolved == null
+        ? item.copyWith(clearLocalContentSavedAt: true)
+        : item.copyWith(localContentSavedAt: resolved);
   }
 
   static String _snapshotSignature(List<CloudBookmarkItem> items) {
