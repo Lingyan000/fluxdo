@@ -162,6 +162,16 @@ final bookmarkArticleStoreProvider = Provider<BookmarkArticleStore>((ref) {
   return BookmarkArticleStore();
 });
 
+/// 被删除的本地收藏及其离线正文，供撤销时原样恢复。
+class DeletedLocalBookmark {
+  const DeletedLocalBookmark({required this.item, this.article});
+
+  final CloudBookmarkItem item;
+
+  /// 删除前的离线正文；没有保存过正文时为 null。
+  final String? article;
+}
+
 /// 批量导入结果汇总。
 class CloudBookmarkImportSummary {
   const CloudBookmarkImportSummary({
@@ -471,24 +481,53 @@ class CloudBookmarkStoreNotifier extends Notifier<CloudBookmarkStoreState> {
   }
 
   /// 软删除单条本地收藏（写墓碑供 WebDAV 多端同步删除，同时清理本地离线正文）。
-  Future<void> deleteLocal(CloudBookmarkItem item) async {
+  ///
+  /// 返回删除前的条目与离线正文，交给 [restoreLocal] 即可撤销。
+  Future<DeletedLocalBookmark> deleteLocal(CloudBookmarkItem item) async {
     final accountId = await _resolveAccountId();
     final dao = ref.read(cloudBookmarkMirrorDaoProvider);
+    final articleStore = ref.read(bookmarkArticleStoreProvider);
+    final article = await articleStore.readArticle(accountId, item);
     final now = DateTime.now();
     final tombstone = item.copyWith(
       remoteId: item.dedupeKey,
       backendType: CloudBookmarkBackendType.local,
       deletedAt: now,
       updatedAt: now,
+      clearLocalContentSavedAt: true,
     );
     await dao.upsertOne(accountId, CloudBookmarkBackendType.local, tombstone);
-    await ref
-        .read(bookmarkArticleStoreProvider)
-        .deleteArticle(accountId, item);
+    await articleStore.deleteArticle(accountId, item);
 
-    if (!ref.mounted) return;
-    final updated = await dao.readAll(accountId, CloudBookmarkBackendType.local);
-    state = state.copyWith(items: updated, clearError: true);
+    if (ref.mounted) {
+      final updated = await dao.readAll(
+        accountId,
+        CloudBookmarkBackendType.local,
+      );
+      state = state.copyWith(items: updated, clearError: true);
+    }
+    return DeletedLocalBookmark(item: item, article: article);
+  }
+
+  /// 撤销删除：恢复条目（含置顶、打开记录）与离线正文。
+  Future<CloudBookmarkItem> restoreLocal(DeletedLocalBookmark deleted) async {
+    final accountId = await _resolveAccountId();
+    final article = deleted.article;
+    final hasArticle = article != null && article.isNotEmpty;
+    if (hasArticle) {
+      await ref
+          .read(bookmarkArticleStoreProvider)
+          .writeArticle(accountId, deleted.item, article);
+    }
+    return upsertLocal(
+      deleted.item.copyWith(
+        localContentSavedAt: hasArticle
+            ? (deleted.item.localContentSavedAt ?? DateTime.now())
+            : null,
+        clearLocalContentSavedAt: !hasArticle,
+      ),
+      preservePinAndUsage: false,
+    );
   }
 
   /// 按需将帖子正文保存为本地离线 Markdown 文件（同时会在 WebDAV 同步时上传为 `articles/*.md`）。

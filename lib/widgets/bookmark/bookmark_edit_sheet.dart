@@ -19,6 +19,7 @@ import '../../utils/dialog_utils.dart';
 import '../../utils/time_utils.dart';
 import '../common/app_bottom_sheet.dart';
 import 'bookmark_name_edit_panel.dart';
+import 'bookmark_undo_delete.dart';
 
 /// 书签编辑结果
 class BookmarkEditResult {
@@ -26,8 +27,8 @@ class BookmarkEditResult {
   final DateTime? reminderAt;
   final bool deleted;
 
-  /// 乐观删除时后台执行的服务端删除 Future；解析为 true 表示服务端删除成功，
-  /// false 表示删除失败（调用方应据此回滚本地状态）。
+  /// 乐观删除的结果 Future；解析为 true 表示服务端删除成功，
+  /// false 表示用户已撤销或删除失败（调用方应据此回滚本地状态）。
   final Future<bool>? deleteCompleted;
 
   const BookmarkEditResult({
@@ -281,15 +282,24 @@ class _BookmarkEditSheetState extends State<BookmarkEditSheet> {
       bookmarkId: widget.bookmarkId,
     );
 
-    // 乐观删除：确认后立刻关闭面板并返回结果，服务端 DELETE 在后台执行，
-    // 失败时由调用方根据 deleteCompleted 回滚本地状态。
-    final deleteCompleted = _runDeleteRequest(
-      service: _service,
-      bookmarkId: widget.bookmarkId,
-      traceId: _traceId,
-      traceSource: _traceSource,
-      topicId: widget.topicId,
-      postId: widget.postId,
+    // 乐观删除：确认后立刻关闭面板并返回结果。撤销窗口内暂不请求服务端，
+    // 用户撤销或服务端 DELETE 失败时由调用方根据 deleteCompleted 回滚本地状态。
+    final traceId = _traceId;
+    final traceSource = _traceSource;
+    final service = _service;
+    final bookmarkId = widget.bookmarkId;
+    final topicId = widget.topicId;
+    final postId = widget.postId;
+    final deleteCompleted = runUndoableDelete(
+      message: S.current.bookmark_removed,
+      commit: () => _runDeleteRequest(
+        service: service,
+        bookmarkId: bookmarkId,
+        traceId: traceId,
+        traceSource: traceSource,
+        topicId: topicId,
+        postId: postId,
+      ),
     );
     Navigator.pop(
       context,
@@ -317,7 +327,6 @@ class _BookmarkEditSheetState extends State<BookmarkEditSheet> {
         bookmarkId: bookmarkId,
         deleted: true,
       );
-      ToastService.showSuccess(S.current.bookmark_removed);
       return true;
     } on DioException catch (_) {
       // ErrorInterceptor 默认对 DELETE 弹出错误 toast，这里不二次弹避免重复。

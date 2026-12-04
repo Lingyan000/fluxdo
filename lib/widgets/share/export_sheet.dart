@@ -21,6 +21,7 @@ import '../../utils/dialog_utils.dart';
 import '../../utils/export_utils.dart';
 import '../../utils/platform_utils.dart';
 import '../../utils/share_utils.dart';
+import '../bookmark/bookmark_undo_delete.dart';
 import '../bookmark/cloud_bookmark_edit_sheet.dart';
 import '../common/app_bottom_sheet.dart';
 
@@ -163,11 +164,8 @@ class _ExportSheetState extends ConsumerState<ExportSheet> {
 
     final store = ref.read(cloudBookmarksProvider.notifier);
     if (edited.deleted && existing != null) {
-      await store.deleteLocal(existing);
-      if (mounted) {
-        ToastService.showSuccess(S.current.cloudBookmark_deleted);
-        Navigator.pop(context);
-      }
+      await deleteLocalBookmarkWithUndo(store, existing);
+      if (mounted) Navigator.pop(context);
       return;
     }
 

@@ -27,6 +27,7 @@ import '../../services/toast_service.dart';
 import '../../utils/dialog_utils.dart';
 import '../../utils/time_utils.dart';
 import '../common/app_bottom_sheet.dart';
+import 'bookmark_undo_delete.dart';
 import 'cloud_bookmark_edit_sheet.dart';
 
 /// 弹出本地收藏高级筛选 BottomSheet（供书签页顶栏筛选按钮与空态复用）。
@@ -99,8 +100,7 @@ class _CloudBookmarksViewState extends ConsumerState<CloudBookmarksView>
     final store = ref.read(cloudBookmarksProvider.notifier);
     try {
       if (result.deleted) {
-        await store.deleteLocal(item);
-        if (mounted) ToastService.showSuccess(S.current.cloudBookmark_deleted);
+        await deleteLocalBookmarkWithUndo(store, item);
         return;
       }
       final updated = item.copyWith(
@@ -712,14 +712,10 @@ class _CloudBookmarksViewState extends ConsumerState<CloudBookmarksView>
                         onOpenNotionDoc: () => _openNotionDoc(item),
                         onDelete: () async {
                           try {
-                            await ref
-                                .read(cloudBookmarksProvider.notifier)
-                                .deleteLocal(item);
-                            if (mounted) {
-                              ToastService.showSuccess(
-                                S.current.cloudBookmark_deleted,
-                              );
-                            }
+                            await deleteLocalBookmarkWithUndo(
+                              ref.read(cloudBookmarksProvider.notifier),
+                              item,
+                            );
                           } catch (e) {
                             if (mounted) {
                               ToastService.showError(

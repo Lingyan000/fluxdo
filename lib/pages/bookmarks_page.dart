@@ -32,6 +32,7 @@ import '../utils/link_launcher.dart';
 import '../utils/load_more_coordinator.dart';
 import '../utils/platform_utils.dart';
 import '../widgets/bookmark/bookmark_edit_sheet_launcher.dart';
+import '../widgets/bookmark/bookmark_undo_delete.dart';
 import '../widgets/bookmark/bookmarks_list_content.dart';
 import '../widgets/bookmark/bookmarks_workspace_tab_bar.dart';
 import '../widgets/bookmark/cloud_bookmarks_view.dart';
@@ -1243,26 +1244,37 @@ class _BookmarksPageState extends ConsumerState<BookmarksPage>
     final bookmarkId = topic.bookmarkId;
     if (bookmarkId == null) return;
 
-    // 乐观删除:先移本地条目让列表立即响应,服务端失败再回滚。
+    // 乐观删除:先移本地条目让列表立即响应;撤销窗口内暂不请求服务端,
+    // 用户撤销或服务端失败时回滚。
     final notifier = ref.read(bookmarksProvider.notifier);
     final backup = await notifier.removeBookmarkOptimistically(bookmarkId);
-    try {
-      await DiscourseService().deleteBookmark(bookmarkId);
-      if (!mounted) return;
-      unawaited(
-        ref
-            .read(officialBookmarkViewPrefsProvider.notifier)
-            .removePinnedIfPresent(bookmarkId),
-      );
-      ref.read(bookmarkNameSuggestionsProvider.notifier).markDirty();
-      ToastService.showSuccess(S.current.bookmarks_deleted);
-    } on DioException catch (_) {
-      // 网络错误已由 ErrorInterceptor 处理;回滚本地条目
+    final deleted = await runUndoableDelete(
+      message: S.current.bookmarks_deleted,
+      commit: () async {
+        try {
+          await DiscourseService().deleteBookmark(bookmarkId);
+          return true;
+        } on DioException catch (_) {
+          // 网络错误已由 ErrorInterceptor 处理
+          return false;
+        } catch (e, s) {
+          AppErrorHandler.handleUnexpected(e, s);
+          return false;
+        }
+      },
+    );
+    if (!deleted) {
+      // 离开页面后也要回滚：缓存仓库不依赖页面存活
       await notifier.restoreBookmark(backup, fallbackTopic: topic);
-    } catch (e, s) {
-      await notifier.restoreBookmark(backup, fallbackTopic: topic);
-      AppErrorHandler.handleUnexpected(e, s);
+      return;
     }
+    if (!mounted) return;
+    unawaited(
+      ref
+          .read(officialBookmarkViewPrefsProvider.notifier)
+          .removePinnedIfPresent(bookmarkId),
+    );
+    ref.read(bookmarkNameSuggestionsProvider.notifier).markDirty();
   }
 
   Future<bool> _quickRenameBookmark(Topic topic, String? name) async {
