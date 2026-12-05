@@ -18,6 +18,7 @@ import 'package:rfw/rfw.dart';
 
 import '../../../services/log/log_policy.dart';
 import '../../../services/log/log_writer.dart';
+import '../../../services/storage/secret_store.dart';
 import '../../../utils/link_launcher.dart' show LinkOpenMode;
 
 import 'metaverse_plugin_icons.dart';
@@ -554,6 +555,10 @@ class MetaversePluginHost implements MetaversePluginBridge {
         _writeLog('error', 'plugin_start_failed', '插件启动失败', fields: {
           'stage': stage,
           'errorType': error.runtimeType.toString(),
+          if (error is SecretStoreException) ...{
+            'secretOperation': error.operation,
+            'causeType': error.cause.runtimeType.toString(),
+          },
         }, emitter: 'framework');
         _delegate.onStartFailed();
       }

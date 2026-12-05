@@ -524,5 +524,6 @@
   "metaverse_publisherUnsigned": "此插件包未签名，来源以你选择的市场或文件为准",
   "metaverse_publisherChanged": "发布者密钥变化，无法验证与旧发布者的连续性。继续安装将清除原插件数据与登录授权。",
   "metaverse_apiEnvironment": "读取应用语言、平台与时区偏移；语言变化时可更新插件文案",
-  "metaverse_pluginPreferences": "插件偏好设置"
+  "metaverse_pluginPreferences": "插件偏好设置",
+  "metaverse_secretStorageUnavailable": "系统安全存储不可用，请重启设备后重试。"
 }

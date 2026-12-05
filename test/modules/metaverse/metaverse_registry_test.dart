@@ -27,30 +27,58 @@ class _UnsupportedDelegate extends MetaversePluginHostDelegate {
 }
 
 class _Secrets implements SecretStore {
+  bool failAll = false;
+
+  void _check(String op, String key) {
+    if (failAll) {
+      throw SecretStoreException(
+        operation: op,
+        key: key,
+        cause: StateError('keystore unavailable'),
+      );
+    }
+  }
+
   @override
-  Future<Map<String, String>> readScope(SecretScope scope) async => {
-    for (final entry in values.entries)
-      if (entry.key.startsWith(scope.storagePrefix)) entry.key: entry.value,
-  };
+  Future<Map<String, String>> readScope(SecretScope scope) async {
+    _check('readScope', scope.storagePrefix);
+    return {
+      for (final entry in values.entries)
+        if (entry.key.startsWith(scope.storagePrefix)) entry.key: entry.value,
+    };
+  }
+
   final values = <String, String>{};
 
   @override
-  Future<String?> read(SecretKey key) async => values[key.storageKey];
+  Future<String?> read(SecretKey key) async {
+    _check('read', key.storageKey);
+    return values[key.storageKey];
+  }
 
   @override
-  Future<void> write(SecretKey key, String value) async =>
-      values[key.storageKey] = value;
+  Future<void> write(SecretKey key, String value) async {
+    _check('write', key.storageKey);
+    values[key.storageKey] = value;
+  }
 
   @override
-  Future<void> delete(SecretKey key) async => values.remove(key.storageKey);
+  Future<void> delete(SecretKey key) async {
+    _check('delete', key.storageKey);
+    values.remove(key.storageKey);
+  }
 
   @override
-  Future<void> deleteScope(SecretScope scope) async =>
-      values.removeWhere((key, _) => key.startsWith(scope.storagePrefix));
+  Future<void> deleteScope(SecretScope scope) async {
+    _check('deleteScope', scope.storagePrefix);
+    values.removeWhere((key, _) => key.startsWith(scope.storagePrefix));
+  }
 
   @override
   Future<SecretStoreAvailability> checkAvailability() async =>
-      SecretStoreAvailability.available;
+      failAll
+          ? SecretStoreAvailability.unavailable
+          : SecretStoreAvailability.available;
 }
 
 Map<String, Object?> mapOf(Map<String, Object?> overrides) => {
@@ -489,6 +517,47 @@ void main() {
       reservedHosts: ['example.com'],
     );
     expect(strict.loadIndex(), isEmpty);
+  });
+
+  test('安全存储不可用时仍能移除插件、退出登录停用插件，且全新安装失败不留残留项', () async {
+    final secrets = container.read(secretStoreProvider) as _Secrets;
+    final controller = container.read(metaversePluginsProvider.notifier);
+    final store = container.read(metaversePluginStoreProvider);
+
+    await controller.install(await package(const {}));
+    await controller.setEnabled('com.example.points', enabled: true);
+
+    // 模拟设备系统安全存储彻底不可用。
+    secrets.failAll = true;
+
+    // 退出登录应仍将已启用插件停用，不被安全存储异常中断。
+    await controller.signOutAll();
+    expect(controller.byId('com.example.points')!.enabled, isFalse);
+
+    // 停用插件时即使清理凭证抛错，也已先落盘停用状态。
+    secrets.failAll = false;
+    await controller.setEnabled('com.example.points', enabled: true);
+    secrets.failAll = true;
+    await expectLater(
+      controller.setEnabled('com.example.points', enabled: false),
+      throwsA(isA<SecretStoreException>()),
+    );
+    expect(controller.byId('com.example.points')!.enabled, isFalse);
+
+    // 移除插件不应卡在文件已删空却删不掉索引的僵尸状态。
+    await controller.remove('com.example.points');
+    expect(controller.byId('com.example.points'), isNull);
+    expect(store.loadIndex(), isEmpty);
+    expect(await store.localBytes('com.example.points'), 0);
+
+    // 全新安装若 settleRelease 因安全存储失败，必须回滚索引和本地文件。
+    await expectLater(
+      controller.install(await package(const {})),
+      throwsA(isA<SecretStoreException>()),
+    );
+    expect(controller.byId('com.example.points'), isNull);
+    expect(store.loadIndex(), isEmpty);
+    expect(await store.localBytes('com.example.points'), 0);
   });
 
   test('插件声明的链接域名不能是站点自身', () {

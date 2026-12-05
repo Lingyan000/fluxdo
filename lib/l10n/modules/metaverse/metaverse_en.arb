@@ -423,5 +423,6 @@
   "metaverse_publisherUnsigned": "This package is unsigned. Trust is based on the catalog or file you selected.",
   "metaverse_publisherChanged": "The publisher key changed without a verified transition. Continuing clears the old plugin data and credentials.",
   "metaverse_apiEnvironment": "Read app language, platform and time zone offset; react to language changes.",
-  "metaverse_pluginPreferences": "Plugin preferences"
+  "metaverse_pluginPreferences": "Plugin preferences",
+  "metaverse_secretStorageUnavailable": "System secure storage is unavailable. Restart your device and try again."
 }

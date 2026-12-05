@@ -12,6 +12,8 @@ import 'package:m3e_ui/m3e_ui.dart';
 
 import '../../../../l10n/s.dart';
 import '../../../../pages/app_logs_page.dart';
+import '../../../../services/log/log_writer.dart';
+import '../../../../services/storage/secret_store.dart';
 import '../../../../services/toast_service.dart';
 import '../../../../utils/dialog_utils.dart';
 import '../../developer/metaverse_developer_page.dart';
@@ -172,7 +174,25 @@ class _PluginSettingsState extends ConsumerState<MetaversePluginSettingsPage> {
         });
       }
     } catch (error) {
-      if (mounted) ToastService.showError('$error');
+      LogWriter.instance.write({
+        'type': 'plugin',
+        'event': 'plugin_settings_action_failed',
+        'level': 'error',
+        'message': '插件管理操作失败',
+        'pluginId': widget.pluginId,
+        'errorType': error.runtimeType.toString(),
+        if (error is SecretStoreException) ...{
+          'secretOperation': error.operation,
+          'causeType': error.cause.runtimeType.toString(),
+        },
+      }, inheritPluginContext: false);
+      if (mounted) {
+        ToastService.showError(
+          error is SecretStoreException
+              ? context.l10n.metaverse_secretStorageUnavailable
+              : '$error',
+        );
+      }
     } finally {
       if (mounted) setState(() => _busy = false);
     }

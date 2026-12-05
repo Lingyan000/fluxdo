@@ -6,6 +6,7 @@ import 'package:flutter/services.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 
 import '../../../l10n/s.dart';
+import '../../../services/storage/secret_store.dart';
 import '../../../services/toast_service.dart';
 import 'metaverse_plugin_file_queue.dart';
 import 'metaverse_plugin_file_reader.dart';
@@ -22,7 +23,9 @@ class MetaversePluginFileService {
     onConsumed: (uri) => unawaited(_releaseFile(uri)),
     onError: (error, _) {
       ToastService.showError(
-        S.current.metaverse_pluginInstallFailed(error.toString()),
+        error is SecretStoreException
+            ? S.current.metaverse_secretStorageUnavailable
+            : S.current.metaverse_pluginInstallFailed(error.toString()),
       );
     },
   );

@@ -92,9 +92,12 @@ class NetCoreService {
           }
           nativeConfig['tls_session_cache_path'] = '$cachePath.sessions';
           nativeConfig['tls_session_cache_key'] = secret;
-        } catch (_) {
+        } catch (error) {
           // 系统安全存储不可用时保留内存票据，不降级成明文文件。
-          NetworkLogger.log('[NetCore] TLS 票据使用内存缓存', level: 'info');
+          final reason = error is SecretStoreException
+              ? '${error.operation}/${error.cause.runtimeType}'
+              : '${error.runtimeType}';
+          NetworkLogger.log('[NetCore] TLS 票据使用内存缓存（$reason）', level: 'info');
         }
       }
       final configJson = jsonEncode(nativeConfig);

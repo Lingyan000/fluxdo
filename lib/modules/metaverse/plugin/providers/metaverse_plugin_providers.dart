@@ -29,6 +29,7 @@ import 'package:path_provider/path_provider.dart';
 import '../../../../constants.dart';
 import '../../../../l10n/s.dart';
 import '../../../../services/log/log_writer.dart';
+import '../../../../services/storage/secret_store.dart';
 import '../../../../services/network/discourse_dio.dart';
 import '../../../../providers/core_providers.dart';
 import '../../../../providers/secret_store_provider.dart';
@@ -424,7 +425,20 @@ class MetaversePluginsController
         await _store.deleteToken(manifest.id);
       }
       await _replace(next, publishGuard: guard);
-      await _store.settleRelease(next);
+      try {
+        await _store.settleRelease(next);
+      } catch (_) {
+        // 全新安装尚未就绪就失败时，回滚索引和已落盘文件，避免留下不可用的残留项。
+        if (previous == null) {
+          try {
+            await _replace(next, remove: true);
+          } catch (_) {}
+          try {
+            await _store.deleteFiles(manifest.id);
+          } catch (_) {}
+        }
+        rethrow;
+      }
       if (previous != null && (changedSource || changedPermissions || restoreData != null)) {
         await _revokeTasks(previous);
       }
@@ -479,10 +493,12 @@ class MetaversePluginsController
     if (plugin == null) return;
     if (enabled && plugin.suspendedReason == 'rollback_review_required') throw const MetaversePluginCallException('rollback_review_required');
     if (!enabled) {
-      // 停用即撤销授权：凭证不留在设备上。
+      // 停用即撤销授权：先落盘关闭开关确保不再运行，再清除凭证。
       ref.read(metaversePluginHostsProvider).shutdown(id);
       await _revokeTasks(plugin);
+      await _replace(plugin.copyWith(enabled: false));
       await _store.deleteToken(id);
+      return;
     }
     await _replace(plugin.copyWith(enabled: enabled));
   }
@@ -517,14 +533,52 @@ class MetaversePluginsController
     await _replace(plugin.copyWith(clearSuspended: true));
   }
 
+  Future<void> _bestEffortClearSecrets(
+    String id, {
+    required bool includeLegacy,
+    required String action,
+  }) async {
+    if (includeLegacy) {
+      try {
+        await _store.clearLegacyRecords(id);
+      } on SecretStoreException catch (error) {
+        LogWriter.instance.write({
+          'type': 'plugin',
+          'event': 'plugin_secret_cleanup_failed',
+          'level': 'warning',
+          'message': '清理插件历史加密记录失败，已继续完成操作',
+          'pluginId': id,
+          'action': action,
+          'secretOperation': error.operation,
+          'causeType': error.cause.runtimeType.toString(),
+        }, inheritPluginContext: false);
+      }
+    }
+    try {
+      await _store.deleteToken(id);
+    } on SecretStoreException catch (error) {
+      LogWriter.instance.write({
+        'type': 'plugin',
+        'event': 'plugin_secret_cleanup_failed',
+        'level': 'warning',
+        'message': '清理插件凭证失败，已继续完成操作',
+        'pluginId': id,
+        'action': action,
+        'secretOperation': error.operation,
+        'causeType': error.cause.runtimeType.toString(),
+      }, inheritPluginContext: false);
+    }
+  }
+
   Future<void> _remove(String id) async {
     final plugin = byId(id);
     if (plugin == null) return;
     ref.read(metaversePluginHostsProvider).shutdown(id);
     await _revokeTasks(plugin);
+    // 先尽力清理安全存储，即便安全存储异常也必须完成本地文件与索引移除，
+    // 防止留下文件已删空却无法卸载的僵尸项；未来重装时 settleRelease 仍会强制清理。
+    await _bestEffortClearSecrets(id, includeLegacy: true, action: 'remove');
     await _store.deleteFiles(id);
-    await _store.clearLegacyRecords(id);
-    await _store.deleteToken(id);
     await LogWriter.instance.clearPlugin(id);
     await _replace(plugin, remove: true);
     await _store.saveCardLayout(_store.cardLayout());
@@ -546,10 +600,14 @@ class MetaversePluginsController
     ref.read(metaversePluginHostsProvider).shutdownAll();
     for (final plugin in [...state]) {
       await _revokeTasks(plugin);
-      await _store.deleteToken(plugin.id);
       if (plugin.enabled) {
         await _replace(plugin.copyWith(enabled: false, clearSuspended: true));
       }
+      await _bestEffortClearSecrets(
+        plugin.id,
+        includeLegacy: false,
+        action: 'sign_out',
+      );
     }
   }
 

@@ -17,6 +17,7 @@ import '../modules/metaverse/plugin/providers/metaverse_plugin_providers.dart';
 import '../modules/metaverse/plugin/ui/metaverse_plugin_dialogs.dart';
 import '../modules/metaverse/plugin/ui/metaverse_plugin_management_page.dart';
 import '../modules/metaverse/market/metaverse_market_page.dart';
+import '../services/storage/secret_store.dart';
 import '../services/toast_service.dart';
 
 /// 元宇宙：官方服务与第三方插件服务的统一入口。
@@ -150,7 +151,9 @@ class _MetaversePageState extends ConsumerState<MetaversePage> {
     } catch (e) {
       if (mounted) {
         ToastService.showError(
-          S.current.metaverse_pluginInstallFailed(e.toString()),
+          e is SecretStoreException
+              ? S.current.metaverse_secretStorageUnavailable
+              : S.current.metaverse_pluginInstallFailed(e.toString()),
         );
       }
     } finally {

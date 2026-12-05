@@ -8,6 +8,7 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:m3e_ui/m3e_ui.dart';
 
 import '../../../l10n/s.dart';
+import '../../../services/storage/secret_store.dart';
 import '../../../services/toast_service.dart';
 import '../../../utils/dialog_utils.dart';
 import '../../../utils/link_launcher.dart';
@@ -372,7 +373,13 @@ class _MarketDetailState extends ConsumerState<MetaverseMarketDetailPage> {
         );
       }
     } catch (error) {
-      if (mounted) ToastService.showError('$error');
+      if (mounted) {
+        ToastService.showError(
+          error is SecretStoreException
+              ? context.l10n.metaverse_secretStorageUnavailable
+              : '$error',
+        );
+      }
     } finally {
       if (mounted) setState(() => _installing = false);
     }
@@ -611,7 +618,13 @@ class _MarketSourcesState extends ConsumerState<MetaverseMarketSourcesPage> {
     try {
       await operation();
     } catch (error) {
-      if (mounted) ToastService.showError('$error');
+      if (mounted) {
+        ToastService.showError(
+          error is SecretStoreException
+              ? context.l10n.metaverse_secretStorageUnavailable
+              : '$error',
+        );
+      }
     } finally {
       if (mounted) setState(() => _busy = false);
     }

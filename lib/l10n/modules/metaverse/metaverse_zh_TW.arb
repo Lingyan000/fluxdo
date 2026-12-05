@@ -437,5 +437,6 @@
   "metaverse_publisherUnsigned": "此外掛套件未簽署，來源以你選擇的市集或檔案為準",
   "metaverse_publisherChanged": "發布者金鑰變更，無法驗證與原發布者的連續性。繼續安裝會清除原資料及登入授權。",
   "metaverse_apiEnvironment": "讀取應用程式語言、平台及時區偏移；語言變更時可更新文案",
-  "metaverse_pluginPreferences": "外掛偏好設定"
+  "metaverse_pluginPreferences": "外掛偏好設定",
+  "metaverse_secretStorageUnavailable": "系統安全儲存無法使用，請重新啟動裝置後再試。"
 }
