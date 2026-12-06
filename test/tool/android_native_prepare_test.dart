@@ -117,6 +117,7 @@ pub extern "C" fn clang_parseTranslationUnit2() {}
       ..createSync(recursive: true);
     for (final name in [
       'project_tasks.dart',
+      '_semver.dart',
       '_workspace_cli.dart',
       'flutter_sdk_patch.dart',
     ]) {

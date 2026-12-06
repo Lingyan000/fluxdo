@@ -3,7 +3,7 @@ import 'dart:ffi';
 import 'dart:io';
 
 import '_workspace_cli.dart';
-import 'release.dart' show selectLatestReleaseTag;
+import '_semver.dart' show selectLatestReleaseTag;
 
 enum _BuildMode { debug, release }
 
