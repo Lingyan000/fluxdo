@@ -405,6 +405,54 @@ List<SettingsGroup> buildAppearanceSearchGroups(BuildContext context) {
       ],
     ),
 
+    // ── 转场与手势 ──────────────────────────────────────────────────
+    SettingsGroup(
+      title: l10n.appearance_motion,
+      icon: Symbols.swipe_right_rounded,
+      items: [
+        ActionModel(
+          id: 'pageTransition',
+          title: l10n.appearance_pageTransition,
+          subtitle: l10n.appearance_pageTransitionDesc,
+          icon: Symbols.animation_rounded,
+          getDynamicSubtitle: (ref) => _pageTransitionLabel(
+            context.l10n,
+            ref.watch(preferencesProvider).pageTransitionStyle,
+          ),
+          onTap: (context, ref) => _showPageTransitionDialog(context, ref),
+        ),
+        PlatformConditionalModel(
+          condition: () => !kIsWeb && Platform.isAndroid,
+          inner: ActionModel(
+            id: 'predictiveBackMode',
+            title: l10n.appearance_predictiveBack,
+            subtitle: l10n.appearance_predictiveBackDesc,
+            icon: Symbols.arrow_back_ios_new_rounded,
+            getDynamicSubtitle: (ref) => _predictiveBackModeLabel(
+              context.l10n,
+              ref.watch(preferencesProvider).predictiveBackMode,
+            ),
+            onTap: (context, ref) =>
+                _showPredictiveBackModeDialog(context, ref),
+          ),
+        ),
+        PlatformConditionalModel(
+          condition: () => !kIsWeb && (Platform.isIOS || Platform.isAndroid),
+          inner: SwitchModel(
+            id: 'fullscreenSwipeBack',
+            title: l10n.preferences_fullscreenSwipeBack,
+            subtitle: l10n.preferences_fullscreenSwipeBackDesc,
+            icon: Symbols.swipe_right_rounded,
+            getValue: (ref) =>
+                ref.watch(preferencesProvider).fullscreenSwipeBack,
+            onChanged: (ref, v) => ref
+                .read(preferencesProvider.notifier)
+                .setFullscreenSwipeBack(v),
+          ),
+        ),
+      ],
+    ),
+
     // ── M3E 风格 ─────────────────────────────────────────────────
     SettingsGroup(
       title: l10n.appearance_m3eStyle,
@@ -529,6 +577,111 @@ List<SettingsGroup> buildAppearanceSearchGroups(BuildContext context) {
 }
 
 // ── 语言选择器辅助函数 ───────────────────────────────────────────
+
+String _pageTransitionLabel(
+  AppLocalizations l10n,
+  PageTransitionStyle style,
+) => switch (style) {
+  PageTransitionStyle.slideParallax =>
+    l10n.appearance_pageTransitionSlideParallax,
+  PageTransitionStyle.depthCard => l10n.appearance_pageTransitionDepthCard,
+  PageTransitionStyle.coverSlide => l10n.appearance_pageTransitionCoverSlide,
+  PageTransitionStyle.zoomFade => l10n.appearance_pageTransitionZoomFade,
+  PageTransitionStyle.none => l10n.appearance_pageTransitionNone,
+};
+
+String _pageTransitionDesc(
+  AppLocalizations l10n,
+  PageTransitionStyle style,
+) => switch (style) {
+  PageTransitionStyle.slideParallax =>
+    l10n.appearance_pageTransitionSlideParallaxDesc,
+  PageTransitionStyle.depthCard => l10n.appearance_pageTransitionDepthCardDesc,
+  PageTransitionStyle.coverSlide =>
+    l10n.appearance_pageTransitionCoverSlideDesc,
+  PageTransitionStyle.zoomFade => l10n.appearance_pageTransitionZoomFadeDesc,
+  PageTransitionStyle.none => l10n.appearance_pageTransitionNoneDesc,
+};
+
+String _predictiveBackModeLabel(
+  AppLocalizations l10n,
+  PredictiveBackMode mode,
+) => switch (mode) {
+  PredictiveBackMode.nativeCard => l10n.appearance_predictiveBackNativeCard,
+  PredictiveBackMode.followTransition =>
+    l10n.appearance_predictiveBackFollowTransition,
+  PredictiveBackMode.off => l10n.appearance_predictiveBackOff,
+};
+
+String _predictiveBackModeDesc(
+  AppLocalizations l10n,
+  PredictiveBackMode mode,
+) => switch (mode) {
+  PredictiveBackMode.nativeCard => l10n.appearance_predictiveBackNativeCardDesc,
+  PredictiveBackMode.followTransition =>
+    l10n.appearance_predictiveBackFollowTransitionDesc,
+  PredictiveBackMode.off => l10n.appearance_predictiveBackOffDesc,
+};
+
+Future<void> _showPageTransitionDialog(
+  BuildContext context,
+  WidgetRef ref,
+) async {
+  final current = ref.read(preferencesProvider).pageTransitionStyle;
+  final l10n = context.l10n;
+  final selected = await showAppDialog<PageTransitionStyle>(
+    context: context,
+    builder: (ctx) => SimpleDialog(
+      title: Text(l10n.appearance_pageTransition),
+      children: [
+        for (final option in PageTransitionStyle.values)
+          ListTile(
+            title: Text(_pageTransitionLabel(l10n, option)),
+            subtitle: Text(_pageTransitionDesc(l10n, option)),
+            trailing: option == current
+                ? Icon(Symbols.check_rounded, color: ctx.emphasis.accent)
+                : null,
+            onTap: () => Navigator.pop(ctx, option),
+          ),
+      ],
+    ),
+  );
+  if (selected != null && context.mounted) {
+    await ref
+        .read(preferencesProvider.notifier)
+        .setPageTransitionStyle(selected);
+  }
+}
+
+Future<void> _showPredictiveBackModeDialog(
+  BuildContext context,
+  WidgetRef ref,
+) async {
+  final current = ref.read(preferencesProvider).predictiveBackMode;
+  final l10n = context.l10n;
+  final selected = await showAppDialog<PredictiveBackMode>(
+    context: context,
+    builder: (ctx) => SimpleDialog(
+      title: Text(l10n.appearance_predictiveBack),
+      children: [
+        for (final option in PredictiveBackMode.values)
+          ListTile(
+            title: Text(_predictiveBackModeLabel(l10n, option)),
+            subtitle: Text(_predictiveBackModeDesc(l10n, option)),
+            trailing: option == current
+                ? Icon(Symbols.check_rounded, color: ctx.emphasis.accent)
+                : null,
+            onTap: () => Navigator.pop(ctx, option),
+          ),
+      ],
+    ),
+  );
+  if (selected != null && context.mounted) {
+    await ref
+        .read(preferencesProvider.notifier)
+        .setPredictiveBackMode(selected);
+  }
+}
 
 // ── 表情风格 ─────────────────────────────────────────────────────
 

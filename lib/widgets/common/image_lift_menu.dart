@@ -389,6 +389,7 @@ class _ImageLiftMenuViewState extends State<_ImageLiftMenuView>
     );
     route.addLocalHistoryEntry(_history!);
     _backHandler = PredictiveBackOverlayHandler(
+      order: 40,
       isEnabled: () => route.isCurrent && _acceptsInput.value,
       onStart: () {
         _lift.stop();

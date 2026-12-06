@@ -45,6 +45,8 @@ import '../login_page.dart';
 import '../topic_reader_page/topic_reader_page.dart';
 import '../../utils/share_utils.dart';
 import '../../widgets/common/hero_image.dart';
+import '../../widgets/common/predictive_back_overlay_handler.dart';
+import '../../widgets/layout/pane_projection_back_scope.dart';
 import '../../providers/preferences_provider.dart';
 import '../../providers/theme_provider.dart';
 import '../reading_settings_page.dart';
@@ -375,6 +377,7 @@ class _TopicDetailPageState extends ConsumerState<TopicDetailPage>
   // AI 滑动入口相关
   late final PageController _pageController;
   final ValueNotifier<int> _currentPageNotifier = ValueNotifier<int>(0);
+  late final PredictiveBackOverlayHandler _aiPageBackHandler;
   bool _aiGuideChecked = false;
   late final ShortcutScopeBinding _shortcutScopeBinding = ShortcutScopeBinding(
     ref: ref,
@@ -572,6 +575,35 @@ class _TopicDetailPageState extends ConsumerState<TopicDetailPage>
       _attachScrollIdleFlush();
     });
     _pageController = PageController(initialPage: 0);
+    _aiPageBackHandler = PredictiveBackOverlayHandler(
+      order: 15,
+      isEnabled: () =>
+          mounted &&
+          _currentPageNotifier.value != 0 &&
+          _pageController.positions.length == 1 &&
+          (ModalRoute.of(context)?.isCurrent ?? false),
+      onStart: () {},
+      onUpdate: (progress) {
+        if (!mounted || _pageController.positions.length != 1) return;
+        final pos = _pageController.position;
+        final extent = pos.viewportDimension;
+        if (extent <= 0) return;
+        _pageController.jumpTo(extent * (1.0 - progress).clamp(0.0, 1.0));
+      },
+      onCancel: () {
+        if (!mounted || _pageController.positions.length != 1) return;
+        _pageController.animateToPage(
+          1,
+          duration: const Duration(milliseconds: 220),
+          curve: Curves.easeOutCubic,
+        );
+      },
+      onCommit: () {
+        if (mounted && _pageController.positions.length == 1) {
+          _returnFromAiPage();
+        }
+      },
+    )..attach();
 
     // 桌面端：注册 J/K 帖子导航 + AI 面板切换
     if (PlatformUtils.isDesktop) {
@@ -1029,6 +1061,7 @@ class _TopicDetailPageState extends ConsumerState<TopicDetailPage>
     _isOverlayVisibleNotifier.dispose();
     _searchController.dispose();
     _searchFocusNode.dispose();
+    _aiPageBackHandler.dispose();
     _pageController.dispose();
     _currentPageNotifier.dispose();
     _controller.scrollController.removeListener(_onScroll);
@@ -3424,14 +3457,17 @@ class _TopicDetailPageState extends ConsumerState<TopicDetailPage>
     if (!hasAiModel || !useSwipeEntry) {
       return _wrapEmbeddedStack(
         LazyLoadScope(
-          child: PopScope(
-            canPop: !isSearchMode,
-            onPopInvokedWithResult: (bool didPop, dynamic result) {
-              if (!didPop) {
-                _exitSearchMode();
-              }
-            },
-            child: topicPage,
+          child: PaneProjectionBackBlocker(
+            blocking: isSearchMode,
+            child: PopScope(
+              canPop: !isSearchMode,
+              onPopInvokedWithResult: (bool didPop, dynamic result) {
+                if (!didPop) {
+                  _exitSearchMode();
+                }
+              },
+              child: topicPage,
+            ),
           ),
         ),
       );
@@ -3443,67 +3479,70 @@ class _TopicDetailPageState extends ConsumerState<TopicDetailPage>
         valueListenable: _currentPageNotifier,
         builder: (context, currentPage, _) {
           final isOnAiPage = currentPage != 0;
-          return PopScope(
-            canPop: !isSearchMode && !isOnAiPage,
-            onPopInvokedWithResult: (bool didPop, dynamic result) {
-              if (!didPop) {
-                if (isOnAiPage) {
-                  _returnFromAiPage();
-                } else {
-                  _exitSearchMode();
-                }
-              }
-            },
-            child: DirectionalPageView(
-              controller: _pageController,
-              physics: isSearchMode
-                  ? const NeverScrollableScrollPhysics()
-                  : const ClampingScrollPhysics(),
-              onPageChanged: (page) {
-                _currentPageNotifier.value = page;
-                // 离开 AI 页面时取消输入框焦点，防止返回时键盘意外弹出
-                if (page != 1) {
-                  FocusManager.instance.primaryFocus?.unfocus();
+          return PaneProjectionBackBlocker(
+            blocking: isSearchMode || isOnAiPage,
+            child: PopScope(
+              canPop: !isSearchMode && !isOnAiPage,
+              onPopInvokedWithResult: (bool didPop, dynamic result) {
+                if (!didPop) {
+                  if (isOnAiPage) {
+                    _returnFromAiPage();
+                  } else {
+                    _exitSearchMode();
+                  }
                 }
               },
-              children: [
-                _KeepAlivePage(child: topicPage),
-                _KeepAlivePage(
-                  child: Consumer(
-                    builder: (context, ref, _) {
-                      final detail = ref
-                          .watch(topicDetailProvider(params))
-                          .value;
-                      return AiChatPage(
-                        topicId: widget.topicId,
-                        detail: detail,
-                        embedded: true,
-                        onEscape: _returnFromAiPage,
-                        onReplyToTopic: detail == null
-                            ? null
-                            : (imageMarkdown) {
-                                _pageController.animateToPage(
-                                  0,
-                                  duration: const Duration(milliseconds: 300),
-                                  curve: Curves.easeOutCubic,
-                                );
-                                showReplySheet(
-                                  context: context,
-                                  topicId: widget.topicId,
-                                  categoryId: detail.categoryId,
-                                  initialContent: '$imageMarkdown\n',
-                                  topicTitle: detail.title,
-                                  isPrivateMessageTopic:
-                                      detail.isPrivateMessage,
-                                  isPmWithNonHumanUser:
-                                      detail.pmWithNonHumanUser,
-                                );
-                              },
-                      );
-                    },
+              child: DirectionalPageView(
+                controller: _pageController,
+                physics: isSearchMode
+                    ? const NeverScrollableScrollPhysics()
+                    : const ClampingScrollPhysics(),
+                onPageChanged: (page) {
+                  _currentPageNotifier.value = page;
+                  // 离开 AI 页面时取消输入框焦点，防止返回时键盘意外弹出
+                  if (page != 1) {
+                    FocusManager.instance.primaryFocus?.unfocus();
+                  }
+                },
+                children: [
+                  _KeepAlivePage(child: topicPage),
+                  _KeepAlivePage(
+                    child: Consumer(
+                      builder: (context, ref, _) {
+                        final detail = ref
+                            .watch(topicDetailProvider(params))
+                            .value;
+                        return AiChatPage(
+                          topicId: widget.topicId,
+                          detail: detail,
+                          embedded: true,
+                          onEscape: _returnFromAiPage,
+                          onReplyToTopic: detail == null
+                              ? null
+                              : (imageMarkdown) {
+                                  _pageController.animateToPage(
+                                    0,
+                                    duration: const Duration(milliseconds: 300),
+                                    curve: Curves.easeOutCubic,
+                                  );
+                                  showReplySheet(
+                                    context: context,
+                                    topicId: widget.topicId,
+                                    categoryId: detail.categoryId,
+                                    initialContent: '$imageMarkdown\n',
+                                    topicTitle: detail.title,
+                                    isPrivateMessageTopic:
+                                        detail.isPrivateMessage,
+                                    isPmWithNonHumanUser:
+                                        detail.pmWithNonHumanUser,
+                                  );
+                                },
+                        );
+                      },
+                    ),
                   ),
-                ),
-              ],
+                ],
+              ),
             ),
           );
         },

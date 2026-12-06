@@ -5,6 +5,7 @@ import 'package:flutter/services.dart';
 import 'package:m3e_ui/m3e_ui.dart';
 
 import '../../l10n/s.dart';
+import '../../widgets/common/predictive_back_overlay_handler.dart';
 import 'mini_app_gallery_page.dart';
 import 'mini_app_refresh_logo.dart';
 import 'mini_app_sheet_controller.dart';
@@ -36,6 +37,7 @@ class HomeMiniAppsLayerState extends State<HomeMiniAppsLayer>
   RefreshRevealHandle? _refreshHandle, _resumedDrag;
   ScrollController? _homeScroll;
   Drag? _homeDrag;
+  late final PredictiveBackOverlayHandler _predictiveBackHandler;
 
   @override
   void initState() {
@@ -43,6 +45,28 @@ class HomeMiniAppsLayerState extends State<HomeMiniAppsLayer>
     _sheet
       ..addListener(_syncHistory)
       ..addListener(_syncGalleryActive);
+    _predictiveBackHandler = PredictiveBackOverlayHandler(
+      order: 15,
+      isEnabled: () =>
+          mounted &&
+          widget.enabled &&
+          isOpen &&
+          (_route?.isCurrent ?? false),
+      onStart: () {
+        FocusScope.of(context).unfocus();
+        _closing = false;
+        _sheet.beginCloseDrag();
+      },
+      onUpdate: _sheet.setCloseProgress,
+      onCancel: () {
+        if (mounted && !_disposing && isOpen) {
+          _sheet.open();
+        }
+      },
+      onCommit: () {
+        if (mounted && !_disposing) close();
+      },
+    )..attach();
   }
 
   @override
@@ -234,6 +258,7 @@ class HomeMiniAppsLayerState extends State<HomeMiniAppsLayer>
   @override
   void dispose() {
     _disposing = true;
+    _predictiveBackHandler.dispose();
     _homeDrag?.cancel();
     _history?.remove();
     _sheet

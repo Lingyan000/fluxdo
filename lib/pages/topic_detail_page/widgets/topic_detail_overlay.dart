@@ -10,6 +10,7 @@ import '../../../l10n/s.dart';
 import '../../../providers/preferences_provider.dart';
 import '../../../providers/theme_provider.dart';
 import '../../../utils/responsive.dart';
+import '../../../widgets/layout/pane_projection_back_scope.dart';
 import '../controllers/topic_position_info.dart';
 import 'topic_bottom_bar.dart';
 import 'topic_bottom_menu_layer.dart';
@@ -462,12 +463,15 @@ class _TopicDetailOverlayState extends ConsumerState<TopicDetailOverlay> {
     return ValueListenableBuilder<bool>(
       valueListenable: session.activeNotifier,
       child: stack,
-      builder: (context, active, child) => PopScope(
-        canPop: !active,
-        onPopInvokedWithResult: (didPop, _) {
-          if (!didPop) session.close();
-        },
-        child: child!,
+      builder: (context, active, child) => PaneProjectionBackBlocker(
+        blocking: active,
+        child: PopScope(
+          canPop: !active,
+          onPopInvokedWithResult: (didPop, _) {
+            if (!didPop) session.close();
+          },
+          child: child!,
+        ),
       ),
     );
   }

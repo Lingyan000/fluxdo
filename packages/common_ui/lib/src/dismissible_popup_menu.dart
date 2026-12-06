@@ -10,6 +10,7 @@ import 'package:flutter/rendering.dart';
 import 'package:flutter/scheduler.dart';
 import 'package:flutter/services.dart';
 
+import 'predictive_back_cupertino_transitions.dart';
 import 'route_interaction.dart';
 
 import 'ui_emphasis.dart';
@@ -657,6 +658,34 @@ class _SubmenuRoute extends PopupRoute<void>
     curve: _kSubmenuChevronOpen,
     reverseCurve: _kSubmenuClose,
   );
+
+  @override
+  Widget buildTransitions(
+    BuildContext context,
+    Animation<double> animation,
+    Animation<double> secondaryAnimation,
+    Widget child,
+  ) {
+    final size = MediaQuery.sizeOf(context);
+    final anchorRect = anchor;
+    final alignment = anchorRect != null && size.width > 0 && size.height > 0
+        ? Alignment(
+            ((anchorRect.center.dx / size.width) * 2 - 1).clamp(-1.0, 1.0),
+            ((anchorRect.center.dy / size.height) * 2 - 1).clamp(-1.0, 1.0),
+          )
+        : Alignment.center;
+    return wrapPredictiveBackForModalRoute(
+      route: this,
+      style: PredictiveBackModalStyle.dialog,
+      alignment: alignment,
+      child: super.buildTransitions(
+        context,
+        animation,
+        secondaryAnimation,
+        child,
+      ),
+    );
+  }
 
   @override
   void dispose() {
@@ -1346,6 +1375,37 @@ class _SwipeDismissiblePopupRoute<T> extends PopupRoute<T>
   @override
   Duration get reverseTransitionDuration =>
       popUpAnimationStyle?.reverseDuration ?? _kMenuCloseDuration;
+
+  @override
+  Widget buildTransitions(
+    BuildContext context,
+    Animation<double> animation,
+    Animation<double> secondaryAnimation,
+    Widget child,
+  ) {
+    final size = MediaQuery.sizeOf(context);
+    final anchorRect =
+        animationAnchorRect ??
+        anchorRectOf?.call() ??
+        position.toRect(Offset.zero & size);
+    final alignment = size.width > 0 && size.height > 0
+        ? Alignment(
+            ((anchorRect.center.dx / size.width) * 2 - 1).clamp(-1.0, 1.0),
+            ((anchorRect.center.dy / size.height) * 2 - 1).clamp(-1.0, 1.0),
+          )
+        : Alignment.center;
+    return wrapPredictiveBackForModalRoute(
+      route: this,
+      style: PredictiveBackModalStyle.dialog,
+      alignment: alignment,
+      child: super.buildTransitions(
+        context,
+        animation,
+        secondaryAnimation,
+        child,
+      ),
+    );
+  }
 
   // 关键：禁用框架自带的 barrier，改由 buildPage 中自行处理
   @override

@@ -8,6 +8,8 @@ import 'package:material_ui/material_ui.dart';
 import '../../../l10n/s.dart';
 import '../../../models/topic.dart';
 import '../../../utils/responsive.dart';
+import '../../../widgets/common/predictive_back_overlay_handler.dart';
+import '../../../widgets/layout/pane_projection_back_scope.dart';
 import '../../../widgets/topic/topic_notification_button.dart';
 import 'topic_bottom_bar.dart';
 import 'topic_filter_controls.dart';
@@ -138,10 +140,28 @@ class _TopicBottomMenuLayerState extends State<TopicBottomMenuLayer>
   )..addStatusListener(_onStatus);
 
   _MenuSourceGeometry? _source;
+  late final PredictiveBackOverlayHandler _predictiveBackHandler;
 
   @override
   void initState() {
     super.initState();
+    _predictiveBackHandler = PredictiveBackOverlayHandler(
+      order: 25,
+      isEnabled: () =>
+          mounted &&
+          widget.session.active &&
+          (ModalRoute.of(context)?.isCurrent ?? false),
+      onStart: _controller.stop,
+      onUpdate: (progress) {
+        _controller.value = (1.0 - progress).clamp(0.0, 1.0);
+      },
+      onCancel: () {
+        if (mounted && widget.session.active) _animateOpen();
+      },
+      onCommit: () {
+        if (mounted) widget.session.close();
+      },
+    )..attach();
     widget.session.activeNotifier.addListener(_onActiveChanged);
     if (widget.session.active) {
       widget.session.setPresented(true);
@@ -165,6 +185,7 @@ class _TopicBottomMenuLayerState extends State<TopicBottomMenuLayer>
 
   @override
   void dispose() {
+    _predictiveBackHandler.dispose();
     widget.session.activeNotifier.removeListener(_onActiveChanged);
     _controller.dispose();
     super.dispose();
@@ -272,12 +293,15 @@ class _TopicBottomMenuLayerState extends State<TopicBottomMenuLayer>
     return ValueListenableBuilder<bool>(
       valueListenable: widget.session.activeNotifier,
       child: layer,
-      builder: (context, active, child) => PopScope(
-        canPop: !active,
-        onPopInvokedWithResult: (didPop, _) {
-          if (!didPop) widget.session.close();
-        },
-        child: child!,
+      builder: (context, active, child) => PaneProjectionBackBlocker(
+        blocking: active,
+        child: PopScope(
+          canPop: !active,
+          onPopInvokedWithResult: (didPop, _) {
+            if (!didPop) widget.session.close();
+          },
+          child: child!,
+        ),
       ),
     );
   }

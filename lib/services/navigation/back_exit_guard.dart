@@ -19,4 +19,9 @@ class BackExitGuard {
     _lastBackPress = null;
     return true;
   }
+
+  /// 清空前一次记录，避免回前台后沿用过期窗口。
+  void reset() {
+    _lastBackPress = null;
+  }
 }

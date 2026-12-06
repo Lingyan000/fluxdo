@@ -72,15 +72,8 @@ class _MermaidViewerPageState extends State<MermaidViewerPage> {
           imageUrl: widget.fallbackImageUrl,
           enableShare: true,
         ),
-        transitionsBuilder: (context, animation, secondaryAnimation, child) =>
-            buildPredictiveBackPageTransitions(
-              context,
-              animation,
-              secondaryAnimation,
-              child,
-              transitionBuilder: (_, animation, _, child) =>
-                  FadeTransition(opacity: animation, child: child),
-            ),
+        transitionsBuilder: (_, animation, _, child) =>
+            FadeTransition(opacity: animation, child: child),
       ),
     );
   }

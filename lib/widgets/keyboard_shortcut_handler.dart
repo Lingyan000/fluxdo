@@ -360,7 +360,7 @@ class _KeyboardShortcutHandlerState
       case ShortcutAction.createTopic:
         return _pushOrRevealRoute(
           context: navContext,
-          route: InteractionPageRoute(
+          route: ModalComposerPageRoute(
             builder: (_) => CreateTopicPage(
               initialCategoryId: ref.read(currentTabCategoryIdProvider),
             ),

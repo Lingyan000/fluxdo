@@ -8,6 +8,7 @@ import '../../l10n/s.dart';
 import '../../services/browser_tabs.dart';
 import '../../services/navigation/browser_dock_observer.dart';
 import '../../utils/platform_utils.dart';
+import '../common/predictive_back_overlay_handler.dart';
 import 'browser_dock_motion.dart';
 import 'browser_dock_content_layout.dart';
 import 'browser_tab_overview.dart';
@@ -54,8 +55,38 @@ class _BrowserDockHostState extends State<BrowserDockHost>
   bool _interactiveOverview = false;
   bool _wasMotionActive = false;
   late final _overviewAnimation = AnimationController(vsync: this);
+  late final PredictiveBackOverlayHandler _predictiveBackHandler;
   static const _duration = Duration(milliseconds: 300);
   static final _curve = M3eMotion.defaultEffects.curveFor(_duration);
+
+  @override
+  void initState() {
+    super.initState();
+    _predictiveBackHandler = PredictiveBackOverlayHandler(
+      order: 30,
+      isEnabled: () => mounted && _expanded && !_disposing,
+      onStart: () {
+        if (!_interactiveOverview) {
+          _overviewAnimation.value = 1;
+          setState(() => _interactiveOverview = true);
+        }
+        _overviewAnimation.stop();
+      },
+      onUpdate: (progress) {
+        _overviewAnimation.value = (1.0 - progress).clamp(0.0, 1.0);
+      },
+      onCancel: () {
+        if (mounted && !_disposing && _expanded) {
+          _setExpanded(true);
+        }
+      },
+      onCommit: () {
+        if (mounted && !_disposing && _expanded) {
+          _setExpanded(false);
+        }
+      },
+    )..attach();
+  }
 
   List<BrowserTabSession> get _dockTabs {
     final parked = widget.controller.tabs;
@@ -103,6 +134,7 @@ class _BrowserDockHostState extends State<BrowserDockHost>
   @override
   void dispose() {
     _disposing = true;
+    _predictiveBackHandler.dispose();
     _overviewHistory?.remove();
     _overviewFocus.dispose();
     _overviewAnimation.dispose();

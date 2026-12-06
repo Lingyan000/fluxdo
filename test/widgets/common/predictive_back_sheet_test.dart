@@ -4,20 +4,13 @@ import 'package:flutter_test/flutter_test.dart';
 import 'package:fluxdo/utils/dialog_utils.dart';
 import 'package:common_ui/common_ui.dart';
 
-/// 底部弹框的 Android 预测返回(差异点 8)。
+/// 底部弹框的 Android 原生 Material 3 预测式返回测试。
 ///
-/// 预测返回**不是 PageRoute 专属能力**:`PredictiveBackRoute` 的实现体在
-/// `TransitionRoute`(routes.dart:111 `implements PredictiveBackRoute`),
-/// 而 `ModalBottomSheetRoute → PopupRoute → ModalRoute → TransitionRoute`
-/// 与 `PageRoute → ModalRoute → TransitionRoute` 共享同一父类 —— 四个
-/// handler 与 `popGestureEnabled` 全都继承得到。上游把探测器的 route 写成
-/// `PageRoute` 只因 `PageTransitionsBuilder.buildTransitions` 的签名只喂
-/// `PageRoute<T>`,那是入口的限制而非能力的限制。
-///
-/// 视觉上不新增任何动画:sheet 位移本就绑 `route.animation`
-/// (`_ModalBottomSheetState` 里 `_sheetAnimation.parent = route.animation`),
-/// 官方的手指下拉关闭改的是同一个 controller 的 value,所以手势进度天然
-/// 驱动 sheet 跟手下滑,与下拉关闭同一套动画。
+/// 底部弹框采用 M3 原生预测返回视觉模型：
+/// - 预演期以屏幕底边中心为锚点微缩蓄力（`scaleX/scaleY`），保持 `route.animation`
+///   为 `1.0`，背景暗幕与高斯模糊稳态不闪烁、不每帧重算；
+/// - `commit` 保持微缩态直接 `navigator.pop()` 走弹框自身原生下滑退场；
+/// - `cancel` 立即释放 `userGestureInProgress` 并弹性复原，回弹期间支持再次侧滑重抓。
 void main() {
   final binding = TestWidgetsFlutterBinding.ensureInitialized();
 
@@ -75,6 +68,8 @@ void main() {
       context: context,
       blur: false,
       builder: (_) => const SizedBox(
+        key: ValueKey('sheet-box'),
+        width: double.infinity,
         height: 300,
         child: Center(child: Text('sheet 内容')),
       ),
@@ -82,7 +77,10 @@ void main() {
     await tester.pumpAndSettle();
   }
 
-  /// sheet 的纵向位置 —— 跟手下滑的观测量
+  /// sheet 容积矩形 —— 用于检验底边锚定微缩（top 下沉、width 缩小、bottom 贴底）
+  Rect sheetRect(WidgetTester tester) =>
+      tester.getRect(find.byKey(const ValueKey('sheet-box'), skipOffstage: false));
+
   double sheetTop(WidgetTester tester) =>
       tester.getTopLeft(find.text('sheet 内容', skipOffstage: false)).dy;
 
@@ -90,7 +88,7 @@ void main() {
       ModalRoute.of(tester.element(find.text('sheet 内容')))!;
 
   testWidgets(
-    '手势进度驱动 sheet 跟手下滑(单调,且 commit 后关闭)',
+    '手势进度驱动 sheet 贴底锚定原生微缩，预演期遮罩稳态，commit 后关闭',
     (tester) async {
       final navigatorKey = GlobalKey<NavigatorState>();
       await tester.pumpWidget(buildApp(navigatorKey));
@@ -108,34 +106,46 @@ void main() {
         reason: 'popGestureEnabled 为 false ⇒ 探测器不会认领,功能不可能生效',
       );
 
-      final double atRest = sheetTop(tester);
+      final Rect restRect = sheetRect(tester);
 
       await send('startBackGesture', gestureArgs(0.0));
       await tester.pump();
       expect(
         navigatorKey.currentState!.userGestureInProgress,
         isTrue,
-        reason: 'sheet 未认领手势(类型闸门仍在拦 PopupRoute?)',
+        reason: 'sheet 未认领手势',
       );
 
-      // 逐段喂进度:sheet 必须单调下滑
-      double prev = atRest;
+      // 逐段喂进度:sheet 顶边单调下沉、宽度单调微缩、底边紧贴原底边、路由动画保持 1.0
+      double prevTop = restRect.top;
+      double prevWidth = restRect.width;
       for (final p in [0.2, 0.5, 0.8]) {
         await send('updateBackGestureProgress', gestureArgs(p));
         await tester.pump();
-        final now = sheetTop(tester);
+        final now = sheetRect(tester);
         expect(
-          now,
-          greaterThan(prev),
-          reason: '进度 $p 未让 sheet 继续下滑(top $prev → $now)= 没跟手',
+          now.top,
+          greaterThan(prevTop),
+          reason: '进度 $p 应让 sheet 顶边单调微缩下沉(top $prevTop → ${now.top})',
         );
-        prev = now;
+        expect(
+          now.width,
+          lessThan(prevWidth),
+          reason: '进度 $p 应让 sheet 宽度单调微缩(width $prevWidth → ${now.width})',
+        );
+        expect(
+          now.bottom,
+          closeTo(restRect.bottom, 0.5),
+          reason: '贴底锚定微缩期间底边应紧贴屏幕底部不脱离',
+        );
+        expect(
+          route.animation!.value,
+          1.0,
+          reason: '预演期不改 route.animation，保持背景遮罩与高斯模糊稳态不闪烁',
+        );
+        prevTop = now.top;
+        prevWidth = now.width;
       }
-      expect(
-        prev - atRest,
-        greaterThan(20.0),
-        reason: '总位移过小,不像跟手下滑',
-      );
 
       await send('commitBackGesture');
       await tester.pumpAndSettle();
@@ -147,7 +157,7 @@ void main() {
   );
 
   testWidgets(
-    'cancel:sheet 弹回原位,手势计数归零',
+    'cancel:sheet 立刻释放手势并弹性复原，且回弹期间支持无缝重抓',
     (tester) async {
       final navigatorKey = GlobalKey<NavigatorState>();
       await tester.pumpWidget(buildApp(navigatorKey));
@@ -155,18 +165,44 @@ void main() {
       await tester.pumpAndSettle();
       await openSheet(tester, navigatorKey.currentContext!);
 
-      final double atRest = sheetTop(tester);
+      final Rect restRect = sheetRect(tester);
 
       await send('startBackGesture', gestureArgs(0.0));
       await tester.pump();
-      await send('updateBackGestureProgress', gestureArgs(0.4));
+      await send('updateBackGestureProgress', gestureArgs(0.6));
       await tester.pump();
-      expect(sheetTop(tester), greaterThan(atRest));
+      expect(sheetRect(tester).width, lessThan(restRect.width));
 
       await send('cancelBackGesture');
+      await tester.pump();
+      expect(
+        navigatorKey.currentState!.userGestureInProgress,
+        isFalse,
+        reason: 'cancel 后应立刻释放手势计数，允许用户在弹性回弹期直接交互',
+      );
       await tester.pumpAndSettle();
-      expect(sheetTop(tester), atRest, reason: 'cancel 应弹回原位');
+      expect(sheetRect(tester).width, closeTo(restRect.width, 0.5));
+      expect(sheetRect(tester).top, closeTo(restRect.top, 0.5));
       expect(find.text('sheet 内容'), findsOneWidget);
+
+      // 二次拖拽后 cancel，回弹中途无缝重抓并 commit
+      await send('startBackGesture', gestureArgs(0.0));
+      await tester.pump();
+      await send('updateBackGestureProgress', gestureArgs(0.6));
+      await tester.pump();
+      await send('cancelBackGesture');
+      await tester.pump();
+      await tester.pump(const Duration(milliseconds: 40));
+
+      await send('startBackGesture', gestureArgs(0.0));
+      await tester.pump();
+      await send('updateBackGestureProgress', gestureArgs(0.5));
+      await tester.pump();
+      expect(navigatorKey.currentState!.userGestureInProgress, isTrue);
+
+      await send('commitBackGesture');
+      await tester.pumpAndSettle();
+      expect(find.text('sheet 内容'), findsNothing);
       expect(navigatorKey.currentState!.userGestureInProgress, isFalse);
     },
     variant: const TargetPlatformVariant({TargetPlatform.android}),
@@ -216,7 +252,7 @@ void main() {
   );
 
   testWidgets(
-    'commit 后 sheet 退场进度单调递减,不回跳(差异点 7 对 sheet 同样生效)',
+    'commit 后 sheet 保持微缩顺势单调退场，不回跳',
     (tester) async {
       final navigatorKey = GlobalKey<NavigatorState>();
       await tester.pumpWidget(buildApp(navigatorKey));
@@ -225,13 +261,15 @@ void main() {
       await openSheet(tester, navigatorKey.currentContext!);
 
       final route = sheetRoute(tester);
+      final restWidth = sheetRect(tester).width;
 
       await send('startBackGesture', gestureArgs(0.0));
       await tester.pump();
-      await send('updateBackGestureProgress', gestureArgs(0.4));
+      await send('updateBackGestureProgress', gestureArgs(0.5));
       await tester.pump();
-      final double atRelease = route.animation!.value;
-      expect(atRelease, closeTo(0.6, 0.01));
+      final shrunkWidth = sheetRect(tester).width;
+      expect(shrunkWidth, lessThan(restWidth));
+      expect(route.animation!.value, 1.0);
 
       await send('commitBackGesture');
       await tester.pump();
@@ -245,17 +283,12 @@ void main() {
         if (v == 0.0) break;
       }
 
-      final double peak = samples.reduce((a, b) => a > b ? a : b);
-      expect(
-        peak,
-        lessThanOrEqualTo(atRelease + 0.01),
-        reason: '出现高于松手进度的帧 = 被拽回 1.0 重播;序列=$samples',
-      );
+      // 退场进度全程单调递减且保持微缩，不反弹回 1.0
       for (var i = 1; i < samples.length; i++) {
         expect(
           samples[i],
           lessThanOrEqualTo(samples[i - 1] + 0.001),
-          reason: '第 $i 帧进度回升 = 重播;序列=$samples',
+          reason: '第 $i 帧进度回升;序列=$samples',
         );
       }
 
@@ -382,6 +415,44 @@ void main() {
         sheetTop(tester),
         atRest,
         reason: '裸用官方 API 的 sheet 无探测器,不该跟手 —— 对照组',
+      );
+      await send('cancelBackGesture');
+      await tester.pumpAndSettle();
+    },
+    variant: const TargetPlatformVariant({TargetPlatform.android}),
+  );
+
+  testWidgets(
+    'isDismissible=false 的底部弹框不得被预测式返回手势绕过',
+    (tester) async {
+      final navigatorKey = GlobalKey<NavigatorState>();
+      await tester.pumpWidget(buildApp(navigatorKey));
+      await tester.tap(find.text('page A'));
+      await tester.pumpAndSettle();
+
+      showAppBottomSheet<void>(
+        context: navigatorKey.currentContext!,
+        blur: false,
+        isDismissible: false,
+        enableDrag: false,
+        builder: (_) => const SizedBox(
+          height: 240,
+          child: Center(child: Text('locked sheet')),
+        ),
+      );
+      await tester.pumpAndSettle();
+
+      final double atRest = tester
+          .getTopLeft(find.text('locked sheet', skipOffstage: false))
+          .dy;
+      await send('startBackGesture', gestureArgs(0.0));
+      await tester.pump();
+      await send('updateBackGestureProgress', gestureArgs(0.5));
+      await tester.pump();
+      expect(navigatorKey.currentState!.userGestureInProgress, isFalse);
+      expect(
+        tester.getTopLeft(find.text('locked sheet', skipOffstage: false)).dy,
+        atRest,
       );
       await send('cancelBackGesture');
       await tester.pumpAndSettle();

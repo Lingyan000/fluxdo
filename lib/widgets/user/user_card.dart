@@ -247,6 +247,7 @@ class _UserCardMenuNavigatorHostState
             name: _UserCardMenuNavigator._hostRouteName,
           ),
           opaque: false,
+          predictiveBack: false,
           transitionDuration: Duration.zero,
           reverseTransitionDuration: Duration.zero,
           pageBuilder: (_, _, _) => const SizedBox.expand(),

@@ -1,94 +1,69 @@
-// 手势探测部分拷自 Flutter 3.44 material/predictive_back_page_transitions_builder.dart
-// (BSD 许可,版权归 The Flutter Authors)。
+// Android 预测式返回转场与通用 ModalRoute 预测返回接入。
 //
-// 存在理由:官方 PredictiveBackPageTransitionsBuilder 把非手势导航硬编码
-// 到 FadeForwardsPageTransitionsBuilder(双页全屏 FadeTransition = 每帧两次
-// 全屏 saveLayer,Impeller 上 push/pop 必抽一串,生产日志定案),且 push/
-// 按钮返回永远走它 —— 无法在保留系统预测返回手势的同时避开。
-//
-// 与原文件的差异(其余逐行保真,升级 Flutter 后 diff 上游同步):
-// 1. **唯一转场是 Cupertino 滑动**。官方在手势期渲染 shared-element 预览
-//    (整页缩小+圆角+位移),非手势期用 FadeForwards —— 同一个页面按同一个
-//    动作,会因「系统这次有没有按预测返回协议发事件」而呈现两种完全不同的
-//    退出动画(三键返回键、被判成点击的快扫、注册态不对时,系统只发
-//    popRoute,不发 startBackGesture)。用户实测「同一页面有时淡化有时
-//    滑出」即此。故整段删除 shared-element 预览(约 250 行)与配套的
-//    Expando 下层冻结机制:手势只驱动路由动画进度,视觉恒为 Cupertino
-//    平移(它天生跟手,拖到哪停在哪),分支归一 ⇒ 观感确定。
-// 2. transitionDuration 800ms → 400ms(Cupertino 时长)。
-// 3. 只保留手势探测器(_PredictiveBackGestureDetector),它负责把系统手势
-//    进度喂给 route 的 PredictiveBackRoute 接口;渲染完全交给 Cupertino。
-// 4. 手势中途 Activity 进后台(挂后台/锁屏)时代打 cancel。系统不为被打断
-//    的手势补发 commit/cancel,不收尾则 navigator.userGestureInProgress
-//    计数永不归零 → popGestureEnabled 恒 false → 回前台后预测返回永久失效。
-//    只在 phase 为 start/update 时代打:commit/cancel 之后的窗口内再代打,
-//    会与收尾动画回调各触发一次 didStopUserGesture → 计数下溢(release 无
-//    assert,计数变 -1)→ userGestureInProgress 永久 off-by-one 恒 false。
-// 5. commit/cancel 按 phase 门控:binding 的认领者列表在 commit/cancel 后
-//    不清空(仅下次 start 才清),而原生 MainActivity.onStop 每次锁屏都无
-//    条件广播 cancelBackGesture,会打到上一次手势的陈旧认领者上 → 无配对
-//    start 的 didStopUserGesture 让计数下溢 → 预测返回渲染全灭。非
-//    start/update 一律忽略。
-// 6. 文件尾新增 [buildPredictiveBackPageTransitions](上游没有):给不走
-//    PageTransitionsTheme 的 PageRouteBuilder 自定义转场补挂手势探测器,
-//    追加在上游内容之后,不打断上游类排布。
-// 7. commit 自己收尾([_commitWithoutReplay]),不走框架的
-//    handleCommitBackGesture —— 后者在同一次 commit 里 reverse 两次
-//    (routes.dart:601-606),第二次硬拽回 1.0 重走 = 用户反馈的「返回重播」。
-// 8. 探测器持有的 route 类型从 `PageRoute<dynamic>` 放宽到
-//    `ModalRoute<dynamic>`,文件尾 helper 的类型闸门同步放宽。
-//    预测返回**不是 PageRoute 专属能力**:PredictiveBackRoute 的实现体在
-//    TransitionRoute(routes.dart:111 `implements PredictiveBackRoute`),
-//    ModalBottomSheetRoute → PopupRoute → ModalRoute → TransitionRoute
-//    与 PageRoute → ModalRoute → TransitionRoute 共享同一父类,四个 handler
-//    和 popGestureEnabled 全都继承得到。上游写 PageRoute 只因
-//    PageTransitionsBuilder.buildTransitions 的签名只喂 PageRoute<T> ——
-//    那是入口的限制,不是能力的限制。放宽后底部弹框可跟手下滑。
-//    实测:sheet 的 popGestureEnabled=true、手势进度驱动位移
-//    6.7px→48.2px→150.0px 单调跟手、下层 page route isCurrent=false
-//    (故不会同时认领)。
-// 9. 手势计数由探测器统一配对，路由提前退出或探测器销毁时也会释放。
-//    cancel 不再把计数收尾交给框架，避免销毁时与框架回调重复释放。
-// 10. start 重入防护(上游同样缺失)。部分机型会在同一次按压内重发
-//    startBackGesture,前一轮既不 commit 也不 cancel(实录:拖出后进度
-//    瞬间回 0,右缘箭头重现,再拖出提交)。popGestureEnabled 只看
-//    animation.isCompleted、不看 userGestureInProgress,进度回 0 时路由
-//    动画恰为 completed,重发的 start 会被再次认领并再计一次
-//    didStartUserGesture,收尾只释放一次 → 计数永久卡 1 → 所有路由
-//    IgnorePointer,全局点击失效。拖到一半重发则相反:不认领、被 binding
-//    踢出认领列表,页面冻结在半途,后续 cancel 无人收尾。故手势活跃期的
-//    start 一律视为同一手势延续(不重复计数,按新进度同步);无法延续时
-//    自己收尾释放计数。
-//
-// Copyright 2014 The Flutter Authors. All rights reserved.
-// Use of this source code is governed by a BSD-style license that can be
-// found in the LICENSE file.
+// 设计目标：
+// 1. 页面级（PageRoute）：
+//    - 拖动预演期：整页微缩（1.0 → 0.90）、露出设备屏幕圆角、按 swipeEdge 顺指左右微移、
+//      跟随 touchOffset.dy 上下阻尼浮动，并在卡片背后铺全屏原生暗幕遮罩（零 saveLayer，
+//      对任意下层路由 100% 生效），同时下层页静态全屏铺满杜绝黑边；
+//    - 松手提交（commit）：从当前微缩姿态沿同一滑动方向以 fastEaseInToSlowEaseOut 干脆
+//      滑出屏幕，暗幕同步淡出至 0 点亮下层页面，零折返、零重播；
+//    - 松手取消（cancel）：平滑弹回满屏，回弹期间支持再次侧滑无缝重抓；
+// 2. 弹框级（BottomSheet / Dialog / Dropdown / PopupMenu）：
+//    - 还原 Android Material 3 原生预测式返回：
+//      * BottomSheet（bottomSheet）：锚定屏幕底边轻度微缩蓄力（scaleX/scaleY），预演期
+//        保持背景遮罩与高斯模糊稳定不抖动，commit 保持微缩顺势下滑关闭，cancel 弹性复原；
+//      * Dialog / 菜单（dialog）：居中轻度微缩 + 顺指轻位移 + 轻上下跟手，预演期稳定遮罩
+//        与模糊，commit 保持微缩淡出离场，cancel 弹性复原；
+//      * Hero / 自定义全屏页（routeAnimation）：直接驱动 route.animation，维持 Hero 跟手飞行；
+// 3. 全部手势经由 PredictiveBackCoordinator 单例仲裁，严格单认领、嵌套 Navigator 防双 pop、
+//    start 重入与锁屏/进后台安全复位、手势计数精确配对。
 
 import 'dart:async';
+import 'dart:ui' show clampDouble, lerpDouble;
 
-import 'package:cupertino_ui/cupertino_ui.dart' show CupertinoPageTransitionsBuilder;
-import 'package:flutter/foundation.dart'
-    show TargetPlatform, defaultTargetPlatform;
-import 'package:material_ui/material_ui.dart';
+import 'package:cupertino_ui/cupertino_ui.dart'
+    show CupertinoFullscreenDialogTransition;
 import 'package:flutter/services.dart';
+import 'package:material_ui/material_ui.dart';
 
+import 'app_page_transitions.dart';
+import 'page_transition_style.dart';
+import 'predictive_back_coordinator.dart';
 import 'route_interaction.dart';
 
-/// Android 预测返回手势 + Cupertino 滑动转场。
-///
-/// 系统预测返回手势(Android U+)的进度直接驱动路由动画,Cupertino 平移
-/// 随之跟手;push、按钮/程序化 pop、其它平台走同一套 Cupertino 转场 ——
-/// **任何路径下同一页面的进出动画完全一致**(见文件头差异点 1)。
+/// 通用 [ModalRoute]（弹框、菜单、自定义页面路由）的预测式返回表现模式。
+enum PredictiveBackModalStyle {
+  /// 直接驱动 `route.animation`（适用于 Hero 一镜到底、透明全屏查看器等）。
+  routeAnimation,
+
+  /// Android M3 底部弹框原生预演：贴底锚定微缩蓄力，commit 后顺势下滑退场。
+  bottomSheet,
+
+  /// Android M3 对话框 / 弹出菜单原生预演：居中微缩 + 轻跟指，commit 后淡出退场。
+  dialog,
+}
+
+/// Android 预测式返回 + 可切换高跟手页面转场构建器。
 class PredictiveBackCupertinoPageTransitionsBuilder
     extends PageTransitionsBuilder {
-  const PredictiveBackCupertinoPageTransitionsBuilder();
+  const PredictiveBackCupertinoPageTransitionsBuilder({
+    this.style = PageTransitionStyle.slideParallax,
+    this.predictiveBackMode = PredictiveBackMode.nativeCard,
+  });
 
-  /// Cupertino 时长(官方 shared-element 预览用 800ms,已不适用)
-  static const int _kTransitionMilliseconds = 400;
+  final PageTransitionStyle style;
+  final PredictiveBackMode predictiveBackMode;
 
   @override
-  Duration get transitionDuration =>
-      const Duration(milliseconds: _kTransitionMilliseconds);
+  Duration get transitionDuration => pageTransitionDurationFor(style);
+
+  @override
+  Duration get reverseTransitionDuration =>
+      pageReverseTransitionDurationFor(style);
+
+  @override
+  DelegatedTransitionBuilder? get delegatedTransition =>
+      delegatedTransitionFor(style);
 
   @override
   Widget buildTransitions<T>(
@@ -98,15 +73,287 @@ class PredictiveBackCupertinoPageTransitionsBuilder
     Animation<double> secondaryAnimation,
     Widget child,
   ) {
+    final enableDetector = predictiveBackMode.isEnabled;
+    final enableCardVisual =
+        !route.fullscreenDialog &&
+        predictiveBackMode == PredictiveBackMode.nativeCard;
     return _PredictiveBackGestureDetector(
       route: route,
-      builder: (BuildContext context) {
-        return const CupertinoPageTransitionsBuilder().buildTransitions(
-          route,
-          context,
-          animation,
-          secondaryAnimation,
-          child,
+      enabled: enableDetector,
+      enableCardVisual: enableCardVisual,
+      applySettleCurveOnCommit: true,
+      builder: (BuildContext context, _PredictiveBackVisualSnapshot? visual) {
+        if (route.fullscreenDialog) {
+          return CupertinoFullscreenDialogTransition(
+            primaryRouteAnimation: animation,
+            secondaryRouteAnimation: secondaryAnimation,
+            linearTransition: route.popGestureInProgress,
+            child: child,
+          );
+        }
+        return _PredictiveBackPageShell(
+          route: route,
+          style: style,
+          animation: animation,
+          secondaryAnimation: secondaryAnimation,
+          visual: visual,
+          child: child,
+        );
+      },
+    );
+  }
+
+  @override
+  bool operator ==(Object other) =>
+      identical(this, other) ||
+      other is PredictiveBackCupertinoPageTransitionsBuilder &&
+          other.style == style &&
+          other.predictiveBackMode == predictiveBackMode;
+
+  @override
+  int get hashCode => Object.hash(style, predictiveBackMode);
+}
+
+enum _PredictiveBackPhase { idle, start, update, commit, cancel }
+
+/// 传递给视觉层的预测式返回实时状态快照。
+class _PredictiveBackVisualSnapshot {
+  const _PredictiveBackVisualSnapshot({
+    required this.active,
+    required this.phase,
+    required this.swipeEdge,
+    required this.startTouchY,
+    required this.currentTouchY,
+    required this.commitStartAnimation,
+  });
+
+  final bool active;
+  final _PredictiveBackPhase phase;
+  final SwipeEdge swipeEdge;
+  final double? startTouchY;
+  final double? currentTouchY;
+  final double commitStartAnimation;
+}
+
+/// 保持恒定子树拓扑的页面壳：常规导航走所选 [PageTransitionStyle]，原生卡片预测返回期
+/// 在卡片背后铺全屏暗幕并呈现微缩圆角卡片 + 张力曲线 + 贴边偏移 + 轻盈上下跟手 + 干脆
+/// 顺向飞出；作为下层页时静态铺满屏幕，杜绝右缘黑边。
+class _PredictiveBackPageShell extends StatelessWidget {
+  const _PredictiveBackPageShell({
+    required this.route,
+    required this.style,
+    required this.animation,
+    required this.secondaryAnimation,
+    required this.visual,
+    required this.child,
+  });
+
+  final PageRoute<dynamic> route;
+  final PageTransitionStyle style;
+  final Animation<double> animation;
+  final Animation<double> secondaryAnimation;
+  final _PredictiveBackVisualSnapshot? visual;
+  final Widget child;
+
+  // AOSP 原生预测返回进度张力曲线：前段灵敏起势，后段柔和阻尼张力。
+  static const Curve _kProgressCurve = Cubic(0.1, 0.1, 0.0, 1.0);
+  static const double _kMinScale = 0.88;
+  static const double _kFallbackCornerRadius = 28.0;
+  static const double _kEdgeMargin = 8.0;
+
+  // Android 原生跨页预测返回暗幕深度（浅色柔和压暗、深色略深以拉开卡片层次）。
+  static const double _kLightScrimAlpha = 0.28;
+  static const double _kDarkScrimAlpha = 0.40;
+
+  @override
+  Widget build(BuildContext context) {
+    final cardActive = visual?.active == true;
+    final coordinator = PredictiveBackCoordinator.instance;
+
+    return ValueListenableBuilder<int>(
+      valueListenable: coordinator.visualListenable,
+      child: child,
+      builder: (context, _, content) {
+        final underPredictiveBack = coordinator.isUnderPredictiveBack(route);
+
+        return AppPageTransitionShell(
+          route: route,
+          style: style,
+          primaryAnimation: animation,
+          secondaryAnimation: secondaryAnimation,
+          suppressPrimary: cardActive,
+          suppressSecondary: underPredictiveBack,
+          child: _buildCardAndScrim(context, content!),
+        );
+      },
+    );
+  }
+
+  Widget _buildCardAndScrim(BuildContext context, Widget content) {
+    final snapshot = visual;
+    final active = snapshot?.active == true;
+    final isDark = Theme.of(context).brightness == Brightness.dark;
+    final maxScrimAlpha = isDark ? _kDarkScrimAlpha : _kLightScrimAlpha;
+
+    return AnimatedBuilder(
+      animation: active ? animation : kAlwaysCompleteAnimation,
+      child: content,
+      builder: (context, inner) {
+        if (!active || snapshot == null) {
+          return Stack(
+            fit: StackFit.expand,
+            children: <Widget>[
+              const SizedBox.shrink(),
+              Transform.translate(
+                offset: Offset.zero,
+                child: Transform.scale(
+                  scale: 1.0,
+                  child: DecoratedBox(
+                    decoration: const BoxDecoration(),
+                    child: ClipRRect(
+                      borderRadius: BorderRadius.zero,
+                      clipBehavior: Clip.none,
+                      child: inner,
+                    ),
+                  ),
+                ),
+              ),
+            ],
+          );
+        }
+
+        final screenSize = MediaQuery.sizeOf(context);
+        final deviceRadii = MediaQuery.displayCornerRadiiOf(context);
+        final targetRadii =
+            deviceRadii ?? BorderRadius.circular(_kFallbackCornerRadius);
+
+        final dir = snapshot.swipeEdge == SwipeEdge.right ? -1.0 : 1.0;
+        // 卡片推至距滑向侧屏幕边缘仅留 _kEdgeMargin，另一侧充分露出 ~10% 屏宽下层页。
+        final xShiftMax =
+            (screenSize.width * (1.0 - _kMinScale) / 2.0 - _kEdgeMargin)
+                .clamp(12.0, 26.0);
+        // 纵轴留足捏卡悬浮行程，使单手拇指微抬/微压即有明显轻盈跟手。
+        final yShiftMax =
+            (screenSize.height * (1.0 - _kMinScale) / 2.0 - _kEdgeMargin)
+                .clamp(24.0, 68.0);
+
+        final rawY = (snapshot.currentTouchY != null &&
+                snapshot.startTouchY != null)
+            ? snapshot.currentTouchY! - snapshot.startTouchY!
+            : 0.0;
+
+        double computePreviewDy(double previewP) {
+          if (rawY == 0.0 || screenSize.height <= 0) return 0.0;
+          final normalized = clampDouble(
+            rawY.abs() / (screenSize.height * 0.45),
+            0.0,
+            1.0,
+          );
+          final eased = Curves.easeOut.transform(normalized) * rawY.sign;
+          final envelope =
+              Curves.easeOut.transform(clampDouble(previewP / 0.18, 0.0, 1.0));
+          return clampDouble(
+            eased * yShiftMax * envelope,
+            -yShiftMax,
+            yShiftMax,
+          );
+        }
+
+        BorderRadius computePreviewRadius(double previewP) {
+          final t =
+              Curves.easeOut.transform(clampDouble(previewP / 0.25, 0.0, 1.0));
+          return BorderRadius.lerp(BorderRadius.zero, targetRadii, t)!;
+        }
+
+        // 原生暗幕曲线：起手快速建立（无首帧黑闪），预演全程保持扎实压暗衬托卡片，
+        // commit 随滑出淡至 0 点亮下层页面，cancel 随回弹归 0。
+        double computePreviewScrimAlpha(double previewP) {
+          if (previewP <= 0.001) return 0.0;
+          final ramp =
+              Curves.easeOut.transform(clampDouble(previewP / 0.14, 0.0, 1.0));
+          final hold = lerpDouble(1.0, 0.68, previewP)!;
+          return maxScrimAlpha * ramp * hold;
+        }
+
+        final double scale;
+        final double dx;
+        final double dy;
+        final BorderRadius borderRadius;
+        final double shadowFactor;
+        final double scrimAlpha;
+
+        if (snapshot.phase == _PredictiveBackPhase.commit) {
+          final releaseAnim = snapshot.commitStartAnimation.clamp(0.001, 1.0);
+          final releaseRawP = (1.0 - releaseAnim).clamp(0.0, 1.0);
+          final releaseP = _kProgressCurve.transform(releaseRawP);
+          final releaseScale = lerpDouble(1.0, _kMinScale, releaseP)!;
+          final releaseDx = dir * xShiftMax * releaseP;
+          final releaseDy = computePreviewDy(releaseP);
+          final releaseRadius = computePreviewRadius(releaseP);
+          final releaseScrim = computePreviewScrimAlpha(releaseP);
+
+          // 无论左缘还是右缘起手，commit 退场统一向逻辑右侧（RTL 为左侧）滑出，
+          // 与页面入栈方向保持一致，从左到右掀开露出下层页面。
+          final exitDir =
+              Directionality.of(context) == TextDirection.rtl ? -1.0 : 1.0;
+          final t = (1.0 - animation.value / releaseAnim).clamp(0.0, 1.0);
+          scale = releaseScale;
+          dx = lerpDouble(releaseDx, exitDir * screenSize.width, t)!;
+          dy = lerpDouble(releaseDy, releaseDy * 0.55, t)!;
+          borderRadius = releaseRadius;
+          shadowFactor = (releaseP.clamp(0.25, 1.0)) * (1.0 - t * 0.5);
+          scrimAlpha = releaseScrim * (1.0 - t);
+        } else {
+          final rawP = (1.0 - animation.value).clamp(0.0, 1.0);
+          final p = _kProgressCurve.transform(rawP);
+          scale = lerpDouble(1.0, _kMinScale, p)!;
+          dx = dir * xShiftMax * p;
+          dy = computePreviewDy(p);
+          borderRadius = computePreviewRadius(p);
+          shadowFactor = p;
+          scrimAlpha = computePreviewScrimAlpha(p);
+        }
+
+        final hasRadius = borderRadius != BorderRadius.zero;
+        return Stack(
+          fit: StackFit.expand,
+          children: <Widget>[
+            scrimAlpha > 0.001
+                ? IgnorePointer(
+                    child: ColoredBox(
+                      key: const ValueKey('predictive-back-page-scrim'),
+                      color: Colors.black.withValues(alpha: scrimAlpha),
+                    ),
+                  )
+                : const SizedBox.shrink(),
+            Transform.translate(
+              offset: Offset(dx, dy),
+              child: Transform.scale(
+                scale: scale,
+                child: DecoratedBox(
+                  decoration: shadowFactor > 0.005
+                      ? BoxDecoration(
+                          borderRadius: borderRadius,
+                          boxShadow: <BoxShadow>[
+                            BoxShadow(
+                              color: Colors.black.withValues(
+                                alpha: 0.18 * shadowFactor.clamp(0.0, 1.0),
+                              ),
+                              blurRadius: 26,
+                              spreadRadius: 1,
+                            ),
+                          ],
+                        )
+                      : const BoxDecoration(),
+                  child: ClipRRect(
+                    borderRadius: borderRadius,
+                    clipBehavior: hasRadius ? Clip.antiAlias : Clip.none,
+                    child: inner,
+                  ),
+                ),
+              ),
+            ),
+          ],
         );
       },
     );
@@ -114,47 +361,25 @@ class PredictiveBackCupertinoPageTransitionsBuilder
 }
 
 typedef _PredictiveBackGestureDetectorWidgetBuilder =
-    Widget Function(BuildContext context);
-
-/// The phases of a predictive back gesture.
-enum _PredictiveBackPhase {
-  /// There is no active predictive back gesture in progress.
-  idle,
-
-  /// The user pointer has contacted the screen.
-  start,
-
-  /// The user pointer has moved.
-  update,
-
-  /// The user pointer has released in a position in which Android has
-  /// determined that the back gesture is successful and the current route
-  /// should be popped.
-  commit,
-
-  /// The user pointer has released in a position in which Android has
-  /// determined that the back gesture should be canceled and the original route
-  /// should be shown.
-  cancel,
-}
+    Widget Function(
+      BuildContext context,
+      _PredictiveBackVisualSnapshot? visual,
+    );
 
 class _PredictiveBackGestureDetector extends StatefulWidget {
   const _PredictiveBackGestureDetector({
     required this.route,
     required this.builder,
+    this.enabled = true,
+    this.enableCardVisual = false,
+    this.applySettleCurveOnCommit = false,
   });
 
   final _PredictiveBackGestureDetectorWidgetBuilder builder;
-
-  /// 差异点 8:上游此处是 `PageRoute<dynamic>`,本仓库放宽到 [ModalRoute]。
-  ///
-  /// 探测器只用到 `isCurrent`、`popGestureEnabled` 和 PredictiveBackRoute
-  /// 的四个 handler —— 这些全部定义在 [ModalRoute] 及其父类
-  /// `TransitionRoute`(它才是 `implements PredictiveBackRoute` 的那一层)。
-  /// 上游写 `PageRoute` 是因为 `PageTransitionsBuilder.buildTransitions`
-  /// 的签名只喂 `PageRoute<T>`,**那是入口的限制,不是能力的限制**。
-  /// 放宽后 `ModalBottomSheetRoute`(PopupRoute 分支)也能认领手势。
   final ModalRoute<dynamic> route;
+  final bool enabled;
+  final bool enableCardVisual;
+  final bool applySettleCurveOnCommit;
 
   @override
   State<_PredictiveBackGestureDetector> createState() =>
@@ -162,129 +387,201 @@ class _PredictiveBackGestureDetector extends StatefulWidget {
 }
 
 class _PredictiveBackGestureDetectorState
-    extends State<_PredictiveBackGestureDetector>
-    with WidgetsBindingObserver {
-  /// 差异点 4:后台/锁屏代打 cancel 后置位,忽略系统迟到的收尾事件,
-  /// 直到下一次 startBackGesture 重新认领。
-  bool _gestureForceCancelled = false;
+    extends State<_PredictiveBackGestureDetector> {
+  static const Curve _kSettleCurve = Curves.fastEaseInToSlowEaseOut;
 
   _PredictiveBackPhase _phase = _PredictiveBackPhase.idle;
+  bool _visualActive = false;
+  SwipeEdge _swipeEdge = SwipeEdge.left;
+  double? _startTouchY;
+  double? _currentTouchY;
+  double _commitStartAnimation = 1.0;
 
   NavigatorState? _gestureNavigator;
   Animation<double>? _settlingAnimation;
   AnimationStatusListener? _settlingListener;
+  bool _registered = false;
+
+  late final PredictiveBackParticipant _participant = PredictiveBackParticipant(
+    priority: PredictiveBackPriority.route,
+    route: widget.route,
+    canResume: _canResumeGesture,
+    canClaim: _canClaimFreshGesture,
+    onStart: _handleStartBackGesture,
+    onUpdate: _handleUpdateBackGestureProgress,
+    onCancel: _handleCancelBackGesture,
+    onCommit: _handleCommitBackGesture,
+    onForceCancel: _handleForceCancelBackGesture,
+  );
 
   bool get _isDragging =>
       _phase == _PredictiveBackPhase.start ||
       _phase == _PredictiveBackPhase.update;
 
-  /// True when the predictive back gesture is enabled.
-  bool get _isEnabled {
-    return widget.route.isCurrent && widget.route.popGestureEnabled;
+  bool get _isEnabled =>
+      widget.route.isCurrent && widget.route.popGestureEnabled;
+
+  bool _canResumeGesture(PredictiveBackEvent backEvent) {
+    if (backEvent.isButtonEvent) return false;
+    final route = widget.route;
+    if (_isDragging) {
+      return route.isCurrent;
+    }
+    if (_phase == _PredictiveBackPhase.cancel && _gestureNavigator != null) {
+      return _canStartIgnoringAnimationCompleted(route);
+    }
+    return false;
   }
 
-  // Begin WidgetsBindingObserver.
+  bool _canClaimFreshGesture(PredictiveBackEvent backEvent) {
+    if (backEvent.isButtonEvent) return false;
+    return _isEnabled;
+  }
 
-  @override
-  bool handleStartBackGesture(PredictiveBackEvent backEvent) {
-    // 差异点 10:手势活跃期又收到 start(前一轮没有 commit/cancel)。
+  static bool _canStartIgnoringAnimationCompleted(ModalRoute<dynamic> route) {
+    if (!route.isCurrent || route.isFirst || route.willHandlePopInternally) {
+      return false;
+    }
+    // ignore: deprecated_member_use, invalid_use_of_protected_member
+    if (route.hasScopedWillPopCallback ||
+        route.popDisposition == RoutePopDisposition.doNotPop) {
+      return false;
+    }
+    return true;
+  }
+
+  double _routeProgressFromBackEvent(PredictiveBackEvent backEvent) {
+    final raw = (1.0 - backEvent.progress).clamp(0.0, 1.0);
+    if (!widget.enableCardVisual) return raw;
+    return raw.clamp(0.001, 0.9999);
+  }
+
+  bool _handleStartBackGesture(PredictiveBackEvent backEvent) {
+    final route = widget.route;
+
     if (_isDragging) {
-      if (!backEvent.isButtonEvent && widget.route.isCurrent) {
-        // 当作同一手势延续:计数已持有,只按新进度同步,不再 didStart。
+      if (!backEvent.isButtonEvent && route.isCurrent) {
         _phase = _PredictiveBackPhase.start;
-        widget.route.handleUpdateBackGestureProgress(
-          progress: 1 - backEvent.progress,
+        _swipeEdge = backEvent.swipeEdge;
+        _startTouchY ??= backEvent.touchOffset?.dy;
+        _currentTouchY = backEvent.touchOffset?.dy ?? _currentTouchY;
+        route.handleUpdateBackGestureProgress(
+          progress: _routeProgressFromBackEvent(backEvent),
         );
+        _markVisualDirty();
         return true;
       }
-      // 不再认领:binding 已清空认领者列表,前一轮的收尾事件永远不会
-      // 送达,必须自己收尾,否则计数泄漏。
       _phase = _PredictiveBackPhase.cancel;
       _cancelAndSettle();
       return false;
     }
 
-    final bool gestureInProgress = !backEvent.isButtonEvent && _isEnabled;
-    if (!gestureInProgress) {
+    if (_phase == _PredictiveBackPhase.cancel &&
+        _gestureNavigator != null &&
+        _canStartIgnoringAnimationCompleted(route)) {
+      _detachSettlingListener();
+      // ignore: invalid_use_of_protected_member
+      route.controller?.stop();
+      _phase = _PredictiveBackPhase.start;
+      _swipeEdge = backEvent.swipeEdge;
+      _startTouchY = backEvent.touchOffset?.dy;
+      _currentTouchY = backEvent.touchOffset?.dy;
+      if (backEvent.progress > 0) {
+        route.handleUpdateBackGestureProgress(
+          progress: _routeProgressFromBackEvent(backEvent),
+        );
+      }
+      _markVisualDirty();
+      return true;
+    }
+
+    if (backEvent.isButtonEvent || !_isEnabled) {
       return false;
     }
 
+    final navigator = route.navigator;
+    if (navigator == null) return false;
+
     _phase = _PredictiveBackPhase.start;
-    _gestureForceCancelled = false;
-    _gestureNavigator = widget.route.navigator;
-    widget.route.handleStartBackGesture(progress: 1 - backEvent.progress);
+    _swipeEdge = backEvent.swipeEdge;
+    _startTouchY = backEvent.touchOffset?.dy;
+    _currentTouchY = backEvent.touchOffset?.dy;
+    _gestureNavigator = navigator;
+    if (widget.enableCardVisual) {
+      _visualActive = true;
+      PredictiveBackCoordinator.instance.beginVisualRoute(navigator, route);
+    }
+    route.handleStartBackGesture(
+      progress: _routeProgressFromBackEvent(backEvent),
+    );
+    _markVisualDirty();
     return true;
   }
 
-  @override
-  void handleUpdateBackGestureProgress(PredictiveBackEvent backEvent) {
-    if (_gestureForceCancelled || !_isDragging) return;
+  void _handleUpdateBackGestureProgress(PredictiveBackEvent backEvent) {
+    if (!_isDragging) return;
     _phase = _PredictiveBackPhase.update;
+    _swipeEdge = backEvent.swipeEdge;
+    _startTouchY ??= backEvent.touchOffset?.dy;
+    if (backEvent.touchOffset != null) {
+      _currentTouchY = backEvent.touchOffset!.dy;
+    }
     widget.route.handleUpdateBackGestureProgress(
-      progress: 1 - backEvent.progress,
+      progress: _routeProgressFromBackEvent(backEvent),
     );
+    _markVisualDirty();
   }
 
-  @override
-  void handleCancelBackGesture() {
-    if (_gestureForceCancelled) return;
-    // 差异点 5:只在手势活跃期收 cancel(陈旧认领者不得响应伪事件,
-    // 否则 didStopUserGesture 无配对 start,计数下溢成负)。
-    if (_phase != _PredictiveBackPhase.start &&
-        _phase != _PredictiveBackPhase.update) {
-      return;
-    }
+  void _handleCancelBackGesture() {
+    if (!_isDragging) return;
     _phase = _PredictiveBackPhase.cancel;
     _cancelAndSettle();
   }
 
-  @override
-  void handleCommitBackGesture() {
-    if (_gestureForceCancelled) return;
-    // 差异点 5:同 cancel
-    if (_phase != _PredictiveBackPhase.start &&
-        _phase != _PredictiveBackPhase.update) {
-      return;
-    }
+  void _handleForceCancelBackGesture() {
+    if (!_isDragging) return;
+    _phase = _PredictiveBackPhase.cancel;
+    _cancelAndSettle();
+  }
+
+  void _handleCommitBackGesture() {
+    if (!_isDragging) return;
+    _commitStartAnimation =
+        (widget.route.animation?.value ?? 1.0).clamp(0.001, 1.0);
     _phase = _PredictiveBackPhase.commit;
+    _markVisualDirty();
     _commitWithoutReplay();
   }
 
-  /// 差异点 7:自己收尾 commit,不走框架的
-  /// `TransitionRoute.handleCommitBackGesture`,消除**重播**。
-  ///
-  /// 框架 `_handleDragEnd(animateForward: false)` 在同一次 commit 里让
-  /// 路由动画 reverse 了**两次**(routes.dart:601-606):
-  /// ```dart
-  /// navigator?.pop();                       // ①didPop → controller.reverse()
-  ///                                         //   从当前进度反向 —— 正确、跟手
-  /// if (_controller?.isAnimating ?? false) { // ①已置 animating,故必然成立
-  ///   _controller!.reverse(from: _controller!.upperBound); // ②硬拽回 1.0 重走
-  /// }
-  /// ```
-  /// ②把①的成果作废:页面刚从松手进度(如 0.6)往外走,下一帧被拽回
-  /// 1.0 重新走一遍 —— 用户反馈的「返回时重放/动了两次」就是它。快扫
-  /// 返回(进度仅 ~0.05)时落差高达 95%,观感最差;且这是**位置突变**,
-  /// 缩短时长无从缓解(试过,已否决)。
-  ///
-  /// ①本身就是完整正确的收尾,故这里只做 `navigator.pop()`,不触发②。
-  /// pop 是公开 API,不必碰 @protected 的 controller(自己驱动动画那条
-  /// 路已验证不可行)。代价是要自管手势计数归零 —— 见
-  /// [_finishUserGestureWhenSettled]。
+  static Duration _commitDuration(double remainingValue) {
+    final clamped = remainingValue.clamp(0.0, 1.0);
+    return Duration(milliseconds: (160 + 60 * clamped).round());
+  }
+
+  static Duration _cancelDuration(double distance) {
+    final clamped = distance.clamp(0.0, 1.0);
+    return Duration(milliseconds: (130 + 130 * clamped).round());
+  }
+
   void _commitWithoutReplay() {
     final route = widget.route;
     final navigator = _gestureNavigator;
-    if (navigator == null) {
-      return;
-    }
-    // 顺序要紧:必须先 pop 让退场动画起转,再挂归零监听。
-    // 手势期的进度是被直接赋值(非动画驱动),此刻 animation.isAnimating
-    // 为 false —— 若先挂监听会走「立即归零」分支,userGestureInProgress
-    // 当帧就翻 false,依赖它的消费方(如查看器缩放松弛靠它判断手势是否
-    // 结束)会在退场刚开始时就收工,后半段不再跟随。
+    if (navigator == null) return;
     try {
-      // 路由可能已被其它导航操作退出，不能继续 pop 下层页面。
-      if (route.isCurrent) navigator.pop();
+      if (route.isCurrent) {
+        navigator.pop();
+        if (widget.applySettleCurveOnCommit) {
+          // ignore: invalid_use_of_protected_member
+          final controller = route.controller;
+          if (controller != null && controller.isAnimating) {
+            controller.animateBack(
+              0.0,
+              duration: _commitDuration(controller.value),
+              curve: _kSettleCurve,
+            );
+          }
+        }
+      }
     } finally {
       _finishUserGestureWhenSettled(route.animation);
     }
@@ -294,31 +591,24 @@ class _PredictiveBackGestureDetectorState
     final route = widget.route;
     try {
       if (route.isCurrent) {
-        // 与框架取消返回时的 forward 一致，但由本探测器配对手势计数。
-        // 与全屏侧滑实现相同，仅通过 protected controller 驱动回弹。
         // ignore: invalid_use_of_protected_member
         final controller = route.controller;
         if (controller != null && !controller.isCompleted) {
-          controller.forward();
+          controller.animateTo(
+            1.0,
+            duration: _cancelDuration(1.0 - controller.value),
+            curve: _kSettleCurve,
+          );
         }
       }
     } finally {
+      _markVisualDirty();
       _finishUserGestureWhenSettled(route.animation);
     }
   }
 
-  /// 手势计数归零(替代框架 `_handleDragEnd` 尾部的同名逻辑)。
-  ///
-  /// **必须恰好调用一次**:漏调 → userGestureInProgress 恒 true →
-  /// popGestureEnabled 恒 false → 预测返回全局失效;重复调用 → 计数
-  /// 下溢成负 → 同样全灭。两个坑都踩过(见差异点 4/5)。
-  ///
-  /// 与框架同口径:监听退场动画的 status,任一变化即归零并摘监听
-  /// (框架用 controller,我们只有只读 animation,派发时机一致);
-  /// 若 pop 已同步走完(无动画),立即归零。
   void _finishUserGestureWhenSettled(Animation<double>? animation) {
     if (_gestureNavigator == null) return;
-
     if (animation == null || !animation.isAnimating) {
       _finishUserGesture();
       return;
@@ -326,28 +616,362 @@ class _PredictiveBackGestureDetectorState
     if (_settlingListener != null) return;
     late final AnimationStatusListener listener;
     listener = (AnimationStatus status) {
-      _finishUserGesture();
+      if (status == AnimationStatus.completed ||
+          status == AnimationStatus.dismissed) {
+        _finishUserGesture();
+      }
     };
     _settlingAnimation = animation;
     _settlingListener = listener;
     animation.addStatusListener(listener);
   }
 
-  void _finishUserGesture({bool deferred = false}) {
-    final navigator = _gestureNavigator;
-    if (navigator == null) return;
-    _gestureNavigator = null;
-    _phase = _PredictiveBackPhase.idle;
+  void _detachSettlingListener() {
     final listener = _settlingListener;
-    if (listener != null) _settlingAnimation?.removeStatusListener(listener);
+    if (listener != null) {
+      _settlingAnimation?.removeStatusListener(listener);
+    }
     _settlingAnimation = null;
     _settlingListener = null;
+  }
+
+  void _finishUserGesture({bool deferred = false}) {
+    final navigator = _gestureNavigator;
+    final hadVisual = _visualActive;
+    _detachSettlingListener();
+    _phase = _PredictiveBackPhase.idle;
+    _startTouchY = null;
+    _currentTouchY = null;
+    _visualActive = false;
+
+    if (hadVisual) {
+      void endVisual() {
+        PredictiveBackCoordinator.instance.endVisualRoute(
+          navigator,
+          widget.route,
+        );
+      }
+
+      if (deferred) {
+        scheduleMicrotask(endVisual);
+      } else {
+        endVisual();
+      }
+    }
+
+    if (navigator == null) {
+      if (!deferred) _markVisualDirty();
+      return;
+    }
+    _gestureNavigator = null;
 
     void stop() {
       if (navigator.mounted) navigator.didStopUserGesture();
     }
 
-    // dispose 可能发生在组件树清理期间，延迟通知其它路由重建。
+    if (deferred) {
+      scheduleMicrotask(stop);
+    } else {
+      stop();
+      _markVisualDirty();
+    }
+  }
+
+  void _markVisualDirty() {
+    if (widget.enableCardVisual && mounted) {
+      setState(() {});
+    }
+  }
+
+  void _syncRegistration() {
+    if (!PredictiveBackCoordinator.isSupportedPlatform || !widget.enabled) {
+      if (_registered) {
+        PredictiveBackCoordinator.instance.unregister(_participant);
+        _registered = false;
+      }
+      if (_isDragging) {
+        _phase = _PredictiveBackPhase.cancel;
+        _cancelAndSettle();
+      }
+      return;
+    }
+    if (!_registered) {
+      PredictiveBackCoordinator.instance.register(_participant);
+      _registered = true;
+    }
+  }
+
+  @override
+  void initState() {
+    super.initState();
+    _syncRegistration();
+  }
+
+  @override
+  void didUpdateWidget(_PredictiveBackGestureDetector oldWidget) {
+    super.didUpdateWidget(oldWidget);
+    if (oldWidget.enabled != widget.enabled) {
+      _syncRegistration();
+    }
+  }
+
+  @override
+  void didChangeDependencies() {
+    super.didChangeDependencies();
+    _syncRegistration();
+  }
+
+  @override
+  void dispose() {
+    if (_registered) {
+      PredictiveBackCoordinator.instance.unregister(_participant);
+      _registered = false;
+    }
+    _finishUserGesture(deferred: true);
+    super.dispose();
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final snapshot = widget.enableCardVisual
+        ? _PredictiveBackVisualSnapshot(
+            active: _visualActive,
+            phase: _phase,
+            swipeEdge: _swipeEdge,
+            startTouchY: _startTouchY,
+            currentTouchY: _currentTouchY,
+            commitStartAnimation: _commitStartAnimation,
+          )
+        : null;
+    return widget.builder(context, snapshot);
+  }
+}
+
+/// Android Material 3 原生弹框预测式返回容器（BottomSheet / Dialog / 菜单）。
+///
+/// 预演期由独立的 [_preview] 驱动原生微缩/压扁动画，**不修改 `route.controller`**，
+/// 因此背景暗幕与高斯模糊保持稳定、零闪烁零重算；松手 commit 时保持当前微缩姿态并
+/// 调用 `navigator.pop()` 走弹框自身原生退场，cancel 时弹性复原且支持中途重抓。
+class _NativeModalPredictiveBack extends StatefulWidget {
+  const _NativeModalPredictiveBack({
+    required this.route,
+    required this.style,
+    required this.child,
+    this.alignment,
+  });
+
+  final ModalRoute<dynamic> route;
+  final PredictiveBackModalStyle style;
+  final AlignmentGeometry? alignment;
+  final Widget child;
+
+  @override
+  State<_NativeModalPredictiveBack> createState() =>
+      _NativeModalPredictiveBackState();
+}
+
+class _NativeModalPredictiveBackState extends State<_NativeModalPredictiveBack>
+    with SingleTickerProviderStateMixin {
+  static const Curve _kCancelCurve = Curves.fastEaseInToSlowEaseOut;
+
+  // M3 BottomSheet 原生底边锚定微缩参数（参考 MDC MaterialBottomContainerBackHelper /
+  // Compose ModalBottomSheet）：底边钉死、水平与纵向比例接近，蓄力明显且文字不畸变。
+  static const double _kSheetScaleXDelta = 0.08; // 1.0 → 0.92
+  static const double _kSheetScaleYDelta = 0.07; // 1.0 → 0.93
+
+  // M3 Dialog 原生居中微缩 + 轻跟指参数。
+  static const double _kDialogScaleDelta = 0.10; // 1.0 → 0.90
+  static const double _kDialogMaxShiftX = 14.0;
+  static const double _kDialogMaxShiftY = 12.0;
+
+  late final AnimationController _preview = AnimationController(
+    vsync: this,
+    duration: const Duration(milliseconds: 220),
+  );
+
+  _PredictiveBackPhase _phase = _PredictiveBackPhase.idle;
+  SwipeEdge _swipeEdge = SwipeEdge.left;
+  double? _startTouchY;
+  double? _currentTouchY;
+  NavigatorState? _gestureNavigator;
+  Animation<double>? _exitAnimation;
+  AnimationStatusListener? _exitListener;
+  bool _registered = false;
+
+  late final PredictiveBackParticipant _participant = PredictiveBackParticipant(
+    priority: PredictiveBackPriority.route,
+    route: widget.route,
+    canResume: _canResume,
+    canClaim: _canClaim,
+    onStart: _handleStart,
+    onUpdate: _handleUpdate,
+    onCancel: _handleCancel,
+    onCommit: _handleCommit,
+    onForceCancel: _handleCancel,
+  );
+
+  bool get _isDragging =>
+      _phase == _PredictiveBackPhase.start ||
+      _phase == _PredictiveBackPhase.update;
+
+  bool _canResume(PredictiveBackEvent backEvent) {
+    if (backEvent.isButtonEvent) return false;
+    if (_isDragging) return widget.route.isCurrent;
+    if (_phase == _PredictiveBackPhase.cancel && _preview.isAnimating) {
+      return widget.route.isCurrent && widget.route.popGestureEnabled;
+    }
+    return false;
+  }
+
+  bool _canClaim(PredictiveBackEvent backEvent) {
+    if (backEvent.isButtonEvent) return false;
+    return widget.route.isCurrent && widget.route.popGestureEnabled;
+  }
+
+  bool _handleStart(PredictiveBackEvent backEvent) {
+    final route = widget.route;
+    if (_isDragging) {
+      if (!backEvent.isButtonEvent && route.isCurrent) {
+        _phase = _PredictiveBackPhase.start;
+        _swipeEdge = backEvent.swipeEdge;
+        _startTouchY ??= backEvent.touchOffset?.dy;
+        _currentTouchY = backEvent.touchOffset?.dy ?? _currentTouchY;
+        _preview.value = backEvent.progress.clamp(0.0, 1.0);
+        return true;
+      }
+      _handleCancel();
+      return false;
+    }
+
+    if (_phase == _PredictiveBackPhase.cancel &&
+        _preview.isAnimating &&
+        route.isCurrent &&
+        route.popGestureEnabled) {
+      final navigator = route.navigator;
+      if (navigator == null) return false;
+      _preview.stop();
+      _phase = _PredictiveBackPhase.start;
+      _swipeEdge = backEvent.swipeEdge;
+      _startTouchY = backEvent.touchOffset?.dy;
+      _currentTouchY = backEvent.touchOffset?.dy;
+      if (_gestureNavigator == null) {
+        _gestureNavigator = navigator;
+        navigator.didStartUserGesture();
+      }
+      if (backEvent.progress > 0) {
+        _preview.value = backEvent.progress.clamp(0.0, 1.0);
+      }
+      return true;
+    }
+
+    if (backEvent.isButtonEvent || !route.isCurrent || !route.popGestureEnabled) {
+      return false;
+    }
+    final navigator = route.navigator;
+    if (navigator == null) return false;
+
+    _phase = _PredictiveBackPhase.start;
+    _swipeEdge = backEvent.swipeEdge;
+    _startTouchY = backEvent.touchOffset?.dy;
+    _currentTouchY = backEvent.touchOffset?.dy;
+    _gestureNavigator = navigator;
+    navigator.didStartUserGesture();
+    _preview.value = backEvent.progress.clamp(0.0, 1.0);
+    return true;
+  }
+
+  void _handleUpdate(PredictiveBackEvent backEvent) {
+    if (!_isDragging) return;
+    _phase = _PredictiveBackPhase.update;
+    _swipeEdge = backEvent.swipeEdge;
+    _startTouchY ??= backEvent.touchOffset?.dy;
+    if (backEvent.touchOffset != null) {
+      _currentTouchY = backEvent.touchOffset!.dy;
+    }
+    _preview.value = backEvent.progress.clamp(0.0, 1.0);
+  }
+
+  void _handleCancel() {
+    if (!_isDragging) return;
+    _phase = _PredictiveBackPhase.cancel;
+    // cancel 后立即释放用户手势计数，允许用户在弹性回弹期间直接点击或滚动弹框内容。
+    _releaseUserGesture();
+    final distance = _preview.value;
+    if (distance <= 0.001) {
+      _preview.value = 0.0;
+      _phase = _PredictiveBackPhase.idle;
+      return;
+    }
+    _preview
+        .animateBack(
+          0.0,
+          duration: Duration(milliseconds: (120 + 100 * distance).round()),
+          curve: _kCancelCurve,
+        )
+        .then((_) {
+          if (mounted && _phase == _PredictiveBackPhase.cancel) {
+            _phase = _PredictiveBackPhase.idle;
+            _startTouchY = null;
+            _currentTouchY = null;
+          }
+        }, onError: (_) {});
+  }
+
+  void _handleCommit() {
+    if (!_isDragging) return;
+    _phase = _PredictiveBackPhase.commit;
+    final route = widget.route;
+    final navigator = _gestureNavigator;
+    if (navigator == null) return;
+    try {
+      // 保持当前微缩姿态，直接触发弹框自身的原生退场（下滑/淡出 + 模糊遮罩平滑退场）。
+      if (route.isCurrent) navigator.pop();
+    } finally {
+      if (route.isActive && route.animation?.isAnimating != true) {
+        _preview.value = 0.0;
+        _phase = _PredictiveBackPhase.idle;
+      }
+      _releaseUserGestureWhenExited(route.animation);
+    }
+  }
+
+  void _releaseUserGestureWhenExited(Animation<double>? animation) {
+    if (_gestureNavigator == null) return;
+    if (animation == null || !animation.isAnimating) {
+      _releaseUserGesture();
+      return;
+    }
+    if (_exitListener != null) return;
+    late final AnimationStatusListener listener;
+    listener = (AnimationStatus status) {
+      if (status == AnimationStatus.completed ||
+          status == AnimationStatus.dismissed) {
+        _releaseUserGesture();
+      }
+    };
+    _exitAnimation = animation;
+    _exitListener = listener;
+    animation.addStatusListener(listener);
+  }
+
+  void _detachExitListener() {
+    final listener = _exitListener;
+    if (listener != null) {
+      _exitAnimation?.removeStatusListener(listener);
+    }
+    _exitAnimation = null;
+    _exitListener = null;
+  }
+
+  void _releaseUserGesture({bool deferred = false}) {
+    _detachExitListener();
+    final navigator = _gestureNavigator;
+    if (navigator == null) return;
+    _gestureNavigator = null;
+    void stop() {
+      if (navigator.mounted) navigator.didStopUserGesture();
+    }
+
     if (deferred) {
       scheduleMicrotask(stop);
     } else {
@@ -355,60 +979,96 @@ class _PredictiveBackGestureDetectorState
     }
   }
 
-  /// 差异点 4:Activity 进后台(挂后台/锁屏)会打断进行中的手势,且系统
-  /// 不再补发 commit/cancel;不收尾则 userGestureInProgress 计数永不归零,
-  /// popGestureEnabled 恒 false,回前台后预测返回永久失效。
-  /// hidden/paused 先后各触发一次,靠 _gestureForceCancelled 防重入。
-  @override
-  void didChangeAppLifecycleState(AppLifecycleState state) {
-    super.didChangeAppLifecycleState(state);
-    if (state != AppLifecycleState.hidden &&
-        state != AppLifecycleState.paused) {
+  void _syncRegistration() {
+    if (!PredictiveBackCoordinator.isSupportedPlatform) {
+      if (_registered) {
+        PredictiveBackCoordinator.instance.unregister(_participant);
+        _registered = false;
+      }
       return;
     }
-    if (_gestureForceCancelled) return;
-    if (_phase != _PredictiveBackPhase.start &&
-        _phase != _PredictiveBackPhase.update) {
-      return;
+    if (!_registered) {
+      PredictiveBackCoordinator.instance.register(_participant);
+      _registered = true;
     }
-
-    _gestureForceCancelled = true;
-    _phase = _PredictiveBackPhase.cancel;
-    _cancelAndSettle();
   }
-
-  // End WidgetsBindingObserver.
 
   @override
   void initState() {
     super.initState();
-    WidgetsBinding.instance.addObserver(this);
+    _syncRegistration();
+  }
+
+  @override
+  void didChangeDependencies() {
+    super.didChangeDependencies();
+    _syncRegistration();
   }
 
   @override
   void dispose() {
-    WidgetsBinding.instance.removeObserver(this);
-    _finishUserGesture(deferred: true);
+    if (_registered) {
+      PredictiveBackCoordinator.instance.unregister(_participant);
+      _registered = false;
+    }
+    _releaseUserGesture(deferred: true);
+    _preview.dispose();
     super.dispose();
   }
 
   @override
-  Widget build(BuildContext context) => widget.builder(context);
+  Widget build(BuildContext context) {
+    return AnimatedBuilder(
+      animation: _preview,
+      child: widget.child,
+      builder: (context, child) {
+        final raw = _preview.value.clamp(0.0, 1.0);
+        final eased = raw == 0.0 ? 0.0 : Curves.easeOutCubic.transform(raw);
+
+        if (widget.style == PredictiveBackModalStyle.bottomSheet) {
+          final sx = 1.0 - _kSheetScaleXDelta * eased;
+          final sy = 1.0 - _kSheetScaleYDelta * eased;
+          return Transform(
+            alignment: widget.alignment ?? Alignment.bottomCenter,
+            transform: Matrix4.diagonal3Values(sx, sy, 1.0),
+            child: child,
+          );
+        }
+
+        // dialog / menu：居中（或按触发锚点原地）微缩 + 顺指微移 + 轻上下跟手。
+        final scale = 1.0 - _kDialogScaleDelta * eased;
+        final dir = _swipeEdge == SwipeEdge.right ? -1.0 : 1.0;
+        final dx = dir * _kDialogMaxShiftX * eased;
+        final screenHeight = MediaQuery.sizeOf(context).height;
+        final rawY = (_currentTouchY != null && _startTouchY != null)
+            ? _currentTouchY! - _startTouchY!
+            : 0.0;
+        final dy = (rawY != 0.0 && screenHeight > 0 && eased > 0.0)
+            ? Curves.easeOut.transform(
+                  clampDouble(rawY.abs() / screenHeight, 0.0, 1.0),
+                ) *
+                rawY.sign *
+                _kDialogMaxShiftY *
+                eased
+            : 0.0;
+
+        return Transform.translate(
+          offset: Offset(dx, dy),
+          child: Transform.scale(
+            scale: scale,
+            alignment: widget.alignment ?? Alignment.center,
+            child: child,
+          ),
+        );
+      },
+    );
+  }
 }
 
-// —— 以下为本仓库追加,上游无对应物(差异点 6)——
-
-/// 给 [PageRouteBuilder] 自定义转场补挂 Android 预测返回手势。
+/// 给 [PageRouteBuilder] 自定义转场补挂 Android 预测式返回手势。
 ///
-/// PageRouteBuilder 不走全局 PageTransitionsTheme,其转场树里没有
-/// 手势探测器,系统预测返回手势无人认领 → 只能整 app 缩走。本函数在
-/// 自定义转场外围补挂探测器:手势进度驱动路由动画,而视觉始终由
-/// [transitionBuilder] 决定(方案 A 的单一分支原则 —— 同一路由在任何
-/// 返回路径下动画一致)。
-///
-/// 认领手势还是 Hero 跟手飞行的前提:HeroController 只为 user gesture
-/// 转场启动带 transitionOnUserGestures 的 Hero 飞行,不认领则 Hero 完全
-/// 不飞(查看器/搜索胶囊依赖此)。
+/// 仅驱动路由动画进度，视觉完全由 [transitionBuilder] 决定（Hero 飞行与自定义淡入保持一致）。
+/// 非 Android 平台不挂探测器，零额外开销。
 Widget buildPredictiveBackPageTransitions(
   BuildContext context,
   Animation<double> animation,
@@ -422,47 +1082,55 @@ Widget buildPredictiveBackPageTransitions(
   )
   transitionBuilder,
 }) {
-  // 差异点 8:闸门放宽到 ModalRoute(原为 PageRoute)。仍需这道检查 ——
-  // 从弹窗以外的非 ModalRoute 上下文调用时静默降级,不挂探测器。
   final route = ModalRoute.of(context);
   if (route == null) {
     return transitionBuilder(context, animation, secondaryAnimation, child);
   }
 
+  Widget buildContent(BuildContext ctx) => transitionBuilder(
+    ctx,
+    animation,
+    secondaryAnimation,
+    RouteContentInteraction(route: route, child: child),
+  );
+
   return RouteInputGate(
     route: route,
-    child: _PredictiveBackGestureDetector(
-      route: route,
-      builder: (BuildContext context) => transitionBuilder(
-        context,
-        animation,
-        secondaryAnimation,
-        RouteContentInteraction(route: route, child: child),
-      ),
-    ),
+    child: PredictiveBackCoordinator.isSupportedPlatform
+        ? _PredictiveBackGestureDetector(
+            route: route,
+            builder: (ctx, _) => buildContent(ctx),
+          )
+        : Builder(builder: buildContent),
   );
 }
 
-/// 给底部弹框一类 [ModalRoute] 补挂 Android 预测返回手势(差异点 8)。
+/// 给底部弹框、对话框、弹出菜单、自定义 [PageRouteBuilder] 等 [ModalRoute]
+/// 补挂 Android 预测返回手势。
 ///
-/// 与 [buildPredictiveBackPageTransitions] 的区别:调用方**已持有 route
-/// 对象**(在 route 自己的 buildTransitions 里),不必从 context 反查。
+/// 通过 [style] 区分：
+/// - [PredictiveBackModalStyle.bottomSheet]：M3 贴底锚定微缩蓄力；
+/// - [PredictiveBackModalStyle.dialog]：M3 居中微缩 + 轻跟指；
+/// - [PredictiveBackModalStyle.routeAnimation]：直驱路由动画（Hero/自定义页）。
 ///
-/// **本函数不包任何视觉 widget** —— 只认领手势、把进度喂给路由动画。
-/// 底部弹框的位移本来就绑 `route.animation`(`_ModalBottomSheetState` 里
-/// `_sheetAnimation.parent = widget.route.animation`),而官方的手指下拉
-/// 关闭就是改同一个 controller 的 value。于是手势进度天然驱动 sheet 跟手
-/// 下滑,**与手指下拉关闭是同一套动画**,零新增动画代码。这也满足方案 A
-/// 的单一分支原则:同一个 sheet 在任何关闭路径下动画一致。
-///
-/// 只在 Android 生效;其它平台原样返回 [child],零行为变化。
+/// 只在 Android 生效；其它平台原样返回 [child]。
 Widget wrapPredictiveBackForModalRoute({
   required ModalRoute<dynamic> route,
   required Widget child,
+  PredictiveBackModalStyle style = PredictiveBackModalStyle.routeAnimation,
+  AlignmentGeometry? alignment,
 }) {
-  if (defaultTargetPlatform != TargetPlatform.android) return child;
-  return _PredictiveBackGestureDetector(
+  if (!PredictiveBackCoordinator.isSupportedPlatform) return child;
+  if (style == PredictiveBackModalStyle.routeAnimation) {
+    return _PredictiveBackGestureDetector(
+      route: route,
+      builder: (BuildContext context, _) => child,
+    );
+  }
+  return _NativeModalPredictiveBack(
     route: route,
-    builder: (BuildContext context) => child,
+    style: style,
+    alignment: alignment,
+    child: child,
   );
 }

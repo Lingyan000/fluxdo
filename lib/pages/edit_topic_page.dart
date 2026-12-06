@@ -84,6 +84,10 @@ class _EditTopicPageState extends ConsumerState<EditTopicPage> {
 
   final _titleController = TextEditingController();
   final _contentController = TextEditingController();
+  late final Listenable _popScopeListenable = Listenable.merge([
+    _titleController,
+    _contentController,
+  ]);
   final _contentFocusNode = FocusNode();
   final _editorKey = GlobalKey<MarkdownEditorState>();
   final _richKey = GlobalKey<RichComposerEditorState>();
@@ -583,8 +587,18 @@ class _EditTopicPageState extends ConsumerState<EditTopicPage> {
       canTagTopics,
       tagsAsync,
     );
-    final page = PopScope(
-      canPop: _allowClose && !_showEmojiPanel,
+    final richActive =
+        _canEditContent &&
+        ref.watch(preferencesProvider).useRichComposer &&
+        !_richFallback &&
+        !_showPreview;
+    final page = ReactivePopScope<dynamic>(
+      listenable: _popScopeListenable,
+      // 非富文本且无未保存改动时同步放行，支持 Android 预测式返回；
+      // 标题/正文一有变化同帧同步翻回 false，杜绝未保存修改丢失。
+      canPop: () =>
+          (_allowClose || (!richActive && !_hasUnsavedChanges)) &&
+          !_showEmojiPanel,
       onPopInvokedWithResult: (bool didPop, dynamic result) async {
         if (didPop) return;
         if (!_showEmojiPanel) {

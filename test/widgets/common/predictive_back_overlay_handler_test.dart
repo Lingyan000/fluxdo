@@ -3,7 +3,7 @@
 /// 手势中途进后台代打 cancel。
 library;
 
-import 'package:flutter/services.dart' show PredictiveBackEvent;
+import 'package:flutter/services.dart' show MethodCall, PredictiveBackEvent, StandardMethodCodec;
 import 'package:flutter/widgets.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:fluxdo/widgets/common/predictive_back_overlay_handler.dart';
@@ -90,5 +90,72 @@ void main() {
     expect(h.handler.handleStartBackGesture(_gesture(0)), isTrue);
     h.handler.didChangeAppLifecycleState(AppLifecycleState.paused);
     expect(h.cancels, 1);
+  });
+
+  testWidgets('活跃期内重发 start 延续手势不重复 onStart；dispose 自动 cancel 复位', (
+    tester,
+  ) async {
+    final h = _Harness();
+    expect(h.handler.handleStartBackGesture(_gesture(0.1)), isTrue);
+    expect(h.starts, 1);
+    expect(h.lastProgress, 0.1);
+
+    // 重发 start 且即使此时 isEnabled 翻为 false，仍延续当前会话不重置起点
+    h.enabled = false;
+    expect(h.handler.handleStartBackGesture(_gesture(0.45)), isTrue);
+    expect(h.starts, 1);
+    expect(h.lastProgress, 0.45);
+
+    // 活跃期 dispose 必须代打 onCancel 复位浮层
+    h.dispose();
+    expect(h.cancels, 1);
+  });
+
+  testWidgets('多浮层通过全局仲裁器按 order 短路，仅认领最高层', (tester) async {
+    Future<void> send(String method, [Map<String, Object?>? args]) => tester
+        .binding
+        .defaultBinaryMessenger
+        .handlePlatformMessage(
+          'flutter/backgesture',
+          const StandardMethodCodec().encodeMethodCall(MethodCall(method, args)),
+          (_) {},
+        );
+
+    var lowStarts = 0;
+    var highStarts = 0;
+    var lowCommits = 0;
+    var highCommits = 0;
+
+    final low = PredictiveBackOverlayHandler(
+      order: 10,
+      isEnabled: () => true,
+      onStart: () => lowStarts++,
+      onUpdate: (_) {},
+      onCancel: () {},
+      onCommit: () => lowCommits++,
+    )..attach();
+    final high = PredictiveBackOverlayHandler(
+      order: 20,
+      isEnabled: () => true,
+      onStart: () => highStarts++,
+      onUpdate: (_) {},
+      onCancel: () {},
+      onCommit: () => highCommits++,
+    )..attach();
+    addTearDown(() {
+      high.dispose();
+      low.dispose();
+    });
+
+    await send('startBackGesture', {
+      'touchOffset': <double>[10, 300],
+      'progress': 0.0,
+      'swipeEdge': 0,
+    });
+    await send('commitBackGesture');
+    expect(highStarts, 1);
+    expect(highCommits, 1);
+    expect(lowStarts, 0);
+    expect(lowCommits, 0);
   });
 }

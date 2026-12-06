@@ -1349,18 +1349,10 @@ class _TopicsPageState extends ConsumerState<TopicsPage>
         reverseTransitionDuration: const Duration(milliseconds: 280),
         pageBuilder: (_, _, _) =>
             SearchPage(initialFilter: filter, heroCapsule: true),
-        transitionsBuilder: (context, animation, secondaryAnimation, child) =>
-            buildPredictiveBackPageTransitions(
-              context,
-              animation,
-              secondaryAnimation,
-              child,
-              // 搜索胶囊靠 Hero 一镜到底,滑出会毁掉 morph,故用 fade;
-              // 认领手势是 Hero 跟手飞行的前提(两端已置
-              // transitionOnUserGestures)。手势期与按钮返回同一 fade。
-              transitionBuilder: (_, animation, _, child) =>
-                  FadeTransition(opacity: animation, child: child),
-            ),
+        // 搜索胶囊靠 Hero 一镜到底，InteractionPageRouteBuilder 默认已挂预测返回探测器，
+        // 手势期与按钮返回共用同一 fade 驱动 Hero 跟手飞行。
+        transitionsBuilder: (_, animation, _, child) =>
+            FadeTransition(opacity: animation, child: child),
       ),
     );
   }

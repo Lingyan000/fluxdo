@@ -19,7 +19,6 @@ import '../../utils/blocked_user_filter.dart';
 import '../common/error_view.dart';
 import '../common/predictive_back_overlay_handler.dart';
 import '../layout/master_detail_layout.dart';
-import '../topic/category_drawer.dart' show CategoryDrawerHost;
 import 'notification_item.dart';
 import 'notification_list_skeleton.dart';
 
@@ -140,12 +139,11 @@ class _SidebarNotificationPanelState
       reverseCurve: Curves.easeInCubic,
     );
     _predictiveBackHandler = PredictiveBackOverlayHandler(
-      // 分类抽屉在 Stack 里盖在本面板之上,两者同开时手势归抽屉,
-      // 这里让位(见 PredictiveBackOverlayHandler 的互斥说明)。
+      // 低于分类抽屉（order: 20），同开时由仲裁器自动让抽屉认领。
+      order: 10,
       isEnabled: () =>
           (ModalRoute.of(context)?.isCurrent ?? false) &&
-          NotificationQuickPanel.isVisible &&
-          !CategoryDrawerHost.isOpen,
+          NotificationQuickPanel.isVisible,
       onStart: _onPredictiveBackStart,
       onUpdate: _onPredictiveBackUpdate,
       onCancel: _onPredictiveBackCancel,

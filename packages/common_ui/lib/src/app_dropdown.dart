@@ -5,6 +5,7 @@ import 'package:flutter/physics.dart';
 import 'package:flutter/services.dart';
 import 'package:material_ui/material_ui.dart';
 
+import 'predictive_back_cupertino_transitions.dart';
 import 'route_interaction.dart';
 import 'ui_emphasis.dart';
 import 'ui_shapes.dart';
@@ -631,6 +632,33 @@ class _AppDropdownRoute<T> extends PopupRoute<_DropdownResult<T>>
   static final _openCurve = _CriticalSpringCurve(stiffness: 620, periodSec: .24);
   static const _fadeIn = Interval(0.0, 0.35, curve: Curves.easeOut);
   static const _closeCurve = Curves.easeOutCubic;
+
+  @override
+  Widget buildTransitions(
+    BuildContext context,
+    Animation<double> animation,
+    Animation<double> secondaryAnimation,
+    Widget child,
+  ) {
+    final size = MediaQuery.sizeOf(context);
+    final alignment = size.width > 0 && size.height > 0
+        ? Alignment(
+            ((triggerRect.center.dx / size.width) * 2 - 1).clamp(-1.0, 1.0),
+            ((triggerRect.center.dy / size.height) * 2 - 1).clamp(-1.0, 1.0),
+          )
+        : Alignment.center;
+    return wrapPredictiveBackForModalRoute(
+      route: this,
+      style: PredictiveBackModalStyle.dialog,
+      alignment: alignment,
+      child: super.buildTransitions(
+        context,
+        animation,
+        secondaryAnimation,
+        child,
+      ),
+    );
+  }
 
   @override
   Widget buildModalBarrier() {

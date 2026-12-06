@@ -100,6 +100,7 @@ class ControlledCategoryDrawerState extends State<ControlledCategoryDrawer>
   void initState() {
     super.initState();
     _predictiveBackHandler = PredictiveBackOverlayHandler(
+      order: 20,
       isEnabled: () => (ModalRoute.of(context)?.isCurrent ?? false) && isOpen,
       onStart: _onPredictiveBackStart,
       onUpdate: _onPredictiveBackUpdate,

@@ -53,6 +53,9 @@ class InteractionModalBottomSheetRoute<T> extends ModalBottomSheetRoute<T>
   });
 
   @override
+  bool get popGestureEnabled => isDismissible && super.popGestureEnabled;
+
+  @override
   Widget buildTransitions(
     BuildContext context,
     Animation<double> animation,
@@ -60,6 +63,7 @@ class InteractionModalBottomSheetRoute<T> extends ModalBottomSheetRoute<T>
     Widget child,
   ) => wrapPredictiveBackForModalRoute(
     route: this,
+    style: PredictiveBackModalStyle.bottomSheet,
     child: super.buildTransitions(
       context,
       animation,

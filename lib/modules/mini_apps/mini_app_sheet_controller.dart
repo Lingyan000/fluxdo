@@ -157,6 +157,20 @@ class MiniAppSheetController extends ChangeNotifier {
     return next < 0 ? next : 0;
   }
 
+  /// 按归一化进度 [progress]（0=全开，1=完全收起）直接同步位移，供预测式返回驱动。
+  void setCloseProgress(double progress) {
+    _motion++;
+    _animation.stop();
+    _holding = false;
+    _directDrag = true;
+    _feedbackVisible = false;
+    _animation.value = (extent * (1.0 - progress.clamp(0.0, 1.0))).clamp(
+      0,
+      extent,
+    );
+    notifyListeners();
+  }
+
   void endCloseDrag(double velocity) {
     final travel = offset - _dragOrigin;
     // 已进入广场后按本次意图吸附，短距离反向滑动也能撤销前一次开关。

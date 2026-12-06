@@ -264,6 +264,62 @@ void main() {
   });
 
   testWidgets(
+    'Android 全面屏手势区左缘起手让位给系统预测返回，避开边缘仍可全屏右滑',
+    (tester) async {
+      final navigator = GlobalKey<NavigatorState>();
+      await tester.pumpWidget(
+        MediaQuery(
+          data: const MediaQueryData(
+            size: Size(800, 600),
+            systemGestureInsets: EdgeInsets.only(left: 32, right: 32),
+          ),
+          child: MaterialApp(
+            navigatorKey: navigator,
+            theme: ThemeData(
+              platform: TargetPlatform.android,
+              pageTransitionsTheme: const PageTransitionsTheme(
+                builders: {
+                  TargetPlatform.android: FullscreenSwipeBackTransitionsBuilder(
+                    PredictiveBackCupertinoPageTransitionsBuilder(),
+                  ),
+                },
+              ),
+            ),
+            home: const Scaffold(body: Text('home')),
+          ),
+        ),
+      );
+      final route = MaterialPageRoute<void>(
+        builder: (_) => const Scaffold(body: SizedBox.expand(child: Text('detail'))),
+      );
+      navigator.currentState!.push(route);
+      await tester.pumpAndSettle();
+
+      // 在系统左缘手势区（dx = 12 < 32）起手右滑：全屏侧滑不得抢跑
+      final edgeDrag = await tester.startGesture(const Offset(12, 300));
+      await edgeDrag.moveBy(const Offset(30, 0));
+      await edgeDrag.moveBy(const Offset(180, 0));
+      await tester.pump();
+      expect(route.animation!.value, 1.0);
+      expect(navigator.currentState!.userGestureInProgress, isFalse);
+      await edgeDrag.up();
+      await tester.pumpAndSettle();
+
+      // 在边缘区之外（dx = 100 >= 32）起手右滑：全屏侧滑正常生效
+      final bodyDrag = await tester.startGesture(const Offset(100, 300));
+      await bodyDrag.moveBy(const Offset(30, 0));
+      await bodyDrag.moveBy(const Offset(200, 0));
+      await tester.pump();
+      expect(route.animation!.value, lessThan(0.9));
+      expect(navigator.currentState!.userGestureInProgress, isTrue);
+      await bodyDrag.cancel();
+      await tester.pumpAndSettle();
+      expect(navigator.currentState!.userGestureInProgress, isFalse);
+    },
+    variant: const TargetPlatformVariant({TargetPlatform.android}),
+  );
+
+  testWidgets(
     'Android 小触摸阈值下，短距离右移与 2~2.5 倍斜滑不触发全屏返回，明确右滑仍可返回',
     (tester) async {
       tester.view.devicePixelRatio = 1;

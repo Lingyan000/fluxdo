@@ -5,7 +5,12 @@ import 'dart:io';
 import '../modules/mini_apps/mini_app_engine.dart';
 
 import 'package:collection/collection.dart';
-import 'package:common_ui/common_ui.dart' show GlassEffectLevel;
+import 'package:common_ui/common_ui.dart'
+    show
+        GlassEffectLevel,
+        PageTransitionStyle,
+        PredictiveBackCoordinator,
+        PredictiveBackMode;
 import 'package:flutter/services.dart';
 // ignore: depend_on_referenced_packages
 import 'package:flutter_riverpod/legacy.dart';
@@ -192,6 +197,12 @@ class AppPreferences {
   /// 全屏侧滑返回(页面任意位置右滑,默认仅屏幕左缘)
   final bool fullscreenSwipeBack;
 
+  /// 页面转场动画风格
+  final PageTransitionStyle pageTransitionStyle;
+
+  /// Android 预测式返回模式（原生卡片 / 跟随当前转场 / 关闭）
+  final PredictiveBackMode predictiveBackMode;
+
   /// Android 首页单次返回直接退出；关闭时需在 2 秒内返回两次
   final bool exitOnSingleBack;
 
@@ -372,6 +383,8 @@ class AppPreferences {
     required this.renderGlesBackend,
     required this.portraitLock,
     required this.fullscreenSwipeBack,
+    this.pageTransitionStyle = PageTransitionStyle.slideParallax,
+    this.predictiveBackMode = PredictiveBackMode.nativeCard,
     required this.exitOnSingleBack,
     required this.hideBarOnScroll,
     required this.clearCacheOnExit,
@@ -445,6 +458,8 @@ class AppPreferences {
     bool? renderGlesBackend,
     bool? portraitLock,
     bool? fullscreenSwipeBack,
+    PageTransitionStyle? pageTransitionStyle,
+    PredictiveBackMode? predictiveBackMode,
     bool? exitOnSingleBack,
     bool? hideBarOnScroll,
     bool? clearCacheOnExit,
@@ -519,6 +534,8 @@ class AppPreferences {
       renderGlesBackend: renderGlesBackend ?? this.renderGlesBackend,
       portraitLock: portraitLock ?? this.portraitLock,
       fullscreenSwipeBack: fullscreenSwipeBack ?? this.fullscreenSwipeBack,
+      pageTransitionStyle: pageTransitionStyle ?? this.pageTransitionStyle,
+      predictiveBackMode: predictiveBackMode ?? this.predictiveBackMode,
       exitOnSingleBack: exitOnSingleBack ?? this.exitOnSingleBack,
       hideBarOnScroll: hideBarOnScroll ?? this.hideBarOnScroll,
       clearCacheOnExit: clearCacheOnExit ?? this.clearCacheOnExit,
@@ -624,6 +641,8 @@ class PreferencesNotifier extends StateNotifier<AppPreferences> {
   static const String _renderGlesBackendKey = 'renderer_gles';
   static const String _portraitLockKey = 'pref_portrait_lock';
   static const String _fullscreenSwipeBackKey = 'pref_fullscreen_swipe_back';
+  static const String _pageTransitionStyleKey = 'pref_page_transition_style';
+  static const String _predictiveBackModeKey = 'pref_predictive_back_mode';
   static const String _exitOnSingleBackKey = 'pref_exit_on_single_back';
   static const String _hideBarOnScrollKey = 'pref_hide_bar_on_scroll';
   static const String _clearCacheOnExitKey = 'pref_clear_cache_on_exit';
@@ -722,6 +741,12 @@ class PreferencesNotifier extends StateNotifier<AppPreferences> {
           renderGlesBackend: _prefs.getBool(_renderGlesBackendKey) ?? false,
           portraitLock: _prefs.getBool(_portraitLockKey) ?? false,
           fullscreenSwipeBack: _prefs.getBool(_fullscreenSwipeBackKey) ?? false,
+          pageTransitionStyle: PageTransitionStyle.fromStorage(
+            _prefs.getString(_pageTransitionStyleKey),
+          ),
+          predictiveBackMode: PredictiveBackMode.fromStorage(
+            _prefs.getString(_predictiveBackModeKey),
+          ),
           exitOnSingleBack: _prefs.getBool(_exitOnSingleBackKey) ?? false,
           hideBarOnScroll: _prefs.getBool(_hideBarOnScrollKey) ?? true,
           clearCacheOnExit: _prefs.getBool(_clearCacheOnExitKey) ?? false,
@@ -828,6 +853,8 @@ class PreferencesNotifier extends StateNotifier<AppPreferences> {
       _prefs.setString(_translationEngineKey, state.translationEngine.name);
     }
     isPortraitLocked = state.portraitLock;
+    PredictiveBackCoordinator.instance.enabled =
+        state.predictiveBackMode.isEnabled;
     TopicCardStyleScope.current = state.topicCardStyle;
     EmojiHandler.setPreference(state.emojiStyle);
     CfChallengeService().autoVerifyEnabled = state.autoCfChallenge;
@@ -982,6 +1009,19 @@ class PreferencesNotifier extends StateNotifier<AppPreferences> {
   Future<void> setFullscreenSwipeBack(bool enabled) async {
     state = state.copyWith(fullscreenSwipeBack: enabled);
     await _prefs.setBool(_fullscreenSwipeBackKey, enabled);
+  }
+
+  Future<void> setPageTransitionStyle(PageTransitionStyle style) async {
+    if (state.pageTransitionStyle == style) return;
+    state = state.copyWith(pageTransitionStyle: style);
+    await _prefs.setString(_pageTransitionStyleKey, style.name);
+  }
+
+  Future<void> setPredictiveBackMode(PredictiveBackMode mode) async {
+    if (state.predictiveBackMode == mode) return;
+    state = state.copyWith(predictiveBackMode: mode);
+    PredictiveBackCoordinator.instance.enabled = mode.isEnabled;
+    await _prefs.setString(_predictiveBackModeKey, mode.name);
   }
 
   Future<void> setExitOnSingleBack(bool enabled) async {

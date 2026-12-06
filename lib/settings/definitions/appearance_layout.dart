@@ -7,6 +7,9 @@ enum AppearanceSection {
   fonts({'fontBody', 'fontMono', 'fontSource'}),
   background({
     'customBackground',
+    'pageTransition',
+    'predictiveBackMode',
+    'fullscreenSwipeBack',
     'm3eStyle',
     'glassEnabled',
     'glassEffectLevel',
@@ -195,9 +198,16 @@ List<SettingsGroup> buildAppearanceGroups(BuildContext context) {
         entry(
           AppearanceSection.background,
           Symbols.wallpaper_rounded,
-          subtitle: (ref) => ref.watch(themeProvider).isTransparentActive
-              ? l10n.appearance_styleTransparent
-              : l10n.appearance_bgNone,
+          subtitle: (ref) {
+            final bg = ref.watch(themeProvider).isTransparentActive
+                ? l10n.appearance_styleTransparent
+                : l10n.appearance_bgNone;
+            final transition = _pageTransitionLabel(
+              l10n,
+              ref.watch(preferencesProvider).pageTransitionStyle,
+            );
+            return '$bg · $transition';
+          },
         ),
         entry(
           AppearanceSection.interface,

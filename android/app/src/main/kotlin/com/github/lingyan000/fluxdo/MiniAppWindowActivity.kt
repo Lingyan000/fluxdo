@@ -184,6 +184,13 @@ class MiniAppWindowActivity : FlutterActivity() {
         id?.let(MiniAppWindows::changed)
         super.onPause()
     }
+    override fun onStop() {
+        try {
+            flutterEngine?.backGestureChannel?.cancelBackGesture()
+        } catch (_: Throwable) {
+        }
+        super.onStop()
+    }
     override fun cleanUpFlutterEngine(engine: FlutterEngine) {
         bridge?.setMethodCallHandler(null)
         webViewSurfaceChannel?.dispose()

@@ -274,19 +274,11 @@ class ImageViewerPage extends ConsumerStatefulWidget {
           ),
         );
       },
-      transitionsBuilder: (context, animation, secondaryAnimation, child) =>
-          buildPredictiveBackPageTransitions(
-            context,
-            animation,
-            secondaryAnimation,
-            child,
-            // 透明路由用 fade（无 Hero 入口叠加轻盈微缩放）；手势期同样由手势进度驱动。
-            transitionBuilder: (_, animation, _, child) => _RouteFade(
-              animation: animation,
-              enableScale: !hasRouteHero,
-              child: child,
-            ),
-          ),
+      transitionsBuilder: (_, animation, _, child) => _RouteFade(
+        animation: animation,
+        enableScale: !hasRouteHero,
+        child: child,
+      ),
     );
     final markdown = await Navigator.push<String>(context, route);
     await route.completed;
@@ -327,18 +319,11 @@ class ImageViewerPage extends ConsumerStatefulWidget {
         pageBuilder: (context, animation, secondaryAnimation) {
           return page;
         },
-        transitionsBuilder: (context, animation, secondaryAnimation, child) =>
-            buildPredictiveBackPageTransitions(
-              context,
-              animation,
-              secondaryAnimation,
-              child,
-              transitionBuilder: (_, animation, _, child) => _RouteFade(
-                animation: animation,
-                enableScale: true,
-                child: child,
-              ),
-            ),
+        transitionsBuilder: (_, animation, _, child) => _RouteFade(
+          animation: animation,
+          enableScale: true,
+          child: child,
+        ),
       );
     if (closeWhen != null) {
       unawaited(closeWhen.then((_) {

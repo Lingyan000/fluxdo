@@ -1,13 +1,106 @@
-import 'package:flutter/foundation.dart' show defaultTargetPlatform, kIsWeb;
+import 'package:common_ui/common_ui.dart' show PredictiveBackPriority;
 import 'package:material_ui/material_ui.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 
 import '../../providers/selected_topic_provider.dart';
 import '../common/predictive_back_overlay_handler.dart';
-import '../notification/notification_quick_panel.dart';
-import '../topic/category_drawer.dart';
 import 'master_detail_layout.dart';
 import 'pane_filmstrip.dart';
+
+/// 投影子树内存在更高优先级交互拦截（如楼内搜索、快捷回复展开）时，
+/// 通过本组件声明阻断，避免外层 [PaneProjectionBackScope] 越级抢占手势把整页退栈。
+class PaneProjectionBackBlocker extends StatefulWidget {
+  const PaneProjectionBackBlocker({
+    super.key,
+    required this.blocking,
+    required this.child,
+  });
+
+  final bool blocking;
+  final Widget child;
+
+  @override
+  State<PaneProjectionBackBlocker> createState() =>
+      _PaneProjectionBackBlockerState();
+}
+
+class _PaneProjectionBackBlockerState extends State<PaneProjectionBackBlocker> {
+  _PaneProjectionBlockerHost? _host;
+  bool _applied = false;
+
+  @override
+  void didChangeDependencies() {
+    super.didChangeDependencies();
+    final nextHost = _PaneProjectionBlockerScope.maybeOf(context);
+    if (!identical(nextHost, _host)) {
+      if (_applied) {
+        _host?.removeBlocker();
+        _applied = false;
+      }
+      _host = nextHost;
+    }
+    _sync();
+  }
+
+  @override
+  void didUpdateWidget(PaneProjectionBackBlocker oldWidget) {
+    super.didUpdateWidget(oldWidget);
+    if (oldWidget.blocking != widget.blocking) {
+      _sync();
+    }
+  }
+
+  void _sync() {
+    if (_applied == widget.blocking) return;
+    if (widget.blocking) {
+      _host?.addBlocker();
+    } else {
+      _host?.removeBlocker();
+    }
+    _applied = widget.blocking;
+  }
+
+  @override
+  void dispose() {
+    if (_applied) {
+      _host?.removeBlocker();
+      _applied = false;
+    }
+    super.dispose();
+  }
+
+  @override
+  Widget build(BuildContext context) => widget.child;
+}
+
+class _PaneProjectionBlockerHost {
+  int _count = 0;
+
+  bool get isBlocked => _count > 0;
+
+  void addBlocker() => _count++;
+
+  void removeBlocker() {
+    if (_count > 0) _count--;
+  }
+}
+
+class _PaneProjectionBlockerScope extends InheritedWidget {
+  const _PaneProjectionBlockerScope({
+    required this.host,
+    required super.child,
+  });
+
+  final _PaneProjectionBlockerHost host;
+
+  static _PaneProjectionBlockerHost? maybeOf(BuildContext context) => context
+      .dependOnInheritedWidgetOfExactType<_PaneProjectionBlockerScope>()
+      ?.host;
+
+  @override
+  bool updateShouldNotify(_PaneProjectionBlockerScope oldWidget) =>
+      !identical(oldWidget.host, host);
+}
 
 /// 平行视界宿主的「窄屏投影态返回链」标准件。
 ///
@@ -16,8 +109,9 @@ import 'pane_filmstrip.dart';
 ///
 /// 1. **系统返回**(Android 返回键/手势 commit、桌面窗口返回):PopScope
 ///    拦截,`isStacked ? pop() : clear()`——与宽屏 onBack 同一语义。
-/// 2. **Android 预测返回跟手**:认领手势,进度写入
-///    [PaneProjectionBack.progress],正在投影的布局平移露出 master;
+/// 2. **Android 预测返回跟手**:以 [PredictiveBackPriority.paneProjection]
+///    注册到全局仲裁器，天然低于所有浮层与顶层路由，且尊重 LocalHistory 与
+///    子树 [PaneProjectionBackBlocker]；进度写入 [PaneProjectionBack.progress]，
 ///    cancel 弹回,commit 立即退栈、退出格继续滑出。
 /// 3. **与 main 层协调**:通过 [hasActiveProjection] 向根 PopScope 报告
 ///    "当前有投影在消费返回",避免双击退出的 toast 抢跑。
@@ -64,10 +158,12 @@ class _PaneProjectionBackScopeState
   // AnimationController 构造要向上查 TickerMode,unmount 期间祖先查找
   // 直接抛 "Looking up a deactivated widget's ancestor is unsafe"。
   late final AnimationController _settle;
-  PredictiveBackOverlayHandler? _predictiveBack;
+  late final PredictiveBackOverlayHandler _predictiveBack;
+  final _blockerHost = _PaneProjectionBlockerHost();
   bool _desiredReport = false;
   bool _appliedReport = false;
   bool _reportSyncScheduled = false;
+  bool _ownsProgress = false;
   int _motionGeneration = 0;
 
   @override
@@ -77,25 +173,23 @@ class _PaneProjectionBackScopeState
       vsync: this,
       duration: const Duration(milliseconds: 180),
     );
-    // 预测返回是 Android 专属管线,其他平台不挂 observer。
-    if (!kIsWeb && defaultTargetPlatform == TargetPlatform.android) {
-      _predictiveBack = PredictiveBackOverlayHandler(
-        // 互斥:z 序更高的浮层(分类抽屉/通知面板)开着时让位,
-        // 被其他路由盖住时让位(路由自己的预测返回接管)。
-        isEnabled: () =>
-            _projectionOpen &&
-            (ModalRoute.of(context)?.isCurrent ?? false) &&
-            !CategoryDrawerHost.isOpen &&
-            !NotificationQuickPanel.isVisible,
-        onStart: _stopMotion,
-        onUpdate: (progress) {
-          _stopMotion();
-          PaneProjectionBack.progress.value = progress;
-        },
-        onCancel: () => _animateProgressTo(0),
-        onCommit: _commitClose,
-      )..attach();
-    }
+    _predictiveBack = PredictiveBackOverlayHandler(
+      priority: PredictiveBackPriority.paneProjection,
+      isEnabled: _canClaimPredictiveBack,
+      onStart: _onBackStart,
+      onUpdate: _onBackUpdate,
+      onCancel: () => _animateProgressTo(0),
+      onCommit: _commitClose,
+    )..attach();
+  }
+
+  bool _canClaimPredictiveBack() {
+    if (!mounted || !_projectionOpen || _blockerHost.isBlocked) return false;
+    final route = ModalRoute.of(context);
+    if (route == null || !route.isCurrent) return false;
+    // 若当前路由上有未消费的 LocalHistoryEntry（如抽屉/二楼/FAB 菜单等），让位。
+    if (route.willHandlePopInternally) return false;
+    return true;
   }
 
   bool get _projectionOpen =>
@@ -107,16 +201,39 @@ class _PaneProjectionBackScopeState
         minDetailWidth: widget.minDetailWidth,
       );
 
+  void _onBackStart() {
+    _ownsProgress = true;
+    _stopMotion();
+  }
+
+  void _onBackUpdate(double progress) {
+    _ownsProgress = true;
+    _stopMotion();
+    PaneProjectionBack.progress.value = progress;
+  }
+
   void _stopMotion() {
     _motionGeneration++;
     _settle.stop();
+  }
+
+  void _resetOwnedProgress() {
+    if (!_ownsProgress) return;
+    _ownsProgress = false;
+    _stopMotion();
+    if (PaneProjectionBack.progress.value != 0) {
+      PaneProjectionBack.progress.value = 0;
+    }
   }
 
   Future<void> _animateProgressTo(double target) async {
     _stopMotion();
     final generation = _motionGeneration;
     final from = PaneProjectionBack.progress.value;
-    if (from == target) return;
+    if (from == target) {
+      if (target == 0) _ownsProgress = false;
+      return;
+    }
     final animation = _settle.drive(
       Tween(begin: from, end: target).chain(CurveTween(curve: Curves.easeOut)),
     );
@@ -131,6 +248,7 @@ class _PaneProjectionBackScopeState
       await _settle.forward(from: 0).orCancel;
       if (mounted && generation == _motionGeneration) {
         PaneProjectionBack.progress.value = target;
+        if (target == 0) _ownsProgress = false;
       }
     } on TickerCanceled {
       // A newer gesture owns the progress now.
@@ -143,6 +261,7 @@ class _PaneProjectionBackScopeState
   /// 对结构变化自己演滑出(退栈=顶格右滑出、下层格/列表跟进),这里
   /// 不再手工播 progress 滑出(旧机制,带模型下会双动)。
   void _closeProjection() {
+    _ownsProgress = false;
     _stopMotion();
     PaneProjectionBack.progress.value = 0;
     final notifier = ref.read(widget.stackProvider.notifier);
@@ -161,6 +280,7 @@ class _PaneProjectionBackScopeState
   }
 
   void _syncReport(bool active) {
+    if (!active) _resetOwnedProgress();
     if (_desiredReport == active) return;
     _desiredReport = active;
     _scheduleReportSync();
@@ -183,7 +303,8 @@ class _PaneProjectionBackScopeState
   @override
   void dispose() {
     _syncReport(false);
-    _predictiveBack?.dispose();
+    _predictiveBack.dispose();
+    _resetOwnedProgress();
     _motionGeneration++;
     _settle.dispose();
     super.dispose();
@@ -202,16 +323,19 @@ class _PaneProjectionBackScopeState
         );
     _syncReport(projecting);
 
-    return PopScope(
-      canPop: !projecting,
-      onPopInvokedWithResult: (didPop, _) {
-        if (didPop) return;
-        // 共享根路由上所有 PopEntry 都会被回调,只有真正投影中的宿主
-        // 消费这次返回。
-        if (!_projectionOpen) return;
-        _closeProjection();
-      },
-      child: widget.child,
+    return _PaneProjectionBlockerScope(
+      host: _blockerHost,
+      child: PopScope(
+        canPop: !projecting,
+        onPopInvokedWithResult: (didPop, _) {
+          if (didPop) return;
+          // 共享根路由上所有 PopEntry 都会被回调,只有真正投影中的宿主
+          // 消费这次返回。
+          if (!_projectionOpen) return;
+          _closeProjection();
+        },
+        child: widget.child,
+      ),
     );
   }
 }

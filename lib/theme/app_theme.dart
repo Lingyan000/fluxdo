@@ -29,59 +29,56 @@ class AppThemeBridge extends StatelessWidget {
   }
 }
 
-/// 页面转场:框架在 Android 的默认(PredictiveBack,常规导航兜底到
-/// FadeForwards)是入场/离场两页各套一个整页 FadeTransition —— Impeller
-/// 下每个半透明整页 = 一次全屏 saveLayer 离屏,且 Impeller 没有 Skia 的
-/// raster cache,转场每帧都在重光栅化两个页面。详情页↔列表页这种复杂
-/// 内容在 120Hz(8.3ms 预算)下每帧 raster 10~50ms,整段转场连串掉帧
-/// (诊断日志里 NAV 后成串的纯 raster 大帧,即"一般场景动不动抽")。
-/// 统一换 Cupertino 滑动转场:纯平移 + 边缘阴影,零整页 saveLayer。
-/// Android 用拷贝改造的 PredictiveBackCupertinoPageTransitionsBuilder:
-/// 系统预测返回手势保留原生 shared-element 预览,其余导航(push/按钮
-/// 返回)降级到 Cupertino 而非官方硬编码的 FadeForwards。
-const _pageTransitionsTheme = PageTransitionsTheme(
-  builders: <TargetPlatform, PageTransitionsBuilder>{
-    TargetPlatform.android: InterruptiblePageTransitionsBuilder(
-      PredictiveBackCupertinoPageTransitionsBuilder(),
-    ),
-    TargetPlatform.iOS: InterruptiblePageTransitionsBuilder(
-      CupertinoPageTransitionsBuilder(),
-    ),
-    TargetPlatform.macOS: InterruptiblePageTransitionsBuilder(
-      CupertinoPageTransitionsBuilder(),
-    ),
-    TargetPlatform.windows: InterruptiblePageTransitionsBuilder(
-      CupertinoPageTransitionsBuilder(),
-    ),
-    TargetPlatform.linux: InterruptiblePageTransitionsBuilder(
-      CupertinoPageTransitionsBuilder(),
-    ),
-  },
-);
+/// 页面转场装配：全平台支持 5 档高跟手转场（横向视差 / 景深卡片 / 静止覆盖 /
+/// 缩放淡入 / 无动画），主力风格全程零整页 saveLayer；Android 同时响应三档预测式
+/// 返回模式（原生卡片 / 跟随当前转场 / 关闭），移动端支持全屏侧滑返回（iOS 切换非默认
+/// 转场且未开启全屏侧滑时仍保留左缘 24dp 跟手返回）。
+PageTransitionsTheme _buildPageTransitionsTheme({
+  required bool fullscreenSwipeBack,
+  required PageTransitionStyle pageTransitionStyle,
+  required PredictiveBackMode predictiveBackMode,
+}) {
+  final androidInner = PredictiveBackCupertinoPageTransitionsBuilder(
+    style: pageTransitionStyle,
+    predictiveBackMode: predictiveBackMode,
+  );
+  final PageTransitionsBuilder androidBuilder = fullscreenSwipeBack
+      ? FullscreenSwipeBackTransitionsBuilder(androidInner)
+      : androidInner;
 
-/// 「全屏侧滑返回」开启时的转场:移动端在原转场树里追加整页 iOS 式
-/// 返回手势(转场视觉不变,仅扩大手势探测区);桌面端保持边缘手势。
-const _fullscreenSwipePageTransitionsTheme = PageTransitionsTheme(
-  builders: <TargetPlatform, PageTransitionsBuilder>{
-    TargetPlatform.android: InterruptiblePageTransitionsBuilder(
-      FullscreenSwipeBackTransitionsBuilder(
-        PredictiveBackCupertinoPageTransitionsBuilder(),
+  final PageTransitionsBuilder desktopBuilder =
+      pageTransitionStyle == PageTransitionStyle.slideParallax
+      ? const CupertinoPageTransitionsBuilder()
+      : AppPageTransitionsBuilder(style: pageTransitionStyle);
+
+  final PageTransitionsBuilder iosBuilder;
+  if (pageTransitionStyle == PageTransitionStyle.slideParallax) {
+    iosBuilder = fullscreenSwipeBack
+        ? const FullscreenSwipeBackTransitionsBuilder(
+            CupertinoPageTransitionsBuilder(),
+          )
+        : const CupertinoPageTransitionsBuilder();
+  } else {
+    iosBuilder = FullscreenSwipeBackTransitionsBuilder(
+      AppPageTransitionsBuilder(style: pageTransitionStyle),
+      edgeOnly: !fullscreenSwipeBack,
+    );
+  }
+
+  return PageTransitionsTheme(
+    builders: <TargetPlatform, PageTransitionsBuilder>{
+      TargetPlatform.android: InterruptiblePageTransitionsBuilder(
+        androidBuilder,
       ),
-    ),
-    TargetPlatform.iOS: InterruptiblePageTransitionsBuilder(
-      FullscreenSwipeBackTransitionsBuilder(CupertinoPageTransitionsBuilder()),
-    ),
-    TargetPlatform.macOS: InterruptiblePageTransitionsBuilder(
-      CupertinoPageTransitionsBuilder(),
-    ),
-    TargetPlatform.windows: InterruptiblePageTransitionsBuilder(
-      CupertinoPageTransitionsBuilder(),
-    ),
-    TargetPlatform.linux: InterruptiblePageTransitionsBuilder(
-      CupertinoPageTransitionsBuilder(),
-    ),
-  },
-);
+      TargetPlatform.iOS: InterruptiblePageTransitionsBuilder(iosBuilder),
+      TargetPlatform.macOS: InterruptiblePageTransitionsBuilder(desktopBuilder),
+      TargetPlatform.windows: InterruptiblePageTransitionsBuilder(
+        desktopBuilder,
+      ),
+      TargetPlatform.linux: InterruptiblePageTransitionsBuilder(desktopBuilder),
+    },
+  );
+}
 
 /// M3E 按钮按压形变,参数对照 Compose ButtonSmallTokens 标准:
 /// ContainerShapeRound = CornerFull(Stadium)→ PressedContainerShape =
@@ -318,6 +315,8 @@ ThemeData buildAppTheme(
   ThemeState themeState, {
   required bool fullscreenSwipeBack,
   required bool pageBackground,
+  PageTransitionStyle pageTransitionStyle = PageTransitionStyle.slideParallax,
+  PredictiveBackMode predictiveBackMode = PredictiveBackMode.nativeCard,
   ThemeStyle style = ThemeStyle.material,
 }) {
   final m3e = themeState.m3eEnabled;
@@ -346,9 +345,11 @@ ThemeData buildAppTheme(
     // 页面背景（自定义背景、主题纹理）：脚手架让出底色，由各页面独立的
     // 背景层显示；阅读内容通过 PageBackgroundScope 选择透明填充
     scaffoldBackgroundColor: pageBackground ? Colors.transparent : null,
-    pageTransitionsTheme: fullscreenSwipeBack
-        ? _fullscreenSwipePageTransitionsTheme
-        : _pageTransitionsTheme,
+    pageTransitionsTheme: _buildPageTransitionsTheme(
+      fullscreenSwipeBack: fullscreenSwipeBack,
+      pageTransitionStyle: pageTransitionStyle,
+      predictiveBackMode: predictiveBackMode,
+    ),
     iconTheme: appIconThemeDefaults.copyWith(color: scheme.onSurface),
     primaryIconTheme: appIconThemeDefaults.copyWith(color: scheme.onPrimary),
     // 操作入口使用强调色；正文辅助图标仍继承 onSurface，业务状态可显式覆写。

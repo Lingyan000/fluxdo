@@ -236,7 +236,7 @@ class _PendingPostsPageState extends ConsumerState<PendingPostsPage> {
       // 待审的新主题:原文带回创建话题页
       await Navigator.push(
         context,
-        InteractionPageRoute(
+        ModalComposerPageRoute(
           builder: (_) => CreateTopicPage(
             initialCategoryId: pending.categoryId,
             initialTitle: pending.title,

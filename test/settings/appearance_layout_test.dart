@@ -439,6 +439,23 @@ void main() {
       find.widgetWithText(M3eSwitchListTile, l10n.appearance_glassEnabled),
       findsOneWidget,
     );
+    final transition = results.singleWhere(
+      (item) => item.model.id == 'pageTransition',
+    );
+    expect(
+      (transition.pageBuilder(
+        highlightId: 'pageTransition',
+      ) as AppearanceSectionPage).section,
+      AppearanceSection.background,
+    );
+    expect(
+      appearanceSectionForSetting('fullscreenSwipeBack'),
+      AppearanceSection.background,
+    );
+    expect(
+      appearanceSectionForSetting('predictiveBackMode'),
+      AppearanceSection.background,
+    );
     expect(tester.takeException(), isNull);
   });
 

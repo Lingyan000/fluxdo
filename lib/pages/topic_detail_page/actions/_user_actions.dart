@@ -332,7 +332,7 @@ extension _UserActions on _TopicDetailPageState {
         : null;
 
     final result = await Navigator.of(context).push<EditTopicResult>(
-      InteractionPageRoute(
+      ModalComposerPageRoute(
         builder: (context) => EditTopicPage(
           topicDetail: detail,
           firstPost: firstPost,

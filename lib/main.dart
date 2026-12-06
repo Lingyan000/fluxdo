@@ -694,6 +694,13 @@ class MainApp extends ConsumerWidget {
     final fullscreenSwipeBack = ref.watch(
       preferencesProvider.select((p) => p.fullscreenSwipeBack),
     );
+    final pageTransitionStyle = ref.watch(
+      preferencesProvider.select((p) => p.pageTransitionStyle),
+    );
+    final predictiveBackMode = ref.watch(
+      preferencesProvider.select((p) => p.predictiveBackMode),
+    );
+    PredictiveBackCoordinator.instance.enabled = predictiveBackMode.isEnabled;
     ref.listen<Locale?>(localeProvider, (_, next) {
       unawaited(_syncSlangLocale(next));
     });
@@ -764,6 +771,8 @@ class MainApp extends ConsumerWidget {
                   shapes,
                   themeState,
                   fullscreenSwipeBack: fullscreenSwipeBack,
+                  pageTransitionStyle: pageTransitionStyle,
+                  predictiveBackMode: predictiveBackMode,
                   pageBackground: themeState.hasPageBackground,
                   style: themeState.effectiveStyle,
                 ),
@@ -775,6 +784,8 @@ class MainApp extends ConsumerWidget {
                   shapes,
                   themeState,
                   fullscreenSwipeBack: fullscreenSwipeBack,
+                  pageTransitionStyle: pageTransitionStyle,
+                  predictiveBackMode: predictiveBackMode,
                   pageBackground: themeState.hasPageBackground,
                   style: themeState.effectiveStyle,
                 ),
@@ -1036,6 +1047,8 @@ class _MainPageState extends ConsumerState<MainPage>
   List<NavEntry> _lastResolvedEntries = const [];
   late final NetworkLifecycleCoordinator _networkLifecycle;
   final BackExitGuard _backExitGuard = BackExitGuard();
+  bool _doubleBackExitArmed = false;
+  Timer? _doubleBackExitTimer;
   bool _clipboardCheckInFlight = false;
 
   // 不能是 const，需要传入 isActive
@@ -1461,6 +1474,28 @@ class _MainPageState extends ConsumerState<MainPage>
     return -1;
   }
 
+  void _armDoubleBackExit() {
+    _doubleBackExitTimer?.cancel();
+    if (!_doubleBackExitArmed && mounted) {
+      setState(() => _doubleBackExitArmed = true);
+    }
+    _doubleBackExitTimer = Timer(_backExitGuard.timeout, () {
+      _doubleBackExitTimer = null;
+      if (mounted && _doubleBackExitArmed) {
+        setState(() => _doubleBackExitArmed = false);
+      }
+    });
+  }
+
+  void _disarmDoubleBackExit() {
+    _doubleBackExitTimer?.cancel();
+    _doubleBackExitTimer = null;
+    _backExitGuard.reset();
+    if (_doubleBackExitArmed && mounted) {
+      setState(() => _doubleBackExitArmed = false);
+    }
+  }
+
   @override
   void dispose() {
     MetaversePluginFileService.instance.detach(context);
@@ -1470,6 +1505,7 @@ class _MainPageState extends ConsumerState<MainPage>
     HardwareKeyboard.instance.removeHandler(_handlePresenceKeyEvent);
     WidgetsBinding.instance.removeObserver(this);
     _networkLifecycle.dispose();
+    _doubleBackExitTimer?.cancel();
     _pendingSingleTap?.cancel();
     _authErrorSub?.close();
     _authStateSub?.close();
@@ -1495,11 +1531,13 @@ class _MainPageState extends ConsumerState<MainPage>
     super.didChangeAppLifecycleState(state);
 
     if (state == AppLifecycleState.resumed) {
+      _disarmDoubleBackExit();
       UserPresenceService().setForeground(true, countAsActivity: true);
     } else if (state == AppLifecycleState.inactive ||
         state == AppLifecycleState.hidden ||
         state == AppLifecycleState.paused ||
         state == AppLifecycleState.detached) {
+      _disarmDoubleBackExit();
       UserPresenceService().setForeground(false);
     }
 
@@ -1767,12 +1805,18 @@ class _MainPageState extends ConsumerState<MainPage>
     final exitOnSingleBack = ref.watch(
       preferencesProvider.select((preferences) => preferences.exitOnSingleBack),
     );
+    final predictiveBackEnabled = ref.watch(
+      preferencesProvider.select(
+        (preferences) => preferences.predictiveBackMode.isEnabled,
+      ),
+    );
     final requireDoubleBackToExit = Platform.isAndroid && !exitOnSingleBack;
+    final allowSystemExitPreview = !Platform.isAndroid || predictiveBackEnabled;
     final routeCanPopInternally = ModalRoute.canPopOf(context) ?? false;
 
     // 首页的 FAB 由 TopicsScreen 内部处理，避免切换时闪烁。
-    // 单次退出模式允许系统处理 bubble 以支持预测式退出；双击退出模式
-    // 则拦截根路由的第一次返回。面板在两种模式下都拥有更高优先级。
+    // 开启预测返回时：单次退出或双击退出 2 秒窗口内放开 canPop 支持系统退回桌面缩放；
+    // 关闭预测返回时：拦截根路由并在回调内直接 SystemNavigator.pop()，避免系统缩放预演。
     Widget page = ValueListenableBuilder<bool>(
       valueListenable: NotificationQuickPanel.visible,
       builder: (context, notificationPanelVisible, _) =>
@@ -1785,7 +1829,8 @@ class _MainPageState extends ConsumerState<MainPage>
                   routeCanPopInternally ||
                   (!notificationPanelVisible &&
                       !paneProjectionOpen &&
-                      !requireDoubleBackToExit),
+                      allowSystemExitPreview &&
+                      (!requireDoubleBackToExit || _doubleBackExitArmed)),
               onPopInvokedWithResult: (bool didPop, dynamic result) {
                 if (didPop) return;
                 // 分类侧栏通过 LocalHistoryEntry 消费返回；这里保留兜底，覆盖
@@ -1805,10 +1850,14 @@ class _MainPageState extends ConsumerState<MainPage>
                 }
                 if (requireDoubleBackToExit) {
                   if (_backExitGuard.shouldExit()) {
+                    _disarmDoubleBackExit();
                     SystemNavigator.pop();
                   } else {
+                    _armDoubleBackExit();
                     ToastService.showInfo(S.current.toast_pressAgainToExit);
                   }
+                } else {
+                  SystemNavigator.pop();
                 }
               },
               child: AdaptiveScaffold(

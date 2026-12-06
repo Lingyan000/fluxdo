@@ -191,4 +191,80 @@ void main() {
     expect(find.text('profile:alice'), findsOneWidget);
     expect(container.read(selectedFollowingFeedProvider).stack, hasLength(2));
   });
+
+  testWidgets('投影态拖动露出下层页面（非 Offstage）、子树 Blocker 阻断抢占、变宽复位 progress', (
+    tester,
+  ) async {
+    tester.view.devicePixelRatio = 1;
+    tester.view.physicalSize = const Size(500, 800);
+    addTearDown(tester.view.reset);
+    addTearDown(() => PaneProjectionBack.progress.value = 0);
+
+    final container = ProviderContainer();
+    addTearDown(container.dispose);
+    final blocked = ValueNotifier<bool>(false);
+    addTearDown(blocked.dispose);
+    container
+        .read(selectedFollowingFeedProvider.notifier)
+        .select(topicId: 1, instanceId: 'topic-1');
+
+    await tester.pumpWidget(
+      UncontrolledProviderScope(
+        container: container,
+        child: MaterialApp(
+          home: Consumer(
+            builder: (context, ref, _) {
+              final selected = ref.watch(selectedFollowingFeedProvider);
+              return PaneProjectionBackScope(
+                stackProvider: selectedFollowingFeedProvider,
+                child: ValueListenableBuilder<bool>(
+                  valueListenable: blocked,
+                  builder: (_, isBlocked, _) => PaneProjectionBackBlocker(
+                    blocking: isBlocked,
+                    child: MasterDetailLayout(
+                      projectDetailWhenNarrow: true,
+                      master: const Scaffold(body: Text('底层列表内容')),
+                      emptyDetail: const SizedBox.shrink(),
+                      detail: selected.hasSelection
+                          ? const Scaffold(body: Text('顶层详情内容'))
+                          : null,
+                    ),
+                  ),
+                ),
+              );
+            },
+          ),
+        ),
+      ),
+    );
+    await tester.pumpAndSettle();
+
+    // 稳态投影时底层处于 Offstage
+    expect(find.text('底层列表内容'), findsNothing);
+
+    // 开始预测返回拖动：下层必须脱离 Offstage 真实可见且位于 x=0
+    await sendBack(tester, 'startBackGesture');
+    await sendBack(tester, 'updateBackGestureProgress', 0.4);
+    await tester.pump();
+    expect(find.text('底层列表内容'), findsOneWidget);
+    expect(tester.getTopLeft(find.text('底层列表内容')).dx, closeTo(0.0, 0.5));
+
+    // 手势中途旋转变宽：progress 必须立即复位归零，不残留偏移
+    tester.view.physicalSize = const Size(1000, 800);
+    await tester.pumpAndSettle();
+    expect(PaneProjectionBack.progress.value, 0.0);
+    await sendBack(tester, 'cancelBackGesture');
+    await tester.pumpAndSettle();
+
+    // 缩回窄屏并激活子树 Blocker（模拟楼内搜索/快捷回复展开）：不得被投影层抢占
+    tester.view.physicalSize = const Size(500, 800);
+    blocked.value = true;
+    await tester.pumpAndSettle();
+    await sendBack(tester, 'startBackGesture');
+    await sendBack(tester, 'updateBackGestureProgress', 0.5);
+    await tester.pump();
+    expect(PaneProjectionBack.progress.value, 0.0);
+    await sendBack(tester, 'cancelBackGesture');
+    await tester.pumpAndSettle();
+  });
 }

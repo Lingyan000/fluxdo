@@ -1,6 +1,7 @@
 import 'package:material_ui/material_ui.dart';
 import 'package:flutter/rendering.dart';
 import 'page_background.dart';
+import 'predictive_back_cupertino_transitions.dart';
 
 /// One instance per Navigator, including nested Navigators.
 /// Keeps visual gesture settlement separate from ownership of new input.
@@ -197,6 +198,15 @@ class InterruptiblePageTransitionsBuilder extends PageTransitionsBuilder {
       delegate.delegatedTransition;
 
   @override
+  bool operator ==(Object other) =>
+      identical(this, other) ||
+      other is InterruptiblePageTransitionsBuilder &&
+          other.delegate == delegate;
+
+  @override
+  int get hashCode => delegate.hashCode;
+
+  @override
   Widget buildTransitions<T>(
     PageRoute<T> route,
     BuildContext context,
@@ -281,6 +291,26 @@ class _InteractionDialogRoute<T> extends DialogRoute<T>
     super.animationStyle,
     super.fullscreenDialog,
   });
+
+  @override
+  bool get popGestureEnabled => barrierDismissible && super.popGestureEnabled;
+
+  @override
+  Widget buildTransitions(
+    BuildContext context,
+    Animation<double> animation,
+    Animation<double> secondaryAnimation,
+    Widget child,
+  ) => wrapPredictiveBackForModalRoute(
+    route: this,
+    style: PredictiveBackModalStyle.dialog,
+    child: super.buildTransitions(
+      context,
+      animation,
+      secondaryAnimation,
+      child,
+    ),
+  );
 }
 
 /// Use for application pages so the framework barrier also releases input in
@@ -298,6 +328,17 @@ class InteractionPageRoute<T> extends MaterialPageRoute<T>
     super.traversalEdgeBehavior,
     super.directionalTraversalEdgeBehavior,
   });
+
+  @override
+  Duration get reverseTransitionDuration {
+    final base = super.reverseTransitionDuration;
+    // 无动画风格下，常规点击返回为 0ms 直切；全屏侧滑或跟随模式预测返回松手后
+    // 仍保留顺滑收尾动画，避免从半途拖拽位置瞬间闪没。
+    if (base == Duration.zero && popGestureInProgress) {
+      return const Duration(milliseconds: 220);
+    }
+    return base;
+  }
 }
 
 class InteractionPageRouteBuilder<T> extends PageRouteBuilder<T>
@@ -316,5 +357,185 @@ class InteractionPageRouteBuilder<T> extends PageRouteBuilder<T>
     super.maintainState,
     super.fullscreenDialog,
     super.allowSnapshotting,
+    this.predictiveBack = true,
+    this.predictiveBackStyle = PredictiveBackModalStyle.routeAnimation,
   });
+
+  /// 是否在 Android 上自动挂载预测式返回探测器。纯占位或返回拦截路由可显式关闭。
+  final bool predictiveBack;
+
+  /// 预测式返回视觉模式；默认 [PredictiveBackModalStyle.routeAnimation] 以保留
+  /// Hero 与自定义全屏转场，底部变形弹层等可指定原生弹框样式。
+  final PredictiveBackModalStyle predictiveBackStyle;
+
+  @override
+  Widget buildTransitions(
+    BuildContext context,
+    Animation<double> animation,
+    Animation<double> secondaryAnimation,
+    Widget child,
+  ) {
+    final built = super.buildTransitions(
+      context,
+      animation,
+      secondaryAnimation,
+      child,
+    );
+    if (!predictiveBack) return built;
+    return wrapPredictiveBackForModalRoute(
+      route: this,
+      style: predictiveBackStyle,
+      child: built,
+    );
+  }
+}
+
+/// 创作/编辑类全屏模态页专用转场路由（如创建话题、编辑话题）。
+///
+/// 纯净无暗幕的原地轻缩放（`0.92 → 1.0`）+ 快速淡入（入场 `170ms` / 退场 `150ms`），
+/// 下层页面保持完全静止不横推；Android 预测式返回期间 1:1 线性跟手微缩淡出。
+class ModalComposerPageRoute<T> extends InteractionPageRouteBuilder<T> {
+  ModalComposerPageRoute({
+    required WidgetBuilder builder,
+    super.settings,
+    super.requestFocus,
+    super.maintainState,
+    super.allowSnapshotting,
+  }) : super(
+         pageBuilder: (context, _, _) => builder(context),
+         transitionDuration: const Duration(milliseconds: 170),
+         reverseTransitionDuration: const Duration(milliseconds: 150),
+         predictiveBack: true,
+         predictiveBackStyle: PredictiveBackModalStyle.routeAnimation,
+         transitionsBuilder: _buildTransitions,
+       );
+
+  @override
+  bool canTransitionFrom(TransitionRoute<dynamic> previousRoute) => false;
+
+  static Widget _buildTransitions(
+    BuildContext context,
+    Animation<double> animation,
+    Animation<double> secondaryAnimation,
+    Widget child,
+  ) {
+    final reducedMotion =
+        MediaQuery.disableAnimationsOf(context) ||
+        MediaQuery.reduceMotionOf(context);
+    final route = ModalRoute.of(context);
+
+    return AnimatedBuilder(
+      animation: animation,
+      child: child,
+      builder: (context, inner) {
+        if (reducedMotion) return inner!;
+        final raw = animation.value.clamp(0.0, 1.0);
+        final inGesture = route?.popGestureInProgress ?? false;
+        final double t;
+        if (inGesture) {
+          t = raw;
+        } else if (animation.status == AnimationStatus.reverse) {
+          t = Curves.easeInCubic.transform(raw);
+        } else {
+          t = Curves.easeOutQuart.transform(raw);
+        }
+        final minScale = inGesture ? 0.90 : 0.92;
+        final scale = minScale + (1.0 - minScale) * t;
+        return Opacity(
+          opacity: t >= 0.999 ? 1.0 : t,
+          child: Transform.scale(scale: scale, child: inner),
+        );
+      },
+    );
+  }
+}
+
+/// 同步响应 [listenable] 变化的 [PopScope] 替代件。
+///
+/// 标准 [PopScope] 仅在下一帧 build 后才更新 [PopEntry.canPopNotifier]；
+/// 当输入控制器在同帧发生修改并紧接着触发返回时，[PopScope] 仍持有上一帧的
+/// 许可快照。本组件在 [listenable] 通知当下同步刷新 [canPopNotifier]，既无
+/// 同帧竞态也避免每次输入重建子树，同时在未修改状态下释放 Android 预测式返回。
+class ReactivePopScope<T> extends StatefulWidget {
+  const ReactivePopScope({
+    super.key,
+    required this.canPop,
+    required this.child,
+    this.listenable,
+    this.onPopInvokedWithResult,
+  });
+
+  final bool Function() canPop;
+  final Listenable? listenable;
+  final PopInvokedWithResultCallback<T>? onPopInvokedWithResult;
+  final Widget child;
+
+  @override
+  State<ReactivePopScope<T>> createState() => _ReactivePopScopeState<T>();
+}
+
+class _ReactivePopScopeState<T> extends State<ReactivePopScope<T>>
+    implements PopEntry<T> {
+  ModalRoute<dynamic>? _route;
+
+  @override
+  late final ValueNotifier<bool> canPopNotifier = ValueNotifier<bool>(
+    widget.canPop(),
+  );
+
+  void _syncCanPop() {
+    final next = widget.canPop();
+    if (canPopNotifier.value != next) {
+      canPopNotifier.value = next;
+    }
+  }
+
+  @override
+  void initState() {
+    super.initState();
+    widget.listenable?.addListener(_syncCanPop);
+  }
+
+  @override
+  void didChangeDependencies() {
+    super.didChangeDependencies();
+    final nextRoute = ModalRoute.of(context);
+    if (!identical(nextRoute, _route)) {
+      _route?.unregisterPopEntry(this);
+      _route = nextRoute;
+      _route?.registerPopEntry(this);
+    }
+    _syncCanPop();
+  }
+
+  @override
+  void didUpdateWidget(ReactivePopScope<T> oldWidget) {
+    super.didUpdateWidget(oldWidget);
+    if (!identical(oldWidget.listenable, widget.listenable)) {
+      oldWidget.listenable?.removeListener(_syncCanPop);
+      widget.listenable?.addListener(_syncCanPop);
+    }
+    _syncCanPop();
+  }
+
+  @override
+  void dispose() {
+    widget.listenable?.removeListener(_syncCanPop);
+    _route?.unregisterPopEntry(this);
+    canPopNotifier.dispose();
+    super.dispose();
+  }
+
+  @override
+  void onPopInvoked(bool didPop) {
+    onPopInvokedWithResult(didPop, null);
+  }
+
+  @override
+  void onPopInvokedWithResult(bool didPop, T? result) {
+    widget.onPopInvokedWithResult?.call(didPop, result);
+  }
+
+  @override
+  Widget build(BuildContext context) => widget.child;
 }

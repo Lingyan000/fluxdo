@@ -820,6 +820,7 @@ class CfChallengeService {
       final route = InteractionPageRouteBuilder<void>(
         opaque: false,
         barrierColor: Colors.transparent,
+        predictiveBack: false,
         pageBuilder: (context, _, _) {
           // canPop 由 cleanup 在验证结束时放行：验证期间拦截系统返回键
           // 弹退出确认；结束时必须让本 route 走正常 pop（而非 removeRoute），

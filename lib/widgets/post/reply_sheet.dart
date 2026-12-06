@@ -769,7 +769,7 @@ class _ReplySheetState extends ConsumerState<ReplySheet>
       draftKey: '${Draft.newTopicKey}_${DateTime.now().microsecondsSinceEpoch}',
     );
     final navigator = Navigator.of(context);
-    final route = InteractionPageRoute<int>(builder: (_) => page);
+    final route = ModalComposerPageRoute<int>(builder: (_) => page);
     _allowClose = true;
     _discarded = true;
     final sourceDraft = _draftController;
@@ -1531,13 +1531,22 @@ class _ReplySheetState extends ConsumerState<ReplySheet>
         child: Scaffold(
           backgroundColor: Colors.transparent,
           resizeToAvoidBottomInset: false,
-          // PopScope 用于处理表情面板开启时的返回逻辑
-          // 停靠形态不是路由：返回键照常离开页面（草稿在卸载时保存），
-          // 只在表情面板打开时先收起面板
-          body: PopScope(
-            canPop: _docked
-                ? !_showEmojiPanel
-                : _allowClose && !_showEmojiPanel,
+          // ReactivePopScope 用于处理表情面板开启与未保存内容时的返回逻辑。
+          // 非活跃富文本且无未保存编辑时同步放行，支持 Android 预测式返回；
+          // 正文一旦修改同帧同步翻回拦截，新回复草稿则在 dispose 中自动保存或清理。
+          body: ReactivePopScope<dynamic>(
+            listenable: _contentController,
+            canPop: () {
+              final richActive =
+                  _richModeEnabled && !_richFallback && !_showPreview;
+              final hasUnsavedEdit =
+                  _isEditMode &&
+                  _contentController.text != (_originalContent ?? '');
+              return _docked
+                  ? !_showEmojiPanel
+                  : (_allowClose || (!richActive && !hasUnsavedEdit)) &&
+                        !_showEmojiPanel;
+            },
             onPopInvokedWithResult: (bool didPop, dynamic result) async {
               if (didPop) return;
               if (!_showEmojiPanel) {

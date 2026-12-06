@@ -13,6 +13,7 @@ library;
 
 export 'src/app_content_state.dart' show AppEmptyState, AppLoadingSwitcher;
 export 'src/app_dropdown.dart';
+export 'src/app_page_transitions.dart';
 export 'src/adaptive_surface_colors.dart';
 export 'src/app_sheet_scaffold.dart';
 export 'src/app_svg_asset.dart';
@@ -30,7 +31,9 @@ export 'src/interaction_bottom_sheet.dart';
 export 'src/interaction_gate.dart';
 export 'src/route_interaction.dart';
 export 'src/page_background.dart';
+export 'src/page_transition_style.dart';
 export 'src/pin_input.dart';
+export 'src/predictive_back_coordinator.dart';
 export 'src/predictive_back_cupertino_transitions.dart';
 export 'src/keyboard_inset_isolation.dart';
 export 'src/menu_tab_bar.dart';

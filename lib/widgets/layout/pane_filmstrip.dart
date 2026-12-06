@@ -439,11 +439,15 @@ class _PaneFilmstripState extends State<PaneFilmstrip>
               : Listenable.merge([_anim, widget.bandDrag!]),
           builder: (context, _) {
             final t = _progress;
-            // 预测返回跟手:只把栈顶格向右拖出(下层格静止,揭示的是
-            // 真实的下一层/列表)。
-            final dragDx = projecting
-                ? (widget.bandDrag?.value ?? 0) * size.width
+            // 预测返回跟手：栈顶格向右拖出，同时将紧邻的下一格（上一层或 master）
+            // 暴露在底部就位，使其脱离 Offstage 真实可见（不再透出空白底板）。
+            final dragProgress = projecting
+                ? (widget.bandDrag?.value ?? 0).clamp(0.0, 1.0)
                 : 0.0;
+            final dragDx = dragProgress * size.width;
+            final Key? underDragKey = (projecting && dragDx > 0 && d > 0)
+                ? (d >= 2 ? widget.panes[d - 2].key : masterCellKey)
+                : null;
             // pinned 模式层带裁切在右格区:层格滑到带外时不得侵入
             // master 区(否则盖住列表)。unpinned/投影时全视口。
             final clipLeft = widget.pinMaster && !projecting ? rightLeft : 0.0;
@@ -483,13 +487,14 @@ class _PaneFilmstripState extends State<PaneFilmstrip>
             for (final entry in _cells.entries) {
               final cell = entry.value;
               final isMaster = entry.key == masterCellKey;
-              var left = cell.leftAt(t);
+              final isUnderDrag = underDragKey != null && entry.key == underDragKey;
+              var left = isUnderDrag ? 0.0 : cell.leftAt(t);
               if (dragDx != 0 && entry.key == topKey) left += dragDx;
               final width = cell.to.width;
               final zoneLeft = isMaster ? 0.0 : clipLeft;
               final visible =
                   left + width > zoneLeft && left < size.width;
-              final interactive = !cell.exiting && visible;
+              final interactive = !cell.exiting && visible && !isUnderDrag;
               final positioned = Positioned(
                 // Stack 子项必须带 key:空态/新格插入会改变列表结构,
                 // 无 key 时按位置+类型匹配,格子内容 key 对不上 →
