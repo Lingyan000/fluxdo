@@ -63,7 +63,7 @@ jobs:
           persist-credentials: false
       - uses: subosito/flutter-action@v2
         with:
-          flutter-version: '3.50.0'
+          flutter-version: '3.50.2'
           cache: true
       - name: Install Linux native dependencies for Flutter tests
         run: |

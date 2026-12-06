@@ -3,7 +3,7 @@
 # 查看任务列表：mise tasks（或直接 mise r 进入交互式选择）
 
 [tools]
-flutter = "3.50.0"
+flutter = "3.50.2"
 rust = "1.96.0"
 java = "temurin-21"
 

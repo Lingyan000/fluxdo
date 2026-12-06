@@ -181,7 +181,7 @@ jobs:
       - uses: ilammy/setup-nasm@v1
       - uses: subosito/flutter-action@v2
         with:
-          flutter-version: 3.50.0
+          flutter-version: 3.50.2
           channel: stable
           cache: true
       - name: Build production collector

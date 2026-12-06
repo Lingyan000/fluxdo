@@ -16,7 +16,7 @@
 
    按 `mise` 提示把 shell 激活脚本加入配置（例如 zsh：`eval "$(mise activate zsh)"`），可选启用补全：`mise completion zsh`。
 
-2. 安装项目工具链（Flutter 3.50.0、Rust 1.96.0、JDK 21）并自动生成 IDE SDK 链接：
+2. 安装项目工具链（Flutter 3.50.2、Rust 1.96.0、JDK 21）并自动生成 IDE SDK 链接：
 
    ```bash
    mise install
@@ -49,7 +49,7 @@ dart tool/cli.dart dev macos
 
 ## Flutter SDK、工具链与 UI 包
 
-项目通过根目录的 [mise.toml](../mise.toml) 统一固定 Flutter 3.50.0（Dart 3.14）、Rust 1.96.0 和 Android Gradle JDK（Temurin 21）。
+项目通过根目录的 [mise.toml](../mise.toml) 统一固定 Flutter 3.50.2（Dart 3.14）、Rust 1.96.0 和 Android Gradle JDK（Temurin 21）。
 
 - 切换分支或升级版本后，执行 `mise install` 即可同步全部工具链并自动更新 `.tooling/flutter_sdk`；如需手动刷新链接，可执行 `mise r sdk:link`。
 - VS Code 通过 `.vscode/settings.json` 直接指向 `.tooling/flutter_sdk`，无需个人配置；推荐安装 `.vscode/extensions.json` 中的 `mise-vscode` 扩展获得任务面板与 `mise.toml` 补全。
@@ -144,7 +144,7 @@ mise l10n -- --force
 
 ## Linux 桌面开发（Arch / Omarchy）
 
-通过 `mise install` 安装 `mise.toml` 固定的 Flutter 3.50.0、Rust 1.96.0 与 JDK 21。
+通过 `mise install` 安装 `mise.toml` 固定的 Flutter 3.50.2、Rust 1.96.0 与 JDK 21。
 
 安装构建和运行依赖：
 

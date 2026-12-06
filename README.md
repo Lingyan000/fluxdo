@@ -55,8 +55,8 @@ brew install --cask Lingyan000/tap/fluxdo
 
 ### 前置要求
 
-- **推荐方式**：安装 [mise](https://mise.jdx.dev/)（按 `mise.toml` 一键配齐 Flutter 3.50.0、Rust 1.96.0、JDK 21 与本地任务入口）
-- **不使用 `mise`**：自行准备 Flutter 3.50.0 与 Rust 1.96+，直接通过 `dart tool/cli.dart` 运行，体验一致
+- **推荐方式**：安装 [mise](https://mise.jdx.dev/)（按 `mise.toml` 一键配齐 Flutter 3.50.2、Rust 1.96.0、JDK 21 与本地任务入口）
+- **不使用 `mise`**：自行准备 Flutter 3.50.2 与 Rust 1.96+，直接通过 `dart tool/cli.dart` 运行，体验一致
 - Android Studio / Xcode（移动端开发）
 
 ### 安装步骤

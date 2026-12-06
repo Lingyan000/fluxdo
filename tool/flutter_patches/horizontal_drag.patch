@@ -1,4 +1,4 @@
-base-commit: ab2912035e160d9cad6306df307576da6128ebdb
+base-commit: 7ba05ddf9b7af365a5d690bd7c42718d74a17a75
 
 diff --git a/packages/flutter/lib/src/widgets/gesture_detector.dart b/packages/flutter/lib/src/widgets/gesture_detector.dart
 index b1793a6..72652de 100644
