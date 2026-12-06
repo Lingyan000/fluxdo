@@ -1,5 +1,6 @@
 import 'package:flutter/foundation.dart';
 
+import '../../../services/network/exceptions/oauth_exception.dart';
 import '../models/cdk_models.dart';
 import 'cdk_client.dart';
 
@@ -71,17 +72,27 @@ class CdkRedemption extends ChangeNotifier {
     if (!canReceive || token.isEmpty) return;
     submitting = true;
     error = null;
+    var dispatched = false;
     _notify();
     try {
-      final result = await client.receive(id, token);
+      final result = await client.receive(
+        id,
+        token,
+        onDispatch: () => dispatched = true,
+      );
       if (_disposed) return;
       payment = result.payment;
       content = result.content;
     } catch (e) {
       if (_disposed) return;
       error = e;
-      // 业务明确拒绝可以重新验证；网络/格式错误不能证明领取没有成功。
-      uncertain = e is! CdkApiException;
+      // 提交前核验失败（领取请求未发出）或业务/未登录/CF 明确拦截时未占库存，恢复后可重试；
+      // 仅领取 POST 已发出且响应丢失或异常时保守记为 uncertain。
+      uncertain =
+          dispatched &&
+          e is! CdkApiException &&
+          e is! OAuthExpiredException &&
+          !OAuthErrorPolicy.isCfChallenge(e);
     } finally {
       if (!_disposed) {
         submitting = false;

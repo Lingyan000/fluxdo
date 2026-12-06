@@ -67,8 +67,10 @@ class CdkClient {
     String method = 'GET',
     Map<String, dynamic>? query,
     Object? body,
+    VoidCallback? onDispatch,
   }) async {
     await check();
+    onDispatch?.call();
     try {
       final response = await _dio.request<dynamic>(
         '$origin/api/v1$path',
@@ -156,7 +158,11 @@ class CdkClient {
     return data['has_pending'] == true ? CdkPaymentIntent.fromJson(data) : null;
   }
 
-  Future<CdkReceiveResult> receive(String id, String captchaToken) async {
+  Future<CdkReceiveResult> receive(
+    String id,
+    String captchaToken, {
+    VoidCallback? onDispatch,
+  }) async {
     projectPath(id);
     if (captchaToken.isEmpty || captchaToken.length > 16384) {
       throw const CdkApiException('cdk_verification_required');
@@ -171,6 +177,7 @@ class CdkClient {
           '${projectPath(id)}/receive',
           method: 'POST',
           body: {'captcha_token': captchaToken},
+          onDispatch: onDispatch,
         ),
       );
     } finally {

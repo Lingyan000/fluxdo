@@ -7,12 +7,24 @@ import '../../../services/network/exceptions/oauth_exception.dart';
 import '../services/cdk_client.dart';
 
 final cdkClientProvider = FutureProvider.autoDispose<CdkClient>((ref) async {
-  final userState = ref.watch(currentUserProvider);
-  final username =
-      userState.value?.username ??
-      (userState.isLoading
-          ? (await ref.watch(currentUserProvider.future))?.username
-          : null);
+  // 只监听账号身份与无用户时的初始加载态；同一账号刷新头像、通知数、信任等级，
+  // 或带着原用户资料做异步刷新（copyWithPrevious 置 isLoading=true）时均复用现有客户端。
+  final identity = ref.watch(
+    currentUserProvider.select(
+      (s) => (
+        id: s.value?.id,
+        username: s.value?.username,
+        waitingInitialUser: s.value == null && s.isLoading,
+      ),
+    ),
+  );
+  var userId = identity.id;
+  var username = identity.username;
+  if (username == null && identity.waitingInitialUser) {
+    final loaded = await ref.watch(currentUserProvider.future);
+    userId = loaded?.id;
+    username = loaded?.username;
+  }
   final preferences = ref.watch(sharedPreferencesProvider);
   if (username == null ||
       preferences.getBool(CdkUserInfoNotifier.enabledKey) != true) {
@@ -25,6 +37,9 @@ final cdkClientProvider = FutureProvider.autoDispose<CdkClient>((ref) async {
     cdkUserInfoProvider.select(
       (v) =>
           v.error is OAuthExpiredException ||
+          // 正常启用态只会处于 loading / error / 非空用户信息；
+          // 非加载且无错的 null 代表服务已被停用或会话清空，须立即撤下客户端。
+          (!v.isLoading && !v.hasError && v.value == null) ||
           (v.value != null && v.value!.username != username),
     ),
   );
@@ -40,13 +55,16 @@ final cdkClientProvider = FutureProvider.autoDispose<CdkClient>((ref) async {
   }
 
   Future<void> check() async {
+    final current = ref.read(currentUserProvider).value;
     if (!ref.mounted ||
         preferences.getBool(CdkUserInfoNotifier.enabledKey) != true ||
-        ref.read(currentUserProvider).value?.username != username) {
+        current?.username != username ||
+        (userId != null && current?.id != userId)) {
       throw const OAuthExpiredException(serviceName: 'CDK');
     }
     final latest = ref.read(cdkUserInfoProvider);
     if (latest.error is OAuthExpiredException ||
+        (!latest.isLoading && !latest.hasError && latest.value == null) ||
         (latest.value != null && latest.value!.username != username)) {
       throw const OAuthExpiredException(serviceName: 'CDK');
     }
@@ -54,17 +72,7 @@ final cdkClientProvider = FutureProvider.autoDispose<CdkClient>((ref) async {
 
   Future<void> verify() async {
     await check();
-    final latest = ref.read(cdkUserInfoProvider);
-    if (latest.value?.username != username) {
-      final info = latest.isLoading
-          ? await ref.read(cdkUserInfoProvider.future)
-          : await ref
-                .read(cdkOAuthServiceProvider)
-                .getUserInfo(expectedUsername: username);
-      if (info?.username != username) {
-        throw const OAuthExpiredException(serviceName: 'CDK');
-      }
-    }
+    await ref.read(cdkUserInfoProvider.notifier).verifyLiveSession(username!);
     await check();
   }
 
