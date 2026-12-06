@@ -186,6 +186,8 @@ dependencies:
   workmanager: ^0.10.10            # iOS BGTaskScheduler
 
   video_player: any
+  # 全屏 HDR 作用域直接引用本地补丁导出的 AndroidHdrSurfaceScope（实际实现由下方 dependency_overrides 指向）。
+  video_player_android: any
   # video_player 官方无 Windows/Linux 后端,两平台经 video_player_media_kit
   # 桥接到 media_kit(libmpv);移动端 + macOS 维持官方后端。
   video_player_media_kit: ^2.0.0

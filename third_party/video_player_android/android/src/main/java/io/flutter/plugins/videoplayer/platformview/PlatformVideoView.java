@@ -11,10 +11,12 @@ import android.view.SurfaceHolder;
 import android.view.SurfaceView;
 import android.view.View;
 import androidx.annotation.NonNull;
+import androidx.annotation.Nullable;
 import androidx.annotation.OptIn;
 import androidx.media3.common.util.UnstableApi;
 import androidx.media3.exoplayer.ExoPlayer;
 import io.flutter.plugin.platform.PlatformView;
+import io.flutter.plugins.videoplayer.VideoPlayer;
 
 /**
  * A class used to create a native video view that can be embedded in a Flutter app. It wraps an
@@ -22,6 +24,9 @@ import io.flutter.plugin.platform.PlatformView;
  */
 public final class PlatformVideoView implements PlatformView {
   @NonNull private final SurfaceView surfaceView;
+  @NonNull private final ExoPlayer exoPlayer;
+  @Nullable private final VideoPlayer videoPlayer;
+  private boolean disposed = false;
 
   /**
    * Constructs a new PlatformVideoView.
@@ -31,9 +36,27 @@ public final class PlatformVideoView implements PlatformView {
    */
   @OptIn(markerClass = UnstableApi.class)
   public PlatformVideoView(@NonNull Context context, @NonNull ExoPlayer exoPlayer) {
-    this.surfaceView = new VideoSurfaceView(context, exoPlayer);
+    this(context, exoPlayer, null);
+  }
 
-    setupSurfaceWithCallback(exoPlayer);
+  /**
+   * Constructs a new PlatformVideoView coordinated with its owning {@link VideoPlayer}.
+   *
+   * <p>When attached to a {@code TextureVideoPlayer} (e.g. fullscreen HDR playback), surface
+   * attachment and detachment are routed through {@link VideoPlayer#attachPlatformSurface(Surface)}
+   * and {@link VideoPlayer#detachPlatformSurface(Surface)} so the player seamlessly hands off and
+   * restores its texture surface without rebuffering.
+   */
+  @OptIn(markerClass = UnstableApi.class)
+  public PlatformVideoView(
+      @NonNull Context context,
+      @NonNull ExoPlayer exoPlayer,
+      @Nullable VideoPlayer videoPlayer) {
+    this.exoPlayer = exoPlayer;
+    this.videoPlayer = videoPlayer;
+    this.surfaceView = new VideoSurfaceView(context, this);
+
+    setupSurfaceWithCallback();
 
     if (Build.VERSION.SDK_INT <= Build.VERSION_CODES.N_MR1) {
       // Avoid blank space instead of a video on Android versions below 8 by adjusting video's
@@ -42,14 +65,17 @@ public final class PlatformVideoView implements PlatformView {
     }
   }
 
-  private void setupSurfaceWithCallback(@NonNull ExoPlayer exoPlayer) {
+  private void setupSurfaceWithCallback() {
     surfaceView
         .getHolder()
         .addCallback(
             new SurfaceHolder.Callback() {
               @Override
               public void surfaceCreated(@NonNull SurfaceHolder holder) {
-                bindPlayerToSurface(exoPlayer, holder.getSurface());
+                if (disposed) {
+                  return;
+                }
+                attachSurface(holder.getSurface());
                 forceFirstFrameForAndroid9(exoPlayer);
               }
 
@@ -59,11 +85,32 @@ public final class PlatformVideoView implements PlatformView {
 
               @Override
               public void surfaceDestroyed(@NonNull SurfaceHolder holder) {
-                // Use clearVideoSurface to ensure we only unbind if this surface is currently
-                // active.
-                exoPlayer.clearVideoSurface(holder.getSurface());
+                detachSurface(holder.getSurface());
               }
             });
+  }
+
+  private void attachSurface(@Nullable Surface surface) {
+    if (disposed || surface == null || !surface.isValid()) {
+      return;
+    }
+    if (videoPlayer != null) {
+      videoPlayer.attachPlatformSurface(surface);
+    } else {
+      bindPlayerToSurface(exoPlayer, surface);
+    }
+  }
+
+  private void detachSurface(@Nullable Surface surface) {
+    if (surface == null) {
+      return;
+    }
+    if (videoPlayer != null) {
+      videoPlayer.detachPlatformSurface(surface);
+    } else {
+      // Use clearVideoSurface to ensure we only unbind if this surface is currently active.
+      exoPlayer.clearVideoSurface(surface);
+    }
   }
 
   /** Binds the ExoPlayer to the provided surface. */
@@ -89,19 +136,19 @@ public final class PlatformVideoView implements PlatformView {
    * such as after returning from a full-screen route transition.
    */
   private static class VideoSurfaceView extends SurfaceView {
-    private final ExoPlayer exoPlayer;
+    private final PlatformVideoView owner;
 
-    public VideoSurfaceView(Context context, ExoPlayer exoPlayer) {
+    public VideoSurfaceView(Context context, PlatformVideoView owner) {
       super(context);
-      this.exoPlayer = exoPlayer;
+      this.owner = owner;
     }
 
     @Override
     protected void onVisibilityChanged(@NonNull View changedView, int visibility) {
       super.onVisibilityChanged(changedView, visibility);
       // When the view becomes visible again, re-attach the current surface.
-      if (visibility == View.VISIBLE && isShown()) {
-        bindPlayerToSurface(exoPlayer, getHolder().getSurface());
+      if (!owner.disposed && visibility == View.VISIBLE && isShown()) {
+        owner.attachSurface(getHolder().getSurface());
       }
     }
   }
@@ -120,6 +167,15 @@ public final class PlatformVideoView implements PlatformView {
   /** Disposes of the resources used by this PlatformView. */
   @Override
   public void dispose() {
-    surfaceView.getHolder().getSurface().release();
+    if (disposed) {
+      return;
+    }
+    disposed = true;
+    Surface surface = surfaceView.getHolder().getSurface();
+    // 先于 Surface.release() 幂等解绑，避免 dispose 早于 surfaceDestroyed 时解码器继续写入已释放表面。
+    detachSurface(surface);
+    if (surface != null) {
+      surface.release();
+    }
   }
 }

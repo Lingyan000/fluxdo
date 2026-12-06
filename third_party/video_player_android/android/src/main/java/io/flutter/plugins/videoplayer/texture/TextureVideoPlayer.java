@@ -10,6 +10,8 @@ import androidx.annotation.NonNull;
 import androidx.annotation.Nullable;
 import androidx.annotation.RestrictTo;
 import androidx.annotation.VisibleForTesting;
+import androidx.media3.common.ColorInfo;
+import androidx.media3.common.Format;
 import androidx.media3.common.MediaItem;
 import androidx.media3.common.Player;
 import androidx.media3.common.VideoSize;
@@ -22,6 +24,7 @@ import io.flutter.plugins.videoplayer.VideoPlayer;
 import io.flutter.plugins.videoplayer.VideoPlayerCallbacks;
 import io.flutter.plugins.videoplayer.VideoPlayerOptions;
 import io.flutter.view.TextureRegistry.SurfaceProducer;
+import java.util.Objects;
 
 /**
  * A subclass of {@link VideoPlayer} that adds functionality related to texture view as a way of
@@ -31,6 +34,11 @@ import io.flutter.view.TextureRegistry.SurfaceProducer;
  * the texture.
  */
 public final class TextureVideoPlayer extends VideoPlayer implements SurfaceProducer.Callback {
+  /** 监听当前视频是否适合在全屏页升级为原生 HDR SurfaceView。 */
+  public interface HdrStateListener {
+    void onHdrStateChanged(boolean isHdr);
+  }
+
   // True when the ExoPlayer instance has a null surface (direct mode) or the bridge output surface
   // needs to be (re-)attached to the SurfaceProducer.
   private boolean needsSurface = true;
@@ -39,7 +47,11 @@ public final class TextureVideoPlayer extends VideoPlayer implements SurfaceProd
   private int bridgeOutputHeight = 0;
   @Nullable private TextureExoPlayerEventListener textureEventListener;
   @Nullable private final VideoSurfaceBridge surfaceBridge;
-  @Nullable private final Player.Listener bridgeVideoSizeListener;
+  @Nullable private Surface externalPlatformSurface;
+  @Nullable private ColorInfo lastSyncedColorInfo;
+  private boolean hasSyncedColorInfo = false;
+  private boolean lastReportedHdrUpgradeEligible = false;
+  @Nullable private HdrStateListener hdrStateListener;
 
   /**
    * Creates a texture video player.
@@ -129,32 +141,74 @@ public final class TextureVideoPlayer extends VideoPlayer implements SurfaceProd
         producerHandlesCropAndRotation ? null : surfaceBridgeFactory.create();
     this.surfaceBridge = bridge;
 
-    if (bridge != null) {
-      if (textureEventListener != null) {
+    if (textureEventListener != null) {
+      if (bridge != null) {
         textureEventListener.setSurfaceProducerHandlesCropAndRotation(true);
       }
-      this.bridgeVideoSizeListener =
-          new Player.Listener() {
+      textureEventListener.setVideoMetadataObserver(
+          new TextureExoPlayerEventListener.VideoMetadataObserver() {
             @Override
             public void onVideoSizeChanged(@NonNull VideoSize videoSize) {
               syncBridgeOutputSize(videoSize);
+              syncVideoColorInfo();
             }
 
             @Override
-            public void onPlaybackStateChanged(int playbackState) {
-              if (playbackState == Player.STATE_READY) {
-                syncBridgeOutputSize(exoPlayer.getVideoSize());
-              }
+            public void onVideoMetadataUpdated() {
+              syncBridgeOutputSize(exoPlayer.getVideoSize());
+              syncVideoColorInfo();
             }
-          };
-      this.exoPlayer.addListener(this.bridgeVideoSizeListener);
+          });
+    }
+
+    if (bridge != null) {
       this.exoPlayer.setVideoSurface(bridge.getInputSurface());
       syncBridgeOutputSize(this.exoPlayer.getVideoSize());
     } else {
-      this.bridgeVideoSizeListener = null;
       Surface surface = surfaceProducer.getSurface();
       this.exoPlayer.setVideoSurface(surface);
       needsSurface = surface == null;
+    }
+    syncVideoColorInfo();
+  }
+
+  /** 注册或移除 HDR 状态监听器；注册时若当前已识别为可升级 HDR 视频则立即回调。 */
+  public void setHdrStateListener(@Nullable HdrStateListener listener) {
+    this.hdrStateListener = listener;
+    if (listener != null && lastReportedHdrUpgradeEligible) {
+      listener.onHdrStateChanged(true);
+    }
+  }
+
+  /** 返回当前视频是否适合在全屏页升级为原生 HDR SurfaceView。 */
+  public boolean isHdrUpgradeEligible() {
+    return lastReportedHdrUpgradeEligible;
+  }
+
+  private void syncVideoColorInfo() {
+    Format videoFormat = exoPlayer.getVideoFormat();
+    ColorInfo colorInfo = videoFormat != null ? videoFormat.colorInfo : null;
+
+    if (surfaceBridge != null
+        && (!hasSyncedColorInfo || !Objects.equals(lastSyncedColorInfo, colorInfo))) {
+      hasSyncedColorInfo = true;
+      lastSyncedColorInfo = colorInfo;
+      surfaceBridge.setColorInfo(colorInfo);
+    }
+
+    boolean isHdr = ColorInfo.isTransferHdr(colorInfo);
+    boolean handlesRotation =
+        textureEventListener != null && textureEventListener.handlesCropAndRotation();
+    // 仅当 Dart 外层未包 RotatedBox（rotationCorrection == 0）时允许升级到原生 SurfaceView，
+    // 防止在极少数 GLES 旋转视频场景下叠加二次旋转。
+    boolean safeForPlatformView =
+        handlesRotation || (videoFormat != null && videoFormat.rotationDegrees == 0);
+    boolean eligible = isHdr && safeForPlatformView;
+    if (eligible != lastReportedHdrUpgradeEligible) {
+      lastReportedHdrUpgradeEligible = eligible;
+      if (hdrStateListener != null) {
+        hdrStateListener.onHdrStateChanged(eligible);
+      }
     }
   }
 
@@ -184,6 +238,38 @@ public final class TextureVideoPlayer extends VideoPlayer implements SurfaceProd
       needsSurface = false;
     } else {
       needsSurface = true;
+    }
+  }
+
+  @Override
+  public void attachPlatformSurface(@NonNull Surface surface) {
+    if (!surface.isValid()) {
+      return;
+    }
+    externalPlatformSurface = surface;
+    exoPlayer.setVideoSurface(surface);
+  }
+
+  @Override
+  public void detachPlatformSurface(@NonNull Surface surface) {
+    if (externalPlatformSurface != surface) {
+      exoPlayer.clearVideoSurface(surface);
+      return;
+    }
+    externalPlatformSurface = null;
+    if (surfaceBridge != null) {
+      exoPlayer.setVideoSurface(surfaceBridge.getInputSurface());
+    } else if (!surfaceCleanedUp && surfaceProducer != null) {
+      Surface producerSurface = surfaceProducer.getSurface();
+      exoPlayer.setVideoSurface(producerSurface);
+      needsSurface = producerSurface == null;
+    } else {
+      exoPlayer.setVideoSurface(null);
+      needsSurface = true;
+    }
+    // 暂停态退出全屏切回纹理表面时，原位刷新一次当前帧，避免帖内画面停留在进全屏前的旧帧。
+    if (!exoPlayer.isPlaying() && exoPlayer.getPlaybackState() == Player.STATE_READY) {
+      exoPlayer.seekTo(exoPlayer.getCurrentPosition());
     }
   }
 
@@ -219,6 +305,10 @@ public final class TextureVideoPlayer extends VideoPlayer implements SurfaceProd
       }
       return;
     }
+    // 全屏外部 SurfaceView 正在接管 ExoPlayer 时，不抢占其输出表面。
+    if (externalPlatformSurface != null) {
+      return;
+    }
     if (needsSurface) {
       // TextureVideoPlayer must always set a surfaceProducer.
       assert surfaceProducer != null;
@@ -235,12 +325,18 @@ public final class TextureVideoPlayer extends VideoPlayer implements SurfaceProd
       surfaceBridge.detachOutputSurfaceBlocking();
       return;
     }
+    // 全屏外部 SurfaceView 正在接管 ExoPlayer 时，仅标记纹理已清理，不清空全屏表面。
+    if (externalPlatformSurface != null) {
+      return;
+    }
     exoPlayer.setVideoSurface(null);
   }
 
   public void dispose() {
-    if (bridgeVideoSizeListener != null) {
-      exoPlayer.removeListener(bridgeVideoSizeListener);
+    hdrStateListener = null;
+    externalPlatformSurface = null;
+    if (textureEventListener != null) {
+      textureEventListener.setVideoMetadataObserver(null);
     }
     if (surfaceBridge != null) {
       exoPlayer.setVideoSurface(null);

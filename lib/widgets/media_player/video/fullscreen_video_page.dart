@@ -2,6 +2,7 @@ import 'package:common_ui/common_ui.dart';
 import 'package:material_ui/material_ui.dart';
 import 'package:flutter/services.dart';
 import 'package:video_player/video_player.dart';
+import 'package:video_player_android/video_player_android.dart';
 
 import '../../../services/navigation/browser_dock_observer.dart';
 
@@ -117,7 +118,11 @@ class _FullscreenVideoPageState extends State<FullscreenVideoPage> {
             Center(
               child: AspectRatio(
                 aspectRatio: _controller.value.aspectRatio,
-                child: VideoPlaybackSurface(controller: _controller),
+                // 全屏路由无 BackdropFilter 弹框叠加，允许 Android 上对 HDR 视频
+                // 无缝升级为原生 SurfaceView，以触发系统硬件真 HDR 提亮。
+                child: AndroidHdrSurfaceScope(
+                  child: VideoPlaybackSurface(controller: _controller),
+                ),
               ),
             ),
             MediaControlsOverlay(

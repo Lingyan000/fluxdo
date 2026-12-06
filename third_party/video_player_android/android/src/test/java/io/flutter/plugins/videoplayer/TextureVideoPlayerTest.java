@@ -5,20 +5,25 @@
 package io.flutter.plugins.videoplayer;
 
 import static org.junit.Assert.assertEquals;
+import static org.junit.Assert.assertFalse;
+import static org.junit.Assert.assertTrue;
 import static org.mockito.ArgumentMatchers.any;
 import static org.mockito.Mockito.*;
 
 import android.view.Surface;
 import androidx.media3.common.AudioAttributes;
 import androidx.media3.common.C;
+import androidx.media3.common.ColorInfo;
 import androidx.media3.common.Format;
 import androidx.media3.common.PlaybackParameters;
 import androidx.media3.common.Player;
+import androidx.media3.common.Tracks;
 import androidx.media3.common.VideoSize;
 import androidx.media3.exoplayer.ExoPlayer;
 import io.flutter.plugins.videoplayer.texture.TextureVideoPlayer;
 import io.flutter.plugins.videoplayer.texture.VideoSurfaceBridge;
 import io.flutter.view.TextureRegistry;
+import java.util.ArrayList;
 import java.util.List;
 import org.junit.Before;
 import org.junit.Rule;
@@ -259,8 +264,8 @@ public final class TextureVideoPlayerTest {
     verify(mockExoPlayer).setVideoSurface(inputSurface);
     verify(mockProducer, never()).getSurface();
 
-    verify(mockExoPlayer, times(2)).addListener(listenerCaptor.capture());
-    List<Player.Listener> listeners = listenerCaptor.getAllValues();
+    verify(mockExoPlayer).addListener(listenerCaptor.capture());
+    Player.Listener listener = listenerCaptor.getValue();
 
     VideoSize rotatedSize = new VideoSize(330, 720);
     when(mockExoPlayer.getVideoSize()).thenReturn(rotatedSize);
@@ -268,10 +273,8 @@ public final class TextureVideoPlayerTest {
     when(mockExoPlayer.getVideoFormat())
         .thenReturn(new Format.Builder().setRotationDegrees(90).build());
 
-    for (Player.Listener listener : listeners) {
-      listener.onVideoSizeChanged(rotatedSize);
-      listener.onPlaybackStateChanged(Player.STATE_READY);
-    }
+    listener.onVideoSizeChanged(rotatedSize);
+    listener.onPlaybackStateChanged(Player.STATE_READY);
 
     verify(mockProducer).setSize(330, 720);
     verify(mockProducer).getSurface();
@@ -327,6 +330,152 @@ public final class TextureVideoPlayerTest {
 
     // 回退直连模式时保留上游 rotationCorrection 逻辑。
     verify(mockEvents).onInitialized(330, 720, 1000L, 90);
+    videoPlayer.dispose();
+  }
+
+  @Test
+  public void hdrVideo_syncsColorInfoToBridge_andNotifiesHdrUpgradeEligibility() {
+    when(mockProducer.handlesCropAndRotation()).thenReturn(false);
+    Surface inputSurface = mock(Surface.class);
+    VideoSurfaceBridge mockBridge = mock(VideoSurfaceBridge.class);
+    when(mockBridge.getInputSurface()).thenReturn(inputSurface);
+    doAnswer(
+            invocation -> {
+              ((Runnable) invocation.getArgument(0)).run();
+              return null;
+            })
+        .when(mockBridge)
+        .release(any());
+
+    TextureVideoPlayer videoPlayer =
+        new TextureVideoPlayer(
+            mockEvents,
+            mockProducer,
+            fakeVideoAsset.getMediaItem(),
+            new VideoPlayerOptions(),
+            () -> mockExoPlayer,
+            () -> mockBridge);
+
+    List<Boolean> hdrNotifications = new ArrayList<>();
+    videoPlayer.setHdrStateListener(hdrNotifications::add);
+    assertFalse(videoPlayer.isHdrUpgradeEligible());
+
+    verify(mockExoPlayer).addListener(listenerCaptor.capture());
+    Player.Listener listener = listenerCaptor.getValue();
+
+    ColorInfo hdr10Color =
+        new ColorInfo.Builder()
+            .setColorSpace(C.COLOR_SPACE_BT2020)
+            .setColorRange(C.COLOR_RANGE_LIMITED)
+            .setColorTransfer(C.COLOR_TRANSFER_ST2084)
+            .build();
+    when(mockExoPlayer.getVideoFormat())
+        .thenReturn(new Format.Builder().setColorInfo(hdr10Color).setRotationDegrees(90).build());
+
+    listener.onTracksChanged(Tracks.EMPTY);
+
+    verify(mockBridge).setColorInfo(hdr10Color);
+    assertTrue(videoPlayer.isHdrUpgradeEligible());
+    assertEquals(List.of(true), hdrNotifications);
+
+    // 切回 SDR 时同步更新桥接色彩与全屏 HDR 升级资格。
+    when(mockExoPlayer.getVideoFormat())
+        .thenReturn(new Format.Builder().setColorInfo(ColorInfo.SDR_BT709_LIMITED).build());
+    listener.onTracksChanged(Tracks.EMPTY);
+
+    verify(mockBridge).setColorInfo(ColorInfo.SDR_BT709_LIMITED);
+    assertFalse(videoPlayer.isHdrUpgradeEligible());
+    assertEquals(List.of(true, false), hdrNotifications);
+
+    videoPlayer.dispose();
+  }
+
+  @Test
+  public void fullscreenHdrHandoff_switchesSurfaceWithoutRebuffering_andRefreshesPausedFrame() {
+    when(mockProducer.handlesCropAndRotation()).thenReturn(false);
+    Surface bridgeInputSurface = mock(Surface.class);
+    Surface bridgeOutputSurface = mock(Surface.class);
+    when(mockProducer.getSurface()).thenReturn(bridgeOutputSurface);
+    VideoSurfaceBridge mockBridge = mock(VideoSurfaceBridge.class);
+    when(mockBridge.getInputSurface()).thenReturn(bridgeInputSurface);
+    doAnswer(
+            invocation -> {
+              ((Runnable) invocation.getArgument(0)).run();
+              return null;
+            })
+        .when(mockBridge)
+        .release(any());
+
+    TextureVideoPlayer videoPlayer =
+        new TextureVideoPlayer(
+            mockEvents,
+            mockProducer,
+            fakeVideoAsset.getMediaItem(),
+            new VideoPlayerOptions(),
+            () -> mockExoPlayer,
+            () -> mockBridge);
+
+    Surface fullscreenSurface = mock(Surface.class);
+    when(fullscreenSurface.isValid()).thenReturn(true);
+
+    // 进入全屏 HDR：复用同一 ExoPlayer 切换到外部 SurfaceView。
+    videoPlayer.attachPlatformSurface(fullscreenSurface);
+    verify(mockExoPlayer).setVideoSurface(fullscreenSurface);
+
+    // 全屏期间底层纹理清理/恢复不影响全屏表面。
+    verify(mockProducer).setCallback(callbackCaptor.capture());
+    callbackCaptor.getValue().onSurfaceCleanup();
+    verify(mockBridge).detachOutputSurfaceBlocking();
+    verify(mockExoPlayer, never()).setVideoSurface(null);
+
+    // 暂停态退出全屏：切回桥输入表面并原位刷新当前暂停帧。
+    when(mockExoPlayer.isPlaying()).thenReturn(false);
+    when(mockExoPlayer.getPlaybackState()).thenReturn(Player.STATE_READY);
+    when(mockExoPlayer.getCurrentPosition()).thenReturn(4200L);
+    videoPlayer.detachPlatformSurface(fullscreenSurface);
+
+    verify(mockExoPlayer, times(2)).setVideoSurface(bridgeInputSurface);
+    verify(mockExoPlayer).seekTo(4200L);
+
+    // 播放态再次进出全屏：切回桥输入表面且不触发多余 seekTo。
+    videoPlayer.attachPlatformSurface(fullscreenSurface);
+    when(mockExoPlayer.isPlaying()).thenReturn(true);
+    videoPlayer.detachPlatformSurface(fullscreenSurface);
+
+    verify(mockExoPlayer, times(3)).setVideoSurface(bridgeInputSurface);
+    verify(mockExoPlayer, times(1)).seekTo(anyLong());
+
+    videoPlayer.dispose();
+  }
+
+  @Test
+  public void rotatedHdrVideo_withoutBridge_doesNotEnableHdrPlatformViewUpgrade() {
+    when(mockProducer.handlesCropAndRotation()).thenReturn(false);
+    when(mockProducer.getSurface()).thenReturn(mock(Surface.class));
+
+    TextureVideoPlayer videoPlayer =
+        new TextureVideoPlayer(
+            mockEvents,
+            mockProducer,
+            fakeVideoAsset.getMediaItem(),
+            new VideoPlayerOptions(),
+            () -> mockExoPlayer,
+            () -> null);
+
+    verify(mockExoPlayer).addListener(listenerCaptor.capture());
+    ColorInfo hlgColor =
+        new ColorInfo.Builder()
+            .setColorSpace(C.COLOR_SPACE_BT2020)
+            .setColorRange(C.COLOR_RANGE_LIMITED)
+            .setColorTransfer(C.COLOR_TRANSFER_HLG)
+            .build();
+    when(mockExoPlayer.getVideoFormat())
+        .thenReturn(new Format.Builder().setColorInfo(hlgColor).setRotationDegrees(90).build());
+
+    listenerCaptor.getValue().onTracksChanged(Tracks.EMPTY);
+
+    // 直连回退且存在 90° 旋转时，外层 Dart 仍挂 RotatedBox，不能升级到原生 SurfaceView 防止双旋转。
+    assertFalse(videoPlayer.isHdrUpgradeEligible());
     videoPlayer.dispose();
   }
 }

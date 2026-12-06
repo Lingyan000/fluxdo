@@ -5,6 +5,7 @@
 import 'dart:async';
 
 import 'package:flutter/foundation.dart' show DebugPrintCallback, debugPrint;
+import 'package:flutter/services.dart';
 import 'package:flutter/widgets.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:mockito/annotations.dart';
@@ -1175,6 +1176,125 @@ void main() {
 
         expect(explicitCompleted, isTrue);
       });
+    });
+
+    group('AndroidHdrSurfaceScope', () {
+      testWidgets(
+        'keeps Texture outside scope and upgrades HDR video inside scope',
+        (WidgetTester tester) async {
+          const hdrChannel = MethodChannel('plugins.flutter.dev/video_player_android/hdr');
+          final pluginApi = MockAndroidVideoPlayerApi();
+          final instanceApi = MockVideoPlayerInstanceApi();
+          final streamController = StreamController<PlatformVideoEvent>.broadcast();
+          when(pluginApi.dispose(7)).thenAnswer((_) async {});
+          final player = AndroidVideoPlayer(
+            pluginApi: pluginApi,
+            playerApiProvider: (_) => instanceApi,
+            videoEventStreamProvider: (_) => streamController.stream,
+            hdrStateChannel: hdrChannel,
+          );
+          player.ensurePlayerInitialized(7, const VideoPlayerTextureViewState(textureId: 70));
+
+          // 通过原生通道下发 HDR 状态。
+          final ByteData encodedHdrTrue = const StandardMethodCodec().encodeMethodCall(
+            const MethodCall('onHdrStateChanged', <String, Object>{'playerId': 7, 'isHdr': true}),
+          );
+          await tester.binding.defaultBinaryMessenger.handlePlatformMessage(
+            hdrChannel.name,
+            encodedHdrTrue,
+            (_) {},
+          );
+
+          // 作用域外（例如帖内列表流）：即使为 HDR 视频也保持 Texture。
+          await tester.pumpWidget(
+            Directionality(
+              textDirection: TextDirection.ltr,
+              child: Builder(
+                builder: (_) => player.buildViewWithOptions(const VideoViewOptions(playerId: 7)),
+              ),
+            ),
+          );
+          expect(find.byType(Texture), findsOneWidget);
+          expect(find.byType(PlatformViewPlayer), findsNothing);
+
+          // 作用域内（全屏页）：HDR 视频自动升级为 PlatformViewPlayer。
+          await tester.pumpWidget(
+            Directionality(
+              textDirection: TextDirection.ltr,
+              child: AndroidHdrSurfaceScope(
+                child: Builder(
+                  builder: (_) => player.buildViewWithOptions(const VideoViewOptions(playerId: 7)),
+                ),
+              ),
+            ),
+          );
+          expect(find.byType(PlatformViewPlayer), findsOneWidget);
+          expect(find.byType(Texture), findsNothing);
+
+          // 切回非 HDR（如轨道切换为 SDR）时自动回落 Texture。
+          final ByteData encodedHdrFalse = const StandardMethodCodec().encodeMethodCall(
+            const MethodCall('onHdrStateChanged', <String, Object>{'playerId': 7, 'isHdr': false}),
+          );
+          await tester.binding.defaultBinaryMessenger.handlePlatformMessage(
+            hdrChannel.name,
+            encodedHdrFalse,
+            (_) {},
+          );
+          await tester.pump();
+          expect(find.byType(Texture), findsOneWidget);
+          expect(find.byType(PlatformViewPlayer), findsNothing);
+
+          await tester.pumpWidget(const SizedBox.shrink());
+          await tester.runAsync(() async {
+            await player.dispose(7);
+            await streamController.close();
+          });
+        },
+        timeout: const Timeout(Duration(seconds: 15)),
+      );
+
+      testWidgets(
+        'keeps Texture inside scope for SDR video',
+        (WidgetTester tester) async {
+          final pluginApi = MockAndroidVideoPlayerApi();
+          final instanceApi = MockVideoPlayerInstanceApi();
+          final streamController = StreamController<PlatformVideoEvent>.broadcast();
+          when(pluginApi.dispose(8)).thenAnswer((_) async {});
+          final player = AndroidVideoPlayer(
+            pluginApi: pluginApi,
+            playerApiProvider: (_) => instanceApi,
+            videoEventStreamProvider: (_) => streamController.stream,
+          );
+          player.ensurePlayerInitialized(8, const VideoPlayerTextureViewState(textureId: 80));
+
+          await tester.pumpWidget(
+            Directionality(
+              textDirection: TextDirection.ltr,
+              child: AndroidHdrSurfaceScope(
+                child: Builder(
+                  builder: (_) => player.buildViewWithOptions(const VideoViewOptions(playerId: 8)),
+                ),
+              ),
+            ),
+          );
+
+          expect(find.byType(Texture), findsOneWidget);
+          expect(find.byType(PlatformViewPlayer), findsNothing);
+
+          // 全屏期间动态切到 HDR 轨道时自动热升级为 PlatformViewPlayer。
+          player.setPlayerHdrState(8, isHdr: true);
+          await tester.pump();
+          expect(find.byType(PlatformViewPlayer), findsOneWidget);
+          expect(find.byType(Texture), findsNothing);
+
+          await tester.pumpWidget(const SizedBox.shrink());
+          await tester.runAsync(() async {
+            await player.dispose(8);
+            await streamController.close();
+          });
+        },
+        timeout: const Timeout(Duration(seconds: 15)),
+      );
     });
   });
 }

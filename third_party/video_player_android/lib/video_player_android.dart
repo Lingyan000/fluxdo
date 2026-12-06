@@ -2,4 +2,5 @@
 // Use of this source code is governed by a BSD-style license that can be
 // found in the LICENSE file.
 
+export 'src/android_hdr_surface_scope.dart';
 export 'src/android_video_player.dart';

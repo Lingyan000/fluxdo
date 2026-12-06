@@ -21,6 +21,7 @@ import java.lang.reflect.Method;
 import java.util.Objects;
 import org.junit.Test;
 import org.junit.runner.RunWith;
+import org.mockito.InOrder;
 import org.robolectric.RobolectricTestRunner;
 import org.robolectric.Shadows;
 import org.robolectric.annotation.Config;
@@ -121,5 +122,40 @@ public class PlatformVideoViewTest {
 
     verify(exoPlayer).setVideoSurface(mockSurface);
     verify(exoPlayer, never()).seekTo(anyLong());
+  }
+
+  @Test
+  @Config(sdk = 34)
+  public void coordinatesAttachDetachAndSafeDisposeWithOwningVideoPlayer() throws Exception {
+    final Context context = ApplicationProvider.getApplicationContext();
+    final ExoPlayer exoPlayer = mock(ExoPlayer.class);
+    final VideoPlayer videoPlayer = mock(VideoPlayer.class);
+    final PlatformVideoView view = new PlatformVideoView(context, exoPlayer, videoPlayer);
+
+    final Field field = PlatformVideoView.class.getDeclaredField("surfaceView");
+    field.setAccessible(true);
+    final SurfaceView rawSurfaceView = (SurfaceView) Objects.requireNonNull(field.get(view));
+
+    ShadowSurfaceView shadowView = Shadows.shadowOf(rawSurfaceView);
+    SurfaceHolder.Callback callback =
+        shadowView.getFakeSurfaceHolder().getCallbacks().iterator().next();
+
+    Surface mockSurface = mock(Surface.class);
+    when(mockSurface.isValid()).thenReturn(true);
+    SurfaceHolder mockHolder = mock(SurfaceHolder.class);
+    when(mockHolder.getSurface()).thenReturn(mockSurface);
+
+    callback.surfaceCreated(mockHolder);
+    verify(videoPlayer).attachPlatformSurface(mockSurface);
+
+    final SurfaceView spySurfaceView = spy(rawSurfaceView);
+    when(spySurfaceView.getHolder()).thenReturn(mockHolder);
+    field.set(view, spySurfaceView);
+
+    // dispose 必须先幂等解绑外部表面，再释放 Surface。
+    view.dispose();
+    InOrder inOrder = inOrder(videoPlayer, mockSurface);
+    inOrder.verify(videoPlayer).detachPlatformSurface(mockSurface);
+    inOrder.verify(mockSurface).release();
   }
 }

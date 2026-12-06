@@ -5,8 +5,11 @@
 package io.flutter.plugins.videoplayer.texture;
 
 import androidx.annotation.NonNull;
+import androidx.annotation.Nullable;
 import androidx.annotation.OptIn;
 import androidx.media3.common.Format;
+import androidx.media3.common.Player;
+import androidx.media3.common.Tracks;
 import androidx.media3.common.VideoSize;
 import androidx.media3.exoplayer.ExoPlayer;
 import io.flutter.plugins.videoplayer.ExoPlayerEventListener;
@@ -14,7 +17,14 @@ import io.flutter.plugins.videoplayer.VideoPlayerCallbacks;
 import java.util.Objects;
 
 public final class TextureExoPlayerEventListener extends ExoPlayerEventListener {
+  interface VideoMetadataObserver {
+    void onVideoSizeChanged(@NonNull VideoSize videoSize);
+
+    void onVideoMetadataUpdated();
+  }
+
   private boolean surfaceProducerHandlesCropAndRotation;
+  @Nullable private VideoMetadataObserver metadataObserver;
 
   public TextureExoPlayerEventListener(
       @NonNull ExoPlayer exoPlayer,
@@ -30,6 +40,34 @@ public final class TextureExoPlayerEventListener extends ExoPlayerEventListener 
 
   void setSurfaceProducerHandlesCropAndRotation(boolean handlesCropAndRotation) {
     this.surfaceProducerHandlesCropAndRotation = handlesCropAndRotation;
+  }
+
+  void setVideoMetadataObserver(@Nullable VideoMetadataObserver observer) {
+    this.metadataObserver = observer;
+  }
+
+  @Override
+  public void onVideoSizeChanged(@NonNull VideoSize videoSize) {
+    super.onVideoSizeChanged(videoSize);
+    if (metadataObserver != null) {
+      metadataObserver.onVideoSizeChanged(videoSize);
+    }
+  }
+
+  @Override
+  public void onTracksChanged(@NonNull Tracks tracks) {
+    super.onTracksChanged(tracks);
+    if (metadataObserver != null) {
+      metadataObserver.onVideoMetadataUpdated();
+    }
+  }
+
+  @Override
+  public void onPlaybackStateChanged(int playbackState) {
+    super.onPlaybackStateChanged(playbackState);
+    if (playbackState == Player.STATE_READY && metadataObserver != null) {
+      metadataObserver.onVideoMetadataUpdated();
+    }
   }
 
   @Override

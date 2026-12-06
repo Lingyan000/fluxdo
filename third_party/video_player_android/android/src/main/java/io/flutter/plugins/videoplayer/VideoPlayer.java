@@ -9,6 +9,7 @@ import static androidx.media3.common.Player.REPEAT_MODE_OFF;
 
 import android.os.Handler;
 import android.os.Looper;
+import android.view.Surface;
 import androidx.annotation.NonNull;
 import androidx.annotation.Nullable;
 import androidx.media3.common.AudioAttributes;
@@ -172,6 +173,18 @@ public abstract class VideoPlayer implements VideoPlayerInstanceApi {
   @NonNull
   public ExoPlayer getExoPlayer() {
     return exoPlayer;
+  }
+
+  /** 绑定外部原生 Surface（供 PlatformView 或全屏 HDR 表面升级使用）。 */
+  public void attachPlatformSurface(@NonNull Surface surface) {
+    if (surface.isValid()) {
+      exoPlayer.setVideoSurface(surface);
+    }
+  }
+
+  /** 幂等解绑外部原生 Surface（仅当当前绑定的正是该表面时生效）。 */
+  public void detachPlatformSurface(@NonNull Surface surface) {
+    exoPlayer.clearVideoSurface(surface);
   }
 
   // TODO: Migrate to stable API, see https://github.com/flutter/flutter/issues/147039.

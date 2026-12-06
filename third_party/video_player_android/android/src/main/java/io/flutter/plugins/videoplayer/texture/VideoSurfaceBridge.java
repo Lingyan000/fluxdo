@@ -7,6 +7,7 @@ package io.flutter.plugins.videoplayer.texture;
 import android.view.Surface;
 import androidx.annotation.NonNull;
 import androidx.annotation.Nullable;
+import androidx.media3.common.ColorInfo;
 
 /** 抽象解码器输入表面到 Flutter {@code SurfaceProducer} 输出表面的过桥契约，便于单测替换。 */
 public interface VideoSurfaceBridge {
@@ -16,6 +17,9 @@ public interface VideoSurfaceBridge {
 
   /** 绑定或切换目标输出表面及其像素尺寸。 */
   void setOutputSurface(@Nullable Surface outputSurface, int width, int height);
+
+  /** 更新视频色彩元数据，供纹理过桥按需启用 HDR → SDR 色调映射。 */
+  default void setColorInfo(@Nullable ColorInfo colorInfo) {}
 
   /** 同步解绑目标输出表面，确保先于 {@code ImageReader} 关闭完成 {@code eglDestroySurface}。 */
   void detachOutputSurfaceBlocking();

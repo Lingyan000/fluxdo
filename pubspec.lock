@@ -2622,7 +2622,7 @@ packages:
     source: hosted
     version: "2.14.1"
   video_player_android:
-    dependency: "direct overridden"
+    dependency: "direct main"
     description:
       path: "third_party/video_player_android"
       relative: true

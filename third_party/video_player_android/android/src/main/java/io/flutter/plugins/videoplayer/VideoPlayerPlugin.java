@@ -5,6 +5,8 @@
 package io.flutter.plugins.videoplayer;
 
 import android.content.Context;
+import android.os.Handler;
+import android.os.Looper;
 import android.util.LongSparseArray;
 import androidx.annotation.NonNull;
 import androidx.annotation.Nullable;
@@ -14,15 +16,20 @@ import io.flutter.FlutterInjector;
 import io.flutter.Log;
 import io.flutter.embedding.engine.plugins.FlutterPlugin;
 import io.flutter.plugin.common.BinaryMessenger;
+import io.flutter.plugin.common.MethodChannel;
 import io.flutter.plugins.videoplayer.platformview.PlatformVideoViewFactory;
 import io.flutter.plugins.videoplayer.platformview.PlatformViewVideoPlayer;
 import io.flutter.plugins.videoplayer.texture.TextureVideoPlayer;
 import io.flutter.view.TextureRegistry;
+import java.util.HashMap;
+import java.util.Map;
 
 /** Android platform implementation of the VideoPlayerPlugin. */
 public class VideoPlayerPlugin implements FlutterPlugin, AndroidVideoPlayerApi {
   private static final String TAG = "VideoPlayerPlugin";
+  static final String HDR_STATE_CHANNEL_NAME = "plugins.flutter.dev/video_player_android/hdr";
   private final LongSparseArray<VideoPlayer> videoPlayers = new LongSparseArray<>();
+  private final Handler mainHandler = new Handler(Looper.getMainLooper());
   private FlutterState flutterState;
   private final VideoPlayerOptions sharedOptions = new VideoPlayerOptions();
   private long nextPlayerIdentifier = 1;
@@ -112,7 +119,7 @@ public class VideoPlayerPlugin implements FlutterPlugin, AndroidVideoPlayerApi {
     VideoPlayerOptions playerOptions = new VideoPlayerOptions(sharedOptions);
     playerOptions.backBufferDurationMs = options.getBackBufferDurationMs();
 
-    VideoPlayer videoPlayer =
+    TextureVideoPlayer videoPlayer =
         TextureVideoPlayer.create(
             flutterState.applicationContext,
             VideoPlayerEventCallbacks.bindTo(flutterState.binaryMessenger, streamInstance),
@@ -121,7 +128,31 @@ public class VideoPlayerPlugin implements FlutterPlugin, AndroidVideoPlayerApi {
             playerOptions);
 
     registerPlayerInstance(videoPlayer, id);
+    videoPlayer.setHdrStateListener(isHdr -> notifyHdrStateChanged(id, isHdr));
     return new TexturePlayerIds(id, handle.id());
+  }
+
+  private void notifyHdrStateChanged(long playerId, boolean isHdr) {
+    FlutterState state = this.flutterState;
+    if (state == null) {
+      return;
+    }
+    Runnable send =
+        () -> {
+          FlutterState activeState = this.flutterState;
+          if (activeState == null || videoPlayers.get(playerId) == null) {
+            return;
+          }
+          Map<String, Object> args = new HashMap<>(2);
+          args.put("playerId", playerId);
+          args.put("isHdr", isHdr);
+          activeState.hdrStateChannel.invokeMethod("onHdrStateChanged", args);
+        };
+    if (Looper.myLooper() == Looper.getMainLooper()) {
+      send.run();
+    } else {
+      mainHandler.post(send);
+    }
   }
 
   private @NonNull VideoAsset videoAssetWithOptions(@NonNull CreationOptions options) {
@@ -212,6 +243,7 @@ public class VideoPlayerPlugin implements FlutterPlugin, AndroidVideoPlayerApi {
     final KeyForAssetFn keyForAsset;
     final KeyForAssetAndPackageName keyForAssetAndPackageName;
     final TextureRegistry textureRegistry;
+    final MethodChannel hdrStateChannel;
 
     FlutterState(
         Context applicationContext,
@@ -224,6 +256,7 @@ public class VideoPlayerPlugin implements FlutterPlugin, AndroidVideoPlayerApi {
       this.keyForAsset = keyForAsset;
       this.keyForAssetAndPackageName = keyForAssetAndPackageName;
       this.textureRegistry = textureRegistry;
+      this.hdrStateChannel = new MethodChannel(messenger, HDR_STATE_CHANNEL_NAME);
     }
 
     void startListening(VideoPlayerPlugin methodCallHandler, BinaryMessenger messenger) {

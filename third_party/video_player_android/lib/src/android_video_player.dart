@@ -4,9 +4,12 @@
 
 import 'dart:async';
 
+import 'package:flutter/foundation.dart' show ValueListenable;
+import 'package:flutter/services.dart';
 import 'package:flutter/widgets.dart';
 import 'package:video_player_platform_interface/video_player_platform_interface.dart';
 
+import 'android_hdr_surface_scope.dart';
 import 'messages.g.dart' hide videoEvents;
 import 'messages.g.dart' as pigeon show videoEvents;
 import 'platform_view_player.dart';
@@ -29,9 +32,17 @@ class AndroidVideoPlayer extends VideoPlayerPlatform {
     @visibleForTesting AndroidVideoPlayerApi? pluginApi,
     @visibleForTesting VideoPlayerInstanceApi Function(int playerId)? playerApiProvider,
     Stream<PlatformVideoEvent> Function(String streamIdentifier)? videoEventStreamProvider,
+    @visibleForTesting MethodChannel? hdrStateChannel,
   }) : _api = pluginApi ?? AndroidVideoPlayerApi(),
        _playerApiProvider = playerApiProvider ?? _productionApiProvider,
-       _videoEventStreamProvider = videoEventStreamProvider ?? _productionVideoEventStreamProvider;
+       _videoEventStreamProvider = videoEventStreamProvider ?? _productionVideoEventStreamProvider,
+       _hdrStateChannel =
+           hdrStateChannel ??
+           (pluginApi == null
+               ? const MethodChannel('plugins.flutter.dev/video_player_android/hdr')
+               : null) {
+    _hdrStateChannel?.setMethodCallHandler(_handleHdrChannelCall);
+  }
 
   final AndroidVideoPlayerApi _api;
   // A method to create VideoPlayerInstanceApi instances, which can be
@@ -40,22 +51,58 @@ class AndroidVideoPlayer extends VideoPlayerPlatform {
   // A method to create video event stream instances, which can be
   // overridden for testing.
   final Stream<PlatformVideoEvent> Function(String streamIdentifier) _videoEventStreamProvider;
+  final MethodChannel? _hdrStateChannel;
 
   final Map<int, _PlayerInstance> _players = <int, _PlayerInstance>{};
+  final Map<int, ValueNotifier<bool>> _hdrStates = <int, ValueNotifier<bool>>{};
 
   /// Registers this class as the default instance of [PathProviderPlatform].
   static void registerWith() {
     VideoPlayerPlatform.instance = AndroidVideoPlayer();
   }
 
+  Future<void> _handleHdrChannelCall(MethodCall call) async {
+    if (call.method != 'onHdrStateChanged') {
+      return;
+    }
+    final Object? rawArgs = call.arguments;
+    if (rawArgs is! Map<Object?, Object?>) {
+      return;
+    }
+    final Object? rawPlayerId = rawArgs['playerId'];
+    final Object? rawIsHdr = rawArgs['isHdr'];
+    if (rawPlayerId is int && rawIsHdr is bool) {
+      setPlayerHdrState(rawPlayerId, isHdr: rawIsHdr);
+    }
+  }
+
+  /// 更新指定播放器的 HDR 升级资格状态（供原生通道回调或测试调用）。
+  @visibleForTesting
+  void setPlayerHdrState(int playerId, {required bool isHdr}) {
+    _hdrNotifierFor(playerId).value = isHdr;
+  }
+
+  ValueNotifier<bool> _hdrNotifierFor(int playerId) {
+    return _hdrStates.putIfAbsent(playerId, () => ValueNotifier<bool>(false));
+  }
+
+  void _disposeAllHdrStates() {
+    for (final ValueNotifier<bool> notifier in _hdrStates.values) {
+      notifier.dispose();
+    }
+    _hdrStates.clear();
+  }
+
   @override
   Future<void> init() {
+    _disposeAllHdrStates();
     return _api.initialize();
   }
 
   @override
   Future<void> dispose(int playerId) async {
     final _PlayerInstance? player = _players.remove(playerId);
+    _hdrStates.remove(playerId)?.dispose();
     await player?.dispose();
     await _api.dispose(playerId);
   }
@@ -201,7 +248,14 @@ class AndroidVideoPlayer extends VideoPlayerPlatform {
     final VideoPlayerViewState viewState = _playerWith(id: playerId).viewState;
 
     return switch (viewState) {
-      VideoPlayerTextureViewState(:final int textureId) => Texture(textureId: textureId),
+      VideoPlayerTextureViewState(:final int textureId) =>
+        (AndroidHdrSurfaceScope.hasActiveScope || (_hdrStates[playerId]?.value ?? false))
+            ? _AdaptiveHdrVideoView(
+                playerId: playerId,
+                textureId: textureId,
+                hdrListenable: _hdrNotifierFor(playerId),
+              )
+            : Texture(textureId: textureId),
       VideoPlayerPlatformViewState() => PlatformViewPlayer(playerId: playerId),
     };
   }
@@ -625,4 +679,34 @@ final class VideoPlayerTextureViewState extends VideoPlayerViewState {
 final class VideoPlayerPlatformViewState extends VideoPlayerViewState {
   /// Creates a new instance of [VideoPlayerPlatformViewState].
   const VideoPlayerPlatformViewState();
+}
+
+/// 根据当前上下文是否启用 [AndroidHdrSurfaceScope] 及视频是否为 HDR，
+/// 在 [Texture] 与原生 [PlatformViewPlayer]（SurfaceView）间自动切换。
+class _AdaptiveHdrVideoView extends StatelessWidget {
+  const _AdaptiveHdrVideoView({
+    required this.playerId,
+    required this.textureId,
+    required this.hdrListenable,
+  });
+
+  final int playerId;
+  final int textureId;
+  final ValueListenable<bool> hdrListenable;
+
+  @override
+  Widget build(BuildContext context) {
+    if (!AndroidHdrSurfaceScope.isEnabled(context)) {
+      return Texture(textureId: textureId);
+    }
+    return ValueListenableBuilder<bool>(
+      valueListenable: hdrListenable,
+      builder: (BuildContext context, bool isHdr, Widget? _) {
+        if (isHdr) {
+          return PlatformViewPlayer(playerId: playerId);
+        }
+        return Texture(textureId: textureId);
+      },
+    );
+  }
 }
