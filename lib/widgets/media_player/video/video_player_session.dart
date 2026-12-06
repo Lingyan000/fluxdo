@@ -167,8 +167,8 @@ VideoFormat? videoFormatHintFromMime(String? mimeType) {
   return null;
 }
 
-/// Android 使用原生视频表面处理解码器裁切，避免 ImageReader 全缓冲区采样。
+/// 全平台统一使用纹理渲染（TextureLayer），保证视频与毛玻璃/弹框/圆角原生合成。
+/// Android API 29+ ImageReader 的 crop/rotation 缺口由 third_party/video_player_android
+/// 的 GLES 表面过桥补齐（设计依据：docs/android-video-crop.md）。
 VideoViewType videoViewTypeForPlatform(TargetPlatform platform) =>
-    !kIsWeb && platform == TargetPlatform.android
-    ? VideoViewType.platformView
-    : VideoViewType.textureView;
+    VideoViewType.textureView;

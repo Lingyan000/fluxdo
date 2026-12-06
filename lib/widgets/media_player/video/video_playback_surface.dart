@@ -2,9 +2,8 @@ import 'package:material_ui/material_ui.dart';
 import 'package:video_player/video_player.dart';
 import 'package:visibility_detector/visibility_detector.dart';
 
-/// Android 原生视图正确消费解码器 crop/rotation；屏外卸载 SurfaceView，
-/// 避免平台视图离开 Flutter 视口后仍覆盖其他内容（flutter/flutter#164899）。
-/// Session 保留控制器，重新进入视口只重新绑定表面，不重新请求视频。
+/// 视频画面展示壳。全平台纹理路径直接渲染 Flutter Texture；
+/// 若显式使用 platformView，则在屏外卸载 SurfaceView 以避开 flutter/flutter#164899。
 class VideoPlaybackSurface extends StatefulWidget {
   const VideoPlaybackSurface({super.key, required this.controller});
   final VideoPlayerController controller;

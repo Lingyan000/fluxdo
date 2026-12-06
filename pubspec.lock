@@ -2622,12 +2622,11 @@ packages:
     source: hosted
     version: "2.14.1"
   video_player_android:
-    dependency: transitive
+    dependency: "direct overridden"
     description:
-      name: video_player_android
-      sha256: "73af648c6fbd0ced6b4863b3ae995bf86e9f976544891d92a3e38452647b91c5"
-      url: "https://pub.dev"
-    source: hosted
+      path: "third_party/video_player_android"
+      relative: true
+    source: path
     version: "2.12.4"
   video_player_avfoundation:
     dependency: transitive

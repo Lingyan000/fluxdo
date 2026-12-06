@@ -4,14 +4,9 @@ import 'package:fluxdo/widgets/media_player/video/video_player_session.dart';
 import 'package:video_player/video_player.dart';
 
 void main() {
-  test('仅 Android 改用原生表面，其他平台保持纹理', () {
+  test('全平台统一使用纹理渲染（Android 裁切/旋转由本地 GLES 过桥处理）', () {
     for (final platform in TargetPlatform.values) {
-      expect(
-        videoViewTypeForPlatform(platform),
-        platform == TargetPlatform.android
-            ? VideoViewType.platformView
-            : VideoViewType.textureView,
-      );
+      expect(videoViewTypeForPlatform(platform), VideoViewType.textureView);
     }
   });
 

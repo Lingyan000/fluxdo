@@ -236,6 +236,10 @@ dependency_overrides:
   # vendored 版本带 aliveGuard 修复
   flutter_inappwebview_windows:
     path: packages/flutter_inappwebview_windows
+  # Android ImageReader 纹理路径补齐 GLES 裁切与旋转过桥，避免走 SurfaceView 穿透模糊层与截断弹框。
+  # 详见 third_party/video_player_android/FLUXDO_PATCH.md 与 docs/android-video-crop.md。
+  video_player_android:
+    path: third_party/video_player_android
 dev_dependencies:
   flutter_test:
     sdk: flutter

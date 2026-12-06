@@ -5,7 +5,30 @@ import 'package:visibility_detector/visibility_detector.dart';
 import 'package:fluxdo/widgets/media_player/video/video_playback_surface.dart';
 
 void main() {
-  testWidgets('原生表面屏外卸载，回到视口重挂，控制器不变', (tester) async {
+  testWidgets('纹理表面直接渲染 VideoPlayer，不挂载 VisibilityDetector', (tester) async {
+    final controller = VideoPlayerController.networkUrl(
+      Uri.parse('https://example.test/video.mp4'),
+      viewType: VideoViewType.textureView,
+    );
+    await tester.pumpWidget(
+      MaterialApp(
+        home: SizedBox(
+          width: 200,
+          height: 200,
+          child: VideoPlaybackSurface(controller: controller),
+        ),
+      ),
+    );
+    expect(find.byType(VisibilityDetector), findsNothing);
+    expect(
+      tester.widget<VideoPlayer>(find.byType(VideoPlayer)).controller,
+      same(controller),
+    );
+    await tester.pumpWidget(const SizedBox.shrink());
+    await controller.dispose();
+  });
+
+  testWidgets('显式使用原生表面时屏外卸载、回到视口重挂且控制器不变', (tester) async {
     final controller = VideoPlayerController.networkUrl(
       Uri.parse('https://example.test/video.mp4'),
       viewType: VideoViewType.platformView,
