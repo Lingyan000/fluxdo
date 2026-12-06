@@ -19,7 +19,7 @@ class CdkUserInfoNotifier extends AsyncNotifier<CdkUserInfo?> {
   static const String _cacheKey = 'cdk_user_info';
   /// 开关状态的存储键。元宇宙页与卡片都按这个键读写。
   static const String enabledKey = 'cdk_enabled';
-  static const String _cacheUserKey = 'cdk_user_info_username';
+  static const String cachedUsernameKey = 'cdk_user_info_username';
 
   // 防止 build() 与 refresh() 在 notifier 首次创建时并发触发同接口，
   // 复用同一个 in-flight future
@@ -56,7 +56,7 @@ class CdkUserInfoNotifier extends AsyncNotifier<CdkUserInfo?> {
     final cached = prefs.getString(_cacheKey);
     if (cached != null) {
       try {
-        final cachedUser = prefs.getString(_cacheUserKey);
+        final cachedUser = prefs.getString(cachedUsernameKey);
         if (cachedUser != null && cachedUser != username) {
           await _clearCache(prefs);
         } else {
@@ -119,7 +119,7 @@ class CdkUserInfoNotifier extends AsyncNotifier<CdkUserInfo?> {
 
     if (userInfo != null) {
       await prefs.setString(_cacheKey, jsonEncode(userInfo.toJson()));
-      await prefs.setString(_cacheUserKey, userInfo.username);
+      await prefs.setString(cachedUsernameKey, userInfo.username);
     }
 
     return userInfo;
@@ -184,6 +184,6 @@ class CdkUserInfoNotifier extends AsyncNotifier<CdkUserInfo?> {
 
   Future<void> _clearCache(SharedPreferences prefs) async {
     await prefs.remove(_cacheKey);
-    await prefs.remove(_cacheUserKey);
+    await prefs.remove(cachedUsernameKey);
   }
 }

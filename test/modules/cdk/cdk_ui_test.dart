@@ -3,6 +3,7 @@ import 'dart:io';
 import 'dart:ui' as ui;
 
 import 'package:common_ui/common_ui.dart';
+import 'package:dio/dio.dart';
 import 'package:flutter/rendering.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
@@ -21,6 +22,7 @@ import 'package:fluxdo/widgets/common/captcha_panel.dart';
 import 'package:fluxdo/providers/cdk_providers.dart';
 import 'package:fluxdo/providers/core_providers.dart';
 import 'package:fluxdo/providers/theme_provider.dart';
+import 'package:fluxdo/services/cdk_oauth_service.dart';
 import 'package:fluxdo/theme/app_colors.dart';
 import 'package:fluxdo/theme/app_theme.dart';
 import 'package:fluxdo/services/local_notification_service.dart'
@@ -32,6 +34,21 @@ import 'cdk_fixture.dart';
 class _Account extends CurrentUserNotifier {
   @override
   User? build() => null;
+}
+
+class _ActiveAccount extends CurrentUserNotifier {
+  @override
+  User? build() => User(id: 42, username: 'tester', trustLevel: 3);
+}
+
+class _StubCdkOAuth extends CdkOAuthService {
+  _StubCdkOAuth(this.load) : super(dio: Dio());
+  Future<CdkUserInfo?> Function(String?) load;
+  @override
+  Future<CdkUserInfo?> getUserInfo({String? expectedUsername}) =>
+      load(expectedUsername);
+  @override
+  void cancelPendingRequests() {}
 }
 
 class _Score extends CdkUserInfoNotifier {
@@ -688,4 +705,69 @@ void main() {
       expect(api.requests.every((r) => r.method == 'GET'), isTrue);
     });
   }
+
+  testWidgets('CdkSessionGate 冷启动加载中不误报授权过期，网络失败点击重试可恢复', (tester) async {
+    size(tester, 390);
+    await preferences.setBool(CdkUserInfoNotifier.enabledKey, true);
+    await preferences.remove('cdk_user_info');
+    await preferences.remove(CdkUserInfoNotifier.cachedUsernameKey);
+    addTearDown(() async {
+      await preferences.remove(CdkUserInfoNotifier.enabledKey);
+      await preferences.remove('cdk_user_info');
+      await preferences.remove(CdkUserInfoNotifier.cachedUsernameKey);
+    });
+
+    final firstLoad = Completer<CdkUserInfo?>();
+    final oauth = _StubCdkOAuth((_) => firstLoad.future);
+    await tester.pumpWidget(
+      ProviderScope(
+        retry: (_, _) => null,
+        overrides: [
+          sharedPreferencesProvider.overrideWithValue(preferences),
+          currentUserProvider.overrideWith(_ActiveAccount.new),
+          cdkOAuthServiceProvider.overrideWithValue(oauth),
+        ],
+        child: TranslationProvider(
+          child: MaterialApp(
+            navigatorKey: navigatorKey,
+            theme: buildAppTheme(
+              ColorScheme.fromSeed(seedColor: Colors.indigo),
+              AppColors.material(Brightness.light),
+              UiShapes.standard,
+              const ThemeState(mode: ThemeMode.system, seedColor: Colors.indigo),
+              fullscreenSwipeBack: false,
+              pageBackground: false,
+            ),
+            home: Scaffold(
+              body: CdkSessionGate(builder: (_) => const Text('CDK 就绪')),
+            ),
+          ),
+        ),
+      ),
+    );
+    await tester.pump();
+    // 首次加载期间显示加载态，不能误报“授权已过期”。
+    expect(find.text(S.current.common_authExpired), findsNothing);
+    expect(find.text('CDK 就绪'), findsNothing);
+
+    // 网络失败时显示“加载失败 + 重试”，而非“授权已过期 + 重新授权”。
+    firstLoad.completeError(StateError('offline'));
+    await tester.pumpAndSettle();
+    expect(find.text(S.current.common_loadFailed), findsOneWidget);
+    expect(find.text(S.current.common_authExpired), findsNothing);
+    expect(find.text(S.current.common_retry), findsOneWidget);
+
+    // 恢复网络后点击“重试”，刷新用户信息并进入内容页。
+    oauth.load = (_) async => CdkUserInfo(
+      id: 42,
+      username: 'tester',
+      nickname: '测试账号',
+      trustLevel: 3,
+      avatarUrl: '',
+      score: 96,
+    );
+    await tester.tap(find.text(S.current.common_retry));
+    await tester.pumpAndSettle();
+    expect(find.text('CDK 就绪'), findsOneWidget);
+  });
 }

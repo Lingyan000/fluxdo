@@ -41,7 +41,12 @@ class CdkSessionGate extends ConsumerWidget {
         loading: () => const Center(child: LoadingSpinner()),
         error: (error, _) => CdkError(
           error: error,
-          retry: () => ref.invalidate(cdkClientProvider),
+          retry: () async {
+            if (ref.read(cdkUserInfoProvider).hasError) {
+              await ref.read(cdkUserInfoProvider.notifier).refresh();
+            }
+            if (context.mounted) ref.invalidate(cdkClientProvider);
+          },
         ),
       );
 }

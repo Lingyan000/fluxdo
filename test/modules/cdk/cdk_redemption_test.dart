@@ -1,13 +1,43 @@
 import 'dart:async';
+import 'dart:convert';
 
 import 'package:dio/dio.dart';
+import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:flutter_test/flutter_test.dart';
+import 'package:fluxdo/models/cdk_user_info.dart';
+import 'package:fluxdo/models/user.dart';
 import 'package:fluxdo/modules/cdk/models/cdk_models.dart';
+import 'package:fluxdo/modules/cdk/providers/cdk_providers.dart';
 import 'package:fluxdo/modules/cdk/services/cdk_client.dart';
 import 'package:fluxdo/modules/cdk/services/cdk_redemption.dart';
+import 'package:fluxdo/providers/cdk_providers.dart';
+import 'package:fluxdo/providers/core_providers.dart';
+import 'package:fluxdo/providers/theme_provider.dart';
+import 'package:fluxdo/services/cdk_oauth_service.dart';
 import 'package:fluxdo/services/network/exceptions/oauth_exception.dart';
+import 'package:shared_preferences/shared_preferences.dart';
 
 import 'cdk_fixture.dart';
+
+class _LoggedInUser extends CurrentUserNotifier {
+  @override
+  User? build() => User(id: 1, username: 'alice', trustLevel: 3);
+}
+
+class _FakeCdkOAuthService extends CdkOAuthService {
+  _FakeCdkOAuthService(this.loader) : super(dio: Dio());
+  final Future<CdkUserInfo?> Function(String? expectedUsername) loader;
+  int calls = 0;
+
+  @override
+  Future<CdkUserInfo?> getUserInfo({String? expectedUsername}) {
+    calls++;
+    return loader(expectedUsername);
+  }
+
+  @override
+  void cancelPendingRequests() {}
+}
 
 void main() {
   TestWidgetsFlutterBinding.ensureInitialized();
@@ -149,5 +179,113 @@ void main() {
     await flow.load();
     expect(flow.canReceive, isFalse);
     expect(flow.error, isA<DioException>());
+  });
+
+  test('冷启动有同账号缓存时直接放行客户端，后台 user-info 完成不误判过期也不重建客户端', () async {
+    final userInfo = CdkUserInfo(
+      id: 1,
+      username: 'alice',
+      nickname: 'Alice',
+      trustLevel: 3,
+      avatarUrl: '',
+      score: 88,
+    );
+    SharedPreferences.setMockInitialValues({
+      CdkUserInfoNotifier.enabledKey: true,
+      'cdk_user_info': jsonEncode(userInfo.toJson()),
+      CdkUserInfoNotifier.cachedUsernameKey: 'alice',
+    });
+    final prefs = await SharedPreferences.getInstance();
+    final pending = Completer<CdkUserInfo?>();
+    final requested = Completer<void>();
+    late _FakeCdkOAuthService oauth;
+    oauth = _FakeCdkOAuthService((expected) {
+      expect(expected, 'alice');
+      requested.complete();
+      return pending.future;
+    });
+    final container = ProviderContainer(
+      retry: (_, _) => null,
+      overrides: [
+        sharedPreferencesProvider.overrideWithValue(prefs),
+        currentUserProvider.overrideWith(_LoggedInUser.new),
+        cdkOAuthServiceProvider.overrideWithValue(oauth),
+      ],
+    );
+    addTearDown(container.dispose);
+
+    final sub = container.listen(cdkClientProvider, (_, _) {});
+    addTearDown(sub.close);
+
+    // user-info 仍在途时，不应误抛 OAuthExpiredException，立即可拿到客户端。
+    final client = await container.read(cdkClientProvider.future);
+    expect(client.active.value, isTrue);
+    await requested.future;
+    expect(oauth.calls, 1);
+
+    // 后台 user-info 正常返回同账号后，不应销毁重建已有客户端，且 verifyAccount 零额外请求。
+    pending.complete(userInfo);
+    await container.read(cdkUserInfoProvider.future);
+    await Future<void>.delayed(Duration.zero);
+    expect(client.active.value, isTrue);
+    expect(await container.read(cdkClientProvider.future), same(client));
+    await client.verifyAccount();
+    expect(oauth.calls, 1);
+  });
+
+  test('无缓存首次加载区分网络错误与授权过期，后台确认 401 时立即撤下客户端', () async {
+    SharedPreferences.setMockInitialValues({
+      CdkUserInfoNotifier.enabledKey: true,
+    });
+    final prefs = await SharedPreferences.getInstance();
+    Future<CdkUserInfo?> Function(String?) handler = (_) async =>
+        throw DioException.connectionError(
+          requestOptions: RequestOptions(path: '/api/v1/oauth/user-info'),
+          reason: 'DNS failed',
+        );
+    final oauth = _FakeCdkOAuthService((expected) => handler(expected));
+    final container = ProviderContainer(
+      retry: (_, _) => null,
+      overrides: [
+        sharedPreferencesProvider.overrideWithValue(prefs),
+        currentUserProvider.overrideWith(_LoggedInUser.new),
+        cdkOAuthServiceProvider.overrideWithValue(oauth),
+      ],
+    );
+    addTearDown(container.dispose);
+
+    final sub = container.listen(cdkClientProvider, (_, _) {});
+    addTearDown(sub.close);
+
+    // 网络故障原样抛出 DioException，不误报 OAuthExpiredException。
+    await expectLater(
+      container.read(cdkClientProvider.future),
+      throwsA(isA<DioException>()),
+    );
+
+    // 网络恢复后像 CdkSessionGate.retry 一样刷新并重建，可成功恢复。
+    handler = (_) async => CdkUserInfo(
+      id: 1,
+      username: 'alice',
+      nickname: 'Alice',
+      trustLevel: 3,
+      avatarUrl: '',
+      score: 88,
+    );
+    await container.read(cdkUserInfoProvider.notifier).refresh();
+    container.invalidate(cdkClientProvider);
+    final client = await container.read(cdkClientProvider.future);
+    expect(client.active.value, isTrue);
+
+    // 后续确认 401 过期时，立即销毁旧客户端并暴露 OAuthExpiredException。
+    handler = (_) async =>
+        throw const OAuthExpiredException(serviceName: 'CDK', statusCode: 401);
+    await container.read(cdkUserInfoProvider.notifier).refresh();
+    await Future<void>.delayed(Duration.zero);
+    expect(client.active.value, isFalse);
+    await expectLater(
+      container.read(cdkClientProvider.future),
+      throwsA(isA<OAuthExpiredException>()),
+    );
   });
 }

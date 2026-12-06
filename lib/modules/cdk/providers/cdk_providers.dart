@@ -7,31 +7,67 @@ import '../../../services/network/exceptions/oauth_exception.dart';
 import '../services/cdk_client.dart';
 
 final cdkClientProvider = FutureProvider.autoDispose<CdkClient>((ref) async {
-  final username = ref.watch(
-    currentUserProvider.select((v) => v.value?.username),
-  );
-  final enabledAccount = ref.watch(
-    cdkUserInfoProvider.select((v) => v.value?.username),
-  );
+  final userState = ref.watch(currentUserProvider);
+  final username =
+      userState.value?.username ??
+      (userState.isLoading
+          ? (await ref.watch(currentUserProvider.future))?.username
+          : null);
   final preferences = ref.watch(sharedPreferencesProvider);
+  if (username == null ||
+      preferences.getBool(CdkUserInfoNotifier.enabledKey) != true) {
+    throw const OAuthExpiredException(serviceName: 'CDK');
+  }
+
+  final cachedMatches =
+      preferences.getString(CdkUserInfoNotifier.cachedUsernameKey) == username;
+  final invalid = ref.watch(
+    cdkUserInfoProvider.select(
+      (v) =>
+          v.error is OAuthExpiredException ||
+          (v.value != null && v.value!.username != username),
+    ),
+  );
+  if (invalid) {
+    throw const OAuthExpiredException(serviceName: 'CDK');
+  }
+  if (!cachedMatches &&
+      ref.read(cdkUserInfoProvider).value?.username != username) {
+    final info = await ref.watch(cdkUserInfoProvider.future);
+    if (info?.username != username) {
+      throw const OAuthExpiredException(serviceName: 'CDK');
+    }
+  }
+
   Future<void> check() async {
     if (!ref.mounted ||
-        username == null ||
-        enabledAccount != username ||
-        preferences.getBool(CdkUserInfoNotifier.enabledKey) != true) {
+        preferences.getBool(CdkUserInfoNotifier.enabledKey) != true ||
+        ref.read(currentUserProvider).value?.username != username) {
+      throw const OAuthExpiredException(serviceName: 'CDK');
+    }
+    final latest = ref.read(cdkUserInfoProvider);
+    if (latest.error is OAuthExpiredException ||
+        (latest.value != null && latest.value!.username != username)) {
       throw const OAuthExpiredException(serviceName: 'CDK');
     }
   }
 
   Future<void> verify() async {
     await check();
-    await ref
-        .read(cdkOAuthServiceProvider)
-        .getUserInfo(expectedUsername: username);
+    final latest = ref.read(cdkUserInfoProvider);
+    if (latest.value?.username != username) {
+      final info = latest.isLoading
+          ? await ref.read(cdkUserInfoProvider.future)
+          : await ref
+                .read(cdkOAuthServiceProvider)
+                .getUserInfo(expectedUsername: username);
+      if (info?.username != username) {
+        throw const OAuthExpiredException(serviceName: 'CDK');
+      }
+    }
     await check();
   }
 
-  await verify();
   final client = CdkClient(checkSession: check, verifyAccount: verify);
   ref.onDispose(client.dispose);
   return client;
