@@ -8,8 +8,10 @@ import 'package:enhanced_cookie_jar/enhanced_cookie_jar.dart';
 import 'package:flutter_inappwebview/flutter_inappwebview.dart' as wv;
 import 'package:flutter_test/flutter_test.dart';
 import 'package:fluxdo/services/auth_session.dart';
+import 'package:fluxdo/services/cdk_oauth_service.dart';
 import 'package:fluxdo/services/network/cookie/app_cookie_manager.dart';
 import 'package:fluxdo/services/network/cookie/cookie_jar_service.dart';
+import 'package:fluxdo/services/network/cookie/session_cookie_sentinel.dart';
 import 'package:fluxdo/services/network/exceptions/oauth_exception.dart';
 import 'package:fluxdo/services/oauth_session_client.dart';
 
@@ -199,6 +201,7 @@ void main() {
           '$cookieName=existing; Path=/; Max-Age=604800; Secure; HttpOnly',
         ];
         await client.getUserInfo();
+        await SessionCookieSentinel.instance.drain();
         final after = await cookie();
         expect(after.value, before.value);
         expect(after.maxAge, 604800);
@@ -220,11 +223,45 @@ void main() {
         );
       });
 
+      test('服务端以相同 Max-Age 续期时绝对过期时间正常顺延', () async {
+        await seed();
+        final before = await cookie();
+        await Future<void>.delayed(const Duration(milliseconds: 20));
+        adapter.headers[io.HttpHeaders.setCookieHeader] = [
+          '$cookieName=existing; Path=/; Max-Age=120; Secure; HttpOnly',
+        ];
+        await client.getUserInfo();
+        await SessionCookieSentinel.instance.drain();
+        final after = await cookie();
+        expect(after.creationTime, before.creationTime);
+        expect(
+          after.effectiveExpiresAt!.isAfter(before.effectiveExpiresAt!),
+          isTrue,
+        );
+      });
+
+      test('OAuth callback 返回非空 error_msg 时抛出异常', () async {
+        final callbackDio = Dio()..httpClientAdapter = adapter;
+        final oauth = CdkOAuthService(dio: callbackDio);
+        adapter.body = {'error_msg': '无效的 state', 'data': null};
+        await expectLater(
+          oauth.callback('code-1', 'state-1'),
+          throwsA(
+            isA<Exception>().having(
+              (e) => e.toString(),
+              'message',
+              contains('无效的 state'),
+            ),
+          ),
+        );
+      });
+
       test('响应未签发 Cookie 时不会在本地延长有效期', () async {
         await seed();
         final before = await cookie();
         await client.getUserInfo();
         await client.getUserInfo();
+        await SessionCookieSentinel.instance.drain();
         final after = await cookie();
         expect(after.creationTime, before.creationTime);
         expect(after.expiresAt, before.expiresAt);

@@ -9,8 +9,6 @@ import '../../ldc_reward/ldc_reward.dart';
 import '../../../providers/cdk_providers.dart';
 import '../../../providers/ldc_providers.dart';
 import '../../../providers/theme_provider.dart';
-import '../../../services/cdk_oauth_service.dart';
-import '../../../services/ldc_oauth_service.dart';
 import '../../../widgets/cdk_balance_card.dart';
 import '../../../widgets/ldc_balance_card.dart';
 import '../core/metaverse_service.dart';
@@ -33,11 +31,14 @@ abstract class _LinuxDoBalanceService extends MetaverseService {
 
   Future<void> refreshUserInfo(ProviderContainer container);
 
+  /// 开启或重新授权后立即发起一次新查询；返回 `false` 表示途中被停用或切换会话取消，失败直接抛异常。
+  Future<bool> confirmUserInfo(ProviderContainer container);
+
   Future<void> disableUserInfo(ProviderContainer container);
 
-  Future<bool> authorize(BuildContext context);
+  Future<bool> authorize(BuildContext context, ProviderContainer container);
 
-  Future<void> oauthLogout();
+  Future<void> oauthLogout(ProviderContainer container);
 
   Widget buildBalanceCard({
     required bool isProcessing,
@@ -51,16 +52,32 @@ abstract class _LinuxDoBalanceService extends MetaverseService {
 
   @override
   Future<bool> enable(BuildContext context, ProviderContainer container) async {
-    if (!await authorize(context)) return false;
+    final wasEnabled = isEnabled(container);
+    if (!await authorize(context, container)) return false;
     await setMetaverseServiceEnabled(container, enabledKey, true);
-    await refreshUserInfo(container);
-    return true;
+    try {
+      final confirmed = await confirmUserInfo(container);
+      if (!confirmed) {
+        if (!wasEnabled && isEnabled(container)) {
+          await disableUserInfo(container);
+          await setMetaverseServiceEnabled(container, enabledKey, false);
+        }
+        return false;
+      }
+      return true;
+    } catch (_) {
+      if (!wasEnabled) {
+        await disableUserInfo(container);
+        await setMetaverseServiceEnabled(container, enabledKey, false);
+      }
+      rethrow;
+    }
   }
 
   @override
   Future<void> disable(ProviderContainer container) async {
     try {
-      await oauthLogout();
+      await oauthLogout(container);
     } catch (_) {
       // 忽略登出错误：本地开关和缓存必须清干净，否则界面会一直显示旧状态。
     }
@@ -73,9 +90,8 @@ abstract class _LinuxDoBalanceService extends MetaverseService {
     BuildContext context,
     ProviderContainer container,
   ) async {
-    if (!await authorize(context)) return false;
-    await refreshUserInfo(container);
-    return true;
+    if (!await authorize(context, container)) return false;
+    return confirmUserInfo(container);
   }
 
   @override
@@ -134,15 +150,20 @@ class LdcMetaverseService extends _LinuxDoBalanceService {
       container.read(ldcUserInfoProvider.notifier).refresh();
 
   @override
+  Future<bool> confirmUserInfo(ProviderContainer container) =>
+      container.read(ldcUserInfoProvider.notifier).confirmFreshSession();
+
+  @override
   Future<void> disableUserInfo(ProviderContainer container) =>
       container.read(ldcUserInfoProvider.notifier).disable();
 
   @override
-  Future<bool> authorize(BuildContext context) =>
-      LdcOAuthService().authorize(context);
+  Future<bool> authorize(BuildContext context, ProviderContainer container) =>
+      container.read(ldcOAuthServiceProvider).authorize(context);
 
   @override
-  Future<void> oauthLogout() => LdcOAuthService().logout();
+  Future<void> oauthLogout(ProviderContainer container) =>
+      container.read(ldcOAuthServiceProvider).logout();
 
   @override
   Widget buildBalanceCard({
@@ -218,15 +239,20 @@ class CdkMetaverseService extends _LinuxDoBalanceService {
       container.read(cdkUserInfoProvider.notifier).refresh();
 
   @override
+  Future<bool> confirmUserInfo(ProviderContainer container) =>
+      container.read(cdkUserInfoProvider.notifier).confirmFreshSession();
+
+  @override
   Future<void> disableUserInfo(ProviderContainer container) =>
       container.read(cdkUserInfoProvider.notifier).disable();
 
   @override
-  Future<bool> authorize(BuildContext context) =>
-      CdkOAuthService().authorize(context);
+  Future<bool> authorize(BuildContext context, ProviderContainer container) =>
+      container.read(cdkOAuthServiceProvider).authorize(context);
 
   @override
-  Future<void> oauthLogout() => CdkOAuthService().logout();
+  Future<void> oauthLogout(ProviderContainer container) =>
+      container.read(cdkOAuthServiceProvider).logout();
 
   @override
   Widget buildBalanceCard({

@@ -18,6 +18,7 @@ import '../modules/metaverse/plugin/ui/metaverse_plugin_dialogs.dart';
 import '../modules/metaverse/plugin/ui/metaverse_plugin_management_page.dart';
 import '../modules/metaverse/market/metaverse_market_page.dart';
 import '../services/storage/secret_store.dart';
+import '../services/network/exceptions/oauth_exception.dart';
 import '../services/toast_service.dart';
 
 /// 元宇宙：官方服务与第三方插件服务的统一入口。
@@ -86,7 +87,11 @@ class _MetaversePageState extends ConsumerState<MetaversePage> {
       if (message != null && mounted) ToastService.showSuccess(message);
     } catch (e) {
       if (mounted) {
-        ToastService.showError(S.current.metaverse_authFailed(e.toString()));
+        if (OAuthErrorPolicy.isCfChallenge(e)) {
+          ToastService.showInfo(S.current.cf_dataBlockedByChallenge);
+        } else {
+          ToastService.showError(S.current.metaverse_authFailed(e.toString()));
+        }
       }
     } finally {
       if (mounted) setState(() => _processing.remove(service.id));

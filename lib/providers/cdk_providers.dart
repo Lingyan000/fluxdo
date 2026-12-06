@@ -4,6 +4,7 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 
 import '../models/cdk_user_info.dart';
+import '../services/auth_session.dart';
 import '../services/cdk_oauth_service.dart';
 import '../services/network/exceptions/oauth_exception.dart';
 import 'core_providers.dart';
@@ -26,13 +27,32 @@ class CdkUserInfoNotifier extends AsyncNotifier<CdkUserInfo?> {
   Future<CdkUserInfo?>? _inFlightFetch;
   int _requestGeneration = 0;
 
+  // 记录当前业务会话内已由服务端 user-info 实时核验过的账号；
+  // 断网回退的历史缓存仅用于界面展示，不能作为领取提交前的身份凭证。
+  String? _verifiedUsername;
+  int? _verifiedAuthGeneration;
+  int? _verifiedRequestGeneration;
+
+  bool isLiveVerifiedFor(String username) =>
+      _verifiedUsername == username &&
+      _verifiedAuthGeneration == AuthSession().generation &&
+      _verifiedRequestGeneration == _requestGeneration;
+
+  void _clearLiveVerification() {
+    _verifiedUsername = null;
+    _verifiedAuthGeneration = null;
+    _verifiedRequestGeneration = null;
+  }
+
   @override
   Future<CdkUserInfo?> build() async {
+    _clearLiveVerification();
     final generation = _requestGeneration;
     final service = ref.read(cdkOAuthServiceProvider);
     ref.onDispose(() {
       _requestGeneration++;
       _inFlightFetch = null;
+      _clearLiveVerification();
       service.cancelPendingRequests();
     });
     final prefs = await SharedPreferences.getInstance();
@@ -73,6 +93,7 @@ class CdkUserInfoNotifier extends AsyncNotifier<CdkUserInfo?> {
       return await _fetchUserInfo();
     } on OAuthExpiredException catch (_) {
       if (!ref.mounted || generation != _requestGeneration) return null;
+      _clearLiveVerification();
       // 授权过期：清除缓存，让错误状态透传到 UI
       await _clearCache(prefs);
       rethrow;
@@ -86,6 +107,9 @@ class CdkUserInfoNotifier extends AsyncNotifier<CdkUserInfo?> {
 
   Future<CdkUserInfo?> _fetchUserInfo() {
     if (_inFlightFetch != null) return _inFlightFetch!;
+    // 发起新一轮在线查询时立即作废旧核验标记，确保在途刷新未返回前
+    // 领取核验必须等待本次最新结果，若返回 401 则同步拦截领取。
+    _clearLiveVerification();
     late final Future<CdkUserInfo?> future;
     future = _doFetchUserInfo().whenComplete(() {
       if (identical(_inFlightFetch, future)) _inFlightFetch = null;
@@ -95,6 +119,7 @@ class CdkUserInfoNotifier extends AsyncNotifier<CdkUserInfo?> {
 
   Future<CdkUserInfo?> _doFetchUserInfo() async {
     final generation = _requestGeneration;
+    final authGeneration = AuthSession().generation;
     final prefs = await SharedPreferences.getInstance();
     final enabled = prefs.getBool(enabledKey) ?? false;
 
@@ -103,7 +128,8 @@ class CdkUserInfoNotifier extends AsyncNotifier<CdkUserInfo?> {
     final currentUser = await ref.read(currentUserProvider.future);
     if (currentUser == null ||
         !ref.mounted ||
-        generation != _requestGeneration) {
+        generation != _requestGeneration ||
+        !AuthSession().isValid(authGeneration)) {
       return null;
     }
 
@@ -113,16 +139,159 @@ class CdkUserInfoNotifier extends AsyncNotifier<CdkUserInfo?> {
     );
     if (!ref.mounted ||
         generation != _requestGeneration ||
+        !AuthSession().isValid(authGeneration) ||
         !(prefs.getBool(enabledKey) ?? false)) {
       return null;
     }
 
     if (userInfo != null) {
+      _verifiedUsername = userInfo.username;
+      _verifiedAuthGeneration = authGeneration;
+      _verifiedRequestGeneration = generation;
       await prefs.setString(_cacheKey, jsonEncode(userInfo.toJson()));
       await prefs.setString(cachedUsernameKey, userInfo.username);
     }
 
     return userInfo;
+  }
+
+  Future<void> _recordExpired(
+    OAuthExpiredException error,
+    StackTrace st, {
+    required int expectedGeneration,
+  }) async {
+    if (!ref.mounted || expectedGeneration != _requestGeneration) return;
+    _clearLiveVerification();
+    final prefs = await SharedPreferences.getInstance();
+    if (!ref.mounted || expectedGeneration != _requestGeneration) return;
+    await _clearCache(prefs);
+    if (ref.mounted && expectedGeneration == _requestGeneration) {
+      state = AsyncValue.error(error, st);
+    }
+  }
+
+  /// 提交领取前确保当前业务会话已由服务端实时确认归属 [expectedUsername]。
+  ///
+  /// 优先等待任何在途查询完成；若在途查询返回 401 或失败则直接阻断领取。
+  /// 若等待期间发生了新的授权或会话切换（代次推进），旧查询的结果只阻断本次旧领取，
+  /// 不回写清空新授权已确认的缓存、核验标记或状态。
+  Future<void> verifyLiveSession(String expectedUsername) async {
+    final entryGeneration = _requestGeneration;
+    final entryAuthGeneration = AuthSession().generation;
+    final inFlight = _inFlightFetch;
+    if (inFlight != null) {
+      try {
+        await inFlight;
+      } on OAuthExpiredException catch (e, st) {
+        await _recordExpired(e, st, expectedGeneration: entryGeneration);
+        rethrow;
+      }
+      if (!ref.mounted ||
+          entryGeneration != _requestGeneration ||
+          !AuthSession().isValid(entryAuthGeneration)) {
+        throw const OAuthExpiredException(serviceName: 'CDK');
+      }
+    }
+    if (isLiveVerifiedFor(expectedUsername)) return;
+
+    final generation = _requestGeneration;
+    final authGeneration = AuthSession().generation;
+    final prefs = await SharedPreferences.getInstance();
+    if (!ref.mounted ||
+        generation != _requestGeneration ||
+        !AuthSession().isValid(authGeneration) ||
+        !(prefs.getBool(enabledKey) ?? false)) {
+      throw const OAuthExpiredException(serviceName: 'CDK');
+    }
+    try {
+      final info = await _fetchUserInfo();
+      if (!ref.mounted ||
+          generation != _requestGeneration ||
+          !AuthSession().isValid(authGeneration) ||
+          !(prefs.getBool(enabledKey) ?? false) ||
+          info?.username != expectedUsername ||
+          !isLiveVerifiedFor(expectedUsername)) {
+        throw const OAuthExpiredException(serviceName: 'CDK');
+      }
+      state = AsyncValue.data(info);
+    } on OAuthExpiredException catch (e, st) {
+      await _recordExpired(e, st, expectedGeneration: generation);
+      rethrow;
+    }
+  }
+
+  /// 开启或重新授权完成后，发起一次全新的在线账号核验。
+  ///
+  /// - 成功确认当前论坛账号的业务信息时返回 `true`；
+  /// - 确认途中服务被停用、清空或主站会话切换（代次变更）时返回 `false`；
+  /// - 主站未登录、业务会话仍过期（401）、遇到 CF 安全验证或网络故障时抛出对应异常。
+  Future<bool> confirmFreshSession() async {
+    _requestGeneration++;
+    _inFlightFetch = null;
+    _clearLiveVerification();
+    final generation = _requestGeneration;
+    final authGeneration = AuthSession().generation;
+    final previousData = state.value;
+    // ignore: invalid_use_of_internal_member
+    state = const AsyncLoading<CdkUserInfo?>().copyWithPrevious(state);
+
+    bool isCancelled() =>
+        !ref.mounted ||
+        generation != _requestGeneration ||
+        !AuthSession().isValid(authGeneration);
+
+    try {
+      final prefs = await SharedPreferences.getInstance();
+      if (isCancelled() || !(prefs.getBool(enabledKey) ?? false)) {
+        return false;
+      }
+      final currentUser = await ref.read(currentUserProvider.future);
+      if (isCancelled() || !(prefs.getBool(enabledKey) ?? false)) {
+        return false;
+      }
+      if (currentUser == null) {
+        await _clearCache(prefs);
+        if (!isCancelled()) state = const AsyncValue.data(null);
+        throw const OAuthExpiredException(serviceName: 'CDK');
+      }
+
+      final result = await _fetchUserInfo();
+      if (isCancelled() || !(prefs.getBool(enabledKey) ?? false)) {
+        return false;
+      }
+      if (result == null || result.username != currentUser.username) {
+        await _clearCache(prefs);
+        if (!isCancelled()) {
+          state = AsyncValue.error(
+            const OAuthExpiredException(serviceName: 'CDK'),
+            StackTrace.current,
+          );
+        }
+        throw const OAuthExpiredException(serviceName: 'CDK');
+      }
+      state = AsyncValue.data(result);
+      return true;
+    } catch (e, st) {
+      if (isCancelled()) return false;
+      final prefs = await SharedPreferences.getInstance();
+      if (isCancelled() || !(prefs.getBool(enabledKey) ?? false)) {
+        return false;
+      }
+      if (e is OAuthExpiredException) {
+        _clearLiveVerification();
+        await _clearCache(prefs);
+        if (isCancelled()) return false;
+        state = AsyncValue.error(e, st);
+      } else if (OAuthErrorPolicy.isCfChallenge(e)) {
+        // ignore: invalid_use_of_internal_member
+        state = AsyncValue<CdkUserInfo?>.error(e, st).copyWithPrevious(state);
+      } else if (previousData != null) {
+        state = AsyncValue.data(previousData);
+      } else {
+        state = AsyncValue.error(e, st);
+      }
+      rethrow;
+    }
   }
 
   Future<void> refresh() async {
@@ -137,8 +306,10 @@ class CdkUserInfoNotifier extends AsyncNotifier<CdkUserInfo?> {
     } catch (e, st) {
       if (!ref.mounted || generation != _requestGeneration) return;
       if (e is OAuthExpiredException) {
+        _clearLiveVerification();
         // 登录态过期：清除缓存并立即反映到 UI
         final prefs = await SharedPreferences.getInstance();
+        if (!ref.mounted || generation != _requestGeneration) return;
         await _clearCache(prefs);
         if (!ref.mounted || generation != _requestGeneration) return;
         state = AsyncValue.error(e, st);
@@ -159,6 +330,7 @@ class CdkUserInfoNotifier extends AsyncNotifier<CdkUserInfo?> {
   Future<void> refreshAfterCfVerification() {
     _requestGeneration++;
     _inFlightFetch = null;
+    _clearLiveVerification();
     ref.read(cdkOAuthServiceProvider).cancelPendingRequests();
     return refresh();
   }
@@ -166,6 +338,7 @@ class CdkUserInfoNotifier extends AsyncNotifier<CdkUserInfo?> {
   Future<void> clear() async {
     _requestGeneration++;
     _inFlightFetch = null;
+    _clearLiveVerification();
     ref.read(cdkOAuthServiceProvider).cancelPendingRequests();
     final prefs = await SharedPreferences.getInstance();
     await _clearCache(prefs);
@@ -175,6 +348,7 @@ class CdkUserInfoNotifier extends AsyncNotifier<CdkUserInfo?> {
   Future<void> disable() async {
     _requestGeneration++;
     _inFlightFetch = null;
+    _clearLiveVerification();
     ref.read(cdkOAuthServiceProvider).cancelPendingRequests();
     final prefs = await SharedPreferences.getInstance();
     await prefs.setBool(enabledKey, false);

@@ -15,6 +15,7 @@ import 'forum_preferences/forum_preferences_page.dart';
 import 'groups_page.dart';
 import 'forum_preferences/status_dialog.dart';
 import '../services/preloaded_data_service.dart';
+import '../services/network/exceptions/oauth_exception.dart';
 import '../services/browser_tabs.dart';
 import '../widgets/browser/browser_entry_scope.dart';
 import 'login_page.dart';
@@ -350,7 +351,11 @@ class _ProfilePageState extends ConsumerState<ProfilePage> {
       }
     } catch (e) {
       if (mounted) {
-        ToastService.showError(S.current.metaverse_authFailed(e.toString()));
+        if (OAuthErrorPolicy.isCfChallenge(e)) {
+          ToastService.showInfo(S.current.cf_dataBlockedByChallenge);
+        } else {
+          ToastService.showError(S.current.metaverse_authFailed(e.toString()));
+        }
       }
     } finally {
       if (mounted) setState(() => setProcessing(false));

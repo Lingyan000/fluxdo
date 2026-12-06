@@ -64,7 +64,7 @@ abstract class LinuxDoConnectOAuthService {
   Future<void> callback(String code, String state) async {
     // X-Requested-With: XMLHttpRequest 是业务站 CSRF 校验的唯一依据，
     // 缺这个头服务端直接 403 "CSRF 验证失败"。
-    await _dio.post(
+    final response = await _dio.post(
       '$_baseUrl/api/v1/oauth/callback',
       data: {'code': code, 'state': state},
       options: Options(
@@ -72,6 +72,13 @@ abstract class LinuxDoConnectOAuthService {
         extra: {'skipCsrf': true},
       ),
     );
+    final data = response.data;
+    if (data is Map) {
+      final errorMsg = data['error_msg']?.toString() ?? '';
+      if (errorMsg.isNotEmpty) {
+        throw Exception(errorMsg);
+      }
+    }
   }
 
   Future<void> logout() async {
