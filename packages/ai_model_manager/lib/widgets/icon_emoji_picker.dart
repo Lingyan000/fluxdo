@@ -130,7 +130,7 @@ class _IconEmojiPickerState extends State<IconEmojiPicker>
         ),
         SizedBox(
           height: 200,
-          child: TabBarView(
+          child: DirectionalTabBarView(
             controller: _tabController,
             children: [
               // 图标 tab

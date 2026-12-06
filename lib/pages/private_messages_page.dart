@@ -178,7 +178,7 @@ class _PrivateMessagesPageState extends ConsumerState<PrivateMessagesPage>
             ],
           ),
         ),
-        body: TabBarView(
+        body: DirectionalTabBarView(
           controller: _tabController,
           children: [
             for (final filter in _filters)

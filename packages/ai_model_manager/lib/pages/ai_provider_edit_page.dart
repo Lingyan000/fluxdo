@@ -332,7 +332,7 @@ class _AiProviderEditPageState extends ConsumerState<AiProviderEditPage> {
             const VerticalDivider(thickness: 1, width: 1),
           ],
           Expanded(
-            child: PageView(
+            child: DirectionalPageView(
               controller: _pageCtrl,
               onPageChanged: (i) => setState(() => _tabIndex = i),
               children: [

@@ -770,7 +770,7 @@ class _NotificationBodyState extends ConsumerState<_NotificationBody>
             ],
           ),
           Expanded(
-            child: TabBarView(
+            child: DirectionalTabBarView(
               controller: _tabController,
               children: [
                 for (final tab in NotificationPanelTab.values)

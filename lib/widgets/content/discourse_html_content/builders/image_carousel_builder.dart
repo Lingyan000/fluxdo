@@ -238,7 +238,7 @@ class _ImageCarouselState extends State<_ImageCarousel> {
                       PointerDeviceKind.stylus,
                     },
                   ),
-                  child: PageView.builder(
+                  child: DirectionalPageView.builder(
                     controller: _pageController,
                     itemCount: widget.images.length,
                     onPageChanged: _onPageChanged,

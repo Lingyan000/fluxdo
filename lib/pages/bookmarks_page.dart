@@ -1083,7 +1083,7 @@ class _BookmarksPageState extends ConsumerState<BookmarksPage>
       children: [
         if (showInlineModeSwitch) _buildLibraryTabBar(context),
         Expanded(
-          child: TabBarView(
+          child: DirectionalTabBarView(
             controller: _libraryTabController,
             physics: _isLocalSearchMode && !showInlineModeSwitch
                 ? const NeverScrollableScrollPhysics()

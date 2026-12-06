@@ -1,4 +1,5 @@
 import 'dart:async';
+import 'dart:ui' show GestureSettings;
 
 import 'package:common_ui/common_ui.dart';
 import 'package:flutter/gestures.dart';
@@ -111,7 +112,7 @@ void main() {
     });
 
     for (final dx in [-24.0, 24.0]) {
-      testWidgets('${tabs ? '首页分页' : 'AI 分页'}：横向先过阈值但未超过纵向两倍，继续竖滑不翻页 dx=$dx', (
+      testWidgets('${tabs ? '首页分页' : 'AI 分页'}：横向先过阈值但未超过纵向 2.5 倍，继续竖滑不翻页 dx=$dx', (
         tester,
       ) async {
         final (list, _) = await mount(tester, tabs: tabs);
@@ -155,7 +156,11 @@ void main() {
     expect(page(tester), 1);
     await gesture.up();
     await tester.pumpAndSettle();
-    await tester.dragFrom(const Offset(600, 300), const Offset(-500, 0));
+    await tester.dragFrom(
+      const Offset(600, 300),
+      const Offset(-500, 0),
+      touchSlopX: 30,
+    );
     await tester.pumpAndSettle();
     expect(page(tester), 2);
   });
@@ -249,7 +254,11 @@ void main() {
 
   testWidgets('反向分页沿用 ScrollPosition 的方向换算', (tester) async {
     final (_, pages) = await mount(tester, reverse: true);
-    await tester.dragFrom(const Offset(200, 300), const Offset(500, 0));
+    await tester.dragFrom(
+      const Offset(200, 300),
+      const Offset(500, 0),
+      touchSlopX: 30,
+    );
     await tester.pumpAndSettle();
     expect(pages.page, 2);
   });
@@ -361,7 +370,11 @@ void main() {
     await gesture.up();
     enabled.value = true;
     await tester.pumpAndSettle();
-    await tester.dragFrom(const Offset(600, 300), const Offset(-500, 0));
+    await tester.dragFrom(
+      const Offset(600, 300),
+      const Offset(-500, 0),
+      touchSlopX: 30,
+    );
     await tester.pumpAndSettle();
     expect(pages.page, 1);
     await tester.pumpWidget(const SizedBox.shrink());
@@ -407,9 +420,132 @@ void main() {
     await second.moveBy(const Offset(-200, 0));
     expect(pages.page, 0);
     await second.up();
-    await tester.dragFrom(const Offset(600, 300), const Offset(-500, 0));
+    await tester.dragFrom(
+      const Offset(600, 300),
+      const Offset(-500, 0),
+      touchSlopX: 30,
+    );
     await tester.pumpAndSettle();
     expect(pages.page, 1);
+    await tester.pumpWidget(const SizedBox.shrink());
+  });
+
+  testWidgets('Android 小触摸阈值下，短距离抖动与 2~2.5 倍斜滑不翻页，明确横滑可翻页', (tester) async {
+    tester.view.devicePixelRatio = 1;
+    tester.view.physicalSize = const Size(390, 812);
+    tester.view.gestureSettings = const GestureSettings(physicalTouchSlop: 8);
+    addTearDown(tester.view.reset);
+
+    final (list, _) = await mount(tester, tabs: true);
+    final before = list.offset;
+
+    // 1. 纯横移 18dp（远超 Android 8dp slop，但低于 20dp 水平门槛）：不启动分页。
+    final jitter = await tester.startGesture(const Offset(300, 400));
+    await jitter.moveBy(const Offset(-18, 0));
+    await tester.pump();
+    expect(page(tester), closeTo(1, 0.001));
+    await jitter.up();
+    await tester.pumpAndSettle();
+    expect(page(tester), closeTo(1, 0.001));
+
+    // 2. 2.4:1 斜滑（过去 2:1 会误触）：纵向先过 8dp，由列表接管。
+    final diagonal = await tester.startGesture(const Offset(300, 400));
+    await diagonal.moveBy(const Offset(-12, -5));
+    await diagonal.moveBy(const Offset(-12, -5));
+    await diagonal.moveBy(const Offset(0, -100));
+    await tester.pump();
+    expect(page(tester), closeTo(1, 0.001));
+    expect(list.offset, greaterThan(before + 60));
+    await diagonal.cancel();
+    await tester.pumpAndSettle();
+
+    // 3. 明确水平滑动（超 20dp 且 > 2.5:1）：正常跟手翻页。
+    final horizontal = await tester.startGesture(const Offset(320, 400));
+    await horizontal.moveBy(const Offset(-22, -4));
+    await horizontal.moveBy(const Offset(-240, -10));
+    await tester.pump();
+    expect(page(tester), greaterThan(1.5));
+    await horizontal.up();
+    await tester.pumpAndSettle();
+    expect(page(tester), closeTo(2, 0.001));
+  });
+
+  testWidgets('分页低速误拖松手回弹，快速轻甩正常翻页', (tester) async {
+    tester.view.devicePixelRatio = 1;
+    tester.view.physicalSize = const Size(390, 812);
+    tester.view.gestureSettings = const GestureSettings(physicalTouchSlop: 8);
+    addTearDown(tester.view.reset);
+
+    await mount(tester, tabs: true);
+
+    // 缓慢拖出 70dp（~140px/s < 365px/s，未过半屏）：松手回弹，不翻页。
+    await tester.timedDragFrom(
+      const Offset(320, 400),
+      const Offset(-70, 0),
+      const Duration(milliseconds: 500),
+    );
+    await tester.pumpAndSettle();
+    expect(page(tester), closeTo(1, 0.001));
+
+    // 快速轻甩 120dp（~1200px/s > 365px/s）：顺利翻到下一页。
+    await tester.timedDragFrom(
+      const Offset(320, 400),
+      const Offset(-120, 0),
+      const Duration(milliseconds: 100),
+    );
+    await tester.pumpAndSettle();
+    expect(page(tester), closeTo(2, 0.001));
+  });
+
+  testWidgets('DirectionalPageView.builder 同样应用方向判定与防误触', (tester) async {
+    tester.view.devicePixelRatio = 1;
+    tester.view.physicalSize = const Size(390, 812);
+    tester.view.gestureSettings = const GestureSettings(physicalTouchSlop: 8);
+    addTearDown(tester.view.reset);
+
+    final pages = PageController();
+    final list = ScrollController(initialScrollOffset: 100);
+    addTearDown(pages.dispose);
+    addTearDown(list.dispose);
+
+    await tester.pumpWidget(
+      MaterialApp(
+        home: Scaffold(
+          body: DirectionalPageView.builder(
+            controller: pages,
+            itemCount: 3,
+            itemBuilder: (context, index) => index == 0
+                ? ListView(
+                    controller: list,
+                    children: [
+                      for (var i = 0; i < 40; i++)
+                        SizedBox(height: 60, child: Text('item $i')),
+                    ],
+                  )
+                : Center(child: Text('page $index')),
+          ),
+        ),
+      ),
+    );
+    await tester.pumpAndSettle();
+
+    final before = list.offset;
+    final diagonal = await tester.startGesture(const Offset(300, 400));
+    await diagonal.moveBy(const Offset(-20, -10));
+    await diagonal.moveBy(const Offset(-10, -80));
+    await tester.pump();
+    expect(pages.page, closeTo(0, 0.001));
+    expect(list.offset, greaterThan(before + 40));
+    await diagonal.cancel();
+    await tester.pumpAndSettle();
+
+    await tester.dragFrom(
+      const Offset(320, 400),
+      const Offset(-280, 0),
+      touchSlopX: 30,
+    );
+    await tester.pumpAndSettle();
+    expect(pages.page, closeTo(1, 0.001));
     await tester.pumpWidget(const SizedBox.shrink());
   });
 }

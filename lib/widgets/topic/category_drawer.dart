@@ -87,6 +87,7 @@ class ControlledCategoryDrawerState extends State<ControlledCategoryDrawer>
   // Closing releases the home list immediately, even while the scrim is fading.
   final _acceptsInput = ValueNotifier(false);
   int _motionGeneration = 0;
+  bool _panelDragging = false;
 
   /// 收尾弹簧(与首页头部运动系统同族,见 [kHeaderMotionSpring])
   static final SpringDescription _spring = kHeaderSpringDescription;
@@ -229,16 +230,43 @@ class ControlledCategoryDrawerState extends State<ControlledCategoryDrawer>
                     ),
                   ),
                 ),
-                // 面板：paint 平移跟手滑入;面板上水平拖拽关闭
+                // 面板：paint 平移跟手滑入;面板上仅明确左滑关闭，避免列表竖滑误关抽屉
                 Align(
                   alignment: Alignment.centerLeft,
                   child: FractionalTranslation(
                     translation: Offset(v - 1.0, 0),
-                    child: GestureDetector(
-                      onHorizontalDragUpdate: (d) =>
-                          dragBy(d.primaryDelta ?? 0),
-                      onHorizontalDragEnd: (d) =>
-                          settle(d.velocity.pixelsPerSecond.dx),
+                    child: RawGestureDetector(
+                      gestures: {
+                        DirectionalHorizontalDragGestureRecognizer:
+                            GestureRecognizerFactoryWithHandlers<
+                              DirectionalHorizontalDragGestureRecognizer
+                            >(
+                              () => DirectionalHorizontalDragGestureRecognizer(
+                                debugOwner: this,
+                              ),
+                              (instance) {
+                                instance
+                                  ..gestureSettings =
+                                      MediaQuery.maybeGestureSettingsOf(context)
+                                  ..startDirection = AxisDirection.left
+                                  ..onStart = (_) {
+                                    _panelDragging = true;
+                                  }
+                                  ..onUpdate = (d) {
+                                    dragBy(d.primaryDelta ?? 0);
+                                  }
+                                  ..onEnd = (d) {
+                                    _panelDragging = false;
+                                    settle(d.velocity.pixelsPerSecond.dx);
+                                  }
+                                  ..onCancel = () {
+                                    if (!_panelDragging) return;
+                                    _panelDragging = false;
+                                    settle(0);
+                                  };
+                              },
+                            ),
+                      },
                       child: child,
                     ),
                   ),

@@ -1,3 +1,5 @@
+import 'dart:ui' show GestureSettings;
+
 import 'package:common_ui/common_ui.dart';
 import 'package:cupertino_ui/cupertino_ui.dart' show CupertinoPageTransitionsBuilder;
 import 'package:flutter/foundation.dart' show defaultTargetPlatform;
@@ -101,7 +103,11 @@ void main() {
     expect(route.animation!.value, 1);
     expect(navigator.currentState!.userGestureInProgress, isFalse);
     await gesture.up();
-    await tester.dragFrom(const Offset(100, 300), const Offset(500, -30));
+    await tester.dragFrom(
+      const Offset(100, 300),
+      const Offset(500, -30),
+      touchSlopX: 30,
+    );
     await tester.pumpAndSettle();
     expect(find.text('home'), findsOneWidget);
   });
@@ -198,7 +204,7 @@ void main() {
       final gesture = await tester.startGesture(const Offset(400, 300));
       await tester.pump(const Duration(milliseconds: 20));
       expect(route.animation!.value, closeTo(before, 0.001));
-      await gesture.moveBy(const Offset(25, 0));
+      await gesture.moveBy(const Offset(30, 0));
       await gesture.moveBy(const Offset(-50, 0));
       await tester.pump();
       await gesture.cancel();
@@ -206,7 +212,7 @@ void main() {
       await tester.pump(const Duration(milliseconds: 10));
     }
     final gesture = await tester.startGesture(const Offset(200, 300));
-    await gesture.moveBy(const Offset(25, 0));
+    await gesture.moveBy(const Offset(30, 0));
     await gesture.moveBy(const Offset(450, 0));
     await tester.pump(const Duration(milliseconds: 100));
     await gesture.up();
@@ -256,4 +262,60 @@ void main() {
     expect(navigator.currentState!.userGestureInProgress, isFalse);
     expect(tester.takeException(), isNull);
   });
+
+  testWidgets(
+    'Android 小触摸阈值下，短距离右移与 2~2.5 倍斜滑不触发全屏返回，明确右滑仍可返回',
+    (tester) async {
+      tester.view.devicePixelRatio = 1;
+      tester.view.physicalSize = const Size(390, 812);
+      tester.view.gestureSettings = const GestureSettings(physicalTouchSlop: 8);
+      addTearDown(tester.view.reset);
+
+      final list = ScrollController(initialScrollOffset: 100);
+      addTearDown(list.dispose);
+      final (navigator, route) = await openPage(
+        tester,
+        body: ListView.builder(
+          controller: list,
+          itemExtent: 60,
+          itemCount: 60,
+          itemBuilder: (_, i) => Text('row $i'),
+        ),
+      );
+
+      // 1. 短距离 18dp 右移：低于 20dp 门槛，不启动返回。
+      final jitter = await tester.startGesture(const Offset(100, 400));
+      await jitter.moveBy(const Offset(18, 0));
+      await tester.pump();
+      expect(route.animation!.value, 1.0);
+      expect(navigator.currentState!.userGestureInProgress, isFalse);
+      await jitter.up();
+      await tester.pumpAndSettle();
+
+      // 2. 2.4:1 斜滑：纵向先过 8dp，由列表滚动接管。
+      final before = list.offset;
+      final diagonal = await tester.startGesture(const Offset(120, 400));
+      await diagonal.moveBy(const Offset(12, -5));
+      await diagonal.moveBy(const Offset(12, -5));
+      await diagonal.moveBy(const Offset(0, -100));
+      await tester.pump();
+      expect(list.offset, greaterThan(before + 60));
+      expect(route.animation!.value, 1.0);
+      expect(navigator.currentState!.userGestureInProgress, isFalse);
+      await diagonal.cancel();
+      await tester.pumpAndSettle();
+
+      // 3. 明确水平右滑（超 20dp 且 > 2.5:1）：顺利返回。
+      final swipe = await tester.startGesture(const Offset(80, 400));
+      await swipe.moveBy(const Offset(22, -4));
+      await swipe.moveBy(const Offset(240, -10));
+      await tester.pump();
+      expect(route.animation!.value, lessThan(0.5));
+      await swipe.up();
+      await tester.pumpAndSettle();
+      expect(find.text('home'), findsOneWidget);
+      await tester.pumpWidget(const SizedBox.shrink());
+    },
+    variant: const TargetPlatformVariant({TargetPlatform.android}),
+  );
 }

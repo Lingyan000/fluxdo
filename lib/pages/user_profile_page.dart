@@ -1740,7 +1740,7 @@ class _UserProfilePageState extends ConsumerState<UserProfilePage>
               ],
               body: _user!.profileHidden
                   ? _buildHiddenProfile()
-                  : TabBarView(
+                  : DirectionalTabBarView(
                       controller: _tabController,
                       children: _buildTabViews(),
                     ),

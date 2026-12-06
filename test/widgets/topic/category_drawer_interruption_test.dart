@@ -1,3 +1,5 @@
+import 'dart:ui' show GestureSettings;
+
 import 'package:common_ui/common_ui.dart';
 import 'package:material_ui/material_ui.dart';
 import 'package:flutter/services.dart';
@@ -218,5 +220,32 @@ void main() {
     await tester.pumpWidget(const SizedBox.shrink());
     await tester.pumpAndSettle();
     expect(tester.takeException(), isNull);
+  });
+
+  testWidgets('Android 小触摸阈值下，抽屉面板斜向竖滑不误关，明确左滑仍可关闭', (tester) async {
+    tester.view.gestureSettings = GestureSettings(
+      physicalTouchSlop: 8 * tester.view.devicePixelRatio,
+    );
+    addTearDown(tester.view.reset);
+
+    final (drawer, _) = await pumpHome(tester);
+    // 在抽屉面板内部（x = 150 < 304）起手 2.4:1 斜滑：不得关闭抽屉。
+    final diagonal = await tester.startGesture(const Offset(150, 400));
+    await diagonal.moveBy(const Offset(-12, -5));
+    await diagonal.moveBy(const Offset(-12, -5));
+    await diagonal.moveBy(const Offset(0, -100));
+    await tester.pump();
+    await diagonal.up();
+    await tester.pumpAndSettle();
+    expect(drawer.currentState!.isOpen, isTrue);
+
+    // 抽屉面板明确向左滑：顺利关闭。
+    final closeSwipe = await tester.startGesture(const Offset(240, 400));
+    await closeSwipe.moveBy(const Offset(-28, -4));
+    await closeSwipe.moveBy(const Offset(-180, -10));
+    await tester.pump();
+    await closeSwipe.up();
+    await tester.pumpAndSettle();
+    expect(drawer.currentState!.isOpen, isFalse);
   });
 }

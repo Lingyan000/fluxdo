@@ -64,7 +64,7 @@ class MetaverseDeveloperPage extends StatelessWidget {
             ],
           ),
         ),
-        body: const TabBarView(
+        body: const DirectionalTabBarView(
           children: [_ComponentGallery(), _ApiGallery(), _DeveloperGuides()],
         ),
       ),

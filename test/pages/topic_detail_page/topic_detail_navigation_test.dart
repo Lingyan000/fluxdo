@@ -411,11 +411,19 @@ void main() {
     await diagonal.cancel();
     await tester.pumpAndSettle();
     final readingOffset = scroll.offset;
-    await tester.dragFrom(const Offset(320, 400), const Offset(-280, -20));
+    await tester.dragFrom(
+      const Offset(320, 400),
+      const Offset(-280, -20),
+      touchSlopX: 30,
+    );
     await tester.pumpAndSettle();
     expect(pager.page, 1);
     expect(find.byType(AiChatPage), findsOneWidget);
-    await tester.dragFrom(const Offset(70, 400), const Offset(280, -20));
+    await tester.dragFrom(
+      const Offset(70, 400),
+      const Offset(280, -20),
+      touchSlopX: 30,
+    );
     await tester.pumpAndSettle();
     expect(pager.page, 0);
     expect(scroll.offset, closeTo(readingOffset, 0.5));

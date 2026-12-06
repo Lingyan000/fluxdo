@@ -285,7 +285,11 @@ void main() {
     expect(container.read(currentTabCategoryIdProvider), isNull);
     await diagonal.cancel();
     await tester.pumpAndSettle();
-    await tester.dragFrom(const Offset(320, 450), const Offset(-280, -20));
+    await tester.dragFrom(
+      const Offset(320, 450),
+      const Offset(-280, -20),
+      touchSlopX: 30,
+    );
     await tester.pumpAndSettle();
     expect(container.read(currentTabCategoryIdProvider), 2);
     await dispose(tester);

@@ -1,3 +1,4 @@
+import 'package:flutter/gestures.dart';
 import 'package:material_ui/material_ui.dart';
 import 'package:flutter/services.dart';
 import 'package:common_ui/common_ui.dart';
@@ -107,6 +108,7 @@ class _SwipeActionCellState extends State<SwipeActionCell>
     with TickerProviderStateMixin {
   double _dragExtent = 0.0;
   bool _isExpanded = false;
+  bool _isDragging = false;
 
   late AnimationController _animController;
   late AnimationController _shakeController;
@@ -159,6 +161,7 @@ class _SwipeActionCellState extends State<SwipeActionCell>
   // -- 手势 --
 
   void _onDragStart(DragStartDetails details) {
+    _isDragging = true;
     _animController.stop();
     _animation = null;
     _scopeNotifier?.requestCloseOthers(widget.key);
@@ -184,6 +187,7 @@ class _SwipeActionCellState extends State<SwipeActionCell>
   }
 
   void _onDragEnd(DragEndDetails details) {
+    _isDragging = false;
     final velocity = details.primaryVelocity ?? 0;
 
     if (_isExpanded && widget.trailingActions.isNotEmpty) {
@@ -201,6 +205,13 @@ class _SwipeActionCellState extends State<SwipeActionCell>
 
     _animateTo(shouldOpen ? -_totalActionWidth : 0.0);
     _isExpanded = false;
+  }
+
+  void _onDragCancel() {
+    if (!_isDragging) return;
+    _isDragging = false;
+    _isExpanded = false;
+    _animateTo(0.0);
   }
 
   void _animateTo(double target, {VoidCallback? onComplete}) {
@@ -292,12 +303,37 @@ class _SwipeActionCellState extends State<SwipeActionCell>
     final revealWidth = _dragExtent.abs();
     final hasReveal = revealWidth > 0.5;
 
-    return GestureDetector(
-      onHorizontalDragStart: _onDragStart,
-      onHorizontalDragUpdate: _onDragUpdate,
-      onHorizontalDragEnd: _onDragEnd,
-      onLongPress: widget.enableLongPressMenu ? _onLongPress : null,
+    final gestureSettings = MediaQuery.maybeGestureSettingsOf(context);
+
+    return RawGestureDetector(
       behavior: HitTestBehavior.opaque,
+      gestures: {
+        DirectionalHorizontalDragGestureRecognizer:
+            GestureRecognizerFactoryWithHandlers<
+              DirectionalHorizontalDragGestureRecognizer
+            >(
+              () => DirectionalHorizontalDragGestureRecognizer(debugOwner: this),
+              (instance) {
+                instance
+                  ..gestureSettings = gestureSettings
+                  ..startDirection = hasReveal ? null : AxisDirection.left
+                  ..onStart = _onDragStart
+                  ..onUpdate = _onDragUpdate
+                  ..onEnd = _onDragEnd
+                  ..onCancel = _onDragCancel;
+              },
+            ),
+        if (widget.enableLongPressMenu)
+          LongPressGestureRecognizer:
+              GestureRecognizerFactoryWithHandlers<LongPressGestureRecognizer>(
+                () => LongPressGestureRecognizer(debugOwner: this),
+                (instance) {
+                  instance
+                    ..gestureSettings = gestureSettings
+                    ..onLongPress = _onLongPress;
+                },
+              ),
+      },
       child: ClipRSuperellipse(
         borderRadius: context.shapes.borderRadius(widget.borderRadius),
         child: SizedBox(

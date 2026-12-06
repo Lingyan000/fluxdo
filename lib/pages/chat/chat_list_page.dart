@@ -243,7 +243,7 @@ class _ChatListPageState extends ConsumerState<ChatListPage>
             notification.depth == 1 &&
             notification.metrics.axis == Axis.vertical,
         child: channelsAsync.when(
-          data: (state) => TabBarView(
+          data: (state) => DirectionalTabBarView(
             controller: _tabController,
             children: [
               _ChannelListView(

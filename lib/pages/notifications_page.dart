@@ -154,7 +154,7 @@ class _NotificationsPageState extends ConsumerState<NotificationsPage>
                         : const SizedBox.shrink(),
                 ],
               )
-            : TabBarView(
+            : DirectionalTabBarView(
                 controller: _tabController,
                 children: [
                   for (final tab in _NotificationTab.values) view(tab),

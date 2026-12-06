@@ -168,7 +168,7 @@ class _EmojiStickerPanelState extends State<EmojiStickerPanel> {
             _onScrollUpdate(notification);
             return false;
           },
-          child: PageView(
+          child: DirectionalPageView(
             controller: _pageController,
             onPageChanged: (index) {
               setState(() {

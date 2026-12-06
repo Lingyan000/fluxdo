@@ -72,7 +72,7 @@ class _CdkHomeContentState extends ConsumerState<CdkHomeContent> {
                 ],
               ),
               Expanded(
-                child: TabBarView(
+                child: DirectionalTabBarView(
                   children: [
                     _Explore(client: widget.client),
                     _Receipts(client: widget.client),

@@ -118,24 +118,9 @@ void build() {
   });
 
   test('应用与 AI 管理模块的原生横向分页按文件只减不增', () {
-    // 存量迁移计数，不是整文件豁免；新增文件默认零处，迁移后下调。
+    // 存量原生横向分页已全部迁移清零；后续新增文件必须使用公共入口。
     // 通用分页之外的专用手势由各自组件处理，不机械替换图片查看器等入口。
-    const baseline = {
-      'lib/modules/cdk/ui/cdk_home_page.dart': 1,
-      'lib/modules/metaverse/developer/metaverse_developer_page.dart': 1,
-      'lib/pages/bookmarks_page.dart': 1,
-      'lib/pages/chat/chat_list_page.dart': 1,
-      'lib/pages/metaverse_page.dart': 1,
-      'lib/pages/notifications_page.dart': 1,
-      'lib/pages/private_messages_page.dart': 1,
-      'lib/pages/user_profile_page.dart': 1,
-      'lib/widgets/content/discourse_html_content/builders/image_carousel_builder.dart':
-          1,
-      'lib/widgets/markdown_editor/emoji_sticker_panel.dart': 1,
-      'lib/widgets/notification/notification_quick_panel.dart': 1,
-      'packages/ai_model_manager/lib/pages/ai_provider_edit_page.dart': 1,
-      'packages/ai_model_manager/lib/widgets/icon_emoji_picker.dart': 1,
-    };
+    const baseline = <String, int>{};
     // 与路由入口守卫保持相同的应用边界；common_ui 负责框架适配。
     final sources = [
       Directory('lib'),

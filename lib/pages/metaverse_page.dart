@@ -214,7 +214,7 @@ class _MetaversePageState extends ConsumerState<MetaversePage> {
         final active = NavigationActivityScope.isActive(context);
         return AnimatedBuilder(animation: tabs, builder: (context, _) {
         _tabIndex = tabs.index;
-        return TabBarView(children: [
+        return DirectionalTabBarView(children: [
         NavigationActivityScope(active: active && tabs.index == 0, child: CustomScrollView(
         key: const PageStorageKey('metaverse-services'),
         controller: _servicesScroll,
