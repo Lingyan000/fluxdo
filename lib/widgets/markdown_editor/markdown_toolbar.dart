@@ -112,6 +112,7 @@ class MarkdownToolbar extends StatefulWidget {
   final EmojiPopoverController? emojiPopover;
   final ComposerToolsAnchor? toolsAnchor;
 
+  final Widget? topBanner;
   final Widget? metaBar;
   final VoidCallback? onResumeEditing;
   final void Function(int direction, {required bool extend})?
@@ -137,6 +138,7 @@ class MarkdownToolbar extends StatefulWidget {
     this.visibleToolIds,
     this.emojiPopover,
     this.toolsAnchor,
+    this.topBanner,
     this.metaBar,
     this.onResumeEditing,
     this.onMoveCursorVertical,
@@ -1429,6 +1431,7 @@ class MarkdownToolbarState extends State<MarkdownToolbar> {
       );
     }
     return ComposerWorkbench(
+      topBanner: widget.topBanner,
       toolsAnchor: widget.toolsAnchor,
       onExpandTools: widget.onToggleTools,
       metadata: widget.metaBar,

@@ -88,6 +88,9 @@ class MarkdownEditor extends ConsumerStatefulWidget {
   /// 分类/标签/字数等元数据常驻可见可改,不随滚动离场。null 时无。
   final Widget? metaBar;
 
+  /// 工具岛顶部一体化内嵌横幅（如草稿恢复提示行）。仅移动端工具岛使用，null 时无。
+  final Widget? toolbarBanner;
+
   /// 悬浮在正文输入区右下角的覆盖层(如字数不足提示)。
   ///
   /// 只盖住可滚动的正文区,不会遮挡 [metaBar] 与底部工具栏;
@@ -110,6 +113,7 @@ class MarkdownEditor extends ConsumerStatefulWidget {
     this.onSwitchToRich,
     this.header,
     this.metaBar,
+    this.toolbarBanner,
     this.bodyOverlay,
   });
 
@@ -1095,6 +1099,9 @@ class MarkdownEditorState extends ConsumerState<MarkdownEditor> {
     return ComposerEditorLayout(
       onResumeKeyboard: resumeEditing,
       customPanelVisible: showEmojiPanel,
+      extraToolbarHeight: !_isDesktop && widget.toolbarBanner != null
+          ? ComposerWorkbench.bannerOccupiedHeight
+          : 0,
       bodyBuilder: (context, bottomInset, viewportHeight) {
         _updateFloatingInset(bottomInset, viewportHeight);
         return Stack(
@@ -1196,6 +1203,7 @@ class MarkdownEditorState extends ConsumerState<MarkdownEditor> {
       toolbar: TextFieldTapRegion(
         child: MarkdownToolbar(
           key: _toolbarKey,
+          topBanner: _isDesktop ? null : widget.toolbarBanner,
           metaBar: _isDesktop ? null : widget.metaBar,
           controller: widget.controller,
           focusNode: _focusNode,

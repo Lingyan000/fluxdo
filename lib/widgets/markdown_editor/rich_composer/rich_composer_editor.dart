@@ -203,6 +203,7 @@ class RichComposerEditor extends StatefulWidget {
     this.hintText = '',
     this.header,
     this.metaBar,
+    this.toolbarBanner,
     this.bodyOverlay,
     this.emojiPanelHeight = 280.0,
     this.onEmojiPanelChanged,
@@ -232,6 +233,9 @@ class RichComposerEditor extends StatefulWidget {
   /// 底部属性条(编辑区与工具栏之间,如 ComposerMetaBar):
   /// 分类/标签/字数等元数据常驻可见可改,不随滚动离场。null 时无。
   final Widget? metaBar;
+
+  /// 工具岛顶部一体化内嵌横幅（如草稿恢复提示行）。仅移动端工具岛使用，null 时无。
+  final Widget? toolbarBanner;
 
   /// 悬浮在正文输入区右下角的覆盖层(如字数不足提示)。
   ///
@@ -442,6 +446,8 @@ class RichComposerEditorState extends State<RichComposerEditor> {
   late final SemanticComposerCodec _semanticCodec =
       widget.semanticCodec ?? SemanticComposerCodec();
   bool _importing = true;
+  bool _needsInitialEmptyPrefsSync = false;
+  int _replaceDocumentGeneration = 0;
   late final _uploads = UploadTaskController(onCompleted: _completeUpload);
   final Map<String, String> _uploadBlocks = {};
   final Map<String, String?> _uploadGrids = {};
@@ -807,7 +813,28 @@ class RichComposerEditorState extends State<RichComposerEditor> {
         ..addListener(_onEmojiPopoverChanged);
     }
     if (kDebugMode) EditorImeClient.debugLogging = true;
-    _importInitial();
+    if (widget.semanticCodec == null &&
+        _rawMirror.initialValue.text.trim().isEmpty) {
+      _initEmptyDocumentSync();
+    } else {
+      _importInitial();
+    }
+  }
+
+  /// 空文档无需走异步 cook 管线，首帧直接挂载空白会话，消除入场转圈闪屏。
+  void _initEmptyDocumentSync() {
+    final doc = SemanticNode('doc', content: [SemanticNode('paragraph')]);
+    final session = SemanticEditorSession(doc);
+    final editor = session.editor;
+    _rawMirror.install(
+      exported: _semanticCodec.export(session.exportTree()),
+      revision: editor.docRevision,
+    );
+    _chromeDocRevision = editor.docRevision;
+    editor.addListener(_onDocChanged);
+    _session = session;
+    _importing = false;
+    _needsInitialEmptyPrefsSync = true;
   }
 
   /// 弹层开合同步 _showEmojiPanel(驱动工具栏表情按钮高亮)
@@ -883,6 +910,15 @@ class RichComposerEditorState extends State<RichComposerEditor> {
           if (!_importing) unawaited(_readRecoveries());
         });
     _subscribePrefs();
+    if (_needsInitialEmptyPrefsSync) {
+      _needsInitialEmptyPrefsSync = false;
+      final editor = _session?.editor;
+      if (editor != null) {
+        editor.enterInsertsSoftBreak = _enterSoftBreakPref;
+        editor.mode = _liveRenderPref ? EditorMode.ir : EditorMode.wysiwyg;
+      }
+      unawaited(_readRecoveries());
+    }
   }
 
   void _finishKeyboardHandoff() {
@@ -1224,6 +1260,7 @@ class RichComposerEditorState extends State<RichComposerEditor> {
   /// 宿主已经采用另一份文档，即将重建编辑器；旧文档不能在卸载时回写。
   void prepareForDocumentReplacement() {
     _documentReplaced = true;
+    _replaceDocumentGeneration++;
     _rawMirror.invalidate();
     for (final task in _uploads.tasks.toList()) {
       _uploads.remove(task.id);
@@ -1232,6 +1269,71 @@ class RichComposerEditorState extends State<RichComposerEditor> {
     _uploadGrids.clear();
     _serializeDebounce?.cancel();
     _serializeDeadline?.cancel();
+  }
+
+  /// 原地替换为另一份 Markdown 文档（如异步分类模板），不销毁编辑器宿主与
+  /// header，避免正在标题输入框键入时失焦或中断输入法。
+  /// 若导入期间用户已改动正文，则放弃替换以保留用户输入。
+  Future<bool> replaceDocumentFromRaw(String raw) async {
+    if (!mounted || _documentReplaced) return false;
+    final generation = ++_replaceDocumentGeneration;
+    final expectedRevision = _editor?.docRevision;
+    SemanticEditorSession? pending;
+    try {
+      final SemanticNode? doc;
+      if (raw.trim().isEmpty) {
+        doc = SemanticNode('doc', content: [SemanticNode('paragraph')]);
+      } else {
+        final imported = await _semanticCodec.import(raw);
+        doc = imported.document;
+      }
+      if (!mounted ||
+          _documentReplaced ||
+          generation != _replaceDocumentGeneration) {
+        return false;
+      }
+      if (expectedRevision != null &&
+          _editor?.docRevision != expectedRevision) {
+        return false;
+      }
+      if (doc == null) {
+        _fallbackPreservingRaw();
+        return false;
+      }
+      final next = pending = SemanticEditorSession(doc);
+      final exported = _semanticCodec.export(next.exportTree());
+      next.editor.enterInsertsSoftBreak = _enterSoftBreakPref;
+      next.editor.mode = _liveRenderPref ? EditorMode.ir : EditorMode.wysiwyg;
+      _serializeDebounce?.cancel();
+      _serializeDeadline?.cancel();
+      _serializeDeadline = null;
+      final previous = _session;
+      previous?.editor.removeListener(_onDocChanged);
+      _rawMirror.dispose();
+      widget.controller.value = TextEditingValue(
+        text: raw,
+        selection: TextSelection.collapsed(offset: raw.length),
+      );
+      _rawMirror = ComposerRawMirror(
+        widget.controller,
+        onExternalChange: _fallbackPreservingRaw,
+      )..install(exported: exported, revision: next.editor.docRevision);
+      next.editor.addListener(_onDocChanged);
+      setState(() {
+        _session = next;
+        _importing = false;
+        _chromeDocRevision = next.editor.docRevision;
+      });
+      pending = null;
+      WidgetsBinding.instance.addPostFrameCallback((_) => previous?.dispose());
+      return true;
+    } catch (error) {
+      pending?.dispose();
+      if (!mounted || _documentReplaced) return false;
+      debugPrint('[RichComposer] 模板文档替换失败，保留原文：${error.runtimeType}');
+      _fallbackPreservingRaw();
+      return false;
+    }
   }
 
   // -----------------------------------------------------------------
@@ -4104,6 +4206,9 @@ class RichComposerEditorState extends State<RichComposerEditor> {
     return ComposerEditorLayout(
       onResumeKeyboard: resumeEditing,
       customPanelVisible: _showEmojiPanel,
+      extraToolbarHeight: !_isDesktop && widget.toolbarBanner != null
+          ? ComposerWorkbench.bannerOccupiedHeight
+          : 0,
       bodyBuilder: (context, bottomInset, viewportHeight) {
         return Stack(
           children: [
@@ -4413,6 +4518,7 @@ class RichComposerEditorState extends State<RichComposerEditor> {
         tableContext: _tableContext,
         objectToolbarKey: _objectToolbarKey,
         onResumeEditing: resumeEditing,
+        topBanner: _isDesktop ? null : widget.toolbarBanner,
         metaBar: _isDesktop ? null : widget.metaBar,
         isEmojiPanelVisible: _showEmojiPanel,
         onToggleEmoji: _toggleEmojiPanel,
@@ -4619,9 +4725,11 @@ class _RichToolbar extends StatefulWidget {
     this.toolContext,
     this.visibleToolIds,
     this.insertTools = const [],
+    this.topBanner,
     this.metaBar,
   });
 
+  final Widget? topBanner;
   final Widget? metaBar;
   final EditorState state;
   final ValueListenable<ComposerObjectSelection?> objectSelection;
@@ -4824,6 +4932,7 @@ class _RichToolbarState extends State<_RichToolbar> {
       );
     }
     return ComposerWorkbench(
+      topBanner: widget.topBanner,
       toolsAnchor: widget.toolsAnchor,
       onExpandTools: widget.onToggleTools,
       metadata: widget.metaBar,

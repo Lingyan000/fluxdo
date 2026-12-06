@@ -53,6 +53,7 @@
   "createTopic_pendingReview": "你的帖子已提交，正在等待審核",
   "createTopic_restoreDraft": "恢復草稿",
   "createTopic_restoreDraftContent": "檢測到未發送的草稿，是否恢復？",
+  "createTopic_draftBannerTitle": "未發送的草稿",
   "createTopic_selectCategory": "請選擇分類",
   "createTopic_templateNotModified": "您尚未修改分類模板內容，確定要發佈嗎？",
   "createTopic_title": "創建話題",

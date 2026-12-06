@@ -19,6 +19,7 @@ class TopicsFab extends ConsumerStatefulWidget {
     required this.onRefresh,
     required this.onCreateTopic,
     required this.onOpenDrafts,
+    this.onPrepareCreateTopic,
     this.canCreate = true,
     this.isActive = true,
   });
@@ -26,6 +27,9 @@ class TopicsFab extends ConsumerStatefulWidget {
   final VoidCallback onRefresh;
   final VoidCallback onCreateTopic;
   final VoidCallback onOpenDrafts;
+
+  /// 展开创作菜单时触发，用于提前预热分类与草稿数据。
+  final VoidCallback? onPrepareCreateTopic;
   final bool canCreate;
   final bool isActive;
 
@@ -169,6 +173,7 @@ class _TopicsFabState extends ConsumerState<TopicsFab>
     _shortcutSurface.register(context, onClose: _scheduleClose);
     _portal.show();
     _menuFocus.requestFocus();
+    widget.onPrepareCreateTopic?.call();
     HapticFeedback.lightImpact();
   }
 

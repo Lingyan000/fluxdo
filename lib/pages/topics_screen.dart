@@ -5,12 +5,14 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:uuid/uuid.dart';
 
 import '../l10n/s.dart';
+import '../models/draft.dart';
 import '../models/search_filter.dart';
 import '../models/category.dart';
 import '../navigation/nav_action_bus.dart';
 import '../providers/selected_topic_provider.dart';
 import '../providers/shortcut_provider.dart';
 import '../providers/discourse_providers.dart';
+import '../services/discourse/discourse_service.dart';
 import '../utils/platform_utils.dart';
 import '../widgets/layout/master_detail_layout.dart';
 import '../widgets/topics/topics_fab.dart';
@@ -41,6 +43,9 @@ class _TopicsScreenState extends ConsumerState<TopicsScreen> {
   SearchFilter? _embeddedSearchFilter;
   Category? _leftCategory;
   String? _leftTag;
+  ({DateTime at, Future<Draft?> future})? _prefetchedNewTopicDraft;
+
+  static const Duration _draftPrefetchTtl = Duration(seconds: 5);
 
   /// 桌面 ESC 两段式:右栏/投影开着→分发落 detail scope(关右栏);空态→
   /// 注册 maybePop(首页是首路由,no-op,注册无害但保持机制一致)。
@@ -221,6 +226,7 @@ class _TopicsScreenState extends ConsumerState<TopicsScreen> {
             },
             onCreateTopic: () => _createTopic(context, ref),
             onOpenDrafts: () => _openDrafts(context),
+            onPrepareCreateTopic: _prepareCreateTopic,
           ),
         ),
       ),
@@ -381,15 +387,43 @@ class _TopicsScreenState extends ConsumerState<TopicsScreen> {
     );
   }
 
+  void _prepareCreateTopic() {
+    if (ref.read(currentUserProvider).value == null) return;
+    // 提前触发分类加载，减少进入发帖页时等待分类列表的概率。
+    ref.read(categoriesProvider);
+    final now = DateTime.now();
+    final cached = _prefetchedNewTopicDraft;
+    if (cached != null && now.difference(cached.at) < _draftPrefetchTtl) {
+      return;
+    }
+    final future = DiscourseService().getDraft(Draft.newTopicKey);
+    // 挂接空错误监听避免用户关闭菜单未消费时产生未处理异步异常，
+    // 原 future 本身保留真实错误供 DraftController 感知。
+    future.then<void>((_) {}, onError: (_) {});
+    _prefetchedNewTopicDraft = (at: now, future: future);
+  }
+
+  Future<Draft?>? _takePrefetchedNewTopicDraft() {
+    final cached = _prefetchedNewTopicDraft;
+    _prefetchedNewTopicDraft = null;
+    if (cached == null) return null;
+    if (DateTime.now().difference(cached.at) >= _draftPrefetchTtl) {
+      return null;
+    }
+    return cached.future;
+  }
+
   Future<void> _createTopic(BuildContext context, WidgetRef ref) async {
     final categoryId = ref.read(currentTabCategoryIdProvider);
     final tags = ref.read(tabTagsProvider(categoryId));
+    final preloadedDraftFuture = _takePrefetchedNewTopicDraft();
     final topicId = await Navigator.push<int>(
       context,
-      InteractionPageRoute(
+      ModalComposerPageRoute(
         builder: (_) => CreateTopicPage(
           initialCategoryId: categoryId,
           initialTags: tags.isNotEmpty ? tags : null,
+          preloadedDraftFuture: preloadedDraftFuture,
         ),
       ),
     );

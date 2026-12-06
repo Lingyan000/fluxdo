@@ -10,6 +10,7 @@ import '../utils/platform_utils.dart';
 
 import 'dart:async';
 
+import 'package:app_icons/app_icons.dart';
 import 'package:material_ui/material_ui.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 
@@ -51,6 +52,7 @@ import 'package:fluxdo/services/local_notification_service.dart'
 
 import '../constants.dart';
 import '../l10n/s.dart';
+import '../theme/theme_style.dart';
 import '../utils/dialog_utils.dart';
 import '../utils/discourse_url_parser.dart';
 import 'pending_posts_page.dart';
@@ -60,10 +62,20 @@ class CreateTopicPage extends ConsumerStatefulWidget {
   final List<String>? initialTags;
 
   /// 预填标题/内容(待审内容撤回重编辑等场景);
-  /// 传入任一时跳过草稿恢复弹窗,避免覆盖预填
+  /// 传入任一时跳过草稿恢复提示,避免覆盖预填
   final String? initialTitle;
   final String? initialContent;
   final String draftKey;
+
+  /// 入口提前发起的草稿预取请求，减少进入后的等待窗口。
+  final Future<Draft?>? preloadedDraftFuture;
+
+  /// 从草稿箱直接打开已有草稿时传入：首帧直接恢复并跳过恢复提示条，
+  /// 后台静默与云端对齐序列号。
+  final Draft? initialDraft;
+
+  /// 为 true 时，后台加载到草稿后直接静默恢复，不弹出恢复提示条。
+  final bool autoRestoreDraft;
 
   const CreateTopicPage({
     super.key,
@@ -72,6 +84,9 @@ class CreateTopicPage extends ConsumerStatefulWidget {
     this.initialTitle,
     this.initialContent,
     this.draftKey = Draft.newTopicKey,
+    this.preloadedDraftFuture,
+    this.initialDraft,
+    this.autoRestoreDraft = false,
   });
 
   @override
@@ -140,6 +155,7 @@ class _CreateTopicPageState extends ConsumerState<CreateTopicPage> {
           : 0);
 
   final _titleController = TextEditingController();
+  final _titleFocusNode = FocusNode();
   final _contentController = TextEditingController();
   final _contentFocusNode = FocusNode();
   var _editorKey = GlobalKey<MarkdownEditorState>();
@@ -162,6 +178,10 @@ class _CreateTopicPageState extends ConsumerState<CreateTopicPage> {
   bool _showPreview = false;
   String? _templateContent;
   bool _isLoadingDraft = false;
+  Draft? _pendingRestoreDraft;
+  bool _userModifiedBeforeDraftReady = false;
+  bool _categoryManuallySelected = false;
+  String? _pendingAutoTemplateText;
   bool _showEmojiPanel = false;
   bool _createAsPostVoting = false; // post-voting(问答)模式
   Timer? _featuredLinkDebounce;
@@ -182,6 +202,10 @@ class _CreateTopicPageState extends ConsumerState<CreateTopicPage> {
   bool _hasRestoredDraft = false;
   int? _draftCategoryId;
   ProviderSubscription<AsyncValue<List<Category>>>? _draftCategorySubscription;
+  ProviderSubscription<AsyncValue<List<Category>>>? _filterCategorySubscription;
+
+  bool get _shouldAutoRestoreDraft =>
+      widget.initialDraft != null || widget.autoRestoreDraft;
 
   @override
   void initState() {
@@ -193,32 +217,53 @@ class _CreateTopicPageState extends ConsumerState<CreateTopicPage> {
       draftKey: widget.draftKey,
       localStore: ref.read(localDraftStoreProvider),
       onRemoteDraftChanged: (data) {
-        if (mounted &&
-            !_allowClose &&
-            !_submitted &&
-            !_discarded &&
-            (!_isLoadingDraft || _reloadingDraft)) {
+        if (!mounted || _allowClose || _submitted || _discarded) return;
+        if (_pendingRestoreDraft != null && !_reloadingDraft) {
+          setState(
+            () => _pendingRestoreDraft = Draft(
+              draftKey: widget.draftKey,
+              data: data,
+            ),
+          );
+          return;
+        }
+        if (!_isLoadingDraft || _reloadingDraft) {
           _restoreDraft(Draft(draftKey: widget.draftKey, data: data));
         }
       },
       currentEditorData: () {
-        if (!mounted || (_isLoadingDraft && !_reloadingDraft)) return null;
+        if (!mounted ||
+            (_isLoadingDraft && !_reloadingDraft) ||
+            _pendingRestoreDraft != null) {
+          return null;
+        }
         if (!_flushRichContent()) return null;
         return _currentDraftData();
       },
     );
 
+    // 预填标题/内容(待审内容撤回重编辑等场景):直接落 controller,
+    // 并跳过草稿恢复提示,避免旧草稿覆盖预填内容
+    final hasInitialPrefill =
+        (widget.initialTitle?.isNotEmpty ?? false) ||
+        (widget.initialContent?.isNotEmpty ?? false);
+    final initialDraft = hasInitialPrefill ? null : widget.initialDraft;
+
+    // 首帧同步装配：从草稿箱进入直接填草稿，否则乐观预填已缓存的分类/标签/模板
+    if (initialDraft != null) {
+      _prefillInitialDraftSynchronously(initialDraft);
+    } else {
+      _prefillFilterSynchronously(allowTemplate: !hasInitialPrefill);
+    }
+    _titleLength = _titleController.text.trim().length;
+    _contentLength = _contentController.text.length;
+
     // 添加草稿自动保存监听
     // 标题上的三件事（featured link 解析 / 草稿 / 计数器）合并成一个监听，
     // 标题输入是热路径，不必每个按键跑三轮回调。
     _titleController.addListener(_onTitleInputChanged);
-    _contentController.addListener(_onDraftContentChanged);
+    _contentController.addListener(_onContentControllerChanged);
 
-    // 预填标题/内容(待审内容撤回重编辑等场景):直接落 controller,
-    // 并跳过草稿恢复弹窗,避免旧草稿覆盖预填内容
-    final hasInitialPrefill =
-        (widget.initialTitle?.isNotEmpty ?? false) ||
-        (widget.initialContent?.isNotEmpty ?? false);
     if (hasInitialPrefill) {
       if (widget.initialTitle != null) {
         _titleController.text = widget.initialTitle!;
@@ -227,19 +272,60 @@ class _CreateTopicPageState extends ConsumerState<CreateTopicPage> {
         _contentController.text = widget.initialContent!;
       }
     } else {
-      // 加载现有草稿
-      _loadExistingDraft();
+      // 后台静默核对云端/本地草稿，不阻塞首帧渲染与键盘弹起
+      _isLoadingDraft = true;
+      unawaited(_loadExistingDraft());
     }
 
-    // 从当前筛选条件自动填入分类和标签
-    WidgetsBinding.instance.addPostFrameCallback((_) => _applyCurrentFilter());
-    // 先按站点默认算一版下限，_applyCurrentFilter 选中分类后会再刷新
+    // 首帧后异步补齐尚未就绪的分类/标签，并在手机端空白新建时顺畅拉起标题键盘
+    WidgetsBinding.instance.addPostFrameCallback((_) {
+      if (!mounted || _allowClose) return;
+      if (initialDraft != null) {
+        if (_draftCategoryId != null && _selectedCategory == null) {
+          _restoreCategoryFromDraft(_draftCategoryId!);
+        }
+      } else {
+        _applyCurrentFilter();
+      }
+      if (!PlatformUtils.isDesktop &&
+          !hasInitialPrefill &&
+          !_hasRestoredDraft &&
+          !_shouldAutoRestoreDraft &&
+          !_contentFocusNode.hasFocus &&
+          _titleController.text.isEmpty &&
+          _bodyIsDefault()) {
+        _titleFocusNode.requestFocus();
+      }
+    });
+    // 按当前已同步命中分类（或站点默认）计算首帖最小字数，后续切换分类会再刷新
     _refreshMinContentLength();
     _draftLifecycle = AppLifecycleListener(
       onInactive: _flushDraftForLifecycle,
       onPause: _flushDraftForLifecycle,
       onResume: () => _flushDraftForLifecycle(refresh: true),
     );
+  }
+
+  /// 从草稿箱直进时，在首帧同步填入草稿内容（位于注册草稿监听之前，不触发误保存）。
+  void _prefillInitialDraftSynchronously(Draft draft) {
+    _hasRestoredDraft = true;
+    _titleController.text = draft.data.title ?? '';
+    _contentController.text = draft.data.reply ?? '';
+    _selectedTags = List.of(draft.data.tags ?? const []);
+    _draftCategoryId = draft.data.categoryId;
+
+    final categoryId = _draftCategoryId;
+    if (categoryId == null) return;
+    final categories = ref.read(categoriesProvider).value;
+    if (categories == null) return;
+    final category = categories.where((c) => c.id == categoryId).firstOrNull;
+    if (category != null && category.canCreateTopic) {
+      _selectedCategory = category;
+      if (category.onlyPostVotingInThisCategory ||
+          category.createAsPostVotingDefault) {
+        _createAsPostVoting = true;
+      }
+    }
   }
 
   @override
@@ -262,57 +348,96 @@ class _CreateTopicPageState extends ConsumerState<CreateTopicPage> {
     navigator.popUntil((candidate) => identical(candidate, route));
   }
 
-  /// 加载现有草稿
-  Future<void> _loadExistingDraft() async {
-    setState(() => _isLoadingDraft = true);
-    try {
-      final draft = await _draftController.loadDraft();
-      if (!mounted || _allowClose) return;
+  /// 静默把富文本内容同步到 controller，用于内部判断与补救保存，不弹失败提示。
+  void _syncRichToControllerSilently() {
+    _richKey.currentState?.flushToController();
+  }
 
-      if (draft != null && draft.hasContent) {
-        // 弹出恢复草稿对话框
-        final restore = await _showRestoreDraftDialog();
-        if (restore == true && mounted) {
-          final latest = _draftController.currentDraft;
-          if (latest != null) _restoreDraft(latest);
-        } else if (restore == false && mounted) {
-          // 用户选择丢弃，删除草稿
-          await _draftController.deleteDraft();
-        }
-      }
+  /// 判断用户是否已经输入了实质内容（标题非空，或正文偏离空白/分类模板）。
+  bool _hasMeaningfulUserInput() {
+    return _titleController.text.trim().isNotEmpty || !_bodyIsDefault();
+  }
+
+  /// 后台静默核对现有草稿：
+  /// - 从草稿箱等入口直进时直接静默对齐/恢复，不弹提示条；
+  /// - 常规新建页有草稿时在底部工具岛上方轻盈浮出胶囊提示条，无草稿时不打扰。
+  Future<void> _loadExistingDraft() async {
+    Draft? draft;
+    try {
+      draft = await _draftController.loadDraft(
+        preloadedDraftFuture: widget.preloadedDraftFuture,
+      );
     } finally {
       if (mounted && !_allowClose) {
-        setState(() => _isLoadingDraft = false);
-        _applyCurrentFilter();
+        if (_shouldAutoRestoreDraft) {
+          setState(() => _isLoadingDraft = false);
+          _syncRichToControllerSilently();
+          final modifiedEarly = _userModifiedBeforeDraftReady;
+          _userModifiedBeforeDraftReady = false;
+          if (modifiedEarly) {
+            _draftController.scheduleSave(_currentDraftData());
+          } else {
+            final latest = _draftController.currentDraft ?? draft;
+            if (latest != null &&
+                latest.hasContent &&
+                latest.data.contentFingerprint !=
+                    _currentDraftData().contentFingerprint) {
+              _restoreDraft(latest);
+            }
+          }
+        } else if (draft != null && draft.hasContent) {
+          setState(() {
+            _isLoadingDraft = false;
+            _pendingRestoreDraft = draft;
+          });
+        } else {
+          setState(() => _isLoadingDraft = false);
+          _syncRichToControllerSilently();
+          final shouldSaveEarlyInput =
+              _userModifiedBeforeDraftReady &&
+              (_hasMeaningfulUserInput() ||
+                  _categoryManuallySelected ||
+                  _selectedTags.isNotEmpty);
+          _userModifiedBeforeDraftReady = false;
+          if (shouldSaveEarlyInput || _hasMeaningfulUserInput()) {
+            _draftController.scheduleSave(_currentDraftData());
+          }
+        }
       }
     }
   }
 
-  /// 显示恢复草稿对话框
-  Future<bool?> _showRestoreDraftDialog() async {
-    return showAppDialog<bool>(
-      context: context,
-      barrierDismissible: false,
-      builder: (context) => AlertDialog(
-        title: Text(context.l10n.createTopic_restoreDraft),
-        content: Text(context.l10n.createTopic_restoreDraftContent),
-        actions: [
-          TextButton(
-            onPressed: () => Navigator.pop(context, false),
-            child: Text(context.l10n.common_discard),
-          ),
-          FilledButton(
-            onPressed: () => Navigator.pop(context, true),
-            child: Text(context.l10n.common_restore),
-          ),
-        ],
-      ),
-    );
+  /// 点击顶部草稿提示条的「恢复」
+  void _acceptPendingDraft() {
+    final pending = _pendingRestoreDraft;
+    if (pending == null) return;
+    final target = _draftController.currentDraft ?? pending;
+    _pendingRestoreDraft = null;
+    _userModifiedBeforeDraftReady = false;
+    _categoryManuallySelected = false;
+    _restoreDraft(target);
+  }
+
+  /// 点击顶部草稿提示条的「丢弃」
+  void _discardPendingDraft() {
+    if (_pendingRestoreDraft == null) return;
+    setState(() => _pendingRestoreDraft = null);
+    _syncRichToControllerSilently();
+    final keepUserInput = _hasMeaningfulUserInput();
+    _userModifiedBeforeDraftReady = false;
+    if (keepUserInput) {
+      // 用户已抢先写下新内容，丢弃旧草稿的同时保留并保存新内容。
+      _draftController.scheduleSave(_currentDraftData());
+    } else {
+      unawaited(_draftController.deleteDraft());
+    }
   }
 
   /// 恢复草稿内容
   void _restoreDraft(Draft draft) {
     _restoringDraft = true;
+    _pendingRestoreDraft = null;
+    _pendingAutoTemplateText = null;
     _richKey.currentState?.prepareForDocumentReplacement();
     _richKey = GlobalKey<RichComposerEditorState>();
     _editorKey = GlobalKey<MarkdownEditorState>();
@@ -320,6 +445,8 @@ class _CreateTopicPageState extends ConsumerState<CreateTopicPage> {
     _featuredLinkDebounce?.cancel();
     _titleChangeGeneration++;
     _draftCategorySubscription?.close();
+    _filterCategorySubscription?.close();
+    _filterCategorySubscription = null;
     try {
       _titleController.text = draft.data.title ?? '';
       _contentController.text = draft.data.reply ?? '';
@@ -357,9 +484,24 @@ class _CreateTopicPageState extends ConsumerState<CreateTopicPage> {
     }, fireImmediately: true);
   }
 
+  void _onContentControllerChanged() {
+    if (_pendingAutoTemplateText != null &&
+        _contentController.text == _pendingAutoTemplateText) {
+      _pendingAutoTemplateText = null;
+      return;
+    }
+    _onDraftContentChanged();
+  }
+
   /// 草稿内容变化时触发保存
   void _onDraftContentChanged() {
-    if (_isLoadingDraft || _restoringDraft) return;
+    if (_restoringDraft) return;
+    if (_isLoadingDraft || _pendingRestoreDraft != null) {
+      // 后台核对草稿或顶部恢复提示条待决定期间，只记录用户已动手输入，
+      // 绝不提前上传覆写云端草稿。
+      _userModifiedBeforeDraftReady = true;
+      return;
+    }
     _draftController.scheduleSave(_currentDraftData());
   }
 
@@ -377,6 +519,7 @@ class _CreateTopicPageState extends ConsumerState<CreateTopicPage> {
     if (!mounted ||
         _isSubmitting ||
         _isLoadingDraft ||
+        _pendingRestoreDraft != null ||
         _submitted ||
         _discarded) {
       return;
@@ -458,37 +601,104 @@ class _CreateTopicPageState extends ConsumerState<CreateTopicPage> {
     }
   }
 
+  /// 首帧同步装配已缓存的分类、标签与模板（在 initState 中执行，不触发草稿保存）。
+  void _prefillFilterSynchronously({required bool allowTemplate}) {
+    if (widget.initialTags != null &&
+        widget.initialTags!.isNotEmpty &&
+        _selectedTags.isEmpty) {
+      _selectedTags = List.of(widget.initialTags!);
+    }
+
+    final targetCategoryId =
+        widget.initialCategoryId ??
+        PreloadedDataService().defaultComposerCategoryIdSync;
+    if (targetCategoryId == null) return;
+
+    final categories = ref.read(categoriesProvider).value;
+    if (categories == null) return;
+
+    final category = categories
+        .where((c) => c.id == targetCategoryId)
+        .firstOrNull;
+    if (category == null || !category.canCreateTopic) return;
+
+    _selectedCategory = category;
+    if (category.onlyPostVotingInThisCategory ||
+        category.createAsPostVotingDefault) {
+      _createAsPostVoting = true;
+    }
+    if (allowTemplate &&
+        _contentController.text.isEmpty &&
+        category.topicTemplate != null &&
+        category.topicTemplate!.isNotEmpty) {
+      _templateContent = category.topicTemplate;
+      _contentController.text = category.topicTemplate!;
+    }
+  }
+
   void _applyCurrentFilter() async {
-    if (_isLoadingDraft || _hasRestoredDraft) return;
-    // 优先使用传入的分类，否则使用站点默认分类
-    int? targetCategoryId = widget.initialCategoryId;
-    targetCategoryId ??= await PreloadedDataService()
-        .getDefaultComposerCategoryId();
-    if (!mounted || _isLoadingDraft || _hasRestoredDraft) return;
+    if (_hasRestoredDraft || _categoryManuallySelected) return;
 
     // 应用传入的标签
     if (widget.initialTags != null &&
         widget.initialTags!.isNotEmpty &&
         _selectedTags.isEmpty) {
-      setState(() => _selectedTags = List.from(widget.initialTags!));
+      setState(() => _selectedTags = List.of(widget.initialTags!));
     }
 
-    if (targetCategoryId != null && mounted) {
-      // 监听 categories 加载完成
-      ref.listenManual(categoriesProvider, (previous, next) {
-        next.whenData((categories) {
-          if (!mounted || _hasRestoredDraft) return;
-          final category = categories
-              .where((c) => c.id == targetCategoryId)
-              .firstOrNull;
-          if (category != null &&
-              category.canCreateTopic &&
-              _selectedCategory == null) {
-            _onCategorySelected(category);
-          }
-        });
-      }, fireImmediately: true);
+    if (_selectedCategory != null) return;
+
+    // 优先使用传入的分类，否则使用站点默认分类
+    int? targetCategoryId =
+        widget.initialCategoryId ??
+        PreloadedDataService().defaultComposerCategoryIdSync;
+    targetCategoryId ??= await PreloadedDataService()
+        .getDefaultComposerCategoryId();
+    if (!mounted ||
+        _hasRestoredDraft ||
+        _categoryManuallySelected ||
+        _selectedCategory != null ||
+        targetCategoryId == null) {
+      return;
     }
+
+    final resolvedCategoryId = targetCategoryId;
+    _filterCategorySubscription?.close();
+    // 监听 categories 加载完成，到达后温和补齐默认分类和模板
+    _filterCategorySubscription = ref.listenManual(categoriesProvider, (
+      previous,
+      next,
+    ) {
+      next.whenData((categories) {
+        if (!mounted ||
+            _hasRestoredDraft ||
+            _categoryManuallySelected ||
+            _selectedCategory != null) {
+          return;
+        }
+        final category = categories
+            .where((c) => c.id == resolvedCategoryId)
+            .firstOrNull;
+        if (category != null && category.canCreateTopic) {
+          _applyDefaultCategory(category);
+        }
+      });
+    }, fireImmediately: true);
+  }
+
+  /// 异步到达的默认分类温和合并：不覆盖用户手动输入，不主动写入草稿。
+  void _applyDefaultCategory(Category category) {
+    _filterCategorySubscription?.close();
+    _filterCategorySubscription = null;
+    setState(() {
+      _selectedCategory = category;
+      if (category.onlyPostVotingInThisCategory ||
+          category.createAsPostVotingDefault) {
+        _createAsPostVoting = true;
+      }
+    });
+    _refreshMinContentLength();
+    _applyCategoryTemplate(category, isAuto: true);
   }
 
   @override
@@ -498,29 +708,27 @@ class _CreateTopicPageState extends ConsumerState<CreateTopicPage> {
         ? rich.flushToController()
         : (_allowClose || _showPreview || _richFallback || !_richModeEnabled);
     _draftCategorySubscription?.close();
+    _filterCategorySubscription?.close();
     _draftLifecycle?.dispose();
     _chrome.dispose();
     _shortcutSurfaceBinding.disposeDeferred();
     _featuredLinkDebounce?.cancel();
     // 移除草稿监听器
     _titleController.removeListener(_onTitleInputChanged);
-    _contentController.removeListener(_onDraftContentChanged);
+    _contentController.removeListener(_onContentControllerChanged);
 
-    // 关闭时处理草稿：已提交则跳过，有内容则保存，无内容则删除
+    // 关闭时处理草稿：已提交或已舍弃则跳过；存在待恢复提示条时仅当用户已写入
+    // 新内容才覆盖保存，切勿因空白直接删除原有的云端草稿。
     if (currentContentSafe && !_submitted && !_discarded && !_isLoadingDraft) {
-      if (_titleController.text.trim().isNotEmpty ||
-          _contentController.text.trim().isNotEmpty) {
-        final data = DraftData(
-          title: _titleController.text,
-          reply: _contentController.text,
-          categoryId: _selectedCategory?.id ?? _draftCategoryId,
-          tags: _selectedTags.isNotEmpty ? _selectedTags : null,
-          action: 'createTopic',
-          archetypeId: 'regular',
-        );
-        _draftController.saveNow(data);
+      final hasUserInput = _hasMeaningfulUserInput();
+      if (_pendingRestoreDraft != null) {
+        if (hasUserInput) {
+          _draftController.saveNow(_currentDraftData());
+        }
+      } else if (hasUserInput) {
+        _draftController.saveNow(_currentDraftData());
       } else {
-        // 内容为空，删除草稿
+        // 内容为空或仅剩未修改的自动模板，删除草稿
         _draftController.deleteDraft();
       }
     }
@@ -528,6 +736,7 @@ class _CreateTopicPageState extends ConsumerState<CreateTopicPage> {
 
     _contentController.removeListener(_updateContentLength);
     _titleController.dispose();
+    _titleFocusNode.dispose();
     _contentController.dispose();
     _contentFocusNode.dispose();
     super.dispose();
@@ -804,7 +1013,10 @@ class _CreateTopicPageState extends ConsumerState<CreateTopicPage> {
   }
 
   void _onCategorySelected(Category category) {
+    _categoryManuallySelected = true;
     _draftCategoryId = null;
+    _filterCategorySubscription?.close();
+    _filterCategorySubscription = null;
     setState(() {
       _selectedCategory = category;
       // 分类联动问答默认值:强制分类锁定开;默认分类预勾选;
@@ -816,23 +1028,43 @@ class _CreateTopicPageState extends ConsumerState<CreateTopicPage> {
     });
     // 分类决定 warden 最小字数，切换后立即重算
     _refreshMinContentLength();
-
-    final currentContent = _contentController.text.trim();
-    if (currentContent.isEmpty ||
-        (_templateContent != null &&
-            currentContent == _templateContent!.trim())) {
-      if (category.topicTemplate != null &&
-          category.topicTemplate!.isNotEmpty) {
-        _contentController.text = category.topicTemplate!;
-        _templateContent = category.topicTemplate;
-      } else {
-        _contentController.clear();
-        _templateContent = null;
-      }
-    }
-
+    _applyCategoryTemplate(category, isAuto: false);
     // 触发草稿保存
     _onDraftContentChanged();
+  }
+
+  /// 仅在正文为空或仍等于旧分类模板时更新模板，富文本下原地替换避免打断标题焦点。
+  void _applyCategoryTemplate(Category category, {required bool isAuto}) {
+    if (isAuto && _hasRestoredDraft) return;
+    _syncRichToControllerSilently();
+    if (!_bodyIsDefault()) return;
+
+    final nextTemplate =
+        (category.topicTemplate != null && category.topicTemplate!.isNotEmpty)
+        ? category.topicTemplate!
+        : '';
+    _templateContent = nextTemplate.isEmpty ? null : nextTemplate;
+
+    if (_contentController.text.trim() == nextTemplate.trim()) return;
+
+    final rich = _richKey.currentState;
+    if (rich != null) {
+      if (isAuto) _pendingAutoTemplateText = nextTemplate;
+      unawaited(
+        rich.replaceDocumentFromRaw(nextTemplate).then((applied) {
+          if (!applied && _pendingAutoTemplateText == nextTemplate) {
+            _pendingAutoTemplateText = null;
+          }
+        }),
+      );
+      return;
+    }
+
+    if (isAuto) _pendingAutoTemplateText = nextTemplate;
+    _contentController.value = TextEditingValue(
+      text: nextTemplate,
+      selection: TextSelection.collapsed(offset: nextTemplate.length),
+    );
   }
 
   /// 标签变化时触发草稿保存
@@ -1060,6 +1292,7 @@ class _CreateTopicPageState extends ConsumerState<CreateTopicPage> {
       );
 
       // 发送成功后删除草稿
+      _pendingRestoreDraft = null;
       await _draftController.deleteDraft();
       _submitted = true;
 
@@ -1067,6 +1300,7 @@ class _CreateTopicPageState extends ConsumerState<CreateTopicPage> {
       Navigator.of(context).pop(topicId);
     } on PostEnqueuedException {
       // 审核场景：删除草稿，提示用户（带「查看」入口），关闭编辑器
+      _pendingRestoreDraft = null;
       await _draftController.deleteDraft();
       _submitted = true;
       if (!mounted || _allowClose) return;
@@ -1092,6 +1326,247 @@ class _CreateTopicPageState extends ConsumerState<CreateTopicPage> {
     }
   }
 
+  /// 提取草稿单行预览：优先显示标题，无标题时取正文首句。
+  String _draftPreviewText(Draft draft) {
+    final title = draft.data.title?.trim() ?? '';
+    if (title.isNotEmpty) return title;
+    final reply = draft.data.reply ?? '';
+    return reply.replaceAll(RegExp(r'\s+'), ' ').trim();
+  }
+
+  /// 独立悬浮在移动端底部工具岛上方的草稿恢复卡：与工具岛同宽（8dp 边距）并隔开 8dp，
+  /// 采用与顶栏胶囊同源的无描边实色表面，按钮按标准 36dp 触控尺寸排布。
+  Widget _buildIslandDraftBanner(ThemeData theme, Draft draft) {
+    final colorScheme = theme.colorScheme;
+    final isDark = theme.brightness == Brightness.dark;
+    final shadows = context.themeStyle.shadows;
+    final preview = _draftPreviewText(draft);
+    final cardShape = RoundedSuperellipseBorder(
+      borderRadius: context.shapes.borderRadius(18),
+      side: shadows
+          ? BorderSide.none
+          : BorderSide(
+              color: colorScheme.outlineVariant.withValues(alpha: 0.45),
+              width: 0.6,
+            ),
+    );
+    final buttonShape = RoundedSuperellipseBorder(
+      borderRadius: context.shapes.borderRadius(9999),
+    );
+
+    return Material(
+      key: const ValueKey('create-topic-draft-banner'),
+      color: colorScheme.surfaceContainerHigh,
+      shape: cardShape,
+      elevation: shadows ? 2 : 0,
+      shadowColor: Colors.black.withValues(alpha: isDark ? 0.3 : 0.12),
+      clipBehavior: Clip.antiAlias,
+      child: ConstrainedBox(
+        constraints: const BoxConstraints(
+          minHeight: ComposerWorkbench.bannerRowHeight,
+        ),
+        child: Padding(
+          padding: const EdgeInsets.fromLTRB(12, 10, 10, 10),
+          child: Row(
+            children: [
+              DecoratedBox(
+                decoration: ShapeDecoration(
+                  color: colorScheme.secondaryContainer.withValues(
+                    alpha: isDark ? 0.55 : 0.85,
+                  ),
+                  shape: RoundedSuperellipseBorder(
+                    borderRadius: context.shapes.borderRadius(10),
+                  ),
+                ),
+                child: SizedBox.square(
+                  dimension: 34,
+                  child: Icon(
+                    Symbols.history_rounded,
+                    size: 18,
+                    color: context.emphasis.accent,
+                  ),
+                ),
+              ),
+              const SizedBox(width: 10),
+              Expanded(
+                child: preview.isNotEmpty
+                    ? Column(
+                        mainAxisSize: MainAxisSize.min,
+                        crossAxisAlignment: CrossAxisAlignment.start,
+                        children: [
+                          Text(
+                            context.l10n.createTopic_draftBannerTitle,
+                            maxLines: 1,
+                            overflow: TextOverflow.ellipsis,
+                            style: theme.textTheme.labelSmall?.copyWith(
+                              color: colorScheme.onSurfaceVariant,
+                              height: 1.2,
+                            ),
+                          ),
+                          const SizedBox(height: 1),
+                          Text(
+                            preview,
+                            maxLines: 1,
+                            overflow: TextOverflow.ellipsis,
+                            style: theme.textTheme.bodyMedium?.copyWith(
+                              color: colorScheme.onSurface,
+                              fontWeight: FontWeight.w600,
+                              height: 1.25,
+                            ),
+                          ),
+                        ],
+                      )
+                    : Text(
+                        context.l10n.createTopic_draftBannerTitle,
+                        maxLines: 1,
+                        overflow: TextOverflow.ellipsis,
+                        style: theme.textTheme.bodyMedium?.copyWith(
+                          color: colorScheme.onSurface,
+                          fontWeight: FontWeight.w600,
+                        ),
+                      ),
+              ),
+              const SizedBox(width: 8),
+              TextButton(
+                key: const ValueKey('create-topic-draft-discard'),
+                style: TextButton.styleFrom(
+                  foregroundColor: colorScheme.onSurfaceVariant,
+                  tapTargetSize: MaterialTapTargetSize.shrinkWrap,
+                  minimumSize: const Size(0, 36),
+                  padding: const EdgeInsets.symmetric(
+                    horizontal: 12,
+                    vertical: 0,
+                  ),
+                  shape: buttonShape,
+                  textStyle: theme.textTheme.labelLarge?.copyWith(
+                    fontWeight: FontWeight.w500,
+                    fontSize: 13.5,
+                  ),
+                ),
+                onPressed: _discardPendingDraft,
+                child: Text(context.l10n.common_discard),
+              ),
+              const SizedBox(width: 4),
+              FilledButton.tonal(
+                style: FilledButton.styleFrom(
+                  tapTargetSize: MaterialTapTargetSize.shrinkWrap,
+                  minimumSize: const Size(0, 36),
+                  padding: const EdgeInsets.symmetric(
+                    horizontal: 16,
+                    vertical: 0,
+                  ),
+                  shape: buttonShape,
+                  textStyle: theme.textTheme.labelLarge?.copyWith(
+                    fontWeight: FontWeight.w600,
+                    fontSize: 13.5,
+                  ),
+                ),
+                onPressed: _acceptPendingDraft,
+                child: Text(context.l10n.common_restore),
+              ),
+            ],
+          ),
+        ),
+      ),
+    );
+  }
+
+  /// 桌面端底部轻悬浮草稿胶囊（桌面无移动端底部大工具岛，沿用顶栏同款无描边胶囊）。
+  Widget _buildDesktopDraftPill(ThemeData theme, Draft draft) {
+    final colorScheme = theme.colorScheme;
+    final isDark = theme.brightness == Brightness.dark;
+    final shadows = context.themeStyle.shadows;
+    final preview = _draftPreviewText(draft);
+    final label = preview.isNotEmpty
+        ? preview
+        : context.l10n.createTopic_draftBannerTitle;
+    final pillShape = RoundedSuperellipseBorder(
+      borderRadius: context.shapes.borderRadius(9999),
+      side: shadows
+          ? BorderSide.none
+          : BorderSide(color: colorScheme.outlineVariant, width: 0.5),
+    );
+    final buttonShape = RoundedSuperellipseBorder(
+      borderRadius: context.shapes.borderRadius(9999),
+    );
+
+    return TextFieldTapRegion(
+      child: Material(
+        key: const ValueKey('create-topic-draft-banner'),
+        color: colorScheme.surfaceContainerHigh,
+        shape: pillShape,
+        elevation: shadows ? 2 : 0,
+        shadowColor: Colors.black.withValues(alpha: isDark ? 0.32 : 0.14),
+        clipBehavior: Clip.antiAlias,
+        child: SizedBox(
+          height: 36,
+          child: Padding(
+            padding: const EdgeInsets.fromLTRB(12, 0, 4, 0),
+            child: Row(
+              mainAxisSize: MainAxisSize.min,
+              children: [
+                Icon(
+                  Symbols.history_rounded,
+                  size: 16,
+                  color: context.emphasis.accent,
+                ),
+                const SizedBox(width: 6),
+                Flexible(
+                  child: Text(
+                    label,
+                    maxLines: 1,
+                    overflow: TextOverflow.ellipsis,
+                    style: theme.textTheme.bodySmall?.copyWith(
+                      color: colorScheme.onSurface,
+                      fontWeight: FontWeight.w500,
+                      fontSize: 13,
+                    ),
+                  ),
+                ),
+                const SizedBox(width: 8),
+                FilledButton.tonal(
+                  style: FilledButton.styleFrom(
+                    visualDensity: VisualDensity.compact,
+                    tapTargetSize: MaterialTapTargetSize.shrinkWrap,
+                    minimumSize: const Size(0, 26),
+                    padding: const EdgeInsets.symmetric(
+                      horizontal: 10,
+                      vertical: 0,
+                    ),
+                    shape: buttonShape,
+                    textStyle: theme.textTheme.labelMedium?.copyWith(
+                      fontWeight: FontWeight.w600,
+                      fontSize: 12,
+                    ),
+                  ),
+                  onPressed: _acceptPendingDraft,
+                  child: Text(context.l10n.common_restore),
+                ),
+                const SizedBox(width: 2),
+                IconButton(
+                  key: const ValueKey('create-topic-draft-discard'),
+                  tooltip: context.l10n.common_discard,
+                  onPressed: _discardPendingDraft,
+                  padding: EdgeInsets.zero,
+                  constraints: const BoxConstraints.tightFor(
+                    width: 28,
+                    height: 28,
+                  ),
+                  style: IconButton.styleFrom(
+                    foregroundColor: colorScheme.onSurfaceVariant,
+                    tapTargetSize: MaterialTapTargetSize.shrinkWrap,
+                    shape: buttonShape,
+                  ),
+                  icon: const Icon(Symbols.close_rounded, size: 15),
+                ),
+              ],
+            ),
+          ),
+        ),
+      ),
+    );
+  }
+
   /// 滚动头部:顶部透明 AppBar 避让 + 标题输入。写作流只留标题+正文
   /// 分类/标签在顶栏或底部浮岛常驻；标题与正文同滚,
   /// 写正文时自然滚出屏,想改标题滚回顶部即可。
@@ -1110,6 +1585,7 @@ class _CreateTopicPageState extends ConsumerState<CreateTopicPage> {
             children: [
               TextFormField(
                 controller: _titleController,
+                focusNode: _titleFocusNode,
                 decoration: InputDecoration(
                   hintMaxLines: 1,
                   // 对齐官方 `titlePlaceholder`：允许精选链接时提示可以粘链接
@@ -1196,11 +1672,51 @@ class _CreateTopicPageState extends ConsumerState<CreateTopicPage> {
     );
   }
 
-  /// 字数不足时悬浮在正文区右下角的提示（对齐网页主题 CSS 的绝对定位）
-  Widget _buildCharCountOverlay() => CharacterCountsOverlay(
-    length: _contentLength,
-    minimumLength: _minContentLength,
-  );
+  /// 正文区右下角字数提示（移动端草稿条融进底部工具岛，此处保持纯粹；桌面端同时承载轻胶囊）。
+  Widget _buildBodyOverlay(ThemeData theme, {required bool desktop}) {
+    final charCount = CharacterCountsOverlay(
+      length: _contentLength,
+      minimumLength: _minContentLength,
+    );
+    if (!desktop) return charCount;
+
+    final pendingDraft = _pendingRestoreDraft;
+    return Row(
+      mainAxisAlignment: MainAxisAlignment.spaceBetween,
+      crossAxisAlignment: CrossAxisAlignment.center,
+      children: [
+        Flexible(
+          child: AnimatedSwitcher(
+            duration: const Duration(milliseconds: 200),
+            reverseDuration: const Duration(milliseconds: 140),
+            switchInCurve: Curves.easeOutCubic,
+            switchOutCurve: Curves.easeInCubic,
+            transitionBuilder: (child, animation) => FadeTransition(
+              opacity: animation,
+              child: SlideTransition(
+                position: Tween<Offset>(
+                  begin: const Offset(0, 0.2),
+                  end: Offset.zero,
+                ).animate(animation),
+                child: child,
+              ),
+            ),
+            child: pendingDraft == null
+                ? const SizedBox.shrink()
+                : Padding(
+                    key: const ValueKey('create-topic-draft-banner-slot'),
+                    padding: const EdgeInsets.only(right: 12),
+                    child: ConstrainedBox(
+                      constraints: const BoxConstraints(maxWidth: 340),
+                      child: _buildDesktopDraftPill(theme, pendingDraft),
+                    ),
+                  ),
+          ),
+        ),
+        charCount,
+      ],
+    );
+  }
 
   /// 底部属性条:分类/标签/字数(编辑区与工具栏之间,常驻可改)
   Widget _buildMetaBar(
@@ -1276,8 +1792,11 @@ class _CreateTopicPageState extends ConsumerState<CreateTopicPage> {
       ),
     );
 
+    final richActive = _richModeEnabled && !_richFallback && !_showPreview;
     final page = PopScope(
-      canPop: _allowClose && !_showEmojiPanel,
+      // 非活跃富文本模式下退出由 dispose 直接保存/清理草稿，无需拦截确认，
+      // 放行 canPop 以支持 Android 预测式返回。
+      canPop: (_allowClose || !richActive) && !_showEmojiPanel,
       onPopInvokedWithResult: (bool didPop, dynamic result) async {
         if (didPop) return;
         if (!_showEmojiPanel) {
@@ -1382,235 +1901,218 @@ class _CreateTopicPageState extends ConsumerState<CreateTopicPage> {
         ),
         body: Stack(
           children: [
-            categoriesAsync.when(
-              data: (categories) {
-                return Stack(
-                  children: [
-                    Column(
-                      children: [
-                        Expanded(
-                          child: ComposerPreviewPane(
-                            previewing: _showPreview,
-                            editor: Form(
-                              key: _formKey,
-                              child: ComposerSwitchFade(
-                                child:
-                                    (ref
-                                            .watch(preferencesProvider)
-                                            .useRichComposer &&
-                                        !_richFallback)
-                                    // 草稿加载完成前不挂富 composer:初始导入
-                                    // 一次性,提前挂会以空文档镜像覆盖草稿。
-                                    // 占位留空 —— 加载视觉由页面级草稿遮罩
-                                    // 统一提供(双 spinner 叠影)
-                                    ? (_isLoadingDraft && !_reloadingDraft
-                                          ? const SizedBox.shrink()
-                                          : RichComposerEditor(
-                                              key: _richKey,
-                                              // 手机进入页面时不自动跳到文末，避免
-                                              // 键盘弹起与正文定位同时改变可视区域。
-                                              autofocus: desktop,
-                                              onSwitchToSource: () =>
-                                                  _setViewMode(
-                                                    ComposerViewMode.source,
-                                                  ),
-                                              header: _buildComposerHeader(
-                                                theme,
-                                                minTitleLength,
-                                              ),
-                                              metaBar: desktop
-                                                  ? null
-                                                  : _buildMetaBar(
-                                                      categories,
-                                                      canTagTopics,
-                                                      tagsAsync,
-                                                    ),
-                                              bodyOverlay:
-                                                  _buildCharCountOverlay(),
-                                              controller: _contentController,
-                                              focusNode: _contentFocusNode,
-                                              hintText: context
-                                                  .l10n
-                                                  .createTopic_contentHint,
-                                              emojiPanelHeight: 350,
-                                              onEmojiPanelChanged: (show) {
-                                                setState(
-                                                  () => _showEmojiPanel = show,
-                                                );
-                                              },
-                                              mentionDataSource: (term) => ref
-                                                  .read(
-                                                    discourseServiceProvider,
-                                                  )
-                                                  .searchUsers(
-                                                    term: term,
-                                                    categoryId:
-                                                        _selectedCategory?.id,
-                                                    includeGroups: true,
-                                                  ),
-                                              onFallbackToPlain: () {
-                                                if (!mounted) return;
-                                                final notify =
-                                                    _pendingRichSwitch;
-                                                _pendingRichSwitch = false;
-                                                setState(
-                                                  () => _richFallback = true,
-                                                );
-                                                if (notify) {
-                                                  ToastService.showInfo(
-                                                    S
-                                                        .current
-                                                        .composer_richSwitchFailed,
-                                                  );
-                                                }
-                                              },
-                                              // 模式切换由编辑台承载。
-                                              // 工具栏不再出 MD 徽标
-                                            ))
-                                    : MarkdownEditor(
-                                        key: _editorKey,
-                                        onSwitchToRich:
-                                            ref
-                                                .watch(preferencesProvider)
-                                                .useRichComposer
-                                            ? () => _setViewMode(
-                                                ComposerViewMode.rich,
-                                              )
-                                            : null,
-                                        header: _buildComposerHeader(
-                                          theme,
-                                          minTitleLength,
-                                        ),
-                                        metaBar: desktop
-                                            ? null
-                                            : _buildMetaBar(
-                                                categories,
-                                                canTagTopics,
-                                                tagsAsync,
-                                              ),
-                                        bodyOverlay: _buildCharCountOverlay(),
-                                        controller: _contentController,
-                                        focusNode: _contentFocusNode,
-                                        hintText: context
-                                            .l10n
-                                            .createTopic_contentHint,
-                                        expands: true,
-                                        emojiPanelHeight: 350,
-                                        // 预览入口由顶部承载。
-                                        showPreviewButton: false,
-                                        onEmojiPanelChanged: (show) {
-                                          setState(
-                                            () => _showEmojiPanel = show,
-                                          );
-                                        },
-                                        // 源码 → 富文本(开关开着即可,
-                                        // 门禁降级后也允许重试)
-                                        mentionDataSource: (term) => ref
-                                            .read(discourseServiceProvider)
-                                            .searchUsers(
-                                              term: term,
-                                              categoryId: _selectedCategory?.id,
-                                              includeGroups: true,
-                                            ),
+            if (categoriesAsync.hasError && !categoriesAsync.hasValue)
+              ErrorView(
+                error: categoriesAsync.error!,
+                stackTrace: categoriesAsync.stackTrace,
+                onRetry: () => ref.invalidate(categoriesProvider),
+              )
+            else
+              Builder(
+                builder: (context) {
+                  final categories = categoriesAsync.value ?? const <Category>[];
+                  return Column(
+                    children: [
+                      Expanded(
+                        child: ComposerPreviewPane(
+                          previewing: _showPreview,
+                          editor: Form(
+                            key: _formKey,
+                            child: ComposerSwitchFade(
+                              child:
+                                  (ref
+                                          .watch(preferencesProvider)
+                                          .useRichComposer &&
+                                      !_richFallback)
+                                  ? RichComposerEditor(
+                                      key: _richKey,
+                                      // 手机进入页面时不自动跳到文末，避免
+                                      // 键盘弹起与正文定位同时改变可视区域。
+                                      autofocus: desktop,
+                                      onSwitchToSource: () => _setViewMode(
+                                        ComposerViewMode.source,
                                       ),
-                              ),
-                            ),
-                            preview: SingleChildScrollView(
-                              padding: EdgeInsets.only(
-                                top:
-                                    _topChromeInset +
-                                    ComposerChromeScope.contentGap,
-                                bottom:
-                                    MediaQuery.paddingOf(context).bottom + 80,
-                              ),
-                              child: ComposerReadingPadding(
-                                child: Column(
-                                  crossAxisAlignment: CrossAxisAlignment.start,
-                                  children: [
-                                    Text(
-                                      _titleController.text.isEmpty
-                                          ? context.l10n.createTopic_noTitle
-                                          : _titleController.text,
-                                      style: theme.textTheme.headlineSmall
-                                          ?.copyWith(
-                                            fontWeight: FontWeight.w600,
-                                            letterSpacing: 0,
+                                      header: _buildComposerHeader(
+                                        theme,
+                                        minTitleLength,
+                                      ),
+                                      metaBar: desktop
+                                          ? null
+                                          : _buildMetaBar(
+                                              categories,
+                                              canTagTopics,
+                                              tagsAsync,
+                                            ),
+                                      toolbarBanner:
+                                          !desktop &&
+                                              _pendingRestoreDraft != null
+                                          ? _buildIslandDraftBanner(
+                                              theme,
+                                              _pendingRestoreDraft!,
+                                            )
+                                          : null,
+                                      bodyOverlay: _buildBodyOverlay(
+                                        theme,
+                                        desktop: desktop,
+                                      ),
+                                      controller: _contentController,
+                                      focusNode: _contentFocusNode,
+                                      hintText:
+                                          context.l10n.createTopic_contentHint,
+                                      emojiPanelHeight: 350,
+                                      onEmojiPanelChanged: (show) {
+                                        setState(() => _showEmojiPanel = show);
+                                      },
+                                      mentionDataSource: (term) => ref
+                                          .read(discourseServiceProvider)
+                                          .searchUsers(
+                                            term: term,
+                                            categoryId: _selectedCategory?.id,
+                                            includeGroups: true,
+                                          ),
+                                      onFallbackToPlain: () {
+                                        if (!mounted) return;
+                                        final notify = _pendingRichSwitch;
+                                        _pendingRichSwitch = false;
+                                        setState(() => _richFallback = true);
+                                        if (notify) {
+                                          ToastService.showInfo(
+                                            S.current.composer_richSwitchFailed,
+                                          );
+                                        }
+                                      },
+                                      // 模式切换由编辑台承载。
+                                      // 工具栏不再出 MD 徽标
+                                    )
+                                  : MarkdownEditor(
+                                      key: _editorKey,
+                                      onSwitchToRich:
+                                          ref
+                                              .watch(preferencesProvider)
+                                              .useRichComposer
+                                          ? () => _setViewMode(
+                                              ComposerViewMode.rich,
+                                            )
+                                          : null,
+                                      header: _buildComposerHeader(
+                                        theme,
+                                        minTitleLength,
+                                      ),
+                                      metaBar: desktop
+                                          ? null
+                                          : _buildMetaBar(
+                                              categories,
+                                              canTagTopics,
+                                              tagsAsync,
+                                            ),
+                                      toolbarBanner:
+                                          !desktop &&
+                                              _pendingRestoreDraft != null
+                                          ? _buildIslandDraftBanner(
+                                              theme,
+                                              _pendingRestoreDraft!,
+                                            )
+                                          : null,
+                                      bodyOverlay: _buildBodyOverlay(
+                                        theme,
+                                        desktop: desktop,
+                                      ),
+                                      controller: _contentController,
+                                      focusNode: _contentFocusNode,
+                                      hintText:
+                                          context.l10n.createTopic_contentHint,
+                                      expands: true,
+                                      emojiPanelHeight: 350,
+                                      // 预览入口由顶部承载。
+                                      showPreviewButton: false,
+                                      onEmojiPanelChanged: (show) {
+                                        setState(() => _showEmojiPanel = show);
+                                      },
+                                      // 源码 → 富文本(开关开着即可,
+                                      // 门禁降级后也允许重试)
+                                      mentionDataSource: (term) => ref
+                                          .read(discourseServiceProvider)
+                                          .searchUsers(
+                                            term: term,
+                                            categoryId: _selectedCategory?.id,
+                                            includeGroups: true,
                                           ),
                                     ),
-                                    const SizedBox(height: 16),
-                                    if (!desktop)
-                                      Wrap(
-                                        spacing: 8,
-                                        runSpacing: 8,
-                                        children: [
-                                          if (_selectedCategory != null)
-                                            CategoryTrigger(
-                                              category: _selectedCategory,
-                                              categories: categories,
-                                              onSelected: _onCategorySelected,
-                                            ),
-                                          PreviewTagsList(tags: _selectedTags),
-                                        ],
-                                      ),
-                                    const Padding(
-                                      padding: EdgeInsets.symmetric(
-                                        vertical: 24,
-                                      ),
-                                      child: Divider(height: 1),
-                                    ),
-                                    if (_contentController.text.isEmpty)
-                                      Text(
-                                        context.l10n.createTopic_noContent,
-                                        style: TextStyle(
-                                          color: theme
-                                              .colorScheme
-                                              .onSurfaceVariant,
+                            ),
+                          ),
+                          preview: SingleChildScrollView(
+                            padding: EdgeInsets.only(
+                              top:
+                                  _topChromeInset +
+                                  ComposerChromeScope.contentGap,
+                              bottom: MediaQuery.paddingOf(context).bottom + 80,
+                            ),
+                            child: ComposerReadingPadding(
+                              child: Column(
+                                crossAxisAlignment: CrossAxisAlignment.start,
+                                children: [
+                                  Text(
+                                    _titleController.text.isEmpty
+                                        ? context.l10n.createTopic_noTitle
+                                        : _titleController.text,
+                                    style: theme.textTheme.headlineSmall
+                                        ?.copyWith(
+                                          fontWeight: FontWeight.w600,
+                                          letterSpacing: 0,
                                         ),
-                                      )
-                                    else
-                                      MarkdownBody(
-                                        data: _contentController.text,
-                                        onImageScaleChanged: (image, scale) {
-                                          final next = applyImageScaleToRaw(
-                                            _contentController.text,
-                                            image,
-                                            scale,
-                                          );
-                                          if (next != null) {
-                                            _contentController.text = next;
-                                            setState(() {});
-                                          }
-                                        },
+                                  ),
+                                  const SizedBox(height: 16),
+                                  if (!desktop)
+                                    Wrap(
+                                      spacing: 8,
+                                      runSpacing: 8,
+                                      children: [
+                                        if (_selectedCategory != null)
+                                          CategoryTrigger(
+                                            category: _selectedCategory,
+                                            categories: categories,
+                                            onSelected: _onCategorySelected,
+                                          ),
+                                        PreviewTagsList(tags: _selectedTags),
+                                      ],
+                                    ),
+                                  const Padding(
+                                    padding: EdgeInsets.symmetric(vertical: 24),
+                                    child: Divider(height: 1),
+                                  ),
+                                  if (_contentController.text.isEmpty)
+                                    Text(
+                                      context.l10n.createTopic_noContent,
+                                      style: TextStyle(
+                                        color:
+                                            theme.colorScheme.onSurfaceVariant,
                                       ),
-                                  ],
-                                ),
+                                    )
+                                  else
+                                    MarkdownBody(
+                                      data: _contentController.text,
+                                      onImageScaleChanged: (image, scale) {
+                                        final next = applyImageScaleToRaw(
+                                          _contentController.text,
+                                          image,
+                                          scale,
+                                        );
+                                        if (next != null) {
+                                          _contentController.text = next;
+                                          setState(() {});
+                                        }
+                                      },
+                                    ),
+                                ],
                               ),
                             ),
                           ),
                         ),
-                      ],
-                    ),
-
-                    // 草稿加载遮罩
-                    if (_isLoadingDraft)
-                      Positioned.fill(
-                        child: Container(
-                          color: theme.colorScheme.surface.withValues(
-                            alpha: 0.7,
-                          ),
-                          child: const Center(child: LoadingSpinner()),
-                        ),
                       ),
-                  ],
-                );
-              },
-              loading: () => const Center(child: LoadingSpinner()),
-              error: (err, stack) => ErrorView(
-                error: err,
-                stackTrace: stack,
-                onRetry: () => ref.invalidate(categoriesProvider),
+                    ],
+                  );
+                },
               ),
-            ),
             // 顶栏渐隐:内容从透明 AppBar 下滚过,遮罩自上而下渐隐到
             // 全透明(尾巴伸出 AppBar 下缘)
             Positioned(

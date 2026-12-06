@@ -25,6 +25,7 @@
   "createTopic_pendingReview": "Your post is pending review",
   "createTopic_restoreDraft": "Restore draft",
   "createTopic_restoreDraftContent": "An unsent draft was found. Restore it?",
+  "createTopic_draftBannerTitle": "Unsent draft",
   "createTopic_selectCategory": "Please select a category",
   "createTopic_templateNotModified": "You haven't modified the template. Publish anyway?",
   "createTopic_title": "Create Topic",

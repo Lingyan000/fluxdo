@@ -256,11 +256,12 @@ class _DraftsPageState extends ConsumerState<DraftsPage> {
     final draftKey = draft.draftKey;
 
     if (draft.isNewTopicDraft) {
-      // 新话题草稿：进入创建话题页面
+      // 新话题草稿：直接带入草稿内容首帧恢复，不再重复弹恢复提示
       await Navigator.push(
         context,
-        InteractionPageRoute(
-          builder: (_) => CreateTopicPage(draftKey: draft.draftKey),
+        ModalComposerPageRoute(
+          builder: (_) =>
+              CreateTopicPage(draftKey: draft.draftKey, initialDraft: draft),
         ),
       );
     } else if (Draft.isNewPrivateMessageKey(draftKey)) {

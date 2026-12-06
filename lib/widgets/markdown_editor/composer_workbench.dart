@@ -20,6 +20,7 @@ import 'composer_desktop_layout.dart';
 class ComposerWorkbench extends StatefulWidget {
   const ComposerWorkbench({
     super.key,
+    this.topBanner,
     this.metadata,
     required this.controls,
     required this.tools,
@@ -27,6 +28,10 @@ class ComposerWorkbench extends StatefulWidget {
     this.toolsAnchor,
     this.onExpandTools,
   });
+
+  /// 工具岛顶部一体化内嵌横幅（如草稿恢复提示行），与工具岛共用玻璃外壳与圆角；
+  /// 工具抽屉展开时平滑收起让出空间。
+  final Widget? topBanner;
   final Widget? metadata;
   final List<Widget> controls;
   final Widget tools;
@@ -37,6 +42,11 @@ class ComposerWorkbench extends StatefulWidget {
   final VoidCallback? onExpandTools;
 
   static const double _rowDividerHeight = 1.0;
+
+  /// 工具岛上方独立悬浮横幅的推荐行高与间距（用于联动抬升正文底部留白与字数提示）。
+  static const double bannerRowHeight = 58.0;
+  static const double bannerGap = 8.0;
+  static const double bannerOccupiedHeight = bannerRowHeight + bannerGap;
 
   /// 移动端第一行（分类/标签/回复上下文 + 编辑控制）紧凑行高。
   static double contextRowHeight(BuildContext context) =>
@@ -583,7 +593,11 @@ class _ComposerWorkbenchState extends State<ComposerWorkbench>
                         }
                       });
                     }
-                    return ComposerIsland(
+                    final reduceMotion =
+                        MediaQuery.disableAnimationsOf(context) ||
+                        MediaQuery.reduceMotionOf(context);
+                    final bannerChild = widget.topBanner;
+                    final island = ComposerIsland(
                       expansion: progress,
                       docked: docked,
                       bottomSafeInset: bottomSafeInset,
@@ -703,6 +717,53 @@ class _ComposerWorkbenchState extends State<ComposerWorkbench>
                         ),
                       ),
                     );
+                    if (desktop) return island;
+                    return Column(
+                      mainAxisSize: MainAxisSize.min,
+                      crossAxisAlignment: CrossAxisAlignment.stretch,
+                      children: [
+                        AnimatedSize(
+                          duration: reduceMotion
+                              ? Duration.zero
+                              : const Duration(milliseconds: 220),
+                          reverseDuration: reduceMotion
+                              ? Duration.zero
+                              : const Duration(milliseconds: 160),
+                          curve: Curves.easeOutCubic,
+                          alignment: Alignment.bottomCenter,
+                          child: bannerChild == null
+                              ? const SizedBox.shrink()
+                              : ClipRect(
+                                  child: Align(
+                                    alignment: Alignment.bottomCenter,
+                                    heightFactor: (1 - progress).clamp(
+                                      0.0,
+                                      1.0,
+                                    ),
+                                    child: IgnorePointer(
+                                      ignoring: progress > 0.2,
+                                      child: Opacity(
+                                        opacity: (1 - progress * 1.4).clamp(
+                                          0.0,
+                                          1.0,
+                                        ),
+                                        child: Padding(
+                                          padding: const EdgeInsets.fromLTRB(
+                                            kComposerIslandInset,
+                                            0,
+                                            kComposerIslandInset,
+                                            ComposerWorkbench.bannerGap,
+                                          ),
+                                          child: bannerChild,
+                                        ),
+                                      ),
+                                    ),
+                                  ),
+                                ),
+                        ),
+                        island,
+                      ],
+                    );
                   },
                 ),
               ),
@@ -773,6 +834,7 @@ class ComposerEditorLayout extends StatefulWidget {
     required this.panel,
     this.onResumeKeyboard,
     this.customPanelVisible = false,
+    this.extraToolbarHeight = 0,
   });
   final Widget Function(
     BuildContext context,
@@ -784,6 +846,9 @@ class ComposerEditorLayout extends StatefulWidget {
   final Widget panel;
   final VoidCallback? onResumeKeyboard;
   final bool customPanelVisible;
+
+  /// 工具岛顶部一体化横幅额外占用的高度，用于联动抬升正文底部留白与覆盖层。
+  final double extraToolbarHeight;
 
   @override
   State<ComposerEditorLayout> createState() => _ComposerEditorLayoutState();
@@ -946,109 +1011,121 @@ class _ComposerEditorLayoutState extends State<ComposerEditorLayout>
               }
               // 正文底部可滚留白保持恒定，不随键盘开合/贴边切换产生 10dp 总高抖动。
               final occupied = ComposerWorkbench.occupiedHeight(context);
-              return ComposerChromeActivity(
-                active:
-                    _keyboardInset > 0 ||
-                    widget.customPanelVisible ||
-                    _toolsInput.active,
-                child: Column(
-                  children: [
-                    Expanded(
-                      child: LayoutBuilder(
-                        builder: (context, viewport) {
-                          // Column 已先布局底部面板。只避让尚未被键盘或交接占位覆盖的手势区。
-                          final panel =
-                              _panelKey.currentContext?.findRenderObject()
-                                  as RenderBox?;
-                          final panelHeight =
-                              panel?.size.height ?? _keyboardInset;
-                          final floatingInset = docked
-                              ? 0.0
-                              : math.max(0.0, _safeBottom - panelHeight);
-                          return Stack(
-                            key: const ValueKey('composer-writing-canvas'),
-                            fit: StackFit.expand,
-                            children: [
-                              Positioned.fill(
-                                bottom: math.min(
-                                  _toolsInput.replacementHeight +
-                                      sheetSafeBottom,
-                                  viewport.maxHeight,
-                                ),
-                                child: MediaQuery(
-                                  data: MediaQuery.of(context).copyWith(
-                                    size: Size(
-                                      viewport.maxWidth,
-                                      MediaQuery.sizeOf(context).height,
-                                    ),
-                                  ),
-                                  child: widget.bodyBuilder(
-                                    context,
-                                    occupied +
-                                        floatingInset +
-                                        12 +
-                                        (_toolsInput.active
-                                            ? _toolsInput.extraLift(
-                                                    viewport.maxHeight -
-                                                        sheetSafeBottom -
-                                                        ComposerChromeScope.topInsetOf(
-                                                          context,
-                                                        ),
-                                                    occupied -
-                                                        8 -
-                                                        kComposerIslandBottomGap,
-                                                  ) *
-                                                  _toolsInput.progress
-                                            : 0),
-                                    math.max(
-                                      0,
-                                      viewport.maxHeight -
-                                          _toolsInput.replacementHeight -
-                                          sheetSafeBottom,
-                                    ),
-                                  ),
-                                ),
-                              ),
-                              Positioned(
-                                left: 0,
-                                right: 0,
-                                bottom: floatingInset,
-                                child: Align(
-                                  alignment: Alignment.bottomCenter,
-                                  child: _WorkbenchViewport(
-                                    docked: docked,
-                                    sheetSafeBottom: sheetSafeBottom,
-                                    input: PlatformUtils.isDesktop
-                                        ? null
-                                        : _toolsInput,
-                                    panelHeight: panelHeight,
-                                    // 页面正文可延伸到 AppBar 后方，展开的工具岛必须避让。
-                                    height: math.max(
-                                      0,
-                                      viewport.maxHeight -
-                                          floatingInset -
-                                          ComposerChromeScope.topInsetOf(
-                                            context,
+              return TweenAnimationBuilder<double>(
+                tween: Tween(end: widget.extraToolbarHeight),
+                duration: _disableAnimations
+                    ? Duration.zero
+                    : const Duration(milliseconds: 220),
+                curve: Curves.easeOutCubic,
+                builder: (context, animatedExtraHeight, _) =>
+                    ComposerChromeActivity(
+                      active:
+                          _keyboardInset > 0 ||
+                          widget.customPanelVisible ||
+                          _toolsInput.active,
+                      child: Column(
+                        children: [
+                          Expanded(
+                            child: LayoutBuilder(
+                              builder: (context, viewport) {
+                                // Column 已先布局底部面板。只避让尚未被键盘或交接占位覆盖的手势区。
+                                final panel =
+                                    _panelKey.currentContext?.findRenderObject()
+                                        as RenderBox?;
+                                final panelHeight =
+                                    panel?.size.height ?? _keyboardInset;
+                                final floatingInset = docked
+                                    ? 0.0
+                                    : math.max(0.0, _safeBottom - panelHeight);
+                                return Stack(
+                                  key: const ValueKey('composer-writing-canvas'),
+                                  fit: StackFit.expand,
+                                  children: [
+                                    Positioned.fill(
+                                      bottom: math.min(
+                                        _toolsInput.replacementHeight +
+                                            sheetSafeBottom,
+                                        viewport.maxHeight,
+                                      ),
+                                      child: MediaQuery(
+                                        data: MediaQuery.of(context).copyWith(
+                                          size: Size(
+                                            viewport.maxWidth,
+                                            MediaQuery.sizeOf(context).height,
                                           ),
+                                        ),
+                                        child: widget.bodyBuilder(
+                                          context,
+                                          occupied +
+                                              animatedExtraHeight +
+                                              floatingInset +
+                                              12 +
+                                              (_toolsInput.active
+                                                  ? _toolsInput.extraLift(
+                                                          viewport.maxHeight -
+                                                              sheetSafeBottom -
+                                                              ComposerChromeScope.topInsetOf(
+                                                                context,
+                                                              ),
+                                                          occupied -
+                                                              8 -
+                                                              kComposerIslandBottomGap,
+                                                        ) *
+                                                        _toolsInput.progress
+                                                  : 0),
+                                          math.max(
+                                            0,
+                                            viewport.maxHeight -
+                                                _toolsInput.replacementHeight -
+                                                sheetSafeBottom,
+                                          ),
+                                        ),
+                                      ),
                                     ),
-                                    child: ComposerChromeVisibility(
-                                      child: widget.toolbar,
+                                    Positioned(
+                                      left: 0,
+                                      right: 0,
+                                      bottom: floatingInset,
+                                      child: Align(
+                                        alignment: Alignment.bottomCenter,
+                                        child: _WorkbenchViewport(
+                                          docked: docked,
+                                          sheetSafeBottom: sheetSafeBottom,
+                                          input: PlatformUtils.isDesktop
+                                              ? null
+                                              : _toolsInput,
+                                          panelHeight: panelHeight,
+                                          // 页面正文可延伸到 AppBar 后方，展开的工具岛必须避让。
+                                          height: math.max(
+                                            0,
+                                            viewport.maxHeight -
+                                                floatingInset -
+                                                ComposerChromeScope.topInsetOf(
+                                                  context,
+                                                ),
+                                          ),
+                                          child: ComposerChromeVisibility(
+                                            child: widget.toolbar,
+                                          ),
+                                        ),
+                                      ),
                                     ),
-                                  ),
-                                ),
-                              ),
-                            ],
-                          );
-                        },
+                                  ],
+                                );
+                              },
+                            ),
+                          ),
+                          SizedBox(
+                            key: const ValueKey('composer-keyboard-space'),
+                            height: spaceHeight,
+                            child: ClipRect(
+                              key: _panelKey,
+                              child: widget.panel,
+                            ),
+                          ),
+                        ],
                       ),
                     ),
-                    SizedBox(
-                      key: const ValueKey('composer-keyboard-space'),
-                      height: spaceHeight,
-                      child: ClipRect(key: _panelKey, child: widget.panel),
-                    ),
-                  ],
-                ),
               );
             },
           ),

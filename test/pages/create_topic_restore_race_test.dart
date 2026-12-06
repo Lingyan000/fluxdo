@@ -176,16 +176,19 @@ void main() {
       int? focusedFrame;
       var restored = false;
       for (var frame = 0; frame < 180; frame++) {
-        final restoreButton = find.widgetWithText(
-          FilledButton,
-          S.current.common_restore,
-        );
+        var tappedRestoreThisFrame = false;
+        final restoreButton = find
+            .widgetWithText(FilledButton, S.current.common_restore)
+            .hitTestable();
         if (!restored && restoreButton.evaluate().isNotEmpty) {
           await tester.tap(restoreButton);
           restored = true;
+          tappedRestoreThisFrame = true;
         }
         final editorFinder = find.byType(FluxdoEditor);
-        if (editorFinder.evaluate().isNotEmpty) {
+        final readyForTargetEditor =
+            (!restore || restored) && !tappedRestoreThisFrame;
+        if (readyForTargetEditor && editorFinder.evaluate().isNotEmpty) {
           mountedFrame ??= frame;
           if (focusedFrame == null && frame >= mountedFrame + focusDelay) {
             tester.widget<FluxdoEditor>(editorFinder).focusNode!.requestFocus();

@@ -236,10 +236,17 @@ class PreloadedDataService {
     return _site!['can_tag_topics'] as bool?;
   }
 
+  /// 同步获取已缓存的默认发帖分类 ID（不触发网络加载）
+  int? get defaultComposerCategoryIdSync => _parseDefaultComposerCategoryId();
+
   /// 获取默认发帖分类 ID
   /// 从 siteSettings 的 default_composer_category 获取
   Future<int?> getDefaultComposerCategoryId() async {
     await _ensureLoaded();
+    return _parseDefaultComposerCategoryId();
+  }
+
+  int? _parseDefaultComposerCategoryId() {
     if (_siteSettings == null) return null;
     final value = _siteSettings!['default_composer_category'];
     if (value == null) return null;
