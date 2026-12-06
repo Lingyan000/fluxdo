@@ -11,6 +11,8 @@ import '../../../providers/cdk_providers.dart';
 import '../../../providers/core_providers.dart';
 import '../../../providers/secret_store_provider.dart';
 import '../../../providers/theme_provider.dart';
+import '../../../services/network/cookie/cookie_jar_service.dart';
+import '../../../services/network/cookie/webview_cookie_priming.dart';
 import '../../../utils/link_launcher.dart';
 import '../../../utils/time_utils.dart';
 import '../../ldc_payment/ldc_payment_flow.dart';
@@ -72,7 +74,7 @@ class CdkProjectContent extends ConsumerStatefulWidget {
 class _CdkProjectContentState extends ConsumerState<CdkProjectContent> {
   late final _redemption = CdkRedemption(widget.client, widget.projectId);
   Timer? _poll;
-  bool _busy = false, _foreground = true;
+  bool _busy = false, _foreground = true, _cookiePrimed = false;
   int _attempts = 0;
   Object? _flowError;
   late final _lifecycle = AppLifecycleListener(
@@ -85,13 +87,28 @@ class _CdkProjectContentState extends ConsumerState<CdkProjectContent> {
   void initState() {
     super.initState();
     _lifecycle;
+    _redemption.addListener(_primeVerificationCookies);
     unawaited(_redemption.load());
+  }
+
+  void _primeVerificationCookies() {
+    if (_cookiePrimed ||
+        widget.verify != null ||
+        !_redemption.canReceive ||
+        !CookieJarService().isInitialized) {
+      return;
+    }
+    _cookiePrimed = true;
+    unawaited(
+      WebViewCookiePriming.instance.prime(CdkClient.origin).catchError((_) {}),
+    );
   }
 
   @override
   void dispose() {
     _poll?.cancel();
     _lifecycle.dispose();
+    _redemption.removeListener(_primeVerificationCookies);
     _redemption.dispose();
     super.dispose();
   }

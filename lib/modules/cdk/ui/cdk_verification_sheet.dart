@@ -1,4 +1,5 @@
 import 'dart:async';
+import 'dart:collection' show UnmodifiableListView;
 import 'dart:convert';
 import 'dart:io';
 
@@ -402,14 +403,16 @@ class _CdkChallengeState extends State<_CdkChallenge> {
     if (!mounted || !await _trusted(controller)) return;
     await widget.client.check();
     if (!mounted) return;
-    final background = Theme.of(context).colorScheme.surface
+    final theme = Theme.of(context);
+    final background = theme.colorScheme.surface
         .toARGB32()
         .toRadixString(16)
         .substring(2);
     await controller.evaluateJavascript(
       source: cdkVerificationScript(
         background: '#$background',
-        dark: Theme.of(context).brightness == Brightness.dark,
+        dark: theme.brightness == Brightness.dark,
+        expectedUrl: _url.toString(),
       ),
     );
   }
@@ -417,6 +420,12 @@ class _CdkChallengeState extends State<_CdkChallenge> {
   @override
   Widget build(BuildContext context) {
     if (!_primed) return const SizedBox.expand();
+    final theme = Theme.of(context);
+    final background = theme.colorScheme.surface
+        .toARGB32()
+        .toRadixString(16)
+        .substring(2);
+    final url = _url.toString();
     final settings = WebViewSettings.visible
       ..supportZoom = false
       ..isInspectable = false
@@ -431,9 +440,20 @@ class _CdkChallengeState extends State<_CdkChallenge> {
         webViewEnvironment: Platform.isWindows
             ? WindowsWebViewEnvironmentService.instance.environment
             : null,
-        initialUrlRequest: URLRequest(url: WebUri(_url.toString())),
+        initialUrlRequest: URLRequest(url: WebUri(url)),
         initialSettings: settings,
-        initialUserScripts: WebViewSettings.compatPolyfillScripts,
+        initialUserScripts: UnmodifiableListView<UserScript>([
+          ...WebViewSettings.compatPolyfillScripts,
+          UserScript(
+            source: cdkVerificationScript(
+              background: '#$background',
+              dark: theme.brightness == Brightness.dark,
+              expectedUrl: url,
+            ),
+            injectionTime: UserScriptInjectionTime.AT_DOCUMENT_END,
+            forMainFrameOnly: true,
+          ),
+        ]),
         onWebViewCreated: (controller) {
           _controller = controller;
           controller.addJavaScriptHandler(
@@ -495,52 +515,77 @@ class _CdkChallengeState extends State<_CdkChallenge> {
   }
 }
 
-/// 从官网的 iframe 读取公开配置，独立执行验证，绝不调用官网的领取回调。
+/// 从官网页面获取公开配置，独立执行验证，绝不调用官网的领取回调。
 String cdkVerificationScript({
   required String background,
   required bool dark,
+  String? expectedUrl,
 }) =>
     '''
 (() => {
-  if (window.__fluxdoCdkCaptcha) return;
+  if (${expectedUrl == null ? 'false' : 'typeof location === "object" && location.href !== ${jsonEncode(expectedUrl)}'}) return;
+  if (!document.body || window.__fluxdoCdkCaptcha) return;
   window.__fluxdoCdkCaptcha = true;
   $hCaptchaLayoutScript
-  const send = (type, value) => window.flutter_inappwebview.callHandler('cdkCaptcha', type, value);
-  // 隐藏既有业务页面，新建的验证题目仍由 hCaptcha 自己排版和处理交互。
-  for (const node of document.body.children) {
-    node.style.visibility = 'hidden';
-    node.inert = true;
-  }
-  document.documentElement.style.background = ${jsonEncode(background)};
-  document.body.style.background = ${jsonEncode(background)};
-  document.body.style.margin = '0';
+  const pending = [];
+  const flush = () => {
+    if (typeof window.flutter_inappwebview?.callHandler !== 'function') return;
+    while (pending.length) {
+      const item = pending.shift();
+      window.flutter_inappwebview.callHandler('cdkCaptcha', item[0], item[1]);
+    }
+  };
+  const send = (type, value) => {
+    if (pending.length < 16) pending.push([type, value]);
+    flush();
+  };
+  window.addEventListener?.('flutterInAppWebViewPlatformReady', flush);
   const panel = document.createElement('div');
-  document.body.appendChild(panel);
   let attempts = 0;
+  let started = false;
   let settled = false;
   let stopLayout;
+  let observer;
+  let timer;
+  const stopWatch = () => {
+    if (timer) { clearInterval(timer); timer = 0; }
+    observer?.disconnect();
+    observer = undefined;
+  };
   const fail = reason => {
     if (settled) return;
     settled = true;
+    stopWatch();
     stopLayout?.();
     send('error', reason);
   };
-  const timer = setInterval(() => {
-    if (++attempts > 120) { clearInterval(timer); fail('unavailable'); return; }
-    if (!window.hcaptcha || typeof window.hcaptcha.render !== 'function' || typeof window.hcaptcha.execute !== 'function') return;
-    let sitekey;
+  const readFrameSitekey = () => {
     for (const frame of document.querySelectorAll('iframe[src]')) {
       try {
         const url = new URL(frame.src);
         if (url.protocol !== 'https:' || !(url.hostname === 'hcaptcha.com' || url.hostname.endsWith('.hcaptcha.com'))) continue;
-        sitekey = new URLSearchParams(url.hash.slice(1)).get('sitekey') || url.searchParams.get('sitekey');
-        if (sitekey) break;
+        const sitekey = new URLSearchParams(url.hash.slice(1)).get('sitekey') || url.searchParams.get('sitekey');
+        if (sitekey) return sitekey;
       } catch (_) {}
     }
-    if (!sitekey) return;
-    clearInterval(timer);
+    return null;
+  };
+  const start = (sitekey, renderFn) => {
+    if (started || settled || !sitekey) return;
+    started = true;
+    stopWatch();
+    // 隐藏既有业务页面，新建的验证题目仍由 hCaptcha 自己排版和处理交互。
+    for (const node of document.body.children) {
+      if (node === panel) continue;
+      node.style.visibility = 'hidden';
+      node.inert = true;
+    }
+    document.documentElement.style.background = ${jsonEncode(background)};
+    document.body.style.background = ${jsonEncode(background)};
+    document.body.style.margin = '0';
+    if (!panel.parentNode) document.body.appendChild(panel);
     try {
-      const widgetId = window.hcaptcha.render(panel, {
+      const widgetId = renderFn(panel, {
         sitekey, size: 'invisible', theme: ${jsonEncode(dark ? 'dark' : 'light')},
         callback: token => {
           if (settled) return;
@@ -562,6 +607,33 @@ String cdkVerificationScript({
       send('ready', '');
       window.hcaptcha.execute(widgetId);
     } catch (_) { fail('render'); }
-  }, 250);
+  };
+  const probe = () => {
+    if (started || settled) return;
+    const hc = window.hcaptcha;
+    if (!hc || typeof hc.render !== 'function' || typeof hc.execute !== 'function') return;
+    const rawRender = hc.__fluxdoRawRender || (hc.__fluxdoRawRender = hc.render.bind(hc));
+    if (hc.__fluxdoOwner !== panel) {
+      hc.__fluxdoOwner = panel;
+      hc.render = (container, opts) => {
+        if (!started && !settled && opts && typeof opts.sitekey === 'string' && opts.sitekey) {
+          start(opts.sitekey, rawRender);
+          return -1;
+        }
+        return rawRender(container, opts);
+      };
+    }
+    const sitekey = readFrameSitekey();
+    if (sitekey) start(sitekey, rawRender);
+  };
+  if (typeof MutationObserver === 'function') {
+    observer = new MutationObserver(probe);
+    observer.observe(document.documentElement || document.body, { childList: true, subtree: true, attributes: true, attributeFilter: ['src'] });
+  }
+  timer = setInterval(() => {
+    if (++attempts > 300) { fail('unavailable'); return; }
+    probe();
+  }, 100);
+  probe();
 })();
 ''';
