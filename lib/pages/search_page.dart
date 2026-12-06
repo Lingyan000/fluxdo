@@ -63,7 +63,7 @@ class SearchPage extends ConsumerStatefulWidget {
   final SearchFilter? initialFilter;
 
   /// 首页搜索胶囊入口：搜索框包同 tag Hero 做跨页 morph（一镜到底），
-  /// 键盘等 Hero 飞行结束再弹（飞行中弹出会顶起布局撕裂动画）
+  /// 飞行过半后提前聚焦唤起键盘，与胶囊落位衔接
   final bool heroCapsule;
 
   const SearchPage({
@@ -99,11 +99,20 @@ class SearchPage extends ConsumerStatefulWidget {
 }
 
 class _SearchPageState extends ConsumerState<SearchPage> {
+  static const double _heroFocusProgressThreshold = 0.65;
+  static const Duration _recentSearchesSkeletonDelay = Duration(
+    milliseconds: 300,
+  );
+
   SelectedTopicProvider get _stackProvider =>
       widget.stackProvider ?? selectedSearchProvider;
   final _searchController = TextEditingController();
   final _focusNode = FocusNode();
   final _scrollController = ScrollController();
+
+  /// 保活 Hero 搜索框子树：飞行期间由 placeholderBuilder 留在树中提前聚焦，
+  /// 飞行结束通过 GlobalKey 无缝迁回真身，避免 EditableText 重建闪断键盘。
+  final GlobalKey _heroSearchChildKey = GlobalKey();
   final LoadMoreCoordinator _loadMoreCoordinator = LoadMoreCoordinator();
   late final ShortcutSurfaceBinding _shortcutSurfaceBinding =
       ShortcutSurfaceBinding(
@@ -144,10 +153,14 @@ class _SearchPageState extends ConsumerState<SearchPage> {
   /// （Riverpod 在卸载时直接抛 StateError）
   SelectedTopicNotifier? _ownSearchStack;
 
-  // 最近搜索记录
-  List<String> _recentSearches = [];
-  bool _isLoadingRecentSearches = true;
-  bool _isClearingRecentSearches = false;
+  // Hero 入场延迟聚焦与初始搜索转场监听
+  bool _initialFocusRequested = false;
+  Animation<double>? _focusRouteAnimation;
+  Animation<double>? _initialSearchRouteAnimation;
+  AnimationStatusListener? _initialSearchStatusListener;
+
+  /// 记录冷启动历史是否异步到达，仅在首次从无到有时做轻柔淡入，已有缓存直接呈现
+  bool _animateRecentSearchesReveal = false;
 
   // 高级过滤器
   late SearchFilter _filter;
@@ -172,12 +185,16 @@ class _SearchPageState extends ConsumerState<SearchPage> {
       _currentQuery = widget.initialQuery!;
       _isSearching = true;
       WidgetsBinding.instance.addPostFrameCallback((_) {
+        if (!mounted) return;
         _performInitialSearchAfterTransition();
       });
     } else {
+      final initialRecent = ref.read(recentSearchesProvider);
+      _animateRecentSearchesReveal = !initialRecent.hasLoaded;
       WidgetsBinding.instance.addPostFrameCallback((_) {
+        if (!mounted) return;
         _requestFocusAfterTransition();
-        _loadRecentSearches();
+        _refreshRecentSearches();
       });
     }
     _scrollController.addListener(_onScroll);
@@ -192,39 +209,85 @@ class _SearchPageState extends ConsumerState<SearchPage> {
       return;
     }
 
+    _detachInitialSearchAnimationListener();
     void listener(AnimationStatus status) {
       if (status != AnimationStatus.completed &&
           status != AnimationStatus.dismissed) {
         return;
       }
-      animation.removeStatusListener(listener);
+      _detachInitialSearchAnimationListener();
       if (mounted && status == AnimationStatus.completed) {
         _performSearch();
       }
     }
 
+    _initialSearchRouteAnimation = animation;
+    _initialSearchStatusListener = listener;
     animation.addStatusListener(listener);
   }
 
-  /// Hero 入场时等转场（含 Hero 飞行）结束再聚焦弹键盘；普通入场立即聚焦
+  void _detachInitialSearchAnimationListener() {
+    final animation = _initialSearchRouteAnimation;
+    final listener = _initialSearchStatusListener;
+    if (animation != null && listener != null) {
+      animation.removeStatusListener(listener);
+    }
+    _initialSearchRouteAnimation = null;
+    _initialSearchStatusListener = null;
+  }
+
+  /// Hero 入场时在飞行过约 65% 提前聚焦唤起键盘，利用系统键盘准备时间
+  /// 与胶囊落位衔接；普通入场立即聚焦。
   void _requestFocusAfterTransition() {
+    if (_initialFocusRequested) return;
     final route = ModalRoute.of(context);
+    final animation = route?.animation;
     if (!widget.heroCapsule ||
-        route == null ||
-        route.animation == null ||
-        route.animation!.isCompleted) {
+        animation == null ||
+        animation.isCompleted ||
+        (animation.status == AnimationStatus.forward &&
+            animation.value >= _heroFocusProgressThreshold)) {
+      _initialFocusRequested = true;
       _focusNode.requestFocus();
       return;
     }
-    final animation = route.animation!;
-    void listener(AnimationStatus status) {
-      if (status == AnimationStatus.completed) {
-        animation.removeStatusListener(listener);
-        if (mounted) _focusNode.requestFocus();
-      }
-    }
 
-    animation.addStatusListener(listener);
+    _detachFocusAnimationListeners();
+    _focusRouteAnimation = animation;
+    animation.addListener(_onFocusRouteAnimationTick);
+    animation.addStatusListener(_onFocusRouteAnimationStatus);
+  }
+
+  void _onFocusRouteAnimationTick() {
+    final animation = _focusRouteAnimation;
+    if (animation == null || _initialFocusRequested) return;
+    if (animation.status == AnimationStatus.forward &&
+        animation.value >= _heroFocusProgressThreshold) {
+      _completeDeferredFocus();
+    }
+  }
+
+  void _onFocusRouteAnimationStatus(AnimationStatus status) {
+    if (status == AnimationStatus.completed) {
+      _completeDeferredFocus();
+    } else if (status == AnimationStatus.dismissed) {
+      _detachFocusAnimationListeners();
+    }
+  }
+
+  void _completeDeferredFocus() {
+    if (_initialFocusRequested) return;
+    _initialFocusRequested = true;
+    _detachFocusAnimationListeners();
+    if (mounted) _focusNode.requestFocus();
+  }
+
+  void _detachFocusAnimationListeners() {
+    final animation = _focusRouteAnimation;
+    if (animation == null) return;
+    animation.removeListener(_onFocusRouteAnimationTick);
+    animation.removeStatusListener(_onFocusRouteAnimationStatus);
+    _focusRouteAnimation = null;
   }
 
   @override
@@ -247,54 +310,26 @@ class _SearchPageState extends ConsumerState<SearchPage> {
     navigator.popUntil((candidate) => identical(candidate, route));
   }
 
-  /// 加载最近搜索记录
-  Future<void> _loadRecentSearches() async {
-    try {
-      final service = ref.read(discourseServiceProvider);
-      final searches = await service.getRecentSearches();
-      if (mounted) {
-        setState(() {
-          _recentSearches = searches;
-          _isLoadingRecentSearches = false;
-        });
-      }
-    } catch (e) {
-      if (mounted) {
-        setState(() {
-          _isLoadingRecentSearches = false;
-        });
-      }
-    }
+  /// 后台静默刷新最近搜索记录（不阻塞输入与键盘）
+  void _refreshRecentSearches() {
+    ref.read(recentSearchesProvider.notifier).refresh();
   }
 
-  /// 清空最近搜索记录
+  /// 清空最近搜索记录（乐观清空，失败自动回滚）
   Future<void> _clearRecentSearches() async {
-    if (_isClearingRecentSearches) return;
-    setState(() => _isClearingRecentSearches = true);
     try {
-      final service = ref.read(discourseServiceProvider);
-      await service.clearRecentSearches();
-      if (mounted) {
-        setState(() {
-          _recentSearches = [];
-          _isClearingRecentSearches = false;
-        });
-      }
+      await ref.read(recentSearchesProvider.notifier).clear();
     } on DioException catch (_) {
       // 网络错误已由 ErrorInterceptor 处理
-      if (mounted) {
-        setState(() => _isClearingRecentSearches = false);
-      }
     } catch (e, s) {
       AppErrorHandler.handleUnexpected(e, s);
-      if (mounted) {
-        setState(() => _isClearingRecentSearches = false);
-      }
     }
   }
 
   @override
   void dispose() {
+    _detachFocusAnimationListeners();
+    _detachInitialSearchAnimationListener();
     _shortcutSurfaceBinding.disposeDeferred();
     // 独立搜索页拥有自己的平行视界栈，退出时应清理；嵌入首页左栏时复用
     // selectedTopicProvider，搜索页被信息流/分类替换不代表右栏详情也应消失。
@@ -324,7 +359,9 @@ class _SearchPageState extends ConsumerState<SearchPage> {
     final trimmed = query.trim();
     if (trimmed.isEmpty) return;
     if (_tryOpenInternalLink(trimmed)) return;
+    _focusNode.unfocus();
     if (trimmed != _currentQuery || _allPosts.isEmpty) {
+      ref.read(recentSearchesProvider.notifier).recordSearch(trimmed);
       setState(() {
         _currentQuery = trimmed;
         _currentPage = 1;
@@ -387,35 +424,35 @@ class _SearchPageState extends ConsumerState<SearchPage> {
     return true;
   }
 
-  void _onSortChanged(SearchSortOrder? order) {
-    final currentOrder = ref.read(searchSettingsProvider).sortOrder;
-    if (order != null && order != currentOrder) {
-      ref.read(searchSettingsProvider.notifier).setSortOrder(order);
-      setState(() {
-        _currentPage = 1;
+  /// 排序或筛选条件变化时重新搜索：已有结果时保留排序栏不动、下方切为骨架屏，
+  /// 避免整页连同排序工具栏一起闪烁消失。
+  void _reloadForConditionChange() {
+    setState(() {
+      _currentPage = 1;
+      _aiPosts = [];
+      _isSearchingAi = false;
+      if (_currentQuery.isEmpty) {
         _standardPosts = [];
         _allPosts = [];
         _allUsers = [];
-        // 切换排序时清空 AI 结果
-        _aiPosts = [];
-        _isSearchingAi = false;
-      });
-      _performSearch();
-    }
-  }
-
-  void _onFilterChanged(SearchFilter newFilter) {
-    setState(() {
-      _filter = newFilter;
-      _currentPage = 1;
-      _standardPosts = [];
-      _allPosts = [];
-      _aiPosts = [];
-      _allUsers = [];
+      }
     });
     if (_currentQuery.isNotEmpty) {
       _performSearch();
     }
+  }
+
+  void _onSortChanged(SearchSortOrder? order) {
+    final currentOrder = ref.read(searchSettingsProvider).sortOrder;
+    if (order != null && order != currentOrder) {
+      ref.read(searchSettingsProvider.notifier).setSortOrder(order);
+      _reloadForConditionChange();
+    }
+  }
+
+  void _onFilterChanged(SearchFilter newFilter) {
+    setState(() => _filter = newFilter);
+    _reloadForConditionChange();
   }
 
   void _openFilterPanel() {
@@ -540,7 +577,11 @@ class _SearchPageState extends ConsumerState<SearchPage> {
 
       setState(() {
         _isSearchingAi = false;
-        _rebuildDisplayPosts();
+        // 若标准搜索仍在途（如保留旧结果刷新期间），等标准结果返回时再统一融合，
+        // 避免新 AI 结果混入上一轮旧条件的列表中。
+        if (!_isSearching) {
+          _rebuildDisplayPosts();
+        }
       });
     } catch (e) {
       // 静默失败，404/403/429 都不影响标准搜索
@@ -567,6 +608,7 @@ class _SearchPageState extends ConsumerState<SearchPage> {
         _isLoadingMore = false;
         _isSearching = true;
         // 上一轮的 AI 搜索作废；这一轮要搜下面会重新置上
+        _aiPosts = [];
         _isSearchingAi = false;
       }
     });
@@ -624,8 +666,12 @@ class _SearchPageState extends ConsumerState<SearchPage> {
           _currentPage--;
           _isLoadMoreFailed = true;
         } else {
-          // 首次搜索失败：显示全局错误
+          // 首次搜索或条件刷新失败：清空旧结果并显示全局错误，避免展示与当前条件不符的过时结果
           _isSearching = false;
+          _standardPosts = [];
+          _allPosts = [];
+          _aiPosts = [];
+          _allUsers = [];
           _hasError = true;
           _searchError = e;
           _searchErrorStack = s;
@@ -662,6 +708,7 @@ class _SearchPageState extends ConsumerState<SearchPage> {
     _loadMoreCoordinator.resetCooldown();
     // 在途的请求回来也别再写状态
     _searchGeneration++;
+    final currentRecent = ref.read(recentSearchesProvider);
     setState(() {
       _currentQuery = '';
       _standardPosts = [];
@@ -672,23 +719,18 @@ class _SearchPageState extends ConsumerState<SearchPage> {
       _isSearchingAi = false;
       _hasMorePosts = false;
       _hasMoreUsers = false;
+      _hasError = false;
+      _isLoadMoreFailed = false;
       _currentPage = 1;
+      _animateRecentSearchesReveal = !currentRecent.hasLoaded;
     });
+    _refreshRecentSearches();
     _focusNode.requestFocus();
   }
 
   void _clearCategory() {
-    setState(() {
-      _filter = _filter.copyWith(clearCategory: true);
-      _currentPage = 1;
-      _standardPosts = [];
-      _allPosts = [];
-      _aiPosts = [];
-      _allUsers = [];
-    });
-    if (_currentQuery.isNotEmpty) {
-      _performSearch();
-    }
+    setState(() => _filter = _filter.copyWith(clearCategory: true));
+    _reloadForConditionChange();
   }
 
   void _removeTag(String tag) {
@@ -696,57 +738,23 @@ class _SearchPageState extends ConsumerState<SearchPage> {
       _filter = _filter.copyWith(
         tags: _filter.tags.where((t) => t != tag).toList(),
       );
-      _currentPage = 1;
-      _standardPosts = [];
-      _allPosts = [];
-      _aiPosts = [];
-      _allUsers = [];
     });
-    if (_currentQuery.isNotEmpty) {
-      _performSearch();
-    }
+    _reloadForConditionChange();
   }
 
   void _clearStatus() {
-    setState(() {
-      _filter = _filter.copyWith(clearStatus: true);
-      _currentPage = 1;
-      _standardPosts = [];
-      _allPosts = [];
-      _aiPosts = [];
-      _allUsers = [];
-    });
-    if (_currentQuery.isNotEmpty) {
-      _performSearch();
-    }
+    setState(() => _filter = _filter.copyWith(clearStatus: true));
+    _reloadForConditionChange();
   }
 
   void _clearDateRange() {
-    setState(() {
-      _filter = _filter.copyWith(clearDateRange: true);
-      _currentPage = 1;
-      _standardPosts = [];
-      _allPosts = [];
-      _aiPosts = [];
-      _allUsers = [];
-    });
-    if (_currentQuery.isNotEmpty) {
-      _performSearch();
-    }
+    setState(() => _filter = _filter.copyWith(clearDateRange: true));
+    _reloadForConditionChange();
   }
 
   void _clearAllFilters() {
-    setState(() {
-      _filter = _filter.clear();
-      _currentPage = 1;
-      _standardPosts = [];
-      _allPosts = [];
-      _aiPosts = [];
-      _allUsers = [];
-    });
-    if (_currentQuery.isNotEmpty) {
-      _performSearch();
-    }
+    setState(() => _filter = _filter.clear());
+    _reloadForConditionChange();
   }
 
   void _openTopicResult(SearchPost searchPost) {
@@ -788,6 +796,17 @@ class _SearchPageState extends ConsumerState<SearchPage> {
 
   @override
   Widget build(BuildContext context) {
+    ref.listen<String?>(
+      currentUserProvider.select((value) => value.value?.username),
+      (previous, next) {
+        if (next != null && next != previous && _currentQuery.isEmpty) {
+          _animateRecentSearchesReveal = !ref
+              .read(recentSearchesProvider)
+              .hasLoaded;
+          _refreshRecentSearches();
+        }
+      },
+    );
     final theme = Theme.of(context);
     final selected = ref.watch(_stackProvider);
     final canShowParallel =
@@ -877,51 +896,67 @@ class _SearchPageState extends ConsumerState<SearchPage> {
 
     // Hero 入场：搜索框套胶囊容器（与首页胶囊同视觉），跨页 morph 的
     // 落点;flight 用静态胶囊（TextField 不参与飞行，避免光标闪烁）。
-    // 40px 定高胶囊须钳制系统字体缩放（HyperOS 大字体档会撑破胶囊）
+    // 40px 定高胶囊须钳制系统字体缩放（HyperOS 大字体档会撑破胶囊）。
+    // 注意：MediaQuery.withClampedTextScaling(key: ...) 在 Flutter SDK 内
+    // 并未透传 key，必须在外层显式包 KeyedSubtree(key: _heroSearchChildKey)，
+    // 才能在 Hero 飞行起止切换 placeholderBuilder 时通过 GlobalKey 保活
+    // EditableTextState，避免落地瞬间销毁重建直接关掉刚弹出的软键盘。
+    final Widget heroCapsuleChild = KeyedSubtree(
+      key: _heroSearchChildKey,
+      child: MediaQuery.withClampedTextScaling(
+        maxScaleFactor: 1.2,
+        child: Padding(
+          padding: const EdgeInsets.only(right: 4),
+          // 主题的输入框边框（含聚焦高亮）画在胶囊轮廓上
+          child: InputFieldShell(
+            height: 40,
+            padding: const EdgeInsets.only(left: 8),
+            radius: 20,
+            // Hero child 需要 Material 语境（飞行时脱离原位）。
+            // hint 自绘覆盖层：普通 Text + Stack 居中对齐（与首页
+            // 胶囊 hint 同布局方式），彻底绕开 InputDecorator 的
+            // hint 垂直对齐黑盒
+            child: Material(
+              type: MaterialType.transparency,
+              child: Stack(
+                alignment: Alignment.centerLeft,
+                children: [
+                  if (_searchController.text.isEmpty)
+                    Padding(
+                      padding: const EdgeInsets.only(left: 8),
+                      child: IgnorePointer(
+                        child: Text(
+                          context.l10n.search_hintText,
+                          maxLines: 1,
+                          overflow: TextOverflow.ellipsis,
+                          style: theme.textTheme.bodyMedium?.copyWith(
+                            color: theme.colorScheme.onSurfaceVariant,
+                          ),
+                        ),
+                      ),
+                    ),
+                  searchField,
+                ],
+              ),
+            ),
+          ),
+        ),
+      ),
+    );
+
     final Widget titleField = widget.heroCapsule
         ? Hero(
             tag: kSearchCapsuleHeroTag,
             // 预测返回(user gesture)时胶囊也要 morph 回首页
             transitionOnUserGestures: true,
             flightShuttleBuilder: searchCapsuleFlightShuttle,
-            child: MediaQuery.withClampedTextScaling(
-              maxScaleFactor: 1.2,
-              child: Padding(
-                padding: const EdgeInsets.only(right: 4),
-                // 主题的输入框边框（含聚焦高亮）画在胶囊轮廓上
-                child: InputFieldShell(
-                height: 40,
-                padding: const EdgeInsets.only(left: 8),
-                radius: 20,
-                // Hero child 需要 Material 语境（飞行时脱离原位）。
-                // hint 自绘覆盖层：普通 Text + Stack 居中对齐（与首页
-                // 胶囊 hint 同布局方式），彻底绕开 InputDecorator 的
-                // hint 垂直对齐黑盒
-                child: Material(
-                  type: MaterialType.transparency,
-                  child: Stack(
-                    alignment: Alignment.centerLeft,
-                    children: [
-                      if (_searchController.text.isEmpty)
-                        Padding(
-                          padding: const EdgeInsets.only(left: 8),
-                          child: IgnorePointer(
-                            child: Text(
-                              context.l10n.search_hintText,
-                              maxLines: 1,
-                              overflow: TextOverflow.ellipsis,
-                              style: theme.textTheme.bodyMedium?.copyWith(
-                                color: theme.colorScheme.onSurfaceVariant,
-                              ),
-                            ),
-                          ),
-                        ),
-                      searchField,
-                    ],
-                  ),
-                ),
-              )),
+            placeholderBuilder: (context, heroSize, child) => SizedBox.fromSize(
+              size: heroSize,
+              child: IgnorePointer(
+                child: Opacity(opacity: 0, child: child),
+              ),
             ),
+            child: heroCapsuleChild,
           )
         : searchField;
 
@@ -1035,79 +1070,83 @@ class _SearchPageState extends ConsumerState<SearchPage> {
   }
 
   Widget _buildEmptyState(ThemeData theme) {
-    // 正在加载最近搜索记录
-    if (_isLoadingRecentSearches) {
-      return const Center(child: LoadingSpinner());
+    final recentState = ref.watch(recentSearchesProvider);
+    if (!recentState.hasLoaded && !recentState.isLoading) {
+      WidgetsBinding.instance.addPostFrameCallback((_) {
+        if (mounted && _currentQuery.isEmpty) {
+          _refreshRecentSearches();
+        }
+      });
     }
+    final accountIdentity =
+        ref.watch(currentUserProvider.select((value) => value.value?.username)) ??
+        'guest';
+    final keyboardInset = MediaQuery.viewInsetsOf(context).bottom;
+    final listPadding = EdgeInsets.fromLTRB(16, 16, 16, 16 + keyboardInset);
 
-    // 有最近搜索记录时显示记录列表
-    if (_recentSearches.isNotEmpty) {
-      return ListView(
-        padding: const EdgeInsets.all(16),
-        children: [
-          // 最近搜索标题行
-          Padding(
-            padding: const EdgeInsets.only(bottom: 8),
-            child: Row(
-              mainAxisAlignment: MainAxisAlignment.spaceBetween,
+    final Widget content = recentState.items.isNotEmpty
+        ? _FadeInSection(
+            key: const ValueKey('recent_searches_list'),
+            animate: _animateRecentSearchesReveal,
+            child: ListView(
+              padding: listPadding,
               children: [
-                Text(
-                  context.l10n.search_recentSearches,
-                  style: theme.textTheme.titleSmall?.copyWith(
-                    fontWeight: FontWeight.w500,
-                    color: theme.colorScheme.onSurfaceVariant,
-                  ),
-                ),
-                GestureDetector(
-                  onTap: _isClearingRecentSearches
-                      ? null
-                      : _clearRecentSearches,
-                  child: _isClearingRecentSearches
-                      ? SizedBox(
-                          width: 12,
-                          height: 12,
-                          child: CircularProgressIndicator(
-                            strokeWidth: 2,
-                            color: theme.colorScheme.primary,
+                // 最近搜索标题行
+                Padding(
+                  padding: const EdgeInsets.only(bottom: 8),
+                  child: Row(
+                    mainAxisAlignment: MainAxisAlignment.spaceBetween,
+                    children: [
+                      Text(
+                        context.l10n.search_recentSearches,
+                        style: theme.textTheme.titleSmall?.copyWith(
+                          fontWeight: FontWeight.w500,
+                          color: theme.colorScheme.onSurfaceVariant,
+                        ),
+                      ),
+                      GestureDetector(
+                        onTap: recentState.isClearing
+                            ? null
+                            : _clearRecentSearches,
+                        child: Padding(
+                          padding: const EdgeInsets.symmetric(
+                            horizontal: 4,
+                            vertical: 2,
                           ),
-                        )
-                      : Text(
-                          context.l10n.common_clear,
-                          style: theme.textTheme.bodySmall?.copyWith(
-                            color: theme.colorScheme.primary,
+                          child: Text(
+                            context.l10n.common_clear,
+                            style: theme.textTheme.bodySmall?.copyWith(
+                              color: theme.colorScheme.primary,
+                            ),
                           ),
                         ),
+                      ),
+                    ],
+                  ),
+                ),
+                // 搜索记录列表
+                ...recentState.items.map(
+                  (query) => _buildRecentSearchItem(query, theme),
                 ),
               ],
             ),
-          ),
-          // 搜索记录列表
-          ..._recentSearches.map(
-            (query) => _buildRecentSearchItem(query, theme),
-          ),
-        ],
-      );
-    }
-
-    // 默认空状态
-    return Center(
-      child: Column(
-        mainAxisAlignment: MainAxisAlignment.center,
-        children: [
-          Icon(
-            Symbols.search_rounded,
-            size: 64,
-            color: theme.colorScheme.outline,
-          ),
-          const SizedBox(height: 16),
-          Text(
-            context.l10n.search_emptyHint,
-            style: theme.textTheme.bodyLarge?.copyWith(
-              color: theme.colorScheme.onSurfaceVariant,
+          )
+        : Padding(
+            padding: EdgeInsets.only(bottom: keyboardInset),
+            child: AppEmptyState(
+              icon: const Icon(Symbols.search_rounded),
+              title: context.l10n.search_emptyHint,
             ),
-          ),
-        ],
-      ),
+          );
+
+    // 首次无缓存冷加载：前 300ms 保持清爽不闪骨架，慢请求才在顶部轻柔展示 3 行占位；
+    // 有本地缓存或未登录时 isInitialLoading 为 false，首帧直接呈现，绝不阻塞键盘。
+    return AppLoadingSwitcher(
+      identity: ('recent_searches', accountIdentity),
+      loading: recentState.isInitialLoading,
+      delay: _recentSearchesSkeletonDelay,
+      loadingBuilder: (_) => RecentSearchesSkeleton(padding: listPadding),
+      child: content,
     );
   }
 
@@ -1163,6 +1202,7 @@ class _SearchPageState extends ConsumerState<SearchPage> {
   }
 
   Widget _buildSearchResults(ThemeData theme) {
+    final keyboardInset = MediaQuery.viewInsetsOf(context).bottom;
     final blockedUsernames = ref.watch(
       preferencesProvider.select((p) => p.normalizedBlockedUsernames),
     );
@@ -1183,23 +1223,30 @@ class _SearchPageState extends ConsumerState<SearchPage> {
         )
         .toList(growable: false);
 
-    if (_hasError && posts.isEmpty) {
-      return ErrorView(
-        error: _searchError ?? Exception(context.l10n.search_error),
-        stackTrace: _searchErrorStack,
-        onRetry: _performSearch,
+    if (_hasError && posts.isEmpty && users.isEmpty) {
+      return Padding(
+        padding: EdgeInsets.only(bottom: keyboardInset),
+        child: ErrorView(
+          error: _searchError ?? Exception(context.l10n.search_error),
+          stackTrace: _searchErrorStack,
+          onRetry: _performSearch,
+        ),
       );
     }
 
     if (posts.isEmpty && users.isEmpty && !_isLoadingMore) {
       // 骨架屏只看首页请求是否在途：搜完是零结果、或结果全被本地屏蔽，都显示空态
-      if (_isSearching) return const SearchListSkeleton();
-      return _buildNoResults();
+      if (_isSearching) {
+        return SearchListSkeleton(
+          padding: EdgeInsets.fromLTRB(16, 16, 16, 16 + keyboardInset),
+        );
+      }
+      return _buildNoResults(keyboardInset);
     }
 
     return Column(
       children: [
-        // 排序选项
+        // 排序选项（切换排序/筛选期间保持常驻，避免工具栏闪烁）
         if (posts.isNotEmpty || users.isNotEmpty)
           Container(
             padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 8),
@@ -1228,14 +1275,10 @@ class _SearchPageState extends ConsumerState<SearchPage> {
                 if (_siteAiSearchAvailable) ...[
                   if (_isSearchingAi)
                     Padding(
-                      padding: const EdgeInsets.only(right: 4),
-                      child: SizedBox(
-                        width: 14,
-                        height: 14,
-                        child: CircularProgressIndicator(
-                          strokeWidth: 2,
-                          color: theme.colorScheme.tertiary,
-                        ),
+                      padding: const EdgeInsets.only(right: 6),
+                      child: LoadingSpinner(
+                        size: 16,
+                        color: theme.colorScheme.tertiary,
                       ),
                     ),
                   Icon(
@@ -1282,141 +1325,131 @@ class _SearchPageState extends ConsumerState<SearchPage> {
                   ),
                   const SizedBox(width: 8),
                 ],
-                Text(
-                  context.l10n.search_resultCount(
-                    posts.length,
-                    _hasMorePosts ? '+' : '',
+                if (!_isSearching)
+                  Text(
+                    context.l10n.search_resultCount(
+                      posts.length,
+                      _hasMorePosts ? '+' : '',
+                    ),
+                    style: theme.textTheme.bodySmall?.copyWith(
+                      color: theme.colorScheme.outline,
+                    ),
                   ),
-                  style: theme.textTheme.bodySmall?.copyWith(
-                    color: theme.colorScheme.outline,
-                  ),
-                ),
               ],
             ),
           ),
         Expanded(
-          child: SearchPostPrewarmScope(
-            posts: posts,
-            child: ListView.builder(
-              controller: _scrollController,
-              addAutomaticKeepAlives: false,
-              padding: const EdgeInsets.all(16),
-              itemCount:
-                  posts.length + (users.isNotEmpty ? users.length + 1 : 0) + 1,
-              itemBuilder: (context, index) {
-                // 帖子结果（标准 + AI 混合）
-                if (index < posts.length) {
-                  final searchPost = posts[index];
-                  final enableLongPress = ref
-                      .watch(preferencesProvider)
-                      .longPressPreview;
+          child: _isSearching
+              ? SearchListSkeleton(
+                  padding: EdgeInsets.fromLTRB(16, 16, 16, 16 + keyboardInset),
+                )
+              : _FadeInSection(
+                  animate: true,
+                  child: SearchPostPrewarmScope(
+                    posts: posts,
+                    child: ListView.builder(
+                      controller: _scrollController,
+                      addAutomaticKeepAlives: false,
+                      padding: EdgeInsets.fromLTRB(
+                        16,
+                        16,
+                        16,
+                        16 + keyboardInset,
+                      ),
+                      itemCount:
+                          posts.length +
+                          (users.isNotEmpty ? users.length + 1 : 0) +
+                          1,
+                      itemBuilder: (context, index) {
+                        // 帖子结果（标准 + AI 混合）
+                        if (index < posts.length) {
+                          final searchPost = posts[index];
+                          final enableLongPress = ref
+                              .watch(preferencesProvider)
+                              .longPressPreview;
 
-                  return SearchPostCard(
-                    post: searchPost,
-                    onTap: () => _openTopicResult(searchPost),
-                    onLongPress: enableLongPress
-                        ? (cardContext) => SearchPreviewDialog.show(
-                            context,
+                          return SearchPostCard(
                             post: searchPost,
-                            onOpen: () => _openTopicResult(searchPost),
-                            sourceContext: cardContext,
-                          )
-                        : null,
-                  );
-                }
+                            onTap: () => _openTopicResult(searchPost),
+                            onLongPress: enableLongPress
+                                ? (cardContext) => SearchPreviewDialog.show(
+                                    context,
+                                    post: searchPost,
+                                    onOpen: () => _openTopicResult(searchPost),
+                                    sourceContext: cardContext,
+                                  )
+                                : null,
+                          );
+                        }
 
-                // 用户标题
-                final userStartIndex = posts.length;
-                if (users.isNotEmpty && index == userStartIndex) {
-                  return Padding(
-                    padding: const EdgeInsets.only(top: 16, bottom: 8),
-                    child: _buildSectionHeader(
-                      context.l10n.search_users,
-                      users.length,
-                      _hasMoreUsers,
+                        // 用户标题
+                        final userStartIndex = posts.length;
+                        if (users.isNotEmpty && index == userStartIndex) {
+                          return Padding(
+                            padding: const EdgeInsets.only(top: 16, bottom: 8),
+                            child: _buildSectionHeader(
+                              context.l10n.search_users,
+                              users.length,
+                              _hasMoreUsers,
+                            ),
+                          );
+                        }
+
+                        // 用户结果
+                        if (users.isNotEmpty && index > userStartIndex) {
+                          final userIndex = index - userStartIndex - 1;
+                          if (userIndex < users.length) {
+                            return _SearchUserCard(
+                              user: users[userIndex],
+                              onTap: () => _openUserResult(users[userIndex]),
+                            );
+                          }
+                        }
+
+                        return PagedListFooter(
+                          hasMore: _hasMorePosts,
+                          isLoadingMore:
+                              _loadMoreCoordinator.isRunning && _isLoadingMore,
+                          isLoadMoreFailed: _isLoadMoreFailed,
+                          onRetry: () {
+                            _loadMoreCoordinator.resetCooldown();
+                            setState(() => _isLoadMoreFailed = false);
+                            _loadMore();
+                          },
+                        );
+                      },
                     ),
-                  );
-                }
-
-                // 用户结果
-                if (users.isNotEmpty && index > userStartIndex) {
-                  final userIndex = index - userStartIndex - 1;
-                  if (userIndex < users.length) {
-                    return _SearchUserCard(
-                      user: users[userIndex],
-                      onTap: () => _openUserResult(users[userIndex]),
-                    );
-                  }
-                }
-
-                return PagedListFooter(
-                  hasMore: _hasMorePosts,
-                  isLoadingMore:
-                      _loadMoreCoordinator.isRunning && _isLoadingMore,
-                  isLoadMoreFailed: _isLoadMoreFailed,
-                  onRetry: () {
-                    _loadMoreCoordinator.resetCooldown();
-                    setState(() => _isLoadMoreFailed = false);
-                    _loadMore();
-                  },
-                );
-              },
-            ),
-          ),
+                  ),
+                ),
         ),
       ],
     );
   }
 
-  Widget _buildNoResults() {
+  Widget _buildNoResults(double keyboardInset) {
     final theme = Theme.of(context);
-    return Center(
-      child: Column(
-        mainAxisAlignment: MainAxisAlignment.center,
-        children: [
-          Icon(
-            Symbols.search_off_rounded,
-            size: 64,
-            color: theme.colorScheme.outline,
-          ),
-          const SizedBox(height: 16),
-          Text(
-            context.l10n.search_noResults,
-            style: theme.textTheme.bodyLarge?.copyWith(
-              color: theme.colorScheme.onSurfaceVariant,
-            ),
-          ),
-          const SizedBox(height: 8),
-          // 关键词搜不到时 AI 语义搜索可能还在途，结果回来会替换掉这个空态
-          if (_isSearchingAi)
-            Row(
-              mainAxisSize: MainAxisSize.min,
-              children: [
-                SizedBox(
-                  width: 12,
-                  height: 12,
-                  child: CircularProgressIndicator(
-                    strokeWidth: 2,
-                    color: theme.colorScheme.tertiary,
+    return Padding(
+      padding: EdgeInsets.only(bottom: keyboardInset),
+      child: AppEmptyState(
+        icon: const Icon(Symbols.search_off_rounded),
+        title: context.l10n.search_noResults,
+        message: _isSearchingAi ? null : context.l10n.search_tryOtherKeywords,
+        // 关键词搜不到时 AI 语义搜索可能还在途，结果回来会替换掉这个空态
+        action: _isSearchingAi
+            ? Row(
+                mainAxisSize: MainAxisSize.min,
+                children: [
+                  LoadingSpinner(size: 16, color: theme.colorScheme.tertiary),
+                  const SizedBox(width: 8),
+                  Text(
+                    context.l10n.search_aiSearching,
+                    style: theme.textTheme.bodySmall?.copyWith(
+                      color: theme.colorScheme.onSurfaceVariant,
+                    ),
                   ),
-                ),
-                const SizedBox(width: 8),
-                Text(
-                  context.l10n.search_aiSearching,
-                  style: theme.textTheme.bodySmall?.copyWith(
-                    color: theme.colorScheme.outline,
-                  ),
-                ),
-              ],
-            )
-          else
-            Text(
-              context.l10n.search_tryOtherKeywords,
-              style: theme.textTheme.bodySmall?.copyWith(
-                color: theme.colorScheme.outline,
-              ),
-            ),
-        ],
+                ],
+              )
+            : null,
       ),
     );
   }
@@ -1439,6 +1472,34 @@ class _SearchPageState extends ConsumerState<SearchPage> {
           ),
         ),
       ],
+    );
+  }
+}
+
+/// 首次显现的轻柔淡入包装（不滞留旧骨架，尊重系统减弱动效偏好）
+class _FadeInSection extends StatelessWidget {
+  const _FadeInSection({
+    super.key,
+    required this.animate,
+    required this.child,
+  });
+
+  final bool animate;
+  final Widget child;
+
+  @override
+  Widget build(BuildContext context) {
+    if (!animate ||
+        MediaQuery.disableAnimationsOf(context) ||
+        MediaQuery.reduceMotionOf(context)) {
+      return child;
+    }
+    return TweenAnimationBuilder<double>(
+      tween: Tween(begin: 0, end: 1),
+      duration: const Duration(milliseconds: 180),
+      curve: Curves.easeOutCubic,
+      builder: (context, value, child) => Opacity(opacity: value, child: child),
+      child: child,
     );
   }
 }

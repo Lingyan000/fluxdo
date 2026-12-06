@@ -8,6 +8,7 @@ import 'topic_list/filter_provider.dart';
 import 'topic_list/sort_provider.dart';
 import 'topic_list/tab_state_provider.dart';
 import 'pinned_categories_provider.dart';
+import 'search_provider.dart';
 import 'user_content_providers.dart';
 import 'category_provider.dart';
 import 'message_bus/notification_providers.dart';
@@ -53,6 +54,7 @@ class AppStateRefresher {
     container.read(userSummaryProvider.notifier).clearCache();
     container.read(connectStatsProvider.notifier).clearCache();
     container.read(bookmarkNameSuggestionsProvider.notifier).clearCache();
+    container.read(recentSearchesProvider.notifier).clearCache();
     container.read(bookmarkSyncControllerProvider.notifier).reset();
     // 登出时 invalidate 所有（不会发请求，因为数据被清空了）
     for (final refresh in _coreRefreshers) {
@@ -132,5 +134,6 @@ class AppStateRefresher {
     (c) => c.invalidate(ldcUserInfoProvider),
     (c) => c.invalidate(cdkUserInfoProvider),
     (c) => c.invalidate(connectStatsProvider),
+    (c) => c.invalidate(recentSearchesProvider),
   ];
 }

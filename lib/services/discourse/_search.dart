@@ -33,12 +33,17 @@ mixin _SearchMixin on _DiscourseServiceBase {
   }
 
   /// 获取最近搜索记录
-  Future<List<String>> getRecentSearches() async {
+  Future<List<String>> getRecentSearches({bool throwOnError = false}) async {
     try {
-      final response = await _dio.get('/u/recent-searches.json');
+      final response = await _dio.get(
+        '/u/recent-searches.json',
+        // 后台拉取搜索历史不弹前台验证；显式声明 normal 避免被调度器按 isSilent 降级排队。
+        options: Options(extra: {'isSilent': true, 'priority': 'normal'}),
+      );
       final List<dynamic> searches = response.data['recent_searches'] ?? [];
       return searches.cast<String>();
     } catch (e) {
+      if (throwOnError) rethrow;
       return [];
     }
   }
