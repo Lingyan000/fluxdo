@@ -86,19 +86,28 @@ class SetCookieParser {
 
     final normalizedDomain =
         domain == null || domain.isEmpty ? uri.host : domain;
+    final now = DateTime.now().toUtc();
+    final resolvedExpiresAt = _resolveExpiresAt(
+      now: now,
+      maxAge: maxAge,
+      expiresAt: expiresAt,
+    );
 
     return CanonicalCookie(
       name: name,
       value: value,
       domain: normalizedDomain,
       path: path,
-      expiresAt: expiresAt,
+      expiresAt: resolvedExpiresAt,
       maxAge: maxAge,
+      maxAgeResolved: maxAge != null,
       secure: secure,
       httpOnly: httpOnly,
       sameSite: sameSite,
       hostOnly: domain == null || domain.isEmpty,
-      persistent: expiresAt != null || maxAge != null,
+      persistent: resolvedExpiresAt != null || maxAge != null,
+      creationTime: now,
+      lastAccessTime: now,
       sameParty: sameParty,
       priority: priority,
       partitionKey: partitionKey,
@@ -116,21 +125,45 @@ class SetCookieParser {
         cookie.domain == null || cookie.domain!.trim().isEmpty
             ? uri.host
             : cookie.domain;
+    final now = DateTime.now().toUtc();
+    final maxAge = cookie.maxAge;
+    final resolvedExpiresAt = _resolveExpiresAt(
+      now: now,
+      maxAge: maxAge,
+      expiresAt: cookie.expires?.toUtc(),
+    );
 
     return CanonicalCookie(
       name: cookie.name,
       value: cookie.value,
       domain: normalizedDomain,
       path: cookie.path ?? _defaultPath(uri),
-      expiresAt: cookie.expires?.toUtc(),
-      maxAge: cookie.maxAge,
+      expiresAt: resolvedExpiresAt,
+      maxAge: maxAge,
+      maxAgeResolved: maxAge != null,
       secure: cookie.secure,
       httpOnly: cookie.httpOnly,
       hostOnly: cookie.domain == null || cookie.domain!.trim().isEmpty,
-      persistent: cookie.expires != null || cookie.maxAge != null,
+      persistent: resolvedExpiresAt != null || maxAge != null,
+      creationTime: now,
+      lastAccessTime: now,
       originUrl: uri.toString(),
       source: source,
     );
+  }
+
+  /// RFC 6265 §5.3 Step 3：`Max-Age` 在收到响应时即换算为绝对过期时间，且优先于 `Expires`。
+  static DateTime? _resolveExpiresAt({
+    required DateTime now,
+    required int? maxAge,
+    required DateTime? expiresAt,
+  }) {
+    if (maxAge != null) {
+      return maxAge <= 0
+          ? DateTime.fromMillisecondsSinceEpoch(0, isUtc: true)
+          : now.add(Duration(seconds: maxAge));
+    }
+    return expiresAt?.toUtc();
   }
 
   static String _defaultPath(Uri uri) {

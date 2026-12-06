@@ -112,13 +112,7 @@ class SvgImageCookies {
                 isSecure: cookie.secure,
                 sameSite: cookie.sameSite.name,
                 isPartitioned: cookie.partitioned,
-                expiresMillis:
-                    (cookie.maxAge != null
-                            ? cookie.creationTime.add(
-                                Duration(seconds: cookie.maxAge!),
-                              )
-                            : cookie.expiresAt)
-                        ?.millisecondsSinceEpoch,
+                expiresMillis: cookie.effectiveExpiresAt?.millisecondsSinceEpoch,
               ),
         ];
       } else {

@@ -1,3 +1,4 @@
+import 'dart:convert';
 import 'dart:io';
 
 import 'package:enhanced_cookie_jar/enhanced_cookie_jar.dart';
@@ -742,6 +743,307 @@ void main() {
         final replaced = (await jar.readAllCookies()).single;
         expect(replaced.value, 'new');
         expect(replaced.creationTime, created);
+      });
+
+      test('已过期的旧 Max-Age cookie 不会导致新签发的同名 cookie 被误判过期', () async {
+        final uri = Uri.parse('https://cdk.linux.do/api/v1/oauth/callback');
+        final yesterday =
+            DateTime.now().toUtc().subtract(const Duration(hours: 25));
+        // 模拟磁盘中残留一枚刚满 24h 过期的旧会话 cookie
+        await FileCookieStore(tempDir.path).writeAll([
+          CanonicalCookie(
+            name: 'linux_do_cdk_session_id',
+            value: 'expired-old',
+            domain: '.linux.do',
+            path: '/',
+            hostOnly: false,
+            persistent: true,
+            maxAge: 86400,
+            expiresAt: yesterday.add(const Duration(seconds: 86400)),
+            creationTime: yesterday,
+            lastAccessTime: yesterday,
+            originUrl: 'https://cdk.linux.do',
+          ),
+        ]);
+
+        final restartedJar = EnhancedPersistCookieJar(
+          store: FileCookieStore(tempDir.path),
+        );
+        expect(
+          await restartedJar.loadForRequest(
+            Uri.parse('https://cdk.linux.do/api/v1/oauth/user-info'),
+          ),
+          isEmpty,
+        );
+
+        // 第一次重新登录下发同 Max-Age 新 cookie，必须立即入库生效
+        await restartedJar.saveFromSetCookieHeaders(
+          uri,
+          [
+            'linux_do_cdk_session_id=fresh-token; Domain=.linux.do; Path=/; Max-Age=86400',
+          ],
+          trusted: true,
+        );
+
+        final loaded = await restartedJar.loadForRequest(
+          Uri.parse('https://cdk.linux.do/api/v1/oauth/user-info'),
+        );
+        expect(loaded.map((c) => c.value), ['fresh-token']);
+        final saved = (await restartedJar.readAllCookies()).single;
+        expect(saved.creationTime.isAfter(yesterday), isTrue);
+        expect(
+          saved.effectiveExpiresAt!.isAfter(
+            DateTime.now().toUtc().add(const Duration(hours: 23)),
+          ),
+          isTrue,
+        );
+      });
+
+      test('未过期 cookie 收到相同 Max-Age 续期时保留 creationTime 且顺延过期时间', () async {
+        final uri = Uri.parse('https://cdk.linux.do/api/v1/oauth/user-info');
+        final almostExpiredCreation =
+            DateTime.now().toUtc().subtract(const Duration(hours: 23));
+        await jar.saveCanonicalCookies(
+          uri,
+          [
+            CanonicalCookie(
+              name: 'linux_do_cdk_session_id',
+              value: 'token-v1',
+              domain: '.linux.do',
+              path: '/',
+              hostOnly: false,
+              persistent: true,
+              maxAge: 86400,
+              expiresAt:
+                  almostExpiredCreation.add(const Duration(seconds: 86400)),
+              creationTime: almostExpiredCreation,
+              lastAccessTime: almostExpiredCreation,
+              originUrl: 'https://cdk.linux.do',
+            ),
+          ],
+          trusted: true,
+        );
+
+        await jar.saveFromSetCookieHeaders(
+          uri,
+          [
+            'linux_do_cdk_session_id=token-v2; Domain=.linux.do; Path=/; Max-Age=86400',
+          ],
+          trusted: true,
+        );
+
+        final replaced = (await jar.readAllCookies()).single;
+        expect(replaced.value, 'token-v2');
+        expect(replaced.creationTime, almostExpiredCreation);
+        expect(replaced.isExpired, isFalse);
+        expect(
+          replaced.effectiveExpiresAt!.isAfter(
+            DateTime.now().toUtc().add(const Duration(hours: 23)),
+          ),
+          isTrue,
+        );
+      });
+
+      test('升级读入旧版未标记 maxAgeResolved 的记录时按 Max-Age 优先于原始 Expires 迁移', () async {
+        final now = DateTime.now().toUtc();
+        final file = File('${tempDir.path}/cookies.v1.json');
+        // 模拟旧版持久化的两条属性冲突记录（均不含 maxAgeResolved 字段）：
+        // 1. valid_by_max_age: 原始 Expires 已在过去，但 creationTime + Max-Age 尚余 50 分钟 -> 应保留
+        // 2. expired_by_max_age: 原始 Expires 在未来，但 creationTime + Max-Age 已过期 -> 应淘汰
+        await file.writeAsString(
+          jsonEncode([
+            {
+              'name': 'valid_by_max_age',
+              'value': 'keep-me',
+              'domain': '.linux.do',
+              'path': '/',
+              'expiresAt':
+                  now.subtract(const Duration(hours: 2)).toIso8601String(),
+              'maxAge': 3600,
+              'creationTime':
+                  now.subtract(const Duration(minutes: 10)).toIso8601String(),
+              'lastAccessTime':
+                  now.subtract(const Duration(minutes: 10)).toIso8601String(),
+              'hostOnly': false,
+              'persistent': true,
+              'originUrl': 'https://cdk.linux.do',
+            },
+            {
+              'name': 'expired_by_max_age',
+              'value': 'drop-me',
+              'domain': '.linux.do',
+              'path': '/',
+              'expiresAt': now.add(const Duration(days: 1)).toIso8601String(),
+              'maxAge': 3600,
+              'creationTime':
+                  now.subtract(const Duration(hours: 2)).toIso8601String(),
+              'lastAccessTime':
+                  now.subtract(const Duration(hours: 2)).toIso8601String(),
+              'hostOnly': false,
+              'persistent': true,
+              'originUrl': 'https://cdk.linux.do',
+            },
+          ]),
+        );
+
+        final upgradedJar = EnhancedPersistCookieJar(
+          store: FileCookieStore(tempDir.path),
+        );
+        final loaded = await upgradedJar.loadForRequest(
+          Uri.parse('https://cdk.linux.do/api/v1/oauth/user-info'),
+        );
+        expect(loaded.map((c) => c.name).toList(), ['valid_by_max_age']);
+        final migrated = (await upgradedJar.readAllCookies()).single;
+        expect(migrated.maxAgeResolved, isTrue);
+        expect(
+          migrated.effectiveExpiresAt!.isAfter(
+            now.add(const Duration(minutes: 45)),
+          ),
+          isTrue,
+        );
+      });
+
+      test('中间版已按 Max-Age 换算续期时刻但未写标记的记录升级后保留完整剩余有效期', () async {
+        final now = DateTime.now().toUtc();
+        final created23hAgo = now.subtract(const Duration(hours: 23));
+        final renewedExpiry = now.add(const Duration(hours: 24));
+        final file = File('${tempDir.path}/cookies.v1.json');
+        // 模拟 ac988548 中间版将已创建 23 小时的 Cookie 续期 24 小时后写盘的 JSON（无 maxAgeResolved 字段）
+        await file.writeAsString(
+          jsonEncode([
+            {
+              'name': 'linux_do_cdk_session_id',
+              'value': 'renewed-token',
+              'domain': '.linux.do',
+              'path': '/',
+              'expiresAt': renewedExpiry.toIso8601String(),
+              'maxAge': 86400,
+              'creationTime': created23hAgo.toIso8601String(),
+              'lastAccessTime': created23hAgo.toIso8601String(),
+              'hostOnly': false,
+              'persistent': true,
+              'originUrl': 'https://cdk.linux.do/api/v1/oauth/user-info',
+              'source': 'setCookieHeader',
+              'rawSetCookie':
+                  'linux_do_cdk_session_id=renewed-token; Domain=.linux.do; Path=/; Max-Age=86400',
+            },
+          ]),
+        );
+
+        final upgradedJar = EnhancedPersistCookieJar(
+          store: FileCookieStore(tempDir.path),
+        );
+        final saved = (await upgradedJar.readAllCookies()).single;
+        final remainingMinutes =
+            saved.effectiveExpiresAt!.difference(now).inMinutes;
+        expect(remainingMinutes, greaterThanOrEqualTo(1435));
+      });
+
+      test('中间版经重定向 saveFromResponse 写入的无原始头续期记录升级后仍保留完整有效期', () async {
+        // 确保模拟的系统时钟时刻带亚秒精度（与真实 DateTime.now().add(Max-Age) 一致）
+        final baseNow = DateTime.now().toUtc();
+        final now = baseNow.microsecond == 0 && baseNow.millisecond == 0
+            ? baseNow.add(const Duration(microseconds: 123))
+            : baseNow;
+        final created23hAgo = now.subtract(const Duration(hours: 23));
+        final renewedExpiry = now.add(const Duration(hours: 24));
+        final httpWholeSecondFuture = DateTime.utc(
+          now.year + 1,
+          1,
+          1,
+          0,
+          0,
+          0,
+        );
+        final file = File('${tempDir.path}/cookies.v1.json');
+        await file.writeAsString(
+          jsonEncode([
+            // 1. 中间版走 saveFromResponse(io.Cookie) 续期 24h 的记录（无 rawSetCookie 与 maxAgeResolved）
+            {
+              'name': 'redirect_renewed',
+              'value': 'renewed-via-io-cookie',
+              'domain': '.linux.do',
+              'path': '/',
+              'expiresAt': renewedExpiry.toIso8601String(),
+              'maxAge': 86400,
+              'creationTime': created23hAgo.toIso8601String(),
+              'lastAccessTime': created23hAgo.toIso8601String(),
+              'hostOnly': false,
+              'persistent': true,
+              'originUrl': 'https://cdk.linux.do/callback',
+              'source': 'dioResponse',
+              'rawSetCookie': null,
+            },
+            // 2. 老版本走 saveFromResponse 写入一次（version=1）的冲突记录（HttpDate 整秒未来 Expires，但 Max-Age 已过期）
+            {
+              'name': 'legacy_io_conflict_v1',
+              'value': 'should-drop-v1',
+              'domain': '.linux.do',
+              'path': '/',
+              'expiresAt': httpWholeSecondFuture.toIso8601String(),
+              'maxAge': 4,
+              'creationTime':
+                  now.subtract(const Duration(seconds: 10)).toIso8601String(),
+              'lastAccessTime':
+                  now.subtract(const Duration(seconds: 10)).toIso8601String(),
+              'hostOnly': false,
+              'persistent': true,
+              'originUrl': 'https://cdk.linux.do/callback',
+              'source': 'dioResponse',
+              'version': 1,
+              'rawSetCookie': null,
+            },
+            // 3. 老版本走 saveFromResponseTrusted 换值一次（version=2）的无原始头冲突记录：仍须按 Max-Age 到期淘汰
+            {
+              'name': 'legacy_io_conflict_v2',
+              'value': 'should-drop-v2',
+              'domain': '.linux.do',
+              'path': '/',
+              'expiresAt': httpWholeSecondFuture.toIso8601String(),
+              'maxAge': 4,
+              'creationTime':
+                  now.subtract(const Duration(seconds: 10)).toIso8601String(),
+              'lastAccessTime':
+                  now.subtract(const Duration(seconds: 10)).toIso8601String(),
+              'hostOnly': false,
+              'persistent': true,
+              'originUrl': 'https://cdk.linux.do/callback',
+              'source': 'dioResponse',
+              'version': 2,
+              'rawSetCookie': null,
+            },
+            // 4. 老版本保留原始头且换值一次（version=2）的冲突记录：同样按 Max-Age 到期淘汰
+            {
+              'name': 'legacy_header_conflict_v2',
+              'value': 'should-drop-header-v2',
+              'domain': '.linux.do',
+              'path': '/',
+              'expiresAt': httpWholeSecondFuture.toIso8601String(),
+              'maxAge': 4,
+              'creationTime':
+                  now.subtract(const Duration(seconds: 10)).toIso8601String(),
+              'lastAccessTime':
+                  now.subtract(const Duration(seconds: 10)).toIso8601String(),
+              'hostOnly': false,
+              'persistent': true,
+              'originUrl': 'https://cdk.linux.do/callback',
+              'source': 'setCookieHeader',
+              'version': 2,
+              'rawSetCookie':
+                  'legacy_header_conflict_v2=should-drop-header-v2; Domain=.linux.do; Path=/; '
+                  'Expires=${HttpDate.format(httpWholeSecondFuture)}; Max-Age=4',
+            },
+          ]),
+        );
+
+        final upgradedJar = EnhancedPersistCookieJar(
+          store: FileCookieStore(tempDir.path),
+        );
+        final all = await upgradedJar.readAllCookies();
+        expect(all.map((c) => c.name).toList(), ['redirect_renewed']);
+        final remainingMinutes =
+            all.single.effectiveExpiresAt!.difference(now).inMinutes;
+        expect(remainingMinutes, greaterThanOrEqualTo(1435));
       });
 
       test('重复下发相同 Set-Cookie 不触发磁盘重写（脏检查）', () async {

@@ -15,6 +15,7 @@ class CanonicalCookie {
     this.path = '/',
     this.expiresAt,
     this.maxAge,
+    this.maxAgeResolved = false,
     this.secure = false,
     this.httpOnly = false,
     this.sameSite = CookieSameSite.unspecified,
@@ -43,6 +44,10 @@ class CanonicalCookie {
   final String path;
   final DateTime? expiresAt;
   final int? maxAge;
+  /// 标记 [expiresAt] 是否已按收到响应时的 `Max-Age` 换算为绝对过期时间。
+  /// 为 false 且存在 [maxAge] 时（如旧版磁盘记录或直接构造对象），按 RFC 6265
+  /// `Max-Age` 优先于 `Expires` 的规则由 `creationTime + maxAge` 推导。
+  final bool maxAgeResolved;
   final bool secure;
   final bool httpOnly;
   final CookieSameSite sameSite;
@@ -74,14 +79,31 @@ class CanonicalCookie {
     return trimmed.startsWith('.') ? trimmed.substring(1).toLowerCase() : trimmed.toLowerCase();
   }
 
-  bool get isExpired {
-    final now = DateTime.now().toUtc();
-    if (maxAge != null) {
-      final expiry = creationTime.add(Duration(seconds: maxAge!));
-      return !expiry.isAfter(now);
+  /// 有效绝对过期时间（UTC）。
+  ///
+  /// - 新版解析器在收到响应时已将 `Max-Age` 换算进 [expiresAt] 并置 [maxAgeResolved] 为 true，
+  ///   后续替换同名 Cookie 继承旧 [creationTime] 时直接取 [expiresAt]，不重算；
+  /// - 旧版持久化数据或直接构造对象未标记 [maxAgeResolved] 时，按 RFC 6265 §5.3
+  ///   `Max-Age` 优先于原始 `Expires` 的规则由 `creationTime + maxAge` 计算。
+  DateTime? get effectiveExpiresAt {
+    if (maxAge != null && !maxAgeResolved) {
+      return maxAge! <= 0
+          ? DateTime.fromMillisecondsSinceEpoch(0, isUtc: true)
+          : creationTime.toUtc().add(Duration(seconds: maxAge!));
     }
-    if (expiresAt != null) return !expiresAt!.toUtc().isAfter(now);
-    return false;
+    if (expiresAt != null) return expiresAt!.toUtc();
+    if (maxAge != null) {
+      return maxAge! <= 0
+          ? DateTime.fromMillisecondsSinceEpoch(0, isUtc: true)
+          : creationTime.toUtc().add(Duration(seconds: maxAge!));
+    }
+    return null;
+  }
+
+  bool get isExpired {
+    final expiry = effectiveExpiresAt;
+    if (expiry == null) return false;
+    return !expiry.isAfter(DateTime.now().toUtc());
   }
 
   /// Cookie 唯一标识为 (name, normalizedDomain, path, partitionKey)。
@@ -102,8 +124,8 @@ class CanonicalCookie {
   /// CF challenge）写入的权威新值。
   bool isFresherThan(CanonicalCookie other) {
     if (version != other.version) return version > other.version;
-    final a = expiresAt;
-    final b = other.expiresAt;
+    final a = effectiveExpiresAt;
+    final b = other.effectiveExpiresAt;
     if (a != null && b != null) {
       if (a != b) return a.isAfter(b);
     } else if (a != null || b != null) {
@@ -175,6 +197,7 @@ class CanonicalCookie {
     String? path,
     DateTime? expiresAt,
     int? maxAge,
+    bool? maxAgeResolved,
     bool? secure,
     bool? httpOnly,
     CookieSameSite? sameSite,
@@ -202,6 +225,7 @@ class CanonicalCookie {
       path: path ?? this.path,
       expiresAt: expiresAt ?? this.expiresAt,
       maxAge: maxAge ?? this.maxAge,
+      maxAgeResolved: maxAgeResolved ?? this.maxAgeResolved,
       secure: secure ?? this.secure,
       httpOnly: httpOnly ?? this.httpOnly,
       sameSite: sameSite ?? this.sameSite,
@@ -231,6 +255,7 @@ class CanonicalCookie {
     'path': path,
     'expiresAt': expiresAt?.toUtc().toIso8601String(),
     'maxAge': maxAge,
+    if (maxAgeResolved) 'maxAgeResolved': true,
     'secure': secure,
     'httpOnly': httpOnly,
     'sameSite': sameSite.name,
@@ -253,19 +278,39 @@ class CanonicalCookie {
   };
 
   factory CanonicalCookie.fromJson(Map<String, dynamic> json) {
+    final parsedCreationTime =
+        _parseDateTime(json['creationTime']) ?? DateTime.now().toUtc();
+    final parsedMaxAge = json['maxAge'] as int?;
+    final rawExpiresAt = _parseDateTime(json['expiresAt']);
+    final alreadyResolved = _wasMaxAgeAlreadyApplied(
+      json: json,
+      parsedCreationTime: parsedCreationTime,
+      parsedMaxAge: parsedMaxAge,
+      rawExpiresAt: rawExpiresAt,
+    );
+    // 旧版未换算记录的 expiresAt 可能为空或保留原始 Expires 头，升级读入时按
+    // RFC 6265 Max-Age 优先规则由 creationTime + maxAge 迁移；已由新版/中间版
+    // 按收到响应时刻换算过 expiresAt 的记录直接保留其绝对到期时间。
+    final migratedExpiresAt = (!alreadyResolved && parsedMaxAge != null)
+        ? (parsedMaxAge <= 0
+            ? DateTime.fromMillisecondsSinceEpoch(0, isUtc: true)
+            : parsedCreationTime.add(Duration(seconds: parsedMaxAge)))
+        : rawExpiresAt;
+
     return CanonicalCookie(
       name: json['name'] as String,
       value: json['value'] as String? ?? '',
       domain: json['domain'] as String?,
       path: json['path'] as String? ?? '/',
-      expiresAt: _parseDateTime(json['expiresAt']),
-      maxAge: json['maxAge'] as int?,
+      expiresAt: migratedExpiresAt,
+      maxAge: parsedMaxAge,
+      maxAgeResolved: alreadyResolved || parsedMaxAge != null,
       secure: json['secure'] as bool? ?? false,
       httpOnly: json['httpOnly'] as bool? ?? false,
       sameSite: _parseSameSite(json['sameSite'] as String?),
       hostOnly: json['hostOnly'] as bool? ?? true,
       persistent: json['persistent'] as bool? ?? false,
-      creationTime: _parseDateTime(json['creationTime']) ?? DateTime.now().toUtc(),
+      creationTime: parsedCreationTime,
       lastAccessTime: _parseDateTime(json['lastAccessTime']) ?? DateTime.now().toUtc(),
       priority: json['priority'] as String?,
       sameParty: json['sameParty'] as bool? ?? false,
@@ -280,6 +325,54 @@ class CanonicalCookie {
       lastSyncedFromWebViewAt: _parseDateTime(json['lastSyncedFromWebViewAt']),
       rawSetCookie: json['rawSetCookie'] as String?,
     );
+  }
+
+  static bool _wasMaxAgeAlreadyApplied({
+    required Map<String, dynamic> json,
+    required DateTime parsedCreationTime,
+    required int? parsedMaxAge,
+    required DateTime? rawExpiresAt,
+  }) {
+    if (json['maxAgeResolved'] == true) return true;
+    if (rawExpiresAt == null) return false;
+    final rawHeader = json['rawSetCookie'] as String?;
+    if (rawHeader != null && rawHeader.isNotEmpty) {
+      final headerExpires = _extractHeaderExpires(rawHeader);
+      return headerExpires == null || headerExpires != rawExpiresAt;
+    }
+    if (json['source'] == CookieSource.dioResponse.name &&
+        parsedMaxAge != null &&
+        parsedMaxAge > 0) {
+      final initialExpiry = parsedCreationTime.add(
+        Duration(seconds: parsedMaxAge),
+      );
+      // 走 saveFromResponse(io.Cookie) 时磁盘无 rawSetCookie：
+      // - 旧版 fromIoCookie 只原样拷贝整秒级 HttpDate（纯 Max-Age 时 rawExpiresAt 为 null）；
+      // - 中间版 fromIoCookie 以 DateTime.now().add(Max-Age) 换算写入非空到期时刻，
+      //   续期后晚于 initialExpiry 且带系统时钟亚秒精度。
+      if (rawExpiresAt.isAfter(initialExpiry) &&
+          (rawExpiresAt.millisecond != 0 || rawExpiresAt.microsecond != 0)) {
+        return true;
+      }
+    }
+    return false;
+  }
+
+  static DateTime? _extractHeaderExpires(String rawSetCookie) {
+    for (final rawAttribute in rawSetCookie.split(';').skip(1)) {
+      final attribute = rawAttribute.trim();
+      final index = attribute.indexOf('=');
+      if (index <= 0) continue;
+      final key = attribute.substring(0, index).trim().toLowerCase();
+      if (key != 'expires') continue;
+      final attrValue = attribute.substring(index + 1).trim();
+      try {
+        return io.HttpDate.parse(attrValue).toUtc();
+      } catch (_) {
+        return null;
+      }
+    }
+    return null;
   }
 
   static DateTime? _parseDateTime(Object? value) {

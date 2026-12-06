@@ -34,16 +34,28 @@ class EnhancedPersistCookieJar implements base.CookieJar {
 
   Future<List<CanonicalCookie>> _readAll() async {
     final cached = _cache;
-    if (cached != null) return cached;
+    if (cached != null) {
+      if (ignoreExpires || !cached.any((c) => c.isExpired)) return cached;
+      final active =
+          cached.where((c) => !c.isExpired).toList(growable: false);
+      _cache = active;
+      return active;
+    }
     final loaded = await _store.readAll();
-    _cache = loaded;
-    return loaded;
+    final active = ignoreExpires
+        ? loaded
+        : loaded.where((c) => !c.isExpired).toList(growable: false);
+    _cache = active;
+    return active;
   }
 
   Future<void> _writeAll(List<CanonicalCookie> cookies) async {
-    _cache = cookies;
+    final active = ignoreExpires
+        ? cookies
+        : cookies.where((c) => !c.isExpired).toList(growable: false);
+    _cache = active;
     // 只持久化非过期 + 非 session 的 cookie，session cookie 仅保留在内存缓存中
-    final toPersist = cookies.where(_shouldPersist).toList(growable: false);
+    final toPersist = active.where(_shouldPersist).toList(growable: false);
     await _store.writeAll(toPersist);
   }
 
@@ -195,8 +207,8 @@ class EnhancedPersistCookieJar implements base.CookieJar {
   }
 
   bool _fresherAcrossPartitions(CanonicalCookie a, CanonicalCookie b) {
-    final ea = a.expiresAt;
-    final eb = b.expiresAt;
+    final ea = a.effectiveExpiresAt;
+    final eb = b.effectiveExpiresAt;
     if (ea != null && eb != null) {
       if (ea != eb) return ea.isAfter(eb);
     } else if (ea != null || eb != null) {
@@ -327,7 +339,10 @@ class EnhancedPersistCookieJar implements base.CookieJar {
   Future<void> reloadPersistedCookies() {
     return _synchronized(() async {
       final cached = _cache;
-      final fromDisk = await _store.readAll();
+      final loaded = await _store.readAll();
+      final fromDisk = ignoreExpires
+          ? loaded
+          : loaded.where((c) => !c.isExpired).toList(growable: false);
       if (cached == null) {
         _cache = fromDisk;
         return;
@@ -336,7 +351,10 @@ class EnhancedPersistCookieJar implements base.CookieJar {
       _cache = [
         ...fromDisk,
         ...cached.where(
-          (c) => !_shouldPersist(c) && !diskKeys.contains(c.storageKey),
+          (c) =>
+              (ignoreExpires || !c.isExpired) &&
+              !_shouldPersist(c) &&
+              !diskKeys.contains(c.storageKey),
         ),
       ];
     });
