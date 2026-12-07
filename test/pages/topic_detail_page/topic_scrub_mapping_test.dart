@@ -96,4 +96,112 @@ void main() {
     final single = tracker(total: 1)..update(1000, 80);
     expect(single.index, 1);
   });
+
+  test('停稳后抬手微漂移会回退到停稳楼层，同向和反向滚动都能稳住', () {
+    for (final drift in [9.0, -9.0]) {
+      final t = TopicScrubTracker(
+        startIndex: 5001,
+        totalCount: 10001,
+        surfaceWidth: 320,
+        startX: 200,
+        startTime: Duration.zero,
+      );
+      t.update(140, 0, timeStamp: const Duration(milliseconds: 120));
+      final aimed = t.index;
+      // 停稳约 140ms（包含微小抖动），随后在离屏前 60ms 内指腹滚动 9px。
+      t.update(140.5, 0, timeStamp: const Duration(milliseconds: 190));
+      t.update(140, 0, timeStamp: const Duration(milliseconds: 260));
+      t.update(140 + drift * .4, 0, timeStamp: const Duration(milliseconds: 290));
+      t.update(140 + drift, 0, timeStamp: const Duration(milliseconds: 310));
+      expect(t.index, isNot(aimed));
+      expect(t.settleRelease(const Duration(milliseconds: 320)), isTrue);
+      expect(t.index, aimed);
+    }
+  });
+
+  test('快速扫到首楼后抬手向右回弹仍提交首楼，常规快扫不被回退', () {
+    final bounce = TopicScrubTracker(
+      startIndex: 9001,
+      totalCount: 10001,
+      surfaceWidth: 320,
+      startX: 300,
+      startTime: Duration.zero,
+    );
+    bounce.update(200, 0, timeStamp: const Duration(milliseconds: 30));
+    bounce.update(100, 0, timeStamp: const Duration(milliseconds: 60));
+    bounce.update(0, 0, timeStamp: const Duration(milliseconds: 90));
+    expect(bounce.index, 1);
+    bounce.update(4, 0, timeStamp: const Duration(milliseconds: 110));
+    bounce.update(9, 0, timeStamp: const Duration(milliseconds: 125));
+    expect(bounce.index, greaterThan(1));
+    expect(bounce.settleRelease(const Duration(milliseconds: 135)), isTrue);
+    expect(bounce.index, 1);
+
+    final sweep = TopicScrubTracker(
+      startIndex: 1001,
+      totalCount: 10001,
+      surfaceWidth: 320,
+      startX: 40,
+      startTime: Duration.zero,
+    );
+    sweep.update(110, 0, timeStamp: const Duration(milliseconds: 32));
+    sweep.update(180, 0, timeStamp: const Duration(milliseconds: 64));
+    sweep.update(250, 0, timeStamp: const Duration(milliseconds: 96));
+    final landed = sweep.index;
+    expect(sweep.settleRelease(const Duration(milliseconds: 110)), isFalse);
+    expect(sweep.index, landed);
+  });
+
+  test('逐楼档抬手下垂掉档并偏移时保留逐楼目标，翻楼边界有回差防抖', () {
+    final t = TopicScrubTracker(
+      startIndex: 6686,
+      totalCount: 10001,
+      surfaceWidth: 320,
+      startX: 200,
+      startTime: Duration.zero,
+    );
+    t.update(202, 76, timeStamp: const Duration(milliseconds: 80));
+    expect(t.scale, TopicScrubScale.single);
+    // 刚跨过翻楼阈值（约 +9.5px）后微抖 -3px 不会立刻退回上一楼。
+    t.update(212, 76, timeStamp: const Duration(milliseconds: 160));
+    expect(t.index, 6687);
+    t.update(209, 76, timeStamp: const Duration(milliseconds: 220));
+    expect(t.index, 6687);
+    // 抬手时拇指下垂掉回全帖并横向滚偏 8px，松手仍锁定 6687 且档位不闪烁。
+    t.update(211, 40, timeStamp: const Duration(milliseconds: 260));
+    t.update(213, 6, timeStamp: const Duration(milliseconds: 280));
+    t.update(221, 4, timeStamp: const Duration(milliseconds: 300));
+    expect(t.scale, TopicScrubScale.whole);
+    expect(t.index, greaterThan(6700));
+    expect(t.settleRelease(const Duration(milliseconds: 315)), isTrue);
+    expect(t.index, 6687);
+    expect(t.scale, TopicScrubScale.single);
+  });
+
+  test('静止超过抬手窗口后干净松手和逐楼主动挪一楼均不被吞掉', () {
+    final clean = TopicScrubTracker(
+      startIndex: 5001,
+      totalCount: 10001,
+      surfaceWidth: 320,
+      startX: 160,
+      startTime: Duration.zero,
+    );
+    clean.update(200, 0, timeStamp: const Duration(milliseconds: 80));
+    final landed = clean.index;
+    expect(clean.settleRelease(const Duration(milliseconds: 240)), isFalse);
+    expect(clean.index, landed);
+
+    final singleStep = TopicScrubTracker(
+      startIndex: 5001,
+      totalCount: 10001,
+      surfaceWidth: 320,
+      startX: 160,
+      startTime: Duration.zero,
+    );
+    singleStep.update(160, 76, timeStamp: const Duration(milliseconds: 20));
+    singleStep.update(174, 76, timeStamp: const Duration(milliseconds: 260));
+    expect(singleStep.index, 5002);
+    expect(singleStep.settleRelease(const Duration(milliseconds: 270)), isFalse);
+    expect(singleStep.index, 5002);
+  });
 }

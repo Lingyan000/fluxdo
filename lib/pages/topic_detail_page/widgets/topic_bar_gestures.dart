@@ -118,6 +118,10 @@ class _TopicBarGesturesState extends ConsumerState<TopicBarGestures>
   Offset _pointer = Offset.zero;
   Offset _verticalDown = Offset.zero;
   Duration _lastHapticTime = Duration.zero;
+  int? _activePointer;
+  PointerDeviceKind? _scrubPointerKind;
+  Duration? _lastScrubTime;
+  Duration? _scrubUpTime;
 
   /// 逐楼触觉的最小间隔：快速划动时不连成持续震动
   static const Duration _hapticInterval = Duration(milliseconds: 35);
@@ -277,7 +281,12 @@ class _TopicBarGesturesState extends ConsumerState<TopicBarGestures>
     _anchorExpansion = expansion;
   }
 
-  void _startScrub(Offset origin, Axis axis) {
+  void _startScrub(
+    Offset origin,
+    Axis axis, {
+    Duration? timeStamp,
+    PointerDeviceKind? kind,
+  }) {
     final rect = _globalRect();
     if (rect == null || widget.totalCount <= 1 || _scrubAxis != null) return;
     _anchorTrack();
@@ -285,6 +294,9 @@ class _TopicBarGesturesState extends ConsumerState<TopicBarGestures>
     _barRect = rect;
     _scrubOrigin = _pointer = origin;
     _scrubAxis = axis;
+    _scrubPointerKind = kind ?? _scrubPointerKind;
+    _lastScrubTime = timeStamp;
+    _scrubUpTime = null;
     _scrubStartIndex = widget.streamIndexListenable.value.clamp(
       1,
       widget.totalCount,
@@ -294,6 +306,7 @@ class _TopicBarGesturesState extends ConsumerState<TopicBarGestures>
       totalCount: widget.totalCount,
       surfaceWidth: _railWidth(rect),
       startX: origin.dx - rect.left - _railInsets.left,
+      startTime: timeStamp,
     );
     _scrubTarget = _excerptIndex = _tracker!.index;
     _lastHapticTime = Duration.zero;
@@ -326,11 +339,13 @@ class _TopicBarGesturesState extends ConsumerState<TopicBarGestures>
       return;
     }
     _pointer = details.globalPosition;
+    _lastScrubTime = details.sourceTimeStamp ?? _lastScrubTime;
     final oldScale = tracker.scale;
     final previousX = tracker.thumbX;
     tracker.update(
       _pointer.dx - rect.left - _railInsets.left,
       _scrubOrigin.dy - _pointer.dy,
+      timeStamp: details.sourceTimeStamp,
     );
     if (!_reduceMotion && tracker.scale == oldScale) {
       _thumbMotion.moveBy(tracker.thumbX - previousX);
@@ -364,6 +379,13 @@ class _TopicBarGesturesState extends ConsumerState<TopicBarGestures>
   void _handleScrubEnd(DragEndDetails details) {
     final tracker = _tracker;
     if (_scrubAxis == null || tracker == null) return;
+    final releaseTime = _scrubUpTime ?? _lastScrubTime;
+    if (_scrubPointerKind == PointerDeviceKind.touch &&
+        releaseTime != null &&
+        tracker.settleRelease(releaseTime)) {
+      _scrubTarget = tracker.index;
+      _scrubEntry?.markNeedsBuild();
+    }
     final target = _scrubTarget;
     final start = _scrubStartIndex;
     _removeScrubOverlay();
@@ -379,6 +401,10 @@ class _TopicBarGesturesState extends ConsumerState<TopicBarGestures>
     if (_scrubAxis == null) return;
     _anchorTrack();
     _scrubAxis = null;
+    _activePointer = null;
+    _scrubPointerKind = null;
+    _lastScrubTime = null;
+    _scrubUpTime = null;
     _excerptTimer?.cancel();
     _excerptTimer = null;
     _scrubSource?.removeListener(_refreshScrubOverlay);
@@ -439,7 +465,12 @@ class _TopicBarGesturesState extends ConsumerState<TopicBarGestures>
         details.globalPosition.dy < _verticalDown.dy &&
         (_verticalDown.dy <= rect.top + _kTopEdgeHitHeight ||
             _nearHandle(rect, _verticalDown))) {
-      _startScrub(_verticalDown, Axis.vertical);
+      _startScrub(
+        _verticalDown,
+        Axis.vertical,
+        timeStamp: details.sourceTimeStamp,
+        kind: details.kind,
+      );
       _handleScrubUpdate(
         DragUpdateDetails(
           globalPosition: details.globalPosition,
@@ -561,7 +592,30 @@ class _TopicBarGesturesState extends ConsumerState<TopicBarGestures>
     // 手写识别器须沿用设备阈值，否则小幅拖动会先被外层分页或返回接管。
     final gestureSettings = mq.gestureSettings;
     return Listener(
-      onPointerCancel: (_) {
+      onPointerDown: (event) {
+        if (_scrubAxis == null && _activePointer == null) {
+          _activePointer = event.pointer;
+          _scrubPointerKind = event.kind;
+          _scrubUpTime = null;
+        }
+      },
+      onPointerUp: (event) {
+        if (event.pointer != _activePointer) return;
+        if (_scrubAxis == null) {
+          _activePointer = null;
+          _scrubPointerKind = null;
+          _scrubUpTime = null;
+        } else {
+          _scrubPointerKind ??= event.kind;
+          _scrubUpTime = event.timeStamp;
+        }
+      },
+      onPointerCancel: (event) {
+        if (event.pointer == _activePointer) {
+          _activePointer = null;
+          _scrubPointerKind = null;
+          _scrubUpTime = null;
+        }
         if (_tracker != null) _removeScrubOverlay();
         _removeSwipeOverlay();
       },
@@ -592,8 +646,12 @@ class _TopicBarGesturesState extends ConsumerState<TopicBarGestures>
                   (instance) {
                     instance.gestureSettings = gestureSettings;
                     instance.dragStartBehavior = DragStartBehavior.down;
-                    instance.onStart = (d) =>
-                        _startScrub(d.globalPosition, Axis.horizontal);
+                    instance.onStart = (d) => _startScrub(
+                      d.globalPosition,
+                      Axis.horizontal,
+                      timeStamp: d.sourceTimeStamp,
+                      kind: d.kind,
+                    );
                     instance.onUpdate = _handleScrubUpdate;
                     instance.onEnd = _handleScrubEnd;
                     instance.onCancel = () {

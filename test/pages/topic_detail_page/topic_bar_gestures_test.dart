@@ -727,4 +727,87 @@ void main() {
     await showTopic(2);
     expect(opacity(), 0);
   });
+
+  testWidgets('单手触屏停稳后抬手微漂移与掉档不改楼层，鼠标松手保持精确落点', (tester) async {
+    current.value = 5001;
+    final bar = await showBar(tester);
+
+    // 1. 全帖横拖停稳后，抬手前 50ms 指腹向右滚偏 8px，松手应提交停稳楼层。
+    final touch = await tester.startGesture(bar.center);
+    await touch.moveBy(
+      const Offset(-60, 0),
+      timeStamp: const Duration(milliseconds: 120),
+    );
+    await tester.pump(const Duration(milliseconds: 120));
+    final aimed = preview(tester)!;
+    expect(aimed, lessThan(5001));
+    await tester.pump(const Duration(milliseconds: 160));
+    await touch.moveBy(
+      const Offset(4, 0),
+      timeStamp: const Duration(milliseconds: 300),
+    );
+    await touch.moveBy(
+      const Offset(4, 0),
+      timeStamp: const Duration(milliseconds: 320),
+    );
+    await tester.pump(const Duration(milliseconds: 40));
+    expect(preview(tester), greaterThan(aimed));
+    await touch.up(timeStamp: const Duration(milliseconds: 335));
+    await tester.pump();
+    expect(commits, [aimed]);
+    expect(find.text('$aimed'), findsWidgets);
+    await tester.pumpAndSettle();
+
+    // 2. 逐楼档停稳后，抬手瞬间拇指下垂掉回全帖并漂移，仍提交逐楼目标。
+    commits.clear();
+    final fine = await tester.startGesture(
+      Offset(bar.center.dx, bar.top + 3),
+    );
+    await fine.moveBy(
+      const Offset(0, -76),
+      timeStamp: const Duration(milliseconds: 40),
+    );
+    await fine.moveBy(
+      const Offset(14, 0),
+      timeStamp: const Duration(milliseconds: 100),
+    );
+    await tester.pump(const Duration(milliseconds: 100));
+    final fineAimed = preview(tester)!;
+    expect(fineAimed, aimed + 1);
+    await tester.pump(const Duration(milliseconds: 140));
+    await fine.moveBy(
+      const Offset(2, 70),
+      timeStamp: const Duration(milliseconds: 260),
+    );
+    await fine.moveBy(
+      const Offset(8, 2),
+      timeStamp: const Duration(milliseconds: 280),
+    );
+    await tester.pump(const Duration(milliseconds: 40));
+    expect(preview(tester), isNot(fineAimed));
+    await fine.up(timeStamp: const Duration(milliseconds: 295));
+    await tester.pumpAndSettle();
+    expect(commits, [fineAimed]);
+
+    // 3. 鼠标拖动松手不触发触屏回溯，按最后落点提交。
+    commits.clear();
+    final mouse = await tester.startGesture(
+      bar.center,
+      kind: ui.PointerDeviceKind.mouse,
+    );
+    await mouse.moveBy(
+      const Offset(-50, 0),
+      timeStamp: const Duration(milliseconds: 100),
+    );
+    await tester.pump(const Duration(milliseconds: 220));
+    await mouse.moveBy(
+      const Offset(6, 0),
+      timeStamp: const Duration(milliseconds: 240),
+    );
+    await tester.pump(const Duration(milliseconds: 20));
+    final mouseFinal = preview(tester)!;
+    await mouse.up(timeStamp: const Duration(milliseconds: 255));
+    await tester.pumpAndSettle();
+    expect(commits, [mouseFinal]);
+  });
 }
