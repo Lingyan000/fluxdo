@@ -49,9 +49,26 @@ pub struct Http2Failure {
     pub initiator: Option<&'static str>,
 }
 
+pub(crate) fn is_h2_keep_alive_timeout(error: &(dyn StdError + 'static)) -> bool {
+    causes(error).any(|cause| {
+        cause
+            .downcast_ref::<rama_http_core::Error>()
+            .is_some_and(rama_http_core::Error::is_keep_alive_timeout)
+    })
+}
+
 impl Http2Failure {
     pub fn from_error(error: &(dyn StdError + 'static)) -> Option<Self> {
-        let error = causes(error).find_map(|cause| cause.downcast_ref::<h2::Error>())?;
+        let Some(error) = causes(error).find_map(|cause| cause.downcast_ref::<h2::Error>()) else {
+            return is_h2_keep_alive_timeout(error).then(|| Self {
+                kind: Http2FailureKind::Io,
+                stream_id: None,
+                last_stream_id: None,
+                reason_code: None,
+                reason: Some("KEEP_ALIVE_TIMEOUT".to_owned()),
+                initiator: Some("local"),
+            });
+        };
         Some(Self {
             stream_id: error.stream_id(),
             last_stream_id: None,

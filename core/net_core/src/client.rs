@@ -74,6 +74,11 @@ const HTTP1_MAX_PER_HOST: usize = 6;
 /// 空闲 keep-alive 连接保留多久。服务端常在更短时间内关掉空闲连接，复用时撞上
 /// 已关闭的连接由 [`HttpEgressClient::send`] 对无请求体请求的一次重试兜住。
 const HTTP1_IDLE_TIMEOUT: Duration = Duration::from_secs(90);
+/// 活跃 HTTP/2 流无入站帧超过该间隔后发送 PING 探活；空闲时不后台发包，
+/// 空闲超过该间隔后再次复用会立即触发一次 PING，快速发现 NAT/代理半开连接。
+const H2_KEEP_ALIVE_INTERVAL: Duration = Duration::from_secs(10);
+/// HTTP/2 PING ACK 等待上限：超时后关闭并淘汰半开连接，避免死连接长期留在池中。
+const H2_KEEP_ALIVE_TIMEOUT: Duration = Duration::from_secs(5);
 const MAX_POOL_HOSTS: usize = 32;
 const MAX_CONNECTIONS: usize = 64;
 
@@ -437,6 +442,8 @@ pub struct HttpEgressClient {
     allow_uncalibrated_http3: bool,
     #[cfg(test)]
     test_tls: parking_lot::Mutex<Option<TlsClientConfig>>,
+    #[cfg(test)]
+    test_h2_keep_alive: parking_lot::Mutex<Option<(Duration, Duration)>>,
 }
 
 impl HttpEgressClient {
@@ -453,6 +460,8 @@ impl HttpEgressClient {
             allow_uncalibrated_http3: false,
             #[cfg(test)]
             test_tls: Default::default(),
+            #[cfg(test)]
+            test_h2_keep_alive: Default::default(),
         }
     }
 
@@ -693,7 +702,15 @@ impl HttpEgressClient {
                     self.pool.discard(target.key, &checkout.conn);
                     return Err(Failure::Stale(NetError::ReceiveTimeout.into()));
                 }
-                Err(_) => return Err(Failure::Fatal(NetError::ReceiveTimeout.into())),
+                Err(_) => {
+                // 等头超时多半是服务端慢，不无条件拆掉健康 HTTP/2 连接；
+                // 但若复用的连接已因清池、宿主淘汰或保活超时失效，移出池并允许无体幂等请求换连重试一次。
+                self.pool.evict(target.key, &checkout.conn);
+                if checkout.reused && !is_alive(&checkout.conn) {
+                    return Err(Failure::Stale(NetError::ReceiveTimeout.into()));
+                }
+                return Err(Failure::Fatal(NetError::ReceiveTimeout.into()));
+            }
             },
             None => exchange.await,
         };
@@ -961,11 +978,22 @@ impl HttpEgressClient {
         let server_host: Host = host.parse()?;
         let hello = template.map(|template| template.hello.clone());
         let permute_extensions = template.is_some_and(|t| t.tls_permute_extensions == Some(true));
-        let h2_params = template.map(|template| H2ClientContextParams {
-            early_frames: Some(template.early_frames.clone()),
-            headers_pseudo_order: Some(template.pseudo_order.clone()),
+        #[cfg(test)]
+        let (keep_alive_interval, keep_alive_timeout) = self
+            .test_h2_keep_alive
+            .lock()
+            .unwrap_or((H2_KEEP_ALIVE_INTERVAL, H2_KEEP_ALIVE_TIMEOUT));
+        #[cfg(not(test))]
+        let (keep_alive_interval, keep_alive_timeout) =
+            (H2_KEEP_ALIVE_INTERVAL, H2_KEEP_ALIVE_TIMEOUT);
+        let h2_params = H2ClientContextParams {
+            early_frames: template.map(|template| template.early_frames.clone()),
+            headers_pseudo_order: template.map(|template| template.pseudo_order.clone()),
+            keep_alive_interval: Some(keep_alive_interval),
+            keep_alive_timeout: Some(keep_alive_timeout),
+            keep_alive_while_idle: Some(false),
             ..Default::default()
-        });
+        };
         let exec = self.exec.clone();
         let sessions = self.sessions.clone();
         #[cfg(target_os = "linux")]
@@ -1007,8 +1035,8 @@ impl HttpEgressClient {
                     let stream = PlainHttpStream(Box::new(tls), Extensions::new());
                     stream.extensions().insert(TargetHttpVersion(version));
                     let input = ConnectRequest::new(HostWithPort::new(server_host, port));
-                    if version == Version::HTTP_2 && let Some(params) = h2_params {
-                        input.extensions().insert(params);
+                    if version == Version::HTTP_2 {
+                        input.extensions().insert(h2_params);
                     }
                     let established = tokio_util::task::AbortOnDropHandle::new(tokio::spawn(
                         http_connect(stream, input, exec)))
@@ -1065,10 +1093,8 @@ impl HttpEgressClient {
                     _ => Version::HTTP_11,
                 };
                 tls.extensions().insert(TargetHttpVersion(version));
-                if version == Version::HTTP_2
-                    && let Some(params) = h2_params
-                {
-                    tls.extensions().insert(params);
+                if version == Version::HTTP_2 {
+                    tls.extensions().insert(h2_params);
                 }
 
                 // 握手放进独立任务：rama 的 h2 握手 future 跨 await 持有借用，

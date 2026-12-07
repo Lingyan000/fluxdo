@@ -134,6 +134,11 @@ impl StreamingBody for Incoming {
                                 // to stop, but not fail it:
                                 return Poll::Ready(None);
                             } else {
+                                if !e.is_reset()
+                                    && let Err(ka) = ping.ensure_not_timed_out()
+                                {
+                                    return Poll::Ready(Some(Err(ka)));
+                                }
                                 return Poll::Ready(Some(Err(crate::Error::new_body(e))));
                             }
                         }
@@ -157,6 +162,11 @@ impl StreamingBody for Incoming {
                             // not fail it:
                             Poll::Ready(None)
                         } else {
+                            if !e.is_reset()
+                                && let Err(ka) = ping.ensure_not_timed_out()
+                            {
+                                return Poll::Ready(Some(Err(ka)));
+                            }
                             Poll::Ready(Some(Err(crate::Error::new_h2(e))))
                         }
                     }

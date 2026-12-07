@@ -267,6 +267,14 @@ impl Error {
         self.find_source::<TimedOut>().is_some()
     }
 
+    /// Returns true if the HTTP/2 connection was closed because a keep-alive ping timed out.
+    #[inline(always)]
+    #[must_use]
+    pub fn is_keep_alive_timeout(&self) -> bool {
+        self.find_source::<crate::proto::h2::ping::KeepAliveTimedOut>()
+            .is_some()
+    }
+
     #[inline(always)]
     pub(super) fn new(kind: Kind) -> Self {
         Self {

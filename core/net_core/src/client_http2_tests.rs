@@ -17,6 +17,7 @@ enum Command {
     Goaway(Reason),
     Graceful,
     Disconnect,
+    Blackhole,
 }
 
 struct Incoming {
@@ -30,6 +31,7 @@ struct Server {
     port: u16,
     incoming: mpsc::UnboundedReceiver<Incoming>,
     task: JoinHandle<()>,
+    _shutdown: tokio::sync::watch::Sender<()>,
 }
 
 impl Drop for Server {
@@ -63,10 +65,12 @@ impl Server {
         let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
         let port = listener.local_addr().unwrap().port();
         let (tx, incoming) = mpsc::unbounded_channel();
+        let (shutdown_tx, shutdown_rx) = tokio::sync::watch::channel(());
         let task = tokio::spawn(async move {
             while let Ok((socket, _)) = listener.accept().await {
                 let acceptor = acceptor.clone();
                 let tx = tx.clone();
+                let mut shutdown = shutdown_rx.clone();
                 tokio::spawn(async move {
                     let io = accept(&acceptor, socket).await?;
                     let mut conn = h2::server::handshake(ServiceInput::new(io)).await?;
@@ -82,6 +86,11 @@ impl Server {
                             next = commands.recv() => match next {
                                 Some(Command::Goaway(reason)) => conn.abrupt_shutdown(reason),
                                 Some(Command::Graceful) => conn.graceful_shutdown(),
+                                Some(Command::Blackhole) => {
+                                    let _held = conn;
+                                    let _ = shutdown.changed().await;
+                                    break;
+                                }
                                 Some(Command::Disconnect) | None => break,
                             }
                         }
@@ -100,6 +109,7 @@ impl Server {
             port,
             incoming,
             task,
+            _shutdown: shutdown_tx,
         }
     }
 
@@ -583,4 +593,298 @@ async fn body_drop_cancellation_timeout_and_invalid_gzip_do_not_poison_http2_con
         .unwrap_err();
     assert!(NetError::response_body(error).transport().is_none());
     assert_eq!(server.ok().await.connection_id, initial.connection_id);
+}
+
+#[tokio::test]
+async fn blackholed_reused_http2_connection_recovers_get_via_keepalive_ping() {
+    let mut server = Server::new().await;
+    *server.client.test_h2_keep_alive.lock() =
+        Some((Duration::from_millis(80), Duration::from_millis(120)));
+
+    let first_req = server.send("GET", Body::empty());
+    let mut first_incoming = server.next().await;
+    reply_ok(&mut first_incoming.respond);
+    let first_resp = first_req.await.unwrap().unwrap();
+    let first_id = first_resp
+        .extensions()
+        .get_ref::<ExchangeInfo>()
+        .unwrap()
+        .connection_id;
+    assert_eq!(read_body(first_resp).await.unwrap(), b"ok");
+    let old_conn = server.client.pool.shared(&server.key()).unwrap();
+
+    // 静默黑洞该复用连接（保持 TCP 打开，不回任何帧含 PING ACK）。
+    first_incoming.command.send(Command::Blackhole).unwrap();
+    tokio::time::sleep(Duration::from_millis(100)).await;
+
+    let started = Instant::now();
+    let recovered = server.send("GET", Body::empty());
+    let mut retry_incoming = server.next().await;
+    reply_ok(&mut retry_incoming.respond);
+    let resp = recovered.await.unwrap().unwrap();
+    let info = resp.extensions().get_ref::<ExchangeInfo>().unwrap().clone();
+    assert_eq!(read_body(resp).await.unwrap(), b"ok");
+    assert_ne!(info.connection_id, first_id);
+    assert!(started.elapsed() < Duration::from_secs(2));
+    assert!(old_conn.retired.load(Ordering::Acquire));
+    assert_eq!(server.client.established_connections(), 2);
+}
+
+#[tokio::test]
+async fn blackholed_http2_post_evicts_connection_without_replaying() {
+    let mut server = Server::new().await;
+    *server.client.test_h2_keep_alive.lock() =
+        Some((Duration::from_millis(80), Duration::from_millis(120)));
+
+    let first_req = server.send("GET", Body::empty());
+    let mut first_incoming = server.next().await;
+    reply_ok(&mut first_incoming.respond);
+    let first_resp = first_req.await.unwrap().unwrap();
+    let first_id = first_resp
+        .extensions()
+        .get_ref::<ExchangeInfo>()
+        .unwrap()
+        .connection_id;
+    assert_eq!(read_body(first_resp).await.unwrap(), b"ok");
+
+    first_incoming.command.send(Command::Blackhole).unwrap();
+    tokio::time::sleep(Duration::from_millis(100)).await;
+
+    let started = Instant::now();
+    let post = server.send("POST", Body::empty());
+    let error = post.await.unwrap().unwrap_err();
+    assert!(started.elapsed() < Duration::from_secs(2));
+    let net_error = error.downcast_ref::<NetError>().unwrap();
+    assert_eq!(net_error.kind(), "h2_io");
+    let failure = net_error.transport().unwrap();
+    assert!(failure.connection_evicted);
+    assert_eq!(failure.connection_id, first_id);
+    let h2 = failure.http2.as_ref().unwrap();
+    assert_eq!(h2.kind, Http2FailureKind::Io);
+    assert_eq!(h2.reason.as_deref(), Some("KEEP_ALIVE_TIMEOUT"));
+    assert_eq!(h2.initiator, Some("local"));
+    assert!(server.incoming.try_recv().is_err(), "POST 不得重放");
+    assert!(server.client.pool.shared(&server.key()).is_none());
+
+    let next = server.ok().await;
+    assert_ne!(next.connection_id, first_id);
+}
+
+#[tokio::test]
+async fn blackholed_http2_mid_body_evicts_without_replaying() {
+    let mut server = Server::new().await;
+    *server.client.test_h2_keep_alive.lock() =
+        Some((Duration::from_millis(80), Duration::from_millis(120)));
+
+    let req = server.send("GET", Body::empty());
+    let mut incoming = server.next().await;
+    let mut body = incoming
+        .respond
+        .send_response(Response::new(()), false)
+        .unwrap();
+    body.send_data(Bytes::from_static(b"partial"), false)
+        .unwrap();
+    let response = req.await.unwrap().unwrap();
+    let old_id = response
+        .extensions()
+        .get_ref::<ExchangeInfo>()
+        .unwrap()
+        .connection_id;
+    let mut stream = response.into_body().into_data_stream();
+    assert_eq!(stream.next().await.unwrap().unwrap(), "partial");
+
+    incoming.command.send(Command::Blackhole).unwrap();
+    let started = Instant::now();
+    let error = tokio::time::timeout(LIMIT, stream.next())
+        .await
+        .unwrap()
+        .unwrap()
+        .unwrap_err();
+    assert!(started.elapsed() < Duration::from_secs(2));
+    let net_error = NetError::response_body(error);
+    assert_eq!(net_error.kind(), "h2_io");
+    let failure = net_error.transport().unwrap();
+    assert!(failure.connection_evicted);
+    assert_eq!(failure.connection_id, old_id);
+    assert_eq!(
+        failure.http2.as_ref().unwrap().reason.as_deref(),
+        Some("KEEP_ALIVE_TIMEOUT")
+    );
+    assert!(server.incoming.try_recv().is_err());
+    assert!(server.client.pool.shared(&server.key()).is_none());
+    assert_ne!(server.ok().await.connection_id, old_id);
+}
+
+#[tokio::test]
+async fn slow_healthy_http2_server_survives_keepalive_ping_and_keeps_connection() {
+    let mut server = Server::new().await;
+    *server.client.test_h2_keep_alive.lock() =
+        Some((Duration::from_millis(80), Duration::from_millis(120)));
+
+    let first = server.ok().await;
+    let request = server.send("GET", Body::empty());
+    let mut incoming = server.next().await;
+    // 服务端处理慢于 keep_alive_interval + keep_alive_timeout，但底层 H2 正常回 PING ACK。
+    tokio::time::sleep(Duration::from_millis(350)).await;
+    reply_ok(&mut incoming.respond);
+    let response = request.await.unwrap().unwrap();
+    let info = response
+        .extensions()
+        .get_ref::<ExchangeInfo>()
+        .unwrap()
+        .clone();
+    assert_eq!(read_body(response).await.unwrap(), b"ok");
+    assert_eq!(info.connection_id, first.connection_id);
+    assert_eq!(server.client.established_connections(), 1);
+}
+
+#[tokio::test]
+async fn asymmetric_uplink_delay_does_not_abort_active_http2_body_download() {
+    use tokio::io::{AsyncReadExt, AsyncWriteExt};
+
+    let mut server = Server::new().await;
+    let keep_alive_interval = Duration::from_millis(200);
+    let keep_alive_timeout = Duration::from_millis(100);
+    let uplink_delay = Duration::from_millis(150);
+    *server.client.test_h2_keep_alive.lock() = Some((keep_alive_interval, keep_alive_timeout));
+
+    // 本地 TCP 中继：收到首块后仅延迟客户端→服务端上行帧（含 PING），下行数据照常转发。
+    let delay_uplink = Arc::new(AtomicBool::new(false));
+    let relay = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let relay_port = relay.local_addr().unwrap().port();
+    let target_port = server.port;
+    let relay_flag = delay_uplink.clone();
+    let relay_task = tokio::spawn(async move {
+        if let Ok((client_io, _)) = relay.accept().await
+            && let Ok(server_io) = tokio::net::TcpStream::connect(("127.0.0.1", target_port)).await
+        {
+            let (mut cr, mut cw) = client_io.into_split();
+            let (mut sr, mut sw) = server_io.into_split();
+            let up = tokio::spawn(async move {
+                let mut buf = [0u8; 4096];
+                while let Ok(n) = cr.read(&mut buf).await {
+                    if n == 0 {
+                        break;
+                    }
+                    if relay_flag.load(Ordering::Acquire) {
+                        tokio::time::sleep(uplink_delay).await;
+                    }
+                    if sw.write_all(&buf[..n]).await.is_err() {
+                        break;
+                    }
+                }
+            });
+            let down = tokio::spawn(async move {
+                let _ = tokio::io::copy(&mut sr, &mut cw).await;
+            });
+            let _ = tokio::join!(up, down);
+        }
+    });
+
+    let client = server.client.clone();
+    let request = tokio::spawn(async move {
+        client
+            .send(
+                Request::builder()
+                    .uri(format!("https://localhost:{relay_port}/"))
+                    .body(Body::empty())
+                    .unwrap(),
+                Some(LIMIT),
+                Some(LIMIT),
+            )
+            .await
+    });
+    let mut incoming = server.next().await;
+    let mut body = incoming
+        .respond
+        .send_response(Response::new(()), false)
+        .unwrap();
+    body.send_data(Bytes::from_static(b"head"), false).unwrap();
+
+    let response = request.await.unwrap().unwrap();
+    let mut stream = response.into_body().into_data_stream();
+    assert_eq!(stream.next().await.unwrap().unwrap(), "head");
+
+    // 启用非对称上行延迟，并先静默超过 keep_alive_interval 触发客户端发出 PING，
+    // 随后持续下发 12 块数据（跨过原 PING 发出后的 keep_alive_timeout）。
+    delay_uplink.store(true, Ordering::Release);
+    let sender = tokio::spawn(async move {
+        tokio::time::sleep(Duration::from_millis(220)).await;
+        for i in 0..12u8 {
+            body.send_data(Bytes::from(vec![i]), i == 11).unwrap();
+            if i < 11 {
+                tokio::time::sleep(Duration::from_millis(12)).await;
+            }
+        }
+    });
+
+    let mut received = Vec::new();
+    while let Some(chunk) = tokio::time::timeout(LIMIT, stream.next()).await.unwrap() {
+        received.extend_from_slice(&chunk.unwrap());
+    }
+    sender.await.unwrap();
+    assert_eq!(received, (0..12u8).collect::<Vec<_>>());
+    relay_task.abort();
+}
+
+#[tokio::test]
+async fn retired_reused_http2_connection_retries_get_on_head_timeout_only() {
+    let mut server = Server::new().await;
+    let first = server.ok().await;
+    let old_conn = server.client.pool.shared(&server.key()).unwrap();
+
+    // 复用旧连接发无体 GET；服务端暂缓回响应头，期间按主机退役旧连接。
+    let client = server.client.clone();
+    let port = server.port;
+    let get_req = tokio::spawn(async move {
+        client
+            .send(
+                Request::builder()
+                    .method("GET")
+                    .uri(format!("https://localhost:{port}/"))
+                    .body(Body::empty())
+                    .unwrap(),
+                Some(LIMIT),
+                Some(Duration::from_millis(120)),
+            )
+            .await
+    });
+    let _stalled = server.next().await;
+    assert_eq!(server.client.reset_connections_for_host("localhost"), (1, 0));
+    assert!(old_conn.retired.load(Ordering::Acquire));
+
+    let mut retry_incoming = server.next().await;
+    reply_ok(&mut retry_incoming.respond);
+    let resp = get_req.await.unwrap().unwrap();
+    let info = resp.extensions().get_ref::<ExchangeInfo>().unwrap().clone();
+    assert_eq!(read_body(resp).await.unwrap(), b"ok");
+    assert_ne!(info.connection_id, first.connection_id);
+    assert_eq!(server.client.established_connections(), 2);
+
+    // 非幂等 POST 即使复用连接已退役也不得重放。
+    let post_conn = server.client.pool.shared(&server.key()).unwrap();
+    let client = server.client.clone();
+    let post_req = tokio::spawn(async move {
+        client
+            .send(
+                Request::builder()
+                    .method("POST")
+                    .uri(format!("https://localhost:{port}/"))
+                    .body(Body::empty())
+                    .unwrap(),
+                Some(LIMIT),
+                Some(Duration::from_millis(120)),
+            )
+            .await
+    });
+    let _stalled_post = server.next().await;
+    assert_eq!(server.client.reset_connections_for_host("localhost"), (1, 0));
+    assert!(post_conn.retired.load(Ordering::Acquire));
+
+    let error = post_req.await.unwrap().unwrap_err();
+    assert!(matches!(
+        error.downcast_ref::<NetError>(),
+        Some(NetError::ReceiveTimeout)
+    ));
+    assert!(server.incoming.try_recv().is_err(), "POST 不得重放");
 }

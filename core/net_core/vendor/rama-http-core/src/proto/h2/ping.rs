@@ -172,7 +172,7 @@ pub(super) enum Ponged {
 }
 
 #[derive(Debug)]
-pub(super) struct KeepAliveTimedOut;
+pub(crate) struct KeepAliveTimedOut;
 
 // ===== impl Config =====
 
@@ -237,7 +237,7 @@ impl Recorder {
         }
     }
 
-    pub(super) fn ensure_not_timed_out(&self) -> crate::Result<()> {
+    pub(crate) fn ensure_not_timed_out(&self) -> crate::Result<()> {
         if let Some(shared) = &self.shared {
             let locked = shared.lock();
             if locked.is_keep_alive_timed_out {
@@ -310,7 +310,7 @@ impl Ponger {
             }
             Poll::Pending => {
                 if let Some(ka) = &mut self.keep_alive
-                    && matches!(ka.maybe_timeout(cx), Err(KeepAliveTimedOut))
+                    && matches!(ka.maybe_timeout(cx, &locked), Err(KeepAliveTimedOut))
                 {
                     self.keep_alive = None;
                     locked.is_keep_alive_timed_out = true;
@@ -491,11 +491,26 @@ impl KeepAlive {
         }
     }
 
-    fn maybe_timeout(&mut self, cx: &mut task::Context<'_>) -> Result<(), KeepAliveTimedOut> {
+    fn maybe_timeout(
+        &mut self,
+        cx: &mut task::Context<'_>,
+        shared: &Shared,
+    ) -> Result<(), KeepAliveTimedOut> {
         match self.state {
             KeepAliveState::PingSent => {
                 if Pin::new(&mut self.sleep).poll(cx).is_pending() {
                     return Ok(());
+                }
+                // PING 发出后若持续收到对端入站帧（例如非对称上行拥塞但下行正常传输），
+                // 说明连接仍存活，按最近一次收到帧的时间顺延超时期限，避免误杀活跃下载流。
+                if let Some(last_read_at) = shared.last_read_at {
+                    let deadline = last_read_at + self.timeout;
+                    if Instant::now() < deadline {
+                        self.sleep.as_mut().reset(deadline);
+                        if Pin::new(&mut self.sleep).poll(cx).is_pending() {
+                            return Ok(());
+                        }
+                    }
                 }
                 trace!("keep-alive timeout ({:?}) reached", self.timeout);
                 Err(KeepAliveTimedOut)
