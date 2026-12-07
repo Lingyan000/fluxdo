@@ -18,13 +18,34 @@ class TimeUtils {
   /// `initialize()` 执行前返回 "UTC"。
   static String get localTimezone => _localTimezone;
 
+  static void _ensureTzInitialized() {
+    if (_tzInitialized) return;
+    tzdata.initializeTimeZones();
+    _tzInitialized = true;
+  }
+
+  /// 校验字符串是否为有效的 IANA 时区名（如 "Asia/Shanghai"、"UTC"）。
+  ///
+  /// 未提前调用 [initialize] 时自动懒加载时区库，避免单测或冷启动早期误判。
+  static bool isValidTimezone(String timezone) {
+    final trimmed = timezone.trim();
+    if (trimmed.isEmpty || RegExp(r'[\s"\r\n\[\]]').hasMatch(trimmed)) {
+      return false;
+    }
+    _ensureTzInitialized();
+    try {
+      tz.getLocation(trimmed);
+      return true;
+    } catch (_) {
+      return false;
+    }
+  }
+
   /// 初始化时区数据库和本地时区
   ///
   /// 在 main() 中尽早调用。失败时回退到 UTC，不抛异常。
   static Future<void> initialize() async {
-    if (_tzInitialized) return;
-    tzdata.initializeTimeZones();
-    _tzInitialized = true;
+    _ensureTzInitialized();
     try {
       final info = await FlutterTimezone.getLocalTimezone();
       final name = info.identifier;
@@ -103,6 +124,7 @@ class TimeUtils {
         if (tp.length > 2) second = int.tryParse(tp[2]) ?? 0;
       }
 
+      _ensureTzInitialized();
       tz.Location location;
       try {
         location = tz.getLocation(
@@ -124,6 +146,7 @@ class TimeUtils {
   /// 用于多时区预览（如 tooltip 里显示东京、纽约对应时间）。
   static DateTime? convertToZone(DateTime? time, String ianaZone) {
     if (time == null) return null;
+    _ensureTzInitialized();
     try {
       final loc = tz.getLocation(ianaZone);
       final tzDt = tz.TZDateTime.from(time, loc);
@@ -153,6 +176,7 @@ class TimeUtils {
     if (a.isEmpty || b.isEmpty) return false;
     if (a == b) return true;
     if (a.contains(b) || b.contains(a)) return true;
+    _ensureTzInitialized();
     try {
       final locA = tz.getLocation(a);
       final locB = tz.getLocation(b);

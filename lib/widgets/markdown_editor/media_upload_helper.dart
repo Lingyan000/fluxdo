@@ -328,6 +328,19 @@ Future<String?> compressMediaWithDialog(
   return null;
 }
 
+@visibleForTesting
+Widget buildCompressProgressDialogForTest({
+  required MediaTranscoder transcoder,
+  required MediaCompressionCancellation cancellation,
+  required ValueNotifier<String> status,
+  required Future<CompressResult> resultFuture,
+}) => _CompressProgressDialog(
+  transcoder: transcoder,
+  cancellation: cancellation,
+  status: status,
+  resultFuture: resultFuture,
+);
+
 class _CompressProgressDialog extends StatefulWidget {
   const _CompressProgressDialog({
     required this.transcoder,
@@ -349,6 +362,7 @@ class _CompressProgressDialog extends StatefulWidget {
 class _CompressProgressDialogState extends State<_CompressProgressDialog> {
   Timer? _timer;
   double _progress = 0;
+  bool _completed = false;
 
   @override
   void initState() {
@@ -362,6 +376,7 @@ class _CompressProgressDialogState extends State<_CompressProgressDialog> {
       }
     });
     widget.resultFuture.then((r) {
+      _completed = true;
       if (mounted) Navigator.of(context).pop(r);
     });
   }
@@ -370,6 +385,9 @@ class _CompressProgressDialogState extends State<_CompressProgressDialog> {
   void dispose() {
     _timer?.cancel();
     widget.cancellation.cancel();
+    if (!_completed) {
+      unawaited(widget.transcoder.cancel().catchError((_) {}));
+    }
     super.dispose();
   }
 

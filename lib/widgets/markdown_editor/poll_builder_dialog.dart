@@ -327,11 +327,22 @@ class _PollBuilderDialogState extends State<_PollBuilderDialog> {
 
   Future<void> _pickClose() async {
     final now = DateTime.now();
+    final firstDate = DateTime(now.year, now.month, now.day);
+    final lastDate = DateTime(now.year + 10, 12, 31);
+    final rawInitial = _close ?? firstDate.add(const Duration(days: 1));
+    final initialDay = DateTime(
+      rawInitial.year,
+      rawInitial.month,
+      rawInitial.day,
+    );
+    final initialDate = initialDay.isBefore(firstDate)
+        ? firstDate
+        : (initialDay.isAfter(lastDate) ? lastDate : initialDay);
     final date = await showDatePicker(
       context: context,
-      initialDate: _close ?? now.add(const Duration(days: 1)),
-      firstDate: now,
-      lastDate: DateTime(now.year + 10),
+      initialDate: initialDate,
+      firstDate: firstDate,
+      lastDate: lastDate,
     );
     if (date == null || !mounted) return;
     final time = await showTimePicker(

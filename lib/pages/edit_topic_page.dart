@@ -316,10 +316,22 @@ class _EditTopicPageState extends ConsumerState<EditTopicPage> {
         : ComposerViewMode.source;
   }
 
+  bool get _hasPendingUploads =>
+      (_editorKey.currentState?.hasPendingUploads ?? false) ||
+      (_richKey.currentState?.hasPendingUploads ?? false);
+
   void _setViewMode(ComposerViewMode next) {
     if (next == _viewMode) return;
     if (next == ComposerViewMode.preview) {
       _togglePreview();
+      return;
+    }
+    final currentEditorMode =
+        (ref.read(preferencesProvider).useRichComposer && !_richFallback)
+        ? ComposerViewMode.rich
+        : ComposerViewMode.source;
+    if (next != currentEditorMode && _hasPendingUploads) {
+      ToastService.showInfo(context.l10n.editorUploads_pendingSwitchMode);
       return;
     }
     final hadFocus = _contentFocusNode.hasFocus;
@@ -391,8 +403,7 @@ class _EditTopicPageState extends ConsumerState<EditTopicPage> {
   }
 
   Future<void> _submitChecked() async {
-    if ((_editorKey.currentState?.hasPendingUploads ?? false) ||
-        (_richKey.currentState?.hasPendingUploads ?? false)) {
+    if (_hasPendingUploads) {
       ScaffoldMessenger.of(context).showSnackBar(
         SnackBar(content: Text(UploadTaskLabels.of(context).pendingSubmit)),
       );
@@ -402,7 +413,7 @@ class _EditTopicPageState extends ConsumerState<EditTopicPage> {
     // 富文本模式:镜像 debounce 窗口内提交也不丢内容,先强制序列化
     if (!_flushRichContent()) return;
     final approved = ComposerSubmissionSnapshot(_submissionValues());
-    if (!_formKey.currentState!.validate()) {
+    if (_formKey.currentState?.validate() != true) {
       // 预览模式下验证错误不可见，切回编辑模式并提示
       if (_showPreview) {
         _togglePreview();
@@ -425,6 +436,7 @@ class _EditTopicPageState extends ConsumerState<EditTopicPage> {
             isPrivateMessage: _isPrivateMessage,
             isPmWithNonHumanUser: widget.topicDetail.pmWithNonHumanUser,
           );
+      if (!mounted || _closePending || _allowClose) return;
       final contentText = _contentController.text.trim();
       if (contentText.isEmpty) {
         if (_showPreview) _togglePreview();
@@ -1067,17 +1079,22 @@ class _EditTopicPageState extends ConsumerState<EditTopicPage> {
                         else
                           MarkdownBody(
                             data: _contentController.text,
-                            onImageScaleChanged: (image, scale) {
-                              final next = applyImageScaleToRaw(
-                                _contentController.text,
-                                image,
-                                scale,
-                              );
-                              if (next != null) {
-                                _contentController.text = next;
-                                setState(() {});
-                              }
-                            },
+                            // 富文本通过图片菜单修改尺寸；直接改 raw 会使语义镜像失效。
+                            onImageScaleChanged:
+                                ref.read(preferencesProvider).useRichComposer &&
+                                    !_richFallback
+                                ? null
+                                : (image, scale) {
+                                    final next = applyImageScaleToRaw(
+                                      _contentController.text,
+                                      image,
+                                      scale,
+                                    );
+                                    if (next != null) {
+                                      _contentController.text = next;
+                                      setState(() {});
+                                    }
+                                  },
                           ),
                       ],
                     ),

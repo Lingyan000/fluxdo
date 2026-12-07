@@ -2,6 +2,8 @@
   "@@locale": "en",
   "editorUploads_title": "Uploads",
   "editorUploads_pendingSubmit": "Some uploads are pending or failed. Wait, retry or remove them before posting.",
+  "editorUploads_pendingSwitchMode": "Please wait for uploads to finish before switching modes",
+  "editorUploads_selectionConflict": "Selection contains pending uploads; clear selection or wait for them to finish",
   "editorUploads_queued": "Queued",
   "editorUploads_preparing": "Preparing",
   "editorUploads_uploading": "Uploading",

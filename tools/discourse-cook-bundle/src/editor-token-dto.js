@@ -40,6 +40,7 @@ export function serializeEditorTokens(tokens) {
       map: token.map == null ? null : jsonValue(token.map),
       block: token.block,
       hidden: token.hidden,
+      ...(token.leading_space === true ? { leading_space: true } : {}),
     }));
   }
   return { version: 1, tokens: enter(tokens, () => tokens.map(tokenDto)) };

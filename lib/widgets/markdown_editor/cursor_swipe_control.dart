@@ -56,13 +56,30 @@ class CursorSwipeControl extends StatefulWidget {
 
 /// 按下即宣称胜出的 pan:滑钮区域内手势独占,外层同向识别器
 /// (页面左滑预览/返回手势)按不进竞技场。
+///
+/// 由于已在按下瞬间进入 accepted 态，系统发来 [PointerCancelEvent] 时
+/// 父类会派发 [onEnd] 而非 [onCancel]；通过 [endedByCancel] 区分取消态，
+/// 避免手势被系统打断时误判成单击弹菜单或切换选择模式。
 class _EagerPanGestureRecognizer extends PanGestureRecognizer {
   _EagerPanGestureRecognizer({super.debugOwner});
 
+  bool endedByCancel = false;
+
   @override
   void addAllowedPointer(PointerDownEvent event) {
+    endedByCancel = false;
     super.addAllowedPointer(event);
     resolve(GestureDisposition.accepted);
+  }
+
+  @override
+  void handleEvent(PointerEvent event) {
+    if (event is PointerDownEvent || event is PointerUpEvent) {
+      endedByCancel = false;
+    } else if (event is PointerCancelEvent) {
+      endedByCancel = true;
+    }
+    super.handleEvent(event);
   }
 }
 
@@ -158,8 +175,12 @@ class _CursorSwipeControlState extends State<CursorSwipeControl> {
   }
 
   void _removeHint() {
-    _hint?.remove();
+    final hint = _hint;
     _hint = null;
+    if (hint != null) {
+      hint.remove();
+      hint.dispose();
+    }
   }
 
   void _consume(String key, int left) {
@@ -216,8 +237,8 @@ class _CursorSwipeControlState extends State<CursorSwipeControl> {
     }
   }
 
-  void _onDragEnd() {
-    if (!_moved) {
+  void _onDragEnd({required bool cancelled}) {
+    if (!cancelled && !_moved) {
       if (widget.onMoveVertical != null) {
         _removeHint();
         _showCursorMenu();
@@ -242,7 +263,7 @@ class _CursorSwipeControlState extends State<CursorSwipeControl> {
       _pointerLive = false;
       widget.onPointerEnd?.call();
     }
-    if (mounted) setState(() => _dragging = false);
+    if (mounted && _dragging) setState(() => _dragging = false);
   }
 
   Future<void> _showCursorMenu() async {
@@ -311,10 +332,11 @@ class _CursorSwipeControlState extends State<CursorSwipeControl> {
               () => _EagerPanGestureRecognizer(debugOwner: this),
               (r) {
                 r
+                  ..gestureSettings = MediaQuery.maybeGestureSettingsOf(context)
                   ..onDown = ((_) => _onDown())
                   ..onUpdate = _onDragUpdate
-                  ..onEnd = ((_) => _onDragEnd())
-                  ..onCancel = _onDragEnd;
+                  ..onEnd = ((_) => _onDragEnd(cancelled: r.endedByCancel))
+                  ..onCancel = (() => _onDragEnd(cancelled: true));
               },
             ),
       },

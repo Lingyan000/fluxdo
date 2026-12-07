@@ -2,6 +2,8 @@
   "@@locale": "zh",
   "editorUploads_title": "上传任务",
   "editorUploads_pendingSubmit": "仍有附件正在上传或上传失败，请等待完成、重试或移除后再发布",
+  "editorUploads_pendingSwitchMode": "请等待当前上传完成后再切换模式",
+  "editorUploads_selectionConflict": "当前选区包含正在上传的内容，请先取消选中或等待上传完成",
   "editorUploads_queued": "等待上传",
   "editorUploads_preparing": "正在准备",
   "editorUploads_uploading": "正在上传",

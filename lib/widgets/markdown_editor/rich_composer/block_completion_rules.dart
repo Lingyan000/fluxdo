@@ -48,8 +48,8 @@ final _mathRe = RegExp(r'^\$\$$');
 /// 都出 `<hr>`)。
 final _hrRe = RegExp(r'^(-{3,}|\*{3,}|_{3,})$');
 
-/// `| 列 | 列 |` 表头行(至少两列 —— 一根竖线的普通句子不该变表格)。
-final _tableRe = RegExp(r'^\|[^|]*\|[^|]*\|\s*$');
+/// `| 列 | 列 |` 表头行(至少两列 —— 一根竖线的普通句子不该变表格；支持 >= 2 列与空表头)。
+final _tableRe = RegExp(r'^\|(?:[^|]*\|){2,}\s*$');
 
 /// 闭合标签独占一行。
 final _closingRe = RegExp(r'^</([a-zA-Z][\w-]*)>$');
@@ -81,7 +81,8 @@ bool hasCompleteInlineHtml(String text) {
     final tag = m.group(1)!.toLowerCase();
     if (htmlVoidTags.contains(tag)) return true;
     if (!htmlInlineTags.contains(tag)) continue;
-    if (text.contains('</$tag>', m.end)) return true;
+    final closeRe = RegExp('</$tag>', caseSensitive: false);
+    if (closeRe.hasMatch(text.substring(m.end))) return true;
   }
   return false;
 }
@@ -135,7 +136,8 @@ bool hasCompleteInlineBbcode(String text) {
   for (final m in _bbOpenRe.allMatches(text)) {
     final tag = m.group(1)!.toLowerCase();
     if (!bbcodeInlineTags.contains(tag)) continue;
-    if (text.contains('[/$tag]', m.end)) return true;
+    final closeRe = RegExp('\\[/$tag\\]', caseSensitive: false);
+    if (closeRe.hasMatch(text.substring(m.end))) return true;
   }
   return false;
 }
@@ -146,13 +148,19 @@ String? _singleLineBlockBbcode(String text) {
   if (m == null) return null;
   final tag = m.group(1)!.toLowerCase();
   if (!bbcodeBlockTags.contains(tag)) return null;
-  return text.endsWith('[/$tag]') ? tag : null;
+  final closeSuffix = '[/$tag]';
+  if (text.length < m.end + closeSuffix.length) return null;
+  return text.substring(text.length - closeSuffix.length).toLowerCase() ==
+          closeSuffix
+      ? tag
+      : null;
 }
 
 /// 判定 [index] 块处按下回车能否收尾。
 ///
-/// [blockTexts] 是全文档各块的文本;**岛块传 null**(结构不透明,HTML
-/// 回溯不跨岛聚合)。返回 null = 不命中,调用方按普通分段处理。
+/// [blockTexts] 是全文档各块的文本;**岛块或跨容器边界传 null**(结构不透明,
+/// HTML/BBCode 回溯遇 null 立即停止,不跨岛或跨容器聚合)。
+/// 返回 null = 不命中,调用方按普通分段处理。
 ///
 /// 前置条件(光标在行尾、无浮层等)由调用方保证。
 BlockCompletion? detectBlockCompletion(List<String?> blockTexts, int index) {
@@ -183,8 +191,8 @@ BlockCompletion? detectBlockCompletion(List<String?> blockTexts, int index) {
     );
   }
   if (_tableRe.hasMatch(text)) {
-    // 表头 → 补分隔行 + 一行空数据(列数取表头)
-    final cols = text.split('|').where((c) => c.trim().isNotEmpty).length;
+    // 表头 → 补分隔行 + 一行空数据(按管道分隔符准确算列数，支持空表头与 >= 2 列)
+    final cols = '|'.allMatches(text).length - 1;
     final sep = '|${List.filled(cols, '---').join('|')}|';
     final body = '|${List.filled(cols, '  ').join('|')}|';
     return BlockCompletion(
@@ -194,46 +202,64 @@ BlockCompletion? detectBlockCompletion(List<String?> blockTexts, int index) {
     );
   }
 
-  // ---- 成对块级 HTML:向前回溯找未闭合的开标签 ----
+  // ---- 成对块级 HTML:嵌套计数栈向前回溯找未闭合的开标签 ----
   final closing = _closingRe.firstMatch(text);
   if (closing != null) {
     final tag = closing.group(1)!.toLowerCase();
     if (htmlBlockTags.contains(tag)) {
       final openRe = RegExp('^<$tag' r'(\s[^>]*)?>$', caseSensitive: false);
+      final closeRe = RegExp('^<\\/$tag>\$', caseSensitive: false);
+      var depth = 0;
       // 上限 64 块:防超长文档里一个孤立 </div> 全文回溯
       for (var j = index - 1; j >= 0 && index - j <= 64; j--) {
         final t = blockTexts[j];
-        if (t == null) break; // 夹了岛 → 不跨岛聚合
-        if (openRe.hasMatch(t.trim())) {
-          return BlockCompletion(
-            from: j,
-            to: index,
-            markdown: [for (var k = j; k <= index; k++) blockTexts[k]!]
-                .join('\n'),
-          );
+        if (t == null) break; // 岛或跨容器边界 → 停止回溯
+        final trimmed = t.trim();
+        if (closeRe.hasMatch(trimmed)) {
+          depth++;
+        } else if (openRe.hasMatch(trimmed)) {
+          if (depth == 0) {
+            return BlockCompletion(
+              from: j,
+              to: index,
+              markdown: [for (var k = j; k <= index; k++) blockTexts[k]!]
+                  .join('\n'),
+            );
+          }
+          depth--;
         }
       }
     }
   }
 
-  // ---- 成对块级 BBCode:`[quote]` … `[/quote]` 跨块回溯 ----
+  // ---- 成对块级 BBCode:`[quote]` … `[/quote]` 嵌套计数栈跨块回溯 ----
   final bbClosing = _bbClosingRe.firstMatch(text);
   if (bbClosing != null) {
     final tag = bbClosing.group(1)!.toLowerCase();
     if (bbcodeBlockTags.contains(tag)) {
+      var depth = 0;
       for (var j = index - 1; j >= 0 && index - j <= 64; j--) {
         final t = blockTexts[j];
-        if (t == null) break; // 夹了岛 → 不跨岛聚合
-        final om = _bbOpenRe.matchAsPrefix(t.trim());
+        if (t == null) break; // 岛或跨容器边界 → 停止回溯
+        final trimmed = t.trim();
+        final cm = _bbClosingRe.firstMatch(trimmed);
+        if (cm != null && cm.group(1)!.toLowerCase() == tag) {
+          depth++;
+          continue;
+        }
+        final om = _bbOpenRe.matchAsPrefix(trimmed);
         if (om != null &&
             om.group(1)!.toLowerCase() == tag &&
-            om.end == t.trim().length) {
-          return BlockCompletion(
-            from: j,
-            to: index,
-            markdown: [for (var k = j; k <= index; k++) blockTexts[k]!]
-                .join('\n'),
-          );
+            om.end == trimmed.length) {
+          if (depth == 0) {
+            return BlockCompletion(
+              from: j,
+              to: index,
+              markdown: [for (var k = j; k <= index; k++) blockTexts[k]!]
+                  .join('\n'),
+            );
+          }
+          depth--;
         }
       }
     }

@@ -1,11 +1,13 @@
+import 'dart:async';
+import 'dart:io';
+
 import 'package:flutter/foundation.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter/widgets.dart';
 
-import 'dart:io';
-
 import '../../l10n/s.dart';
 import '../../models/shortcut_binding.dart';
+import '../../services/toast_service.dart';
 import 'markdown_toolbar.dart';
 
 /// 撰写(composer)快捷键事实源 —— 键位对齐 Discourse composer toolbar
@@ -69,6 +71,75 @@ List<SingleActivator> composerSubmitActivators() => [
   _primary(LogicalKeyboardKey.numpadEnter),
 ];
 
+/// 清除选区覆盖各行行首的 ATX 标题前缀（`# `..`###### `），保持选区方向并平移偏移。
+void clearHeadingPrefixInController(TextEditingController controller) {
+  final value = controller.value;
+  final text = value.text;
+  final sel = value.selection;
+  final base = (sel.isValid ? sel.baseOffset : text.length).clamp(0, text.length);
+  final extent = (sel.isValid ? sel.extentOffset : text.length).clamp(0, text.length);
+  final lo = base <= extent ? base : extent;
+  final hi = base <= extent ? extent : base;
+
+  final firstLineStart = lo == 0 ? 0 : text.lastIndexOf('\n', lo - 1) + 1;
+  final endProbe = hi > lo && hi > 0 && text[hi - 1] == '\n' ? hi - 1 : hi;
+  final lastNl = text.indexOf('\n', endProbe);
+  final lastLineEnd = lastNl < 0 ? text.length : lastNl;
+
+  final segment = text.substring(firstLineStart, lastLineEnd);
+  final lines = segment.split('\n');
+  final headingRe = RegExp(r'^#{1,6}(?:[ \t]+|$)');
+
+  final buf = StringBuffer();
+  var nextBase = base;
+  var nextExtent = extent;
+  var offset = firstLineStart;
+  var changed = false;
+
+  for (var i = 0; i < lines.length; i++) {
+    final line = lines[i];
+    final m = headingRe.firstMatch(line);
+    if (m != null) {
+      final cutLen = m.end;
+      if (cutLen > 0) {
+        changed = true;
+        final cutEnd = offset + cutLen;
+        if (base > offset) {
+          nextBase -= base >= cutEnd ? cutLen : (base - offset);
+        }
+        if (extent > offset) {
+          nextExtent -= extent >= cutEnd ? cutLen : (extent - offset);
+        }
+        buf.write(line.substring(cutLen));
+      } else {
+        buf.write(line);
+      }
+    } else {
+      buf.write(line);
+    }
+    if (i < lines.length - 1) buf.write('\n');
+    offset += line.length + 1;
+  }
+
+  if (!changed) return;
+  final nextText =
+      text.substring(0, firstLineStart) + buf.toString() + text.substring(lastLineEnd);
+  controller.value = TextEditingValue(
+    text: nextText,
+    selection: TextSelection(
+      baseOffset: nextBase.clamp(0, nextText.length),
+      extentOffset: nextExtent.clamp(0, nextText.length),
+    ),
+  );
+}
+
+Future<void> _pastePlainTextInSource(MarkdownToolbarState toolbar) async {
+  final data = await Clipboard.getData(Clipboard.kTextPlain);
+  final text = data?.text;
+  if (!toolbar.mounted || text == null || text.isEmpty) return;
+  toolbar.insertText(text);
+}
+
 /// 全部撰写格式化快捷键(顺序即帮助浮层「撰写」分区展示顺序)
 List<ComposerShortcutSpec> buildComposerShortcutSpecs() {
   return [
@@ -93,6 +164,12 @@ List<ComposerShortcutSpec> buildComposerShortcutSpecs() {
       ),
     ),
     ComposerShortcutSpec(
+      toolId: 'underline',
+      label: (s) => s.editor_shortcutUnderline,
+      activator: _primary(LogicalKeyboardKey.keyU),
+      sourceAction: (t) => t.wrapSelection('[u]', '[/u]'),
+    ),
+    ComposerShortcutSpec(
       toolId: 'inlineCode',
       label: (s) => s.toolPanel_inlineCode,
       activator: _primary(LogicalKeyboardKey.keyE),
@@ -111,6 +188,12 @@ List<ComposerShortcutSpec> buildComposerShortcutSpecs() {
       sourceAction: (t) => t.insertLink(t.context),
     ),
     ComposerShortcutSpec(
+      toolId: 'horizontalRule',
+      label: (s) => s.editor_shortcutHorizontalRule,
+      activator: _primary(LogicalKeyboardKey.minus, shift: true),
+      sourceAction: (t) => t.insertBlockSnippet('---'),
+    ),
+    ComposerShortcutSpec(
       toolId: 'numberedList',
       label: (s) => s.toolPanel_numberedList,
       activator: _primary(LogicalKeyboardKey.digit7, shift: true),
@@ -127,6 +210,12 @@ List<ComposerShortcutSpec> buildComposerShortcutSpecs() {
       label: (s) => s.toolPanel_quote,
       activator: _primary(LogicalKeyboardKey.digit9, shift: true),
       sourceAction: (t) => t.insertQuote(),
+    ),
+    ComposerShortcutSpec(
+      toolId: 'paragraph',
+      label: (s) => s.editor_shortcutClearHeading,
+      activator: _primary(LogicalKeyboardKey.digit0, alt: true),
+      sourceAction: (t) => clearHeadingPrefixInController(t.widget.controller),
     ),
     for (final (level, key) in const [
       (1, LogicalKeyboardKey.digit1),
@@ -149,6 +238,25 @@ List<ComposerShortcutSpec> buildComposerShortcutSpecs() {
         activator: _primary(key, alt: true),
         sourceAction: (t) => t.applyLinePrefix('${'#' * level} '),
       ),
+    ComposerShortcutSpec(
+      toolId: 'pastePlainText',
+      label: (s) => s.editor_shortcutPastePlainText,
+      activator: _primary(LogicalKeyboardKey.keyV, shift: true),
+      sourceAction: (t) => unawaited(_pastePlainTextInSource(t)),
+    ),
+    ComposerShortcutSpec(
+      toolId: 'switchEditorMode',
+      label: (s) => s.editor_shortcutSwitchMode,
+      // 对齐 Discourse toggle-switch：跨平台统一 Ctrl+M，避免占用 macOS Cmd+M 最小化
+      activator: const SingleActivator(LogicalKeyboardKey.keyM, control: true),
+      sourceAction: (t) {
+        if (t.hasPendingUploads) {
+          ToastService.showError(t.context.l10n.editorUploads_pendingSwitchMode);
+          return;
+        }
+        t.widget.onSwitchToRich?.call();
+      },
+    ),
   ];
 }
 

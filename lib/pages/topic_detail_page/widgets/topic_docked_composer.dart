@@ -5,6 +5,7 @@ import 'package:app_icons/app_icons.dart';
 import '../../../l10n/s.dart';
 import '../../../models/pending_post.dart';
 import '../../../models/topic.dart';
+import '../../../services/toast_service.dart';
 import '../../../widgets/post/reply_sheet.dart';
 import '../controllers/topic_reply_session.dart';
 
@@ -63,6 +64,10 @@ class TopicDockedComposerController extends ChangeNotifier {
       // 引用不切换回复对象：取出正文追加引用后重建
       if (handle == null) return;
       final content = await handle.detachContent(deleteDraft: false);
+      if (content == null || !_open || !identical(_handle, handle)) {
+        if (_open) notifyListeners();
+        return;
+      }
       final value = TopicReplySession.withQuoteInserted(
         TextEditingValue(
           text: content,
@@ -79,16 +84,27 @@ class TopicDockedComposerController extends ChangeNotifier {
       notifyListeners();
       return;
     }
+    if (handle != null && handle.hasPendingUploads) {
+      ToastService.showInfo(S.current.editorUploads_pendingSwitchMode);
+      notifyListeners();
+      return;
+    }
     if (handle != null && handle.hasContent) {
       final choice = await confirmSwitch(_target, target);
-      if (choice == null) return;
+      if (choice == null || !_open || !identical(_handle, handle)) return;
       switch (choice) {
         case ReplyTargetSwitch.keepContent:
           // 正文整体迁到新对象，旧对象草稿作废
           final content = await handle.detachContent(deleteDraft: true);
+          if (content == null || !_open || !identical(_handle, handle)) return;
           _target = target;
           _rebuild(initialContent: content, complete: true);
         case ReplyTargetSwitch.saveAndStartNew:
+          if (handle.hasPendingUploads) {
+            ToastService.showInfo(S.current.editorUploads_pendingSwitchMode);
+            notifyListeners();
+            return;
+          }
           // 旧编辑器卸载时自动存草稿；新对象加载自己的草稿
           _target = target;
           _rebuild(initialContent: null, complete: false);

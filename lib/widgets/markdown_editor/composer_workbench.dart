@@ -534,6 +534,7 @@ class _ComposerWorkbenchState extends State<ComposerWorkbench>
           );
     return TextFieldTapRegion(
       child: TapRegion(
+        groupId: widget.toolsAnchor,
         onTapOutside: _presenting ? (_) => widget.toolsAnchor?.dismiss() : null,
         child: Listener(
           onPointerCancel: (_) => _cancelDrag(),

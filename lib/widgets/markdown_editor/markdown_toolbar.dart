@@ -155,8 +155,25 @@ class MarkdownToolbarState extends State<MarkdownToolbar> {
   late MarkdownInsertionAnchors _uploadAnchors;
   final _uploads = UploadTaskController();
 
+  @visibleForTesting
+  UploadTaskController get debugUploads => _uploads;
+
+  @visibleForTesting
+  MarkdownInsertionAnchors get debugUploadAnchors => _uploadAnchors;
+
   /// 失败待处理的任务也阻止发布；媒体旧流程仍计入保护。
   bool get hasPendingUploads => _uploads.hasPending || _uploadingCount > 0;
+
+  /// 源码模式切换为富文本（带未完成上传拦截）。
+  void switchToRichMode() => _handleSwitchToRich();
+
+  void _handleSwitchToRich() {
+    if (hasPendingUploads) {
+      ToastService.showError(context.l10n.editorUploads_pendingSwitchMode);
+      return;
+    }
+    widget.onSwitchToRich?.call();
+  }
 
   bool get isInsertingUpload => _uploadAnchors.isInserting;
 
@@ -396,13 +413,37 @@ class MarkdownToolbarState extends State<MarkdownToolbar> {
     );
   }
 
-  /// 在行首添加前缀（用于标题、列表等）
+  /// 枚举选区覆盖的所有行区间 `(lineStart, lineEnd)`。
+  List<(int, int)> _selectedLineRanges(String text, TextSelection selection) {
+    final selStart = selection.start.clamp(0, text.length);
+    final selEnd = selection.end.clamp(0, text.length);
+    var firstLineStart = selStart;
+    while (firstLineStart > 0 && text[firstLineStart - 1] != '\n') {
+      firstLineStart--;
+    }
+    // 非折叠选区恰好落在某行首（前一个字符是 \n）时，不把下一行卷入操作。
+    final effectiveEnd =
+        !selection.isCollapsed && selEnd > selStart && text[selEnd - 1] == '\n'
+        ? selEnd - 1
+        : selEnd;
+    final ranges = <(int, int)>[];
+    var cursor = firstLineStart;
+    while (true) {
+      final nl = text.indexOf('\n', cursor);
+      final lineEnd = nl == -1 ? text.length : nl;
+      ranges.add((cursor, lineEnd));
+      if (nl == -1 || lineEnd >= effectiveEnd) break;
+      cursor = nl + 1;
+    }
+    return ranges;
+  }
+
+  /// 在行首添加或取消前缀（支持单行/多行及正/反向选区，保留选区方向）。
   void applyLinePrefix(String prefix) {
     final selection = widget.controller.selection;
     final text = widget.controller.text;
 
     if (!selection.isValid) {
-      // 没有选中，在文本末尾添加
       final newText = text.isEmpty ? prefix : '$text\n$prefix';
       widget.controller.value = TextEditingValue(
         text: newText,
@@ -411,41 +452,141 @@ class MarkdownToolbarState extends State<MarkdownToolbar> {
       return;
     }
 
-    // 找到选中区域所在行的开始位置
-    int lineStart = selection.start;
-    while (lineStart > 0 && text[lineStart - 1] != '\n') {
-      lineStart--;
+    final lines = _selectedLineRanges(text, selection);
+    final allHavePrefix = lines.every(
+      (r) => text.substring(r.$1, r.$2).startsWith(prefix),
+    );
+
+    final edits = <(int start, int removeLen, int addLen)>[];
+    final buffer = StringBuffer();
+    var pos = 0;
+    for (final (lineStart, lineEnd) in lines) {
+      if (lineStart > pos) {
+        buffer.write(text.substring(pos, lineStart));
+      }
+      final line = text.substring(lineStart, lineEnd);
+      if (allHavePrefix) {
+        buffer.write(line.substring(prefix.length));
+        edits.add((lineStart, prefix.length, 0));
+      } else if (!line.startsWith(prefix)) {
+        buffer.write(prefix);
+        buffer.write(line);
+        edits.add((lineStart, 0, prefix.length));
+      } else {
+        buffer.write(line);
+      }
+      pos = lineEnd;
+    }
+    if (pos < text.length) {
+      buffer.write(text.substring(pos));
+    }
+    final newText = buffer.toString();
+
+    int mapOffset(int offset) {
+      var mapped = offset;
+      for (final (editStart, removeLen, addLen) in edits) {
+        if (removeLen > 0) {
+          if (offset >= editStart + removeLen) {
+            mapped -= removeLen;
+          } else if (offset > editStart) {
+            mapped -= offset - editStart;
+          }
+        } else if (addLen > 0) {
+          if (offset >= editStart) {
+            mapped += addLen;
+          }
+        }
+      }
+      return mapped.clamp(0, newText.length);
     }
 
-    // 检查行首是否已有相同前缀
-    final lineEnd = text.indexOf('\n', lineStart);
-    final currentLine = lineEnd == -1
-        ? text.substring(lineStart)
-        : text.substring(lineStart, lineEnd);
+    final base = selection.baseOffset.clamp(0, text.length);
+    final extent = selection.extentOffset.clamp(0, text.length);
+    final newBase = mapOffset(base);
+    final newExtent = mapOffset(extent);
 
-    if (currentLine.startsWith(prefix)) {
-      // 已有前缀，移除它
-      final newText = text.replaceRange(
-        lineStart,
-        lineStart + prefix.length,
-        '',
-      );
-      widget.controller.value = TextEditingValue(
-        text: newText,
-        selection: TextSelection.collapsed(
-          offset: selection.start - prefix.length,
-        ),
-      );
-    } else {
-      // 添加前缀
-      final newText = text.replaceRange(lineStart, lineStart, prefix);
-      widget.controller.value = TextEditingValue(
-        text: newText,
-        selection: TextSelection.collapsed(
-          offset: selection.start + prefix.length,
-        ),
-      );
+    widget.controller.value = TextEditingValue(
+      text: newText,
+      selection: TextSelection(baseOffset: newBase, extentOffset: newExtent),
+    );
+  }
+
+  static final _headingPrefixRe = RegExp(r'^#{1,6}[ \t]+');
+
+  /// 清除当前行或选中各行的 Markdown 标题前缀（`Cmd/Ctrl+Alt+0`）。
+  void clearHeadingPrefix() {
+    final selection = widget.controller.selection;
+    final text = widget.controller.text;
+    if (!selection.isValid) return;
+
+    final lines = _selectedLineRanges(text, selection);
+    final edits = <(int start, int removeLen)>[];
+    final buffer = StringBuffer();
+    var pos = 0;
+    for (final (lineStart, lineEnd) in lines) {
+      if (lineStart > pos) {
+        buffer.write(text.substring(pos, lineStart));
+      }
+      final line = text.substring(lineStart, lineEnd);
+      final match = _headingPrefixRe.firstMatch(line);
+      if (match != null) {
+        final removeLen = match.end;
+        buffer.write(line.substring(removeLen));
+        edits.add((lineStart, removeLen));
+      } else {
+        buffer.write(line);
+      }
+      pos = lineEnd;
     }
+    if (edits.isEmpty) return;
+    if (pos < text.length) {
+      buffer.write(text.substring(pos));
+    }
+    final newText = buffer.toString();
+
+    int mapOffset(int offset) {
+      var mapped = offset;
+      for (final (editStart, removeLen) in edits) {
+        if (offset >= editStart + removeLen) {
+          mapped -= removeLen;
+        } else if (offset > editStart) {
+          mapped -= offset - editStart;
+        }
+      }
+      return mapped.clamp(0, newText.length);
+    }
+
+    final base = selection.baseOffset.clamp(0, text.length);
+    final extent = selection.extentOffset.clamp(0, text.length);
+    widget.controller.value = TextEditingValue(
+      text: newText,
+      selection: TextSelection(
+        baseOffset: mapOffset(base),
+        extentOffset: mapOffset(extent),
+      ),
+    );
+  }
+
+  /// 插入下划线标记 `[u]...[/u]`。
+  void insertUnderline() {
+    wrapSelection('[u]', '[/u]', placeholder: S.current.editor_shortcutUnderline);
+    widget.focusNode?.requestFocus();
+  }
+
+  /// 插入分隔线 `---`。
+  void insertHorizontalRule() {
+    insertBlockSnippet('---');
+    widget.focusNode?.requestFocus();
+  }
+
+  /// 纯字面文本粘贴（不触发剪贴板图片上传或 URL 自动套链）。
+  Future<void> pastePlainTextFromClipboard() async {
+    final data = await Clipboard.getData(Clipboard.kTextPlain);
+    if (!mounted) return;
+    final text = data?.text;
+    if (text == null || text.isEmpty) return;
+    insertText(text);
+    widget.focusNode?.requestFocus();
   }
 
   /// 插入代码块（带占位符并自动选中）
@@ -495,46 +636,32 @@ class MarkdownToolbarState extends State<MarkdownToolbar> {
 
   /// 插入链接（显示对话框）
   Future<void> insertLink(BuildContext context) async {
-    final selection = widget.controller.selection;
-    final text = widget.controller.text;
+    final range = _uploadAnchors.captureRange();
+    final initialText = range.start != range.end
+        ? widget.controller.text.substring(range.start, range.end)
+        : null;
 
-    // 获取选中的文本作为初始链接文本
-    String? initialText;
-    if (selection.isValid && selection.start != selection.end) {
-      initialText = selection.textInside(text);
-    }
+    try {
+      final result = await showLinkInsertDialog(
+        context,
+        initialText: initialText,
+      );
+      if (!mounted) return;
+      if (result == null) {
+        widget.focusNode?.requestFocus();
+        return;
+      }
 
-    // 显示对话框
-    final result = await showLinkInsertDialog(
-      context,
-      initialText: initialText,
-    );
+      final url = result['url']!;
+      final rawText = result['text']!.trim();
+      final linkText = rawText.isEmpty ? url : rawText;
+      final link = '[$linkText]($url)';
 
-    if (result == null) {
-      // 用户取消
+      _uploadAnchors.replaceRange(range, link);
       widget.focusNode?.requestFocus();
-      return;
+    } finally {
+      _uploadAnchors.releaseRange(range);
     }
-
-    final url = result['url']!;
-    final rawText = result['text']!.trim();
-    final linkText = rawText.isEmpty ? url : rawText;
-    final link = '[$linkText]($url)';
-
-    // 插入链接
-    final insertPos = selection.isValid ? selection.start : text.length;
-    final endPos = selection.isValid && selection.start != selection.end
-        ? selection.end
-        : insertPos;
-
-    final newText = text.replaceRange(insertPos, endPos, link);
-
-    widget.controller.value = TextEditingValue(
-      text: newText,
-      selection: TextSelection.collapsed(offset: insertPos + link.length),
-    );
-
-    widget.focusNode?.requestFocus();
   }
 
   /// 插入删除线（带占位符并自动选中）
@@ -628,37 +755,28 @@ class MarkdownToolbarState extends State<MarkdownToolbar> {
   ///
   /// 有选中文本时预填明文并在返回后**替换选区**；无选中则插入光标处。
   Future<void> insertEncryptedBlock() async {
-    final selection = widget.controller.selection;
-    final text = widget.controller.text;
+    final range = _uploadAnchors.captureRange();
+    final initialText = range.start != range.end
+        ? widget.controller.text.substring(range.start, range.end)
+        : null;
 
-    String? initialText;
-    if (selection.isValid && selection.start != selection.end) {
-      initialText = selection.textInside(text);
-    }
+    try {
+      final ciphertext = await showCryptoEncryptSheet(
+        context: context,
+        initialPlaintext: initialText,
+      );
+      if (!mounted) return;
+      if (ciphertext == null) {
+        widget.focusNode?.requestFocus();
+        return;
+      }
 
-    final ciphertext = await showCryptoEncryptSheet(
-      context: context,
-      initialPlaintext: initialText,
-    );
-
-    if (ciphertext == null) {
+      final block = '```enc\n$ciphertext\n```';
+      _uploadAnchors.replaceRange(range, block);
       widget.focusNode?.requestFocus();
-      return;
+    } finally {
+      _uploadAnchors.releaseRange(range);
     }
-
-    final block = '```enc\n$ciphertext\n```';
-    final insertPos = selection.isValid ? selection.start : text.length;
-    final endPos = selection.isValid && selection.start != selection.end
-        ? selection.end
-        : insertPos;
-
-    final newText = text.replaceRange(insertPos, endPos, block);
-    widget.controller.value = TextEditingValue(
-      text: newText,
-      selection: TextSelection.collapsed(offset: insertPos + block.length),
-    );
-
-    widget.focusNode?.requestFocus();
   }
 
   /// 插入行内代码（带占位符并自动选中）
@@ -829,13 +947,19 @@ class MarkdownToolbarState extends State<MarkdownToolbar> {
 
   /// 插入模板（显示模板选择弹窗）
   Future<void> insertTemplate(BuildContext context) async {
-    final template = await showTemplateInsertDialog(context);
-    if (template == null) {
+    final range = _uploadAnchors.captureRange();
+    try {
+      final template = await showTemplateInsertDialog(context);
+      if (!mounted) return;
+      if (template == null) {
+        widget.focusNode?.requestFocus();
+        return;
+      }
+      _uploadAnchors.replaceRange(range, template.content);
       widget.focusNode?.requestFocus();
-      return;
+    } finally {
+      _uploadAnchors.releaseRange(range);
     }
-    insertText(template.content);
-    widget.focusNode?.requestFocus();
   }
 
   /// 插入 Obsidian Callout（带占位符并自动选中）
@@ -966,7 +1090,9 @@ class MarkdownToolbarState extends State<MarkdownToolbar> {
                     onProgress: progress,
                   ),
         onCompleted: (task, result) {
-          if (!mounted) return;
+          if (!mounted || !_uploads.isDeliveryActive(task.id, task.generation)) {
+            return;
+          }
           _seedUploadCache(result);
           _uploadAnchors.insertBlock(
             anchor,
@@ -1116,7 +1242,9 @@ class MarkdownToolbarState extends State<MarkdownToolbar> {
         name: prepared.name,
         execute: prepared.execute,
         onCompleted: (task, result) {
-          if (!mounted) return;
+          if (!mounted || !_uploads.isDeliveryActive(task.id, task.generation)) {
+            return;
+          }
           _uploadAnchors.insertBlock(anchor, prepared.markdown(result));
         },
       ),
@@ -1180,15 +1308,36 @@ class MarkdownToolbarState extends State<MarkdownToolbar> {
   /// 插入投票:构建对话框 → [poll] BBCode 块级插入。同帖多投票时
   /// name 必须唯一,按现有文本统计 poll 数决定 name=pollN。
   Future<void> insertPoll(BuildContext context) async {
+    final range = _uploadAnchors.captureRange();
     final existing = RegExp(r'\[poll[\s\]]')
         .allMatches(widget.controller.text)
         .length;
-    final spec = await showPollBuilderDialog(
-      context,
-      existingPollCount: existing,
-    );
-    if (spec == null || !mounted) return;
-    insertBlockSnippet(spec.toBBCode(existingPollCount: existing));
+    try {
+      final spec = await showPollBuilderDialog(
+        context,
+        existingPollCount: existing,
+      );
+      if (spec == null || !mounted) return;
+      final currentExisting = RegExp(r'\[poll[\s\]]')
+          .allMatches(widget.controller.text)
+          .length;
+      final snippet = spec.toBBCode(
+        existingPollCount: currentExisting > existing
+            ? currentExisting
+            : existing,
+      );
+      final currentText = widget.controller.text;
+      final start = snapToUtf16Boundary(currentText, range.start);
+      final needsLeadingNewline =
+          start > 0 && currentText[start - 1] != '\n';
+      _uploadAnchors.replaceRange(
+        range,
+        '${needsLeadingNewline ? '\n' : ''}$snippet\n',
+      );
+      widget.focusNode?.requestFocus();
+    } finally {
+      _uploadAnchors.releaseRange(range);
+    }
   }
 
   /// 语音消息:录音面板 → 上传([wrap=voice] 语音条标签)→ 插入。
@@ -1421,7 +1570,7 @@ class MarkdownToolbarState extends State<MarkdownToolbar> {
         ],
         controls: [
           if (widget.onSwitchToRich != null)
-            ComposerModeButton(rich: false, onPressed: widget.onSwitchToRich),
+            ComposerModeButton(rich: false, onPressed: _handleSwitchToRich),
           if (widget.showPreviewButton)
             ComposerPreviewButton(
               previewing: widget.isPreview,
@@ -1447,7 +1596,7 @@ class MarkdownToolbarState extends State<MarkdownToolbar> {
             ],
           ),
         if (widget.onSwitchToRich != null)
-          ComposerModeButton(rich: false, onPressed: widget.onSwitchToRich),
+          ComposerModeButton(rich: false, onPressed: _handleSwitchToRich),
         if (widget.showPreviewButton)
           ComposerPreviewButton(
             previewing: widget.isPreview,

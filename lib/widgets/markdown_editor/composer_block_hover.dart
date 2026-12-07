@@ -1,3 +1,5 @@
+import 'dart:math' as math;
+
 import 'package:common_ui/common_ui.dart';
 import 'package:flutter/gestures.dart'
     show PointerDeviceKind, PointerHoverEvent;
@@ -165,7 +167,7 @@ class _ComposerBlockHoverState extends State<ComposerBlockHover> {
         old.globalRect.expandToInclude(_buttonRect!).contains(point)) {
       return;
     }
-    final hit = widget.contentActions.blockAt(point, leadingSlop: 72);
+    final hit = widget.contentActions.blockAt(point, leadingSlop: 144);
     final next = hit == null ? null : _snapshot(hit.target);
     if (next != _hover) setState(() => _hover = next);
   }
@@ -214,6 +216,20 @@ class _ComposerBlockHoverState extends State<ComposerBlockHover> {
           block is TextBlock &&
           block.content.length == 0;
       final rect = target?.globalRect.shift(-origin);
+      // 桌面端嵌套容器内的块把手对齐最外层容器左缘（即编辑区统一 gutter），
+      // 避免叠加容器缩进后盖住左侧竖条或边框。
+      double? anchorLeft = rect?.left;
+      if (widget.desktop &&
+          anchorLeft != null &&
+          block != null &&
+          block.containers.isNotEmpty) {
+        final outer = widget.contentActions.objectBounds(
+          EditorContainerTarget(block.id, block.containers.first.groupId),
+        );
+        if (outer != null) {
+          anchorLeft = math.min(anchorLeft, outer.shift(-origin).left);
+        }
+      }
       final size = widget.desktop ? 32.0 : 48.0;
       final compact =
           widget.desktop &&
@@ -228,14 +244,15 @@ class _ComposerBlockHoverState extends State<ComposerBlockHover> {
           !_dragging &&
           object != null &&
           rect != null &&
+          anchorLeft != null &&
           (widget.desktop || empty) &&
           rect.overlaps(visible) &&
-          rect.left >= width + 16 &&
+          anchorLeft >= width + 16 &&
           visible.height >= size;
       // Anchor to the block's first line; only clamp while its top is offscreen.
       final handle = show
           ? Rect.fromLTWH(
-              rect.left - width - 8,
+              anchorLeft - width - 8,
               (rect.top + 4).clamp(visible.top, visible.bottom - size),
               width,
               size,

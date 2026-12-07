@@ -5,6 +5,9 @@ import 'dart:math';
 
 import 'package:chat_bottom_container/chat_bottom_container.dart';
 import 'package:common_ui/common_ui.dart';
+import 'package:flutter/foundation.dart'
+    show defaultTargetPlatform, TargetPlatform;
+import 'package:flutter/gestures.dart' show kTouchSlop;
 import 'package:material_ui/material_ui.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter/rendering.dart';
@@ -14,8 +17,10 @@ import '../../constants/composer_tool_defaults.dart';
 import '../../providers/preferences_provider.dart';
 import '../../services/discourse_cook_service.dart';
 import '../../services/emoji_handler.dart';
+import '../../services/toast_service.dart';
 import '../../utils/emoji_shortcodes.dart';
 import '../../utils/platform_utils.dart';
+import '../keyboard_shortcut_handler.dart';
 import '../mention/mention_autocomplete.dart';
 import 'composer_shortcuts.dart';
 import 'composer_tools_panel.dart';
@@ -32,6 +37,52 @@ import 'markdown_toolbar.dart';
 import 'package:pangutext/pangutext.dart';
 
 import '../../../../../l10n/s.dart';
+
+final _sourceUrlLikeRe = RegExp(
+  r'^(?:https?://|mailto:)\S+$',
+  caseSensitive: false,
+);
+final _sourceMailtoRe = RegExp(
+  r'^mailto:[^\s@]+@[^\s@]+\.[^\s@]+$',
+  caseSensitive: false,
+);
+final _sourceUnsafeUrlCharRe = RegExp(r'[\x00-\x20]');
+
+/// 源码模式「选中文字粘贴单 URL 自动包超链接」纯函数判定。
+///
+/// 命中条件：
+/// 1. 当前存在非空单行选区；
+/// 2. 选中文本不含 `[` / `]`（排除 BBCode 与既有 Markdown 链接）且自身不是 URL；
+/// 3. 剪贴板文本去除首尾空白后为合法安全单 URL（`http`/`https` 含非空 host 或 `mailto:`）。
+///
+/// 命中返回包裹后的 `[selected](url)`，否则返回 `null`。
+String? tryWrapSelectionWithUrl(TextEditingValue value, String clipboardText) {
+  final selection = value.selection;
+  if (!selection.isValid || selection.isCollapsed) return null;
+  if (selection.start < 0 || selection.end > value.text.length) return null;
+  final selected = selection.textInside(value.text);
+  if (selected.trim().isEmpty ||
+      selected.contains('\n') ||
+      selected.contains('\r') ||
+      selected.contains('[') ||
+      selected.contains(']')) {
+    return null;
+  }
+  if (_sourceUrlLikeRe.hasMatch(selected.trim())) return null;
+
+  final url = clipboardText.trim();
+  if (url.isEmpty || _sourceUnsafeUrlCharRe.hasMatch(url)) return null;
+  if (_sourceMailtoRe.hasMatch(url)) {
+    return '[$selected]($url)';
+  }
+  final uri = Uri.tryParse(url);
+  if (uri == null) return null;
+  final scheme = uri.scheme.toLowerCase();
+  if ((scheme != 'http' && scheme != 'https') || uri.host.isEmpty) {
+    return null;
+  }
+  return '[$selected]($url)';
+}
 
 /// 编辑器面板类型
 enum EditorPanelType { none, keyboard, emoji }
@@ -177,6 +228,59 @@ class MarkdownEditorState extends ConsumerState<MarkdownEditor> {
   EmojiPopoverController? _emojiPopover;
   final _toolsAnchor = ComposerToolsAnchor();
 
+  // 正文区指针滑动与轻点区分状态（避免抽屉/表情面板展开时滑动正文误弹键盘）
+  int? _bodyPointerId;
+  Offset? _bodyPointerDownPos;
+  bool _bodyPointerMoved = false;
+  bool _bodyPointerInTextField = false;
+
+  void _onBodyPointerDown(PointerDownEvent event) {
+    if (_bodyPointerId != null) return;
+    _bodyPointerId = event.pointer;
+    _bodyPointerDownPos = event.position;
+    _bodyPointerMoved = false;
+  }
+
+  void _onBodyPointerMove(PointerMoveEvent event) {
+    if (event.pointer != _bodyPointerId || _bodyPointerDownPos == null) return;
+    if (_bodyPointerMoved) return;
+    final slop = MediaQuery.maybeGestureSettingsOf(context)?.touchSlop ?? kTouchSlop;
+    if ((event.position - _bodyPointerDownPos!).distance > slop) {
+      _bodyPointerMoved = true;
+      if (_toolsAnchor.presenting) {
+        _toolsAnchor.dismiss();
+      }
+    }
+  }
+
+  void _onBodyPointerCancel(PointerCancelEvent event) {
+    if (event.pointer != _bodyPointerId) return;
+    _bodyPointerId = null;
+    _bodyPointerDownPos = null;
+    _bodyPointerMoved = false;
+    _bodyPointerInTextField = false;
+  }
+
+  void _onBodyPointerUp(PointerUpEvent event) {
+    if (event.pointer != _bodyPointerId) return;
+    final moved = _bodyPointerMoved;
+    final inTextField = _bodyPointerInTextField;
+    _bodyPointerId = null;
+    _bodyPointerDownPos = null;
+    _bodyPointerMoved = false;
+    _bodyPointerInTextField = false;
+    if (moved || !inTextField) return;
+    if (_toolsAnchor.presenting) {
+      _toolsAnchor.collapse();
+      resumeEditing();
+    }
+    if (_readOnly) {
+      _intendedPanel = EditorPanelType.none;
+      _updateReadOnly(false);
+      _panelController.updatePanelType(ChatBottomPanelType.keyboard);
+    }
+  }
+
   @override
   void initState() {
     super.initState();
@@ -196,6 +300,41 @@ class MarkdownEditorState extends ConsumerState<MarkdownEditor> {
     DiscourseCookService().warmUp();
     _previousText = widget.controller.text;
     widget.controller.addListener(_handleTextChange);
+  }
+
+  @override
+  void didUpdateWidget(covariant MarkdownEditor oldWidget) {
+    super.didUpdateWidget(oldWidget);
+    if (!identical(oldWidget.controller, widget.controller)) {
+      oldWidget.controller.removeListener(_handleTextChange);
+      _panguTimer?.cancel();
+      _panguTimer = null;
+      _previousText = widget.controller.text;
+      widget.controller.addListener(_handleTextChange);
+    }
+    if (!identical(oldWidget.focusNode, widget.focusNode)) {
+      final oldNode = _focusNode;
+      final oldOwned = _ownsFocusNode;
+      if (widget.focusNode != null) {
+        _focusNode = widget.focusNode!;
+        _ownsFocusNode = false;
+      } else {
+        _focusNode = FocusNode();
+        _ownsFocusNode = true;
+      }
+      if (oldOwned) {
+        // 父级 didUpdateWidget 早于子级解绑旧 FocusNode，延后到帧后释放。
+        WidgetsBinding.instance.addPostFrameCallback((_) => oldNode.dispose());
+      }
+    }
+  }
+
+  void _handleSwitchToRich() {
+    if (hasPendingUploads) {
+      ToastService.showError(context.l10n.editorUploads_pendingSwitchMode);
+      return;
+    }
+    widget.onSwitchToRich?.call();
   }
 
   @override
@@ -381,7 +520,7 @@ class MarkdownEditorState extends ConsumerState<MarkdownEditor> {
           icon: const Icon(Icons.swap_horiz_rounded),
           searchText: 'rich text ${S.current.composerView_switch}',
           group: ComposerToolGroup.editing,
-          run: widget.onSwitchToRich!,
+          run: _handleSwitchToRich,
         ),
     ];
     try {
@@ -485,9 +624,19 @@ class MarkdownEditorState extends ConsumerState<MarkdownEditor> {
       return;
     }
 
-    if (selection.isValid &&
+    // 严格仅在键入单个换行符时触发智能列表续行，粘贴多行或带尾换行的列表不续行
+    final isSingleNewlineInsert =
+        selection.isValid &&
+        selection.isCollapsed &&
         selection.start > 0 &&
-        currentText[selection.start - 1] == '\n') {
+        currentText.length == _previousText.length + 1 &&
+        currentText[selection.start - 1] == '\n' &&
+        currentText.substring(0, selection.start - 1) ==
+            _previousText.substring(0, selection.start - 1) &&
+        currentText.substring(selection.start) ==
+            _previousText.substring(selection.start - 1);
+
+    if (isSingleNewlineInsert) {
       // 找到上一行的开始位置
       int prevLineStart = selection.start - 2;
       if (prevLineStart < 0) {
@@ -548,12 +697,16 @@ class MarkdownEditorState extends ConsumerState<MarkdownEditor> {
         return;
       }
 
-      // 检测有序列表：1. item
-      final orderedMatch = RegExp(r'^(\s*)(\d+)\.\s+(.*)$')
+      // 检测有序列表：1. item（限制最多 9 位整数防超长数字解析异常）
+      final orderedMatch = RegExp(r'^(\s*)(\d{1,9})\.\s+(.*)$')
           .firstMatch(prevLine);
       if (orderedMatch != null) {
         final indent = orderedMatch.group(1)!;
-        final number = int.parse(orderedMatch.group(2)!);
+        final number = int.tryParse(orderedMatch.group(2)!);
+        if (number == null) {
+          _previousText = currentText;
+          return;
+        }
         final content = orderedMatch.group(3)!;
 
         if (content.isEmpty) {
@@ -879,14 +1032,114 @@ class MarkdownEditorState extends ConsumerState<MarkdownEditor> {
     _isApplyingPangu = false;
   }
 
-  /// 自定义粘贴回调：优先粘贴图片，无图片时回退文本粘贴
+  /// 尝试将剪贴板纯文本以 paste-to-link 套用至当前非折叠选区。
+  /// 若 [fallbackPlainPaste] 为 true，未命中 URL 规则时按普通文本替换当前选区。
+  Future<bool> _pasteTextOverSelection({bool fallbackPlainPaste = false}) async {
+    final value = widget.controller.value;
+    final selection = value.selection;
+    if (!selection.isValid || selection.isCollapsed) return false;
+    final data = await Clipboard.getData(Clipboard.kTextPlain);
+    if (!mounted) return false;
+    final pasted = data?.text;
+    if (pasted == null || pasted.isEmpty) return false;
+    final current = widget.controller.value;
+    if (current != value) return false;
+    final wrapped = tryWrapSelectionWithUrl(current, pasted);
+    if (wrapped != null) {
+      final nextText = current.text.replaceRange(
+        selection.start,
+        selection.end,
+        wrapped,
+      );
+      widget.controller.value = TextEditingValue(
+        text: nextText,
+        selection: TextSelection.collapsed(
+          offset: selection.start + wrapped.length,
+        ),
+      );
+      return true;
+    }
+    if (fallbackPlainPaste) {
+      final nextText = current.text.replaceRange(
+        selection.start,
+        selection.end,
+        pasted,
+      );
+      widget.controller.value = TextEditingValue(
+        text: nextText,
+        selection: TextSelection.collapsed(
+          offset: selection.start + pasted.length,
+        ),
+      );
+      return true;
+    }
+    return false;
+  }
+
+  /// 自定义粘贴回调：优先粘贴图片，其次对非空选区尝试 paste-to-link，否则回退文本粘贴
   void _handleCustomPaste(EditableTextState editableTextState) async {
     editableTextState.hideToolbar();
 
     final handled = await _toolbarKey.currentState?.pasteImageFromClipboard();
     if (!mounted || handled == true) return;
-    // 无图片，回退到默认文本粘贴
+    if (await _pasteTextOverSelection()) return;
+    if (!mounted) return;
+    // 无图片且未触发 paste-to-link，回退到默认文本粘贴
     editableTextState.pasteText(SelectionChangedCause.toolbar);
+  }
+
+  bool get _hasLocalEscapeTarget =>
+      _toolsAnchor.presenting ||
+      (_emojiPopover?.isOpen ?? false) ||
+      _intendedPanel == EditorPanelType.emoji;
+
+  KeyEventResult _handleSourceKeyEvent(FocusNode _, KeyEvent event) {
+    if (event is! KeyDownEvent) return KeyEventResult.ignored;
+
+    // 局部 Escape：优先关闭展开的工具抽屉或表情弹层
+    if (event.logicalKey == LogicalKeyboardKey.escape && _hasLocalEscapeTarget) {
+      if (_toolsAnchor.presenting) {
+        _toolsAnchor.collapse();
+        resumeEditing();
+        return KeyEventResult.handled;
+      }
+      if (_emojiPopover?.isOpen ?? false) {
+        _emojiPopover!.hide();
+        resumeEditing();
+        return KeyEventResult.handled;
+      }
+      if (_intendedPanel == EditorPanelType.emoji) {
+        resumeEditing();
+        return KeyEventResult.handled;
+      }
+    }
+
+    // 桌面端选区粘贴：拦截 Cmd/Ctrl+V 触发源码 paste-to-link
+    final isMac = defaultTargetPlatform == TargetPlatform.macOS;
+    final hw = HardwareKeyboard.instance;
+    final primary = isMac
+        ? hw.isMetaPressed && !hw.isControlPressed
+        : hw.isControlPressed && !hw.isMetaPressed;
+    if (!_readOnly &&
+        event.logicalKey == LogicalKeyboardKey.keyV &&
+        primary &&
+        !hw.isShiftPressed &&
+        !hw.isAltPressed &&
+        widget.controller.selection.isValid &&
+        !widget.controller.selection.isCollapsed) {
+      unawaited(_handleShortcutPasteOverSelection());
+      return KeyEventResult.handled;
+    }
+    return KeyEventResult.ignored;
+  }
+
+  Future<void> _handleShortcutPasteOverSelection() async {
+    // 剪贴板为图片时交由 MarkdownToolbar 的硬件贴图链路处理，不重复触发也不动文本。
+    try {
+      if (await MarkdownToolbarState.clipboardHasImage()) return;
+    } catch (_) {}
+    if (!mounted) return;
+    await _pasteTextOverSelection(fallbackPlainPaste: true);
   }
 
   /// 自定义上下文菜单：替换粘贴按钮以支持图片粘贴
@@ -998,48 +1251,49 @@ class MarkdownEditorState extends ConsumerState<MarkdownEditor> {
       ).withoutBorder(),
     );
 
-    // 用 Listener 捕获点击：readOnly 模式下点击切回键盘
+    // 标记触点落于 TextField 内，由外层正文 Listener 按 touchSlop 统一区分轻点与滑动。
     final wrappedField = Listener(
-      onPointerUp: (_) {
-        if (_toolsAnchor.presenting) {
-          _toolsAnchor.collapse();
-          resumeEditing();
-        }
-        if (_readOnly) {
-          _intendedPanel = EditorPanelType.none;
-          _updateReadOnly(false);
-          _panelController.updatePanelType(ChatBottomPanelType.keyboard);
-        }
+      behavior: HitTestBehavior.translucent,
+      onPointerDown: (_) {
+        if (_bodyPointerId == null) _bodyPointerInTextField = true;
       },
       // 桌面端格式化快捷键(Cmd/Ctrl+B/I/E/K 等,对齐 Discourse
       // composer;事实源 composer_shortcuts.dart):焦点在 TextField
       // 内时沿焦点链先命中本层,复用工具栏既有格式化 API。
       // 这些组合键均不在 DefaultTextEditingShortcuts 内,无冲突。
-      child: _isDesktop
-          ? CallbackShortcuts(
-              bindings: {
-                for (final spec in buildComposerShortcutSpecs())
-                  spec.activator: () {
-                    final toolbar = _toolbarKey.currentState;
-                    if (toolbar != null) spec.sourceAction(toolbar);
-                  },
-              },
-              child: textField,
-            )
-          : textField,
+      child: Focus(
+        canRequestFocus: false,
+        skipTraversal: true,
+        onKeyEvent: _handleSourceKeyEvent,
+        child: _isDesktop
+            ? CallbackShortcuts(
+                bindings: {
+                  for (final spec in buildComposerShortcutSpecs())
+                    spec.activator: () {
+                      final toolbar = _toolbarKey.currentState;
+                      if (toolbar != null) spec.sourceAction(toolbar);
+                    },
+                },
+                child: textField,
+              )
+            : textField,
+      ),
     );
 
     // 如果提供了 mentionDataSource，则包裹 MentionAutocomplete
-    if (widget.mentionDataSource != null) {
-      return MentionAutocomplete(
-        controller: widget.controller,
-        focusNode: _focusNode,
-        dataSource: widget.mentionDataSource!,
-        child: wrappedField,
-      );
-    }
+    final editorField = widget.mentionDataSource != null
+        ? MentionAutocomplete(
+            controller: widget.controller,
+            focusNode: _focusNode,
+            dataSource: widget.mentionDataSource!,
+            child: wrappedField,
+          )
+        : wrappedField;
 
-    return wrappedField;
+    return LocalEscapeGuard(
+      canHandle: () => _hasLocalEscapeTarget,
+      child: editorField,
+    );
   }
 
   double get _panelHeight => resolveComposerPanelHeight(
@@ -1120,27 +1374,40 @@ class MarkdownEditorState extends ConsumerState<MarkdownEditor> {
                       ),
                     SliverFillRemaining(
                       hasScrollBody: false,
-                      child: Padding(
-                        padding: EdgeInsets.only(bottom: bottomInset),
-                        child: Column(
-                          crossAxisAlignment: CrossAxisAlignment.stretch,
-                          children: [
-                            ComposerReadingPadding(child: _buildTextEditor()),
-                            // 空白填充区:点击等价"点在正文末尾"。包
-                            // TextFieldTapRegion 防 TextField 的 onTapOutside
-                            // 先收键盘再由我们重新聚焦(闪一下)。
-                            Expanded(
-                              child: TextFieldTapRegion(
-                                child: MouseRegion(
-                                  cursor: SystemMouseCursors.text,
-                                  child: GestureDetector(
-                                    behavior: HitTestBehavior.opaque,
-                                    onTap: _onBlankAreaTap,
+                      child: TapRegion(
+                        groupId: _toolsAnchor,
+                        child: Listener(
+                          behavior: HitTestBehavior.translucent,
+                          onPointerDown: _onBodyPointerDown,
+                          onPointerMove: _onBodyPointerMove,
+                          onPointerCancel: _onBodyPointerCancel,
+                          onPointerUp: _onBodyPointerUp,
+                          child: Padding(
+                            padding: EdgeInsets.only(bottom: bottomInset),
+                            child: Column(
+                              crossAxisAlignment: CrossAxisAlignment.stretch,
+                              children: [
+                                ComposerReadingPadding(
+                                  child: _buildTextEditor(),
+                                ),
+                                // 空白填充区:点击等价"点在正文末尾"。包
+                                // TextFieldTapRegion 防 TextField 的 onTapOutside
+                                // 先收键盘再由我们重新聚焦(闪一下)；外层 TapRegion
+                                // 共享 _toolsAnchor 防止与工具抽屉 onTapOutside 同帧互殴。
+                                Expanded(
+                                  child: TextFieldTapRegion(
+                                    child: MouseRegion(
+                                      cursor: SystemMouseCursors.text,
+                                      child: GestureDetector(
+                                        behavior: HitTestBehavior.opaque,
+                                        onTap: _onBlankAreaTap,
+                                      ),
+                                    ),
                                   ),
                                 ),
-                              ),
+                              ],
                             ),
-                          ],
+                          ),
                         ),
                       ),
                     ),

@@ -2,6 +2,7 @@
 /// 可选标题 + 折叠三态(静态 / `+` 默认展开 / `-` 默认折叠)。
 library;
 
+import 'package:flutter/services.dart';
 import 'package:material_ui/material_ui.dart';
 import 'package:m3e_ui/m3e_ui.dart';
 
@@ -48,7 +49,7 @@ class CalloutSpec {
       false => '-',
       null => '',
     };
-    final t = title.trim();
+    final t = title.replaceAll(RegExp(r'[\r\n]+'), ' ').trim();
     return '[!$type]$fold${t.isEmpty ? '' : ' $t'}';
   }
 }
@@ -130,6 +131,10 @@ class _CalloutEditDialogState extends State<_CalloutEditDialog> {
               const SizedBox(height: 12),
               TextField(
                 controller: _title,
+                maxLines: 1,
+                inputFormatters: [
+                  FilteringTextInputFormatter.deny(RegExp(r'[\r\n]')),
+                ],
                 decoration: const InputDecoration(
                   labelText: '标题(可空,默认按类型名)',
                   isDense: true,
@@ -173,7 +178,11 @@ class _CalloutEditDialogState extends State<_CalloutEditDialog> {
         ),
         FilledButton(
           onPressed: () => Navigator.of(context).pop(
-            CalloutSpec(type: _type, title: _title.text, foldable: _foldable),
+            CalloutSpec(
+              type: _type,
+              title: _title.text.replaceAll(RegExp(r'[\r\n]+'), ' ').trim(),
+              foldable: _foldable,
+            ),
           ),
           child: const Text('确定'),
         ),

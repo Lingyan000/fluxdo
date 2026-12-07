@@ -9,6 +9,9 @@ import 'composer_anchored_panel.dart';
 import 'composer_chrome.dart';
 export 'composer_object_action.dart';
 
+/// 防止快速连点「更多」或右键重复触发时叠加弹出多层对象操作菜单（P1-37）。
+bool _composerObjectMenuActive = false;
+
 Future<void> showComposerObjectMenu(
   BuildContext context,
   ComposerObjectSelection selection, {
@@ -17,6 +20,8 @@ Future<void> showComposerObjectMenu(
   VoidCallback? onClosed,
   List<ComposerObjectAction> additionalActions = const [],
 }) async {
+  if (_composerObjectMenuActive) return;
+  _composerObjectMenuActive = true;
   final navigator = Navigator.of(context);
   final releaseChrome = ComposerChromeScope.maybeOf(context)?.hold();
   selection.onMenuVisibilityChanged?.call(true);
@@ -67,6 +72,7 @@ Future<void> showComposerObjectMenu(
       ),
     );
   } finally {
+    _composerObjectMenuActive = false;
     releaseChrome?.call();
     selection.onMenuVisibilityChanged?.call(false);
     onClosed?.call();

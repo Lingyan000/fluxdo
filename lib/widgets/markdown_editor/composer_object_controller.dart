@@ -1,3 +1,5 @@
+import 'dart:math' as math;
+
 import 'package:material_ui/material_ui.dart';
 import 'package:common_ui/common_ui.dart' show showInteractionDialog;
 import 'package:flutter/services.dart';
@@ -8,6 +10,7 @@ import 'composer_image_properties.dart';
 import 'composer_object_action.dart';
 import 'composer_object_adapter.dart';
 import '../../l10n/s.dart';
+import '../../services/toast_service.dart';
 import '../media_player/live_photo.dart';
 
 /// 一个选择会话服务所有块。类型适配器声明能力，通用操作只实现一次。
@@ -23,6 +26,8 @@ class ComposerObjectController extends ValueNotifier<ComposerObjectSelection?> {
     required this.editContainer,
     required this.openLink,
     required this.requestMenu,
+    this.exportObjectMarkdown,
+    this.onRemovePreview,
   }) : super(null);
 
   final BuildContext Function() context;
@@ -35,6 +40,13 @@ class ComposerObjectController extends ValueNotifier<ComposerObjectSelection?> {
   final ValueChanged<ContainerFrame> editContainer;
   final ValueChanged<String> openLink;
   final ValueChanged<EditorObjectMenuRequest> requestMenu;
+
+  /// 优先由语义会话从原始语义树精确导出对象 Markdown（P0-07）。
+  final String? Function(EditorObjectTarget target)? exportObjectMarkdown;
+
+  /// 移除预览回调（直连语义层 `demoteOneboxToLink(autolink: true)`，返回 true 表示已处理）。
+  final bool Function(String blockId, String url, String? title)?
+  onRemovePreview;
   EditorObjectSelection? _selection;
   bool _transient = false;
   bool _disposed = false;
@@ -281,12 +293,14 @@ class ComposerObjectController extends ValueNotifier<ComposerObjectSelection?> {
     if (object == null) return;
     final state = editor();
     if (state == null) return;
-    final markdown = state.exportMarkdown(fragment: object.fragment);
+    final markdown =
+        exportObjectMarkdown?.call(target) ??
+        state.exportMarkdown(fragment: object.fragment);
     if (markdown.isEmpty) return;
     Clipboard.setData(ClipboardData(text: markdown));
     if (cut) {
       dismiss();
-      deleteEditorObject(editor()!, target);
+      deleteEditorObject(state, target);
     }
   }
 
@@ -320,6 +334,7 @@ class ComposerObjectController extends ValueNotifier<ComposerObjectSelection?> {
     ),
     ComposerObjectCommand.splitGrid => ('拆分图片网格', Icons.grid_off_rounded),
     ComposerObjectCommand.openLink => ('打开', Icons.open_in_new_rounded),
+    ComposerObjectCommand.copyLink => ('复制链接', Icons.link_rounded),
     ComposerObjectCommand.removePreview => (
       '移除预览',
       Icons.close_fullscreen_rounded,
@@ -402,25 +417,60 @@ class ComposerObjectController extends ValueNotifier<ComposerObjectSelection?> {
       case ComposerObjectCommand.openLink:
         final url = composerObjectLink((object.block as IslandBlock).node);
         if (url != null) openLink(url);
-      case ComposerObjectCommand.removePreview:
+      case ComposerObjectCommand.copyLink:
         final url = composerObjectLink((object.block as IslandBlock).node);
-        if (url == null) return;
-        state.replaceIsland(target.blockId, [
-          TextBlock(
-            id: state.nextBlockId(),
-            content: EditableTextContent(
-              text: url,
-              marks: [
-                MarkSpan(
-                  start: 0,
-                  end: url.length,
-                  kind: MarkKind.link,
-                  attr: url,
+        if (url != null) {
+          Clipboard.setData(ClipboardData(text: url));
+          ToastService.showSuccess(S.current.common_copiedToClipboard);
+        }
+      case ComposerObjectCommand.removePreview:
+        final node = (object.block as IslandBlock).node;
+        final rawUrl = composerObjectLink(node);
+        if (rawUrl == null) return;
+        final normalizedUrl = _normalizePreviewLinkUrl(rawUrl);
+        final title = switch (node) {
+          OneboxNode(:final title) => title,
+          QuoteCardNode(:final titleText) => titleText,
+          LazyVideoNode(:final title) => title.isEmpty ? null : title,
+          _ => null,
+        };
+        if (onRemovePreview?.call(target.blockId, normalizedUrl, title) ==
+            true) {
+          dismiss();
+          return;
+        }
+        dismiss();
+        final containers = object.block.containers;
+        final replacement = state.documentBinding == null
+            ? TextBlock(
+                id: state.nextBlockId(),
+                containers: containers,
+                content: EditableTextContent.fromInlines([
+                  LinkRun(
+                    href: normalizedUrl,
+                    children: [TextRun(normalizedUrl)],
+                    editorAngleLink: true,
+                    editorLinkSource: const (isAutoLink: false),
+                  ),
+                ]),
+              )
+            : TextBlock(
+                id: state.nextBlockId(),
+                containers: containers,
+                content: EditableTextContent(
+                  text: normalizedUrl,
+                  marks: [
+                    MarkSpan(
+                      start: 0,
+                      end: normalizedUrl.length,
+                      kind: MarkKind.link,
+                      attr: normalizedUrl,
+                      isAutoLink: false,
+                    ),
+                  ],
                 ),
-              ],
-            ),
-          ),
-        ]);
+              );
+        state.replaceIsland(target.blockId, [replacement]);
       case ComposerObjectCommand.editSource:
         editIsland(object.block as IslandBlock);
       case ComposerObjectCommand.editText:
@@ -460,7 +510,7 @@ class ComposerObjectController extends ValueNotifier<ComposerObjectSelection?> {
       builder: (context) => SimpleDialog(
         title: const Text('图片尺寸'),
         children: [
-          for (final size in [50, 75, 100])
+          for (final size in [25, 50, 75, 100])
             SimpleDialogOption(
               onPressed: () => Navigator.pop(context, size),
               child: SizedBox(
@@ -490,8 +540,8 @@ class ComposerObjectController extends ValueNotifier<ComposerObjectSelection?> {
         scale: size.toDouble(),
         origWidth: width,
         origHeight: height,
-        width: (width * size / 100).floorToDouble(),
-        height: (height * size / 100).floorToDouble(),
+        width: math.max(1.0, (width * size / 100).floorToDouble()),
+        height: math.max(1.0, (height * size / 100).floorToDouble()),
       ),
     );
     focusEditor();
@@ -523,6 +573,18 @@ class ComposerObjectController extends ValueNotifier<ComposerObjectSelection?> {
       default:
         return;
     }
+  }
+
+  static final _previewSchemeRe = RegExp(r'^[a-zA-Z][a-zA-Z0-9+.-]*:');
+
+  static String _normalizePreviewLinkUrl(String raw) {
+    final trimmed = raw.trim();
+    if (trimmed.isEmpty ||
+        trimmed.startsWith('/') ||
+        _previewSchemeRe.hasMatch(trimmed)) {
+      return trimmed;
+    }
+    return 'https://$trimmed';
   }
 
   @override

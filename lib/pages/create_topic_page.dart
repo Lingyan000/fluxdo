@@ -129,6 +129,10 @@ class _CreateTopicPageState extends ConsumerState<CreateTopicPage> {
     }
   }
 
+  bool get _hasPendingUploads =>
+      (_editorKey.currentState?.hasPendingUploads ?? false) ||
+      (_richKey.currentState?.hasPendingUploads ?? false);
+
   /// 富文本未就绪或导出失败时，绝不能消费 controller 中的旧镜像。
   bool _flushRichContent() {
     final rich = _richKey.currentState;
@@ -240,6 +244,10 @@ class _CreateTopicPageState extends ConsumerState<CreateTopicPage> {
         if (!_flushRichContent()) return null;
         return _currentDraftData();
       },
+      canAdoptRemote: () =>
+          mounted &&
+          !_hasPendingUploads &&
+          !(_richKey.currentState?.isMirrorSyncBlocked ?? false),
     );
 
     // 预填标题/内容(待审内容撤回重编辑等场景):直接落 controller,
@@ -370,8 +378,10 @@ class _CreateTopicPageState extends ConsumerState<CreateTopicPage> {
     } finally {
       if (mounted && !_allowClose) {
         if (_shouldAutoRestoreDraft) {
-          setState(() => _isLoadingDraft = false);
+          // 必须先同步富文本缓冲再解除加载态，避免 800ms 镜像窗口内清空正文
+          // 漏记 _userModifiedBeforeDraftReady 而被旧草稿复活。
           _syncRichToControllerSilently();
+          setState(() => _isLoadingDraft = false);
           final modifiedEarly = _userModifiedBeforeDraftReady;
           _userModifiedBeforeDraftReady = false;
           if (modifiedEarly) {
@@ -382,7 +392,11 @@ class _CreateTopicPageState extends ConsumerState<CreateTopicPage> {
                 latest.hasContent &&
                 latest.data.contentFingerprint !=
                     _currentDraftData().contentFingerprint) {
-              _restoreDraft(latest);
+              if (_hasPendingUploads) {
+                setState(() => _pendingRestoreDraft = latest);
+              } else {
+                _restoreDraft(latest);
+              }
             }
           }
         } else if (draft != null && draft.hasContent) {
@@ -391,8 +405,8 @@ class _CreateTopicPageState extends ConsumerState<CreateTopicPage> {
             _pendingRestoreDraft = draft;
           });
         } else {
-          setState(() => _isLoadingDraft = false);
           _syncRichToControllerSilently();
+          setState(() => _isLoadingDraft = false);
           final shouldSaveEarlyInput =
               _userModifiedBeforeDraftReady &&
               (_hasMeaningfulUserInput() ||
@@ -793,6 +807,7 @@ class _CreateTopicPageState extends ConsumerState<CreateTopicPage> {
   /// 官方 `bodyIsDefault()`：只有正文还没被用户动过时才自动把标题 URL 搬进
   /// 正文，否则会在用户已经写了内容的帖子末尾突兀地多出一行链接。
   bool _bodyIsDefault() {
+    if (_hasPendingUploads) return false;
     final reply = _contentController.text;
     if (reply.isEmpty) return true;
     final template = _templateContent;
@@ -906,6 +921,7 @@ class _CreateTopicPageState extends ConsumerState<CreateTopicPage> {
 
     // 对齐官方：解析成功当场就把链接写进正文，用户能立即看到。
     await _applyFeaturedLinkToContent(candidate.absoluteUrl);
+    if (!mounted || _closePending || _allowClose) return;
 
     if (resolvedTitle != null && resolvedTitle.isNotEmpty) {
       _replaceTitleWithOneboxTitle(resolvedTitle);
@@ -1035,6 +1051,7 @@ class _CreateTopicPageState extends ConsumerState<CreateTopicPage> {
 
   /// 仅在正文为空或仍等于旧分类模板时更新模板，富文本下原地替换避免打断标题焦点。
   void _applyCategoryTemplate(Category category, {required bool isAuto}) {
+    if (_hasPendingUploads) return;
     if (isAuto && _hasRestoredDraft) return;
     _syncRichToControllerSilently();
     if (!_bodyIsDefault()) return;
@@ -1089,6 +1106,14 @@ class _CreateTopicPageState extends ConsumerState<CreateTopicPage> {
     if (next == _viewMode) return;
     if (next == ComposerViewMode.preview) {
       _togglePreview();
+      return;
+    }
+    final currentEditorMode =
+        (ref.read(preferencesProvider).useRichComposer && !_richFallback)
+        ? ComposerViewMode.rich
+        : ComposerViewMode.source;
+    if (next != currentEditorMode && _hasPendingUploads) {
+      ToastService.showInfo(context.l10n.editorUploads_pendingSwitchMode);
       return;
     }
     final hadFocus = _contentFocusNode.hasFocus;
@@ -1162,8 +1187,7 @@ class _CreateTopicPageState extends ConsumerState<CreateTopicPage> {
   }
 
   Future<void> _submitChecked() async {
-    if ((_editorKey.currentState?.hasPendingUploads ?? false) ||
-        (_richKey.currentState?.hasPendingUploads ?? false)) {
+    if (_hasPendingUploads) {
       ScaffoldMessenger.of(context).showSnackBar(
         SnackBar(content: Text(UploadTaskLabels.of(context).pendingSubmit)),
       );
@@ -1182,11 +1206,12 @@ class _CreateTopicPageState extends ConsumerState<CreateTopicPage> {
     final pendingLink = _featuredLink;
     if (pendingLink != null) {
       await _applyFeaturedLinkToContent(pendingLink);
+      if (!mounted || _closePending || _allowClose) return;
       // 富文本插入后需要重新序列化，否则 controller 拿不到刚插的链接。
       if (!_flushRichContent()) return;
     }
     final approved = ComposerSubmissionSnapshot(_submissionValues());
-    if (!_formKey.currentState!.validate()) {
+    if (_formKey.currentState?.validate() != true) {
       // 预览模式下验证错误不可见，切回编辑模式并提示
       if (_showPreview) {
         _togglePreview();
@@ -1207,6 +1232,7 @@ class _CreateTopicPageState extends ConsumerState<CreateTopicPage> {
           isFirstPost: true,
           isPrivateMessage: false,
         );
+    if (!mounted || _closePending || _allowClose) return;
     final contentText = _contentController.text.trim();
     if (contentText.isEmpty) {
       if (_showPreview) _togglePreview();
@@ -1257,7 +1283,7 @@ class _CreateTopicPageState extends ConsumerState<CreateTopicPage> {
           ],
         ),
       );
-      if (confirm != true) return;
+      if (!mounted || confirm != true) return;
     }
 
     if (!mounted || _closePending || _allowClose) return;
@@ -2091,17 +2117,21 @@ class _CreateTopicPageState extends ConsumerState<CreateTopicPage> {
                                   else
                                     MarkdownBody(
                                       data: _contentController.text,
-                                      onImageScaleChanged: (image, scale) {
-                                        final next = applyImageScaleToRaw(
-                                          _contentController.text,
-                                          image,
-                                          scale,
-                                        );
-                                        if (next != null) {
-                                          _contentController.text = next;
-                                          setState(() {});
-                                        }
-                                      },
+                                      // 富文本通过图片菜单修改尺寸；直接改 raw 会使语义镜像失效。
+                                      onImageScaleChanged:
+                                          _richModeEnabled && !_richFallback
+                                          ? null
+                                          : (image, scale) {
+                                              final next = applyImageScaleToRaw(
+                                                _contentController.text,
+                                                image,
+                                                scale,
+                                              );
+                                              if (next != null) {
+                                                _contentController.text = next;
+                                                setState(() {});
+                                              }
+                                            },
                                     ),
                                 ],
                               ),

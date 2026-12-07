@@ -1,3 +1,4 @@
+import 'package:flutter/services.dart';
 import 'package:material_ui/material_ui.dart';
 import 'package:common_ui/common_ui.dart' show showInteractionDialog;
 
@@ -15,7 +16,11 @@ class _AltDialog extends StatefulWidget {
 }
 
 class _AltDialogState extends State<_AltDialog> {
-  late final controller = TextEditingController(text: widget.initial);
+  static final _lineBreaks = RegExp(r'[\r\n]+');
+
+  late final controller = TextEditingController(
+    text: widget.initial.replaceAll(_lineBreaks, ' '),
+  );
   @override
   void dispose() {
     controller.dispose();
@@ -33,6 +38,9 @@ class _AltDialogState extends State<_AltDialog> {
         autofocus: true,
         minLines: 2,
         maxLines: 4,
+        keyboardType: TextInputType.text,
+        textInputAction: TextInputAction.done,
+        inputFormatters: [FilteringTextInputFormatter.deny(RegExp(r'[\r\n]'))],
         decoration: const InputDecoration(hintText: '描述图片内容'),
       ),
     ),
@@ -42,7 +50,10 @@ class _AltDialogState extends State<_AltDialog> {
         child: const Text('取消'),
       ),
       FilledButton(
-        onPressed: () => Navigator.pop(context, controller.text.trim()),
+        onPressed: () => Navigator.pop(
+          context,
+          controller.text.replaceAll(_lineBreaks, ' ').trim(),
+        ),
         child: const Text('保存'),
       ),
     ],

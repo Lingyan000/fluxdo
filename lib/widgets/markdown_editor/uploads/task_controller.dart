@@ -48,6 +48,7 @@ class UploadTask {
     this.progress,
     this.error,
     this.result,
+    this.generation = 0,
   });
 
   final String id;
@@ -60,6 +61,9 @@ class UploadTask {
   /// 原始错误仅供调用方分类，不应直接展示或记录（可能含敏感路径）。
   final Object? error;
   final UploadResult? result;
+
+  /// 任务执行代次；取消或重试会递增，用于防止异步交付串代。
+  final int generation;
 
   bool get isPending =>
       phase == UploadTaskPhase.queued ||
@@ -91,6 +95,43 @@ class UploadTaskController extends ChangeNotifier {
   List<UploadTask> get tasks =>
       List.unmodifiable(_entries.values.map((entry) => entry.task));
   bool get hasPending => _entries.values.any((entry) => entry.task.isPending);
+
+  /// 预先分配任务 ID，供调用方先写入占位节点再调用 [enqueue] 启动上传，
+  /// 避免占位插入失败时残留孤儿网络请求。
+  String allocateId() {
+    if (_disposed) throw StateError('上传任务控制器已销毁');
+    return 'upload-${++_nextId}';
+  }
+
+  /// 使用通过 [allocateId] 预先分配的 ID 注册并立即启动单个上传任务。
+  void enqueue(String id, UploadTaskRequest request) {
+    if (_disposed) throw StateError('上传任务控制器已销毁');
+    if (_entries.containsKey(id)) {
+      throw StateError('重复的上传任务 ID：$id');
+    }
+    _entries[id] = _TaskEntry(
+      UploadTask(
+        id: id,
+        path: request.path,
+        name: request.name,
+        isImage: request.isImage,
+        phase: UploadTaskPhase.queued,
+      ),
+      request.execute,
+      request.onCompleted,
+    );
+    notifyListeners();
+    if (_entries[id]?.task.phase == UploadTaskPhase.queued) _start(id);
+  }
+
+  /// 校验指定任务与交付代次是否仍然处于活跃上传/交付状态。
+  bool isDeliveryActive(String id, int generation) {
+    final entry = _entries[id];
+    return !_disposed &&
+        entry != null &&
+        entry.generation == generation &&
+        entry.task.phase == UploadTaskPhase.uploading;
+  }
 
   List<String> addBatch(Iterable<UploadTaskRequest> requests) {
     if (_disposed) throw StateError('上传任务控制器已销毁');
@@ -129,7 +170,8 @@ class UploadTaskController extends ChangeNotifier {
       return;
     }
     if (entry.task.result != null) {
-      unawaited(_deliver(id, entry, entry.generation, entry.task.result!));
+      final generation = ++entry.generation;
+      unawaited(_deliver(id, entry, generation, entry.task.result!));
     } else {
       _start(id);
     }
@@ -145,7 +187,8 @@ class UploadTaskController extends ChangeNotifier {
     }
     entry.generation++;
     entry.token?.cancel();
-    _update(entry, UploadTaskPhase.cancelled);
+    // 若文件已传完进入 processing 阶段才取消，保留 result 供后续重试免重复上传。
+    _update(entry, UploadTaskPhase.cancelled, result: entry.task.result);
     notifyListeners();
   }
 
@@ -192,6 +235,7 @@ class UploadTaskController extends ChangeNotifier {
       progress: progress,
       error: error,
       result: result,
+      generation: entry.generation,
     );
   }
 

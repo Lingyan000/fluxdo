@@ -15,6 +15,7 @@ enum ComposerObjectCommand {
   gridLayout,
   splitGrid,
   openLink,
+  copyLink,
   removePreview,
   editSource,
   editText,
@@ -101,12 +102,14 @@ class ComposerObjectAdapter {
     final editable =
         copyable && node is! HorizontalRuleNode && node is! BlankLineNode;
     if (composerObjectLink(node) != null) {
+      final isPreviewCard =
+          node is OneboxNode || node is QuoteCardNode || node is LazyVideoNode;
       return ComposerObjectAdapter(
         label,
         primary: ComposerObjectCommand.openLink,
         commands: [
-          if (node is OneboxNode || node is QuoteCardNode)
-            ComposerObjectCommand.removePreview,
+          if (isPreviewCard) ComposerObjectCommand.copyLink,
+          if (isPreviewCard) ComposerObjectCommand.removePreview,
           if (editable) ComposerObjectCommand.editSource,
         ],
       );
