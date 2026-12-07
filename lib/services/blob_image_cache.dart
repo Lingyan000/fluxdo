@@ -770,7 +770,20 @@ class BlobImageProvider extends ImageProvider<BlobImageProvider> {
     late final CancelableImageStreamCompleter completer;
     completer = CancelableImageStreamCompleter(
       cancellation: cancellation,
-      codec: _loadAsync(key, decode, chunkEvents, cancellation),
+      codec: _loadAsync(
+        key,
+        decode,
+        chunkEvents,
+        cancellation,
+        onErrorEvict: () {
+          final evict = completer.evictPending;
+          if (evict != null) {
+            evict();
+          } else {
+            PaintingBinding.instance.imageCache.evict(key);
+          }
+        },
+      ),
       chunkEvents: chunkEvents.stream,
       scale: key.scale,
       debugLabel: 'BlobImageProvider(${key.url})',
@@ -786,8 +799,9 @@ class BlobImageProvider extends ImageProvider<BlobImageProvider> {
     BlobImageProvider key,
     ImageDecoderCallback decode,
     StreamController<ImageChunkEvent> chunkEvents,
-    CancelToken cancellation,
-  ) async {
+    CancelToken cancellation, {
+    required VoidCallback onErrorEvict,
+  }) async {
     try {
       final bytes = await BlobImageCache.fetch(
         key.bucket,
@@ -826,9 +840,12 @@ class BlobImageProvider extends ImageProvider<BlobImageProvider> {
     } catch (e) {
       // 失败结果不能留在 ImageCache,否则同 key 后续 Image 永久裂图
       // (与 cached_image.dart 的 evict 兜底同语义)。
-      scheduleMicrotask(() {
-        PaintingBinding.instance.imageCache.evict(key);
-      });
+      // 自身主动取消时 CancelableImageStreamCompleter 已同步调用 evictPending，
+      // 不再延迟 evict，避免误清同一 key 刚重建的新流。
+      if (!(cancellation.isCancelled &&
+          identical(e, cancellation.cancelError))) {
+        scheduleMicrotask(onErrorEvict);
+      }
       rethrow;
     } finally {
       unawaited(chunkEvents.close());
