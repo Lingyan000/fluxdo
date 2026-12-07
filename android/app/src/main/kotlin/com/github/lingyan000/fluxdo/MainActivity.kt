@@ -67,6 +67,21 @@ class MainActivity : FlutterFragmentActivity() {
         const val RENDER_FAST_PREFS_FILE = "render_backend_fast"
         const val RENDER_FAST_PREF_KEY = "renderer_gles"
 
+        /**
+         * 读兼容模式开关，优先读只含一个 boolean 的快照文件。
+         *
+         * 快照不存在（旧版本升级上来、还没经过一次 Dart 写入）时才回退去
+         * 解析插件的大文件，保证设置不丢。
+         */
+        internal fun isGlesCompatEnabled(context: Context): Boolean {
+            val fast = context.getSharedPreferences(RENDER_FAST_PREFS_FILE, Context.MODE_PRIVATE)
+            if (fast.contains(RENDER_FAST_PREF_KEY)) {
+                return fast.getBoolean(RENDER_FAST_PREF_KEY, false)
+            }
+            return context.getSharedPreferences(RENDER_GLES_PREFS_FILE, Context.MODE_PRIVATE)
+                .getBoolean(RENDER_GLES_PREF_KEY, false)
+        }
+
         // 已登记的启动屏主题（只存一个短字符串的独立小文件，onCreate 同步读）
         private const val SPLASH_PREFS_FILE = "launch_splash"
         private const val SPLASH_REGISTERED_KEY = "registered_theme"
@@ -313,6 +328,7 @@ class MainActivity : FlutterFragmentActivity() {
     }
 
     override fun cleanUpFlutterEngine(flutterEngine: FlutterEngine) {
+        HcppOverlayWorkaroundFlutterJNI.unbindHost(flutterEngine)
         splashChannel?.setMethodCallHandler(null)
         splashChannel = null
         interactiveKeyboardChannel?.dispose()
@@ -335,25 +351,10 @@ class MainActivity : FlutterFragmentActivity() {
     // 由当前 Activity 创建并持有，必须随宿主销毁，避免 embedding 将其
     // 视为可长期复用的外部引擎而泄漏原生/GPU 资源。
     override fun provideFlutterEngine(context: Context): FlutterEngine? {
-        if (!readGlesCompatEnabled()) return null
+        if (!isGlesCompatEnabled(context)) return null
         ownsProvidedFlutterEngine = true
         Log.i(RENDER_TAG, "启用 Skia/OpenGL ES 兼容模式（--enable-impeller=false）")
         return FlutterEngine(context, arrayOf("--enable-impeller=false"))
-    }
-
-    /**
-     * 读兼容模式开关，优先读只含一个 boolean 的快照文件。
-     *
-     * 快照不存在（旧版本升级上来、还没经过一次 Dart 写入）时才回退去
-     * 解析插件的大文件，保证设置不丢。
-     */
-    private fun readGlesCompatEnabled(): Boolean {
-        val fast = getSharedPreferences(RENDER_FAST_PREFS_FILE, Context.MODE_PRIVATE)
-        if (fast.contains(RENDER_FAST_PREF_KEY)) {
-            return fast.getBoolean(RENDER_FAST_PREF_KEY, false)
-        }
-        return getSharedPreferences(RENDER_GLES_PREFS_FILE, Context.MODE_PRIVATE)
-            .getBoolean(RENDER_GLES_PREF_KEY, false)
     }
 
     override fun shouldDestroyEngineWithHost(): Boolean =
@@ -363,6 +364,7 @@ class MainActivity : FlutterFragmentActivity() {
 
     override fun configureFlutterEngine(flutterEngine: FlutterEngine) {
         super.configureFlutterEngine(flutterEngine)
+        HcppOverlayWorkaroundFlutterJNI.bindHost(this, flutterEngine)
         browserSafeAreaChannel?.dispose()
         browserSafeAreaChannel = BrowserSafeAreaChannel(flutterEngine)
         webViewSurfaceChannel?.dispose()

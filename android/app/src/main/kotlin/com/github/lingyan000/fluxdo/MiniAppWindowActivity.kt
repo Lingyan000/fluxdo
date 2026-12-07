@@ -2,6 +2,7 @@ package com.github.lingyan000.fluxdo
 
 import android.app.Activity
 import android.app.ActivityManager
+import android.content.Context
 import android.content.Intent
 import android.graphics.Bitmap
 import android.graphics.BitmapFactory
@@ -11,6 +12,7 @@ import android.graphics.Paint
 import android.graphics.Typeface
 import android.net.Uri
 import android.os.Bundle
+import android.util.Log
 import io.flutter.embedding.android.FlutterActivity
 import io.flutter.embedding.engine.FlutterEngine
 import io.flutter.plugin.common.BinaryMessenger
@@ -114,6 +116,7 @@ class MiniAppWindowActivity : FlutterActivity() {
     private var bridge: MethodChannel? = null
     private var webViewSurfaceChannel: WebViewSurfaceChannel? = null
     private var controls: MethodChannel? = null
+    private var ownsProvidedFlutterEngine = false
     private var taskColor = 0
     // FlutterEngineGroup 的默认启动路径仅取根库入口名，不能依赖 libraryUri。
     override fun getDartEntrypointFunctionName() = "androidMiniAppWindowMain"
@@ -121,8 +124,19 @@ class MiniAppWindowActivity : FlutterActivity() {
     override fun getInitialRoute() = "/"
     override fun shouldHandleDeeplinking() = false
 
+    override fun provideFlutterEngine(context: Context): FlutterEngine? {
+        if (!MainActivity.isGlesCompatEnabled(context)) return null
+        ownsProvidedFlutterEngine = true
+        Log.i("RenderBackend", "小程序窗口启用 Skia/OpenGL ES 兼容模式（--enable-impeller=false）")
+        return FlutterEngine(context, arrayOf("--enable-impeller=false"))
+    }
+
+    override fun shouldDestroyEngineWithHost(): Boolean =
+        ownsProvidedFlutterEngine || super.shouldDestroyEngineWithHost()
+
     override fun configureFlutterEngine(engine: FlutterEngine) {
         super.configureFlutterEngine(engine)
+        HcppOverlayWorkaroundFlutterJNI.bindHost(this, engine)
         webViewSurfaceChannel?.dispose()
         webViewSurfaceChannel = WebViewSurfaceChannel(engine)
         bridge = MethodChannel(engine.dartExecutor.binaryMessenger, "com.fluxdo/mini_app_windows").also { child ->
@@ -192,6 +206,7 @@ class MiniAppWindowActivity : FlutterActivity() {
         super.onStop()
     }
     override fun cleanUpFlutterEngine(engine: FlutterEngine) {
+        HcppOverlayWorkaroundFlutterJNI.unbindHost(engine)
         bridge?.setMethodCallHandler(null)
         webViewSurfaceChannel?.dispose()
         webViewSurfaceChannel = null

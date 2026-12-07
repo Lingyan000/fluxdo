@@ -66,6 +66,8 @@ class FluxdoApplication : Application() {
         FairMemoryReceiver.initialize(this)
         // 网络核心要经 JNI 调系统证书校验,先交接 Context(早于 Flutter 引擎启动)
         NetCoreBridge.initialize(this)
+        // 注册自定义 FlutterJNI 工厂，修复 Android 14+ HCPP 与 WebView 160+ 同事务合并崩溃
+        HcppOverlayWorkaroundFlutterJNI.install()
         // 不在此处初始化 Firebase，等待用户主动开启
     }
 }
