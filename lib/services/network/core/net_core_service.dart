@@ -178,6 +178,24 @@ class NetCoreService {
     NetworkLogger.log('[NetCore] 已清空连接池${reason.isEmpty ? '' : '（$reason）'}');
   }
 
+  /// 仅驱逐指定站点的池化连接，不关闭 QUIC 端点、不中断在途请求。
+  void resetHostConnections(String host, {String reason = ''}) {
+    if (!_status.running) return;
+    final normalized = host.trim();
+    if (normalized.isEmpty) return;
+    final invoked = _bindings.resetHostConnections(normalized);
+    if (!invoked) {
+      NetworkLogger.log(
+        '[NetCore] 当前原生核心缺少按站点刷新连接池接口($normalized)，已跳过${reason.isEmpty ? '' : '（$reason）'}',
+        level: 'warning',
+      );
+      return;
+    }
+    NetworkLogger.log(
+      '[NetCore] 已刷新站点连接池($normalized)${reason.isEmpty ? '' : '（$reason）'}',
+    );
+  }
+
   /// 生成一份新的 CA（per-device 证书用）。
   ({String certPem, String keyPem})? generateCa() {
     if (!_bindings.isAvailable) return null;

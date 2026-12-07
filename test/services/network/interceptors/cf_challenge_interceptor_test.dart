@@ -12,14 +12,17 @@ import 'package:fluxdo/providers/theme_provider.dart';
 import 'package:fluxdo/services/cf_challenge_service.dart';
 import 'package:fluxdo/services/local_notification_service.dart'
     show navigatorKey;
+import 'package:fluxdo/services/network/cf_channel_trace_probe.dart';
 import 'package:fluxdo/services/network/cookie/cookie_jar_service.dart';
 import 'package:fluxdo/services/network/deadline_dio.dart';
+import 'package:fluxdo/services/network/doh/network_settings_service.dart';
 import 'package:fluxdo/services/network/exceptions/api_exception.dart';
 import 'package:fluxdo/services/network/flux_request_spec.dart';
 import 'package:fluxdo/services/network/interceptors/cf_challenge_interceptor.dart';
 import 'package:fluxdo/services/network/interceptors/error_interceptor.dart';
 import 'package:fluxdo/services/network/interceptors/request_scheduler_interceptor.dart';
 import 'package:fluxdo/services/network/system_proxy_service.dart';
+import 'package:fluxdo/services/network/webview/session_compat_activator.dart';
 import 'package:fluxdo/services/network/webview/webview_adapter_settings_service.dart';
 import 'package:fluxdo/widgets/common/error_view.dart';
 import 'package:shared_preferences/shared_preferences.dart';
@@ -46,6 +49,11 @@ void main() {
   });
   tearDown(() async {
     cfService.resetCooldown();
+    cfService.resetSessionCompatibilityDecision();
+    cfService.resetHostConnectionsForTesting = null;
+    ensureWindowsCertTrustedForTesting = null;
+    CfChallengeInterceptor.resetMismatchPromptsForTesting();
+    CfChannelTraceProbe.instance.resetForTesting();
     WebViewAdapterSettingsService.instance.resetSessionFallback();
     SystemProxyService.instance.resetForTest();
     await platform.reset();
@@ -451,6 +459,475 @@ void main() {
     await tester.pump(const Duration(seconds: 7));
     await tester.pumpWidget(const SizedBox.shrink());
   });
+
+  testWidgets('CF 验证完成后在原生重试前仅驱逐主站连接池，多并发请求只驱逐一次并清除出口分裂提醒', (
+    tester,
+  ) async {
+    await mount(tester);
+    final events = <String>[];
+    final evictedHosts = <String>[];
+    cfService.resetHostConnectionsForTesting =
+        ({required String host, required String reason}) {
+          evictedHosts.add(host);
+          events.add('reset:$host');
+        };
+    CfChannelTraceProbe.instance.exitIpMismatchNotifier.value =
+        const CfChannelTraceReport(
+          triggerPath: '/',
+          triggerStatusCode: 403,
+          core: CfTraceChannelSummary(ok: true, statusCode: 200),
+          webview: CfTraceChannelSummary(ok: true, statusCode: 200),
+          sameIp: false,
+          sameColo: true,
+          sameHttp: true,
+          sameTls: true,
+          sameKex: true,
+        );
+
+    final adapter = _ConcurrentChallengeAdapter(
+      initialChallenges: 2,
+      onRetryFetch: () => events.add('retry'),
+    );
+    final dio = DeadlineDio(
+      BaseOptions(baseUrl: 'https://linux.do'),
+      const Duration(seconds: 30),
+    )..httpClientAdapter = adapter;
+    dio.interceptors.addAll([
+      ErrorInterceptor(),
+      CfChallengeInterceptor(dio: dio, cookieJarService: jar),
+    ]);
+    addTearDown(() => dio.close(force: true));
+
+    final r1 = dio.get<dynamic>('/latest.json');
+    final r2 = dio.get<dynamic>('/top.json');
+
+    await openVerification(tester);
+    finishVerification();
+    for (var i = 0; i < 30 && adapter.retryCount < 2; i++) {
+      await tester.pump(const Duration(milliseconds: 20));
+    }
+
+    final responses = await Future.wait([r1, r2]);
+    expect(responses[0].statusCode, 200);
+    expect(responses[1].statusCode, 200);
+    expect(evictedHosts, ['linux.do']);
+    expect(events, ['reset:linux.do', 'retry', 'retry']);
+    expect(CfChannelTraceProbe.instance.exitIpMismatchNotifier.value, isNull);
+
+    await tester.pump(const Duration(seconds: 2));
+    await tester.pumpWidget(const SizedBox.shrink());
+  });
+
+  testWidgets('已处于 WebView 兼容模式时，CF 验证完成不驱逐原生连接池', (tester) async {
+    await mount(tester);
+    final evictedHosts = <String>[];
+    cfService.resetHostConnectionsForTesting =
+        ({required String host, required String reason}) {
+          evictedHosts.add(host);
+        };
+    WebViewAdapterSettingsService.instance.enableSessionFallback();
+
+    final adapter = _ChallengeAdapter([ok]);
+    final dio = client(adapter);
+    final request = dio.get<dynamic>(
+      '/latest.json',
+      options: Options(headers: {'Accept': 'application/json'}),
+    );
+
+    await openVerification(tester);
+    finishVerification();
+    for (var i = 0; i < 30 && adapter.requests < 2; i++) {
+      await tester.pump(const Duration(milliseconds: 20));
+    }
+
+    final response = await request;
+    expect(response.statusCode, 200);
+    expect(evictedHosts, isEmpty);
+
+    await tester.pump(const Duration(seconds: 2));
+    await tester.pumpWidget(const SizedBox.shrink());
+  });
+
+  testWidgets('手动检查直达源站无挑战且无新 Cookie，或 Cookie 同步抛错时，不驱逐站点连接池', (
+    tester,
+  ) async {
+    await mount(tester, error: CfChallengeException(), onRetry: () {});
+    final evictedHosts = <String>[];
+    cfService.resetHostConnectionsForTesting =
+        ({required String host, required String reason}) {
+          evictedHosts.add(host);
+        };
+
+    // 场景 1：手动检查直接到达源站，无挑战且无新 Cookie
+    await tester.tap(find.text(S.current.cf_manualVerifyAction));
+    await openVerification(tester);
+    finishVerification();
+    await tester.pump(const Duration(milliseconds: 200));
+    expect(evictedHosts, isEmpty);
+    await tester.pump(const Duration(seconds: 5));
+
+    // 场景 2：出现过挑战但 Cookie 同步读取抛错
+    await tester.tap(find.text(S.current.cf_manualVerifyAction));
+    await openVerification(tester);
+    requireInteraction();
+    platform.cookies.readSnapshot = () => Future.error(StateError('sync boom'));
+    finishVerification();
+    await tester.pump(const Duration(milliseconds: 200));
+    expect(evictedHosts, isEmpty);
+    await tester.pump(const Duration(seconds: 5));
+    await tester.pumpWidget(const SizedBox.shrink());
+  });
+
+  testWidgets('兼容确认弹窗打开期间不重复弹出口提示条，弹窗取消后才展示出口提示条', (tester) async {
+    await mount(tester);
+    const report = CfChannelTraceReport(
+      triggerPath: '/',
+      triggerStatusCode: 403,
+      core: CfTraceChannelSummary(ok: true, statusCode: 200),
+      webview: CfTraceChannelSummary(ok: true, statusCode: 200),
+      sameIp: false,
+      sameColo: true,
+      sameHttp: true,
+      sameTls: true,
+      sameKex: true,
+    );
+    CfChannelTraceProbe.instance.exitIpMismatchNotifier.value = report;
+
+    // 弹窗打开期间，触发出口告警不应同时弹出竞争的「开启兼容」提示条
+    final dialogFuture = cfService.confirmSessionCompatibilityMode();
+    await tester.pump();
+    await tester.pump(const Duration(milliseconds: 300));
+    expect(find.text(S.current.cf_sessionCompatTitle), findsOneWidget);
+
+    CfChallengeInterceptor.notifyChannelMismatchForTesting(report);
+    await tester.pump(const Duration(milliseconds: 700));
+    expect(find.text(S.current.cf_exitIpMismatchHint), findsNothing);
+
+    // 用户点击取消关闭弹窗后，再展示出口不一致提示条
+    final cancelLabel = MaterialLocalizations.of(
+      tester.element(find.text(S.current.cf_sessionCompatTitle)),
+    ).cancelButtonLabel;
+    await tester.tap(find.text(cancelLabel));
+    await tester.pump();
+    expect(await dialogFuture, isFalse);
+    await tester.pump(const Duration(milliseconds: 700));
+    expect(find.text(S.current.cf_exitIpMismatchHint), findsOneWidget);
+    expect(
+      find.text(S.current.cf_exitIpMismatchEnableCompatAction),
+      findsOneWidget,
+    );
+
+    await tester.pump(const Duration(seconds: 9));
+    await tester.pumpWidget(const SizedBox.shrink());
+  });
+
+  testWidgets('开启 DoH 且 Windows 证书校验未通过时，统一开启入口不切换兼容模式也不清除告警', (
+    tester,
+  ) async {
+    await mount(tester);
+    final settings = NetworkSettingsService.instance;
+    final previous = settings.current;
+    settings.notifier.value = previous.copyWith(dohEnabled: true);
+    addTearDown(() => settings.notifier.value = previous);
+
+    const report = CfChannelTraceReport(
+      triggerPath: '/',
+      triggerStatusCode: 403,
+      core: CfTraceChannelSummary(ok: true, statusCode: 200),
+      webview: CfTraceChannelSummary(ok: true, statusCode: 200),
+      sameIp: false,
+      sameColo: true,
+      sameHttp: true,
+      sameTls: true,
+      sameKex: true,
+    );
+    CfChannelTraceProbe.instance.exitIpMismatchNotifier.value = report;
+    var certChecks = 0;
+    ensureWindowsCertTrustedForTesting = (_) async {
+      certChecks++;
+      return false;
+    };
+
+    final enabled = await enableSessionCompatFromExitIpNotice();
+    expect(enabled, isFalse);
+    expect(certChecks, 1);
+    expect(WebViewAdapterSettingsService.instance.sessionFallbackEnabled, isFalse);
+    expect(CfChannelTraceProbe.instance.exitIpMismatchNotifier.value, same(report));
+    await tester.pumpWidget(const SizedBox.shrink());
+  });
+
+  testWidgets('开启 DoH 且 Windows 证书校验未通过时，前台确认弹窗点确定也不会开启兼容模式', (
+    tester,
+  ) async {
+    await mount(tester);
+    final settings = NetworkSettingsService.instance;
+    final previous = settings.current;
+    settings.notifier.value = previous.copyWith(dohEnabled: true);
+    addTearDown(() => settings.notifier.value = previous);
+
+    var certChecks = 0;
+    ensureWindowsCertTrustedForTesting = (_) async {
+      certChecks++;
+      return false;
+    };
+
+    // 第 1 次 403 CF，第 2 次原生重试仍 403 CF，弹窗确认后被证书检查拦下
+    final adapter = _ChallengeAdapter([challenged, ok]);
+    final dio = client(adapter);
+    Object? failure;
+    var completed = false;
+    final request = dio
+        .get<dynamic>(
+          '/latest.json',
+          options: Options(headers: {'Accept': 'application/json'}),
+        )
+        .then<void>(
+          (_) => completed = true,
+          onError: (Object error) {
+            failure = error;
+            completed = true;
+          },
+        );
+
+    await openVerification(tester);
+    finishVerification();
+    for (
+      var i = 0;
+      i < 30 && find.text(S.current.cf_sessionCompatTitle).evaluate().isEmpty;
+      i++
+    ) {
+      await tester.pump(const Duration(milliseconds: 20));
+    }
+    expect(find.text(S.current.cf_sessionCompatTitle), findsOneWidget);
+
+    await tester.tap(find.text(S.current.cf_sessionCompatEnable));
+    for (var i = 0; i < 30 && !completed; i++) {
+      await tester.pump(const Duration(milliseconds: 20));
+    }
+    await request;
+
+    expect(certChecks, 1);
+    expect(WebViewAdapterSettingsService.instance.sessionFallbackEnabled, isFalse);
+    expect(adapter.requests, 2);
+    expect(failure, isA<DioException>());
+
+    await tester.pump(const Duration(seconds: 5));
+    await tester.pumpWidget(const SizedBox.shrink());
+  });
+
+  testWidgets('开启 DoH 且 Windows 证书校验未通过时，自动切换开关也不会开启兼容模式', (
+    tester,
+  ) async {
+    await mount(tester);
+    final settings = NetworkSettingsService.instance;
+    final previous = settings.current;
+    settings.notifier.value = previous.copyWith(dohEnabled: true);
+    final webViewSettings = WebViewAdapterSettingsService.instance;
+    webViewSettings.resetForTest();
+    await webViewSettings.initialize(prefs);
+    await webViewSettings.setAutoFallbackEnabled(true);
+    addTearDown(() async {
+      settings.notifier.value = previous;
+      await webViewSettings.setAutoFallbackEnabled(false);
+      webViewSettings.resetForTest();
+    });
+
+    var certChecks = 0;
+    ensureWindowsCertTrustedForTesting = (_) async {
+      certChecks++;
+      return false;
+    };
+
+    // 第 1 次 403 CF，第 2 次原生重试仍 403 CF，自动切换前被证书检查拦下
+    final adapter = _ChallengeAdapter([challenged, ok]);
+    final dio = client(adapter);
+    Object? failure;
+    var completed = false;
+    final request = dio
+        .get<dynamic>(
+          '/latest.json',
+          options: Options(headers: {'Accept': 'application/json'}),
+        )
+        .then<void>(
+          (_) => completed = true,
+          onError: (Object error) {
+            failure = error;
+            completed = true;
+          },
+        );
+
+    await openVerification(tester);
+    finishVerification();
+    for (var i = 0; i < 30 && !completed; i++) {
+      await tester.pump(const Duration(milliseconds: 20));
+    }
+    await request;
+
+    expect(certChecks, 1);
+    expect(webViewSettings.sessionFallbackEnabled, isFalse);
+    expect(adapter.requests, 2);
+    expect(failure, isA<DioException>());
+
+    await tester.pump(const Duration(seconds: 5));
+    await tester.pumpWidget(const SizedBox.shrink());
+  });
+
+  for (final autoFallback in [false, true]) {
+    testWidgets(
+      '开启 DoH 时，两条并发请求共用同一次 Windows 证书检查（autoFallback=$autoFallback）',
+      (tester) async {
+        await mount(tester);
+        final settings = NetworkSettingsService.instance;
+        final previous = settings.current;
+        settings.notifier.value = previous.copyWith(dohEnabled: true);
+        final webViewSettings = WebViewAdapterSettingsService.instance;
+        webViewSettings.resetForTest();
+        await webViewSettings.initialize(prefs);
+        if (autoFallback) {
+          await webViewSettings.setAutoFallbackEnabled(true);
+        }
+        addTearDown(() async {
+          settings.notifier.value = previous;
+          await webViewSettings.setAutoFallbackEnabled(false);
+          webViewSettings.resetForTest();
+        });
+
+        var certChecks = 0;
+        final certGate = Completer<bool>();
+        ensureWindowsCertTrustedForTesting = (_) {
+          certChecks++;
+          return certGate.future;
+        };
+
+        // 两条并发请求：首次均 403 CF，共用验证后重试仍均 403 CF
+        final adapter = _AlwaysChallengedAdapter();
+        final dio = DeadlineDio(
+          BaseOptions(baseUrl: 'https://linux.do'),
+          const Duration(seconds: 30),
+        )..httpClientAdapter = adapter;
+        dio.interceptors.addAll([
+          ErrorInterceptor(),
+          CfChallengeInterceptor(dio: dio, cookieJarService: jar),
+        ]);
+        addTearDown(() => dio.close(force: true));
+
+        final failures = <Object>[];
+        final r1 = dio
+            .get<dynamic>(
+              '/latest.json',
+              options: Options(headers: {'Accept': 'application/json'}),
+            )
+            .then<void>((_) {}, onError: failures.add);
+        final r2 = dio
+            .get<dynamic>(
+              '/top.json',
+              options: Options(headers: {'Accept': 'application/json'}),
+            )
+            .then<void>((_) {}, onError: failures.add);
+
+        await openVerification(tester);
+        finishVerification();
+
+        if (!autoFallback) {
+          for (
+            var i = 0;
+            i < 30 &&
+                find.text(S.current.cf_sessionCompatTitle).evaluate().isEmpty;
+            i++
+          ) {
+            await tester.pump(const Duration(milliseconds: 20));
+          }
+          expect(find.text(S.current.cf_sessionCompatTitle), findsOneWidget);
+          await tester.tap(find.text(S.current.cf_sessionCompatEnable));
+        }
+
+        for (var i = 0; i < 30 && certChecks == 0; i++) {
+          await tester.pump(const Duration(milliseconds: 20));
+        }
+        // 再多推进几帧，确认两条并发请求只触发一次证书检查
+        await tester.pump(const Duration(milliseconds: 100));
+        expect(certChecks, 1);
+        expect(failures, isEmpty);
+
+        certGate.complete(false);
+        for (var i = 0; i < 30 && failures.length < 2; i++) {
+          await tester.pump(const Duration(milliseconds: 20));
+        }
+        await Future.wait([r1, r2]);
+
+        expect(certChecks, 1);
+        expect(failures, hasLength(2));
+        expect(webViewSettings.sessionFallbackEnabled, isFalse);
+
+        await tester.pump(const Duration(seconds: 5));
+        await tester.pumpWidget(const SizedBox.shrink());
+      },
+    );
+  }
+}
+
+class _AlwaysChallengedAdapter implements HttpClientAdapter {
+  @override
+  Future<ResponseBody> fetch(
+    RequestOptions options,
+    Stream<Uint8List>? requestStream,
+    Future<void>? cancelFuture,
+  ) async {
+    return ResponseBody.fromString(
+      '<html>challenge</html>',
+      403,
+      headers: {
+        Headers.contentTypeHeader: ['text/html'],
+        'cf-mitigated': ['challenge'],
+      },
+    );
+  }
+
+  @override
+  void close({bool force = false}) {}
+}
+
+class _ConcurrentChallengeAdapter implements HttpClientAdapter {
+  _ConcurrentChallengeAdapter({
+    required this.initialChallenges,
+    required this.onRetryFetch,
+  });
+
+  final int initialChallenges;
+  final VoidCallback onRetryFetch;
+  int _requests = 0;
+  int retryCount = 0;
+
+  @override
+  Future<ResponseBody> fetch(
+    RequestOptions options,
+    Stream<Uint8List>? requestStream,
+    Future<void>? cancelFuture,
+  ) async {
+    _requests++;
+    if (_requests <= initialChallenges) {
+      return ResponseBody.fromString(
+        '<html>challenge</html>',
+        403,
+        headers: {
+          Headers.contentTypeHeader: ['text/html'],
+          'cf-mitigated': ['challenge'],
+        },
+      );
+    }
+    retryCount++;
+    onRetryFetch();
+    return ResponseBody.fromString(
+      '{}',
+      200,
+      headers: {
+        Headers.contentTypeHeader: ['application/json'],
+      },
+    );
+  }
+
+  @override
+  void close({bool force = false}) {}
 }
 
 class _ChallengeAdapter implements HttpClientAdapter {

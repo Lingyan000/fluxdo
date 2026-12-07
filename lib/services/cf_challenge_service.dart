@@ -5,7 +5,7 @@ import 'dart:io' as io;
 import 'dart:math' as math;
 
 import 'package:dio/dio.dart';
-import 'package:flutter/foundation.dart' show ValueListenable;
+import 'package:flutter/foundation.dart' show ValueListenable, visibleForTesting;
 import 'package:material_ui/material_ui.dart';
 import 'package:common_ui/common_ui.dart';
 import 'package:flutter_inappwebview/flutter_inappwebview.dart';
@@ -15,6 +15,8 @@ import '../constants.dart';
 import 'network/cookie/boundary_sync_service.dart';
 import 'network/cookie/cookie_jar_service.dart';
 import 'network/cookie/cookie_logger.dart';
+import 'network/core/net_core_service.dart';
+import 'network/webview/webview_adapter_settings_service.dart';
 import 'log/log_writer.dart';
 import 'local_notification_service.dart'; // 用于获取全局 navigatorKey
 import 'cf_challenge_logger.dart';
@@ -242,6 +244,57 @@ class CfChallengeService {
   /// (它才是这个开关的真正归属方,要写 SharedPreferences)。
   /// 未注入时只改内存态,不持久化 —— 不阻塞功能。
   Future<void> Function()? disableAutoVerifyRequest;
+
+  /// 测试钩子：覆盖 CF 验证完成后按站点驱逐连接池的动作。
+  @visibleForTesting
+  void Function({required String host, required String reason})?
+  resetHostConnectionsForTesting;
+
+  int? _evictedHostRound;
+
+  /// 按验证轮次去重，仅驱逐指定站点的原生连接池（不关闭 QUIC 端点、不打断在途请求）。
+  ///
+  /// 动态出口网关或代理切换节点后，旧的 HTTP/2/3 长连接仍绑定在旧出口 IP 上，
+  /// 而验证页新建连接签发的 `cf_clearance` 绑定的是当前出口 IP。
+  void resetHostConnectionsAfterVerification({
+    required String host,
+    required int round,
+  }) {
+    if (WebViewAdapterSettingsService.instance.effectiveEnabled) return;
+    final normalizedHost = host.trim();
+    if (normalizedHost.isEmpty) return;
+    if (_evictedHostRound == round) return;
+    _evictedHostRound = round;
+    const reason = 'CF 验证完成刷新站点连接';
+    final testHook = resetHostConnectionsForTesting;
+    if (testHook != null) {
+      testHook(host: normalizedHost, reason: reason);
+      return;
+    }
+    NetCoreService.instance.resetHostConnections(
+      normalizedHost,
+      reason: reason,
+    );
+  }
+
+  /// 当前是否已有「切换临时兼容模式」确认弹窗正在等待用户选择。
+  bool get isConfirmingSessionCompat => _activeSessionCompatPrompt != null;
+
+  /// 若当前存在活跃的兼容模式确认弹窗，等待其结束后返回用户的选择。
+  Future<bool?> waitForActiveSessionCompatPrompt() async {
+    final active = _activeSessionCompatPrompt;
+    if (active == null) return null;
+    return active;
+  }
+
+  /// 当前可用的前台 UI context（优先使用注册上下文，退回全局 navigatorKey）。
+  BuildContext? get activeUiContext {
+    final registered = _context;
+    if (registered != null && registered.mounted) return registered;
+    final nav = navigatorKey.currentContext;
+    if (nav != null && nav.mounted) return nav;
+    return null;
+  }
 
   BuildContext? _context;
   static DateTime? _lastToastAt;
@@ -2378,6 +2431,15 @@ class _CfChallengePageState extends State<CfChallengePage> {
       if (confirmed != null &&
           CookieValueCodec.decode(jarClearance ?? '') != confirmed) {
         throw StateError('本轮 cf_clearance 未同步到 CookieJar');
+      }
+      if (_observation.challengeObserved || freshCount > 0) {
+        final verifyHost =
+            Uri.tryParse(widget.verifyUrl)?.host ??
+            Uri.parse(AppConstants.baseUrl).host;
+        CfChallengeService().resetHostConnectionsAfterVerification(
+          host: verifyHost,
+          round: round,
+        );
       }
     } catch (e) {
       failure = e;

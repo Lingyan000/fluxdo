@@ -199,6 +199,11 @@ impl Core {
         system_proxy::clear_pac_cache();
     }
 
+    /// 仅驱逐指定站点的池化连接，不关闭 QUIC 端点、不中断在途请求。
+    pub fn reset_connections_for_host(&self, host: &str) {
+        self.client.reset_connections_for_host(host);
+    }
+
     /// 诊断宿主读取当前实例的校准结果；正式构建不暴露原始采样。
     #[cfg(debug_assertions)]
     pub fn diagnostic_h3_profile(&self) -> serde_json::Value {

@@ -16,6 +16,7 @@ import '../cookie/cookie_jar_service.dart';
 import '../deadline_dio.dart';
 import '../doh/network_settings_service.dart';
 import '../system_proxy_service.dart';
+import '../webview/session_compat_activator.dart';
 import '../webview/webview_adapter_settings_service.dart';
 import '../../../l10n/s.dart';
 import '../exceptions/api_exception.dart';
@@ -50,10 +51,37 @@ class CfChallengeInterceptor extends Interceptor {
   final Dio dio;
   final CookieJarService cookieJarService;
   static bool _protocolMismatchPrompted = false;
+  static bool _exitIpMismatchPrompted = false;
 
-  static void _notifyProtocolMismatchIfNeeded(CfChannelTraceReport? report) {
-    if (report == null || !report.hasHttpProtocolMismatch) return;
+  @visibleForTesting
+  static void resetMismatchPromptsForTesting() {
+    _protocolMismatchPrompted = false;
+    _exitIpMismatchPrompted = false;
+  }
+
+  @visibleForTesting
+  static void notifyChannelMismatchForTesting(CfChannelTraceReport? report) =>
+      _notifyChannelMismatchIfNeeded(report);
+
+  static void _notifyChannelMismatchIfNeeded(CfChannelTraceReport? report) {
+    if (report == null) return;
+    if (report.hasHttpProtocolMismatch) {
+      _notifyProtocolMismatchIfNeeded(report);
+      return;
+    }
+    if (report.hasExitIpMismatch) {
+      unawaited(_notifyExitIpMismatchIfNeeded(report));
+    }
+  }
+
+  static void _notifyProtocolMismatchIfNeeded(CfChannelTraceReport report) {
     if (_protocolMismatchPrompted) return;
+    if (!identical(
+      CfChannelTraceProbe.instance.protocolMismatchNotifier.value,
+      report,
+    )) {
+      return;
+    }
     if (!NetworkSettingsService.supportsWebViewSiteTunnel) return;
     final settings = NetworkSettingsService.instance;
     if (settings.current.webViewSiteTunnelEnabled ||
@@ -70,6 +98,39 @@ class CfChallengeInterceptor extends Interceptor {
       bypassCooldown: true,
       onAction: () {
         unawaited(_enableSiteTunnelFromHint());
+      },
+    );
+  }
+
+  static Future<void> _notifyExitIpMismatchIfNeeded(
+    CfChannelTraceReport report,
+  ) async {
+    if (_exitIpMismatchPrompted) return;
+    final cfService = CfChallengeService();
+    // 若当前已有模态确认弹窗在等待用户答复，先等弹窗结束，
+    // 避免同一次失败出现两个互相竞争的「开启兼容」入口。
+    if (cfService.isConfirmingSessionCompat) {
+      final accepted = await cfService.waitForActiveSessionCompatPrompt();
+      if (accepted == true) return;
+    }
+    if (_exitIpMismatchPrompted) return;
+    final webview = WebViewAdapterSettingsService.instance;
+    if (webview.effectiveEnabled) return;
+    if (!identical(
+      CfChannelTraceProbe.instance.exitIpMismatchNotifier.value,
+      report,
+    )) {
+      return;
+    }
+    _exitIpMismatchPrompted = true;
+    CfChallengeService.showGlobalMessage(
+      S.current.cf_exitIpMismatchHint,
+      isError: false,
+      duration: const Duration(seconds: 8),
+      actionLabel: S.current.cf_exitIpMismatchEnableCompatAction,
+      bypassCooldown: true,
+      onAction: () {
+        unawaited(enableSessionCompatFromExitIpNotice());
       },
     );
   }
@@ -96,11 +157,14 @@ class CfChallengeInterceptor extends Interceptor {
   static const _mutationMethods = {'POST', 'PUT', 'DELETE', 'PATCH'};
 
   /// 验证成功后的共享 Cookie 同步（只执行一次）
-  Future<void> _syncCookiesOnce() async {
+  Future<void> _syncCookiesOnce({
+    required int round,
+    required String host,
+  }) async {
     // 如果已有同步任务在进行，复用结果
     if (_activeSyncFuture != null) return _activeSyncFuture!;
 
-    _activeSyncFuture = _doSync();
+    _activeSyncFuture = _doSync(round: round, host: host);
     try {
       return await _activeSyncFuture!;
     } finally {
@@ -108,15 +172,20 @@ class CfChallengeInterceptor extends Interceptor {
     }
   }
 
-  Future<void> _doSync() async {
+  Future<void> _doSync({required int round, required String host}) async {
     try {
       await CfChallengeService().waitForCompletionCookieSync();
       // 已有值时直接复用；没有时只同步一次当前快照。验证入口可能直接
       // 放行而不签发 Cookie，不能等待续期，也不能因此拒绝原请求。
       final clearance = await cookieJarService.getCfClearance();
-      if (clearance != null && clearance.isNotEmpty) return;
-      await BoundarySyncService.instance.syncFromWebView(
-        cookieNames: {'cf_clearance'},
+      if (clearance == null || clearance.isEmpty) {
+        await BoundarySyncService.instance.syncFromWebView(
+          cookieNames: {'cf_clearance'},
+        );
+      }
+      CfChallengeService().resetHostConnectionsAfterVerification(
+        host: host,
+        round: round,
       );
     } catch (e) {
       CfChallengeLogger.log(
@@ -148,7 +217,7 @@ class CfChallengeInterceptor extends Interceptor {
     );
     if (result?.reachedOrigin == true &&
         options.cancelToken?.isCancelled != true) {
-      await _syncCookiesOnce();
+      await _syncCookiesOnce(round: result!.round, host: options.uri.host);
     }
     return result;
   }
@@ -337,6 +406,9 @@ class CfChallengeInterceptor extends Interceptor {
           );
           // 广播:Dio 侧真实重试成功。供 BrowserTrustCoordinator
           // 感知"CF 已解决",从而 force 重跑因同一 CF 失败的 WebView session bootstrap。
+          if (!WebViewAdapterSettingsService.instance.effectiveEnabled) {
+            CfChannelTraceProbe.instance.clearExitIpMismatch();
+          }
           cfService.clearanceResolvedAt.value = DateTime.now();
           return handler.resolve(response);
         } catch (e) {
@@ -358,7 +430,7 @@ class CfChallengeInterceptor extends Interceptor {
                     triggerPath: retryOptions.uri.path,
                     triggerStatusCode: retryError.response?.statusCode,
                   )
-                  .then(_notifyProtocolMismatchIfNeeded),
+                  .then(_notifyChannelMismatchIfNeeded),
             );
           }
 
@@ -373,14 +445,22 @@ class CfChallengeInterceptor extends Interceptor {
             final autoFallback =
                 !alreadyEffective &&
                 webViewSettings.canAutoFallbackThisSession;
-            final shouldFallback =
+            var shouldFallback =
                 alreadyEffective ||
                 autoFallback ||
                 await cfService.confirmSessionCompatibilityMode();
             final cancelled = retryOptions.cancelToken?.cancelError;
             if (cancelled != null) return handler.next(cancelled);
+            if (shouldFallback && !alreadyEffective) {
+              shouldFallback = await canActivateSessionCompatWithCertCheck();
+              final cancelledAfterCert = retryOptions.cancelToken?.cancelError;
+              if (cancelledAfterCert != null) {
+                return handler.next(cancelledAfterCert);
+              }
+            }
             if (shouldFallback) {
               webViewSettings.enableSessionFallback();
+              CfChannelTraceProbe.instance.clearExitIpMismatch();
               // 撤销原请求的"禁走 WebView 适配器"标记,这一行才是让重放
               // 真正改走浏览器网络栈的开关。
               retryOptions.extra.remove(FluxRequestKeys.skipWebViewAdapter);

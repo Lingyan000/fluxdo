@@ -16,6 +16,7 @@ import '../../../services/network/core/net_core_service.dart';
 import '../../../services/network/core/network_health_monitor.dart';
 import '../../../services/network/doh/network_settings_service.dart';
 import '../../../services/network/proxy/proxy_settings_service.dart';
+import '../../../services/network/webview/session_compat_activator.dart';
 import '../../../services/network/webview/webview_adapter_settings_service.dart';
 import '../../../services/toast_service.dart';
 import '../../../utils/dialog_utils.dart';
@@ -49,6 +50,7 @@ class EngineCard extends StatelessWidget {
         fallback,
         NetworkHealthMonitor.instance,
         CfChannelTraceProbe.instance.protocolMismatchNotifier,
+        CfChannelTraceProbe.instance.exitIpMismatchNotifier,
       ]),
       builder: (context, _) {
         final startFailed =
@@ -61,6 +63,12 @@ class EngineCard extends StatelessWidget {
             !settings.current.webViewSiteTunnelEnabled &&
             !settings.current.allowUncalibratedHttp3 &&
             !settings.webViewUsesCoreMitm;
+        final exitIpMismatch =
+            CfChannelTraceProbe.instance.exitIpMismatchNotifier.value;
+        final showExitIpMismatch =
+            exitIpMismatch != null &&
+            !webview.effectiveEnabled &&
+            !autoFellBack;
         return Column(
           crossAxisAlignment: CrossAxisAlignment.stretch,
           children: [
@@ -71,7 +79,8 @@ class EngineCard extends StatelessWidget {
             if (startFailed ||
                 autoFellBack ||
                 webview.sessionFallbackEnabled ||
-                showProtocolMismatch) ...[
+                showProtocolMismatch ||
+                showExitIpMismatch) ...[
               const SizedBox(height: 3),
               SegmentedCardGroup(
                 children: [
@@ -80,6 +89,7 @@ class EngineCard extends StatelessWidget {
                   if (webview.sessionFallbackEnabled) const _SessionCompatRow(),
                   if (showProtocolMismatch)
                     _ProtocolMismatchRow(report: protocolMismatch),
+                  if (showExitIpMismatch) const _ExitIpMismatchRow(),
                 ],
               ),
             ],
@@ -421,6 +431,28 @@ class _ProtocolMismatchRow extends StatelessWidget {
   }
 }
 
+/// 检测到 Core 与 WebView 出口 IP 不一致时的提示行。
+class _ExitIpMismatchRow extends StatelessWidget {
+  const _ExitIpMismatchRow();
+
+  @override
+  Widget build(BuildContext context) {
+    final l10n = context.l10n;
+    return _NoticeRow(
+      icon: Symbols.call_split_rounded,
+      message: l10n.cf_exitIpMismatchHint,
+      actions: [
+        TextButton(
+          onPressed: () async {
+            await enableSessionCompatFromExitIpNotice(context: context);
+          },
+          child: Text(l10n.cf_exitIpMismatchEnableCompatAction),
+        ),
+      ],
+    );
+  }
+}
+
 /// 卡片内的提示行：图标 + 说明（可带详情）+ 操作按钮。
 class _NoticeRow extends StatelessWidget {
   const _NoticeRow({
@@ -519,6 +551,9 @@ class _WebViewSwitch extends StatelessWidget {
               return;
             }
             await webview.setEnabled(value);
+            if (value) {
+              CfChannelTraceProbe.instance.clearExitIpMismatch();
+            }
           },
         ),
         M3eSwitchListTile(

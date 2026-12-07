@@ -556,6 +556,23 @@ pub extern "C" fn fluxdo_net_reset_connections() {
     }));
 }
 
+/// 仅驱逐指定站点的池化连接（不关闭 QUIC 端点、不中断在途请求）。
+#[unsafe(no_mangle)]
+pub extern "C" fn fluxdo_net_reset_host_connections(host: *const c_char) {
+    let _ = catch_unwind(AssertUnwindSafe(|| {
+        if host.is_null() {
+            return;
+        }
+        let Ok(host) = unsafe { CStr::from_ptr(host) }.to_str() else {
+            return;
+        };
+        let core = CORE.lock().clone();
+        if let Some(core) = core {
+            core.reset_connections_for_host(host);
+        }
+    }));
+}
+
 /// DNS 缓存概览与明细，供设置页展示：
 /// `{"stats":{...},"records":[{"host","kind","values","ttl_ms"},...]}`。
 #[unsafe(no_mangle)]

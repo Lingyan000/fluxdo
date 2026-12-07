@@ -69,5 +69,7 @@
   "cf_protocolMismatchForceH3Action": "Force HTTP/3",
   "cf_protocolMismatchForceH3ConfirmTitle": "Force HTTP/3?",
   "cf_protocolMismatchForceH3ConfirmDesc": "No WebView HTTP/3 template has been sampled. Forcing HTTP/3 uses default QUIC parameters in the network core and may still trigger anti-bot challenges on some nodes. Main-site protocol alignment will be turned off automatically. Enabling protocol alignment is generally recommended first.",
-  "cf_protocolMismatchForceH3Enabled": "Forced HTTP/3 enabled; upcoming requests will attempt to upgrade"
+  "cf_protocolMismatchForceH3Enabled": "Forced HTTP/3 enabled; upcoming requests will attempt to upgrade",
+  "cf_exitIpMismatchHint": "Detected an exit IP mismatch between the native connection and the verification channel (often caused by rotating exits or split proxy routing). Pin a single node or enable temporary compatibility mode.",
+  "cf_exitIpMismatchEnableCompatAction": "Use compat mode"
 }

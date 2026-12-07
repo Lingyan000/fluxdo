@@ -164,8 +164,10 @@ impl Default for HostPool {
 /// 连接池。独立成 `Arc`：借出的 HTTP/1.1 连接归还时要找回这里。
 struct PoolState {
     hosts: parking_lot::Mutex<HashMap<String, HostPool>>,
-    /// 清池计数：清池前借出或开始建立的连接不再回到新池
+    /// 全局清池计数：清池前借出或开始建立的连接不再回到新池
     epoch: AtomicU64,
+    /// 按站点驱逐计数：仅针对目标站点的在途建连或归还生效，不影响其他站点
+    host_epochs: parking_lot::Mutex<HashMap<String, u64>>,
     capacity: Arc<Semaphore>,
 }
 impl Default for PoolState {
@@ -173,6 +175,7 @@ impl Default for PoolState {
         Self {
             hosts: Default::default(),
             epoch: AtomicU64::new(0),
+            host_epochs: Default::default(),
             capacity: Arc::new(Semaphore::new(MAX_CONNECTIONS)),
         }
     }
@@ -207,8 +210,19 @@ impl PoolState {
             }
         }
     }
-    fn epoch(&self) -> u64 {
-        self.epoch.load(Ordering::Relaxed)
+    pub(super) fn epoch_for(&self, key: &str) -> (u64, u64) {
+        let _hosts = self.hosts.lock();
+        self.epoch_for_locked(key)
+    }
+
+    /// 必须在持有 `self.hosts` 锁的前提下调用，确保清理与入池/归还共享同一临界区。
+    fn epoch_for_locked(&self, key: &str) -> (u64, u64) {
+        let global = self.epoch.load(Ordering::Acquire);
+        let host_epoch = host_from_pool_key(key)
+            .map(normalize_host)
+            .and_then(|host| self.host_epochs.lock().get(&host).copied())
+            .unwrap_or(0);
+        (global, host_epoch)
     }
 
     /// 可共享的 HTTP/2 连接；已失效的顺手移除。
@@ -244,21 +258,35 @@ impl PoolState {
         host.slots.clone()
     }
 
-    /// 取一条可用的空闲 HTTP/1.1 连接，后进先出（最近用过的最可能还活着）。
-    fn take_idle(&self, key: &str) -> Option<Sender> {
+    /// 取一条可用的空闲 HTTP/1.1 连接，并在同一把池锁内记下其清理代数，
+    /// 避免取出与建租约之间发生站点清理时误给旧连接贴上新代数。
+    fn take_idle(&self, key: &str) -> Option<(Sender, (u64, u64))> {
         let mut hosts = self.hosts.lock();
+        let epoch = self.epoch_for_locked(key);
         let idle = &mut hosts.get_mut(key)?.idle;
         while let Some((conn, since)) = idle.pop() {
             if since.elapsed() < HTTP1_IDLE_TIMEOUT && is_alive(&conn) {
-                return Some(conn);
+                return Some((conn, epoch));
             }
         }
         None
     }
 
     /// 收下新建的连接。`identity` 为当前模板的连接身份，其他身份的站点整体淘汰。
-    fn admit(&self, key: &str, conn: &Sender, identity: Option<u64>) {
+    /// 若提供 `expected_epoch`，会在同一把池锁内校验未发生全局或本站点清理，避免并发回写旧连接。
+    fn admit_if_current(
+        &self,
+        key: &str,
+        conn: &Sender,
+        identity: Option<u64>,
+        expected_epoch: Option<(u64, u64)>,
+    ) -> bool {
         let mut hosts = self.hosts.lock();
+        if let Some(expected) = expected_epoch
+            && self.epoch_for_locked(key) != expected
+        {
+            return false;
+        }
         if let Some(identity) = identity {
             // 模板的建连特征变了，旧指纹的连接不再复用
             let suffix = format!("#{identity}");
@@ -267,7 +295,7 @@ impl PoolState {
         let new = !hosts.contains_key(key);
         Self::prune(&mut hosts, new);
         if new && hosts.len() >= MAX_POOL_HOSTS {
-            return;
+            return false;
         }
         let host = hosts.entry(key.to_owned()).or_default();
         host.touched = Instant::now();
@@ -276,6 +304,33 @@ impl PoolState {
         } else {
             host.http1 = true;
         }
+        true
+    }
+
+    #[cfg(test)]
+    fn admit(&self, key: &str, conn: &Sender, identity: Option<u64>) {
+        let _ = self.admit_if_current(key, conn, identity, None);
+    }
+
+    /// 后台 HTTP/3 升级完成后在同一把池锁内校验 epoch 并替换现有池条目。
+    pub(super) fn admit_h3_upgrade(
+        &self,
+        key: &str,
+        conn: Sender,
+        expected_epoch: (u64, u64),
+    ) -> bool {
+        let mut hosts = self.hosts.lock();
+        if self.epoch_for_locked(key) != expected_epoch {
+            return false;
+        }
+        // 只替换仍存在的模板身份，旧任务不得重新创建已淘汰的池条目。
+        if let Some(entry) = hosts.get_mut(key) {
+            entry.shared = Some(conn);
+            entry.http1 = false;
+            entry.idle.clear();
+            return true;
+        }
+        false
     }
 
     /// 请求失败后连接已失效：移出连接池（只移这一条，别的请求可能已经换了新连接）。
@@ -300,11 +355,14 @@ impl PoolState {
         }
     }
 
-    fn give_back(&self, key: &str, conn: Sender, epoch: u64) {
-        if self.epoch() != epoch || !is_alive(&conn) {
+    fn give_back(&self, key: &str, conn: Sender, epoch: (u64, u64)) {
+        if !is_alive(&conn) {
             return;
         }
         let mut hosts = self.hosts.lock();
+        if self.epoch_for_locked(key) != epoch {
+            return;
+        }
         // 站点已被清池或模板换代淘汰：连接随之丢弃
         if let Some(host) = hosts.get_mut(key)
             && host.idle.len() < HTTP1_MAX_PER_HOST
@@ -319,7 +377,7 @@ impl PoolState {
 struct Lease {
     conn: Sender,
     key: String,
-    epoch: u64,
+    epoch: (u64, u64),
     pool: Weak<PoolState>,
     _slot: OwnedSemaphorePermit,
 }
@@ -453,7 +511,8 @@ impl HttpEgressClient {
         self.h3.reset().await;
         let dropped = {
             let mut hosts = self.pool.hosts.lock();
-            self.pool.epoch.fetch_add(1, Ordering::Relaxed);
+            self.pool.epoch.fetch_add(1, Ordering::Release);
+            self.pool.host_epochs.lock().clear();
             std::mem::take(&mut *hosts)
         };
         let (h2, h1) = dropped.values().fold((0, 0), |(h2, h1), host| {
@@ -465,6 +524,44 @@ impl HttpEgressClient {
         if h2 + h1 > 0 {
             info!("Connection pool reset: dropped {h2} HTTP/2 and {h1} idle HTTP/1.1 connections");
         }
+    }
+
+    /// 仅驱逐指定站点的池化连接，不关闭 QUIC 端点，也不中断任何在途 H2/H3/H1 请求。
+    ///
+    /// 正在读的响应体持有自身的 `Arc<Conn>` 直至 EOF，而后续发往该站点的新请求会建立全新连接。
+    pub fn reset_connections_for_host(&self, host: &str) -> (usize, usize) {
+        let normalized = normalize_host(host);
+        if normalized.is_empty() {
+            return (0, 0);
+        }
+        let mut hosts = self.pool.hosts.lock();
+        {
+            let mut host_epochs = self.pool.host_epochs.lock();
+            let entry = host_epochs.entry(normalized.clone()).or_insert(0);
+            *entry = entry.wrapping_add(1);
+        }
+        let mut shared_dropped = 0usize;
+        let mut idle_dropped = 0usize;
+        for (key, entry) in hosts.iter_mut() {
+            if host_from_pool_key(key)
+                .is_some_and(|existing| normalize_host(existing) == normalized)
+            {
+                if let Some(conn) = entry.shared.take() {
+                    conn.retired.store(true, Ordering::Release);
+                    shared_dropped += 1;
+                }
+                for (conn, _) in entry.idle.drain(..) {
+                    conn.retired.store(true, Ordering::Release);
+                    idle_dropped += 1;
+                }
+            }
+        }
+        if shared_dropped + idle_dropped > 0 {
+            info!(
+                "Host connection pool evicted for {normalized}: dropped {shared_dropped} shared (H2/H3) and {idle_dropped} idle HTTP/1.1 connections"
+            );
+        }
+        (shared_dropped, idle_dropped)
     }
 
     /// 发送一个请求，返回上游响应（响应体已按 Accept-Encoding 解压，
@@ -721,8 +818,8 @@ impl HttpEgressClient {
 
         // HTTP/1.1：每个请求独占一条连接，同站点最多 HTTP1_MAX_PER_HOST 条
         let slot = self.slot(key).await?;
-        if !fresh && let Some(conn) = self.pool.take_idle(key) {
-            let lease = self.lease(key, conn.clone(), slot);
+        if !fresh && let Some((conn, epoch)) = self.pool.take_idle(key) {
+            let lease = self.lease(key, conn.clone(), slot, epoch);
             return Ok(Checkout {
                 conn,
                 lease: Some(lease),
@@ -740,11 +837,17 @@ impl HttpEgressClient {
             .map_err(|_| NetError::Cancelled.into())
     }
 
-    fn lease(&self, key: &str, conn: Sender, slot: OwnedSemaphorePermit) -> Lease {
+    fn lease(
+        &self,
+        key: &str,
+        conn: Sender,
+        slot: OwnedSemaphorePermit,
+        epoch: (u64, u64),
+    ) -> Lease {
         Lease {
             conn,
             key: key.to_owned(),
-            epoch: self.pool.epoch(),
+            epoch,
             pool: Arc::downgrade(&self.pool),
             _slot: slot,
         }
@@ -756,7 +859,7 @@ impl HttpEgressClient {
         target: &Target<'_>,
         slot: OwnedSemaphorePermit,
     ) -> Result<Checkout, BoxError> {
-        let epoch = self.pool.epoch();
+        let epoch = self.pool.epoch_for(target.key);
         // Keep cached idle sockets from holding every global permit.
         if self.pool.capacity.available_permits() == 0 {
             let mut hosts = self.pool.hosts.lock();
@@ -798,8 +901,9 @@ impl HttpEgressClient {
             .map(|current| current.connection_identity());
         let identity = target.template.map(FingerprintTemplate::connection_identity);
         let stale_identity = identity.is_some() && current_identity != identity;
-        if self.pool.epoch() == epoch && !stale_identity {
-            self.pool.admit(target.key, &conn, identity);
+        if !stale_identity {
+            self.pool
+                .admit_if_current(target.key, &conn, identity, Some(epoch));
         }
         if matches!(conn.version, Version::HTTP_2 | Version::HTTP_3) {
             return Ok(Checkout {
@@ -808,8 +912,7 @@ impl HttpEgressClient {
                 reused: false,
             });
         }
-        let mut lease = self.lease(target.key, conn.clone(), slot);
-        lease.epoch = epoch;
+        let lease = self.lease(target.key, conn.clone(), slot, epoch);
         Ok(Checkout {
             conn,
             lease: Some(lease),
@@ -1195,6 +1298,32 @@ fn pool_key(template: Option<&FingerprintTemplate>, host: &str, port: u16) -> St
         format!("[{host}]:{port}#{identity}")
     } else {
         format!("{host}:{port}#{identity}")
+    }
+}
+
+fn normalize_host(host: &str) -> String {
+    let trimmed = host.trim();
+    let stripped = trimmed
+        .strip_prefix('[')
+        .and_then(|rest| rest.strip_suffix(']'))
+        .unwrap_or(trimmed);
+    stripped.to_ascii_lowercase()
+}
+
+fn host_from_pool_key(key: &str) -> Option<&str> {
+    let authority = key
+        .split_once("://")
+        .map(|(_, rest)| rest)
+        .unwrap_or(key)
+        .split('#')
+        .next()?;
+    if let Some(rest) = authority.strip_prefix('[') {
+        rest.split(']').next()
+    } else {
+        authority
+            .rsplit_once(':')
+            .map(|(host, _)| host)
+            .or(Some(authority))
     }
 }
 
@@ -2498,5 +2627,116 @@ mod tests {
         assert_eq!(dependency("/after"), StreamDependency::new(StreamId::zero(), 219, true));
         client.reset_connections().await;
         server.abort();
+    }
+
+    #[test]
+    fn host_from_pool_key_parses_ipv4_ipv6_and_suffixes() {
+        assert_eq!(host_from_pool_key("https://linux.do:443#0"), Some("linux.do"));
+        assert_eq!(
+            host_from_pool_key("https://LINUX.DO:443#h3:1#42").map(normalize_host),
+            Some("linux.do".to_owned())
+        );
+        assert_eq!(
+            host_from_pool_key("https://[2001:db8::1]:443#0"),
+            Some("2001:db8::1")
+        );
+        assert_eq!(normalize_host(" [2001:DB8::1] "), "2001:db8::1");
+    }
+
+    #[tokio::test]
+    async fn host_eviction_blocks_stale_inflight_lease_and_stale_admit_atomically() {
+        let (port, _accepted) = h1_server(Duration::from_millis(120), false).await;
+        let client = Arc::new(plain_client());
+        let target_key = format!("http://127.0.0.1:{port}#0");
+        let other_key = "https://other.example:443#0";
+
+        let target_epoch_before = client.pool.epoch_for(&target_key);
+        let other_epoch_before = client.pool.epoch_for(other_key);
+
+        // 发起在途 HTTP/1.1 请求，并在响应读完前按站点驱逐 127.0.0.1
+        let inflight = tokio::spawn({
+            let client = client.clone();
+            async move { get_ok(&client, port).await }
+        });
+        tokio::time::sleep(Duration::from_millis(30)).await;
+        client.reset_connections_for_host("127.0.0.1");
+        let first = inflight.await.unwrap();
+        assert_eq!(first.version, Version::HTTP_11);
+        assert_eq!(
+            client.pooled_connections(),
+            (0, 0),
+            "驱逐前借出的 HTTP/1.1 连接完成读取后不得归还进连接池"
+        );
+
+        // 同一把锁下的入池与后台 H3 升级校验：过期 epoch 必被拒绝，无关站点不受影响
+        let dummy_target_conn = client.connect_plain("127.0.0.1", port).await.unwrap();
+        let admitted_stale = client.pool.admit_if_current(
+            &target_key,
+            &dummy_target_conn,
+            None,
+            Some(target_epoch_before),
+        );
+        assert!(!admitted_stale, "驱逐前快照的 epoch 不得将旧连接写回连接池");
+
+        client
+            .pool
+            .hosts
+            .lock()
+            .entry(target_key.clone())
+            .or_default();
+        let upgraded_stale = client.pool.admit_h3_upgrade(
+            &target_key,
+            dummy_target_conn.clone(),
+            target_epoch_before,
+        );
+        assert!(
+            !upgraded_stale,
+            "驱逐前发起的后台 H3 升级不得将旧连接写回连接池"
+        );
+
+        let admitted_other = client.pool.admit_if_current(
+            other_key,
+            &dummy_target_conn,
+            None,
+            Some(other_epoch_before),
+        );
+        assert!(admitted_other, "驱逐目标站点不应使无关站点的 epoch 失效");
+        client.reset_connections().await;
+    }
+
+    #[tokio::test]
+    async fn http1_idle_checkout_epoch_blocks_give_back_after_interleaved_host_eviction() {
+        let (port, accepted) = h1_server(Duration::ZERO, false).await;
+        let client = plain_client();
+        let key = format!("http://127.0.0.1:{port}#0");
+
+        // 1. 预热一条 HTTP/1.1 空闲连接进入池中
+        let first = get_ok(&client, port).await;
+        assert_eq!(accepted.load(Ordering::Relaxed), 1);
+        assert_eq!(client.pooled_connections(), (0, 1));
+
+        // 2. 取出空闲连接并在建租约前插入一次按站点清理
+        let slot = client.slot(&key).await.unwrap();
+        let (conn, checkout_epoch) = client
+            .pool
+            .take_idle(&key)
+            .expect("预热后应能取出空闲 HTTP/1.1 连接");
+        client.reset_connections_for_host("127.0.0.1");
+
+        // 3. 以 take_idle 同锁内记录的代数创建租约并归还，旧连接不得回池
+        let lease = client.lease(&key, conn, slot, checkout_epoch);
+        drop(lease);
+        assert_eq!(
+            client.pooled_connections(),
+            (0, 0),
+            "取出空闲连接后发生站点清理，归还时不得把旧连接重新放回空闲池"
+        );
+
+        // 4. 清理后的新请求必须建立全新 TCP 连接
+        let next = get_ok(&client, port).await;
+        assert!(!next.reused);
+        assert_ne!(next.connection_id, first.connection_id);
+        assert_eq!(accepted.load(Ordering::Relaxed), 2);
+        client.reset_connections().await;
     }
 }

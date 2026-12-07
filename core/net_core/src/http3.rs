@@ -333,7 +333,7 @@ impl Http3Upgrade {
         let key = target.key.to_owned();
         let host = target.host.to_owned();
         let origin_port = target.port;
-        let epoch = pool.epoch();
+        let epoch = pool.epoch_for(&key);
         let h3_profile = target.h3_template.clone();
         let fallback_tls = h3_profile.is_none().then(|| {
             target
@@ -361,21 +361,14 @@ impl Http3Upgrade {
             alt.probing = false;
             match result {
                 Ok(mut conn)
-                    if pool.epoch() == epoch
-                        && alt.expires > Instant::now()
-                        && alt.port == probe.alternative.port =>
+                    if alt.expires > Instant::now() && alt.port == probe.alternative.port =>
                 {
                     Arc::get_mut(&mut conn)
                         .expect("new H3 connection")
                         ._capacity = Some(capacity);
                     alt.retry_after = Instant::now();
-                    let mut hosts = pool.hosts.lock();
-                    // 只替换仍存在的模板身份，旧任务不得重新创建已淘汰的池条目。
-                    if let Some(entry) = hosts.get_mut(&key) {
-                        entry.shared = Some(conn);
+                    if pool.admit_h3_upgrade(&key, conn, epoch) {
                         state.established.fetch_add(1, Ordering::Relaxed);
-                        entry.http1 = false;
-                        entry.idle.clear();
                         info!(
                             "HTTP/3 upgrade for {host}:{origin_port} ready in {}ms",
                             started.elapsed().as_millis()
@@ -1585,5 +1578,188 @@ mod tests {
             proxied_state.generation(),
         );
         assert!(proxied_state.alternatives.lock().is_empty());
+    }
+
+    #[tokio::test]
+    async fn host_pool_eviction_preserves_inflight_http3_response_and_reconnects_target_host() {
+        use rama::futures::StreamExt;
+        use rama::http::body::util::BodyExt;
+        use rama::tls::server::{GeneratedServerAuthConfig, ServerAuthData, TlsServerConfig};
+
+        let identity = ServerAuthData::new_generated(GeneratedServerAuthConfig::default()).unwrap();
+        let anchor = identity.cert_chain.last().unwrap().clone();
+        let server_tls = TlsServerConfig::new()
+            .with_server_auth(identity)
+            .with_alpn([ApplicationProtocol::HTTP_3].into_iter().collect());
+        let config = rama::quic::tls::QuicServerConfigProvider::server_config(
+            &BoringTlsProvider,
+            &server_tls,
+            TlsOptions::default(),
+        )
+        .unwrap();
+        let endpoint = Endpoint::bind_server(
+            Executor::new(),
+            config,
+            "127.0.0.1:0".parse::<std::net::SocketAddr>().unwrap(),
+        )
+        .await
+        .unwrap();
+        let tcp = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let origin_port = tcp.local_addr().unwrap().port();
+        let release_second_chunk = Arc::new(tokio::sync::Notify::new());
+
+        let server = tokio::spawn({
+            let endpoint = endpoint.clone();
+            let release = release_second_chunk.clone();
+            async move {
+                // 接受两次 QUIC 连接：第一次用于流式读到一半的在途请求，
+                // 第二次用于按站点驱逐后重建连接的新请求。
+                for conn_idx in 0..2 {
+                    let connection = endpoint.accept().await.unwrap().await.unwrap();
+                    let release = release.clone();
+                    tokio::spawn(async move {
+                        let (mut requests, driver) =
+                            rama_http_core::h3::server::handshake(connection, Config::default())
+                                .unwrap();
+                        let _driver =
+                            tokio_util::task::AbortOnDropHandle::new(tokio::spawn(driver.run()));
+                        while let Ok(incoming) = requests.accept().await {
+                            let (request, respond) = incoming.resolve().await.unwrap();
+                            assert_eq!(request.version(), Version::HTTP_3);
+                            if conn_idx == 0 {
+                                let (tx, rx) = tokio::sync::mpsc::channel::<
+                                    std::result::Result<bytes::Bytes, std::io::Error>,
+                                >(2);
+                                let body = Body::from_stream(
+                                    tokio_stream::wrappers::ReceiverStream::new(rx),
+                                );
+                                let release = release.clone();
+                                tokio::spawn(async move {
+                                    tx.send(Ok(bytes::Bytes::from_static(b"part1-")))
+                                        .await
+                                        .unwrap();
+                                    release.notified().await;
+                                    let _ = tx
+                                        .send(Ok(bytes::Bytes::from_static(b"part2")))
+                                        .await;
+                                });
+                                respond.send_response(Response::new(body)).await.unwrap();
+                            } else {
+                                respond
+                                    .send_response(Response::new(Body::from("fresh")))
+                                    .await
+                                    .unwrap();
+                            }
+                        }
+                    });
+                }
+            }
+        });
+
+        let client = HttpEgressClient::new(
+            Arc::new(EgressConnector::new(
+                None,
+                None,
+                None,
+                Some("127.0.0.1"),
+                Duration::from_secs(3),
+            )),
+            None,
+        );
+        *client.h3.test_tls.lock() = Some(
+            TlsClientConfig::new()
+                .try_with_server_trust_anchors([anchor])
+                .unwrap(),
+        );
+        let key = format!("https://localhost:{origin_port}#0");
+        let mut headers = HeaderMap::new();
+        headers.insert(
+            "alt-svc",
+            format!("h3=\":{}\"; ma=600", endpoint.local_addr().unwrap().port())
+                .parse()
+                .unwrap(),
+        );
+        client.h3.observe(&key, "localhost", &headers);
+
+        // 第 1 个请求建立 HTTP/3 连接并读出首块响应体，此时响应仍在途。
+        let first_response = client
+            .send(
+                Request::builder()
+                    .uri(format!("https://localhost:{origin_port}/stream"))
+                    .body(Body::empty())
+                    .unwrap(),
+                Some(Duration::from_secs(3)),
+                Some(Duration::from_secs(3)),
+            )
+            .await
+            .unwrap();
+        let first_info = first_response
+            .extensions()
+            .get_ref::<ExchangeInfo>()
+            .unwrap()
+            .clone();
+        assert_eq!(first_info.version, Version::HTTP_3);
+        let mut first_body = first_response.into_body().into_data_stream();
+        let first_chunk = tokio::time::timeout(Duration::from_secs(2), first_body.next())
+            .await
+            .unwrap()
+            .unwrap()
+            .unwrap();
+        assert_eq!(first_chunk.as_ref(), b"part1-");
+
+        // 驱逐无关域名不影响 localhost 连接池，也不影响在途 HTTP/3 响应。
+        assert_eq!(client.reset_connections_for_host("other.example"), (0, 0));
+        assert_eq!(client.pooled_http3_connections(), 1);
+
+        // 驱逐主站 localhost 连接池：不关闭 QUIC 端点，不中断正在读取的响应。
+        assert_eq!(client.reset_connections_for_host("localhost"), (1, 0));
+        assert_eq!(client.pooled_http3_connections(), 0);
+
+        // 放行在途响应的剩余内容，确认仍能完整读完。
+        release_second_chunk.notify_one();
+        let mut remaining = Vec::new();
+        while let Some(chunk) = tokio::time::timeout(Duration::from_secs(2), first_body.next())
+            .await
+            .unwrap()
+        {
+            remaining.extend_from_slice(&chunk.unwrap());
+        }
+        assert_eq!(remaining.as_slice(), b"part2");
+
+        // 后续发往 localhost 的新请求必须建立全新连接。
+        let second_response = client
+            .send(
+                Request::builder()
+                    .uri(format!("https://localhost:{origin_port}/after"))
+                    .body(Body::empty())
+                    .unwrap(),
+                Some(Duration::from_secs(3)),
+                Some(Duration::from_secs(3)),
+            )
+            .await
+            .unwrap();
+        let second_info = second_response
+            .extensions()
+            .get_ref::<ExchangeInfo>()
+            .unwrap()
+            .clone();
+        assert_eq!(second_info.version, Version::HTTP_3);
+        assert!(!second_info.reused);
+        assert_ne!(second_info.connection_id, first_info.connection_id);
+        assert_eq!(
+            second_response
+                .into_body()
+                .collect()
+                .await
+                .unwrap()
+                .to_bytes()
+                .as_ref(),
+            b"fresh"
+        );
+
+        client.reset_connections().await;
+        endpoint.close(0u32, b"test complete");
+        server.abort();
+        drop(tcp);
     }
 }

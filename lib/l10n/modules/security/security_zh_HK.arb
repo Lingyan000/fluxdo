@@ -91,6 +91,8 @@
   "cf_protocolMismatchForceH3ConfirmTitle": "強制開啟 HTTP/3？",
   "cf_protocolMismatchForceH3ConfirmDesc": "目前未採集到 WebView 的 HTTP/3 範本，強制開啟後網絡核心將使用預設 QUIC 參數嘗試 HTTP/3，部分節點仍可能觸發風控。開啟後會自動關閉主站協議對齊，通常更建議優先使用「開啟對齊」。",
   "cf_protocolMismatchForceH3Enabled": "已強制開啟 HTTP/3，後續請求將嘗試升級",
+  "cf_exitIpMismatchHint": "偵測到原生網絡與驗證通道出口 IP 不一致，常見於動態出口或代理分流，建議固定節點或開啟臨時兼容模式",
+  "cf_exitIpMismatchEnableCompatAction": "開啟兼容",
   "@cf_verifying": {
     "placeholders": {
       "seconds": {

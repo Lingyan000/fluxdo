@@ -121,10 +121,15 @@ kex=X25519
     expect(report!.sameIp, isFalse);
     expect(report.sameColo, isFalse);
     expect(report.hasHttpProtocolMismatch, isFalse);
+    expect(report.hasExitIpMismatch, isTrue);
     expect(probe.protocolMismatchNotifier.value, isNull);
+    expect(probe.exitIpMismatchNotifier.value, same(report));
     expect(report.core.ipVersion, 'v4');
     expect(report.webview.ipVersion, 'v6');
     expect(report.core.ipHash, isNot(equals(report.webview.ipHash)));
+
+    probe.clearExitIpMismatch();
+    expect(probe.exitIpMismatchNotifier.value, isNull);
 
     await LogWriter.instance.flushNow();
     final logText = await _readAllLogText(tempDir);
@@ -199,6 +204,88 @@ kex=X25519
     expect(report.webview.ok, isTrue);
     expect(report.sameIp, isNull);
     expect(report.sameColo, isNull);
+    expect(report.hasExitIpMismatch, isFalse);
+    expect(probe.exitIpMismatchNotifier.value, isNull);
+  });
+
+  test('出口 IP 恢复一致后自动清除 exitIpMismatchNotifier', () async {
+    var coreIp = '203.0.113.10';
+    final probe = CfChannelTraceProbe.forTesting(
+      coreFetcher: (_) async => CfTraceRawResult(
+        ok: true,
+        statusCode: 200,
+        body: 'ip=$coreIp\ncolo=NRT\nhttp=http/2\ntls=TLSv1.3\nkex=X25519\n',
+      ),
+      webViewFetcher: (_) async => const CfTraceRawResult(
+        ok: true,
+        statusCode: 200,
+        body: 'ip=203.0.113.20\ncolo=NRT\nhttp=http/2\ntls=TLSv1.3\nkex=X25519\n',
+      ),
+    );
+
+    final mismatch = await probe.probeIfNeeded(triggerPath: '/');
+    expect(mismatch?.hasExitIpMismatch, isTrue);
+    expect(probe.exitIpMismatchNotifier.value, same(mismatch));
+
+    coreIp = '203.0.113.20';
+    final aligned = await probe.probeIfNeeded(triggerPath: '/', force: true);
+    expect(aligned?.sameIp, isTrue);
+    expect(aligned?.hasExitIpMismatch, isFalse);
+    expect(probe.exitIpMismatchNotifier.value, isNull);
+  });
+
+  test('清除出口告警后，先前在途的旧采样返回不会把过期告警重新写回', () async {
+    final gate = Completer<void>();
+    final probe = CfChannelTraceProbe.forTesting(
+      coreFetcher: (_) async {
+        await gate.future;
+        return const CfTraceRawResult(
+          ok: true,
+          statusCode: 200,
+          body: 'ip=203.0.113.10\ncolo=NRT\nhttp=http/2\ntls=TLSv1.3\n',
+        );
+      },
+      webViewFetcher: (_) async => const CfTraceRawResult(
+        ok: true,
+        statusCode: 200,
+        body: 'ip=203.0.113.20\ncolo=NRT\nhttp=http/2\ntls=TLSv1.3\n',
+      ),
+    );
+
+    final pending = probe.probeIfNeeded(triggerPath: '/');
+    probe.clearExitIpMismatch();
+    gate.complete();
+    final report = await pending;
+    expect(report?.hasExitIpMismatch, isTrue);
+    expect(probe.exitIpMismatchNotifier.value, isNull);
+  });
+
+  test('从协议不一致变为出口不一致时，仅保留最新的出口告警并清除过期协议告警', () async {
+    var coreBody = 'ip=203.0.113.10\ncolo=NRT\nhttp=http/2\ntls=TLSv1.3\n';
+    var webViewBody = 'ip=203.0.113.10\ncolo=NRT\nhttp=http/3\ntls=TLSv1.3\n';
+    final probe = CfChannelTraceProbe.forTesting(
+      coreFetcher: (_) async =>
+          CfTraceRawResult(ok: true, statusCode: 200, body: coreBody),
+      webViewFetcher: (_) async =>
+          CfTraceRawResult(ok: true, statusCode: 200, body: webViewBody),
+    );
+
+    final first = await probe.probeIfNeeded(triggerPath: '/first');
+    expect(first?.hasHttpProtocolMismatch, isTrue);
+    expect(probe.protocolMismatchNotifier.value, same(first));
+    expect(probe.exitIpMismatchNotifier.value, isNull);
+
+    // 第二次采样：出口已不一致且两边协议互换（sameHttp 仍为 false）
+    coreBody = 'ip=203.0.113.10\ncolo=NRT\nhttp=http/3\ntls=TLSv1.3\n';
+    webViewBody = 'ip=203.0.113.99\ncolo=NRT\nhttp=http/2\ntls=TLSv1.3\n';
+    final second = await probe.probeIfNeeded(
+      triggerPath: '/second',
+      force: true,
+    );
+    expect(second?.hasExitIpMismatch, isTrue);
+    expect(second?.hasHttpProtocolMismatch, isFalse);
+    expect(probe.protocolMismatchNotifier.value, isNull);
+    expect(probe.exitIpMismatchNotifier.value, same(second));
   });
 }
 

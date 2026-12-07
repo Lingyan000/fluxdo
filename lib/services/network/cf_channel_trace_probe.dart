@@ -108,6 +108,10 @@ class CfChannelTraceReport {
       core.http != null &&
       webview.http != null;
 
+  /// Core 与 WebView 均成功到达 Cloudflare，但出口 IP 不一致（常见于动态出口、
+  /// 逐连接负载均衡或按进程分流）。
+  bool get hasExitIpMismatch => core.ok && webview.ok && sameIp == false;
+
   Map<String, dynamic> toJson() => {
     'triggerPath': triggerPath,
     if (triggerStatusCode != null) 'triggerStatusCode': triggerStatusCode,
@@ -155,15 +159,30 @@ class CfChannelTraceProbe {
 
   DateTime? _lastProbeAt;
   Future<CfChannelTraceReport?>? _inflight;
+  int _protocolClearGeneration = 0;
+  int _exitIpClearGeneration = 0;
 
   /// 最近一次检测到「同 IP 同机房但 HTTP 协议不一致」的对照报告。
   /// 供网络设置页展示提醒与一键开启主站协议对齐。
   final ValueNotifier<CfChannelTraceReport?> protocolMismatchNotifier =
       ValueNotifier<CfChannelTraceReport?>(null);
 
+  /// 最近一次检测到「Core 与 WebView 出口 IP 不一致」的对照报告。
+  /// 供拦截器提示原因与网络设置页展示提醒。
+  final ValueNotifier<CfChannelTraceReport?> exitIpMismatchNotifier =
+      ValueNotifier<CfChannelTraceReport?>(null);
+
   void clearProtocolMismatch() {
+    _protocolClearGeneration++;
     if (protocolMismatchNotifier.value != null) {
       protocolMismatchNotifier.value = null;
+    }
+  }
+
+  void clearExitIpMismatch() {
+    _exitIpClearGeneration++;
+    if (exitIpMismatchNotifier.value != null) {
+      exitIpMismatchNotifier.value = null;
     }
   }
 
@@ -205,6 +224,8 @@ class CfChannelTraceProbe {
     required int? triggerStatusCode,
   }) async {
     try {
+      final protocolGen = _protocolClearGeneration;
+      final exitIpGen = _exitIpClearGeneration;
       final traceUri = Uri.parse(AppConstants.baseUrl).resolve('/cdn-cgi/trace');
       final coreFuture = (_coreFetcher ?? _fetchViaCore)(traceUri);
       final webViewFuture = (_webViewFetcher ?? _fetchViaWebView)(traceUri);
@@ -233,12 +254,17 @@ class CfChannelTraceProbe {
         sameKex: _compare(coreSummary.kex, webViewSummary.kex),
       );
       _logReport(report);
-      if (report.hasHttpProtocolMismatch) {
-        protocolMismatchNotifier.value = report;
-      } else if (report.core.ok &&
-          report.webview.ok &&
-          report.sameHttp == true) {
-        clearProtocolMismatch();
+      // 仅当双通道均成功采样且采样期间未被外部显式清除时，以最新结果同步两类提醒，
+      // 避免在途旧采样回写已清除告警，也避免旧协议提醒与新出口提醒同时残留。
+      if (report.core.ok && report.webview.ok) {
+        if (_protocolClearGeneration == protocolGen) {
+          protocolMismatchNotifier.value =
+              report.hasHttpProtocolMismatch ? report : null;
+        }
+        if (_exitIpClearGeneration == exitIpGen) {
+          exitIpMismatchNotifier.value =
+              report.hasExitIpMismatch ? report : null;
+        }
       }
       return report;
     } catch (e) {
@@ -424,6 +450,9 @@ class CfChannelTraceProbe {
   void resetForTesting() {
     _lastProbeAt = null;
     _inflight = null;
+    _protocolClearGeneration = 0;
+    _exitIpClearGeneration = 0;
     protocolMismatchNotifier.value = null;
+    exitIpMismatchNotifier.value = null;
   }
 }
