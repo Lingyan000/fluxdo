@@ -126,8 +126,11 @@ import '../markdown_toolbar.dart' show MarkdownToolbarState;
 import '../../crypto/crypto_encrypt_sheet.dart';
 import 'callout_edit_dialog.dart';
 import 'block_completion_rules.dart';
+import 'composer_context_toolbar_coordinator.dart';
+import 'composer_hashtag_autocomplete.dart';
 import 'composer_onebox_controller.dart';
 import 'composer_raw_mirror.dart';
+import 'composer_selection_format_bar.dart';
 import 'semantic_composer_codec.dart';
 import 'rich_editor_tools.dart';
 import 'html_to_markdown.dart';
@@ -140,7 +143,95 @@ import '../../../services/toast_service.dart';
 import '../cursor_swipe_control.dart';
 import '../voice_recorder_sheet.dart';
 
-/// 补全浮层（Mention / Emoji）的纯函数布局结果。
+/// 斜杠命令触发匹配结果。
+class SlashTriggerMatch {
+  const SlashTriggerMatch({
+    required this.triggerStart,
+    required this.lineStart,
+    required this.prefix,
+    required this.query,
+    required this.triggerChar,
+  });
+
+  /// 触发符（`/`、`／` 或 `、`）在当前块文本中的起始偏移。
+  final int triggerStart;
+
+  /// 当前软行在块文本中的起始偏移。
+  final int lineStart;
+
+  /// 完整触发片段（含触发符与查询词，例如 `/code`、`／标题`、`、h1`）。
+  final String prefix;
+
+  /// 不含触发符的查询词。
+  final String query;
+
+  /// 触发字符本身（`/`、`／` 或 `、`）。
+  final String triggerChar;
+}
+
+final RegExp _slashWhitespaceRe = RegExp(r'[\s\u3000]');
+
+/// 匹配当前文本块光标前的斜杠命令触发片段。
+///
+/// 规则：
+/// - 半角 `/` 与中文全角 `／`：可在行首或任意空白字符（空格、制表符、全角空格等）后触发；
+/// - 中文顿号 `、`：仅在严格行首触发，避免句中列举（如「苹果、香蕉」）误触发；
+/// - 处于 IME 组合输入（[hasComposing]）或行内代码（[inInlineCode]）内时绝不触发。
+SlashTriggerMatch? matchSlashTrigger(
+  String blockText,
+  int caretOffset, {
+  bool hasComposing = false,
+  bool inInlineCode = false,
+}) {
+  if (hasComposing || inInlineCode) return null;
+  final caret = caretOffset.clamp(0, blockText.length);
+  final lineStart = caret == 0 ? 0 : blockText.lastIndexOf('\n', caret - 1) + 1;
+  final lineBeforeCaret = blockText.substring(lineStart, caret);
+  if (lineBeforeCaret.isEmpty) return null;
+
+  // 严格行首中文顿号 `、`：仅当整段查询不含其他触发符、顿号或原子占位符时命中。
+  if (lineBeforeCaret.startsWith('、')) {
+    final query = lineBeforeCaret.substring(1);
+    if (!query.contains('/') &&
+        !query.contains('／') &&
+        !query.contains('、') &&
+        !query.contains('\uFFFC')) {
+      return SlashTriggerMatch(
+        triggerStart: lineStart,
+        lineStart: lineStart,
+        prefix: lineBeforeCaret,
+        query: query,
+        triggerChar: '、',
+      );
+    }
+  }
+
+  // 半角 `/` 或全角 `／`：从光标向前找最后一个触发符，要求其位于行首或紧跟空白之后。
+  for (var i = lineBeforeCaret.length - 1; i >= 0; i--) {
+    final ch = lineBeforeCaret[i];
+    if (ch == '\uFFFC') return null;
+    if (ch == '/' || ch == '／') {
+      if (i > 0 && !_slashWhitespaceRe.hasMatch(lineBeforeCaret[i - 1])) {
+        return null;
+      }
+      final query = lineBeforeCaret.substring(i + 1);
+      // 行中触发且斜杠后紧跟空白（如「A / B」分隔写法）时直接忽略，防误触。
+      if (i > 0 && query.isNotEmpty && _slashWhitespaceRe.hasMatch(query[0])) {
+        return null;
+      }
+      return SlashTriggerMatch(
+        triggerStart: lineStart + i,
+        lineStart: lineStart,
+        prefix: lineBeforeCaret.substring(i),
+        query: query,
+        triggerChar: ch,
+      );
+    }
+  }
+  return null;
+}
+
+/// 补全浮层（Mention / Emoji / Hashtag）的纯函数布局结果。
 typedef ComposerOverlayLayout = ({
   double left,
   double? top,
@@ -351,8 +442,9 @@ bool tryRichPasteUrlOverSelection(
 }) {
   final sel = selection ?? editor.selection;
   if (sel == null || sel.isCollapsed || !sel.isSingleBlock) return false;
-  final block = editor.textBlockById(sel.extent.blockId);
-  if (block == null) return false;
+  final rawBlock = editor.textBlockById(sel.extent.blockId);
+  if (rawBlock == null) return false;
+  final block = editor.displayBlockFor(rawBlock);
   final start = min(sel.base.offset, sel.extent.offset)
       .clamp(0, block.content.length);
   final end = max(sel.base.offset, sel.extent.offset)
@@ -531,6 +623,7 @@ class RichComposerEditor extends StatefulWidget {
     this.emojiPanelHeight = 280.0,
     this.onEmojiPanelChanged,
     this.mentionDataSource,
+    this.hashtagDataSource,
     this.onFallbackToPlain,
     this.onSwitchToSource,
     this.semanticCodec,
@@ -580,6 +673,9 @@ class RichComposerEditor extends StatefulWidget {
   final double emojiPanelHeight;
   final ValueChanged<bool>? onEmojiPanelChanged;
   final MentionDataSource? mentionDataSource;
+
+  /// `#` 分类 / 标签自动补全数据源（未传入时默认请求 `DiscourseService().searchHashtags`）。
+  final HashtagDataSource? hashtagDataSource;
 
   /// 初始导入失败(cook 不可用/草稿含不可解析内容)时回调 —— 宿主应
   /// 切回纯文本 MarkdownEditor。
@@ -856,9 +952,11 @@ class RichComposerEditorState extends State<RichComposerEditor> {
     _serializeDeadline = null;
     _dismissMention();
     _dismissEmoji();
-    _onLinkCaret(null);
+    _dismissLinkToolbar();
+    _dismissSelectionFormatBar();
     _removeBlockPicker();
     _objectSelection.dismiss();
+    _toolbarCoordinator.reset();
     _tableContext.value = null;
     _tableEditVersions.clear();
     final previous = _session;
@@ -1282,15 +1380,42 @@ class RichComposerEditorState extends State<RichComposerEditor> {
   /// 浮层里最多几条真候选(第 6 行固定是「更多」)。
   static const int _emojiCandidateLimit = 5;
 
+  // `#` 分类 / 标签补全协调器（独立模块管理触发、防抖、浮层与确认插入）
+  late final ComposerHashtagController _hashtagController =
+      ComposerHashtagController(
+        dataSource: () =>
+            widget.hashtagDataSource ??
+            (term) => DiscourseService().searchHashtags(term: term),
+        overlayAnchor: _overlayAnchor,
+        session: () => _session,
+      );
+
+  /// 上下文工具栏协调器：移动端归属锁原地替换主工具栏；桌面端统一登记浮条焦点域。
+  final ComposerContextToolbarCoordinator _toolbarCoordinator =
+      ComposerContextToolbarCoordinator();
+  final Object _linkToolbarOwner = Object();
+  final Object _objectToolbarOwner = Object();
+
   /// 链接工具栏焦点域（桌面端 Tab 在正文与工具条间往返时保持工具条可见）。
   final FocusScopeNode _linkToolbarFocus = FocusScopeNode(
     debugLabel: 'RichComposerLinkToolbar',
   );
 
+  /// 对象工具栏焦点域（桌面端 `ComposerObjectToolbar` 键盘漫游使用）。
+  final FocusScopeNode _objectToolbarFocus = FocusScopeNode(
+    debugLabel: 'RichComposerObjectToolbar',
+  );
+
+  /// 桌面端选区悬浮格式气泡条状态与浮层槽位（移动端恒不显示）。
+  ({EditorSelection selection, Rect boundsGlobal})? _selectionFormatBarInfo;
+  final _selectionFormatBarSlot = _ComposerOverlaySlot();
+
   void _dismissAllFloatingOverlays() {
     _dismissMention();
     _dismissEmoji();
-    _onLinkCaret(null);
+    _hashtagController.dismiss();
+    _dismissLinkToolbar();
+    _dismissSelectionFormatBar();
     _removeBlockPicker();
   }
 
@@ -1299,21 +1424,25 @@ class RichComposerEditorState extends State<RichComposerEditor> {
     if (_editorFocus.hasFocus) return;
     _dismissMention();
     _dismissEmoji();
+    _hashtagController.dismiss();
+    _dismissSelectionFormatBar();
     scheduleMicrotask(() {
       if (_disposing || !mounted) return;
-      if (!_editorFocus.hasFocus && !_linkToolbarFocus.hasFocus) {
-        _onLinkCaret(null);
+      if (!_editorFocus.hasFocus &&
+          !_toolbarCoordinator.hasDesktopToolbarFocus) {
+        _dismissLinkToolbar();
       }
     });
   }
 
-  void _onLinkToolbarFocusChanged() {
+  void _onContextToolbarFocusChanged() {
     if (_disposing || !mounted) return;
-    if (_linkToolbarFocus.hasFocus) return;
+    if (_toolbarCoordinator.hasDesktopToolbarFocus) return;
     scheduleMicrotask(() {
       if (_disposing || !mounted) return;
-      if (!_editorFocus.hasFocus && !_linkToolbarFocus.hasFocus) {
-        _onLinkCaret(null);
+      if (!_editorFocus.hasFocus &&
+          !_toolbarCoordinator.hasDesktopToolbarFocus) {
+        _dismissLinkToolbar();
       }
     });
   }
@@ -1333,7 +1462,9 @@ class RichComposerEditorState extends State<RichComposerEditor> {
   void initState() {
     super.initState();
     _editorFocus.addListener(_onEditorFocusChanged);
-    _linkToolbarFocus.addListener(_onLinkToolbarFocusChanged);
+    _linkToolbarFocus.addListener(_onContextToolbarFocusChanged);
+    _objectToolbarFocus.addListener(_onContextToolbarFocusChanged);
+    _objectSelection.addListener(_onObjectSelectionChangedForToolbar);
     _toolsAnchor.contextExtent.addListener(_tableExtentChanged);
     _rawMirror = ComposerRawMirror(
       widget.controller,
@@ -1379,6 +1510,7 @@ class RichComposerEditorState extends State<RichComposerEditor> {
     if (_showEmojiPanel != isOpen) {
       setState(() => _showEmojiPanel = isOpen);
     }
+    _syncSelectionFormatBar();
   }
 
   Future<void> _importInitial() async {
@@ -1483,7 +1615,9 @@ class RichComposerEditorState extends State<RichComposerEditor> {
       _oneboxController.resetForSession();
     }
     _editorFocus.removeListener(_onEditorFocusChanged);
-    _linkToolbarFocus.removeListener(_onLinkToolbarFocusChanged);
+    _linkToolbarFocus.removeListener(_onContextToolbarFocusChanged);
+    _objectToolbarFocus.removeListener(_onContextToolbarFocusChanged);
+    _objectSelection.removeListener(_onObjectSelectionChangedForToolbar);
     _uploads.dispose();
     _recoveryUserSub?.close();
     _prefsSub?.close();
@@ -1500,10 +1634,14 @@ class RichComposerEditorState extends State<RichComposerEditor> {
     _serializeDeadline?.cancel();
     _mentionDebounce?.cancel();
     _dismissAllFloatingOverlays();
+    _hashtagController.dispose();
     EmojiAliasService().invalidate();
     _objectSelection.dispose();
+    _toolbarCoordinator.reset();
+    _toolbarCoordinator.dispose();
     _tableContext.dispose();
     _linkToolbarFocus.dispose();
+    _objectToolbarFocus.dispose();
     if (_ownsFocus) _editorFocus.dispose();
     _editorAreaFocus.dispose();
     _scrollController.dispose();
@@ -1614,6 +1752,7 @@ class RichComposerEditorState extends State<RichComposerEditor> {
     final editor = _editor;
     if (editor == null || _toolsOpen) return;
     setState(() => _toolsOpen = true);
+    _syncSelectionFormatBar();
     final container = ProviderScope.containerOf(context, listen: false);
     final selection = editor.selection;
     final toolContext = _buildToolContext(editor);
@@ -1831,10 +1970,13 @@ class RichComposerEditorState extends State<RichComposerEditor> {
     if (_blockPicker != null) {
       _dismissMention();
       _dismissEmoji();
+      _hashtagController.dismiss();
     } else {
       _updateMentionQuery();
       _updateEmojiQuery();
+      _hashtagController.update(context, _editor);
     }
+    _syncSelectionFormatBar();
   }
 
   /// 导入期间尚未产生编辑，关闭可沿用原文；已有文档必须先回写最新内容。
@@ -1998,14 +2140,14 @@ class RichComposerEditorState extends State<RichComposerEditor> {
   }
 
   // -----------------------------------------------------------------
-  // 斜杠菜单(段首 `/` 唤起块插入 —— 类 Notion)
+  // 斜杠菜单（行首/空白后 `/`、`／`，或行首 `、` 唤起块命令面板）
   // -----------------------------------------------------------------
 
   ComposerBlockPickerController? _blockPicker;
   bool _pickerFromSlash = false;
   String? _pickerBlockId;
   String _slashPrefix = '';
-  int _slashLineStart = 0;
+  int _slashTriggerStart = 0;
   (String, int, String)? _dismissedSlash;
   bool _executingBlockCommand = false;
 
@@ -2092,20 +2234,33 @@ class RichComposerEditorState extends State<RichComposerEditor> {
           return true;
       }
     }
-    // 链接浮条：Esc 关闭并保持正文焦点；桌面端普通 Tab 切入工具条按钮遍历。
-    if (_linkToolbarSlot.isShowing && event is KeyDownEvent) {
+    // `#` 分类 / 标签补全浮层键盘导航。
+    if (_hashtagController.handleKeyEvent(event, _editor)) {
+      return true;
+    }
+    // 桌面选区格式气泡条：Esc 立即收起并保留正文焦点。
+    if (_selectionFormatBarSlot.isShowing &&
+        event is KeyDownEvent &&
+        event.logicalKey == LogicalKeyboardKey.escape) {
+      _dismissSelectionFormatBar();
+      return true;
+    }
+    // 上下文浮条/替换工具栏：Esc 关闭并回焦正文；桌面端裸 Tab 送焦点入当前活跃上下文浮条。
+    if (event is KeyDownEvent) {
       if (event.logicalKey == LogicalKeyboardKey.escape) {
-        _onLinkCaret(null);
-        _editorFocus.requestFocus();
-        return true;
+        if (_linkToolbarSlot.isShowing ||
+            (!_isDesktop && _toolbarCoordinator.activeOwner == _linkToolbarOwner)) {
+          _dismissLinkToolbar();
+          _editorFocus.requestFocus();
+          return true;
+        }
       }
       if (_isDesktop &&
           event.logicalKey == LogicalKeyboardKey.tab &&
           !shiftModifierHeld() &&
           !HardwareKeyboard.instance.isAltPressed &&
-          !primaryModifierHeld(event)) {
-        _linkToolbarFocus.requestFocus();
-        _linkToolbarFocus.nextFocus();
+          !primaryModifierHeld(event) &&
+          _toolbarCoordinator.focusActiveDesktopToolbar()) {
         return true;
       }
     }
@@ -2133,6 +2288,7 @@ class RichComposerEditorState extends State<RichComposerEditor> {
     if (!_mentionSlot.isShowing &&
         _blockPicker == null &&
         !_emojiSlot.isShowing &&
+        !_hashtagController.isShowing &&
         !primaryEnter &&
         !shiftModifierHeld() &&
         isEnterKey) {
@@ -2154,6 +2310,7 @@ class RichComposerEditorState extends State<RichComposerEditor> {
     if (!_mentionSlot.isShowing &&
         _blockPicker == null &&
         !_emojiSlot.isShowing &&
+        !_hashtagController.isShowing &&
         !primaryEnter &&
         isEnterKey &&
         // 用内核权威判定:直接读 HardwareKeyboard 时,输入法切中英文
@@ -2189,179 +2346,182 @@ class RichComposerEditorState extends State<RichComposerEditor> {
       }
       return true;
     }
+    if (_hashtagController.handleImeNewline(editor)) {
+      return true;
+    }
     if (_tryEditSelectedIsland()) return true;
     if (_tryBlockCompletion()) return true;
     return false;
   }
 
-  /// 候选:(关键字集, 标签, 图标, 动作)。关键字含中文与英文别名。
-  List<(List<String>, String, IconData, Future<void> Function())>
-  get _blockCommands => [
-    (
-      ['paragraph', 'text', '正文', '段落'],
-      '正文',
-      Icons.title_rounded,
-      () async => _applyBlockCommand((s) => s.setHeading(null)),
+  /// 斜杠命令候选元数据列表（关键字集含中英文别名；[isInline] 显式声明行内插入语义）。
+  List<_SlashBlockCommand> get _blockCommands => [
+    _SlashBlockCommand(
+      keywords: const ['paragraph', 'text', '正文', '段落'],
+      label: '正文',
+      icon: Icons.title_rounded,
+      run: () async => _applyBlockCommand((s) => s.setHeading(null)),
     ),
-    (
-      ['h1', 'heading', '标题', 'bt'],
-      '标题 1',
-      Icons.title_rounded,
-      () async => _applyBlockCommand((s) => s.setHeading(1)),
+    _SlashBlockCommand(
+      keywords: const ['h1', 'heading', '标题', 'bt'],
+      label: '标题 1',
+      icon: Icons.title_rounded,
+      run: () async => _applyBlockCommand((s) => s.setHeading(1)),
     ),
-    (
-      ['h2', '标题2'],
-      '标题 2',
-      Icons.title_rounded,
-      () async => _applyBlockCommand((s) => s.setHeading(2)),
+    _SlashBlockCommand(
+      keywords: const ['h2', '标题2'],
+      label: '标题 2',
+      icon: Icons.title_rounded,
+      run: () async => _applyBlockCommand((s) => s.setHeading(2)),
     ),
-    (
-      ['h3', '标题3'],
-      '标题 3',
-      Icons.title_rounded,
-      () async => _applyBlockCommand((s) => s.setHeading(3)),
+    _SlashBlockCommand(
+      keywords: const ['h3', '标题3'],
+      label: '标题 3',
+      icon: Icons.title_rounded,
+      run: () async => _applyBlockCommand((s) => s.setHeading(3)),
     ),
-    (
-      ['h4', '标题4'],
-      '标题 4',
-      Icons.title_rounded,
-      () async => _applyBlockCommand((s) => s.setHeading(4)),
+    _SlashBlockCommand(
+      keywords: const ['h4', '标题4'],
+      label: '标题 4',
+      icon: Icons.title_rounded,
+      run: () async => _applyBlockCommand((s) => s.setHeading(4)),
     ),
-    (
-      ['h5', '标题5'],
-      '标题 5',
-      Icons.title_rounded,
-      () async => _applyBlockCommand((s) => s.setHeading(5)),
+    _SlashBlockCommand(
+      keywords: const ['h5', '标题5'],
+      label: '标题 5',
+      icon: Icons.title_rounded,
+      run: () async => _applyBlockCommand((s) => s.setHeading(5)),
     ),
-    (
-      ['h6', '标题6'],
-      '标题 6',
-      Icons.title_rounded,
-      () async => _applyBlockCommand((s) => s.setHeading(6)),
+    _SlashBlockCommand(
+      keywords: const ['h6', '标题6'],
+      label: '标题 6',
+      icon: Icons.title_rounded,
+      run: () async => _applyBlockCommand((s) => s.setHeading(6)),
     ),
-    (
-      ['ul', 'list', '列表', 'lb', 'wxlb'],
-      '无序列表',
-      Icons.format_list_bulleted_rounded,
-      () async => _applyBlockCommand((s) => s.toggleList(ordered: false)),
+    _SlashBlockCommand(
+      keywords: const ['ul', 'list', '列表', 'lb', 'wxlb'],
+      label: '无序列表',
+      icon: Icons.format_list_bulleted_rounded,
+      run: () async => _applyBlockCommand((s) => s.toggleList(ordered: false)),
     ),
-    (
-      ['ol', '有序', 'yxlb'],
-      '有序列表',
-      Icons.format_list_numbered_rounded,
-      () async => _applyBlockCommand((s) => s.toggleList(ordered: true)),
+    _SlashBlockCommand(
+      keywords: const ['ol', '有序', 'yxlb'],
+      label: '有序列表',
+      icon: Icons.format_list_numbered_rounded,
+      run: () async => _applyBlockCommand((s) => s.toggleList(ordered: true)),
     ),
-    (
-      ['quote', '引用', 'yy'],
-      '引用',
-      Icons.format_quote_rounded,
-      () async => _applyBlockCommand((s) => s.toggleQuote()),
+    _SlashBlockCommand(
+      keywords: const ['quote', '引用', 'yy'],
+      label: '引用',
+      icon: Icons.format_quote_rounded,
+      run: () async => _applyBlockCommand((s) => s.toggleQuote()),
     ),
-    (
-      ['table', '表格', 'bg'],
-      '表格',
-      Icons.table_chart_outlined,
-      () async =>
+    _SlashBlockCommand(
+      keywords: const ['table', '表格', 'bg'],
+      label: '表格',
+      icon: Icons.table_chart_outlined,
+      run: () async =>
           insertMarkdownSnippet('| 列 1 | 列 2 |\n|---|---|\n| 内容 | 内容 |'),
     ),
-    (
-      ['code', '代码', 'dm'],
-      '代码块',
-      Icons.code_rounded,
-      () async => insertMarkdownSnippet('```dart\n// 代码\n```'),
+    _SlashBlockCommand(
+      keywords: const ['code', '代码', 'dm'],
+      label: '代码块',
+      icon: Icons.code_rounded,
+      run: () async => insertMarkdownSnippet('```dart\n// 代码\n```'),
     ),
     for (final block in AiContentBlock.available)
-      (
-        ['ai-${block.name}', 'ai', block.name],
-        block.label(context.l10n),
-        block.icon,
-        () => _insertAiContent(block),
+      _SlashBlockCommand(
+        keywords: ['ai-${block.name}', 'ai', block.name],
+        label: block.label(context.l10n),
+        icon: block.icon,
+        run: () => _insertAiContent(block),
       ),
-    (
-      ['math', '公式', 'gs'],
-      '公式块',
-      Icons.functions_rounded,
-      () async => insertMarkdownSnippet(
+    _SlashBlockCommand(
+      keywords: const ['math', '公式', 'gs'],
+      label: '公式块',
+      icon: Icons.functions_rounded,
+      run: () async => insertMarkdownSnippet(
         r'$$'
         '\nE=mc^2\n'
         r'$$',
       ),
     ),
-    (
-      ['hr', 'divider', '分隔', 'fgx'],
-      '分隔线',
-      Icons.horizontal_rule_rounded,
-      () async => insertMarkdownSnippet('---'),
+    _SlashBlockCommand(
+      keywords: const ['hr', 'divider', '分隔', 'fgx'],
+      label: '分隔线',
+      icon: Icons.horizontal_rule_rounded,
+      run: () async => insertMarkdownSnippet('---'),
     ),
-    (
-      ['details', '折叠', 'zd'],
-      '折叠详情',
-      Icons.expand_circle_down_outlined,
-      () async => insertMarkdownSnippet('[details="点开看"]\n折叠内容\n[/details]'),
+    _SlashBlockCommand(
+      keywords: const ['details', '折叠', 'zd'],
+      label: '折叠详情',
+      icon: Icons.expand_circle_down_outlined,
+      run: () async =>
+          insertMarkdownSnippet('[details="点开看"]\n折叠内容\n[/details]'),
     ),
-    (
-      ['spoiler', '剧透', 'jt'],
-      '剧透遮罩',
-      Icons.blur_on_rounded,
-      () async => insertMarkdownSnippet('[spoiler]\n剧透内容\n[/spoiler]'),
+    _SlashBlockCommand(
+      keywords: const ['spoiler', '剧透', 'jt'],
+      label: '剧透遮罩',
+      icon: Icons.blur_on_rounded,
+      run: () async => insertMarkdownSnippet('[spoiler]\n剧透内容\n[/spoiler]'),
     ),
-    (
-      ['date', '日期', '时间', 'rq', 'sj'],
-      '日期时间',
-      Icons.event_rounded,
-      () async => _insertLocalDate(),
+    _SlashBlockCommand(
+      keywords: const ['date', '日期', '时间', 'rq', 'sj'],
+      label: '日期时间',
+      icon: Icons.event_rounded,
+      run: () async => _insertLocalDate(),
+      isInline: true,
     ),
-    (
-      ['image', '图片', 'tp'],
-      '上传图片',
-      Icons.image_outlined,
-      () async => _pickAndUploadImages(),
+    _SlashBlockCommand(
+      keywords: const ['image', '图片', 'tp'],
+      label: '上传图片',
+      icon: Icons.image_outlined,
+      run: () async => _pickAndUploadImages(),
     ),
-    (
-      ['callout', '标注', 'bz', 'note'],
-      '标注 Callout',
-      Icons.sticky_note_2_outlined,
-      () async => _insertCallout(),
+    _SlashBlockCommand(
+      keywords: const ['callout', '标注', 'bz', 'note'],
+      label: '标注 Callout',
+      icon: Icons.sticky_note_2_outlined,
+      run: () async => _insertCallout(),
     ),
-    (
-      ['link', '链接', 'lj'],
-      '插入链接',
-      Icons.link_rounded,
-      () async => _insertLink(),
+    _SlashBlockCommand(
+      keywords: const ['link', '链接', 'lj'],
+      label: '插入链接',
+      icon: Icons.link_rounded,
+      run: () async => _insertLink(),
+      isInline: true,
     ),
-    (
-      ['audio', '音频', 'yp'],
-      '上传音频',
-      Icons.audiotrack_rounded,
-      () async => _pickAndInsertMedia(isAudio: true),
+    _SlashBlockCommand(
+      keywords: const ['audio', '音频', 'yp'],
+      label: '上传音频',
+      icon: Icons.audiotrack_rounded,
+      run: () async => _pickAndInsertMedia(isAudio: true),
     ),
-    (
-      ['video', '视频', 'sp'],
-      '上传视频',
-      Icons.videocam_outlined,
-      () async => _pickAndInsertMedia(isAudio: false),
+    _SlashBlockCommand(
+      keywords: const ['video', '视频', 'sp'],
+      label: '上传视频',
+      icon: Icons.videocam_outlined,
+      run: () async => _pickAndInsertMedia(isAudio: false),
     ),
-    (
-      ['voice', '语音', 'luyin'],
-      '语音消息',
-      Icons.mic_rounded,
-      () async => _recordAndInsertVoice(),
+    _SlashBlockCommand(
+      keywords: const ['voice', '语音', 'luyin'],
+      label: '语音消息',
+      icon: Icons.mic_rounded,
+      run: () async => _recordAndInsertVoice(),
     ),
-    (
-      ['poll', '投票', 'vote', 'tp2'],
-      '投票',
-      Icons.poll_rounded,
-      () async => _insertPoll(),
+    _SlashBlockCommand(
+      keywords: const ['poll', '投票', 'vote', 'tp2'],
+      label: '投票',
+      icon: Icons.poll_rounded,
+      run: () async => _insertPoll(),
     ),
-    (
-      ['template', '模板', 'mb'],
-      '我的模板',
-      Icons.assignment_outlined,
-      () async => _insertTemplate(),
+    _SlashBlockCommand(
+      keywords: const ['template', '模板', 'mb'],
+      label: '我的模板',
+      icon: Icons.assignment_outlined,
+      run: () async => _insertTemplate(),
     ),
   ];
-
-  static final _slashQueryRe = RegExp(r'^/([^/\n]*)$');
 
   void _updateSlashQuery() {
     final editor = _editor;
@@ -2374,32 +2534,36 @@ class RichComposerEditorState extends State<RichComposerEditor> {
     final selection = editor.selection;
     final block = selection == null || !selection.isCollapsed
         ? null
-        : editor.textBlockById(selection.extent.blockId);
+        : _displayTextBlock(editor, selection.extent.blockId);
     final caret = block == null
         ? 0
         : selection!.extent.offset.clamp(0, block.content.length);
-    final lineStart = block == null || caret == 0
-        ? 0
-        : block.content.text.lastIndexOf('\n', caret - 1) + 1;
-    final prefix = block == null
-        ? ''
-        : block.content.text.substring(lineStart, caret);
-    final match = _slashQueryRe.firstMatch(prefix);
+    final inInlineCode =
+        block != null &&
+        (editor.effectiveMarksAtCaret().contains(MarkKind.inlineCode) ||
+            block.content.marksAt(caret).contains(MarkKind.inlineCode));
+    final match = block == null
+        ? null
+        : matchSlashTrigger(
+            block.content.text,
+            caret,
+            hasComposing: editor.hasComposing,
+            inInlineCode: inInlineCode,
+          );
     if (block == null || match == null) {
       _dismissSlash(restoreFocus: false, suppressReopen: false);
       _dismissedSlash = null;
       return;
     }
-    if (_dismissedSlash == (block.id, lineStart, prefix)) return;
+    if (_dismissedSlash == (block.id, match.triggerStart, match.prefix)) return;
     _dismissedSlash = null;
-    // A new valid prefix may arrive before the old close animation ends.
-    // Retire that session immediately so it cannot swallow the new trigger.
+    // 新触发可能在前一次收起动画结束前到达，立刻回收旧会话避免吞掉本次触发。
     if (_blockPicker?.isClosing == true) _removeBlockPicker();
     if (_blockPicker != null &&
         _pickerBlockId == block.id &&
-        _slashLineStart == lineStart) {
-      _slashPrefix = prefix;
-      _blockPicker!.updateQuery(match.group(1)!);
+        _slashTriggerStart == match.triggerStart) {
+      _slashPrefix = match.prefix;
+      _blockPicker!.updateQuery(match.query);
       _blockPicker!.refreshAnchor();
       return;
     }
@@ -2412,8 +2576,8 @@ class RichComposerEditorState extends State<RichComposerEditor> {
             _contentActions.objectBounds(EditorBlockTarget(block.id)) ??
             Rect.zero,
         fromSlash: true,
-        prefix: prefix,
-        lineStart: lineStart,
+        prefix: match.prefix,
+        triggerStart: match.triggerStart,
       ),
     );
   }
@@ -2452,12 +2616,13 @@ class RichComposerEditorState extends State<RichComposerEditor> {
       _dismissMention();
       return;
     }
-    final block = editor.textBlockById(sel.extent.blockId);
+    final block = _displayTextBlock(editor, sel.extent.blockId);
     if (block == null) {
       _dismissMention();
       return;
     }
-    final before = block.content.text.substring(0, sel.extent.offset);
+    final caret = sel.extent.offset.clamp(0, block.content.length);
+    final before = block.content.text.substring(0, caret);
     final sameBlock = _mentionActiveBlockId == block.id;
     final allowSpace =
         sameBlock &&
@@ -2554,9 +2719,10 @@ class RichComposerEditorState extends State<RichComposerEditor> {
     if (editor == null) return;
     final sel = editor.selection;
     if (sel == null) return;
-    final block = editor.textBlockById(sel.extent.blockId);
+    final block = _displayTextBlock(editor, sel.extent.blockId);
     if (block == null) return;
-    final before = block.content.text.substring(0, sel.extent.offset);
+    final caret = sel.extent.offset.clamp(0, block.content.length);
+    final before = block.content.text.substring(0, caret);
     final m = matchMentionTrigger(before, allowSingleSpace: true);
     if (m == null) return;
     // 删掉 @query 前缀,插入 mention 原子 + 空格（合并为一次原子撤销）
@@ -2564,7 +2730,7 @@ class RichComposerEditorState extends State<RichComposerEditor> {
       editor.updateSelection(
         EditorSelection(
           base: EditorPosition(blockId: block.id, offset: m.start),
-          extent: EditorPosition(blockId: block.id, offset: sel.extent.offset),
+          extent: EditorPosition(blockId: block.id, offset: caret),
         ),
       );
       editor.deleteSelection();
@@ -2698,21 +2864,22 @@ class RichComposerEditorState extends State<RichComposerEditor> {
     if (editor == null || editor.hasComposing) return false;
     final sel = editor.selection;
     if (sel == null || !sel.isCollapsed) return false;
-    final block = editor.textBlockById(sel.extent.blockId);
+    final block = _displayTextBlock(editor, sel.extent.blockId);
     if (block == null) return false;
-    final before = block.content.text.substring(0, sel.extent.offset);
+    final caret = sel.extent.offset.clamp(0, block.content.length);
+    final before = block.content.text.substring(0, caret);
     final m = _emojiCompleteRe.firstMatch(before);
     if (m == null) return false;
     final name = m.group(1)!;
     // 合法性必须校验:否则 `12:30:` / `a:b:` 都会变成裂图
     if (!EmojiAliasService().isKnownEmoji(name)) return false;
 
-    final start = sel.extent.offset - (name.length + 2);
+    final start = caret - (name.length + 2);
     if (start < 0) return false;
     editor.updateSelection(
       EditorSelection(
         base: EditorPosition(blockId: block.id, offset: start),
-        extent: EditorPosition(blockId: block.id, offset: sel.extent.offset),
+        extent: EditorPosition(blockId: block.id, offset: caret),
       ),
     );
     editor.deleteSelection();
@@ -2733,12 +2900,13 @@ class RichComposerEditorState extends State<RichComposerEditor> {
       _dismissEmoji();
       return;
     }
-    final block = editor.textBlockById(sel.extent.blockId);
+    final block = _displayTextBlock(editor, sel.extent.blockId);
     if (block == null) {
       _dismissEmoji();
       return;
     }
-    final before = block.content.text.substring(0, sel.extent.offset);
+    final caret = sel.extent.offset.clamp(0, block.content.length);
+    final before = block.content.text.substring(0, caret);
     final m = _emojiTriggerRe.firstMatch(before);
     if (m == null) {
       _dismissEmoji();
@@ -2822,9 +2990,10 @@ class RichComposerEditorState extends State<RichComposerEditor> {
     if (editor == null) return;
     final sel = editor.selection;
     if (sel == null) return;
-    final block = editor.textBlockById(sel.extent.blockId);
+    final block = _displayTextBlock(editor, sel.extent.blockId);
     if (block == null) return;
-    final before = block.content.text.substring(0, sel.extent.offset);
+    final caret = sel.extent.offset.clamp(0, block.content.length);
+    final before = block.content.text.substring(0, caret);
     final m = _emojiTriggerRe.firstMatch(before);
     if (m == null) return;
     // group(0) 可能含前置的那个非单词字符,冒号位置要按 `:` 本身算
@@ -2833,7 +3002,7 @@ class RichComposerEditorState extends State<RichComposerEditor> {
     editor.updateSelection(
       EditorSelection(
         base: EditorPosition(blockId: block.id, offset: colonAt),
-        extent: EditorPosition(blockId: block.id, offset: sel.extent.offset),
+        extent: EditorPosition(blockId: block.id, offset: caret),
       ),
     );
     editor.deleteSelection();
@@ -2861,16 +3030,17 @@ class RichComposerEditorState extends State<RichComposerEditor> {
     if (editor == null) return;
     final sel = editor.selection;
     if (sel == null || !sel.isCollapsed) return;
-    final block = editor.textBlockById(sel.extent.blockId);
+    final block = _displayTextBlock(editor, sel.extent.blockId);
     if (block == null) return;
-    final before = block.content.text.substring(0, sel.extent.offset);
+    final caret = sel.extent.offset.clamp(0, block.content.length);
+    final before = block.content.text.substring(0, caret);
     if (_emojiTriggerRe.firstMatch(before) == null) return;
     final colonAt = before.lastIndexOf(':');
     if (colonAt < 0) return;
     editor.updateSelection(
       EditorSelection(
         base: EditorPosition(blockId: block.id, offset: colonAt),
-        extent: EditorPosition(blockId: block.id, offset: sel.extent.offset),
+        extent: EditorPosition(blockId: block.id, offset: caret),
       ),
     );
     editor.deleteSelection();
@@ -3586,7 +3756,7 @@ class RichComposerEditorState extends State<RichComposerEditor> {
     if (hasRange &&
         norm != null &&
         norm.$2.offset == norm.$1.offset + 1 &&
-        editor.textBlockById(norm.$1.blockId)?.content.atoms[norm.$1.offset]
+        _displayTextBlock(editor, norm.$1.blockId)?.content.atoms[norm.$1.offset]
             is LinkRun &&
         _linkCaret != null) {
       await _editLinkAtCaret();
@@ -3837,12 +4007,10 @@ class RichComposerEditorState extends State<RichComposerEditor> {
     await insertMarkdownSnippet(text);
   }
 
-  /// 岛源码编辑:双击岛 → 对话框(初值 = 岛的 markdown)→ 确认后重
-  /// cook 替换。一次覆盖所有岛类型 —— 岛内 WYSIWYG 前的通用编辑通道。
-  /// 清空 = 删岛。(表格不走这:cell 原位编辑见 [_onTableEdited]。)
-  /// 当前选区正好整个覆盖一个岛 → 打开源码编辑框。返回 true = 已接管。
+  /// 当前选区正好整个覆盖一个岛 → 触发岛编辑。返回 true = 已接管。
   ///
-  /// 内核 `_selectIsland` 的表示就是 base/extent 同在岛块、offset 0→1。
+  /// 支持原地预览源码双态的岛（公式 / Mermaid / HTML）通过 [EditorState.requestIslandEdit]
+  /// 原地展开编辑，不弹出全屏源码对话框；其余岛维持通用编辑通道。
   bool _tryEditSelectedIsland() {
     final editor = _editor;
     if (editor == null) return false;
@@ -3850,8 +4018,74 @@ class RichComposerEditorState extends State<RichComposerEditor> {
     if (sel == null || sel.base.blockId != sel.extent.blockId) return false;
     final block = editor.blockById(sel.base.blockId);
     if (block is! IslandBlock) return false;
+    if (isPreviewSourceIslandNode(block.node)) {
+      editor.requestIslandEdit(block.id);
+      return true;
+    }
     _editIsland(block);
     return true;
+  }
+
+  /// 安全提取单个岛的 Markdown 源码（纯只读，不修改选区，可在 build 期间调用）。
+  String _extractIslandSource(IslandBlock island) {
+    final exported = _session?.exportObjectMarkdown(
+      EditorBlockTarget(island.id),
+    );
+    if (exported != null) return exported;
+    final editor = _editor;
+    if (editor != null) {
+      return editor.exportMarkdown(fragment: [island]);
+    }
+    return serializeIslandNode(island.node);
+  }
+
+  /// 复杂岛（公式 / Mermaid / HTML）原地源码编辑异步提交回调：
+  /// - 空白提交 → 原子删除该岛；
+  /// - 未变更 → 直接返回 true 切回预览态；
+  /// - 有效源码 → 经语义导入原子替换该岛（带 epoch + identical 防御）。
+  Future<bool> _onPreviewSourceCommit(IslandBlock island, String source) async {
+    final epoch = _sessionEpoch;
+    final editor = _editor;
+    if (editor == null || !identical(editor.blockById(island.id), island)) {
+      return false;
+    }
+    final islandSelection = EditorSelection(
+      base: EditorPosition(blockId: island.id, offset: 0),
+      extent: EditorPosition(blockId: island.id, offset: 1),
+    );
+    if (source.trim().isEmpty) {
+      editor.runAtomicEdit(() {
+        editor.updateSelection(islandSelection);
+        editor.deleteSelection();
+      });
+      return true;
+    }
+    final previous = _extractIslandSource(island);
+    if (source == previous) return true;
+    final fragment = (await _semanticCodec.import(source)).document;
+    if (!mounted ||
+        !_isSessionLive(epoch, editor) ||
+        !identical(editor.blockById(island.id), island) ||
+        fragment == null ||
+        fragment.content.isEmpty) {
+      return false;
+    }
+    try {
+      if (fragment.content.length == 1 &&
+          _session!.replaceBlockWithNode(
+            island.id,
+            fragment.content.single,
+            recordHistory: true,
+          )) {
+        return true;
+      }
+      _session!.insertFragmentAtSelection(fragment, selection: islandSelection);
+      return true;
+    } on EditorDocumentRejection {
+      return false;
+    } on SemanticEditorUnsupported {
+      return false;
+    }
   }
 
   Future<void> _editIsland(IslandBlock island, {bool preview = false}) async {
@@ -3869,14 +4103,16 @@ class RichComposerEditorState extends State<RichComposerEditor> {
       return;
     }
 
+    if (isPreviewSourceIslandNode(island.node)) {
+      editor.requestIslandEdit(island.id);
+      return;
+    }
+
     final islandSelection = EditorSelection(
       base: EditorPosition(blockId: island.id, offset: 0),
       extent: EditorPosition(blockId: island.id, offset: 1),
     );
-    final savedSelection = editor.selection;
-    editor.updateSelection(islandSelection);
-    final source = editor.copySelectionAsMarkdown();
-    if (savedSelection != null) editor.updateSelection(savedSelection);
+    final source = _extractIslandSource(island);
 
     // poll 岛优先走表单编辑(创建同款构建器,BBCode 反解析预填);
     // 解析不了(嵌套块/ranked_choice 等表单不建模)回退源码编辑
@@ -3945,6 +4181,10 @@ class RichComposerEditorState extends State<RichComposerEditor> {
         return;
       }
       _tableContext.value = value;
+      if (value != null && !_isDesktop) {
+        _toolbarCoordinator.clearToolbar(owner: _linkToolbarOwner);
+      }
+      _syncSelectionFormatBar();
       if (value == null && _toolsAnchor.preservesKeyboard) {
         _toolsAnchor.collapse();
       }
@@ -4229,32 +4469,397 @@ class RichComposerEditorState extends State<RichComposerEditor> {
   // -----------------------------------------------------------------
 
   // -----------------------------------------------------------------
-  // 链接工具条(官方 link-toolbar 对齐:光标进链接浮出
-  // [编辑|复制|取消链接|加载预览|访问])
+  // 链接工具条（桌面端正文悬浮 + Tab/方向键漫游；移动端经协调器原地替换底部主工具栏）
   // -----------------------------------------------------------------
 
   LinkCaretInfo? _linkCaret;
+  String? _dismissedLinkRangeKey;
   final _linkToolbarSlot = _ComposerOverlaySlot();
 
+  static String? _linkCaretKey(LinkCaretInfo? info) {
+    if (info == null) return null;
+    return '${info.blockId}:${info.start}:${info.end}:${info.href ?? ''}';
+  }
+
+  /// 显式关闭链接工具条（用户按 Esc / 失焦离开浮条 / 转换完成 / 会话切换时无条件关闭）。
+  void _dismissLinkToolbar() {
+    _linkCaret = null;
+    _loadingLinkPreview = false;
+    _dismissedLinkRangeKey = null;
+    _linkToolbarSlot.dismiss();
+    _toolbarCoordinator.unregisterDesktopFocusScope(
+      owner: _linkToolbarOwner,
+      scope: _linkToolbarFocus,
+    );
+    _toolbarCoordinator.clearToolbar(owner: _linkToolbarOwner);
+    _syncSelectionFormatBar();
+  }
+
   void _onLinkCaret(LinkCaretInfo? info) {
-    _linkCaret = info;
     if (info == null) {
-      _loadingLinkPreview = false;
-      _linkToolbarSlot.dismiss();
+      // 桌面端焦点正停留在链接浮条内（如 Tab 切入浮条后内核因主编辑器失焦上报 null）：
+      // 保持浮条可见，绝不误拆；待焦点离开浮条时由 _onContextToolbarFocusChanged 统一关闭。
+      if (_isDesktop &&
+          _linkToolbarFocus.hasFocus &&
+          _linkCaret != null &&
+          _linkCaretAlive(_linkCaret!)) {
+        return;
+      }
+      _dismissLinkToolbar();
       return;
     }
+    _linkCaret = info;
+    if (!_isDesktop) {
+      // 移动端绝不在正文上方叠悬浮链接条，改由协调器原地替换底部主工具栏。
+      _linkToolbarSlot.dismiss();
+      final key = _linkCaretKey(info);
+      if (_dismissedLinkRangeKey != null && _dismissedLinkRangeKey != key) {
+        _dismissedLinkRangeKey = null;
+      }
+      if (_dismissedLinkRangeKey == key) return;
+      _toolbarCoordinator.replaceToolbar(
+        _buildMobileLinkToolbarSpec(),
+        owner: _linkToolbarOwner,
+      );
+      return;
+    }
+    _toolbarCoordinator.registerDesktopFocusScope(
+      _linkToolbarFocus,
+      owner: _linkToolbarOwner,
+    );
     if (!_linkToolbarSlot.isShowing) {
       _showLinkToolbar();
     } else {
       _linkToolbarSlot.markNeedsBuild();
     }
+    _syncSelectionFormatBar();
+  }
+
+  /// 构建移动端链接/行内 Onebox 原地替换底部工具栏规格（最左侧由外壳固定 `<` 返回键）。
+  ComposerReplacedToolbarSpec _buildMobileLinkToolbarSpec() {
+    return ComposerReplacedToolbarSpec(
+      id: 'link',
+      backTooltip: S.current.common_back,
+      onBack: () {
+        _dismissedLinkRangeKey = _linkCaretKey(_linkCaret);
+      },
+      builder: (toolbarContext) {
+        final info = _linkCaret;
+        if (info == null || !_linkCaretAlive(info)) {
+          return const SizedBox.shrink();
+        }
+        final scheme = Theme.of(toolbarContext).colorScheme;
+        final href = info.href ?? '';
+        final isOneboxInline = _isOneboxInlineCaret(info);
+        final isAutoLink = !isOneboxInline && _isAutoLinkCaret(info);
+        final showUnlink = !isAutoLink && !isOneboxInline;
+        final showRemovePreview = isOneboxInline;
+        final foldedRange = _editor == null
+            ? null
+            : _foldedLinkCaretRange(_editor!, info);
+        final showPreview =
+            isAutoLink &&
+            _editor != null &&
+            foldedRange != null &&
+            _oneboxController.canShowLinkPreview(
+              _editor!,
+              blockId: info.blockId,
+              start: foldedRange.start,
+              end: foldedRange.end,
+              href: href,
+              isAutoOrAngleLink: true,
+            );
+        final canVisit = isVisitableLinkUrl(href);
+        final showVisitLabel = !isAutoLink;
+        final label = _formatLinkToolbarLabel(href);
+
+        Widget iconAction(
+          IconData icon,
+          String tooltip,
+          VoidCallback? onPressed,
+        ) => IconButton(
+          tooltip: tooltip,
+          onPressed: onPressed,
+          icon: Icon(icon, size: 19),
+        );
+
+        final actions = <Widget>[
+          iconAction(Icons.edit_rounded, '编辑链接', _editLinkAtCaret),
+          iconAction(Icons.copy_rounded, '复制链接', () {
+            Clipboard.setData(ClipboardData(text: href));
+            ScaffoldMessenger.maybeOf(context)?.showSnackBar(
+              const SnackBar(
+                content: Text('链接已复制'),
+                duration: Duration(seconds: 1),
+              ),
+            );
+          }),
+          if (showUnlink)
+            iconAction(Icons.link_off_rounded, '移除链接', _unlinkAtCaret),
+          if (showRemovePreview)
+            iconAction(
+              Icons.close_fullscreen_rounded,
+              '移除预览',
+              _demoteInlineOneboxAtCaret,
+            ),
+          if (showPreview)
+            _loadingLinkPreview
+                ? Tooltip(
+                    message: '加载预览',
+                    child: SizedBox(
+                      width: 38,
+                      height: 36,
+                      child: Center(
+                        child: SizedBox(
+                          width: 16,
+                          height: 16,
+                          child: CircularProgressIndicator(
+                            strokeWidth: 2,
+                            color: scheme.primary,
+                          ),
+                        ),
+                      ),
+                    ),
+                  )
+                : iconAction(
+                    Icons.expand_rounded,
+                    '加载预览',
+                    _convertLinkToPreview,
+                  ),
+        ];
+
+        return FadingEdgeScrollView(
+          fadeLeft: false,
+          fadeRight: true,
+          fadePixels: 12,
+          child: SingleChildScrollView(
+            scrollDirection: Axis.horizontal,
+            child: Row(
+              key: const ValueKey('mobile-link-context-toolbar'),
+              mainAxisSize: MainAxisSize.min,
+              children: [
+                ...actions,
+                if (actions.isNotEmpty && canVisit)
+                  const ComposerToolbarDivider(
+                    key: ValueKey('link-toolbar-divider'),
+                  ),
+                if (canVisit)
+                  showVisitLabel
+                      ? Tooltip(
+                          message: '访问链接',
+                          child: TextButton.icon(
+                            onPressed: () =>
+                                launchContentLink(context, href),
+                            style: TextButton.styleFrom(
+                              foregroundColor: scheme.primary,
+                              minimumSize: const Size(38, 36),
+                              tapTargetSize: MaterialTapTargetSize.shrinkWrap,
+                              padding: const EdgeInsets.symmetric(
+                                horizontal: 10,
+                              ),
+                              shape: RoundedSuperellipseBorder(
+                                borderRadius: toolbarContext.shapes
+                                    .borderRadius(10),
+                              ),
+                            ),
+                            icon: const Icon(Icons.open_in_new_rounded, size: 16),
+                            label: ConstrainedBox(
+                              constraints: const BoxConstraints(maxWidth: 140),
+                              child: Text(
+                                label,
+                                maxLines: 1,
+                                overflow: TextOverflow.ellipsis,
+                                style: const TextStyle(fontSize: 13),
+                              ),
+                            ),
+                          ),
+                        )
+                      : IconButton(
+                          tooltip: '访问链接',
+                          onPressed: () =>
+                              launchContentLink(context, href),
+                          style: composerToolButtonStyle(toolbarContext)
+                              .copyWith(
+                                foregroundColor: WidgetStatePropertyAll(
+                                  scheme.primary,
+                                ),
+                              ),
+                          icon: const Icon(Icons.open_in_new_rounded, size: 18),
+                        ),
+              ],
+            ),
+          ),
+        );
+      },
+    );
+  }
+
+  /// 缩略链接地址标签（剥离站内 origin、mailto: 与 https:// 前缀）。
+  String _formatLinkToolbarLabel(String href) {
+    var label = href;
+    final origin = UrlHelper.resolveUrl('');
+    if (origin.isNotEmpty && label.startsWith(origin)) {
+      label = label.substring(origin.length);
+      if (label.isEmpty) label = '/';
+    }
+    return label.replaceFirst(RegExp(r'^(mailto:|https://)'), '');
+  }
+
+  // -----------------------------------------------------------------
+  // 桌面端轻量选区悬浮格式气泡条（移动端恒不显示；有其他浮层时自动让路）
+  // -----------------------------------------------------------------
+
+  bool get _shouldSuppressSelectionFormatBar =>
+      !_isDesktop ||
+      _editor == null ||
+      _blockPicker != null ||
+      _mentionSlot.isShowing ||
+      _emojiSlot.isShowing ||
+      _hashtagController.isShowing ||
+      _linkToolbarSlot.isShowing ||
+      _objectSelection.hasObjectSelection ||
+      _objectSelection.menuOpen ||
+      _toolsOpen ||
+      _showEmojiPanel ||
+      (_emojiPopover?.isOpen ?? false) ||
+      _tableContext.value != null;
+
+  void _onDesktopSelectionFormatBarChanged(
+    ({EditorSelection selection, Rect boundsGlobal})? info,
+  ) {
+    if (!_isDesktop) {
+      _dismissSelectionFormatBar();
+      return;
+    }
+    _selectionFormatBarInfo = info;
+    _syncSelectionFormatBar();
+  }
+
+  void _dismissSelectionFormatBar() {
+    _selectionFormatBarInfo = null;
+    _selectionFormatBarSlot.dismiss();
+  }
+
+  void _syncSelectionFormatBar() {
+    final info = _selectionFormatBarInfo;
+    final editor = _editor;
+    if (info == null ||
+        editor == null ||
+        _shouldSuppressSelectionFormatBar ||
+        info.selection.isCollapsed) {
+      _selectionFormatBarSlot.dismiss();
+      return;
+    }
+    if (!_selectionFormatBarSlot.isShowing) {
+      _showSelectionFormatBar();
+    } else {
+      _selectionFormatBarSlot.markNeedsBuild();
+    }
+  }
+
+  void _showSelectionFormatBar() {
+    _selectionFormatBarSlot.show(context, (overlayContext) {
+      final info = _selectionFormatBarInfo;
+      final editor = _editor;
+      if (info == null ||
+          editor == null ||
+          _shouldSuppressSelectionFormatBar ||
+          info.selection.isCollapsed) {
+        return const SizedBox.shrink();
+      }
+      final layout = computeSelectionFormatBarLayout(
+        screenSize: MediaQuery.sizeOf(overlayContext),
+        viewPadding: MediaQuery.viewPaddingOf(overlayContext),
+        viewInsets: MediaQuery.viewInsetsOf(overlayContext),
+        boundsGlobal: info.boundsGlobal,
+      );
+      return Positioned(
+        left: layout.left,
+        right: layout.right,
+        top: layout.top,
+        child: Align(
+          alignment: Alignment(layout.alignX, 0),
+          child: LocalEscapeGuard(
+            canHandle: () => _selectionFormatBarSlot.isShowing,
+            child: ComposerSelectionFormatBar(
+              editor: editor,
+              onInsertLink: () {
+                _dismissSelectionFormatBar();
+                _insertLink();
+              },
+              onAfterAction: () => _selectionFormatBarSlot.markNeedsBuild(),
+            ),
+          ),
+        ),
+      );
+    });
+  }
+
+  /// 将对象选中状态同步到协调器（移动端纳入归属锁替换；桌面端登记浮条焦点域并避让选区气泡条）。
+  void _onObjectSelectionChangedForToolbar() {
+    if (_disposing || !mounted) return;
+    final selection = _objectSelection.value;
+    if (_isDesktop) {
+      if (selection != null) {
+        _toolbarCoordinator.registerDesktopFocusScope(
+          _objectToolbarFocus,
+          owner: _objectToolbarOwner,
+        );
+      } else {
+        _toolbarCoordinator.unregisterDesktopFocusScope(
+          owner: _objectToolbarOwner,
+          scope: _objectToolbarFocus,
+        );
+      }
+    } else {
+      if (selection != null) {
+        _toolbarCoordinator.replaceToolbar(
+          ComposerReplacedToolbarSpec(
+            id: 'object',
+            showBackButton: false,
+            builder: (_) => ComposerObjectToolbar(
+              menuAnchorKey: _objectToolbarKey,
+              selection: selection,
+            ),
+          ),
+          owner: _objectToolbarOwner,
+        );
+      } else {
+        _toolbarCoordinator.clearToolbar(owner: _objectToolbarOwner);
+      }
+    }
+    _syncSelectionFormatBar();
+  }
+
+  /// 读取文本块当前展示态快照（IR 活跃块返回源坐标系视图，其余返回 L1 权威块）。
+  TextBlock? _displayTextBlock(EditorState editor, String blockId) {
+    final raw = editor.textBlockById(blockId);
+    return raw == null ? null : editor.displayBlockFor(raw);
+  }
+
+  /// 将 [LinkCaretInfo] 的展示/源坐标系区间折算回 L1 折叠坐标系（供语义与 Onebox 接口消费）。
+  ({int start, int end}) _foldedLinkCaretRange(
+    EditorState editor,
+    LinkCaretInfo info,
+  ) {
+    final start = editor
+        .toFoldedPosition(
+          EditorPosition(blockId: info.blockId, offset: info.start),
+        )
+        .offset;
+    final end = editor
+        .toFoldedPosition(
+          EditorPosition(blockId: info.blockId, offset: info.end),
+        )
+        .offset;
+    return (start: start, end: end);
   }
 
   /// 判断光标/原子选区是否落在行内预览卡片 `onebox_inline` 上。
   bool _isOneboxInlineCaret(LinkCaretInfo info) {
     final editor = _editor;
     if (editor == null) return false;
-    final block = editor.textBlockById(info.blockId);
+    final block = _displayTextBlock(editor, info.blockId);
     if (block == null || info.end != info.start + 1) return false;
     final atom = block.content.atoms[info.start];
     return atom is LinkRun && atom.isOneboxLink;
@@ -4264,7 +4869,7 @@ class RichComposerEditorState extends State<RichComposerEditor> {
   bool _isAutoLinkCaret(LinkCaretInfo info) {
     final editor = _editor;
     if (editor == null) return false;
-    final block = editor.textBlockById(info.blockId);
+    final block = _displayTextBlock(editor, info.blockId);
     if (block == null) return false;
     final atom = block.content.atoms[info.start];
     if (atom is LinkRun && info.end == info.start + 1) {
@@ -4288,7 +4893,7 @@ class RichComposerEditorState extends State<RichComposerEditor> {
   bool _linkCaretAlive(LinkCaretInfo info) {
     final editor = _editor;
     if (editor == null) return false;
-    final block = editor.textBlockById(info.blockId);
+    final block = _displayTextBlock(editor, info.blockId);
     if (block == null) return false;
     return info.start >= 0 &&
         info.end <= block.content.length &&
@@ -4307,14 +4912,18 @@ class RichComposerEditorState extends State<RichComposerEditor> {
       final isAutoLink = !isOneboxInline && _isAutoLinkCaret(info);
       final showUnlink = !isAutoLink && !isOneboxInline;
       final showRemovePreview = isOneboxInline;
+      final foldedRange = _editor == null
+          ? null
+          : _foldedLinkCaretRange(_editor!, info);
       final showPreview =
           isAutoLink &&
           _editor != null &&
+          foldedRange != null &&
           _oneboxController.canShowLinkPreview(
             _editor!,
             blockId: info.blockId,
-            start: info.start,
-            end: info.end,
+            start: foldedRange.start,
+            end: foldedRange.end,
             href: href,
             isAutoOrAngleLink: true,
           );
@@ -4322,13 +4931,7 @@ class RichComposerEditorState extends State<RichComposerEditor> {
       final showVisitLabel = !isAutoLink;
 
       // href 缩略标签(显式链接及行内预览显示:剥站内 origin / mailto / https 前缀)
-      var label = href;
-      final origin = UrlHelper.resolveUrl('');
-      if (origin.isNotEmpty && label.startsWith(origin)) {
-        label = label.substring(origin.length);
-        if (label.isEmpty) label = '/';
-      }
-      label = label.replaceFirst(RegExp(r'^(mailto:|https://)'), '');
+      final label = _formatLinkToolbarLabel(href);
 
       Widget btn(IconData icon, String tooltip, VoidCallback? onTap) => Tooltip(
         message: tooltip,
@@ -4404,28 +5007,13 @@ class RichComposerEditorState extends State<RichComposerEditor> {
             children: [
               LocalEscapeGuard(
                 canHandle: () => _linkToolbarSlot.isShowing,
-                child: FocusScope(
+                child: RovingToolbarFocusScope(
                   node: _linkToolbarFocus,
-                  onKeyEvent: (_, event) {
-                    if (event is! KeyDownEvent) return KeyEventResult.ignored;
-                    if (event.logicalKey == LogicalKeyboardKey.escape) {
-                      _onLinkCaret(null);
-                      _editorFocus.requestFocus();
-                      return KeyEventResult.handled;
-                    }
-                    if (_isDesktop &&
-                        event.logicalKey == LogicalKeyboardKey.tab &&
-                        !HardwareKeyboard.instance.isAltPressed &&
-                        !primaryModifierHeld(event)) {
-                      final moved = shiftModifierHeld()
-                          ? _linkToolbarFocus.previousFocus()
-                          : _linkToolbarFocus.nextFocus();
-                      if (!moved) {
-                        _editorFocus.requestFocus();
-                      }
-                      return KeyEventResult.handled;
-                    }
-                    return KeyEventResult.ignored;
+                  enabled: _isDesktop,
+                  onReturnToEditor: () => _editorFocus.requestFocus(),
+                  onEscape: () {
+                    _dismissLinkToolbar();
+                    _editorFocus.requestFocus();
                   },
                   child: _FloatingPanel(
                     maxHeight: barH + 4,
@@ -4537,9 +5125,14 @@ class RichComposerEditorState extends State<RichComposerEditor> {
     if (text.isEmpty || text == info.text.trim()) {
       editor.updateSelection(targetSel);
       editor.applyLink(url);
+      final updatedLen =
+          _displayTextBlock(editor, info.blockId)?.content.length ?? 0;
       editor.updateSelection(
         EditorSelection.collapsed(
-          EditorPosition(blockId: info.blockId, offset: info.end),
+          EditorPosition(
+            blockId: info.blockId,
+            offset: info.end.clamp(0, updatedLen),
+          ),
         ),
       );
       return;
@@ -4573,9 +5166,14 @@ class RichComposerEditorState extends State<RichComposerEditor> {
     );
     editor.removeLink();
     // 光标落链接尾(collapsed),工具条随 onLinkCaret(null) 自动收
+    final updatedLen =
+        _displayTextBlock(editor, info.blockId)?.content.length ?? 0;
     editor.updateSelection(
       EditorSelection.collapsed(
-        EditorPosition(blockId: info.blockId, offset: info.end),
+        EditorPosition(
+          blockId: info.blockId,
+          offset: info.end.clamp(0, updatedLen),
+        ),
       ),
     );
   }
@@ -4599,14 +5197,19 @@ class RichComposerEditorState extends State<RichComposerEditor> {
             RegExp(r'^[a-zA-Z][a-zA-Z0-9+.-]*:').hasMatch(href)
         ? href
         : 'https://$href';
+    final foldedAtomOffset = editor
+        .toFoldedPosition(
+          EditorPosition(blockId: info.blockId, offset: info.start),
+        )
+        .offset;
     if (session.demoteInlineOneboxToLink(
       blockId: info.blockId,
-      atomOffset: info.start,
+      atomOffset: foldedAtomOffset,
       url: normalized,
       autolink: true,
       recordHistory: true,
     )) {
-      _onLinkCaret(null);
+      _dismissLinkToolbar();
     }
   }
 
@@ -4629,6 +5232,8 @@ class RichComposerEditorState extends State<RichComposerEditor> {
     if (href == null || href.isEmpty) return;
     _loadingLinkPreview = true;
     _linkToolbarSlot.markNeedsBuild();
+    _toolbarCoordinator.notifyToolbarChanged(owner: _linkToolbarOwner);
+    final foldedRange = _foldedLinkCaretRange(editor, info);
     try {
       final result = await _oneboxController.forceLoadPreview(
         session: session,
@@ -4636,14 +5241,14 @@ class RichComposerEditorState extends State<RichComposerEditor> {
         sessionEpoch: epoch,
         isSessionLive: () => _isSessionLive(epoch, editor),
         blockId: info.blockId,
-        start: info.start,
-        end: info.end,
+        start: foldedRange.start,
+        end: foldedRange.end,
         href: href,
       );
       if (!mounted || !_isSessionLive(epoch, editor)) return;
       switch (result) {
         case OneboxLoadResult.loaded:
-          _onLinkCaret(null);
+          _dismissLinkToolbar();
         case OneboxLoadResult.limitReached:
           ToastService.showError(context.l10n.editor_linkPreviewLimitReached);
         case OneboxLoadResult.failed:
@@ -4654,6 +5259,7 @@ class RichComposerEditorState extends State<RichComposerEditor> {
     } finally {
       _loadingLinkPreview = false;
       _linkToolbarSlot.markNeedsBuild();
+      _toolbarCoordinator.notifyToolbarChanged(owner: _linkToolbarOwner);
     }
   }
 
@@ -4729,20 +5335,20 @@ class RichComposerEditorState extends State<RichComposerEditor> {
     final choices = [
       for (final item in _blockCommands)
         if (!transformOnly ||
-            ComposerBlockPicker.formatIds.contains(item.$1.first) ||
-            item.$1.first == 'quote')
+            ComposerBlockPicker.formatIds.contains(item.id) ||
+            item.id == 'quote')
           ComposerBlockChoice(
-            id: item.$1.first,
-            label: item.$2,
-            icon: item.$3,
-            keywords: item.$1,
-            glyph: item.$1.first == 'paragraph'
+            id: item.id,
+            label: item.label,
+            icon: item.icon,
+            keywords: item.keywords,
+            glyph: item.id == 'paragraph'
                 ? 'T'
-                : RegExp(r'^h[1-6]$').hasMatch(item.$1.first)
-                ? item.$1.first.toUpperCase()
+                : RegExp(r'^h[1-6]$').hasMatch(item.id)
+                ? item.id.toUpperCase()
                 : null,
-            group: order.indexOf(item.$1.first) < 8 ? '常用' : '更多',
-            description: switch (item.$1.first) {
+            group: order.indexOf(item.id) < 8 ? '常用' : '更多',
+            description: switch (item.id) {
               'image' => '上传并插入图片',
               'table' => '用行和列整理内容',
               'code' => '带语法高亮的代码',
@@ -4761,11 +5367,13 @@ class RichComposerEditorState extends State<RichComposerEditor> {
     required Rect anchor,
     bool fromSlash = false,
     String prefix = '',
-    int lineStart = 0,
+    int triggerStart = 0,
   }) async {
     final epoch = _sessionEpoch;
     final editor = _editor;
-    final block = editor?.textBlockById(target.blockId);
+    final block = editor == null
+        ? null
+        : _displayTextBlock(editor, target.blockId);
     if (editor == null || block == null) return;
     final previous = editor.selection;
     final offset = previous?.extent.blockId == block.id
@@ -4781,20 +5389,20 @@ class RichComposerEditorState extends State<RichComposerEditor> {
         transformOnly: !fromSlash && block.content.length > 0,
       ),
       selectedId: selected,
-      query: fromSlash ? prefix.substring(1) : '',
+      query: fromSlash && prefix.isNotEmpty ? prefix.substring(1) : '',
       autofocusSearch: !fromSlash,
     );
     _blockPicker = picker;
     _pickerFromSlash = fromSlash;
     _pickerBlockId = block.id;
     _slashPrefix = prefix;
-    _slashLineStart = lineStart;
+    _slashTriggerStart = triggerStart;
     var committedPrefix = prefix;
     picker.onClosing = () {
       if (fromSlash) {
         committedPrefix = _slashPrefix;
         _dismissedSlash = picker.suppressReopen
-            ? (block.id, lineStart, committedPrefix)
+            ? (block.id, triggerStart, committedPrefix)
             : null;
       }
     };
@@ -4812,7 +5420,7 @@ class RichComposerEditorState extends State<RichComposerEditor> {
           final bounds = _contentActions.objectBounds(target);
           final caret = _caretGlobalRect ?? anchor;
           return Rect.fromLTWH(
-            bounds?.left ?? caret.left,
+            triggerStart > 0 ? caret.left : (bounds?.left ?? caret.left),
             caret.top,
             2,
             caret.height,
@@ -4825,28 +5433,48 @@ class RichComposerEditorState extends State<RichComposerEditor> {
       }
       _blockPicker = null;
       _pickerFromSlash = false;
-      final current = editor.textBlockById(block.id);
+      final current = _displayTextBlock(editor, block.id);
       if (current == null) return;
       _executingBlockCommand = true;
       try {
+        final matchedCommand = chosen == null
+            ? null
+            : _blockCommands.where((item) => item.id == chosen.id).firstOrNull;
         if (fromSlash) {
           if (chosen != null) {
-            // Only remove this session's slash prefix at its soft line start;
-            // never consume adjacent text or a later edit after the pointer moved.
-            if (lineStart > current.content.length ||
-                !current.content.text.startsWith(committedPrefix, lineStart)) {
+            // 仅移除本次触发点处的 `/query`（或 `／query` / `、query`），绝不吞掉同行前文。
+            if (triggerStart > current.content.length ||
+                !current.content.text.startsWith(
+                  committedPrefix,
+                  triggerStart,
+                )) {
               return;
             }
-            editor.updateSelection(
-              EditorSelection(
-                base: EditorPosition(blockId: block.id, offset: lineStart),
-                extent: EditorPosition(
-                  blockId: block.id,
-                  offset: lineStart + committedPrefix.length,
+            final preceding = current.content.text.substring(0, triggerStart);
+            final hasPrecedingContent = preceding.trim().isNotEmpty;
+            final splitForBlockCommand =
+                hasPrecedingContent && !(matchedCommand?.isInline ?? false);
+            final removeSoftBreakBefore =
+                splitForBlockCommand && preceding.endsWith('\n');
+            final deleteStart = removeSoftBreakBefore
+                ? triggerStart - 1
+                : triggerStart;
+            editor.runAtomicEdit(() {
+              editor.updateSelection(
+                EditorSelection(
+                  base: EditorPosition(blockId: block.id, offset: deleteStart),
+                  extent: EditorPosition(
+                    blockId: block.id,
+                    offset: triggerStart + committedPrefix.length,
+                  ),
                 ),
-              ),
-            );
-            editor.deleteSelection();
+              );
+              editor.deleteSelection();
+              // 行中空白后或软换行后触发块级转换/插入命令时，在触发点拆出新段再应用命令，保留前文完整。
+              if (splitForBlockCommand) {
+                editor.splitBlock();
+              }
+            });
           }
         } else {
           final stillSelected =
@@ -4863,10 +5491,8 @@ class RichComposerEditorState extends State<RichComposerEditor> {
             );
           }
         }
-        if (chosen != null && (fromSlash || chosen.id != selected)) {
-          await _blockCommands
-              .firstWhere((item) => item.$1.first == chosen.id)
-              .$4();
+        if (matchedCommand != null && (fromSlash || chosen!.id != selected)) {
+          await matchedCommand.run();
         }
       } finally {
         _executingBlockCommand = false;
@@ -4948,7 +5574,10 @@ class RichComposerEditorState extends State<RichComposerEditor> {
       _blockPicker != null ||
       _mentionSlot.isShowing ||
       _emojiSlot.isShowing ||
+      _hashtagController.isShowing ||
       _linkToolbarSlot.isShowing ||
+      _selectionFormatBarSlot.isShowing ||
+      (!_isDesktop && _toolbarCoordinator.isReplaced) ||
       _objectSelection.hasObjectSelection ||
       _objectSelection.menuOpen;
 
@@ -5107,12 +5736,64 @@ class RichComposerEditorState extends State<RichComposerEditor> {
     await insertMarkdownSnippet('> ${spec.headerMarkdown}\n> 内容');
   }
 
-  /// 手打 `[!type] ` 触发：复用同一 Callout 对话框预填类型并返回完整 markdown。
+  /// 手打 `[!type] ` 触发：不弹窗，原地将当前段落转为带 [CalloutFrame] 容器的可编辑正文段落，
+  /// 光标直接落入首行以便连续输入。返回 null 告知内核已由宿主原地完成，不再二次走源码导入。
   Future<String?> _onCalloutTypeTrigger(String type) async {
-    final epoch = _sessionEpoch;
-    final spec = await showCalloutEditDialog(context, type: type);
-    if (spec == null || !mounted || epoch != _sessionEpoch) return null;
-    return '> ${spec.headerMarkdown}\n> 内容';
+    final editor = _editor;
+    if (editor == null || !mounted) return null;
+    final sel = editor.selection;
+    if (sel == null) return null;
+    final block = editor.textBlockById(sel.extent.blockId);
+    if (block == null) return null;
+
+    final normalized = type.trim().toLowerCase();
+    final effectiveType = normalized.isEmpty ? 'note' : normalized;
+    final kind = CalloutKind.fromType(effectiveType);
+
+    // 若用户先输入 `> ` 进入单段引用再打 `[!type] `，直接将唯一引用帧升级为 Callout，避免多余嵌套。
+    final innerFrame = block.containers.isNotEmpty
+        ? block.containers.last
+        : null;
+    final canUpgradeQuote =
+        innerFrame is QuoteFrame &&
+        editor.blocks
+                .where(
+                  (b) => b.containers.any((f) => f.groupId == innerFrame.groupId),
+                )
+                .length ==
+            1;
+    if (canUpgradeQuote) {
+      editor.updateContainerFrame(
+        innerFrame.groupId,
+        CalloutFrame(
+          groupId: innerFrame.groupId,
+          kind: kind,
+          typeRaw: effectiveType,
+        ),
+        anchorBlockId: block.id,
+      );
+    } else {
+      editor.wrapInContainer(
+        CalloutFrame(
+          groupId: nextFrameGroupId(),
+          kind: kind,
+          typeRaw: effectiveType,
+        ),
+      );
+    }
+
+    final updated = editor.textBlockById(block.id);
+    if (updated != null) {
+      editor.updateSelection(
+        EditorSelection.collapsed(
+          EditorPosition(
+            blockId: updated.id,
+            offset: sel.extent.offset.clamp(0, updated.content.length),
+          ),
+        ),
+      );
+    }
+    return null;
   }
 
   /// 加解密工具箱:选区文本(若有)加密为 ```enc 代码块插入。
@@ -5275,7 +5956,10 @@ class RichComposerEditorState extends State<RichComposerEditor> {
                           ? _objectSelection.rememberPointer
                           : null,
                       onScroll: _isDesktop
-                          ? _objectSelection.hideToolbarForScroll
+                          ? () {
+                              _objectSelection.hideToolbarForScroll();
+                              _dismissSelectionFormatBar();
+                            }
                           : null,
                       child: CustomScrollView(
                         controller: _scrollController,
@@ -5455,12 +6139,22 @@ class RichComposerEditorState extends State<RichComposerEditor> {
                                             // 无 html/转换落空回落上面纯文本路径
                                             semanticRichPasteInserter:
                                                 _importRichPaste,
-                                            // 手打 `[!type] ` 触发完整 Callout 对话框
+                                            // 手打 `[!type] ` 原地直建 Callout 容器块不弹窗
                                             onCalloutTypeTrigger:
                                                 _onCalloutTypeTrigger,
-                                            // 双击岛 → 源码编辑对话框
+                                            // 双击岛 → 源码编辑（复杂块优先原地预览源码）
                                             onIslandEditRequest: (island) =>
                                                 _editIsland(island, preview: true),
+                                            // 公式 / Mermaid / HTML 原地预览源码双态接线
+                                            previewSourceExtractor:
+                                                _extractIslandSource,
+                                            onPreviewSourceCommit:
+                                                _onPreviewSourceCommit,
+                                            // 桌面端鼠标拖选文本松手后浮出 6 键轻量格式气泡条（移动端恒不启用）
+                                            onDesktopSelectionFormatBarChanged:
+                                                _isDesktop
+                                                ? _onDesktopSelectionFormatBarChanged
+                                                : null,
                                             // 点 details/callout 壳标题 → 原位改标题
                                             onContainerTitleEdit:
                                                 _editContainerTitle,
@@ -5523,6 +6217,8 @@ class RichComposerEditorState extends State<RichComposerEditor> {
                                                 _blockPicker?.refreshAnchor();
                                                 _mentionSlot.markNeedsBuild();
                                                 _emojiSlot.markNeedsBuild();
+                                                _hashtagController
+                                                    .markNeedsBuild();
                                               },
                                               // 浮层激活时接管上下/回车/Esc(否则被编辑
                                               // 器拿去移光标)
@@ -5583,6 +6279,9 @@ class RichComposerEditorState extends State<RichComposerEditor> {
         state: editor,
         objectSelection: _objectSelection,
         tableContext: _tableContext,
+        toolbarCoordinator: _toolbarCoordinator,
+        objectToolbarFocus: _objectToolbarFocus,
+        onReturnToEditor: () => _editorFocus.requestFocus(),
         objectToolbarKey: _objectToolbarKey,
         onResumeEditing: resumeEditing,
         topBanner: _isDesktop ? null : widget.toolbarBanner,
@@ -5737,6 +6436,9 @@ class _RichToolbar extends StatefulWidget {
     required this.state,
     required this.objectSelection,
     required this.tableContext,
+    required this.toolbarCoordinator,
+    required this.objectToolbarFocus,
+    required this.onReturnToEditor,
     required this.objectToolbarKey,
     required this.isEmojiPanelVisible,
     required this.onToggleEmoji,
@@ -5767,6 +6469,9 @@ class _RichToolbar extends StatefulWidget {
   final EditorState state;
   final ValueListenable<ComposerObjectSelection?> objectSelection;
   final ValueListenable<EditorTableContext?> tableContext;
+  final ComposerContextToolbarCoordinator toolbarCoordinator;
+  final FocusScopeNode objectToolbarFocus;
+  final VoidCallback onReturnToEditor;
   final GlobalKey objectToolbarKey;
   final bool isEmojiPanelVisible;
   final VoidCallback onToggleEmoji;
@@ -6026,14 +6731,33 @@ class _RichToolbarState extends State<_RichToolbar> {
                   ),
                 ),
               ),
-        child: ValueListenableBuilder<ComposerObjectSelection?>(
-          valueListenable: widget.objectSelection,
-          builder: (context, selection, child) => selection == null
-              ? child!
-              : ComposerObjectToolbar(
-                  menuAnchorKey: widget.objectToolbarKey,
-                  selection: selection,
-                ),
+        child: ListenableBuilder(
+          listenable: widget.toolbarCoordinator,
+          builder: (context, child) {
+            final spec = !PlatformUtils.isDesktop
+                ? widget.toolbarCoordinator.activeSpec
+                : null;
+            final owner = widget.toolbarCoordinator.activeOwner;
+            if (spec != null && owner != null) {
+              return ComposerReplacedToolbarBar(
+                coordinator: widget.toolbarCoordinator,
+                spec: spec,
+                owner: owner,
+              );
+            }
+            return ValueListenableBuilder<ComposerObjectSelection?>(
+              valueListenable: widget.objectSelection,
+              builder: (context, selection, defaultTools) => selection == null
+                  ? defaultTools!
+                  : ComposerObjectToolbar(
+                      menuAnchorKey: widget.objectToolbarKey,
+                      selection: selection,
+                      focusScopeNode: widget.objectToolbarFocus,
+                      onReturnToEditor: widget.onReturnToEditor,
+                    ),
+              child: child,
+            );
+          },
           child: Row(
             children: [
               _buildEmojiButton(theme),
@@ -6405,6 +7129,27 @@ class _SingleLineInputDialogState extends State<_SingleLineInputDialog> {
 }
 
 /// 编辑器辅助浮层容器(mention /链接面板):圆角 12 + 细边框 +
+/// 斜杠命令候选元数据：将行内/块级语义内聚在命令定义本身，避免外部维护硬编码 ID 白名单。
+class _SlashBlockCommand {
+  const _SlashBlockCommand({
+    required this.keywords,
+    required this.label,
+    required this.icon,
+    required this.run,
+    this.isInline = false,
+  });
+
+  final List<String> keywords;
+  final String label;
+  final IconData icon;
+  final Future<void> Function() run;
+
+  /// 是否属于行内插入命令（在行中触发时不拆出新段）。
+  final bool isInline;
+
+  String get id => keywords.first;
+}
+
 /// 柔和投影 + surface 底 —— 对齐 app 弹层视觉,替代裸 Material elevation。
 class _FloatingPanel extends StatelessWidget {
   const _FloatingPanel({required this.maxHeight, required this.child});

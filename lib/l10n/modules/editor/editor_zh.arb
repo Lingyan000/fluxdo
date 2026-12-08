@@ -142,6 +142,7 @@
   "toolbar_imagesAlreadyInGrid": "这些图片已经在网格中了",
   "toolbar_italicPlaceholder": "斜体文本",
   "toolbar_mixOptimize": "混排优化",
+  "toolbar_clearFormatting": "清除格式",
   "toolbar_moreTools": "更多工具",
   "toolbar_quotePlaceholder": "引用文本",
   "composerView_preview": "预览",

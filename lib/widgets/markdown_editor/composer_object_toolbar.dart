@@ -7,6 +7,7 @@ import 'composer_tool_style.dart';
 import 'composer_object_action.dart';
 import 'composer_anchored_panel.dart';
 import 'composer_chrome.dart';
+import 'rich_composer/composer_context_toolbar_coordinator.dart';
 export 'composer_object_action.dart';
 
 /// 防止快速连点「更多」或右键重复触发时叠加弹出多层对象操作菜单（P1-37）。
@@ -80,71 +81,127 @@ Future<void> showComposerObjectMenu(
   if (navigator.mounted) action?.run?.call();
 }
 
-class ComposerObjectToolbar extends StatelessWidget {
+class ComposerObjectToolbar extends StatefulWidget {
   const ComposerObjectToolbar({
     super.key,
     required this.selection,
     this.menuAnchorKey,
+    this.focusScopeNode,
+    this.onReturnToEditor,
+    this.onEscape,
   });
+
   final ComposerObjectSelection selection;
   final GlobalKey? menuAnchorKey;
 
+  /// 桌面端上下文浮条 Roving 漫游焦点域；未传入时内部自建并管理生命周期。
+  final FocusScopeNode? focusScopeNode;
+
+  /// 桌面端按 `Tab` 越过末尾或按 `Esc` 退出后归还正文焦点的回调。
+  final VoidCallback? onReturnToEditor;
+
+  /// 桌面端按 `Esc` 时的处理；默认退出对象选中并归还正文焦点。
+  final VoidCallback? onEscape;
+
   @override
-  Widget build(BuildContext context) => GestureDetector(
-    onSecondaryTapUp: selection.onContextMenu == null
-        ? null
-        : (details) => selection.onContextMenu!(details.globalPosition),
-    child: TextFieldTapRegion(
-      child: IconButtonTheme(
-        data: IconButtonThemeData(style: composerToolButtonStyle(context)),
-        child: Row(
-          key: const ValueKey('composer-object-toolbar'),
-          children: [
-            IconButton(
-              tooltip: '退出选中',
-              onPressed: selection.dismiss,
-              icon: const Icon(Icons.close_rounded, size: 20),
-            ),
-            Expanded(
-              child: Text(
-                selection.label,
-                maxLines: 1,
-                overflow: TextOverflow.ellipsis,
-                style: Theme.of(context).textTheme.labelLarge,
-              ),
-            ),
-            if (selection.primary case final action?)
-              TextButton.icon(
-                onPressed: action.run,
-                icon: Icon(action.icon, size: 20),
-                label: Text(action.label),
-                style: TextButton.styleFrom(
-                  minimumSize: const Size(48, 48),
-                  padding: const EdgeInsets.symmetric(horizontal: 8),
+  State<ComposerObjectToolbar> createState() => _ComposerObjectToolbarState();
+}
+
+class _ComposerObjectToolbarState extends State<ComposerObjectToolbar> {
+  FocusScopeNode? _ownedFocusScope;
+
+  FocusScopeNode get _effectiveFocusScope =>
+      widget.focusScopeNode ??
+      (_ownedFocusScope ??= FocusScopeNode(
+        debugLabel: 'ComposerObjectToolbarScope',
+      ));
+
+  @override
+  void didUpdateWidget(covariant ComposerObjectToolbar oldWidget) {
+    super.didUpdateWidget(oldWidget);
+    if (oldWidget.focusScopeNode == null && widget.focusScopeNode != null) {
+      _ownedFocusScope?.dispose();
+      _ownedFocusScope = null;
+    }
+  }
+
+  @override
+  void dispose() {
+    _ownedFocusScope?.dispose();
+    super.dispose();
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final selection = widget.selection;
+    final desktop = PlatformUtils.isDesktop;
+    return GestureDetector(
+      onSecondaryTapUp: selection.onContextMenu == null
+          ? null
+          : (details) => selection.onContextMenu!(details.globalPosition),
+      child: TextFieldTapRegion(
+        child: RovingToolbarFocusScope(
+          node: _effectiveFocusScope,
+          enabled: desktop,
+          onReturnToEditor: widget.onReturnToEditor,
+          onEscape:
+              widget.onEscape ??
+              () {
+                selection.dismiss();
+                widget.onReturnToEditor?.call();
+              },
+          child: IconButtonTheme(
+            data: IconButtonThemeData(style: composerToolButtonStyle(context)),
+            child: Row(
+              key: const ValueKey('composer-object-toolbar'),
+              children: [
+                IconButton(
+                  tooltip: '退出选中',
+                  onPressed: selection.dismiss,
+                  icon: const Icon(Icons.close_rounded, size: 20),
                 ),
-              ),
-            IconButton(
-              tooltip: '在后面输入',
-              onPressed: selection.after,
-              icon: const Icon(Icons.keyboard_return_rounded, size: 20),
-            ),
-            Builder(
-              key: menuAnchorKey,
-              builder: (buttonContext) => TextButton.icon(
-                key: const ValueKey('composer-object-more'),
-                onPressed: () =>
-                    showComposerObjectMenu(buttonContext, selection),
-                icon: const Icon(Icons.more_horiz_rounded, size: 20),
-                label: const Text('更多'),
-                style: TextButton.styleFrom(
-                  minimumSize: const Size(48, 48),
-                  padding: const EdgeInsets.symmetric(horizontal: 8),
+                Expanded(
+                  child: Text(
+                    selection.label,
+                    maxLines: 1,
+                    overflow: TextOverflow.ellipsis,
+                    style: Theme.of(context).textTheme.labelLarge,
+                  ),
                 ),
-              ),
+                if (selection.primary case final action?)
+                  TextButton.icon(
+                    onPressed: action.run,
+                    icon: Icon(action.icon, size: 20),
+                    label: Text(action.label),
+                    style: TextButton.styleFrom(
+                      minimumSize: const Size(48, 48),
+                      padding: const EdgeInsets.symmetric(horizontal: 8),
+                    ),
+                  ),
+                IconButton(
+                  tooltip: '在后面输入',
+                  onPressed: selection.after,
+                  icon: const Icon(Icons.keyboard_return_rounded, size: 20),
+                ),
+                Builder(
+                  key: widget.menuAnchorKey,
+                  builder: (buttonContext) => TextButton.icon(
+                    key: const ValueKey('composer-object-more'),
+                    onPressed: () =>
+                        showComposerObjectMenu(buttonContext, selection),
+                    icon: const Icon(Icons.more_horiz_rounded, size: 20),
+                    label: const Text('更多'),
+                    style: TextButton.styleFrom(
+                      minimumSize: const Size(48, 48),
+                      padding: const EdgeInsets.symmetric(horizontal: 8),
+                    ),
+                  ),
+                ),
+              ],
             ),
-          ],
+          ),
         ),
       ),
-    ),
-  );
+    );
+  }
 }

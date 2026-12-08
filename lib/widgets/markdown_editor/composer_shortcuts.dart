@@ -133,6 +133,88 @@ void clearHeadingPrefixInController(TextEditingController controller) {
   );
 }
 
+final _protectedInlineSyntaxRe = RegExp(
+  r'!?\[[^\]\n]*\]\([^)\n]*\)|<(?:https?://|mailto:)[^>\s]+>',
+  caseSensitive: false,
+);
+final _inlineCodeMarkupRe = RegExp(r'`([^`\n]+)`');
+final _boldItalicMarkupRe = RegExp(
+  r'(?:\*\*\*|___)([^\n]+?)(?:\*\*\*|___)',
+);
+final _boldMarkupRe = RegExp(r'(?:\*\*|__)([^\n]+?)(?:\*\*|__)');
+final _strikeMarkupRe = RegExp(r'~~([^\n]+?)~~');
+final _asteriskItalicMarkupRe = RegExp(r'(?<!\*)\*([^*\n]+?)\*(?!\*)');
+final _underscoreItalicMarkupRe = RegExp(
+  r'(?<![A-Za-z0-9_])_([^_\n]+?)_(?![A-Za-z0-9_])',
+);
+final _htmlInlineFormatRe = RegExp(
+  r'<(u|b|strong|i|em|s|del|ins|mark|code)>([\s\S]*?)</\1>',
+  caseSensitive: false,
+);
+final _bbcodeInlineFormatRe = RegExp(
+  r'\[(u|b|i|s)\]([\s\S]*?)\[/\1\]',
+  caseSensitive: false,
+);
+
+/// 剥除源码文本片段中的常见行内格式标记，保留链接与图片语法完整。
+String stripSimpleInlineFormatting(String input) {
+  if (input.isEmpty) return input;
+  final protected = <String>[];
+  var working = input.replaceAllMapped(_protectedInlineSyntaxRe, (match) {
+    final token = '\uE000${protected.length}\uE001';
+    protected.add(match.group(0)!);
+    return token;
+  });
+
+  // 多轮剥除嵌套标记（例如 ***~~文字~~***），最多 4 轮避免异常输入死循环。
+  for (var round = 0; round < 4; round++) {
+    final before = working;
+    working = working
+        .replaceAllMapped(_inlineCodeMarkupRe, (m) => m.group(1)!)
+        .replaceAllMapped(_boldItalicMarkupRe, (m) => m.group(1)!)
+        .replaceAllMapped(_boldMarkupRe, (m) => m.group(1)!)
+        .replaceAllMapped(_strikeMarkupRe, (m) => m.group(1)!)
+        .replaceAllMapped(_asteriskItalicMarkupRe, (m) => m.group(1)!)
+        .replaceAllMapped(_underscoreItalicMarkupRe, (m) => m.group(1)!)
+        .replaceAllMapped(_htmlInlineFormatRe, (m) => m.group(2)!)
+        .replaceAllMapped(_bbcodeInlineFormatRe, (m) => m.group(2)!);
+    if (working == before) break;
+  }
+
+  for (var i = protected.length - 1; i >= 0; i--) {
+    working = working.replaceAll('\uE000$i\uE001', protected[i]);
+  }
+  return working;
+}
+
+/// 清除源码编辑器当前选区内的常见行内格式标记（`**`/`*`/`~~`/`` ` ``/`<u>`/`[u]` 等），
+/// 保留链接和图片结构并维持原选区方向。
+void clearInlineFormattingInController(TextEditingController controller) {
+  final value = controller.value;
+  final text = value.text;
+  final sel = value.selection;
+  if (!sel.isValid || sel.isCollapsed) return;
+  final base = sel.baseOffset.clamp(0, text.length);
+  final extent = sel.extentOffset.clamp(0, text.length);
+  final lo = base <= extent ? base : extent;
+  final hi = base <= extent ? extent : base;
+  if (lo >= hi) return;
+
+  final selected = text.substring(lo, hi);
+  final cleaned = stripSimpleInlineFormatting(selected);
+  if (cleaned == selected) return;
+
+  final nextText = text.substring(0, lo) + cleaned + text.substring(hi);
+  final nextEnd = lo + cleaned.length;
+  controller.value = TextEditingValue(
+    text: nextText,
+    selection: TextSelection(
+      baseOffset: base <= extent ? lo : nextEnd,
+      extentOffset: base <= extent ? nextEnd : lo,
+    ),
+  );
+}
+
 Future<void> _pastePlainTextInSource(MarkdownToolbarState toolbar) async {
   final data = await Clipboard.getData(Clipboard.kTextPlain);
   final text = data?.text;
@@ -180,6 +262,13 @@ List<ComposerShortcutSpec> buildComposerShortcutSpecs() {
       label: (s) => s.toolPanel_strikethrough,
       activator: _primary(LogicalKeyboardKey.keyX, shift: true),
       sourceAction: (t) => t.insertStrikethrough(),
+    ),
+    ComposerShortcutSpec(
+      toolId: 'clearFormatting',
+      label: (s) => s.toolbar_clearFormatting,
+      activator: _primary(LogicalKeyboardKey.backslash),
+      sourceAction: (t) =>
+          clearInlineFormattingInController(t.widget.controller),
     ),
     ComposerShortcutSpec(
       toolId: 'link',

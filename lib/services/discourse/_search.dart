@@ -1,7 +1,291 @@
 part of 'discourse_service.dart';
 
+/// `#` 分类 / 标签自动补全候选项（对应 Discourse `/hashtags/search.json` 返回项）。
+class HashtagSearchItem {
+  const HashtagSearchItem({
+    required this.ref,
+    required this.text,
+    required this.slug,
+    required this.type,
+    this.id,
+    this.description,
+    this.secondaryText,
+    this.icon,
+    this.colors = const [],
+    this.styleType,
+    this.emoji,
+    this.relativeUrl,
+  });
+
+  /// 插入正文使用的唯一引用串（如 `dev`、`linux::tag`），提交时写为 `#ref `。
+  final String ref;
+
+  /// 展示名称（分类名或标签名）。
+  final String text;
+
+  /// 规范 slug。
+  final String slug;
+
+  /// 数据源类型（常见 `category`、`tag`）。
+  final String type;
+
+  /// 资源标识（分类 ID 或标签名 / ID）。
+  final Object? id;
+
+  /// 描述信息（如分类说明）。
+  final String? description;
+
+  /// 次要补充信息（如标签计数）。
+  final String? secondaryText;
+
+  /// 图标名称（如 `folder`、`tag`、`square-full`）。
+  final String? icon;
+
+  /// 颜色十六进制列表（子分类可含父子双色 `[parentHex, childHex]`）。
+  final List<String> colors;
+
+  /// 图标展示风格（如 `square`、`icon`、`emoji`）。
+  final String? styleType;
+
+  /// 表情短名（不含冒号）。
+  final String? emoji;
+
+  /// 站内相对地址（如 `/c/dev/4`、`/tag/flutter`）。
+  final String? relativeUrl;
+
+  bool get isCategory => type == 'category';
+  bool get isTag => type == 'tag';
+
+  factory HashtagSearchItem.fromJson(Map<String, dynamic> json) {
+    final rawColors = json['colors'];
+    final colors = <String>[
+      if (rawColors is List)
+        for (final color in rawColors)
+          if (color is String && color.trim().isNotEmpty) color.trim(),
+    ];
+    final slug = (json['slug'] as String? ?? '').trim();
+    final ref = (json['ref'] as String? ?? slug).trim();
+    final rawText = (json['text'] as String? ?? '').trim();
+    final text = rawText.isNotEmpty ? rawText : (slug.isNotEmpty ? slug : ref);
+    return HashtagSearchItem(
+      id: json['id'],
+      ref: ref,
+      text: text,
+      slug: slug.isNotEmpty ? slug : ref,
+      type: (json['type'] as String? ?? '').trim(),
+      description: json['description'] as String?,
+      secondaryText: json['secondary_text'] as String?,
+      icon: json['icon'] as String?,
+      colors: List.unmodifiable(colors),
+      styleType: json['style_type'] as String?,
+      emoji: json['emoji'] as String?,
+      relativeUrl: json['relative_url'] as String?,
+    );
+  }
+
+  /// 解析 `/hashtags/search.json` 响应体中的 `results` 数组，自动过滤无效条目。
+  static List<HashtagSearchItem> parseResults(dynamic data) {
+    if (data is! Map<String, dynamic>) return const [];
+    final rawResults = data['results'];
+    if (rawResults is! List) return const [];
+    final items = <HashtagSearchItem>[];
+    for (final entry in rawResults) {
+      if (entry is! Map<String, dynamic>) continue;
+      final item = HashtagSearchItem.fromJson(entry);
+      if (item.ref.isNotEmpty) items.add(item);
+    }
+    return items;
+  }
+}
+
+class _HashtagCacheEntry {
+  const _HashtagCacheEntry({required this.items, required this.cachedAtMs});
+
+  final List<HashtagSearchItem> items;
+  final int cachedAtMs;
+}
+
 /// 搜索相关
 mixin _SearchMixin on _DiscourseServiceBase {
+  static const int _hashtagCacheTtlMs = 30 * 1000;
+  static final Stopwatch _hashtagCacheClock = Stopwatch()..start();
+  final Map<String, _HashtagCacheEntry> _hashtagCache = {};
+
+  /// 清理 `#` 自动补全内存短缓存。
+  @visibleForTesting
+  void clearHashtagSearchCache() => _hashtagCache.clear();
+
+  /// 搜索 `#` 分类 / 标签候选（对应 Discourse `GET /hashtags/search.json`）。
+  ///
+  /// 内置 30 秒内存短缓存；请求失败或旧版站点返回 404 时优雅降级为本地已加载分类
+  /// 与 `searchTags` 合并结果，不向外抛异常。
+  Future<List<HashtagSearchItem>> searchHashtags({
+    required String term,
+    List<String> order = const ['category', 'tag'],
+  }) async {
+    final normalizedOrder = order.where((e) => e.isNotEmpty).toList();
+    final effectiveOrder = normalizedOrder.isEmpty
+        ? const ['category', 'tag']
+        : normalizedOrder;
+    final cacheKey = '${effectiveOrder.join(',')}\u0000$term';
+    final nowMs = _hashtagCacheClock.elapsedMilliseconds;
+
+    final cached = _hashtagCache[cacheKey];
+    if (cached != null && nowMs - cached.cachedAtMs <= _hashtagCacheTtlMs) {
+      return cached.items;
+    }
+    if (cached != null) {
+      _hashtagCache.remove(cacheKey);
+    }
+    if (_hashtagCache.length > 64) {
+      _hashtagCache.removeWhere(
+        (_, entry) => nowMs - entry.cachedAtMs > _hashtagCacheTtlMs,
+      );
+    }
+
+    try {
+      final response = await _dio.get(
+        '/hashtags/search.json',
+        queryParameters: {
+          'term': term,
+          'order[]': effectiveOrder,
+        },
+        // 逐字自动补全请求静默过盾，并显式声明 normal 优先级避免排队饥饿。
+        options: Options(extra: {'isSilent': true, 'priority': 'normal'}),
+      );
+      final items = List<HashtagSearchItem>.unmodifiable(
+        HashtagSearchItem.parseResults(response.data),
+      );
+      _hashtagCache[cacheKey] = _HashtagCacheEntry(
+        items: items,
+        cachedAtMs: _hashtagCacheClock.elapsedMilliseconds,
+      );
+      return items;
+    } catch (e) {
+      debugPrint('[DiscourseService] searchHashtags failed: $e');
+      final fallback = await _searchHashtagsFallback(
+        term: term,
+        order: effectiveOrder,
+      );
+      if (fallback.isNotEmpty) {
+        _hashtagCache[cacheKey] = _HashtagCacheEntry(
+          items: fallback,
+          cachedAtMs: _hashtagCacheClock.elapsedMilliseconds,
+        );
+      }
+      return fallback;
+    }
+  }
+
+  /// 旧版站点不支持 `/hashtags/search.json` 或网络异常时的降级检索：
+  /// 结合预加载分类与 `searchTags` 拼装候选，绝不向外抛异常。
+  Future<List<HashtagSearchItem>> _searchHashtagsFallback({
+    required String term,
+    required List<String> order,
+  }) async {
+    final lowerTerm = term.trim().toLowerCase();
+    final categoryItems = <HashtagSearchItem>[];
+    final tagItems = <HashtagSearchItem>[];
+
+    if (order.contains('category')) {
+      try {
+        final categories = await PreloadedDataService().getCategories();
+        if (categories != null && categories.isNotEmpty) {
+          final byId = {for (final c in categories) c.id: c};
+          for (final c in categories) {
+            if (c.slug.isEmpty) continue;
+            if (lowerTerm.isNotEmpty &&
+                !c.name.toLowerCase().contains(lowerTerm) &&
+                !c.slug.toLowerCase().contains(lowerTerm)) {
+              continue;
+            }
+            final parent = c.parentCategoryId == null
+                ? null
+                : byId[c.parentCategoryId!];
+            final ref = parent != null && parent.slug.isNotEmpty
+                ? '${parent.slug}:${c.slug}'
+                : c.slug;
+            final colors = <String>[
+              if (parent != null && parent.color.isNotEmpty) parent.color,
+              if (c.color.isNotEmpty) c.color,
+            ];
+            categoryItems.add(
+              HashtagSearchItem(
+                id: c.id,
+                ref: ref,
+                text: c.name,
+                slug: c.slug,
+                type: 'category',
+                description: c.description,
+                icon: c.icon,
+                colors: List.unmodifiable(colors),
+                relativeUrl: '/c/${c.slug}/${c.id}',
+              ),
+            );
+            if (categoryItems.length >= 10) break;
+          }
+        }
+      } catch (e) {
+        debugPrint('[DiscourseService] searchHashtags category fallback failed: $e');
+      }
+    }
+
+    if (order.contains('tag')) {
+      try {
+        final tagResult = await searchTags(query: term, limit: 10);
+        for (final t in tagResult.results) {
+          if (t.name.isEmpty) continue;
+          tagItems.add(
+            HashtagSearchItem(
+              id: t.name,
+              ref: t.name,
+              text: t.text,
+              slug: t.name,
+              type: 'tag',
+              secondaryText: t.count > 0 ? '${t.count}' : null,
+              icon: 'tag',
+              relativeUrl: '/tag/${t.name}',
+            ),
+          );
+        }
+      } catch (e) {
+        debugPrint('[DiscourseService] searchHashtags tag fallback failed: $e');
+      }
+    }
+
+    final merged = <HashtagSearchItem>[];
+    final seenRefs = <String>{};
+    for (final kind in order) {
+      final bucket = switch (kind) {
+        'category' => categoryItems,
+        'tag' => tagItems,
+        _ => const <HashtagSearchItem>[],
+      };
+      for (final item in bucket) {
+        if (seenRefs.add(item.ref)) {
+          merged.add(item);
+        } else if (item.isTag && seenRefs.add('${item.ref}::tag')) {
+          merged.add(
+            HashtagSearchItem(
+              id: item.id,
+              ref: '${item.ref}::tag',
+              text: item.text,
+              slug: item.slug,
+              type: item.type,
+              description: item.description,
+              secondaryText: item.secondaryText,
+              icon: item.icon,
+              colors: item.colors,
+              styleType: item.styleType,
+              emoji: item.emoji,
+              relativeUrl: item.relativeUrl,
+            ),
+          );
+        }
+      }
+    }
+    return List<HashtagSearchItem>.unmodifiable(merged);
+  }
   /// 搜索帖子/用户
   ///
   /// [typeFilter] 用于指定搜索类型，可选值：topic, post, user, category, tag
@@ -16,7 +300,7 @@ mixin _SearchMixin on _DiscourseServiceBase {
       queryParameters: {
         'q': query,
         if (page > 1) 'page': page,
-        if (typeFilter != null) 'type_filter': typeFilter,
+        'type_filter': ?typeFilter,
       },
     );
     return SearchResult.fromJson(response.data);
