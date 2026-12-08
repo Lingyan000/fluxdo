@@ -186,6 +186,8 @@ class CfChallengeService {
     if (_isVerifying == value) return;
     _isVerifying = value;
     if (value) {
+      _refreshRestartTimer?.cancel();
+      _refreshRestartTimer = null;
       _verifyRound++;
       _verifyCompleter = Completer<CfVerificationState?>();
       _pageState.value = CfVerificationState.opening(_verifyRound);
@@ -231,7 +233,96 @@ class CfChallengeService {
   /// 这里让 `_isVerifying` 多扛一小段时间，复用已有的 `_verifyCompleter`
   /// 排队机制把这段时间内的新验证请求全部合流，不需要额外状态。
   static const _postCleanupCooldown = Duration(milliseconds: 1200);
-  static const _refreshRestartCooldown = Duration(milliseconds: 300);
+  static const _refreshRestartCooldown = Duration(seconds: 20);
+
+  /// 测试钩子：缩短或自定义验证放行后重启 [CfClearanceRefreshService] 的延迟。
+  @visibleForTesting
+  Duration? refreshRestartCooldownForTesting;
+
+  Timer? _refreshRestartTimer;
+
+  @visibleForTesting
+  void cancelPendingRefreshRestartForTesting() {
+    _refreshRestartTimer?.cancel();
+    _refreshRestartTimer = null;
+  }
+
+  /// 短窗口连续复发判定窗口与阈值。
+  ///
+  /// 某轮验证放行后，如果在 [rapidRechallengeWindow] 内再次命中 CF 盾，
+  /// 按已放行的轮次去重累加；达到 [rapidRechallengeThreshold] 说明原生通道
+  /// 虽单次重试可过但未稳定，需要触发双通道探测与兼容模式提示。
+  static const rapidRechallengeWindow = Duration(seconds: 60);
+  static const rapidRechallengeThreshold = 2;
+
+  DateTime? _lastResolvedAt;
+  int? _lastResolvedRound;
+  int _rapidRechallengeCount = 0;
+  int? _rapidRechallengeCountedRound;
+
+  int get rapidRechallengeCount => _rapidRechallengeCount;
+
+  bool get isRapidRechallengeActive =>
+      _rapidRechallengeCount >= rapidRechallengeThreshold;
+
+  /// 记录一轮验证已放行到达源站，作为后续短窗口复发判定的锚点。
+  void noteVerificationResolved({required int round, DateTime? now}) {
+    _lastResolvedRound = round;
+    _lastResolvedAt = now ?? DateTime.now();
+  }
+
+  /// 记录拦截器捕获到一次 CF 挑战，返回当前短窗口连续复发次数。
+  ///
+  /// 同一轮放行之后并发撞盾的多条请求只记一次；超过 [rapidRechallengeWindow]
+  /// 未撞盾说明已恢复稳定，计数归零。
+  int noteChallengeDetected({DateTime? now}) {
+    final at = now ?? DateTime.now();
+    final resolvedAt = _lastResolvedAt;
+    final resolvedRound = _lastResolvedRound;
+    if (resolvedAt == null || resolvedRound == null) {
+      _rapidRechallengeCount = 0;
+      _rapidRechallengeCountedRound = null;
+      return 0;
+    }
+    if (at.difference(resolvedAt) > rapidRechallengeWindow) {
+      _rapidRechallengeCount = 0;
+      _rapidRechallengeCountedRound = null;
+      return 0;
+    }
+    if (_rapidRechallengeCountedRound != resolvedRound) {
+      _rapidRechallengeCountedRound = resolvedRound;
+      _rapidRechallengeCount++;
+      CfChallengeLogger.log(
+        '[VERIFY] Rapid re-challenge detected '
+        '(count=$_rapidRechallengeCount, '
+        'sinceResolvedMs=${at.difference(resolvedAt).inMilliseconds}, '
+        'afterRound=$resolvedRound)',
+        level: 'warning',
+      );
+    }
+    return _rapidRechallengeCount;
+  }
+
+  /// 重置短窗口复发状态（切换兼容模式、退出登录或测试清理时调用）。
+  void resetRapidRechallengeState() {
+    _lastResolvedAt = null;
+    _lastResolvedRound = null;
+    _rapidRechallengeCount = 0;
+    _rapidRechallengeCountedRound = null;
+  }
+
+  void _scheduleRefreshRestart() {
+    _refreshRestartTimer?.cancel();
+    final delay =
+        _postCleanupCooldown +
+        (refreshRestartCooldownForTesting ?? _refreshRestartCooldown);
+    _refreshRestartTimer = Timer(delay, () {
+      _refreshRestartTimer = null;
+      if (!_isVerifying) {
+        CfClearanceRefreshService().start();
+      }
+    });
+  }
 
   /// 是否在拦截到 CF 盾时自动弹出验证 UI（默认 true）
   /// 关闭后 [CfChallengeInterceptor] 命中 CF 盾时会静默 reject，
@@ -553,6 +644,7 @@ class CfChallengeService {
 
   void resetSessionCompatibilityDecision() {
     _sessionCompatDeclinedAt = null;
+    resetRapidRechallengeState();
   }
 
   void setContext(BuildContext context) {
@@ -942,15 +1034,12 @@ class CfChallengeService {
     // 验证成功后重置冷却期
     if (result.reachedOrigin) {
       resetCooldown();
+      noteVerificationResolved(round: openingRound);
       // 广播验证入口已经无盾。是否签发新 Cookie、原生请求是否恢复是独立状态。
       clearanceResolvedAt.value = DateTime.now();
-      // 验证页移除后，Windows WebView2 的原生 Controller 仍会异步析构。
-      // 等验证冷却完成、帖子 WebView 池恢复后再错峰启动续期 WebView。
-      Future.delayed(_postCleanupCooldown + _refreshRestartCooldown, () {
-        if (!_isVerifying) {
-          CfClearanceRefreshService().start();
-        }
-      });
+      // 刚过完验证的 cf_clearance 本身较新鲜，延后再错峰启动后台续期 WebView，
+      // 既避开 Windows WebView2 异步析构，也避免短窗口复发期间频繁销毁重建。
+      _scheduleRefreshRestart();
     } else {
       // 验证失败，恢复备份的 cf_clearance（避免丢失可能仍有效的值）
       if (backupCfClearance != null) {

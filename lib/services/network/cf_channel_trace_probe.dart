@@ -152,10 +152,10 @@ class CfChannelTraceProbe {
   static const Duration cooldown = Duration(minutes: 15);
   static const Duration probeTimeout = Duration(seconds: 6);
 
-  final TraceChannelFetcher? _coreFetcher;
-  final TraceChannelFetcher? _webViewFetcher;
-  final bool Function()? _canProbeCore;
-  final DateTime Function() _now;
+  TraceChannelFetcher? _coreFetcher;
+  TraceChannelFetcher? _webViewFetcher;
+  bool Function()? _canProbeCore;
+  DateTime Function() _now;
 
   DateTime? _lastProbeAt;
   Future<CfChannelTraceReport?>? _inflight;
@@ -447,7 +447,24 @@ class CfChannelTraceProbe {
   }
 
   @visibleForTesting
+  void configureForTesting({
+    TraceChannelFetcher? coreFetcher,
+    TraceChannelFetcher? webViewFetcher,
+    bool Function()? canProbeCore,
+    DateTime Function()? now,
+  }) {
+    _coreFetcher = coreFetcher;
+    _webViewFetcher = webViewFetcher;
+    _canProbeCore = canProbeCore;
+    if (now != null) _now = now;
+  }
+
+  @visibleForTesting
   void resetForTesting() {
+    _coreFetcher = null;
+    _webViewFetcher = null;
+    _canProbeCore = null;
+    _now = DateTime.now;
     _lastProbeAt = null;
     _inflight = null;
     _protocolClearGeneration = 0;

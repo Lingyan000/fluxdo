@@ -106,6 +106,7 @@
   "cf_protocolMismatchForceH3Enabled": "已强制开启 HTTP/3，后续请求将尝试升级",
   "cf_exitIpMismatchHint": "检测到原生网络与验证通道出口 IP 不一致，常见于动态出口或代理分流，建议固定节点或开启临时兼容模式",
   "cf_exitIpMismatchEnableCompatAction": "开启兼容",
+  "cf_rapidRechallengeHint": "短时间内反复触发安全验证，可开启临时兼容模式改用浏览器通道",
   "@cf_verifying": {
     "placeholders": {
       "seconds": {

@@ -4,6 +4,7 @@ import 'package:material_ui/material_ui.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter_inappwebview/flutter_inappwebview.dart';
 import 'package:flutter_test/flutter_test.dart';
+import 'package:fluxdo/services/cf_challenge_service.dart';
 import 'package:fluxdo/services/cf_clearance_authority.dart';
 import 'package:fluxdo/services/network/cookie/cookie_jar_service.dart';
 
@@ -36,9 +37,14 @@ class CfTestPlatform extends InAppWebViewPlatform {
           },
         );
     await CookieJarService().initialize();
+    CfChallengeService().refreshRestartCooldownForTesting =
+        const Duration(milliseconds: 300);
   }
 
   Future<void> reset() async {
+    CfChallengeService()
+      ..cancelPendingRefreshRestartForTesting()
+      ..resetRapidRechallengeState();
     cookies.values = [];
     cookies.singleValue = null;
     cookies.readSnapshot = null;

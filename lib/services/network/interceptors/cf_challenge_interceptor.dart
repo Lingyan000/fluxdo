@@ -52,11 +52,13 @@ class CfChallengeInterceptor extends Interceptor {
   final CookieJarService cookieJarService;
   static bool _protocolMismatchPrompted = false;
   static bool _exitIpMismatchPrompted = false;
+  static bool _rapidRechallengePrompted = false;
 
   @visibleForTesting
   static void resetMismatchPromptsForTesting() {
     _protocolMismatchPrompted = false;
     _exitIpMismatchPrompted = false;
+    _rapidRechallengePrompted = false;
   }
 
   @visibleForTesting
@@ -125,6 +127,73 @@ class CfChallengeInterceptor extends Interceptor {
     _exitIpMismatchPrompted = true;
     CfChallengeService.showGlobalMessage(
       S.current.cf_exitIpMismatchHint,
+      isError: false,
+      duration: const Duration(seconds: 8),
+      actionLabel: S.current.cf_exitIpMismatchEnableCompatAction,
+      bypassCooldown: true,
+      onAction: () {
+        unawaited(enableSessionCompatFromExitIpNotice());
+      },
+    );
+  }
+
+  /// 短窗口内反复撞盾（即使单次重试曾拿到 200）且双通道探测未报告更具体的
+  /// 协议/出口差异时，提供非阻断的「开启兼容」入口（开启自动切换时直接切换）。
+  static Future<void> _notifyRapidRechallengeIfNeeded({
+    required bool requestCanUseWebView,
+  }) async {
+    if (_rapidRechallengePrompted ||
+        _exitIpMismatchPrompted ||
+        _protocolMismatchPrompted) {
+      return;
+    }
+    if (!requestCanUseWebView) return;
+    final cfService = CfChallengeService();
+    if (cfService.isConfirmingSessionCompat) {
+      final accepted = await cfService.waitForActiveSessionCompatPrompt();
+      if (accepted == true) return;
+    }
+    if (_rapidRechallengePrompted ||
+        _exitIpMismatchPrompted ||
+        _protocolMismatchPrompted) {
+      return;
+    }
+    final webview = WebViewAdapterSettingsService.instance;
+    if (webview.effectiveEnabled || cfService.sessionCompatPromptDeclined) {
+      return;
+    }
+
+    if (webview.canAutoFallbackThisSession) {
+      _rapidRechallengePrompted = true;
+      final certOk = await canActivateSessionCompatWithCertCheck();
+      if (!certOk) {
+        _rapidRechallengePrompted = false;
+        return;
+      }
+      if (webview.effectiveEnabled) return;
+      webview.enableSessionFallback();
+      CfChannelTraceProbe.instance.clearExitIpMismatch();
+      cfService.resetRapidRechallengeState();
+      CfChallengeService.showGlobalMessage(
+        S.current.cf_sessionCompatAutoEnabled,
+        isError: false,
+        duration: const Duration(seconds: 6),
+        actionLabel: S.current.cf_sessionCompatCloseAction,
+        bypassCooldown: true,
+        onAction: () {
+          webview.disableSessionFallback();
+          webview.suppressAutoFallbackForSession();
+          scheduleMicrotask(() {
+            ToastService.showInfo(S.current.cf_sessionCompatDisabled);
+          });
+        },
+      );
+      return;
+    }
+
+    _rapidRechallengePrompted = true;
+    CfChallengeService.showGlobalMessage(
+      S.current.cf_rapidRechallengeHint,
       isError: false,
       duration: const Duration(seconds: 8),
       actionLabel: S.current.cf_exitIpMismatchEnableCompatAction,
@@ -311,6 +380,33 @@ class CfChallengeInterceptor extends Interceptor {
         ),
       );
       final cfService = CfChallengeService();
+      final rapidRechallengeCount = cfService.noteChallengeDetected();
+      if (rapidRechallengeCount >=
+              CfChallengeService.rapidRechallengeThreshold &&
+          !WebViewAdapterSettingsService.instance.effectiveEnabled &&
+          WebViewAdapterSettingsService.instance.canUseWebView(
+            err.requestOptions.uri,
+          )) {
+        final canUseWebView = requestCanUseWebViewAdapter(err.requestOptions);
+        unawaited(
+          CfChannelTraceProbe.instance
+              .probeIfNeeded(
+                triggerPath: err.requestOptions.uri.path,
+                triggerStatusCode: statusCode,
+              )
+              .then((report) async {
+                if (report != null &&
+                    (report.hasHttpProtocolMismatch ||
+                        report.hasExitIpMismatch)) {
+                  _notifyChannelMismatchIfNeeded(report);
+                  return;
+                }
+                await _notifyRapidRechallengeIfNeeded(
+                  requestCanUseWebView: canUseWebView,
+                );
+              }),
+        );
+      }
       final isSilent = err.requestOptions.spec.isSilent;
       final shouldShowActionPrompt = _shouldShowActionPrompt(
         err.requestOptions,
@@ -461,6 +557,7 @@ class CfChallengeInterceptor extends Interceptor {
             if (shouldFallback) {
               webViewSettings.enableSessionFallback();
               CfChannelTraceProbe.instance.clearExitIpMismatch();
+              cfService.resetRapidRechallengeState();
               // 撤销原请求的"禁走 WebView 适配器"标记,这一行才是让重放
               // 真正改走浏览器网络栈的开关。
               retryOptions.extra.remove(FluxRequestKeys.skipWebViewAdapter);

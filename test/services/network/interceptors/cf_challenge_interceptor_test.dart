@@ -10,6 +10,7 @@ import 'package:flutter_test/flutter_test.dart';
 import 'package:fluxdo/l10n/s.dart';
 import 'package:fluxdo/providers/theme_provider.dart';
 import 'package:fluxdo/services/cf_challenge_service.dart';
+import 'package:fluxdo/services/cf_clearance_refresh_service.dart';
 import 'package:fluxdo/services/local_notification_service.dart'
     show navigatorKey;
 import 'package:fluxdo/services/network/cf_channel_trace_probe.dart';
@@ -864,6 +865,160 @@ void main() {
       },
     );
   }
+
+  testWidgets('静默请求短窗口连续复发时保留胶囊，并提示开启兼容模式且可一键生效', (
+    tester,
+  ) async {
+    await mount(tester);
+    var probeCalls = 0;
+    CfChannelTraceProbe.instance.configureForTesting(
+      canProbeCore: () => true,
+      coreFetcher: (_) async {
+        probeCalls++;
+        return const CfTraceRawResult(
+          ok: true,
+          statusCode: 200,
+          body: 'ip=212.107.30.206\ncolo=NRT\nhttp=http/2\ntls=TLSv1.3\nkex=X25519\n',
+        );
+      },
+      webViewFetcher: (_) async => const CfTraceRawResult(
+        ok: true,
+        statusCode: 200,
+        body: 'ip=212.107.30.206\ncolo=NRT\nhttp=http/2\ntls=TLSv1.3\nkex=X25519\n',
+      ),
+    );
+
+    // 预置前 1 次短窗口复发（模拟刚过完两轮验证，紧接着第 2 次短窗口复发）
+    final now = DateTime.now();
+    cfService.noteVerificationResolved(round: 101, now: now);
+    cfService.noteChallengeDetected(now: now.add(const Duration(seconds: 2)));
+    cfService.noteVerificationResolved(
+      round: 102,
+      now: now.add(const Duration(seconds: 5)),
+    );
+
+    final dio = client(_ChallengeAdapter([ok]));
+    final request = dio.post<dynamic>(
+      '/topics/timings',
+      options: Options(extra: {FluxRequestKeys.isSilent: true}),
+    );
+
+    await openVerification(tester);
+    expect(cfService.presentationNotifier.value, CfVerifyPresentation.pill);
+    for (
+      var i = 0;
+      i < 30 && find.text(S.current.cf_rapidRechallengeHint).evaluate().isEmpty;
+      i++
+    ) {
+      await tester.pump(const Duration(milliseconds: 20));
+    }
+
+    expect(probeCalls, 1);
+    expect(find.text(S.current.cf_rapidRechallengeHint), findsOneWidget);
+    expect(
+      find.text(S.current.cf_exitIpMismatchEnableCompatAction),
+      findsOneWidget,
+    );
+
+    // 等待提示条入场动画完成后再点击「开启兼容」，验证可一键切入临时兼容模式并重置复发计数
+    await tester.pump(const Duration(milliseconds: 500));
+    await tester.tap(find.text(S.current.cf_exitIpMismatchEnableCompatAction));
+    await tester.pump();
+    await tester.pump(const Duration(milliseconds: 200));
+    expect(WebViewAdapterSettingsService.instance.sessionFallbackEnabled, isTrue);
+    expect(cfService.rapidRechallengeCount, 0);
+
+    finishVerification();
+    await tester.pump(const Duration(milliseconds: 200));
+    final response = await request;
+    expect(response.statusCode, 200);
+
+    await tester.pump(const Duration(seconds: 9));
+    await tester.pumpWidget(const SizedBox.shrink());
+  });
+
+  testWidgets('短窗口连续复发时若双通道探测检出出口不一致，优先展示出口告警不重复弹复发提示', (
+    tester,
+  ) async {
+    await mount(tester);
+    CfChannelTraceProbe.instance.configureForTesting(
+      canProbeCore: () => true,
+      coreFetcher: (_) async => const CfTraceRawResult(
+        ok: true,
+        statusCode: 200,
+        body: 'ip=212.107.30.206\ncolo=NRT\nhttp=http/2\ntls=TLSv1.3\nkex=X25519\n',
+      ),
+      webViewFetcher: (_) async => const CfTraceRawResult(
+        ok: true,
+        statusCode: 200,
+        body: 'ip=212.107.30.198\ncolo=NRT\nhttp=http/2\ntls=TLSv1.3\nkex=X25519\n',
+      ),
+    );
+
+    final now = DateTime.now();
+    cfService.noteVerificationResolved(round: 201, now: now);
+    cfService.noteChallengeDetected(now: now.add(const Duration(seconds: 2)));
+    cfService.noteVerificationResolved(
+      round: 202,
+      now: now.add(const Duration(seconds: 5)),
+    );
+
+    final dio = client(_ChallengeAdapter([ok]));
+    final request = dio.post<dynamic>(
+      '/topics/timings',
+      options: Options(extra: {FluxRequestKeys.isSilent: true}),
+    );
+
+    await openVerification(tester);
+    for (
+      var i = 0;
+      i < 30 && find.text(S.current.cf_exitIpMismatchHint).evaluate().isEmpty;
+      i++
+    ) {
+      await tester.pump(const Duration(milliseconds: 20));
+    }
+
+    expect(find.text(S.current.cf_exitIpMismatchHint), findsOneWidget);
+    expect(find.text(S.current.cf_rapidRechallengeHint), findsNothing);
+
+    finishVerification();
+    await tester.pump(const Duration(milliseconds: 200));
+    await request;
+
+    await tester.pump(const Duration(seconds: 9));
+    await tester.pumpWidget(const SizedBox.shrink());
+  });
+
+  testWidgets('验证放行后按生产冷却延后重启 CfClearanceRefreshService，且可被新一轮验证取消', (
+    tester,
+  ) async {
+    await mount(tester);
+    await CfClearanceRefreshService().resetForTest();
+    final previousDelay = cfService.refreshRestartCooldownForTesting;
+    cfService.refreshRestartCooldownForTesting = null;
+    addTearDown(() async {
+      cfService.refreshRestartCooldownForTesting = previousDelay;
+      cfService.cancelPendingRefreshRestartForTesting();
+      await CfClearanceRefreshService().resetForTest();
+    });
+
+    final dio = client(_ChallengeAdapter([ok]));
+    final request = dio.get<dynamic>('/latest.json');
+    await openVerification(tester);
+    finishVerification();
+    await tester.pump(const Duration(milliseconds: 200));
+    expect((await request).statusCode, 200);
+
+    // 5 秒内不应急于重建续期 WebView
+    await tester.pump(const Duration(seconds: 5));
+    expect(CfClearanceRefreshService().shouldBeRunningForTest, isFalse);
+
+    // 超过 21.2s 后自动恢复期望运行态（无 sitekey 时不会触碰 HeadlessWebView）
+    await tester.pump(const Duration(seconds: 17));
+    expect(CfClearanceRefreshService().shouldBeRunningForTest, isTrue);
+
+    await tester.pumpWidget(const SizedBox.shrink());
+  });
 }
 
 class _AlwaysChallengedAdapter implements HttpClientAdapter {

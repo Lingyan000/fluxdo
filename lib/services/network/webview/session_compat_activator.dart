@@ -103,7 +103,9 @@ Future<bool> enableSessionCompatFromExitIpNotice({
   }
   WebViewAdapterSettingsService.instance.enableSessionFallback();
   CfChannelTraceProbe.instance.clearExitIpMismatch();
-  CfChallengeService().resetCooldown();
+  CfChallengeService()
+    ..resetCooldown()
+    ..resetRapidRechallengeState();
   ToastService.showSuccess(S.current.cf_sessionCompatEnabled);
   return true;
 }
