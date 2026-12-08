@@ -107,7 +107,7 @@ List<SettingsSearchResult> buildSearchIndex(BuildContext context) {
           },
     ),
     ...fromGroups(
-      buildNetworkGroups(context),
+      buildNetworkSearchGroups(context),
       categoryName: l10n.settings_network,
       categoryIcon: Symbols.network_check_rounded,
       categoryColor: context.appColors.blueGrey,

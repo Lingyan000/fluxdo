@@ -1,0 +1,327 @@
+import 'package:flutter/services.dart';
+import 'package:flutter_riverpod/flutter_riverpod.dart';
+import 'package:flutter_test/flutter_test.dart';
+import 'package:material_ui/material_ui.dart';
+import 'package:shared_preferences/shared_preferences.dart';
+
+import 'package:fluxdo/l10n/s.dart';
+import 'package:fluxdo/pages/network_settings_page/network_connections_page.dart';
+import 'package:fluxdo/pages/network_settings_page/network_diagnostics_page.dart';
+import 'package:fluxdo/pages/network_settings_page/network_settings_page.dart';
+import 'package:fluxdo/pages/network_settings_page/widgets/engine_card.dart';
+import 'package:fluxdo/pages/network_settings_page/widgets/fingerprint_preset_dialog.dart';
+import 'package:fluxdo/pages/network_settings_page/widgets/network_connection_overview.dart';
+import 'package:fluxdo/pages/network_settings_page/widgets/protocol_advanced_card.dart';
+import 'package:fluxdo/providers/theme_provider.dart';
+import 'package:fluxdo/services/local_notification_service.dart'
+    show navigatorKey;
+import 'package:fluxdo/services/network/cf_channel_trace_probe.dart';
+import 'package:fluxdo/services/network/core/network_health_monitor.dart';
+import 'package:fluxdo/services/network/doh/network_settings_service.dart';
+import 'package:fluxdo/settings/definitions/network_defs.dart';
+import 'package:fluxdo/widgets/settings/settings_group_page.dart';
+
+import 'ech_settings_card_test.dart' show host;
+
+void main() {
+  testWidgets('NetworkSettingsPage 回归 SettingsGroupPage，状态唯一且支持搜索定位', (
+    tester,
+  ) async {
+    SharedPreferences.setMockInitialValues({});
+    final prefs = await SharedPreferences.getInstance();
+    await tester.pumpWidget(
+      ProviderScope(
+        overrides: [sharedPreferencesProvider.overrideWithValue(prefs)],
+        child: TranslationProvider(
+          child: MaterialApp(
+            navigatorKey: navigatorKey,
+            locale: const Locale('zh'),
+            supportedLocales: AppLocaleUtils.supportedLocales,
+            localizationsDelegates: GlobalMaterialLocalizations.delegates,
+            home: const NetworkSettingsPage(highlightId: 'forceHttp3'),
+          ),
+        ),
+      ),
+    );
+    await tester.pumpAndSettle();
+
+    expect(find.byType(SettingsGroupPage), findsOneWidget);
+    // highlightId: 'forceHttp3' 已自动把页面滚到高级区的 ProtocolAdvancedCard
+    expect(find.byType(ProtocolAdvancedCard), findsOneWidget);
+    expect(find.byType(EngineCard, skipOffstage: false), findsOneWidget);
+
+    final context = tester.element(find.byType(NetworkSettingsPage));
+    final searchIds = buildNetworkSearchGroups(
+      context,
+    ).expand((g) => g.items).map((i) => i.id).toSet();
+    expect(
+      searchIds,
+      containsAll([
+        'doh',
+        'webviewChannel',
+        'httpProxy',
+        'fingerprintPreset',
+        'engine',
+        'vpnAutoToggle',
+        'cfVerify',
+        'forceDisableMultipartUpload',
+        'rateLimit',
+        'forceHttp3',
+        'networkDiagnostics',
+        'networkConnections',
+        'debugTools',
+        'erudaConsole',
+      ]),
+    );
+  });
+
+  testWidgets('全局搜索命中 DoH 时自动高亮拓扑图内 DNS 节点块', (tester) async {
+    SharedPreferences.setMockInitialValues({});
+    final prefs = await SharedPreferences.getInstance();
+    await tester.pumpWidget(
+      ProviderScope(
+        overrides: [sharedPreferencesProvider.overrideWithValue(prefs)],
+        child: TranslationProvider(
+          child: MaterialApp(
+            navigatorKey: navigatorKey,
+            locale: const Locale('zh'),
+            supportedLocales: AppLocaleUtils.supportedLocales,
+            localizationsDelegates: GlobalMaterialLocalizations.delegates,
+            home: const NetworkSettingsPage(highlightId: 'doh'),
+          ),
+        ),
+      ),
+    );
+    await tester.pump();
+    final overview = tester.widget<NetworkConnectionOverview>(
+      find.byType(NetworkConnectionOverview),
+    );
+    expect(overview.highlightedNodeId, 'dns');
+    await tester.pump(const Duration(seconds: 3));
+  });
+
+  testWidgets('EngineCard 出口 IP 不一致提示条优先推荐开启共用出口，已开启时降级推荐兼容模式', (
+    tester,
+  ) async {
+    final settings = NetworkSettingsService.instance;
+    final original = settings.current;
+    final probe = CfChannelTraceProbe.instance;
+    addTearDown(() {
+      settings.notifier.value = original;
+      probe.exitIpMismatchNotifier.value = null;
+    });
+
+    settings.notifier.value = original.copyWith(webViewSiteTunnelEnabled: false);
+    probe.exitIpMismatchNotifier.value = const CfChannelTraceReport(
+      triggerPath: '/',
+      triggerStatusCode: 403,
+      core: CfTraceChannelSummary(ok: true, statusCode: 200),
+      webview: CfTraceChannelSummary(ok: true, statusCode: 200),
+      sameIp: false,
+      sameColo: true,
+      sameHttp: true,
+      sameTls: true,
+      sameKex: true,
+    );
+
+    await tester.pumpWidget(
+      TranslationProvider(
+        child: MaterialApp(
+          navigatorKey: navigatorKey,
+          locale: const Locale('zh'),
+          supportedLocales: AppLocaleUtils.supportedLocales,
+          localizationsDelegates: GlobalMaterialLocalizations.delegates,
+          home: const Scaffold(
+            body: SingleChildScrollView(child: EngineCard()),
+          ),
+        ),
+      ),
+    );
+
+    final context = tester.element(find.byType(EngineCard));
+    if (NetworkSettingsService.supportsWebViewSiteTunnel &&
+        !settings.webViewUsesCoreMitm) {
+      expect(
+        find.text(context.l10n.cf_exitIpMismatchUseSiteTunnelHint),
+        findsOneWidget,
+      );
+      expect(
+        find.text(context.l10n.cf_exitIpMismatchEnableSiteTunnelAction),
+        findsOneWidget,
+      );
+    }
+
+    settings.notifier.value = original.copyWith(webViewSiteTunnelEnabled: true);
+    await tester.pumpAndSettle();
+    expect(find.text(context.l10n.cf_exitIpMismatchHint), findsOneWidget);
+    expect(
+      find.text(context.l10n.cf_exitIpMismatchEnableSiteTunnelAction),
+      findsNothing,
+    );
+  });
+
+  testWidgets('NetworkDiagnosticsPage 界面直显明文出口 IP，复制报告严格脱敏', (
+    tester,
+  ) async {
+    final probe = CfChannelTraceProbe.instance;
+    probe.resetForTesting();
+    addTearDown(probe.resetForTesting);
+
+    String? copiedText;
+    TestDefaultBinaryMessengerBinding.instance.defaultBinaryMessenger
+        .setMockMethodCallHandler(SystemChannels.platform, (call) async {
+          if (call.method == 'Clipboard.setData') {
+            copiedText = (call.arguments as Map)['text'] as String?;
+          }
+          return null;
+        });
+    addTearDown(
+      () => TestDefaultBinaryMessengerBinding.instance.defaultBinaryMessenger
+          .setMockMethodCallHandler(SystemChannels.platform, null),
+    );
+
+    probe.configureForTesting(
+      canProbeCore: () => true,
+      coreFetcher: (_) async => const CfTraceRawResult(
+        ok: true,
+        statusCode: 200,
+        body: 'ip=212.107.30.206\ncolo=NRT\nhttp=http/2\ntls=TLSv1.3\nkex=X25519\n',
+      ),
+      webViewFetcher: (_) async => const CfTraceRawResult(
+        ok: true,
+        statusCode: 200,
+        body: 'ip=104.28.198.12\ncolo=NRT\nhttp=http/3\ntls=TLSv1.3\nkex=X25519\n',
+      ),
+    );
+
+    await tester.pumpWidget(
+      TranslationProvider(
+        child: MaterialApp(
+          navigatorKey: navigatorKey,
+          locale: const Locale('zh'),
+          supportedLocales: AppLocaleUtils.supportedLocales,
+          localizationsDelegates: GlobalMaterialLocalizations.delegates,
+          home: const NetworkDiagnosticsPage(),
+        ),
+      ),
+    );
+    await tester.pumpAndSettle();
+
+    final context = tester.element(find.byType(NetworkDiagnosticsPage));
+    await tester.tap(find.text(context.l10n.networkTools_runCheck));
+    await tester.pumpAndSettle();
+
+    expect(find.text('212.107.30.206'), findsOneWidget);
+    expect(find.text('104.28.198.12'), findsOneWidget);
+
+    await tester.tap(find.byTooltip(context.l10n.networkTools_copySanitized));
+    await tester.pump();
+    expect(copiedText, isNotNull);
+    expect(copiedText, contains('ipHash'));
+    expect(copiedText, contains('[ExitTrace]'));
+    expect(copiedText, isNot(contains('212.107.30.206')));
+    expect(copiedText, isNot(contains('104.28.198.12')));
+  });
+
+  testWidgets('NetworkConnectionsPage 展示在途与已完成请求，支持筛选与点击查看连接详情', (
+    tester,
+  ) async {
+    final monitor = NetworkHealthMonitor.instance;
+    monitor.clearRecentRequests();
+
+    final activeObs = monitor.begin(
+      Uri.parse('https://linux.do/message-bus/poll'),
+      method: 'POST',
+    );
+    addTearDown(() => monitor.failed(activeObs, kind: 'cancelled'));
+
+    final doneObs = monitor.begin(
+      Uri.parse('https://linux.do/latest.json'),
+      method: 'GET',
+    );
+    monitor.headers(
+      doneObs,
+      statusCode: 200,
+      protocol: 'h2',
+      connectMs: 18,
+      ttfbMs: 65,
+      connectionId: 7,
+      reused: true,
+    );
+    monitor.received(doneObs, 12800);
+    monitor.completed(doneObs);
+
+    final errObs = monitor.begin(
+      Uri.parse('https://linux.do/topics/timings'),
+      method: 'POST',
+    );
+    monitor.headers(errObs, statusCode: 403, protocol: 'h2');
+    monitor.failed(errObs, kind: 'http', coreErrorKind: 'cf_challenge');
+
+    SharedPreferences.setMockInitialValues({});
+    final prefs = await SharedPreferences.getInstance();
+    await tester.pumpWidget(
+      ProviderScope(
+        overrides: [sharedPreferencesProvider.overrideWithValue(prefs)],
+        child: TranslationProvider(
+          child: MaterialApp(
+            navigatorKey: navigatorKey,
+            locale: const Locale('zh'),
+            supportedLocales: AppLocaleUtils.supportedLocales,
+            localizationsDelegates: GlobalMaterialLocalizations.delegates,
+            home: const NetworkConnectionsPage(),
+          ),
+        ),
+      ),
+    );
+    await tester.pumpAndSettle();
+
+    expect(find.text('/message-bus/poll'), findsOneWidget);
+    expect(find.text('/latest.json'), findsOneWidget);
+    expect(find.text('/topics/timings'), findsOneWidget);
+
+    // 点击条目弹出完整连接详情（含连接 ID、建连耗时、TTFB）
+    await tester.tap(find.text('/latest.json'));
+    await tester.pumpAndSettle();
+    expect(find.text('#7'), findsOneWidget);
+    expect(find.text('18 ms'), findsOneWidget);
+    expect(find.text('65 ms'), findsOneWidget);
+    await tester.tap(find.text(S.current.common_close));
+    await tester.pumpAndSettle();
+
+    // 按异常筛选仅保留 403 请求
+    final context = tester.element(find.byType(NetworkConnectionsPage));
+    await tester.tap(find.text(context.l10n.networkLogs_filterError));
+    await tester.pumpAndSettle();
+    expect(find.text('/topics/timings'), findsOneWidget);
+    expect(find.text('/latest.json'), findsNothing);
+    expect(find.text('/message-bus/poll'), findsNothing);
+
+    // 恢复全部并通过 AppBar 原生搜索框筛选
+    await tester.tap(find.text(context.l10n.networkLogs_filterAll));
+    await tester.pumpAndSettle();
+    await tester.tap(find.byTooltip(context.l10n.networkCenter_connSearchHint));
+    await tester.pumpAndSettle();
+    await tester.enterText(find.byType(TextField), 'latest');
+    await tester.pumpAndSettle();
+    expect(find.text('/latest.json'), findsOneWidget);
+    expect(find.text('/topics/timings'), findsNothing);
+
+    // 切换到 DNS 缓存标签页（无异常且显示空态）
+    await tester.tap(find.text('${context.l10n.networkService_dnsCache} (0)'));
+    await tester.pumpAndSettle();
+    expect(find.text('没有匹配的 DNS 缓存'), findsOneWidget);
+  });
+
+  testWidgets('FingerprintPresetDialog 不再混入强制尝试 HTTP/3 开关', (tester) async {
+    await tester.pumpWidget(
+      host(
+        const SingleChildScrollView(
+          child: FingerprintPresetDialog(selected: 'auto'),
+        ),
+      ),
+    );
+    final context = tester.element(find.byType(FingerprintPresetDialog));
+    expect(find.text(context.l10n.networkCore_forceHttp3Title), findsNothing);
+  });
+}
