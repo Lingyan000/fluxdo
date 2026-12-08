@@ -4,7 +4,7 @@ import 'package:fluxdo/services/network/doh/network_settings_service.dart';
 
 void main() {
   group('NetworkSettingsService.buildSiteTunnelProxySettings', () {
-    test('Android 生成反选代理白名单且移除隐式 localhost 规则', () {
+    test('Android 生成反选代理白名单覆盖主站与 CF 挑战域且移除隐式 localhost 规则', () {
       final settings = NetworkSettingsService.buildSiteTunnelProxySettings(
         port: 43210,
         baseHost: 'Linux.DO',
@@ -13,7 +13,15 @@ void main() {
 
       expect(settings.reverseBypassEnabled, isTrue);
       expect(settings.removeImplicitRules, isTrue);
-      expect(settings.bypassRules, equals(['linux.do', '*.linux.do']));
+      expect(
+        settings.bypassRules,
+        equals([
+          'linux.do',
+          '*.linux.do',
+          'challenges.cloudflare.com',
+          '*.challenges.cloudflare.com',
+        ]),
+      );
       expect(settings.proxyRules, hasLength(1));
       expect(settings.proxyRules.single.url, 'http://127.0.0.1:43210');
       expect(
@@ -22,7 +30,7 @@ void main() {
       );
     });
 
-    test('iOS/macOS 仅对主站域名启用 matchDomains 代理规则', () {
+    test('iOS/macOS 对主站与 CF 挑战域启用 matchDomains 代理规则', () {
       final settings = NetworkSettingsService.buildSiteTunnelProxySettings(
         port: 43210,
         baseHost: 'Linux.DO',
@@ -34,7 +42,10 @@ void main() {
       expect(settings.bypassRules, isEmpty);
       expect(settings.proxyRules, hasLength(1));
       expect(settings.proxyRules.single.url, 'http://127.0.0.1:43210');
-      expect(settings.proxyRules.single.matchDomains, equals(['linux.do']));
+      expect(
+        settings.proxyRules.single.matchDomains,
+        equals(['linux.do', 'challenges.cloudflare.com']),
+      );
     });
   });
 

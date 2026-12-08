@@ -23,13 +23,44 @@ bool resolveCanBoostAfterRealtimeBoost({
       : currentCanBoost;
 }
 
+class _PendingPostRefreshRetry {
+  const _PendingPostRefreshRetry({
+    required this.preserveCooked,
+    required this.updatedAt,
+  });
+
+  final bool preserveCooked;
+
+  /// 为 null 表示至少有一次合并请求要求无条件刷新（跳过 updatedAt 短路）。
+  final DateTime? updatedAt;
+
+  _PendingPostRefreshRetry merge({
+    required bool preserveCooked,
+    required DateTime? updatedAt,
+  }) {
+    final mergedPreserveCooked = this.preserveCooked && preserveCooked;
+    final DateTime? mergedUpdatedAt;
+    if (this.updatedAt == null || updatedAt == null) {
+      mergedUpdatedAt = null;
+    } else {
+      mergedUpdatedAt = updatedAt.isAfter(this.updatedAt!)
+          ? updatedAt
+          : this.updatedAt;
+    }
+    return _PendingPostRefreshRetry(
+      preserveCooked: mergedPreserveCooked,
+      updatedAt: mergedUpdatedAt,
+    );
+  }
+}
+
 /// 帖子和话题更新相关方法
 extension PostUpdateMethods on TopicDetailNotifier {
   /// 正在请求中的 postId 集合，防止同一 postId 并发请求。
   /// 对齐 Discourse 官方 triggerChangedPost：同一 postId 同时只有一个在途请求，
   /// 如果在途期间又收到新消息，标记需要「尾部重试」一次以获取最新状态。
   static final _pendingRefresh = <int>{};
-  static final _needsRetry = <int>{};
+  static final _needsRetry = <int, _PendingPostRefreshRetry>{};
 
   /// 刷新单个帖子（用于 MessageBus revised/acted 等消息）
   /// 与 Discourse 官方一致，使用 /posts/{id}.json 单帖接口获取完整数据
@@ -51,9 +82,18 @@ extension PostUpdateMethods on TopicDetailNotifier {
       return;
     }
 
-    // 同一 postId 已有在途请求 → 标记尾部重试，不发新请求
+    // 同一 postId 已有在途请求 → 合并尾部重试条件，不发新请求
     if (!_pendingRefresh.add(postId)) {
-      _needsRetry.add(postId);
+      final existing = _needsRetry[postId];
+      _needsRetry[postId] = existing == null
+          ? _PendingPostRefreshRetry(
+              preserveCooked: preserveCooked,
+              updatedAt: updatedAt,
+            )
+          : existing.merge(
+              preserveCooked: preserveCooked,
+              updatedAt: updatedAt,
+            );
       return;
     }
 
@@ -67,9 +107,15 @@ extension PostUpdateMethods on TopicDetailNotifier {
       debugPrint('[TopicDetail] 刷新帖子 $postId 失败: $e');
     } finally {
       _pendingRefresh.remove(postId);
-      // 在途期间有新消息到达 → 自动重试一次获取最新状态
-      if (_needsRetry.remove(postId) && ref.mounted) {
-        refreshPost(postId);
+      // 在途期间有新消息到达 → 带回合并后的 updatedAt / preserveCooked，
+      // 若本次响应已覆盖最新 updatedAt 则自然短路，避免重复拉取。
+      final retry = _needsRetry.remove(postId);
+      if (retry != null && ref.mounted) {
+        refreshPost(
+          postId,
+          preserveCooked: retry.preserveCooked,
+          updatedAt: retry.updatedAt,
+        );
       }
     }
   }

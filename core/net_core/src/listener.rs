@@ -10,14 +10,18 @@
 //! dio 的请求**不走**这里，它经 FFI 直接进 [`crate::client`]，不占回环 socket。
 
 use std::{
+    collections::HashMap,
     io::Cursor,
     net::SocketAddr,
     pin::Pin,
-    sync::Arc,
+    sync::{
+        Arc,
+        atomic::{AtomicU64, Ordering},
+    },
     task::{Context, Poll},
 };
 
-use parking_lot::RwLock;
+use parking_lot::{Mutex, RwLock};
 use tokio::{
     io::{AsyncBufReadExt, AsyncRead, AsyncWrite, AsyncWriteExt, BufReader, ReadBuf},
     net::{TcpListener, TcpStream},
@@ -33,6 +37,28 @@ use crate::probe::{ProbeEndpoint, TLS_HANDSHAKE_RECORD};
 /// 宿主查询模板状态的路径。
 const TEMPLATE_STATUS_PATH: &str = "/__fluxdo/template";
 
+/// 按规范化 host 登记的活跃 WebView CONNECT 会话表。
+type ActiveTunnels = Arc<Mutex<HashMap<String, HashMap<u64, CancellationToken>>>>;
+
+/// 离开作用域时自动注销活跃隧道，避免连接异常结束留下悬挂条目。
+struct ActiveTunnelGuard {
+    tunnels: ActiveTunnels,
+    host: String,
+    id: u64,
+}
+
+impl Drop for ActiveTunnelGuard {
+    fn drop(&mut self) {
+        let mut map = self.tunnels.lock();
+        if let Some(entries) = map.get_mut(&self.host) {
+            entries.remove(&self.id);
+            if entries.is_empty() {
+                map.remove(&self.host);
+            }
+        }
+    }
+}
+
 /// 本地监听器。
 pub struct Listener {
     connector: Arc<EgressConnector>,
@@ -41,6 +67,10 @@ pub struct Listener {
     probe: Arc<ProbeEndpoint>,
     templates: Arc<FingerprintTemplates>,
     local_addr: Arc<RwLock<Option<SocketAddr>>>,
+    /// 活跃的 WebView CONNECT 隧道/镜像连接：按 host 索引，供验证完成或切网时
+    /// 主动断开旧连接，迫使 WebView 重建到当前出口节点。
+    active_tunnels: ActiveTunnels,
+    next_tunnel_id: AtomicU64,
     /// 关停信号。用电平触发的令牌而非广播：广播在订阅前发出就丢了，
     /// 刚启动就重启时监听会永远不退出、端口永远不释放。
     shutdown: CancellationToken,
@@ -58,8 +88,72 @@ impl Listener {
             probe: Arc::new(ProbeEndpoint::new(templates.clone())?),
             templates,
             local_addr: Arc::new(RwLock::new(None)),
+            active_tunnels: Arc::new(Mutex::new(HashMap::new())),
+            next_tunnel_id: AtomicU64::new(1),
             shutdown: CancellationToken::new(),
         })
+    }
+
+    fn register_active_tunnel(&self, host: &str) -> (CancellationToken, ActiveTunnelGuard) {
+        let normalized = normalize_tunnel_host(host);
+        let id = self.next_tunnel_id.fetch_add(1, Ordering::Relaxed);
+        let token = self.shutdown.child_token();
+        self.active_tunnels
+            .lock()
+            .entry(normalized.clone())
+            .or_default()
+            .insert(id, token.clone());
+        let guard = ActiveTunnelGuard {
+            tunnels: self.active_tunnels.clone(),
+            host: normalized,
+            id,
+        };
+        (token, guard)
+    }
+
+    /// 主动关闭指定主机的所有活跃 WebView CONNECT 隧道/镜像连接，不影响其他主机。
+    pub fn close_connections_for_host(&self, host: &str) -> usize {
+        let normalized = normalize_tunnel_host(host);
+        if normalized.is_empty() {
+            return 0;
+        }
+        let tokens = self.active_tunnels.lock().remove(&normalized);
+        let Some(tokens) = tokens else {
+            return 0;
+        };
+        let count = tokens.len();
+        for token in tokens.into_values() {
+            token.cancel();
+        }
+        if count > 0 {
+            info!("Closed {count} active WebView tunnel(s) for {normalized}");
+        }
+        count
+    }
+
+    /// 主动关闭全部活跃 WebView CONNECT 隧道/镜像连接（用于全量连接重置/网络切换）。
+    pub fn close_all_connections(&self) -> usize {
+        let entries: Vec<_> = self.active_tunnels.lock().drain().collect();
+        let mut count = 0usize;
+        for (_, tokens) in entries {
+            count += tokens.len();
+            for token in tokens.into_values() {
+                token.cancel();
+            }
+        }
+        if count > 0 {
+            info!("Closed {count} active WebView tunnel(s) across all hosts");
+        }
+        count
+    }
+
+    /// 当前活跃的 WebView CONNECT 隧道/镜像连接数。
+    pub fn active_tunnel_count(&self) -> usize {
+        self.active_tunnels
+            .lock()
+            .values()
+            .map(HashMap::len)
+            .sum()
     }
 
     pub fn local_addr(&self) -> Option<SocketAddr> {
@@ -195,8 +289,18 @@ impl Listener {
                 .await?;
             let mut client = reunite(reader, writer)?;
             let mut upstream = upstream;
-            // 双向转发并传递半关闭：一侧读到 EOF 就 shutdown 对侧写端
-            let _ = tokio::io::copy_bidirectional(&mut client, &mut upstream).await;
+            let (tunnel_cancel, _guard) = self.register_active_tunnel(&host);
+            // 双向转发并传递半关闭；收到按主机/全量重置信号时立即断开双端，
+            // 迫使 WebView 放弃旧出口节点上的长连接。
+            tokio::select! {
+                biased;
+                () = tunnel_cancel.cancelled() => {
+                    info!("CONNECT (tunnel) closed by host reset: {host}:{port}");
+                    let _ = client.shutdown().await;
+                    let _ = upstream.shutdown().await;
+                }
+                _ = tokio::io::copy_bidirectional(&mut client, &mut upstream) => {}
+            }
             return Ok(());
         }
 
@@ -207,9 +311,15 @@ impl Listener {
             .write_all(b"HTTP/1.1 200 Connection Established\r\n\r\n")
             .await?;
         let client = reunite(reader, writer)?;
-        mirror
-            .serve(client, self.connector.clone(), host, port)
-            .await
+        let (tunnel_cancel, _guard) = self.register_active_tunnel(&host);
+        tokio::select! {
+            biased;
+            () = tunnel_cancel.cancelled() => {
+                info!("CONNECT (mirror) closed by host reset: {host}:{port}");
+                Ok(())
+            }
+            res = mirror.serve(client, self.connector.clone(), host.clone(), port) => res,
+        }
     }
 }
 
@@ -224,6 +334,10 @@ fn reunite(
         .reunite(writer)
         .map_err(|_| NetError::Proxy("Failed to reunite TCP stream halves".to_owned()))?;
     Ok(PrefixedStream::new(stream, buffered))
+}
+
+fn normalize_tunnel_host(host: &str) -> String {
+    host.trim().trim_end_matches('.').to_ascii_lowercase()
 }
 
 /// 解析 CONNECT 的 `host:port`，缺省端口 443。
@@ -336,5 +450,96 @@ mod tests {
         assert_eq!(parse_host_port("linux.do"), ("linux.do".to_owned(), 443));
         assert_eq!(parse_host_port("[::1]:8443"), ("::1".to_owned(), 8443));
         assert_eq!(parse_host_port("[::1]"), ("::1".to_owned(), 443));
+    }
+
+    #[tokio::test]
+    async fn close_connections_for_host_only_drops_target_webview_tunnels() {
+        use std::time::Duration;
+        use tokio::io::{AsyncReadExt, AsyncWriteExt};
+
+        // 起两个本机回显上游，分别模拟目标站点（linux.do）与其他站点（other.example）。
+        async fn start_echo_server() -> SocketAddr {
+            let server = TcpListener::bind(("127.0.0.1", 0)).await.unwrap();
+            let addr = server.local_addr().unwrap();
+            tokio::spawn(async move {
+                while let Ok((mut sock, _)) = server.accept().await {
+                    tokio::spawn(async move {
+                        let mut buf = [0u8; 64];
+                        while let Ok(n) = sock.read(&mut buf).await {
+                            if n == 0 {
+                                break;
+                            }
+                            if sock.write_all(&buf[..n]).await.is_err() {
+                                break;
+                            }
+                        }
+                    });
+                }
+            });
+            addr
+        }
+
+        let target_upstream = start_echo_server().await;
+        let other_upstream = start_echo_server().await;
+
+        let mut connector = EgressConnector::new(None, None, None, None, Duration::from_secs(5));
+        connector = connector.with_pins(vec![target_upstream.ip()]);
+        let templates = Arc::new(FingerprintTemplates::new(None));
+        let listener = Arc::new(Listener::new(Arc::new(connector), None, templates).unwrap());
+        let tcp = listener.bind("127.0.0.1", 0).await.unwrap();
+        let proxy_addr = listener.local_addr().unwrap();
+        let serve = tokio::spawn(listener.clone().serve(tcp));
+
+        async fn open_connect(proxy: SocketAddr, target: &str) -> TcpStream {
+            let mut stream = TcpStream::connect(proxy).await.unwrap();
+            let req = format!("CONNECT {target} HTTP/1.1\r\nHost: {target}\r\n\r\n");
+            stream.write_all(req.as_bytes()).await.unwrap();
+            let mut resp = [0u8; 64];
+            let n = stream.read(&mut resp).await.unwrap();
+            let head = String::from_utf8_lossy(&resp[..n]);
+            assert!(head.starts_with("HTTP/1.1 200"), "unexpected response: {head}");
+            stream
+        }
+
+        let mut target_stream =
+            open_connect(proxy_addr, &format!("linux.do:{}", target_upstream.port())).await;
+        let mut other_stream =
+            open_connect(proxy_addr, &format!("other.example:{}", other_upstream.port())).await;
+
+        // 两条隧道都正常双向收发
+        target_stream.write_all(b"ping1").await.unwrap();
+        let mut buf = [0u8; 5];
+        target_stream.read_exact(&mut buf).await.unwrap();
+        assert_eq!(&buf, b"ping1");
+
+        other_stream.write_all(b"keep1").await.unwrap();
+        other_stream.read_exact(&mut buf).await.unwrap();
+        assert_eq!(&buf, b"keep1");
+
+        // 按站点关闭 linux.do（大小写/末尾点归一化）
+        let closed = listener.close_connections_for_host("Linux.DO.");
+        assert_eq!(closed, 1);
+
+        // 目标站点隧道应立即收到 EOF / 断开
+        let mut eof_buf = [0u8; 8];
+        let read_res = tokio::time::timeout(Duration::from_secs(2), target_stream.read(&mut eof_buf))
+            .await
+            .expect("target tunnel should close promptly");
+        assert!(matches!(read_res, Ok(0) | Err(_)));
+
+        // 其他站点隧道保持存活，继续正常收发
+        other_stream.write_all(b"keep2").await.unwrap();
+        other_stream.read_exact(&mut buf).await.unwrap();
+        assert_eq!(&buf, b"keep2");
+
+        // 全量关闭应断开剩余隧道
+        assert_eq!(listener.close_all_connections(), 1);
+        let other_res = tokio::time::timeout(Duration::from_secs(2), other_stream.read(&mut eof_buf))
+            .await
+            .expect("other tunnel should close on close_all_connections");
+        assert!(matches!(other_res, Ok(0) | Err(_)));
+
+        listener.stop();
+        let _ = serve.await;
     }
 }

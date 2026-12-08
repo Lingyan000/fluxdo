@@ -182,7 +182,10 @@ class BrowserTrustCoordinator {
     if (hadPendingPause) {
       _log('cancel scheduled cf_clearance refresh pause: reason=$reason');
     }
-    CfClearanceRefreshService().resume();
+    if (!CfChallengeService().isVerifying &&
+        !CfChallengeService().inProgressNotifier.value) {
+      CfClearanceRefreshService().resume();
+    }
     unawaited(
       ensureBrowserTrust(reason: reason, force: force).catchError((Object e) {
         _log('resume browser trust failed: $e', level: 'warning');
@@ -304,6 +307,14 @@ class BrowserTrustCoordinator {
   }
 
   void _startClearanceRefreshNow({required String reason}) {
+    if (CfChallengeService().isVerifying ||
+        CfChallengeService().inProgressNotifier.value) {
+      _log(
+        'skip cf_clearance refresh while manual CF verification is active: '
+        'reason=$reason',
+      );
+      return;
+    }
     _log('start cf_clearance refresh: reason=$reason');
     CfClearanceRefreshService().start();
   }

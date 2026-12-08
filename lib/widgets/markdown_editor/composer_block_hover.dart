@@ -46,13 +46,40 @@ class ComposerBlockHover extends StatefulWidget {
   State<ComposerBlockHover> createState() => _ComposerBlockHoverState();
 }
 
+class _BlockHandleSnapshot {
+  const _BlockHandleSnapshot({
+    required this.target,
+    required this.localRect,
+    required this.anchorLeft,
+    required this.revision,
+  });
+
+  final EditorObjectTarget target;
+  final Rect localRect;
+  final double anchorLeft;
+  final int revision;
+
+  @override
+  bool operator ==(Object other) =>
+      other is _BlockHandleSnapshot &&
+      other.target == target &&
+      other.localRect == localRect &&
+      other.anchorLeft == anchorLeft &&
+      other.revision == revision;
+
+  @override
+  int get hashCode => Object.hash(target, localRect, anchorLeft, revision);
+}
+
 class _ComposerBlockHoverState extends State<ComposerBlockHover> {
   final _root = GlobalKey();
-  EditorObjectSelection? _hover;
-  EditorObjectSelection? _active;
-  EditorObjectSelection? _menuTarget;
-  Rect? _buttonRect;
-  Rect? _visibleBounds;
+  _BlockHandleSnapshot? _hover;
+  _BlockHandleSnapshot? _active;
+  _BlockHandleSnapshot? _menuTarget;
+  Animation<double>? _routeAnimation;
+  Rect? _handleLocal;
+  Rect? _visibleLocal;
+  Size? _lastViewportSize;
   bool _scheduled = false;
   bool _dragging = false;
   bool _pressingHandle = false;
@@ -84,14 +111,29 @@ class _ComposerBlockHoverState extends State<ComposerBlockHover> {
   void didChangeDependencies() {
     super.didChangeDependencies();
     MediaQuery.sizeOf(context);
+    _bindRouteAnimation(ModalRoute.of(context)?.animation);
     _scheduleRefresh();
   }
 
   @override
   void dispose() {
+    _bindRouteAnimation(null);
     widget.editor.removeListener(_changed);
     widget.focusNode.removeListener(_changed);
     super.dispose();
+  }
+
+  void _bindRouteAnimation(Animation<double>? animation) {
+    if (_routeAnimation == animation) return;
+    _routeAnimation?.removeStatusListener(_onRouteAnimationStatus);
+    _routeAnimation = animation;
+    _routeAnimation?.addStatusListener(_onRouteAnimationStatus);
+  }
+
+  void _onRouteAnimationStatus(AnimationStatus status) {
+    if (status == AnimationStatus.completed) {
+      _scheduleRefresh();
+    }
   }
 
   void _changed() {
@@ -99,7 +141,24 @@ class _ComposerBlockHoverState extends State<ComposerBlockHover> {
     _scheduleRefresh();
   }
 
-  EditorObjectSelection? _snapshot(EditorObjectTarget target) {
+  RenderBox? _rootBox() {
+    final box = _root.currentContext?.findRenderObject();
+    return box is RenderBox && box.attached && box.hasSize ? box : null;
+  }
+
+  /// 将编辑器返回的全局坐标即时折算到 `_root` 局部坐标系，
+  /// 抵消外层路由转场缩放（如 `ModalComposerPageRoute`）导致的跨帧偏移。
+  Rect? _toLocalRect(Rect globalRect) {
+    final box = _rootBox();
+    if (box == null) return null;
+    final transform = box.getTransformTo(null);
+    if (transform.determinant().abs() < 1e-6) return null;
+    final topLeft = box.globalToLocal(globalRect.topLeft);
+    if (!topLeft.dx.isFinite || !topLeft.dy.isFinite) return null;
+    return topLeft & globalRect.size;
+  }
+
+  _BlockHandleSnapshot? _snapshot(EditorObjectTarget target) {
     final object = resolveEditorObject(widget.editor, target);
     if (object == null) return null;
     // A standalone image has image commands; mixed text keeps paragraph commands.
@@ -113,14 +172,29 @@ class _ComposerBlockHoverState extends State<ComposerBlockHover> {
         );
       }
     }
-    final rect = widget.contentActions.objectBounds(target);
-    return rect == null
-        ? null
-        : EditorObjectSelection(
-            target: target,
-            globalRect: rect,
-            revision: widget.editor.docRevision,
-          );
+    final globalRect = widget.contentActions.objectBounds(target);
+    if (globalRect == null) return null;
+    final localRect = _toLocalRect(globalRect);
+    if (localRect == null) return null;
+    // 桌面端嵌套容器内的块把手对齐最外层容器左缘（即编辑区统一 gutter），
+    // 避免叠加容器缩进后盖住左侧竖条或边框。
+    var anchorLeft = localRect.left;
+    final block = object.block;
+    if (widget.desktop && block.containers.isNotEmpty) {
+      final outer = widget.contentActions.objectBounds(
+        EditorContainerTarget(block.id, block.containers.first.groupId),
+      );
+      final outerLocal = outer == null ? null : _toLocalRect(outer);
+      if (outerLocal != null) {
+        anchorLeft = math.min(anchorLeft, outerLocal.left);
+      }
+    }
+    return _BlockHandleSnapshot(
+      target: target,
+      localRect: localRect,
+      anchorLeft: anchorLeft,
+      revision: widget.editor.docRevision,
+    );
   }
 
   void _scheduleRefresh() {
@@ -129,7 +203,7 @@ class _ComposerBlockHoverState extends State<ComposerBlockHover> {
     WidgetsBinding.instance.addPostFrameCallback((_) {
       _scheduled = false;
       if (!mounted) return;
-      EditorObjectSelection? active;
+      _BlockHandleSnapshot? active;
       final object = widget.contentActions.objectSelection;
       final caret = widget.editor.selection;
       if (object != null) {
@@ -156,24 +230,24 @@ class _ComposerBlockHoverState extends State<ComposerBlockHover> {
         ModalRoute.of(context)?.isCurrent == false) {
       return;
     }
-    final point = event.position;
-    if (_visibleBounds?.contains(point) != true) return;
-    if (_buttonRect?.contains(point) == true) return;
+    final localPoint = event.localPosition;
+    if (_visibleLocal?.contains(localPoint) != true) return;
+    if (_handleLocal?.contains(localPoint) == true) return;
     final old = _hover ?? _active;
     // Preserve the child paragraph while crossing its gutter inside a container.
     if (old != null &&
-        _buttonRect != null &&
-        point.dx < old.globalRect.left &&
-        old.globalRect.expandToInclude(_buttonRect!).contains(point)) {
+        _handleLocal != null &&
+        localPoint.dx < old.localRect.left &&
+        old.localRect.expandToInclude(_handleLocal!).contains(localPoint)) {
       return;
     }
-    final hit = widget.contentActions.blockAt(point, leadingSlop: 144);
+    final hit = widget.contentActions.blockAt(event.position, leadingSlop: 144);
     final next = hit == null ? null : _snapshot(hit.target);
     if (next != _hover) setState(() => _hover = next);
   }
 
   Future<void> _open(
-    EditorObjectSelection target,
+    _BlockHandleSnapshot target,
     Rect anchor, {
     required bool picker,
   }) async {
@@ -195,17 +269,18 @@ class _ComposerBlockHoverState extends State<ComposerBlockHover> {
   @override
   Widget build(BuildContext context) => LayoutBuilder(
     builder: (context, bounds) {
-      final box = _root.currentContext?.findRenderObject();
-      final origin = box is RenderBox && box.hasSize
-          ? box.localToGlobal(Offset.zero)
-          : Offset.zero;
+      final viewportSize = bounds.biggest;
+      if (_lastViewportSize != null && _lastViewportSize != viewportSize) {
+        _scheduleRefresh();
+      }
+      _lastViewportSize = viewportSize;
       final visible = Rect.fromLTRB(
         8,
         widget.topInset + 8,
         bounds.maxWidth - 8,
         bounds.maxHeight - widget.bottomInset - 8,
       );
-      _visibleBounds = visible.shift(origin);
+      _visibleLocal = visible;
       final target = _menuTarget ?? _hover ?? _active;
       final object = target == null
           ? null
@@ -215,21 +290,8 @@ class _ComposerBlockHoverState extends State<ComposerBlockHover> {
           target?.target is EditorBlockTarget &&
           block is TextBlock &&
           block.content.length == 0;
-      final rect = target?.globalRect.shift(-origin);
-      // 桌面端嵌套容器内的块把手对齐最外层容器左缘（即编辑区统一 gutter），
-      // 避免叠加容器缩进后盖住左侧竖条或边框。
-      double? anchorLeft = rect?.left;
-      if (widget.desktop &&
-          anchorLeft != null &&
-          block != null &&
-          block.containers.isNotEmpty) {
-        final outer = widget.contentActions.objectBounds(
-          EditorContainerTarget(block.id, block.containers.first.groupId),
-        );
-        if (outer != null) {
-          anchorLeft = math.min(anchorLeft, outer.shift(-origin).left);
-        }
-      }
+      final rect = target?.localRect;
+      final anchorLeft = target?.anchorLeft;
       final size = widget.desktop ? 32.0 : 48.0;
       final compact =
           widget.desktop &&
@@ -258,7 +320,7 @@ class _ComposerBlockHoverState extends State<ComposerBlockHover> {
               size,
             )
           : null;
-      _buttonRect = handle?.shift(origin);
+      _handleLocal = handle;
       final label = object == null
           ? ''
           : ComposerObjectAdapter.forObject(object).label;
@@ -346,7 +408,8 @@ class _ComposerBlockHoverState extends State<ComposerBlockHover> {
         },
         child: Listener(
           onPointerDown: (event) {
-            _pressingHandle = _buttonRect?.contains(event.position) == true;
+            _pressingHandle =
+                _handleLocal?.contains(event.localPosition) == true;
             if (!_pressingHandle && _hover != null) {
               setState(() => _hover = null);
             }
@@ -364,9 +427,12 @@ class _ComposerBlockHoverState extends State<ComposerBlockHover> {
             _pressingHandle = false;
             if (_dragging) setState(() => _dragging = false);
           },
-          child: NotificationListener<ScrollUpdateNotification>(
-            onNotification: (_) {
-              _scheduleRefresh();
+          child: NotificationListener<Notification>(
+            onNotification: (notification) {
+              if (notification is ScrollUpdateNotification ||
+                  notification is ScrollMetricsNotification) {
+                _scheduleRefresh();
+              }
               return false;
             },
             child: Stack(

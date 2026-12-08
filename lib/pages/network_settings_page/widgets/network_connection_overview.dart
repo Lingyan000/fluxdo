@@ -28,6 +28,8 @@ class NetworkConnectionOverview extends StatefulWidget {
     required this.onProxy,
     required this.onCompatibility,
     required this.onRestart,
+    this.webViewRouteLabel,
+    this.highlightedNodeId,
     this.connectivitySummary,
     this.connectivityFailed = false,
   });
@@ -36,6 +38,9 @@ class NetworkConnectionOverview extends StatefulWidget {
   final String? connectivitySummary;
   final bool connectivityFailed;
   final String engine, dns, outbound, webViewOutbound;
+  final String? webViewRouteLabel;
+  /// 全局搜索命中某个具体配置块（`dns` / `webview` / `core` / `outbound`）时短暂高亮对应节点。
+  final String? highlightedNodeId;
   final String templateName, templateDetail;
   final bool compatibility, webViewViaCore;
   final VoidCallback onTemplate, onDns, onProxy, onCompatibility;
@@ -55,6 +60,24 @@ class _NetworkConnectionOverviewState extends State<NetworkConnectionOverview>
   bool _started = false;
   bool _graph = true;
   bool _restarting = false;
+  String? _activeHighlightNode;
+  Timer? _highlightTimer;
+
+  @override
+  void initState() {
+    super.initState();
+    _scheduleNodeHighlight(widget.highlightedNodeId);
+  }
+
+  void _scheduleNodeHighlight(String? nodeId) {
+    _highlightTimer?.cancel();
+    _activeHighlightNode = nodeId;
+    if (nodeId != null) {
+      _highlightTimer = Timer(const Duration(seconds: 2), () {
+        if (mounted) setState(() => _activeHighlightNode = null);
+      });
+    }
+  }
   Future<void> _restart() async {
     if (_restarting || widget.phase == ConnectionPhase.applying) return;
     setState(() => _restarting = true);
@@ -81,9 +104,13 @@ class _NetworkConnectionOverviewState extends State<NetworkConnectionOverview>
   @override
   void didUpdateWidget(NetworkConnectionOverview oldWidget) {
     super.didUpdateWidget(oldWidget);
+    if (oldWidget.highlightedNodeId != widget.highlightedNodeId) {
+      _scheduleNodeHighlight(widget.highlightedNodeId);
+    }
     if ((oldWidget.phase != widget.phase ||
             oldWidget.compatibility != widget.compatibility ||
             oldWidget.webViewViaCore != widget.webViewViaCore ||
+            oldWidget.webViewRouteLabel != widget.webViewRouteLabel ||
             oldWidget.dns != widget.dns ||
             oldWidget.outbound != widget.outbound) &&
         !(MediaQuery.disableAnimationsOf(context) ||
@@ -95,6 +122,7 @@ class _NetworkConnectionOverviewState extends State<NetworkConnectionOverview>
 
   @override
   void dispose() {
+    _highlightTimer?.cancel();
     _motion.dispose();
     super.dispose();
   }
@@ -118,33 +146,50 @@ class _NetworkConnectionOverviewState extends State<NetworkConnectionOverview>
       MediaQuery.textScalerOf(context).scale(14) / 14,
     );
     final header = Row(
+      crossAxisAlignment: CrossAxisAlignment.center,
       children: [
-        Container(
-          width: 7,
-          height: 7,
-          decoration: BoxDecoration(color: accent, shape: BoxShape.circle),
-        ),
-        const SizedBox(width: 8),
         Expanded(
           child: Semantics(
             liveRegion: true,
             child: Column(
               crossAxisAlignment: CrossAxisAlignment.start,
+              mainAxisSize: MainAxisSize.min,
               children: [
-                Text(
-                  _restarting ? l.networkMap_restarting : title,
-                  style: theme.textTheme.titleSmall,
+                Row(
+                  crossAxisAlignment: CrossAxisAlignment.center,
+                  children: [
+                    Container(
+                      width: 7,
+                      height: 7,
+                      decoration: BoxDecoration(
+                        color: accent,
+                        shape: BoxShape.circle,
+                      ),
+                    ),
+                    const SizedBox(width: 8),
+                    Flexible(
+                      child: Text(
+                        _restarting ? l.networkMap_restarting : title,
+                        style: theme.textTheme.titleSmall?.copyWith(
+                          fontWeight: FontWeight.w600,
+                        ),
+                      ),
+                    ),
+                  ],
                 ),
                 if (!applying && widget.connectivitySummary != null) ...[
-                  const SizedBox(height: 4),
-                  Text(
-                    widget.connectivitySummary!,
-                    maxLines: 2,
-                    overflow: TextOverflow.ellipsis,
-                    style: theme.textTheme.labelMedium?.copyWith(
-                      color: widget.connectivityFailed
-                          ? c.error
-                          : c.onSurfaceVariant,
+                  const SizedBox(height: 3),
+                  Padding(
+                    padding: const EdgeInsets.only(left: 15),
+                    child: Text(
+                      widget.connectivitySummary!,
+                      maxLines: 2,
+                      overflow: TextOverflow.ellipsis,
+                      style: theme.textTheme.labelMedium?.copyWith(
+                        color: widget.connectivityFailed
+                            ? c.error
+                            : c.onSurfaceVariant,
+                      ),
                     ),
                   ),
                 ],
@@ -176,6 +221,9 @@ class _NetworkConnectionOverviewState extends State<NetworkConnectionOverview>
       ],
     );
     if (!_graph) {
+      Color? tileHighlight(String id) => _activeHighlightNode == id
+          ? c.primaryContainer.withValues(alpha: 0.45)
+          : null;
       return SegmentedCardGroup(
         children: [
           Padding(padding: const EdgeInsets.all(16), child: header),
@@ -186,6 +234,7 @@ class _NetworkConnectionOverviewState extends State<NetworkConnectionOverview>
             )
           else ...[
             ListTile(
+              tileColor: tileHighlight('core'),
               leading: const Icon(Symbols.fingerprint_rounded),
               title: Text(l.networkStatus_template),
               subtitle: Text(widget.templateName),
@@ -193,6 +242,7 @@ class _NetworkConnectionOverviewState extends State<NetworkConnectionOverview>
               onTap: widget.onTemplate,
             ),
             ListTile(
+              tileColor: tileHighlight('dns'),
               leading: const Icon(Symbols.dns_rounded),
               title: const Text('DNS / ECH'),
               subtitle: Text(widget.dns),
@@ -200,19 +250,22 @@ class _NetworkConnectionOverviewState extends State<NetworkConnectionOverview>
               onTap: widget.onDns,
             ),
             ListTile(
+              tileColor: tileHighlight('webview'),
               leading: const Icon(Symbols.language_rounded),
               title: const Text('WebView'),
               subtitle: Text(
-                widget.compatibility
-                    ? (widget.webViewViaCore
-                          ? l.networkStatus_webViewViaCore
-                          : l.networkStatus_systemNetwork)
-                    : l.networkMap_bypassed,
+                widget.webViewRouteLabel ??
+                    (widget.compatibility
+                        ? (widget.webViewViaCore
+                              ? l.networkStatus_webViewViaCore
+                              : l.networkStatus_systemNetwork)
+                        : l.networkMap_bypassed),
               ),
               trailing: const Icon(Symbols.chevron_right_rounded, size: 20),
               onTap: widget.onCompatibility,
             ),
             ListTile(
+              tileColor: tileHighlight('outbound'),
               leading: const Icon(Symbols.public_rounded),
               title: Text(l.networkMap_outbound),
               subtitle: Text(widget.outbound),
@@ -223,17 +276,19 @@ class _NetworkConnectionOverviewState extends State<NetworkConnectionOverview>
         ],
       );
     }
+    final graphHeight = 312 * scale;
+    final coreHighlighted = _activeHighlightNode == 'core';
     return SegmentedCardGroup(
       children: [
         Padding(
-          padding: const EdgeInsets.all(16),
+          padding: const EdgeInsets.fromLTRB(16, 14, 16, 14),
           child: Column(
             children: [
               header,
-              const SizedBox(height: 12),
+              const SizedBox(height: 10),
               if (applying)
                 SizedBox(
-                  height: (_graph ? 340 : 288) * scale,
+                  height: graphHeight,
                   child: Center(child: Text(l.networkStatus_updatingRoutes)),
                 )
               else
@@ -241,7 +296,7 @@ class _NetworkConnectionOverviewState extends State<NetworkConnectionOverview>
                   child: ConstrainedBox(
                     constraints: const BoxConstraints(maxWidth: 560),
                     child: SizedBox(
-                      height: 340 * scale,
+                      height: graphHeight,
                       child: LayoutBuilder(
                         builder: (context, constraints) {
                           final w = constraints.maxWidth;
@@ -268,15 +323,16 @@ class _NetworkConnectionOverviewState extends State<NetworkConnectionOverview>
                                       motion: _motion,
                                       color: accent,
                                       surface: c.surfaceContainerLow,
+                                      webViewViaCore: widget.webViewViaCore,
                                     ),
                                   ),
                                 ),
                               ),
                               node(
                                 .24,
-                                .17,
+                                .16,
                                 w * .46,
-                                108 * scale,
+                                98 * scale,
                                 _Control(
                                   id: 'dns',
                                   icon: Symbols.dns_rounded,
@@ -284,35 +340,42 @@ class _NetworkConnectionOverviewState extends State<NetworkConnectionOverview>
                                   value: widget.dns,
                                   detail: l.networkStatus_dnsScope,
                                   color: c.secondary,
+                                  highlighted: _activeHighlightNode == 'dns',
                                   onTap: widget.onDns,
                                 ),
                               ),
                               node(
                                 .76,
-                                .17,
+                                .16,
                                 w * .46,
-                                108 * scale,
+                                98 * scale,
                                 _Control(
                                   id: 'webview',
                                   icon: Symbols.language_rounded,
                                   title: 'WebView',
-                                  value: widget.compatibility
-                                      ? (widget.webViewViaCore
-                                            ? l.networkStatus_webViewViaCore
-                                            : l.networkStatus_systemNetwork)
-                                      : l.networkMap_bypassed,
+                                  value:
+                                      widget.webViewRouteLabel ??
+                                      (widget.compatibility
+                                          ? (widget.webViewViaCore
+                                                ? l.networkStatus_webViewViaCore
+                                                : l.networkStatus_systemNetwork)
+                                          : l.networkMap_bypassed),
                                   detail: l.networkStatus_splitNote,
-                                  color: widget.compatibility
+                                  color:
+                                      (widget.compatibility ||
+                                          widget.webViewViaCore)
                                       ? c.tertiary
                                       : c.onSurfaceVariant,
+                                  highlighted:
+                                      _activeHighlightNode == 'webview',
                                   onTap: widget.onCompatibility,
                                 ),
                               ),
                               node(
                                 .5,
-                                .56,
-                                w * .70,
-                                132 * scale,
+                                .55,
+                                w * .72,
+                                126 * scale,
                                 Tooltip(
                                   message: widget.templateDetail,
                                   child: Semantics(
@@ -322,14 +385,30 @@ class _NetworkConnectionOverviewState extends State<NetworkConnectionOverview>
                                     onTap: widget.onTemplate,
                                     excludeSemantics: true,
                                     child: Material(
-                                      color: Colors.transparent,
+                                      color: coreHighlighted
+                                          ? c.primaryContainer.withValues(
+                                              alpha: 0.35,
+                                            )
+                                          : Colors.transparent,
+                                      shape: RoundedSuperellipseBorder(
+                                        borderRadius: BorderRadius.all(
+                                          context.shapes.radius(24),
+                                        ),
+                                        side: coreHighlighted
+                                            ? BorderSide(
+                                                color: c.primary,
+                                                width: 1.5,
+                                              )
+                                            : BorderSide.none,
+                                      ),
+                                      clipBehavior: Clip.antiAlias,
                                       child: InkWell(
                                         key: const ValueKey('network-map-core'),
                                         onTap: widget.onTemplate,
                                         customBorder:
                                             RoundedSuperellipseBorder(
                                               borderRadius: BorderRadius.all(
-                                                context.shapes.radius(32),
+                                                context.shapes.radius(24),
                                               ),
                                             ),
                                         child: Column(
@@ -337,67 +416,91 @@ class _NetworkConnectionOverviewState extends State<NetworkConnectionOverview>
                                               MainAxisAlignment.center,
                                           children: [
                                             Container(
-                                              width: 60,
-                                              height: 60,
+                                              width: 54,
+                                              height: 54,
                                               decoration: ShapeDecoration(
                                                 color: c.primaryContainer,
                                                 shape:
                                                     RoundedSuperellipseBorder(
                                                       borderRadius:
                                                           BorderRadius.all(
-                                                            context.shapes.radius(22),
+                                                            context.shapes
+                                                                .radius(18),
                                                           ),
                                                     ),
                                               ),
                                               child: Icon(
                                                 Symbols.hub_rounded,
-                                                size: 30,
+                                                size: 28,
                                                 color: c.onPrimaryContainer,
                                               ),
                                             ),
-                                            const SizedBox(height: 8),
+                                            const SizedBox(height: 6),
                                             Text(
                                               fallback
                                                   ? widget.engine
                                                   : l.network_adapterCore,
                                               maxLines: 2,
                                               textAlign: TextAlign.center,
-                                              style: theme.textTheme.titleMedium
+                                              style: theme.textTheme.titleSmall
                                                   ?.copyWith(
                                                     fontWeight: FontWeight.w600,
                                                   ),
                                             ),
                                             const SizedBox(height: 4),
-                                            Row(
-                                              mainAxisAlignment:
-                                                  MainAxisAlignment.center,
-                                              children: [
-                                                Icon(
-                                                  Symbols.fingerprint_rounded,
-                                                  size: 14,
-                                                  color: c.onSurfaceVariant,
-                                                ),
-                                                const SizedBox(width: 4),
-                                                Flexible(
-                                                  child: Text(
-                                                    widget.templateName,
-                                                    maxLines: 2,
-                                                    textAlign: TextAlign.center,
-                                                    style: theme
-                                                        .textTheme
-                                                        .labelMedium
-                                                        ?.copyWith(
-                                                          color: c
-                                                              .onSurfaceVariant,
-                                                        ),
+                                            Container(
+                                              padding:
+                                                  const EdgeInsets.symmetric(
+                                                    horizontal: 9,
+                                                    vertical: 3,
                                                   ),
-                                                ),
-                                                Icon(
-                                                  Symbols.chevron_right_rounded,
-                                                  size: 14,
-                                                  color: c.onSurfaceVariant,
-                                                ),
-                                              ],
+                                              decoration: ShapeDecoration(
+                                                color: c.surfaceContainerHighest
+                                                    .withValues(alpha: 0.55),
+                                                shape:
+                                                    RoundedSuperellipseBorder(
+                                                      borderRadius: context
+                                                          .shapes
+                                                          .borderRadius(10),
+                                                    ),
+                                              ),
+                                              child: Row(
+                                                mainAxisSize: MainAxisSize.min,
+                                                mainAxisAlignment:
+                                                    MainAxisAlignment.center,
+                                                children: [
+                                                  Icon(
+                                                    Symbols.fingerprint_rounded,
+                                                    size: 13,
+                                                    color: c.onSurfaceVariant,
+                                                  ),
+                                                  const SizedBox(width: 4),
+                                                  Flexible(
+                                                    child: Text(
+                                                      widget.templateName,
+                                                      maxLines: 1,
+                                                      overflow:
+                                                          TextOverflow.ellipsis,
+                                                      textAlign:
+                                                          TextAlign.center,
+                                                      style: theme
+                                                          .textTheme
+                                                          .labelSmall
+                                                          ?.copyWith(
+                                                            color: c
+                                                                .onSurfaceVariant,
+                                                          ),
+                                                    ),
+                                                  ),
+                                                  const SizedBox(width: 2),
+                                                  Icon(
+                                                    Symbols
+                                                        .chevron_right_rounded,
+                                                    size: 13,
+                                                    color: c.onSurfaceVariant,
+                                                  ),
+                                                ],
+                                              ),
                                             ),
                                           ],
                                         ),
@@ -409,8 +512,8 @@ class _NetworkConnectionOverviewState extends State<NetworkConnectionOverview>
                               node(
                                 .5,
                                 .90,
-                                w * .82,
-                                64 * scale,
+                                w * .86,
+                                58 * scale,
                                 _Control(
                                   id: 'outbound',
                                   icon: Symbols.public_rounded,
@@ -420,6 +523,8 @@ class _NetworkConnectionOverviewState extends State<NetworkConnectionOverview>
                                       ? '${l.networkStatus_fallbackScope}\nWebView: ${widget.webViewOutbound}'
                                       : l.networkStatus_routeNote,
                                   color: accent,
+                                  highlighted:
+                                      _activeHighlightNode == 'outbound',
                                   onTap: widget.onProxy,
                                   horizontal: true,
                                 ),
@@ -429,15 +534,6 @@ class _NetworkConnectionOverviewState extends State<NetworkConnectionOverview>
                         },
                       ),
                     ),
-                  ),
-                ),
-              const SizedBox(height: 8),
-              if (_graph)
-                Text(
-                  l.networkMap_tapToConfigure,
-                  textAlign: TextAlign.center,
-                  style: theme.textTheme.labelSmall?.copyWith(
-                    color: c.onSurfaceVariant,
                   ),
                 ),
             ],
@@ -458,12 +554,14 @@ class _Control extends StatelessWidget {
     required this.color,
     required this.onTap,
     this.horizontal = false,
+    this.highlighted = false,
   });
   final String id, title, value, detail;
   final IconData icon;
   final Color color;
   final VoidCallback onTap;
   final bool horizontal;
+  final bool highlighted;
   @override
   Widget build(BuildContext context) {
     final theme = Theme.of(context);
@@ -480,7 +578,7 @@ class _Control extends StatelessWidget {
             color: c.onSurfaceVariant,
           ),
         ),
-        const SizedBox(height: 4),
+        const SizedBox(height: 2),
         Text(
           value,
           maxLines: 2,
@@ -499,12 +597,20 @@ class _Control extends StatelessWidget {
         onTap: onTap,
         excludeSemantics: true,
         child: Material(
-          color: Color.alphaBlend(
-            color.withValues(alpha: .055),
-            c.surfaceContainerLow,
-          ),
+          color: highlighted
+              ? Color.alphaBlend(
+                  c.primaryContainer.withValues(alpha: .55),
+                  c.surfaceContainerLow,
+                )
+              : Color.alphaBlend(
+                  color.withValues(alpha: .06),
+                  c.surfaceContainerLow,
+                ),
           shape: RoundedSuperellipseBorder(
-            borderRadius: BorderRadius.all(context.shapes.radius(24)),
+            borderRadius: BorderRadius.all(context.shapes.radius(20)),
+            side: highlighted
+                ? BorderSide(color: c.primary, width: 1.5)
+                : BorderSide.none,
           ),
           clipBehavior: Clip.antiAlias,
           child: InkWell(
@@ -515,7 +621,7 @@ class _Control extends StatelessWidget {
               child: horizontal
                   ? Row(
                       children: [
-                        Icon(icon, size: 22, color: color),
+                        Icon(icon, size: 20, color: color),
                         const SizedBox(width: 12),
                         Expanded(child: text),
                         Icon(
@@ -531,7 +637,7 @@ class _Control extends StatelessWidget {
                       children: [
                         Row(
                           children: [
-                            Icon(icon, size: 20, color: color),
+                            Icon(icon, size: 19, color: color),
                             const Spacer(),
                             Icon(
                               Symbols.chevron_right_rounded,
@@ -540,7 +646,7 @@ class _Control extends StatelessWidget {
                             ),
                           ],
                         ),
-                        const SizedBox(height: 8),
+                        const SizedBox(height: 6),
                         Flexible(child: text),
                       ],
                     ),
@@ -552,25 +658,27 @@ class _Control extends StatelessWidget {
   }
 }
 
-/// 只表达配置关联，不将装饰线冒充实时流量或完整请求拓扑。
+/// 表达配置关联；WebView 经核心时用实线连接，未经核心时用虚线表示旁路。
 class _ConfigurationPainter extends CustomPainter {
   _ConfigurationPainter({
     required this.motion,
     required this.color,
     required this.surface,
+    required this.webViewViaCore,
   }) : super(repaint: motion);
   final Animation<double> motion;
   final Color color, surface;
+  final bool webViewViaCore;
   @override
   void paint(Canvas canvas, Size size) {
     Offset p(double x, double y) => Offset(size.width * x, size.height * y);
     final center = p(.5, .49);
-    final radius = math.min(size.width * .24, 78.0);
+    final radius = math.min(size.width * .22, 68.0);
     final wash = Paint()
       ..shader = RadialGradient(
         colors: [color.withValues(alpha: .08), color.withValues(alpha: 0)],
-      ).createShader(Rect.fromCircle(center: center, radius: radius * 1.5));
-    canvas.drawCircle(center, radius * 1.5, wash);
+      ).createShader(Rect.fromCircle(center: center, radius: radius * 1.45));
+    canvas.drawCircle(center, radius * 1.45, wash);
     final pen = Paint()
       ..style = PaintingStyle.stroke
       ..strokeWidth = 1
@@ -578,31 +686,56 @@ class _ConfigurationPainter extends CustomPainter {
     canvas.drawCircle(center, radius, pen);
     canvas.drawCircle(
       center,
-      radius + 10,
+      radius + 9,
       pen..color = color.withValues(alpha: .055),
     );
-    final alpha = .15 + .12 * (1 - motion.value);
+    final alpha = .18 + .12 * (1 - motion.value);
     pen
       ..color = color.withValues(alpha: alpha)
       ..strokeWidth = 1.4
       ..strokeCap = StrokeCap.round;
-    for (final x in [.24, .76]) {
-      final path = Path()
-        ..moveTo(p(x, .27).dx, p(x, .27).dy)
-        ..cubicTo(
-          p(x, .35).dx,
-          p(x, .35).dy,
-          p(.5, .34).dx,
-          p(.5, .34).dy,
-          p(.5, .40).dx,
-          p(.5, .40).dy,
-        );
-      canvas.drawPath(path, pen);
+
+    Path branch(double x) => Path()
+      ..moveTo(p(x, .27).dx, p(x, .27).dy)
+      ..cubicTo(
+        p(x, .35).dx,
+        p(x, .35).dy,
+        p(.5, .34).dx,
+        p(.5, .34).dy,
+        p(.5, .40).dx,
+        p(.5, .40).dy,
+      );
+
+    // DNS / ECH -> 核心：始终实线
+    canvas.drawPath(branch(.24), pen);
+
+    // WebView -> 核心：经核心时实线，跟随系统时虚线表示旁路
+    final webPath = branch(.76);
+    if (webViewViaCore) {
+      canvas.drawPath(webPath, pen);
+    } else {
+      final dashedPen = Paint()
+        ..style = PaintingStyle.stroke
+        ..strokeWidth = 1.2
+        ..strokeCap = StrokeCap.round
+        ..color = color.withValues(alpha: alpha * 0.55);
+      for (final metric in webPath.computeMetrics()) {
+        const dash = 4.0;
+        const gap = 4.0;
+        var dist = 0.0;
+        while (dist < metric.length) {
+          final end = math.min(dist + dash, metric.length);
+          canvas.drawPath(metric.extractPath(dist, end), dashedPen);
+          dist += dash + gap;
+        }
+      }
     }
-    canvas.drawLine(p(.5, .77), p(.5, .81), pen);
+    canvas.drawLine(p(.5, .75), p(.5, .80), pen);
   }
 
   @override
   bool shouldRepaint(_ConfigurationPainter old) =>
-      old.color != color || old.surface != surface;
+      old.color != color ||
+      old.surface != surface ||
+      old.webViewViaCore != webViewViaCore;
 }

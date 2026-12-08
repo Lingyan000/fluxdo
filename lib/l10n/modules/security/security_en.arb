@@ -63,13 +63,16 @@
   "cf_sessionCompatCloseAction": "Turn off",
   "cf_sessionCompatDisabled": "Temporary compatibility mode turned off",
   "cf_sessionCompatDisable": "Exit temporary compatibility mode",
-  "cf_protocolMismatchHint": "Detected transport protocol mismatch (core {coreHttp}, browser {webviewHttp}). Enabling main-site protocol alignment may resolve verification failures",
-  "cf_protocolMismatchEnableAction": "Enable",
-  "cf_protocolMismatchEnabled": "Main-site protocol alignment enabled; verification will now use HTTP/2 to match the core",
+  "cf_protocolMismatchHint": "Detected transport protocol mismatch (core {coreHttp}, browser {webviewHttp}). Enable \"WebView shared main-site exit\" to unify on HTTP/2",
+  "cf_protocolMismatchEnableAction": "Share exit",
+  "cf_protocolMismatchEnabled": "\"WebView shared main-site exit\" enabled; main-site and verification WebView traffic now share one exit and HTTP/2",
   "cf_protocolMismatchForceH3Action": "Force HTTP/3",
   "cf_protocolMismatchForceH3ConfirmTitle": "Force HTTP/3?",
-  "cf_protocolMismatchForceH3ConfirmDesc": "No WebView HTTP/3 template has been sampled. Forcing HTTP/3 uses default QUIC parameters in the network core and may still trigger anti-bot challenges on some nodes. Main-site protocol alignment will be turned off automatically. Enabling protocol alignment is generally recommended first.",
+  "cf_protocolMismatchForceH3ConfirmDesc": "HTTP/3 was not enabled automatically. Forcing HTTP/3 uses default parameters and may still trigger challenges on some proxy nodes. This will turn off \"WebView shared main-site exit\", which is usually recommended first.",
   "cf_protocolMismatchForceH3Enabled": "Forced HTTP/3 enabled; upcoming requests will attempt to upgrade",
+  "cf_exitIpMismatchUseSiteTunnelHint": "Detected an exit IP mismatch between the app and WebView. Enable \"WebView shared main-site exit\" to unify exits.",
+  "cf_exitIpMismatchEnableSiteTunnelAction": "Share exit",
   "cf_exitIpMismatchHint": "Detected an exit IP mismatch between the native connection and the verification channel (often caused by rotating exits or split proxy routing). Pin a single node or enable temporary compatibility mode.",
-  "cf_exitIpMismatchEnableCompatAction": "Use compat mode"
+  "cf_exitIpMismatchEnableCompatAction": "Use compat mode",
+  "cf_rapidRechallengeHint": "Repeated security challenges in a short time. Switch to temporary compatibility mode to use the browser channel."
 }

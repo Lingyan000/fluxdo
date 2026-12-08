@@ -57,6 +57,9 @@ class NetCoreService {
   /// 本地监听端口（WebView 代理与采样探针用）。
   int? get port => _status.port;
 
+  /// 最近一次启动使用的配置快照（只读，用于诊断信息展示）。
+  NetCoreConfig? get lastConfig => _lastConfig;
+
   /// 按配置启动核心；显式重启不受相同配置去重影响。
   Future<bool> start(NetCoreConfig config, {bool forceRestart = false}) {
     final result = _serialize(() async {
@@ -238,6 +241,7 @@ class NetCoreService {
   }
 
   void _refreshStatus() {
+    if (!_bindings.isAvailable) return;
     final json = _bindings.statusJson();
     if (json == null) {
       _publish(const NetCoreStatus.stopped());
@@ -469,7 +473,9 @@ class NetCoreStatus {
     this.systemProxy = false,
     this.establishedConnections = 0,
     this.pooledHttp2 = 0,
+    this.pooledHttp3 = 0,
     this.pooledHttp1Idle = 0,
+    this.activeWebViewTunnels = 0,
   });
 
   const NetCoreStatus.stopped() : this(running: false);
@@ -494,9 +500,11 @@ class NetCoreStatus {
   /// 自启动以来新建的连接数
   final int establishedConnections;
 
-  /// 池中的 HTTP/2 共享连接与空闲 HTTP/1.1 连接
+  /// 池中的 HTTP/2 共享连接、HTTP/3 连接、空闲 HTTP/1.1 连接与活跃 WebView 隧道
   final int pooledHttp2;
+  final int pooledHttp3;
   final int pooledHttp1Idle;
+  final int activeWebViewTunnels;
 
   factory NetCoreStatus.fromJson(Map<String, dynamic> json) {
     final pooled = json['pooled_connections'] as Map<String, dynamic>?;
@@ -516,7 +524,9 @@ class NetCoreStatus {
       systemProxy: json['system_proxy'] == true,
       establishedConnections: json['established_connections'] as int? ?? 0,
       pooledHttp2: pooled?['http2'] as int? ?? 0,
+      pooledHttp3: pooled?['http3'] as int? ?? 0,
       pooledHttp1Idle: pooled?['http1_idle'] as int? ?? 0,
+      activeWebViewTunnels: json['active_webview_tunnels'] as int? ?? 0,
     );
   }
 }

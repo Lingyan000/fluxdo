@@ -338,6 +338,7 @@ class _PendingRequest {
   }) {
     observation = NetworkHealthMonitor.instance.begin(
       options.uri,
+      method: options.method,
       traceId: options.extra['traceId']?.toString(),
       requestId: options.extra['coreRequestId'] as int?,
       requestTag: options.spec.requestTag,

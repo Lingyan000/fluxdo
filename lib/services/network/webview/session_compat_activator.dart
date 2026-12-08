@@ -92,6 +92,29 @@ Future<bool> canActivateSessionCompatWithCertCheck({
   return ensureWindowsCertTrustedForCompat(context);
 }
 
+/// 统一开启「验证与主站共用出口」（零 MITM 本地主站隧道），
+/// 供协议不一致与出口 IP 分裂提醒以及网络设置页共用。
+Future<bool> enableSiteTunnelFromNotice() async {
+  final enabled = await NetworkSettingsService.instance
+      .setWebViewSiteTunnelEnabled(true);
+  if (!enabled) {
+    ToastService.showError(S.current.webviewAdapter_siteTunnelUnsupported);
+    return false;
+  }
+  CfChannelTraceProbe.instance
+    ..clearProtocolMismatch()
+    ..clearExitIpMismatch();
+  CfChallengeService()
+    ..resetCooldown()
+    ..resetRapidRechallengeState();
+  final webview = WebViewAdapterSettingsService.instance;
+  if (webview.sessionFallbackEnabled) {
+    webview.disableSessionFallback();
+  }
+  ToastService.showSuccess(S.current.cf_protocolMismatchEnabled);
+  return true;
+}
+
 /// 统一开启会话级 WebView 兼容模式（供拦截器出口提示条与网络设置页共用）。
 ///
 /// Windows 开启 DoH 时先确认本地网关证书受信任，避免缺证书时停用 MITM 却误报成功。
@@ -103,7 +126,9 @@ Future<bool> enableSessionCompatFromExitIpNotice({
   }
   WebViewAdapterSettingsService.instance.enableSessionFallback();
   CfChannelTraceProbe.instance.clearExitIpMismatch();
-  CfChallengeService().resetCooldown();
+  CfChallengeService()
+    ..resetCooldown()
+    ..resetRapidRechallengeState();
   ToastService.showSuccess(S.current.cf_sessionCompatEnabled);
   return true;
 }

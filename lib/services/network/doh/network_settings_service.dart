@@ -18,7 +18,6 @@ import '../doh_proxy/proxy_certificate.dart';
 import '../doh_proxy/windows_cert_trust_service.dart';
 import '../fingerprint/fingerprint_template_service.dart';
 import '../fingerprint/fingerprint_presets.dart';
-import '../fingerprint/h3_calibration_status.dart';
 import '../proxy/proxy_settings_service.dart';
 import '../system_proxy_service.dart';
 import '../webview/webview_adapter_settings_service.dart';
@@ -422,6 +421,18 @@ class NetworkSettingsService {
       await _applyProxyState();
     } else {
       await _syncWebViewProxyState();
+    }
+    if (_coreService.isRunning) {
+      final baseHost = Uri.parse(AppConstants.baseUrl).host;
+      final reason = next.siteTunnel ? '开启 WebView 主站共用出口' : '关闭 WebView 主站共用出口';
+      if (baseHost.isNotEmpty) {
+        _coreService.resetHostConnections(baseHost, reason: reason);
+      }
+      for (final extraHost in siteTunnelExtraDomains) {
+        if (extraHost != baseHost.toLowerCase()) {
+          _coreService.resetHostConnections(extraHost, reason: reason);
+        }
+      }
     }
     _touch();
     return true;
@@ -872,11 +883,7 @@ class NetworkSettingsService {
       supportsWebViewSiteTunnel &&
       current.webViewSiteTunnelEnabled &&
       !_needsWebViewMitm &&
-      !WebViewAdapterSettingsService.instance.effectiveEnabled &&
-      H3CalibrationStatus.fromJson(
-            _coreService.status.templateDiagnostics['h3'],
-          ).state !=
-          H3CalibrationState.sampled;
+      !WebViewAdapterSettingsService.instance.effectiveEnabled;
 
   Future<bool> _isSiteTunnelPlatformSupported() async {
     if (Platform.isAndroid) {
@@ -893,7 +900,12 @@ class NetworkSettingsService {
     return false;
   }
 
-  /// 构造仅限主站域名的零 MITM TCP 隧道代理规则。
+  /// 零 MITM 主站共用出口额外覆盖的挑战验证域名，确保验证脚本与主站走同一代理出口。
+  static const List<String> siteTunnelExtraDomains = [
+    'challenges.cloudflare.com',
+  ];
+
+  /// 构造仅限主站及 CF 挑战域名的零 MITM TCP 隧道代理规则。
   @visibleForTesting
   static inappwebview.ProxySettings buildSiteTunnelProxySettings({
     required int port,
@@ -901,6 +913,7 @@ class NetworkSettingsService {
     required bool isAndroid,
   }) {
     final host = baseHost.toLowerCase();
+    final domains = <String>{host, ...siteTunnelExtraDomains}.toList();
     if (isAndroid) {
       return inappwebview.ProxySettings(
         proxyRules: [
@@ -909,7 +922,9 @@ class NetworkSettingsService {
             schemeFilter: inappwebview.ProxySchemeFilter.MATCH_HTTPS,
           ),
         ],
-        bypassRules: [host, '*.$host'],
+        bypassRules: [
+          for (final domain in domains) ...[domain, '*.$domain'],
+        ],
         // 必须移除隐式规则（localhost / 127.0.0.1），否则 reverseBypass 会把本地探针反向卷入代理。
         removeImplicitRules: true,
         reverseBypassEnabled: true,
@@ -919,7 +934,7 @@ class NetworkSettingsService {
       proxyRules: [
         inappwebview.ProxyRule(
           url: 'http://127.0.0.1:$port',
-          matchDomains: [host],
+          matchDomains: domains,
         ),
       ],
     );

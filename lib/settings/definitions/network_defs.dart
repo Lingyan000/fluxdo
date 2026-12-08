@@ -1,21 +1,39 @@
-import 'package:material_ui/material_ui.dart';
 import 'package:app_icons/app_icons.dart';
+import 'package:common_ui/common_ui.dart';
+import 'package:material_ui/material_ui.dart';
 
 import '../../l10n/s.dart';
+import '../../pages/network_settings_page/network_connections_page.dart';
+import '../../pages/network_settings_page/network_diagnostics_page.dart';
 import '../../pages/network_settings_page/widgets/cf_verify_card.dart';
 import '../../pages/network_settings_page/widgets/debug_tools_card.dart';
 import '../../pages/network_settings_page/widgets/engine_card.dart';
 import '../../pages/network_settings_page/widgets/eruda_card.dart';
+import '../../pages/network_settings_page/widgets/protocol_advanced_card.dart';
 import '../../pages/network_settings_page/widgets/rate_limit_card.dart';
 import '../../pages/network_settings_page/widgets/vpn_auto_toggle_card.dart';
-import '../settings_model.dart';
 import '../../providers/preferences_provider.dart';
+import '../settings_model.dart';
 
-/// 网络设置数据声明
-List<SettingsGroup> buildNetworkGroups(BuildContext context) {
+/// 将全局设置搜索命中的具体节点 ID 映射到 [EngineCard] 拓扑图中的节点标识。
+String? networkTopologyNodeForSetting(String? id) {
+  return switch (id) {
+    'doh' => 'dns',
+    'webviewChannel' => 'webview',
+    'httpProxy' => 'outbound',
+    'fingerprintPreset' => 'core',
+    _ => null,
+  };
+}
+
+/// 网络设置数据声明（由 SettingsGroupPage 渲染）。
+List<SettingsGroup> buildNetworkGroups(
+  BuildContext context, {
+  String? highlightNodeId,
+}) {
   final l10n = context.l10n;
   return [
-    // 网络状态：当前网络栈、出站路径与兼容模式
+    // 网络状态：唯一核心状态总览、可交互拓扑节点（DNS/ECH、WebView、指纹模板、出口）与异常告警
     SettingsGroup(
       title: l10n.networkSettings_status,
       icon: Symbols.network_check_rounded,
@@ -25,8 +43,9 @@ List<SettingsGroup> buildNetworkGroups(BuildContext context) {
           id: 'engine',
           title: l10n.networkSettings_status,
           subtitle:
-              'DNS · DoH · ECH · HTTP/3 · ${l10n.httpProxy_title} · ${l10n.webviewAdapter_title}',
-          builder: (context, ref) => const EngineCard(),
+              'DNS · DoH · ECH · ${l10n.httpProxy_title} · ${l10n.webviewAdapter_title}',
+          builder: (context, ref) =>
+              EngineCard(highlightNodeId: highlightNodeId),
         ),
       ],
     ),
@@ -52,6 +71,7 @@ List<SettingsGroup> buildNetworkGroups(BuildContext context) {
       ],
     ),
 
+    // 文件上传
     SettingsGroup(
       title: l10n.networkSettings_upload,
       icon: Symbols.cloud_upload_rounded,
@@ -79,13 +99,54 @@ List<SettingsGroup> buildNetworkGroups(BuildContext context) {
         CustomModel(
           id: 'rateLimit',
           title: l10n.networkSettings_rateLimitTitle,
-          subtitle: l10n.networkSettings_advanced,
+          subtitle: l10n.networkSettings_rateLimitSubtitle,
           builder: (context, ref) => const RateLimitCard(),
+        ),
+        CustomModel(
+          id: 'forceHttp3',
+          title: l10n.networkCore_forceHttp3Title,
+          subtitle: l10n.networkCore_forceHttp3Desc,
+          builder: (context, ref) => const ProtocolAdvancedCard(),
         ),
       ],
     ),
 
-    // 调试
+    // 诊断工具（按需进入独立页，平时不打扰普通用户）
+    SettingsGroup(
+      title: l10n.networkHub_toolsTitle,
+      icon: Symbols.troubleshoot_rounded,
+      items: [
+        ActionModel(
+          id: 'networkDiagnostics',
+          title: l10n.networkTools_exitCheckTitle,
+          subtitle: l10n.networkTools_infoDesc,
+          icon: Symbols.troubleshoot_rounded,
+          onTap: (context, ref) {
+            Navigator.of(context).push(
+              InteractionPageRoute(
+                builder: (_) => const NetworkDiagnosticsPage(),
+              ),
+            );
+          },
+        ),
+        ActionModel(
+          id: 'networkConnections',
+          title: l10n.networkCenter_tabConnections,
+          subtitle:
+              '${l10n.networkService_poolHttp2} · ${l10n.networkService_dnsCache}',
+          icon: Symbols.swap_horiz_rounded,
+          onTap: (context, ref) {
+            Navigator.of(context).push(
+              InteractionPageRoute(
+                builder: (_) => const NetworkConnectionsPage(),
+              ),
+            );
+          },
+        ),
+      ],
+    ),
+
+    // 调试与日志（直接复用成熟的应用日志页）
     SettingsGroup(
       title: l10n.networkSettings_debug,
       icon: Symbols.bug_report_rounded,
@@ -94,7 +155,7 @@ List<SettingsGroup> buildNetworkGroups(BuildContext context) {
         CustomModel(
           id: 'debugTools',
           title: l10n.appLogs_title,
-          subtitle: l10n.networkSettings_debug,
+          subtitle: l10n.debugTools_networkLogsDesc,
           builder: (context, ref) => const DebugToolsCard(),
         ),
         CustomModel(
@@ -105,5 +166,46 @@ List<SettingsGroup> buildNetworkGroups(BuildContext context) {
         ),
       ],
     ),
+  ];
+}
+
+/// 供全局设置搜索索引使用：把拓扑图内的 4 个具体配置块（DoH/ECH、WebView 通道、代理出口、指纹模板）
+/// 拆成独立可搜索条目，命中后直接高亮定位到拓扑图内对应块。
+List<SettingsGroup> buildNetworkSearchGroups(BuildContext context) {
+  final l10n = context.l10n;
+  return [
+    SettingsGroup(
+      title: l10n.networkSettings_status,
+      icon: Symbols.network_check_rounded,
+      wrapInCard: false,
+      items: [
+        CustomModel(
+          id: 'doh',
+          title: 'DNS / DoH / ECH',
+          subtitle: l10n.networkStatus_dnsScope,
+          builder: (context, ref) => const EngineCard(),
+        ),
+        CustomModel(
+          id: 'webviewChannel',
+          title: l10n.webviewAdapter_siteTunnelTitle,
+          subtitle:
+              '${l10n.webviewAdapter_title} · ${l10n.webviewAdapter_autoFallbackTitle}',
+          builder: (context, ref) => const EngineCard(),
+        ),
+        CustomModel(
+          id: 'httpProxy',
+          title: l10n.httpProxy_title,
+          subtitle: l10n.networkMap_outbound,
+          builder: (context, ref) => const EngineCard(),
+        ),
+        CustomModel(
+          id: 'fingerprintPreset',
+          title: l10n.fingerprintPreset_title,
+          subtitle: l10n.networkStatus_template,
+          builder: (context, ref) => const EngineCard(),
+        ),
+      ],
+    ),
+    ...buildNetworkGroups(context),
   ];
 }
