@@ -125,6 +125,24 @@ class CfChallengeInterceptor extends Interceptor {
       return;
     }
     _exitIpMismatchPrompted = true;
+    final settings = NetworkSettingsService.instance;
+    final preferSiteTunnel =
+        NetworkSettingsService.supportsWebViewSiteTunnel &&
+        !settings.current.webViewSiteTunnelEnabled &&
+        !settings.webViewUsesCoreMitm;
+    if (preferSiteTunnel) {
+      CfChallengeService.showGlobalMessage(
+        S.current.cf_exitIpMismatchUseSiteTunnelHint,
+        isError: false,
+        duration: const Duration(seconds: 8),
+        actionLabel: S.current.cf_exitIpMismatchEnableSiteTunnelAction,
+        bypassCooldown: true,
+        onAction: () {
+          unawaited(enableSiteTunnelFromNotice());
+        },
+      );
+      return;
+    }
     CfChallengeService.showGlobalMessage(
       S.current.cf_exitIpMismatchHint,
       isError: false,
@@ -205,19 +223,7 @@ class CfChallengeInterceptor extends Interceptor {
   }
 
   static Future<void> _enableSiteTunnelFromHint() async {
-    final enabled = await NetworkSettingsService.instance
-        .setWebViewSiteTunnelEnabled(true);
-    if (!enabled) {
-      ToastService.showError(S.current.webviewAdapter_siteTunnelUnsupported);
-      return;
-    }
-    CfChannelTraceProbe.instance.clearProtocolMismatch();
-    CfChallengeService().resetCooldown();
-    final webview = WebViewAdapterSettingsService.instance;
-    if (webview.sessionFallbackEnabled) {
-      webview.disableSessionFallback();
-    }
-    ToastService.showSuccess(S.current.cf_protocolMismatchEnabled);
+    await enableSiteTunnelFromNotice();
   }
 
   /// 共享的 cookie 同步 Future：验证成功后只执行一次 sync

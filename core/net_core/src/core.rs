@@ -193,15 +193,18 @@ impl Core {
 
     pub async fn reset_connections(&self) {
         self.client.reset_connections().await;
+        self.listener.close_all_connections();
         if let Some(dns) = &self.dns {
             dns.reset_connections().await;
         }
         system_proxy::clear_pac_cache();
     }
 
-    /// 仅驱逐指定站点的池化连接，不关闭 QUIC 端点、不中断在途请求。
+    /// 仅驱逐指定站点的池化连接，并主动关闭该站点活跃的 WebView CONNECT 隧道，
+    /// 不关闭 QUIC 端点、不中断 Core 侧在途请求。
     pub fn reset_connections_for_host(&self, host: &str) {
         self.client.reset_connections_for_host(host);
+        self.listener.close_connections_for_host(host);
     }
 
     /// 诊断宿主读取当前实例的校准结果；正式构建不暴露原始采样。
@@ -234,6 +237,7 @@ impl Core {
                 "http3": self.client.pooled_http3_connections(),
                 "http1_idle": self.client.pooled_connections().1,
             },
+            "active_webview_tunnels": self.listener.active_tunnel_count(),
             "port": self.port(),
             "template_ready": template.as_ref().is_some_and(|template| template.source.id().is_none() && template.is_calibrated()),
             "template_diagnostics": serde_json::from_str::<serde_json::Value>(&self.templates.status_json()).unwrap_or_default(),

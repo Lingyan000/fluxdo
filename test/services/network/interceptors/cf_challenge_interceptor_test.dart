@@ -581,6 +581,21 @@ void main() {
 
   testWidgets('兼容确认弹窗打开期间不重复弹出口提示条，弹窗取消后才展示出口提示条', (tester) async {
     await mount(tester);
+    final settings = NetworkSettingsService.instance;
+    final previous = settings.current;
+    settings.notifier.value = previous.copyWith(webViewSiteTunnelEnabled: false);
+    addTearDown(() => settings.notifier.value = previous);
+
+    final expectSiteTunnel =
+        NetworkSettingsService.supportsWebViewSiteTunnel &&
+        !settings.webViewUsesCoreMitm;
+    final expectedHint = expectSiteTunnel
+        ? S.current.cf_exitIpMismatchUseSiteTunnelHint
+        : S.current.cf_exitIpMismatchHint;
+    final expectedAction = expectSiteTunnel
+        ? S.current.cf_exitIpMismatchEnableSiteTunnelAction
+        : S.current.cf_exitIpMismatchEnableCompatAction;
+
     const report = CfChannelTraceReport(
       triggerPath: '/',
       triggerStatusCode: 403,
@@ -594,7 +609,7 @@ void main() {
     );
     CfChannelTraceProbe.instance.exitIpMismatchNotifier.value = report;
 
-    // 弹窗打开期间，触发出口告警不应同时弹出竞争的「开启兼容」提示条
+    // 弹窗打开期间，触发出口告警不应同时弹出竞争的提示条
     final dialogFuture = cfService.confirmSessionCompatibilityMode();
     await tester.pump();
     await tester.pump(const Duration(milliseconds: 300));
@@ -602,7 +617,7 @@ void main() {
 
     CfChallengeInterceptor.notifyChannelMismatchForTesting(report);
     await tester.pump(const Duration(milliseconds: 700));
-    expect(find.text(S.current.cf_exitIpMismatchHint), findsNothing);
+    expect(find.text(expectedHint), findsNothing);
 
     // 用户点击取消关闭弹窗后，再展示出口不一致提示条
     final cancelLabel = MaterialLocalizations.of(
@@ -612,10 +627,43 @@ void main() {
     await tester.pump();
     expect(await dialogFuture, isFalse);
     await tester.pump(const Duration(milliseconds: 700));
+    expect(find.text(expectedHint), findsOneWidget);
+    expect(find.text(expectedAction), findsOneWidget);
+
+    await tester.pump(const Duration(seconds: 9));
+    await tester.pumpWidget(const SizedBox.shrink());
+  });
+
+  testWidgets('已开启共用出口后仍检出出口 IP 不一致时，提示条降级推荐开启兼容模式', (tester) async {
+    await mount(tester);
+    final settings = NetworkSettingsService.instance;
+    final previous = settings.current;
+    settings.notifier.value = previous.copyWith(webViewSiteTunnelEnabled: true);
+    addTearDown(() => settings.notifier.value = previous);
+
+    const report = CfChannelTraceReport(
+      triggerPath: '/',
+      triggerStatusCode: 403,
+      core: CfTraceChannelSummary(ok: true, statusCode: 200),
+      webview: CfTraceChannelSummary(ok: true, statusCode: 200),
+      sameIp: false,
+      sameColo: true,
+      sameHttp: true,
+      sameTls: true,
+      sameKex: true,
+    );
+    CfChannelTraceProbe.instance.exitIpMismatchNotifier.value = report;
+
+    CfChallengeInterceptor.notifyChannelMismatchForTesting(report);
+    await tester.pump(const Duration(milliseconds: 700));
     expect(find.text(S.current.cf_exitIpMismatchHint), findsOneWidget);
     expect(
       find.text(S.current.cf_exitIpMismatchEnableCompatAction),
       findsOneWidget,
+    );
+    expect(
+      find.text(S.current.cf_exitIpMismatchUseSiteTunnelHint),
+      findsNothing,
     );
 
     await tester.pump(const Duration(seconds: 9));
@@ -969,16 +1017,24 @@ void main() {
       options: Options(extra: {FluxRequestKeys.isSilent: true}),
     );
 
+    final settings = NetworkSettingsService.instance;
+    final expectedHint =
+        NetworkSettingsService.supportsWebViewSiteTunnel &&
+            !settings.current.webViewSiteTunnelEnabled &&
+            !settings.webViewUsesCoreMitm
+        ? S.current.cf_exitIpMismatchUseSiteTunnelHint
+        : S.current.cf_exitIpMismatchHint;
+
     await openVerification(tester);
     for (
       var i = 0;
-      i < 30 && find.text(S.current.cf_exitIpMismatchHint).evaluate().isEmpty;
+      i < 30 && find.text(expectedHint).evaluate().isEmpty;
       i++
     ) {
       await tester.pump(const Duration(milliseconds: 20));
     }
 
-    expect(find.text(S.current.cf_exitIpMismatchHint), findsOneWidget);
+    expect(find.text(expectedHint), findsOneWidget);
     expect(find.text(S.current.cf_rapidRechallengeHint), findsNothing);
 
     finishVerification();

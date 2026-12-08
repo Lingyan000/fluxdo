@@ -15,27 +15,63 @@ class NetworkHealthMonitor extends ChangeNotifier {
 
   static final instance = NetworkHealthMonitor();
   static const maxOrigins = 32;
+  static const maxRecentRequests = 120;
   final DateTime Function() _now;
   final void Function(Map<String, dynamic>) _write;
   final Map<String, _OriginHealth> _origins = {};
+  final Map<int, CoreRequestObservation> _inFlight = {};
+  final List<NetworkRequestRecord> _recentRequests = [];
+  int _totalReceivedBytes = 0;
+  /// 最近请求与在途连接变更版本号，仅供连接监控页订阅，避免普通请求触发状态卡无谓重建。
+  final ValueNotifier<int> recentRequestsVersion = ValueNotifier<int>(0);
   int _generation = 0;
   int _sequence = 0;
 
+  /// 当前正在进行的网络核心请求（最新在前）。
+  List<NetworkRequestRecord> get activeRequests =>
+      _inFlight.values.toList().reversed.map(_snapshotObservation).toList();
+
+  /// 已完成或失败的最近网络核心请求（按时间倒序，最新在前）。
+  List<NetworkRequestRecord> get recentRequests =>
+      List.unmodifiable(_recentRequests.reversed);
+
+  /// 自启动/上次清空以来累计接收的响应字节数。
+  int get totalReceivedBytes => _totalReceivedBytes;
+
+  /// 仅清空连接监控页的历史记录，不影响源站故障判定状态。
+  void clearRecentRequests() {
+    if (_recentRequests.isEmpty && _totalReceivedBytes == 0) return;
+    _recentRequests.clear();
+    _totalReceivedBytes = 0;
+    recentRequestsVersion.value++;
+  }
+
   CoreRequestObservation begin(
     Uri uri, {
+    String method = 'GET',
     String? traceId,
     int? requestId,
     String? requestTag,
     bool isSilent = false,
-  }) => CoreRequestObservation._(
-    uri.origin,
-    _generation,
-    ++_sequence,
-    traceId,
-    requestId,
-    requestTag,
-    isSilent,
-  );
+  }) {
+    final obs = CoreRequestObservation._(
+      uri.origin,
+      uri.toString(),
+      uri.host,
+      uri.hasQuery ? '${uri.path}?${uri.query}' : uri.path,
+      method.toUpperCase(),
+      _generation,
+      ++_sequence,
+      _now(),
+      traceId,
+      requestId,
+      requestTag,
+      isSilent,
+    );
+    _inFlight[obs.sequence] = obs;
+    recentRequestsVersion.value++;
+    return obs;
+  }
 
   NetworkHealthSnapshot? get problem {
     for (final state in _origins.values.toList().reversed) {
@@ -63,6 +99,9 @@ class NetworkHealthMonitor extends ChangeNotifier {
       ..connectionId = connectionId
       ..reused = reused
       ..headersAtMs = observation.elapsed.elapsedMilliseconds;
+    if (_inFlight.containsKey(observation.sequence)) {
+      recentRequestsVersion.value++;
+    }
     final state = _state(observation);
     if (state == null || state.failures > 0 || state.responded) return;
     state.responded = true;
@@ -80,6 +119,9 @@ class NetworkHealthMonitor extends ChangeNotifier {
 
   /// 读完响应体才结束故障记录，避免慢响应体在每次拿到头时被误报恢复。
   void completed(CoreRequestObservation observation) {
+    _inFlight.remove(observation.sequence);
+    _totalReceivedBytes += observation.receivedBytes;
+    _recordRequest(observation, failed: false);
     final state = _state(observation);
     if (state == null ||
         observation.sequence < state.lastFailureSequence ||
@@ -104,7 +146,16 @@ class NetworkHealthMonitor extends ChangeNotifier {
     String? coreErrorKind,
     String? error,
   }) {
-    if (kind == 'cancelled') return;
+    _inFlight.remove(observation.sequence);
+    _totalReceivedBytes += observation.receivedBytes;
+    if (kind == 'cancelled') {
+      recentRequestsVersion.value++;
+      return;
+    }
+    observation
+      ..coreErrorKind = coreErrorKind
+      ..error = error == null ? null : LogPolicy.cleanText(error);
+    _recordRequest(observation, failed: true, errorKind: coreErrorKind ?? kind);
     final state = _state(observation);
     if (state == null || observation.sequence < state.lastSuccessSequence) {
       return;
@@ -115,9 +166,6 @@ class NetworkHealthMonitor extends ChangeNotifier {
     state.failures++;
     state.firstFailure ??= _now();
     state.lastKind = kind;
-    observation
-      ..coreErrorKind = coreErrorKind
-      ..error = error == null ? null : LogPolicy.cleanText(error);
     state.phase = observation.statusCode == null
         ? 'before_response'
         : 'response_body';
@@ -125,6 +173,64 @@ class NetworkHealthMonitor extends ChangeNotifier {
       _emit('transport_failure_started', state, observation);
     }
     notifyListeners();
+  }
+
+  NetworkRequestRecord _snapshotObservation(CoreRequestObservation observation) {
+    return NetworkRequestRecord(
+      id: observation.sequence,
+      method: observation.method,
+      url: observation.url,
+      host: observation.host,
+      path: observation.path.isEmpty ? '/' : observation.path,
+      protocol: observation.protocol,
+      statusCode: observation.statusCode,
+      connectMs: observation.connectMs,
+      ttfbMs: observation.ttfbMs,
+      durationMs: observation.elapsed.elapsedMilliseconds,
+      receivedBytes: observation.receivedBytes,
+      connectionId: observation.connectionId,
+      reused: observation.reused,
+      inFlight: true,
+      failed: false,
+      requestTag: observation.requestTag,
+      startedAt: observation.startedAt,
+      recordedAt: _now(),
+    );
+  }
+
+  void _recordRequest(
+    CoreRequestObservation observation, {
+    required bool failed,
+    String? errorKind,
+  }) {
+    if (_recentRequests.length >= maxRecentRequests) {
+      _recentRequests.removeAt(0);
+    }
+    _recentRequests.add(
+      NetworkRequestRecord(
+        id: observation.sequence,
+        method: observation.method,
+        url: observation.url,
+        host: observation.host,
+        path: observation.path.isEmpty ? '/' : observation.path,
+        protocol: observation.protocol,
+        statusCode: observation.statusCode,
+        connectMs: observation.connectMs,
+        ttfbMs: observation.ttfbMs,
+        durationMs: observation.elapsed.elapsedMilliseconds,
+        receivedBytes: observation.receivedBytes,
+        connectionId: observation.connectionId,
+        reused: observation.reused,
+        inFlight: false,
+        failed: failed,
+        errorKind: errorKind,
+        error: observation.error,
+        requestTag: observation.requestTag,
+        startedAt: observation.startedAt,
+        recordedAt: _now(),
+      ),
+    );
+    recentRequestsVersion.value++;
   }
 
   /// 旧网络的迟到响应不得改写当前结果；重置本身不等于网络恢复。
@@ -206,15 +312,25 @@ class NetworkHealthMonitor extends ChangeNotifier {
 class CoreRequestObservation {
   CoreRequestObservation._(
     this.origin,
+    this.url,
+    this.host,
+    this.path,
+    this.method,
     this.generation,
     this.sequence,
+    this.startedAt,
     this.traceId,
     this.requestId,
     this.requestTag,
     this.isSilent,
   );
   final String origin;
+  final String url;
+  final String host;
+  final String path;
+  final String method;
   final int generation, sequence;
+  final DateTime startedAt;
   final String? traceId;
   final int? requestId;
   final String? requestTag;
@@ -226,6 +342,53 @@ class CoreRequestObservation {
   bool? reused;
   String? protocol, coreErrorKind, error;
   NetCoreTransportError? transportError;
+}
+
+@immutable
+class NetworkRequestRecord {
+  const NetworkRequestRecord({
+    required this.id,
+    required this.method,
+    required this.url,
+    required this.host,
+    required this.path,
+    required this.durationMs,
+    required this.receivedBytes,
+    required this.inFlight,
+    required this.failed,
+    required this.startedAt,
+    required this.recordedAt,
+    this.protocol,
+    this.statusCode,
+    this.connectMs,
+    this.ttfbMs,
+    this.connectionId,
+    this.reused,
+    this.errorKind,
+    this.error,
+    this.requestTag,
+  });
+
+  final int id;
+  final String method;
+  final String url;
+  final String host;
+  final String path;
+  final String? protocol;
+  final int? statusCode;
+  final int? connectMs;
+  final int? ttfbMs;
+  final int durationMs;
+  final int receivedBytes;
+  final int? connectionId;
+  final bool? reused;
+  final bool inFlight;
+  final bool failed;
+  final String? errorKind;
+  final String? error;
+  final String? requestTag;
+  final DateTime startedAt;
+  final DateTime recordedAt;
 }
 
 @immutable

@@ -87,7 +87,7 @@
   "cf_sessionCompatCloseAction": "关闭",
   "cf_sessionCompatDisabled": "已关闭临时兼容模式",
   "cf_sessionCompatDisable": "退出临时兼容模式",
-  "cf_protocolMismatchHint": "检测到通道协议不一致（核心 {coreHttp}，浏览器 {webviewHttp}），开启主站协议对齐可缓解过盾失败",
+  "cf_protocolMismatchHint": "检测到通道协议不一致（核心 {coreHttp}，浏览器 {webviewHttp}），开启「WebView 主站共用出口」可统一使用 HTTP/2",
   "@cf_protocolMismatchHint": {
     "placeholders": {
       "coreHttp": {
@@ -98,12 +98,14 @@
       }
     }
   },
-  "cf_protocolMismatchEnableAction": "开启对齐",
-  "cf_protocolMismatchEnabled": "已开启主站协议对齐，后续验证将与核心统一使用 HTTP/2",
-  "cf_protocolMismatchForceH3Action": "强制开启 HTTP/3",
-  "cf_protocolMismatchForceH3ConfirmTitle": "强制开启 HTTP/3？",
-  "cf_protocolMismatchForceH3ConfirmDesc": "当前未采集到 WebView 的 HTTP/3 模板，强制开启后网络核心将使用默认 QUIC 参数尝试 HTTP/3，部分节点仍可能触发风控。开启后会自动关闭主站协议对齐，通常更推荐优先使用「开启对齐」。",
-  "cf_protocolMismatchForceH3Enabled": "已强制开启 HTTP/3，后续请求将尝试升级",
+  "cf_protocolMismatchEnableAction": "开启共用出口",
+  "cf_protocolMismatchEnabled": "已开启「WebView 主站共用出口」，主站与验证通道将统一出口与 HTTP/2",
+  "cf_protocolMismatchForceH3Action": "强制尝试 HTTP/3",
+  "cf_protocolMismatchForceH3ConfirmTitle": "强制尝试 HTTP/3？",
+  "cf_protocolMismatchForceH3ConfirmDesc": "当前未能自动启用 HTTP/3，强制尝试会使用默认参数连接，部分代理节点仍可能触发验证。开启后会自动关闭「WebView 主站共用出口」，通常建议优先使用「开启共用出口」。",
+  "cf_protocolMismatchForceH3Enabled": "已开启强制尝试 HTTP/3，后续请求将尝试升级",
+  "cf_exitIpMismatchUseSiteTunnelHint": "检测到应用与内置浏览器出口 IP 不一致，建议开启「WebView 主站共用出口」统一出口",
+  "cf_exitIpMismatchEnableSiteTunnelAction": "开启共用出口",
   "cf_exitIpMismatchHint": "检测到原生网络与验证通道出口 IP 不一致，常见于动态出口或代理分流，建议固定节点或开启临时兼容模式",
   "cf_exitIpMismatchEnableCompatAction": "开启兼容",
   "cf_rapidRechallengeHint": "短时间内反复触发安全验证，可开启临时兼容模式改用浏览器通道",
