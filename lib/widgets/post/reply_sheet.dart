@@ -308,15 +308,6 @@ class _ReplySheetState extends ConsumerState<ReplySheet>
     return _contentController.text.trim().isNotEmpty;
   }
 
-  /// 首次挂载时淡入（富文本编辑器在入场动画结束后才出现，不要硬切）
-  Widget _fadeIn(Widget child) => TweenAnimationBuilder<double>(
-    tween: Tween(begin: 0, end: 1),
-    duration: const Duration(milliseconds: 160),
-    builder: (context, opacity, child) =>
-        Opacity(opacity: opacity, child: child),
-    child: child,
-  );
-
   @override
   void didChangeDependencies() {
     super.didChangeDependencies();
@@ -463,7 +454,8 @@ class _ReplySheetState extends ConsumerState<ReplySheet>
         (ref.read(preferencesProvider).useRichComposer && !_richFallback)
         ? ComposerViewMode.rich
         : ComposerViewMode.source;
-    if (next != currentEditorMode && _hasPendingUploads) {
+    final switchingEditor = next != currentEditorMode;
+    if (switchingEditor && _hasPendingUploads) {
       ToastService.showInfo(context.l10n.editorUploads_pendingSwitchMode);
       return;
     }
@@ -471,16 +463,53 @@ class _ReplySheetState extends ConsumerState<ReplySheet>
     if (!_flushRichContent()) return;
     _editorKey.currentState?.closeEmojiPanel();
     _richKey.currentState?.closeEmojiPanel();
-    _contentFocusNode.unfocus();
+    final waitingRich = switchingEditor && next == ComposerViewMode.rich;
+    if (switchingEditor) {
+      _pendingSwitchScrollFraction = currentEditorMode == ComposerViewMode.rich
+          ? _richKey.currentState?.scrollFraction
+          : _editorKey.currentState?.scrollFraction;
+      final currentKeyboard = MediaQuery.viewInsetsOf(context).bottom;
+      final keepKeyboardAlive =
+          !PlatformUtils.isDesktop && hadFocus && currentKeyboard > 0;
+      _pendingSwitchHeldKeyboardHeight = keepKeyboardAlive
+          ? currentKeyboard
+          : null;
+      _pendingFocusAfterSwitch = hadFocus;
+      if (!_showPreview) {
+        _pendingSwitchToken = _switchTransition.captureBeforeSwitch(
+          waitForReady: waitingRich,
+          keepKeyboardAlive: keepKeyboardAlive,
+        );
+      } else {
+        _pendingSwitchToken = null;
+        _switchTransition.cancelPending();
+      }
+    }
     setState(() {
       _showPreview = false;
       _pendingRichSwitch = next == ComposerViewMode.rich;
       _richFallback = next == ComposerViewMode.source;
     });
-    if (hadFocus) {
+    if (hadFocus && !waitingRich) {
       WidgetsBinding.instance.addPostFrameCallback((_) {
-        if (mounted) _contentFocusNode.requestFocus();
+        if (!mounted) return;
+        _pendingFocusAfterSwitch = false;
+        if (!_sourceFocusNode.hasFocus) {
+          _sourceFocusNode.requestFocus();
+        }
       });
+    }
+  }
+
+  void _handleRichEditorReady() {
+    final token = _pendingSwitchToken;
+    _pendingSwitchToken = null;
+    _switchTransition.markReady(token);
+    if (_pendingFocusAfterSwitch) {
+      _pendingFocusAfterSwitch = false;
+      if (mounted && !_richFocusNode.hasFocus) {
+        _richFocusNode.requestFocus();
+      }
     }
   }
 
@@ -527,6 +556,8 @@ class _ReplySheetState extends ConsumerState<ReplySheet>
   void _togglePreview() {
     final leaving = _showPreview;
     if (!leaving) {
+      _switchTransition.cancelPending();
+      _pendingSwitchToken = null;
       _previewHadFocus = _contentFocusNode.hasFocus;
       if (!_flushRichContent()) return;
       _editorKey.currentState?.closeEmojiPanel();
@@ -922,10 +953,21 @@ class _ReplySheetState extends ConsumerState<ReplySheet>
   }
 
   var _richKey = GlobalKey<RichComposerEditorState>();
+  final _switchTransition = ComposerSwitchTransitionController();
+  double? _pendingSwitchScrollFraction;
+  double? _pendingSwitchHeldKeyboardHeight;
+  bool _pendingFocusAfterSwitch = false;
+  int? _pendingSwitchToken;
 
   final _titleController = TextEditingController();
   final _contentController = TextEditingController();
-  final _contentFocusNode = FocusNode();
+  // 双模编辑器各自持有独立 FocusNode，切模式时同帧直接接管焦点，避免提前 unfocus 触发键盘下坠。
+  final _richFocusNode = FocusNode(debugLabel: 'ReplySheetRichFocus');
+  final _sourceFocusNode = FocusNode(debugLabel: 'ReplySheetSourceFocus');
+  FocusNode get _contentFocusNode =>
+      (ref.read(preferencesProvider).useRichComposer && !_richFallback)
+      ? _richFocusNode
+      : _sourceFocusNode;
   var _editorKey = GlobalKey<MarkdownEditorState>();
 
   bool _isSubmitting = false;
@@ -1401,6 +1443,7 @@ class _ReplySheetState extends ConsumerState<ReplySheet>
   @override
   void dispose() {
     _loadingOverlayTimer?.cancel();
+    _switchTransition.dispose();
     _routeAnimation?.removeStatusListener(_onRouteAnimationStatus);
     final rich = _richKey.currentState;
     final currentContentSafe = rich != null
@@ -1456,7 +1499,8 @@ class _ReplySheetState extends ConsumerState<ReplySheet>
 
     _titleController.dispose();
     _contentController.dispose();
-    _contentFocusNode.dispose();
+    _richFocusNode.dispose();
+    _sourceFocusNode.dispose();
     super.dispose();
   }
 
@@ -2041,6 +2085,7 @@ class _ReplySheetState extends ConsumerState<ReplySheet>
                           previewing: _showPreview,
                           preview: _buildPreview(theme),
                           editor: ComposerSwitchFade(
+                            controller: _switchTransition,
                             child:
                                 (ref.watch(
                                       preferencesProvider.select(
@@ -2062,65 +2107,85 @@ class _ReplySheetState extends ConsumerState<ReplySheet>
                                               !_reloadingDraft &&
                                               !widget.initialContentIsComplete))
                                       ? const SizedBox.shrink()
-                                      : _fadeIn(
-                                          RichComposerEditor(
-                                            key: _richKey,
-                                            metaBar: PlatformUtils.isDesktop
-                                                ? null
-                                                : _buildReplyContext(),
-                                            toolbarBanner:
-                                                !PlatformUtils.isDesktop &&
-                                                    _pendingRestoreDraft != null
-                                                ? _buildIslandDraftBanner(
-                                                    theme,
-                                                    _pendingRestoreDraft!,
-                                                  )
-                                                : null,
-                                            onSwitchToSource: () =>
-                                                _setViewMode(
-                                                  ComposerViewMode.source,
-                                                ),
-                                            controller: _contentController,
-                                            focusNode: _contentFocusNode,
-                                            hintText:
-                                                context.l10n.editor_hintText,
-                                            bodyOverlay: _buildBodyOverlay(
-                                              theme,
-                                            ),
-                                            emojiPanelHeight: _emojiPanelHeight,
-                                            onEmojiPanelChanged: (show) {
-                                              setState(
-                                                () => _showEmojiPanel = show,
-                                              );
-                                            },
-                                            mentionDataSource: (term) =>
-                                                DiscourseService().searchUsers(
-                                                  term: term,
-                                                  topicId: widget.topicId,
-                                                  categoryId: widget.categoryId,
-                                                  includeGroups:
-                                                      !_isInPrivateMessageContext,
-                                                ),
-                                            onFallbackToPlain: () {
-                                              if (!mounted) return;
-                                              final notify = _pendingRichSwitch;
-                                              _pendingRichSwitch = false;
-                                              setState(
-                                                () => _richFallback = true,
-                                              );
-                                              if (notify) {
-                                                ToastService.showInfo(
-                                                  S
-                                                      .current
-                                                      .composer_richSwitchFailed,
-                                                );
-                                              }
-                                            },
-                                            // 模式切换由编辑台承载。
+                                      : RichComposerEditor(
+                                          key: _richKey,
+                                          initialScrollFraction:
+                                              _pendingSwitchScrollFraction,
+                                          initialHeldKeyboardHeight:
+                                              _pendingSwitchHeldKeyboardHeight,
+                                          onReady: _handleRichEditorReady,
+                                          metaBar: PlatformUtils.isDesktop
+                                              ? null
+                                              : _buildReplyContext(),
+                                          toolbarBanner:
+                                              !PlatformUtils.isDesktop &&
+                                                  _pendingRestoreDraft != null
+                                              ? _buildIslandDraftBanner(
+                                                  theme,
+                                                  _pendingRestoreDraft!,
+                                                )
+                                              : null,
+                                          onSwitchToSource: () => _setViewMode(
+                                            ComposerViewMode.source,
                                           ),
+                                          controller: _contentController,
+                                          focusNode: _richFocusNode,
+                                          hintText:
+                                              context.l10n.editor_hintText,
+                                          bodyOverlay: _buildBodyOverlay(theme),
+                                          emojiPanelHeight: _emojiPanelHeight,
+                                          onEmojiPanelChanged: (show) {
+                                            setState(
+                                              () => _showEmojiPanel = show,
+                                            );
+                                          },
+                                          mentionDataSource: (term) =>
+                                              DiscourseService().searchUsers(
+                                                term: term,
+                                                topicId: widget.topicId,
+                                                categoryId: widget.categoryId,
+                                                includeGroups:
+                                                    !_isInPrivateMessageContext,
+                                              ),
+                                          onFallbackToPlain: () {
+                                            if (!mounted) return;
+                                            final token = _pendingSwitchToken;
+                                            _pendingSwitchToken = null;
+                                            _switchTransition.markReady(token);
+                                            final restoreFocus =
+                                                _pendingFocusAfterSwitch;
+                                            _pendingFocusAfterSwitch = false;
+                                            final notify = _pendingRichSwitch;
+                                            _pendingRichSwitch = false;
+                                            setState(
+                                              () => _richFallback = true,
+                                            );
+                                            if (restoreFocus) {
+                                              WidgetsBinding.instance
+                                                  .addPostFrameCallback((_) {
+                                                    if (mounted) {
+                                                      _contentFocusNode
+                                                          .requestFocus();
+                                                    }
+                                                  });
+                                            }
+                                            if (notify) {
+                                              ToastService.showInfo(
+                                                S
+                                                    .current
+                                                    .composer_richSwitchFailed,
+                                              );
+                                            }
+                                          },
+                                          // 模式切换由编辑台承载。
                                         ))
                                 : MarkdownEditor(
                                     key: _editorKey,
+                                    autofocus: _pendingFocusAfterSwitch,
+                                    initialScrollFraction:
+                                        _pendingSwitchScrollFraction,
+                                    initialHeldKeyboardHeight:
+                                        _pendingSwitchHeldKeyboardHeight,
                                     metaBar: PlatformUtils.isDesktop
                                         ? null
                                         : _buildReplyContext(),
@@ -2141,7 +2206,7 @@ class _ReplySheetState extends ConsumerState<ReplySheet>
                                           )
                                         : null,
                                     controller: _contentController,
-                                    focusNode: _contentFocusNode,
+                                    focusNode: _sourceFocusNode,
                                     hintText: context.l10n.editor_hintText,
                                     expands: true,
                                     // 预览已由头部切换器统一承载(对富文本也生效)

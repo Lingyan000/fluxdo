@@ -1,3 +1,5 @@
+import 'dart:ui' as ui;
+
 import 'package:material_ui/material_ui.dart';
 import 'package:app_icons/app_icons.dart';
 
@@ -39,7 +41,43 @@ class ComposerModeButton extends StatelessWidget {
       padding: EdgeInsets.zero,
       tapTargetSize: MaterialTapTargetSize.shrinkWrap,
     ),
-    icon: Icon(rich ? Symbols.code_rounded : Symbols.wysiwyg_rounded, size: 19),
+    icon: AnimatedSwitcher(
+      duration: const Duration(milliseconds: 220),
+      switchInCurve: Curves.easeOutCubic,
+      switchOutCurve: Curves.easeInCubic,
+      transitionBuilder: (child, animation) {
+        final reduceMotion = MediaQuery.disableAnimationsOf(context);
+        if (reduceMotion) {
+          return FadeTransition(opacity: animation, child: child);
+        }
+        return AnimatedBuilder(
+          animation: animation,
+          builder: (context, child) {
+            final t = animation.value.clamp(0.0, 1.0);
+            final sigma = (1.0 - t) * 3.5;
+            final scale = 0.86 + 0.14 * t;
+            return Transform.scale(
+              scale: scale,
+              child: ImageFiltered(
+                enabled: sigma > 0.25,
+                imageFilter: ui.ImageFilter.blur(
+                  sigmaX: sigma,
+                  sigmaY: sigma,
+                  tileMode: ui.TileMode.decal,
+                ),
+                child: Opacity(opacity: t, child: child),
+              ),
+            );
+          },
+          child: child,
+        );
+      },
+      child: Icon(
+        rich ? Symbols.code_rounded : Symbols.wysiwyg_rounded,
+        key: ValueKey<bool>(rich),
+        size: 19,
+      ),
+    ),
   );
 }
 

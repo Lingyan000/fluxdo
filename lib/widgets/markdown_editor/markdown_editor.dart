@@ -23,6 +23,7 @@ import '../../utils/platform_utils.dart';
 import '../keyboard_shortcut_handler.dart';
 import '../mention/mention_autocomplete.dart';
 import 'composer_shortcuts.dart';
+import 'composer_switch_fade.dart';
 import 'composer_tools_panel.dart';
 import 'composer_quick_panel.dart';
 import 'composer_tools_anchor.dart';
@@ -148,10 +149,20 @@ class MarkdownEditor extends ConsumerStatefulWidget {
   /// 键盘弹出导致正文区缩小时会跟着上移。
   final Widget? bodyOverlay;
 
+  /// 双模切换进入时恢复的初始滚动进度（0.0~1.0）。
+  final double? initialScrollFraction;
+
+  /// 是否在挂载首帧自动聚焦正文（带键盘切入源码模式时可同帧接管输入连接）。
+  final bool autofocus;
+
+  /// 移动端双模切换期间临时锁定的键盘占位高度，防止工具岛下坠抖动。
+  final double? initialHeldKeyboardHeight;
+
   const MarkdownEditor({
     super.key,
     required this.controller,
     this.focusNode,
+    this.autofocus = false,
     this.hintText = '',
     this.minLines = 5,
     this.expands = false,
@@ -166,6 +177,8 @@ class MarkdownEditor extends ConsumerStatefulWidget {
     this.metaBar,
     this.toolbarBanner,
     this.bodyOverlay,
+    this.initialScrollFraction,
+    this.initialHeldKeyboardHeight,
   });
 
   @override
@@ -189,6 +202,9 @@ class MarkdownEditorState extends ConsumerState<MarkdownEditor> {
   /// 标题位置"纠偏"滚回顶部,与正文 EditableText 自身的 showCaretOnScreen
   /// (showOnScreen 冒泡驱动外层滚动)来回打架 = #337 顶底跳跃。
   final _bodyFieldKey = GlobalKey();
+  final _headerKey = GlobalKey();
+  double? _heldSwitchKeyboardHeight;
+  Timer? _switchKeyboardHoldTimer;
 
   /// 正文撤销历史。显式持有(而非交给 TextField 内部默认实例)才能
   /// 把 undo/redo 暴露给工具栏按钮 —— 移动端无 Ctrl/Cmd+Z。
@@ -300,6 +316,30 @@ class MarkdownEditorState extends ConsumerState<MarkdownEditor> {
     DiscourseCookService().warmUp();
     _previousText = widget.controller.text;
     widget.controller.addListener(_handleTextChange);
+    final heldKeyboard = widget.initialHeldKeyboardHeight;
+    if (!_isDesktop && heldKeyboard != null && heldKeyboard > 0) {
+      _heldSwitchKeyboardHeight = heldKeyboard;
+      _switchKeyboardHoldTimer = Timer(
+        const Duration(milliseconds: 380),
+        _releaseSwitchKeyboardHold,
+      );
+    }
+    final initialFraction = widget.initialScrollFraction;
+    if (initialFraction != null && initialFraction > 0) {
+      WidgetsBinding.instance.addPostFrameCallback((_) {
+        if (!mounted || !_scrollController.hasClients) return;
+        final position = _scrollController.position;
+        if (!position.hasContentDimensions || position.maxScrollExtent <= 0) {
+          return;
+        }
+        final target =
+            (position.maxScrollExtent * initialFraction.clamp(0.0, 1.0))
+                .clamp(0.0, position.maxScrollExtent);
+        if (target > 0) {
+          _scrollController.jumpTo(target);
+        }
+      });
+    }
   }
 
   @override
@@ -346,9 +386,25 @@ class MarkdownEditorState extends ConsumerState<MarkdownEditor> {
     }
   }
 
+  void _releaseSwitchKeyboardHold() {
+    _switchKeyboardHoldTimer?.cancel();
+    _switchKeyboardHoldTimer = null;
+    if (mounted && _heldSwitchKeyboardHeight != null) {
+      setState(() => _heldSwitchKeyboardHeight = null);
+    }
+  }
+
   void _finishKeyboardHandoff() {
-    if (mounted && _returningToKeyboard) {
-      setState(() => _returningToKeyboard = false);
+    final hadHold = _heldSwitchKeyboardHeight != null;
+    if (hadHold) {
+      _switchKeyboardHoldTimer?.cancel();
+      _switchKeyboardHoldTimer = null;
+    }
+    if (mounted && (_returningToKeyboard || hadHold)) {
+      setState(() {
+        _returningToKeyboard = false;
+        _heldSwitchKeyboardHeight = null;
+      });
     }
   }
 
@@ -589,6 +645,7 @@ class MarkdownEditorState extends ConsumerState<MarkdownEditor> {
     _emojiPopover?.dispose();
     _undoController.dispose();
     _panguTimer?.cancel();
+    _switchKeyboardHoldTimer?.cancel();
     widget.controller.removeListener(_handleTextChange);
     _scrollController.dispose();
     if (_ownsFocusNode) {
@@ -989,6 +1046,16 @@ class MarkdownEditorState extends ConsumerState<MarkdownEditor> {
     _focusNode.requestFocus();
   }
 
+  /// 当前滚动进度（0.0~1.0），用于双模切换时延续阅读位置。
+  double? get scrollFraction {
+    if (!_scrollController.hasClients) return null;
+    final position = _scrollController.position;
+    if (!position.hasContentDimensions) return null;
+    final maxExtent = position.maxScrollExtent;
+    if (maxExtent <= 0) return 0.0;
+    return (_scrollController.offset / maxExtent).clamp(0.0, 1.0);
+  }
+
   /// 编辑区滚回顶部(header 含标题输入,校验失败等场景需拉回可见)
   void scrollToTop() {
     if (!_scrollController.hasClients) return;
@@ -1213,6 +1280,7 @@ class MarkdownEditorState extends ConsumerState<MarkdownEditor> {
       key: _bodyFieldKey,
       controller: widget.controller,
       focusNode: _focusNode,
+      autofocus: widget.autofocus,
       undoController: _undoController,
       onTap: () {
         if (!_isDesktop) ComposerChromeScope.maybeOf(context)?.beginInput();
@@ -1353,6 +1421,7 @@ class MarkdownEditorState extends ConsumerState<MarkdownEditor> {
     return ComposerEditorLayout(
       onResumeKeyboard: resumeEditing,
       customPanelVisible: showEmojiPanel,
+      heldKeyboardHeight: _heldSwitchKeyboardHeight,
       extraToolbarHeight: !_isDesktop && widget.toolbarBanner != null
           ? ComposerWorkbench.bannerOccupiedHeight
           : 0,
@@ -1363,55 +1432,67 @@ class MarkdownEditorState extends ConsumerState<MarkdownEditor> {
             Positioned.fill(
               child: ComposerPreviewPane(
                 previewing: _isPreview && widget.onTogglePreview == null,
-                editor: CustomScrollView(
-                  controller: _scrollController,
-                  slivers: [
-                    if (widget.header != null)
-                      SliverToBoxAdapter(child: widget.header),
-                    if (_isDesktop && widget.metaBar != null)
-                      SliverToBoxAdapter(
-                        child: ComposerDesktopMetadata(child: widget.metaBar!),
-                      ),
-                    SliverFillRemaining(
-                      hasScrollBody: false,
-                      child: TapRegion(
-                        groupId: _toolsAnchor,
-                        child: Listener(
-                          behavior: HitTestBehavior.translucent,
-                          onPointerDown: _onBodyPointerDown,
-                          onPointerMove: _onBodyPointerMove,
-                          onPointerCancel: _onBodyPointerCancel,
-                          onPointerUp: _onBodyPointerUp,
-                          child: Padding(
-                            padding: EdgeInsets.only(bottom: bottomInset),
-                            child: Column(
-                              crossAxisAlignment: CrossAxisAlignment.stretch,
-                              children: [
-                                ComposerReadingPadding(
-                                  child: _buildTextEditor(),
-                                ),
-                                // 空白填充区:点击等价"点在正文末尾"。包
-                                // TextFieldTapRegion 防 TextField 的 onTapOutside
-                                // 先收键盘再由我们重新聚焦(闪一下)；外层 TapRegion
-                                // 共享 _toolsAnchor 防止与工具抽屉 onTapOutside 同帧互殴。
-                                Expanded(
-                                  child: TextFieldTapRegion(
-                                    child: MouseRegion(
-                                      cursor: SystemMouseCursors.text,
-                                      child: GestureDetector(
-                                        behavior: HitTestBehavior.opaque,
-                                        onTap: _onBlankAreaTap,
+                editor: ComposerBodyTransitionViewport(
+                  headerKey: widget.header != null ? _headerKey : null,
+                  child: CustomScrollView(
+                    controller: _scrollController,
+                    slivers: [
+                      if (widget.header != null)
+                        SliverToBoxAdapter(
+                          child: KeyedSubtree(
+                            key: _headerKey,
+                            child: widget.header!,
+                          ),
+                        ),
+                      if (_isDesktop && widget.metaBar != null)
+                        SliverToBoxAdapter(
+                          child: ComposerDesktopMetadata(
+                            child: widget.metaBar!,
+                          ),
+                        ),
+                      SliverFillRemaining(
+                        hasScrollBody: false,
+                        child: TapRegion(
+                          groupId: _toolsAnchor,
+                          child: Listener(
+                            behavior: HitTestBehavior.translucent,
+                            onPointerDown: _onBodyPointerDown,
+                            onPointerMove: _onBodyPointerMove,
+                            onPointerCancel: _onBodyPointerCancel,
+                            onPointerUp: _onBodyPointerUp,
+                            child: Padding(
+                              padding: EdgeInsets.only(bottom: bottomInset),
+                              child: Column(
+                                crossAxisAlignment: CrossAxisAlignment.stretch,
+                                children: [
+                                  ComposerBodyTransitionContent(
+                                    child: ComposerReadingPadding(
+                                      child: _buildTextEditor(),
+                                    ),
+                                  ),
+                                  // 空白填充区:点击等价"点在正文末尾"。包
+                                  // TextFieldTapRegion 防 TextField 的 onTapOutside
+                                  // 先收键盘再由我们重新聚焦(闪一下)；外层 TapRegion
+                                  // 共享 _toolsAnchor 防止与工具抽屉 onTapOutside 同帧互殴。
+                                  Expanded(
+                                    child: TextFieldTapRegion(
+                                      child: MouseRegion(
+                                        cursor: SystemMouseCursors.text,
+                                        child: GestureDetector(
+                                          behavior: HitTestBehavior.opaque,
+                                          onTap: _onBlankAreaTap,
+                                        ),
                                       ),
                                     ),
                                   ),
-                                ),
-                              ],
+                                ],
+                              ),
                             ),
                           ),
                         ),
                       ),
-                    ),
-                  ],
+                    ],
+                  ),
                 ),
                 preview: SingleChildScrollView(
                   padding: EdgeInsets.only(bottom: bottomInset),
@@ -1581,8 +1662,14 @@ class MarkdownEditorState extends ConsumerState<MarkdownEditor> {
           switch (panelType) {
             case ChatBottomPanelType.keyboard:
               return ComposerKeyboardSpace(
-                heldHeight: _returningToKeyboard ? _panelHeight : null,
-                onHandoffComplete: _finishKeyboardHandoff,
+                heldHeight: _returningToKeyboard
+                    ? _panelHeight
+                    : _heldSwitchKeyboardHeight,
+                // 仅表情切回键盘走 onHandoffComplete；双模切换锁由定时自动释放，
+                // 防止首帧 actualHeight == heldHeight 误判交接完成而提前解锁。
+                onHandoffComplete: _returningToKeyboard
+                    ? _finishKeyboardHandoff
+                    : null,
               );
             case ChatBottomPanelType.other:
               if (data == EditorPanelType.emoji) {
@@ -1593,7 +1680,9 @@ class MarkdownEditorState extends ConsumerState<MarkdownEditor> {
               }
               return const SizedBox.shrink();
             case ChatBottomPanelType.none:
-              return const ComposerKeyboardSpace();
+              return ComposerKeyboardSpace(
+                heldHeight: _heldSwitchKeyboardHeight,
+              );
           }
         },
       ),

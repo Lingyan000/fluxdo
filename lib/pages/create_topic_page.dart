@@ -148,6 +148,12 @@ class _CreateTopicPageState extends ConsumerState<CreateTopicPage> {
   }
 
   var _richKey = GlobalKey<RichComposerEditorState>();
+  final _switchTransition = ComposerSwitchTransitionController();
+  double? _pendingSwitchScrollFraction;
+  double? _pendingSwitchHeldKeyboardHeight;
+  bool _pendingFocusAfterSwitch = false;
+  bool _pendingTitleFocusAfterSwitch = false;
+  int? _pendingSwitchToken;
 
   final _formKey = GlobalKey<FormState>();
   final _chrome = ComposerChromeController();
@@ -159,9 +165,28 @@ class _CreateTopicPageState extends ConsumerState<CreateTopicPage> {
           : 0);
 
   final _titleController = TextEditingController();
-  final _titleFocusNode = FocusNode();
+  // 标题与正文同样按模式拆分独立 FocusNode：
+  // 若双模编辑器里的标题框共用同一 FocusNode，切换瞬间节点 hasFocus 恒为 true，
+  // 新挂载的 EditableText 不会触发焦点变更回调打开 IME 连接，保活超时后键盘会被收起。
+  final _richTitleFocusNode = FocusNode(
+    debugLabel: 'CreateTopicRichTitleFocus',
+  );
+  final _sourceTitleFocusNode = FocusNode(
+    debugLabel: 'CreateTopicSourceTitleFocus',
+  );
+  FocusNode get _titleFocusNode =>
+      (ref.read(preferencesProvider).useRichComposer && !_richFallback)
+      ? _richTitleFocusNode
+      : _sourceTitleFocusNode;
   final _contentController = TextEditingController();
-  final _contentFocusNode = FocusNode();
+  // 双模编辑器各自持有独立 FocusNode，切模式时由新节点同帧直接接管焦点，
+  // 无需提前 unfocus() 触发系统 TextInput.hide 导致移动端软键盘下坠抽搐。
+  final _richFocusNode = FocusNode(debugLabel: 'CreateTopicRichFocus');
+  final _sourceFocusNode = FocusNode(debugLabel: 'CreateTopicSourceFocus');
+  FocusNode get _contentFocusNode =>
+      (ref.read(preferencesProvider).useRichComposer && !_richFallback)
+      ? _richFocusNode
+      : _sourceFocusNode;
   var _editorKey = GlobalKey<MarkdownEditorState>();
   late final ShortcutSurfaceBinding _shortcutSurfaceBinding =
       ShortcutSurfaceBinding(
@@ -725,6 +750,7 @@ class _CreateTopicPageState extends ConsumerState<CreateTopicPage> {
     _draftCategorySubscription?.close();
     _filterCategorySubscription?.close();
     _draftLifecycle?.dispose();
+    _switchTransition.dispose();
     _chrome.dispose();
     _shortcutSurfaceBinding.disposeDeferred();
     _featuredLinkDebounce?.cancel();
@@ -751,9 +777,11 @@ class _CreateTopicPageState extends ConsumerState<CreateTopicPage> {
 
     _contentController.removeListener(_updateContentLength);
     _titleController.dispose();
-    _titleFocusNode.dispose();
+    _richTitleFocusNode.dispose();
+    _sourceTitleFocusNode.dispose();
     _contentController.dispose();
-    _contentFocusNode.dispose();
+    _richFocusNode.dispose();
+    _sourceFocusNode.dispose();
     super.dispose();
   }
 
@@ -1113,24 +1141,76 @@ class _CreateTopicPageState extends ConsumerState<CreateTopicPage> {
         (ref.read(preferencesProvider).useRichComposer && !_richFallback)
         ? ComposerViewMode.rich
         : ComposerViewMode.source;
-    if (next != currentEditorMode && _hasPendingUploads) {
+    final switchingEditor = next != currentEditorMode;
+    if (switchingEditor && _hasPendingUploads) {
       ToastService.showInfo(context.l10n.editorUploads_pendingSwitchMode);
       return;
     }
-    final hadFocus = _contentFocusNode.hasFocus;
+    final hadFocus = _richFocusNode.hasFocus || _sourceFocusNode.hasFocus;
+    final hadTitleFocus =
+        _richTitleFocusNode.hasFocus || _sourceTitleFocusNode.hasFocus;
     if (!_flushRichContent()) return;
     _editorKey.currentState?.closeEmojiPanel();
     _richKey.currentState?.closeEmojiPanel();
-    _contentFocusNode.unfocus();
+    final waitingRich = switchingEditor && next == ComposerViewMode.rich;
+    if (switchingEditor) {
+      _pendingSwitchScrollFraction = currentEditorMode == ComposerViewMode.rich
+          ? _richKey.currentState?.scrollFraction
+          : _editorKey.currentState?.scrollFraction;
+      final currentKeyboard = MediaQuery.viewInsetsOf(context).bottom;
+      final keepKeyboardAlive =
+          !PlatformUtils.isDesktop &&
+          (hadFocus || hadTitleFocus) &&
+          currentKeyboard > 0;
+      _pendingSwitchHeldKeyboardHeight = keepKeyboardAlive
+          ? currentKeyboard
+          : null;
+      _pendingFocusAfterSwitch = hadFocus;
+      _pendingTitleFocusAfterSwitch = hadTitleFocus;
+      if (!_showPreview) {
+        _pendingSwitchToken = _switchTransition.captureBeforeSwitch(
+          waitForReady: waitingRich,
+          keepKeyboardAlive: keepKeyboardAlive,
+        );
+      } else {
+        _pendingSwitchToken = null;
+        _switchTransition.cancelPending();
+      }
+    }
     setState(() {
       _showPreview = false;
       _pendingRichSwitch = next == ComposerViewMode.rich;
       _richFallback = next == ComposerViewMode.source;
     });
-    if (hadFocus) {
+    if ((hadFocus || hadTitleFocus) && !waitingRich) {
       WidgetsBinding.instance.addPostFrameCallback((_) {
-        if (mounted) _contentFocusNode.requestFocus();
+        if (!mounted) return;
+        final restoreBody = _pendingFocusAfterSwitch;
+        final restoreTitle = _pendingTitleFocusAfterSwitch;
+        _pendingFocusAfterSwitch = false;
+        _pendingTitleFocusAfterSwitch = false;
+        if (restoreTitle && !_sourceTitleFocusNode.hasFocus) {
+          _sourceTitleFocusNode.requestFocus();
+        } else if (restoreBody && !_sourceFocusNode.hasFocus) {
+          _sourceFocusNode.requestFocus();
+        }
       });
+    }
+  }
+
+  void _handleRichEditorReady() {
+    final token = _pendingSwitchToken;
+    _pendingSwitchToken = null;
+    _switchTransition.markReady(token);
+    final restoreBody = _pendingFocusAfterSwitch;
+    final restoreTitle = _pendingTitleFocusAfterSwitch;
+    _pendingFocusAfterSwitch = false;
+    _pendingTitleFocusAfterSwitch = false;
+    if (!mounted) return;
+    if (restoreTitle && !_richTitleFocusNode.hasFocus) {
+      _richTitleFocusNode.requestFocus();
+    } else if (restoreBody && !_richFocusNode.hasFocus) {
+      _richFocusNode.requestFocus();
     }
   }
 
@@ -1139,6 +1219,8 @@ class _CreateTopicPageState extends ConsumerState<CreateTopicPage> {
   void _togglePreview() {
     final leaving = _showPreview;
     if (!leaving) {
+      _switchTransition.cancelPending();
+      _pendingSwitchToken = null;
       _previewHadFocus = _contentFocusNode.hasFocus;
       if (!_flushRichContent()) return;
       _editorKey.currentState?.closeEmojiPanel();
@@ -1597,7 +1679,11 @@ class _CreateTopicPageState extends ConsumerState<CreateTopicPage> {
   /// 滚动头部:顶部透明 AppBar 避让 + 标题输入。写作流只留标题+正文
   /// 分类/标签在顶栏或底部浮岛常驻；标题与正文同滚,
   /// 写正文时自然滚出屏,想改标题滚回顶部即可。
-  Widget _buildComposerHeader(ThemeData theme, int minTitleLength) {
+  Widget _buildComposerHeader(
+    ThemeData theme,
+    int minTitleLength, {
+    required FocusNode titleFocusNode,
+  }) {
     // extendBodyBehindAppBar 后滚动内容从屏顶开始,首屏让出顶栏;渐隐
     // 遮罩只在内容滚到栏下时出现,不用再让出尾巴
     final topInset = _topChromeInset;
@@ -1612,7 +1698,8 @@ class _CreateTopicPageState extends ConsumerState<CreateTopicPage> {
             children: [
               TextFormField(
                 controller: _titleController,
-                focusNode: _titleFocusNode,
+                focusNode: titleFocusNode,
+                autofocus: _pendingTitleFocusAfterSwitch,
                 decoration: InputDecoration(
                   hintMaxLines: 1,
                   // 对齐官方 `titlePlaceholder`：允许精选链接时提示可以粘链接
@@ -1946,6 +2033,7 @@ class _CreateTopicPageState extends ConsumerState<CreateTopicPage> {
                           editor: Form(
                             key: _formKey,
                             child: ComposerSwitchFade(
+                              controller: _switchTransition,
                               child:
                                   (ref
                                           .watch(preferencesProvider)
@@ -1953,15 +2041,24 @@ class _CreateTopicPageState extends ConsumerState<CreateTopicPage> {
                                       !_richFallback)
                                   ? RichComposerEditor(
                                       key: _richKey,
-                                      // 手机进入页面时不自动跳到文末，避免
-                                      // 键盘弹起与正文定位同时改变可视区域。
-                                      autofocus: desktop,
+                                      // 手机初次进入页面时不自动跳到文末，带键盘切模式时同帧无缝接管焦点；
+                                      // 若原先光标在标题框中，不得抢走标题焦点。
+                                      autofocus:
+                                          (desktop &&
+                                              !_pendingTitleFocusAfterSwitch) ||
+                                          _pendingFocusAfterSwitch,
+                                      initialScrollFraction:
+                                          _pendingSwitchScrollFraction,
+                                      initialHeldKeyboardHeight:
+                                          _pendingSwitchHeldKeyboardHeight,
+                                      onReady: _handleRichEditorReady,
                                       onSwitchToSource: () => _setViewMode(
                                         ComposerViewMode.source,
                                       ),
                                       header: _buildComposerHeader(
                                         theme,
                                         minTitleLength,
+                                        titleFocusNode: _richTitleFocusNode,
                                       ),
                                       metaBar: desktop
                                           ? null
@@ -1983,7 +2080,7 @@ class _CreateTopicPageState extends ConsumerState<CreateTopicPage> {
                                         desktop: desktop,
                                       ),
                                       controller: _contentController,
-                                      focusNode: _contentFocusNode,
+                                      focusNode: _richFocusNode,
                                       hintText:
                                           context.l10n.createTopic_contentHint,
                                       emojiPanelHeight: 350,
@@ -1999,9 +2096,31 @@ class _CreateTopicPageState extends ConsumerState<CreateTopicPage> {
                                           ),
                                       onFallbackToPlain: () {
                                         if (!mounted) return;
+                                        final token = _pendingSwitchToken;
+                                        _pendingSwitchToken = null;
+                                        _switchTransition.markReady(token);
+                                        final restoreFocus =
+                                            _pendingFocusAfterSwitch;
+                                        final restoreTitle =
+                                            _pendingTitleFocusAfterSwitch;
+                                        _pendingFocusAfterSwitch = false;
+                                        _pendingTitleFocusAfterSwitch = false;
                                         final notify = _pendingRichSwitch;
                                         _pendingRichSwitch = false;
                                         setState(() => _richFallback = true);
+                                        if (restoreTitle || restoreFocus) {
+                                          WidgetsBinding.instance
+                                              .addPostFrameCallback((_) {
+                                                if (!mounted) return;
+                                                if (restoreTitle) {
+                                                  _sourceTitleFocusNode
+                                                      .requestFocus();
+                                                } else {
+                                                  _sourceFocusNode
+                                                      .requestFocus();
+                                                }
+                                              });
+                                        }
                                         if (notify) {
                                           ToastService.showInfo(
                                             S.current.composer_richSwitchFailed,
@@ -2013,6 +2132,13 @@ class _CreateTopicPageState extends ConsumerState<CreateTopicPage> {
                                     )
                                   : MarkdownEditor(
                                       key: _editorKey,
+                                      autofocus:
+                                          _pendingFocusAfterSwitch &&
+                                          !_pendingTitleFocusAfterSwitch,
+                                      initialScrollFraction:
+                                          _pendingSwitchScrollFraction,
+                                      initialHeldKeyboardHeight:
+                                          _pendingSwitchHeldKeyboardHeight,
                                       onSwitchToRich:
                                           ref
                                               .watch(preferencesProvider)
@@ -2024,6 +2150,7 @@ class _CreateTopicPageState extends ConsumerState<CreateTopicPage> {
                                       header: _buildComposerHeader(
                                         theme,
                                         minTitleLength,
+                                        titleFocusNode: _sourceTitleFocusNode,
                                       ),
                                       metaBar: desktop
                                           ? null
@@ -2045,7 +2172,7 @@ class _CreateTopicPageState extends ConsumerState<CreateTopicPage> {
                                         desktop: desktop,
                                       ),
                                       controller: _contentController,
-                                      focusNode: _contentFocusNode,
+                                      focusNode: _sourceFocusNode,
                                       hintText:
                                           context.l10n.createTopic_contentHint,
                                       expands: true,

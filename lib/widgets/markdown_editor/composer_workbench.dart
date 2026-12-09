@@ -1,5 +1,7 @@
 import 'dart:math' as math;
+import 'dart:ui' as ui;
 
+import 'package:flutter/physics.dart';
 import 'package:material_ui/material_ui.dart';
 
 import '../../utils/platform_utils.dart';
@@ -15,6 +17,7 @@ import 'package:flutter/services.dart';
 
 import 'composer_tool_style.dart';
 import 'composer_desktop_layout.dart';
+import 'composer_switch_fade.dart';
 
 /// 同一个工具岛：展开只增加内部工具区高度，保留原有外壳与底栏。
 class ComposerWorkbench extends StatefulWidget {
@@ -542,7 +545,7 @@ class _ComposerWorkbenchState extends State<ComposerWorkbench>
                 SizedBox(
                   key: const ValueKey('composer-format-row'),
                   height: formatRow,
-                  child: widget.tools,
+                  child: ComposerToolbarToolsTransition(child: widget.tools),
                 ),
             ],
           );
@@ -850,6 +853,7 @@ class ComposerEditorLayout extends StatefulWidget {
     this.onResumeKeyboard,
     this.customPanelVisible = false,
     this.extraToolbarHeight = 0,
+    this.heldKeyboardHeight,
   });
   final Widget Function(
     BuildContext context,
@@ -864,6 +868,9 @@ class ComposerEditorLayout extends StatefulWidget {
 
   /// 工具岛顶部一体化横幅额外占用的高度，用于联动抬升正文底部留白与覆盖层。
   final double extraToolbarHeight;
+
+  /// 双模切换期间临时锁定的软键盘高度，用于防止工具岛贴底样式和高度短暂回弹闪跳。
+  final double? heldKeyboardHeight;
 
   @override
   State<ComposerEditorLayout> createState() => _ComposerEditorLayoutState();
@@ -1004,8 +1011,12 @@ class _ComposerEditorLayoutState extends State<ComposerEditorLayout>
             builder: (context, _) {
               // 键盘弹起、表情面板或工具接替键盘期间统一为全宽贴底抽屉；
               // 键盘退去后将底部安全区吸收进抽屉玻璃内部，贴满屏底消除空白条与悬空直角。
+              final effectiveKeyboardInset = math.max(
+                _keyboardInset,
+                widget.heldKeyboardHeight ?? 0.0,
+              );
               final docked =
-                  _keyboardInset > _safeBottom ||
+                  effectiveKeyboardInset > _safeBottom ||
                   widget.customPanelVisible ||
                   _toolsInput.active;
               final double? spaceHeight;
@@ -1015,7 +1026,7 @@ class _ComposerEditorLayoutState extends State<ComposerEditorLayout>
                     ? _keyboard.visibleHeight
                     : (_toolsInput.visibleHeight > _safeBottom
                           ? _toolsInput.visibleHeight
-                          : _keyboardInset);
+                          : effectiveKeyboardInset);
                 spaceHeight = liveHeight;
                 sheetSafeBottom = math.max(0.0, _safeBottom - liveHeight);
               } else {
@@ -1035,7 +1046,7 @@ class _ComposerEditorLayoutState extends State<ComposerEditorLayout>
                 builder: (context, animatedExtraHeight, _) =>
                     ComposerChromeActivity(
                       active:
-                          _keyboardInset > 0 ||
+                          effectiveKeyboardInset > 0 ||
                           widget.customPanelVisible ||
                           _toolsInput.active,
                       child: Column(
@@ -1172,7 +1183,9 @@ class ComposerKeyboardSpace extends StatelessWidget {
       color: Theme.of(context).colorScheme.surface,
       child: SizedBox(
         width: double.infinity,
-        height: heldHeight ?? actualHeight,
+        height: heldHeight != null
+            ? math.max(heldHeight!, actualHeight)
+            : actualHeight,
       ),
     );
   }
@@ -1199,33 +1212,210 @@ class ComposerDesktopMetadata extends StatelessWidget {
 }
 
 /// 预览覆盖当前编辑器，保留其输入状态、选区和撤销历史；预览态保持纯粹查看，不挂编辑底栏。
-class ComposerPreviewPane extends StatelessWidget {
+///
+/// 进入/退出预览由临界阻尼弹簧驱动光学失焦→对焦模糊过渡，并尊重系统“减弱动态效果”设置；
+/// 静止时关闭 [ImageFiltered]（零离屏开销），退出动画结束后自动卸载预览子树。
+class ComposerPreviewPane extends StatefulWidget {
   const ComposerPreviewPane({
     super.key,
     required this.previewing,
     required this.editor,
     required this.preview,
+    this.duration = const Duration(milliseconds: 360),
+    this.maxBlurSigma = 7.0,
+    this.enterInitialScale = 0.985,
   });
+
   final bool previewing;
   final Widget editor;
   final Widget preview;
+  final Duration duration;
+  final double maxBlurSigma;
+  final double enterInitialScale;
 
   @override
-  Widget build(BuildContext context) => SafeArea(
-    top: false,
-    bottom: false,
-    child: Stack(
-      fit: StackFit.expand,
-      children: [
-        Offstage(
-          offstage: previewing,
-          child: TickerMode(
-            enabled: !previewing,
-            child: ExcludeFocus(excluding: previewing, child: editor),
-          ),
-        ),
-        if (previewing) preview,
-      ],
-    ),
+  State<ComposerPreviewPane> createState() => _ComposerPreviewPaneState();
+}
+
+class _ComposerPreviewPaneState extends State<ComposerPreviewPane>
+    with SingleTickerProviderStateMixin {
+  static const double _kBlurDisableThreshold = 0.25;
+  static const Tolerance _kTolerance = Tolerance(
+    distance: 0.001,
+    velocity: 0.001,
   );
+
+  late final AnimationController _anim = AnimationController.unbounded(
+    vsync: this,
+    value: widget.previewing ? 1.0 : 0.0,
+  )..addStatusListener(_onStatusChanged);
+
+  bool _keepPreviewMounted = false;
+
+  @override
+  void initState() {
+    super.initState();
+    _keepPreviewMounted = widget.previewing;
+  }
+
+  SpringDescription get _spring {
+    final response = (widget.duration.inMicroseconds / 1000000.0).clamp(
+      0.12,
+      1.0,
+    );
+    final omega = 2 * math.pi / response;
+    return SpringDescription.withDampingRatio(
+      mass: 1.0,
+      stiffness: omega * omega,
+      ratio: 1.0,
+    );
+  }
+
+  @override
+  void didUpdateWidget(covariant ComposerPreviewPane oldWidget) {
+    super.didUpdateWidget(oldWidget);
+    if (oldWidget.previewing == widget.previewing) return;
+
+    final disableAnimations =
+        widget.duration == Duration.zero ||
+        (mounted && MediaQuery.disableAnimationsOf(context));
+    final target = widget.previewing ? 1.0 : 0.0;
+    if (widget.previewing) {
+      _keepPreviewMounted = true;
+    }
+    if (disableAnimations) {
+      _anim.stop();
+      _anim.value = target;
+      if (!widget.previewing) {
+        _keepPreviewMounted = false;
+      }
+      return;
+    }
+    final velocity = _anim.velocity;
+    _anim.animateWith(
+      SpringSimulation(
+        _spring,
+        _anim.value.clamp(0.0, 1.0),
+        target,
+        velocity,
+        tolerance: _kTolerance,
+      ),
+    );
+  }
+
+  void _onStatusChanged(AnimationStatus status) {
+    if (status == AnimationStatus.completed ||
+        status == AnimationStatus.dismissed) {
+      if (!widget.previewing && _anim.value <= 0.005) {
+        _anim.value = 0.0;
+        if (_keepPreviewMounted) {
+          setState(() => _keepPreviewMounted = false);
+        }
+      } else if (widget.previewing && _anim.value >= 0.995) {
+        _anim.value = 1.0;
+        setState(() {});
+      }
+    }
+  }
+
+  @override
+  void dispose() {
+    _anim.dispose();
+    super.dispose();
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final reduceMotion = MediaQuery.disableAnimationsOf(context);
+    final editorOffstage = widget.previewing && _anim.value >= 0.999;
+    final showPreview = widget.previewing || _keepPreviewMounted;
+    return SafeArea(
+      top: false,
+      bottom: false,
+      child: ClipRect(
+        child: Stack(
+          fit: StackFit.expand,
+          children: [
+            Offstage(
+              offstage: editorOffstage,
+              child: TickerMode(
+                enabled: !widget.previewing,
+                child: ExcludeFocus(
+                  excluding: widget.previewing,
+                  child: IgnorePointer(
+                    ignoring: widget.previewing,
+                    child: AnimatedBuilder(
+                      animation: _anim,
+                      builder: (context, child) {
+                        final p = _anim.value.clamp(0.0, 1.0);
+                        final settling = !reduceMotion && p > 0.001 && p < 0.999;
+                        final opacity = (1.0 - Curves.easeIn.transform(p)).clamp(
+                          0.0,
+                          1.0,
+                        );
+                        final sigma = settling ? widget.maxBlurSigma * p : 0.0;
+                        final scale = settling
+                            ? widget.enterInitialScale +
+                                  (1.0 - widget.enterInitialScale) * (1.0 - p)
+                            : 1.0;
+                        return Transform.scale(
+                          scale: scale,
+                          filterQuality: settling ? FilterQuality.medium : null,
+                          child: ImageFiltered(
+                            enabled: sigma > _kBlurDisableThreshold,
+                            imageFilter: ui.ImageFilter.blur(
+                              sigmaX: sigma,
+                              sigmaY: sigma,
+                              tileMode: ui.TileMode.clamp,
+                            ),
+                            child: Opacity(opacity: opacity, child: child),
+                          ),
+                        );
+                      },
+                      child: widget.editor,
+                    ),
+                  ),
+                ),
+              ),
+            ),
+            if (showPreview)
+              IgnorePointer(
+                ignoring: !widget.previewing,
+                child: AnimatedBuilder(
+                  animation: _anim,
+                  builder: (context, child) {
+                    final p = _anim.value.clamp(0.0, 1.0);
+                    final settling = !reduceMotion && p > 0.001 && p < 0.999;
+                    final opacity = Curves.easeOut
+                        .transform((p / 0.55).clamp(0.0, 1.0))
+                        .clamp(0.0, 1.0);
+                    final sigma = settling
+                        ? widget.maxBlurSigma * (1.0 - p)
+                        : 0.0;
+                    final scale = settling
+                        ? widget.enterInitialScale +
+                              (1.0 - widget.enterInitialScale) * p
+                        : 1.0;
+                    return Transform.scale(
+                      scale: scale,
+                      filterQuality: settling ? FilterQuality.medium : null,
+                      child: ImageFiltered(
+                        enabled: sigma > _kBlurDisableThreshold,
+                        imageFilter: ui.ImageFilter.blur(
+                          sigmaX: sigma,
+                          sigmaY: sigma,
+                          tileMode: ui.TileMode.clamp,
+                        ),
+                        child: Opacity(opacity: opacity, child: child),
+                      ),
+                    );
+                  },
+                  child: widget.preview,
+                ),
+              ),
+          ],
+        ),
+      ),
+    );
+  }
 }

@@ -83,6 +83,7 @@ import '../composer_object_toolbar.dart';
 import '../composer_panel_height.dart';
 import '../composer_quick_panel.dart';
 import '../composer_shortcuts.dart' show composerShortcutHint;
+import '../composer_switch_fade.dart';
 import '../composer_table_panel.dart';
 import '../composer_tool_style.dart';
 import '../composer_tools_anchor.dart';
@@ -269,6 +270,9 @@ class RichComposerEditor extends StatefulWidget {
     this.hashtagDataSource,
     this.onFallbackToPlain,
     this.onSwitchToSource,
+    this.initialScrollFraction,
+    this.initialHeldKeyboardHeight,
+    this.onReady,
     this.semanticCodec,
     this.oneboxController,
     this.categoryId,
@@ -328,6 +332,15 @@ class RichComposerEditor extends StatefulWidget {
   /// (controller.text 即最新 markdown),宿主直接换 MarkdownEditor
   /// 即可,内容无缝衔接。null 时不显示切换按钮。
   final VoidCallback? onSwitchToSource;
+
+  /// 双模切换进入时恢复的初始滚动进度（0.0~1.0）。
+  final double? initialScrollFraction;
+
+  /// 移动端双模切换期间临时锁定的键盘占位高度，防止工具岛下坠抖动。
+  final double? initialHeldKeyboardHeight;
+
+  /// 正文文档就绪且完成首帧排版后的回调（用于切换快照揭幕与安全回焦）。
+  final VoidCallback? onReady;
 
   @override
   State<RichComposerEditor> createState() => RichComposerEditorState();
@@ -559,6 +572,7 @@ class RichComposerEditorState extends State<RichComposerEditor> {
   }
   bool _importing = true;
   bool _needsInitialEmptyPrefsSync = false;
+  bool _didNotifyReady = false;
   int _sessionEpoch = 0;
   bool _exportFailed = false;
   bool _disposing = false;
@@ -783,6 +797,9 @@ class RichComposerEditorState extends State<RichComposerEditor> {
   /// 编辑区滚动(header + 正文同一容器);宿主经 [scrollToTop] 把
   /// 滚出屏的头部(标题校验失败等场景)拉回可见。
   final ScrollController _scrollController = ScrollController();
+  final _headerKey = GlobalKey();
+  double? _heldSwitchKeyboardHeight;
+  Timer? _switchKeyboardHoldTimer;
 
   /// 键盘/表情面板容器(MarkdownEditor 同款:键盘态占位、表情态等高
   /// 面板、无键盘时底部安全区 —— 切换零跳变)。
@@ -1030,6 +1047,14 @@ class RichComposerEditorState extends State<RichComposerEditor> {
         ..addListener(_onEmojiPopoverChanged);
     }
     if (kDebugMode) EditorImeClient.debugLogging = true;
+    final heldKeyboard = widget.initialHeldKeyboardHeight;
+    if (!_isDesktop && heldKeyboard != null && heldKeyboard > 0) {
+      _heldSwitchKeyboardHeight = heldKeyboard;
+      _switchKeyboardHoldTimer = Timer(
+        const Duration(milliseconds: 380),
+        _releaseSwitchKeyboardHold,
+      );
+    }
     if (widget.semanticCodec == null &&
         _rawMirror.initialValue.text.trim().isEmpty) {
       _initEmptyDocumentSync();
@@ -1052,6 +1077,31 @@ class RichComposerEditorState extends State<RichComposerEditor> {
     _session = session;
     _importing = false;
     _needsInitialEmptyPrefsSync = true;
+    _scheduleContentReady();
+  }
+
+  /// 首帧正文挂载完成后先恢复滚动位置，再通知宿主揭开切换快照并安全回焦。
+  void _scheduleContentReady() {
+    if (_didNotifyReady) return;
+    _didNotifyReady = true;
+    WidgetsBinding.instance.addPostFrameCallback((_) {
+      if (!mounted || _disposing || _documentReplaced) return;
+      final initialFraction = widget.initialScrollFraction;
+      if (initialFraction != null &&
+          initialFraction > 0 &&
+          _scrollController.hasClients) {
+        final position = _scrollController.position;
+        if (position.hasContentDimensions && position.maxScrollExtent > 0) {
+          final target =
+              (position.maxScrollExtent * initialFraction.clamp(0.0, 1.0))
+                  .clamp(0.0, position.maxScrollExtent);
+          if (target > 0) {
+            _scrollController.jumpTo(target);
+          }
+        }
+      }
+      widget.onReady?.call();
+    });
   }
 
   /// 弹层开合同步 _showEmojiPanel(驱动工具栏表情按钮高亮)
@@ -1102,6 +1152,7 @@ class RichComposerEditorState extends State<RichComposerEditor> {
         _session = session;
         _importing = false;
       });
+      _scheduleContentReady();
       pendingSession = null;
       _recoveryScope ??= _currentRecoveryScope();
       await _readRecoveries();
@@ -1149,9 +1200,25 @@ class RichComposerEditorState extends State<RichComposerEditor> {
     }
   }
 
+  void _releaseSwitchKeyboardHold() {
+    _switchKeyboardHoldTimer?.cancel();
+    _switchKeyboardHoldTimer = null;
+    if (mounted && _heldSwitchKeyboardHeight != null) {
+      setState(() => _heldSwitchKeyboardHeight = null);
+    }
+  }
+
   void _finishKeyboardHandoff() {
-    if (mounted && _returningToKeyboard) {
-      setState(() => _returningToKeyboard = false);
+    final hadHold = _heldSwitchKeyboardHeight != null;
+    if (hadHold) {
+      _switchKeyboardHoldTimer?.cancel();
+      _switchKeyboardHoldTimer = null;
+    }
+    if (mounted && (_returningToKeyboard || hadHold)) {
+      setState(() {
+        _returningToKeyboard = false;
+        _heldSwitchKeyboardHeight = null;
+      });
     }
   }
 
@@ -1183,6 +1250,7 @@ class RichComposerEditorState extends State<RichComposerEditor> {
     _emojiPopover?.dispose();
     _serializeDebounce?.cancel();
     _serializeDeadline?.cancel();
+    _switchKeyboardHoldTimer?.cancel();
     _dismissAllFloatingOverlays();
     _autocomplete.dispose();
     _objectSelection.dispose();
@@ -1460,6 +1528,16 @@ class RichComposerEditorState extends State<RichComposerEditor> {
       selectionBookmark.dispose();
       if (mounted) setState(() => _toolsOpen = false);
     }
+  }
+
+  /// 当前滚动进度（0.0~1.0），用于双模切换时延续阅读位置。
+  double? get scrollFraction {
+    if (!_scrollController.hasClients) return null;
+    final position = _scrollController.position;
+    if (!position.hasContentDimensions) return null;
+    final maxExtent = position.maxScrollExtent;
+    if (maxExtent <= 0) return 0.0;
+    return (_scrollController.offset / maxExtent).clamp(0.0, 1.0);
   }
 
   /// 编辑区滚回顶部(header 含标题输入,校验失败等场景需拉回可见)
@@ -4303,10 +4381,73 @@ class RichComposerEditorState extends State<RichComposerEditor> {
   // build
   // -----------------------------------------------------------------
 
+  /// 双模切换异步导入等待期间的保活外壳：维持标题、字数、工具岛圆角外壳与键盘高度，
+  /// 仅在正文视口内由 [ComposerBodyTransitionViewport] 覆盖旧正文快照，杜绝闪白与键盘下坠。
+  Widget _buildImportingShell(BuildContext context) => ComposerEditorLayout(
+    customPanelVisible: false,
+    heldKeyboardHeight: _heldSwitchKeyboardHeight,
+    extraToolbarHeight: !_isDesktop && widget.toolbarBanner != null
+        ? ComposerWorkbench.bannerOccupiedHeight
+        : 0,
+    bodyBuilder: (context, bottomInset, viewportHeight) => Stack(
+      children: [
+        Positioned.fill(
+          child: ComposerBodyTransitionViewport(
+            headerKey: widget.header != null ? _headerKey : null,
+            child: CustomScrollView(
+              controller: _scrollController,
+              slivers: [
+                if (widget.header != null)
+                  SliverToBoxAdapter(
+                    child: KeyedSubtree(key: _headerKey, child: widget.header!),
+                  ),
+                if (_isDesktop && widget.metaBar != null)
+                  SliverToBoxAdapter(
+                    child: ComposerDesktopMetadata(child: widget.metaBar!),
+                  ),
+                SliverFillRemaining(
+                  hasScrollBody: false,
+                  child: SizedBox(height: bottomInset),
+                ),
+              ],
+            ),
+          ),
+        ),
+        if (widget.bodyOverlay != null)
+          Positioned(
+            left: 0,
+            right: 0,
+            bottom: bottomInset + 8,
+            child: ComposerReadingPadding(
+              child: Align(
+                alignment: Alignment.centerRight,
+                child: widget.bodyOverlay!,
+              ),
+            ),
+          ),
+      ],
+    ),
+    toolbar: _isDesktop
+        ? const SizedBox.shrink()
+        : ComposerWorkbench(
+            topBanner: widget.toolbarBanner,
+            metadata: widget.metaBar,
+            controls: [
+              if (widget.onSwitchToSource != null)
+                ComposerModeButton(rich: true, onPressed: null),
+            ],
+            tools: const SizedBox.shrink(),
+          ),
+    panel: ComposerKeyboardSpace(heldHeight: _heldSwitchKeyboardHeight),
+  );
+
   @override
   Widget build(BuildContext context) {
     final editor = _editor;
     if (_importing || editor == null) {
+      if (isComposerSwitchWaitingForReady(context)) {
+        return _buildImportingShell(context);
+      }
       return const Center(
         child: Padding(
           padding: EdgeInsets.all(24),
@@ -4320,6 +4461,7 @@ class RichComposerEditorState extends State<RichComposerEditor> {
     return ComposerEditorLayout(
       onResumeKeyboard: resumeEditing,
       customPanelVisible: _showEmojiPanel,
+      heldKeyboardHeight: _heldSwitchKeyboardHeight,
       extraToolbarHeight: !_isDesktop && widget.toolbarBanner != null
           ? ComposerWorkbench.bannerOccupiedHeight
           : 0,
@@ -4349,73 +4491,81 @@ class RichComposerEditorState extends State<RichComposerEditor> {
                               _dismissSelectionFormatBar();
                             }
                           : null,
-                      child: CustomScrollView(
-                        controller: _scrollController,
-                        slivers: [
-                          SliverToBoxAdapter(child: _recoveryBanner()),
-                          if (widget.header != null)
-                            SliverToBoxAdapter(child: widget.header),
-                          if (_isDesktop && widget.metaBar != null)
+                      child: ComposerBodyTransitionViewport(
+                        headerKey: widget.header != null ? _headerKey : null,
+                        child: CustomScrollView(
+                          controller: _scrollController,
+                          slivers: [
+                            SliverToBoxAdapter(child: _recoveryBanner()),
+                            if (widget.header != null)
+                              SliverToBoxAdapter(
+                                child: KeyedSubtree(
+                                  key: _headerKey,
+                                  child: widget.header!,
+                                ),
+                              ),
+                            if (_isDesktop && widget.metaBar != null)
+                              SliverToBoxAdapter(
+                                child: ComposerDesktopMetadata(
+                                  child: widget.metaBar!,
+                                ),
+                              ),
                             SliverToBoxAdapter(
-                              child: ComposerDesktopMetadata(
-                                child: widget.metaBar!,
+                              // 撤销可能暂时移走占位；只兜底展示没有正文卡片的任务。
+                              // 放在头部之后，出现时也不能把标题推离顶部安全区域。
+                              child: ListenableBuilder(
+                                listenable: editor,
+                                builder: (context, _) => UploadTaskPanel(
+                                  controller: _mediaUploads.uploads,
+                                  taskFilter: _mediaUploads.needsUploadPanel,
+                                ),
                               ),
                             ),
-                          SliverToBoxAdapter(
-                            // 撤销可能暂时移走占位；只兜底展示没有正文卡片的任务。
-                            // 放在头部之后，出现时也不能把标题推离顶部安全区域。
-                            child: ListenableBuilder(
-                              listenable: editor,
-                              builder: (context, _) => UploadTaskPanel(
-                                controller: _mediaUploads.uploads,
-                                taskFilter: _mediaUploads.needsUploadPanel,
-                              ),
-                            ),
-                          ),
-                          SliverLayoutBuilder(
-                            builder: (context, sliver) => SliverToBoxAdapter(
-                              // Listener:表情面板开着时点编辑区任意处 → 切回键盘态
-                              // (原始 down,不进手势竞技场不干扰编辑器 tap)。
-                              // 只包编辑器区不包 header:点标题不走该路径。
-                              // Focus(_editorAreaFocus):编辑区**祖先**焦点 ——
-                              // ChatBottomPanelContainer 的 inputFocusNode 挂它,
-                              // 表格 cell/alt 输入等子输入框聚焦时祖先仍 hasFocus,
-                              // 容器不误判"离开输入区"收键盘(表格 cell 键盘被
-                              // 秒收的根因)。
-                              // TapRegion(groupId: _toolsAnchor): 与工具抽屉共享点击域，
-                              // 避免抽屉展开时点正文与外层 onTapOutside 同帧互殴（P1-25）。
-                              // Listener: 按 touchSlop 区分滑动 dismiss 与轻点 collapse。
-                              child: TapRegion(
-                                groupId: _toolsAnchor,
-                                child: Listener(
-                                  behavior: HitTestBehavior.translucent,
-                                  onPointerDown: _onEditorAreaPointerDown,
-                                  onPointerMove: _onEditorAreaPointerMove,
-                                  onPointerUp: _onEditorAreaPointerUp,
-                                  onPointerCancel: _onEditorAreaPointerCancel,
-                                  child: LocalEscapeGuard(
-                                  canHandle: () => _hasLocalEscapeTarget,
-                                  child: Focus(
-                                    focusNode: _editorAreaFocus,
-                                    canRequestFocus: false,
-                                    skipTraversal: true,
-                                    child: Stack(
-                                      children: [
-                                        ConstrainedBox(
-                                          constraints: BoxConstraints(
-                                            minHeight: max(
-                                              0,
-                                              sliver.viewportMainAxisExtent -
-                                                  sliver.precedingScrollExtent -
-                                                  bottomInset,
-                                            ),
-                                          ),
-                                          child: ComposerReadingPadding(
-                                            vertical:
-                                                const EdgeInsets.symmetric(
-                                                  vertical: 12,
+                            SliverLayoutBuilder(
+                              builder: (context, sliver) => SliverToBoxAdapter(
+                                // Listener:表情面板开着时点编辑区任意处 → 切回键盘态
+                                // (原始 down,不进手势竞技场不干扰编辑器 tap)。
+                                // 只包编辑器区不包 header:点标题不走该路径。
+                                // Focus(_editorAreaFocus):编辑区**祖先**焦点 ——
+                                // ChatBottomPanelContainer 的 inputFocusNode 挂它,
+                                // 表格 cell/alt 输入等子输入框聚焦时祖先仍 hasFocus,
+                                // 容器不误判"离开输入区"收键盘(表格 cell 键盘被
+                                // 秒收的根因)。
+                                // TapRegion(groupId: _toolsAnchor): 与工具抽屉共享点击域，
+                                // 避免抽屉展开时点正文与外层 onTapOutside 同帧互殴（P1-25）。
+                                // Listener: 按 touchSlop 区分滑动 dismiss 与轻点 collapse。
+                                child: TapRegion(
+                                  groupId: _toolsAnchor,
+                                  child: Listener(
+                                    behavior: HitTestBehavior.translucent,
+                                    onPointerDown: _onEditorAreaPointerDown,
+                                    onPointerMove: _onEditorAreaPointerMove,
+                                    onPointerUp: _onEditorAreaPointerUp,
+                                    onPointerCancel: _onEditorAreaPointerCancel,
+                                    child: LocalEscapeGuard(
+                                      canHandle: () => _hasLocalEscapeTarget,
+                                      child: Focus(
+                                        focusNode: _editorAreaFocus,
+                                        canRequestFocus: false,
+                                        skipTraversal: true,
+                                        child: Stack(
+                                          children: [
+                                            ConstrainedBox(
+                                              constraints: BoxConstraints(
+                                                minHeight: max(
+                                                  0,
+                                                  sliver.viewportMainAxisExtent -
+                                                      sliver.precedingScrollExtent -
+                                                      bottomInset,
                                                 ),
-                                            child: FluxdoEditor(
+                                              ),
+                                              child: ComposerBodyTransitionContent(
+                                                child: ComposerReadingPadding(
+                                                  vertical:
+                                                      const EdgeInsets.symmetric(
+                                                        vertical: 12,
+                                                      ),
+                                                  child: FluxdoEditor(
                                             state: editor,
                                             transientBlockBuilder:
                                                 _mediaUploads
@@ -4587,10 +4737,14 @@ class RichComposerEditorState extends State<RichComposerEditor> {
                                                       null
                                                   ? null
                                                   : _switchToSource,
-                                                baseTextStyle: Theme.of(context)
-                                                    .textTheme
-                                                    .bodyLarge
-                                                    ?.copyWith(height: 1.5),
+                                                  baseTextStyle:
+                                                      Theme.of(context)
+                                                          .textTheme
+                                                          .bodyLarge
+                                                          ?.copyWith(
+                                                            height: 1.5,
+                                                          ),
+                                                ),
                                               ),
                                             ),
                                           ),
@@ -4611,6 +4765,7 @@ class RichComposerEditorState extends State<RichComposerEditor> {
                   ),
                 ),
               ),
+            ),
             ),
             // 悬浮覆盖层:只盖正文区,不遮 metaBar/工具栏
             if (widget.bodyOverlay != null)
@@ -4730,8 +4885,14 @@ class RichComposerEditorState extends State<RichComposerEditor> {
           switch (panelType) {
             case ChatBottomPanelType.keyboard:
               return ComposerKeyboardSpace(
-                heldHeight: _returningToKeyboard ? _panelHeight : null,
-                onHandoffComplete: _finishKeyboardHandoff,
+                heldHeight: _returningToKeyboard
+                    ? _panelHeight
+                    : _heldSwitchKeyboardHeight,
+                // 仅表情切回键盘走 onHandoffComplete；双模切换锁由定时自动释放，
+                // 防止首帧 actualHeight == heldHeight 误判交接完成而提前解锁。
+                onHandoffComplete: _returningToKeyboard
+                    ? _finishKeyboardHandoff
+                    : null,
               );
             case ChatBottomPanelType.other:
               if (data == _RichPanelType.emoji) {
@@ -4739,7 +4900,9 @@ class RichComposerEditorState extends State<RichComposerEditor> {
               }
               return const SizedBox.shrink();
             case ChatBottomPanelType.none:
-              return const ComposerKeyboardSpace();
+              return ComposerKeyboardSpace(
+                heldHeight: _heldSwitchKeyboardHeight,
+              );
           }
         },
       ),
