@@ -12,6 +12,20 @@
   "codeBlock_chart": "图表",
   "codeBlock_chartLoadFailed": "图表加载失败",
   "codeBlock_code": "代码",
+  "codeBlock_copied": "已复制",
+  "codeBlock_wrapOn": "开启自动换行",
+  "codeBlock_wrapOff": "关闭自动换行",
+  "codeBlock_expand": "展开全部",
+  "codeBlock_collapse": "收起代码",
+  "codeBlock_plainText": "纯文本",
+  "codeBlock_linesCount": "{count} 行",
+  "@codeBlock_linesCount": {
+    "placeholders": {
+      "count": {
+        "type": "int"
+      }
+    }
+  },
   "codeBlock_renderFailed": "代码块渲染失败: {error}",
   "@codeBlock_renderFailed": {
     "placeholders": {

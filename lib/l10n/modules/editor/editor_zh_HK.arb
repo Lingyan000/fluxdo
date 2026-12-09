@@ -12,6 +12,13 @@
   "codeBlock_chart": "圖表",
   "codeBlock_chartLoadFailed": "圖表加載失敗",
   "codeBlock_code": "代碼",
+  "codeBlock_copied": "已複製",
+  "codeBlock_wrapOn": "開啟自動換行",
+  "codeBlock_wrapOff": "關閉自動換行",
+  "codeBlock_expand": "展開全部",
+  "codeBlock_collapse": "收起代碼",
+  "codeBlock_plainText": "純文本",
+  "codeBlock_linesCount": "{count} 行",
   "codeBlock_renderFailed": "代碼塊渲染失敗: {error}",
   "@codeBlock_renderFailed": {
     "placeholders": {

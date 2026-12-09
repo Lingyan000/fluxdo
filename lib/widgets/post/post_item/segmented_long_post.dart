@@ -281,6 +281,7 @@ class NewEngineChunkSegment extends ConsumerWidget {
           imageContentBuilder: callbacks.imageContentBuilder,
           codeBlockHighlighter: callbacks.codeBlockHighlighter,
           codeBlockBuilder: callbacks.codeBlockBuilder,
+          codeBlockCardBuilder: callbacks.codeBlockCardBuilder,
           quoteAvatarBuilder: callbacks.quoteAvatarBuilder,
           quoteCardBuilder: callbacks.quoteCardBuilder,
           footnoteTapHandler: callbacks.footnoteTapHandler,

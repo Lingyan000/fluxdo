@@ -1,12 +1,13 @@
 import 'package:common_ui/common_ui.dart';
 import 'dart:async';
 import 'dart:convert';
+import 'dart:typed_data';
+import '../widgets/content/code_block_card.dart';
 import '../widgets/media_player/live_photo.dart';
 
 import 'package:archive/archive.dart' show ZLibEncoder;
 import 'package:flutter/foundation.dart' show kIsWeb;
 import 'package:material_ui/material_ui.dart';
-import 'package:flutter/services.dart' show Clipboard, ClipboardData;
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:app_icons/app_icons.dart';
 import 'package:flutter_math_fork/flutter_math.dart';
@@ -40,7 +41,6 @@ import '../services/image_decode_spec_memo.dart';
 import '../services/svg_image_cache.dart';
 import '../theme/app_colors.dart';
 import '../services/media_compat_service.dart';
-import '../services/toast_service.dart';
 import '../utils/discourse_url_parser.dart';
 import '../utils/html_to_markdown.dart';
 import '../utils/image_zoom_cursor.dart';
@@ -109,6 +109,7 @@ class FluxdoRenderCallbacks {
     required this.imageContentBuilder,
     required this.codeBlockHighlighter,
     required this.codeBlockBuilder,
+    required this.codeBlockCardBuilder,
     required this.quoteAvatarBuilder,
     this.quoteCardBuilder,
     required this.footnoteTapHandler,
@@ -134,6 +135,7 @@ class FluxdoRenderCallbacks {
   final ImageContentBuilder imageContentBuilder;
   final CodeBlockHighlighter codeBlockHighlighter;
   final CodeBlockBuilder codeBlockBuilder;
+  final CodeBlockCardBuilder codeBlockCardBuilder;
   final QuoteAvatarBuilder quoteAvatarBuilder;
   final QuoteCardBuilder? quoteCardBuilder;
   final FootnoteTapHandler footnoteTapHandler;
@@ -204,6 +206,7 @@ class FluxdoRenderCallbacks {
       imageContentBuilder: imageContentBuilder,
       codeBlockHighlighter: codeBlockHighlighter,
       codeBlockBuilder: codeBlockBuilder,
+      codeBlockCardBuilder: codeBlockCardBuilder,
       quoteAvatarBuilder: quoteAvatarBuilder,
       quoteCardBuilder: quoteCardBuilder,
       oneboxBuilder: oneboxBuilder,
@@ -397,6 +400,12 @@ class FluxdoRenderCallbacks {
     }
     return null;
   };
+
+  /// 代码块卡片外壳:主项目侧接管底色、顶栏语言回填、纯图标工具组与光学模糊过渡,
+  /// 同时经 [wrapSelectable] 完整保留子包字符级选区。
+  static CodeBlockCardBuilder get _codeBlockCardBuilder =>
+      (ctx, node, wrapSelectable, highlighter) =>
+          CodeBlockCard(node: node, wrapSelectable: wrapSelectable);
 
   /// 引用卡头像:走 SmartAvatar(鉴权 + CDN 重写)。
   static QuoteAvatarBuilder get _quoteAvatarBuilder =>
@@ -1074,6 +1083,7 @@ class FluxdoRenderCallbacks {
       imageContentBuilder: imageBuilder,
       codeBlockHighlighter: _codeBlockHighlighter,
       codeBlockBuilder: _codeBlockBuilder,
+      codeBlockCardBuilder: _codeBlockCardBuilder,
       quoteAvatarBuilder: _quoteAvatarBuilder,
       quoteCardBuilder: (context, quote, layout, bodyStyle) {
         final sourceTopicId = quote.topicId ?? topicId;
@@ -1201,6 +1211,7 @@ class FluxdoRenderCallbacks {
       imageContentBuilder: imageBuilder,
       codeBlockHighlighter: _codeBlockHighlighter,
       codeBlockBuilder: _codeBlockBuilder,
+      codeBlockCardBuilder: _codeBlockCardBuilder,
       quoteAvatarBuilder: _quoteAvatarBuilder,
       footnoteTapHandler: _footnoteHandler(heroTagNamespace, topicId),
       lazyVideoBuilder: _lazyVideoHandler(const []),
@@ -1661,8 +1672,8 @@ typedef _GalleryData = ({
   Map<int, int> indexByImageIndex,
 });
 
-/// 异步高亮 widget:HighlighterService.highlightAsync 是 Future,
-/// 期间用纯 monospace 占位,完成后用 RichText 渲染高亮 token。
+/// 异步高亮 widget:命中 LRU 缓存时首帧直出高亮,未命中时用纯 monospace
+/// 占位,后台 Rust 高亮完成后再渲染 Text.rich。
 class _AsyncHighlightedCode extends StatefulWidget {
   const _AsyncHighlightedCode({required this.code, required this.language});
   final String code;
@@ -1673,45 +1684,54 @@ class _AsyncHighlightedCode extends StatefulWidget {
 }
 
 class _AsyncHighlightedCodeState extends State<_AsyncHighlightedCode> {
-  List<HighlightToken>? _tokens;
-  // memoize:span 树只在 tokens / 高亮表切换时重建,普通 build 直接复用。
-  // 大代码块 tokensToSpan 是主线程大头,不能每帧重算。
+  Uint32List? _spans;
+  // memoize:span 树只在 spans / 高亮表 / 正文字色切换时重建,普通 build 直接复用。
   TextSpan? _span;
   Map<String, TextStyle>? _spanSyntax;
+  Color? _spanBaseColor;
 
   @override
   void initState() {
     super.initState();
-    unawaited(_load());
+    _initOrLoad();
   }
 
   @override
   void didUpdateWidget(_AsyncHighlightedCode old) {
     super.didUpdateWidget(old);
     if (old.code != widget.code || old.language != widget.language) {
-      _tokens = null;
       _span = null;
-      unawaited(_load());
+      _initOrLoad();
     }
   }
 
-  Future<void> _load() async {
-    // 网页端同款熔断:超大块 / lang-auto 大块保持纯 monospace,
-    // 提前短路连 isolate 往返都省掉。
-    if (HighlighterService.instance.shouldSkipHighlight(
+  void _initOrLoad() {
+    final cached = HighlighterService.instance.getCachedSpans(
       widget.code,
-      widget.language,
-    )) {
+      language: widget.language,
+    );
+    if (cached != null) {
+      _spans = cached;
+      return;
+    }
+    _spans = null;
+    unawaited(_load());
+  }
+
+  Future<void> _load() async {
+    final code = widget.code;
+    final language = widget.language;
+    if (HighlighterService.instance.shouldSkipHighlight(code, language)) {
       return;
     }
     try {
-      final tokens = await HighlighterService.instance.highlightAsync(
-        widget.code,
-        language: widget.language,
+      final spans = await HighlighterService.instance.highlightAsync(
+        code,
+        language: language,
       );
-      if (mounted) {
+      if (mounted && widget.code == code && widget.language == language) {
         setState(() {
-          _tokens = tokens;
+          _spans = spans;
           _span = null;
         });
       }
@@ -1724,24 +1744,30 @@ class _AsyncHighlightedCodeState extends State<_AsyncHighlightedCode> {
   Widget build(BuildContext context) {
     final theme = Theme.of(context);
     final syntax = context.appColors.syntax;
+    final baseColor = theme.colorScheme.onSurface;
     final baseStyle = TextStyle(
       fontFamily: 'FiraCode',
       fontFamilyFallback: const ['monospace', 'Menlo', 'Courier'],
       fontSize: 13,
-      height: 1.4,
-      color: theme.colorScheme.onSurface,
+      height: 1.5,
+      color: baseColor,
     );
-    if (_tokens == null) {
+    final spans = _spans;
+    if (spans == null || spans.isEmpty) {
       return Text(widget.code, style: baseStyle);
     }
     // 高亮表是主题级常量，同一主题下引用不变，按引用比较即可
-    if (_span == null || !identical(_spanSyntax, syntax)) {
-      _span = HighlighterService.instance.tokensToSpan(
-        _tokens!,
+    if (_span == null ||
+        !identical(_spanSyntax, syntax) ||
+        _spanBaseColor != baseColor) {
+      _span = HighlighterService.instance.spansToTextSpan(
+        widget.code,
+        spans,
         syntax: syntax,
         baseStyle: baseStyle,
       );
       _spanSyntax = syntax;
+      _spanBaseColor = baseColor;
     }
     return Text.rich(_span!);
   }
@@ -2050,24 +2076,32 @@ class _MermaidBlockState extends State<_MermaidBlock> {
                     child: Row(
                       mainAxisSize: MainAxisSize.min,
                       children: [
-                        Icon(
-                          _showCode
-                              ? Symbols.auto_graph_rounded
-                              : Symbols.code_rounded,
-                          size: 16,
-                          color: theme.colorScheme.onSurface.withValues(
-                            alpha: 0.7,
+                        BlurReplaceSwitcher(
+                          preset: BlurTransitionPreset.micro,
+                          child: Icon(
+                            _showCode
+                                ? Symbols.auto_graph_rounded
+                                : Symbols.code_rounded,
+                            key: ValueKey(_showCode),
+                            size: 16,
+                            color: theme.colorScheme.onSurface.withValues(
+                              alpha: 0.7,
+                            ),
                           ),
                         ),
                         const SizedBox(width: 4),
-                        Text(
-                          _showCode
-                              ? S.current.codeBlock_chart
-                              : S.current.codeBlock_code,
-                          style: TextStyle(
-                            fontSize: 12,
-                            color: theme.colorScheme.onSurface.withValues(
-                              alpha: 0.7,
+                        BlurReplaceSwitcher(
+                          preset: BlurTransitionPreset.micro,
+                          child: Text(
+                            _showCode
+                                ? S.current.codeBlock_chart
+                                : S.current.codeBlock_code,
+                            key: ValueKey(_showCode),
+                            style: TextStyle(
+                              fontSize: 12,
+                              color: theme.colorScheme.onSurface.withValues(
+                                alpha: 0.7,
+                              ),
                             ),
                           ),
                         ),
@@ -2107,23 +2141,7 @@ class _MermaidBlockState extends State<_MermaidBlock> {
                       ),
                     ),
                   ),
-                InkWell(
-                  onTap: () {
-                    Clipboard.setData(ClipboardData(text: widget.code));
-                    ToastService.showSuccess(S.current.common_codeCopied);
-                  },
-                  customBorder: RoundedSuperellipseBorder(
-                    borderRadius: context.shapes.borderRadius(4),
-                  ),
-                  child: Padding(
-                    padding: const EdgeInsets.all(6),
-                    child: Icon(
-                      Symbols.content_copy_rounded,
-                      size: 16,
-                      color: theme.colorScheme.onSurface.withValues(alpha: 0.7),
-                    ),
-                  ),
-                ),
+                CodeBlockCopyButton(code: widget.code, iconSize: 16),
               ],
             ),
           ),
@@ -2137,9 +2155,15 @@ class _MermaidBlockState extends State<_MermaidBlock> {
             ),
             child: AspectRatio(
               aspectRatio: 16 / 9,
-              child: _showCode
-                  ? _buildCodeView(thumbColor, screenshotMode)
-                  : _buildChartView(theme, isDark),
+              child: BlurReplaceSwitcher(
+                preset: BlurTransitionPreset.content,
+                child: KeyedSubtree(
+                  key: ValueKey(_showCode),
+                  child: _showCode
+                      ? _buildCodeView(thumbColor, screenshotMode)
+                      : _buildChartView(theme, isDark),
+                ),
+              ),
             ),
           ),
         ],

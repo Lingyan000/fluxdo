@@ -257,6 +257,7 @@ class ShareImageWidget extends ConsumerWidget {
         imageContentBuilder: callbacks.imageContentBuilder,
         codeBlockHighlighter: callbacks.codeBlockHighlighter,
         codeBlockBuilder: callbacks.codeBlockBuilder,
+        codeBlockCardBuilder: callbacks.codeBlockCardBuilder,
         quoteAvatarBuilder: callbacks.quoteAvatarBuilder,
         footnoteTapHandler: callbacks.footnoteTapHandler,
         lazyVideoBuilder: callbacks.lazyVideoBuilder,
