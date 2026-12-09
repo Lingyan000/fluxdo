@@ -220,6 +220,7 @@ class NewEngineChunkSegment extends ConsumerWidget {
   final bool highlight;
   final HtmlChunk chunk;
   final int chunkIndex;
+  final int chunkCount;
   final int imageIndexOffset;
   final List<BlockNode> parsedNodes;
   final String? footnotesHtml;
@@ -240,6 +241,7 @@ class NewEngineChunkSegment extends ConsumerWidget {
     required this.highlight,
     required this.chunk,
     required this.chunkIndex,
+    required this.chunkCount,
     required this.imageIndexOffset,
     required this.parsedNodes,
     required this.footnotesHtml,
@@ -272,6 +274,7 @@ class NewEngineChunkSegment extends ConsumerWidget {
           selectionScopeId: post.id,
           // chunk 文档序号 → 跨 chunk 选区按 (chunkIndex, docOrder) 逻辑序排序。
           chunkIndex: chunkIndex,
+          chunkCount: chunkCount,
           // 被分块切断的单段落接缝:裁掉接缝侧外边距 → 与连续渲染无缝拼接。
           trimTopMargin: chunk.joinsPrevious,
           trimBottomMargin: chunk.joinsNext,

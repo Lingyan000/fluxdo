@@ -1447,6 +1447,7 @@ class _TopicPostListState extends State<TopicPostList> {
           highlight: highlight,
           chunk: segment.chunkData!,
           chunkIndex: ci,
+          chunkCount: data.chunks.length,
           // 懒解析:首次进入 cacheExtent 时才 parse 该 chunk(带前缀补齐),
           // 避免进话题/分页落地帧一次性解析长帖所有 chunk
           imageIndexOffset: data.imageOffsetAt(ci),

@@ -25,7 +25,7 @@ import '../../utils/link_launcher.dart';
 import '../../utils/quote_builder.dart';
 
 import 'package:fluxdo_render/fluxdo_render.dart'
-    show SelectionCoordinator, TocEntry;
+    show SelectionCoordinator, SelectionViewportInsetsScope, TocEntry;
 import 'package:uuid/uuid.dart';
 
 import 'dart:async';
@@ -3752,7 +3752,23 @@ class _TopicDetailPageState extends ConsumerState<TopicDetailPage>
                 bottom: TopicBottomBarMetrics.occupiedHeight(context),
               );
             },
-            child: content,
+            child: SelectionViewportInsetsScope(
+              insetsBuilder: () {
+                if (!mounted || detail == null || isSearchMode) {
+                  return EdgeInsets.zero;
+                }
+                if (_dockedComposer.isOpen) {
+                  return EdgeInsets.only(bottom: _dockedInset.value);
+                }
+                if (!railMode && _controller.showBottomBarNotifier.value) {
+                  return EdgeInsets.only(
+                    bottom: TopicBottomBarMetrics.occupiedHeight(context),
+                  );
+                }
+                return EdgeInsets.zero;
+              },
+              child: content,
+            ),
           ),
           builder: (context, load, child) => Stack(
             fit: StackFit.expand,
