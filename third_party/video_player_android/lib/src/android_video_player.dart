@@ -40,9 +40,7 @@ class AndroidVideoPlayer extends VideoPlayerPlatform {
            hdrStateChannel ??
            (pluginApi == null
                ? const MethodChannel('plugins.flutter.dev/video_player_android/hdr')
-               : null) {
-    _hdrStateChannel?.setMethodCallHandler(_handleHdrChannelCall);
-  }
+               : null);
 
   final AndroidVideoPlayerApi _api;
   // A method to create VideoPlayerInstanceApi instances, which can be
@@ -52,6 +50,7 @@ class AndroidVideoPlayer extends VideoPlayerPlatform {
   // overridden for testing.
   final Stream<PlatformVideoEvent> Function(String streamIdentifier) _videoEventStreamProvider;
   final MethodChannel? _hdrStateChannel;
+  bool _hdrChannelBound = false;
 
   final Map<int, _PlayerInstance> _players = <int, _PlayerInstance>{};
   final Map<int, ValueNotifier<bool>> _hdrStates = <int, ValueNotifier<bool>>{};
@@ -59,6 +58,24 @@ class AndroidVideoPlayer extends VideoPlayerPlatform {
   /// Registers this class as the default instance of [PathProviderPlatform].
   static void registerWith() {
     VideoPlayerPlatform.instance = AndroidVideoPlayer();
+  }
+
+  /// 在 BinaryMessenger 就绪后幂等绑定原生 HDR 状态回调通道。
+  ///
+  /// 不可在构造函数中同步绑定：`DartPluginRegistrant` 会在
+  /// `WidgetsFlutterBinding.ensureInitialized()` 之前调用 [registerWith]，
+  /// 过早注册 MethodChannel handler 会因 `ServicesBinding.instance` 为空而抛错，
+  /// 导致整个 `video_player_android` 插件注册失败。
+  void _ensureHdrChannelBound() {
+    if (_hdrChannelBound) {
+      return;
+    }
+    final MethodChannel? channel = _hdrStateChannel;
+    if (channel == null) {
+      return;
+    }
+    channel.setMethodCallHandler(_handleHdrChannelCall);
+    _hdrChannelBound = true;
   }
 
   Future<void> _handleHdrChannelCall(MethodCall call) async {
@@ -95,6 +112,7 @@ class AndroidVideoPlayer extends VideoPlayerPlatform {
 
   @override
   Future<void> init() {
+    _ensureHdrChannelBound();
     _disposeAllHdrStates();
     return _api.initialize();
   }
@@ -153,6 +171,7 @@ class AndroidVideoPlayer extends VideoPlayerPlatform {
       backBufferDurationMs: options.videoPlayerOptions?.backBufferDurationMs,
     );
 
+    _ensureHdrChannelBound();
     final int playerId;
     final VideoPlayerViewState state;
     switch (options.viewType) {
@@ -186,6 +205,7 @@ class AndroidVideoPlayer extends VideoPlayerPlatform {
   /// already exist.
   @visibleForTesting
   void ensurePlayerInitialized(int playerId, VideoPlayerViewState viewState) {
+    _ensureHdrChannelBound();
     _players.putIfAbsent(playerId, () {
       return _PlayerInstance(
         _playerApiProvider(playerId),

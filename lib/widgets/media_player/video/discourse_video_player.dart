@@ -5,6 +5,7 @@ import 'package:flutter/foundation.dart' show ValueListenable;
 import 'package:material_ui/material_ui.dart';
 import 'package:video_player/video_player.dart';
 
+import '../../../services/app_logger.dart';
 import '../../../services/dynamic_content_suspension_service.dart';
 import '../../../services/media/playback_position_store.dart';
 import '../../../services/media_compat_service.dart';
@@ -223,7 +224,7 @@ class _DiscourseVideoPlayerState extends State<DiscourseVideoPlayer>
 
     try {
       await _prepareController(session);
-    } catch (error) {
+    } catch (error, stackTrace) {
       if (!mounted) return;
       // AVFoundation 平台直连失败时，按需探测服务端是否不支持 HTTP Byte-Range；
       // 确认为 200 OK 媒体流时切到本机回环流式 Range 代理重试一次。
@@ -252,12 +253,20 @@ class _DiscourseVideoPlayerState extends State<DiscourseVideoPlayer>
             setState(() {});
             _maybeApplyRealAspectRatio();
             return;
-          } catch (fallbackError) {
+          } catch (fallbackError, fallbackStackTrace) {
             VideoSessionRegistry.evict(retrySession);
             _detachSession();
-            debugPrint(
-              '[Video] 无 Range 回退初始化仍失败 url=${widget.url} '
-              'fallback=${fallback.uri} error=$fallbackError',
+            AppLogger.error(
+              '无 Range 回退初始化仍失败',
+              tag: 'Video',
+              error: fallbackError,
+              stackTrace: fallbackStackTrace,
+              fields: {
+                'event': 'video_init_fallback_failed',
+                'url': widget.url,
+                'fallbackUrl': fallback.uri.toString(),
+                if (widget.mimeType != null) 'mime': widget.mimeType,
+              },
             );
             if (mounted) setState(() => _error = fallbackError);
             return;
@@ -267,9 +276,16 @@ class _DiscourseVideoPlayerState extends State<DiscourseVideoPlayer>
 
       // 平台差异排查的关键线索:AVFoundation(iOS/macOS)对签名 URL、
       // Content-Type、容器细节远比 ExoPlayer/mpv 挑剔,失败原因只在这里可见
-      debugPrint(
-        '[Video] 初始化失败 url=${widget.url} '
-        'mime=${widget.mimeType} error=$error',
+      AppLogger.error(
+        '视频初始化失败',
+        tag: 'Video',
+        error: error,
+        stackTrace: stackTrace,
+        fields: {
+          'event': 'video_init_failed',
+          'url': widget.url,
+          if (widget.mimeType != null) 'mime': widget.mimeType,
+        },
       );
       if (mounted) setState(() => _error = error);
       return;
