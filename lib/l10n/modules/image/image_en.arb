@@ -179,5 +179,7 @@
   "image_copyImage": "Copy image",
   "image_copyLink": "Copy link",
   "image_fetchFailed": "Failed to fetch image",
+  "image_pauseAnimation": "Pause animation",
+  "image_playAnimation": "Play animation",
   "image_viewFull": "View full image"
 }

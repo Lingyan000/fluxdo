@@ -3811,6 +3811,7 @@ class _ImageViewerPageState extends ConsumerState<ImageViewerPage>
             initialBytes: error is SvgImageResponse ? error.bytes : null,
             alignment: Alignment.center,
             autoPlayAnimated: imageUrl == _currentImageUrl,
+            highResolution: true,
           ),
         ),
       );
@@ -3904,6 +3905,7 @@ class _ImageDecodeFallbackState extends State<_ImageDecodeFallback> {
           initialBytes: _svgBytes,
           alignment: Alignment.center,
           autoPlayAnimated: true,
+          highResolution: true,
         ),
       );
     }

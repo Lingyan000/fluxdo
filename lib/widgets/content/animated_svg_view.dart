@@ -1,67 +1,135 @@
-// 离屏首帧管线通过 AnimatedSvgDocumentCache 使用 full_svg_flutter 内部实现:
-// 公开 API 只有"挂 widget 同步解析"一条路,
-// 而实测该 SVG parse 400ms+ 必须移出 UI isolate。升级包版本若内部
-// API 变动,编译期即暴露;运行期任何异常自动回退活体截帧路径。
+// 离屏首帧管线与自持播放器通过 AnimatedSvgDocumentCache 使用 full_svg_flutter 内部实现:
+// 通过 tool/package_patches/full_svg_flutter.patch 开放通用渲染扩展钩子，
+// 由本仓 FluxdoSvgRenderExtension 接管渲染热点（持久化 Path 缓存、静态 CSS 预求值、
+// 任意深度递归静态子树缓存、transform-origin 2D 变换缓存、CSS Filter 函数与静止帧跳过）。
 // ignore_for_file: implementation_imports
 
 import 'dart:async';
 import 'dart:io';
+import 'dart:math' as math;
 import 'dart:ui' as ui;
 
+import 'package:app_icons/app_icons.dart';
 import 'package:common_ui/common_ui.dart';
 import 'package:flutter/foundation.dart';
-import 'package:material_ui/material_ui.dart';
 import 'package:flutter/rendering.dart';
 import 'package:flutter/scheduler.dart';
-import 'package:app_icons/app_icons.dart';
+import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:full_svg_flutter/full_svg_flutter.dart';
 import 'package:full_svg_flutter/src/animation/animated_svg_painter.dart';
-import 'package:full_svg_flutter/src/animation/smil/smil_timeline.dart';
+import 'package:full_svg_flutter/src/animation/smil/smil_animation.dart';
 import 'package:full_svg_flutter/src/animation/svg_dom.dart';
+import 'package:material_ui/material_ui.dart';
 import 'package:path_provider/path_provider.dart';
 import 'package:visibility_detector/visibility_detector.dart';
 
-import '../../services/signature_frame_scheduler.dart';
+import '../../l10n/s.dart';
+import '../../providers/preferences_provider.dart';
 import '../../services/animated_svg_document_cache.dart';
+import '../../services/dynamic_content_suspension_service.dart';
+import '../../services/signature_frame_scheduler.dart';
+import '../../services/svg_frame_ring_cache.dart';
+import '../../services/svg_render_hooks.dart';
+import '../../utils/scroll_busy_signal.dart';
 import '../../utils/svg_animation_timeline.dart';
 import '../../utils/svg_text_layout.dart';
 import '../../utils/svg_utils.dart';
+import '../common/app_bottom_sheet.dart';
 import 'signature_animation_scope.dart';
+
+/// 单个 [AnimatedSvgView] 的外部播放控制句柄（不遮挡画面的菜单/测试控制用）。
+class AnimatedSvgPlaybackController extends ChangeNotifier {
+  _AnimatedSvgViewState? _state;
+  bool _disposed = false;
+
+  bool get isAttached => _state != null;
+  bool get hasAnimations => _state?._hasAnimations ?? false;
+  bool get isPlaying => _state?._isPlaying ?? false;
+  bool get isUserPaused => _state?._userPlayOverride == false;
+
+  void play() => _state?._setUserPlayOverride(true);
+  void pause() => _state?._setUserPlayOverride(false);
+  void toggle() => _state?._toggleUserPlayback();
+
+  void _attach(_AnimatedSvgViewState state) {
+    _state = state;
+    if (!_disposed) notifyListeners();
+  }
+
+  void _detach(_AnimatedSvgViewState state) {
+    if (identical(_state, state)) {
+      _state = null;
+      // 父组件常先于子组件执行 dispose()，已释放后绝不能再调 notifyListeners()。
+      if (!_disposed && hasListeners) notifyListeners();
+    }
+  }
+
+  void _notifyStateChanged() {
+    if (!_disposed) notifyListeners();
+  }
+
+  @override
+  void dispose() {
+    _disposed = true;
+    _state = null;
+    super.dispose();
+  }
+}
+
+/// 活跃动画 SVG 的按 URL 控制注册表，供图片长按/右键菜单提供不遮挡的
+/// 「暂停动画 / 播放动画」控制项。
+abstract final class AnimatedSvgPlaybackRegistry {
+  static final Map<String, Set<_AnimatedSvgViewState>> _byUrl = {};
+
+  static void _register(String url, _AnimatedSvgViewState state) {
+    (_byUrl[url] ??= <_AnimatedSvgViewState>{}).add(state);
+  }
+
+  static void _unregister(String url, _AnimatedSvgViewState state) {
+    final set = _byUrl[url];
+    if (set == null) return;
+    set.remove(state);
+    if (set.isEmpty) _byUrl.remove(url);
+  }
+
+  /// 查询给定图片 URL 是否存在当前活跃且含动画的 SVG 视图。
+  static ({bool isPlaying, VoidCallback toggle})? lookup(
+    String url, {
+    String? fallbackUrl,
+  }) {
+    final states = < _AnimatedSvgViewState >[
+      ...?_byUrl[url],
+      if (fallbackUrl != null && fallbackUrl != url) ...?_byUrl[fallbackUrl],
+    ].where((s) => s.mounted && s._hasAnimations).toList(growable: false);
+    if (states.isEmpty) return null;
+
+    final anyPlaying = states.any((s) => s._isPlaying || s._pendingPlay);
+    return (
+      isPlaying: anyPlaying,
+      toggle: () {
+        final targetPlay = !anyPlaying;
+        for (final s in states) {
+          if (s.mounted) {
+            s._setUserPlayOverride(targetPlay);
+          }
+        }
+      },
+    );
+  }
+}
 
 /// 动画 SVG 视图（CSS @keyframes / SMIL / filter 等 jovial_svg 不支持的特性）。
 ///
-/// 性能契约(以 707KB/264 text 层的歌词签名图实测为参照):
-/// - 首帧走**离屏管线**:strip+parse+动画装配+seek(0)(~460ms)整体在后台
-///   isolate;UI isolate 只付一次 Picture 录制(~60ms,且避开快滚窗口),
-///   光栅化在引擎 raster 线程 —— 首次滚到也不再有 400ms 级 build 尖峰;
-/// - 快照进内存 LRU + 磁盘 PNG(按内容摘要寻址),命中时不重复绘制;
-/// - 后台 DOM 按内容限量复用，首帧、查看器、再次播放免重复解析;
-/// - 同 key 并发挂载只选举一个实例渲染,其余等快照;
-/// - 离屏管线任何异常自动回退"挂活体冻结帧 + boundary 截图"旧路径;
-/// - 点击播放先出反馈帧，后台取得独立 DOM 后挂载播放器;
-/// - 暂停不卸载活体(controller.pause,ticker 停),再播零成本;滚出视口自动暂停;
-/// - 全局同屏最多 1 个实例在播(新播放抢占旧的)。
-///
-/// 布局契约:几何主权在本组件,不交给包内部。
-/// - 宽高比/自然尺寸**只从根 `<svg>` 标签**取(内层 symbol/view 的
-///   viewBox 决不能参与);盒子按浏览器 `<img>` 置换元素语义定形:
-///   固有尺寸(缺失一维由另一维 × 固有比例补出,如 width="100%"+
-///   height="84"+viewBox → 固有 680×84)+ max-width:100% ——
-///   列宽富余时按固有宽摆(随 alignment 左对齐),窄时等比缩不放大;
-///   仅 viewBox 无固有尺寸的图撑满可用宽。
-/// - **盒内内容映射对齐浏览器 preserveAspectRatio**(默认 xMidYMid
-///   meet 等比居中,盒比≠图比时留空不拉伸):活体传 fit: contain +
-///   alignment: center——这是包内跳过 FittedBox 分支的唯一组合,
-///   CustomPaint 直接吃盒子尺寸,painter 按文档声明做 viewBox 映射;
-///   其他 fit 会走包内 FittedBox+intrinsic 分支产生拉伸/居中缩小
-///   (定高撑宽的卡片签名曾被 fill 水平拉爆,翻过车)。快照位图按根
-///   标签 preserveAspectRatio 选 contain(默认)/fill("none")。
-///   外部传入的 fit 不参与内部渲染。
-///
-/// 安全契约:进入活体渲染的源码一律先 [SvgUtils.stripActiveContent]
-/// （full_svg_flutter 会真实执行 `<script>`,包括拉取外链脚本,
-/// `<image href="file://">` 会读本地文件——论坛内容是不可信输入）。
-/// 剥离是懒的:只在真正挂活体时执行,贴快照的实例不付这三遍正则。
+/// 交互与性能契约：
+/// - **无常驻悬浮按钮遮挡画面**：遵循阅读设置「自动播放动画 SVG」，在视口内原位
+///   自动播放；通过长按/右键上下文菜单或阅读设置控制暂停/播放；
+/// - **同屏多图流畅并发**：取消全局单播放抢占，配合 [SignatureFrameScheduler]
+///   的滚动冻结让路、停手快速恢复、阅读焦点优先与帧预算错峰轮转调度；
+/// - **短循环小尺寸共享帧环**：符合短周期小尺寸条件的签名/徽章自动渐进烤制并
+///   多实例共享帧环位图（烤完释放 DOM），每帧切换开销降至接近零；
+/// - **底层内核优化**：后台解析即预热静态 CSS 与任意深度静态子树缓存标记，
+///   绘制复用持久化 `ui.Path` 与 `transform-origin` 2D 变换矩阵，静止帧自动跳过；
+/// - **安全契约**：进入活体渲染的源码一律先 [SvgUtils.stripActiveContent]。
 class AnimatedSvgView extends StatefulWidget {
   final String svgSource;
   final BoxFit fit;
@@ -69,12 +137,25 @@ class AnimatedSvgView extends StatefulWidget {
   /// 画面在可用空间内的对齐(帖子流左对齐,查看器居中)。
   final Alignment alignment;
 
-  /// 挂载即播放:仅用于用户主动打开单图的查看器场景
-  /// (全屏一张图,吃满一核也值);帖子流一律 false。
+  /// 强制高优自动播放（用于全屏查看器等用户主动聚焦单图的场景；
+  /// 不受帖子列表滚动冻结与全局动态内容挂起闸门影响）。
   final bool autoPlay;
+
+  /// 显式覆盖内联自动播放开关；为 null 时跟随全局阅读设置
+  /// (`preferencesProvider.autoPlayAnimatedSvg`，默认 true)。
+  final bool? inlineAutoPlay;
 
   /// no-store 或个性化网络响应不持久化首帧。
   final bool cacheToDisk;
+
+  /// 关联的图片 URL，用于与外层图片长按/右键菜单联动暂停/播放。
+  final String? sourceUrl;
+
+  /// 可选外部控制器（用于菜单、查看器或单测无浮标控制播放状态）。
+  final AnimatedSvgPlaybackController? controller;
+
+  /// 是否自带长按/右键动画控制菜单（供无外层图片菜单的内联 `<svg>` 使用）。
+  final bool enableContextMenu;
 
   const AnimatedSvgView({
     super.key,
@@ -82,11 +163,15 @@ class AnimatedSvgView extends StatefulWidget {
     this.fit = BoxFit.contain,
     this.alignment = Alignment.centerLeft,
     this.autoPlay = false,
+    this.inlineAutoPlay,
     this.cacheToDisk = true,
+    this.sourceUrl,
+    this.controller,
+    this.enableContextMenu = false,
   });
 
   /// 该 SVG 源码是否含动画(CSS animation/SMIL),
-  /// 用于调用方在 jovial_svg 与本组件之间路由。
+  /// 用于调用方在静态管线与本组件之间路由。
   static bool hasAnimations(String svgSource) =>
       AnimationDetector.hasAnimations(svgSource);
 
@@ -101,29 +186,23 @@ class AnimatedSvgView extends StatefulWidget {
 }
 
 /// 首帧快照缓存:内存 LRU(key=会话内容 hash) + 磁盘 PNG(key=内容摘要)。
-///
-/// - 同 key 只允许一个"选举成功"的实例挂活体渲染并截帧,其余实例监听
-///   notifier 等快照;渲染者中途 dispose 会退选,唤醒等待者重新选举。
-/// - master 归缓存所有,替换/淘汰时 dispose;使用方持 clone,生命周期自管。
 class _SvgFirstFrameCache {
   static final Map<int, ({ui.Image image, bool hasAnimations})> _images = {};
   static final Map<int, Object> _renderer = <int, Object>{};
   static final Map<int, _BumpNotifier> _notifiers = <int, _BumpNotifier>{};
-  static const int _cap = 12;
+  static const int _cap = 16;
   static const int _maxBytes = 32 << 20;
   static int _bytes = 0;
 
-  // 磁盘层
   static const int _diskCap = 32;
   static Future<Directory>? _dirFuture;
 
   static ({ui.Image image, bool hasAnimations})? peek(int key) {
     final img = _images.remove(key);
-    if (img != null) _images[key] = img; // LRU 触摸
+    if (img != null) _images[key] = img;
     return img;
   }
 
-  /// 尝试成为该 key 的渲染者;已有快照或已被他人占据则失败。
   static bool tryElect(int key, Object token) {
     if (_images.containsKey(key)) return false;
     final cur = _renderer[key];
@@ -134,11 +213,12 @@ class _SvgFirstFrameCache {
     return identical(cur, token);
   }
 
-  /// 渲染者未截成帧就退出(如快速滚走被回收),让等待者重新选举。
   static void resign(int key, Object token) {
     if (identical(_renderer[key], token)) {
       _renderer.remove(key);
-      _notifiers[key]?.bump();
+      // resign 常在 State.dispose / finalizeTree 中同步调用；延迟到微任务再通知，
+      // 避免在同帧批量卸载树时同步回调到正在销毁的同源兄弟节点触发 setState 断言。
+      scheduleMicrotask(() => _notifiers[key]?.bump());
     }
   }
 
@@ -181,8 +261,6 @@ class _SvgFirstFrameCache {
     _bytes = 0;
   }
 
-  // ---- 磁盘持久化(PNG 解码在引擎 IO 线程,UI isolate 零阻塞) ----
-
   static Future<Directory> _dir() => _dirFuture ??= () async {
     final base = await getApplicationSupportDirectory();
     final dir = Directory('${base.path}/animated_svg_frames');
@@ -203,7 +281,6 @@ class _SvgFirstFrameCache {
       if (!hasAnimations) file = await _fileFor(digest, false);
       if (!await file.exists()) return null;
       final bytes = await file.readAsBytes();
-      // 触摸 mtime,配合 prune 做磁盘 LRU
       unawaited(
         file.setLastModified(DateTime.now()).then((_) {}, onError: (_) {}),
       );
@@ -216,7 +293,6 @@ class _SvgFirstFrameCache {
     }
   }
 
-  /// 持久化 master(接管所有权,保存后 dispose)。
   static Future<void> saveToDisk(
     String digest,
     ui.Image master, {
@@ -245,7 +321,7 @@ class _SvgFirstFrameCache {
         }
       }
       if (files.length <= _diskCap) return;
-      files.sort((a, b) => b.$2.compareTo(a.$2)); // 新→旧
+      files.sort((a, b) => b.$2.compareTo(a.$2));
       for (final (f, _) in files.skip(_diskCap)) {
         unawaited(f.delete().then((_) {}, onError: (_) {}));
       }
@@ -260,83 +336,214 @@ class _BumpNotifier extends ChangeNotifier {
 
 class _AnimatedSvgViewState extends State<AnimatedSvgView>
     with WidgetsBindingObserver {
-  /// 全局单播放注册表:同屏最多一个实例在播。
-  static _AnimatedSvgViewState? _playing;
-
-  /// cacheKey → 快照是否有可见像素:画面空白时不显示播放角标
-  /// (悬浮在空白区的控件脱离画面语境,读者无从判断其归属)。
-  static final Map<int, bool> _snapshotVisibleByKey = <int, bool>{};
-
   /// 大字符串门槛:超过则 hash/剥离等全量扫描挪 isolate。
   static const int _bigSourceBytes = 256 << 10;
 
+  /// 查看器直驱播放兜底帧率（贴屏 vsync，按内容需求在 60 / 30 / 20 FPS 整除分频）。
+  static const int _viewerFallbackFps = 60;
+  static const int _viewerVsyncSlackMicros = 3500;
+
+  /// 离开视口后延迟释放活体 DOM，保留首帧快照/帧环。
+  static const Duration _offscreenReleaseDelay = Duration(seconds: 5);
+
   final Object _token = Object();
-  final Object _adaptiveFrameOwner = Object();
+  final Object _schedulerOwner = Object();
   final GlobalKey _boundaryKey = GlobalKey();
 
-  late int _cacheKey; // 原始源码会话内 hash(不等 strip)
-  late double _aspect; // 根 <svg> 宽高比
-  double? _naturalWidth; // 根 <svg> 声明的自然宽(逻辑 px),无则 null
-  double? _naturalHeight; // 根 <svg> 声明的自然高(逻辑 px),无则 null
-  bool _stretchContent = false; // preserveAspectRatio="none":内容随盒拉伸
-  String? _strippedSource; // 剥除主动内容后的源码(懒计算,只在挂活体时付)
-  String? _digest; // 内容摘要(磁盘寻址),懒计算
+  late int _cacheKey;
+  late double _aspect;
+  double? _naturalWidth;
+  double? _naturalHeight;
+  bool _stretchContent = false;
+  String? _strippedSource;
+  String? _digest;
 
-  ui.Image? _snapshot; // master 的 clone,本 State 所有
-  bool _liveMounted = false; // 包活体已挂载(仅回退路径使用)
+  ui.Image? _snapshot;
+  bool _liveMounted = false;
   bool _isPlaying = false;
-  bool _pendingPlay = false; // 点击后等待挂活体的过渡帧(角标转圈)
-  bool _hasAnimations = false; // 以实际装配的时间轴为准，不以源码关键词判断
-  bool _electArmed = false; // 允许参与选举(驻留 300ms + 非快滚)
-  bool _offscreenRunning = false; // 离屏首帧管线进行中
-  bool _offscreenFailed = false; // 离屏失败,回退活体截帧路径
+  bool _pendingPlay = false;
+  bool _hasAnimations = false;
+  bool _hasKnownAnimationVerdict = false;
+  bool _electArmed = false;
+  bool _offscreenRunning = false;
+  bool _offscreenFailed = false;
   Timer? _armTimer;
+  Timer? _autoPlayTimer;
+  Timer? _offscreenReleaseTimer;
   bool _captureScheduled = false;
   int _captureRetries = 0;
   AnimatedSvgController? _controller;
   _BumpNotifier? _waitNotifier;
-  bool _adaptiveFrameRate = false;
 
-  // ---- 自持播放器(见"播放控制"注释) ----
+  /// 全局设置：是否允许内联自动播放动画 SVG（无 ProviderScope 时默认 true）。
+  bool _globalAutoPlay = true;
+  ProviderSubscription<bool>? _autoPlayPrefSub;
+
+  /// 用户通过长按/右键菜单或控制器对该单图手动覆盖的播放意图（null = 跟随设置）。
+  bool? _userPlayOverride;
+
+  /// 当前在视口内的可见比例（初始按可见 1.0，由 VisibilityDetector 实时更新）。
+  double _visibleFraction = 1.0;
+
+  bool _adaptiveFrameRate = false;
+  bool _tickerEnabled = true;
+
+  // ---- 自持矢量播放器 ----
   SvgDocument? _playerDoc;
-  SvgTimeline? _playerTimeline;
+  SvgAnimationTimeline? _playerTimeline;
+  int _frameRevision = 0;
   final _BumpNotifier _frameBump = _BumpNotifier();
-  final Set<SvgNode> _hiddenByUs = <SvgNode>{};
   bool get _playerMounted => _playerDoc != null;
 
-  /// 防注入后的源码;memoize,同一实例只剥一次。
+  // ---- 短循环小尺寸共享帧环 ----
+  SvgFrameRingEntry? _frameRing;
+  ui.Image? _ringFrameImage;
+  final ValueNotifier<ui.Image?> _ringImageNotifier = ValueNotifier<ui.Image?>(
+    null,
+  );
+  int _lastRingSlot = -1;
+  bool _bakingRingSlot = false;
+
+  Ticker? _viewerTicker;
+  int _viewerLastTickMicros = 0;
+  double _viewerEmaSeekMicros = 0.0;
+  double _viewerEmaPaintMicros = 0.0;
+  final Stopwatch _playClock = Stopwatch();
+
   String get _safeSource =>
-      _strippedSource ??= SvgUtils.stripActiveContent(widget.svgSource);
+      _strippedSource ??= SvgUtils.normalizeForAnimation(widget.svgSource);
+
+  bool get _isAppForeground {
+    final state = WidgetsBinding.instance.lifecycleState;
+    return state != AppLifecycleState.paused &&
+        state != AppLifecycleState.hidden;
+  }
+
+  bool get _isSuspendedByGate =>
+      !widget.autoPlay && DynamicContentSuspensionService.instance.suspended;
+
+  bool get _wantsPlay {
+    if (_userPlayOverride != null) return _userPlayOverride!;
+    if (widget.autoPlay) return true;
+    return widget.inlineAutoPlay ?? _globalAutoPlay;
+  }
+
+  bool get _canRunPlaybackNow {
+    if (!mounted) return false;
+    if (!_wantsPlay) return false;
+    if (!_tickerEnabled || !_isAppForeground) return false;
+    if (_isSuspendedByGate) return false;
+    if (!widget.autoPlay && _visibleFraction < 0.1) return false;
+    if (_hasKnownAnimationVerdict && !_hasAnimations) return false;
+    return true;
+  }
 
   @override
   void initState() {
     super.initState();
     WidgetsBinding.instance.addObserver(this);
+    DynamicContentSuspensionService.instance.addListener(_onSuspensionChanged);
+    ScrollBusySignal.animationFrozenNotifier.addListener(
+      _onScrollFrozenChanged,
+    );
+    widget.controller?._attach(this);
+    if (widget.sourceUrl != null) {
+      AnimatedSvgPlaybackRegistry._register(widget.sourceUrl!, this);
+    }
     _initSource();
   }
 
   @override
-  void didChangeAppLifecycleState(AppLifecycleState state) {
-    if (state == AppLifecycleState.paused || state == AppLifecycleState.hidden) {
-      _pause();
+  void didChangeDependencies() {
+    super.didChangeDependencies();
+    _syncGlobalAutoPlaySubscription();
+
+    final tickerEnabled = TickerMode.valuesOf(context).enabled;
+    final adaptive =
+        !widget.autoPlay &&
+        SignatureAnimationScope.adaptiveFrameRateOf(context);
+
+    final tickerChanged = _tickerEnabled != tickerEnabled;
+    final adaptiveChanged = _adaptiveFrameRate != adaptive;
+    _tickerEnabled = tickerEnabled;
+    _adaptiveFrameRate = adaptive;
+
+    if (tickerChanged) {
+      if (!tickerEnabled) {
+        _pauseInternal(keepUserOverride: true);
+      } else {
+        _reconcilePlayback();
+      }
+    } else if (adaptiveChanged && _isPlaying) {
+      _stopPlaybackClock();
+      _startPlaybackClock();
+    } else {
+      _reconcilePlayback();
+    }
+  }
+
+  void _syncGlobalAutoPlaySubscription() {
+    if (widget.autoPlay || widget.inlineAutoPlay != null) {
+      _autoPlayPrefSub?.close();
+      _autoPlayPrefSub = null;
+      return;
+    }
+    if (_autoPlayPrefSub != null) return;
+    try {
+      final container = ProviderScope.containerOf(context, listen: false);
+      _globalAutoPlay = container.read(
+        preferencesProvider.select((p) => p.autoPlayAnimatedSvg),
+      );
+      _autoPlayPrefSub = container.listen<bool>(
+        preferencesProvider.select((p) => p.autoPlayAnimatedSvg),
+        (_, next) {
+          if (_globalAutoPlay == next) return;
+          _globalAutoPlay = next;
+          // 切换全局设置时清除局部覆盖，让用户开关立即全局生效。
+          _userPlayOverride = null;
+          _reconcilePlayback();
+        },
+      );
+    } catch (_) {
+      // 无 ProviderScope（如隔离 widget 测试）时默认允许自动播放。
+      _globalAutoPlay = true;
     }
   }
 
   @override
-  void didHaveMemoryPressure() => _SvgFirstFrameCache.clear();
+  void didChangeAppLifecycleState(AppLifecycleState state) {
+    if (state == AppLifecycleState.paused ||
+        state == AppLifecycleState.hidden) {
+      _pauseInternal(keepUserOverride: true);
+    } else if (state == AppLifecycleState.resumed) {
+      _reconcilePlayback();
+    }
+  }
 
   @override
-  void didChangeDependencies() {
-    super.didChangeDependencies();
-    if (!TickerMode.valuesOf(context).enabled) _pause();
-    final adaptive =
-        !widget.autoPlay &&
-        SignatureAnimationScope.adaptiveFrameRateOf(context);
-    if (_adaptiveFrameRate == adaptive) return;
-    _adaptiveFrameRate = adaptive;
-    if (_isPlaying) {
-      _stopPlaybackClock();
-      _startPlaybackClock();
+  void didHaveMemoryPressure() {
+    _SvgFirstFrameCache.clear();
+    if (!_isPlaying && _playerMounted) {
+      _releaseLivePlayer();
+    }
+  }
+
+  void _onSuspensionChanged() {
+    if (!mounted || widget.autoPlay) return;
+    if (DynamicContentSuspensionService.instance.suspended) {
+      _pauseInternal(keepUserOverride: true);
+    } else {
+      _reconcilePlayback();
+    }
+  }
+
+  void _onScrollFrozenChanged() {
+    if (!mounted || widget.autoPlay || !_isPlaying) return;
+    // 滚动冻结时同步停表、停手时续表，确保画面从原位平滑衔接不跳帧。
+    if (ScrollBusySignal.isAnimationFrozen) {
+      _playClock.stop();
+    } else if (_canRunPlaybackNow) {
+      _playClock.start();
     }
   }
 
@@ -345,9 +552,6 @@ class _AnimatedSvgViewState extends State<AnimatedSvgView>
     _cacheKey = Object.hash(src.length, src.hashCode);
     final geo = _rootGeometryOf(src);
     _aspect = geo.aspect;
-    // <img> 置换元素尺寸规则:缺失的一维由另一维 × 固有比例补出
-    // (width="100%"+height="84"+viewBox → 固有宽 = 84×ratio = 680,
-    // 浏览器就按 680×84 摆,左对齐;不是"撑满列宽")。
     _naturalWidth =
         geo.naturalW ??
         (geo.naturalH != null ? geo.naturalH! * geo.aspect : null);
@@ -355,27 +559,139 @@ class _AnimatedSvgViewState extends State<AnimatedSvgView>
         geo.naturalH ??
         (geo.naturalW != null ? geo.naturalW! / geo.aspect : null);
     _stretchContent = geo.stretch;
+
     final master = _SvgFirstFrameCache.peek(_cacheKey);
     if (master != null) {
       _snapshot = master.image.clone();
       _hasAnimations = master.hasAnimations;
+      _hasKnownAnimationVerdict = true;
     }
+
     if (widget.autoPlay) {
-      // 查看器场景:直接起自持播放器,不走快照/选举
-      _playing?._pause();
-      _playing = this;
       _pendingPlay = true;
       unawaited(_mountPlayer());
       return;
     }
+
     if (master == null) {
       _listenForSnapshot();
-      _scheduleArm(const Duration(milliseconds: 300));
       if (widget.cacheToDisk) unawaited(_loadFromDiskFlow());
+      // 若明确关闭内联自动播放，直接走离屏首帧管线；开启自动播放时避免在 180ms 同时双跑
+      // 离屏首帧与活体播放器，改由 60ms 直接挂载播放器以消除首屏卡顿与重复解码。
+      if (widget.inlineAutoPlay == false) {
+        _scheduleArm(const Duration(milliseconds: 180));
+      }
+    }
+    _scheduleAutoPlayIfNeeded(
+      master != null
+          ? const Duration(milliseconds: 40)
+          : const Duration(milliseconds: 60),
+    );
+  }
+
+  void _scheduleAutoPlayIfNeeded(Duration delay) {
+    _autoPlayTimer?.cancel();
+    if (!_canRunPlaybackNow || _isPlaying || _pendingPlay) return;
+    _autoPlayTimer = Timer(delay, () {
+      _autoPlayTimer = null;
+      if (!_canRunPlaybackNow || _isPlaying || _pendingPlay) return;
+      if (!widget.autoPlay &&
+          (ScrollBusySignal.isAnimationFrozen ||
+              Scrollable.recommendDeferredLoadingForContext(context))) {
+        _scheduleAutoPlayIfNeeded(const Duration(milliseconds: 160));
+        return;
+      }
+      _startOrResumePlayback();
+    });
+  }
+
+  void _reconcilePlayback() {
+    if (!mounted) return;
+    if (_canRunPlaybackNow) {
+      _offscreenReleaseTimer?.cancel();
+      _offscreenReleaseTimer = null;
+      if (!_isPlaying && !_pendingPlay) {
+        if (widget.autoPlay || _playerMounted || _frameRing != null) {
+          _startOrResumePlayback();
+        } else {
+          _scheduleAutoPlayIfNeeded(const Duration(milliseconds: 120));
+        }
+      }
+    } else {
+      _autoPlayTimer?.cancel();
+      _autoPlayTimer = null;
+      _pauseInternal(keepUserOverride: true);
+      // 自动播放被全局设置/用户关闭且尚无首帧快照与活体播放器时，补挂离屏首帧管线。
+      if (!widget.autoPlay &&
+          !_wantsPlay &&
+          _snapshot == null &&
+          !_playerMounted &&
+          !_liveMounted &&
+          !_electArmed &&
+          _armTimer == null) {
+        _listenForSnapshot();
+        _scheduleArm(const Duration(milliseconds: 80));
+      }
     }
   }
 
-  /// 磁盘快照回灌:命中则免掉本会话对这张图的一切活体成本。
+  void _setUserPlayOverride(bool play) {
+    _userPlayOverride = play;
+    if (play) {
+      _reconcilePlayback();
+    } else {
+      _autoPlayTimer?.cancel();
+      _autoPlayTimer = null;
+      _pauseInternal(keepUserOverride: true);
+    }
+    widget.controller?._notifyStateChanged();
+  }
+
+  void _toggleUserPlayback() {
+    if (_isPlaying || _pendingPlay) {
+      _setUserPlayOverride(false);
+    } else {
+      _setUserPlayOverride(true);
+    }
+  }
+
+  void _startOrResumePlayback() {
+    if (!_canRunPlaybackNow || _isPlaying || _pendingPlay) return;
+
+    // 共享帧环已就绪（哪怕 DOM 已释放），直接零解析恢复播放！
+    if (_frameRing != null && !_frameRing!.isDisposed) {
+      if (_frameRing!.isComplete || _playerMounted) {
+        setState(() => _isPlaying = true);
+        _startPlaybackClock();
+        widget.controller?._notifyStateChanged();
+        return;
+      }
+    }
+
+    if (_playerMounted || _liveMounted) {
+      if (_playerTimeline?.isSettled == true) {
+        // 有限动画到达终态后，若用户主动重新播放则从头重放。
+        if (_userPlayOverride == true) {
+          _playClock.reset();
+          _playerTimeline!.reset();
+          _playerTimeline!.seekAndDetectChange(Duration.zero);
+          _frameRevision++;
+          _frameBump.bump();
+        } else {
+          return;
+        }
+      }
+      setState(() => _isPlaying = true);
+      _startPlaybackClock();
+      widget.controller?._notifyStateChanged();
+      return;
+    }
+
+    _pendingPlay = true;
+    unawaited(_mountPlayer());
+    widget.controller?._notifyStateChanged();
+  }
+
   Future<void> _loadFromDiskFlow() async {
     final key = _cacheKey;
     final digest = await _computeDigest();
@@ -388,42 +704,7 @@ class _AnimatedSvgViewState extends State<AnimatedSvgView>
       img.dispose();
       return;
     }
-    unawaited(_probeSnapshotVisible(key, img.clone()));
-    // 入内存缓存(唤醒同 key 等待者,含本实例的 listener)
     _SvgFirstFrameCache.put(key, img, hasAnimations: cached.hasAnimations);
-  }
-
-  /// 快照可见性探测:抽样扫 alpha,全透明 = 画面空白,不显示播放
-  /// 角标(空白区悬浮的控件脱离画面语境,易被误解)。接管 [img] 所有权。
-  Future<void> _probeSnapshotVisible(int key, ui.Image img) async {
-    try {
-      final data = await img.toByteData(
-        format: ui.ImageByteFormat.rawStraightRgba,
-      );
-      if (data == null) return;
-      final bytes = data.buffer.asUint8List();
-      var visible = false;
-      // 抽样步长:最多查 ~4096 个像素,alpha > 8 即视为有内容
-      final pixelCount = bytes.length ~/ 4;
-      final step = (pixelCount / 4096).ceil().clamp(1, 1 << 20);
-      for (var i = 3; i < bytes.length; i += 4 * step) {
-        if (bytes[i] > 8) {
-          visible = true;
-          break;
-        }
-      }
-      _snapshotVisibleByKey[key] = visible;
-      while (_snapshotVisibleByKey.length > 64) {
-        _snapshotVisibleByKey.remove(_snapshotVisibleByKey.keys.first);
-      }
-      if (mounted && key == _cacheKey && !visible) {
-        setState(() {}); // 已经出快照的实例收掉角标
-      }
-    } catch (_) {
-      // 探测失败按可见处理(不误伤正常图)
-    } finally {
-      img.dispose();
-    }
   }
 
   Future<String> _computeDigest() async {
@@ -434,17 +715,14 @@ class _AnimatedSvgViewState extends State<AnimatedSvgView>
         : _contentDigestTask(src);
   }
 
-  /// 驻留满 [delay] 且列表不在惯性快滚时才启动首帧管线,
-  /// 飞掠滚动的实例在窗口内就被回收,零成本。
   void _scheduleArm(Duration delay) {
     _armTimer?.cancel();
     _armTimer = Timer(delay, () {
       if (!mounted || _snapshot != null || _electArmed) return;
       if (Scrollable.recommendDeferredLoadingForContext(context)) {
-        _scheduleArm(const Duration(milliseconds: 250));
+        _scheduleArm(const Duration(milliseconds: 200));
         return;
       }
-      // 当选者走离屏管线(UI isolate 只付一次录制);失败回退活体截帧
       if (_SvgFirstFrameCache.tryElect(_cacheKey, _token)) {
         unawaited(_runOffscreenPipeline());
       }
@@ -465,16 +743,16 @@ class _AnimatedSvgViewState extends State<AnimatedSvgView>
         setState(() {
           _snapshot = master.image.clone();
           _hasAnimations = master.hasAnimations;
+          _hasKnownAnimationVerdict = true;
         });
+        _reconcilePlayback();
       }
     } else if (_electArmed &&
         !_offscreenRunning &&
         !_offscreenFailed &&
         _SvgFirstFrameCache.tryElect(_cacheKey, _token)) {
-      // 前渲染者退选,本实例已过驻留窗口:接棒离屏管线
       unawaited(_runOffscreenPipeline());
     } else {
-      // 渲染者退选 → 重建,让 build 里的回退选举接棒
       setState(() {});
     }
   }
@@ -482,33 +760,62 @@ class _AnimatedSvgViewState extends State<AnimatedSvgView>
   @override
   void didUpdateWidget(covariant AnimatedSvgView oldWidget) {
     super.didUpdateWidget(oldWidget);
+    if (oldWidget.controller != widget.controller) {
+      oldWidget.controller?._detach(this);
+      widget.controller?._attach(this);
+    }
+    if (oldWidget.sourceUrl != widget.sourceUrl) {
+      if (oldWidget.sourceUrl != null) {
+        AnimatedSvgPlaybackRegistry._unregister(oldWidget.sourceUrl!, this);
+      }
+      if (widget.sourceUrl != null) {
+        AnimatedSvgPlaybackRegistry._register(widget.sourceUrl!, this);
+      }
+    }
     if (!identical(oldWidget.svgSource, widget.svgSource) &&
         oldWidget.svgSource != widget.svgSource) {
       _teardownSource();
       _initSource();
-    } else if (oldWidget.autoPlay != widget.autoPlay) {
-      if (widget.autoPlay) {
-        if (!_isPlaying && !_pendingPlay) unawaited(_togglePlay());
-      } else {
-        _pause();
-      }
+    } else if (oldWidget.autoPlay != widget.autoPlay ||
+        oldWidget.inlineAutoPlay != widget.inlineAutoPlay) {
+      _syncGlobalAutoPlaySubscription();
+      _reconcilePlayback();
     }
   }
 
-  void _teardownSource() {
-    _stopAdaptivePlayback();
-    _SvgFirstFrameCache.resign(_cacheKey, _token);
-    _SvgFirstFrameCache.releaseNotifier(_cacheKey, _onCacheBump);
-    _waitNotifier = null;
-    _armTimer?.cancel();
-    _armTimer = null;
-    _stopPlaybackClock();
-    _playClock.reset();
-    if (_playing == this) _playing = null;
+  void _detachFrameRing() {
+    _frameRing?.removeListener(_onRingUpdated);
+    _frameRing = null;
+    _ringImageNotifier.value = null;
+    _ringFrameImage?.dispose();
+    _ringFrameImage = null;
+    _lastRingSlot = -1;
+    _bakingRingSlot = false;
+  }
+
+  void _releaseLivePlayer() {
     _playerDoc?.dispose();
     _playerDoc = null;
     _playerTimeline = null;
-    _hiddenByUs.clear();
+  }
+
+  void _teardownSource() {
+    _stopPlaybackClock();
+    _viewerLastTickMicros = 0;
+    _viewerEmaSeekMicros = 0.0;
+    _viewerEmaPaintMicros = 0.0;
+    _SvgFirstFrameCache.releaseNotifier(_cacheKey, _onCacheBump);
+    _SvgFirstFrameCache.resign(_cacheKey, _token);
+    _waitNotifier = null;
+    _armTimer?.cancel();
+    _armTimer = null;
+    _autoPlayTimer?.cancel();
+    _autoPlayTimer = null;
+    _offscreenReleaseTimer?.cancel();
+    _offscreenReleaseTimer = null;
+    _playClock.reset();
+    _releaseLivePlayer();
+    _detachFrameRing();
     _snapshot?.dispose();
     _snapshot = null;
     _strippedSource = null;
@@ -518,6 +825,8 @@ class _AnimatedSvgViewState extends State<AnimatedSvgView>
     _isPlaying = false;
     _pendingPlay = false;
     _hasAnimations = false;
+    _hasKnownAnimationVerdict = false;
+    _userPlayOverride = null;
     _electArmed = false;
     _offscreenRunning = false;
     _offscreenFailed = false;
@@ -528,15 +837,26 @@ class _AnimatedSvgViewState extends State<AnimatedSvgView>
   @override
   void dispose() {
     WidgetsBinding.instance.removeObserver(this);
-    if (_playing == this) _playing = null;
+    DynamicContentSuspensionService.instance.removeListener(
+      _onSuspensionChanged,
+    );
+    ScrollBusySignal.animationFrozenNotifier.removeListener(
+      _onScrollFrozenChanged,
+    );
+    _autoPlayPrefSub?.close();
+    _autoPlayPrefSub = null;
+    widget.controller?._detach(this);
+    if (widget.sourceUrl != null) {
+      AnimatedSvgPlaybackRegistry._unregister(widget.sourceUrl!, this);
+    }
     _teardownSource();
+    _viewerTicker?.dispose();
+    _viewerTicker = null;
+    _ringImageNotifier.dispose();
     _frameBump.dispose();
     super.dispose();
   }
 
-  /// 离屏首帧管线:重活(strip+parse+动画装配+seek0,实测 ~460ms)全在后台
-  /// isolate;UI isolate 只付一次 Picture 录制(~60ms,避开快滚窗口);
-  /// 光栅化(toImage)在引擎 raster 线程。失败则回退活体截帧路径。
   Future<void> _runOffscreenPipeline() async {
     if (_offscreenRunning) return;
     _offscreenRunning = true;
@@ -553,16 +873,14 @@ class _AnimatedSvgViewState extends State<AnimatedSvgView>
         return;
       }
       _hasAnimations = hasAnims;
-      _pruneInvisible(doc.root);
-      _unwrapCssPathValues(doc.root);
+      _hasKnownAnimationVerdict = true;
       resolveSvgTextChunks(doc);
 
-      // 录制虽只有几十 ms,仍避开惯性快滚窗口
       var guard = 0;
       while (mounted &&
           guard++ < 8 &&
           Scrollable.recommendDeferredLoadingForContext(context)) {
-        await Future<void>.delayed(const Duration(milliseconds: 150));
+        await Future<void>.delayed(const Duration(milliseconds: 120));
       }
       if (!mounted || key != _cacheKey || _snapshot != null || _liveMounted) {
         return;
@@ -588,6 +906,8 @@ class _AnimatedSvgViewState extends State<AnimatedSvgView>
         document: doc,
         hasAnimations: hasAnims,
         animationTime: 0.0,
+        // 单次离屏截帧无需建子树 Picture 缓存
+        renderExtension: FluxdoSvgRenderExtension.withoutSubtreeCache,
       ).paint(canvas, size);
       final picture = recorder.endRecording();
       try {
@@ -599,15 +919,12 @@ class _AnimatedSvgViewState extends State<AnimatedSvgView>
           master.dispose();
           return;
         }
-        // put 会 bump notifier,本实例经 _onCacheBump clone 出 _snapshot
-        unawaited(_probeSnapshotVisible(key, master.clone()));
         _SvgFirstFrameCache.put(key, master, hasAnimations: hasAnims);
         unawaited(_persistSnapshot(master.clone(), hasAnimations: hasAnims));
       } finally {
         picture.dispose();
       }
     } catch (_) {
-      // 回退:挂活体冻结帧 + boundary 截图(旧路径)
       if (mounted && key == _cacheKey) {
         setState(() => _offscreenFailed = true);
       }
@@ -616,8 +933,6 @@ class _AnimatedSvgViewState extends State<AnimatedSvgView>
       if (key == _cacheKey) _offscreenRunning = false;
     }
   }
-
-  // ---- 首帧截图(离屏失败后的回退路径) ----
 
   void _scheduleCapture() {
     if (_captureScheduled) return;
@@ -634,7 +949,6 @@ class _AnimatedSvgViewState extends State<AnimatedSvgView>
     final boundary =
         _boundaryKey.currentContext?.findRenderObject()
             as RenderRepaintBoundary?;
-    // debugNeedsPaint 只能在 assert 里读(release 下 getter 会炸)
     var needsPaint = false;
     assert(() {
       needsPaint = boundary?.debugNeedsPaint ?? true;
@@ -645,7 +959,6 @@ class _AnimatedSvgViewState extends State<AnimatedSvgView>
       return;
     }
     try {
-      // 限制快照长边 ≤2048px,防超大签名图撑爆纹理内存
       final dpr = MediaQuery.of(context).devicePixelRatio;
       final longest = boundary.size.longestSide <= 0
           ? 1.0
@@ -656,19 +969,17 @@ class _AnimatedSvgViewState extends State<AnimatedSvgView>
         master.dispose();
         return;
       }
-      unawaited(_probeSnapshotVisible(_cacheKey, master.clone()));
       _SvgFirstFrameCache.put(_cacheKey, master, hasAnimations: _hasAnimations);
       unawaited(
         _persistSnapshot(master.clone(), hasAnimations: _hasAnimations),
       );
       if (!_liveMounted) {
-        // 冻结选举者:换成快照位图,卸掉活体(释放解析产物)
         setState(() => _snapshot = master.clone());
       } else {
         _snapshot = master.clone();
       }
     } catch (_) {
-      // 截帧失败保持活体冻结显示,不影响正确性
+      // 截帧失败保持活体显示
     }
   }
 
@@ -694,91 +1005,381 @@ class _AnimatedSvgViewState extends State<AnimatedSvgView>
     );
   }
 
-  // ---- 播放控制 ----
-  //
-  // 完全绕开包的播放 widget。两个理由(都实测踩过):
-  // ① 包 autoPlay 用 vsync 满帧率每帧 setState+全量重录制;即便改成外部
-  //   低频 seek,一次重绘仍要重录整棵树 —— 极端图(上百 text 层)单次
-  //   录制几十 ms,15fps 也是每 66ms 一记大 build,滚动照样不跟手。
-  // ② 上游 text 级 opacity 缺陷:轮播层在活体里全叠着画,录制成本被
-  //   隐藏层放大 N 倍(126 层全录,实际只该录 1~2 层)。
-  //
-  // 自持播放器:直接持有后台 isolate 传回的 SvgDocument + SvgTimeline,
-  // 低频 Timer tick 里 seek(elapsed) 后**按有效 opacity 把隐藏层标
-  // display:none**(painter 树遍历对 display:none 短路,压根不进录制)
-  // —— 单帧录制成本从"全部层"降到"可见层"(轮播图 = 1~2 层),
-  // 且修掉了播放中的串层。重绘经 repaint listenable 直达 CustomPaint,
-  // 不走 setState/build。滚动中跳过 tick,动画冻结零成本。
-  //
-  // 包活体(_buildLive)仅保留给离屏管线失败的回退路径。
+  // ---- 播放调度、帧环共享与时钟控制 ----
 
-  static const int _playbackFps = 15;
+  double _computeFocusPriority() {
+    if (widget.autoPlay) return 1.0;
+    if (!mounted) return 0.0;
+    final renderObj = context.findRenderObject();
+    if (renderObj is! RenderBox || !renderObj.hasSize || !renderObj.attached) {
+      return _visibleFraction.clamp(0.0, 1.0);
+    }
+    final media = MediaQuery.maybeOf(context);
+    final viewportHeight = media?.size.height ?? 800.0;
+    if (viewportHeight <= 0) return _visibleFraction.clamp(0.0, 1.0);
 
-  Timer? _playTimer;
-  final Stopwatch _playClock = Stopwatch();
+    final centerY = renderObj
+        .localToGlobal(renderObj.size.center(Offset.zero))
+        .dy;
+    final distRatio = ((centerY - viewportHeight * 0.5).abs() /
+            (viewportHeight * 0.65))
+        .clamp(0.0, 1.0);
+    final centerWeight = 1.0 - distRatio;
+    return (centerWeight * 0.7 + _visibleFraction * 0.3).clamp(0.0, 1.0);
+  }
 
-  void _startPlaybackClock() {
-    _playTimer?.cancel();
-    _stopAdaptivePlayback();
-    _playClock.start();
-    if (_adaptiveFrameRate) {
-      _startAdaptivePlayback();
+  int _currentInlineMaxFps() {
+    final ring = _frameRing;
+    if (ring != null && !ring.isDisposed) {
+      return ring.spec.sampleFps;
+    }
+    return _playerTimeline?.currentMotionDemand.inlineFps ??
+        SvgMotionDemand.medium.inlineFps;
+  }
+
+  void _onPainterCostMeasured(int paintMicros) {
+    if (widget.autoPlay) {
+      final clamped = paintMicros.clamp(50, 100000).toDouble();
+      _viewerEmaPaintMicros = _viewerEmaPaintMicros <= 0
+          ? clamped
+          : (_viewerEmaPaintMicros * 0.7 + clamped * 0.3);
       return;
     }
-    _playTimer = Timer.periodic(
-      Duration(milliseconds: (1000 / _playbackFps).round()),
-      (_) {
-        if (!mounted || !_isPlaying) return;
-        // 滚动中让路:不 seek 不重绘,手势帧零竞争
-        if (Scrollable.recommendDeferredLoadingForContext(context)) return;
-        _tickPlayer();
-      },
+    SignatureFrameScheduler.instance.reportPaintCost(
+      _schedulerOwner,
+      paintMicros,
+    );
+  }
+
+  void _onViewerVsyncTick(Duration elapsed) {
+    if (!mounted || !_isPlaying || !widget.autoPlay) {
+      _viewerTicker?.stop();
+      return;
+    }
+
+    final ring = _frameRing;
+    final demandFps = (ring != null && !ring.isDisposed)
+        ? ring.spec.sampleFps.toDouble()
+        : (_playerTimeline?.currentMotionDemand.viewerFps ?? _viewerFallbackFps)
+              .toDouble();
+
+    // 若实测单帧耗时明显吃紧（超过目标帧周期 70%），向下吸附为 60Hz 整数分频，避免积压卡顿。
+    final estCostMicros = _viewerEmaSeekMicros + _viewerEmaPaintMicros;
+    final effectiveFps = estCostMicros > 500
+        ? SignatureFrameScheduler.snapToVsyncFps(
+            math.min(
+              demandFps,
+              0.70 * Duration.microsecondsPerSecond / estCostMicros,
+            ),
+          )
+        : SignatureFrameScheduler.snapToVsyncFps(demandFps);
+
+    final intervalMicros = (Duration.microsecondsPerSecond / effectiveFps)
+        .round();
+    final elapsedMicros = elapsed.inMicroseconds;
+    if (_viewerLastTickMicros > 0 &&
+        elapsedMicros - _viewerLastTickMicros <
+            intervalMicros - _viewerVsyncSlackMicros) {
+      return;
+    }
+    _viewerLastTickMicros = elapsedMicros;
+
+    final sw = Stopwatch()..start();
+    _tickPlayer();
+    sw.stop();
+    final seekSample = sw.elapsedMicroseconds.clamp(50, 100000).toDouble();
+    _viewerEmaSeekMicros = _viewerEmaSeekMicros <= 0
+        ? seekSample
+        : (_viewerEmaSeekMicros * 0.7 + seekSample * 0.3);
+  }
+
+  void _startPlaybackClock() {
+    _viewerTicker?.stop();
+    _viewerLastTickMicros = 0;
+    SignatureFrameScheduler.instance.unsubscribe(_schedulerOwner);
+
+    if (widget.autoPlay || !ScrollBusySignal.isAnimationFrozen) {
+      _playClock.start();
+    }
+
+    if (widget.autoPlay) {
+      _viewerTicker ??= Ticker(
+        _onViewerVsyncTick,
+        debugLabel: 'AnimatedSvgViewer',
+      );
+      if (!_viewerTicker!.isActive) {
+        _viewerTicker!.start();
+      }
+      return;
+    }
+
+    final usingRing = _frameRing != null && !_frameRing!.isDisposed;
+    SignatureFrameScheduler.instance.subscribe(
+      owner: _schedulerOwner,
+      onFrame: _onScheduledFrame,
+      priorityProvider: _computeFocusPriority,
+      maxFpsProvider: _currentInlineMaxFps,
+      freezeOnScroll: true,
+      budgetManaged: true,
+      respectAdaptiveTier: _adaptiveFrameRate,
+      initialCostMicros: usingRing && _frameRing!.isComplete ? 150 : 600,
     );
   }
 
   void _stopPlaybackClock() {
-    _playTimer?.cancel();
-    _playTimer = null;
-    _stopAdaptivePlayback();
+    _viewerTicker?.stop();
+    _viewerLastTickMicros = 0;
+    SignatureFrameScheduler.instance.unsubscribe(_schedulerOwner);
     _playClock.stop();
   }
 
+  void _onScheduledFrame(int _) {
+    if (!mounted || !_isPlaying) {
+      SignatureFrameScheduler.instance.unsubscribe(_schedulerOwner);
+      return;
+    }
+    if (ScrollBusySignal.isAnimationFrozen ||
+        Scrollable.recommendDeferredLoadingForContext(context)) {
+      return;
+    }
+    _tickPlayer();
+  }
+
   void _tickPlayer() {
+    // 1. 短循环小尺寸共享帧环路径（零重复路径绘制，同屏多实例零成本共享）
+    final ring = _frameRing;
+    if (ring != null) {
+      if (!ring.isDisposed) {
+        _tickFrameRing(ring);
+        return;
+      }
+      // 共享帧环因内存压力或 LRU 被淘汰：必须在 setState 中脱离帧环，
+      // 防止 RawImage 继续引用已 dispose 的 _ringFrameImage，并按需重挂播放器。
+      if (_playerDoc == null || _playerTimeline == null) {
+        _stopPlaybackClock();
+        if (mounted) {
+          final shouldRemount = _canRunPlaybackNow && !_pendingPlay;
+          setState(() {
+            _detachFrameRing();
+            _isPlaying = false;
+            if (shouldRemount) _pendingPlay = true;
+          });
+          if (shouldRemount) {
+            unawaited(_mountPlayer());
+          }
+          widget.controller?._notifyStateChanged();
+        } else {
+          _detachFrameRing();
+          _isPlaying = false;
+        }
+        return;
+      }
+      if (mounted) {
+        setState(_detachFrameRing);
+      } else {
+        _detachFrameRing();
+      }
+    }
+
+    // 2. 自持矢量播放器路径（底层内核优化 + 静止帧跳过）
     final timeline = _playerTimeline;
     final doc = _playerDoc;
     if (timeline == null || doc == null) {
-      // 回退路径(包活体):经 controller.seek 驱动
       _controller?.seek(_playClock.elapsed);
       return;
     }
-    timeline.seek(_playClock.elapsed);
-    _syncHiddenLayers(doc.root);
-    _unwrapCssPathValues(doc.root); // CSS d:path("...") 帧值解包(上游缺陷)
-    _frameBump.bump(); // 直达 CustomPaint.repaint,不走 build
-  }
 
-  /// 按 seek 后的有效 opacity 同步 display:none 标记:
-  /// painter 对 display:none 整棵短路,隐藏层零录制成本;
-  /// 只动我们自己标过的节点,不碰文档原生 display。
-  void _syncHiddenLayers(SvgNode node) {
-    for (final c in node.children) {
-      final v = c.getAttributeValue('opacity');
-      final d = v is num ? v.toDouble() : double.tryParse(v?.toString() ?? '');
-      final shouldHide = d != null && d <= 0.01;
-      final hiddenNow = _hiddenByUs.contains(c);
-      if (shouldHide && !hiddenNow) {
-        c.setAttribute('display', 'none', rawValue: 'none');
-        _hiddenByUs.add(c);
-      } else if (!shouldHide && hiddenNow) {
-        c.setAttribute('display', 'inline', rawValue: 'inline');
-        _hiddenByUs.remove(c);
+    final changed = timeline.seekAndDetectChange(_playClock.elapsed);
+    if (changed) {
+      _frameRevision++;
+      _frameBump.bump();
+    }
+
+    // 全部有限动画播完停驻终态：自动退订调度器，彻底零开销。
+    if (timeline.isSettled) {
+      _stopPlaybackClock();
+      if (mounted) {
+        setState(() => _isPlaying = false);
+      } else {
+        _isPlaying = false;
       }
-      _syncHiddenLayers(c);
+      widget.controller?._notifyStateChanged();
     }
   }
 
-  /// 启动自持播放器:复用离屏管线同款后台 parse(不剪层,播放需要全部
-  /// 层随时间轴显隐),UI isolate 只挂一个 CustomPaint。
+  void _tickFrameRing(SvgFrameRingEntry ring) {
+    final slot = ring.spec.slotForElapsed(_playClock.elapsed);
+    if (slot == _lastRingSlot && _ringFrameImage != null) {
+      return;
+    }
+    final cachedFrame = ring.cloneFrame(slot);
+    if (cachedFrame != null) {
+      _lastRingSlot = slot;
+      _replaceRingFrame(cachedFrame);
+      if (ring.isComplete && _playerDoc != null) {
+        // 整套帧环烤制完毕，立刻释放沉重的 DOM 树！
+        _releaseLivePlayer();
+      }
+      return;
+    }
+    // 槽位尚未烤好：申请单次渐进录制（同一槽位多实例不重复录制）
+    if (!_bakingRingSlot &&
+        _playerDoc != null &&
+        _playerTimeline != null &&
+        ring.tryClaimBake(slot)) {
+      unawaited(_bakeRingSlot(ring, slot));
+    }
+  }
+
+  Future<void> _bakeRingSlot(SvgFrameRingEntry ring, int slot) async {
+    if (_bakingRingSlot || !mounted) {
+      ring.releaseBakeClaim(slot);
+      return;
+    }
+    _bakingRingSlot = true;
+    final doc = _playerDoc;
+    final timeline = _playerTimeline;
+    if (doc == null || timeline == null) {
+      _bakingRingSlot = false;
+      ring.releaseBakeClaim(slot);
+      return;
+    }
+
+    ui.Picture? picture;
+    try {
+      final intrinsic = svgIntrinsicSize(doc);
+      if (intrinsic.width <= 0 || intrinsic.height <= 0) {
+        ring.releaseBakeClaim(slot);
+        return;
+      }
+      final slotTime = ring.spec.timeForSlot(slot);
+      timeline.seek(slotTime);
+
+      final scaleX = ring.spec.pixelWidth / intrinsic.width;
+      final scaleY = ring.spec.pixelHeight / intrinsic.height;
+      final recorder = ui.PictureRecorder();
+      final canvas = ui.Canvas(recorder)..scale(scaleX, scaleY);
+      AnimatedSvgPainter(
+        document: doc,
+        hasAnimations: true,
+        animationTime: slotTime.inMicroseconds / 1000000.0,
+        clipToViewBox: true,
+        renderExtension: FluxdoSvgRenderExtension.instance,
+      ).paint(canvas, intrinsic);
+      picture = recorder.endRecording();
+
+      final img = await picture.toImage(
+        ring.spec.pixelWidth,
+        ring.spec.pixelHeight,
+      );
+      ring.commitFrame(slot, img);
+
+      if (mounted && identical(_frameRing, ring)) {
+        final cloned = ring.cloneFrame(slot);
+        if (cloned != null) {
+          _lastRingSlot = slot;
+          _replaceRingFrame(cloned);
+        }
+        if (ring.isComplete && _playerDoc != null) {
+          _releaseLivePlayer();
+        }
+      }
+    } catch (_) {
+      ring.releaseBakeClaim(slot);
+    } finally {
+      picture?.dispose();
+      _bakingRingSlot = false;
+    }
+  }
+
+  void _onRingUpdated() {
+    if (!mounted) return;
+    final ring = _frameRing;
+    if (ring == null) return;
+    if (ring.isDisposed) {
+      setState(_detachFrameRing);
+      return;
+    }
+    final slot = ring.spec.slotForElapsed(_playClock.elapsed);
+    final frame = ring.cloneFrame(slot) ?? ring.cloneNearestFrame(slot);
+    if (frame != null) {
+      _lastRingSlot = slot;
+      _replaceRingFrame(frame);
+    }
+    if (ring.isComplete && _playerDoc != null) {
+      _releaseLivePlayer();
+    }
+  }
+
+  void _replaceRingFrame(ui.Image next) {
+    final old = _ringFrameImage;
+    final wasNull = old == null;
+    _ringFrameImage = next;
+    // 先把局部 notifier 切到新帧，再释放旧帧；仅首次切入帧环分支时触发整组件 setState。
+    _ringImageNotifier.value = next;
+    old?.dispose();
+    if (wasNull && mounted) {
+      setState(() {});
+    }
+  }
+
+  void _tryAttachFrameRing(SvgDocument doc, List<SmilAnimation> anims) {
+    if (widget.autoPlay || !mounted) return;
+    final intrinsic = svgIntrinsicSize(doc);
+    if (intrinsic.width <= 0 || intrinsic.height <= 0) return;
+
+    final dpr = MediaQuery.maybeOf(context)?.devicePixelRatio ?? 1.0;
+    final box = context.findRenderObject();
+    double logicalW;
+    double logicalH;
+    if (box is RenderBox && box.hasSize && !box.size.isEmpty) {
+      logicalW = box.size.width;
+      logicalH = box.size.height;
+    } else if (_naturalWidth != null && _naturalHeight != null) {
+      logicalW = _naturalWidth!;
+      logicalH = _naturalHeight!;
+    } else {
+      logicalW = intrinsic.width;
+      logicalH = intrinsic.height;
+    }
+
+    // 仅将宽度按 16px 分桶（提升多实例共享命中率），高度严格按固有宽高比推导，
+    // 绝不对宽、高各自独立取整导致画面被拉伸/压扁变形。
+    final intrinsicAspect = intrinsic.width / intrinsic.height;
+    var fittedLogicalW = logicalW > 0 ? logicalW : intrinsic.width;
+    if (logicalH > 0) {
+      final widthFromHeight = logicalH * intrinsicAspect;
+      if (widthFromHeight < fittedLogicalW) {
+        fittedLogicalW = widthFromHeight;
+      }
+    }
+    final rawPixelW = (fittedLogicalW * dpr).round().clamp(16, 2048);
+    final pixelW = ((rawPixelW + 15) ~/ 16) * 16;
+    final pixelH = (pixelW / intrinsicAspect).round().clamp(1, 2048);
+
+    final spec = SvgFrameRingSpec.tryCreate(
+      animations: anims,
+      pixelWidth: pixelW,
+      pixelHeight: pixelH,
+    );
+    if (spec == null) return;
+
+    final ringKey = SvgFrameRingCache.keyFor(_cacheKey, pixelW, pixelH);
+    final ring = SvgFrameRingCache.obtain(ringKey, spec);
+    _detachFrameRing();
+    _frameRing = ring..addListener(_onRingUpdated);
+    final first = ring.cloneNearestFrame(0);
+    if (first != null) {
+      _ringFrameImage = first;
+      _ringImageNotifier.value = first;
+      _lastRingSlot = 0;
+    }
+    if (ring.isComplete) {
+      // 共享帧环已被同屏其他实例完全烤好：当前实例直接释放 DOM！
+      _releaseLivePlayer();
+    }
+  }
+
   Future<void> _mountPlayer() async {
     final key = _cacheKey;
     try {
@@ -795,33 +1396,37 @@ class _AnimatedSvgViewState extends State<AnimatedSvgView>
         animations: anims,
         rootNode: doc.root,
       );
-      _playerTimeline!.seek(Duration.zero);
-      _unwrapCssPathValues(doc.root);
-      _syncHiddenLayers(doc.root);
-      setState(() {
-        _hasAnimations = anims.isNotEmpty;
-        _pendingPlay = false;
-        _isPlaying =
-            _hasAnimations &&
-            _playing == this &&
-            TickerMode.valuesOf(context).enabled &&
-            WidgetsBinding.instance.lifecycleState !=
-                AppLifecycleState.paused &&
-            WidgetsBinding.instance.lifecycleState != AppLifecycleState.hidden;
-      });
-      if (_isPlaying) {
-        _startPlaybackClock();
-      } else if (_playing == this) {
-        _playing = null;
+      _playerTimeline!.seekAndDetectChange(_playClock.elapsed);
+      _frameRevision++;
+
+      final hasAnims = anims.isNotEmpty;
+      _hasAnimations = hasAnims;
+      _hasKnownAnimationVerdict = true;
+
+      if (hasAnims) {
+        _tryAttachFrameRing(doc, anims);
       }
+
+      final shouldPlay = hasAnims && _canRunPlaybackNow;
+      setState(() {
+        _pendingPlay = false;
+        _isPlaying = shouldPlay;
+      });
+      if (shouldPlay) {
+        _startPlaybackClock();
+        // 立刻触发首帧帧环烤制（若启用了共享帧环）
+        if (_frameRing != null && !_frameRing!.isComplete) {
+          _tickFrameRing(_frameRing!);
+        }
+      }
+      widget.controller?._notifyStateChanged();
     } catch (_) {
       if (!mounted || key != _cacheKey) return;
-      // 解析失败也结束等待，已有快照仍可展示，下一次点击允许重试。
       setState(() {
         _pendingPlay = false;
         _isPlaying = false;
       });
-      if (_playing == this) _playing = null;
+      widget.controller?._notifyStateChanged();
       if (_snapshot == null) {
         _listenForSnapshot();
         _scheduleArm(Duration.zero);
@@ -829,83 +1434,87 @@ class _AnimatedSvgViewState extends State<AnimatedSvgView>
     }
   }
 
-  Future<void> _togglePlay() async {
-    if (_pendingPlay) return;
-    if (_isPlaying) {
-      _pause();
-      return;
+  void _pauseInternal({required bool keepUserOverride}) {
+    if (!keepUserOverride) {
+      _userPlayOverride = false;
     }
-    // 抢占:暂停上一个在播实例
-    if (_playing != null && _playing != this) {
-      _playing!._pause();
-    }
-    _playing = this;
-
-    if (_playerMounted || _liveMounted) {
-      // 播放器/回退活体还在(此前暂停过):秒回,零解析
-      setState(() => _isPlaying = true);
-      _startPlaybackClock();
-      return;
-    }
-
-    // 首次播放:先出反馈帧(角标转圈),后台 parse 完成后起播
-    setState(() => _pendingPlay = true);
-    unawaited(_mountPlayer());
-  }
-
-  void _pause() {
-    // 后台解析尚未完成时也撤销播放意图，避免翻到下一张后旧图才开始播放。
-    if (_playing == this) _playing = null;
-    if (!_isPlaying) return;
+    final wasActive = _isPlaying || _pendingPlay;
+    _pendingPlay = false;
     _stopPlaybackClock();
+    if (!_isPlaying) {
+      if (wasActive) widget.controller?._notifyStateChanged();
+      return;
+    }
     if (mounted) {
       setState(() => _isPlaying = false);
     } else {
       _isPlaying = false;
     }
+    widget.controller?._notifyStateChanged();
   }
 
-  void _startAdaptivePlayback() {
-    SignatureFrameScheduler.instance.subscribe(
-      owner: _adaptiveFrameOwner,
-      onFrame: _onAdaptiveFrame,
-    );
-  }
+  // ---- 内联独立右键/长按菜单（仅当 enableContextMenu == true 且有动画） ----
 
-  void _stopAdaptivePlayback() {
-    SignatureFrameScheduler.instance.unsubscribe(_adaptiveFrameOwner);
-  }
+  void _showInlineMenu(BuildContext context, {Offset? pointer}) {
+    if (!_hasAnimations) return;
+    final playing = _isPlaying || _pendingPlay;
+    final icon = playing
+        ? Symbols.pause_circle_rounded
+        : Symbols.play_circle_rounded;
+    final label = playing
+        ? S.current.image_pauseAnimation
+        : S.current.image_playAnimation;
 
-  void _onAdaptiveFrame(int _) {
-    if (!mounted || !_isPlaying || !_adaptiveFrameRate) {
-      _stopAdaptivePlayback();
-      return;
+    if (pointer != null) {
+      final overlay = Overlay.maybeOf(context)?.context.findRenderObject();
+      if (overlay is RenderBox && overlay.hasSize) {
+        final anchor = overlay.globalToLocal(pointer);
+        showSwipeDismissibleMenu<bool>(
+          context: context,
+          position: RelativeRect.fromRect(
+            anchor & Size.zero,
+            Offset.zero & overlay.size,
+          ),
+          items: [
+            PopupMenuItem<bool>(
+              value: true,
+              child: Row(
+                children: [
+                  Icon(icon, size: 20),
+                  const SizedBox(width: 12),
+                  Text(label),
+                ],
+              ),
+            ),
+          ],
+        ).then((selected) {
+          if (selected == true && mounted) _toggleUserPlayback();
+        });
+        return;
+      }
     }
-    // 调度器只控制采样频率，时间轴仍由共享的真实时间时钟推进。
-    if (Scrollable.recommendDeferredLoadingForContext(context)) return;
-    _tickPlayer();
+
+    AppBottomSheet.show(
+      context: context,
+      contentPadding: EdgeInsets.zero,
+      builder: (ctx) => Column(
+        mainAxisSize: MainAxisSize.min,
+        children: [
+          ListTile(
+            leading: Icon(icon),
+            title: Text(label),
+            onTap: () {
+              Navigator.pop(ctx);
+              if (mounted) _toggleUserPlayback();
+            },
+          ),
+        ],
+      ),
+    );
   }
 
   // ---- build ----
 
-  /// 活体(full_svg_flutter)子树:冻结选举 / 播放 / 暂停共用同一形状,
-  /// 活体(full_svg_flutter)子树:冻结选举 / 播放 / 暂停共用同一形状。
-  ///
-  /// autoPlay 恒 false:播放由外部低频时钟经 controller.seek 驱动
-  /// (见"播放控制"),包内部不建 vsync AnimationController——满帧率
-  /// 每帧全量重录制是滚动不跟手的元凶。seek 应用时间轴后只重绘一次。
-  ///
-  /// fit: contain + alignment: center 是包内**跳过 FittedBox** 的唯一
-  /// 组合:CustomPaint 直接吃盒子尺寸,painter 按文档自己的
-  /// preserveAspectRatio 做 viewBox→盒子映射(默认 xMidYMid meet 等比
-  /// 居中、"none" 拉伸),与浏览器同源。传其他 fit 会走 FittedBox+
-  /// intrinsic 分支:定高撑宽的卡片签名曾被 fill 水平拉爆(翻过车)。
-  ///
-  /// ClipRect:浏览器根 `<svg>` 默认 overflow:hidden,而 CustomPaint
-  /// 不裁剪——SMIL 位移动画(飘雪/流光)会画出画面溢进帖子内容。
-  /// 包的 clipToViewBox 只在有 viewBox 时生效,widget 级 ClipRect
-  /// 对无 viewBox 的图(纯 width/height 徽章)也兜得住;快照路径是
-  /// 位图天然不溢,离屏截帧 toImage(w,h) 也天然裁剪,只有活体需要。
   Widget _buildLive() {
     return RepaintBoundary(
       key: _boundaryKey,
@@ -922,14 +1531,15 @@ class _AnimatedSvgViewState extends State<AnimatedSvgView>
     );
   }
 
-  /// 自持播放器子树:直接用包 painter 画自己驱动的 SvgDocument,
-  /// 重绘由 repaint listenable 触发(不 setState、不重建 widget 树)。
   Widget _buildPlayer() {
     return RepaintBoundary(
       child: ClipRect(
         child: CustomPaint(
           painter: _SelfDrivenSvgPainter(
             document: _playerDoc!,
+            timeline: _playerTimeline,
+            frameRevisionProvider: () => _frameRevision,
+            onPaintCostMicros: _onPainterCostMeasured,
             repaint: _frameBump,
           ),
           size: Size.infinite,
@@ -943,34 +1553,35 @@ class _AnimatedSvgViewState extends State<AnimatedSvgView>
     final theme = Theme.of(context);
 
     Widget body;
-    var showBadge = _hasAnimations;
 
-    if (_playerMounted) {
-      // 自持播放器(播放/暂停均常驻,重绘不走 build)
+    if (_ringFrameImage != null) {
+      // 共享帧环直出：局部 ValueListenableBuilder 刷新 RawImage，切帧零整树 setState 重建。
+      body = RepaintBoundary(
+        child: ValueListenableBuilder<ui.Image?>(
+          valueListenable: _ringImageNotifier,
+          builder: (_, image, _) => RawImage(
+            image: image ?? _ringFrameImage,
+            fit: _stretchContent ? BoxFit.fill : BoxFit.contain,
+            filterQuality: FilterQuality.medium,
+          ),
+        ),
+      );
+    } else if (_playerMounted) {
       body = _buildPlayer();
     } else if (_liveMounted) {
-      // 回退路径的包活体
       body = _buildLive();
     } else if (_snapshot != null) {
-      // 快照冻结态:纯位图,零解析零重绘成本。映射对齐活体 painter:
-      // 默认 contain(preserveAspectRatio 缺省 = xMidYMid meet,
-      // 盒比≠图比时等比居中留空),声明 "none" 才 fill 拉伸。
       body = RawImage(
         image: _snapshot,
         fit: _stretchContent ? BoxFit.fill : BoxFit.contain,
         filterQuality: FilterQuality.medium,
       );
-      // 快照全透明(画面空白)时不显示播放角标
-      if (_snapshotVisibleByKey[_cacheKey] == false) showBadge = false;
     } else if (_electArmed &&
         _offscreenFailed &&
         _SvgFirstFrameCache.tryElect(_cacheKey, _token)) {
-      // 离屏管线失败的回退:挂活体冻结帧,下一帧 boundary 截图入缓存
       _scheduleCapture();
       body = _buildLive();
     } else {
-      // 离屏管线进行中 / 等待他人快照 / 未到驻留窗口:轻占位
-      showBadge = false;
       body = DecoratedBox(
         decoration: ShapeDecoration(
           color: theme.colorScheme.surfaceContainerHighest.withValues(
@@ -983,23 +1594,11 @@ class _AnimatedSvgViewState extends State<AnimatedSvgView>
       );
     }
 
-    // 盒子几何 = 浏览器 <img> 置换元素语义:固有尺寸(缺维由比例补出)
-    // + max-width:100% —— 列宽富余时按固有宽摆(随外层 Align 左对齐),
-    // 列窄时等比缩,绝不放大。仅 viewBox 无固有尺寸的图撑满可用宽。
-    // Stack 精确包住画面,角标钉在画面右下角。
-    final content = Stack(
-      children: [
-        Positioned.fill(child: body),
-        if (showBadge) Positioned(right: 8, bottom: 8, child: _buildBadge()),
-      ],
-    );
     Widget framed = AspectRatio(
-      // 盒子比例:双数字声明时按属性对(可与 viewBox 比不同,内容层
-      // 由 preserveAspectRatio 兜);否则用 viewBox 比。
       aspectRatio: (_naturalWidth != null && _naturalHeight != null)
           ? _naturalWidth! / _naturalHeight!
           : _aspect,
-      child: content,
+      child: body,
     );
     if (_naturalWidth != null) {
       framed = ConstrainedBox(
@@ -1007,57 +1606,48 @@ class _AnimatedSvgViewState extends State<AnimatedSvgView>
         child: framed,
       );
     }
-    // heightFactor: 1.0 —— 垂直收缩到画面本身:父级给有界高(如签名的
-    // max-height)时,Align 默认撑满全高、画面垂直居中,上下各悬一截
-    // 空白(翻过车);水平仍展开以支持 centerLeft/center 对齐。
     framed = Align(
       alignment: widget.alignment,
       heightFactor: 1.0,
       child: framed,
     );
 
+    if (widget.enableContextMenu) {
+      framed = GestureDetector(
+        behavior: HitTestBehavior.translucent,
+        onLongPress: () => _showInlineMenu(context),
+        onSecondaryTapUp: (details) =>
+            _showInlineMenu(context, pointer: details.globalPosition),
+        child: framed,
+      );
+    }
+
     return VisibilityDetector(
       key: ValueKey('animated-svg-$hashCode'),
       onVisibilityChanged: (info) {
-        // 滚出视口过半即暂停,回收 CPU
-        if ((_isPlaying || _pendingPlay) && info.visibleFraction < 0.5) {
-          _pause();
+        _visibleFraction = info.visibleFraction;
+        if (widget.autoPlay) return;
+        if (info.visibleFraction < 0.1) {
+          _pauseInternal(keepUserOverride: true);
+          // 长时间离屏释放活体 DOM（保留首帧快照/帧环缓存）
+          if (_playerMounted && _offscreenReleaseTimer == null) {
+            _offscreenReleaseTimer = Timer(_offscreenReleaseDelay, () {
+              _offscreenReleaseTimer = null;
+              if (mounted &&
+                  _visibleFraction < 0.1 &&
+                  !_isPlaying &&
+                  (_snapshot != null || _wantsPlay)) {
+                setState(_releaseLivePlayer);
+              }
+            });
+          }
+        } else {
+          _offscreenReleaseTimer?.cancel();
+          _offscreenReleaseTimer = null;
+          _reconcilePlayback();
         }
       },
       child: framed,
-    );
-  }
-
-  Widget _buildBadge() {
-    return Material(
-      color: Colors.black.withValues(alpha: 0.45),
-      shape: const CircleBorder(),
-      clipBehavior: Clip.antiAlias,
-      child: InkWell(
-        onTap: _togglePlay,
-        child: SizedBox(
-          width: 32,
-          height: 32,
-          child: Center(
-            child: _pendingPlay
-                ? const SizedBox(
-                    width: 14,
-                    height: 14,
-                    child: CircularProgressIndicator(
-                      strokeWidth: 2,
-                      color: Colors.white,
-                    ),
-                  )
-                : Icon(
-                    _isPlaying
-                        ? Symbols.pause_rounded
-                        : Symbols.play_arrow_rounded,
-                    size: 20,
-                    color: Colors.white,
-                  ),
-          ),
-        ),
-      ),
     );
   }
 
@@ -1077,14 +1667,6 @@ class _AnimatedSvgViewState extends State<AnimatedSvgView>
     r'preserveAspectRatio\s*=\s*"\s*none\s*"',
   );
 
-  /// 浏览器语义的自然尺寸:width/height 只认**纯数字**属性
-  /// (`width="100%"` 等相对值不算自然尺寸,匹配不中即 null)。
-  /// 比例优先 viewBox,回退 width/height 数字对。
-  /// [stretch] = 根标签声明 preserveAspectRatio="none"(内容随盒拉伸)。
-  ///
-  /// 关键场景:`viewBox + width="100%" + height="84"` —— 浏览器按
-  /// "宽度撑满、高度锁 84" 定**视口**;视口内的内容仍按
-  /// preserveAspectRatio 等比映射(不拉伸),两层语义要分开。
   static ({double aspect, double? naturalW, double? naturalH, bool stretch})
   _rootGeometryOf(String src) {
     final tag = _rootSvgTagRe.firstMatch(src)?.group(0);
@@ -1116,8 +1698,6 @@ class _AnimatedSvgViewState extends State<AnimatedSvgView>
 }
 
 /// 内容摘要(双基 FNV-1a 32 → 16 hex):磁盘快照寻址用。
-/// 顶层函数以便 compute() 派发大字符串;'v1' 为快照格式版本盐,
-/// 截帧/剥离逻辑变更时递增使旧盘缓存自然失效。
 String _contentDigestTask(String s) {
   const salt = 0x76342e; // 'v4.'：CSS 级联、稳定预览与连续文字锚点。
   var h1 = 0x811c9dc5 ^ salt;
@@ -1132,65 +1712,44 @@ String _contentDigestTask(String s) {
       '-${s.length}';
 }
 
-final RegExp _cssPathFnRe = RegExp(r'''^path\(\s*["']([\s\S]*)["']\s*\)$''');
-
-/// 解包 CSS `d: path("...")` 动画值(上游缺陷):
-/// CSS @keyframes 对 d 属性的动画帧值是 `path("M ...")` 函数包装,
-/// timeline seek 后原样写回 DOM,包 painter 的路径解析不认该前缀
-/// → 整条 path 静默不画(手写签名类 SVG 整图空白)。seek 后把
-/// 包装拆掉还原为裸 path data。
-void _unwrapCssPathValues(SvgNode node) {
-  final attr = node.getAttribute('d');
-  final v = attr?.effectiveValue;
-  if (v is String) {
-    final m = _cssPathFnRe.firstMatch(v.trim());
-    if (m != null) attr!.setAnimatedValue(m.group(1)!);
-  }
-  for (final c in node.children) {
-    _unwrapCssPathValues(c);
-  }
-}
-
-/// 剪除 seek(0) 后有效 opacity≈0 的节点。
-///
-/// 上游 painter 缺陷:`<text>` 的元素级 opacity 不作用于其 tspan 子树
-/// (opacity 是非继承属性,规范要求按组合成处理;包对 `<g>` 有 saveLayer
-/// 组合成,text 漏了)。轮播歌词类 SVG 用上百个互斥 opacity 层做逐句
-/// 切换,首帧会全层实心叠加糊成一团。时间轴求值本身正确(已实测
-/// dump:opacity 值全部正确写回 DOM),所以按值物理剪除与浏览器 t=0
-/// 画面等价(探针对照验证)。只影响首帧快照;点击播放走全量活体解析,
-/// 层结构完整。
-void _pruneInvisible(SvgNode node) {
-  node.children.removeWhere((c) {
-    final v = c.getAttributeValue('opacity');
-    final d = v is num ? v.toDouble() : double.tryParse(v?.toString() ?? '');
-    return d != null && d <= 0.01;
-  });
-  for (final c in node.children) {
-    _pruneInvisible(c);
-  }
-}
-
-/// 自持播放器的 painter:包装包的 AnimatedSvgPainter,重绘由外部
-/// repaint listenable(每 tick bump)驱动 —— 播放帧不经过 setState/
-/// build/element 更新,只走 paint。
+/// 自持播放器的 painter:包装优化后的 AnimatedSvgPainter,重绘由外部
+/// repaint listenable 驱动 —— 播放帧不经过 setState/build,只走 paint。
 class _SelfDrivenSvgPainter extends CustomPainter {
-  _SelfDrivenSvgPainter({required this.document, required Listenable repaint})
-    : super(repaint: repaint);
+  _SelfDrivenSvgPainter({
+    required this.document,
+    required this.timeline,
+    required this.frameRevisionProvider,
+    this.onPaintCostMicros,
+    required Listenable repaint,
+  }) : super(repaint: repaint);
 
   final SvgDocument document;
+  final SvgAnimationTimeline? timeline;
+  final int Function() frameRevisionProvider;
+  final void Function(int paintMicros)? onPaintCostMicros;
 
   @override
   void paint(ui.Canvas canvas, ui.Size size) {
+    final currentSeconds = timeline != null
+        ? timeline!.currentTime.inMicroseconds / 1000000.0
+        : null;
+    final sw = onPaintCostMicros != null ? (Stopwatch()..start()) : null;
     AnimatedSvgPainter(
       document: document,
       hasAnimations: true,
-      animationTime: 0.0,
+      animationTime: currentSeconds,
+      frameRevision: frameRevisionProvider(),
       clipToViewBox: true,
+      renderExtension: FluxdoSvgRenderExtension.instance,
     ).paint(canvas, size);
+    if (sw != null) {
+      sw.stop();
+      onPaintCostMicros!(sw.elapsedMicroseconds);
+    }
   }
 
   @override
   bool shouldRepaint(_SelfDrivenSvgPainter oldDelegate) =>
-      !identical(oldDelegate.document, document);
+      !identical(oldDelegate.document, document) ||
+      !identical(oldDelegate.timeline, timeline);
 }

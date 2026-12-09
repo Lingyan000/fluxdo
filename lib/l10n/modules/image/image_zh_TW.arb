@@ -249,5 +249,7 @@
   "image_copyImage": "複製圖片",
   "image_copyLink": "複製連結",
   "image_fetchFailed": "獲取圖片失敗",
+  "image_pauseAnimation": "暫停動畫",
+  "image_playAnimation": "播放動畫",
   "image_viewFull": "檢視大圖"
 }

@@ -150,7 +150,7 @@ class _DiscourseImageState extends State<DiscourseImage> {
         flightImage: _resolvedUrl != null && !_isSvg
             ? ImageDecodeSpecMemo.peek(_resolvedUrl!)
             : null,
-        onTap: widget.enableLightbox && !_isSvg ? _openLightbox : null,
+        onTap: widget.enableLightbox ? _openLightbox : null,
         child: imageWidget,
       );
       // HeroImage 已带 onTap,不必再套一层 GestureDetector
@@ -158,7 +158,7 @@ class _DiscourseImageState extends State<DiscourseImage> {
     }
 
     // Lightbox(无 heroTag:纯点击打开,无飞行)
-    if (widget.enableLightbox && !_isSvg) {
+    if (widget.enableLightbox) {
       return GestureDetector(onTap: _openLightbox, child: imageWidget);
     }
 

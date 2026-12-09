@@ -106,6 +106,16 @@ List<SettingsGroup> buildReadingGroups(BuildContext context) {
           onChanged: (ref, v) =>
               ref.read(preferencesProvider.notifier).setExpandRelatedLinks(v),
         ),
+        SwitchModel(
+          id: 'autoPlayAnimatedSvg',
+          title: l10n.reading_autoPlayAnimatedSvg,
+          subtitle: l10n.reading_autoPlayAnimatedSvgDesc,
+          icon: Symbols.animation_rounded,
+          getValue: (ref) => ref.watch(preferencesProvider).autoPlayAnimatedSvg,
+          onChanged: (ref, v) => ref
+              .read(preferencesProvider.notifier)
+              .setAutoPlayAnimatedSvg(v),
+        ),
         // 服务端未启用签名插件时隐藏该开关
         if (PreloadedDataService().signaturesEnabled)
           SwitchModel(

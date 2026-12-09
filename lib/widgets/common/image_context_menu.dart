@@ -17,6 +17,7 @@ import '../../services/toast_service.dart';
 import 'app_bottom_sheet.dart';
 import 'image_lift_menu.dart';
 import '../../utils/quote_builder.dart';
+import '../content/animated_svg_view.dart';
 import '../content/discourse_html_content/image_utils.dart';
 import '../content/image_refresh_scope.dart';
 import '../content/svg_view.dart';
@@ -163,7 +164,22 @@ class ImageContextMenu {
     VoidCallback? onTranslate,
     String? editLabel,
   }) {
+    final svgAnimation = AnimatedSvgPlaybackRegistry.lookup(
+      originalUrl,
+      fallbackUrl: imageUrl,
+    );
     return [
+      if (svgAnimation != null)
+        _ImageAction(
+          'toggleSvgAnimation',
+          svgAnimation.isPlaying
+              ? Symbols.pause_circle_rounded
+              : Symbols.play_circle_rounded,
+          svgAnimation.isPlaying
+              ? S.current.image_pauseAnimation
+              : S.current.image_playAnimation,
+          svgAnimation.toggle,
+        ),
       if (onEdit != null)
         _ImageAction(
           'edit',

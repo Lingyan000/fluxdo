@@ -81,6 +81,97 @@ class SvgUtils {
     return result;
   }
 
+  /// 动画 SVG 送入 `full_svg_flutter` 解析前的轻量规范化预处理：
+  /// 1. 剥离 `<style>` 块内的 `/* ... */` CSS 注释（保留引号内文本），避免上游
+  ///    选择器解析器被前置注释污染导致 `transform-box`/`transform-origin`/`animation-delay`
+  ///    丢失或退化为全树复杂选择器扫描；
+  /// 2. 清理无任何 `<fe*>` 基元的空 `<filter>` 标签（如服务端 SVG 净化器剥离
+  ///    `<feDropShadow>` 后残留的空标签），配合渲染扩展对未定义 `url(#id)` 透传，
+  ///    避免整个子树被渲染成透明。
+  static String normalizeForAnimation(String svg) {
+    var result = stripActiveContent(svg);
+    if (result.contains('/*')) {
+      result = result.replaceAllMapped(_styleBlockPattern, (match) {
+        final open = match.group(1)!;
+        final body = match.group(2)!;
+        final close = match.group(3)!;
+        if (!body.contains('/*')) return match.group(0)!;
+        return '$open${_stripCssComments(body)}$close';
+      });
+    }
+    if (result.contains('<filter') || result.contains('<FILTER')) {
+      result = result.replaceAllMapped(_filterElementPattern, (match) {
+        final full = match.group(0)!;
+        final inner = match.group(1) ?? '';
+        // 仅清理不含任何 <fe*> 滤镜基元的空 <filter>，保留合法滤镜。
+        if (!_filterPrimitiveTagPattern.hasMatch(inner)) {
+          return '';
+        }
+        return full;
+      });
+    }
+    return result;
+  }
+
+  static final RegExp _styleBlockPattern = RegExp(
+    r'(<style\b[^>]*>)(.*?)(</style>)',
+    caseSensitive: false,
+    dotAll: true,
+  );
+
+  static final RegExp _filterElementPattern = RegExp(
+    r'<filter\b[^>]*>(.*?)</filter>|<filter\b[^>]*/>',
+    caseSensitive: false,
+    dotAll: true,
+  );
+
+  static final RegExp _filterPrimitiveTagPattern = RegExp(
+    r'<fe[a-z]+\b',
+    caseSensitive: false,
+  );
+
+  /// 剥离 CSS 块注释 `/* ... */`，跳过单/双引号字符串内部。
+  static String _stripCssComments(String css) {
+    final buf = StringBuffer();
+    final len = css.length;
+    var i = 0;
+    int? quote;
+    while (i < len) {
+      final c = css.codeUnitAt(i);
+      if (quote != null) {
+        buf.writeCharCode(c);
+        if (c == 0x5C /* \ */ && i + 1 < len) {
+          buf.writeCharCode(css.codeUnitAt(i + 1));
+          i += 2;
+          continue;
+        }
+        if (c == quote) {
+          quote = null;
+        }
+        i++;
+        continue;
+      }
+      if (c == 0x22 /* " */ || c == 0x27 /* ' */) {
+        quote = c;
+        buf.writeCharCode(c);
+        i++;
+        continue;
+      }
+      if (c == 0x2F /* / */ &&
+          i + 1 < len &&
+          css.codeUnitAt(i + 1) == 0x2A /* * */) {
+        final close = css.indexOf('*/', i + 2);
+        if (close == -1) break;
+        buf.writeCharCode(0x20);
+        i = close + 2;
+        continue;
+      }
+      buf.writeCharCode(c);
+      i++;
+    }
+    return buf.toString();
+  }
+
   static final RegExp _scriptPattern = RegExp(
     r'<script\b[^>]*>.*?</script>|<script\b[^>]*/>',
     caseSensitive: false,

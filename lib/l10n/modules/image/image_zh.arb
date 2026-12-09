@@ -285,5 +285,7 @@
   "image_copyImage": "复制图片",
   "image_copyLink": "复制链接",
   "image_fetchFailed": "获取图片失败",
+  "image_pauseAnimation": "暂停动画",
+  "image_playAnimation": "播放动画",
   "image_viewFull": "查看大图"
 }

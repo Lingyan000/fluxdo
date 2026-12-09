@@ -13,6 +13,7 @@ import 'package:full_svg_flutter/src/animation/svg_theme_apply.dart';
 import '../utils/svg_animation_parser.dart';
 import '../utils/svg_animation_timeline.dart';
 import '../utils/svg_utils.dart';
+import 'svg_render_hooks.dart';
 
 typedef SvgPlaybackDocument = (SvgDocument, List<SmilAnimation>);
 
@@ -93,9 +94,15 @@ abstract final class AnimatedSvgDocumentCache {
         var entry = entries.remove(source);
         if (entry == null) {
           parses++;
-          final document = SvgParser.parse(SvgUtils.stripActiveContent(source));
+          final document = SvgParser.parse(
+            SvgUtils.normalizeForAnimation(source),
+          );
           applySvgTheme(document);
-          entry = (document, parseSvgAnimations(document));
+          final animations = parseSvgAnimations(document);
+          // 在后台 isolate 预先完成静态 CSS 预求值与任意深度递归静态子树分析，
+          // 产物均为纯 Dart 结构，经 SendPort 复制到 UI isolate 零首帧分析开销。
+          FluxdoSvgRenderExtension.prepareDocument(document, animations);
+          entry = (document, animations);
           bytes += source.length * 12;
         }
         entries[source] = entry;

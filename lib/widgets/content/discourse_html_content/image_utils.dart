@@ -362,7 +362,7 @@ class DiscourseImageUtils {
   static Future<void> openViewer({
     required BuildContext context,
     required String imageUrl,
-    required String heroTag,
+    String? heroTag,
     String? thumbnailUrl,
     List<String>? galleryImages,
     List<String>? thumbnailUrls,

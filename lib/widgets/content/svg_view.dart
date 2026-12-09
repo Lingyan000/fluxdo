@@ -1,24 +1,27 @@
+import 'dart:async';
+import 'dart:math' as math;
+import 'dart:ui' as ui;
+
+import 'package:app_icons/app_icons.dart';
 import 'package:common_ui/common_ui.dart';
 import 'package:flutter/foundation.dart';
-import 'package:material_ui/material_ui.dart';
-import 'package:app_icons/app_icons.dart';
 import 'package:jovial_svg/jovial_svg.dart';
 import 'package:m3e_ui/m3e_ui.dart';
+import 'package:material_ui/material_ui.dart';
 
-import '../../services/blob_image_cache.dart';
 import '../../services/auth_session.dart';
+import '../../services/blob_image_cache.dart';
 import '../../services/image_http_cache_policy.dart';
 import '../../services/media_geometry_memo.dart';
+import '../../services/navigation/app_route_observer.dart';
 import '../../services/svg_image_cache.dart';
 import '../../services/svg_image_cookies.dart';
+import '../../services/svg_resvg_service.dart';
 import '../../utils/svg_utils.dart';
-import '../../services/navigation/app_route_observer.dart';
 import 'animated_svg_view.dart';
 import 'image_refresh_scope.dart';
 
 /// url → 嗅探/解析产物缓存，仅在 HTTP 响应仍新鲜时复用。
-/// (ScalableImage 不可变可共享;动画源串交给 AnimatedSvgView,其内部
-/// 另有首帧快照的内存 LRU + 磁盘层。)
 class _SvgContentCache {
   static final Map<String, _SvgEntry> _entries = <String, _SvgEntry>{};
   static const int _capCount = 24;
@@ -44,7 +47,7 @@ class _SvgContentCache {
 
   static _SvgEntry? get(String url) {
     final e = _entries.remove(url);
-    if (e != null) _entries[url] = e; // LRU 触摸
+    if (e != null) _entries[url] = e;
     return e;
   }
 
@@ -66,8 +69,9 @@ class _SvgContentCache {
 }
 
 class _SvgEntry {
-  final String? animatedSource; // 动画 SVG:原始源码
-  final ScalableImage? si; // 静态 SVG:解析产物
+  final String? animatedSource; // 动画 SVG: 已求值主题的源码
+  final String? staticResvgSource; // 高复杂度静态 SVG: 交由 Rust resvg 后台光栅化
+  final ScalableImage? si; // 轻小静态 SVG / 回退: jovial_svg 解析产物
   final int cost;
   final ImageHttpCachePolicy policy;
   final String rawSource;
@@ -83,6 +87,18 @@ class _SvgEntry {
     this.displayedAt,
     this.refreshRevision,
   ) : animatedSource = source,
+      staticResvgSource = null,
+      si = null,
+      cost = (source.length + rawSource.length) * 2;
+
+  _SvgEntry.staticResvg(
+    String source,
+    this.policy,
+    this.rawSource,
+    this.displayedAt,
+    this.refreshRevision,
+  ) : animatedSource = null,
+      staticResvgSource = source,
       si = null,
       cost = (source.length + rawSource.length) * 2;
 
@@ -93,6 +109,7 @@ class _SvgEntry {
     this.displayedAt,
     this.refreshRevision,
   ) : animatedSource = null,
+      staticResvgSource = null,
       cost = (64 << 10) + rawSource.length * 2;
 }
 
@@ -102,15 +119,345 @@ class _SvgEntry {
   return (AnimatedSvgView.hasAnimations(content), content);
 }
 
-/// 网络 SVG 的统一入口:下载 → 按内容嗅探动画 → 路由。
+/// 复杂静态 SVG 渲染视图：优先通过 Rust `resvg` 在后台线程光栅化为 GPU 纹理，
+/// 不支持的特性（如 `<foreignObject>`）或原生库不可用时自动无缝回退到 `jovial_svg`。
+class StaticSvgView extends StatefulWidget {
+  final String svgSource;
+  final double? width;
+  final double? height;
+  final BoxFit fit;
+  final Alignment alignment;
+  final bool highResolution;
+  final WidgetBuilder? placeholderBuilder;
+  final WidgetBuilder? errorBuilder;
+
+  const StaticSvgView({
+    super.key,
+    required this.svgSource,
+    this.width,
+    this.height,
+    this.fit = BoxFit.contain,
+    this.alignment = Alignment.centerLeft,
+    this.highResolution = false,
+    this.placeholderBuilder,
+    this.errorBuilder,
+  });
+
+  @override
+  State<StaticSvgView> createState() => _StaticSvgViewState();
+}
+
+class _StaticSvgViewState extends State<StaticSvgView> {
+  ui.Image? _rasterImage;
+  double? _intrinsicW;
+  double? _intrinsicH;
+  ScalableImage? _fallbackSi;
+  bool _error = false;
+  int _requestId = 0;
+  int? _lastBucketW;
+  int? _lastBucketH;
+
+  late ({double aspect, double? naturalW, double? naturalH, bool stretch}) _geo;
+
+  @override
+  void initState() {
+    super.initState();
+    _geo = AnimatedSvgView.rootGeometryOf(widget.svgSource);
+    _intrinsicW =
+        _geo.naturalW ??
+        (_geo.naturalH != null ? _geo.naturalH! * _geo.aspect : null);
+    _intrinsicH =
+        _geo.naturalH ??
+        (_geo.naturalW != null ? _geo.naturalW! / _geo.aspect : null);
+  }
+
+  @override
+  void didUpdateWidget(covariant StaticSvgView oldWidget) {
+    super.didUpdateWidget(oldWidget);
+    if (oldWidget.svgSource != widget.svgSource ||
+        oldWidget.highResolution != widget.highResolution) {
+      _geo = AnimatedSvgView.rootGeometryOf(widget.svgSource);
+      _intrinsicW =
+          _geo.naturalW ??
+          (_geo.naturalH != null ? _geo.naturalH! * _geo.aspect : null);
+      _intrinsicH =
+          _geo.naturalH ??
+          (_geo.naturalW != null ? _geo.naturalW! / _geo.aspect : null);
+      _rasterImage?.dispose();
+      _rasterImage = null;
+      _fallbackSi = null;
+      _error = false;
+      _lastBucketW = null;
+      _lastBucketH = null;
+      _requestId++;
+    }
+  }
+
+  @override
+  void dispose() {
+    _requestId++;
+    _rasterImage?.dispose();
+    _rasterImage = null;
+    super.dispose();
+  }
+
+  double get _effectiveAspect {
+    if (_intrinsicW != null && _intrinsicH != null && _intrinsicH! > 0) {
+      return _intrinsicW! / _intrinsicH!;
+    }
+    return _geo.aspect;
+  }
+
+  (int, int) _resolveTargetPixels(
+    BoxConstraints constraints,
+    double dpr,
+    Size screenSize,
+  ) {
+    final aspect = _effectiveAspect;
+    final hasBoundedW = constraints.maxWidth.isFinite;
+    final hasBoundedH = constraints.maxHeight.isFinite;
+    final boundW = hasBoundedW ? constraints.maxWidth : screenSize.width;
+    final boundH = hasBoundedH ? constraints.maxHeight : screenSize.height;
+
+    double logicalW;
+    double logicalH;
+
+    if (widget.width != null && widget.height != null) {
+      logicalW = widget.width!;
+      logicalH = widget.height!;
+    } else if (widget.width != null) {
+      logicalW = widget.width!;
+      logicalH = logicalW / aspect;
+    } else if (widget.height != null) {
+      logicalH = widget.height!;
+      logicalW = logicalH * aspect;
+    } else if (widget.highResolution) {
+      // 查看器缩放模式：按视口 1.5 倍逻辑尺寸等比申请高清纹理，不因自然尺寸小而截糊。
+      final viewW = math.max(boundW, screenSize.width * 1.5);
+      final viewH = math.max(boundH, screenSize.height * 1.5);
+      if (viewW / viewH > aspect) {
+        logicalH = viewH;
+        logicalW = logicalH * aspect;
+      } else {
+        logicalW = viewW;
+        logicalH = logicalW / aspect;
+      }
+    } else {
+      // 常规正文/预览模式：宽受限于自然宽度与可用宽度，高按真实宽高比推导，
+      // 绝不拿 screenSize.height 强行截断超长竖图信息图。
+      final natW = _geo.naturalW ?? _intrinsicW;
+      logicalW = natW != null ? math.min(natW, boundW) : boundW;
+      logicalH = logicalW / aspect;
+      if (hasBoundedH && logicalH > boundH) {
+        logicalH = boundH;
+        logicalW = logicalH * aspect;
+      }
+    }
+
+    final rawW = (logicalW * dpr).round().clamp(64, 4096);
+    final rawH = (logicalH * dpr).round().clamp(64, 4096);
+    return (
+      SvgResvgService.bucketDimension(
+        rawW,
+        highResolution: widget.highResolution,
+      ),
+      SvgResvgService.bucketDimension(
+        rawH,
+        highResolution: widget.highResolution,
+      ),
+    );
+  }
+
+  Widget _wrapFittedContent(
+    Widget content,
+    BoxConstraints constraints,
+    double aspect, {
+    double? naturalW,
+    double? naturalH,
+  }) {
+    if (widget.width != null && widget.height != null) {
+      return SizedBox(
+        width: widget.width,
+        height: widget.height,
+        child: content,
+      );
+    }
+    if (widget.width != null) {
+      return SizedBox(
+        width: widget.width,
+        height: widget.width! / aspect,
+        child: content,
+      );
+    }
+    if (widget.height != null) {
+      return SizedBox(
+        width: widget.height! * aspect,
+        height: widget.height,
+        child: content,
+      );
+    }
+    if (widget.highResolution &&
+        constraints.hasBoundedWidth &&
+        constraints.hasBoundedHeight) {
+      return AspectRatio(aspectRatio: aspect, child: content);
+    }
+    return Align(
+      alignment: widget.alignment,
+      heightFactor: 1.0,
+      child: ConstrainedBox(
+        constraints: BoxConstraints(
+          maxWidth: naturalW ?? double.infinity,
+          maxHeight: naturalH ?? double.infinity,
+        ),
+        child: AspectRatio(aspectRatio: aspect, child: content),
+      ),
+    );
+  }
+
+  void _ensureLoaded(int bucketW, int bucketH) {
+    if (_fallbackSi != null || _error) return;
+    if (_lastBucketW == bucketW && _lastBucketH == bucketH) return;
+    _lastBucketW = bucketW;
+    _lastBucketH = bucketH;
+
+    // 同步命中内存缓存，避免二次挂载闪烁占位。
+    final hit = SvgResvgService.peek(
+      widget.svgSource,
+      maxWidth: bucketW,
+      maxHeight: bucketH,
+      highResolution: widget.highResolution,
+    );
+    if (hit != null) {
+      _rasterImage?.dispose();
+      _rasterImage = hit.image;
+      _intrinsicW = hit.intrinsicWidth;
+      _intrinsicH = hit.intrinsicHeight;
+      return;
+    }
+
+    final reqId = ++_requestId;
+    unawaited(_loadAsync(reqId, bucketW, bucketH));
+  }
+
+  Future<void> _loadAsync(int reqId, int bucketW, int bucketH) async {
+    final result = await SvgResvgService.render(
+      widget.svgSource,
+      maxWidth: bucketW,
+      maxHeight: bucketH,
+      highResolution: widget.highResolution,
+    );
+    if (!mounted || reqId != _requestId) {
+      result?.image.dispose();
+      return;
+    }
+    if (result != null) {
+      setState(() {
+        _rasterImage?.dispose();
+        _rasterImage = result.image;
+        _intrinsicW = result.intrinsicWidth;
+        _intrinsicH = result.intrinsicHeight;
+        _fallbackSi = null;
+        _error = false;
+      });
+      return;
+    }
+
+    // resvg 不支持或不可用：自动回退到 jovial_svg。
+    try {
+      final si = await SvgImageCache.load(SvgUtils.sanitize(widget.svgSource));
+      if (!mounted || reqId != _requestId) return;
+      setState(() {
+        _fallbackSi = si;
+        _error = false;
+      });
+    } catch (_) {
+      if (!mounted || reqId != _requestId) return;
+      setState(() => _error = true);
+    }
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final dpr = MediaQuery.devicePixelRatioOf(context);
+    final screenSize = MediaQuery.sizeOf(context);
+
+    return LayoutBuilder(
+      builder: (context, constraints) {
+        final (bw, bh) = _resolveTargetPixels(constraints, dpr, screenSize);
+        _ensureLoaded(bw, bh);
+
+        if (_rasterImage != null) {
+          final raw = RawImage(
+            image: _rasterImage,
+            fit: _geo.stretch ? BoxFit.fill : widget.fit,
+            filterQuality: FilterQuality.medium,
+          );
+          return _wrapFittedContent(
+            raw,
+            constraints,
+            _effectiveAspect,
+            naturalW: _geo.naturalW ?? _intrinsicW,
+            naturalH: _geo.naturalH ?? _intrinsicH,
+          );
+        }
+
+        if (_fallbackSi != null) {
+          final vp = _fallbackSi!.viewport;
+          final fbAspect = vp.width > 0 && vp.height > 0
+              ? vp.width / vp.height
+              : _effectiveAspect;
+          return _wrapFittedContent(
+            ScalableImageWidget(si: _fallbackSi!, fit: widget.fit),
+            constraints,
+            fbAspect,
+            naturalW: vp.width > 0 ? vp.width : null,
+            naturalH: vp.height > 0 ? vp.height : null,
+          );
+        }
+
+        if (_error) {
+          if (widget.errorBuilder != null) return widget.errorBuilder!(context);
+          return Icon(
+            Symbols.broken_image_rounded,
+            size: 24,
+            color: Theme.of(context).colorScheme.outline,
+          );
+        }
+
+        if (widget.placeholderBuilder != null) {
+          return widget.placeholderBuilder!(context);
+        }
+
+        if (widget.width != null || widget.height != null) {
+          return SizedBox(
+            width: widget.width,
+            height: widget.height ?? 100,
+            child: const Center(child: LoadingSpinner(size: 20)),
+          );
+        }
+        return Align(
+          alignment: widget.alignment,
+          heightFactor: 1.0,
+          child: ConstrainedBox(
+            constraints: BoxConstraints(maxWidth: _intrinsicW ?? double.infinity),
+            child: AspectRatio(
+              aspectRatio: _geo.aspect,
+              child: const Center(child: LoadingSpinner(size: 20)),
+            ),
+          ),
+        );
+      },
+    );
+  }
+}
+
+/// 网络 SVG 的统一入口:下载 → 按内容嗅探动画/复杂度 → 路由。
 ///
-/// - 静态 SVG → [SvgUtils.sanitize] + jovial_svg(轻、成熟);
-/// - 动画 SVG(CSS @keyframes/SMIL)→ [AnimatedSvgView]
-///   (full_svg_flutter,首帧快照缓存 + 点击播放 + 防注入剥离)。
-///
-/// 所有"URL 形态"的不可信内容 SVG 共用此件:帖内 `<img src="*.svg">`、
-/// 用户签名、DiscourseImage、图片查看器 fallback。内联 `<svg>` 源码
-/// 已在手,不需要下载,由 FluxdoRenderCallbacks 直接做同样的路由。
+/// - 轻小静态 SVG → [SvgUtils.sanitize] + jovial_svg(轻、矢量锐利);
+/// - 复杂静态 SVG(大插画、高图元数、filter/mask 等) → Rust `resvg` 后台线程光栅化
+///   ([StaticSvgView]，不支持特性如 `<foreignObject>` 自动回退 jovial_svg);
+/// - 动画 SVG(CSS @keyframes/SMIL) → [AnimatedSvgView]
+///   (优化后的 full_svg_flutter，原位自动播放 + 多图帧预算调度 + 共享帧环 + 防注入剥离)。
 class DiscourseSvgView extends StatefulWidget {
   static bool isKnownSvg(String url) =>
       BlobImageCache.httpUrlExtension(url, '') == 'svg' ||
@@ -126,8 +473,11 @@ class DiscourseSvgView extends StatefulWidget {
   /// 动画形态下画面的对齐(帖子流左对齐,查看器居中)。
   final Alignment alignment;
 
-  /// 动画形态挂载即播(仅查看器等用户主动打开的场景)。
+  /// 动画形态强制高优自动播放(用于查看器等用户主动聚焦单图的场景)。
   final bool autoPlayAnimated;
+
+  /// 静态复杂 SVG 高清光栅模式（大图查看器缩放场景传 true）。
+  final bool highResolution;
 
   final WidgetBuilder? placeholderBuilder;
   final WidgetBuilder? errorBuilder;
@@ -143,6 +493,7 @@ class DiscourseSvgView extends StatefulWidget {
     this.fit = BoxFit.contain,
     this.alignment = Alignment.centerLeft,
     this.autoPlayAnimated = false,
+    this.highResolution = false,
     this.placeholderBuilder,
     this.errorBuilder,
     this.initialBytes,
@@ -158,6 +509,7 @@ class _DiscourseSvgViewState extends State<DiscourseSvgView>
   static const int _bigFileBytes = 256 << 10;
 
   ScalableImage? _si;
+  String? _staticResvgSource;
   String? _animatedSource;
   bool _error = false;
   Brightness? _brightness;
@@ -181,6 +533,7 @@ class _DiscourseSvgViewState extends State<DiscourseSvgView>
     if (!mounted || _brightness == null) return;
     setState(() {
       _si = null;
+      _staticResvgSource = null;
       _animatedSource = null;
       _error = false;
     });
@@ -206,12 +559,11 @@ class _DiscourseSvgViewState extends State<DiscourseSvgView>
     final revision = SvgPresentationScope.revisionOf(context);
     final refresh = _refreshRevision != null && revision != _refreshRevision;
     _refreshRevision = revision;
-    // 首次挂载与主题切换都从这里驱动:prefers-color-scheme 求值结果
-    // 随亮暗不同,缓存键含主题,切主题即重载出对应配色。
     final b = Theme.of(context).brightness;
     if (b != _brightness || sessionChanged) {
       _brightness = b;
       _si = null;
+      _staticResvgSource = null;
       _animatedSource = null;
       _error = false;
       _restoreOrLoad();
@@ -225,7 +577,6 @@ class _DiscourseSvgViewState extends State<DiscourseSvgView>
 
   @override
   void didChangeAppLifecycleState(AppLifecycleState state) {
-    // Windows 失焦、系统弹框等会经过 inactive，不代表离开应用。
     if (state == AppLifecycleState.paused ||
         state == AppLifecycleState.hidden) {
       _wasBackgrounded = true;
@@ -253,6 +604,7 @@ class _DiscourseSvgViewState extends State<DiscourseSvgView>
     if (oldWidget.url != widget.url) {
       _usedInitialBytes = false;
       _si = null;
+      _staticResvgSource = null;
       _animatedSource = null;
       _error = false;
       _restoreOrLoad();
@@ -292,7 +644,7 @@ class _DiscourseSvgViewState extends State<DiscourseSvgView>
     if (displayed != null &&
         displayed.generation == AuthSession().generation &&
         displayed.cookieRevision == SvgImageCookies.revision) {
-      _restore(displayed); // 滚回时先复用画面，更新响应就绪再替换。
+      _restore(displayed);
     }
     final policy = BlobImageCache.svgPolicy(
       BlobImageCache.contentBucket,
@@ -326,6 +678,7 @@ class _DiscourseSvgViewState extends State<DiscourseSvgView>
     setState(() {
       _error = false;
       _si = entry.si;
+      _staticResvgSource = entry.staticResvgSource;
       _animatedSource = entry.animatedSource;
       _cacheSnapshotToDisk = !entry.policy.noStore;
     });
@@ -375,7 +728,10 @@ class _DiscourseSvgViewState extends State<DiscourseSvgView>
       }
       _restore(entry);
     } catch (_) {
-      if (isCurrent() && _si == null && _animatedSource == null) {
+      if (isCurrent() &&
+          _si == null &&
+          _staticResvgSource == null &&
+          _animatedSource == null) {
         setState(() => _error = true);
       }
     } finally {
@@ -456,6 +812,25 @@ class _DiscourseSvgViewState extends State<DiscourseSvgView>
         refreshRevision,
       );
     }
+
+    // 高复杂度静态 SVG 交由 Rust resvg 后台光栅化（不经 jovial_svg 矢量树全量解析）。
+    if (SvgResvgService.shouldUseResvg(content)) {
+      final geo = AnimatedSvgView.rootGeometryOf(content);
+      final width = geo.naturalW;
+      final height =
+          geo.naturalH ?? (width == null ? null : width / geo.aspect);
+      if (width != null && height != null) {
+        MediaGeometryMemo.remember(url, width, height);
+      }
+      return _SvgEntry.staticResvg(
+        content,
+        policy,
+        rawContent,
+        displayedAt,
+        refreshRevision,
+      );
+    }
+
     final si = await SvgImageCache.load(SvgUtils.sanitize(content));
     final viewport = si.viewport;
     if (viewport.width > 0 && viewport.height > 0) {
@@ -475,6 +850,7 @@ class _DiscourseSvgViewState extends State<DiscourseSvgView>
     if (_animatedSource != null) {
       final view = AnimatedSvgView(
         svgSource: _animatedSource!,
+        sourceUrl: widget.url,
         fit: widget.fit,
         alignment: widget.alignment,
         autoPlay: widget.autoPlayAnimated,
@@ -490,8 +866,20 @@ class _DiscourseSvgViewState extends State<DiscourseSvgView>
       return view;
     }
 
+    if (_staticResvgSource != null) {
+      return StaticSvgView(
+        svgSource: _staticResvgSource!,
+        width: widget.width,
+        height: widget.height,
+        fit: widget.fit,
+        alignment: widget.alignment,
+        highResolution: widget.highResolution,
+        placeholderBuilder: widget.placeholderBuilder,
+        errorBuilder: widget.errorBuilder,
+      );
+    }
+
     if (_si != null) {
-      // 无显式尺寸时按 viewport 自然尺寸展示(对齐 DiscourseImage 原语义)
       return SizedBox(
         width: widget.width ?? _si!.viewport.width,
         height: widget.height ?? _si!.viewport.height,
@@ -511,8 +899,6 @@ class _DiscourseSvgViewState extends State<DiscourseSvgView>
     if (widget.placeholderBuilder != null) {
       return widget.placeholderBuilder!(context);
     }
-    // 加载中:优先用尺寸备忘预留精确宽高比(同一张图第二次起加载前
-    // 布局即恒定,零跳变);无备忘才退化到固定高占位。
     final memo = MediaGeometryMemo.peek(widget.url);
     if (memo != null && widget.width == null && widget.height == null) {
       return Align(
@@ -536,11 +922,6 @@ class _DiscourseSvgViewState extends State<DiscourseSvgView>
 }
 
 /// 光栅解码失败后的内容嗅探兜底。
-///
-/// 动态徽章类服务的 SVG 常无 `.svg` 扩展名(如 `/badge?u=...`),按 URL
-/// 后缀路由不到 SVG 管线,会流进普通位图解码并失败;此件按**字节内容**
-/// 二次判定:是 SVG 则转入 [DiscourseSvgView](静态/动画自动路由),
-/// 否则显示调用方的破图占位。优先复用位图入口携带的响应，避免重复下载。
 class SvgSniffFallback extends StatefulWidget {
   final String url;
   final Uint8List? initialBytes;
@@ -570,7 +951,6 @@ class SvgSniffFallback extends StatefulWidget {
 }
 
 class _SvgSniffFallbackState extends State<SvgSniffFallback> {
-  /// url → 嗅探结论(会话级,同图反复失败不重复读盘)。
   static final Map<String, bool> _verdicts = <String, bool>{};
 
   bool? _isSvg;
@@ -607,7 +987,6 @@ class _SvgSniffFallbackState extends State<SvgSniffFallback> {
         url,
       );
       final verdict = SvgUtils.isSvgBytes(bytes);
-      // 只记住已确认的 SVG；失败或非 SVG 响应可能只是临时错误页。
       if (verdict) {
         _verdicts[url] = true;
         while (_verdicts.length > 256) {
@@ -641,7 +1020,6 @@ class _SvgSniffFallbackState extends State<SvgSniffFallback> {
       case false:
         return widget.brokenBuilder(context);
       case null:
-        // 嗅探中(本地读,通常一两帧):中性占位,避免破图闪现
         if (widget.placeholderBuilder != null) {
           return widget.placeholderBuilder!(context);
         }
@@ -649,8 +1027,9 @@ class _SvgSniffFallbackState extends State<SvgSniffFallback> {
           width: widget.width,
           height: widget.height,
           decoration: ShapeDecoration(
-            color: Theme.of(context).colorScheme.surfaceContainerHighest
-                .withValues(alpha: 0.2),
+            color: Theme.of(
+              context,
+            ).colorScheme.surfaceContainerHighest.withValues(alpha: 0.2),
             shape: RoundedSuperellipseBorder(
               borderRadius: context.shapes.borderRadius(8),
             ),

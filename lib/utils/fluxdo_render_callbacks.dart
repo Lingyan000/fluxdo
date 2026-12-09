@@ -39,6 +39,7 @@ import '../services/emoji_handler.dart';
 import '../services/highlighter_service.dart';
 import '../services/image_decode_spec_memo.dart';
 import '../services/svg_image_cache.dart';
+import '../services/svg_resvg_service.dart';
 import '../theme/app_colors.dart';
 import '../services/media_compat_service.dart';
 import '../utils/discourse_url_parser.dart';
@@ -1348,25 +1349,89 @@ class FluxdoRenderCallbacks {
           );
         }
 
+        void openImageViewer(
+          BuildContext ctx, {
+          required String displayUrl,
+          bool hasHeroSource = true,
+        }) {
+          // 打开大图前清掉自研选区:图片 tap 被手势赢走,
+          // 选区层收不到不会自动清(否则返回后选区还残留)。
+          SelectionScope.clearAt(ctx);
+          // 链接内图片(`<a href><img></a>`):单击打开外层链接,
+          // 对齐网页端,不放大图片。
+          if (linkTap != null) {
+            linkTap();
+            return;
+          }
+          // Discourse 契约:a.lightbox[href] 就是原图 URL,直接用;
+          // 只有裸 <img>(无 lightbox 包装)才用 /optimized/→
+          // /original/ 正则反推兜底。
+          final hasLightbox = image.lightboxUrl != null;
+          final fullUrl = image.lightboxUrl ?? resolvedUrl;
+          var resolvedFullUrl = DiscourseImageUtils.isUploadUrl(fullUrl)
+              ? (DiscourseImageUtils.getCachedUploadUrl(fullUrl) ?? fullUrl)
+              : UrlHelper.resolveUrlWithCdn(fullUrl);
+          if (!hasLightbox) {
+            resolvedFullUrl = DiscourseImageUtils.getOriginalUrl(
+              resolvedFullUrl,
+            );
+          }
+          final gallery = galleryResolver?.call();
+          final galleryIndex = gallery?.indexByImageIndex[image.indexInPost];
+          final hasGallery =
+              gallery != null &&
+              gallery.urls.length > 1 &&
+              galleryIndex != null &&
+              galleryIndex >= 0 &&
+              galleryIndex < gallery.urls.length;
+          final bool inGridTileNow = GridTileScope.of(ctx);
+          DiscourseImageUtils.openViewer(
+            context: ctx,
+            imageUrl: resolvedFullUrl,
+            // 源页面未包裹 Hero（如正文 SVG）时不传悬空 heroTag，避免查看器误走配对 Hero 分支。
+            heroTag: hasHeroSource ? heroTag : null,
+            thumbnailUrl: displayUrl,
+            galleryImages: hasGallery ? gallery.urls : null,
+            thumbnailUrls: hasGallery ? gallery.thumbs : null,
+            heroTags: hasGallery && hasHeroSource ? gallery.heroTags : null,
+            filenames: hasGallery ? gallery.filenames : [image.filename],
+            initialIndex: hasGallery ? galleryIndex : 0,
+            heroSourceFit: inGridTileNow ? BoxFit.cover : null,
+            heroSourceRadius: inGridTileNow ? 4 : 0,
+          );
+        }
+
         if (isSvg) {
-          return ImageLiftSource(
-            onShowMenu: (source, press) => showMenu(
-              source,
-              press,
-              (_) => DiscourseSvgView(url: resolvedUrl),
-            ),
-            child: ContentTapTarget(
-              onTap: linkTap,
-              behavior: HitTestBehavior.opaque,
-              child: SizedBox(
-                width: dispW,
-                height: dispH,
-                // 主体点击交给外层链接，播放按钮保留自己的手势。
-                child: DiscourseSvgView(
-                  url: resolvedUrl,
+          return MouseRegion(
+            cursor: linkTap == null
+                ? imageZoomCursor
+                : SystemMouseCursors.click,
+            hitTestBehavior: HitTestBehavior.deferToChild,
+            child: ImageLiftSource(
+              onShowMenu: (source, press) => showMenu(
+                source,
+                press,
+                (_) => DiscourseSvgView(url: resolvedUrl),
+              ),
+              child: ContentTapTarget(
+                // 有外链时打开链接；无外链的帖子正文 SVG 图片点击进入大图查看器。
+                onTap:
+                    linkTap ??
+                    () => openImageViewer(
+                      lbCtx,
+                      displayUrl: resolvedUrl,
+                      hasHeroSource: false,
+                    ),
+                behavior: HitTestBehavior.opaque,
+                child: SizedBox(
                   width: dispW,
                   height: dispH,
-                  placeholderBuilder: (_) => const LoadingSpinner(size: 24),
+                  child: DiscourseSvgView(
+                    url: resolvedUrl,
+                    width: dispW,
+                    height: dispH,
+                    placeholderBuilder: (_) => const LoadingSpinner(size: 24),
+                  ),
                 ),
               ),
             ),
@@ -1422,62 +1487,7 @@ class FluxdoRenderCallbacks {
                 decodeWidth: image.origWidth ?? dispW,
                 heroTag: heroTag,
                 cacheKey: displayUrl,
-                onTap: () {
-                  // 打开大图前清掉自研选区:图片 tap 被 HeroImage 手势赢走,
-                  // 选区层收不到不会自动清(否则返回后选区还残留)。
-                  SelectionScope.clearAt(ctx);
-                  // 链接内图片(`<a href><img></a>`):单击打开外层链接,
-                  // 对齐网页端,不放大图片。
-                  if (linkTap != null) {
-                    linkTap();
-                    return;
-                  }
-                  // Discourse 契约:a.lightbox[href] 就是原图 URL,直接用;
-                  // 只有裸 <img>(无 lightbox 包装)才用 /optimized/→
-                  // /original/ 正则反推兜底(正则对 CDN 变体路径有漏配
-                  // 风险,能不用就不用)。
-                  final hasLightbox = image.lightboxUrl != null;
-                  final fullUrl = image.lightboxUrl ?? resolvedUrl;
-                  var resolvedFullUrl = DiscourseImageUtils.isUploadUrl(fullUrl)
-                      ? (DiscourseImageUtils.getCachedUploadUrl(fullUrl) ??
-                            fullUrl)
-                      : UrlHelper.resolveUrlWithCdn(fullUrl);
-                  if (!hasLightbox) {
-                    resolvedFullUrl = DiscourseImageUtils.getOriginalUrl(
-                      resolvedFullUrl,
-                    );
-                  }
-                  // 画廊数据在点击时才解析(长帖懒解析场景首次点图会触发
-                  // 全 chunk parse,离散动作可接受;之后命中缓存)。
-                  // 全帖画廊非空时走画廊 viewer(左右切同帖其他图);否则单图。
-                  final gallery = galleryResolver?.call();
-                  final galleryIndex =
-                      gallery?.indexByImageIndex[image.indexInPost];
-                  final hasGallery =
-                      gallery != null &&
-                      gallery.urls.length > 1 &&
-                      galleryIndex != null &&
-                      galleryIndex >= 0 &&
-                      galleryIndex < gallery.urls.length;
-                  // 网格瓦片(cover 裁切+圆角 4)来源:启用飞行 crossfade,
-                  // 消除开合瞬间「裁剪图↔完整图」跳变
-                  final bool inGridTile = GridTileScope.of(ctx);
-                  DiscourseImageUtils.openViewer(
-                    context: ctx,
-                    imageUrl: resolvedFullUrl,
-                    heroTag: heroTag,
-                    thumbnailUrl: displayUrl,
-                    galleryImages: hasGallery ? gallery.urls : null,
-                    thumbnailUrls: hasGallery ? gallery.thumbs : null,
-                    heroTags: hasGallery ? gallery.heroTags : null,
-                    filenames: hasGallery
-                        ? gallery.filenames
-                        : [image.filename],
-                    initialIndex: hasGallery ? galleryIndex : 0,
-                    heroSourceFit: inGridTile ? BoxFit.cover : null,
-                    heroSourceRadius: inGridTile ? 4 : 0,
-                  );
-                },
+                onTap: () => openImageViewer(ctx, displayUrl: displayUrl),
                 onShowMenu: (source, provider, press) => showMenu(
                   source,
                   press,
@@ -1620,7 +1630,11 @@ class FluxdoRenderCallbacks {
         );
 
         if (AnimatedSvgView.hasAnimations(resolved)) {
-          return AnimatedSvgView(svgSource: resolved);
+          return AnimatedSvgView(svgSource: resolved, enableContextMenu: true);
+        }
+
+        if (SvgResvgService.shouldUseResvg(resolved)) {
+          return StaticSvgView(svgSource: resolved, fit: BoxFit.contain);
         }
 
         final ScalableImage si;

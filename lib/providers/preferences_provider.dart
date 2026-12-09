@@ -277,6 +277,9 @@ class AppPreferences {
   /// 小尾巴动画 SVG 自适应帧率
   final bool adaptiveSignatureFrameRate;
 
+  /// 帖子与签名中的动画 SVG 原位自动播放（滚动时自动冻结让路）
+  final bool autoPlayAnimatedSvg;
+
   /// Boost 弹幕化（默认关闭）
   final bool boostDanmaku;
 
@@ -407,6 +410,7 @@ class AppPreferences {
     required this.cryptoRecentAlgorithms,
     this.showSignatures = false,
     this.adaptiveSignatureFrameRate = true,
+    this.autoPlayAnimatedSvg = true,
     this.boostDanmaku = false,
     this.showSuggestedTopics = true,
     this.defaultNestedView = false,
@@ -482,6 +486,7 @@ class AppPreferences {
     List<String>? cryptoRecentAlgorithms,
     bool? showSignatures,
     bool? adaptiveSignatureFrameRate,
+    bool? autoPlayAnimatedSvg,
     bool? boostDanmaku,
     bool? showSuggestedTopics,
     bool? defaultNestedView,
@@ -571,6 +576,7 @@ class AppPreferences {
       showSignatures: showSignatures ?? this.showSignatures,
       adaptiveSignatureFrameRate:
           adaptiveSignatureFrameRate ?? this.adaptiveSignatureFrameRate,
+      autoPlayAnimatedSvg: autoPlayAnimatedSvg ?? this.autoPlayAnimatedSvg,
       boostDanmaku: boostDanmaku ?? this.boostDanmaku,
       showSuggestedTopics: showSuggestedTopics ?? this.showSuggestedTopics,
       defaultNestedView: defaultNestedView ?? this.defaultNestedView,
@@ -671,6 +677,7 @@ class PreferencesNotifier extends StateNotifier<AppPreferences> {
   static const String _showSignaturesKey = 'pref_show_signatures';
   static const String _adaptiveSignatureFrameRateKey =
       'pref_adaptive_signature_frame_rate';
+  static const String _autoPlayAnimatedSvgKey = 'pref_auto_play_animated_svg';
   static const String _boostDanmakuKey = 'pref_boost_danmaku';
   static const String _showSuggestedTopicsKey = 'pref_show_suggested_topics';
   static const String _defaultNestedViewKey = 'pref_default_nested_view';
@@ -783,6 +790,8 @@ class PreferencesNotifier extends StateNotifier<AppPreferences> {
           showSignatures: _prefs.getBool(_showSignaturesKey) ?? false,
           adaptiveSignatureFrameRate:
               _prefs.getBool(_adaptiveSignatureFrameRateKey) ?? true,
+          autoPlayAnimatedSvg:
+              _prefs.getBool(_autoPlayAnimatedSvgKey) ?? true,
           boostDanmaku: _prefs.getBool(_boostDanmakuKey) ?? false,
           showSuggestedTopics: _prefs.getBool(_showSuggestedTopicsKey) ?? true,
           defaultNestedView: _prefs.getBool(_defaultNestedViewKey) ?? false,
@@ -1184,6 +1193,11 @@ class PreferencesNotifier extends StateNotifier<AppPreferences> {
   Future<void> setAdaptiveSignatureFrameRate(bool enabled) async {
     state = state.copyWith(adaptiveSignatureFrameRate: enabled);
     await _prefs.setBool(_adaptiveSignatureFrameRateKey, enabled);
+  }
+
+  Future<void> setAutoPlayAnimatedSvg(bool enabled) async {
+    state = state.copyWith(autoPlayAnimatedSvg: enabled);
+    await _prefs.setBool(_autoPlayAnimatedSvgKey, enabled);
   }
 
   Future<void> setBoostDanmaku(bool enabled) async {

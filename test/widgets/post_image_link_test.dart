@@ -16,9 +16,11 @@ import 'package:fluxdo/services/dio_http_client.dart';
 import 'package:fluxdo/services/discourse/discourse_service.dart';
 import 'package:fluxdo/services/log/log_writer.dart';
 import 'package:fluxdo/services/svg_image_cookies.dart';
+import 'package:fluxdo/services/svg_resvg_service.dart';
 import 'package:fluxdo/utils/fluxdo_render_callbacks.dart';
 import 'package:fluxdo/widgets/common/image_lift_menu.dart';
 import 'package:fluxdo/widgets/content/animated_svg_view.dart';
+import 'package:fluxdo/widgets/content/svg_view.dart';
 import 'package:material_ui/material_ui.dart';
 import 'package:jovial_svg/jovial_svg.dart';
 import 'package:shared_preferences/shared_preferences.dart';
@@ -32,6 +34,7 @@ class _Images implements HttpClientAdapter {
   Completer<void>? gate;
   bool fail = false;
   bool animated = false;
+  bool filtered = false;
 
   @override
   Future<ResponseBody> fetch(
@@ -40,12 +43,16 @@ class _Images implements HttpClientAdapter {
     Future<void>? cancelFuture,
   ) async {
     await gate?.future;
+    final defs = filtered
+        ? '<defs><filter id="b"><feGaussianBlur stdDeviation="1"/></filter></defs>'
+        : '';
+    final filterAttr = filtered ? ' filter="url(#b)"' : '';
     return ResponseBody.fromBytes(
       utf8.encode(
         '<svg xmlns="http://www.w3.org/2000/svg" '
         'width="80" height="60" viewBox="0 0 80 60">'
-        '<title>${options.path}</title>'
-        '<rect width="80" height="60" fill="red">'
+        '<title>${options.path}</title>$defs'
+        '<rect width="80" height="60" fill="red"$filterAttr>'
         '${animated ? '<animate attributeName="opacity" values="1;.5;1" dur="2s" repeatCount="indefinite"/>' : ''}'
         '</rect></svg>',
       ),
@@ -89,6 +96,7 @@ void main() {
   tearDown(() async {
     final gate = adapter.gate;
     if (gate != null && !gate.isCompleted) gate.complete();
+    SvgResvgService.debugReset();
     await BlobImageCache.configureForTesting();
     TestDefaultBinaryMessengerBinding.instance.defaultBinaryMessenger
         .setMockMethodCallHandler(
@@ -234,15 +242,11 @@ void main() {
     });
   }
 
-  testWidgets('动画 SVG 主体打开链接，播放角标独立播放（含无扩展名）', (tester) async {
+  testWidgets('动画 SVG 无常驻悬浮角标，主体打开链接，控制注册表可暂停/恢复且不触发链接（含无扩展名）', (
+    tester,
+  ) async {
     for (final suffix in ['.svg', '']) {
       adapter.animated = true;
-      final frames = Directory('${directory.path}/animated_svg_frames');
-      final expectedFrames =
-          (frames.existsSync()
-              ? frames.listSync().whereType<File>().length
-              : 0) +
-          1;
       final url =
           'https://images.test/animated${suffix.isEmpty ? '-badge' : suffix}';
       final opened = <int>[];
@@ -259,35 +263,108 @@ void main() {
         '<p><a href="/t/topic/456"><img src="$url" width="80" height="60"></a></p>',
       );
       await waitFor(tester, find.byType(AnimatedSvgView));
-      await waitFor(tester, find.byIcon(Symbols.play_arrow_rounded));
-      // 首帧后台写盘也要在本用例的模拟时钟关闭前完成，Windows 不能删除打开的文件。
-      bool saved() {
-        if (!frames.existsSync()) return false;
-        final files = frames.listSync().whereType<File>().toList();
-        return files.length == expectedFrames &&
-            files.every((file) => file.lengthSync() > 0);
-      }
-
-      for (var i = 0; i < 100 && !saved(); i++) {
+      // 等待原位自动播放就绪。
+      for (
+        var i = 0;
+        i < 120 && AnimatedSvgPlaybackRegistry.lookup(url) == null;
+        i++
+      ) {
         await tester.runAsync(
           () => Future<void>.delayed(const Duration(milliseconds: 20)),
         );
         await tester.pump(const Duration(milliseconds: 20));
       }
-      expect(saved(), isTrue);
+      final control = AnimatedSvgPlaybackRegistry.lookup(url);
+      expect(control, isNotNull);
+      expect(find.byIcon(Symbols.play_arrow_rounded), findsNothing);
+      expect(find.byIcon(Symbols.pause_rounded), findsNothing);
+
+      // 主体点击仍打开外层链接。
       await tester.tapAt(
         tester.getTopLeft(find.byType(AnimatedSvgView)) + const Offset(3, 3),
       );
       expect(opened, [456]);
-      await tester.tap(find.byIcon(Symbols.play_arrow_rounded));
-      await waitFor(tester, find.byIcon(Symbols.pause_rounded));
-      expect(opened, [456], reason: '播放不触发外层链接');
-      await tester.tap(find.byIcon(Symbols.pause_rounded));
+
+      // 通过菜单关联的注册表句柄可暂停/恢复，不误触外层链接。
+      final wasPlaying = control!.isPlaying;
+      control.toggle();
       await tester.pump();
-      expect(find.byIcon(Symbols.play_arrow_rounded), findsOneWidget);
+      expect(
+        AnimatedSvgPlaybackRegistry.lookup(url)?.isPlaying,
+        !wasPlaying,
+      );
+      expect(opened, [456], reason: '控制动画不触发外层链接');
       expect(find.byType(ImageViewerPage), findsNothing);
       await tester.pumpWidget(const SizedBox.shrink());
     }
+    await finish(tester);
+  });
+
+  testWidgets('帖子正文无外链的静态 SVG 图片点击直接打开大图查看器', (tester) async {
+    adapter.animated = false;
+    adapter.filtered = false;
+    final callbacks = FluxdoRenderCallbacks.generic(
+      heroTagNamespace: 'plain-svg-viewer',
+    );
+    await pump(
+      tester,
+      callbacks,
+      '<p><img src="https://images.test/plain-diagram.svg" width="80" height="60"></p>',
+    );
+    await waitFor(tester, scalableImage());
+    await tester.tap(find.byType(ImageLiftSource));
+    await tester.pumpAndSettle();
+    expect(find.byType(ImageViewerPage), findsOneWidget);
+    expect(tester.takeException(), isNull);
+    await finish(tester);
+  });
+
+  testWidgets('帖子正文无外链的复杂静态 SVG（走 resvg）点击直接打开大图查看器', (
+    tester,
+  ) async {
+    adapter.animated = false;
+    adapter.filtered = true;
+    final callbacks = FluxdoRenderCallbacks.generic(
+      heroTagNamespace: 'complex-resvg-viewer',
+    );
+    await pump(
+      tester,
+      callbacks,
+      '<p><img src="https://images.test/complex-diagram.svg" width="80" height="60"></p>',
+    );
+    await waitFor(tester, find.byType(StaticSvgView));
+    await waitFor(
+      tester,
+      find.descendant(
+        of: find.byType(StaticSvgView),
+        matching: find.byType(RawImage),
+      ),
+    );
+    await tester.tap(find.byType(ImageLiftSource));
+    await tester.pumpAndSettle();
+    expect(find.byType(ImageViewerPage), findsOneWidget);
+    expect(tester.takeException(), isNull);
+    await finish(tester);
+  });
+
+  testWidgets('帖子正文无外链的动画 SVG 点击直接打开大图查看器', (tester) async {
+    adapter.animated = true;
+    adapter.filtered = false;
+    final callbacks = FluxdoRenderCallbacks.generic(
+      heroTagNamespace: 'plain-animated-svg-viewer',
+    );
+    await pump(
+      tester,
+      callbacks,
+      '<p><img src="https://images.test/plain-animated.svg" width="80" height="60"></p>',
+    );
+    await waitFor(tester, find.byType(AnimatedSvgView));
+    await tester.tap(find.byType(ImageLiftSource));
+    for (var i = 0; i < 6; i++) {
+      await tester.pump(const Duration(milliseconds: 80));
+    }
+    expect(find.byType(ImageViewerPage), findsOneWidget);
+    expect(tester.takeException(), isNull);
     await finish(tester);
   });
 
