@@ -49,19 +49,22 @@ class ComposerToolbarDivider extends StatelessWidget {
   final double height;
   final ComposerToolsAnchor? anchor;
 
-  Widget _line(BuildContext context) => Padding(
-    padding: const EdgeInsets.symmetric(horizontal: 2),
-    child: SizedBox(
-      height: height,
-      child: VerticalDivider(
-        width: 1,
-        thickness: 0.8,
-        color: Theme.of(
-          context,
-        ).colorScheme.outlineVariant.withValues(alpha: 0.42),
+  Widget _line(BuildContext context) {
+    final theme = Theme.of(context);
+    return Padding(
+      padding: const EdgeInsets.symmetric(horizontal: 2),
+      child: SizedBox(
+        height: height,
+        child: VerticalDivider(
+          width: 1,
+          thickness: 0.8,
+          color: theme.colorScheme.outlineVariant.withValues(
+            alpha: theme.brightness == Brightness.dark ? 0.7 : 0.52,
+          ),
+        ),
       ),
-    ),
-  );
+    );
+  }
 
   @override
   Widget build(BuildContext context) {

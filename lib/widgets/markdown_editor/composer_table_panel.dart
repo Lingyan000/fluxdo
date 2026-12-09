@@ -236,25 +236,25 @@ class ComposerTableControls extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
+    final activeCell = cell;
+    if (activeCell == null) return const SizedBox.shrink();
     final t = context.l10n.editor;
     Widget control(bool row) => Builder(
       builder: (context) => TextButton.icon(
         key: ValueKey(row ? 'table-row-operations' : 'table-column-operations'),
         style: TextButton.styleFrom(minimumSize: const Size(48, 48)),
-        onPressed: cell == null
-            ? null
-            : () {
-                final box = context.findRenderObject() as RenderBox;
-                onOpen(row, box.localToGlobal(Offset.zero) & box.size);
-              },
+        onPressed: () {
+          final box = context.findRenderObject() as RenderBox;
+          onOpen(row, box.localToGlobal(Offset.zero) & box.size);
+        },
         icon: Icon(
           row ? Icons.table_rows_outlined : Icons.view_column_outlined,
           size: 20,
         ),
         label: Text(
           row
-              ? t.table_row_target(number: (cell?.$1 ?? 0) + 1)
-              : t.table_column_target(number: (cell?.$2 ?? 0) + 1),
+              ? t.table_row_target(number: activeCell.$1 + 1)
+              : t.table_column_target(number: activeCell.$2 + 1),
         ),
       ),
     );

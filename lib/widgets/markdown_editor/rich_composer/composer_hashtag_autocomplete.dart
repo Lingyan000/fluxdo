@@ -183,16 +183,23 @@ class ComposerHashtagController {
       dismiss();
       return;
     }
-    final block = editor.textBlockById(sel.extent.blockId);
-    if (block == null) {
+    final rawBlock = editor.textBlockById(sel.extent.blockId);
+    if (rawBlock == null) {
       dismiss();
       return;
     }
+    final block = editor.displayBlockFor(rawBlock);
     final caret = sel.extent.offset.clamp(0, block.content.length);
+    final foldedCaret = editor
+        .toFoldedPosition(sel.extent)
+        .offset
+        .clamp(0, rawBlock.content.length);
     final inInlineCode =
         editor.effectiveMarksAtCaret().contains(MarkKind.inlineCode) ||
         block.content.marksAt(caret).contains(MarkKind.inlineCode);
-    final inLink = block.content.linkRangeAt(caret) != null;
+    final inLink =
+        rawBlock.content.linkRangeAt(foldedCaret) != null ||
+        block.content.linkRangeAt(caret) != null;
     final before = block.content.text.substring(0, caret);
     final match = matchHashtagTrigger(
       before,
@@ -301,11 +308,12 @@ class ComposerHashtagController {
       dismiss();
       return;
     }
-    final block = editor.textBlockById(sel.extent.blockId);
-    if (block == null) {
+    final rawBlock = editor.textBlockById(sel.extent.blockId);
+    if (rawBlock == null) {
       dismiss();
       return;
     }
+    final block = editor.displayBlockFor(rawBlock);
     final caret = sel.extent.offset.clamp(0, block.content.length);
     final before = block.content.text.substring(0, caret);
     final match = matchHashtagTrigger(before);
@@ -394,11 +402,13 @@ class ComposerHashtagController {
           top: anchor.top,
           bottom: anchor.bottom,
           width: anchor.width,
-          child: HashtagCandidatePanel(
-            maxHeight: anchor.maxHeight,
-            candidates: _candidates,
-            selectedIndex: _selectedIndex,
-            onSelect: (item) => commitCandidate(editor, item),
+          child: TextFieldTapRegion(
+            child: HashtagCandidatePanel(
+              maxHeight: anchor.maxHeight,
+              candidates: _candidates,
+              selectedIndex: _selectedIndex,
+              onSelect: (item) => commitCandidate(editor, item),
+            ),
           ),
         );
       },

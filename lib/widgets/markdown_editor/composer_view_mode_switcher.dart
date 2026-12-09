@@ -34,7 +34,7 @@ class ComposerModeButton extends StatelessWidget {
         '${rich ? S.current.composerView_source : S.current.composerView_rich}',
     onPressed: onPressed,
     style: IconButton.styleFrom(
-      minimumSize: const Size(36, 36),
+      minimumSize: const Size(36, 32),
       maximumSize: const Size(36, 36),
       padding: EdgeInsets.zero,
       tapTargetSize: MaterialTapTargetSize.shrinkWrap,

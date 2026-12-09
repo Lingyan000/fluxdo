@@ -266,6 +266,26 @@ class _ComposerBlockHoverState extends State<ComposerBlockHover> {
     }
   }
 
+  static const List<double> _headingScale = [2.0, 1.5, 1.17, 1.0, 0.83, 0.67];
+  static const List<double> _headingMargin = [0.67, 0.83, 1.0, 1.33, 1.67, 2.33];
+
+  /// 计算左侧块操作胶囊相对于块顶缘的纵坐标偏移：
+  /// 普通段落保持 4px 贴齐；标题块按字号倍率与上边距居中对齐首行文字视觉中线。
+  static double _handleTopOffset(
+    BuildContext context,
+    EditorBlock? block,
+    double handleSize,
+  ) {
+    if (block is! TextBlock || !block.isHeading) return 4.0;
+    final level = block.headingLevel.clamp(1, 6);
+    final baseFontSize = Theme.of(context).textTheme.bodyLarge?.fontSize ?? 16.0;
+    final scaledEm = MediaQuery.textScalerOf(context).scale(baseFontSize);
+    final topMargin = baseFontSize * _headingMargin[level - 1] / 2;
+    final firstLineHeight = scaledEm * _headingScale[level - 1] * 1.2;
+    final firstLineCenter = 4.0 + topMargin + firstLineHeight / 2;
+    return math.max(4.0, firstLineCenter - handleSize / 2);
+  }
+
   @override
   Widget build(BuildContext context) => LayoutBuilder(
     builder: (context, bounds) {
@@ -312,10 +332,11 @@ class _ComposerBlockHoverState extends State<ComposerBlockHover> {
           anchorLeft >= width + 16 &&
           visible.height >= size;
       // Anchor to the block's first line; only clamp while its top is offscreen.
+      final topOffset = _handleTopOffset(context, block, size);
       final handle = show
           ? Rect.fromLTWH(
               anchorLeft - width - 8,
-              (rect.top + 4).clamp(visible.top, visible.bottom - size),
+              (rect.top + topOffset).clamp(visible.top, visible.bottom - size),
               width,
               size,
             )

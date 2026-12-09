@@ -48,9 +48,14 @@ class ComposerWorkbench extends StatefulWidget {
   static const double bannerGap = 8.0;
   static const double bannerOccupiedHeight = bannerRowHeight + bannerGap;
 
-  /// 移动端第一行（分类/标签/回复上下文 + 编辑控制）紧凑行高。
-  static double contextRowHeight(BuildContext context) =>
-      math.max(38, MediaQuery.textScalerOf(context).scale(14) + 18);
+  /// 移动端第一行（分类/标签/回复上下文 + 编辑控制）行高。
+  /// 无 [metadata] 时收紧为紧凑控制行高，避免回复页顶部留出大片空白。
+  static double contextRowHeight(
+    BuildContext context, {
+    bool hasMetadata = true,
+  }) => hasMetadata
+      ? math.max(38, MediaQuery.textScalerOf(context).scale(14) + 18)
+      : 32.0;
 
   /// 格式工具行高（桌面端单行、移动端第二行）。
   static double rowHeight(BuildContext context) => PlatformUtils.isDesktop
@@ -385,7 +390,11 @@ class _ComposerWorkbenchState extends State<ComposerWorkbench>
   @override
   Widget build(BuildContext context) {
     final desktop = PlatformUtils.isDesktop;
-    final contextRow = ComposerWorkbench.contextRowHeight(context);
+    final hasMetadata = widget.metadata != null;
+    final hasContextRow = hasMetadata || widget.controls.isNotEmpty;
+    final contextRow = hasContextRow
+        ? ComposerWorkbench.contextRowHeight(context, hasMetadata: hasMetadata)
+        : 0.0;
     final formatRow = ComposerWorkbench.rowHeight(context);
     final viewport = context
         .dependOnInheritedWidgetOfExactType<_WorkbenchViewport>();
@@ -396,13 +405,13 @@ class _ComposerWorkbenchState extends State<ComposerWorkbench>
         ? ComposerToolsHandle.height
         : 0.0;
     final contextSectionHeight =
-        !desktop && widget.showFormatting
+        !desktop && widget.showFormatting && hasContextRow
         ? contextRow + ComposerWorkbench._rowDividerHeight
         : 0.0;
     final footerHeight = desktop
         ? formatRow + 4
         : (widget.showFormatting
-              ? contextRow + ComposerWorkbench._rowDividerHeight + formatRow
+              ? contextSectionHeight + formatRow
               : contextRow);
     final baseHeight = footerHeight + handleHeight;
     final available = math.max(
@@ -460,7 +469,7 @@ class _ComposerWorkbenchState extends State<ComposerWorkbench>
             mainAxisSize: MainAxisSize.min,
             children: [
               // 展开工具岛时平滑收起第一行上下文栏，将空间让给工具网格。
-              if (widget.showFormatting)
+              if (widget.showFormatting && hasContextRow)
                 ClipRect(
                   child: Align(
                     alignment: Alignment.topCenter,
@@ -480,12 +489,12 @@ class _ComposerWorkbenchState extends State<ComposerWorkbench>
                                   horizontal: 4,
                                 ),
                                 child: Row(
+                                  mainAxisAlignment: hasMetadata
+                                      ? MainAxisAlignment.start
+                                      : MainAxisAlignment.end,
                                   children: [
-                                    Expanded(
-                                      child:
-                                          widget.metadata ??
-                                          const SizedBox.shrink(),
-                                    ),
+                                    if (hasMetadata)
+                                      Expanded(child: widget.metadata!),
                                     ...widget.controls,
                                   ],
                                 ),
@@ -499,7 +508,11 @@ class _ComposerWorkbenchState extends State<ComposerWorkbench>
                                 height: ComposerWorkbench._rowDividerHeight,
                                 thickness: 0.6,
                                 color: theme.colorScheme.outlineVariant
-                                    .withValues(alpha: 0.36),
+                                    .withValues(
+                                      alpha: theme.brightness == Brightness.dark
+                                          ? 0.54
+                                          : 0.4,
+                                    ),
                               ),
                             ),
                           ],
@@ -508,17 +521,18 @@ class _ComposerWorkbenchState extends State<ComposerWorkbench>
                     ),
                   ),
                 )
-              else
+              else if (!widget.showFormatting && hasContextRow)
                 SizedBox(
                   key: const ValueKey('composer-context-row'),
                   height: contextRow,
                   child: Padding(
                     padding: const EdgeInsets.symmetric(horizontal: 4),
                     child: Row(
+                      mainAxisAlignment: hasMetadata
+                          ? MainAxisAlignment.start
+                          : MainAxisAlignment.end,
                       children: [
-                        Expanded(
-                          child: widget.metadata ?? const SizedBox.shrink(),
-                        ),
+                        if (hasMetadata) Expanded(child: widget.metadata!),
                         ...widget.controls,
                       ],
                     ),

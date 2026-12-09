@@ -17,6 +17,7 @@ Future<T?> showComposerAnchoredPanel<T>({
   double maxHeight = 520,
   bool fitBesideAnchor = false,
   Rect? globalViewport,
+  Rect? globalAvoidRect,
   bool atPointer = false,
   bool requestFocus = true,
 }) async {
@@ -30,6 +31,7 @@ Future<T?> showComposerAnchoredPanel<T>({
   final route = _ComposerPanelRoute<T>(
     anchor: local(globalAnchor),
     viewport: globalViewport == null ? null : local(globalViewport),
+    avoidRect: globalAvoidRect == null ? null : local(globalAvoidRect),
     width: width,
     maxHeight: maxHeight,
     fitBesideAnchor: fitBesideAnchor,
@@ -52,6 +54,7 @@ class _ComposerPanelRoute<T> extends PopupRoute<T> with InterruptibleRoute<T> {
   _ComposerPanelRoute({
     required this.anchor,
     required this.viewport,
+    this.avoidRect,
     required this.width,
     required this.maxHeight,
     required this.fitBesideAnchor,
@@ -65,6 +68,7 @@ class _ComposerPanelRoute<T> extends PopupRoute<T> with InterruptibleRoute<T> {
 
   final Rect anchor;
   final Rect? viewport;
+  final Rect? avoidRect;
   final double width;
   final double maxHeight;
   final bool fitBesideAnchor;
@@ -117,6 +121,7 @@ class _ComposerPanelRoute<T> extends PopupRoute<T> with InterruptibleRoute<T> {
           child: ComposerAnchoredSurface(
             anchor: anchor,
             viewport: viewport,
+            avoidRect: avoidRect,
             width: width,
             maxHeight: maxHeight,
             fitBesideAnchor: fitBesideAnchor,
@@ -149,6 +154,7 @@ class ComposerAnchoredSurface extends StatelessWidget {
     required this.animation,
     required this.child,
     this.viewport,
+    this.avoidRect,
     this.width = 320,
     this.maxHeight = 440,
     this.fitBesideAnchor = true,
@@ -157,6 +163,7 @@ class ComposerAnchoredSurface extends StatelessWidget {
   });
   final Rect anchor;
   final Rect? viewport;
+  final Rect? avoidRect;
   final Animation<double> animation;
   final Widget child;
   final double width;
@@ -186,6 +193,7 @@ class ComposerAnchoredSurface extends StatelessWidget {
           animation: animation,
           anchor: anchor,
           viewport: safe,
+          avoidRect: avoidRect,
           width: math.min(width, safe.width),
           maxHeight: math.min(
             maxHeight,
@@ -223,6 +231,7 @@ class _PanelReveal extends FlowDelegate {
     required this.animation,
     required this.anchor,
     required this.viewport,
+    this.avoidRect,
     required this.width,
     required this.maxHeight,
     required this.atPointer,
@@ -231,6 +240,7 @@ class _PanelReveal extends FlowDelegate {
   final Animation<double> animation;
   final Rect anchor;
   final Rect viewport;
+  final Rect? avoidRect;
   final double width;
   final double maxHeight;
   final bool atPointer;
@@ -256,20 +266,46 @@ class _PanelReveal extends FlowDelegate {
               viewport.left,
               math.max<double>(viewport.left, viewport.right - size.width),
             );
-    final below = anchor.bottom + 6;
-    final above = anchor.top - 6 - size.height;
-    final top =
-        (atPointer
-                ? anchor.top
-                : below + size.height <= viewport.bottom
-                ? below
-                : above >= viewport.top
-                ? above
-                : below)
-            .clamp(
-              viewport.top,
-              math.max<double>(viewport.top, viewport.bottom - size.height),
-            );
+    const gap = 6.0;
+    final belowAnchor = anchor.bottom + gap;
+    final aboveAnchor = anchor.top - gap - size.height;
+    final avoid = avoidRect;
+    final overlapsAvoidX =
+        !atPointer &&
+        avoid != null &&
+        !avoid.isEmpty &&
+        left < avoid.right &&
+        left + size.width > avoid.left;
+    double preferredTop;
+    if (atPointer) {
+      preferredTop = anchor.top;
+    } else if (overlapsAvoidX) {
+      // 避让选中块正文区域：优先紧邻块下方留 6px 呼吸间距，其次块上方，
+      // 块本身超高无法避让时再回退到胶囊上下方。
+      final belowAvoid = math.max(anchor.bottom, avoid.bottom) + gap;
+      final aboveAvoid = math.min(anchor.top, avoid.top) - gap - size.height;
+      if (belowAvoid + size.height <= viewport.bottom) {
+        preferredTop = belowAvoid;
+      } else if (aboveAvoid >= viewport.top) {
+        preferredTop = aboveAvoid;
+      } else if (belowAnchor + size.height <= viewport.bottom) {
+        preferredTop = belowAnchor;
+      } else if (aboveAnchor >= viewport.top) {
+        preferredTop = aboveAnchor;
+      } else {
+        preferredTop = belowAnchor;
+      }
+    } else if (belowAnchor + size.height <= viewport.bottom) {
+      preferredTop = belowAnchor;
+    } else if (aboveAnchor >= viewport.top) {
+      preferredTop = aboveAnchor;
+    } else {
+      preferredTop = belowAnchor;
+    }
+    final top = preferredTop.clamp(
+      viewport.top,
+      math.max<double>(viewport.top, viewport.bottom - size.height),
+    );
     final target = Offset(left, top) & size;
     final t = reduceMotion
         ? 1.0
@@ -308,6 +344,7 @@ class _PanelReveal extends FlowDelegate {
   bool shouldRepaint(_PanelReveal old) =>
       old.anchor != anchor ||
       old.viewport != viewport ||
+      old.avoidRect != avoidRect ||
       old.width != width ||
       old.maxHeight != maxHeight ||
       old.atPointer != atPointer ||

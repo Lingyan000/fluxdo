@@ -152,22 +152,29 @@ class RichToolSnapshot {
 }
 
 /// 单块与跨块选区只有完整覆盖才高亮；折叠光标沿用内核的 pending marks。
+///
+/// 在 IR 活跃块下，[EditorState.normalizedSelection] 处于源坐标系，须先经
+/// [EditorState.toFoldedPosition] 折算回 L1 折叠坐标系后再对照权威 `marks` 判定。
 Set<MarkKind> richToolbarMarks(EditorState state) {
   if (state.selection?.isCollapsed != false) {
     return state.effectiveMarksAtCaret();
   }
   final range = state.normalizedSelection();
   if (range == null) return const {};
-  final fromIdx = state.indexOfBlock(range.$1.blockId);
-  final toIdx = state.indexOfBlock(range.$2.blockId);
+  final foldedStart = state.toFoldedPosition(range.$1);
+  final foldedEnd = state.toFoldedPosition(range.$2);
+  final fromIdx = state.indexOfBlock(foldedStart.blockId);
+  final toIdx = state.indexOfBlock(foldedEnd.blockId);
   if (fromIdx < 0 || toIdx < 0) return const {};
   final spans = <(EditableTextContent content, int start, int end)>[];
   for (var i = fromIdx; i <= toIdx; i++) {
     final block = state.blocks[i];
     if (block is! TextBlock) continue;
-    final start = i == fromIdx ? range.$1.offset.clamp(0, block.content.length) : 0;
+    final start = i == fromIdx
+        ? foldedStart.offset.clamp(0, block.content.length)
+        : 0;
     final end = i == toIdx
-        ? range.$2.offset.clamp(0, block.content.length)
+        ? foldedEnd.offset.clamp(0, block.content.length)
         : block.content.length;
     if (start < end) spans.add((block.content, start, end));
   }

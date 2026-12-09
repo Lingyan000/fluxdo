@@ -304,7 +304,7 @@ class _ReplySheetState extends ConsumerState<ReplySheet>
 
   @override
   bool get hasContent {
-    _richKey.currentState?.flushToController();
+    _richKey.currentState?.flushToController(commitInlineEdits: false);
     return _contentController.text.trim().isNotEmpty;
   }
 
@@ -1134,7 +1134,7 @@ class _ReplySheetState extends ConsumerState<ReplySheet>
         preloadedDraftFuture: widget.preloadedDraftFuture,
       );
       if (!mounted || _allowClose) return;
-      _richKey.currentState?.flushToController();
+      _richKey.currentState?.flushToController(commitInlineEdits: false);
       modifiedEarly = _hasEarlyUserEdits();
 
       // 从快捷回复展开时正文已是最新，草稿只用于建立同步基线
@@ -1157,7 +1157,7 @@ class _ReplySheetState extends ConsumerState<ReplySheet>
       _loadingOverlayTimer?.cancel();
       if (mounted && !_allowClose) {
         if (!restoredDraft) {
-          _richKey.currentState?.flushToController();
+          _richKey.currentState?.flushToController(commitInlineEdits: false);
           modifiedEarly = modifiedEarly || _hasEarlyUserEdits();
         }
         setState(() {

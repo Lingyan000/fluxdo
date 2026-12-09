@@ -28,6 +28,8 @@ class ComposerDesktopWorkbench extends StatefulWidget {
     this.anchor,
     this.onExpandTools,
     this.onResetPinned,
+    this.formattingDisabled = false,
+    this.formattingDisabledTooltip,
   });
   final List<Widget> tools;
   final Widget emoji;
@@ -37,6 +39,12 @@ class ComposerDesktopWorkbench extends StatefulWidget {
   final ComposerToolsAnchor? anchor;
   final VoidCallback? onExpandTools;
   final VoidCallback? onResetPinned;
+
+  /// 是否禁用正文/块级格式工具（例如处于表格单元格编辑态时）。
+  final bool formattingDisabled;
+
+  /// 格式工具禁用时的悬停提示文案。
+  final String? formattingDisabledTooltip;
 
   @override
   State<ComposerDesktopWorkbench> createState() =>
@@ -204,14 +212,29 @@ class _ComposerDesktopWorkbenchState extends State<ComposerDesktopWorkbench>
     ),
   );
 
-  Widget _divider(Axis axis) => Padding(
-    padding: axis == Axis.vertical
-        ? const EdgeInsets.symmetric(vertical: 4, horizontal: 9)
-        : const EdgeInsets.symmetric(horizontal: 3, vertical: 10),
-    child: axis == Axis.vertical
-        ? const Divider(height: 1)
-        : const VerticalDivider(width: 1),
-  );
+  Widget _divider(Axis axis) {
+    final theme = Theme.of(context);
+    final color = theme.colorScheme.outlineVariant.withValues(
+      alpha: theme.brightness == Brightness.dark ? 0.55 : 0.45,
+    );
+    return Padding(
+      padding: axis == Axis.vertical
+          ? const EdgeInsets.symmetric(vertical: 4, horizontal: 9)
+          : const EdgeInsets.symmetric(horizontal: 3, vertical: 10),
+      child: axis == Axis.vertical
+          ? Divider(height: 1, color: color)
+          : VerticalDivider(width: 1, color: color),
+    );
+  }
+
+  Widget _wrapFormatting(Widget child) {
+    if (!widget.formattingDisabled) return child;
+    final disabled = ExcludeFocus(
+      child: AbsorbPointer(child: Opacity(opacity: 0.45, child: child)),
+    );
+    final tip = widget.formattingDisabledTooltip;
+    return tip == null ? disabled : Tooltip(message: tip, child: disabled);
+  }
 
   Widget get _expand => ComposerToolsToggle(
     anchor: widget.anchor,
@@ -474,21 +497,15 @@ class _ComposerDesktopWorkbenchState extends State<ComposerDesktopWorkbench>
       if (showHistory) ...widget.history,
       if (widget.contentActions != null) widget.contentActions!,
     ];
+    final theme = Theme.of(context);
+    final fadeSurface = PageBackgroundScope.isActive(context)
+        ? null
+        : theme.colorScheme.surface;
+
     final normalHeight = math.min(
       height - 48,
       8 +
           (widget.tools.length +
-                  widget.controls.length +
-                  1 +
-                  (widget.onExpandTools == null ? 0 : 1)) *
-              _buttonStep +
-          18.0,
-    );
-    final barWidth = math.min(
-      viewport.size.width - 32,
-      16 +
-          (history.length +
-                  widget.tools.length +
                   widget.controls.length +
                   1 +
                   (widget.onExpandTools == null ? 0 : 1)) *
@@ -504,6 +521,30 @@ class _ComposerDesktopWorkbenchState extends State<ComposerDesktopWorkbench>
         key: const ValueKey('composer-desktop-workbench'),
         clipBehavior: Clip.none,
         children: [
+          if (!rail && fadeSurface != null)
+            Positioned(
+              left: 0,
+              right: 0,
+              bottom: 0,
+              height: 76,
+              child: IgnorePointer(
+                child: DecoratedBox(
+                  key: const ValueKey('composer-desktop-narrow-bottom-fade'),
+                  decoration: BoxDecoration(
+                    gradient: LinearGradient(
+                      begin: Alignment.topCenter,
+                      end: Alignment.bottomCenter,
+                      colors: [
+                        fadeSurface.withValues(alpha: 0),
+                        fadeSurface.withValues(alpha: 0.78),
+                        fadeSurface,
+                      ],
+                      stops: const [0.0, 0.55, 1.0],
+                    ),
+                  ),
+                ),
+              ),
+            ),
           if (rail && history.isNotEmpty)
             Positioned(
               left: 24,
@@ -519,72 +560,100 @@ class _ComposerDesktopWorkbenchState extends State<ComposerDesktopWorkbench>
                 ),
               ),
             ),
-          Positioned(
-            right: rail ? 24 : (viewport.size.width - barWidth) / 2,
-            top: rail ? viewport.topInset + (height - normalHeight) / 2 : null,
-            bottom: rail ? null : 14,
-            width: rail ? _barExtent : barWidth,
-            height: rail ? normalHeight : _barExtent,
-            child: KeyedSubtree(
-              key: _barKey,
-              child: _surface(
-                anchor: widget.anchor,
-                child: rail
-                    ? Column(
-                        key: const ValueKey('composer-desktop-rail'),
-                        children: [
-                          widget.emoji,
-                          _divider(Axis.vertical),
-                          Expanded(
-                            child: FadingEdgeScrollView(
-                              scrollDirection: Axis.vertical,
-                              fadeLeft: true,
-                              fadeRight: true,
-                              fadePixels: 14,
-                              child: SingleChildScrollView(
-                                key: const ValueKey(
-                                  'composer-desktop-pinned-tools',
-                                ),
-                                child: Column(
-                                  mainAxisSize: MainAxisSize.min,
-                                  children: widget.tools,
-                                ),
+          if (rail)
+            Positioned(
+              right: 24,
+              top: viewport.topInset + (height - normalHeight) / 2,
+              width: _barExtent,
+              height: normalHeight,
+              child: KeyedSubtree(
+                key: _barKey,
+                child: _surface(
+                  anchor: widget.anchor,
+                  child: Column(
+                    key: const ValueKey('composer-desktop-rail'),
+                    children: [
+                      _wrapFormatting(widget.emoji),
+                      _divider(Axis.vertical),
+                      Expanded(
+                        child: _wrapFormatting(
+                          FadingEdgeScrollView(
+                            scrollDirection: Axis.vertical,
+                            fadeLeft: true,
+                            fadeRight: true,
+                            fadePixels: 14,
+                            child: SingleChildScrollView(
+                              key: const ValueKey(
+                                'composer-desktop-pinned-tools',
+                              ),
+                              child: Column(
+                                mainAxisSize: MainAxisSize.min,
+                                children: widget.tools,
                               ),
                             ),
                           ),
-                          _divider(Axis.vertical),
-                          ...widget.controls,
-                          if (widget.onExpandTools != null) _expand,
-                        ],
-                      )
-                    : Row(
+                        ),
+                      ),
+                      _divider(Axis.vertical),
+                      ...widget.controls,
+                      if (widget.onExpandTools != null)
+                        _wrapFormatting(_expand),
+                    ],
+                  ),
+                ),
+              ),
+            )
+          else
+            Positioned(
+              left: 16,
+              right: 16,
+              bottom: 14,
+              height: _barExtent,
+              child: Center(
+                child: SizedBox(
+                  height: _barExtent,
+                  child: KeyedSubtree(
+                    key: _barKey,
+                    child: _surface(
+                      anchor: widget.anchor,
+                      child: Row(
                         key: const ValueKey('composer-format-row'),
+                        mainAxisSize: MainAxisSize.min,
                         children: [
                           ...history,
                           if (history.isNotEmpty) _divider(Axis.horizontal),
-                          widget.emoji,
-                          Expanded(
-                            child: FadingEdgeScrollView(
-                              fadeLeft: true,
-                              fadeRight: true,
-                              fadePixels: 14,
-                              child: SingleChildScrollView(
-                                key: const ValueKey(
-                                  'composer-desktop-pinned-tools',
+                          _wrapFormatting(widget.emoji),
+                          Flexible(
+                            fit: FlexFit.loose,
+                            child: _wrapFormatting(
+                              FadingEdgeScrollView(
+                                fadeLeft: true,
+                                fadeRight: true,
+                                fadePixels: 14,
+                                child: SingleChildScrollView(
+                                  key: const ValueKey(
+                                    'composer-desktop-pinned-tools',
+                                  ),
+                                  scrollDirection: Axis.horizontal,
+                                  child: Row(
+                                    mainAxisSize: MainAxisSize.min,
+                                    children: widget.tools,
+                                  ),
                                 ),
-                                scrollDirection: Axis.horizontal,
-                                child: Row(children: widget.tools),
                               ),
                             ),
                           ),
                           _divider(Axis.horizontal),
                           ...widget.controls,
-                          if (widget.onExpandTools != null) _expand,
+                          if (widget.onExpandTools != null)
+                            _wrapFormatting(_expand),
                         ],
                       ),
+                    ),
+                  ),
+                ),
               ),
             ),
-          ),
         ],
       ),
     );

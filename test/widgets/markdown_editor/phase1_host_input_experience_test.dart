@@ -409,7 +409,8 @@ void main() {
       expect(editor.state.blocks.length, 2);
       final first = editor.state.blocks[0] as TextBlock;
       final second = editor.state.blocks[1] as TextBlock;
-      expect(first.content.text, 'hello ');
+      // 块级斜杠命令在有字段落中剥离触发前分隔空格（#284 P1-11）。
+      expect(first.content.text, 'hello');
       expect(first.isHeading, isFalse);
       expect(second.isHeading, isTrue);
       expect(second.headingLevel, 1);

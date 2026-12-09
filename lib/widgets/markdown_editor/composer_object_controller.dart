@@ -1,5 +1,6 @@
 import 'dart:math' as math;
 
+import 'package:flutter/foundation.dart' show listEquals;
 import 'package:material_ui/material_ui.dart';
 import 'package:common_ui/common_ui.dart' show showInteractionDialog;
 import 'package:flutter/services.dart';
@@ -28,6 +29,7 @@ class ComposerObjectController extends ValueNotifier<ComposerObjectSelection?> {
     required this.requestMenu,
     this.exportObjectMarkdown,
     this.onRemovePreview,
+    this.editImageAlt,
   }) : super(null);
 
   final BuildContext Function() context;
@@ -47,6 +49,15 @@ class ComposerObjectController extends ValueNotifier<ComposerObjectSelection?> {
   /// 移除预览回调（直连语义层 `demoteOneboxToLink(autolink: true)`，返回 true 表示已处理）。
   final bool Function(String blockId, String url, String? title)?
   onRemovePreview;
+
+  /// 原位编辑图片替代文本回调（移动端原地替换底部工具栏，桌面端图片旁浮出输入条）；
+  /// 未传入时回退至 [showComposerAltEditor] 对话框。
+  final Future<String?> Function(
+    EditorObjectTarget target,
+    String initialAlt,
+    Rect? anchorRect,
+  )?
+  editImageAlt;
   EditorObjectSelection? _selection;
   bool _transient = false;
   bool _disposed = false;
@@ -140,7 +151,10 @@ class ComposerObjectController extends ValueNotifier<ComposerObjectSelection?> {
   ) {
     final menu = presentation(
       target,
-      rect: _selection?.globalRect ?? Rect.zero,
+      rect:
+          contentActions.objectBounds(target) ??
+          _selection?.globalRect ??
+          Rect.zero,
     );
     if (menu == null) return null;
     _transient = true;
@@ -176,8 +190,23 @@ class ComposerObjectController extends ValueNotifier<ComposerObjectSelection?> {
     Rect rect = Rect.zero,
   }) {
     final object = _resolve(target);
-    if (object == null) return null;
+    final state = editor();
+    if (object == null || state == null) return null;
     final adapter = ComposerObjectAdapter.forObject(object);
+    final containerGroupId = target is EditorContainerTarget
+        ? target.groupId
+        : null;
+    final canMoveUp = state.canMoveBlockById(
+      target.blockId,
+      delta: -1,
+      containerGroupId: containerGroupId,
+    );
+    final canMoveDown = state.canMoveBlockById(
+      target.blockId,
+      delta: 1,
+      containerGroupId: containerGroupId,
+    );
+    final showBlockMove = canMoveUp || canMoveDown;
     void beside(bool after) {
       if (_resolve(target) == null) return;
       dismiss();
@@ -185,26 +214,87 @@ class ComposerObjectController extends ValueNotifier<ComposerObjectSelection?> {
       resumeEditing();
     }
 
+    void exitSelection() {
+      final currentState = editor();
+      final resolved = _resolve(target);
+      dismiss(clearSelection: false);
+      contentActions.clearObjectSelection(clearEditorSelection: false);
+      if (currentState == null || resolved == null) return;
+      if (target is EditorImageTarget) {
+        // 单图退出选中：就地把光标折叠到原图片原子右侧，不修改文档且立即可打字。
+        final rawBlock = currentState.textBlockById(target.blockId);
+        if (rawBlock != null) {
+          final collapsedOffset = (target.offset + 1).clamp(
+            0,
+            rawBlock.content.length,
+          );
+          currentState.updateSelection(
+            EditorSelection.collapsed(
+              EditorPosition(blockId: rawBlock.id, offset: collapsedOffset),
+            ),
+          );
+          resumeEditing();
+          return;
+        }
+      }
+      final parents = resolved.parentFrames;
+      final afterIdx = resolved.end + 1;
+      if (afterIdx < currentState.blocks.length) {
+        final afterBlock = currentState.blocks[afterIdx];
+        if (afterBlock is TextBlock &&
+            listEquals(afterBlock.containers, parents)) {
+          currentState.updateSelection(
+            EditorSelection.collapsed(
+              EditorPosition(blockId: afterBlock.id, offset: 0),
+            ),
+          );
+          resumeEditing();
+          return;
+        }
+      }
+      final beforeIdx = resolved.start - 1;
+      if (beforeIdx >= 0) {
+        final beforeBlock = currentState.blocks[beforeIdx];
+        if (beforeBlock is TextBlock &&
+            listEquals(beforeBlock.containers, parents)) {
+          currentState.updateSelection(
+            EditorSelection.collapsed(
+              EditorPosition(
+                blockId: beforeBlock.id,
+                offset: beforeBlock.selectionLength,
+              ),
+            ),
+          );
+          resumeEditing();
+          return;
+        }
+      }
+      placeCaretBesideEditorObject(currentState, target, after: true);
+      resumeEditing();
+    }
+
     ComposerObjectAction command(ComposerObjectCommand command) {
       final (label, icon) = _commandDescription(command, object);
-      final enabled =
-          command != ComposerObjectCommand.imageSize ||
+      final enabled = switch (command) {
+        ComposerObjectCommand.imageSize =>
           (object.image?.origWidth ?? object.image?.width) != null &&
-              (object.image?.origHeight ?? object.image?.height) != null;
+              (object.image?.origHeight ?? object.image?.height) != null,
+        ComposerObjectCommand.gridMovePrevious =>
+          (target as EditorGridImageTarget).index > 0,
+        ComposerObjectCommand.gridMoveNext =>
+          (target as EditorGridImageTarget).index <
+              ((object.block as IslandBlock).node as ImageGridNode)
+                      .images
+                      .length -
+                  1,
+        ComposerObjectCommand.moveBlockUp => canMoveUp,
+        ComposerObjectCommand.moveBlockDown => canMoveDown,
+        _ => true,
+      };
       return ComposerObjectAction(
         label,
         icon,
-        enabled &&
-                (command != ComposerObjectCommand.gridMovePrevious ||
-                    (target as EditorGridImageTarget).index > 0) &&
-                (command != ComposerObjectCommand.gridMoveNext ||
-                    (target as EditorGridImageTarget).index <
-                        ((object.block as IslandBlock).node as ImageGridNode)
-                                .images
-                                .length -
-                            1)
-            ? () => _run(command, target)
-            : null,
+        enabled ? () => _run(command, target) : null,
       );
     }
 
@@ -242,7 +332,7 @@ class ComposerObjectController extends ValueNotifier<ComposerObjectSelection?> {
           transient: true,
         ),
       ),
-      dismiss: dismiss,
+      dismiss: exitSelection,
       after: () => beside(true),
       primary: primary,
       actions: [
@@ -257,7 +347,11 @@ class ComposerObjectController extends ValueNotifier<ComposerObjectSelection?> {
           () => beside(true),
         ),
         ?primary,
-        for (final operation in adapter.commands) command(operation),
+        for (final operation in adapter.commands)
+          if (showBlockMove ||
+              (operation != ComposerObjectCommand.moveBlockUp &&
+                  operation != ComposerObjectCommand.moveBlockDown))
+            command(operation),
         for (final parent in parents)
           ComposerObjectAction(
             parent.$1,
@@ -304,49 +398,74 @@ class ComposerObjectController extends ValueNotifier<ComposerObjectSelection?> {
     }
   }
 
+  AppLocalizations? _tryL10n() {
+    try {
+      return Translations.of(context());
+    } catch (_) {
+      return null;
+    }
+  }
+
   (String, IconData) _commandDescription(
     ComposerObjectCommand command,
     ResolvedEditorObject object,
-  ) => switch (command) {
-    ComposerObjectCommand.viewImage => ('查看', Icons.open_in_full_rounded),
-    ComposerObjectCommand.previewLivePhoto => (
-      context().l10n.common_preview,
-      Icons.play_circle_outline_rounded,
-    ),
-    ComposerObjectCommand.imageSize => (
-      '图片尺寸',
-      Icons.photo_size_select_large_rounded,
-    ),
-    ComposerObjectCommand.imageAlt => ('替代文本', Icons.text_fields_rounded),
-    ComposerObjectCommand.joinGrid => ('加入网格', Icons.grid_view_rounded),
-    ComposerObjectCommand.moveOutOfGrid => ('移出网格', Icons.grid_off_rounded),
-    ComposerObjectCommand.gridMovePrevious => (
-      '前移一张',
-      Icons.arrow_back_rounded,
-    ),
-    ComposerObjectCommand.gridMoveNext => ('后移一张', Icons.arrow_forward_rounded),
-    ComposerObjectCommand.gridLayout => (
-      ((object.block as IslandBlock).node as ImageGridNode).mode ==
-              ImageGridMode.grid
-          ? '切换为轮播'
-          : '切换为网格',
-      Icons.view_carousel_outlined,
-    ),
-    ComposerObjectCommand.splitGrid => ('拆分图片网格', Icons.grid_off_rounded),
-    ComposerObjectCommand.openLink => ('打开', Icons.open_in_new_rounded),
-    ComposerObjectCommand.copyLink => ('复制链接', Icons.link_rounded),
-    ComposerObjectCommand.removePreview => (
-      '移除预览',
-      Icons.close_fullscreen_rounded,
-    ),
-    ComposerObjectCommand.editSource => ('编辑', Icons.edit_outlined),
-    ComposerObjectCommand.editText => ('编辑', Icons.edit_outlined),
-    ComposerObjectCommand.editContainer => ('编辑标题', Icons.edit_outlined),
-    ComposerObjectCommand.unwrapContainer => (
-      '移除外框，保留内容',
-      Icons.layers_clear_outlined,
-    ),
-  };
+  ) {
+    final l10n = _tryL10n();
+    return switch (command) {
+      ComposerObjectCommand.viewImage => ('查看', Icons.open_in_full_rounded),
+      ComposerObjectCommand.previewLivePhoto => (
+        l10n?.common_preview ?? '预览',
+        Icons.play_circle_outline_rounded,
+      ),
+      ComposerObjectCommand.imageSize => (
+        '图片尺寸',
+        Icons.photo_size_select_large_rounded,
+      ),
+      ComposerObjectCommand.imageAlt => (
+        l10n?.editor_imageAlt ?? '替代文本',
+        Icons.text_fields_rounded,
+      ),
+      ComposerObjectCommand.joinGrid => ('加入网格', Icons.grid_view_rounded),
+      ComposerObjectCommand.moveOutOfGrid => ('移出网格', Icons.grid_off_rounded),
+      ComposerObjectCommand.gridMovePrevious => (
+        '前移一张',
+        Icons.arrow_back_rounded,
+      ),
+      ComposerObjectCommand.gridMoveNext => (
+        '后移一张',
+        Icons.arrow_forward_rounded,
+      ),
+      ComposerObjectCommand.gridLayout => (
+        ((object.block as IslandBlock).node as ImageGridNode).mode ==
+                ImageGridMode.grid
+            ? '切换为轮播'
+            : '切换为网格',
+        Icons.view_carousel_outlined,
+      ),
+      ComposerObjectCommand.splitGrid => ('拆分图片网格', Icons.grid_off_rounded),
+      ComposerObjectCommand.openLink => ('打开', Icons.open_in_new_rounded),
+      ComposerObjectCommand.copyLink => ('复制链接', Icons.link_rounded),
+      ComposerObjectCommand.removePreview => (
+        '移除预览',
+        Icons.close_fullscreen_rounded,
+      ),
+      ComposerObjectCommand.editSource => ('编辑', Icons.edit_outlined),
+      ComposerObjectCommand.editText => ('编辑', Icons.edit_outlined),
+      ComposerObjectCommand.editContainer => ('编辑标题', Icons.edit_outlined),
+      ComposerObjectCommand.unwrapContainer => (
+        '移除外框，保留内容',
+        Icons.layers_clear_outlined,
+      ),
+      ComposerObjectCommand.moveBlockUp => (
+        l10n?.editor_moveBlockUp ?? '上移',
+        Icons.arrow_upward_rounded,
+      ),
+      ComposerObjectCommand.moveBlockDown => (
+        l10n?.editor_moveBlockDown ?? '下移',
+        Icons.arrow_downward_rounded,
+      ),
+    };
+  }
 
   void _run(ComposerObjectCommand command, EditorObjectTarget target) {
     final object = _resolve(target);
@@ -486,6 +605,19 @@ class ComposerObjectController extends ValueNotifier<ComposerObjectSelection?> {
       case ComposerObjectCommand.unwrapContainer:
         dismiss();
         unwrapEditorContainer(state, target as EditorContainerTarget);
+      case ComposerObjectCommand.moveBlockUp:
+      case ComposerObjectCommand.moveBlockDown:
+        final delta = command == ComposerObjectCommand.moveBlockUp ? -1 : 1;
+        final containerGroupId = target is EditorContainerTarget
+            ? target.groupId
+            : null;
+        if (state.moveBlockById(
+          target.blockId,
+          delta: delta,
+          containerGroupId: containerGroupId,
+        )) {
+          focusEditor();
+        }
     }
   }
 
@@ -493,7 +625,11 @@ class ComposerObjectController extends ValueNotifier<ComposerObjectSelection?> {
     final before = _resolve(target);
     final state = editor();
     if (before?.image == null || state == null) return;
-    final text = await showComposerAltEditor(context(), before!.image!.alt);
+    final anchorRect =
+        contentActions.objectBounds(target) ?? _selection?.globalRect;
+    final text = editImageAlt != null
+        ? await editImageAlt!(target, before!.image!.alt, anchorRect)
+        : await showComposerAltEditor(context(), before!.image!.alt);
     if (_disposed || text == null || !identical(state, editor())) return;
     final current = _resolve(target);
     if (current?.image == null) return;

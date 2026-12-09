@@ -18,7 +18,7 @@ class ComposerDesktopViewport extends InheritedWidget {
   double get availableHeight => size.height - topInset;
   bool get useRail => size.width >= 1040 && availableHeight >= 480;
   bool get compact => size.width < 640;
-  double get documentBottomInset => useRail ? 24 : 74;
+  double get documentBottomInset => useRail ? 24 : 88;
 
   static ComposerDesktopViewport? maybeOf(BuildContext context) =>
       context.dependOnInheritedWidgetOfExactType<ComposerDesktopViewport>();

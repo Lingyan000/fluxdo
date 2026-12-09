@@ -356,9 +356,10 @@ class _CreateTopicPageState extends ConsumerState<CreateTopicPage> {
     navigator.popUntil((candidate) => identical(candidate, route));
   }
 
-  /// 静默把富文本内容同步到 controller，用于内部判断与补救保存，不弹失败提示。
+  /// 静默把富文本内容同步到 controller，用于内部判断与补救保存，不弹失败提示，
+  /// 且不主动提交正在进行中的表格/代码块原位编辑以免抢走焦点。
   void _syncRichToControllerSilently() {
-    _richKey.currentState?.flushToController();
+    _richKey.currentState?.flushToController(commitInlineEdits: false);
   }
 
   /// 判断用户是否已经输入了实质内容（标题非空，或正文偏离空白/分类模板）。

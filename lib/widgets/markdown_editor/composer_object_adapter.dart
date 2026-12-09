@@ -21,6 +21,8 @@ enum ComposerObjectCommand {
   editText,
   editContainer,
   unwrapContainer,
+  moveBlockUp,
+  moveBlockDown,
 }
 
 /// 类型只声明能力；选中、菜单生命周期和通用命令不在各类型里重复实现。
@@ -63,7 +65,11 @@ class ComposerObjectAdapter {
           primary: object.frame is DetailsFrame || object.frame is CalloutFrame
               ? ComposerObjectCommand.editContainer
               : null,
-          commands: const [ComposerObjectCommand.unwrapContainer],
+          commands: const [
+            ComposerObjectCommand.unwrapContainer,
+            ComposerObjectCommand.moveBlockUp,
+            ComposerObjectCommand.moveBlockDown,
+          ],
         ),
         EditorBlockTarget() => _blockAdapter(
           object.block,
@@ -75,11 +81,16 @@ class ComposerObjectAdapter {
     EditorBlock block, {
     required bool copyable,
   }) {
+    const moveCommands = [
+      ComposerObjectCommand.moveBlockUp,
+      ComposerObjectCommand.moveBlockDown,
+    ];
     final label = composerBlockLabel(block);
     if (block is TextBlock) {
       return ComposerObjectAdapter(
         label,
         primary: ComposerObjectCommand.editText,
+        commands: moveCommands,
       );
     }
     final node = (block as IslandBlock).node;
@@ -87,7 +98,10 @@ class ComposerObjectAdapter {
       return ComposerObjectAdapter(
         label,
         primary: ComposerObjectCommand.previewLivePhoto,
-        commands: [if (copyable) ComposerObjectCommand.editSource],
+        commands: [
+          if (copyable) ComposerObjectCommand.editSource,
+          ...moveCommands,
+        ],
       );
     }
     if (node is ImageGridNode) {
@@ -96,6 +110,8 @@ class ComposerObjectAdapter {
         commands: const [
           ComposerObjectCommand.gridLayout,
           ComposerObjectCommand.splitGrid,
+          ComposerObjectCommand.moveBlockUp,
+          ComposerObjectCommand.moveBlockDown,
         ],
       );
     }
@@ -111,12 +127,14 @@ class ComposerObjectAdapter {
           if (isPreviewCard) ComposerObjectCommand.copyLink,
           if (isPreviewCard) ComposerObjectCommand.removePreview,
           if (editable) ComposerObjectCommand.editSource,
+          ...moveCommands,
         ],
       );
     }
     return ComposerObjectAdapter(
       label,
       primary: editable ? ComposerObjectCommand.editSource : null,
+      commands: moveCommands,
     );
   }
 }

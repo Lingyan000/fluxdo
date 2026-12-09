@@ -1,12 +1,197 @@
+import 'package:common_ui/common_ui.dart'
+    show
+        InputDecorationWithoutBorder,
+        InputFieldShell,
+        UiShapesContext,
+        showInteractionDialog;
 import 'package:flutter/services.dart';
 import 'package:material_ui/material_ui.dart';
-import 'package:common_ui/common_ui.dart' show showInteractionDialog;
 
+import '../../l10n/s.dart';
+
+final RegExp _altLineBreaks = RegExp(r'[\r\n]+');
+
+/// 将图片初始替代文本中的换行符折叠为空格，便于单行编辑。
+String normalizeComposerAltInitial(String raw) =>
+    raw.replaceAll(_altLineBreaks, ' ');
+
+/// 清洗用户提交的图片替代文本（剔除换行并修剪首尾空白）。
+String sanitizeComposerAltText(String raw) =>
+    raw.replaceAll(_altLineBreaks, ' ').trim();
+
+AppLocalizations? _tryL10n(BuildContext context) {
+  try {
+    return Translations.of(context);
+  } catch (_) {
+    return null;
+  }
+}
+
+/// 弹窗式图片替代文本编辑器（保留向下兼容既有调用与测试）。
 Future<String?> showComposerAltEditor(BuildContext context, String initial) =>
     showInteractionDialog<String>(
       context: context,
       builder: (_) => _AltDialog(initial: initial),
     );
+
+/// 轻量原位图片替代文本编辑条：
+/// - 挂载时自动聚焦并全选已有文本，方便直接输入替换；
+/// - 单行输入并禁止换行，`Enter` 立即保存、`Esc` 放弃；
+/// - 移动端由上下文工具栏协调器原地替换底栏，桌面端悬浮于选中图片旁。
+class ComposerInlineAltEditorBar extends StatefulWidget {
+  const ComposerInlineAltEditorBar({
+    super.key,
+    required this.initialText,
+    required this.onSave,
+    required this.onCancel,
+    this.compact = false,
+    this.showCancelButton = false,
+  });
+
+  final String initialText;
+  final ValueChanged<String> onSave;
+  final VoidCallback onCancel;
+  final bool compact;
+  final bool showCancelButton;
+
+  @override
+  State<ComposerInlineAltEditorBar> createState() =>
+      _ComposerInlineAltEditorBarState();
+}
+
+class _ComposerInlineAltEditorBarState
+    extends State<ComposerInlineAltEditorBar> {
+  late final TextEditingController _controller;
+  late final FocusNode _focusNode;
+  bool _settled = false;
+
+  @override
+  void initState() {
+    super.initState();
+    final initial = normalizeComposerAltInitial(widget.initialText);
+    _controller = TextEditingController(text: initial)
+      ..selection = TextSelection(baseOffset: 0, extentOffset: initial.length);
+    _focusNode = FocusNode(
+      debugLabel: 'ComposerInlineAltInput',
+      onKeyEvent: _handleKeyEvent,
+    );
+    WidgetsBinding.instance.addPostFrameCallback((_) {
+      if (!mounted || _settled) return;
+      _focusNode.requestFocus();
+      _controller.selection = TextSelection(
+        baseOffset: 0,
+        extentOffset: _controller.text.length,
+      );
+    });
+  }
+
+  @override
+  void dispose() {
+    _focusNode.dispose();
+    _controller.dispose();
+    super.dispose();
+  }
+
+  KeyEventResult _handleKeyEvent(FocusNode _, KeyEvent event) {
+    if (event is KeyDownEvent &&
+        event.logicalKey == LogicalKeyboardKey.escape) {
+      _cancel();
+      return KeyEventResult.handled;
+    }
+    return KeyEventResult.ignored;
+  }
+
+  void _save() {
+    if (_settled) return;
+    _settled = true;
+    widget.onSave(sanitizeComposerAltText(_controller.text));
+  }
+
+  void _cancel() {
+    if (_settled) return;
+    _settled = true;
+    widget.onCancel();
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final l10n = _tryL10n(context);
+    final hintText = l10n?.editor_imageAltHint ?? '描述图片内容';
+    final saveLabel = l10n?.common_save ?? '保存';
+    final cancelLabel = l10n?.common_cancel ?? '取消';
+    final fieldHeight = widget.compact ? 34.0 : 36.0;
+
+    return TextFieldTapRegion(
+      child: KeyedSubtree(
+        key: const ValueKey('composer-inline-alt-bar'),
+        child: Padding(
+          padding: EdgeInsets.symmetric(
+            horizontal: widget.compact ? 6 : 4,
+            vertical: widget.compact ? 4 : 0,
+          ),
+          child: Row(
+            children: [
+              Expanded(
+                child: InputFieldShell(
+                  radius: 10,
+                  height: fieldHeight,
+                  padding: const EdgeInsets.symmetric(horizontal: 10),
+                  child: Center(
+                    child: TextField(
+                      key: const ValueKey('composer-image-alt-input'),
+                      controller: _controller,
+                      focusNode: _focusNode,
+                      autofocus: true,
+                      maxLines: 1,
+                      keyboardType: TextInputType.text,
+                      textInputAction: TextInputAction.done,
+                      inputFormatters: [
+                        FilteringTextInputFormatter.deny(RegExp(r'[\r\n]')),
+                      ],
+                      style: Theme.of(context).textTheme.bodyMedium,
+                      decoration: InputDecoration(
+                        hintText: hintText,
+                        isDense: true,
+                        contentPadding: EdgeInsets.zero,
+                      ).withoutBorder(),
+                      onSubmitted: (_) => _save(),
+                    ),
+                  ),
+                ),
+              ),
+              const SizedBox(width: 6),
+              TextButton(
+                key: const ValueKey('composer-image-alt-save'),
+                onPressed: _save,
+                style: TextButton.styleFrom(
+                  minimumSize: Size(44, fieldHeight),
+                  tapTargetSize: MaterialTapTargetSize.shrinkWrap,
+                  padding: const EdgeInsets.symmetric(horizontal: 10),
+                  shape: RoundedSuperellipseBorder(
+                    borderRadius: context.shapes.borderRadius(8),
+                  ),
+                ),
+                child: Text(saveLabel),
+              ),
+              if (widget.showCancelButton)
+                IconButton(
+                  key: const ValueKey('composer-image-alt-cancel'),
+                  tooltip: cancelLabel,
+                  onPressed: _cancel,
+                  visualDensity: VisualDensity.compact,
+                  constraints: BoxConstraints.tightFor(
+                    width: fieldHeight,
+                    height: fieldHeight,
+                  ),
+                  icon: const Icon(Icons.close_rounded, size: 18),
+                ),
+            ],
+          ),
+        ),
+      ),
+    );
+  }
+}
 
 class _AltDialog extends StatefulWidget {
   const _AltDialog({required this.initial});
@@ -16,11 +201,10 @@ class _AltDialog extends StatefulWidget {
 }
 
 class _AltDialogState extends State<_AltDialog> {
-  static final _lineBreaks = RegExp(r'[\r\n]+');
-
   late final controller = TextEditingController(
-    text: widget.initial.replaceAll(_lineBreaks, ' '),
+    text: normalizeComposerAltInitial(widget.initial),
   );
+
   @override
   void dispose() {
     controller.dispose();
@@ -28,34 +212,39 @@ class _AltDialogState extends State<_AltDialog> {
   }
 
   @override
-  Widget build(BuildContext context) => AlertDialog(
-    title: const Text('替代文本'),
-    content: SizedBox(
-      width: 400,
-      child: TextField(
-        key: const ValueKey('composer-image-alt-input'),
-        controller: controller,
-        autofocus: true,
-        minLines: 2,
-        maxLines: 4,
-        keyboardType: TextInputType.text,
-        textInputAction: TextInputAction.done,
-        inputFormatters: [FilteringTextInputFormatter.deny(RegExp(r'[\r\n]'))],
-        decoration: const InputDecoration(hintText: '描述图片内容'),
-      ),
-    ),
-    actions: [
-      TextButton(
-        onPressed: () => Navigator.pop(context),
-        child: const Text('取消'),
-      ),
-      FilledButton(
-        onPressed: () => Navigator.pop(
-          context,
-          controller.text.replaceAll(_lineBreaks, ' ').trim(),
+  Widget build(BuildContext context) {
+    final l10n = _tryL10n(context);
+    return AlertDialog(
+      title: Text(l10n?.editor_imageAlt ?? '替代文本'),
+      content: SizedBox(
+        width: 400,
+        child: TextField(
+          key: const ValueKey('composer-image-alt-input'),
+          controller: controller,
+          autofocus: true,
+          minLines: 2,
+          maxLines: 4,
+          keyboardType: TextInputType.text,
+          textInputAction: TextInputAction.done,
+          inputFormatters: [
+            FilteringTextInputFormatter.deny(RegExp(r'[\r\n]')),
+          ],
+          decoration: InputDecoration(
+            hintText: l10n?.editor_imageAltHint ?? '描述图片内容',
+          ),
         ),
-        child: const Text('保存'),
       ),
-    ],
-  );
+      actions: [
+        TextButton(
+          onPressed: () => Navigator.pop(context),
+          child: Text(l10n?.common_cancel ?? '取消'),
+        ),
+        FilledButton(
+          onPressed: () =>
+              Navigator.pop(context, sanitizeComposerAltText(controller.text)),
+          child: Text(l10n?.common_save ?? '保存'),
+        ),
+      ],
+    );
+  }
 }

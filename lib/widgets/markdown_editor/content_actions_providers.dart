@@ -7,9 +7,11 @@
 ///   序列化与 cook 导入链（见 fluxdo_render 的 FluxdoEditorContentActions）。
 library;
 
+import 'package:flutter/foundation.dart' show ValueListenable;
 import 'package:material_ui/material_ui.dart';
 import 'package:flutter/services.dart';
-import 'package:fluxdo_render/editor.dart' show FluxdoEditorContentActions;
+import 'package:fluxdo_render/editor.dart'
+    show EditorTableContext, FluxdoEditorContentActions;
 
 import 'content_actions_button.dart';
 
@@ -103,29 +105,53 @@ class SourceContentActions implements ContentActionsProvider {
   }
 }
 
-/// 富文本模式：转发到编辑器内核句柄。
+/// 富文本模式：转发到编辑器内核句柄；处于表格单元格编辑态时优先衔接格内撤销/重做。
 class RichContentActions implements ContentActionsProvider {
-  RichContentActions(this.actions);
+  RichContentActions(this.actions, {this.tableContext});
 
   final FluxdoEditorContentActions actions;
+  final ValueListenable<EditorTableContext?>? tableContext;
+
+  bool get _inTable => tableContext?.value != null;
+
+  bool _invokeTableHistory({required bool redo}) {
+    final focusCtx = FocusManager.instance.primaryFocus?.context;
+    if (focusCtx == null || !focusCtx.mounted) return false;
+    final intent = redo
+        ? const RedoTextIntent(SelectionChangedCause.keyboard)
+        : const UndoTextIntent(SelectionChangedCause.keyboard);
+    return Actions.maybeInvoke(focusCtx, intent) != null;
+  }
 
   @override
   bool get isAvailable => actions.isAttached;
 
   @override
-  bool get canUndo => actions.canUndo;
+  bool get canUndo => _inTable || actions.canUndo;
 
   @override
-  bool get canRedo => actions.canRedo;
+  bool get canRedo => _inTable || actions.canRedo;
 
   @override
   bool get hasSelection => actions.hasSelection;
 
   @override
-  void undo() => actions.undo();
+  void undo() {
+    if (_inTable) {
+      _invokeTableHistory(redo: false);
+      return;
+    }
+    actions.undo();
+  }
 
   @override
-  void redo() => actions.redo();
+  void redo() {
+    if (_inTable) {
+      _invokeTableHistory(redo: true);
+      return;
+    }
+    actions.redo();
+  }
 
   @override
   void selectAll() => actions.selectAll();

@@ -1,6 +1,7 @@
 import 'package:common_ui/common_ui.dart';
 import 'package:material_ui/material_ui.dart';
 
+import '../../l10n/s.dart';
 import '../../utils/platform_utils.dart';
 
 import 'composer_tool_style.dart';
@@ -10,8 +11,11 @@ import 'composer_chrome.dart';
 import 'rich_composer/composer_context_toolbar_coordinator.dart';
 export 'composer_object_action.dart';
 
-/// 防止快速连点「更多」或右键重复触发时叠加弹出多层对象操作菜单（P1-37）。
-bool _composerObjectMenuActive = false;
+/// 按 Navigator 实例防止快速连点「更多」或右键重复触发时叠加弹出多层对象操作菜单（P1-37）。
+/// 绑定到具体 [NavigatorState]，避免路由/测试直接卸载 Navigator 时永久锁死其他实例。
+final Expando<Object> _activeObjectMenus = Expando<Object>(
+  'composerObjectMenuActive',
+);
 
 Future<void> showComposerObjectMenu(
   BuildContext context,
@@ -21,9 +25,10 @@ Future<void> showComposerObjectMenu(
   VoidCallback? onClosed,
   List<ComposerObjectAction> additionalActions = const [],
 }) async {
-  if (_composerObjectMenuActive) return;
-  _composerObjectMenuActive = true;
   final navigator = Navigator.of(context);
+  if (_activeObjectMenus[navigator] != null) return;
+  final menuToken = Object();
+  _activeObjectMenus[navigator] = menuToken;
   final releaseChrome = ComposerChromeScope.maybeOf(context)?.hold();
   selection.onMenuVisibilityChanged?.call(true);
   ComposerObjectAction? action;
@@ -37,6 +42,8 @@ Future<void> showComposerObjectMenu(
             ? box.localToGlobal(Offset.zero) & box.size
             : null);
     if (anchor == null) return;
+    final allItems = [...additionalActions, ...selection.actions];
+    final firstDestructive = allItems.indexWhere((item) => item.destructive);
     action = await showComposerAnchoredPanel<ComposerObjectAction>(
       context: context,
       requestFocus: PlatformUtils.isDesktop,
@@ -45,35 +52,63 @@ Future<void> showComposerObjectMenu(
       globalViewport: globalPosition == null
           ? selection.menuViewport?.call()
           : null,
-      builder: (menuContext) => Column(
-        mainAxisSize: MainAxisSize.min,
-        crossAxisAlignment: CrossAxisAlignment.stretch,
-        children: [
-          for (final item in [...additionalActions, ...selection.actions])
-            TextButton.icon(
-              onPressed: item.run == null
-                  ? null
-                  : () => Navigator.of(menuContext).pop(item),
-              style: TextButton.styleFrom(
-                minimumSize: Size(0, PlatformUtils.isDesktop ? 44 : 48),
-                alignment: Alignment.centerLeft,
-                tapTargetSize: MaterialTapTargetSize.shrinkWrap,
-                padding: const EdgeInsets.symmetric(horizontal: 12),
-                shape: RoundedSuperellipseBorder(
-                  borderRadius: context.shapes.borderRadius(7),
+      globalAvoidRect: globalPosition == null && !selection.rect.isEmpty
+          ? selection.rect
+          : null,
+      builder: (menuContext) {
+        final theme = Theme.of(menuContext);
+        final colors = theme.colorScheme;
+        final isDark = theme.brightness == Brightness.dark;
+        return Column(
+          mainAxisSize: MainAxisSize.min,
+          crossAxisAlignment: CrossAxisAlignment.stretch,
+          children: [
+            for (var i = 0; i < allItems.length; i++) ...[
+              if (i > 0 && i == firstDestructive)
+                Padding(
+                  padding: const EdgeInsets.symmetric(
+                    horizontal: 8,
+                    vertical: 4,
+                  ),
+                  child: Divider(
+                    key: const ValueKey(
+                      'composer-object-menu-destructive-divider',
+                    ),
+                    height: 1,
+                    thickness: 0.8,
+                    color: colors.outlineVariant.withValues(
+                      alpha: isDark ? 0.55 : 0.45,
+                    ),
+                  ),
                 ),
-                foregroundColor: item.destructive
-                    ? Theme.of(context).colorScheme.error
-                    : Theme.of(context).colorScheme.onSurface,
+              TextButton.icon(
+                onPressed: allItems[i].run == null
+                    ? null
+                    : () => Navigator.of(menuContext).pop(allItems[i]),
+                style: TextButton.styleFrom(
+                  minimumSize: Size(0, PlatformUtils.isDesktop ? 44 : 48),
+                  alignment: Alignment.centerLeft,
+                  tapTargetSize: MaterialTapTargetSize.shrinkWrap,
+                  padding: const EdgeInsets.symmetric(horizontal: 12),
+                  shape: RoundedSuperellipseBorder(
+                    borderRadius: context.shapes.borderRadius(7),
+                  ),
+                  foregroundColor: allItems[i].destructive
+                      ? colors.error
+                      : colors.onSurface,
+                ),
+                icon: Icon(allItems[i].icon, size: 19),
+                label: Text(allItems[i].label),
               ),
-              icon: Icon(item.icon, size: 19),
-              label: Text(item.label),
-            ),
-        ],
-      ),
+            ],
+          ],
+        );
+      },
     );
   } finally {
-    _composerObjectMenuActive = false;
+    if (identical(_activeObjectMenus[navigator], menuToken)) {
+      _activeObjectMenus[navigator] = null;
+    }
     releaseChrome?.call();
     selection.onMenuVisibilityChanged?.call(false);
     onClosed?.call();
@@ -89,6 +124,7 @@ class ComposerObjectToolbar extends StatefulWidget {
     this.focusScopeNode,
     this.onReturnToEditor,
     this.onEscape,
+    this.showDismissButton = true,
   });
 
   final ComposerObjectSelection selection;
@@ -102,6 +138,9 @@ class ComposerObjectToolbar extends StatefulWidget {
 
   /// 桌面端按 `Esc` 时的处理；默认退出对象选中并归还正文焦点。
   final VoidCallback? onEscape;
+
+  /// 是否在自身左侧展示 `<` 退出按钮；当外层已由 [ComposerReplacedToolbarBar] 提供统一 `<` 返回键时传 false。
+  final bool showDismissButton;
 
   @override
   State<ComposerObjectToolbar> createState() => _ComposerObjectToolbarState();
@@ -135,6 +174,7 @@ class _ComposerObjectToolbarState extends State<ComposerObjectToolbar> {
   Widget build(BuildContext context) {
     final selection = widget.selection;
     final desktop = PlatformUtils.isDesktop;
+    final l10n = context.l10n;
     return GestureDetector(
       onSecondaryTapUp: selection.onContextMenu == null
           ? null
@@ -155,11 +195,13 @@ class _ComposerObjectToolbarState extends State<ComposerObjectToolbar> {
             child: Row(
               key: const ValueKey('composer-object-toolbar'),
               children: [
-                IconButton(
-                  tooltip: '退出选中',
-                  onPressed: selection.dismiss,
-                  icon: const Icon(Icons.close_rounded, size: 20),
-                ),
+                if (widget.showDismissButton)
+                  IconButton(
+                    tooltip: l10n.editor_exitSelection,
+                    onPressed: selection.dismiss,
+                    icon: const Icon(Icons.chevron_left_rounded, size: 22),
+                  ),
+                if (!widget.showDismissButton) const SizedBox(width: 6),
                 Expanded(
                   child: Text(
                     selection.label,
@@ -171,17 +213,26 @@ class _ComposerObjectToolbarState extends State<ComposerObjectToolbar> {
                 if (selection.primary case final action?)
                   TextButton.icon(
                     onPressed: action.run,
-                    icon: Icon(action.icon, size: 20),
+                    icon: Icon(action.icon, size: 18),
                     label: Text(action.label),
                     style: TextButton.styleFrom(
-                      minimumSize: const Size(48, 48),
+                      minimumSize: const Size(44, 44),
+                      tapTargetSize: MaterialTapTargetSize.shrinkWrap,
                       padding: const EdgeInsets.symmetric(horizontal: 8),
                     ),
                   ),
-                IconButton(
-                  tooltip: '在后面输入',
-                  onPressed: selection.after,
-                  icon: const Icon(Icons.keyboard_return_rounded, size: 20),
+                Tooltip(
+                  message: l10n.editor_typeAfterObject,
+                  child: TextButton.icon(
+                    onPressed: selection.after,
+                    icon: const Icon(Icons.keyboard_return_rounded, size: 18),
+                    label: Text(l10n.editor_continueWriting),
+                    style: TextButton.styleFrom(
+                      minimumSize: const Size(44, 44),
+                      tapTargetSize: MaterialTapTargetSize.shrinkWrap,
+                      padding: const EdgeInsets.symmetric(horizontal: 8),
+                    ),
+                  ),
                 ),
                 Builder(
                   key: widget.menuAnchorKey,
@@ -189,10 +240,11 @@ class _ComposerObjectToolbarState extends State<ComposerObjectToolbar> {
                     key: const ValueKey('composer-object-more'),
                     onPressed: () =>
                         showComposerObjectMenu(buttonContext, selection),
-                    icon: const Icon(Icons.more_horiz_rounded, size: 20),
-                    label: const Text('更多'),
+                    icon: const Icon(Icons.more_horiz_rounded, size: 18),
+                    label: Text(l10n.common_more),
                     style: TextButton.styleFrom(
-                      minimumSize: const Size(48, 48),
+                      minimumSize: const Size(44, 44),
+                      tapTargetSize: MaterialTapTargetSize.shrinkWrap,
                       padding: const EdgeInsets.symmetric(horizontal: 8),
                     ),
                   ),

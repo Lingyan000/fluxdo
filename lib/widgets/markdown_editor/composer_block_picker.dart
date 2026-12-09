@@ -5,6 +5,7 @@ import 'package:material_ui/material_ui.dart';
 import 'package:flutter/rendering.dart' show RenderAbstractViewport;
 import 'package:flutter/services.dart';
 
+import '../common/fading_edge_scroll_view.dart';
 import 'composer_anchored_panel.dart';
 import 'composer_chrome.dart';
 import '../../utils/platform_utils.dart';
@@ -385,7 +386,9 @@ class _ComposerBlockPickerState extends State<ComposerBlockPicker> {
   @override
   Widget build(BuildContext context) {
     final controller = widget.controller;
-    final colors = Theme.of(context).colorScheme;
+    final theme = Theme.of(context);
+    final colors = theme.colorScheme;
+    final isDark = theme.brightness == Brightness.dark;
     final entries = controller.results;
     final searching = controller.search.text.isNotEmpty;
     return Shortcuts(
@@ -472,59 +475,91 @@ class _ComposerBlockPickerState extends State<ComposerBlockPicker> {
                 ),
                 Flexible(
                   fit: FlexFit.loose,
-                  child: Scrollbar(
-                    controller: _scroll,
-                    thumbVisibility: true,
-                    child: SingleChildScrollView(
+                  child: ScrollbarTheme(
+                    data: ScrollbarTheme.of(context).copyWith(
+                      thumbColor: WidgetStatePropertyAll(
+                        colors.onSurfaceVariant.withValues(
+                          alpha: isDark ? 0.58 : 0.42,
+                        ),
+                      ),
+                      thickness: const WidgetStatePropertyAll(4.5),
+                      crossAxisMargin: 2,
+                      mainAxisMargin: 4,
+                      radius: context.shapes.radius(4),
+                    ),
+                    child: Scrollbar(
                       controller: _scroll,
-                      key: const ValueKey('composer-block-results'),
-                      padding: const EdgeInsets.all(6),
-                      child: entries.isEmpty
-                          ? Padding(
-                              padding: const EdgeInsets.all(20),
-                              child: Text(
-                                '没有匹配的块类型\n试试“图片”“标题”或“表格”',
-                                key: const ValueKey(
-                                  'composer-block-empty-results',
-                                ),
-                                style: Theme.of(context).textTheme.bodyMedium
-                                    ?.copyWith(color: colors.onSurfaceVariant),
-                              ),
-                            )
-                          : Column(
-                              mainAxisSize: MainAxisSize.min,
-                              crossAxisAlignment: CrossAxisAlignment.stretch,
-                              children: [
-                                for (var i = 0; i < entries.length; i++) ...[
-                                  if (!searching &&
-                                      (i == 0 ||
-                                          entries[i - 1].group !=
-                                              entries[i].group))
-                                    Padding(
-                                      padding: const EdgeInsets.fromLTRB(
-                                        10,
-                                        10,
-                                        10,
-                                        4,
-                                      ),
-                                      child: Text(
-                                        entries[i].group,
-                                        style: Theme.of(context)
-                                            .textTheme
-                                            .labelSmall
-                                            ?.copyWith(
-                                              color: colors.onSurfaceVariant,
-                                            ),
-                                      ),
+                      thumbVisibility: true,
+                      child: FadingEdgeScrollView(
+                        scrollDirection: Axis.vertical,
+                        fadeLeft: false,
+                        fadeRight: true,
+                        fadePixels: 14,
+                        child: SingleChildScrollView(
+                          controller: _scroll,
+                          key: const ValueKey('composer-block-results'),
+                          padding: const EdgeInsets.fromLTRB(6, 6, 10, 10),
+                          child: entries.isEmpty
+                              ? Padding(
+                                  padding: const EdgeInsets.all(20),
+                                  child: Text(
+                                    '没有匹配的块类型\n试试“图片”“标题”或“表格”',
+                                    key: const ValueKey(
+                                      'composer-block-empty-results',
                                     ),
-                                  _row(context, entries[i], i),
-                                ],
-                              ],
-                            ),
+                                    style: Theme.of(context)
+                                        .textTheme
+                                        .bodyMedium
+                                        ?.copyWith(
+                                          color: colors.onSurfaceVariant,
+                                        ),
+                                  ),
+                                )
+                              : Column(
+                                  mainAxisSize: MainAxisSize.min,
+                                  crossAxisAlignment:
+                                      CrossAxisAlignment.stretch,
+                                  children: [
+                                    for (var i = 0; i < entries.length; i++) ...[
+                                      if (!searching &&
+                                          (i == 0 ||
+                                              entries[i - 1].group !=
+                                                  entries[i].group))
+                                        Padding(
+                                          padding: const EdgeInsets.fromLTRB(
+                                            10,
+                                            10,
+                                            10,
+                                            4,
+                                          ),
+                                          child: Text(
+                                            entries[i].group,
+                                            style: Theme.of(context)
+                                                .textTheme
+                                                .labelSmall
+                                                ?.copyWith(
+                                                  color:
+                                                      colors.onSurfaceVariant,
+                                                ),
+                                          ),
+                                        ),
+                                      _row(context, entries[i], i),
+                                    ],
+                                  ],
+                                ),
+                        ),
+                      ),
                     ),
                   ),
                 ),
-                if (PlatformUtils.isDesktop || constraints.maxHeight >= 320)
+                if (PlatformUtils.isDesktop || constraints.maxHeight >= 320) ...[
+                  Divider(
+                    key: const ValueKey('composer-block-picker-footer-divider'),
+                    height: 1,
+                    color: colors.outlineVariant.withValues(
+                      alpha: isDark ? 0.54 : 0.45,
+                    ),
+                  ),
                   Padding(
                     padding: const EdgeInsets.fromLTRB(16, 6, 16, 8),
                     child: Text(
@@ -538,6 +573,7 @@ class _ComposerBlockPickerState extends State<ComposerBlockPicker> {
                           ?.copyWith(color: colors.onSurfaceVariant),
                     ),
                   ),
+                ],
               ],
             ),
           ),
