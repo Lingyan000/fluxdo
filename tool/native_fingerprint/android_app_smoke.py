@@ -15,7 +15,7 @@ def core_mapping_evidence(maps, apk, installed_apks):
     """现代 Android 直接 mmap APK 内未压缩的 so；必须核对该库的字节范围。"""
     entry_range = None
     with zipfile.ZipFile(apk) as archive:
-        entry = archive.getinfo('lib/x86_64/libfluxdo_net.so')
+        entry = archive.getinfo('lib/x86_64/libfluxdo_core.so')
         if entry.compress_type == zipfile.ZIP_STORED:
             with apk.open('rb') as source:
                 source.seek(entry.header_offset)
@@ -31,7 +31,7 @@ def core_mapping_evidence(maps, apk, installed_apks):
         if len(fields) != 6 or 'x' not in fields[1]:
             continue
         path = fields[5]
-        if path.endswith('/libfluxdo_net.so') and any(path.startswith(root) for root in roots):
+        if path.endswith('/libfluxdo_core.so') and any(path.startswith(root) for root in roots):
             return {'kind': 'extracted_library'}
         if path in installed_apks and entry_range:
             offset = int(fields[2], 16)

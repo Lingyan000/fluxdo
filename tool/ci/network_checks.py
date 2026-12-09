@@ -14,7 +14,7 @@ CONFIG = json.loads(Path(__file__).with_suffix('.json').read_text())
 
 def plan(paths, all_platforms=False):
     ci = any(p.startswith(('tool/ci/', '.github/workflows/network-')) for p in paths)
-    core = any(p.startswith('core/net_core/') for p in paths)
+    core = any(p.startswith('core/') for p in paths)
     dart = ci or any(p.startswith(('lib/', 'test/', 'packages/', '.agents/', 'tool/flutter_patches/')) or
                      p in ('pubspec.yaml', 'pubspec.lock', 'AGENTS.md', '.gitmodules',
                            'analysis_options.yaml', 'mise.toml', 'tool/cli.dart',
@@ -77,9 +77,9 @@ def main():
         run(['flutter', 'analyze', '--no-pub', *CONFIG['dart_analyze'], *CONFIG['dart_tests']])
     elif args.task == 'rust':
         # 不传模块过滤器，避免模块改名后执行 0 项仍成功。
-        command = ['cargo', 'test', '--locked', '--lib', '--', '--test-threads=2']
+        command = ['cargo', 'test', '--locked', '--workspace', '--lib', '--', '--test-threads=2']
         print('+ ' + ' '.join(command), flush=True)
-        result = subprocess.run(command, cwd=ROOT/'core/net_core', stdout=subprocess.PIPE,
+        result = subprocess.run(command, cwd=ROOT/'core', stdout=subprocess.PIPE,
                                 stderr=subprocess.STDOUT, text=True)
         print(result.stdout, end='', flush=True)
         if result.returncode or not nonzero_rust_result(result.stdout):

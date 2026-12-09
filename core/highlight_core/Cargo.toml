@@ -1,0 +1,10 @@
+[package]
+name = "fluxdo_highlight"
+version = "0.1.0"
+edition = "2024"
+rust-version = "1.96"
+description = "FluxDO 高性能语法高亮核心（syntect + two-face 纯 Rust fancy-regex）"
+
+[dependencies]
+syntect = { version = "5.3", default-features = false, features = ["parsing", "dump-load", "regex-fancy"] }
+two-face = { version = "0.5", default-features = false, features = ["syntect-fancy"] }

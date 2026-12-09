@@ -18,7 +18,7 @@ def main():
     parser.add_argument('--fixtures', action='store_true')
     args = parser.parse_args()
     repo = Path(__file__).resolve().parent.parent
-    binary = repo / 'core/net_core/target/debug/examples/fingerprint_probe'
+    binary = repo / 'core/target/debug/examples/fingerprint_probe'
     cases = []
     for label, browser in [('chromium99', args.chromium99), ('chromium110', args.chromium110), ('chromium', args.chromium)]:
         if browser:

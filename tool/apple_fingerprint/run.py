@@ -77,7 +77,7 @@ def main():
     root.mkdir(parents=True, exist_ok=True)
     repo = Path(__file__).resolve().parents[2]
     source = Path(__file__).parent / 'WKProbe.swift'
-    binary = repo / 'core/net_core/target/debug/examples' / ('h3_fingerprint_probe' if args.h3 else 'fingerprint_probe')
+    binary = repo / 'core/target/debug/examples' / ('h3_fingerprint_probe' if args.h3 else 'fingerprint_probe')
     metadata = {'uname': platform.uname()._asdict(), 'sw_vers': output(['sw_vers']),
                 'xcode': output(['xcodebuild', '-version']), 'git': output(['git', 'rev-parse', 'HEAD']),
                 'host': 'minimal native WKWebView, not the full Flutter application',
@@ -125,7 +125,7 @@ def main():
                     h3env=dict(env, FLUXDO_H3_NATIVE_DRIVER='1', FLUXDO_H3_BROWSER=str(driver.resolve()),
                         FLUXDO_TCP_SAMPLES=str(folder), FLUXDO_H3_OUTPUT=str(production/'client'),
                         SSL_CERT_FILE=str(production/'server/h3-ca.pem'), SSL_CERT_EXTRA_FILE=str(production/'server/h3-ca.pem'))
-                    examples=repo/'core/net_core/target/debug/examples'
+                    examples=repo/'core/target/debug/examples'
                     with (production/'run.log').open('w') as log:
                         h3process=subprocess.run([str(examples/'h3_fingerprint_probe'),str(examples/'h3_production_client'),str(production/'server'),'--native-probe'],
                             env=h3env,stdout=log,stderr=subprocess.STDOUT,timeout=240)

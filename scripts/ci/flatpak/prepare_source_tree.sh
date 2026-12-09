@@ -148,7 +148,7 @@ echo "==> Vendoring Cargo dependencies for offline Linux builds"
     --versioned-dirs
     cargo-vendor
     --manifest-path
-    core/net_core/Cargo.toml
+    core/Cargo.toml
   )
 
   for manifest in "${RUST_MANIFESTS[@]}"; do

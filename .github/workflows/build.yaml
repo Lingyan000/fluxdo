@@ -113,7 +113,7 @@ jobs:
         if: startsWith(matrix.platform, 'android') || matrix.platform == 'macos' || matrix.platform == 'ios' || matrix.platform == 'windows'
         uses: Swatinem/rust-cache@v2
         with:
-          workspaces: core/net_core
+          workspaces: core
           key: ${{ matrix.platform }}-${{ matrix.arch || matrix.flutter-target }}
 
       - name: Setup iOS Rust targets
@@ -166,7 +166,7 @@ jobs:
         if: startsWith(matrix.platform, 'android')
         run: |
           dart tool/flutterw.dart build apk --release --target-platform ${{ matrix.flutter-target }} --split-debug-info=build/symbols
-          unzip -l build/app/outputs/flutter-apk/app-release.apk | grep "lib/${{ matrix.arch }}/libfluxdo_net.so"
+          unzip -l build/app/outputs/flutter-apk/app-release.apk | grep "lib/${{ matrix.arch }}/libfluxdo_core.so"
           cmp -s core/net_core/certs/ca.der android/app/src/main/res/raw/proxy_ca.der
           cmp -s core/net_core/certs/ca.crt assets/certs/proxy_ca.pem
           mkdir -p dist
@@ -241,9 +241,9 @@ jobs:
             --build-name="${version%%-*}" --dart-define="FLUXDO_RELEASE_VERSION=$version"
           mkdir -p dist
           APP_PATH="build/macos/Build/Products/Release/fluxdo.app"
-          test -f "$APP_PATH/Contents/Frameworks/libfluxdo_net.dylib"
+          test -f "$APP_PATH/Contents/Frameworks/libfluxdo_core.dylib"
           lipo -archs "$APP_PATH/Contents/MacOS/fluxdo" | grep -qw "${{ matrix.arch }}"
-          lipo -archs "$APP_PATH/Contents/Frameworks/libfluxdo_net.dylib" | grep -qw "${{ matrix.arch }}"
+          lipo -archs "$APP_PATH/Contents/Frameworks/libfluxdo_core.dylib" | grep -qw "${{ matrix.arch }}"
           codesign --verify --deep --strict "$APP_PATH"
           # 有证书时校验产物确实用自签证书签名(而非静默回退 adhoc)
           if [ "$HAS_CODESIGN_CERT" = "true" ]; then
@@ -300,7 +300,7 @@ jobs:
         run: |
           dart tool/flutterw.dart build windows --release
           $releaseDir = "build\\windows\\x64\\runner\\Release"
-          if (-not (Test-Path "$releaseDir\\native\\fluxdo_net.dll")) { throw "Missing fluxdo_net.dll" }
+          if (-not (Test-Path "$releaseDir\\native\\fluxdo_core.dll")) { throw "Missing fluxdo_core.dll" }
           mkdir dist
 
       - name: Package Windows ZIP
@@ -344,7 +344,7 @@ jobs:
       - name: Cache Rust build
         uses: Swatinem/rust-cache@v2
         with:
-          workspaces: core/net_core
+          workspaces: core
           key: flatpak
 
       - name: Test offline Rust toolchain staging

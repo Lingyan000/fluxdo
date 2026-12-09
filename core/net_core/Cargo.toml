@@ -6,8 +6,8 @@ rust-version = "1.96"
 description = "FluxDO 网络核心：dio 的进程内网络栈（FFI）、WebView 本地代理与指纹采样"
 
 [lib]
-# cdylib 供 Android / macOS / Windows / Linux 动态加载，staticlib 供 iOS 静态链接
-crate-type = ["rlib", "cdylib", "staticlib"]
+# 作为独立网络子核心以 rlib 编译，由 core/fluxdo_core 统一打包为 cdylib / staticlib
+crate-type = ["rlib"]
 name = "fluxdo_net"
 
 [[bin]]
@@ -61,22 +61,3 @@ jni-sys = "0.4"
 [target.'cfg(target_os = "linux")'.dev-dependencies]
 # 在本地 JVM 执行生产 JNI 能力探测，覆盖 Android 提供者不实现可选 API 的路径。
 jni = { version = "0.22", features = ["invocation"] }
-
-[profile.release]
-lto = true
-codegen-units = 1
-opt-level = 2
-strip = true
-# FFI 边界用 catch_unwind 隔离 panic，release 不能用 abort
-panic = "unwind"
-
-# 过程宏与 build.rs 在宿主上编译、只在编译期使用，不进产物。
-# 继承上面的 strip 会把过程宏 dylib 剥坏（报 can't find crate for `xxx_macros`）。
-[profile.release.build-override]
-strip = false
-
-[patch."https://github.com/plabayo/rama"]
-rama-crypto = { path = "vendor/rama-crypto" }
-rama-quic = { path = "vendor/rama-quic" }
-rama-http-types = { path = "vendor/rama-http-types" }
-rama-http-core = { path = "vendor/rama-http-core" }

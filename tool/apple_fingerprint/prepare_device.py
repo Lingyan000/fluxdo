@@ -38,8 +38,8 @@ def main():
          '-target', 'arm64-apple-ios15.0', source, repo/'ios/Runner/BrowserIdentity.swift', source.with_name('IOSCoreProbe.swift')], timeout=90)
     target = 'aarch64-apple-ios'
     run(['rustup', 'target', 'add', target], timeout=120)
-    run(['cargo', 'rustc', '--locked', '--manifest-path', repo/'core/net_core/Cargo.toml',
-         '--lib', '--crate-type', 'staticlib', '--target', target], timeout=1200,
+    run(['cargo', 'rustc', '--locked', '--manifest-path', repo/'core/Cargo.toml',
+         '-p', 'fluxdo_core', '--lib', '--crate-type', 'staticlib', '--target', target], timeout=1200,
          env=dict(os.environ, IPHONEOS_DEPLOYMENT_TARGET='15.0'))
     app = prepared/'Payload/WKCoreProbe.app'
     app.mkdir(parents=True)
@@ -52,7 +52,7 @@ def main():
     run(['xcrun', '--sdk', 'iphoneos', 'swiftc', '-swift-version', '5', '-parse-as-library',
          '-D', 'FLUXDO_CORE_DIAGNOSTIC', '-sdk', output(['xcrun', '--sdk', 'iphoneos', '--show-sdk-path']),
          '-target', 'arm64-apple-ios15.0', source, repo/'ios/Runner/BrowserIdentity.swift', source.with_name('IOSCoreProbe.swift'),
-         repo/'core/net_core/target'/target/'debug/libfluxdo_net.a',
+         repo/'core/target'/target/'debug/libfluxdo_core.a',
          '-framework', 'UIKit', '-framework', 'WebKit', '-framework', 'Security',
          '-framework', 'CFNetwork', '-framework', 'CoreFoundation', '-lc++', '-liconv', '-o', app/'WKProbe'], timeout=180)
     run(['codesign', '--force', '--sign', '-', app], timeout=30)

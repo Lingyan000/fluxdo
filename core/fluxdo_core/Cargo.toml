@@ -1,0 +1,15 @@
+[package]
+name = "fluxdo_core"
+version = "0.1.0"
+edition = "2024"
+rust-version = "1.96"
+description = "FluxDO 统一原生核心：聚合导出各 Rust 子核心（网络、语法高亮等）为单一五端产物"
+
+[lib]
+# cdylib 供 Android / macOS / Windows / Linux 动态加载，staticlib 供 iOS 静态链接
+crate-type = ["cdylib", "staticlib"]
+name = "fluxdo_core"
+
+[dependencies]
+fluxdo_net = { path = "../net_core" }
+fluxdo_highlight = { path = "../highlight_core" }

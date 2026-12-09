@@ -24,7 +24,7 @@ int _coreImageCount(DynamicLibrary process) {
   for (var i = 0; i < count(); i++) {
     final path = name(i);
     if (path != nullptr &&
-        path.toDartString().endsWith('libfluxdo_net.dylib')) {
+        path.toDartString().endsWith('libfluxdo_core.dylib')) {
       result++;
     }
   }
@@ -43,7 +43,7 @@ Future<void> main() async {
   if (duplicate != null && !File(duplicate).existsSync()) {
     final executable = File(Platform.resolvedExecutable).parent;
     final library = File(
-      '${executable.path}/../Frameworks/libfluxdo_net.dylib',
+      '${executable.path}/../Frameworks/libfluxdo_core.dylib',
     );
     File(duplicate).parent.createSync(recursive: true);
     await library.copy(duplicate);

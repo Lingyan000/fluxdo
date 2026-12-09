@@ -10,7 +10,7 @@ driver, output = Path(sys.argv[1]).resolve(), Path(sys.argv[2]).resolve()
 output.mkdir(parents=True)
 env = dict(os.environ, FLUXDO_NATIVE_PROBE_FORCE_QUIC='1', FLUXDO_PROBE_WRONG_PIN='1')
 with (output/'run.log').open('w') as log:
-    run = subprocess.run([str(repo/'core/net_core/target/debug/examples/h3_fingerprint_probe.exe'),
+    run = subprocess.run([str(repo/'core/target/debug/examples/h3_fingerprint_probe.exe'),
                           str(driver), str(output), '--native-probe'],
                          env=env, stdout=log, stderr=subprocess.STDOUT, timeout=240)
 capture = json.loads((output/'h3-capture.json').read_text())

@@ -7,6 +7,7 @@ import 'package:ffi/ffi.dart';
 
 import '../../app_logger.dart';
 import '../../log/log_writer.dart';
+import '../../native/fluxdo_core_library.dart';
 import '../../network_logger.dart';
 
 /// 网络核心的 FFI 绑定：加载动态库并暴露 C 接口。
@@ -451,90 +452,12 @@ class NetCoreBindings {
   }
 
   DynamicLibrary? _loadLibrary() {
-    try {
-      if (Platform.isIOS) {
-        // iOS 静态链接进主程序
-        return DynamicLibrary.process();
-      }
-      if (Platform.isAndroid) {
-        return DynamicLibrary.open('libfluxdo_net.so');
-      }
-      if (Platform.isMacOS) {
-        // Runner 在启动 Dart 前加载并固定持有网络库。热重启不能再次按路径打开：
-        // 开发构建可能已替换该路径的文件，dyld 会加载出另一份静态状态。
-        final process = DynamicLibrary.process();
-        if (process.providesSymbol('fluxdo_net_init')) {
-          NetworkLogger.log('[Core] 复用 macOS 原生宿主持有的网络核心');
-          return process;
-        }
-        // flutter_tester 没有 Runner；真实 FFI 测试仍自行加载本机编译产物。
-        if (Platform.environment['FLUTTER_TEST'] == 'true') {
-          return _loadBundled(
-            'libfluxdo_net.dylib',
-            bundleDirs: const ['../Frameworks', '../Resources/native'],
-            sourceDirs: const ['macos/Runner/native'],
-          );
-        }
-        _recordInitError('macOS 原生宿主未加载网络核心，请完整停止并重新运行应用');
-        return null;
-      }
-      if (Platform.isWindows) {
-        return _loadBundled(
-          'fluxdo_net.dll',
-          bundleDirs: const ['native'],
-          sourceDirs: const ['windows/runner/native'],
-        );
-      }
-      if (Platform.isLinux) {
-        return _loadBundled(
-          'libfluxdo_net.so',
-          // linux/CMakeLists.txt 把 runner/native/ 装到 bundle 的 native/ 下
-          bundleDirs: const ['native'],
-          sourceDirs: const ['linux/runner/native'],
-        );
-      }
-    } catch (e) {
-      _recordInitError('加载网络核心失败: $e');
-    }
-    return null;
-  }
-
-  /// 按候选目录找库。
-  ///
-  /// [bundleDirs] 相对可执行文件，是随包安装的位置；[sourceDirs] 与
-  /// `core/net_core/target` 相对项目根，供 `flutter run` 的开发构建使用。
-  DynamicLibrary _loadBundled(
-    String libName, {
-    required List<String> bundleDirs,
-    required List<String> sourceDirs,
-  }) {
-    final execDir = File(Platform.resolvedExecutable).parent.path;
-    final roots = <String>[
-      ?_projectRootFromBuildPath(Platform.resolvedExecutable),
-      Directory.current.path,
-    ];
-    final candidates = <String>[
-      for (final dir in bundleDirs) '$execDir/$dir/$libName',
-      for (final root in roots) ...[
-        for (final dir in sourceDirs) '$root/$dir/$libName',
-        '$root/core/net_core/target/release/$libName',
-        '$root/core/net_core/target/debug/$libName',
-      ],
-    ];
-    for (final path in candidates) {
-      if (File(path).existsSync()) {
-        NetworkLogger.log('[Core] 加载网络核心: $path');
-        return DynamicLibrary.open(path);
-      }
-    }
-    // 交给系统搜索路径
-    return DynamicLibrary.open(libName);
-  }
-
-  String? _projectRootFromBuildPath(String execPath) {
-    final normalized = execPath.replaceAll('\\', '/');
-    final buildIndex = normalized.indexOf('/build/');
-    return buildIndex > 0 ? normalized.substring(0, buildIndex) : null;
+    return FluxdoCoreLibrary.open(
+      requiredSymbol: 'fluxdo_net_init',
+      strictMacOsHost: true,
+      onLog: NetworkLogger.log,
+      onError: _recordInitError,
+    );
   }
 }
 

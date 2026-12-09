@@ -580,19 +580,29 @@ Future<void> _prepareWindowsNative(_BuildMode mode) async {
   final stagedOutputs = _windowsStagedOutputs;
 
   if (_nativeStageCurrent('windows', mode, stagedOutputs)) {
-    stdout.writeln('==> Windows 网络核心产物已是最新状态');
+    stdout.writeln('==> Windows 原生核心产物已是最新状态');
     return;
   }
 
   await runOrExit(
-    title: '构建 Windows 网络核心',
+    title: '构建 Windows 原生核心',
     executable: 'cargo',
-    arguments: ['build', if (mode == _BuildMode.release) '--release', '--lib'],
-    workingDirectory: _netCoreDir,
+    arguments: [
+      'build',
+      '-p',
+      'fluxdo_core',
+      if (mode == _BuildMode.release) '--release',
+      '--lib',
+    ],
+    workingDirectory: _coreWorkspaceDir,
   );
 
   final cargoDir = mode == _BuildMode.release ? 'release' : 'debug';
-  _stageFile('$_netCoreDir/target/$cargoDir/fluxdo_net.dll', stagedOutputs[0]);
+  _stageFile(
+    '$_coreWorkspaceDir/target/$cargoDir/fluxdo_core.dll',
+    stagedOutputs[0],
+  );
+  _removeIfExists('windows/runner/native/fluxdo_net.dll');
   _writeNativeStageStamp('windows', mode);
 }
 
@@ -611,26 +621,29 @@ Future<void> _prepareMacOsNative(_BuildMode mode, {String? arch}) async {
     stagedOutputs,
     variantKey: variantKey,
   )) {
-    stdout.writeln('==> macOS 网络核心产物已是最新状态(${macTarget.arch})');
+    stdout.writeln('==> macOS 原生核心产物已是最新状态(${macTarget.arch})');
     return;
   }
 
   await runOrExit(
-    title: '构建 macOS 网络核心(${macTarget.arch})',
+    title: '构建 macOS 原生核心(${macTarget.arch})',
     executable: 'cargo',
     arguments: [
       'build',
+      '-p',
+      'fluxdo_core',
       if (mode == _BuildMode.release) '--release',
       '--lib',
       '--target',
       macTarget.rustTarget,
     ],
-    workingDirectory: _netCoreDir,
+    workingDirectory: _coreWorkspaceDir,
   );
 
   final cargoDir = mode == _BuildMode.release ? 'release' : 'debug';
-  final base = '$_netCoreDir/target/${macTarget.rustTarget}/$cargoDir';
-  _stageFile('$base/libfluxdo_net.dylib', stagedOutputs[0]);
+  final base = '$_coreWorkspaceDir/target/${macTarget.rustTarget}/$cargoDir';
+  _stageFile('$base/libfluxdo_core.dylib', stagedOutputs[0]);
+  _removeIfExists('macos/Runner/native/libfluxdo_net.dylib');
   _writeNativeStageStamp('macos', mode, variantKey: variantKey);
 }
 
@@ -639,19 +652,29 @@ Future<void> _prepareLinuxNative(_BuildMode mode) async {
 
   final stagedOutputs = _linuxStagedOutputs;
   if (_nativeStageCurrent('linux', mode, stagedOutputs)) {
-    stdout.writeln('==> Linux 网络核心产物已是最新状态');
+    stdout.writeln('==> Linux 原生核心产物已是最新状态');
     return;
   }
 
   await runOrExit(
-    title: '构建 Linux 网络核心',
+    title: '构建 Linux 原生核心',
     executable: 'cargo',
-    arguments: ['build', if (mode == _BuildMode.release) '--release', '--lib'],
-    workingDirectory: _netCoreDir,
+    arguments: [
+      'build',
+      '-p',
+      'fluxdo_core',
+      if (mode == _BuildMode.release) '--release',
+      '--lib',
+    ],
+    workingDirectory: _coreWorkspaceDir,
   );
 
   final cargoDir = mode == _BuildMode.release ? 'release' : 'debug';
-  _stageFile('$_netCoreDir/target/$cargoDir/libfluxdo_net.so', stagedOutputs[0]);
+  _stageFile(
+    '$_coreWorkspaceDir/target/$cargoDir/libfluxdo_core.so',
+    stagedOutputs[0],
+  );
+  _removeIfExists('linux/runner/native/libfluxdo_net.so');
   _writeNativeStageStamp('linux', mode);
 }
 
@@ -669,7 +692,7 @@ Future<void> _prepareAndroidNative(
     stagedOutputs,
     variantKey: variantKey,
   )) {
-    stdout.writeln('==> Android 网络核心产物已是最新状态');
+    stdout.writeln('==> Android 原生核心产物已是最新状态');
     return;
   }
 
@@ -683,6 +706,8 @@ Future<void> _prepareAndroidNative(
     '--platform',
     '28',
     'build',
+    '-p',
+    'fluxdo_core',
     if (mode == _BuildMode.release) '--release',
     '--lib',
   ];
@@ -711,24 +736,26 @@ Future<void> _prepareAndroidNative(
     }
   }
   await runOrExit(
-    title: '构建 Android 网络核心',
+    title: '构建 Android 原生核心',
     executable: 'cargo',
     arguments: cargoArgs,
-    workingDirectory: _netCoreDir,
+    workingDirectory: _coreWorkspaceDir,
     environment: environment,
   );
 
   final cargoDir = mode == _BuildMode.release ? 'release' : 'debug';
   for (final target in androidTargets) {
     _stageFile(
-      '$_netCoreDir/target/${target.rustTarget}/$cargoDir/libfluxdo_net.so',
-      'android/app/src/main/jniLibs/${target.androidAbi}/libfluxdo_net.so',
+      '$_coreWorkspaceDir/target/${target.rustTarget}/$cargoDir/libfluxdo_core.so',
+      'android/app/src/main/jniLibs/${target.androidAbi}/libfluxdo_core.so',
     );
     // 旧核心的库若还留在 jniLibs 里会被一起打包，白占体积
-    final legacy = File(
+    _removeIfExists(
       'android/app/src/main/jniLibs/${target.androidAbi}/libdoh_proxy.so',
     );
-    if (legacy.existsSync()) legacy.deleteSync();
+    _removeIfExists(
+      'android/app/src/main/jniLibs/${target.androidAbi}/libfluxdo_net.so',
+    );
   }
   _writeNativeStageStamp('android', mode, variantKey: variantKey);
 }
@@ -739,12 +766,14 @@ Future<void> _prepareIosNative(_BuildMode mode) async {
   final stagedOutputs = _iosStagedOutputs;
 
   if (_nativeStageCurrent('ios', mode, stagedOutputs)) {
-    stdout.writeln('==> iOS 网络核心产物已是最新状态');
+    stdout.writeln('==> iOS 原生核心产物已是最新状态');
     return;
   }
 
   final buildArgs = <String>[
     'rustc',
+    '-p',
+    'fluxdo_core',
     if (mode == _BuildMode.release) '--release',
     '--lib',
     '--crate-type',
@@ -752,28 +781,35 @@ Future<void> _prepareIosNative(_BuildMode mode) async {
   ];
 
   await runOrExit(
-    title: '构建 iOS device 网络核心',
+    title: '构建 iOS device 原生核心',
     executable: 'cargo',
     arguments: [...buildArgs, '--target', 'aarch64-apple-ios'],
-    workingDirectory: _netCoreDir,
+    workingDirectory: _coreWorkspaceDir,
   );
   await runOrExit(
-    title: '构建 iOS simulator 网络核心',
+    title: '构建 iOS simulator 原生核心',
     executable: 'cargo',
     arguments: [...buildArgs, '--target', 'aarch64-apple-ios-sim'],
-    workingDirectory: _netCoreDir,
+    workingDirectory: _coreWorkspaceDir,
   );
 
   final cargoDir = mode == _BuildMode.release ? 'release' : 'debug';
   _stageFile(
-    '$_netCoreDir/target/aarch64-apple-ios/$cargoDir/libfluxdo_net.a',
+    '$_coreWorkspaceDir/target/aarch64-apple-ios/$cargoDir/libfluxdo_core.a',
     stagedOutputs[0],
   );
   _stageFile(
-    '$_netCoreDir/target/aarch64-apple-ios-sim/$cargoDir/libfluxdo_net.a',
+    '$_coreWorkspaceDir/target/aarch64-apple-ios-sim/$cargoDir/libfluxdo_core.a',
     stagedOutputs[1],
   );
+  _removeIfExists('ios/rust_libs/device/libfluxdo_net.a');
+  _removeIfExists('ios/rust_libs/simulator/libfluxdo_net.a');
   _writeNativeStageStamp('ios', mode);
+}
+
+void _removeIfExists(String path) {
+  final file = File(path);
+  if (file.existsSync()) file.deleteSync();
 }
 
 bool _nativeStageCurrent(
@@ -820,18 +856,34 @@ String _nativeStageStampContent(_BuildMode mode, {String? variantKey}) {
 }
 
 String _rustInputStamp() {
-  final trackedFiles =
-      <File>[
-          File('$_netCoreDir/Cargo.toml'),
-          File('$_netCoreDir/Cargo.lock'),
-          File('$_netCoreDir/build.rs'),
-          File('$_netCoreDir/.cargo/config.toml'),
-          ..._collectFiles('$_netCoreDir/src'),
-          ..._collectFiles('$_netCoreDir/vendor'),
-        ].where((file) => file.existsSync()).toList()
-        ..sort((a, b) => a.path.compareTo(b.path));
+  // 自动扫描 core/ workspace 根与所有成员子 crate 的源码、配置和 vendored 依赖，
+  // 后续新增 core/* 子模块时无需手改白名单。
+  final trackedFiles = <File>[
+    File('$_coreWorkspaceDir/Cargo.toml'),
+    File('$_coreWorkspaceDir/Cargo.lock'),
+    File('$_coreWorkspaceDir/.cargo/config.toml'),
+  ];
+  final coreDir = Directory(_coreWorkspaceDir);
+  if (coreDir.existsSync()) {
+    for (final entity in coreDir.listSync(followLinks: false)) {
+      if (entity is! Directory) continue;
+      final name = entity.uri.pathSegments
+          .where((segment) => segment.isNotEmpty)
+          .last;
+      if (name == 'target' || name.startsWith('.')) continue;
+      final memberDir = entity.path;
+      trackedFiles.addAll([
+        File('$memberDir/Cargo.toml'),
+        File('$memberDir/build.rs'),
+        ..._collectFiles('$memberDir/src'),
+        ..._collectFiles('$memberDir/vendor'),
+      ]);
+    }
+  }
+  final existing = trackedFiles.where((file) => file.existsSync()).toList()
+    ..sort((a, b) => a.path.compareTo(b.path));
 
-  return trackedFiles
+  return existing
       .map((file) {
         final stat = file.statSync();
         return '${file.path}|${stat.modified.millisecondsSinceEpoch}|${stat.size}';
@@ -1482,7 +1534,7 @@ List<String> _androidStagedOutputs(List<_AndroidTarget> targets) {
   return targets
       .map(
         (target) =>
-            'android/app/src/main/jniLibs/${target.androidAbi}/libfluxdo_net.so',
+            'android/app/src/main/jniLibs/${target.androidAbi}/libfluxdo_core.so',
       )
       .toList(growable: false);
 }
@@ -1609,18 +1661,18 @@ const _flutterTestOptionsWithValue = <String>{
   '--test-randomize-ordering-seed',
 };
 
-/// 网络核心 crate 目录。
-const _netCoreDir = 'core/net_core';
+/// Rust 原生核心 Cargo Workspace 根目录（统一构建打包壳 `fluxdo_core`）。
+const _coreWorkspaceDir = 'core';
 
-const _windowsStagedOutputs = <String>['windows/runner/native/fluxdo_net.dll'];
+const _windowsStagedOutputs = <String>['windows/runner/native/fluxdo_core.dll'];
 
-const _macOsStagedOutputs = <String>['macos/Runner/native/libfluxdo_net.dylib'];
+const _macOsStagedOutputs = <String>['macos/Runner/native/libfluxdo_core.dylib'];
 
-const _linuxStagedOutputs = <String>['linux/runner/native/libfluxdo_net.so'];
+const _linuxStagedOutputs = <String>['linux/runner/native/libfluxdo_core.so'];
 
 const _iosStagedOutputs = <String>[
-  'ios/rust_libs/device/libfluxdo_net.a',
-  'ios/rust_libs/simulator/libfluxdo_net.a',
+  'ios/rust_libs/device/libfluxdo_core.a',
+  'ios/rust_libs/simulator/libfluxdo_core.a',
 ];
 
 const _allAndroidTargets = <_AndroidTarget>[

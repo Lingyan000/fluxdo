@@ -92,10 +92,10 @@ def main():
              '-D', 'FLUXDO_CORE_DIAGNOSTIC', '-sdk', output(['xcrun', '--sdk', 'iphonesimulator', '--show-sdk-path']),
              '-target', arch+'-apple-ios15.0-simulator', source, identity, source.with_name('IOSCoreProbe.swift')], timeout=90)
         run(['rustup', 'target', 'add', target], timeout=120)
-        run(['cargo', 'rustc', '--locked', '--manifest-path', repo/'core/net_core/Cargo.toml',
-             '--lib', '--crate-type', 'staticlib', '--target', target], timeout=1200,
+        run(['cargo', 'rustc', '--locked', '--manifest-path', repo/'core/Cargo.toml',
+             '-p', 'fluxdo_core', '--lib', '--crate-type', 'staticlib', '--target', target], timeout=1200,
              env=dict(os.environ, IPHONEOS_DEPLOYMENT_TARGET='15.0'))
-        library = repo/'core/net_core/target'/target/'debug/libfluxdo_net.a'
+        library = repo/'core/target'/target/'debug/libfluxdo_core.a'
         run(['xcrun', '--sdk', 'iphonesimulator', 'swiftc', '-swift-version', '5', '-parse-as-library',
              '-D', 'FLUXDO_CORE_DIAGNOSTIC', '-sdk', output(['xcrun', '--sdk', 'iphonesimulator', '--show-sdk-path']),
              '-target', arch+'-apple-ios15.0-simulator', source, identity, source.with_name('IOSCoreProbe.swift'), library,

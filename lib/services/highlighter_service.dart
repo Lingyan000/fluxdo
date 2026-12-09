@@ -1,202 +1,199 @@
 import 'dart:async';
+import 'dart:collection';
 import 'dart:isolate';
+import 'dart:typed_data';
+
 import 'package:material_ui/material_ui.dart';
-import 'package:re_highlight/languages/all.dart';
-import 'package:re_highlight/re_highlight.dart';
 
 import '../theme/app_colors.dart';
+import 'highlight/highlight_native_bindings.dart';
 
-/// 可序列化的高亮 token
-class HighlightToken {
-  final String type; // 'text', 'open', 'close'
-  final String? content;
-  final String? scope;
+export 'highlight/highlight_native_bindings.dart'
+    show HighlightResult, HighlightSlot;
 
-  const HighlightToken.text(String this.content) : type = 'text', scope = null;
-  const HighlightToken.open(String this.scope) : type = 'open', content = null;
-  const HighlightToken.close() : type = 'close', content = null, scope = null;
-
-  Map<String, dynamic> toMap() => {'type': type, 'content': content, 'scope': scope};
-  factory HighlightToken.fromMap(Map<String, dynamic> map) {
-    switch (map['type']) {
-      case 'text': return HighlightToken.text(map['content'] as String);
-      case 'open': return HighlightToken.open(map['scope'] as String);
-      default: return const HighlightToken.close();
-    }
-  }
-}
-
-/// 自定义渲染器，将高亮结果转为 token 列表
-class _TokenListRenderer implements HighlightRenderer {
-  final List<HighlightToken> tokens = [];
-
-  @override
-  void addText(String text) => tokens.add(HighlightToken.text(text));
-
-  @override
-  void openNode(DataNode node) {
-    if (node.scope != null) tokens.add(HighlightToken.open(node.scope!));
-  }
-
-  @override
-  void closeNode(DataNode node) {
-    if (node.scope != null) tokens.add(const HighlightToken.close());
-  }
-}
-
-/// 持久化的 Isolate Worker
+/// 持久化后台高亮 Worker（每个 Worker 持有独立 Isolate，共享进程内 Rust 语法集）。
 class _HighlightWorker {
-  static _HighlightWorker? _instance;
-
   Isolate? _isolate;
   SendPort? _sendPort;
-  final _readyCompleter = Completer<void>();
+  Completer<void>? _readyCompleter;
+  final bool warmUpOnStart;
 
-  _HighlightWorker._();
-
-  static _HighlightWorker get instance {
-    _instance ??= _HighlightWorker._();
-    return _instance!;
-  }
+  _HighlightWorker({required this.warmUpOnStart});
 
   Future<void> ensureInitialized() async {
-    if (_isolate != null) return _readyCompleter.future;
+    if (_sendPort != null) return;
+    if (_readyCompleter != null) return _readyCompleter!.future;
+
+    final completer = Completer<void>();
+    _readyCompleter = completer;
 
     final receivePort = ReceivePort();
-    _isolate = await Isolate.spawn(_isolateMain, receivePort.sendPort);
-
-    _sendPort = await receivePort.first as SendPort;
-    _readyCompleter.complete();
+    try {
+      _isolate = await Isolate.spawn(_isolateMain, (
+        receivePort.sendPort,
+        warmUpOnStart,
+      ));
+      _sendPort = await receivePort.first as SendPort;
+      completer.complete();
+    } catch (e, st) {
+      _readyCompleter = null;
+      receivePort.close();
+      completer.completeError(e, st);
+      rethrow;
+    } finally {
+      receivePort.close();
+    }
   }
 
-  static void _isolateMain(SendPort mainSendPort) {
+  static void _isolateMain((SendPort, bool) args) {
+    final (mainSendPort, warmUpOnStart) = args;
     final receivePort = ReceivePort();
     mainSendPort.send(receivePort.sendPort);
 
-    final highlight = Highlight();
-    final registeredLanguages = <String>{};
+    final bindings = HighlightNativeBindings();
+    if (warmUpOnStart) {
+      bindings.warmUp();
+    }
 
     receivePort.listen((message) {
-      if (message is Map<String, dynamic>) {
-        final type = message['type'] as String;
-        if (type == 'highlight') {
-          final code = message['code'] as String;
-          final language = message['language'] as String?;
-          final fallbackLanguages = (message['fallbackLanguages'] as List).cast<String>();
-          final replyPort = message['replyPort'] as SendPort;
-
-          final result = _processHighlight(
-            highlight,
-            registeredLanguages,
-            code,
-            language,
-            fallbackLanguages,
-          );
-          replyPort.send(result);
-        } else if (type == 'shutdown') {
-          receivePort.close();
-          Isolate.exit();
-        }
+      if (message == null) {
+        receivePort.close();
+        Isolate.exit();
+      }
+      if (message is (String, String?, SendPort)) {
+        final (code, language, replyPort) = message;
+        final result = bindings.highlightWithLanguage(code, language: language);
+        final payload = result.spans.isEmpty
+            ? null
+            : TransferableTypedData.fromList([result.spans]);
+        // 零拷贝跨 Isolate 传递原始字节缓冲 + 实际命中的语言显示名。
+        replyPort.send((payload, result.detectedLanguage));
       }
     });
   }
 
-  static List<Map<String, dynamic>> _processHighlight(
-    Highlight highlight,
-    Set<String> registeredLanguages,
-    String code,
-    String? language,
-    List<String> fallbackLanguages,
-  ) {
-    // 按需注册语言
-    void ensureLanguageRegistered(String lang) {
-      if (!registeredLanguages.contains(lang) && builtinAllLanguages.containsKey(lang)) {
-        highlight.registerLanguage(lang, builtinAllLanguages[lang]!);
-        registeredLanguages.add(lang);
-      }
-    }
-
-    HighlightResult result;
-    if (language != null && language.isNotEmpty && language != 'plaintext') {
-      ensureLanguageRegistered(language);
-      try {
-        result = highlight.highlight(code: code, language: language);
-      } catch (e) {
-        result = highlight.justTextHighlightResult(code);
-      }
-    } else {
-      // 注册 fallback 语言用于自动检测
-      for (final lang in fallbackLanguages) {
-        ensureLanguageRegistered(lang);
-      }
-      result = highlight.highlightAuto(code, fallbackLanguages);
-    }
-
-    final renderer = _TokenListRenderer();
-    result.render(renderer);
-    return renderer.tokens.map((t) => t.toMap()).toList();
-  }
-
-  Future<List<Map<String, dynamic>>> highlight(String code, String? language, List<String> fallbackLanguages) async {
+  Future<HighlightResult> highlight(String code, String? language) async {
     await ensureInitialized();
+    final port = _sendPort;
+    if (port == null) return HighlightResult.empty;
 
     final receivePort = ReceivePort();
-    _sendPort!.send({
-      'type': 'highlight',
-      'code': code,
-      'language': language,
-      'fallbackLanguages': fallbackLanguages,
-      'replyPort': receivePort.sendPort,
-    });
-
-    return (await receivePort.first as List).cast<Map<String, dynamic>>();
+    try {
+      port.send((code, language, receivePort.sendPort));
+      final reply = await receivePort.first;
+      if (reply is (TransferableTypedData?, String?)) {
+        final (data, detectedLanguage) = reply;
+        return HighlightResult(
+          spans: data != null
+              ? data.materialize().asUint32List()
+              : HighlightNativeBindings.emptySpans,
+          detectedLanguage: detectedLanguage,
+        );
+      }
+      return HighlightResult.empty;
+    } finally {
+      receivePort.close();
+    }
   }
 
   void shutdown() {
-    _sendPort?.send({'type': 'shutdown'});
-    _isolate?.kill();
+    _sendPort?.send(null);
+    _isolate?.kill(priority: Isolate.immediate);
     _isolate = null;
     _sendPort = null;
-    _instance = null;
+    _readyCompleter = null;
   }
 }
 
-/// 单例服务，用于管理语法高亮器
-class HighlighterService {
-  static HighlighterService? _instance;
-  static const _commonLanguages = [
-    'json', 'javascript', 'typescript', 'python', 'java', 'kotlin',
-    'go', 'rust', 'dart', 'c', 'cpp', 'csharp', 'php', 'ruby',
-    'yaml', 'xml', 'html', 'css', 'bash', 'sql', 'markdown', 'swift',
-    'objectivec', 'lua', 'perl', 'r', 'scala', 'groovy', 'powershell',
-  ];
+/// 并发高亮 Worker 池（2 个常驻轻量 Isolate 轮询派发，避免单大块阻塞视口小块）。
+class _HighlightWorkerPool {
+  static const int _workerCount = 2;
 
-  // LRU 缓存
-  final _cache = <String, List<HighlightToken>>{};
-  static const _maxCacheSize = 50;
+  final List<_HighlightWorker> _workers = List.generate(
+    _workerCount,
+    (index) => _HighlightWorker(warmUpOnStart: index == 0),
+    growable: false,
+  );
+  int _nextIndex = 0;
 
-  /// 高亮熔断阈值 —— 对齐 discourse 网页端 highlight-syntax.js:
-  /// 超大代码块任何语言都不高亮("Large code blocks can cause crashes or
-  /// slowdowns");lang-auto 需跑多语言探测,成本更高,阈值狠得多。
-  static const maxHighlightLength = 30000;
-  static const maxAutoHighlightLength = 1000;
+  Future<void> warmUp() => _workers[0].ensureInitialized();
 
-  /// 是否跳过高亮(网页端同款两道熔断)。
-  ///
-  /// [language] 传 cooked 提取的原始语言标识('auto' / null / 'json' ...),
-  /// 显式语言只受 [maxHighlightLength] 约束;auto/无语言另受
-  /// [maxAutoHighlightLength] 约束。命中时调用方应保持纯 monospace 显示,
-  /// 与网页端行为一致。
-  bool shouldSkipHighlight(String code, String? language) {
-    if (code.length > maxHighlightLength) return true;
-    final isAuto = language == null || language.isEmpty || language == 'auto';
-    return isAuto && code.length > maxAutoHighlightLength;
+  Future<HighlightResult> highlight(String code, String? language) {
+    final worker = _workers[_nextIndex];
+    _nextIndex = (_nextIndex + 1) % _workers.length;
+    return worker.highlight(code, language);
   }
 
-  // 并发限制器：避免大量代码块同时创建 ReceivePort 等待结果
-  int _activeRequests = 0;
-  static const _maxConcurrentRequests = 3;
-  final _pendingQueue = <Completer<void>>[];
+  void shutdown() {
+    for (final worker in _workers) {
+      worker.shutdown();
+    }
+  }
+}
+
+/// LRU 缓存键：按语言与完整源码相等性判重，避免 hashCode 碰撞。
+@immutable
+class _CacheKey {
+  final String code;
+  final String language;
+
+  const _CacheKey(this.code, this.language);
+
+  @override
+  bool operator ==(Object other) =>
+      identical(this, other) ||
+      other is _CacheKey && language == other.language && code == other.code;
+
+  @override
+  int get hashCode => Object.hash(language, code);
+}
+
+/// 单例语法高亮服务（基于 Rust `syntect` + `two-face` FFI）。
+class HighlighterService {
+  static HighlighterService? _instance;
+
+  final _HighlightWorkerPool _pool = _HighlightWorkerPool();
+
+  /// LRU 缓存（紧凑 `Uint32List` 内存占用极小，缓存 128 块）。
+  final LinkedHashMap<_CacheKey, HighlightResult> _cache = LinkedHashMap();
+  static const int _maxCacheSize = 128;
+
+  /// 在途请求去重：同一段代码同时进入视口时只分词一次。
+  final Map<_CacheKey, Future<HighlightResult>> _inFlight = {};
+
+  /// 按主题 `syntax` Map 引用缓存定长语义槽样式数组，切换主题零重新分词。
+  final Map<Map<String, TextStyle>, List<TextStyle?>> _slotTableCache =
+      Map.identity();
+
+  /// 单次高亮最大源码长度（与 Rust `MAX_CODE_BYTES` 对齐）。
+  static const int maxHighlightLength = 200000;
+
+  /// 是否跳过高亮：空代码、超长文本或显式声明为纯文本时直接短路，省去跨线程往返。
+  bool shouldSkipHighlight(String code, String? language) {
+    if (code.isEmpty || code.length > maxHighlightLength) return true;
+    final token = _leadingLanguageToken(language);
+    return token == 'plaintext' ||
+        token == 'plain' ||
+        token == 'text' ||
+        token == 'txt' ||
+        token == 'nohighlight' ||
+        token == 'none';
+  }
+
+  static String _leadingLanguageToken(String? language) {
+    if (language == null) return '';
+    final trimmed = language.trim();
+    if (trimmed.isEmpty) return '';
+    final space = trimmed.indexOf(RegExp(r'\s'));
+    final first = space < 0 ? trimmed : trimmed.substring(0, space);
+    var lower = first.toLowerCase();
+    if (lower.startsWith('lang-')) {
+      lower = lower.substring(5);
+    } else if (lower.startsWith('language-')) {
+      lower = lower.substring(9);
+    }
+    return lower;
+  }
 
   /// 代码等宽样式：字族名与字体目录里的 Fira Code 一致，下载后自动生效，
   /// 未下载时回退系统等宽字体（不再运行时从外网拉取字体）。
@@ -214,128 +211,146 @@ class HighlighterService {
     return _instance!;
   }
 
-  /// 初始化服务（预热 Isolate Worker）
-  Future<void> initialize() async {
-    // 预热 Isolate Worker
-    await _HighlightWorker.instance.ensureInitialized();
-  }
+  /// 后台预热 Worker Isolate 与 Rust 预编译语法集。
+  Future<void> initialize() => _pool.warmUp();
 
-  /// 获取预加载的字体样式
+  /// 获取代码默认等宽样式。
   TextStyle get firaCodeStyle => _firaCodeStyle;
 
-  String _cacheKey(String code, String? language) => '${language ?? 'auto'}:${code.hashCode}';
+  _CacheKey _cacheKey(String code, String? language) =>
+      _CacheKey(code, _leadingLanguageToken(language));
 
-  void _addToCache(String key, List<HighlightToken> tokens) {
-    if (_cache.length >= _maxCacheSize) {
-      // 移除最早的条目
-      _cache.remove(_cache.keys.first);
+  /// 同步命中完整高亮缓存（含区间与识别出的语言名），命中时首帧直出、无闪烁。
+  HighlightResult? getCachedResult(String code, {String? language}) {
+    if (shouldSkipHighlight(code, language)) {
+      return HighlightResult.empty;
     }
-    _cache[key] = tokens;
+    final key = _cacheKey(code, language);
+    final cached = _cache.remove(key);
+    if (cached != null) {
+      _cache[key] = cached;
+    }
+    return cached;
   }
 
-  /// 异步获取高亮 tokens（带并发限制）
-  Future<List<HighlightToken>> highlightAsync(String code, {String? language}) async {
-    // 网页端同款熔断:超大块 / lang-auto 大块直接纯文本,不进 isolate
+  /// 同步命中 LRU 缓存区间。
+  Uint32List? getCachedSpans(String code, {String? language}) =>
+      getCachedResult(code, language: language)?.spans;
+
+  void _addToCache(_CacheKey key, HighlightResult result) {
+    _cache.remove(key);
+    if (_cache.length >= _maxCacheSize) {
+      _cache.remove(_cache.keys.first);
+    }
+    _cache[key] = result;
+  }
+
+  /// 异步获取完整高亮结果（区间 + 实际识别语言显示名）。
+  Future<HighlightResult> highlightResultAsync(
+    String code, {
+    String? language,
+  }) {
     if (shouldSkipHighlight(code, language)) {
-      return [HighlightToken.text(code)];
+      return Future.value(HighlightResult.empty);
     }
 
     final key = _cacheKey(code, language);
-    if (_cache.containsKey(key)) {
-      // 移到末尾（LRU）
-      final tokens = _cache.remove(key)!;
-      _cache[key] = tokens;
-      return tokens;
+    final cached = _cache.remove(key);
+    if (cached != null) {
+      _cache[key] = cached;
+      return Future.value(cached);
     }
 
-    // 并发限制：超过上限时排队等待
-    if (_activeRequests >= _maxConcurrentRequests) {
-      final completer = Completer<void>();
-      _pendingQueue.add(completer);
-      await completer.future;
-    }
-    _activeRequests++;
+    final existing = _inFlight[key];
+    if (existing != null) return existing;
 
-    try {
-      final normalizedLang = _normalizeLanguage(language, code);
-      final tokenMaps = await _HighlightWorker.instance.highlight(code, normalizedLang, _commonLanguages);
-      final tokens = tokenMaps.map((m) => HighlightToken.fromMap(m)).toList();
-
-      _addToCache(key, tokens);
-      return tokens;
-    } finally {
-      _activeRequests--;
-      if (_pendingQueue.isNotEmpty) {
-        _pendingQueue.removeAt(0).complete();
-      }
-    }
+    final future = _pool.highlight(code, language).then((result) {
+      _addToCache(key, result);
+      return result;
+    }).whenComplete(() {
+      _inFlight.remove(key);
+    });
+    _inFlight[key] = future;
+    return future;
   }
 
-  /// 将 tokens 转换为 TextSpan
+  /// 异步获取高亮区间 `[utf16Start, utf16Len, slotId, ...]`。
+  Future<Uint32List> highlightAsync(String code, {String? language}) =>
+      highlightResultAsync(code, language: language).then((r) => r.spans);
+
+  /// 将语义高亮表折叠为按 [HighlightSlot] 下标索引的定长数组（按主题 Map 引用缓存）。
+  List<TextStyle?> slotStylesFor(Map<String, TextStyle> syntax) {
+    final existing = _slotTableCache[syntax];
+    if (existing != null) return existing;
+
+    if (_slotTableCache.length >= 16) {
+      _slotTableCache.clear();
+    }
+    final table = List<TextStyle?>.filled(HighlightSlot.count, null);
+    table[HighlightSlot.keyword] = syntax['keyword'];
+    table[HighlightSlot.type] = syntax['title.class_'] ?? syntax['type'];
+    table[HighlightSlot.builtin] = syntax['built_in'] ?? syntax['type'];
+    table[HighlightSlot.function] = syntax['title.function_'] ?? syntax['title'];
+    table[HighlightSlot.string] = syntax['string'];
+    table[HighlightSlot.number] = syntax['number'] ?? syntax['literal'];
+    table[HighlightSlot.comment] = syntax['comment'];
+    table[HighlightSlot.attr] = syntax['attr'] ?? syntax['attribute'];
+    table[HighlightSlot.tag] = syntax['name'] ?? syntax['selector-tag'];
+    table[HighlightSlot.section] = syntax['section'];
+    table[HighlightSlot.emphasis] = syntax['emphasis'];
+    table[HighlightSlot.strong] = syntax['strong'];
+    table[HighlightSlot.addition] = syntax['addition'];
+    table[HighlightSlot.deletion] = syntax['deletion'];
+
+    _slotTableCache[syntax] = table;
+    return table;
+  }
+
+  /// 将紧凑 UTF-16 区间 `[start, len, slot, ...]` 组装为扁平 [TextSpan]。
   ///
-  /// 扁平化输出:按 scope 栈折叠出每个 text token 的等效样式(与原嵌套
-  /// wrapper 的 TextStyle 继承链等价),相邻同样式 token 合并为单个 span。
-  /// 大代码块 token 数以千计,嵌套树 + 逐 token span 是主线程排版大头,
-  /// 合并后 span 数下降一个量级。
-  ///
-  /// [syntax] 是当前主题的高亮表（`context.appColors.syntax`）。
-  TextSpan tokensToSpan(List<HighlightToken> tokens, {
+  /// 仅做一次线性切片与定长数组查表，输出纯文本严格与 [code] 1:1 对齐。
+  TextSpan spansToTextSpan(
+    String code,
+    Uint32List spans, {
     required Map<String, TextStyle> syntax,
     TextStyle? baseStyle,
   }) {
-    final theme = syntax;
     final base = baseStyle ?? firaCodeStyle;
-
-    final spans = <InlineSpan>[];
-    final scopeStack = <String>[];
-    // scope 栈签名 → 折叠样式缓存(数千 token 通常只在少数几种签名间切换)
-    final styleCache = <String, TextStyle?>{};
-    final buffer = StringBuffer();
-    TextStyle? currentStyle;
-    String? currentSig;
-
-    void flush() {
-      if (buffer.isEmpty) return;
-      spans.add(TextSpan(text: buffer.toString(), style: currentStyle));
-      buffer.clear();
+    if (spans.isEmpty || code.isEmpty) {
+      return TextSpan(text: code, style: base);
     }
 
-    TextStyle? resolveStyle() {
-      TextStyle? style;
-      for (final scope in scopeStack) {
-        final scopeStyle = theme[scope];
-        if (scopeStyle != null) {
-          style = style == null ? scopeStyle : style.merge(scopeStyle);
-        }
+    final slots = slotStylesFor(syntax);
+    final codeLen = code.length;
+    final children = <InlineSpan>[];
+    var cursor = 0;
+
+    for (var i = 0; i + 2 < spans.length; i += 3) {
+      final start = spans[i];
+      final len = spans[i + 1];
+      final slot = spans[i + 2];
+      if (len == 0 || start < cursor || start >= codeLen) continue;
+      final end = start + len > codeLen ? codeLen : start + len;
+      if (end <= start) continue;
+
+      if (start > cursor) {
+        children.add(TextSpan(text: code.substring(cursor, start)));
       }
-      return style;
+      final style = slot < slots.length ? slots[slot] : null;
+      children.add(TextSpan(text: code.substring(start, end), style: style));
+      cursor = end;
     }
 
-    for (final token in tokens) {
-      switch (token.type) {
-        case 'text':
-          final sig = scopeStack.join(' ');
-          if (sig != currentSig) {
-            flush();
-            currentSig = sig;
-            currentStyle = styleCache.putIfAbsent(sig, resolveStyle);
-          }
-          buffer.write(token.content);
-          break;
-        case 'open':
-          scopeStack.add(token.scope!);
-          break;
-        case 'close':
-          if (scopeStack.isNotEmpty) scopeStack.removeLast();
-          break;
-      }
+    if (cursor < codeLen) {
+      children.add(TextSpan(text: code.substring(cursor)));
     }
-    flush();
-
-    return TextSpan(style: base, children: spans.isEmpty ? [const TextSpan(text: '')] : spans);
+    if (children.isEmpty) {
+      return TextSpan(text: code, style: base);
+    }
+    return TextSpan(style: base, children: children);
   }
 
-  /// 构建高亮代码块 Widget
+  /// 构建高亮代码块 Widget。
   Widget buildHighlightView(
     String code, {
     String? language,
@@ -353,49 +368,9 @@ class HighlighterService {
       showLineNumbers: showLineNumbers,
     );
   }
-
-  String? _normalizeLanguage(String? lang, [String? code]) {
-    if (lang == null || lang.isEmpty || lang == 'auto') {
-      if (code != null && code.isNotEmpty) {
-        return _detectLanguage(code);
-      }
-      return null;
-    }
-    final normalized = lang.toLowerCase();
-    return switch (normalized) {
-      'js' => 'javascript',
-      'ts' => 'typescript',
-      'py' => 'python',
-      'rb' => 'ruby',
-      'yml' => 'yaml',
-      'sh' => 'bash',
-      'objc' || 'obj-c' => 'objectivec',
-      _ => normalized,
-    };
-  }
-
-  String? _detectLanguage(String code) {
-    final trimmed = code.trim();
-    if ((trimmed.startsWith('{') && trimmed.endsWith('}')) ||
-        (trimmed.startsWith('[') && trimmed.endsWith(']'))) {
-      if (trimmed.contains(':') && trimmed.contains('"')) return 'json';
-    }
-    if (trimmed.startsWith('<') && trimmed.contains('>')) {
-      if (trimmed.contains('<html')) return 'html';
-      if (trimmed.startsWith('<?xml')) return 'xml';
-    }
-    if (trimmed.startsWith('#!') && trimmed.contains('bash')) return 'bash';
-    if (RegExp(r'^(sudo|apt|npm|yarn|pip|git|docker)\s').hasMatch(trimmed)) return 'bash';
-    if (RegExp(r'^(def |class |import |from \w+ import )').hasMatch(trimmed)) return 'python';
-    if (RegExp(r'^(function |const |let |var |export )').hasMatch(trimmed)) return 'javascript';
-    if (trimmed.contains("import 'package:")) return 'dart';
-    if (RegExp(r'^\w+:\s*(\n|$)').hasMatch(trimmed) && !trimmed.contains('{')) return 'yaml';
-    if (RegExp(r'^(SELECT|INSERT|UPDATE|CREATE)\s', caseSensitive: false).hasMatch(trimmed)) return 'sql';
-    return null;
-  }
 }
 
-/// 异步高亮代码块组件
+/// 异步高亮代码块组件（用于 GitHub Onebox 与 Mermaid 源码态）。
 class HighlightCodeBlock extends StatefulWidget {
   final String code;
   final String? language;
@@ -419,30 +394,54 @@ class HighlightCodeBlock extends StatefulWidget {
 }
 
 class _HighlightCodeBlockState extends State<HighlightCodeBlock> {
-  List<HighlightToken>? _tokens;
+  Uint32List? _spans;
+  TextSpan? _cachedTextSpan;
+  Map<String, TextStyle>? _cachedSyntax;
+  TextStyle? _cachedBaseStyle;
 
   @override
   void initState() {
     super.initState();
-    _loadHighlight();
+    _initOrLoad();
   }
 
   @override
   void didUpdateWidget(HighlightCodeBlock oldWidget) {
     super.didUpdateWidget(oldWidget);
     if (oldWidget.code != widget.code || oldWidget.language != widget.language) {
-      _loadHighlight();
+      _cachedTextSpan = null;
+      _initOrLoad();
     }
   }
 
+  void _initOrLoad() {
+    final cached = HighlighterService.instance.getCachedSpans(
+      widget.code,
+      language: widget.language,
+    );
+    if (cached != null) {
+      _spans = cached;
+      return;
+    }
+    _spans = null;
+    unawaited(_loadHighlight());
+  }
+
   Future<void> _loadHighlight() async {
+    final code = widget.code;
+    final language = widget.language;
     try {
-      final tokens = await HighlighterService.instance.highlightAsync(
-        widget.code,
-        language: widget.language,
+      final spans = await HighlighterService.instance.highlightAsync(
+        code,
+        language: language,
       );
-      if (mounted) setState(() => _tokens = tokens);
-    } catch (e) {
+      if (mounted && widget.code == code && widget.language == language) {
+        setState(() {
+          _spans = spans;
+          _cachedTextSpan = null;
+        });
+      }
+    } catch (_) {
       // 高亮失败，保持显示纯文本
     }
   }
@@ -450,14 +449,27 @@ class _HighlightCodeBlockState extends State<HighlightCodeBlock> {
   @override
   Widget build(BuildContext context) {
     final baseStyle = widget.textStyle ?? HighlighterService.instance.firaCodeStyle;
+    final syntax = context.appColors.syntax;
 
-    final textSpan = _tokens != null
-        ? HighlighterService.instance.tokensToSpan(
-            _tokens!,
-            syntax: context.appColors.syntax,
-            baseStyle: baseStyle,
-          )
-        : TextSpan(text: widget.code, style: baseStyle);
+    final spans = _spans;
+    final TextSpan textSpan;
+    if (spans == null || spans.isEmpty) {
+      textSpan = TextSpan(text: widget.code, style: baseStyle);
+    } else {
+      if (_cachedTextSpan == null ||
+          !identical(_cachedSyntax, syntax) ||
+          _cachedBaseStyle != baseStyle) {
+        _cachedTextSpan = HighlighterService.instance.spansToTextSpan(
+          widget.code,
+          spans,
+          syntax: syntax,
+          baseStyle: baseStyle,
+        );
+        _cachedSyntax = syntax;
+        _cachedBaseStyle = baseStyle;
+      }
+      textSpan = _cachedTextSpan!;
+    }
 
     return Container(
       color: widget.backgroundColor,

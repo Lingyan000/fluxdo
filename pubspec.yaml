@@ -72,7 +72,6 @@ dependencies:
     path: packages/extended_image_lite
   enhanced_cookie_jar:
     path: packages/enhanced_cookie_jar
-  re_highlight: ^0.0.3
   lunar: ^1.7.9  # 农历与节气（节日主题判定）
   share_plus: ^13.3.1
   cross_file: ^0.3.5+5

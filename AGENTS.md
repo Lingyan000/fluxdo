@@ -20,7 +20,10 @@ packages/
   common_ui/            通用交互组件、形状与强调 token
   m3e_ui/               Material 3 Expressive 组件
   app_icons/            图标库
-core/net_core/          网络核心（Rust）
+core/                   原生核心 Cargo Workspace（Rust）
+  fluxdo_core/          统一打包壳（唯一 cdylib / staticlib，产 libfluxdo_core）
+  net_core/             网络核心（纯 rlib）
+  highlight_core/       语法高亮核心（纯 rlib）
 assets/themes/          内置主题 JSON（启动时自动扫描）
 tool/                   mise 任务背后的 Dart 脚本
 test/architecture/      架构守卫测试
@@ -53,6 +56,7 @@ mise dev / build         # flutter run / build（支持 mise dev macos 等简写
 - 新增**内置静态 SVG** 时，将源文件直接放在 `assets/icons/`，AI 品牌和思考图标分别放在 `assets/ai_brands/`、`assets/icons/thinking/`。Flutter 构建时自动编译为 SI，界面用 `AppSvgAsset('assets/icons/my_icon.svg')` 按原路径加载。Flutter 只转换目录的直接子文件，新增子目录时在 `pubspec.yaml` 给该目录配置 `transformers: *svgToSi`。许可证等文本放在单独目录。
 - **视觉变化需确认**：颜色、字号、字重、间距、动效等用户能察觉的变化，要先经维护者确认；不要在性能优化或重构中顺带修改。
 - **不写硬编码白名单**：「需要处理哪些」从数据或类型推导，不靠手写常量列表。
+- **原生核心（`core/`）**：`core/` 是统一 Cargo Workspace（共享唯一 `core/Cargo.lock` 与 `core/.cargo/config.toml`）。每个独立原生能力各成纯 `rlib` 子 crate（如 `net_core`、`highlight_core`），彼此不跨功能耦合、不单独产动态/静态库；统一由 `core/fluxdo_core` 打包壳聚合并导出 C ABI 为五端单一产物 `libfluxdo_core`（共享 Rust 运行时、公共依赖与跨 crate LTO 控体积），Dart 侧统一经 `lib/services/native/fluxdo_core_library.dart` 加载（[守卫](test/architecture/core_workspace_boundary_test.dart)）。
 - **跨平台**：平台层改动要评估全部五个平台。
 - **依赖**：新增或升级依赖时，先查 pub.dev 使用最新稳定版；不得擅自修改 SDK 约束。
 - **注释与提交信息**：使用中文；描述功能本身，不写「仿 XX」「XX 式」等特指其他产品的说法。

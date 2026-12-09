@@ -1,0 +1,28 @@
+[workspace]
+resolver = "3"
+members = [
+    "fluxdo_core",
+    "net_core",
+    "highlight_core",
+]
+# 在 core/ 下直接执行 cargo build --lib 时默认只构建统一打包壳 fluxdo_core
+default-members = ["fluxdo_core"]
+
+[profile.release]
+lto = true
+codegen-units = 1
+opt-level = 2
+strip = true
+# FFI 边界用 catch_unwind 隔离 panic，release 不能用 abort
+panic = "unwind"
+
+# 过程宏与 build.rs 在宿主上编译、只在编译期使用，不进产物。
+# 继承上面的 strip 会把过程宏 dylib 剥坏（报 can't find crate for `xxx_macros`）。
+[profile.release.build-override]
+strip = false
+
+[patch."https://github.com/plabayo/rama"]
+rama-crypto = { path = "net_core/vendor/rama-crypto" }
+rama-quic = { path = "net_core/vendor/rama-quic" }
+rama-http-types = { path = "net_core/vendor/rama-http-types" }
+rama-http-core = { path = "net_core/vendor/rama-http-core" }

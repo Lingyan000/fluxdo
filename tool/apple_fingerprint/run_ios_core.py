@@ -49,7 +49,7 @@ def main():
                          'FLUXDO_APPLE_LAB_CA', 'FLUXDO_NATIVE_PROBE_SPKI', 'FLUXDO_NATIVE_PROBE_FORCE_QUIC'):
                 env.pop(name, None)
             with (out/'run.log').open('w') as log:
-                process = subprocess.run([str(ROOT/'core/net_core/target/debug/examples/h3_fingerprint_probe'),
+                process = subprocess.run([str(ROOT/'core/target/debug/examples/h3_fingerprint_probe'),
                     target['driver'], str(out/'capture'), '--native-probe', '--qpack-scenarios'],
                     env=env, stdout=log, stderr=subprocess.STDOUT, timeout=205)
             driver = json.loads((out/'capture/browser.stdout').read_text())

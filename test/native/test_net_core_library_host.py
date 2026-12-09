@@ -23,7 +23,7 @@ class NetCoreLibraryHostTest(unittest.TestCase):
                 "void fluxdo_net_detach_host(void) { detached++; }\n"
                 "int fluxdo_test_detach_count(void) { return detached; }\n"
             )
-            library = work / "libfluxdo_net.dylib"
+            library = work / "libfluxdo_core.dylib"
             subprocess.run(
                 ["xcrun", "clang", "-dynamiclib", str(source), "-o", str(library)],
                 check=True,

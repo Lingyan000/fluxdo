@@ -55,7 +55,7 @@ for group, key_type in [('X448', 'rsa:2048'), ('ffdhe2048', 'rsa:2048'),
 
     thread = threading.Thread(target=serve, daemon=True)
     thread.start()
-    process = subprocess.run([str(repo / 'core/net_core/target/debug/examples/linux_tls_negotiation'),
+    process = subprocess.run([str(repo / 'core/target/debug/examples/linux_tls_negotiation'),
                               str(listener.getsockname()[1]), str(args.sample_dir.resolve())],
                              env=dict(os.environ, SSL_CERT_FILE=str(cert.resolve())),
                              capture_output=True, text=True, timeout=20)

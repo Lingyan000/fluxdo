@@ -89,7 +89,7 @@ jobs:
       - uses: dtolnay/rust-toolchain@1.96.0
       - uses: Swatinem/rust-cache@v2
         with:
-          workspaces: core/net_core
+          workspaces: core
           key: network-regression-linux
       - name: Install native build and local TLS test dependencies
         run: |
@@ -125,7 +125,7 @@ jobs:
       - uses: dtolnay/rust-toolchain@1.96.0
       - uses: Swatinem/rust-cache@v2
         with:
-          workspaces: core/net_core
+          workspaces: core
           key: network-regression-${{ matrix.platform }}
       - uses: ilammy/setup-nasm@v1
         if: matrix.platform == 'windows'
@@ -136,7 +136,7 @@ jobs:
       - name: Check Android arm64 Core
         if: matrix.platform == 'android'
         shell: bash
-        working-directory: core/net_core
+        working-directory: core
         run: |
           sudo apt-get update
           sudo apt-get install -y cmake libclang-dev
@@ -144,11 +144,11 @@ jobs:
           cargo install cargo-ndk --locked
           export ANDROID_NDK_HOME="$ANDROID_HOME/ndk/27.3.13750724"
           export ANDROID_NDK_ROOT="$ANDROID_NDK_HOME"
-          cargo ndk -t arm64-v8a check --locked --lib
+          cargo ndk -t arm64-v8a check --locked -p fluxdo_core --lib
       - name: Check Windows Core
         if: matrix.platform == 'windows'
-        working-directory: core/net_core
-        run: cargo check --locked --lib
+        working-directory: core
+        run: cargo check --locked -p fluxdo_core --lib
       - name: Check macOS Core and iOS device / simulator SDKs
         if: matrix.platform == 'apple'
         shell: bash
@@ -164,11 +164,11 @@ jobs:
               -sdk "$(xcrun --sdk "$sdk" --show-sdk-path)" -target "$target" \
               tool/apple_fingerprint/WKProbe.swift ios/Runner/BrowserIdentity.swift tool/apple_fingerprint/IOSCoreProbe.swift
           done
-          cd core/net_core
-          cargo check --locked --lib
+          cd core
+          cargo check --locked -p fluxdo_core --lib
           rustup target add aarch64-apple-ios aarch64-apple-ios-sim
-          cargo check --locked --lib --target aarch64-apple-ios
-          cargo check --locked --lib --target aarch64-apple-ios-sim
+          cargo check --locked -p fluxdo_core --lib --target aarch64-apple-ios
+          cargo check --locked -p fluxdo_core --lib --target aarch64-apple-ios-sim
 
   result:
     name: Network regression result

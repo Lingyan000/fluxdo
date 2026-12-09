@@ -93,7 +93,7 @@ def production_replay(root, output, native, domain, env, driver=None):
     from compare_fingerprint_capture import compare
     from run_h3_qpack_scenarios import compare_cases
     from compare_h3_production import transport_checks
-    examples = root/'core/net_core/target/debug/examples'
+    examples = root/'core/target/debug/examples'
     driver = driver or root/'tool/native_fingerprint/android_driver.py'
     suffix = '.exe' if os.name == 'nt' else ''
     samples = output/'tcp-samples'
@@ -191,7 +191,7 @@ def main():
                            FLUXDO_ANDROID_H3_RELAY='0', FLUXDO_ANDROID_UA_MODE='app' if mode == 'app' else 'native',
                            FLUXDO_APPLE_UA_MODE='app' if mode == 'app' else 'native')
                 with (args.output/f'{mode}.log').open('w') as log:
-                    result = subprocess.run([str(root/'core/net_core/target/debug/examples'/('h3_fingerprint_probe'+suffix)),
+                    result = subprocess.run([str(root/'core/target/debug/examples'/('h3_fingerprint_probe'+suffix)),
                         str(driver), str(output),
                         '--native-probe', '--qpack-scenarios'] + (['--close-tcp'] if args.platform in ('macos', 'ios') else []), env=env, stdout=log, stderr=subprocess.STDOUT, timeout=65)
                 row = audit(output, domain, negative)

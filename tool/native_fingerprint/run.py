@@ -28,7 +28,7 @@ if args.force_quic_control and not args.production_h3:
 if args.qpack_scenarios and not args.production_h3:
     parser.error('--qpack-scenarios requires --production-h3')
 root = Path(__file__).resolve().parents[2]
-binary = root / 'core/net_core/target/debug/examples' / ('fingerprint_probe.exe' if os.name == 'nt' else 'fingerprint_probe')
+binary = root / 'core/target/debug/examples' / ('fingerprint_probe.exe' if os.name == 'nt' else 'fingerprint_probe')
 driver = root / ('tool/native_fingerprint/windows/bin/Release/net8.0-windows/Probe.exe' if args.platform == 'windows' else 'tool/native_fingerprint/android_driver.py')
 if args.driver:
     driver = args.driver.resolve()
@@ -53,7 +53,7 @@ for mode in ((['forced-native-spki-control', 'forced-app-spki-control'] if args.
             production=folder/'production-h3'
             production.mkdir()
             suffix='.exe' if os.name=='nt' else ''
-            examples=root/'core/net_core/target/debug/examples'
+            examples=root/'core/target/debug/examples'
             h3env=dict(env, FLUXDO_ANDROID_H3_RELAY='1' if args.platform=='android' else '0', FLUXDO_H3_NATIVE_DRIVER='1', FLUXDO_H3_BROWSER=str(driver.resolve()),
                 FLUXDO_H3_DIAGNOSTIC_SPKI='1' if mode.endswith('spki-control') else '0',
                 FLUXDO_NATIVE_PROBE_TRUST_ROOT='1' if mode=='root-spki-control' else '0',

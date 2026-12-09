@@ -24,12 +24,12 @@ class AndroidAppTest(unittest.TestCase):
                 return b'123'
             if args[1:4] == ['shell', 'pm', 'path']: return b'package:/data/app/fixture/base.apk'
             if args[1:3] == ['shell', 'cat']:
-                return b'1000-2000 r-xp 00000000 00:01 42 /data/app/fixture/lib/x86_64/libfluxdo_net.so'
+                return b'1000-2000 r-xp 00000000 00:01 42 /data/app/fixture/lib/x86_64/libfluxdo_core.so'
             return b'1'
         with tempfile.TemporaryDirectory() as folder:
             root = Path(folder)
             with zipfile.ZipFile(root/'app.apk', 'w') as archive:
-                archive.writestr('lib/x86_64/libfluxdo_net.so', b'fixture')
+                archive.writestr('lib/x86_64/libfluxdo_core.so', b'fixture')
             argv = ['probe', '--apk', str(root/'app.apk'), '--output', str(root/'out')]
             with patch('sys.argv', argv), patch('sys.stdout', io.StringIO()), \
                  patch('android_app_smoke.subprocess.check_output', side_effect=adb), \
@@ -55,9 +55,9 @@ class AndroidAppTest(unittest.TestCase):
             apk = Path(folder)/'app.apk'
             with zipfile.ZipFile(apk, 'w') as archive:
                 archive.writestr('lib/x86_64/libother.so', bytes(4096))
-                archive.writestr('lib/x86_64/libfluxdo_net.so', bytes(8192))
+                archive.writestr('lib/x86_64/libfluxdo_core.so', bytes(8192))
             with zipfile.ZipFile(apk) as archive:
-                info = archive.getinfo('lib/x86_64/libfluxdo_net.so')
+                info = archive.getinfo('lib/x86_64/libfluxdo_core.so')
                 offset = info.header_offset + 30 + len(info.filename.encode())
             installed = '/data/app/fixture/base.apk'
             def row(offset, mode='r-xp', path=installed):
@@ -73,7 +73,7 @@ class AndroidAppTest(unittest.TestCase):
         with tempfile.TemporaryDirectory() as folder:
             apk = Path(folder)/'app.apk'
             with zipfile.ZipFile(apk, 'w', zipfile.ZIP_DEFLATED) as archive:
-                archive.writestr('lib/x86_64/libfluxdo_net.so', bytes(8192))
+                archive.writestr('lib/x86_64/libfluxdo_core.so', bytes(8192))
             installed = '/data/app/fixture/base.apk'
             row = '1000-2000 r-xp 00000040 00:01 42 '+installed
             self.assertIsNone(core_mapping_evidence(row, apk, [installed]))

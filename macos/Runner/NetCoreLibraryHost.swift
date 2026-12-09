@@ -6,7 +6,7 @@ import Foundation
 final class NetCoreLibraryHost {
   static let shared = NetCoreLibraryHost(
     libraryPath: Bundle.main.privateFrameworksURL?
-      .appendingPathComponent("libfluxdo_net.dylib").path
+      .appendingPathComponent("libfluxdo_core.dylib").path
   )
 
   // 故意不 dlclose：Rust 的 runtime、线程和回调槽与此映像一起存活至进程结束。

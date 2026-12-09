@@ -74,7 +74,7 @@ def main():
     parser.add_argument('--output', required=True, type=Path)
     parser.add_argument('--native-driver', action='store_true', help='使用原生 WKWebView 宿主，通过 Alt-Svc 选择 H3')
     args = parser.parse_args()
-    binaries = Path(__file__).resolve().parents[1] / 'core/net_core/target/debug/examples'
+    binaries = Path(__file__).resolve().parents[1] / 'core/target/debug/examples'
     suffix = '.exe' if os.name == 'nt' else ''
     args.output = args.output.resolve()
     driver_codes={}

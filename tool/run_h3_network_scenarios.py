@@ -76,7 +76,7 @@ def main():
                         help='仅实验浏览器采样强制 QUIC，不能用作原生 WebView 可用性证据')
     args = parser.parse_args()
     root = Path(__file__).resolve().parents[1]
-    binaries = root / 'core/net_core/target/debug/examples'
+    binaries = root / 'core/target/debug/examples'
     suffix = '.exe' if os.name == 'nt' else ''
     results = []
     for case, flag in [('loss', '--drop-first-initial'), ('retry', '--require-retry'),

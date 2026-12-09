@@ -548,7 +548,7 @@
 				"OTHER_LDFLAGS[sdk=iphoneos*]" = (
 					"$(inherited)",
 					"-force_load",
-					"$(SRCROOT)/rust_libs/device/libfluxdo_net.a",
+					"$(SRCROOT)/rust_libs/device/libfluxdo_core.a",
 					"-Wl,-export_dynamic",
 					"-framework",
 					Security,
@@ -562,7 +562,7 @@
 				"OTHER_LDFLAGS[sdk=iphonesimulator*]" = (
 					"$(inherited)",
 					"-force_load",
-					"$(SRCROOT)/rust_libs/simulator/libfluxdo_net.a",
+					"$(SRCROOT)/rust_libs/simulator/libfluxdo_core.a",
 					"-Wl,-export_dynamic",
 					"-framework",
 					Security,
@@ -773,7 +773,7 @@
 				"OTHER_LDFLAGS[sdk=iphoneos*]" = (
 					"$(inherited)",
 					"-force_load",
-					"$(SRCROOT)/rust_libs/device/libfluxdo_net.a",
+					"$(SRCROOT)/rust_libs/device/libfluxdo_core.a",
 					"-Wl,-export_dynamic",
 					"-framework",
 					Security,
@@ -787,7 +787,7 @@
 				"OTHER_LDFLAGS[sdk=iphonesimulator*]" = (
 					"$(inherited)",
 					"-force_load",
-					"$(SRCROOT)/rust_libs/simulator/libfluxdo_net.a",
+					"$(SRCROOT)/rust_libs/simulator/libfluxdo_core.a",
 					"-Wl,-export_dynamic",
 					"-framework",
 					Security,
@@ -838,7 +838,7 @@
 				"OTHER_LDFLAGS[sdk=iphoneos*]" = (
 					"$(inherited)",
 					"-force_load",
-					"$(SRCROOT)/rust_libs/device/libfluxdo_net.a",
+					"$(SRCROOT)/rust_libs/device/libfluxdo_core.a",
 					"-Wl,-export_dynamic",
 					"-framework",
 					Security,
@@ -852,7 +852,7 @@
 				"OTHER_LDFLAGS[sdk=iphonesimulator*]" = (
 					"$(inherited)",
 					"-force_load",
-					"$(SRCROOT)/rust_libs/simulator/libfluxdo_net.a",
+					"$(SRCROOT)/rust_libs/simulator/libfluxdo_core.a",
 					"-Wl,-export_dynamic",
 					"-framework",
 					Security,

@@ -65,7 +65,7 @@ const PERSIST_INTERVAL: Duration = Duration::from_secs(60);
 /// 模板格式、回放策略或依赖变化时淘汰旧缓存；不把应用版本当网络后端版本。
 pub fn cache_revision() -> String {
     let mut hash = 0xcbf29ce484222325u64;
-    for byte in include_bytes!("../Cargo.lock") {
+    for byte in include_bytes!("../../Cargo.lock") {
         hash = (hash ^ u64::from(*byte)).wrapping_mul(0x100000001b3);
     }
     format!("6:{hash:016x}")
