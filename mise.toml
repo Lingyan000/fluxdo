@@ -27,7 +27,7 @@ raw = true
 run = "dart tool/bootstrap_workspace.dart"
 
 [tasks.sync]
-description = "同步项目状态（pub get、增量 l10n、代理证书、IDE SDK 链接）"
+description = "同步项目状态（第三方包补丁、pub get、增量 l10n、代理证书、IDE SDK 链接）"
 raw = true
 run = "dart tool/project_prep.dart app"
 
@@ -36,8 +36,18 @@ description = "应用分页补丁并同步 IDE 的 Flutter SDK 链接"
 raw = true
 run = "dart tool/sync_ide_sdk.dart"
 
+[tasks.patches]
+description = "准备第三方 pub 包本地补丁（tool/package_patches -> .tooling/patched_packages）"
+raw = true
+run = "dart tool/package_patch.dart"
+
+[tasks."patches:check"]
+description = "校验第三方 pub 包本地补丁是否已就绪且最新"
+raw = true
+run = "dart tool/package_patch.dart --check"
+
 [tasks.doctor]
-description = "检查开发环境、SDK 链接、l10n、证书与原生构建环境"
+description = "检查开发环境、SDK 链接、第三方包补丁、l10n、证书与原生构建环境"
 alias = "d"
 raw = true
 run = "dart tool/cli.dart doctor"
@@ -128,7 +138,7 @@ run = "dart tool/cli.dart certs"
 [tasks.analyze]
 description = "执行 flutter analyze"
 alias = "a"
-depends = ["sdk:link"]
+depends = ["sdk:link", "patches"]
 raw = true
 run = "flutter analyze"
 
@@ -140,7 +150,7 @@ run = "dart tool/cli.dart test"
 
 [tasks."test:arch"]
 description = "运行全部架构守卫测试（提交前必跑）"
-depends = ["sdk:link"]
+depends = ["sdk:link", "patches"]
 raw = true
 run = "flutter test test/architecture"
 

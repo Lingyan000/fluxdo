@@ -70,10 +70,12 @@ jobs:
         working-directory: tools
       - run: pnpm build
         working-directory: tools
-      # 显式解析应用依赖，再生成本地化和其他测试资源。
+      # 先应用第三方 pub 包本地补丁并显式解析应用依赖，再生成本地化和其他测试资源。
       - name: Install application dependencies
         working-directory: app
-        run: flutter pub get
+        run: |
+          dart tool/package_patch.dart
+          flutter pub get
       - name: Prepare application
         working-directory: app
         run: dart tool/project_prep.dart test
@@ -142,7 +144,9 @@ jobs:
         with:
           flutter-version: ${{ needs.changes.outputs.flutter }}
           cache: true
-      - run: flutter pub get
+      - run: |
+          dart tool/package_patch.dart
+          flutter pub get
       - run: dart tool/project_prep.dart test
       # 先串行生成转换器快照，避免资源批量转换时争抢冷启动编译。
       - name: Prepare SVG transformer before parallel asset compilation
@@ -175,7 +179,9 @@ jobs:
         with:
           flutter-version: ${{ needs.changes.outputs.flutter }}
           cache: true
-      - run: flutter pub get
+      - run: |
+          dart tool/package_patch.dart
+          flutter pub get
       - run: dart tool/project_prep.dart test
       - name: Prepare SVG transformer before parallel asset compilation
         timeout-minutes: 2

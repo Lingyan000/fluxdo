@@ -240,6 +240,17 @@ dependency_overrides:
   # 详见 third_party/video_player_android/FLUXDO_PATCH.md 与 docs/android-video-crop.md。
   video_player_android:
     path: third_party/video_player_android
+  # ---------------------------------------------------------------------------
+  # 第三方包本地补丁覆写（自动生成于 .tooling/patched_packages/<包名>，不提交 Git）
+  # 首次克隆或切换分支后，请使用 `mise init` / `mise r sync` / `mise dev` / `mise test`，
+  # 或手动执行一次 `dart tool/package_patch.dart`，脚本会自动准备补丁包目录。
+  # 若直接运行 `flutter pub get` 报以下路径不存在，请先执行 `dart tool/package_patch.dart`。
+  # 原理、新增补丁与升级指南见 tool/package_patches/README.md。
+  # ---------------------------------------------------------------------------
+  # 为 AnimatedSvgPainter 开放通用渲染扩展钩子 SvgRenderExtension，
+  # 具体性能优化与滤镜逻辑由本仓 lib/services/svg_render_hooks.dart 维护。
+  full_svg_flutter:
+    path: .tooling/patched_packages/full_svg_flutter
 dev_dependencies:
   flutter_test:
     sdk: flutter

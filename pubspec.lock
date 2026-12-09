@@ -1013,10 +1013,9 @@ packages:
   full_svg_flutter:
     dependency: "direct main"
     description:
-      name: full_svg_flutter
-      sha256: "8f5357fface31c7e4eabc7c5bee599f0335e33a64b47abe1c3ae809744a70f5e"
-      url: "https://pub.dev"
-    source: hosted
+      path: ".tooling/patched_packages/full_svg_flutter"
+      relative: true
+    source: path
     version: "1.5.4"
   gal:
     dependency: "direct main"

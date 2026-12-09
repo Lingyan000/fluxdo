@@ -4,6 +4,7 @@ import '_workspace_cli.dart';
 import 'flutterw.dart' as flutterw;
 import 'gen_l10n.dart' as gen_l10n;
 import 'init_workspace.dart' as init_workspace;
+import 'package_patch.dart' as package_patch;
 import 'project_prep.dart' as project_prep;
 import 'project_tasks.dart' as project_tasks;
 import 'release.dart' as release;
@@ -48,6 +49,9 @@ Future<void> main(List<String> args) async {
       if (rest.contains('--check') && changedOrStale) {
         exit(1);
       }
+      return;
+    case 'patches':
+      await package_patch.main(rest);
       return;
     case 'l10n':
       await gen_l10n.runGenL10n(
@@ -172,6 +176,7 @@ const _usage = '''
   bootstrap       初始化 workspace 依赖与链接
   sync            同步依赖、l10n、证书与 IDE SDK 链接
   sdk:link        把当前 Flutter SDK 链接到 .tooling/flutter_sdk
+  patches         准备或校验第三方 pub 包本地补丁（支持 --check / --force）
   doctor          检查开发环境与生成产物
   l10n            生成国际化代码（支持 --force / --check）
   certs           生成并同步代理证书资源

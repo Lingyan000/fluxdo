@@ -1,6 +1,7 @@
 import 'dart:io';
 
 import '_workspace_cli.dart';
+import 'package_patch.dart';
 
 // 本脚本可能在 pub get 之前（无 .dart_tool/package_config.json）由 CI 或全新克隆运行，
 // 因此禁止静态 import 任何 `package:*` 依赖（含间接导入 gen_l10n.dart）。
@@ -169,6 +170,9 @@ Future<void> _runDoctor(
   await _printAndroidJavaStatus();
   await _printIdeSdkLinkStatus();
 
+  stdout.writeln('==> 检查第三方包补丁状态');
+  await _printPackagePatchesStatus();
+
   stdout.writeln('==> 检查 l10n 生成状态');
   final l10nResult = await _runProcess(
     Platform.resolvedExecutable,
@@ -222,6 +226,38 @@ Future<void> _printIdeSdkLinkStatus() async {
   stdout.writeln(
     '[STALE] IDE Flutter SDK 链接: $ideFlutterSdkLinkPath -> $resolved (期望 $sdkHome)，执行 mise r sdk:link 修复',
   );
+}
+
+Future<void> _printPackagePatchesStatus() async {
+  try {
+    final results = await ensureWorkspacePackagePatches(
+      checkOnly: true,
+      quiet: true,
+    );
+    if (results.isEmpty) {
+      stdout.writeln('[OK] 未声明第三方包补丁');
+      return;
+    }
+    for (final result in results) {
+      final label =
+          '${result.spec.packageName}@${result.spec.baseVersion} (${result.spec.targetRelativePath})';
+      switch (result.status) {
+        case PackagePatchStatus.upToDate:
+        case PackagePatchStatus.applied:
+          stdout.writeln('[OK] $label');
+        case PackagePatchStatus.missing:
+          stdout.writeln(
+            '[MISSING] $label，请执行 mise r patches 或 dart tool/package_patch.dart',
+          );
+        case PackagePatchStatus.stale:
+          stdout.writeln(
+            '[STALE] $label（补丁已更新或目录过期），请执行 mise r patches 或 dart tool/package_patch.dart',
+          );
+      }
+    }
+  } catch (error) {
+    stdout.writeln('[FAILED] 第三方包补丁检查失败: $error');
+  }
 }
 
 Future<void> _printAndroidJavaStatus() async {

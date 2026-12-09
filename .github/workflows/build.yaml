@@ -101,9 +101,11 @@ jobs:
           flutter-version: ${{ env.FLUTTER_VERSION }}
           cache: true
 
-      # flutterw 导入的 CLI 界面依赖 dart_console，必须先安装依赖才能启动。
+      # 先应用第三方 pub 包本地补丁，再解析依赖；flutterw 导入的 CLI 界面依赖 dart_console。
       - name: Install Flutter dependencies
-        run: flutter pub get
+        run: |
+          dart tool/package_patch.dart
+          flutter pub get
 
       - name: Setup Rust
         if: startsWith(matrix.platform, 'android') || matrix.platform == 'macos' || matrix.platform == 'ios' || matrix.platform == 'windows'

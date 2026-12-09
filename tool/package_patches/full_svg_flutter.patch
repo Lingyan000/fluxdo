@@ -1,0 +1,1637 @@
+# package: full_svg_flutter
+# base-version: 1.5.4
+# description: 为 AnimatedSvgPainter 开放通用渲染扩展接口 SvgRenderExtension（含全局属性存在剪枝、隐形剪枝、持久化定义与排版缓存、兄弟切片、多 pass 滤镜单次录制复用、<use> 共享 CSS 缓存与 DOM O(1) ID 索引），并修复 CSS 规则缓存按节点隔离
+diff --git a/lib/src/animation.dart b/lib/src/animation.dart
+index cb10a7b..f00dce6 100644
+--- a/lib/src/animation.dart
++++ b/lib/src/animation.dart
+@@ -29,3 +29,4 @@ export 'animation/smil/timing_parser.dart';
+ export 'animation/svg_dom.dart';
+ export 'animation/svg_font_registry.dart' show SvgFontLoader;
+ export 'animation/svg_parser.dart';
++export 'animation/svg_render_extension.dart';
+diff --git a/lib/src/animation/animated_svg_painter.dart b/lib/src/animation/animated_svg_painter.dart
+index 2dfdc4c..1c6ab83 100644
+--- a/lib/src/animation/animated_svg_painter.dart
++++ b/lib/src/animation/animated_svg_painter.dart
+@@ -16,6 +16,7 @@ import 'switch_processing.dart';
+ import 'svg_dom.dart';
+ import 'svg_filters.dart';
+ import 'svg_length_resolver.dart';
++import 'svg_render_extension.dart';
+ import 'svg_transform.dart';
+ import 'svg_use_references.dart';
+ import 'transform_3d.dart';
+@@ -89,13 +90,21 @@ class AnimatedSvgPainter extends CustomPainter {
+     this.lightingImagesByFilterKey = const <String, ui.Image>{},
+     this.displacementImagesByFilterKey = const <String, ui.Image>{},
+     this.animationTime,
++    this.frameRevision,
+     this.hasAnimations = false,
+     this.clipToViewBox = false,
+     this.refreshAnimationValues,
+     this.debugHighlightedNode,
++    this.renderExtension,
+     // ignore: library_private_types_in_public_api
+     _RenderCache? renderCache,
+-  }) : _renderCache = renderCache ?? _RenderCache();
++  }) : _renderCache = renderCache ?? _obtainPersistentCache(document);
++
++  static final Expando<_RenderCache> _documentRenderCaches =
++      Expando<_RenderCache>('SvgDocumentRenderCache');
++
++  static _RenderCache _obtainPersistentCache(SvgDocument document) =>
++      _documentRenderCaches[document] ??= _RenderCache();
+ 
+   /// SVG document with current (animated) attribute values
+   final SvgDocument document;
+@@ -118,6 +127,9 @@ class AnimatedSvgPainter extends CustomPainter {
+   /// Current animation time in seconds (for cache invalidation).
+   final double? animationTime;
+ 
++  /// Optional monotonic frame revision for explicit cache invalidation.
++  final int? frameRevision;
++
+   /// Whether the document has animations.
+   final bool hasAnimations;
+ 
+@@ -140,16 +152,22 @@ class AnimatedSvgPainter extends CustomPainter {
+   /// Debug-only live DOM node to outline after normal SVG painting.
+   final SvgNode? debugHighlightedNode;
+ 
++  /// Optional render extension for external caching and filter hooks.
++  final SvgRenderExtension? renderExtension;
++
++  /// Current root viewport size during [paint].
++  ui.Size _currentPaintViewportSize = ui.Size.zero;
++
+   /// Performance cache for computed render values.
+   final _RenderCache _renderCache;
+ 
+-  final Map<String, _ResolvedGradientDefinition?> _gradientCache =
+-      <String, _ResolvedGradientDefinition?>{};
+-  final Map<String, _ResolvedMarkerDefinition?> _markerCache =
+-      <String, _ResolvedMarkerDefinition?>{};
+-  final Map<String, _ResolvedPatternDefinition?> _patternCache =
+-      <String, _ResolvedPatternDefinition?>{};
+-  final Map<String, MotionPath> _motionPathCache = <String, MotionPath>{};
++  Map<String, _ResolvedGradientDefinition?> get _gradientCache =>
++      _renderCache.gradientDefinitions;
++  Map<String, _ResolvedMarkerDefinition?> get _markerCache =>
++      _renderCache.markerDefinitions;
++  Map<String, _ResolvedPatternDefinition?> get _patternCache =>
++      _renderCache.patternDefinitions;
++  Map<String, MotionPath> get _motionPathCache => _renderCache.motionPaths;
+   Map<String, _SvgFontDefinition>? _svgFontsByFamilyCache;
+   Map<String, _SvgFontDefinition>? _svgFontsByIdCache;
+   Map<String, String>? _svgFontFamilyToFontIdCache;
+@@ -159,14 +177,32 @@ class AnimatedSvgPainter extends CustomPainter {
+   @override
+   void paint(ui.Canvas canvas, ui.Size size) {
+     SvgLengthResolutionContext.runWithRootViewport(size, () {
++      _currentPaintViewportSize = size;
+       refreshAnimationValues?.call();
+ 
++      final ext = renderExtension;
++      ext?.onBeforePaint(
++        document,
++        size,
++        hasAnimations: hasAnimations,
++        animationTime: animationTime,
++        frameRevision: frameRevision,
++      );
++
++      final preserveDefs =
++          ext != null && ext.shouldPreserveDefinitionCaches(document);
++
+       // Prepare cache for this frame
+-      _renderCache.prepareFrame(animationTime, hasAnimations);
++      _renderCache.prepareFrame(
++        animationTime,
++        hasAnimations,
++        revision: frameRevision,
++        preserveStaticDefinitions: preserveDefs,
++      );
+ 
+       // Clear definition caches when animation time changes, so animated
+       // stop-color, marker, and pattern values are re-read from DOM nodes.
+-      if (hasAnimations) {
++      if (hasAnimations && !preserveDefs) {
+         _gradientCache.clear();
+         _markerCache.clear();
+         _patternCache.clear();
+@@ -174,10 +210,22 @@ class AnimatedSvgPainter extends CustomPainter {
+ 
+       // Set up CSS rules from document for use-referenced content resolution
+       _currentDocumentCssRules = document.cssSelectorRules;
+-      _currentDocumentCssResolver = _currentDocumentCssRules == null
+-          ? null
+-          : (CssCascadeResolver(cssRules: _currentDocumentCssRules!)
+-              ..pseudoClassState = document.pseudoClassState);
++      if (_currentDocumentCssRules == null) {
++        _currentDocumentCssResolver = null;
++      } else if (identical(
++            _renderCache.cachedCssRules,
++            _currentDocumentCssRules,
++          ) &&
++          _renderCache.documentCssResolver != null) {
++        _currentDocumentCssResolver = _renderCache.documentCssResolver!
++          ..pseudoClassState = document.pseudoClassState;
++      } else {
++        final resolver = CssCascadeResolver(cssRules: _currentDocumentCssRules!)
++          ..pseudoClassState = document.pseudoClassState;
++        _renderCache.cachedCssRules = _currentDocumentCssRules;
++        _renderCache.documentCssResolver = resolver;
++        _currentDocumentCssResolver = resolver;
++      }
+ 
+       // Compute the viewBox → size transform
+       final transform = _computeViewBoxTransform(size);
+diff --git a/lib/src/animation/animated_svg_painter_cache.dart b/lib/src/animation/animated_svg_painter_cache.dart
+index 6ed45ca..edf14f8 100644
+--- a/lib/src/animation/animated_svg_painter_cache.dart
++++ b/lib/src/animation/animated_svg_painter_cache.dart
+@@ -42,22 +42,58 @@ class _RenderCache {
+   /// Used to determine if animated mask content needs re-rendering.
+   final Map<String, String> animatedMaskCacheKeys = <String, String>{};
+ 
++  /// Persistent parsed definition caches shared across painter instances.
++  final Map<String, _ResolvedGradientDefinition?> gradientDefinitions =
++      <String, _ResolvedGradientDefinition?>{};
++  final Map<String, _ResolvedMarkerDefinition?> markerDefinitions =
++      <String, _ResolvedMarkerDefinition?>{};
++  final Map<String, _ResolvedPatternDefinition?> patternDefinitions =
++      <String, _ResolvedPatternDefinition?>{};
++  final Map<String, MotionPath> motionPaths = <String, MotionPath>{};
++
++  List<CssSelectorRule>? cachedCssRules;
++  CssCascadeResolver? documentCssResolver;
++
+   /// Last animation time when cache was valid.
+   double? _lastAnimationTime;
+ 
++  /// Last explicit frame revision when cache was valid.
++  int? _lastRevision;
++
+   /// Initialize or update cache state for new frame.
+   /// Performance optimization: Enforces cache size limits via LRU eviction.
+-  void prepareFrame(double? animationTime, bool hasAnimations) {
+-    // If animation time changed, invalidate caches that depend on animated values
+-    if (_lastAnimationTime != animationTime && hasAnimations) {
+-      gradientShaders.clear();
+-      patternImages.clear();
+-      textParagraphs.clear();
++  void prepareFrame(
++    double? animationTime,
++    bool hasAnimations, {
++    int? revision,
++    bool preserveStaticDefinitions = false,
++  }) {
++    // If animation time or explicit revision changed (or time is omitted on an
++    // animated frame), invalidate caches that depend on animated values.
++    final timeOrRevisionChanged =
++        animationTime == null ||
++        _lastAnimationTime != animationTime ||
++        (revision != null && _lastRevision != revision);
++    if (hasAnimations && timeOrRevisionChanged) {
++      if (!preserveStaticDefinitions) {
++        gradientShaders.clear();
++        patternImages.clear();
++        gradientDefinitions.clear();
++        markerDefinitions.clear();
++        patternDefinitions.clear();
++      }
++      // Single-run text keys encode text, size, family, weight, style, spacing,
++      // color, and features (and never cache paint-server shaders), so they
++      // remain valid even when <defs> are animated. Only clear multi-run keys.
++      textParagraphs.removeWhere((key, _) => key.startsWith('mr:'));
+       hitTestPaths.clear();
+       // Only clear animated mask bounds, preserve static ones
+       _invalidateAnimatedMaskCaches();
+     }
+     _lastAnimationTime = animationTime;
++    if (revision != null) {
++      _lastRevision = revision;
++    }
+ 
+     // Enforce cache size limits to prevent unbounded memory growth.
+     // Uses simple eviction: when limit exceeded, clear oldest half of entries.
+@@ -151,7 +187,14 @@ class _RenderCache {
+     maskBounds.clear();
+     maskAnimationState.clear();
+     animatedMaskCacheKeys.clear();
++    gradientDefinitions.clear();
++    markerDefinitions.clear();
++    patternDefinitions.clear();
++    motionPaths.clear();
++    cachedCssRules = null;
++    documentCssResolver = null;
+     _lastAnimationTime = null;
++    _lastRevision = null;
+   }
+ 
+   /// Generate a cache key for gradient shader.
+@@ -159,6 +202,7 @@ class _RenderCache {
+     String gradientId,
+     ui.Rect bounds,
+     Map<String, Object?> attributes,
++    List<_GradientStop> stops,
+   ) {
+     final boundsHash =
+         '${bounds.left.toStringAsFixed(2)}_'
+@@ -168,7 +212,15 @@ class _RenderCache {
+     final attrHash = attributes.entries
+         .map((e) => '${e.key}:${e.value}')
+         .join('|');
+-    return 'g:$gradientId|b:$boundsHash|a:${attrHash.hashCode}';
++    var stopsHash = stops.length;
++    for (final stop in stops) {
++      stopsHash = Object.hash(
++        stopsHash,
++        (stop.offset * 10000).round(),
++        stop.color.toARGB32(),
++      );
++    }
++    return 'g:$gradientId|b:$boundsHash|a:${attrHash.hashCode}|s:$stopsHash';
+   }
+ 
+   /// Generate a cache key for pattern image.
+diff --git a/lib/src/animation/animated_svg_painter_geometry.dart b/lib/src/animation/animated_svg_painter_geometry.dart
+index ace8353..f1a6a92 100644
+--- a/lib/src/animation/animated_svg_painter_geometry.dart
++++ b/lib/src/animation/animated_svg_painter_geometry.dart
+@@ -209,10 +209,11 @@ extension AnimatedSvgPainterGeometryExtension on AnimatedSvgPainter {
+       case 'path':
+         final pathData = _getString(node, 'd');
+         if (pathData == null || pathData.isEmpty) return null;
+-        final parsed = _buildPath(pathData);
+-        if (parsed == null) return null;
+-        _applyPathFillType(parsed, node);
+-        return parsed;
++        return _resolveCachedNodePath(
++          node,
++          pathData,
++          evenOdd: _isEvenOddFillRule(node),
++        )?.path;
+       case 'image':
+         // Image geometry is a rectangle defined by x, y, width, height.
+         // Per SVG spec, image in clipPath contributes its bounding rectangle.
+diff --git a/lib/src/animation/animated_svg_painter_geometry_path.dart b/lib/src/animation/animated_svg_painter_geometry_path.dart
+index 8e0fc4c..bf2890d 100644
+--- a/lib/src/animation/animated_svg_painter_geometry_path.dart
++++ b/lib/src/animation/animated_svg_painter_geometry_path.dart
+@@ -2,12 +2,42 @@ part of 'animated_svg_painter.dart';
+ 
+ /// Extension for path building and fill type handling.
+ extension AnimatedSvgPainterGeometryPathExtension on AnimatedSvgPainter {
+-  void _applyPathFillType(ui.Path path, SvgNode node) {
+-    // clip-rule and fill-rule are inheritable properties
++  bool _isEvenOddFillRule(SvgNode node) {
+     final fillRule =
+         _getInheritedString(node, 'clip-rule')?.toLowerCase() ??
+         _getInheritedString(node, 'fill-rule')?.toLowerCase();
+-    path.fillType = fillRule == 'evenodd'
++    return fillRule == 'evenodd';
++  }
++
++  ({ui.Path path, ui.Rect bounds})? _resolveCachedNodePath(
++    SvgNode node,
++    String pathData, {
++    required bool evenOdd,
++  }) {
++    final ext = renderExtension;
++    if (ext != null) {
++      final resolved = ext.resolvePath(
++        document,
++        node,
++        pathData,
++        evenOdd: evenOdd,
++        buildPath: _buildPath,
++      );
++      if (resolved != null) {
++        return resolved;
++      }
++    }
++    final path = _buildPath(pathData);
++    if (path == null) return null;
++    path.fillType = evenOdd
++        ? ui.PathFillType.evenOdd
++        : ui.PathFillType.nonZero;
++    return (path: path, bounds: path.getBounds());
++  }
++
++  void _applyPathFillType(ui.Path path, SvgNode node) {
++    // clip-rule and fill-rule are inheritable properties
++    path.fillType = _isEvenOddFillRule(node)
+         ? ui.PathFillType.evenOdd
+         : ui.PathFillType.nonZero;
+   }
+diff --git a/lib/src/animation/animated_svg_painter_gradients.dart b/lib/src/animation/animated_svg_painter_gradients.dart
+index e34f503..e915679 100644
+--- a/lib/src/animation/animated_svg_painter_gradients.dart
++++ b/lib/src/animation/animated_svg_painter_gradients.dart
+@@ -39,6 +39,7 @@ extension AnimatedSvgPainterGradientsExtension on AnimatedSvgPainter {
+       gradientId,
+       paintBounds,
+       gradient.attributes,
++      gradient.stops,
+     );
+ 
+     // Check cache first
+diff --git a/lib/src/animation/animated_svg_painter_gradients_resolver.dart b/lib/src/animation/animated_svg_painter_gradients_resolver.dart
+index be86548..d84b91f 100644
+--- a/lib/src/animation/animated_svg_painter_gradients_resolver.dart
++++ b/lib/src/animation/animated_svg_painter_gradients_resolver.dart
+@@ -133,6 +133,21 @@ extension AnimatedSvgPainterGradientResolverExtension on AnimatedSvgPainter {
+       return null;
+     }
+ 
++    final ext = renderExtension;
++    if (ext != null) {
++      final resolved = ext.resolveInlineStyle(document, node, style, property);
++      if (resolved.handled) {
++        var value = resolved.value;
++        if (value == null || value.isEmpty) {
++          return null;
++        }
++        if (value.contains('var(') && containsVarReference(value)) {
++          value = CssVariableResolver.resolveValue(value, node);
++        }
++        return value.isEmpty ? null : value;
++      }
++    }
++
+     // Parse and store custom properties from this node's style
+     node.parseAndSetCustomProperties(style);
+ 
+diff --git a/lib/src/animation/animated_svg_painter_paints.dart b/lib/src/animation/animated_svg_painter_paints.dart
+index f54d042..6f09461 100644
+--- a/lib/src/animation/animated_svg_painter_paints.dart
++++ b/lib/src/animation/animated_svg_painter_paints.dart
+@@ -87,34 +87,57 @@ extension AnimatedSvgPainterPaintsExtension on AnimatedSvgPainter {
+     return paint;
+   }
+ 
+-  /// Get the filter ID from the filter attribute
+-  /// Supports the format url(#filterId) or just filterId
+-  String? _getFilterId(SvgNode node) {
++  static final RegExp _kSingleUrlFilterPattern = RegExp(
++    r'''^url\(\s*['"]?#([^'")\s]+)['"]?\s*\)$''',
++    caseSensitive: false,
++  );
++
++  String? _getRawFilterValue(SvgNode node) {
+     final filterAttr = _getStyleOrAttributeValue(node, 'filter')?.toString();
+-    if (filterAttr == null || filterAttr.trim().isEmpty) {
++    if (filterAttr == null) {
++      return null;
++    }
++    final normalized = filterAttr.trim();
++    if (normalized.isEmpty || normalized.toLowerCase() == 'none') {
++      return null;
++    }
++    return normalized;
++  }
++
++  /// Get the filter ID from the filter attribute.
++  /// Matches a single `url(#filterId)` reference or a bare ID without CSS
++  /// function syntax.
++  String? _getFilterId(SvgNode node) {
++    final normalized = _getRawFilterValue(node);
++    if (normalized == null) {
+       return null;
+     }
+ 
+-    final paintServerId = _extractPaintServerId(filterAttr);
+-    if (paintServerId != null && paintServerId.isNotEmpty) {
+-      return paintServerId;
++    final singleUrlMatch = _kSingleUrlFilterPattern.firstMatch(normalized);
++    if (singleUrlMatch != null) {
++      final id = singleUrlMatch.group(1);
++      return (id != null && id.isNotEmpty) ? id : null;
+     }
+ 
+-    final normalized = filterAttr.trim();
+-    if (normalized.toLowerCase() == 'none') {
++    if (normalized.contains('(') || RegExp(r'\s').hasMatch(normalized)) {
+       return null;
+     }
+ 
+-    // Or just an ID if there is no url()
+     return normalized;
+   }
+ 
+   Object? _getStyleOrAttributeValue(SvgNode node, String attributeName) {
+-    final styleValue = _extractStyleValue(node, attributeName.toLowerCase());
++    final lower = attributeName.toLowerCase();
++    final ext = renderExtension;
++    if (ext != null && !ext.documentHasProperty(document, lower)) {
++      return null;
++    }
++    final styleValue = _extractStyleValue(node, lower);
+     if (styleValue != null) {
+       return styleValue;
+     }
+-    return node.getAttributeValue(attributeName);
++    return node.getAttributeValue(attributeName) ??
++        _resolveCssRuleValue(node, lower);
+   }
+ 
+   /// Creates a Paint for stroke (or null if there is no stroke).
+diff --git a/lib/src/animation/animated_svg_painter_shapes_paths.dart b/lib/src/animation/animated_svg_painter_shapes_paths.dart
+index 3c58c9f..b2468da 100644
+--- a/lib/src/animation/animated_svg_painter_shapes_paths.dart
++++ b/lib/src/animation/animated_svg_painter_shapes_paths.dart
+@@ -12,16 +12,12 @@ extension AnimatedSvgPainterShapesPathExtension on AnimatedSvgPainter {
+     final pathData = _getString(node, 'd');
+     if (pathData == null || pathData.isEmpty) return;
+ 
+-    final path = _buildPath(pathData);
+-    if (path == null) return;
+-
+     // fill-rule is an inheritable property
+-    final fillRule = _getInheritedString(node, 'fill-rule')?.toLowerCase();
+-    path.fillType = fillRule == 'evenodd'
+-        ? ui.PathFillType.evenOdd
+-        : ui.PathFillType.nonZero;
+-
+-    final paintBounds = path.getBounds();
++    final evenOdd = _getInheritedString(node, 'fill-rule')?.toLowerCase() == 'evenodd';
++    final cached = _resolveCachedNodePath(node, pathData, evenOdd: evenOdd);
++    if (cached == null) return;
++    final path = cached.path;
++    final paintBounds = cached.bounds;
+     final fillPaint = _createFillPaint(
+       node,
+       paintBounds: paintBounds,
+@@ -71,22 +67,53 @@ extension AnimatedSvgPainterShapesPathExtension on AnimatedSvgPainter {
+     ui.ColorFilter? colorFilter,
+     ui.BlendMode? blendMode,
+   }) {
+-    final points = _parsePoints(node);
+-    if (points.length < 3) return;
+-
+-    final path = ui.Path()..moveTo(points.first.dx, points.first.dy);
+-    for (int i = 1; i < points.length; i++) {
+-      path.lineTo(points[i].dx, points[i].dy);
+-    }
+-    path.close();
++    final pointsRaw = _getString(node, 'points');
++    if (pointsRaw == null || pointsRaw.isEmpty) return;
+ 
+     // fill-rule is an inheritable property
+-    final fillRule = _getInheritedString(node, 'fill-rule')?.toLowerCase();
+-    path.fillType = fillRule == 'evenodd'
+-        ? ui.PathFillType.evenOdd
+-        : ui.PathFillType.nonZero;
+-
+-    final paintBounds = path.getBounds();
++    final evenOdd = _getInheritedString(node, 'fill-rule')?.toLowerCase() == 'evenodd';
++    ui.Path? cachedPath;
++    ui.Rect? paintBounds;
++    final ext = renderExtension;
++    if (ext != null) {
++      final cached = ext.resolvePolygonPath(
++        document,
++        node,
++        pointsRaw,
++        closePath: true,
++        evenOdd: evenOdd,
++        buildPath: () {
++          final points = _parsePoints(node);
++          if (points.length < 3) return null;
++          final built = ui.Path()..moveTo(points.first.dx, points.first.dy);
++          for (int i = 1; i < points.length; i++) {
++            built.lineTo(points[i].dx, points[i].dy);
++          }
++          built.close();
++          return built;
++        },
++      );
++      if (cached != null) {
++        cachedPath = cached.path;
++        paintBounds = cached.bounds;
++      }
++    }
++    final ui.Path path;
++    if (cachedPath != null) {
++      path = cachedPath;
++    } else {
++      final points = _parsePoints(node);
++      if (points.length < 3) return;
++      path = ui.Path()..moveTo(points.first.dx, points.first.dy);
++      for (int i = 1; i < points.length; i++) {
++        path.lineTo(points[i].dx, points[i].dy);
++      }
++      path.close();
++      path.fillType = evenOdd
++          ? ui.PathFillType.evenOdd
++          : ui.PathFillType.nonZero;
++    }
++    paintBounds ??= path.getBounds();
+     final fillPaint = _createFillPaint(
+       node,
+       paintBounds: paintBounds,
+@@ -136,15 +163,46 @@ extension AnimatedSvgPainterShapesPathExtension on AnimatedSvgPainter {
+     ui.ColorFilter? colorFilter,
+     ui.BlendMode? blendMode,
+   }) {
+-    final points = _parsePoints(node);
+-    if (points.length < 2) return;
++    final pointsRaw = _getString(node, 'points');
++    if (pointsRaw == null || pointsRaw.isEmpty) return;
+ 
+-    final path = ui.Path()..moveTo(points.first.dx, points.first.dy);
+-    for (int i = 1; i < points.length; i++) {
+-      path.lineTo(points[i].dx, points[i].dy);
++    ui.Path? cachedPath;
++    ui.Rect? paintBounds;
++    final ext = renderExtension;
++    if (ext != null) {
++      final cached = ext.resolvePolygonPath(
++        document,
++        node,
++        pointsRaw,
++        closePath: false,
++        evenOdd: false,
++        buildPath: () {
++          final points = _parsePoints(node);
++          if (points.length < 2) return null;
++          final built = ui.Path()..moveTo(points.first.dx, points.first.dy);
++          for (int i = 1; i < points.length; i++) {
++            built.lineTo(points[i].dx, points[i].dy);
++          }
++          return built;
++        },
++      );
++      if (cached != null) {
++        cachedPath = cached.path;
++        paintBounds = cached.bounds;
++      }
+     }
+-
+-    final paintBounds = path.getBounds();
++    final ui.Path path;
++    if (cachedPath != null) {
++      path = cachedPath;
++    } else {
++      final points = _parsePoints(node);
++      if (points.length < 2) return;
++      path = ui.Path()..moveTo(points.first.dx, points.first.dy);
++      for (int i = 1; i < points.length; i++) {
++        path.lineTo(points[i].dx, points[i].dy);
++      }
++    }
++    paintBounds ??= path.getBounds();
+     final fillPaint = _createFillPaint(
+       node,
+       paintBounds: paintBounds,
+diff --git a/lib/src/animation/animated_svg_painter_text_decoration.dart b/lib/src/animation/animated_svg_painter_text_decoration.dart
+index 4644cd4..70a4ca1 100644
+--- a/lib/src/animation/animated_svg_painter_text_decoration.dart
++++ b/lib/src/animation/animated_svg_painter_text_decoration.dart
+@@ -54,7 +54,8 @@ extension AnimatedSvgPainterTextDecorationExtension on AnimatedSvgPainter {
+     canvas.restore();
+   }
+ 
+-  /// Draws a paragraph with optional effects (filter, color filter, blend mode).
++  /// Draws a paragraph with optional effects (filter, color filter, blend mode,
++  /// and decoupled alpha opacity).
+   void _drawParagraphWithEffects(
+     ui.Canvas canvas, {
+     required ui.Paragraph paragraph,
+@@ -63,10 +64,17 @@ extension AnimatedSvgPainterTextDecorationExtension on AnimatedSvgPainter {
+     ui.ImageFilter? imageFilter,
+     ui.ColorFilter? colorFilter,
+     ui.BlendMode? blendMode,
++    double opacity = 1.0,
+     _ResolvedTextStyle? style,
+     String? text,
+   }) {
+-    if (imageFilter == null && colorFilter == null && blendMode == null) {
++    if (opacity <= 0.001) {
++      return;
++    }
++    if (imageFilter == null &&
++        colorFilter == null &&
++        blendMode == null &&
++        opacity >= 0.999) {
+       canvas.drawParagraph(paragraph, ui.Offset(x, y));
+       if (style != null && text != null && style.textEmphasisStyle != null) {
+         _drawTextEmphasisMarks(canvas, paragraph, x, y, text, style);
+@@ -75,15 +83,24 @@ extension AnimatedSvgPainterTextDecorationExtension on AnimatedSvgPainter {
+     }
+ 
+     final layerPaint = ui.Paint();
++    if (opacity < 0.999) {
++      layerPaint.color = ui.Color.fromARGB(
++        (opacity * 255).round().clamp(0, 255),
++        255,
++        255,
++        255,
++      );
++    }
+     if (imageFilter != null) layerPaint.imageFilter = imageFilter;
+     if (colorFilter != null) layerPaint.colorFilter = colorFilter;
+     if (blendMode != null) layerPaint.blendMode = blendMode;
++    final pad = math.max(2.0, (style?.fontSize ?? 16.0) * 0.25);
+     final bounds = ui.Rect.fromLTWH(
+       x,
+       y,
+       paragraph.maxIntrinsicWidth,
+       paragraph.height,
+-    ).inflate(1.0);
++    ).inflate(pad);
+     canvas.saveLayer(bounds, layerPaint);
+     canvas.drawParagraph(paragraph, ui.Offset(x, y));
+     if (style != null && text != null && style.textEmphasisStyle != null) {
+diff --git a/lib/src/animation/animated_svg_painter_text_paint_plain.dart b/lib/src/animation/animated_svg_painter_text_paint_plain.dart
+index 986c8e0..af51c2c 100644
+--- a/lib/src/animation/animated_svg_painter_text_paint_plain.dart
++++ b/lib/src/animation/animated_svg_painter_text_paint_plain.dart
+@@ -64,7 +64,23 @@ extension AnimatedSvgPainterTextPlainExtension on AnimatedSvgPainter {
+       effectiveX -= hangingInfo.startHangWidth;
+     }
+     var effectiveStyle = style;
+-    var paragraph = _buildTextParagraph(text, effectiveStyle);
++    // Decouple animated alpha from Paragraph cache keys for plain solid fills
++    // so opacity-animated text reuses shaped Paragraphs across frames instead
++    // of re-running HarfBuzz layout every tick.
++    final decoupleFillAlpha =
++        hasAnimations &&
++        style.color.a > 0.001 &&
++        style.color.a < 0.999 &&
++        style.textShadow == null &&
++        style.decorations.isEmpty &&
++        style.textEmphasisStyle == null;
++    final double decoupledAlpha = decoupleFillAlpha ? style.color.a : 1.0;
++    var paragraphStyle = decoupleFillAlpha
++        ? effectiveStyle.copyWith(
++            color: effectiveStyle.color.withValues(alpha: 1.0),
++          )
++        : effectiveStyle;
++    var paragraph = _buildTextParagraph(text, paragraphStyle);
+     var width = paragraph.maxIntrinsicWidth;
+     var scaleX = 1.0;
+     var usesParagraphWidthForAdvance = true;
+@@ -77,7 +93,12 @@ extension AnimatedSvgPainterTextPlainExtension on AnimatedSvgPainter {
+         effectiveStyle = effectiveStyle.copyWith(
+           letterSpacing: effectiveStyle.letterSpacing + extraSpacing,
+         );
+-        paragraph = _buildTextParagraph(text, effectiveStyle);
++        paragraphStyle = decoupleFillAlpha
++            ? effectiveStyle.copyWith(
++                color: effectiveStyle.color.withValues(alpha: 1.0),
++              )
++            : effectiveStyle;
++        paragraph = _buildTextParagraph(text, paragraphStyle);
+         width = paragraph.maxIntrinsicWidth;
+       } else {
+         scaleX = targetLength / width;
+@@ -236,6 +257,7 @@ extension AnimatedSvgPainterTextPlainExtension on AnimatedSvgPainter {
+             imageFilter: imageFilter,
+             colorFilter: colorFilter,
+             blendMode: blendMode,
++            opacity: decoupledAlpha,
+             style: effectiveStyle,
+             text: text,
+           );
+@@ -251,6 +273,7 @@ extension AnimatedSvgPainterTextPlainExtension on AnimatedSvgPainter {
+             imageFilter: imageFilter,
+             colorFilter: colorFilter,
+             blendMode: blendMode,
++            opacity: decoupledAlpha,
+             style: effectiveStyle,
+             text: text,
+           );
+diff --git a/lib/src/animation/animated_svg_painter_transform.dart b/lib/src/animation/animated_svg_painter_transform.dart
+index 7ed65c4..2dec0fb 100644
+--- a/lib/src/animation/animated_svg_painter_transform.dart
++++ b/lib/src/animation/animated_svg_painter_transform.dart
+@@ -21,6 +21,34 @@ extension AnimatedSvgPainterCanvasTransformExtension on AnimatedSvgPainter {
+       return;
+     }
+ 
++    // Check for perspective property (on parent, applied to children)
++    final perspectiveValue = _getPerspective(node);
++    final hasPerspective = perspectiveValue != null && perspectiveValue > 0;
++
++    final ext = renderExtension;
++    if (ext != null && !hasPerspective) {
++      final originRaw = _getStyleOrAttributeValue(
++        node,
++        'transform-origin',
++      )?.toString();
++      final boxRaw = _getStyleOrAttributeValue(
++        node,
++        'transform-box',
++      )?.toString();
++      if (ext.tryApply2DTransform(
++        document,
++        canvas,
++        node,
++        transformStr,
++        originRaw: originRaw,
++        transformBoxRaw: boxRaw,
++        inUseContext: _currentUseContext != null,
++        resolveOrigin: () => _parseTransformOrigin(node),
++      )) {
++        return;
++      }
++    }
++
+     // Parse transforms
+     final transforms = SvgTransform.parse(transformStr);
+     if (transforms.isEmpty) return;
+@@ -29,10 +57,6 @@ extension AnimatedSvgPainterCanvasTransformExtension on AnimatedSvgPainter {
+     final origin = _parseTransformOrigin(node);
+     final hasOrigin = origin != null && (origin.dx != 0.0 || origin.dy != 0.0);
+ 
+-    // Check for perspective property (on parent, applied to children)
+-    final perspectiveValue = _getPerspective(node);
+-    final hasPerspective = perspectiveValue != null && perspectiveValue > 0;
+-
+     // Check for backface-visibility
+     final hideBackface =
+         _getBackfaceVisibility(node) == BackfaceVisibility.hidden;
+@@ -1147,7 +1171,12 @@ extension AnimatedSvgPainterCanvasTransformExtension on AnimatedSvgPainter {
+         if (pathData == null || pathData.isEmpty) {
+           return ui.Rect.zero;
+         }
+-        return _buildPath(pathData)?.getBounds() ?? ui.Rect.zero;
++        return _resolveCachedNodePath(
++              node,
++              pathData,
++              evenOdd: _isEvenOddFillRule(node),
++            )?.bounds ??
++            ui.Rect.zero;
+       case 'polygon':
+       case 'polyline':
+         final points = _parsePoints(node);
+diff --git a/lib/src/animation/animated_svg_painter_tree.dart b/lib/src/animation/animated_svg_painter_tree.dart
+index 42509e7..4a2599f 100644
+--- a/lib/src/animation/animated_svg_painter_tree.dart
++++ b/lib/src/animation/animated_svg_painter_tree.dart
+@@ -73,7 +73,31 @@ void _paintNodeImplWithUseContext(
+   Set<String>? useStack,
+   SvgNode? foreignObjectParent,
+   _UseInheritanceContext? useContext,
++  bool bypassNodeCache = false,
+ }) {
++  final ext = painter.renderExtension;
++  if (!bypassNodeCache &&
++      ext != null &&
++      ext.paintNode(
++        painter.document,
++        canvas,
++        node,
++        viewportSize: painter._currentPaintViewportSize,
++        inUseContext: useContext != null || _currentUseContext != null,
++        hasDebugHighlight: painter.debugHighlightedNode != null,
++        defaultPaint: (targetCanvas) => _paintNodeImplWithUseContext(
++          painter,
++          targetCanvas,
++          node,
++          useStack: useStack,
++          foreignObjectParent: foreignObjectParent,
++          useContext: useContext,
++          bypassNodeCache: true,
++        ),
++      )) {
++    return;
++  }
++
+   final previousUseContext = _currentUseContext;
+   final previousUseContextLookup = useContextCustomPropertyLookup;
+ 
+@@ -86,6 +110,30 @@ void _paintNodeImplWithUseContext(
+   }
+ 
+   try {
++    // Fast-path pruning for animated hidden/transparent nodes before any style
++    // cascade or ancestor-chain lookup (avoids O(hiddenNodes) CSS lookups).
++    if (painter.debugHighlightedNode == null &&
++        useContext == null &&
++        _currentUseContext == null) {
++      if (ext != null && ext.isFastPrunableHidden(painter.document, node)) {
++        return;
++      }
++      final directStyle = node.attributes['style'];
++      if (directStyle == null) {
++        final directOp = node.getAttributeValue('opacity');
++        if (directOp is num && directOp <= 0.001) {
++          return;
++        }
++        final directVis = node.getAttributeValue('visibility');
++        if ((directVis == 'hidden' || directVis == 'collapse') &&
++            (node.children.isEmpty ||
++                (ext != null &&
++                    ext.canPruneHiddenSubtree(painter.document, node)))) {
++          return;
++        }
++      }
++    }
++
+     final display = painter
+         ._getStyleOrAttributeValue(node, 'display')
+         ?.toString()
+@@ -94,10 +142,31 @@ void _paintNodeImplWithUseContext(
+       return;
+     }
+ 
++    // Per SVG/CSS spec, group opacity multiplies the entire subtree; an element
++    // with opacity <= 0.001 produces zero visible output regardless of child
++    // visibility or opacity.
++    if (painter.debugHighlightedNode == null) {
++      final ownOpacityValue = painter._getStyleOrAttributeValue(node, 'opacity');
++      if (ownOpacityValue != null) {
++        final ownOpacity = ownOpacityValue is num
++            ? ownOpacityValue.toDouble()
++            : double.tryParse(ownOpacityValue.toString());
++        if (ownOpacity != null && ownOpacity <= 0.001) {
++          return;
++        }
++      }
++    }
++
+     final visibility = painter._getInheritedString(node, 'visibility');
+     final normalizedVisibility = visibility?.toLowerCase();
+     final isHidden =
+         normalizedVisibility == 'hidden' || normalizedVisibility == 'collapse';
++    if (isHidden &&
++        painter.debugHighlightedNode == null &&
++        (node.children.isEmpty ||
++            (ext != null && ext.canPruneHiddenSubtree(painter.document, node)))) {
++      return;
++    }
+     final currentUseStack = useStack ?? <String>{};
+ 
+     canvas.save();
+@@ -160,19 +229,56 @@ _ResolvedNodeFilterState _resolveNodeFilterState(
+   AnimatedSvgPainter painter,
+   SvgNode node,
+ ) {
+-  final passes = _resolveFilterPassesImpl(painter, node);
++  final rawFilter = painter._getRawFilterValue(node);
+   final filterId = painter._getFilterId(node);
++
++  List<SvgFilterPaintPass> passes;
++  bool hasRegisteredSvgFilter;
++
++  final ext = painter.renderExtension;
++  if (rawFilter != null && ext != null) {
++    final override = ext.resolveFilter(
++      painter.document,
++      node,
++      rawFilter,
++      singleUrlFilterId: filterId,
++      parseColor: painter._parseColor,
++      resolveFallbackColor: () {
++        final inherited = painter._getInheritedAttributeValue(node, 'color');
++        if (inherited is ui.Color) return inherited;
++        if (inherited != null) {
++          final parsed = painter._parseColor(inherited.toString());
++          if (parsed != null) return parsed;
++        }
++        return const ui.Color(0xFF000000);
++      },
++      extractPaintServerId: painter._extractPaintServerId,
++      resolveRegisteredSvgFilter: (id) =>
++          _resolveRegisteredSvgFilterPasses(painter, node, id),
++    );
++    if (override != null) {
++      passes = override.passes;
++      hasRegisteredSvgFilter = override.hasRegisteredSvgFilter;
++    } else {
++      passes = _resolveFilterPassesImpl(painter, node);
++      hasRegisteredSvgFilter = filterId != null && painter.document.filters != null;
++    }
++  } else {
++    passes = _resolveFilterPassesImpl(painter, node);
++    hasRegisteredSvgFilter = filterId != null && painter.document.filters != null;
++  }
++
+   // An explicit filter reference must retain its region clip even when its
+   // resolved passes are visually identity. Only nodes without filter handling
+   // can skip the target-bounds work entirely.
+   final requiresFilterExecution =
+-      filterId != null && painter.document.filters != null;
+-  final targetBounds = requiresFilterExecution
++      hasRegisteredSvgFilter || !_isIdentityOnlyFilterPasses(passes);
++  final targetBounds = hasRegisteredSvgFilter
+       ? painter._resolveFilterTargetBounds(node)
+       : ui.Rect.zero;
+ 
+   ui.Rect? regionClip;
+-  if (filterId != null && painter.document.filters != null) {
++  if (hasRegisteredSvgFilter && filterId != null) {
+     // Applies active SMIL values on the filter's own x/y/width/height.
+     final region = resolveSvgEffectiveFilterRegion(painter.document, filterId);
+     if (targetBounds.width > 0 && targetBounds.height > 0) {
+@@ -439,15 +545,62 @@ void _paintNodeChildren(
+   Set<String> useStack, {
+   SvgNode? foreignObjectParent,
+   _UseInheritanceContext? useContext,
++  bool bypassChildrenCache = false,
+ }) {
+   if (!painter._shouldPaintChildren(node)) {
+     return;
+   }
+ 
++  final ext = painter.renderExtension;
++  if (!bypassChildrenCache &&
++      ext != null &&
++      ext.paintNodeChildren(
++        painter.document,
++        canvas,
++        node,
++        viewportSize: painter._currentPaintViewportSize,
++        inUseContext: useContext != null || _currentUseContext != null,
++        hasDebugHighlight: painter.debugHighlightedNode != null,
++        defaultPaintChildren: (targetCanvas) => _paintNodeChildren(
++          painter,
++          targetCanvas,
++          node,
++          useStack,
++          foreignObjectParent: foreignObjectParent,
++          useContext: useContext,
++          bypassChildrenCache: true,
++        ),
++      )) {
++    return;
++  }
++
+   final childForeignObjectParent = _childForeignObjectParent(
+     node,
+     foreignObjectParent,
+   );
++  if (!bypassChildrenCache &&
++      ext != null &&
++      node.children.length >= 2 &&
++      ext.paintSiblingChildren(
++        painter.document,
++        canvas,
++        node,
++        node.children,
++        viewportSize: painter._currentPaintViewportSize,
++        inUseContext: useContext != null || _currentUseContext != null,
++        hasDebugHighlight: painter.debugHighlightedNode != null,
++        paintChild: (targetCanvas, child) => _paintNodeImplWithUseContext(
++          painter,
++          targetCanvas,
++          child,
++          useStack: useStack,
++          foreignObjectParent: childForeignObjectParent,
++          useContext: useContext,
++        ),
++      )) {
++    return;
++  }
++
+   for (final child in node.children) {
+     _paintNodeImplWithUseContext(
+       painter,
+@@ -483,11 +636,15 @@ bool _paintGroupWithOpacity(
+   _UseInheritanceContext? useContext,
+ }) {
+   // Check for group-level opacity (not inherited)
+-  final opacityValue = node.getAttributeValue('opacity');
++  final opacityValue = painter._getStyleOrAttributeValue(node, 'opacity');
+   final opacity = opacityValue != null
+       ? (double.tryParse(opacityValue.toString()) ?? 1.0).clamp(0.0, 1.0)
+       : 1.0;
+ 
++  if (opacity <= 0.001) {
++    return true;
++  }
++
+   // Check for isolation: isolate CSS property.
+   // Per CSS Compositing spec, isolation: isolate creates a new stacking
+   // context that prevents mix-blend-mode from compositing with content
+@@ -522,13 +679,14 @@ bool _paintGroupWithOpacity(
+   final hasFilter =
+       requiresFilterExecution || !_isIdentityOnlyFilterPasses(filterPasses);
+ 
+-  // Determine if saveLayer is needed for compositing
+-  final needsLayer =
++  // Determine if compositing or filter execution is needed.
++  final needsOuterGroupLayer =
+       opacity < 1.0 ||
+       isIsolated ||
+       hasEnableBackground ||
+       hasGroupBlendMode ||
+-      hasFilter;
++      (hasFilter && !_canCompositeFilterPassesDirectly(filterPasses));
++  final needsLayer = needsOuterGroupLayer || hasFilter;
+ 
+   // If no compositing needed, children painted normally by the
+   // recursive call after this switch statement.
+@@ -536,14 +694,16 @@ bool _paintGroupWithOpacity(
+     return false;
+   }
+ 
+-  // Build the outer layer paint. Group opacity and blend mode apply to the
+-  // complete filter output, not to each individual filter pass.
+-  final layerPaint = ui.Paint()
+-    ..color = ui.Color.fromARGB((opacity * 255).round(), 255, 255, 255);
+-  if (hasGroupBlendMode) {
+-    layerPaint.blendMode = groupBlendMode;
++  if (needsOuterGroupLayer) {
++    // Build the outer layer paint. Group opacity and blend mode apply to the
++    // complete filter output, not to each individual filter pass.
++    final layerPaint = ui.Paint()
++      ..color = ui.Color.fromARGB((opacity * 255).round(), 255, 255, 255);
++    if (hasGroupBlendMode) {
++      layerPaint.blendMode = groupBlendMode;
++    }
++    canvas.saveLayer(null, layerPaint);
+   }
+-  canvas.saveLayer(null, layerPaint);
+ 
+   // Push background context for enable-background: new.
+   // This makes BackgroundImage/BackgroundAlpha available to child filters.
+@@ -551,6 +711,25 @@ bool _paintGroupWithOpacity(
+     painter.document.filters!.pushBackgroundContext();
+   }
+ 
++  ui.Picture? recordedFilterSource;
++  final reuseRecordedSource =
++      hasFilter &&
++      !hasEnableBackground &&
++      painter.convolvedImagesByFilterKey.isEmpty &&
++      _canReuseRecordedGroupSource(filterPasses);
++  if (reuseRecordedSource) {
++    final recorder = ui.PictureRecorder();
++    _paintNodeChildren(
++      painter,
++      ui.Canvas(recorder),
++      node,
++      useStack,
++      foreignObjectParent: foreignObjectParent,
++      useContext: useContext,
++    );
++    recordedFilterSource = recorder.endRecording();
++  }
++
+   void paintGroupFilterSource({
+     ui.ImageFilter? imageFilter,
+     ui.ColorFilter? colorFilter,
+@@ -575,6 +754,39 @@ bool _paintGroupWithOpacity(
+       canvas.saveLayer(null, passPaint);
+     }
+     try {
++      if (recordedFilterSource != null) {
++        canvas.drawPicture(recordedFilterSource);
++      } else {
++        _paintNodeChildren(
++          painter,
++          canvas,
++          node,
++          useStack,
++          foreignObjectParent: foreignObjectParent,
++          useContext: useContext,
++        );
++      }
++    } finally {
++      if (hasPaintEffects) {
++        canvas.restore();
++      }
++    }
++  }
++
++  try {
++    if (hasFilter) {
++      _executeFilterPassesImpl(
++        painter,
++        canvas,
++        filterPasses,
++        _FilterRenderTarget(
++          targetNode: node,
++          bounds: targetNodeBounds,
++          filterRegionClip: filterRegionClip,
++          paintSource: paintGroupFilterSource,
++        ),
++      );
++    } else {
+       _paintNodeChildren(
+         painter,
+         canvas,
+@@ -583,34 +795,9 @@ bool _paintGroupWithOpacity(
+         foreignObjectParent: foreignObjectParent,
+         useContext: useContext,
+       );
+-    } finally {
+-      if (hasPaintEffects) {
+-        canvas.restore();
+-      }
+     }
+-  }
+-
+-  if (hasFilter) {
+-    _executeFilterPassesImpl(
+-      painter,
+-      canvas,
+-      filterPasses,
+-      _FilterRenderTarget(
+-        targetNode: node,
+-        bounds: targetNodeBounds,
+-        filterRegionClip: filterRegionClip,
+-        paintSource: paintGroupFilterSource,
+-      ),
+-    );
+-  } else {
+-    _paintNodeChildren(
+-      painter,
+-      canvas,
+-      node,
+-      useStack,
+-      foreignObjectParent: foreignObjectParent,
+-      useContext: useContext,
+-    );
++  } finally {
++    recordedFilterSource?.dispose();
+   }
+ 
+   // Pop background context if it was pushed.
+@@ -618,7 +805,34 @@ bool _paintGroupWithOpacity(
+     painter.document.filters!.popBackgroundContext();
+   }
+ 
+-  canvas.restore();
++  if (needsOuterGroupLayer) {
++    canvas.restore();
++  }
++  return true;
++}
++
++bool _canReuseRecordedGroupSource(List<SvgFilterPaintPass> passes) {
++  if (passes.length < 2) return false;
++  for (final pass in passes) {
++    if (pass.runtimeType != SvgFilterPaintPass) return false;
++    if (!pass.paintFill ||
++        !pass.paintStroke ||
++        pass.fillColorOverride != null ||
++        pass.strokeColorOverride != null) {
++      return false;
++    }
++  }
++  return true;
++}
++
++bool _canCompositeFilterPassesDirectly(List<SvgFilterPaintPass> passes) {
++  if (passes.isEmpty) return false;
++  for (final pass in passes) {
++    if (pass is SvgInnerShadowPaintPass) return false;
++    if (pass.blendMode != null && pass.blendMode != ui.BlendMode.srcOver) {
++      return false;
++    }
++  }
+   return true;
+ }
+ 
+@@ -753,6 +967,14 @@ List<SvgFilterPaintPass> _resolveFilterPassesImpl(
+     return const <SvgFilterPaintPass>[];
+   }
+ 
++  return _resolveRegisteredSvgFilterPasses(painter, node, filterId);
++}
++
++List<SvgFilterPaintPass> _resolveRegisteredSvgFilterPasses(
++  AnimatedSvgPainter painter,
++  SvgNode node,
++  String filterId,
++) {
+   // Sync animated attribute values from DOM nodes to filter objects
+   // before resolving paint passes. This ensures that SMIL animations
+   // targeting filter primitive attributes (stdDeviation, dx, dy, etc.)
+diff --git a/lib/src/animation/animated_svg_painter_use_context.dart b/lib/src/animation/animated_svg_painter_use_context.dart
+index a893ec8..e0a748d 100644
+--- a/lib/src/animation/animated_svg_painter_use_context.dart
++++ b/lib/src/animation/animated_svg_painter_use_context.dart
+@@ -71,6 +71,14 @@ class _UseInheritanceContext {
+   /// Used for ID namespace scoping when multiple uses reference same content.
+   final String instanceId;
+ 
++  CssCascadeResolver? _cachedResolver;
++
++  CssCascadeResolver? get _resolver {
++    final rules = cssRules;
++    if (rules == null || rules.isEmpty) return null;
++    return _cachedResolver ??= CssCascadeResolver(cssRules: rules);
++  }
++
+   /// Gets the depth of nested use contexts.
+   int get depth => parentContext == null ? 1 : 1 + parentContext!.depth;
+ 
+@@ -340,11 +348,11 @@ class _UseInheritanceContext {
+ 
+   /// Resolves a CSS property from document style rules for a given node.
+   String? resolveCssRuleValue(SvgNode node, String property) {
+-    if (cssRules == null || cssRules!.isEmpty) {
++    final resolver = _resolver;
++    if (resolver == null) {
+       return null;
+     }
+     final normalizedProperty = property.trim().toLowerCase();
+-    final resolver = CssCascadeResolver(cssRules: cssRules!);
+     return resolver.resolveFromStyleRulesOnly(node, normalizedProperty);
+   }
+ 
+@@ -363,8 +371,8 @@ class _UseInheritanceContext {
+       }
+     }
+     String? cssRuleValue;
+-    if (cssRules != null && cssRules!.isNotEmpty) {
+-      final resolver = CssCascadeResolver(cssRules: cssRules!);
++    final resolver = _resolver;
++    if (resolver != null) {
+       cssRuleValue = resolver.resolveFromStyleRulesOnly(
+         node,
+         normalizedProperty,
+@@ -408,8 +416,8 @@ class _UseInheritanceContext {
+       }
+     }
+     String? cssRuleValue;
+-    if (cssRules != null && cssRules!.isNotEmpty) {
+-      final resolver = CssCascadeResolver(cssRules: cssRules!);
++    final resolver = _resolver;
++    if (resolver != null) {
+       cssRuleValue = resolver.resolveFromStyleRulesOnly(
+         node,
+         normalizedProperty,
+diff --git a/lib/src/animation/animated_svg_painter_values.dart b/lib/src/animation/animated_svg_painter_values.dart
+index 46672e1..f9f3bf2 100644
+--- a/lib/src/animation/animated_svg_painter_values.dart
++++ b/lib/src/animation/animated_svg_painter_values.dart
+@@ -4,15 +4,27 @@ extension AnimatedSvgPainterValuesExtension on AnimatedSvgPainter {
+   String? _resolveCssRuleValue(SvgNode node, String property) {
+     final normalizedProperty = property.trim().toLowerCase();
+ 
+-    if (_currentUseContext != null) {
+-      return _currentUseContext!.resolveCssRuleValue(node, normalizedProperty);
++    final resolver = _currentDocumentCssResolver;
++    if (resolver != null) {
++      final ext = renderExtension;
++      if (ext != null) {
++        final resolved = ext.resolveCssRule(
++          document,
++          node,
++          normalizedProperty,
++          resolver,
++        );
++        if (resolved.handled) {
++          return resolved.value;
++        }
++      }
++      return resolver.resolveFromStyleRulesOnly(node, normalizedProperty);
+     }
+ 
+-    final resolver = _currentDocumentCssResolver;
+-    if (resolver == null) {
+-      return null;
++    if (_currentUseContext != null) {
++      return _currentUseContext!.resolveCssRuleValue(node, normalizedProperty);
+     }
+-    return resolver.resolveFromStyleRulesOnly(node, normalizedProperty);
++    return null;
+   }
+ 
+   /// Parses a space/comma-separated list of numbers from an attribute.
+@@ -114,6 +126,10 @@ extension AnimatedSvgPainterValuesExtension on AnimatedSvgPainter {
+ 
+   Object? _getInheritedAttributeValue(SvgNode node, String attributeName) {
+     final normalizedName = attributeName.trim().toLowerCase();
++    final ext = renderExtension;
++    if (ext != null && !ext.documentHasProperty(document, normalizedName)) {
++      return null;
++    }
+     SvgNode? current = node;
+     bool explicitInheritRequested = false;
+ 
+@@ -229,6 +245,10 @@ extension AnimatedSvgPainterValuesExtension on AnimatedSvgPainter {
+     String attributeName,
+   ) {
+     final normalizedName = attributeName.trim().toLowerCase();
++    final ext = renderExtension;
++    if (ext != null && !ext.documentHasProperty(document, normalizedName)) {
++      return null;
++    }
+     bool explicitInheritRequested = false;
+ 
+     final nodeStyleValue = _extractStyleValue(node, normalizedName);
+diff --git a/lib/src/animation/css_cascade_resolution.dart b/lib/src/animation/css_cascade_resolution.dart
+index 7add983..819316a 100644
+--- a/lib/src/animation/css_cascade_resolution.dart
++++ b/lib/src/animation/css_cascade_resolution.dart
+@@ -44,6 +44,51 @@ mixin _ResolutionMixin on _SelectorMatchingMixin {
+     return winner?.value;
+   }
+ 
++  /// Resolves all stylesheet properties (`<style>` rules only) for [node] in a
++  /// single pass, applying specificity, `!important`, and source order.
++  Map<String, String> resolveAllStyleRulesOnly(SvgNode node) {
++    final matchingRules = _getMatchingRules(node);
++    if (matchingRules.isEmpty) {
++      return const <String, String>{};
++    }
++    final winners = <String, CssResolvedValue>{};
++    var order = 0;
++    for (final matched in matchingRules) {
++      final declarations = matched.rule.declarations;
++      if (declarations.isEmpty) {
++        order++;
++        continue;
++      }
++      final currentOrder = order++;
++      for (final entry in declarations.entries) {
++        final prop = entry.key.trim().toLowerCase();
++        if (prop.isEmpty) continue;
++        final declaration = entry.value;
++        final isImportant =
++            declaration.endsWith('!important') ||
++            declaration.contains('!important');
++        final cleanValue = _stripImportant(declaration);
++        if (cleanValue.isEmpty) continue;
++        final candidate = CssResolvedValue(
++          value: cleanValue,
++          specificity: matched.specificity,
++          order: currentOrder,
++          isImportant: isImportant,
++        );
++        final existing = winners[prop];
++        winners[prop] = existing == null
++            ? candidate
++            : existing.winner(candidate);
++      }
++    }
++    if (winners.isEmpty) {
++      return const <String, String>{};
++    }
++    return <String, String>{
++      for (final entry in winners.entries) entry.key: entry.value.value,
++    };
++  }
++
+   /// Resolves a CSS property value for a node with full cascade support.
+   ///
+   /// Resolution order (highest to lowest priority):
+diff --git a/lib/src/animation/css_cascade_selector_matching.dart b/lib/src/animation/css_cascade_selector_matching.dart
+index aeafa92..8a957e4 100644
+--- a/lib/src/animation/css_cascade_selector_matching.dart
++++ b/lib/src/animation/css_cascade_selector_matching.dart
+@@ -24,9 +24,11 @@ mixin _SelectorMatchingMixin {
+     final className = node.getAttributeValue('class')?.toString();
+     final tagName = node.tagName;
+ 
+-    // Include pseudo-class state in cache key
++    // Include node identity and pseudo-class state in cache key so descendant
++    // combinators and structural pseudo-classes never bleed across sibling nodes.
+     final pseudoKey = _buildPseudoStateKey(id);
+-    final cacheKey = '$tagName|${id ?? ''}|${className ?? ''}|$pseudoKey';
++    final cacheKey =
++        '${identityHashCode(node)}|$tagName|${id ?? ''}|${className ?? ''}|$pseudoKey';
+ 
+     if (_ruleCache.containsKey(cacheKey)) {
+       return _ruleCache[cacheKey]!;
+diff --git a/lib/src/animation/svg_dom.dart b/lib/src/animation/svg_dom.dart
+index 07ebefe..0b9c7d9 100644
+--- a/lib/src/animation/svg_dom.dart
++++ b/lib/src/animation/svg_dom.dart
+@@ -186,10 +186,25 @@ class SvgNode {
+   /// (used only when hasAnimations == false)
+   ui.Picture? cachedPicture;
+ 
++  /// Lazily built ID lookup index on root nodes (`parent == null`) for O(1)
++  /// `findById` / `getElementById` across `<use>`, gradients, filters, clips.
++  Map<String, SvgNode>? _rootIdIndex;
++  int _indexedRootChildCount = -1;
++
++  void _invalidateRootIdIndex() {
++    var root = this;
++    while (root.parent != null) {
++      root = root.parent!;
++    }
++    root._rootIdIndex = null;
++    root._indexedRootChildCount = -1;
++  }
++
+   /// Add a child element
+   void addChild(SvgNode child) {
+     children.add(child);
+     child.parent = this;
++    _invalidateRootIdIndex();
+ 
+     // If the child has animations, mark all ancestors
+     if (child.hasAnimations) {
+@@ -255,6 +270,27 @@ class SvgNode {
+ 
+   /// Find a node by ID within the subtree
+   SvgNode? findById(String searchId) {
++    if (parent == null) {
++      var index = _rootIdIndex;
++      if (index == null || _indexedRootChildCount != children.length) {
++        index = <String, SvgNode>{};
++        void collect(SvgNode n) {
++          final nodeId = n.id;
++          if (nodeId != null && nodeId.isNotEmpty) {
++            index!.putIfAbsent(nodeId, () => n);
++          }
++          for (final child in n.children) {
++            collect(child);
++          }
++        }
++
++        collect(this);
++        _rootIdIndex = index;
++        _indexedRootChildCount = children.length;
++      }
++      return index[searchId];
++    }
++
+     if (id == searchId) return this;
+ 
+     for (final child in children) {
+@@ -626,8 +662,17 @@ class SvgDocument {
+   /// Get any errors that occurred during font registration.
+   List<String> get fontRegistrationErrors => _fontRegistry.errors;
+ 
++  /// Optional external state owned by a [SvgRenderExtension].
++  Object? renderExtensionState;
++
++  /// Optional cleanup callback invoked when [dispose] is called.
++  void Function()? onDisposeRenderExtension;
++
+   /// Release resources
+   void dispose() {
++    onDisposeRenderExtension?.call();
++    onDisposeRenderExtension = null;
++    renderExtensionState = null;
+     root.dispose();
+   }
+ 
+diff --git a/lib/src/animation/svg_render_extension.dart b/lib/src/animation/svg_render_extension.dart
+new file mode 100644
+index 0000000..fdaa9a8
+--- /dev/null
++++ b/lib/src/animation/svg_render_extension.dart
+@@ -0,0 +1,147 @@
++import 'dart:ui' as ui;
++
++import 'css_cascade.dart';
++import 'svg_dom.dart';
++import 'svg_filters.dart';
++
++/// Optional extension point for external render caching, CSS pre-evaluation,
++/// transform memoization, and custom filter pass resolution.
++///
++/// Every method has a default no-op implementation so rendering stays
++/// identical to upstream behavior when no extension is attached.
++abstract class SvgRenderExtension {
++  const SvgRenderExtension();
++
++  /// Called at the start of [AnimatedSvgPainter.paint] with the current root
++  /// viewport [size].
++  void onBeforePaint(
++    SvgDocument document,
++    ui.Size size, {
++    required bool hasAnimations,
++    double? animationTime,
++    int? frameRevision,
++  }) {}
++
++  /// Whether a `visibility: hidden/collapse` subtree rooted at [node] can be
++  /// pruned without traversing descendants (i.e. no descendant can resolve to
++  /// `visibility: visible`).
++  bool canPruneHiddenSubtree(SvgDocument document, SvgNode node) => false;
++
++  /// Fast-path visibility/opacity check invoked before any CSS cascade lookup
++  /// for non-`<use>` nodes. Return `true` only when [node] and its entire
++  /// rendered subtree are guaranteed to produce zero visible output.
++  bool isFastPrunableHidden(SvgDocument document, SvgNode node) => false;
++
++  /// Returns `false` only when [property] (lowercased) is guaranteed absent
++  /// from every attribute, inline style, stylesheet rule, and animation in
++  /// [document]. Defaults to `true` when unknown.
++  bool documentHasProperty(SvgDocument document, String property) => true;
++
++  /// Whether definition and shader caches (gradients, patterns, markers, and
++  /// self-keyed text paragraphs) can be preserved across animated frames.
++  bool shouldPreserveDefinitionCaches(SvgDocument document) => false;
++
++  /// Attempts to paint [node] from an external cache (e.g. a static subtree
++  /// `ui.Picture`). Return `true` when handled.
++  bool paintNode(
++    SvgDocument document,
++    ui.Canvas canvas,
++    SvgNode node, {
++    required ui.Size viewportSize,
++    required bool inUseContext,
++    required bool hasDebugHighlight,
++    required void Function(ui.Canvas targetCanvas) defaultPaint,
++  }) => false;
++
++  /// Attempts to paint [node]'s children from an external cache (e.g. an
++  /// animated container with static children). Return `true` when handled.
++  bool paintNodeChildren(
++    SvgDocument document,
++    ui.Canvas canvas,
++    SvgNode node, {
++    required ui.Size viewportSize,
++    required bool inUseContext,
++    required bool hasDebugHighlight,
++    required void Function(ui.Canvas targetCanvas) defaultPaintChildren,
++  }) => false;
++
++  /// Optional hook for batching contiguous static sibling runs inside a mixed
++  /// container. Return `true` when handled.
++  bool paintSiblingChildren(
++    SvgDocument document,
++    ui.Canvas canvas,
++    SvgNode parent,
++    List<SvgNode> children, {
++    required ui.Size viewportSize,
++    required bool inUseContext,
++    required bool hasDebugHighlight,
++    required void Function(ui.Canvas targetCanvas, SvgNode child) paintChild,
++  }) => false;
++
++  /// Resolves or caches a parsed `ui.Path` and bounds for a `<path>` element.
++  ({ui.Path path, ui.Rect bounds})? resolvePath(
++    SvgDocument document,
++    SvgNode node,
++    String pathData, {
++    required bool evenOdd,
++    required ui.Path? Function(String normalizedPathData) buildPath,
++  }) => null;
++
++  /// Resolves or caches a parsed `ui.Path` and bounds for `<polygon>` or
++  /// `<polyline>` elements.
++  ({ui.Path path, ui.Rect bounds})? resolvePolygonPath(
++    SvgDocument document,
++    SvgNode node,
++    String pointsRaw, {
++    required bool closePath,
++    required bool evenOdd,
++    required ui.Path? Function() buildPath,
++  }) => null;
++
++  /// Resolves a property from [node]'s inline `style` attribute with caching.
++  ({bool handled, String? value}) resolveInlineStyle(
++    SvgDocument document,
++    SvgNode node,
++    String styleAttr,
++    String property,
++  ) => const (handled: false, value: null);
++
++  /// Resolves a property from stylesheet rules (`<style>`) with caching.
++  ({bool handled, String? value}) resolveCssRule(
++    SvgDocument document,
++    SvgNode node,
++    String property,
++    CssCascadeResolver resolver,
++  ) => const (handled: false, value: null);
++
++  /// Attempts to apply a cached 2D transform (including `transform-origin`).
++  /// Return `true` when handled.
++  bool tryApply2DTransform(
++    SvgDocument document,
++    ui.Canvas canvas,
++    SvgNode node,
++    String transformStr, {
++    required String? originRaw,
++    required String? transformBoxRaw,
++    required bool inUseContext,
++    required ui.Offset? Function() resolveOrigin,
++  }) => false;
++
++  /// Optional override for resolving filter paint passes and SVG filter region
++  /// clip behavior (e.g. CSS filter functions or empty/unresolved `<filter>`
++  /// fallback).
++  ({
++    List<SvgFilterPaintPass> passes,
++    bool hasRegisteredSvgFilter,
++  })? resolveFilter(
++    SvgDocument document,
++    SvgNode node,
++    String rawFilter, {
++    required String? singleUrlFilterId,
++    required ui.Color? Function(String colorStr) parseColor,
++    required ui.Color Function() resolveFallbackColor,
++    required String? Function(Object? value) extractPaintServerId,
++    required List<SvgFilterPaintPass> Function(String filterId)
++    resolveRegisteredSvgFilter,
++  }) => null;
++}
+diff --git a/pubspec.yaml b/pubspec.yaml
+index bd2f4d7..4ddea46 100644
+--- a/pubspec.yaml
++++ b/pubspec.yaml
+@@ -30,8 +30,6 @@ dev_dependencies:
+   flutter_test:
+     sdk: flutter
+   flutter_lints: ^5.0.0
+-  flutter_svg_example:
+-    path: example
+   # Test config only: lets us swap the Brotli dylib path on macOS
+   # ARM64 where es_compression ships an x86_64-only binary.
+   es_compression: ^2.0.0

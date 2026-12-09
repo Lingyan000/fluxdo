@@ -59,6 +59,8 @@ dart tool/cli.dart dev macos
 
 升级 Flutter 时，在新版本上重做补丁并更新补丁首行的 `base-commit`。准备脚本会检查这个提交，发现版本不符或补丁冲突时会报告错误。用 `dart tool/sync_ide_sdk.dart --check` 校验后，运行分页、话题进度条与全屏返回测试。[分页补丁](../tool/flutter_patches/horizontal_drag.patch)
 
+需要给少量第三方 pub 包补充最小修复或扩展钩子时，仓库维护标准补丁文件在 `tool/package_patches/*.patch`，而不是整包复制进仓库。`mise init`、`mise r sync`、`mise dev`、`mise build`、`mise test` 会在 `pub get` 前自动运行 `dart tool/package_patch.dart`，从本地 `PUB_CACHE` 拷贝对应版本的原包到 `.tooling/patched_packages/<包名>`（已被 `.gitignore` 忽略，不修改全局 `PUB_CACHE`）并应用补丁；若直接运行 `flutter pub get` 报路径不存在，先执行一次 `mise r patches` 或 `dart tool/package_patch.dart` 即可。完整原理、新增补丁与升级上游版本步骤见 [第三方包补丁说明](../tool/package_patches/README.md)。
+
 应用、公共 UI 包与 `fluxdo_render` 使用独立的 `material_ui` / `cupertino_ui`。
 主窗口和小程序启动窗口通过官方兼容桥为尚未迁移的第三方组件提供旧主题和本地化。
 独立的 `devtools_extension` 仍跟随 `devtools_extensions` 宿主使用旧 Material，
@@ -78,8 +80,9 @@ Apple 继续使用 CocoaPods；未启用 HCPP。
 
 - `mise init`：首次克隆或新建 git worktree 一键初始化（子模块 + SDK 链接 + bootstrap + sync）
 - `mise bootstrap`：初始化 workspace 依赖和包链接（`melos bootstrap`）
-- `mise r sync`：显式同步依赖、增量 l10n 生成物、代理证书资源与 IDE SDK 链接
+- `mise r sync`：显式同步第三方包补丁、依赖、增量 l10n 生成物、代理证书资源与 IDE SDK 链接
 - `mise sdk:link` 同步分页补丁，并把当前激活的 Flutter SDK 链接到 `.tooling/flutter_sdk`
+- `mise r patches` / `mise r patches:check`：准备或校验 `tool/package_patches/*.patch` 对应的本地补丁包
 - `mise l10n`：生成国际化代码（带增量指纹缓存；加 `-- --force` 强制重跑）
 - `mise l10n:check`：严格检查国际化生成物是否最新
 - `mise splash-motion` / `mise splash-motion:check`：生成或校验启动 logo 描线动画
