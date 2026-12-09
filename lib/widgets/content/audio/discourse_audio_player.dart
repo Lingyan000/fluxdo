@@ -1,11 +1,13 @@
 import 'dart:async';
 
 import 'package:common_ui/common_ui.dart';
+import 'package:dio/dio.dart' show CancelToken;
 import 'package:just_audio/just_audio.dart';
 import 'package:m3e_ui/m3e_ui.dart';
 import 'package:material_ui/material_ui.dart';
 
 import '../../../l10n/s.dart';
+import '../../../services/media_compat_service.dart';
 import '../../../theme/theme_style.dart';
 import '../../media_player/controls/playback_speed_menu.dart';
 import 'audio_progress_bar.dart';
@@ -46,6 +48,9 @@ class DiscourseAudioPlayer extends StatefulWidget {
 
 class _DiscourseAudioPlayerState extends State<DiscourseAudioPlayer> {
   final AudioPlayer _player = AudioPlayer();
+  MediaCompatFallback? _fallback;
+  CancelToken? _fallbackCancel;
+  int _loadGeneration = 0;
   bool _ready = false;
   Object? _error;
 
@@ -59,15 +64,84 @@ class _DiscourseAudioPlayerState extends State<DiscourseAudioPlayer> {
     unawaited(_init());
   }
 
+  void _releaseFallback() {
+    _fallbackCancel?.cancel('audio-player-reload');
+    _fallbackCancel = null;
+    final fallback = _fallback;
+    _fallback = null;
+    if (fallback != null) {
+      unawaited(fallback.dispose());
+    }
+  }
+
+  Future<void> _loadUri(Uri uri) {
+    if (uri.isScheme('file')) {
+      return _player.setFilePath(uri.toFilePath());
+    }
+    return _player.setUrl(uri.toString());
+  }
+
   Future<void> _init() async {
+    final generation = ++_loadGeneration;
+    _releaseFallback();
+
+    final compat = MediaCompatService.instance;
+    final cachedUri = compat.cachedFallbackFileUri(widget.url);
     try {
-      await _player.setUrl(widget.url);
-      if (mounted) setState(() => _ready = true);
+      if (cachedUri != null) {
+        await _loadUri(cachedUri);
+      } else {
+        final parsed = Uri.tryParse(widget.url);
+        if (parsed != null && parsed.isScheme('file')) {
+          await _player.setFilePath(parsed.toFilePath());
+        } else {
+          await _player.setUrl(widget.url);
+        }
+      }
+      if (mounted && generation == _loadGeneration) {
+        setState(() => _ready = true);
+      }
     } catch (e) {
+      if (!mounted || generation != _loadGeneration) return;
+      // AVFoundation 平台直连失败时，按需探测服务端是否不支持 HTTP Byte-Range；
+      // 确认为 200 OK 音频流时切到本机回环流式 Range 代理重试一次。
+      if (cachedUri == null && compat.canFallbackNoRange(widget.url)) {
+        final cancel = _fallbackCancel = CancelToken();
+        final fallback = await compat.resolveNoRangeFallback(
+          widget.url,
+          cancelToken: cancel,
+        );
+        if (!mounted || generation != _loadGeneration) {
+          unawaited(fallback?.dispose());
+          return;
+        }
+        if (fallback != null) {
+          _fallback = fallback;
+          try {
+            await _loadUri(fallback.uri);
+            if (mounted && generation == _loadGeneration) {
+              setState(() => _ready = true);
+            }
+            return;
+          } catch (fallbackError) {
+            _releaseFallback();
+            debugPrint(
+              '[Audio] 无 Range 回退加载仍失败 url=${widget.url} '
+              'fallback=${fallback.uri} error=$fallbackError',
+            );
+            if (mounted && generation == _loadGeneration) {
+              setState(() => _error = fallbackError);
+            }
+            return;
+          }
+        }
+      }
       // 平台差异排查的关键线索:AVFoundation 对容器/扩展名远比
       // ExoPlayer 挑剔,失败原因只在这里可见(对齐 DiscourseVideoPlayer)
       debugPrint('[Audio] 加载失败 url=${widget.url} error=$e');
-      if (mounted) setState(() => _error = e);
+      if (mounted && generation == _loadGeneration) {
+        setState(() => _error = e);
+      }
     }
   }
 
@@ -83,6 +157,8 @@ class _DiscourseAudioPlayerState extends State<DiscourseAudioPlayer> {
 
   @override
   void dispose() {
+    ++_loadGeneration;
+    _releaseFallback();
     _player.dispose();
     super.dispose();
   }

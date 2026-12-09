@@ -1,11 +1,13 @@
 import 'dart:async';
 
+import 'package:dio/dio.dart' show CancelToken;
 import 'package:flutter/foundation.dart' show ValueListenable;
 import 'package:material_ui/material_ui.dart';
 import 'package:video_player/video_player.dart';
 
 import '../../../services/dynamic_content_suspension_service.dart';
 import '../../../services/media/playback_position_store.dart';
+import '../../../services/media_compat_service.dart';
 import '../../../services/navigation/app_route_observer.dart';
 import '../controls/media_controls_overlay.dart';
 import 'fullscreen_video_page.dart';
@@ -68,6 +70,7 @@ class DiscourseVideoPlayer extends StatefulWidget {
 class _DiscourseVideoPlayerState extends State<DiscourseVideoPlayer>
     with RouteAware {
   VideoPlayerSession? _session;
+  CancelToken? _fallbackCancel;
   Object? _error;
 
   /// 展示用宽高比:构建期 = 记忆值 ?? widget.aspectRatio;autoResize
@@ -152,22 +155,64 @@ class _DiscourseVideoPlayerState extends State<DiscourseVideoPlayer>
       _scrollIdleListener = null;
       _scrollIdleNotifier = null;
     }
-    _session?.controller.removeListener(_onSessionTick);
-    _session?.fullscreenNotifier.removeListener(_onFullscreenChanged);
-    _session?.release();
-    _session = null;
+    _fallbackCancel?.cancel('video-player-disposed');
+    _fallbackCancel = null;
+    _detachSession();
     super.dispose();
   }
 
-  Future<void> _initSession() async {
+  VideoPlayerSession _attachSession({
+    Uri? playableUri,
+    Future<void> Function()? onRelease,
+  }) {
     final session = VideoSessionRegistry.obtain(
       widget.url,
+      playableUri: playableUri,
       mimeType: widget.mimeType,
+      onRelease: onRelease,
     );
     session.retain();
     _session = session;
     session.controller.addListener(_onSessionTick);
     session.fullscreenNotifier.addListener(_onFullscreenChanged);
+    return session;
+  }
+
+  void _detachSession() {
+    final session = _session;
+    if (session == null) return;
+    _session = null;
+    session.controller.removeListener(_onSessionTick);
+    session.fullscreenNotifier.removeListener(_onFullscreenChanged);
+    session.release();
+  }
+
+  Future<void> _prepareController(VideoPlayerSession session) async {
+    await session.controller
+        .initialize()
+        .timeout(const Duration(seconds: 15));
+    if (!mounted || !identical(_session, session)) return;
+    await session.controller.setLooping(widget.loop);
+    if (!mounted || !identical(_session, session)) return;
+    // 位置记忆:初始化完成即静默 seek,封面帧直接停在续播点;
+    // 「已从 xx:xx 继续播放」提示留给用户首次点播放时(控制层)
+    final resumed =
+        await PlaybackPositionStore.instance.restore(widget.url);
+    if (!mounted || !identical(_session, session)) return;
+    if (resumed != null) {
+      session.resumedPosition = resumed;
+      await session.controller.seekTo(resumed);
+    }
+    if (!mounted || !identical(_session, session)) return;
+    if (widget.autoplay) {
+      unawaited(session.controller.play());
+    }
+  }
+
+  Future<void> _initSession() async {
+    final compat = MediaCompatService.instance;
+    final cachedUri = compat.cachedFallbackFileUri(widget.url);
+    final session = _attachSession(playableUri: cachedUri);
 
     if (session.isInitialized) {
       // 命中现存 session(滚出滚回/全屏期间重建):直接可用
@@ -177,22 +222,49 @@ class _DiscourseVideoPlayerState extends State<DiscourseVideoPlayer>
     }
 
     try {
-      await session.controller
-          .initialize()
-          .timeout(const Duration(seconds: 15));
-      await session.controller.setLooping(widget.loop);
-      // 位置记忆:初始化完成即静默 seek,封面帧直接停在续播点;
-      // 「已从 xx:xx 继续播放」提示留给用户首次点播放时(控制层)
-      final resumed =
-          await PlaybackPositionStore.instance.restore(widget.url);
-      if (resumed != null) {
-        session.resumedPosition = resumed;
-        await session.controller.seekTo(resumed);
-      }
-      if (widget.autoplay) {
-        unawaited(session.controller.play());
-      }
+      await _prepareController(session);
     } catch (error) {
+      if (!mounted) return;
+      // AVFoundation 平台直连失败时，按需探测服务端是否不支持 HTTP Byte-Range；
+      // 确认为 200 OK 媒体流时切到本机回环流式 Range 代理重试一次。
+      if (cachedUri == null && compat.canFallbackNoRange(widget.url)) {
+        VideoSessionRegistry.evict(session);
+        _detachSession();
+        final cancel = _fallbackCancel = CancelToken();
+        final fallback = await compat.resolveNoRangeFallback(
+          widget.url,
+          cancelToken: cancel,
+        );
+        if (!mounted) {
+          unawaited(fallback?.dispose());
+          return;
+        }
+        if (fallback != null) {
+          final retrySession = _attachSession(
+            playableUri: fallback.uri,
+            onRelease: fallback.dispose,
+          );
+          try {
+            if (!retrySession.isInitialized) {
+              await _prepareController(retrySession);
+            }
+            if (!mounted) return;
+            setState(() {});
+            _maybeApplyRealAspectRatio();
+            return;
+          } catch (fallbackError) {
+            VideoSessionRegistry.evict(retrySession);
+            _detachSession();
+            debugPrint(
+              '[Video] 无 Range 回退初始化仍失败 url=${widget.url} '
+              'fallback=${fallback.uri} error=$fallbackError',
+            );
+            if (mounted) setState(() => _error = fallbackError);
+            return;
+          }
+        }
+      }
+
       // 平台差异排查的关键线索:AVFoundation(iOS/macOS)对签名 URL、
       // Content-Type、容器细节远比 ExoPlayer/mpv 挑剔,失败原因只在这里可见
       debugPrint(

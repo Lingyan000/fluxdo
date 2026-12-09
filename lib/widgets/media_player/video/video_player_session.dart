@@ -1,4 +1,5 @@
 import 'dart:async';
+import 'dart:io';
 
 import 'package:flutter/foundation.dart';
 import 'package:video_player/video_player.dart';
@@ -18,12 +19,17 @@ import '../../../services/media/playback_position_store.dart';
 /// (全屏页持有),控制器安然无恙;宿主滚回来重建时 obtain() 命中现存
 /// session 直接复用(顺带获得重进秒开)。
 class VideoPlayerSession {
-  VideoPlayerSession._({required this.url, required this.controller});
+  VideoPlayerSession._(
+    this._onRelease, {
+    required this.url,
+    required this.controller,
+  });
 
   /// 已解析好的真实播放 URL(session 身份键)。
   final String url;
 
   final VideoPlayerController controller;
+  final Future<void> Function()? _onRelease;
 
   int _refCount = 0;
   bool _disposed = false;
@@ -109,7 +115,12 @@ class VideoPlayerSession {
     controller.removeListener(_onControllerTick);
     fullscreenNotifier.dispose();
     unawaited(controller.dispose());
-    VideoSessionRegistry._sessions.remove(url);
+    if (_onRelease != null) {
+      unawaited(_onRelease());
+    }
+    if (identical(VideoSessionRegistry._sessions[url], this)) {
+      VideoSessionRegistry._sessions.remove(url);
+    }
   }
 }
 
@@ -128,18 +139,49 @@ class VideoSessionRegistry {
   static final Map<String, double> knownAspectRatios = {};
 
   /// 取得(或创建)[url] 的 session。调用方必须配对 retain()/release()。
-  static VideoPlayerSession obtain(String url, {String? mimeType}) {
+  ///
+  /// [playableUri] 允许在保持 [url] 作为业务身份键（续播记忆/宽高比/复用）的
+  /// 同时，让底层控制器消费本地缓存文件或本机回环 Range 代理；[onRelease]
+  /// 会在引用计数归零时释放附带资源（若命中现存 session 则立即释放传入回调）。
+  static VideoPlayerSession obtain(
+    String url, {
+    Uri? playableUri,
+    String? mimeType,
+    Future<void> Function()? onRelease,
+  }) {
     final existing = _sessions[url];
-    if (existing != null) return existing;
-    final controller = VideoPlayerController.networkUrl(
-      Uri.parse(url),
-      formatHint: videoFormatHintFromMime(mimeType),
-      viewType: videoViewTypeForPlatform(defaultTargetPlatform),
+    if (existing != null) {
+      if (onRelease != null) unawaited(onRelease());
+      return existing;
+    }
+    final targetUri = playableUri ?? Uri.parse(url);
+    final viewType = videoViewTypeForPlatform(defaultTargetPlatform);
+    final controller = targetUri.isScheme('file')
+        ? VideoPlayerController.file(
+            File.fromUri(targetUri),
+            viewType: viewType,
+          )
+        : VideoPlayerController.networkUrl(
+            targetUri,
+            formatHint: videoFormatHintFromMime(mimeType),
+            viewType: viewType,
+          );
+    final session = VideoPlayerSession._(
+      onRelease,
+      url: url,
+      controller: controller,
     );
-    final session = VideoPlayerSession._(url: url, controller: controller);
     session._start();
     _sessions[url] = session;
     return session;
+  }
+
+  /// 将初始化失败的 session 移出复用表，避免后续重建拿到损坏的控制器。
+  /// 控制器与附带资源仍等已有租户全部 release 后再释放。
+  static void evict(VideoPlayerSession session) {
+    if (identical(_sessions[session.url], session)) {
+      _sessions.remove(session.url);
+    }
   }
 }
 
