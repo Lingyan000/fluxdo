@@ -412,6 +412,9 @@ class _TopicDetailPageState extends ConsumerState<TopicDetailPage>
   /// 初始定位期间被抑制的 eyeline 上报楼层（定位完成后回放）
   int? _suppressedEyelinePostNumber;
 
+  /// 是否已向 topicChannelProvider 同步过首屏位点（缓存命中兜底用）
+  bool _topicChannelSynced = false;
+
   bool get _usesEmbeddedMobileWorkspaceChrome {
     return widget.embeddedMode &&
         PlatformUtils.isMobile &&
@@ -3090,6 +3093,22 @@ class _TopicDetailPageState extends ConsumerState<TopicDetailPage>
     );
     final notifier = ref.read(topicDetailProvider(params).notifier);
 
+    if (hasDetail && !_topicChannelSynced) {
+      _topicChannelSynced = true;
+      final cachedLastId = ref
+          .read(topicDetailProvider(params))
+          .value
+          ?.messageBusLastId;
+      WidgetsBinding.instance.addPostFrameCallback((_) {
+        if (!mounted) return;
+        try {
+          ref
+              .read(topicChannelProvider(widget.topicId).notifier)
+              .subscribeTopicChannel(messageBusLastId: cachedLastId);
+        } catch (_) {}
+      });
+    }
+
     // 会话已读集合变化(timings 上报成功后 markAsRead)只需推给 controller
     // 供 screenTrack 计算 readOnscreen,不触发 rebuild —— 与
     // _buildPostListContent 里的 ref.read 配对(那里承担 detail 变化时的重算)。
@@ -3139,7 +3158,6 @@ class _TopicDetailPageState extends ConsumerState<TopicDetailPage>
               .read(topicChannelProvider(widget.topicId).notifier)
               .clearReloadRequest();
           _handleReloadTopic(notifier, next.refreshStreamRequested);
-          return;
         }
 
         if (next.removedFromPrivateMessage &&
@@ -3172,7 +3190,6 @@ class _TopicDetailPageState extends ConsumerState<TopicDetailPage>
               .read(topicChannelProvider(widget.topicId).notifier)
               .clearNotificationLevelChange();
           notifier.updateNotificationLevelLocally(level);
-          return;
         }
 
         // 3. stats 更新
@@ -3246,6 +3263,10 @@ class _TopicDetailPageState extends ConsumerState<TopicDetailPage>
           ref
               .read(topicSessionProvider(widget.topicId).notifier)
               .setTopicTitle(detail.title);
+          _topicChannelSynced = true;
+          ref
+              .read(topicChannelProvider(widget.topicId).notifier)
+              .subscribeTopicChannel(messageBusLastId: detail.messageBusLastId);
         } catch (_) {}
       }
       // 默认树形在首屏即进入骨架，详情到达后只做适用性判断，避免先画平铺。

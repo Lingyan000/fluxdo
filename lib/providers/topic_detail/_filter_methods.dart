@@ -126,6 +126,9 @@ extension FilterMethods on TopicDetailNotifier {
     });
     if (!ref.mounted) return;
     state = result;
+    if (result.hasValue && !_isFilteredMode) {
+      _drainDeferredCreatedPosts();
+    }
   }
 
   /// 使用当前 filter 重新加载数据
@@ -151,6 +154,9 @@ extension FilterMethods on TopicDetailNotifier {
     });
     if (!ref.mounted) return;
     state = result;
+    if (result.hasValue && !_isFilteredMode) {
+      _drainDeferredCreatedPosts();
+    }
   }
 
   /// 过滤模式下根据 stream ID 加载更多帖子
@@ -200,26 +206,32 @@ extension FilterMethods on TopicDetailNotifier {
         );
         if (!_isCurrentWindow(revision)) return currentDetail;
 
-        final existingIds = currentPosts.map((p) => p.id).toSet();
+        final latestDetail = state.value ?? currentDetail;
+        final latestPosts = latestDetail.postStream.posts;
+        final latestStream = latestDetail.postStream.stream;
+
+        final existingIds = latestPosts.map((p) => p.id).toSet();
         final newPosts = newPostStream.posts
             .where((p) => !existingIds.contains(p.id))
             .toList();
-        final mergedPosts = [...currentPosts, ...newPosts];
+        final mergedPosts = [...latestPosts, ...newPosts];
         final streamPosition = <int, int>{
-          for (var i = 0; i < stream.length; i++) stream[i]: i,
+          for (var i = 0; i < latestStream.length; i++) latestStream[i]: i,
         };
         mergedPosts.sort(
-          (a, b) => (streamPosition[a.id] ?? stream.length).compareTo(
-            streamPosition[b.id] ?? stream.length,
+          (a, b) => (streamPosition[a.id] ?? latestStream.length).compareTo(
+            streamPosition[b.id] ?? latestStream.length,
           ),
         );
 
-        final newLastId = mergedPosts.last.id;
-        final newLastIndex = stream.indexOf(newLastId);
-        _hasMoreAfter = newLastIndex < stream.length - 1;
+        _updateBoundaryState(mergedPosts, latestStream);
 
-        return _withSuggestedCache(currentDetail.copyWith(
-          postStream: PostStream(posts: mergedPosts, stream: stream, gaps: currentDetail.postStream.gaps),
+        return _withSuggestedCache(latestDetail.copyWith(
+          postStream: PostStream(
+            posts: mergedPosts,
+            stream: latestStream,
+            gaps: latestDetail.postStream.gaps,
+          ),
           suggestedTopics: newPostStream.suggestedTopics.isNotEmpty
               ? newPostStream.suggestedTopics
               : null,
@@ -281,29 +293,31 @@ extension FilterMethods on TopicDetailNotifier {
         final newPostStream = await service.getPosts(arg.topicId, prevIds);
         if (!_isCurrentWindow(revision)) return currentDetail;
 
-        final existingIds = currentPosts.map((p) => p.id).toSet();
+        final latestDetail = state.value ?? currentDetail;
+        final latestPosts = latestDetail.postStream.posts;
+        final latestStream = latestDetail.postStream.stream;
+
+        final existingIds = latestPosts.map((p) => p.id).toSet();
         final newPosts = newPostStream.posts
             .where((p) => !existingIds.contains(p.id))
             .toList();
-        final mergedPosts = [...currentPosts, ...newPosts];
+        final mergedPosts = [...latestPosts, ...newPosts];
         final streamPosition = <int, int>{
-          for (var i = 0; i < stream.length; i++) stream[i]: i,
+          for (var i = 0; i < latestStream.length; i++) latestStream[i]: i,
         };
         mergedPosts.sort(
-          (a, b) => (streamPosition[a.id] ?? stream.length).compareTo(
-            streamPosition[b.id] ?? stream.length,
+          (a, b) => (streamPosition[a.id] ?? latestStream.length).compareTo(
+            streamPosition[b.id] ?? latestStream.length,
           ),
         );
 
-        final newFirstId = mergedPosts.first.id;
-        final newFirstIndex = stream.indexOf(newFirstId);
-        _hasMoreBefore = newFirstIndex > 0;
+        _updateBoundaryState(mergedPosts, latestStream);
 
-        return currentDetail.copyWith(
+        return latestDetail.copyWith(
           postStream: PostStream(
             posts: mergedPosts,
-            stream: stream,
-            gaps: currentDetail.postStream.gaps,
+            stream: latestStream,
+            gaps: latestDetail.postStream.gaps,
           ),
         );
       });

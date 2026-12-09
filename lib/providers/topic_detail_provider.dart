@@ -95,6 +95,8 @@ class TopicDetailNotifier extends AsyncNotifier<TopicDetail> {
   bool _filterTopLevelReplies = false;  // 只看顶层回复
   /// 待加载的新帖子 ID 队列（对齐 Discourse _newPostsInStream）
   final List<int> _pendingNewPostIds = [];
+  /// 详情处于 loading 期间收到的新帖 ID，待新 state 落地后回放
+  final List<int> _deferredCreatedPostIds = [];
   bool _isLoadingNewPosts = false;
 
   bool get hasMoreAfter => _hasMoreAfter;
@@ -370,7 +372,25 @@ class TopicDetailNotifier extends AsyncNotifier<TopicDetail> {
     // （如 linux.do 回复扣积分的 reply_cost）
     TopicPluginData.put(arg.topicId, detail.pluginExtras);
 
+    if (_deferredCreatedPostIds.isNotEmpty) {
+      // build 返回后 state 才会切到 AsyncData，在微任务边界回放加载期暂存的新帖
+      scheduleMicrotask(() {
+        if (ref.mounted) _drainDeferredCreatedPosts();
+      });
+    }
+
     return _withSuggestedCache(detail);
+  }
+
+  /// 回放加载期暂存的新帖 ID（已在最新 stream 内的会被幂等过滤）
+  void _drainDeferredCreatedPosts() {
+    if (_deferredCreatedPostIds.isEmpty) return;
+    if (state.isLoading || state.value == null) return;
+    final buffered = List<int>.of(_deferredCreatedPostIds);
+    _deferredCreatedPostIds.clear();
+    for (final postId in buffered) {
+      onNewPostCreated(postId);
+    }
   }
 }
 

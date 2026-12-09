@@ -16,10 +16,36 @@ import 'topic_tracking_providers.dart';
 class TopicChannelNotifier extends Notifier<TopicChannelState> {
   TopicChannelNotifier(this.topicId);
   final int topicId;
-  
+
+  late MessageBusService _messageBus;
+  late String _topicChannel;
+  MessageBusCallback? _onTopicMessage;
+  bool _topicSubscribed = false;
+
+  /// 依赖刷新触发 build 重跑时暂存当前游标，避免重建后退回 -1 漏消息
+  int? _preservedTopicLastMessageId;
+
   @override
   TopicChannelState build() {
     _disposed = false;
+    _topicSubscribed = false;
+
+    // 与 TopicDetailNotifier 对齐 30 秒保活：布局切换、分栏挪槽等短暂
+    // 重建期间不断订 /topic/:id，避免丢失 lastMessageId 后以 -1 重订漏楼
+    final link = ref.keepAlive();
+    Timer? disposeTimer;
+    var expiredByIdle = false;
+    ref.onCancel(() {
+      disposeTimer = Timer(const Duration(seconds: 30), () {
+        expiredByIdle = true;
+        link.close();
+      });
+    });
+    ref.onResume(() {
+      disposeTimer?.cancel();
+      disposeTimer = null;
+    });
+
     // 确保 MessageBus 已 configure（域名配置），避免用主站域名轮询
     ref.watch(messageBusInitProvider);
     final messageBus = ref.watch(messageBusServiceProvider);
@@ -27,6 +53,8 @@ class TopicChannelNotifier extends Notifier<TopicChannelState> {
     final topicChannel = '/topic/$topicId';
     final reactionsChannel = '/topic/$topicId/reactions';
     final presenceChannel = '/presence/discourse-presence/reply/$topicId';
+    _messageBus = messageBus;
+    _topicChannel = topicChannel;
     
     void onTopicMessage(MessageBusMessage message) {
       final data = message.data;
@@ -278,7 +306,25 @@ class TopicChannelNotifier extends Notifier<TopicChannelState> {
       _addPostUpdate(postId, TopicMessageType.acted, DateTime.now());
     }
 
-    messageBus.subscribe(topicChannel, onTopicMessage);
+    _onTopicMessage = onTopicMessage;
+
+    // 仅在已有位点（依赖刷新重建续接，或已有缓存详情快照）时立即订阅
+    // /topic/:id；首屏加载中则等待详情返回 message_bus_last_id 后再由
+    // subscribeTopicChannel() 订阅，避免以 -1 订阅触发 /__status 跳过新楼层。
+    final preservedLastId = _preservedTopicLastMessageId;
+    _preservedTopicLastMessageId = null;
+    if (preservedLastId != null) {
+      subscribeTopicChannel(messageBusLastId: preservedLastId);
+    } else {
+      final activeParams = TopicDetailNotifier.activeParamsFor(topicId);
+      final cachedDetail = activeParams == null
+          ? null
+          : ref.read(topicDetailProvider(activeParams)).value;
+      if (cachedDetail != null) {
+        subscribeTopicChannel(messageBusLastId: cachedDetail.messageBusLastId);
+      }
+    }
+
     messageBus.subscribe(reactionsChannel, onReactionsMessage);
     messageBus.subscribe(presenceChannel, onPresenceMessage);
 
@@ -286,17 +332,47 @@ class TopicChannelNotifier extends Notifier<TopicChannelState> {
     _loadInitialPresence(service, messageBus, presenceChannel, topicId, onPresenceMessage);
 
     ref.onDispose(() {
+      disposeTimer?.cancel();
+      disposeTimer = null;
+      final lastTopicId = _topicSubscribed
+          ? messageBus.lastMessageIdFor(topicChannel)
+          : null;
+      if (!expiredByIdle && lastTopicId != null) {
+        _preservedTopicLastMessageId = lastTopicId;
+      } else {
+        _preservedTopicLastMessageId = null;
+      }
       _disposed = true;
       _pendingUpdates.clear();
       _typingDebounce?.cancel();
       _typingDebounce = null;
       _pendingTypingUsers = null;
-      messageBus.unsubscribe(topicChannel, onTopicMessage);
+      if (_topicSubscribed) {
+        _topicSubscribed = false;
+        messageBus.unsubscribe(topicChannel, onTopicMessage);
+      }
+      _onTopicMessage = null;
       messageBus.unsubscribe(reactionsChannel, onReactionsMessage);
       messageBus.unsubscribe(presenceChannel, onPresenceMessage);
     });
 
     return const TopicChannelState();
+  }
+
+  /// 带服务端 `message_bus_last_id` 订阅 `/topic/:id`（幂等）。
+  ///
+  /// 对齐 Discourse TopicController.subscribe()：首次订阅从快照位点起续接，
+  /// 后续整页刷新若拿到更新的位点则仅单调推进，绝不重复注册回调或回拨游标。
+  void subscribeTopicChannel({int? messageBusLastId}) {
+    final callback = _onTopicMessage;
+    if (_disposed || callback == null) return;
+    final effectiveId = messageBusLastId ?? -1;
+    if (!_topicSubscribed) {
+      _topicSubscribed = true;
+      _messageBus.subscribeWithMessageId(_topicChannel, callback, effectiveId);
+    } else if (messageBusLastId != null) {
+      _messageBus.advanceLastMessageId(_topicChannel, messageBusLastId);
+    }
   }
 
   Future<void> _loadInitialPresence(

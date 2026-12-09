@@ -243,6 +243,17 @@ class MessageBusService {
     }
   }
 
+  /// 查询频道当前记录的 lastMessageId（未订阅时返回 null）
+  int? lastMessageIdFor(String channel) => _subscriptions[channel]?.lastMessageId;
+
+  /// 单调推进已订阅频道的 lastMessageId（不重复注册回调、不倒退游标）
+  void advanceLastMessageId(String channel, int messageId) {
+    final sub = _subscriptions[channel];
+    if (sub != null && messageId > sub.lastMessageId) {
+      sub.lastMessageId = messageId;
+    }
+  }
+
   /// 使用指定的 messageId 订阅
   void subscribeWithMessageId(String channel, MessageBusCallback callback, int messageId) {
     if (_subscriptions.containsKey(channel)) {
@@ -528,6 +539,10 @@ class MessageBusService {
   ) async {
     var gotData = false;
     final buffer = StringBuffer();
+    // 流式 UTF-8 解码：多字节字符跨 TCP 分片时由解码器缓存残余字节，
+    // 对齐浏览器 XHR responseText 行为，避免单包 decode 切坏字符或 JSON。
+    final utf8Sink = const Utf8Decoder(allowMalformed: true)
+        .startChunkedConversion(StringConversionSink.fromStringSink(buffer));
     var pending = '';
     var receivedAnyChunk = false;
 
@@ -544,11 +559,7 @@ class MessageBusService {
         if (cancelToken.isCancelled) break;
         receivedAnyChunk = true;
 
-        try {
-          buffer.write(utf8.decode(chunk, allowMalformed: true));
-        } catch (_) {
-          continue;
-        }
+        utf8Sink.add(chunk);
 
         pending = buffer.toString();
         var consumed = 0;
@@ -570,6 +581,7 @@ class MessageBusService {
       }
     } finally {
       firstChunkTimer.cancel();
+      utf8Sink.close();
     }
 
     // 流结束时如果还剩"完整 JSON 但缺末尾分隔符"的内容,作为一个块处理。
@@ -669,8 +681,15 @@ class MessageBusService {
           final channelName = entry.key;
           final lastId = entry.value;
           if (_subscriptions.containsKey(channelName) && lastId is int) {
+            final previousId = _subscriptions[channelName]!.lastMessageId;
             _subscriptions[channelName]!.lastMessageId = lastId;
-            debugPrint('[MessageBus] 更新频道 $channelName 的 lastMessageId: $lastId');
+            if (previousId >= 0 && lastId != previousId) {
+              debugPrint(
+                '[MessageBus] 服务端重置频道 $channelName 游标: $previousId -> $lastId',
+              );
+            } else {
+              debugPrint('[MessageBus] 更新频道 $channelName 的 lastMessageId: $lastId');
+            }
           }
         }
       }

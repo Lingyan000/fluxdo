@@ -1,3 +1,8 @@
+import 'dart:async';
+import 'dart:convert';
+import 'dart:typed_data';
+
+import 'package:dio/dio.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:fluxdo/services/message_bus_service.dart';
 
@@ -137,4 +142,104 @@ void main() {
       expect(delay, lessThanOrEqualTo(const Duration(seconds: 60)));
     });
   });
+
+  group('MessageBusService 流式 UTF-8 与位点推进', () {
+    testWidgets('多字节中文跨 chunk 边界时流式解码完整还原', (tester) async {
+      final adapter = _ChunkedTestAdapter();
+      final dio = Dio(BaseOptions(baseUrl: 'https://example.test'))
+        ..httpClientAdapter = adapter;
+      final bus = MessageBusService.withDio(dio);
+      addTearDown(() async {
+        bus.dispose();
+        dio.close(force: true);
+        await tester.pump(Duration.zero);
+      });
+
+      final received = <MessageBusMessage>[];
+      bus.subscribeWithMessageId('/topic/42', received.add, 10);
+      await tester.pump(Duration.zero);
+
+      final req = adapter.requests.single;
+      expect(req.payload['/topic/42'], '10');
+
+      final rawBytes = utf8.encode(
+        '[{"channel":"/topic/42","message_id":11,"data":{"text":"你好世界🚀"}}]\r\n|\r\n',
+      );
+      // 故意在多字节 UTF-8 字符内部切断（每 2 字节一片）
+      for (var i = 0; i < rawBytes.length; i += 2) {
+        final end = i + 2 > rawBytes.length ? rawBytes.length : i + 2;
+        req.body.add(Uint8List.fromList(rawBytes.sublist(i, end)));
+      }
+      await tester.pump(Duration.zero);
+
+      expect(received, hasLength(1));
+      expect(received.single.messageId, 11);
+      expect((received.single.data as Map<String, dynamic>)['text'], '你好世界🚀');
+      expect(bus.lastMessageIdFor('/topic/42'), 11);
+    });
+
+    testWidgets('advanceLastMessageId 只单调推进且不重复注册回调', (tester) async {
+      final adapter = _ChunkedTestAdapter();
+      final dio = Dio(BaseOptions(baseUrl: 'https://example.test'))
+        ..httpClientAdapter = adapter;
+      final bus = MessageBusService.withDio(dio);
+      addTearDown(() async {
+        bus.dispose();
+        dio.close(force: true);
+        await tester.pump(Duration.zero);
+      });
+
+      var calls = 0;
+      bus.subscribeWithMessageId('/topic/99', (_) => calls++, 20);
+      bus.advanceLastMessageId('/topic/99', 15);
+      expect(bus.lastMessageIdFor('/topic/99'), 20);
+
+      bus.advanceLastMessageId('/topic/99', 25);
+      expect(bus.lastMessageIdFor('/topic/99'), 25);
+
+      await tester.pump(Duration.zero);
+      final req = adapter.requests.single;
+      req.body.add(
+        Uint8List.fromList(
+          utf8.encode(
+            '[{"channel":"/topic/99","message_id":26,"data":{"type":"created","id":500}}]\r\n|\r\n',
+          ),
+        ),
+      );
+      await tester.pump(Duration.zero);
+      expect(calls, 1);
+      expect(bus.lastMessageIdFor('/topic/99'), 26);
+    });
+  });
+}
+
+class _ChunkedTestAdapter implements HttpClientAdapter {
+  final requests = <_ChunkedTestRequest>[];
+
+  @override
+  Future<ResponseBody> fetch(
+    RequestOptions options,
+    Stream<Uint8List>? requestStream,
+    Future<void>? cancelFuture,
+  ) async {
+    final request = _ChunkedTestRequest(options);
+    requests.add(request);
+    return ResponseBody(request.body.stream, 200, onClose: request.body.close);
+  }
+
+  @override
+  void close({bool force = false}) {
+    for (final request in requests) {
+      unawaited(request.body.close());
+    }
+  }
+}
+
+class _ChunkedTestRequest {
+  _ChunkedTestRequest(this.options);
+
+  final RequestOptions options;
+  final body = StreamController<Uint8List>();
+  Map<String, String> get payload =>
+      Map<String, String>.from(options.data as Map);
 }

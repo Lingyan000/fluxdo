@@ -195,8 +195,79 @@ extension PostUpdateMethods on TopicDetailNotifier {
   }
 
   /// 标记帖子已恢复（用于 MessageBus recovered 消息）
-  void markPostRecovered(int postId) {
-    refreshPost(postId);
+  /// 对齐 Discourse triggerRecoveredPost：已在当前窗口时刷新单帖；
+  /// 不在当前窗口（例如进入话题时处于软删除状态）时拉取并按序插回 stream/posts。
+  Future<void> markPostRecovered(int postId) async {
+    final currentDetail = state.value;
+    if (currentDetail == null) return;
+
+    final currentPosts = currentDetail.postStream.posts;
+    if (currentPosts.any((p) => p.id == postId)) {
+      await refreshPost(postId);
+      return;
+    }
+
+    if (_isFilteredMode) return;
+
+    try {
+      final service = ref.read(discourseServiceProvider);
+      final recoveredPost = await service.getPost(postId);
+      if (!ref.mounted) return;
+
+      final latestDetail = state.value;
+      if (latestDetail == null || latestDetail.id != currentDetail.id) return;
+
+      final latestPosts = latestDetail.postStream.posts;
+      final latestStream = latestDetail.postStream.stream;
+
+      if (latestPosts.any((p) => p.id == recoveredPost.id)) {
+        _applyPostUpdate(recoveredPost.id, recoveredPost);
+        return;
+      }
+
+      // 按 id 升序插回 stream（与 Discourse triggerRecoveredPost 一致）
+      final newStream = [...latestStream];
+      final alreadyInStream = newStream.contains(recoveredPost.id);
+      if (!alreadyInStream) {
+        var insertIndex = 0;
+        while (insertIndex < newStream.length &&
+            newStream[insertIndex] < recoveredPost.id) {
+          insertIndex++;
+        }
+        newStream.insert(insertIndex, recoveredPost.id);
+      }
+
+      var newPosts = latestPosts;
+      final shouldInsertIntoPosts = latestPosts.isEmpty ||
+          (recoveredPost.postNumber >= latestPosts.first.postNumber &&
+              recoveredPost.postNumber <= latestPosts.last.postNumber) ||
+          (!_hasMoreBefore &&
+              recoveredPost.postNumber < latestPosts.first.postNumber) ||
+          (!_hasMoreAfter &&
+              recoveredPost.postNumber > latestPosts.last.postNumber);
+
+      if (shouldInsertIntoPosts) {
+        newPosts = [...latestPosts, recoveredPost]
+          ..sort((a, b) => a.postNumber.compareTo(b.postNumber));
+      }
+
+      _updateBoundaryState(newPosts, newStream);
+
+      state = AsyncValue.data(
+        latestDetail.copyWith(
+          postsCount: alreadyInStream
+              ? latestDetail.postsCount
+              : latestDetail.postsCount + 1,
+          postStream: PostStream(
+            posts: newPosts,
+            stream: newStream,
+            gaps: latestDetail.postStream.gaps,
+          ),
+        ),
+      );
+    } catch (e) {
+      debugPrint('[TopicDetail] 恢复帖子 $postId 失败: $e');
+    }
   }
 
   /// 更新帖子点赞数（用于 MessageBus liked/unliked 消息）
@@ -350,14 +421,25 @@ extension PostUpdateMethods on TopicDetailNotifier {
       newStream.add(post.id);
     }
 
-    if (!_hasMoreAfter || wasAtBottom) {
+    // 对齐 Discourse commitPost：仅当当前已在底部，或打开回复框时在底部且
+    // 尾部未加载的只有自己这条（MessageBus created 抢跑）才直接拼到 posts 末尾；
+    // 若编辑期间别人发了新楼尚未加载进 posts，不跳过它们强行拼接，避免锁死 _hasMoreAfter=false。
+    final onlySelfAfterLoadedTail = currentPosts.isEmpty
+        ? (newStream.length == 1 && newStream.first == post.id)
+        : () {
+            final lastLoadedIndex = newStream.indexOf(currentPosts.last.id);
+            return lastLoadedIndex != -1 &&
+                lastLoadedIndex == newStream.length - 2 &&
+                newStream.last == post.id;
+          }();
+
+    final newPostsCount = alreadyInStream
+        ? currentDetail.postsCount
+        : currentDetail.postsCount + 1;
+
+    if (!_hasMoreAfter || (wasAtBottom && onlySelfAfterLoadedTail)) {
       final newPosts = [...currentPosts, post];
       newPosts.sort((a, b) => a.postNumber.compareTo(b.postNumber));
-
-      // onNewPostCreated 可能已递增过 postsCount，避免双重递增
-      final newPostsCount = alreadyInStream
-          ? currentDetail.postsCount
-          : currentDetail.postsCount + 1;
 
       state = AsyncValue.data(
         currentDetail.copyWith(
@@ -381,7 +463,7 @@ extension PostUpdateMethods on TopicDetailNotifier {
     } else {
       state = AsyncValue.data(
         currentDetail.copyWith(
-          postsCount: currentDetail.postsCount + 1,
+          postsCount: newPostsCount,
           postStream: PostStream(
             posts: currentPosts,
             stream: newStream,
@@ -389,6 +471,7 @@ extension PostUpdateMethods on TopicDetailNotifier {
           ),
         ),
       );
+      _updateBoundaryState(currentPosts, newStream);
       return false;
     }
   }
@@ -528,7 +611,11 @@ extension PostUpdateMethods on TopicDetailNotifier {
           .setTopicNotificationLevel(currentDetail.id, level);
       if (!ref.mounted) return;
 
-      state = AsyncValue.data(currentDetail.copyWith(notificationLevel: level));
+      // 请求在途期间可能有 MessageBus 新回复落地，必须基于最新 detail 更新
+      final latestDetail = state.value;
+      if (latestDetail == null || latestDetail.id != currentDetail.id) return;
+
+      state = AsyncValue.data(latestDetail.copyWith(notificationLevel: level));
     } catch (e) {
       debugPrint('[TopicDetail] 更新订阅级别失败: $e');
       rethrow;
