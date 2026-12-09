@@ -609,18 +609,10 @@ class _AudioPlayerCardState extends State<AudioPlayerCard> {
               width: 40,
               height: 40,
               child: Center(
-                child: AnimatedSwitcher(
-                  duration: const Duration(milliseconds: 150),
-                  transitionBuilder: (child, animation) => FadeTransition(
-                    opacity: animation,
-                    child: ScaleTransition(
-                      scale: Tween<double>(
-                        begin: 0.82,
-                        end: 1.0,
-                      ).animate(animation),
-                      child: child,
-                    ),
-                  ),
+                child: BlurReplaceSwitcher(
+                  preset: BlurTransitionPreset.micro,
+                  duration: const Duration(milliseconds: 180),
+                  initialScale: 0.82,
                   child: icon,
                 ),
               ),

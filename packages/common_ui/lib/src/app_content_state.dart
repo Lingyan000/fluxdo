@@ -1,7 +1,9 @@
 import 'dart:async';
+import 'dart:ui' as ui;
 
 import 'package:material_ui/material_ui.dart';
 
+import 'blur_transition.dart';
 import 'route_motion_hold.dart';
 import 'ui_decor.dart';
 
@@ -142,30 +144,45 @@ class _AppEmptyStateState extends State<AppEmptyState>
     super.dispose();
   }
 
-  Widget _enter(int order, Widget child) => AnimatedBuilder(
-    animation: _entrance,
-    child: child,
-    builder: (context, child) {
-      final t = Interval(
-        order / 7,
-        1,
-        curve: Curves.easeOutCubic,
-      ).transform(_entrance.value);
-      return IgnorePointer(
-        ignoring: t == 0,
-        child: ExcludeFocus(
-          excluding: t == 0,
-          child: Opacity(
-            opacity: t,
-            child: Transform.translate(
-              offset: Offset(0, 8 * (1 - t)),
-              child: child,
+  Widget _enter(int order, Widget child) {
+    final allowBlur = isBlurTransitionEnabled(context);
+    return AnimatedBuilder(
+      animation: _entrance,
+      child: child,
+      builder: (context, child) {
+        final t = Interval(
+          order / 7,
+          1,
+          curve: Curves.easeOutCubic,
+        ).transform(_entrance.value);
+        final settling = t > 0.001 && t < 0.999;
+        final sigma = allowBlur && settling
+            ? BlurTransitionPreset.content.maxSigma * (1 - t)
+            : 0.0;
+        return IgnorePointer(
+          ignoring: t == 0,
+          child: ExcludeFocus(
+            excluding: t == 0,
+            child: ImageFiltered(
+              enabled: sigma > kBlurTransitionDisableThreshold,
+              imageFilter: ui.ImageFilter.blur(
+                sigmaX: sigma,
+                sigmaY: sigma,
+                tileMode: ui.TileMode.decal,
+              ),
+              child: Opacity(
+                opacity: t,
+                child: Transform.translate(
+                  offset: Offset(0, 8 * (1 - t)),
+                  child: child,
+                ),
+              ),
             ),
           ),
-        ),
-      );
-    },
-  );
+        );
+      },
+    );
+  }
 
   /// 宿主注入的点缀挂在图标右上角，不改变图标的布局尺寸
   Widget _withCornerBadge(BuildContext context, Widget icon) {

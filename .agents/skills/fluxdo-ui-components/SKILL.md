@@ -1,6 +1,6 @@
 ---
 name: fluxdo-ui-components
-description: 编写或修改 FluxDO 页面、弹窗、列表和设置项时，选用项目公共组件并接入页面背景、主题与节日装饰。涵盖路由弹层、加载状态、控件、内容展示和自适应布局。
+description: 编写或修改 FluxDO 页面、弹窗、列表、设置项和原位状态切换时，选用项目公共组件并接入页面背景、主题、光学模糊过渡与节日装饰。涵盖路由弹层、加载状态、控件、过渡动效约束、内容展示和自适应布局。
 ---
 
 # FluxDO 公共组件
@@ -11,7 +11,7 @@ description: 编写或修改 FluxDO 页面、弹窗、列表和设置项时，�
 
 | 位置 | 内容 | 依赖 |
 |---|---|---|
-| `packages/common_ui` | 路由、弹层外壳、菜单、空态、形状与强调 token、页面背景、玻璃材质 | Flutter、app_icons |
+| `packages/common_ui` | 路由、弹层外壳、菜单、空态、光学模糊过渡、形状与强调 token、页面背景、玻璃材质 | Flutter、app_icons |
 | `packages/m3e_ui` | 加载、进度、按钮组、开关、导航栏、下拉刷新、分段卡片 | Flutter、common_ui、material_new_shapes |
 | `lib/widgets/common` 等 | 带模糊的弹层入口、头像、图片、提示、错误页、应用布局 | 应用能力 |
 
@@ -62,10 +62,40 @@ description: 编写或修改 FluxDO 页面、弹窗、列表和设置项时，�
 | FAB 展开菜单 | `M3eFabMenu` | 复用展开与收起交互 |
 | M3E 底部导航 | `M3eNavigationBar` | 指示器跟随主题，应用主导航通过 `AdaptiveScaffold` 接入 |
 | 动画曲线 | `M3eMotion` | 位置、尺寸、形状优先用 spatial，颜色、透明度优先用 effects |
+| 原位模糊切换 | `BlurReplaceSwitcher` / `BlurFadeTransition` | 仅用于原位状态或内容替换，按 `BlurTransitionPreset` 选档 |
 
 带底色和圆角的输入框（搜索胶囊、面板里的搜索栏）用 `InputFieldShell` 包住 `TextField`，不要自己写 `Container` 加 `ShapeDecoration`。主题配置的输入框边框和聚焦高亮由外壳画在自己的轮廓上，与底色、圆角对齐；外壳会屏蔽里面输入框的边框，避免出现缩在内容区、与容器错位的第二个框。
 
 `M3eButtonGroup` 是单选接口，多选需求先核对组件能力。M3E 的开关与回退由组件读取 `M3eFlags` 处理，调用方可直接使用公共入口。接口见 [m3e_button_group.dart](../../../packages/m3e_ui/lib/src/m3e_button_group.dart)。
+
+## 光学模糊过渡（失焦 ↔ 对焦）
+
+内容级模糊过渡统一使用 `common_ui` 的 `BlurReplaceSwitcher` 与 `BlurFadeTransition`（实现见 [blur_transition.dart](../../../packages/common_ui/lib/src/blur_transition.dart)），禁止在业务代码里零散手写 `ImageFiltered(ImageFilter.blur(...))`。需要局部视口快照定格与异步就绪协调的复杂同位切换（如富文本与源码模式切换）参考 [composer_switch_fade.dart](../../../lib/widgets/markdown_editor/composer_switch_fade.dart)。
+
+### 适用范围与档位
+
+模糊过渡只用于同时满足 **原位内容/状态替换**、**外框锚点稳固不动**、**低频主动触发或状态变更** 的场景，按切换面积选 `BlurTransitionPreset`：
+
+| 档位 | 默认参数 | 适用场景 |
+|---|---|---|
+| `BlurTransitionPreset.micro` | `220ms`、`sigma 3.5`、`scale 0.86`、`TileMode.decal` | 固定容器内的小图标、播放/暂停、模式按钮、数字计数方框 |
+| `BlurTransitionPreset.content` | `260ms`、`sigma 3.0`、`scale 0.985`、`TileMode.clamp` | AI 摘要/翻译状态切换、局部预览卡片离散形态切换、剧透展开、空态入场 |
+| `BlurTransitionPreset.overlay` | `320ms`、`sigma 6.0`、`scale 0.985`、`TileMode.clamp` | 低频大块同位视图覆盖切换（如编辑与预览切换） |
+
+高度会变化的局部内容卡片配合 `AnimatedSize(alignment: Alignment.topCenter)` 与 `BlurReplaceSwitcher.topLayoutBuilder` 使用；同一卡片若既有离散开关又有连续滑块（如字号调整），连续滑块的值不得放进切换 `Key`，保持拖拽期实时跟手。
+
+### 禁用边界
+
+- **禁止用于常规全屏页面 Push / Pop 转场**：整页逐帧模糊会触发整页 `saveLayer`，破坏 120Hz 与侧滑/预测返回跟手体验，也降低高频读帖效率。
+- **禁止用于手势跟手分页与高频滚动**：`DirectionalTabBarView` 横滑、列表滚动项进场、聊天消息流均不得套用模糊过渡。
+- **避免直接叠在原生平台视图上方**：WebView、视频播放器等 `PlatformView` 上方易出现跨平台边界闪烁或截帧异常。
+- **不得把模态背景模糊的高 sigma（18~25）用于内容过渡**：背景模糊遮罩由 `showAppDialog` / `showAppBottomSheet` 独立管理，与内容级失焦对焦不是同一类效果。
+
+### 工程约束
+
+- **静止态零开销且零 reparent**：动画未进行或 `sigma <= kBlurTransitionDisableThreshold`（`0.25`）时，保持子树拓扑不变并将 `ImageFiltered.enabled` 设为 `false`，避免静态界面常驻离屏缓冲或丢失子组件状态。
+- **无障碍与偏好降级**：一律通过 `isReducedMotionEnabled(context)`（同时检查 `disableAnimationsOf` 与 `reduceMotionOf`）和 `isBlurTransitionEnabled(context)`（联动 `GlassSettingsScope` 与高对比度）决定是否启用。减弱动态效果时退化为纯淡入或瞬切；关闭模糊或开启高对比度时关闭滤镜、仅保留无模糊过渡。
+- **采样边界**：小图标与孤立文字用 `TileMode.decal` 避免边缘涂抹；矩形内容块用 `TileMode.clamp` 避免边界透明发虚。
 
 ## 分组列表与设置页
 

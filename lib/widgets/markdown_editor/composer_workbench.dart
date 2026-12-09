@@ -1,6 +1,7 @@
 import 'dart:math' as math;
 import 'dart:ui' as ui;
 
+import 'package:common_ui/common_ui.dart';
 import 'package:flutter/physics.dart';
 import 'package:material_ui/material_ui.dart';
 
@@ -1239,7 +1240,6 @@ class ComposerPreviewPane extends StatefulWidget {
 
 class _ComposerPreviewPaneState extends State<ComposerPreviewPane>
     with SingleTickerProviderStateMixin {
-  static const double _kBlurDisableThreshold = 0.25;
   static const Tolerance _kTolerance = Tolerance(
     distance: 0.001,
     velocity: 0.001,
@@ -1278,7 +1278,7 @@ class _ComposerPreviewPaneState extends State<ComposerPreviewPane>
 
     final disableAnimations =
         widget.duration == Duration.zero ||
-        (mounted && MediaQuery.disableAnimationsOf(context));
+        (mounted && isReducedMotionEnabled(context));
     final target = widget.previewing ? 1.0 : 0.0;
     if (widget.previewing) {
       _keepPreviewMounted = true;
@@ -1326,7 +1326,8 @@ class _ComposerPreviewPaneState extends State<ComposerPreviewPane>
 
   @override
   Widget build(BuildContext context) {
-    final reduceMotion = MediaQuery.disableAnimationsOf(context);
+    final reduceMotion = isReducedMotionEnabled(context);
+    final allowBlur = isBlurTransitionEnabled(context);
     final editorOffstage = widget.previewing && _anim.value >= 0.999;
     final showPreview = widget.previewing || _keepPreviewMounted;
     return SafeArea(
@@ -1353,7 +1354,9 @@ class _ComposerPreviewPaneState extends State<ComposerPreviewPane>
                           0.0,
                           1.0,
                         );
-                        final sigma = settling ? widget.maxBlurSigma * p : 0.0;
+                        final sigma = allowBlur && settling
+                            ? widget.maxBlurSigma * p
+                            : 0.0;
                         final scale = settling
                             ? widget.enterInitialScale +
                                   (1.0 - widget.enterInitialScale) * (1.0 - p)
@@ -1362,7 +1365,7 @@ class _ComposerPreviewPaneState extends State<ComposerPreviewPane>
                           scale: scale,
                           filterQuality: settling ? FilterQuality.medium : null,
                           child: ImageFiltered(
-                            enabled: sigma > _kBlurDisableThreshold,
+                            enabled: sigma > kBlurTransitionDisableThreshold,
                             imageFilter: ui.ImageFilter.blur(
                               sigmaX: sigma,
                               sigmaY: sigma,
@@ -1389,7 +1392,7 @@ class _ComposerPreviewPaneState extends State<ComposerPreviewPane>
                     final opacity = Curves.easeOut
                         .transform((p / 0.55).clamp(0.0, 1.0))
                         .clamp(0.0, 1.0);
-                    final sigma = settling
+                    final sigma = allowBlur && settling
                         ? widget.maxBlurSigma * (1.0 - p)
                         : 0.0;
                     final scale = settling
@@ -1400,7 +1403,7 @@ class _ComposerPreviewPaneState extends State<ComposerPreviewPane>
                       scale: scale,
                       filterQuality: settling ? FilterQuality.medium : null,
                       child: ImageFiltered(
-                        enabled: sigma > _kBlurDisableThreshold,
+                        enabled: sigma > kBlurTransitionDisableThreshold,
                         imageFilter: ui.ImageFilter.blur(
                           sigmaX: sigma,
                           sigmaY: sigma,

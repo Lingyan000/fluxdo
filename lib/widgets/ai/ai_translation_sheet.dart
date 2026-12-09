@@ -196,6 +196,46 @@ class _TranslationSheetBodyState extends ConsumerState<TranslationSheetBody> {
     if (mounted) ToastService.showSuccess(S.current.common_copiedToClipboard);
   }
 
+  Widget _buildTranslationContent(ThemeData theme, AppLocalizations l10n) {
+    if (_result.isEmpty && _streaming && _error == null) {
+      return const Padding(
+        key: ValueKey('loading'),
+        padding: EdgeInsets.all(24),
+        child: Center(child: LoadingSpinner()),
+      );
+    }
+    if (_result.isEmpty && _error != null) {
+      return Column(
+        key: const ValueKey('error'),
+        crossAxisAlignment: CrossAxisAlignment.stretch,
+        children: [
+          const SizedBox(height: 12),
+          Text(_error!, style: TextStyle(color: theme.colorScheme.error)),
+          Align(
+            alignment: Alignment.centerRight,
+            child: TextButton(onPressed: _start, child: Text(l10n.common_retry)),
+          ),
+        ],
+      );
+    }
+    return Column(
+      key: const ValueKey('result'),
+      crossAxisAlignment: CrossAxisAlignment.stretch,
+      children: [
+        if (_result.isNotEmpty)
+          SelectableText(_result.toString(), style: theme.textTheme.bodyMedium),
+        if (_error != null) ...[
+          const SizedBox(height: 12),
+          Text(_error!, style: TextStyle(color: theme.colorScheme.error)),
+          Align(
+            alignment: Alignment.centerRight,
+            child: TextButton(onPressed: _start, child: Text(l10n.common_retry)),
+          ),
+        ],
+      ],
+    );
+  }
+
   @override
   Widget build(BuildContext context) {
     final theme = Theme.of(context);
@@ -260,34 +300,11 @@ class _TranslationSheetBodyState extends ConsumerState<TranslationSheetBody> {
         const SizedBox(height: 12),
         Flexible(
           child: SingleChildScrollView(
-            child: Column(
-              crossAxisAlignment: CrossAxisAlignment.stretch,
-              children: [
-                if (_result.isNotEmpty)
-                  SelectableText(
-                    _result.toString(),
-                    style: theme.textTheme.bodyMedium,
-                  ),
-                if (_result.isEmpty && _streaming)
-                  const Padding(
-                    padding: EdgeInsets.all(24),
-                    child: Center(child: LoadingSpinner()),
-                  ),
-                if (_error != null) ...[
-                  const SizedBox(height: 12),
-                  Text(
-                    _error!,
-                    style: TextStyle(color: theme.colorScheme.error),
-                  ),
-                  Align(
-                    alignment: Alignment.centerRight,
-                    child: TextButton(
-                      onPressed: _start,
-                      child: Text(l10n.common_retry),
-                    ),
-                  ),
-                ],
-              ],
+            child: BlurReplaceSwitcher(
+              preset: BlurTransitionPreset.content,
+              alignment: Alignment.topCenter,
+              layoutBuilder: BlurReplaceSwitcher.topLayoutBuilder,
+              child: _buildTranslationContent(theme, l10n),
             ),
           ),
         ),

@@ -47,24 +47,16 @@ class TopicSummaryWidget extends ConsumerWidget {
         summaryAsyncOverride ?? ref.watch(topicSummaryProvider(topicId));
     final theme = Theme.of(context);
 
-    // 使用 AnimatedSize 和 AnimatedSwitcher 优化状态切换动画
+    // 使用 AnimatedSize 和 BlurReplaceSwitcher 优化状态切换动画
     return AnimatedSize(
       duration: const Duration(milliseconds: 300),
       curve: Curves.easeOutCubic,
       alignment: Alignment.topCenter,
-      child: AnimatedSwitcher(
-        duration: const Duration(milliseconds: 300),
-        switchInCurve: Curves.easeOut,
-        switchOutCurve: Curves.easeIn,
-        layoutBuilder: (currentChild, previousChildren) {
-          return Stack(
-            alignment: Alignment.topCenter,
-            children: <Widget>[
-              ...previousChildren,
-              if (currentChild != null) currentChild,
-            ],
-          );
-        },
+      child: BlurReplaceSwitcher(
+        preset: BlurTransitionPreset.content,
+        duration: const Duration(milliseconds: 280),
+        alignment: Alignment.topCenter,
+        layoutBuilder: BlurReplaceSwitcher.topLayoutBuilder,
         child: summaryAsync.when(
           loading: () => KeyedSubtree(
             key: const ValueKey('loading'),

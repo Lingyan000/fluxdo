@@ -2,6 +2,7 @@ import 'dart:async';
 import 'dart:math' as math;
 import 'dart:ui' as ui;
 
+import 'package:common_ui/common_ui.dart';
 import 'package:flutter/physics.dart';
 import 'package:flutter/rendering.dart';
 import 'package:flutter/services.dart';
@@ -162,7 +163,6 @@ class ComposerSwitchFade extends StatefulWidget {
 
 class _ComposerSwitchFadeState extends State<ComposerSwitchFade>
     with SingleTickerProviderStateMixin {
-  static const double _kBlurDisableThreshold = 0.25;
   static const double _kSnapshotFadePortion = 0.42;
   static const double _kEnterFadeStart = 0.14;
   static const double _kEnterFadeEnd = 0.65;
@@ -264,7 +264,7 @@ class _ComposerSwitchFadeState extends State<ComposerSwitchFade>
 
   bool get _animationsDisabled =>
       widget.duration == Duration.zero ||
-      (mounted && MediaQuery.disableAnimationsOf(context));
+      (mounted && isReducedMotionEnabled(context));
 
   double get _springResponseSeconds =>
       (widget.duration.inMicroseconds / 1000000.0).clamp(0.12, 1.0);
@@ -504,7 +504,8 @@ class _ComposerSwitchFadeState extends State<ComposerSwitchFade>
     // 当内部挂载了局部正文槽位（_useScopedSlots == true）时，外层不做任何模糊、缩放与快照，
     // 标题栏、字数统计、工具岛外壳与键盘占位区 100% 锐利不动。
     final fallbackSnapshot = _useScopedSlots ? null : _snapshot;
-    final reduceMotion = MediaQuery.disableAnimationsOf(context);
+    final reduceMotion = isReducedMotionEnabled(context);
+    final allowBlur = isBlurTransitionEnabled(context);
     final hasFallbackSnapshot = fallbackSnapshot != null;
     return _ComposerSwitchScope(
       state: this,
@@ -530,7 +531,7 @@ class _ComposerSwitchFadeState extends State<ComposerSwitchFade>
                   final p = _anim.value.clamp(0.0, 1.0);
                   final settling = !reduceMotion && p < 0.999;
                   final blurScale = hasFallbackSnapshot ? 1.0 : 0.6;
-                  final sigma = settling
+                  final sigma = allowBlur && settling
                       ? widget.maxBlurSigma * blurScale * (1.0 - p)
                       : 0.0;
                   final scale = settling
@@ -552,7 +553,7 @@ class _ComposerSwitchFadeState extends State<ComposerSwitchFade>
                     scale: scale,
                     filterQuality: settling ? FilterQuality.medium : null,
                     child: ImageFiltered(
-                      enabled: sigma > _kBlurDisableThreshold,
+                      enabled: sigma > kBlurTransitionDisableThreshold,
                       imageFilter: ui.ImageFilter.blur(
                         sigmaX: sigma,
                         sigmaY: sigma,
@@ -573,6 +574,7 @@ class _ComposerSwitchFadeState extends State<ComposerSwitchFade>
                         logicalSize: _snapshotLogicalSize,
                         clipTop: 0.0,
                         reduceMotion: reduceMotion,
+                        allowBlur: allowBlur,
                       ),
                     ),
                   ),
@@ -596,6 +598,7 @@ class _ComposerSwitchFadeState extends State<ComposerSwitchFade>
     required Size? logicalSize,
     required double clipTop,
     required bool reduceMotion,
+    required bool allowBlur,
   }) {
     // 按抓拍时的原逻辑尺寸 1:1 锚定在左上角（绝不用满屏 BoxFit.fill 拉伸变形），
     // 即使键盘或输入法工具条高度微变，旧标题区也永远稳稳落在 clipTop 上方被裁掉，零双影错位。
@@ -635,10 +638,12 @@ class _ComposerSwitchFadeState extends State<ComposerSwitchFade>
           sigma = 0.0;
           scale = 1.0;
         } else if (_waitingForReady && _showSlowIndicator) {
-          sigma = _kSlowWaitBlurSigma;
+          sigma = allowBlur ? _kSlowWaitBlurSigma : 0.0;
           scale = 1.0;
         } else {
-          sigma = widget.maxBlurSigma * Curves.easeOut.transform(exitT);
+          sigma = allowBlur
+              ? widget.maxBlurSigma * Curves.easeOut.transform(exitT)
+              : 0.0;
           scale = 1.0 + (widget.exitTargetScale - 1.0) * exitT;
         }
 
@@ -647,7 +652,7 @@ class _ComposerSwitchFadeState extends State<ComposerSwitchFade>
           alignment: Alignment.topCenter,
           filterQuality: scale != 1.0 ? FilterQuality.medium : null,
           child: ImageFiltered(
-            enabled: sigma > _kBlurDisableThreshold,
+            enabled: sigma > kBlurTransitionDisableThreshold,
             imageFilter: ui.ImageFilter.blur(
               sigmaX: sigma,
               sigmaY: sigma,
@@ -793,7 +798,8 @@ class _ComposerBodyTransitionViewportState
                     return const SizedBox.shrink();
                   }
                   final clipTop = scope.snapshotClipTop;
-                  final reduceMotion = MediaQuery.disableAnimationsOf(context);
+                  final reduceMotion = isReducedMotionEnabled(context);
+                  final allowBlur = isBlurTransitionEnabled(context);
                   return Stack(
                     fit: StackFit.expand,
                     children: [
@@ -803,6 +809,7 @@ class _ComposerBodyTransitionViewportState
                           logicalSize: scope.snapshotLogicalSize,
                           clipTop: clipTop,
                           reduceMotion: reduceMotion,
+                          allowBlur: allowBlur,
                         ),
                       if (showProgress)
                         Positioned(
@@ -837,14 +844,15 @@ class ComposerBodyTransitionContent extends StatelessWidget {
     final scope = _ComposerSwitchScope.maybeOf(context);
     if (scope == null) return child;
 
-    final reduceMotion = MediaQuery.disableAnimationsOf(context);
+    final reduceMotion = isReducedMotionEnabled(context);
+    final allowBlur = isBlurTransitionEnabled(context);
     return AnimatedBuilder(
       animation: Listenable.merge([scope._anim, scope._stateVersion]),
       builder: (context, child) {
         final p = scope._anim.value.clamp(0.0, 1.0);
         final active = scope._useScopedSlots && !reduceMotion && p < 0.999;
         final hasSnapshot = scope.hasActiveSnapshot;
-        final sigma = active
+        final sigma = allowBlur && active
             ? scope.widget.maxBlurSigma * (hasSnapshot ? 1.0 : 0.7) * (1.0 - p)
             : 0.0;
         final scale = active
@@ -874,7 +882,7 @@ class ComposerBodyTransitionContent extends StatelessWidget {
           alignment: Alignment.topCenter,
           filterQuality: active ? FilterQuality.medium : null,
           child: ImageFiltered(
-            enabled: sigma > _ComposerSwitchFadeState._kBlurDisableThreshold,
+            enabled: sigma > kBlurTransitionDisableThreshold,
             imageFilter: ui.ImageFilter.blur(
               sigmaX: sigma,
               sigmaY: sigma,
@@ -900,7 +908,8 @@ class ComposerToolbarToolsTransition extends StatelessWidget {
     final scope = _ComposerSwitchScope.maybeOf(context);
     if (scope == null) return child;
 
-    final reduceMotion = MediaQuery.disableAnimationsOf(context);
+    final reduceMotion = isReducedMotionEnabled(context);
+    final allowBlur = isBlurTransitionEnabled(context);
     return AnimatedBuilder(
       animation: Listenable.merge([scope._anim, scope._stateVersion]),
       builder: (context, child) {
@@ -913,9 +922,9 @@ class ComposerToolbarToolsTransition extends StatelessWidget {
         }
         final p = scope._anim.value.clamp(0.0, 1.0);
         final t = Curves.easeOut.transform((p / 0.6).clamp(0.0, 1.0));
-        final sigma = (1.0 - t) * 2.0;
+        final sigma = allowBlur ? (1.0 - t) * 2.0 : 0.0;
         return ImageFiltered(
-          enabled: sigma > _ComposerSwitchFadeState._kBlurDisableThreshold,
+          enabled: sigma > kBlurTransitionDisableThreshold,
           imageFilter: ui.ImageFilter.blur(
             sigmaX: sigma,
             sigmaY: sigma,

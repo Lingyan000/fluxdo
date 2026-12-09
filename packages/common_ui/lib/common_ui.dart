@@ -18,6 +18,7 @@ export 'src/adaptive_surface_colors.dart';
 export 'src/app_sheet_scaffold.dart';
 export 'src/app_svg_asset.dart';
 export 'src/axis_stretch.dart';
+export 'src/blur_transition.dart';
 export 'src/dismissible_popup_menu.dart';
 export 'src/desktop_scroll_interaction.dart';
 export 'src/directional_horizontal_drag.dart';

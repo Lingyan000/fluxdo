@@ -73,7 +73,7 @@ class MobileTopicWorkspaceAppBar extends StatelessWidget
 /// 手机端工作区"已打开 N 个"数字方框按钮。
 ///
 /// 视觉：26×26 圆角 8 方框，弱化 outlineVariant border 配 surfaceContainerHigh
-/// 背景；数字变化时通过 [AnimatedSwitcher] 做 fade + scale 过渡。
+/// 背景；数字变化时通过 [BlurReplaceSwitcher] 做柔焦缩放过渡。
 class MobileWorkspaceCountButton extends StatelessWidget {
   const MobileWorkspaceCountButton({
     super.key,
@@ -113,16 +113,9 @@ class MobileWorkspaceCountButton extends StatelessWidget {
           width: 26,
           height: 26,
           child: Center(
-            child: AnimatedSwitcher(
+            child: BlurReplaceSwitcher(
+              preset: BlurTransitionPreset.micro,
               duration: const Duration(milliseconds: 180),
-              switchInCurve: Curves.easeOutCubic,
-              switchOutCurve: Curves.easeInCubic,
-              transitionBuilder: (child, animation) {
-                return FadeTransition(
-                  opacity: animation,
-                  child: ScaleTransition(scale: animation, child: child),
-                );
-              },
               child: Text(
                 count.toString(),
                 key: ValueKey<int>(count),

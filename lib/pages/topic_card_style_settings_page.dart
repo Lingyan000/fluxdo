@@ -1,6 +1,10 @@
 import 'package:material_ui/material_ui.dart';
 import 'package:common_ui/common_ui.dart'
-    show showInteractionDialog, UiEmphasisContext;
+    show
+        BlurReplaceSwitcher,
+        BlurTransitionPreset,
+        showInteractionDialog,
+        UiEmphasisContext;
 import 'package:app_icons/app_icons.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:m3e_ui/m3e_ui.dart';
@@ -298,12 +302,26 @@ class _TopicCardStyleSettingsPageState
   }
 
   /// 实时预览:所见即所得渲染(与首页真实卡片逐像素一致)。
+  ///
+  /// 离散开关与布局模式变化时使用原位柔焦过渡，连续字号滑块不纳入切换键以保持实时跟手。
   Widget _buildPreviewCard(BuildContext context, TopicCardStyle style) {
     final cardWidth = (MediaQuery.sizeOf(context).width - 32)
         .clamp(0.0, Breakpoints.maxContentWidth - 32)
         .toDouble();
+    final discreteKey = ValueKey<Object>((
+      style.avatarLayout,
+      style.animatedAvatar,
+      style.showAuthor,
+      style.showTags,
+      style.showReplies,
+      style.showLikes,
+      style.showViews,
+      style.showExcerpt,
+      style.showImages,
+    ));
 
     // 内容预览关闭时保留原有自绘预览和统计展示方式。
+    final Widget previewChild;
     if (!style.showExcerpt && !style.showImages) {
       final layout = TopicCardLayout.obtain(
         identity: 'style-preview:0',
@@ -315,28 +333,42 @@ class _TopicCardStyleSettingsPageState
         statsAvailableWidth: 9999,
         style: style,
       );
-      return IgnorePointer(
+      previewChild = IgnorePointer(
+        key: discreteKey,
         child: SizedBox(
           width: cardWidth,
           child: PaintedTopicCard(layout: layout),
         ),
       );
+    } else {
+      previewChild = SizedBox(
+        key: discreteKey,
+        width: cardWidth,
+        child: TopicCard(
+          topic: _previewTopic!,
+          categoryMap: {1: _previewCategory!},
+          statsAvailableWidth: 9999,
+          middleWidget: (style.showExcerpt || style.showImages)
+              ? TopicExpandableExcerpt(
+                  topic: _previewTopic!,
+                  showText: style.showExcerpt,
+                  showImages: style.showImages,
+                  maxCollapsedLines: style.maxCollapsedLines,
+                )
+              : null,
+        ),
+      );
     }
 
-    return SizedBox(
-      width: cardWidth,
-      child: TopicCard(
-        topic: _previewTopic!,
-        categoryMap: {1: _previewCategory!},
-        statsAvailableWidth: 9999,
-        middleWidget: (style.showExcerpt || style.showImages)
-            ? TopicExpandableExcerpt(
-                topic: _previewTopic!,
-                showText: style.showExcerpt,
-                showImages: style.showImages,
-                maxCollapsedLines: style.maxCollapsedLines,
-              )
-            : null,
+    return AnimatedSize(
+      duration: const Duration(milliseconds: 260),
+      curve: Curves.easeOutCubic,
+      alignment: Alignment.topCenter,
+      child: BlurReplaceSwitcher(
+        preset: BlurTransitionPreset.content,
+        alignment: Alignment.topCenter,
+        layoutBuilder: BlurReplaceSwitcher.topLayoutBuilder,
+        child: previewChild,
       ),
     );
   }
