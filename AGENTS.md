@@ -24,8 +24,10 @@ core/                   原生核心 Cargo Workspace（Rust）
   fluxdo_core/          统一打包壳（唯一 cdylib / staticlib，产 libfluxdo_core）
   net_core/             网络核心（纯 rlib）
   highlight_core/       语法高亮核心（纯 rlib）
+  svg_core/             复杂静态 SVG 光栅化核心（纯 rlib）
 assets/themes/          内置主题 JSON（启动时自动扫描）
 tool/                   mise 任务背后的 Dart 脚本
+  package_patches/      第三方 pub 包标准补丁（自动应用到 .tooling/patched_packages）
 test/architecture/      架构守卫测试
 .agents/skills/         按需加载的工作流
 ```
@@ -35,7 +37,8 @@ test/architecture/      架构守卫测试
 ```sh
 mise install             # 按 mise.toml 安装 Flutter / Rust / JDK 并同步 .tooling/flutter_sdk
 mise init                # 新克隆 / 新 worktree 一键初始化（子模块 + SDK 链接 + bootstrap + sync）
-mise r sync              # pub get、增量 l10n、证书资源；mise dev / build 会自动执行
+mise r sync              # 第三方包补丁、pub get、增量 l10n、证书资源；mise dev / build 会自动执行
+mise r patches           # 准备第三方 pub 包本地补丁；mise r patches:check 校验是否最新
 mise r doctor            # 检查开发环境与生成产物
 mise l10n                # 生成国际化代码；mise l10n:check 校验是否最新
 mise analyze             # flutter analyze
@@ -58,7 +61,7 @@ mise dev / build         # flutter run / build（支持 mise dev macos 等简写
 - **不写硬编码白名单**：「需要处理哪些」从数据或类型推导，不靠手写常量列表。
 - **原生核心（`core/`）**：`core/` 是统一 Cargo Workspace（共享唯一 `core/Cargo.lock` 与 `core/.cargo/config.toml`）。每个独立原生能力各成纯 `rlib` 子 crate（如 `net_core`、`highlight_core`），彼此不跨功能耦合、不单独产动态/静态库；统一由 `core/fluxdo_core` 打包壳聚合并导出 C ABI 为五端单一产物 `libfluxdo_core`（共享 Rust 运行时、公共依赖与跨 crate LTO 控体积），Dart 侧统一经 `lib/services/native/fluxdo_core_library.dart` 加载（[守卫](test/architecture/core_workspace_boundary_test.dart)）。
 - **跨平台**：平台层改动要评估全部五个平台。
-- **依赖**：新增或升级依赖时，先查 pub.dev 使用最新稳定版；不得擅自修改 SDK 约束。
+- **依赖**：新增或升级依赖时，先查 pub.dev 使用最新稳定版；不得擅自修改 SDK 约束。需向第三方 pub 包补充最小修复或扩展钩子时，优先在 `tool/package_patches/` 维护标准补丁文件（通过 `dart tool/package_patch.dart` 应用到 `.tooling/patched_packages/`，不改全局 `PUB_CACHE`），避免整包复制入库（详见 [tool/package_patches/README.md](tool/package_patches/README.md)）。
 - **注释与提交信息**：使用中文；描述功能本身，不写「仿 XX」「XX 式」等特指其他产品的说法。
 - **文档**：`docs/` 只放长期参考（入口文档、设计依据、长期契约）；会话过程、诊断输出、方案草稿不入库；内容从问题和约束出发分析，不以其他产品的做法为依据。见 [fluxdo-docs](.agents/skills/fluxdo-docs/SKILL.md)。
 

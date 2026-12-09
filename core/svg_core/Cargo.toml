@@ -1,0 +1,10 @@
+[package]
+name = "fluxdo_svg"
+version = "0.1.0"
+edition = "2024"
+rust-version = "1.96"
+description = "FluxDO 复杂静态 SVG 后台光栅化核心（resvg + 平台系统字体）"
+
+[dependencies]
+# 复杂静态 SVG 后台光栅化；不内嵌字体文件，运行时通过平台系统字体机制加载
+resvg = "0.51.0"

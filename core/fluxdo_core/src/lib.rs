@@ -1,10 +1,11 @@
 //! FluxDO 统一原生核心打包壳。
 //!
 //! 本 crate 不包含业务逻辑，只负责将 `core/` 下的独立 Rust 子核心（`fluxdo_net`、
-//! `fluxdo_highlight` 及后续原生模块）统一链接为单一五端动态/静态库 `libfluxdo_core`，
-//! 共享 Rust 标准库与公共依赖以控制包体并支持跨 crate LTO。
+//! `fluxdo_highlight`、`fluxdo_svg` 及后续原生模块）统一链接为单一五端动态/静态库
+//! `libfluxdo_core`，共享 Rust 标准库与公共依赖以控制包体并支持跨 crate LTO。
 
 pub mod highlight_ffi;
+pub mod svg_ffi;
 
 // 显式重导出并锚定 `fluxdo_net::ffi` 的全部 C / JNI 符号，防止 LTO / cdylib 链接期裁剪。
 pub use fluxdo_net::ffi::*;
@@ -30,6 +31,7 @@ static _FLUXDO_NET_FFI_KEEP: &[SymbolPtr] = &[
     SymbolPtr(fluxdo_net::ffi::fluxdo_net_shutdown as *const ()),
     SymbolPtr(fluxdo_net::ffi::fluxdo_net_detach_host as *const ()),
     SymbolPtr(fluxdo_net::ffi::fluxdo_net_status_json as *const ()),
+    #[cfg(debug_assertions)]
     SymbolPtr(fluxdo_net::ffi::fluxdo_net_diagnostic_h3_profile_json as *const ()),
     SymbolPtr(fluxdo_net::ffi::fluxdo_net_reset_connections as *const ()),
     SymbolPtr(fluxdo_net::ffi::fluxdo_net_reset_network_state as *const ()),
@@ -49,6 +51,13 @@ static _FLUXDO_NET_FFI_KEEP: &[SymbolPtr] = &[
     SymbolPtr(fluxdo_net::ffi::fluxdo_net_request_write as *const ()),
     SymbolPtr(fluxdo_net::ffi::fluxdo_net_request_finish as *const ()),
     SymbolPtr(fluxdo_net::ffi::fluxdo_net_request_cancel as *const ()),
+    // 显式锚定语法高亮与静态 SVG 光栅化 FFI 符号，防止五端 LTO / cdylib 链接期裁剪。
+    SymbolPtr(highlight_ffi::fluxdo_highlight_warmup as *const ()),
+    SymbolPtr(highlight_ffi::fluxdo_highlight_code_ex as *const ()),
+    SymbolPtr(highlight_ffi::fluxdo_highlight_code as *const ()),
+    SymbolPtr(highlight_ffi::fluxdo_highlight_free as *const ()),
+    SymbolPtr(svg_ffi::fluxdo_svg_render_rgba as *const ()),
+    SymbolPtr(svg_ffi::fluxdo_svg_buffer_free as *const ()),
 ];
 
 #[cfg(target_os = "android")]

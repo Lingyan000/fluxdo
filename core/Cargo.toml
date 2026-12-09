@@ -4,6 +4,7 @@ members = [
     "fluxdo_core",
     "net_core",
     "highlight_core",
+    "svg_core",
 ]
 # 在 core/ 下直接执行 cargo build --lib 时默认只构建统一打包壳 fluxdo_core
 default-members = ["fluxdo_core"]
