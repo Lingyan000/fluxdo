@@ -4,7 +4,9 @@ import 'dart:typed_data';
 import 'package:dio/dio.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:fluxdo/services/network/deadline_dio.dart';
+import 'package:fluxdo/services/network/discourse_dio.dart';
 import 'package:fluxdo/services/network/flux_request_spec.dart';
+import 'package:fluxdo/services/network/interceptors/request_header_interceptor.dart';
 import 'package:fluxdo/services/network/recovery/policies.dart';
 import 'package:fluxdo/services/network/recovery/recovery_coordinator.dart';
 
@@ -338,6 +340,180 @@ void main() {
     expect(parent.isCancelled, isFalse);
     dio.close(force: true);
   });
+
+  testWidgets('慢 POST 保留 30s 默认超时并收到第 17 秒响应，服务端只收到一次请求', (tester) async {
+    final seenConnectTimeouts = <Duration?>[];
+    final seenReceiveTimeouts = <Duration?>[];
+    final adapter = _Adapter((options, _) async {
+      seenConnectTimeouts.add(options.connectTimeout);
+      seenReceiveTimeouts.add(options.receiveTimeout);
+      final receiveLimit = options.receiveTimeout!;
+      const serverDelay = Duration(seconds: 17);
+      if (receiveLimit < serverDelay) {
+        await Future<void>.delayed(receiveLimit);
+        throw DioException.receiveTimeout(
+          timeout: receiveLimit,
+          requestOptions: options,
+        );
+      }
+      await Future<void>.delayed(serverDelay);
+      return ResponseBody.fromString('{"id":1}', 200);
+    });
+    final dio = _discourseTestClient(adapter);
+    addTearDown(() => dio.close(force: true));
+
+    Response<dynamic>? response;
+    final future = dio
+        .post<dynamic>('/posts.json', data: {'raw': 'hello'})
+        .then((value) => response = value);
+    await tester.pump();
+    await tester.pump(const Duration(seconds: 17));
+    await future;
+
+    expect(response?.statusCode, 200);
+    expect(adapter.calls, 1);
+    expect(seenConnectTimeouts, [const Duration(seconds: 30)]);
+    expect(seenReceiveTimeouts, [const Duration(seconds: 30)]);
+  });
+
+  testWidgets('可重试 GET 首次等响应头超时后，在 30s 总预算内完成第二次尝试', (tester) async {
+    final seenConnectTimeouts = <Duration?>[];
+    final seenReceiveTimeouts = <Duration?>[];
+    var attempt = 0;
+    final adapter = _Adapter((options, _) async {
+      attempt++;
+      seenConnectTimeouts.add(options.connectTimeout);
+      seenReceiveTimeouts.add(options.receiveTimeout);
+      final receiveLimit = options.receiveTimeout!;
+      if (attempt == 1) {
+        await Future<void>.delayed(receiveLimit);
+        throw DioException.receiveTimeout(
+          timeout: receiveLimit,
+          requestOptions: options,
+        );
+      }
+      await Future<void>.delayed(const Duration(seconds: 2));
+      return ResponseBody.fromString('{"ok":true}', 200);
+    });
+    final dio = _discourseTestClient(adapter);
+    addTearDown(() => dio.close(force: true));
+
+    Response<dynamic>? response;
+    final future = dio.get<dynamic>('/t/1.json').then((v) => response = v);
+    await tester.pump();
+    // 第 1 次尝试在 15s 触发 receiveTimeout
+    await tester.pump(const Duration(seconds: 15));
+    // TransientRetryPolicy 第 1 次退避 1s，第 2 次尝试耗时 2s
+    await tester.pump(const Duration(seconds: 1));
+    await tester.pump(const Duration(seconds: 2));
+    await future;
+
+    expect(response?.statusCode, 200);
+    expect(adapter.calls, 2);
+    expect(seenConnectTimeouts, [
+      const Duration(seconds: 15),
+      const Duration(seconds: 15),
+    ]);
+    expect(seenReceiveTimeouts, [
+      const Duration(seconds: 15),
+      const Duration(seconds: 15),
+    ]);
+  });
+
+  test('短超时仅作用于启用重试的普通有限读取，并尊重显式超时配置', () async {
+    final observed = <String, (Duration?, Duration?)>{};
+    final adapter = _Adapter((options, _) async {
+      observed[options.path] = (options.connectTimeout, options.receiveTimeout);
+      return ResponseBody.fromString('{}', 200);
+    });
+
+    final retryDio = _discourseTestClient(adapter);
+
+    // 默认 GET 收紧到 15s
+    await retryDio.get<dynamic>('/default-get');
+    // 单次请求显式指定 30s / 25s 时尊重调用方配置
+    await retryDio.get<dynamic>(
+      '/explicit-same-as-base',
+      options: Options(
+        connectTimeout: const Duration(seconds: 30),
+        receiveTimeout: const Duration(seconds: 30),
+      ),
+    );
+    await retryDio.get<dynamic>(
+      '/explicit-custom',
+      options: Options(
+        connectTimeout: const Duration(seconds: 25),
+        receiveTimeout: const Duration(seconds: 22),
+      ),
+    );
+    // 禁用恢复或关闭总预算时保持 30s
+    await retryDio.get<dynamic>(
+      '/no-recovery',
+      options: Options(extra: {'noRecovery': true}),
+    );
+    await retryDio.get<dynamic>(
+      '/no-deadline',
+      options: Options(extra: {FluxRequestKeys.callTimeoutMillis: 0}),
+    );
+    // 流式读取保持 30s
+    final streamResp = await retryDio.get<ResponseBody>(
+      '/stream',
+      options: Options(responseType: ResponseType.stream),
+    );
+    await streamResp.data!.stream.drain<void>();
+    retryDio.close(force: true);
+
+    // 禁用重试的客户端保持 30s
+    final noRetryDio = _discourseTestClient(adapter, enableRetry: false);
+    await noRetryDio.get<dynamic>('/retry-disabled');
+    noRetryDio.close(force: true);
+
+    // 工厂显式配置超时（如 DownloadService / MessageBus）时不被覆盖
+    final customFactoryDio = _discourseTestClient(
+      adapter,
+      receiveTimeout: const Duration(seconds: 60),
+    );
+    await customFactoryDio.post<dynamic>('/polling-post');
+    await customFactoryDio.get<dynamic>('/custom-factory-get');
+    customFactoryDio.close(force: true);
+
+    expect(
+      observed['/default-get'],
+      (const Duration(seconds: 15), const Duration(seconds: 15)),
+    );
+    expect(
+      observed['/explicit-same-as-base'],
+      (const Duration(seconds: 30), const Duration(seconds: 30)),
+    );
+    expect(
+      observed['/explicit-custom'],
+      (const Duration(seconds: 25), const Duration(seconds: 22)),
+    );
+    expect(
+      observed['/no-recovery'],
+      (const Duration(seconds: 30), const Duration(seconds: 30)),
+    );
+    expect(
+      observed['/no-deadline'],
+      (const Duration(seconds: 30), const Duration(seconds: 30)),
+    );
+    expect(
+      observed['/stream'],
+      (const Duration(seconds: 30), const Duration(seconds: 30)),
+    );
+    expect(
+      observed['/retry-disabled'],
+      (const Duration(seconds: 30), const Duration(seconds: 30)),
+    );
+    expect(
+      observed['/polling-post'],
+      (const Duration(seconds: 30), const Duration(seconds: 60)),
+    );
+    expect(
+      observed['/custom-factory-get'],
+      (const Duration(seconds: 15), const Duration(seconds: 60)),
+    );
+  });
 }
 
 DeadlineDio _client(_Adapter adapter, Duration timeout) {
@@ -350,6 +526,26 @@ DeadlineDio _client(_Adapter adapter, Duration timeout) {
       ],
     ),
   );
+  return dio;
+}
+
+Dio _discourseTestClient(
+  _Adapter adapter, {
+  bool enableRetry = true,
+  Duration? receiveTimeout,
+}) {
+  final dio = DiscourseDio.create(
+    baseUrl: 'https://example.test',
+    receiveTimeout: receiveTimeout,
+    maxConcurrent: null,
+    enableRetry: enableRetry,
+    enableCookies: false,
+    enableCfChallenge: false,
+    enableNetworkLog: false,
+    enableCoalescing: false,
+  );
+  dio.interceptors.removeWhere((i) => i is RequestHeaderInterceptor);
+  dio.httpClientAdapter = adapter;
   return dio;
 }
 

@@ -173,7 +173,10 @@ class ConnectivityService {
         ? '网络重连 $previous → $signature'
         : '网络切换 $previous → $signature';
     NetworkLogger.log('[Connectivity] $reason');
-    NetCoreService.instance.resetConnections(reason: reason);
+    NetCoreService.instance.resetConnections(
+      reason: reason,
+      clearRouteHistory: true,
+    );
   }
 
   /// ping 服务器验证可达性

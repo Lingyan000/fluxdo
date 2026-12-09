@@ -174,11 +174,19 @@ class NetCoreService {
 
   /// 丢弃所有池化连接。网络切换后调用：旧连接绑在旧网络的源地址上，
   /// 不主动丢弃会一直等到 NAT 超时才失败。
-  void resetConnections({String reason = ''}) {
+  ///
+  /// [clearRouteHistory] 为 true 时一并失效系统 DNS 路由偏好与失败降权记录
+  /// （用于切网、断网重连与用户手动重置）；同一网络前后台恢复保持 false 以沿用已验证地址。
+  void resetConnections({
+    String reason = '',
+    bool clearRouteHistory = false,
+  }) {
     if (!_status.running) return;
     NetworkHealthMonitor.instance.reset(reason: reason);
-    _bindings.resetConnections();
-    NetworkLogger.log('[NetCore] 已清空连接池${reason.isEmpty ? '' : '（$reason）'}');
+    _bindings.resetConnections(clearRouteHistory: clearRouteHistory);
+    NetworkLogger.log(
+      '[NetCore] 已清空连接池${clearRouteHistory ? '与路由记忆' : ''}${reason.isEmpty ? '' : '（$reason）'}',
+    );
   }
 
   /// 仅驱逐指定站点的池化连接，不关闭 QUIC 端点、不中断在途请求。

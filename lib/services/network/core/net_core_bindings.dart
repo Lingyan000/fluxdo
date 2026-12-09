@@ -72,6 +72,7 @@ class NetCoreBindings {
   late final void Function() _shutdown;
   late final Pointer<Utf8> Function() _statusJson;
   late final void Function() _resetConnections;
+  void Function()? _resetNetworkState;
   void Function(Pointer<Utf8>)? _resetHostConnections;
   late final Pointer<Utf8> Function() _generateCa;
   late final void Function(Pointer<Utf8>) _freeString;
@@ -169,6 +170,12 @@ class NetCoreBindings {
       _resetConnections = lib.lookupFunction<Void Function(), void Function()>(
         'fluxdo_net_reset_connections',
       );
+      if (lib.providesSymbol('fluxdo_net_reset_network_state')) {
+        _resetNetworkState = lib
+            .lookupFunction<Void Function(), void Function()>(
+              'fluxdo_net_reset_network_state',
+            );
+      }
       if (lib.providesSymbol('fluxdo_net_reset_host_connections')) {
         _resetHostConnections = lib
             .lookupFunction<
@@ -386,7 +393,16 @@ class NetCoreBindings {
 
   void shutdown() => _shutdown();
 
-  void resetConnections() => _resetConnections();
+  void resetConnections({bool clearRouteHistory = false}) {
+    if (clearRouteHistory) {
+      final resetNetworkState = _resetNetworkState;
+      if (resetNetworkState != null) {
+        resetNetworkState();
+        return;
+      }
+    }
+    _resetConnections();
+  }
 
   /// 仅驱逐指定站点的池化连接；若旧版原生库尚无此符号则返回 false（不退化为全局清池）。
   bool resetHostConnections(String host) {

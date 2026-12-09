@@ -16,6 +16,8 @@ use std::io::{self, Read, Write};
 use std::num::NonZeroUsize;
 use std::sync::Arc;
 
+use parking_lot::RwLock;
+
 use rama::{
     error::BoxError,
     net::address::Host,
@@ -63,10 +65,11 @@ pub struct ClientSessions {
     domain: TlsClientSessionDomain,
     #[cfg(target_os = "linux")]
     pub(crate) native: Arc<crate::linux_tls::Sessions>,
-    store: Arc<dyn TlsClientSessionStore>,
+    store: Arc<RwLock<Arc<dyn TlsClientSessionStore>>>,
     persistent: Option<Arc<crate::session_cache::TicketStore>>,
     namespace: Arc<str>,
     scope: Option<String>,
+    resume: bool,
 }
 
 impl Default for ClientSessions {
@@ -78,11 +81,12 @@ impl Default for ClientSessions {
             persistent: None,
             namespace: "".into(),
             scope: None,
+            resume: true,
             // 每站点留几张：TLS 1.3 票据一次性，服务端通常一次发两张
-            store: Arc::new(TlsClientSessionCache::new(
+            store: Arc::new(RwLock::new(Arc::new(TlsClientSessionCache::new(
                 NonZeroUsize::new(256).unwrap(),
                 NonZeroUsize::new(4).unwrap(),
-            )),
+            )))),
         }
     }
 }
@@ -118,17 +122,41 @@ impl ClientSessions {
         }
         scoped
     }
+    /// 返回跳过缓存票据恢复的视图：备用握手与失败重试走全新完整握手，
+    /// 持久化模式下仍保留新票据回调，握手成功后写入新出口的票据。
+    pub(crate) fn without_resumption(&self) -> Self {
+        let mut fresh = self.clone();
+        fresh.resume = false;
+        fresh
+    }
+    /// 清空全部内存与持久化会话票据（网络切换 / 连接池重置时调用）。
+    pub(crate) fn clear(&self) {
+        *self.store.write() = Arc::new(TlsClientSessionCache::new(
+            NonZeroUsize::new(256).unwrap(),
+            NonZeroUsize::new(4).unwrap(),
+        ));
+        if let Some(store) = &self.persistent {
+            store.clear();
+        }
+        #[cfg(target_os = "linux")]
+        self.native.clear();
+    }
     /// 按配置构造连接数据，并挂上本域的会话存取。
     pub fn connector_data(&self, config: &TlsClientConfig) -> Result<TlsConnectorData, BoxError> {
         config.insert(self.domain);
         if let (Some(store), Some(scope)) = (&self.persistent, &self.scope) {
             let sink = store.clone();
             let scope_key = scope.clone();
+            let generation = store.generation();
             let builder = TlsConnectorContextBuilder::try_from(config)?.with_new_session_callback(
-                move |_, session| sink.put(&scope_key, session.session()),
+                move |_, session| {
+                    sink.put_for_generation(&scope_key, session.session(), generation)
+                },
             );
             let mut data = builder.build().configure()?;
-            if let Some(session) = store.take(scope) {
+            if self.resume
+                && let Some(session) = store.take(scope)
+            {
                 // SAFETY: authenticated storage is keyed by origin, port, complete template,
                 // ECH and network policy. This path always uses platform verification and TCP.
                 // No 0-RTT is enabled; BoringSSL checks ticket expiry/version.
@@ -138,8 +166,13 @@ impl ClientSessions {
             }
             return Ok(data);
         }
-        TlsConnectorContextBuilder::try_from(config)?
-            .with_session_store(self.store.clone())
+        let builder = TlsConnectorContextBuilder::try_from(config)?;
+        if !self.resume {
+            return builder.build().configure();
+        }
+        let store = self.store.read().clone();
+        builder
+            .with_session_store(store)
             .build()
             .configure()
     }
@@ -533,6 +566,203 @@ mod tests {
             let _ = server.await;
         }
         assert_eq!(resumed, [false, true]);
+    }
+
+    #[tokio::test]
+    async fn without_resumption_and_clear_force_full_handshake() {
+        use rama::tls::{
+            boring::core::{
+                pkey::PKey,
+                ssl::{SslAcceptor, SslMethod},
+                tokio::{SslStreamBuilder, accept},
+                x509::X509,
+            },
+            client::ServerVerifyMode,
+        };
+        use tokio::io::{AsyncReadExt, AsyncWriteExt};
+
+        let (chain, key) = rama_crypto::cert::generate_server_auth(
+            rama_crypto::cert::GeneratedServerAuthConfig::generated_ca_for(
+                rama::net::address::Domain::from_static("resume.test"),
+            ),
+        )
+        .unwrap();
+        let mut acceptor = SslAcceptor::mozilla_intermediate_v5(SslMethod::tls()).unwrap();
+        acceptor
+            .set_certificate(&X509::from_der(chain[0].as_ref()).unwrap())
+            .unwrap();
+        acceptor
+            .set_private_key(&PKey::private_key_from_der(key.secret_der()).unwrap())
+            .unwrap();
+        let acceptor = Arc::new(acceptor.build());
+
+        let connect_once = |sessions: ClientSessions| {
+            let acceptor = acceptor.clone();
+            async move {
+                let (client_io, server_io) = tokio::io::duplex(64 * 1024);
+                let server = tokio::spawn(async move {
+                    let mut stream = accept(&acceptor, server_io).await.unwrap();
+                    stream.write_all(b"!").await.unwrap();
+                    stream.flush().await.unwrap();
+                    let mut byte = [0u8; 1];
+                    let _ = stream.read(&mut byte).await;
+                });
+                let mut config = TlsClientConfig::default();
+                config.set_server_name(Host::from_static("resume.test"));
+                config.set_server_verify(ServerVerifyMode::Disable);
+                let ssl = sessions
+                    .connector_data(&config)
+                    .unwrap()
+                    .into_ssl()
+                    .unwrap();
+                let mut stream = SslStreamBuilder::new(ssl, client_io)
+                    .connect()
+                    .await
+                    .unwrap();
+                let mut byte = [0u8; 1];
+                stream.read_exact(&mut byte).await.unwrap();
+                let reused = stream.ssl().session_reused();
+                drop(stream);
+                let _ = server.await;
+                reused
+            }
+        };
+
+        let sessions = ClientSessions::default();
+        assert!(!connect_once(sessions.clone()).await);
+        // 备用/重试视图跳过已缓存票据，强制走完整握手
+        assert!(!connect_once(sessions.without_resumption()).await);
+        // 正常视图仍可命中之前缓存的票据
+        assert!(connect_once(sessions.clone()).await);
+        // 清空后必须回到完整握手
+        sessions.clear();
+        assert!(!connect_once(sessions.clone()).await);
+    }
+
+    #[tokio::test]
+    async fn late_ticket_from_inflight_connection_cannot_repopulate_after_clear() {
+        use base64::{Engine as _, engine::general_purpose::STANDARD};
+        use rama::tls::{
+            boring::core::{
+                pkey::PKey,
+                ssl::{SslAcceptor, SslMethod},
+                tokio::{SslStreamBuilder, accept},
+                x509::X509,
+            },
+            client::ServerVerifyMode,
+        };
+        use tokio::io::{AsyncReadExt, AsyncWriteExt};
+
+        let (chain, key) = rama_crypto::cert::generate_server_auth(
+            rama_crypto::cert::GeneratedServerAuthConfig::generated_ca_for(
+                rama::net::address::Domain::from_static("resume.test"),
+            ),
+        )
+        .unwrap();
+        let mut acceptor = SslAcceptor::mozilla_intermediate_v5(SslMethod::tls()).unwrap();
+        acceptor
+            .set_certificate(&X509::from_der(chain[0].as_ref()).unwrap())
+            .unwrap();
+        acceptor
+            .set_private_key(&PKey::private_key_from_der(key.secret_der()).unwrap())
+            .unwrap();
+        let acceptor = Arc::new(acceptor.build());
+
+        let root = std::env::temp_dir().join(format!(
+            "fluxdo-late-ticket-test-{}-{}",
+            std::process::id(),
+            std::time::SystemTime::now()
+                .duration_since(std::time::UNIX_EPOCH)
+                .unwrap()
+                .as_nanos()
+        ));
+        let key = STANDARD.encode([19u8; 32]);
+        let store =
+            crate::session_cache::TicketStore::open(root.join("tickets.bin"), &key).unwrap();
+        let sessions =
+            ClientSessions::default().with_persistence(store.clone(), "test-trust".into());
+
+        // 1. 首次握手完成，但在客户端读取 NewSessionTicket 与应用数据之前先调用 clear()
+        let (client_io, server_io) = tokio::io::duplex(64 * 1024);
+        let acceptor1 = acceptor.clone();
+        let server1 = tokio::spawn(async move {
+            let mut stream = accept(&acceptor1, server_io).await.unwrap();
+            stream.write_all(b"!").await.unwrap();
+            stream.flush().await.unwrap();
+            let mut byte = [0u8; 1];
+            let _ = stream.read(&mut byte).await;
+        });
+        let mut config1 = TlsClientConfig::default();
+        config1.set_server_name(Host::from_static("resume.test"));
+        config1.set_server_verify(ServerVerifyMode::Disable);
+        let ssl1 = sessions
+            .for_peer("resume.test", 443, None, None)
+            .connector_data(&config1)
+            .unwrap()
+            .into_ssl()
+            .unwrap();
+        let mut stream1 = SslStreamBuilder::new(ssl1, client_io)
+            .connect()
+            .await
+            .unwrap();
+        assert!(!stream1.ssl().session_reused());
+
+        // 此时旧连接仍在途，尚未处理服务端发出的 NewSessionTicket
+        sessions.clear();
+
+        // 旧连接仍可正常完成应用数据读取，但迟到的票据不得回写进缓存
+        let mut byte = [0u8; 1];
+        stream1.read_exact(&mut byte).await.unwrap();
+        assert_eq!(&byte, b"!");
+        drop(stream1);
+        let _ = server1.await;
+
+        let connect_and_read = |sessions: ClientSessions| {
+            let acceptor = acceptor.clone();
+            async move {
+                let (client_io, server_io) = tokio::io::duplex(64 * 1024);
+                let server = tokio::spawn(async move {
+                    let mut stream = accept(&acceptor, server_io).await.unwrap();
+                    stream.write_all(b"!").await.unwrap();
+                    stream.flush().await.unwrap();
+                    let mut byte = [0u8; 1];
+                    let _ = stream.read(&mut byte).await;
+                });
+                let mut config = TlsClientConfig::default();
+                config.set_server_name(Host::from_static("resume.test"));
+                config.set_server_verify(ServerVerifyMode::Disable);
+                let ssl = sessions
+                    .for_peer("resume.test", 443, None, None)
+                    .connector_data(&config)
+                    .unwrap()
+                    .into_ssl()
+                    .unwrap();
+                let mut stream = SslStreamBuilder::new(ssl, client_io)
+                    .connect()
+                    .await
+                    .unwrap();
+                let mut byte = [0u8; 1];
+                stream.read_exact(&mut byte).await.unwrap();
+                let reused = stream.ssl().session_reused();
+                drop(stream);
+                let _ = server.await;
+                reused
+            }
+        };
+
+        // 2. 第二次连接不得复用清理前旧连接的迟到票据，必须走完整握手
+        assert!(
+            !connect_and_read(sessions.clone()).await,
+            "清池前旧连接迟到的票据不得用于下一次握手"
+        );
+
+        // 3. 新代次签发的票据仍可正常保存并在第三次连接恢复
+        assert!(
+            connect_and_read(sessions.clone()).await,
+            "新代次签发的票据应正常保存并恢复会话"
+        );
+
+        let _ = std::fs::remove_dir_all(&root);
     }
 
     #[tokio::test]

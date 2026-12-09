@@ -11,13 +11,26 @@ import 'request_coalescer.dart';
 /// 放在 fetch 外层，才能涵盖拦截器排队、重定向和恢复层的递归 fetch。
 /// 默认前台读取单独计算 CF 验证等待时间，显式指定的时限覆盖整次调用。
 class DeadlineDio extends DioForNative {
-  DeadlineDio([super.options, this.defaultCallTimeout, this.coalescer]);
+  DeadlineDio([
+    super.options,
+    this.defaultCallTimeout,
+    this.coalescer,
+    this.retryableReadConnectTimeout,
+    this.retryableReadReceiveTimeout,
+  ]);
 
   final Duration? defaultCallTimeout;
   final RequestCoalescer? coalescer;
 
+  /// 启用瞬态重试且有逻辑总时限的普通有限读取，若调用方未显式覆写超时，
+  /// 单次尝试的建连与接收超时会被收紧到此上限，为总预算内至少留出一次重试机会。
+  final Duration? retryableReadConnectTimeout;
+  final Duration? retryableReadReceiveTimeout;
+
   static const _contextKey = '_logicalCallDeadline';
   static const _timingKey = '_logicalCallTiming';
+  static const _explicitConnectTimeoutKey = '_explicitConnectTimeout';
+  static const _explicitReceiveTimeoutKey = '_explicitReceiveTimeout';
 
   static int? elapsedMilliseconds(RequestOptions options) =>
       (options.extra[_timingKey] as _CallTiming?)?.watch.elapsedMilliseconds;
@@ -38,16 +51,132 @@ class DeadlineDio extends DioForNative {
   }
 
   @override
+  Future<Response<T>> request<T>(
+    String path, {
+    Object? data,
+    Map<String, dynamic>? queryParameters,
+    CancelToken? cancelToken,
+    Options? options,
+    ProgressCallback? onSendProgress,
+    ProgressCallback? onReceiveProgress,
+  }) {
+    return super.request<T>(
+      path,
+      data: data,
+      queryParameters: queryParameters,
+      cancelToken: cancelToken,
+      options: _markExplicitTimeouts(options),
+      onSendProgress: onSendProgress,
+      onReceiveProgress: onReceiveProgress,
+    );
+  }
+
+  @override
+  Future<Response<T>> requestUri<T>(
+    Uri uri, {
+    Object? data,
+    CancelToken? cancelToken,
+    Options? options,
+    ProgressCallback? onSendProgress,
+    ProgressCallback? onReceiveProgress,
+  }) {
+    return super.requestUri<T>(
+      uri,
+      data: data,
+      cancelToken: cancelToken,
+      options: _markExplicitTimeouts(options),
+      onSendProgress: onSendProgress,
+      onReceiveProgress: onReceiveProgress,
+    );
+  }
+
+  Options? _markExplicitTimeouts(Options? options) {
+    if (options == null) return null;
+    final hasConnect = options.connectTimeout != null;
+    final hasReceive = options.receiveTimeout != null;
+    if (!hasConnect && !hasReceive) return options;
+    return options.copyWith(
+      extra: {
+        ...?options.extra,
+        if (hasConnect) _explicitConnectTimeoutKey: true,
+        if (hasReceive) _explicitReceiveTimeoutKey: true,
+      },
+    );
+  }
+
+  RequestOptions _applyRetryableReadAttemptTimeouts(
+    RequestOptions requestOptions,
+    Duration callLimit,
+  ) {
+    Duration? effectiveConnect;
+    final connectCap = retryableReadConnectTimeout;
+    if (connectCap != null &&
+        connectCap > Duration.zero &&
+        connectCap < callLimit &&
+        requestOptions.extra[_explicitConnectTimeoutKey] != true &&
+        (requestOptions.connectTimeout == null ||
+            (requestOptions.connectTimeout == options.connectTimeout &&
+                requestOptions.connectTimeout! > connectCap))) {
+      effectiveConnect = connectCap;
+    }
+
+    Duration? effectiveReceive;
+    final receiveCap = retryableReadReceiveTimeout;
+    if (receiveCap != null &&
+        receiveCap > Duration.zero &&
+        receiveCap < callLimit &&
+        requestOptions.extra[_explicitReceiveTimeoutKey] != true &&
+        (requestOptions.receiveTimeout == null ||
+            (requestOptions.receiveTimeout == options.receiveTimeout &&
+                requestOptions.receiveTimeout! > receiveCap))) {
+      effectiveReceive = receiveCap;
+    }
+
+    if (effectiveConnect == null && effectiveReceive == null) {
+      return requestOptions;
+    }
+    return requestOptions.copyWith(
+      connectTimeout: effectiveConnect,
+      receiveTimeout: effectiveReceive,
+    );
+  }
+
+  RequestOptions _prepareRequestOptions(RequestOptions requestOptions) {
+    final inherited = requestOptions.extra[_contextKey];
+    if (inherited is _CallDeadline && !inherited.finished) {
+      return requestOptions;
+    }
+    final override = requestOptions.spec.callTimeout;
+    final ordinaryRead = const {
+      'GET',
+      'HEAD',
+      'OPTIONS',
+    }.contains(requestOptions.method.toUpperCase());
+    final eligibleOrdinaryRead =
+        ordinaryRead &&
+        requestOptions.responseType != ResponseType.stream &&
+        !requestOptions.spec.recoveryDisabled;
+    final limit =
+        override ?? (eligibleOrdinaryRead ? defaultCallTimeout : null);
+    if (!eligibleOrdinaryRead || limit == null || limit <= Duration.zero) {
+      return requestOptions;
+    }
+    return _applyRetryableReadAttemptTimeouts(requestOptions, limit);
+  }
+
+  @override
   Future<Response<T>> fetch<T>(RequestOptions requestOptions) async {
+    // 先解析有效单次尝试超时，再进入合并器，保证合并键反映真实生效的超时配置。
+    final preparedOptions = _prepareRequestOptions(requestOptions);
     final activeCoalescer = coalescer;
     if (activeCoalescer != null) {
       return activeCoalescer.run<T>(
-        requestOptions,
+        preparedOptions,
         defaultValidateStatus: options.validateStatus,
         execute: (leaderOptions) => _fetchDirect<dynamic>(leaderOptions),
       );
     }
-    return _fetchDirect<T>(requestOptions);
+    return _fetchDirect<T>(preparedOptions);
   }
 
   Future<Response<T>> _fetchDirect<T>(RequestOptions requestOptions) async {
@@ -67,13 +196,12 @@ class DeadlineDio extends DioForNative {
         'HEAD',
         'OPTIONS',
       }.contains(requestOptions.method.toUpperCase());
+      final eligibleOrdinaryRead =
+          ordinaryRead &&
+          requestOptions.responseType != ResponseType.stream &&
+          !requestOptions.spec.recoveryDisabled;
       final limit =
-          override ??
-          (ordinaryRead &&
-                  requestOptions.responseType != ResponseType.stream &&
-                  !requestOptions.spec.recoveryDisabled
-              ? defaultCallTimeout
-              : null);
+          override ?? (eligibleOrdinaryRead ? defaultCallTimeout : null);
       if (limit == null || limit <= Duration.zero) {
         return await super.fetch<T>(requestOptions);
       }
@@ -172,6 +300,8 @@ class DeadlineDio extends DioForNative {
       options ?? this.options,
       defaultCallTimeout,
       coalescer != null ? RequestCoalescer() : null,
+      retryableReadConnectTimeout,
+      retryableReadReceiveTimeout,
     );
     dio.interceptors.removeImplyContentTypeInterceptor();
     dio.interceptors.addAll(interceptors ?? this.interceptors);

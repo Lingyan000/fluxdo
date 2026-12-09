@@ -28,10 +28,15 @@ struct Ticket {
     der: Vec<u8>,
 }
 
+struct TicketStoreState {
+    tickets: VecDeque<Ticket>,
+    generation: u64,
+}
+
 pub struct TicketStore {
     path: PathBuf,
     key: [u8; 32],
-    tickets: Mutex<VecDeque<Ticket>>,
+    state: Mutex<TicketStoreState>,
     dirty: AtomicBool,
     saving: AtomicBool,
     file_lock: Mutex<()>,
@@ -72,7 +77,10 @@ impl TicketStore {
         let store = Arc::new(Self {
             path,
             key,
-            tickets: Mutex::new(tickets),
+            state: Mutex::new(TicketStoreState {
+                tickets,
+                generation: 0,
+            }),
             dirty: AtomicBool::new(false),
             saving: AtomicBool::new(false),
             file_lock: Mutex::new(()),
@@ -93,16 +101,37 @@ impl TicketStore {
             &bytes[12..28],
         )?)
     }
-    pub fn put(self: &Arc<Self>, scope: &str, session: &SslSessionRef) {
+    pub fn generation(&self) -> u64 {
+        self.state.lock().generation
+    }
+    /// 仅当缓存代次仍与建连时一致才写入票据，防止清池前建立的在途连接事后回写旧票据。
+    pub fn put_for_generation(
+        self: &Arc<Self>,
+        scope: &str,
+        session: &SslSessionRef,
+        expected_generation: u64,
+    ) {
         let Ok(der) = session.to_der() else { return };
         let expires = session.time().saturating_add(session.timeout() as u64);
-        self.put_bytes(scope, der, expires);
+        self.put_bytes_for_generation(scope, der, expires, expected_generation);
     }
     /// 不同 TLS 后端共用加密容器，但调用方必须使用独立的后端/策略作用域。
-    pub(crate) fn put_bytes(self: &Arc<Self>, scope: &str, der: Vec<u8>, expires: u64) {
+    pub(crate) fn put_bytes_for_generation(
+        self: &Arc<Self>,
+        scope: &str,
+        der: Vec<u8>,
+        expires: u64,
+        expected_generation: u64,
+    ) {
         let expires = expires.min(now() + 86400);
-        if der.len() > 16 * 1024 || scope.len() != 64 || expires <= now() { return; }
-        let mut tickets = self.tickets.lock();
+        if der.len() > 16 * 1024 || scope.len() != 64 || expires <= now() {
+            return;
+        }
+        let mut state = self.state.lock();
+        if state.generation != expected_generation {
+            return;
+        }
+        let tickets = &mut state.tickets;
         tickets.retain(|t| t.expires > now());
         while tickets.iter().filter(|t| t.scope == scope).count() >= 2 {
             if let Some(i) = tickets.iter().position(|t| t.scope == scope) {
@@ -119,20 +148,33 @@ impl TicketStore {
         {
             tickets.pop_front();
         }
-        drop(tickets);
+        drop(state);
         self.schedule();
     }
     pub fn take(self: &Arc<Self>, scope: &str) -> Option<SslSession> {
         SslSession::from_der(&self.take_bytes(scope)?).ok()
     }
     pub(crate) fn take_bytes(self: &Arc<Self>, scope: &str) -> Option<Vec<u8>> {
-        let mut tickets = self.tickets.lock();
-        tickets.retain(|t| t.expires > now());
-        let i = tickets.iter().position(|t| t.scope == scope)?;
-        let ticket = tickets.remove(i)?;
-        drop(tickets);
+        let mut state = self.state.lock();
+        state.tickets.retain(|t| t.expires > now());
+        let i = state.tickets.iter().position(|t| t.scope == scope)?;
+        let ticket = state.tickets.remove(i)?;
+        drop(state);
         self.schedule();
         Some(ticket.der)
+    }
+    /// 清空全部会话票据并推进代次，即使当前缓存为空也会递增代次以拦截在途连接的迟到票据。
+    pub fn clear(self: &Arc<Self>) {
+        let had_tickets = {
+            let mut state = self.state.lock();
+            state.generation = state.generation.wrapping_add(1);
+            let had = !state.tickets.is_empty();
+            state.tickets.clear();
+            had
+        };
+        if had_tickets {
+            self.schedule();
+        }
     }
     fn schedule(self: &Arc<Self>) {
         self.dirty.store(true, Ordering::Release);
@@ -160,7 +202,7 @@ impl TicketStore {
     pub(crate) fn flush(&self) -> Result<(), BoxError> {
         use std::io::Write;
         let _lock = self.file_lock.lock();
-        let bytes = serde_json::to_vec(&*self.tickets.lock())?;
+        let bytes = serde_json::to_vec(&self.state.lock().tickets)?;
         if bytes.len() > MAX_BYTES {
             return Err("ticket budget exceeded".into());
         }
@@ -246,5 +288,37 @@ mod tests {
         ] {
             assert_ne!(base, other);
         }
+    }
+
+    #[tokio::test]
+    async fn stale_generation_ticket_is_rejected_even_when_cleared_empty() {
+        let root = std::env::temp_dir().join(format!(
+            "fluxdo-ticket-gen-test-{}-{}",
+            std::process::id(),
+            std::time::SystemTime::now()
+                .duration_since(std::time::UNIX_EPOCH)
+                .unwrap()
+                .as_nanos()
+        ));
+        let key = STANDARD.encode([11u8; 32]);
+        let store = TicketStore::open(root.join("tickets.bin"), &key).unwrap();
+        let scope_key = scope("ns", "linux.do", 443, None, None);
+
+        let old_gen = store.generation();
+        // 空缓存上调用 clear 也必须推进代次
+        store.clear();
+        let new_gen = store.generation();
+        assert_ne!(old_gen, new_gen);
+
+        store.put_bytes_for_generation(&scope_key, vec![1, 2, 3], now() + 3600, old_gen);
+        assert!(
+            store.take_bytes(&scope_key).is_none(),
+            "旧代次迟到的票据不能写回已清空的缓存"
+        );
+
+        store.put_bytes_for_generation(&scope_key, vec![4, 5, 6], now() + 3600, new_gen);
+        assert_eq!(store.take_bytes(&scope_key), Some(vec![4, 5, 6]));
+
+        let _ = std::fs::remove_dir_all(&root);
     }
 }

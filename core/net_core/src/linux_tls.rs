@@ -364,8 +364,20 @@ fn now() -> u64 {
         .as_secs()
 }
 #[derive(Default)]
+struct MemorySessions {
+    entries: VecDeque<(String, Vec<u8>, u64)>,
+    generation: u64,
+}
+
+#[derive(Clone, Copy)]
+struct SessionGeneration {
+    memory: u64,
+    persistent: Option<u64>,
+}
+
+#[derive(Default)]
 pub(crate) struct Sessions {
-    memory: Mutex<VecDeque<(String, Vec<u8>, u64)>>,
+    memory: Mutex<MemorySessions>,
     persistent: Option<(Arc<crate::session_cache::TicketStore>, String)>,
 }
 impl Sessions {
@@ -376,6 +388,12 @@ impl Sessions {
         Self {
             persistent: Some((store, namespace)),
             ..Self::default()
+        }
+    }
+    fn generation(&self) -> SessionGeneration {
+        SessionGeneration {
+            memory: self.memory.lock().generation,
+            persistent: self.persistent.as_ref().map(|(store, _)| store.generation()),
         }
     }
     fn key(&self, host: &str, port: u16, hello: &ClientHello) -> String {
@@ -401,21 +419,37 @@ impl Sessions {
         if let Some((store, _)) = &self.persistent {
             return store.take_bytes(key);
         }
-        let mut entries = self.memory.lock();
-        entries.retain(|(_, _, expires)| *expires > now());
-        let index = entries.iter().position(|(scope, _, _)| scope == key)?;
-        entries.remove(index).map(|(_, bytes, _)| bytes)
+        let mut memory = self.memory.lock();
+        memory.entries.retain(|(_, _, expires)| *expires > now());
+        let index = memory.entries.iter().position(|(scope, _, _)| scope == key)?;
+        memory.entries.remove(index).map(|(_, bytes, _)| bytes)
     }
+    #[cfg(test)]
     fn put(&self, key: &str, data: Vec<u8>, expires: u64) {
+        self.put_for_generation(key, data, expires, self.generation());
+    }
+    fn put_for_generation(
+        &self,
+        key: &str,
+        data: Vec<u8>,
+        expires: u64,
+        expected: SessionGeneration,
+    ) {
         let expires = expires.min(now() + 86400);
         if expires <= now() || data.len() > MAX_TICKET {
             return;
         }
         if let Some((store, _)) = &self.persistent {
-            store.put_bytes(key, data, expires);
+            if let Some(expected_gen) = expected.persistent {
+                store.put_bytes_for_generation(key, data, expires, expected_gen);
+            }
             return;
         }
-        let mut entries = self.memory.lock();
+        let mut memory = self.memory.lock();
+        if memory.generation != expected.memory {
+            return;
+        }
+        let entries = &mut memory.entries;
         entries.retain(|(scope, _, until)| scope != key && *until > now());
         entries.push_back((key.into(), data, expires));
         while entries.len() > 128
@@ -424,12 +458,22 @@ impl Sessions {
             entries.pop_front();
         }
     }
+    pub(crate) fn clear(&self) {
+        {
+            let mut memory = self.memory.lock();
+            memory.generation = memory.generation.wrapping_add(1);
+            memory.entries.clear();
+        }
+        if let Some((store, _)) = &self.persistent {
+            store.clear();
+        }
+    }
 }
 
 pub struct NativeTlsStream {
     io: BoxStream,
     session: Session,
-    tickets: Option<(Arc<Sessions>, String)>,
+    tickets: Option<(Arc<Sessions>, String, SessionGeneration)>,
     last_ticket: Vec<u8>,
     shutdown: bool,
     handshake_complete: bool,
@@ -442,9 +486,21 @@ impl NativeTlsStream {
         hello: &ClientHello,
         sessions: Arc<Sessions>,
     ) -> Result<Self, NetError> {
-        let ca = std::env::var("SSL_CERT_FILE").ok();
-        Self::connect_with_ca(io, host, port, hello, sessions, ca.as_deref()).await
+        Self::connect_with_resumption(io, host, port, hello, sessions, true).await
     }
+    pub(crate) async fn connect_with_resumption(
+        io: BoxStream,
+        host: &str,
+        port: u16,
+        hello: &ClientHello,
+        sessions: Arc<Sessions>,
+        resume: bool,
+    ) -> Result<Self, NetError> {
+        let ca = std::env::var("SSL_CERT_FILE").ok();
+        Self::connect_with_ca_and_resumption(io, host, port, hello, sessions, ca.as_deref(), resume)
+            .await
+    }
+    #[cfg_attr(not(test), allow(dead_code))]
     async fn connect_with_ca(
         io: BoxStream,
         host: &str,
@@ -453,9 +509,21 @@ impl NativeTlsStream {
         sessions: Arc<Sessions>,
         ca: Option<&str>,
     ) -> Result<Self, NetError> {
+        Self::connect_with_ca_and_resumption(io, host, port, hello, sessions, ca, true).await
+    }
+    async fn connect_with_ca_and_resumption(
+        io: BoxStream,
+        host: &str,
+        port: u16,
+        hello: &ClientHello,
+        sessions: Arc<Sessions>,
+        ca: Option<&str>,
+        resume: bool,
+    ) -> Result<Self, NetError> {
         let mut session = Session::new(host, true, ca, Some(hello))?;
         let key = sessions.key(host, port, hello);
-        if let Some(data) = sessions.take(&key) {
+        let generation = sessions.generation();
+        if resume && let Some(data) = sessions.take(&key) {
             // 缓存加载失败只丢弃票据；证书校验和完整握手仍然保留。
             if unsafe {
                 (session.api.session_set_data)(session.handle, data.as_ptr().cast(), data.len())
@@ -467,7 +535,7 @@ impl NativeTlsStream {
         let mut stream = Self {
             io,
             session,
-            tickets: Some((sessions, key)),
+            tickets: Some((sessions, key, generation)),
             last_ticket: Vec::new(),
             shutdown: false,
             handshake_complete: false,
@@ -486,8 +554,8 @@ impl NativeTlsStream {
     fn save_ticket(&mut self) {
         if let Some((data, expires)) = self.session.ticket() {
             if data != self.last_ticket {
-                if let Some((sessions, key)) = &self.tickets {
-                    sessions.put(key, data.clone(), expires);
+                if let Some((sessions, key, generation)) = &self.tickets {
+                    sessions.put_for_generation(key, data.clone(), expires, *generation);
                 }
                 self.last_ticket = data;
             }
@@ -810,8 +878,31 @@ mod tests {
             .await
             .unwrap();
             assert!(matches!(result, Err(NetError::Certificate(_))));
-            assert!(sessions.memory.lock().is_empty());
+            assert!(sessions.memory.lock().entries.is_empty());
             job.abort();
+        }
+    }
+
+    #[tokio::test]
+    async fn native_late_ticket_cannot_repopulate_after_clear() {
+        use base64::{Engine as _, engine::general_purpose::STANDARD};
+        let f = fixture();
+        let key = STANDARD.encode([29; 32]);
+        let store =
+            crate::session_cache::TicketStore::open(f.root.join("gen.bin"), &key).unwrap();
+        let scope_key = crate::session_cache::scope("native-gen", "native.test", 443, None, None);
+
+        for sessions in [
+            Arc::new(Sessions::default()),
+            Arc::new(Sessions::persistent(store.clone(), "native-gen".into())),
+        ] {
+            let old_gen = sessions.generation();
+            sessions.clear();
+            let new_gen = sessions.generation();
+            sessions.put_for_generation(&scope_key, vec![1, 2, 3], now() + 3600, old_gen);
+            assert!(sessions.take(&scope_key).is_none());
+            sessions.put_for_generation(&scope_key, vec![4, 5, 6], now() + 3600, new_gen);
+            assert_eq!(sessions.take(&scope_key), Some(vec![4, 5, 6]));
         }
     }
 

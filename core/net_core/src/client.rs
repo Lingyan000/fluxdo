@@ -76,9 +76,10 @@ const HTTP1_MAX_PER_HOST: usize = 6;
 const HTTP1_IDLE_TIMEOUT: Duration = Duration::from_secs(90);
 /// 活跃 HTTP/2 流无入站帧超过该间隔后发送 PING 探活；空闲时不后台发包，
 /// 空闲超过该间隔后再次复用会立即触发一次 PING，快速发现 NAT/代理半开连接。
-const H2_KEEP_ALIVE_INTERVAL: Duration = Duration::from_secs(10);
+/// 8s + 4s = 12s，确保静默黑洞在 15s 单次 receiveTimeout 到期前被 H2 保活识别并换连重试。
+const H2_KEEP_ALIVE_INTERVAL: Duration = Duration::from_secs(8);
 /// HTTP/2 PING ACK 等待上限：超时后关闭并淘汰半开连接，避免死连接长期留在池中。
-const H2_KEEP_ALIVE_TIMEOUT: Duration = Duration::from_secs(5);
+const H2_KEEP_ALIVE_TIMEOUT: Duration = Duration::from_secs(4);
 const MAX_POOL_HOSTS: usize = 32;
 const MAX_CONNECTIONS: usize = 64;
 
@@ -514,10 +515,19 @@ impl HttpEgressClient {
             .count()
     }
 
-    /// 丢弃所有池化连接。网络切换后调用：旧连接绑在旧网络的源地址上，
-    /// 复用它们会一直等到 NAT 超时才失败。
+    /// 丢弃所有池化连接并清空 TLS 会话票据（保留同一网络内已验证的路由偏好）。
     pub async fn reset_connections(&self) {
+        self.reset_connections_with_options(false).await;
+    }
+
+    /// 丢弃所有池化连接并清空 TLS 会话票据；当 `clear_route_history` 为真（切网、断网重连或手动重置）时，
+    /// 一并失效系统 DNS 路由偏好、RTT 与失败降权记录，避免旧网络选址带入新网络。
+    pub async fn reset_connections_with_options(&self, clear_route_history: bool) {
+        if clear_route_history {
+            self.egress.clear_route_history();
+        }
         self.h3.reset().await;
+        self.sessions.clear();
         let dropped = {
             let mut hosts = self.pool.hosts.lock();
             self.pool.epoch.fetch_add(1, Ordering::Release);
@@ -1004,7 +1014,7 @@ impl HttpEgressClient {
         #[cfg(all(test, target_os = "linux"))]
         let use_native = use_native && test_tls.is_none();
 
-        let attempt = move |stream: BoxStream, ech: Option<Vec<u8>>| {
+        let attempt = move |stream: BoxStream, ech: Option<Vec<u8>>, resume_session: bool| {
             let server_host = server_host.clone();
             let hello = hello.clone();
             let h2_params = h2_params.clone();
@@ -1018,8 +1028,14 @@ impl HttpEgressClient {
                 #[cfg(target_os = "linux")]
                 if use_native && ech.is_none() {
                     let tls = tokio::time::timeout(EGRESS_TLS_TIMEOUT,
-                        crate::linux_tls::NativeTlsStream::connect(stream, &server_host.to_string(),
-                            port, hello.as_ref().expect("native profile checked"), sessions.native.clone()))
+                        crate::linux_tls::NativeTlsStream::connect_with_resumption(
+                            stream,
+                            &server_host.to_string(),
+                            port,
+                            hello.as_ref().expect("native profile checked"),
+                            sessions.native.clone(),
+                            resume_session,
+                        ))
                         .await.map_err(|_| HandshakeFailure::retry(NetError::Timeout))?
                         .map_err(|e| match e {
                             NetError::Certificate(_) => HandshakeFailure::abort(e),
@@ -1056,6 +1072,11 @@ impl HttpEgressClient {
                     hello.as_ref(),
                     ech.as_deref(),
                 );
+                let sessions = if resume_session {
+                    sessions
+                } else {
+                    sessions.without_resumption()
+                };
                 let (connector_data, ech_applied) = tls_config(
                     hello.as_ref(),
                     server_host.clone(),

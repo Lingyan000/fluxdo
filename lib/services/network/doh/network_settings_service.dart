@@ -1125,7 +1125,10 @@ class NetworkSettingsService {
   /// 清空缓存并丢弃连接池，下次请求重新解析。返回预热的域名数（核心按需解析，不预热）。
   Future<int> forceRefreshDnsCache() async {
     _coreService.clearDnsCache();
-    _coreService.resetConnections(reason: '手动刷新 DNS 缓存');
+    _coreService.resetConnections(
+      reason: '手动刷新 DNS 缓存',
+      clearRouteHistory: true,
+    );
     await refreshDnsCacheStats();
     return 0;
   }

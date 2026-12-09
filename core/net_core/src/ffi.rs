@@ -544,14 +544,25 @@ pub extern "C" fn fluxdo_net_diagnostic_h3_profile_json() -> *mut c_char {
     .unwrap_or_else(|_| json_error("diagnostic profile panicked"))
 }
 
-/// 丢弃所有池化连接。网络切换后调用：旧连接绑在旧网络的源地址上，
-/// 不主动丢弃会一直等到 NAT 超时才失败。
+/// 丢弃所有池化连接并清空 TLS 票据（同一网络前后台恢复时保留已学路由偏好）。
 #[unsafe(no_mangle)]
 pub extern "C" fn fluxdo_net_reset_connections() {
     let _ = catch_unwind(AssertUnwindSafe(|| {
         let core = CORE.lock().clone();
         if let Some(core) = core {
             runtime().block_on(core.reset_connections());
+        }
+    }));
+}
+
+/// 网络切换、断网重连或手动重置时调用：丢弃池化连接与 TLS 票据的同时，
+/// 失效旧网络的系统 DNS 路由偏好与失败降权记录。
+#[unsafe(no_mangle)]
+pub extern "C" fn fluxdo_net_reset_network_state() {
+    let _ = catch_unwind(AssertUnwindSafe(|| {
+        let core = CORE.lock().clone();
+        if let Some(core) = core {
+            runtime().block_on(core.reset_connections_with_options(true));
         }
     }));
 }

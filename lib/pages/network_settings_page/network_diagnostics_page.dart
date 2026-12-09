@@ -70,7 +70,10 @@ class _NetworkDiagnosticsPageState extends State<NetworkDiagnosticsPage> {
 
   Future<void> _resetAndRecheck() async {
     if (_probing) return;
-    NetCoreService.instance.resetConnections(reason: '诊断页重置连接重测');
+    NetCoreService.instance.resetConnections(
+      reason: '诊断页重置连接重测',
+      clearRouteHistory: true,
+    );
     await _runProbe();
   }
 

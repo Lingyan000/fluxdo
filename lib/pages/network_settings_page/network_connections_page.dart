@@ -114,7 +114,10 @@ class _NetworkConnectionsPageState extends State<NetworkConnectionsPage>
   }
 
   Future<void> _resetPool() async {
-    NetCoreService.instance.resetConnections(reason: '连接监控页手动重置');
+    NetCoreService.instance.resetConnections(
+      reason: '连接监控页手动重置',
+      clearRouteHistory: true,
+    );
     await _refreshAll();
     ToastService.showSuccess(S.current.networkHub_connectionsResetDone);
   }

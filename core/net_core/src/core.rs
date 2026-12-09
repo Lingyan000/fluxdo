@@ -192,10 +192,17 @@ impl Core {
     }
 
     pub async fn reset_connections(&self) {
-        self.client.reset_connections().await;
+        self.reset_connections_with_options(false).await;
+    }
+
+    pub async fn reset_connections_with_options(&self, clear_route_history: bool) {
+        self.client
+            .reset_connections_with_options(clear_route_history)
+            .await;
         self.listener.close_all_connections();
         if let Some(dns) = &self.dns {
-            dns.reset_connections().await;
+            dns.reset_connections_with_options(clear_route_history)
+                .await;
         }
         system_proxy::clear_pac_cache();
     }

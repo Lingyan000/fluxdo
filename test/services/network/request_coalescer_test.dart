@@ -40,9 +40,13 @@ Options _coalesceOptions({
   Map<String, dynamic>? headers,
   Map<String, dynamic>? extra,
   ResponseType? responseType,
+  Duration? connectTimeout,
+  Duration? receiveTimeout,
 }) => Options(
   headers: headers,
   responseType: responseType,
+  connectTimeout: connectTimeout,
+  receiveTimeout: receiveTimeout,
   extra: {FluxRequestKeys.allowCoalescing: true, ...?extra},
 );
 
@@ -50,16 +54,24 @@ DeadlineDio _createDio(
   HttpClientAdapter adapter, {
   RequestCoalescer? coalescer,
   Duration? callTimeout = const Duration(seconds: 5),
+  Duration? baseConnectTimeout,
+  Duration? baseReceiveTimeout,
+  Duration? retryableReadConnectTimeout,
+  Duration? retryableReadReceiveTimeout,
 }) {
   final dio = DeadlineDio(
     BaseOptions(
       baseUrl: 'https://linux.do',
+      connectTimeout: baseConnectTimeout,
+      receiveTimeout: baseReceiveTimeout,
       followRedirects: false,
       validateStatus: (status) =>
           status != null && status >= 200 && status < 400,
     ),
     callTimeout,
     coalescer ?? RequestCoalescer(sessionGenerationProvider: () => 1),
+    retryableReadConnectTimeout,
+    retryableReadReceiveTimeout,
   );
   dio.httpClientAdapter = adapter;
   return dio;
@@ -597,6 +609,140 @@ void main() {
       final gen2Resp = await gen2Req;
       expect(gen2Resp.data?['gen'], 2);
       expect(coalescer.activeFlightCount, 0);
+    });
+
+    test('有效单次超时不同的并发 GET 不合并（默认先发 / 显式 30s 先发均保持各自超时）', () async {
+      final gates = <Completer<void>>[];
+      final adapter = _ControlledAdapter((options, _) async {
+        final gate = Completer<void>();
+        gates.add(gate);
+        await gate.future;
+        return ResponseBody.fromString(
+          '{"receiveMs":${options.receiveTimeout?.inMilliseconds}}',
+          200,
+          headers: {
+            Headers.contentTypeHeader: ['application/json'],
+          },
+        );
+      });
+      final dio = _createDio(
+        adapter,
+        callTimeout: const Duration(seconds: 30),
+        baseConnectTimeout: const Duration(seconds: 30),
+        baseReceiveTimeout: const Duration(seconds: 30),
+        retryableReadConnectTimeout: const Duration(seconds: 15),
+        retryableReadReceiveTimeout: const Duration(seconds: 15),
+      );
+      addTearDown(() => dio.close(force: true));
+
+      // 顺序 1：默认 GET（生效 15s）先发，显式 30s GET 后发
+      final defaultFirst = dio.get<Map<String, dynamic>>(
+        '/t/100.json',
+        options: _coalesceOptions(),
+      );
+      final explicitSecond = dio.get<Map<String, dynamic>>(
+        '/t/100.json',
+        options: _coalesceOptions(receiveTimeout: const Duration(seconds: 30)),
+      );
+      await pumpEventQueue();
+      expect(adapter.callCount, 2);
+      expect(
+        adapter.seenOptions.map((o) => o.receiveTimeout).toList(),
+        [const Duration(seconds: 15), const Duration(seconds: 30)],
+      );
+      for (final gate in gates) {
+        gate.complete();
+      }
+      final res1 = await Future.wait([defaultFirst, explicitSecond]);
+      expect(res1[0].extra[RequestCoalescer.coalescedResponseExtraKey], isNull);
+      expect(res1[1].extra[RequestCoalescer.coalescedResponseExtraKey], isNull);
+      expect(res1[0].data?['receiveMs'], 15000);
+      expect(res1[1].data?['receiveMs'], 30000);
+
+      // 顺序 2：显式 30s GET 先发，默认 GET（生效 15s）后发
+      gates.clear();
+      adapter.seenOptions.clear();
+      final explicitFirst = dio.get<Map<String, dynamic>>(
+        '/t/101.json',
+        options: _coalesceOptions(receiveTimeout: const Duration(seconds: 30)),
+      );
+      final defaultSecond = dio.get<Map<String, dynamic>>(
+        '/t/101.json',
+        options: _coalesceOptions(),
+      );
+      await pumpEventQueue();
+      expect(adapter.callCount, 4);
+      expect(
+        adapter.seenOptions.map((o) => o.receiveTimeout).toList(),
+        [const Duration(seconds: 30), const Duration(seconds: 15)],
+      );
+      for (final gate in gates) {
+        gate.complete();
+      }
+      final res2 = await Future.wait([explicitFirst, defaultSecond]);
+      expect(res2[0].extra[RequestCoalescer.coalescedResponseExtraKey], isNull);
+      expect(res2[1].extra[RequestCoalescer.coalescedResponseExtraKey], isNull);
+      expect(res2[0].data?['receiveMs'], 30000);
+      expect(res2[1].data?['receiveMs'], 15000);
+    });
+
+    test('有效单次超时相同的并发 GET 仍正常合并（默认 15s 与显式 30s 各自可合并）', () async {
+      final gates = <Completer<void>>[];
+      final adapter = _ControlledAdapter((options, _) async {
+        final gate = Completer<void>();
+        gates.add(gate);
+        await gate.future;
+        return ResponseBody.fromString(
+          '{"receiveMs":${options.receiveTimeout?.inMilliseconds}}',
+          200,
+          headers: {
+            Headers.contentTypeHeader: ['application/json'],
+          },
+        );
+      });
+      final dio = _createDio(
+        adapter,
+        callTimeout: const Duration(seconds: 30),
+        baseConnectTimeout: const Duration(seconds: 30),
+        baseReceiveTimeout: const Duration(seconds: 30),
+        retryableReadConnectTimeout: const Duration(seconds: 15),
+        retryableReadReceiveTimeout: const Duration(seconds: 15),
+      );
+      addTearDown(() => dio.close(force: true));
+
+      // 两条默认 GET（均为 15s）合并为 1 次
+      final d1 = dio.get<Map<String, dynamic>>(
+        '/t/200.json',
+        options: _coalesceOptions(),
+      );
+      final d2 = dio.get<Map<String, dynamic>>(
+        '/t/200.json',
+        options: _coalesceOptions(),
+      );
+      // 两条显式 30s GET（均为 30s）合并为 1 次
+      final e1 = dio.get<Map<String, dynamic>>(
+        '/t/200.json',
+        options: _coalesceOptions(receiveTimeout: const Duration(seconds: 30)),
+      );
+      final e2 = dio.get<Map<String, dynamic>>(
+        '/t/200.json',
+        options: _coalesceOptions(receiveTimeout: const Duration(seconds: 30)),
+      );
+      await pumpEventQueue();
+      expect(adapter.callCount, 2);
+      expect(
+        adapter.seenOptions.map((o) => o.receiveTimeout).toList(),
+        [const Duration(seconds: 15), const Duration(seconds: 30)],
+      );
+
+      for (final gate in gates) {
+        gate.complete();
+      }
+      final results = await Future.wait([d1, d2, e1, e2]);
+      expect(results[0].extra[RequestCoalescer.coalescedResponseExtraKey], isNull);
+      expect(results[1].extra[RequestCoalescer.coalescedResponseExtraKey], isTrue);
+      expect(results[2].extra[RequestCoalescer.coalescedResponseExtraKey], isNull);
+      expect(results[3].extra[RequestCoalescer.coalescedResponseExtraKey], isTrue);
     });
   });
 }

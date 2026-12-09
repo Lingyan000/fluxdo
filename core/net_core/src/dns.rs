@@ -83,15 +83,24 @@ pub(crate) trait DohTransport: Send + Sync {
         url: String,
     ) -> Pin<Box<dyn Future<Output = Result<DohResponse>> + Send + 'a>>;
 
-    /// 丢弃到 DoH 服务器的池化连接（网络切换后调用）。
-    fn reset_connections<'a>(&'a self) -> Pin<Box<dyn Future<Output = ()> + Send + 'a>> {
+    /// 丢弃到 DoH 服务器的池化连接；`clear_route_history` 为真时一并失效到 DoH 服务器的旧路由记录。
+    fn reset_connections_with_options<'a>(
+        &'a self,
+        _clear_route_history: bool,
+    ) -> Pin<Box<dyn Future<Output = ()> + Send + 'a>> {
         Box::pin(async {})
     }
 }
 
 impl DohTransport for HttpEgressClient {
-    fn reset_connections<'a>(&'a self) -> Pin<Box<dyn Future<Output = ()> + Send + 'a>> {
-        Box::pin(HttpEgressClient::reset_connections(self))
+    fn reset_connections_with_options<'a>(
+        &'a self,
+        clear_route_history: bool,
+    ) -> Pin<Box<dyn Future<Output = ()> + Send + 'a>> {
+        Box::pin(HttpEgressClient::reset_connections_with_options(
+            self,
+            clear_route_history,
+        ))
     }
 
     fn get<'a>(
@@ -331,7 +340,7 @@ mod ech_query_tests {
         .await
         .unwrap();
         assert!(!Arc::ptr_eq(&a, &b));
-        assert!(b.preferred_host_ip_cache.read().is_empty());
+        assert!(b.route_state.read().preferred_host_ips.is_empty());
         let c = DnsResolver::shared_with_policy(
             "https://127.0.0.1/dns-query",
             None,
@@ -810,6 +819,224 @@ mod ech_query_tests {
                 .all(|(name, _)| name == "linux.do.")
         );
     }
+
+    #[tokio::test]
+    async fn doh_network_switch_clears_route_preferences_while_keeping_valid_dns_answers() {
+        let mut resolver = DnsResolver::empty(true);
+        let transport = Arc::new(FakeDoh::default());
+        resolver.doh_uri_ip = Some("https://doh.test/dns-query".parse().unwrap());
+        resolver.transport = Some(transport.clone());
+
+        let v4: IpAddr = "192.0.2.10".parse().unwrap();
+        let v6: IpAddr = "2001:db8::10".parse().unwrap();
+        let resolved = resolver.lookup_ip("linux.do").await.unwrap();
+        assert!(resolved.contains(&v4) && resolved.contains(&v6));
+        let query_count_after_first = transport.queries.lock().await.len();
+
+        let old_gen = resolver.route_generation();
+        resolver.record_route_success_for_generation(
+            "linux.do",
+            v4,
+            Duration::from_millis(15),
+            old_gen,
+        );
+        resolver.record_ip_rtt(v6, Duration::from_millis(240));
+        assert_eq!(resolver.preferred_host_ip("linux.do"), Some(v4));
+        assert_eq!(resolver.order_addrs_by_rtt(vec![v6, v4]), vec![v4, v6]);
+
+        // 同一网络恢复：保留首选 IP、RTT 以及有效 DNS 答案
+        resolver.reset_connections().await;
+        assert_eq!(resolver.preferred_host_ip("linux.do"), Some(v4));
+        assert_eq!(resolver.order_addrs_by_rtt(vec![v6, v4]), vec![v4, v6]);
+        let cached = resolver.lookup_ip("linux.do").await.unwrap();
+        assert!(cached.contains(&v4) && cached.contains(&v6));
+        assert_eq!(transport.queries.lock().await.len(), query_count_after_first);
+
+        // 切网重置：失效首选 IP 与 RTT 并推进代次，但保留仍在 TTL 内的有效 DNS 答案
+        resolver.reset_connections_with_options(true).await;
+        assert_eq!(resolver.preferred_host_ip("linux.do"), None);
+        assert_eq!(resolver.order_addrs_by_rtt(vec![v6, v4]), vec![v6, v4]);
+        let cached_after_switch = resolver.lookup_ip("linux.do").await.unwrap();
+        assert!(cached_after_switch.contains(&v4) && cached_after_switch.contains(&v6));
+        assert_eq!(transport.queries.lock().await.len(), query_count_after_first);
+
+        // 切网前旧代次的在途握手回写被拦截；新代次握手可正常写入
+        resolver.record_route_success_for_generation(
+            "linux.do",
+            v4,
+            Duration::from_millis(10),
+            old_gen,
+        );
+        assert_eq!(resolver.preferred_host_ip("linux.do"), None);
+        let new_gen = resolver.route_generation();
+        resolver.record_route_success_for_generation(
+            "linux.do",
+            v6,
+            Duration::from_millis(30),
+            new_gen,
+        );
+        assert_eq!(resolver.preferred_host_ip("linux.do"), Some(v6));
+    }
+
+    #[tokio::test]
+    async fn doh_transport_first_dial_reselects_after_network_switch() {
+        use tokio::io::{AsyncReadExt, AsyncWriteExt};
+        use tokio::net::TcpListener;
+
+        let resolved = match tokio::net::lookup_host(("localhost", 80)).await {
+            Ok(addrs) => addrs.map(|a| a.ip()).collect::<Vec<_>>(),
+            Err(_) => return,
+        };
+        let mut unique = Vec::new();
+        for ip in resolved {
+            if !unique.contains(&ip) {
+                unique.push(ip);
+            }
+        }
+        let v4: IpAddr = "127.0.0.1".parse().unwrap();
+        let v6: IpAddr = "::1".parse().unwrap();
+        if unique.len() < 2 || !unique.contains(&v4) || !unique.contains(&v6) {
+            return;
+        }
+        let initial_ip = unique[0];
+        let alternate_ip = if initial_ip == v6 { v4 } else { v6 };
+
+        // 找到同时可用于 IPv4 与 IPv6 的端口，随后先关闭 initial_ip 模拟旧网络首选族拒绝连接
+        let mut pair = None;
+        for _ in 0..8 {
+            let Ok(l4) = TcpListener::bind((v4, 0)).await else {
+                continue;
+            };
+            let port = l4.local_addr().unwrap().port();
+            if let Ok(l6) = TcpListener::bind((v6, port)).await {
+                pair = Some((port, l4, l6));
+                break;
+            }
+        }
+        let Some((port, l4, l6)) = pair else {
+            return;
+        };
+        let (initial_listener, alternate_listener) = if initial_ip == v6 {
+            (l6, l4)
+        } else {
+            (l4, l6)
+        };
+        drop(initial_listener);
+
+        async fn serve_dns_http(mut stream: tokio::net::TcpStream) {
+            let mut buf = vec![0u8; 4096];
+            let n = stream.read(&mut buf).await.unwrap_or(0);
+            let req = String::from_utf8_lossy(&buf[..n]);
+            let dns_param = req
+                .split_whitespace()
+                .nth(1)
+                .and_then(|path| path.split("?dns=").nth(1))
+                .unwrap_or_default();
+            let query = Message::from_vec(&URL_SAFE_NO_PAD.decode(dns_param).unwrap()).unwrap();
+            let question = query.queries()[0].clone();
+            let mut reply = Message::new();
+            reply
+                .set_id(query.id())
+                .set_message_type(hickory_proto::op::MessageType::Response)
+                .add_query(question.clone());
+            let rdata = match question.query_type() {
+                RecordType::A => RData::A(A([192, 0, 2, 77].into())),
+                RecordType::AAAA => RData::AAAA(AAAA("2001:db8::77".parse().unwrap())),
+                _ => RData::A(A([192, 0, 2, 77].into())),
+            };
+            reply.add_answer(Record::from_rdata(question.name().clone(), 60, rdata));
+            let body = reply.to_vec().unwrap();
+            let head = format!(
+                "HTTP/1.1 200 OK\r\nContent-Type: application/dns-message\r\nContent-Length: {}\r\nConnection: close\r\n\r\n",
+                body.len()
+            );
+            let _ = stream.write_all(head.as_bytes()).await;
+            let _ = stream.write_all(&body).await;
+            let _ = stream.flush().await;
+        }
+
+        let mut resolver = DnsResolver::new(
+            &format!("https://localhost:{port}/dns-query"),
+            None,
+            false,
+            None,
+            None,
+        )
+        .await
+        .unwrap();
+        // 使用真实 DnsResolver::new 创建的 HttpEgressClient 与独立 EgressConnector，
+        // 仅将请求协议切到 http 以在本机回环直接观测 TCP 首选地址。
+        resolver.doh_uri_ip = Some(format!("http://localhost:{port}/dns-query").parse().unwrap());
+
+        // 1. initial_ip 端口关闭，DoH 传输层对 initial_ip 记失败并回落到 alternate_ip
+        let accept_first = tokio::spawn(async move {
+            let (stream, _) = alternate_listener.accept().await.unwrap();
+            serve_dns_http(stream).await;
+            alternate_listener
+        });
+        let _ = resolver
+            .doh_get_message_with(resolver.doh_uri_ip.as_ref(), "one.test", RecordType::A)
+            .await
+            .unwrap();
+        let alternate_listener = accept_first.await.unwrap();
+
+        // 2. 重新监听 initial_ip，两个地址现在都可达
+        let Ok(initial_listener) = TcpListener::bind((initial_ip, port)).await else {
+            return;
+        };
+
+        async fn accept_and_serve_one(
+            initial: &TcpListener,
+            alternate: &TcpListener,
+            initial_ip: IpAddr,
+            alternate_ip: IpAddr,
+        ) -> IpAddr {
+            tokio::select! {
+                res = initial.accept() => {
+                    let (stream, _) = res.unwrap();
+                    serve_dns_http(stream).await;
+                    initial_ip
+                }
+                res = alternate.accept() => {
+                    let (stream, _) = res.unwrap();
+                    serve_dns_http(stream).await;
+                    alternate_ip
+                }
+            }
+        }
+
+        // 3. 同一网络清池：DoH 传输层保留旧网络学到的降权，首次拨号仍先走 alternate_ip
+        resolver.reset_connections().await;
+        let (res, dialed_same_net) = tokio::join!(
+            resolver.doh_get_message_with(
+                resolver.doh_uri_ip.as_ref(),
+                "two.test",
+                RecordType::A
+            ),
+            accept_and_serve_one(&initial_listener, &alternate_listener, initial_ip, alternate_ip),
+        );
+        res.unwrap();
+        assert_eq!(
+            dialed_same_net, alternate_ip,
+            "同一网络清池后 DoH 传输层应继续沿用已验证地址"
+        );
+
+        // 4. 切网重置：DoH 传输层路由记忆同步失效，下一次查询首次 TCP 拨号恢复走 initial_ip
+        resolver.reset_connections_with_options(true).await;
+        let (res, dialed_after_switch) = tokio::join!(
+            resolver.doh_get_message_with(
+                resolver.doh_uri_ip.as_ref(),
+                "three.test",
+                RecordType::A
+            ),
+            accept_and_serve_one(&initial_listener, &alternate_listener, initial_ip, alternate_ip),
+        );
+        res.unwrap();
+        assert_eq!(
+            dialed_after_switch, initial_ip,
+            "切网后 DoH 传输层的首次 TCP 拨号应重新按当前网络 DNS 顺序选址"
+        );
+    }
 }
 
 static SHARED_RESOLVERS: OnceLock<Arc<AsyncRwLock<HashMap<String, Arc<DnsResolver>>>>> =
@@ -834,8 +1061,7 @@ pub struct DnsResolver {
     ip_cache: Arc<RwLock<HashMap<String, CachedIpAddrs>>>,
     ech_inflight: Flights,
     ip_inflight: Flights,
-    ip_rtt_cache: Arc<RwLock<HashMap<IpAddr, CachedIpRtt>>>,
-    preferred_host_ip_cache: Arc<RwLock<HashMap<String, CachedPreferredHostIp>>>,
+    route_state: Arc<RwLock<DnsRouteState>>,
     prefer_ipv6: bool,
     resolve_timeout: Duration,
     /// 查询计数器，用于定期清理缓存
@@ -895,6 +1121,13 @@ struct CachedIpRtt {
 struct CachedPreferredHostIp {
     addr: IpAddr,
     expires_at: std::time::Instant,
+}
+
+#[derive(Default)]
+struct DnsRouteState {
+    ip_rtt: HashMap<IpAddr, CachedIpRtt>,
+    preferred_host_ips: HashMap<String, CachedPreferredHostIp>,
+    generation: u64,
 }
 
 /// HTTPS 记录中提取的 hint 信息
@@ -1041,11 +1274,34 @@ impl DnsResolver {
         stats
     }
 
-    /// 丢弃到 DoH 服务器的池化连接。DNS 缓存保留：答案与所在网络无关。
+    /// 丢弃到 DoH 服务器的池化连接。同一网络恢复时保留路由偏好与有效 DNS 答案。
     pub async fn reset_connections(&self) {
-        if let Some(transport) = &self.transport {
-            transport.reset_connections().await;
+        self.reset_connections_with_options(false).await;
+    }
+
+    /// 丢弃到 DoH 服务器的池化连接；`clear_route_history` 为真（切网、断网重连或手动重置）时，
+    /// 同步失效 DoH 传输层的路由记忆与本解析器的首选 IP / RTT 记录，有效 DNS 答案仍按 TTL 保留。
+    pub async fn reset_connections_with_options(&self, clear_route_history: bool) {
+        if clear_route_history {
+            self.clear_route_state();
         }
+        if let Some(transport) = &self.transport {
+            transport
+                .reset_connections_with_options(clear_route_history)
+                .await;
+        }
+    }
+
+    pub fn route_generation(&self) -> u64 {
+        self.route_state.read().generation
+    }
+
+    /// 失效本解析器中与旧网络相关的首选 IP 和 RTT，并推进代次拦截在途握手回写。
+    pub fn clear_route_state(&self) {
+        let mut state = self.route_state.write();
+        state.generation = state.generation.wrapping_add(1);
+        state.ip_rtt.clear();
+        state.preferred_host_ips.clear();
     }
 
     pub async fn shared_cache_records() -> Vec<DnsCacheRecord> {
@@ -1172,8 +1428,7 @@ impl DnsResolver {
             ip_cache: Arc::new(RwLock::new(HashMap::new())),
             ech_inflight: Arc::new(FlightMutex::new(HashMap::new())),
             ip_inflight: Arc::new(FlightMutex::new(HashMap::new())),
-            ip_rtt_cache: Arc::new(RwLock::new(HashMap::new())),
-            preferred_host_ip_cache: Arc::new(RwLock::new(HashMap::new())),
+            route_state: Arc::new(RwLock::new(DnsRouteState::default())),
             prefer_ipv6,
             resolve_timeout: Duration::from_secs(5),
             query_count: AtomicU64::new(0),
@@ -1428,7 +1683,7 @@ impl DnsResolver {
         self.ip_cache.write().remove(domain);
         self.ech_cache.write().remove(domain);
         self.ech_negative_cache.write().remove(domain);
-        self.preferred_host_ip_cache.write().remove(domain);
+        self.route_state.write().preferred_host_ips.remove(domain);
     }
 
     pub fn clear_all_caches(&self) {
@@ -1437,8 +1692,7 @@ impl DnsResolver {
         self.ip_cache.write().clear();
         self.ech_cache.write().clear();
         self.ech_negative_cache.write().clear();
-        self.ip_rtt_cache.write().clear();
-        self.preferred_host_ip_cache.write().clear();
+        self.clear_route_state();
     }
 
     // 清理与写入共用 queries 锁，避免检查代数之后、写缓存之前再次被刷新。
@@ -1485,15 +1739,22 @@ impl DnsResolver {
                 })
                 .count()
         };
-        let preferred_ip_count = {
-            let cache = self.preferred_host_ip_cache.read();
-            cache
+        let (preferred_ip_count, ip_rtt_count) = {
+            let state = self.route_state.read();
+            let preferred = state
+                .preferred_host_ips
                 .iter()
                 .filter(|(_, entry)| entry.expires_at > now)
                 .map(|(domain, _)| {
                     hosts.insert(domain.clone());
                 })
-                .count()
+                .count();
+            let rtt = state
+                .ip_rtt
+                .values()
+                .filter(|entry| entry.expires_at > now)
+                .count();
+            (preferred, rtt)
         };
 
         DnsCacheStats {
@@ -1502,12 +1763,7 @@ impl DnsResolver {
             ip_count,
             ech_count,
             ech_negative_count,
-            ip_rtt_count: self
-                .ip_rtt_cache
-                .read()
-                .values()
-                .filter(|entry| entry.expires_at > now)
-                .count(),
+            ip_rtt_count,
             preferred_ip_count,
         }
     }
@@ -1562,8 +1818,8 @@ impl DnsResolver {
         }
 
         {
-            let cache = self.preferred_host_ip_cache.read();
-            for (host, entry) in cache.iter() {
+            let state = self.route_state.read();
+            for (host, entry) in state.preferred_host_ips.iter() {
                 if entry.expires_at <= now {
                     continue;
                 }
@@ -1590,8 +1846,9 @@ impl DnsResolver {
 
     pub fn preferred_host_ip(&self, domain: &str) -> Option<IpAddr> {
         let now = std::time::Instant::now();
-        self.preferred_host_ip_cache
+        self.route_state
             .read()
+            .preferred_host_ips
             .get(domain)
             .filter(|entry| entry.expires_at > now)
             .map(|entry| entry.addr)
@@ -1608,11 +1865,40 @@ impl DnsResolver {
     }
 
     pub fn record_host_success(&self, domain: &str, addr: IpAddr) {
-        self.preferred_host_ip_cache.write().insert(
+        self.route_state.write().preferred_host_ips.insert(
             domain.to_string(),
             CachedPreferredHostIp {
                 addr,
                 expires_at: std::time::Instant::now() + Duration::from_secs(STICKY_IP_TTL_SECS),
+            },
+        );
+    }
+
+    /// 仅当路由代次未推进时写入首选 IP 与 RTT，阻止切网前的在途握手回写旧网络结果。
+    pub fn record_route_success_for_generation(
+        &self,
+        domain: &str,
+        addr: IpAddr,
+        rtt: Duration,
+        expected_generation: u64,
+    ) {
+        let now = std::time::Instant::now();
+        let mut state = self.route_state.write();
+        if state.generation != expected_generation {
+            return;
+        }
+        state.preferred_host_ips.insert(
+            domain.to_string(),
+            CachedPreferredHostIp {
+                addr,
+                expires_at: now + Duration::from_secs(STICKY_IP_TTL_SECS),
+            },
+        );
+        state.ip_rtt.insert(
+            addr,
+            CachedIpRtt {
+                rtt_ms: rtt.as_millis(),
+                expires_at: now + Duration::from_secs(600),
             },
         );
     }
@@ -1626,7 +1912,7 @@ impl DnsResolver {
             ttl
         };
 
-        self.preferred_host_ip_cache.write().insert(
+        self.route_state.write().preferred_host_ips.insert(
             domain.to_string(),
             CachedPreferredHostIp {
                 addr,
@@ -1636,7 +1922,15 @@ impl DnsResolver {
     }
 
     pub fn clear_preferred_host_ip(&self, domain: &str) {
-        self.preferred_host_ip_cache.write().remove(domain);
+        self.route_state.write().preferred_host_ips.remove(domain);
+    }
+
+    pub fn clear_preferred_host_ip_for_generation(&self, domain: &str, expected_generation: u64) {
+        let mut state = self.route_state.write();
+        if state.generation != expected_generation {
+            return;
+        }
+        state.preferred_host_ips.remove(domain);
     }
 
     pub fn record_ip_rtt(&self, addr: IpAddr, rtt: Duration) {
@@ -1644,14 +1938,15 @@ impl DnsResolver {
             rtt_ms: rtt.as_millis(),
             expires_at: std::time::Instant::now() + Duration::from_secs(600),
         };
-        self.ip_rtt_cache.write().insert(addr, cached);
+        self.route_state.write().ip_rtt.insert(addr, cached);
     }
 
     pub fn order_addrs_by_rtt(&self, mut addrs: Vec<IpAddr>) -> Vec<IpAddr> {
         let now = std::time::Instant::now();
-        let cache = self.ip_rtt_cache.read();
+        let state = self.route_state.read();
         addrs.sort_by_key(|addr| {
-            let rtt = cache
+            let rtt = state
+                .ip_rtt
                 .get(addr)
                 .filter(|entry| entry.expires_at > now)
                 .map(|entry| entry.rtt_ms)
@@ -1776,9 +2071,10 @@ impl DnsResolver {
         self.ip_cache.write().retain(|_, v| v.expires_at > now);
         self.ech_cache.write().retain(|_, v| v.expires_at > now);
         self.ech_negative_cache.write().retain(|_, exp| *exp > now);
-        self.ip_rtt_cache.write().retain(|_, v| v.expires_at > now);
-        self.preferred_host_ip_cache
-            .write()
+        let mut route_state = self.route_state.write();
+        route_state.ip_rtt.retain(|_, v| v.expires_at > now);
+        route_state
+            .preferred_host_ips
             .retain(|_, v| v.expires_at > now);
     }
 
