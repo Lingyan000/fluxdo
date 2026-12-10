@@ -3,6 +3,7 @@ import 'dart:convert';
 import 'dart:typed_data';
 
 import 'package:dio/dio.dart';
+import 'package:flutter/foundation.dart' show visibleForTesting;
 import 'package:http/http.dart' as http;
 
 /// 把 [HttpClientAdapter] 包装成 [http.Client]，让基于 `package:http` 的 SDK
@@ -21,7 +22,12 @@ class DioBackedHttpClient extends http.BaseClient {
   DioBackedHttpClient(this._adapter);
 
   final HttpClientAdapter _adapter;
+  final Set<Completer<void>> _activeCancels = <Completer<void>>{};
   bool _closed = false;
+
+  /// 仅测试用：当前仍在途的请求级取消句柄数量。
+  @visibleForTesting
+  int get activeCancelCountForTest => _activeCancels.length;
 
   @override
   Future<http.StreamedResponse> send(http.BaseRequest request) async {
@@ -47,48 +53,135 @@ class DioBackedHttpClient extends http.BaseClient {
           request.headers['Content-Type'],
     );
 
-    final ResponseBody responseBody;
+    // 每次请求分配独立 cancelFuture，避免长期复用 client 时所有请求把
+    // whenComplete 监听无限累加到同一个 Completer 上。
+    final reqCancel = Completer<void>();
+    _activeCancels.add(reqCancel);
+    var handedOffToStream = false;
+    var streamConsumed = false;
+    ResponseBody? fetchedBody;
+
     try {
-      responseBody = await _adapter.fetch(options, requestStream, null);
-    } on DioException catch (e) {
-      throw http.ClientException(
-        e.message ?? e.toString(),
-        request.url,
+      final ResponseBody responseBody;
+      try {
+        responseBody = await _adapter.fetch(
+          options,
+          requestStream,
+          reqCancel.future,
+        );
+      } on DioException catch (e) {
+        throw http.ClientException(
+          e.message ?? e.toString(),
+          request.url,
+        );
+      }
+      fetchedBody = responseBody;
+
+      final headers = _flattenHeaders(responseBody.headers);
+
+      if (_shouldPatchImagesUsage(request, responseBody.statusCode, headers)) {
+        streamConsumed = true;
+        final patched = await _readAndPatchImagesResponse(responseBody.stream);
+        return http.StreamedResponse(
+          Stream.value(patched),
+          responseBody.statusCode,
+          contentLength: patched.length,
+          request: request,
+          headers: headers,
+          isRedirect: responseBody.isRedirect,
+          reasonPhrase: responseBody.statusMessage,
+        );
+      }
+
+      final contentLength = _parseContentLength(responseBody.headers);
+      final trackedStream = _trackResponseStream(
+        responseBody.stream,
+        reqCancel,
       );
-    }
-
-    final headers = _flattenHeaders(responseBody.headers);
-
-    if (_shouldPatchImagesUsage(request, responseBody.statusCode, headers)) {
-      final patched = await _readAndPatchImagesResponse(responseBody.stream);
-      return http.StreamedResponse(
-        Stream.value(patched),
+      final streamedResponse = http.StreamedResponse(
+        trackedStream,
         responseBody.statusCode,
-        contentLength: patched.length,
+        contentLength: contentLength,
         request: request,
         headers: headers,
         isRedirect: responseBody.isRedirect,
         reasonPhrase: responseBody.statusMessage,
       );
+      // 必须在 StreamedResponse 构造成功后再移交所有权；若构造抛错（例如非法状态码），
+      // finally 会主动取消上游流与取消句柄并从 _activeCancels 移除，防止泄漏。
+      handedOffToStream = true;
+      return streamedResponse;
+    } finally {
+      if (!handedOffToStream) {
+        _activeCancels.remove(reqCancel);
+        if (!streamConsumed) {
+          if (!reqCancel.isCompleted) {
+            reqCancel.complete();
+          }
+          if (fetchedBody != null) {
+            try {
+              final cancelFuture = fetchedBody.stream
+                  .listen((_) {}, onError: (Object _, StackTrace __) {})
+                  .cancel();
+              unawaited(cancelFuture.catchError((Object _, StackTrace __) {}));
+            } catch (_) {}
+          }
+        }
+      }
+    }
+  }
+
+  /// 包装响应流以跟踪其生命周期：在流结束、出错或被取消时立即移除对应取消句柄，
+  /// 同时在流进行期间保留在 [_activeCancels] 中，确保 `close()` 仍能中途打断卡死流。
+  Stream<List<int>> _trackResponseStream(
+    Stream<Uint8List> source,
+    Completer<void> reqCancel,
+  ) {
+    StreamSubscription<Uint8List>? subscription;
+    late final StreamController<List<int>> controller;
+
+    void release() {
+      _activeCancels.remove(reqCancel);
     }
 
-    final contentLength = _parseContentLength(responseBody.headers);
-
-    return http.StreamedResponse(
-      responseBody.stream.cast<List<int>>(),
-      responseBody.statusCode,
-      contentLength: contentLength,
-      request: request,
-      headers: headers,
-      isRedirect: responseBody.isRedirect,
-      reasonPhrase: responseBody.statusMessage,
+    controller = StreamController<List<int>>(
+      onListen: () {
+        subscription = source.listen(
+          controller.add,
+          onError: (Object error, StackTrace stackTrace) {
+            release();
+            controller.addError(error, stackTrace);
+          },
+          onDone: () {
+            release();
+            controller.close();
+          },
+        );
+      },
+      onPause: () => subscription?.pause(),
+      onResume: () => subscription?.resume(),
+      onCancel: () {
+        release();
+        final sub = subscription;
+        subscription = null;
+        return sub?.cancel();
+      },
     );
+
+    return controller.stream;
   }
 
   @override
   void close() {
     if (_closed) return;
     _closed = true;
+    final active = _activeCancels.toList(growable: false);
+    _activeCancels.clear();
+    for (final cancel in active) {
+      if (!cancel.isCompleted) {
+        cancel.complete();
+      }
+    }
     _adapter.close(force: false);
   }
 
@@ -171,6 +264,8 @@ class DioBackedHttpClient extends http.BaseClient {
     final raw = headers['content-length']?.firstOrNull ??
         headers['Content-Length']?.firstOrNull;
     if (raw == null) return null;
-    return int.tryParse(raw);
+    final parsed = int.tryParse(raw.trim());
+    if (parsed == null || parsed < 0) return null;
+    return parsed;
   }
 }

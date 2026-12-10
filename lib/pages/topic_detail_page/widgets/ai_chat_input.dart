@@ -1,5 +1,6 @@
 import 'dart:convert';
 import 'dart:io';
+import 'dart:isolate';
 
 import 'package:common_ui/common_ui.dart';
 import 'package:ai_model_manager/ai_model_manager.dart';
@@ -9,6 +10,12 @@ import 'package:app_icons/app_icons.dart';
 import 'package:image_picker/image_picker.dart';
 
 import '../../../l10n/s.dart';
+import 'ai_chat_message_item.dart'
+    show
+        AiAdaptiveResizeImage,
+        AiBase64ImageCache,
+        AiBase64ImageView,
+        AiImageResizeMode;
 
 /// 输入框 onSend 回调，携带文本和可选附件
 typedef AiChatInputSend = void Function(
@@ -46,6 +53,10 @@ class AiChatInput extends StatefulWidget {
   /// 思考深度按钮（灯泡图标），父级传入
   final Widget? thinkingButton;
 
+  /// 仅供单测注入初始待发送附件以验证预览缩略图缓存与下采样行为。
+  @visibleForTesting
+  final List<AiChatAttachment> debugInitialAttachments;
+
   const AiChatInput({
     super.key,
     required this.isGenerating,
@@ -58,6 +69,7 @@ class AiChatInput extends StatefulWidget {
     this.onToggleImageMode,
     this.modelButton,
     this.thinkingButton,
+    this.debugInitialAttachments = const [],
   });
 
   @override
@@ -81,6 +93,9 @@ class _AiChatInputState extends State<AiChatInput> {
   void initState() {
     super.initState();
     _focusNode = FocusNode(onKeyEvent: _handleKeyEvent);
+    if (widget.debugInitialAttachments.isNotEmpty) {
+      _pendingAttachments.addAll(widget.debugInitialAttachments);
+    }
   }
 
   KeyEventResult _handleKeyEvent(FocusNode _, KeyEvent event) {
@@ -111,6 +126,11 @@ class _AiChatInputState extends State<AiChatInput> {
     setState(_pendingAttachments.clear);
   }
 
+  /// 必须通过 static 方法调用 Isolate.run，避免实例方法闭包隐式捕获
+  /// `_AiChatInputState`（含不可跨 Isolate 发送的控制器/节点字段）。
+  static Future<String> _encodePickedImageBase64InIsolate(Uint8List bytes) =>
+      Isolate.run(() => base64Encode(bytes));
+
   Future<void> _pickImage(ImageSource source) async {
     try {
       final picked = await _picker.pickImage(
@@ -121,11 +141,17 @@ class _AiChatInputState extends State<AiChatInput> {
       );
       if (picked == null || !mounted) return;
       final bytes = await File(picked.path).readAsBytes();
+      if (!mounted) return;
+      final encoded = bytes.lengthInBytes >= 64 * 1024
+          ? await _encodePickedImageBase64InIsolate(bytes)
+          : base64Encode(bytes);
+      if (!mounted) return;
+      AiBase64ImageCache.instance.put(encoded, bytes);
       setState(() {
         _pendingAttachments.add(
           AiChatAttachment(
             mimeType: _inferMimeType(picked.path),
-            base64Data: base64Encode(bytes),
+            base64Data: encoded,
           ),
         );
       });
@@ -151,7 +177,7 @@ class _AiChatInputState extends State<AiChatInput> {
   @override
   Widget build(BuildContext context) {
     final theme = Theme.of(context);
-    final bottomPadding = MediaQuery.of(context).padding.bottom;
+    final bottomPadding = MediaQuery.paddingOf(context).bottom;
 
     return Container(
       padding: EdgeInsets.only(
@@ -434,7 +460,7 @@ class _PendingAttachmentTile extends StatelessWidget {
       children: [
         ClipRSuperellipse(
           borderRadius: context.shapes.borderRadius(6),
-          child: _buildPreview(64),
+          child: _buildPreview(context, 64),
         ),
         Positioned(
           top: -4,
@@ -464,34 +490,50 @@ class _PendingAttachmentTile extends StatelessWidget {
     );
   }
 
-  Widget _buildPreview(double size) {
-    final base64Data = attachment.base64Data;
-    if (base64Data != null && base64Data.isNotEmpty) {
-      try {
-        return Image.memory(
-          base64Decode(base64Data),
+  Widget _buildPreview(BuildContext context, double size) {
+    final targetPx = (size * MediaQuery.devicePixelRatioOf(context))
+        .round()
+        .clamp(1, 4096);
+    final localPath = attachment.localPath;
+    Widget buildLocalOrPlaceholder() {
+      if (localPath != null && localPath.isNotEmpty) {
+        return Image(
+          image: AiAdaptiveResizeImage(
+            FileImage(File(localPath)),
+            targetWidth: targetPx,
+            targetHeight: targetPx,
+            mode: AiImageResizeMode.cover,
+          ),
           width: size,
           height: size,
           fit: BoxFit.cover,
+          errorBuilder: (_, _, _) => _placeholder(size),
         );
-      } catch (_) {
-        /* fall through */
       }
+      return _placeholder(size);
     }
-    final localPath = attachment.localPath;
-    if (localPath != null && localPath.isNotEmpty) {
-      return Image.file(
-        File(localPath),
+
+    final base64Data = attachment.base64Data;
+    if (base64Data != null && base64Data.isNotEmpty) {
+      return AiBase64ImageView(
+        base64Data: base64Data,
+        targetWidth: targetPx,
+        targetHeight: targetPx,
+        resizeMode: AiImageResizeMode.cover,
         width: size,
         height: size,
         fit: BoxFit.cover,
+        loadingPlaceholder: _placeholder(size),
+        errorPlaceholder: buildLocalOrPlaceholder(),
       );
     }
-    return Container(
-      width: size,
-      height: size,
-      color: Colors.black12,
-      child: const Icon(Symbols.image_rounded),
-    );
+    return buildLocalOrPlaceholder();
   }
+
+  Widget _placeholder(double size) => Container(
+    width: size,
+    height: size,
+    color: Colors.black12,
+    child: const Icon(Symbols.image_rounded),
+  );
 }

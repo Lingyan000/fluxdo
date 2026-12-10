@@ -2,6 +2,8 @@ import 'dart:math' as math;
 import 'dart:typed_data';
 import 'dart:ui' as ui;
 
+import 'package:flutter/foundation.dart' show visibleForTesting;
+
 import '../services/avif_image_provider.dart';
 import '../services/svg_image_cache.dart';
 import 'image_format.dart';
@@ -10,6 +12,27 @@ import 'svg_utils.dart';
 /// 编辑器与 OCR 共用静态 PNG。动图取首帧，大图按像素预算等比缩放。
 abstract final class ImageToolBytes {
   static const maxPixels = 16000000;
+
+  @visibleForTesting
+  static void Function(ui.ImmutableBuffer buffer)? debugOnBufferCreated;
+
+  @visibleForTesting
+  static Future<ui.ImageDescriptor> Function(ui.ImmutableBuffer buffer)?
+  debugDescriptorLoader;
+
+  @visibleForTesting
+  static void Function(ui.ImageDescriptor descriptor)? debugOnDescriptorCreated;
+
+  @visibleForTesting
+  static void Function(ui.Codec codec)? debugOnCodecCreated;
+
+  @visibleForTesting
+  static void debugResetHooks() {
+    debugOnBufferCreated = null;
+    debugDescriptorLoader = null;
+    debugOnDescriptorCreated = null;
+    debugOnCodecCreated = null;
+  }
 
   static Future<Uint8List> png(Uint8List bytes) async {
     final ui.Image image;
@@ -42,22 +65,35 @@ abstract final class ImageToolBytes {
     } else if (bytesLookLikeAvif(bytes)) {
       image = await AvifImageProvider.decodeFirstFrame(bytes, maxDim: 4096);
     } else {
-      final buffer = await ui.ImmutableBuffer.fromUint8List(bytes);
-      final descriptor = await ui.ImageDescriptor.encoded(buffer);
-      buffer.dispose();
-      final ratio = _ratio(
-        descriptor.width.toDouble(),
-        descriptor.height.toDouble(),
-      );
-      final codec = await descriptor.instantiateCodec(
-        targetWidth: math.max(1, (descriptor.width * ratio).round()),
-        targetHeight: math.max(1, (descriptor.height * ratio).round()),
-      );
+      ui.ImmutableBuffer? buffer;
+      ui.ImageDescriptor? descriptor;
+      ui.Codec? codec;
       try {
+        buffer = await ui.ImmutableBuffer.fromUint8List(bytes);
+        debugOnBufferCreated?.call(buffer);
+        descriptor = await (debugDescriptorLoader ?? ui.ImageDescriptor.encoded)(
+          buffer,
+        );
+        debugOnDescriptorCreated?.call(descriptor);
+        buffer.dispose();
+        buffer = null;
+        if (descriptor.width <= 0 || descriptor.height <= 0) {
+          throw const FormatException('图片尺寸为空');
+        }
+        final ratio = _ratio(
+          descriptor.width.toDouble(),
+          descriptor.height.toDouble(),
+        );
+        codec = await descriptor.instantiateCodec(
+          targetWidth: math.max(1, (descriptor.width * ratio).round()),
+          targetHeight: math.max(1, (descriptor.height * ratio).round()),
+        );
+        debugOnCodecCreated?.call(codec);
         image = (await codec.getNextFrame()).image;
       } finally {
-        codec.dispose();
-        descriptor.dispose();
+        codec?.dispose();
+        descriptor?.dispose();
+        buffer?.dispose();
       }
     }
     try {
@@ -76,18 +112,29 @@ abstract final class ImageToolBytes {
         !SvgUtils.isSvgBytes(bytes) &&
         !bytesLookLikeAvif(bytes) &&
         (_isJpeg(bytes) || _isStaticPng(bytes))) {
+      ui.ImmutableBuffer? buffer;
+      ui.ImageDescriptor? descriptor;
       try {
-        final buffer = await ui.ImmutableBuffer.fromUint8List(bytes);
-        final descriptor = await ui.ImageDescriptor.encoded(buffer);
-        buffer.dispose();
-        final ratio = _ratio(
-          descriptor.width.toDouble(),
-          descriptor.height.toDouble(),
+        buffer = await ui.ImmutableBuffer.fromUint8List(bytes);
+        debugOnBufferCreated?.call(buffer);
+        descriptor = await (debugDescriptorLoader ?? ui.ImageDescriptor.encoded)(
+          buffer,
         );
-        descriptor.dispose();
-        if (ratio >= 1.0) return bytes;
+        debugOnDescriptorCreated?.call(descriptor);
+        buffer.dispose();
+        buffer = null;
+        if (descriptor.width > 0 && descriptor.height > 0) {
+          final ratio = _ratio(
+            descriptor.width.toDouble(),
+            descriptor.height.toDouble(),
+          );
+          if (ratio >= 1.0) return bytes;
+        }
       } catch (_) {
         // 头嗅探异常时回退到统一转码路径
+      } finally {
+        descriptor?.dispose();
+        buffer?.dispose();
       }
     }
     return png(bytes);

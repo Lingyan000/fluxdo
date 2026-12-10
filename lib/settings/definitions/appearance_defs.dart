@@ -40,6 +40,8 @@ import '../../theme/theme_spec.dart';
 import '../../theme/theme_style.dart';
 import '../../utils/dialog_utils.dart';
 import '../../widgets/common/app_background_layer.dart';
+import '../../widgets/markdown_editor/image_upload_dialog.dart'
+    show AdaptiveFileImage, AdaptiveImageDownsampleMode;
 import '../../widgets/settings/settings_group_page.dart';
 import '../../widgets/common/emoji_text.dart';
 import '../../widgets/festival/festival_motif.dart';
@@ -246,7 +248,7 @@ List<SettingsGroup> buildAppearanceSearchGroups(BuildContext context) {
         CustomModel(
           id: 'customBackground',
           title: l10n.appearance_customBackground,
-          builder: (context, ref) => const _BackgroundSection(),
+          builder: (context, ref) => const BackgroundSection(),
         ),
       ],
     ),
@@ -1354,14 +1356,27 @@ class _SplitThemePreviewPainter extends CustomPainter {
 
 /// 透明模式是独立功能：开启时若没有背景图先拉起选图，
 /// 用户取消则保持关闭；开启后展开背景控制项。
-class _BackgroundSection extends ConsumerStatefulWidget {
-  const _BackgroundSection();
+@visibleForTesting
+class BackgroundSection extends ConsumerStatefulWidget {
+  const BackgroundSection({
+    super.key,
+    this.fileExistsChecker,
+    this.importFromGallery,
+  });
+
+  /// 测试用：覆盖异步文件存在性检查（默认 `File(path).exists()`）。
+  @visibleForTesting
+  final Future<bool> Function(String path)? fileExistsChecker;
+
+  /// 测试用：覆盖相册导入回调（默认 `AppBackgroundService.importFromGallery`）。
+  @visibleForTesting
+  final Future<String?> Function()? importFromGallery;
 
   @override
-  ConsumerState<_BackgroundSection> createState() => _BackgroundSectionState();
+  ConsumerState<BackgroundSection> createState() => _BackgroundSectionState();
 }
 
-class _BackgroundSectionState extends ConsumerState<_BackgroundSection> {
+class _BackgroundSectionState extends ConsumerState<BackgroundSection> {
   bool _changing = false;
 
   Future<void> _onTransparentChanged(bool value) async {
@@ -1374,13 +1389,22 @@ class _BackgroundSectionState extends ConsumerState<_BackgroundSection> {
         return;
       }
       final background = ref.read(themeProvider).background;
-      if (background.hasImage && File(background.imagePath!).existsSync()) {
-        await notifier.setTransparentEnabled(true);
-        return;
+      if (background.hasImage) {
+        final exists = await (widget.fileExistsChecker != null
+            ? widget.fileExistsChecker!(background.imagePath!)
+            : File(background.imagePath!).exists());
+        if (!mounted) return;
+        if (exists) {
+          await notifier.setTransparentEnabled(true);
+          return;
+        }
       }
-      final path = await AppBackgroundService.importFromGallery();
+      final path = await (widget.importFromGallery != null
+          ? widget.importFromGallery!()
+          : AppBackgroundService.importFromGallery());
       if (path == null || !mounted) return;
       await notifier.setBackgroundImage(path);
+      if (!mounted) return;
       await notifier.setTransparentEnabled(true);
     } finally {
       if (mounted) setState(() => _changing = false);
@@ -1445,55 +1469,17 @@ class _BackgroundControls extends ConsumerWidget {
   @override
   Widget build(BuildContext context, WidgetRef ref) {
     final theme = Theme.of(context);
-    final cs = theme.colorScheme;
     final l10n = context.l10n;
     final background = ref.watch(themeProvider).background;
     final brightness = theme.brightness;
-    final imageFile = background.hasImage ? File(background.imagePath!) : null;
-    final imageExists = imageFile != null && imageFile.existsSync();
 
     return Column(
       crossAxisAlignment: CrossAxisAlignment.start,
       children: [
         // ── 背景图：缩略图 + 更换按钮；文件丢失时给重选入口 ──
-        Row(
-          children: [
-            ClipRSuperellipse(
-              borderRadius: context.shapes.borderRadius(10),
-              child: SizedBox(
-                width: 56,
-                height: 56,
-                child: imageExists
-                    ? Image.file(
-                        imageFile,
-                        fit: BoxFit.cover,
-                        gaplessPlayback: true,
-                      )
-                    : ColoredBox(
-                        color: cs.surfaceContainerHighest,
-                        child: Icon(
-                          Symbols.broken_image_rounded,
-                          color: cs.onSurfaceVariant,
-                        ),
-                      ),
-              ),
-            ),
-            const SizedBox(width: 12),
-            Expanded(
-              child: Text(
-                imageExists
-                    ? l10n.appearance_bgImage
-                    : l10n.appearance_bgMissing,
-                style: theme.textTheme.bodyMedium?.copyWith(
-                  color: imageExists ? cs.onSurface : cs.error,
-                ),
-              ),
-            ),
-            TextButton(
-              onPressed: () => _changeImage(context, ref),
-              child: Text(l10n.appearance_bgChange),
-            ),
-          ],
+        BackgroundImagePreviewRow(
+          imagePath: background.imagePath,
+          onChangeImage: () => _changeImage(context, ref),
         ),
         const SizedBox(height: 8),
         // ── 遮罩透明度（按当前亮度调节，明暗分开记忆）──
@@ -1515,6 +1501,164 @@ class _BackgroundControls extends ConsumerWidget {
           max: AppBackground.maxBlurSigma,
           onChanged: (v) =>
               ref.read(themeProvider.notifier).setBackgroundBlur(v),
+        ),
+      ],
+    );
+  }
+}
+
+/// 背景图预览行：异步检查本地文件是否存在（带请求代次防快速切换竞态），
+/// 避免在 build() 期间执行同步磁盘 I/O，并对缩略图按展示尺寸下采样解码。
+@visibleForTesting
+class BackgroundImagePreviewRow extends StatefulWidget {
+  const BackgroundImagePreviewRow({
+    super.key,
+    required this.imagePath,
+    required this.onChangeImage,
+    this.fileExistsChecker,
+  });
+
+  final String? imagePath;
+  final VoidCallback onChangeImage;
+
+  /// 测试用：覆盖异步文件存在性检查（默认 `File(path).exists()`），
+  /// 用于验证无同步 I/O 与快速切换路径时的请求代次隔离。
+  @visibleForTesting
+  final Future<bool> Function(String path)? fileExistsChecker;
+
+  @override
+  State<BackgroundImagePreviewRow> createState() =>
+      _BackgroundImagePreviewRowState();
+}
+
+class _BackgroundImagePreviewRowState extends State<BackgroundImagePreviewRow> {
+  static const double _previewLogicalSize = 56;
+
+  int _checkEpoch = 0;
+  String? _checkedPath;
+  bool? _imageExists;
+  String? _confirmedExistingPath;
+
+  @override
+  void initState() {
+    super.initState();
+    _scheduleExistsCheck(widget.imagePath);
+  }
+
+  @override
+  void didUpdateWidget(BackgroundImagePreviewRow oldWidget) {
+    super.didUpdateWidget(oldWidget);
+    if (oldWidget.imagePath != widget.imagePath ||
+        oldWidget.fileExistsChecker != widget.fileExistsChecker) {
+      _scheduleExistsCheck(widget.imagePath);
+    }
+  }
+
+  void _scheduleExistsCheck(String? path) {
+    final epoch = ++_checkEpoch;
+    _checkedPath = path;
+    if (path == null || path.isEmpty) {
+      _imageExists = false;
+      _confirmedExistingPath = null;
+      return;
+    }
+    // 切换新路径核验期间保留上一张已确认存在的缩略图，避免切图瞬间闪烁空白占位。
+    _imageExists = null;
+    final checker = widget.fileExistsChecker;
+    final future = checker != null ? checker(path) : File(path).exists();
+    unawaited(
+      future.then(
+        (exists) {
+          if (!mounted || epoch != _checkEpoch || _checkedPath != path) {
+            return;
+          }
+          final nextConfirmed = exists ? path : null;
+          if (_imageExists == exists &&
+              _confirmedExistingPath == nextConfirmed) {
+            return;
+          }
+          setState(() {
+            _imageExists = exists;
+            _confirmedExistingPath = nextConfirmed;
+          });
+        },
+        onError: (_) {
+          if (!mounted || epoch != _checkEpoch || _checkedPath != path) {
+            return;
+          }
+          if (_imageExists == false && _confirmedExistingPath == null) return;
+          setState(() {
+            _imageExists = false;
+            _confirmedExistingPath = null;
+          });
+        },
+      ),
+    );
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final theme = Theme.of(context);
+    final cs = theme.colorScheme;
+    final l10n = context.l10n;
+    final isMissing = _imageExists == false;
+    final displayPath = isMissing ? null : _confirmedExistingPath;
+    final imageFile = (displayPath != null && displayPath.isNotEmpty)
+        ? File(displayPath)
+        : null;
+    final targetExtent =
+        (_previewLogicalSize * MediaQuery.devicePixelRatioOf(context))
+            .round()
+            .clamp(56, 512);
+
+    return Row(
+      children: [
+        ClipRSuperellipse(
+          borderRadius: context.shapes.borderRadius(10),
+          child: SizedBox(
+            width: _previewLogicalSize,
+            height: _previewLogicalSize,
+            child: imageFile != null
+                ? Image(
+                    image: AdaptiveFileImage(
+                      imageFile,
+                      targetWidth: targetExtent,
+                      targetHeight: targetExtent,
+                      mode: AdaptiveImageDownsampleMode.cover,
+                    ),
+                    fit: BoxFit.cover,
+                    gaplessPlayback: true,
+                    errorBuilder: (_, _, _) => ColoredBox(
+                      color: cs.surfaceContainerHighest,
+                      child: Icon(
+                        Symbols.broken_image_rounded,
+                        color: cs.onSurfaceVariant,
+                      ),
+                    ),
+                  )
+                : ColoredBox(
+                    color: cs.surfaceContainerHighest,
+                    child: isMissing
+                        ? Icon(
+                            Symbols.broken_image_rounded,
+                            color: cs.onSurfaceVariant,
+                          )
+                        : null,
+                  ),
+          ),
+        ),
+        const SizedBox(width: 12),
+        Expanded(
+          child: Text(
+            isMissing ? l10n.appearance_bgMissing : l10n.appearance_bgImage,
+            style: theme.textTheme.bodyMedium?.copyWith(
+              color: isMissing ? cs.error : cs.onSurface,
+            ),
+          ),
+        ),
+        TextButton(
+          onPressed: widget.onChangeImage,
+          child: Text(l10n.appearance_bgChange),
         ),
       ],
     );

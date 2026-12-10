@@ -1,6 +1,8 @@
 import 'dart:async';
 import 'dart:io';
 
+import 'package:flutter/foundation.dart'
+    show ValueListenable, ValueNotifier, VoidCallback, visibleForTesting;
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:http/http.dart' as http;
 // ignore: depend_on_referenced_packages
@@ -325,18 +327,20 @@ final aiChatServiceProvider = Provider((ref) {
   final useAppNetwork = ref.watch(aiUseAppNetworkProvider);
   final adapterFactory = ref.watch(aiDioAdapterFactoryProvider);
   final enablePartialImages = ref.watch(aiPartialImagesProvider);
+  final http.Client bridgedClient;
   if (useAppNetwork && adapterFactory != null) {
-    return AiChatService(
-      bridgedClient: DioBackedHttpClient(adapterFactory()),
-      enablePartialImages: enablePartialImages,
-    );
+    bridgedClient = DioBackedHttpClient(adapterFactory());
+  } else {
+    // 默认也走 AiStreamHttpClient：原生 http.Client 在 iOS 真机上 idleTimeout
+    // = 15s，模型 thinking 阶段会主动关连接导致「未收到 AI 回复」。
+    bridgedClient = AiStreamHttpClient();
   }
-  // 默认也走 AiStreamHttpClient：原生 http.Client 在 iOS 真机上 idleTimeout
-  // = 15s，模型 thinking 阶段会主动关连接导致「未收到 AI 回复」。
-  return AiChatService(
-    bridgedClient: AiStreamHttpClient(),
+  final service = AiChatService(
+    bridgedClient: bridgedClient,
     enablePartialImages: enablePartialImages,
   );
+  ref.onDispose(() => service.bridgedClient?.close());
+  return service;
 });
 
 /// 单条 chat 请求用的 http.Client 工厂。
@@ -456,6 +460,33 @@ class TopicAiChatState {
   }
 }
 
+/// 当前流式生成消息的轻量增量快照（独立于整份历史消息列表）。
+///
+/// 供 UI 正在流式输出的单个消息气泡通过 [TopicAiChatNotifier.streamingContentListenable]
+/// 局部订阅，避免节流周期每次 flush 都拷贝整份历史消息列表并触发所有历史气泡重建。
+class AiChatStreamingSnapshot {
+  final String messageId;
+  final String content;
+  final String? thinkingContent;
+
+  const AiChatStreamingSnapshot({
+    required this.messageId,
+    required this.content,
+    this.thinkingContent,
+  });
+
+  @override
+  bool operator ==(Object other) =>
+      identical(this, other) ||
+      other is AiChatStreamingSnapshot &&
+          other.messageId == messageId &&
+          other.content == content &&
+          other.thinkingContent == thinkingContent;
+
+  @override
+  int get hashCode => Object.hash(messageId, content, thinkingContent);
+}
+
 /// 话题帖子数据接口（避免直接依赖 Topic 模型）
 class TopicContext {
   final String title;
@@ -511,6 +542,9 @@ final topicAiChatProvider = StateNotifierProvider.autoDispose
 class TopicAiChatNotifier extends StateNotifier<TopicAiChatState> {
   static const _uuid = Uuid();
 
+  /// 流式增量文本/思考内容的默认节流刷新周期（避免逐 token 触发 O(L²) 字符串拷贝与重建）。
+  static const Duration defaultStreamFlushInterval = Duration(milliseconds: 40);
+
   final AiChatService chatService;
   final AiChatStorageService storageService;
   final int topicId;
@@ -521,11 +555,159 @@ class TopicAiChatNotifier extends StateNotifier<TopicAiChatState> {
   /// 默认是原生 [http.Client]；当主应用开启「跟随应用网络配置」时由
   /// [aiRequestClientFactoryProvider] 注入为 [DioBackedHttpClient]。
   final http.Client Function() requestClientFactory;
+  final Future<String?> Function(String providerId) _apiKeyLoader;
+  final Duration streamFlushInterval;
+
+  final ValueNotifier<AiChatStreamingSnapshot?> _streamingSnapshot =
+      ValueNotifier<AiChatStreamingSnapshot?>(null);
+  bool _streamingSnapshotDisposed = false;
+
+  /// 当前流式消息的轻量增量通道（仅在流式输出期间非 null）。
+  ValueListenable<AiChatStreamingSnapshot?> get streamingContentListenable =>
+      _streamingSnapshot;
+
+  /// 若 [message] 正在流式输出且存在尚未刷出或已发布的流式增量，返回合并后的最新视图。
+  ///
+  /// 直接同步读取当前流式缓冲区的最新文本与思考内容（不触发整表通知），
+  /// 确保在 40ms 节流窗口内发起导出等只读操作时也不会漏掉尾段字符。
+  AiChatMessage resolveStreamingMessage(AiChatMessage message) {
+    final liveSnapshot = _extractActiveStreamSnapshot?.call();
+    final snapshot =
+        liveSnapshot != null && liveSnapshot.messageId == message.id
+        ? liveSnapshot
+        : _streamingSnapshot.value;
+    if (snapshot == null || snapshot.messageId != message.id) return message;
+    return message.copyWith(
+      content: snapshot.content,
+      thinkingContent: snapshot.thinkingContent ?? message.thinkingContent,
+    );
+  }
 
   StreamSubscription<AiChatChunk>? _streamSubscription;
   http.Client? _requestClient;
-  bool _cancelled = false;
+  final Expando<bool> _closedRequestClients =
+      Expando<bool>('closedRequestClients');
+  VoidCallback? _activeSubTaskCancel;
+  VoidCallback? _activeStreamFlushCancel;
+  AiChatStreamingSnapshot? Function()? _extractActiveStreamSnapshot;
+  Set<String> Function()? _pendingGeneratedImagesCleanup;
+  final Map<String, List<AiChatMessage>> _pendingPersistedSessions = {};
+  int _activeFlushTimerCount = 0;
+  int _requestGeneration = 0;
   bool _isGeneratingTitle = false;
+
+  /// 仅供单测断言当前是否仍存在未取消的节流 flush Timer。
+  @visibleForTesting
+  bool get debugHasActiveFlushTimer => _activeFlushTimerCount > 0;
+
+  void _setStreamingSnapshot(AiChatStreamingSnapshot? snapshot) {
+    if (_streamingSnapshotDisposed) return;
+    if (_streamingSnapshot.value != snapshot) {
+      _streamingSnapshot.value = snapshot;
+    }
+  }
+
+  bool _isCurrentRequest(int requestGen) =>
+      mounted && requestGen == _requestGeneration;
+
+  /// 安全取消流订阅并接管取消后 `async*` 重抛回 `cancel()` Future 的传输错误，
+  /// 避免在关闭 client 打断底层流时向 Zone 泄漏未捕获异步异常。
+  void _cancelSubscriptionSafely(StreamSubscription<AiChatChunk>? sub) {
+    if (sub == null) return;
+    unawaited(sub.cancel().catchError((Object _, StackTrace __) {}));
+  }
+
+  ({
+    Set<String> removedImagePaths,
+    AiChatStreamingSnapshot? pendingSnapshot,
+  }) _cancelActiveRequest() {
+    final extractSnapshot = _extractActiveStreamSnapshot;
+    _extractActiveStreamSnapshot = null;
+    final pendingSnapshot = extractSnapshot?.call();
+    final cancelFlush = _activeStreamFlushCancel;
+    _activeStreamFlushCancel = null;
+    cancelFlush?.call();
+    _setStreamingSnapshot(null);
+
+    final cancelSubTask = _activeSubTaskCancel;
+    _activeSubTaskCancel = null;
+    cancelSubTask?.call();
+    final sub = _streamSubscription;
+    _streamSubscription = null;
+    _cancelSubscriptionSafely(sub);
+    _closeRequestClient();
+    final cleanupImages = _pendingGeneratedImagesCleanup;
+    _pendingGeneratedImagesCleanup = null;
+    return (
+      removedImagePaths: cleanupImages?.call() ?? const <String>{},
+      pendingSnapshot: pendingSnapshot,
+    );
+  }
+
+  Set<String> _collectStateAttachmentPaths({
+    String? excludingMessageId,
+    Set<String> excludingPaths = const {},
+    Iterable<AiChatAttachment> extraAttachments = const [],
+  }) {
+    final paths = <String>{};
+    if (mounted) {
+      for (final msg in state.messages) {
+        if (excludingMessageId != null && msg.id == excludingMessageId) {
+          continue;
+        }
+        final attachments = msg.attachments;
+        if (attachments == null || attachments.isEmpty) continue;
+        for (final att in attachments) {
+          final path = att.localPath;
+          if (path != null &&
+              path.isNotEmpty &&
+              !excludingPaths.contains(path)) {
+            paths.add(path);
+          }
+        }
+      }
+    }
+    for (final att in extraAttachments) {
+      final path = att.localPath;
+      if (path != null && path.isNotEmpty && !excludingPaths.contains(path)) {
+        paths.add(path);
+      }
+    }
+    return paths;
+  }
+
+  List<AiChatMessage> _finishStreamingMessages(
+    List<AiChatMessage> source, {
+    Set<String> removedAttachmentPaths = const {},
+    AiChatStreamingSnapshot? streamingSnapshot,
+  }) {
+    final messages = [...source];
+    for (int i = messages.length - 1; i >= 0; i--) {
+      if (messages[i].status == MessageStatus.streaming) {
+        List<AiChatAttachment>? updatedAttachments;
+        if (removedAttachmentPaths.isNotEmpty &&
+            messages[i].attachments != null &&
+            messages[i].attachments!.isNotEmpty) {
+          updatedAttachments = messages[i]
+              .attachments!
+              .where((att) => !removedAttachmentPaths.contains(att.localPath))
+              .toList(growable: false);
+        }
+        final matchedSnapshot =
+            streamingSnapshot != null &&
+                streamingSnapshot.messageId == messages[i].id
+            ? streamingSnapshot
+            : null;
+        messages[i] = messages[i].copyWith(
+          content: matchedSnapshot?.content,
+          thinkingContent: matchedSnapshot?.thinkingContent,
+          status: MessageStatus.completed,
+          attachments: updatedAttachments,
+        );
+      }
+    }
+    return messages;
+  }
 
   /// 缓存的上下文帖子（通过 fetchContextPosts 加载）
   List<TopicPostContext>? _cachedContextPosts;
@@ -538,7 +720,10 @@ class TopicAiChatNotifier extends StateNotifier<TopicAiChatState> {
     this.titleModel,
     this.imagePromptOptimizerModel,
     http.Client Function()? requestClientFactory,
+    this.streamFlushInterval = defaultStreamFlushInterval,
+    @visibleForTesting Future<String?> Function(String providerId)? apiKeyLoader,
   })  : requestClientFactory = requestClientFactory ?? AiStreamHttpClient.new,
+        _apiKeyLoader = apiKeyLoader ?? AiProviderListNotifier.getApiKey,
         super(const TopicAiChatState()) {
     _loadFromStorage();
   }
@@ -559,33 +744,118 @@ class TopicAiChatNotifier extends StateNotifier<TopicAiChatState> {
 
   /// 保存当前消息到存储
   Future<void> _saveToStorage() async {
+    if (!mounted) return;
     final sessionId = state.currentSessionId;
     if (sessionId == null) return;
-    await storageService.saveSessionMessages(
-      topicId,
-      sessionId,
-      state.messages,
-      topicTitle: _cachedTitle,
-    );
-    // 刷新会话列表
-    state = state.copyWith(sessions: storageService.getTopicSessions(topicId));
+    try {
+      await storageService.saveSessionMessages(
+        topicId,
+        sessionId,
+        state.messages,
+        topicTitle: _cachedTitle,
+      );
+      if (!mounted) return;
+      // 刷新会话列表
+      state = state.copyWith(sessions: storageService.getTopicSessions(topicId));
+    } catch (e) {
+      AiPackageLogger.warning('AiChat', 'saveToStorage failed: $e');
+    }
   }
 
-  /// dispose 前保存（由 ref.onDispose 调用）
+  /// dispose 前收口并保存（由 ref.onDispose 调用）
+  ///
+  /// Riverpod `autoDispose` 销毁时会先执行 `ref.onDispose` 再执行 `notifier.dispose()`：
+  /// 必须先递增代际、取消在途请求并清理尚未提交的临时/partial 生成图，再持久化剩余
+  /// 已完成消息，避免未提交 partial 图在保存保护窗口中漏删。
   void saveBeforeDispose() {
+    _requestGeneration++;
+    _cancelActiveRequest();
     final sessionId = state.currentSessionId;
     if (sessionId == null || state.messages.isEmpty) return;
-    storageService.saveSessionMessages(
-      topicId,
-      sessionId,
-      state.messages,
-      topicTitle: _cachedTitle,
+    final persistable = state.messages
+        .where(
+          (m) =>
+              m.status != MessageStatus.streaming &&
+              m.status != MessageStatus.sending,
+        )
+        .toList(growable: false);
+    if (persistable.isEmpty) return;
+    unawaited(
+      storageService
+          .saveSessionMessages(
+            topicId,
+            sessionId,
+            persistable,
+            topicTitle: _cachedTitle,
+          )
+          .catchError((Object e, StackTrace _) {
+            AiPackageLogger.warning('AiChat', 'saveBeforeDispose failed: $e');
+          }),
+    );
+  }
+
+  /// 切走当前会话前，将已收口并清理过未提交 partial 附件的旧会话快照落盘，
+  /// 避免在流式中断后切换/新建会话导致刚收口的正文丢失。
+  void _persistSessionBeforeLeave() {
+    final oldSessionId = state.currentSessionId;
+    if (oldSessionId == null || state.messages.isEmpty) return;
+    final persistable = <AiChatMessage>[];
+    for (final msg in state.messages) {
+      if (msg.status == MessageStatus.streaming ||
+          msg.status == MessageStatus.sending) {
+        continue;
+      }
+      final attachments = msg.attachments;
+      if (attachments != null && attachments.any((a) => a.isPartial)) {
+        final cleaned = attachments
+            .where((a) => !a.isPartial)
+            .toList(growable: false);
+        persistable.add(msg.copyWith(attachments: cleaned));
+      } else {
+        persistable.add(msg);
+      }
+    }
+    if (persistable.isEmpty) return;
+    _pendingPersistedSessions[oldSessionId] = persistable;
+    unawaited(
+      storageService
+          .saveSessionMessages(
+            topicId,
+            oldSessionId,
+            persistable,
+            topicTitle: _cachedTitle,
+          )
+          .then((_) {
+            if (identical(
+              _pendingPersistedSessions[oldSessionId],
+              persistable,
+            )) {
+              _pendingPersistedSessions.remove(oldSessionId);
+            }
+            if (!mounted) return;
+            state = state.copyWith(
+              sessions: storageService.getTopicSessions(topicId),
+            );
+          })
+          .catchError((Object e, StackTrace _) {
+            if (identical(
+              _pendingPersistedSessions[oldSessionId],
+              persistable,
+            )) {
+              _pendingPersistedSessions.remove(oldSessionId);
+            }
+            AiPackageLogger.warning(
+              'AiChat',
+              'persistSessionBeforeLeave failed: $e',
+            );
+          }),
     );
   }
 
   /// 创建新会话
   void createNewSession() {
     stopGeneration();
+    _persistSessionBeforeLeave();
     final sessionId = _uuid.v4();
     state = state.copyWith(
       currentSessionId: sessionId,
@@ -597,7 +867,10 @@ class TopicAiChatNotifier extends StateNotifier<TopicAiChatState> {
   void switchSession(String sessionId) {
     if (sessionId == state.currentSessionId) return;
     stopGeneration();
-    final messages = storageService.loadSessionMessages(sessionId);
+    _persistSessionBeforeLeave();
+    final messages =
+        _pendingPersistedSessions[sessionId] ??
+        storageService.loadSessionMessages(sessionId);
     state = state.copyWith(
       currentSessionId: sessionId,
       messages: messages,
@@ -606,6 +879,7 @@ class TopicAiChatNotifier extends StateNotifier<TopicAiChatState> {
 
   /// 删除指定会话
   Future<void> deleteSession(String sessionId) async {
+    _pendingPersistedSessions.remove(sessionId);
     await storageService.deleteSession(topicId, sessionId);
     final sessions = storageService.getTopicSessions(topicId);
 
@@ -613,7 +887,9 @@ class TopicAiChatNotifier extends StateNotifier<TopicAiChatState> {
       // 删除的是当前会话，切换到最新的或清空
       if (sessions.isNotEmpty) {
         final latest = sessions.first;
-        final messages = storageService.loadSessionMessages(latest.id);
+        final messages =
+            _pendingPersistedSessions[latest.id] ??
+            storageService.loadSessionMessages(latest.id);
         state = state.copyWith(
           sessions: sessions,
           currentSessionId: latest.id,
@@ -650,12 +926,10 @@ class TopicAiChatNotifier extends StateNotifier<TopicAiChatState> {
       return;
     }
 
-    _cancelled = false;
-
-    // 确保有当前会话
-    state = state.copyWith(
-      currentSessionId: state.currentSessionId ?? _uuid.v4(),
-    );
+    // 为本次请求分配独立代际，作废前序所有尚未结束的异步请求，并清理旧订阅、旧 client
+    // 及旧占位消息的 streaming 态（同时清理旧请求未落盘的临时生成图与未触发的 flush Timer）。
+    final requestGen = ++_requestGeneration;
+    final cancelled = _cancelActiveRequest();
 
     // 添加用户消息
     final userMessage = AiChatMessage(
@@ -679,16 +953,25 @@ class TopicAiChatNotifier extends StateNotifier<TopicAiChatState> {
       isImageGeneration: isImageGen,
     );
 
+    final previousMessages = _finishStreamingMessages(
+      state.messages,
+      removedAttachmentPaths: cancelled.removedImagePaths,
+      streamingSnapshot: cancelled.pendingSnapshot,
+    );
     state = state.copyWith(
-      messages: [...state.messages, userMessage, assistantMessage],
+      currentSessionId: state.currentSessionId ?? _uuid.v4(),
+      messages: [...previousMessages, userMessage, assistantMessage],
       isGenerating: true,
     );
 
+    http.Client? requestClient;
+    var clientOwnedByStream = false;
+    Set<String> Function()? myImagesCleanup;
+    VoidCallback? myStreamFlushCancel;
     try {
       // 获取 API Key
-      final apiKey =
-          await AiProviderListNotifier.getApiKey(selectedModel.provider.id);
-      if (!mounted) return;
+      final apiKey = await _apiKeyLoader(selectedModel.provider.id);
+      if (!_isCurrentRequest(requestGen)) return;
       // null / 空白都视为未配置;避免空 key 发出去触发上游「200 + 空流」
       // 的诡异失败(比如 anthropic_sdk_dart 检测到空 key 时根本不带
       // x-api-key header,国内代理收到无 auth 请求会返回 200 空 body)。
@@ -698,8 +981,8 @@ class TopicAiChatNotifier extends StateNotifier<TopicAiChatState> {
           content: '',
           status: MessageStatus.error,
           errorMessage: AiL10n.current.apiKeyNotFoundError,
+          isGenerating: false,
         );
-        state = state.copyWith(isGenerating: false);
         return;
       }
 
@@ -737,8 +1020,9 @@ class TopicAiChatNotifier extends StateNotifier<TopicAiChatState> {
             contextSummary: rawImageContext,
             userPrompt: content.trim(),
             optimizer: imagePromptOptimizerModel!,
+            requestGen: requestGen,
           );
-          if (_cancelled || !mounted) return;
+          if (!_isCurrentRequest(requestGen)) return;
           if (refined.isNotEmpty) {
             // 用 refined prompt 替换最后一条 user content，
             // 同时把 imagePromptContext 设为 null（避免双重拼接）
@@ -763,6 +1047,7 @@ class TopicAiChatNotifier extends StateNotifier<TopicAiChatState> {
             );
           }
         } catch (_) {
+          if (!_isCurrentRequest(requestGen)) return;
           // fallback：optimizer 失败不影响生图，沿用 rawImageContext 拼接
           _updateAssistantMessage(
             assistantMessage.id,
@@ -773,10 +1058,14 @@ class TopicAiChatNotifier extends StateNotifier<TopicAiChatState> {
         }
       }
 
+      if (!_isCurrentRequest(requestGen)) return;
+
       // 为本次请求创建独立 HTTP client，stop 时 close 可立即断开连接。
       // factory 在开「跟随应用网络配置」时会包装应用网络栈，
       // 避免直接 http.Client() 绕过代理。
-      _requestClient = requestClientFactory();
+      final currentClient = requestClientFactory();
+      requestClient = currentClient;
+      _requestClient = currentClient;
       final stats = ChatStreamStats();
       final stream = chatService.sendChatStream(
         provider: selectedModel.provider,
@@ -787,16 +1076,127 @@ class TopicAiChatNotifier extends StateNotifier<TopicAiChatState> {
         thinkingConfig: thinkingConfig,
         imagePromptContext: imagePromptContext,
         imageAspect: imageAspect,
-        requestClient: _requestClient,
+        requestClient: currentClient,
         stats: stats,
       );
+      final serviceOwnsClient = AiChatService.streamOwnsRequestClient(stream);
 
       final textBuffer = StringBuffer();
       final thinkingBuffer = StringBuffer();
       final generatedImages = <AiChatAttachment>[];
+      var generatedImagesCommitted = false;
       int? promptTokens;
       int? responseTokens;
       int? cachedTokens;
+
+      // 流式增量脏标记 + 节流定时 flush：
+      // - 连续高频 token 仅追加 StringBuffer，按 streamFlushInterval 合并刷入轻量流式通道；
+      // - 首帧 token、首段正文、图片事件、完成、错误、停止或替换时立即同步 flush，绝不丢字或乱序。
+      var textDirty = false;
+      var thinkingDirty = false;
+      var flushedFirstTokenToState = false;
+      var lastFlushedText = '';
+      String? lastFlushedThinking;
+      VoidCallback? cancelPendingTimer;
+
+      AiChatStreamingSnapshot buildCurrentSnapshot() {
+        if (textDirty) {
+          lastFlushedText = textBuffer.toString();
+          textDirty = false;
+        }
+        if (thinkingDirty) {
+          lastFlushedThinking =
+              thinkingBuffer.isEmpty ? null : thinkingBuffer.toString();
+          thinkingDirty = false;
+        }
+        return AiChatStreamingSnapshot(
+          messageId: assistantMessage.id,
+          content: lastFlushedText,
+          thinkingContent: lastFlushedThinking,
+        );
+      }
+
+      AiChatStreamingSnapshot? extractSnapshot() {
+        if (textBuffer.isEmpty && thinkingBuffer.isEmpty) return null;
+        return buildCurrentSnapshot();
+      }
+
+      void cancelFlushTimer() {
+        final cancel = cancelPendingTimer;
+        cancelPendingTimer = null;
+        cancel?.call();
+      }
+
+      void clearStreamChannelIfOwned() {
+        cancelFlushTimer();
+        if (identical(_activeStreamFlushCancel, cancelFlushTimer)) {
+          _activeStreamFlushCancel = null;
+        }
+        if (identical(_extractActiveStreamSnapshot, extractSnapshot)) {
+          _extractActiveStreamSnapshot = null;
+        }
+        if (!_streamingSnapshotDisposed &&
+            _streamingSnapshot.value?.messageId == assistantMessage.id) {
+          _setStreamingSnapshot(null);
+        }
+      }
+
+      void flushToChannel() {
+        cancelFlushTimer();
+        if (!_isCurrentRequest(requestGen)) return;
+        _setStreamingSnapshot(buildCurrentSnapshot());
+      }
+
+      void scheduleFlush() {
+        if (cancelPendingTimer != null) return;
+        var active = true;
+        _activeFlushTimerCount++;
+        final timer = Timer(streamFlushInterval, () {
+          if (active) {
+            active = false;
+            _activeFlushTimerCount--;
+          }
+          cancelPendingTimer = null;
+          if (!_isCurrentRequest(requestGen)) return;
+          _setStreamingSnapshot(buildCurrentSnapshot());
+        });
+        cancelPendingTimer = () {
+          if (active) {
+            active = false;
+            _activeFlushTimerCount--;
+          }
+          timer.cancel();
+        };
+      }
+
+      myStreamFlushCancel = clearStreamChannelIfOwned;
+      _activeStreamFlushCancel = cancelFlushTimer;
+      _extractActiveStreamSnapshot = extractSnapshot;
+
+      Set<String> cleanupUncommittedGeneratedImages() {
+        if (generatedImagesCommitted || generatedImages.isEmpty) {
+          return const <String>{};
+        }
+        final orphanPaths = <String>{
+          for (final att in generatedImages)
+            if (att.localPath != null && att.localPath!.isNotEmpty)
+              att.localPath!,
+        };
+        generatedImages.clear();
+        if (orphanPaths.isEmpty) return const <String>{};
+        final activeReferenced = _collectStateAttachmentPaths(
+          excludingMessageId: assistantMessage.id,
+          excludingPaths: orphanPaths,
+        );
+        storageService.cleanupUnreferencedGeneratedImagesImmediate(
+          orphanPaths,
+          extraReferencedPaths: activeReferenced,
+        );
+        return orphanPaths;
+      }
+
+      myImagesCleanup = cleanupUncommittedGeneratedImages;
+      _pendingGeneratedImagesCleanup = cleanupUncommittedGeneratedImages;
 
       // 诊断指标：用于 emptyResponseError 时拼到错误消息里，让真机用户截图反馈
       // 能直接看出是「网络没连上」「连上没收 chunk」还是「收到 chunk 但解析为空」。
@@ -808,35 +1208,67 @@ class TopicAiChatNotifier extends StateNotifier<TopicAiChatState> {
         firstChunkAt ??= DateTime.now();
       }
 
-      _streamSubscription = stream.listen(
+      StreamSubscription<AiChatChunk>? subscription;
+      var streamEnded = false;
+      subscription = stream.listen(
         (chunk) {
-          if (_cancelled || !mounted) return;
+          if (!_isCurrentRequest(requestGen)) {
+            if (chunk is ImageGenerated && chunk.localPath.isNotEmpty) {
+              storageService.cleanupUnreferencedGeneratedImagesImmediate(
+                [chunk.localPath],
+                extraReferencedPaths: _collectStateAttachmentPaths(),
+              );
+            }
+            return;
+          }
           recordChunk();
           switch (chunk) {
             case final TextDelta d:
               textBuffer.write(d.text);
-              _updateAssistantMessage(
-                assistantMessage.id,
-                content: textBuffer.toString(),
-                status: MessageStatus.streaming,
-                thinkingContent:
-                    thinkingBuffer.isEmpty ? null : thinkingBuffer.toString(),
-                attachments: generatedImages.isEmpty
-                    ? null
-                    : List.unmodifiable(generatedImages),
-              );
+              textDirty = true;
+              if (!flushedFirstTokenToState) {
+                flushedFirstTokenToState = true;
+                cancelFlushTimer();
+                final snap = buildCurrentSnapshot();
+                _setStreamingSnapshot(snap);
+                _updateAssistantMessage(
+                  assistantMessage.id,
+                  content: snap.content,
+                  status: MessageStatus.streaming,
+                  thinkingContent: snap.thinkingContent,
+                  attachments: generatedImages.isEmpty
+                      ? null
+                      : List.unmodifiable(generatedImages),
+                );
+              } else if (lastFlushedText.isEmpty) {
+                // 思考阶段刚切入正文首段时立即同步刷到轻量流式通道
+                flushToChannel();
+              } else {
+                scheduleFlush();
+              }
             case final ThinkingDelta d:
               thinkingBuffer.write(d.text);
-              _updateAssistantMessage(
-                assistantMessage.id,
-                content: textBuffer.toString(),
-                status: MessageStatus.streaming,
-                thinkingContent: thinkingBuffer.toString(),
-                attachments: generatedImages.isEmpty
-                    ? null
-                    : List.unmodifiable(generatedImages),
-              );
+              thinkingDirty = true;
+              if (!flushedFirstTokenToState) {
+                flushedFirstTokenToState = true;
+                cancelFlushTimer();
+                final snap = buildCurrentSnapshot();
+                _setStreamingSnapshot(snap);
+                _updateAssistantMessage(
+                  assistantMessage.id,
+                  content: snap.content,
+                  status: MessageStatus.streaming,
+                  thinkingContent: snap.thinkingContent,
+                  attachments: generatedImages.isEmpty
+                      ? null
+                      : List.unmodifiable(generatedImages),
+                );
+              } else {
+                scheduleFlush();
+              }
             case final ImageGenerated img:
+              unawaited(storageService.warmUpGeneratedImagesDir());
+              final replacedPartialPaths = <String>[];
               if (img.isPartial) {
                 // 渐进帧：按 partialImageIndex 替换，没有就 append
                 final newAtt = AiChatAttachment(
@@ -849,7 +1281,10 @@ class TopicAiChatNotifier extends StateNotifier<TopicAiChatState> {
                 );
                 if (existingIdx >= 0) {
                   // 同一个 partial slot 的更高保真版本，覆盖旧的
-                  _deletePartialFile(generatedImages[existingIdx]);
+                  final oldPath = generatedImages[existingIdx].localPath;
+                  if (oldPath != null && oldPath.isNotEmpty) {
+                    replacedPartialPaths.add(oldPath);
+                  }
                   generatedImages[existingIdx] = newAtt;
                 } else {
                   generatedImages.add(newAtt);
@@ -857,7 +1292,10 @@ class TopicAiChatNotifier extends StateNotifier<TopicAiChatState> {
               } else {
                 // 终态图：清掉所有 partial 帧（包括其本地文件），加入终态
                 for (final a in generatedImages.where((a) => a.isPartial)) {
-                  _deletePartialFile(a);
+                  final oldPath = a.localPath;
+                  if (oldPath != null && oldPath.isNotEmpty) {
+                    replacedPartialPaths.add(oldPath);
+                  }
                 }
                 generatedImages.removeWhere((a) => a.isPartial);
                 generatedImages.add(AiChatAttachment(
@@ -865,12 +1303,25 @@ class TopicAiChatNotifier extends StateNotifier<TopicAiChatState> {
                   localPath: img.localPath,
                 ));
               }
+              if (replacedPartialPaths.isNotEmpty) {
+                storageService.cleanupUnreferencedGeneratedImagesImmediate(
+                  replacedPartialPaths,
+                  extraReferencedPaths: _collectStateAttachmentPaths(
+                    excludingMessageId: assistantMessage.id,
+                    extraAttachments: generatedImages,
+                  ),
+                );
+              }
+              cancelFlushTimer();
+              final snap = buildCurrentSnapshot();
+              if (textBuffer.isNotEmpty || thinkingBuffer.isNotEmpty) {
+                _setStreamingSnapshot(snap);
+              }
               _updateAssistantMessage(
                 assistantMessage.id,
-                content: textBuffer.toString(),
+                content: snap.content,
                 status: MessageStatus.streaming,
-                thinkingContent:
-                    thinkingBuffer.isEmpty ? null : thinkingBuffer.toString(),
+                thinkingContent: snap.thinkingContent,
                 attachments: List.unmodifiable(generatedImages),
               );
             case final UsageReport u:
@@ -880,8 +1331,25 @@ class TopicAiChatNotifier extends StateNotifier<TopicAiChatState> {
           }
         },
         onDone: () {
-          _requestClient = null;
-          if (!mounted) return;
+          streamEnded = true;
+          clearStreamChannelIfOwned();
+          if (subscription != null &&
+              identical(_streamSubscription, subscription)) {
+            _streamSubscription = null;
+          }
+          if (identical(
+              _pendingGeneratedImagesCleanup, cleanupUncommittedGeneratedImages)) {
+            _pendingGeneratedImagesCleanup = null;
+          }
+          if (serviceOwnsClient) {
+            _detachRequestClient(currentClient);
+          } else {
+            _closeRequestClient(currentClient);
+          }
+          if (!_isCurrentRequest(requestGen)) {
+            cleanupUncommittedGeneratedImages();
+            return;
+          }
           // onDone 时清理残留 partial（如果流提前结束没收到 final，
           // 把最后一张草图升级为终态，避免持久化 partial）
           final finalized = <AiChatAttachment>[];
@@ -898,6 +1366,7 @@ class TopicAiChatNotifier extends StateNotifier<TopicAiChatState> {
               thinkingBuffer.isNotEmpty ||
               finalized.isNotEmpty;
           if (!hasOutput) {
+            cleanupUncommittedGeneratedImages();
             _updateAssistantMessage(
               assistantMessage.id,
               content: '',
@@ -911,79 +1380,161 @@ class TopicAiChatNotifier extends StateNotifier<TopicAiChatState> {
                 chunkCount: chunkCount,
                 stats: stats,
               ),
+              isGenerating: false,
             );
           } else {
+            generatedImagesCommitted = true;
+            final finalSnap = buildCurrentSnapshot();
             _updateAssistantMessage(
               assistantMessage.id,
-              content: textBuffer.toString(),
+              content: finalSnap.content,
               status: MessageStatus.completed,
-              thinkingContent:
-                  thinkingBuffer.isEmpty ? null : thinkingBuffer.toString(),
+              thinkingContent: finalSnap.thinkingContent,
               attachments:
                   finalized.isEmpty ? null : List.unmodifiable(finalized),
               promptTokens: promptTokens,
               responseTokens: responseTokens,
               cachedTokens: cachedTokens,
+              isGenerating: false,
             );
             _saveToStorage();
             _tryGenerateTitle();
           }
-          state = state.copyWith(isGenerating: false);
         },
         onError: (error) {
-          if (!mounted) return;
+          streamEnded = true;
+          clearStreamChannelIfOwned();
+          if (subscription != null &&
+              identical(_streamSubscription, subscription)) {
+            _streamSubscription = null;
+          }
+          if (identical(
+              _pendingGeneratedImagesCleanup, cleanupUncommittedGeneratedImages)) {
+            _pendingGeneratedImagesCleanup = null;
+          }
+          if (serviceOwnsClient) {
+            _detachRequestClient(currentClient);
+          } else {
+            _closeRequestClient(currentClient);
+          }
+          cleanupUncommittedGeneratedImages();
+          if (!_isCurrentRequest(requestGen)) return;
+          final finalSnap = buildCurrentSnapshot();
           _updateAssistantMessage(
             assistantMessage.id,
-            content: textBuffer.toString(),
+            content: finalSnap.content,
+            thinkingContent: finalSnap.thinkingContent,
             status: MessageStatus.error,
             errorMessage: error.toString(),
-            attachments: generatedImages.isEmpty
-                ? null
-                : List.unmodifiable(generatedImages),
+            attachments: const [],
+            isGenerating: false,
           );
-          state = state.copyWith(isGenerating: false);
         },
         cancelOnError: true,
       );
+      clientOwnedByStream = serviceOwnsClient;
+      if (clientOwnedByStream) {
+        _detachRequestClient(currentClient);
+      }
+      if (!streamEnded) {
+        if (_isCurrentRequest(requestGen)) {
+          _streamSubscription = subscription;
+        } else {
+          clearStreamChannelIfOwned();
+          if (identical(
+              _pendingGeneratedImagesCleanup, cleanupUncommittedGeneratedImages)) {
+            _pendingGeneratedImagesCleanup = null;
+          }
+          _cancelSubscriptionSafely(subscription);
+          if (!clientOwnedByStream) {
+            _closeRequestClient(currentClient);
+          }
+          cleanupUncommittedGeneratedImages();
+        }
+      }
     } catch (e) {
-      if (!mounted) return;
+      myStreamFlushCancel?.call();
+      if (requestClient != null && !clientOwnedByStream) {
+        _closeRequestClient(requestClient);
+      } else if (requestClient != null) {
+        _detachRequestClient(requestClient);
+      }
+      if (myImagesCleanup != null) {
+        if (identical(_pendingGeneratedImagesCleanup, myImagesCleanup)) {
+          _pendingGeneratedImagesCleanup = null;
+        }
+        myImagesCleanup();
+      }
+      if (!_isCurrentRequest(requestGen)) return;
       _updateAssistantMessage(
         assistantMessage.id,
         content: '',
         status: MessageStatus.error,
         errorMessage: e.toString(),
+        attachments: const [],
+        isGenerating: false,
       );
-      state = state.copyWith(isGenerating: false);
     }
+  }
+
+  /// 解除 notifier 对已移交 [AiChatService] 托管的请求级 client 引用，并标记
+  /// 本 notifier 关闭配额已结清，防止任何出口重复触发 close。
+  void _detachRequestClient(http.Client target) {
+    if (identical(_requestClient, target)) {
+      _requestClient = null;
+    }
+    _closedRequestClients[target] = true;
+  }
+
+  /// 安全关闭并清空请求级 HTTP client（按实例幂等，同一 client 绝不被重复 close）。
+  ///
+  /// 传入 [target] 时只关闭该次请求创建的实例，并在 `_requestClient` 仍指向它时置空，
+  /// 避免旧请求回调误伤新一轮请求的 client。
+  void _closeRequestClient([http.Client? target]) {
+    final client = target ?? _requestClient;
+    if (client == null) return;
+    if (identical(_requestClient, client)) {
+      _requestClient = null;
+    }
+    if (_closedRequestClients[client] == true) return;
+    _closedRequestClients[client] = true;
+    client.close();
   }
 
   /// 停止生成
   void stopGeneration() {
-    _cancelled = true;
-    _streamSubscription?.cancel();
-    _streamSubscription = null;
-    _requestClient?.close();
-    _requestClient = null;
+    _requestGeneration++;
+    final cancelled = _cancelActiveRequest();
 
     if (!mounted) return;
 
-    // 将最后一条 streaming 消息标记为 completed
-    final messages = [...state.messages];
-    for (int i = messages.length - 1; i >= 0; i--) {
-      if (messages[i].status == MessageStatus.streaming) {
-        messages[i] = messages[i].copyWith(status: MessageStatus.completed);
-        break;
-      }
-    }
+    // 将进行中的 streaming 消息标记为 completed，合并挂起的流式增量并剥离已清理的临时生成图
+    final messages = _finishStreamingMessages(
+      state.messages,
+      removedAttachmentPaths: cancelled.removedImagePaths,
+      streamingSnapshot: cancelled.pendingSnapshot,
+    );
     state = state.copyWith(messages: messages, isGenerating: false);
   }
 
   /// 清空当前会话的消息
   void clearMessages() {
+    final existingPaths = AiChatStorageService.extractLocalPaths(state.messages);
     stopGeneration();
     final sessionId = state.currentSessionId;
     if (sessionId != null) {
-      storageService.deleteSession(topicId, sessionId);
+      _pendingPersistedSessions.remove(sessionId);
+      unawaited(
+        storageService.deleteSession(topicId, sessionId).then((_) {
+          if (existingPaths.isNotEmpty) {
+            return storageService.cleanupUnreferencedGeneratedImages(
+              existingPaths,
+            );
+          }
+        }),
+      );
+    } else if (existingPaths.isNotEmpty) {
+      storageService.cleanupUnreferencedGeneratedImagesImmediate(existingPaths);
     }
     final sessions = storageService.getTopicSessions(topicId);
     state = state.copyWith(
@@ -1015,9 +1566,19 @@ class TopicAiChatNotifier extends StateNotifier<TopicAiChatState> {
     final userMsg = messages[messages.length - 2];
     final userContent = userMsg.content;
     final userAttachments = userMsg.attachments;
+    final failedPaths = AiChatStorageService.extractLocalPaths([lastMsg]);
     // 移除最后两条消息（用户消息 + AI 错误消息）
     messages.removeRange(messages.length - 2, messages.length);
     state = state.copyWith(messages: messages);
+
+    if (failedPaths.isNotEmpty) {
+      storageService.cleanupUnreferencedGeneratedImagesImmediate(
+        failedPaths,
+        extraReferencedPaths: _collectStateAttachmentPaths(
+          extraAttachments: userAttachments ?? const [],
+        ),
+      );
+    }
 
     // 重新发送,带上原消息的附件 + 调用方传入的 thinkingConfig / imageAspect。
     sendMessage(
@@ -1045,6 +1606,7 @@ class TopicAiChatNotifier extends StateNotifier<TopicAiChatState> {
     String? loadingStage,
     String? optimizedPrompt,
     String? optimizerModelName,
+    bool? isGenerating,
   }) {
     if (!mounted) return;
     final messages = state.messages.map((m) {
@@ -1065,7 +1627,10 @@ class TopicAiChatNotifier extends StateNotifier<TopicAiChatState> {
       }
       return m;
     }).toList();
-    state = state.copyWith(messages: messages);
+    state = state.copyWith(
+      messages: messages,
+      isGenerating: isGenerating,
+    );
   }
 
   /// 构建系统提示
@@ -1125,15 +1690,18 @@ class TopicAiChatNotifier extends StateNotifier<TopicAiChatState> {
 
   /// 用聊天模型把 (话题上下文 + 用户简短指令) 翻译成精炼的 image prompt。
   /// 限制 ≤ 200 词，视觉化 + 风格关键词，避免在图中嵌入文字。
-  /// 10s timeout；失败抛错由调用方 catch 后 fallback。
+  /// 15s timeout；失败抛错由调用方 catch 后 fallback。
   Future<String> _refineImagePrompt({
     required String contextSummary,
     required String userPrompt,
     required ({AiProvider provider, AiModel model}) optimizer,
+    required int requestGen,
   }) async {
-    final apiKey =
-        await AiProviderListNotifier.getApiKey(optimizer.provider.id);
-    if (apiKey == null) throw Exception('Optimizer API key not found');
+    final apiKey = await _apiKeyLoader(optimizer.provider.id);
+    if (!_isCurrentRequest(requestGen)) return '';
+    if (apiKey == null || apiKey.trim().isEmpty) {
+      throw Exception('Optimizer API key not found');
+    }
 
     final systemPrompt = '你是图像生成 prompt 工程师。根据下面的话题内容和用户的画图需求，'
         '输出一段精炼的英文 image prompt（≤200 词），描述具体的视觉元素、风格、'
@@ -1147,20 +1715,131 @@ class TopicAiChatNotifier extends StateNotifier<TopicAiChatState> {
       createdAt: DateTime.now(),
     );
 
+    final optimizerClient = requestClientFactory();
+    _requestClient = optimizerClient;
+    final completer = Completer<String>();
     final buf = StringBuffer();
-    await chatService
-        .sendChatStream(
-          provider: optimizer.provider,
-          model: optimizer.model.id,
-          apiKey: apiKey,
-          messages: [userMsg],
-          systemPrompt: systemPrompt,
-        )
-        .timeout(const Duration(seconds: 15))
-        .forEach((chunk) {
-      if (chunk is TextDelta) buf.write(chunk.text);
-    });
-    return buf.toString().trim();
+    StreamSubscription<AiChatChunk>? subscription;
+    var ended = false;
+    var clientClosed = false;
+    var clientOwnedByStream = false;
+    Timer? timeoutTimer;
+
+    void closeOptimizerClient() {
+      if (clientClosed) return;
+      clientClosed = true;
+      if (clientOwnedByStream) {
+        _detachRequestClient(optimizerClient);
+      } else {
+        _closeRequestClient(optimizerClient);
+      }
+    }
+
+    void finishSuccess() {
+      if (ended) return;
+      ended = true;
+      timeoutTimer?.cancel();
+      if (subscription != null && identical(_streamSubscription, subscription)) {
+        _streamSubscription = null;
+      }
+      closeOptimizerClient();
+      if (!completer.isCompleted) {
+        completer.complete(buf.toString().trim());
+      }
+    }
+
+    void finishError(Object error, StackTrace stackTrace) {
+      if (ended) return;
+      ended = true;
+      timeoutTimer?.cancel();
+      if (subscription != null && identical(_streamSubscription, subscription)) {
+        _streamSubscription = null;
+      }
+      closeOptimizerClient();
+      if (!completer.isCompleted) {
+        completer.completeError(error, stackTrace);
+      }
+    }
+
+    void cancelFromOwner() {
+      if (ended) return;
+      ended = true;
+      timeoutTimer?.cancel();
+      final sub = subscription;
+      subscription = null;
+      if (sub != null && identical(_streamSubscription, sub)) {
+        _streamSubscription = null;
+      }
+      _cancelSubscriptionSafely(sub);
+      closeOptimizerClient();
+      if (!completer.isCompleted) {
+        completer.complete('');
+      }
+    }
+
+    _activeSubTaskCancel = cancelFromOwner;
+    try {
+      final stream = chatService.sendChatStream(
+        provider: optimizer.provider,
+        model: optimizer.model.id,
+        apiKey: apiKey,
+        messages: [userMsg],
+        systemPrompt: systemPrompt,
+        requestClient: optimizerClient,
+      );
+      final serviceOwnsClient = AiChatService.streamOwnsRequestClient(stream);
+      timeoutTimer = Timer(const Duration(seconds: 15), () {
+        if (ended) return;
+        final sub = subscription;
+        subscription = null;
+        _cancelSubscriptionSafely(sub);
+        finishError(
+          TimeoutException('Image prompt optimization timed out'),
+          StackTrace.current,
+        );
+      });
+      subscription = stream.listen(
+        (chunk) {
+          if (!_isCurrentRequest(requestGen)) {
+            cancelFromOwner();
+            return;
+          }
+          if (chunk is TextDelta) buf.write(chunk.text);
+        },
+        onDone: finishSuccess,
+        onError: finishError,
+        cancelOnError: true,
+      );
+      clientOwnedByStream = serviceOwnsClient;
+      if (clientOwnedByStream) {
+        _detachRequestClient(optimizerClient);
+      }
+      if (!ended) {
+        if (_isCurrentRequest(requestGen)) {
+          _streamSubscription = subscription;
+        } else {
+          cancelFromOwner();
+        }
+      }
+      return await completer.future;
+    } catch (_) {
+      ended = true;
+      timeoutTimer?.cancel();
+      final sub = subscription;
+      subscription = null;
+      if (sub != null && identical(_streamSubscription, sub)) {
+        _streamSubscription = null;
+      }
+      _cancelSubscriptionSafely(sub);
+      closeOptimizerClient();
+      rethrow;
+    } finally {
+      if (identical(_activeSubTaskCancel, cancelFromOwner)) {
+        _activeSubTaskCancel = null;
+      }
+      timeoutTimer?.cancel();
+      closeOptimizerClient();
+    }
   }
 
   /// 把 messages 列表里**最后一条** user 消息的 content 替换成新值
@@ -1302,18 +1981,6 @@ class TopicAiChatNotifier extends StateNotifier<TopicAiChatState> {
     }
   }
 
-  /// 删除 partial 帧对应的本地文件（被新版 partial 覆盖时调用，节省磁盘）
-  void _deletePartialFile(AiChatAttachment att) {
-    final path = att.localPath;
-    if (path == null || path.isEmpty) return;
-    try {
-      final file = File(path);
-      if (file.existsSync()) file.deleteSync();
-    } catch (_) {
-      // 删失败无所谓，最多占点磁盘
-    }
-  }
-
   /// 拼接 emptyResponseError 的诊断后缀。
   ///
   /// 出现这个错说明 HTTP 流走到了 onDone 但一个 chunk 都没解析出有效内容。
@@ -1364,8 +2031,10 @@ class TopicAiChatNotifier extends StateNotifier<TopicAiChatState> {
 
   @override
   void dispose() {
-    _streamSubscription?.cancel();
-    _requestClient?.close();
+    _requestGeneration++;
+    _cancelActiveRequest();
+    _streamingSnapshotDisposed = true;
+    _streamingSnapshot.dispose();
     super.dispose();
   }
 }

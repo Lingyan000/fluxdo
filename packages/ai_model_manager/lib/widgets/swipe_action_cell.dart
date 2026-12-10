@@ -113,6 +113,9 @@ class _SwipeActionCellState extends State<SwipeActionCell>
   late AnimationController _animController;
   late AnimationController _shakeController;
   Animation<double>? _animation;
+  CurvedAnimation? _activeCurve;
+  VoidCallback? _activeTickListener;
+  AnimationStatusListener? _activeStatusListener;
   _SwipeActionNotifier? _scopeNotifier;
 
   double get _totalActionWidth =>
@@ -144,9 +147,26 @@ class _SwipeActionCellState extends State<SwipeActionCell>
     }
   }
 
+  void _clearActiveAnimation() {
+    final tickListener = _activeTickListener;
+    if (tickListener != null) {
+      _animController.removeListener(tickListener);
+      _activeTickListener = null;
+    }
+    final statusListener = _activeStatusListener;
+    if (statusListener != null) {
+      _animController.removeStatusListener(statusListener);
+      _activeStatusListener = null;
+    }
+    _activeCurve?.dispose();
+    _activeCurve = null;
+    _animation = null;
+  }
+
   @override
   void dispose() {
     _scopeNotifier?.removeListener(_onScopeNotify);
+    _clearActiveAnimation();
     _animController.dispose();
     _shakeController.dispose();
     super.dispose();
@@ -163,7 +183,7 @@ class _SwipeActionCellState extends State<SwipeActionCell>
   void _onDragStart(DragStartDetails details) {
     _isDragging = true;
     _animController.stop();
-    _animation = null;
+    _clearActiveAnimation();
     _scopeNotifier?.requestCloseOthers(widget.key);
   }
 
@@ -215,36 +235,47 @@ class _SwipeActionCellState extends State<SwipeActionCell>
   }
 
   void _animateTo(double target, {VoidCallback? onComplete}) {
+    if (!mounted) return;
     final begin = _dragExtent;
     if ((begin - target).abs() < 0.5) {
+      _animController.stop();
+      _clearActiveAnimation();
       setState(() => _dragExtent = target);
       onComplete?.call();
       return;
     }
 
+    _clearActiveAnimation();
     _animController.reset();
-    final anim = Tween<double>(begin: begin, end: target).animate(
-      CurvedAnimation(parent: _animController, curve: Curves.easeOutCubic),
+    final curve = CurvedAnimation(
+      parent: _animController,
+      curve: Curves.easeOutCubic,
     );
+    final anim = Tween<double>(begin: begin, end: target).animate(curve);
+    _activeCurve = curve;
     _animation = anim;
-    anim.addListener(() {
-      if (_animation == anim) {
+
+    void tickListener() {
+      if (_animation == anim && mounted) {
         setState(() => _dragExtent = anim.value);
       }
-    });
-
-    if (onComplete != null) {
-      void statusListener(AnimationStatus status) {
-        if (status == AnimationStatus.completed) {
-          onComplete();
-          _animController.removeStatusListener(statusListener);
-        }
-      }
-
-      _animController.addStatusListener(statusListener);
     }
 
-    _animController.forward();
+    void statusListener(AnimationStatus status) {
+      if (status == AnimationStatus.completed) {
+        _clearActiveAnimation();
+        if (mounted) {
+          onComplete?.call();
+        }
+      }
+    }
+
+    _activeTickListener = tickListener;
+    _activeStatusListener = statusListener;
+    _animController
+      ..addListener(tickListener)
+      ..addStatusListener(statusListener)
+      ..forward();
   }
 
   void _closeActions() {

@@ -1,10 +1,10 @@
 import 'dart:async';
-import 'dart:convert';
 import 'dart:io';
 
 import 'package:m3e_ui/m3e_ui.dart';
 
 import 'package:ai_model_manager/ai_model_manager.dart';
+import 'package:flutter/foundation.dart' show ValueListenable;
 import 'package:material_ui/material_ui.dart';
 import 'package:app_icons/app_icons.dart';
 import 'package:flutter/services.dart';
@@ -40,6 +40,10 @@ final topicChatModeProvider = StateProvider.autoDispose
 
 /// AI 聊天全屏页面
 class AiChatPage extends ConsumerStatefulWidget {
+  /// 仅供单测拦截多选导出最终打包的消息快照，避免弹出预览路由。
+  @visibleForTesting
+  static void Function(List<AiChatMessage> messages)? debugOnExportMessages;
+
   final int topicId;
   final TopicDetail? detail;
 
@@ -433,8 +437,10 @@ class _AiChatPageState extends ConsumerState<AiChatPage> {
   /// 导出选中的消息为图片
   void _exportSelectedMessages() {
     final chatState = ref.read(topicAiChatProvider(widget.topicId));
+    final chatNotifier = ref.read(topicAiChatProvider(widget.topicId).notifier);
     final selectedMessages = chatState.messages
         .where((m) => _selectedMessageIds.contains(m.id))
+        .map(chatNotifier.resolveStreamingMessage)
         .toList();
 
     if (selectedMessages.isEmpty) {
@@ -443,6 +449,12 @@ class _AiChatPageState extends ConsumerState<AiChatPage> {
     }
 
     _exitSelectionMode();
+
+    final exportInterceptor = AiChatPage.debugOnExportMessages;
+    if (exportInterceptor != null) {
+      exportInterceptor(selectedMessages);
+      return;
+    }
 
     AiShareImagePreview.showMessages(
       context,
@@ -486,51 +498,20 @@ class _AiChatPageState extends ConsumerState<AiChatPage> {
     ToastService.showInfo(S.current.ai_replyToTopicUploading);
 
     try {
-      final filePath = await _attachmentToTempFile(attachment);
-      if (filePath == null) {
-        throw Exception('attachment has no readable bytes');
-      }
-      final service = DiscourseService();
-      final result = await service.uploadImage(filePath);
-      final markdown = result.toMarkdown(alt: 'AI generated');
+      final markdown = await AiReplyImageUploader.uploadAttachment(
+        attachment,
+        upload: (filePath) async {
+          final service = DiscourseService();
+          final result = await service.uploadImage(filePath);
+          return result.toMarkdown(alt: 'AI generated');
+        },
+      );
       replyCallback(markdown);
       ToastService.showSuccess(S.current.ai_replyToTopicSuccess);
     } catch (e) {
       debugPrint('[AiChatPage] _replyImageToTopic error: $e');
       ToastService.showError(S.current.ai_replyToTopicUploadFailed);
     }
-  }
-
-  /// 把 attachment 的内容写到临时文件，返回 path
-  ///
-  /// 优先用 localPath（生成图片走 path_provider 已落盘）；fallback 到
-  /// base64Data（多模态用户上传图）
-  Future<String?> _attachmentToTempFile(AiChatAttachment attachment) async {
-    final localPath = attachment.localPath;
-    if (localPath != null &&
-        localPath.isNotEmpty &&
-        File(localPath).existsSync()) {
-      return localPath;
-    }
-    final b64 = attachment.base64Data;
-    if (b64 != null && b64.isNotEmpty) {
-      final bytes = base64Decode(b64);
-      final ext = _extFromMime(attachment.mimeType);
-      final tempDir = await getTemporaryDirectory();
-      final fileName = 'ai_reply_${DateTime.now().millisecondsSinceEpoch}.$ext';
-      final tempFile = File('${tempDir.path}/$fileName');
-      await tempFile.writeAsBytes(bytes);
-      return tempFile.path;
-    }
-    return null;
-  }
-
-  String _extFromMime(String mime) {
-    final lower = mime.toLowerCase();
-    if (lower.contains('jpeg') || lower.contains('jpg')) return 'jpg';
-    if (lower.contains('webp')) return 'webp';
-    if (lower.contains('gif')) return 'gif';
-    return 'png';
   }
 
   @override
@@ -648,9 +629,8 @@ class _AiChatPageState extends ConsumerState<AiChatPage> {
     TopicAiChatState chatState,
     TopicAiChatNotifier chatNotifier,
   ) {
-    final mediaQuery = MediaQuery.of(context);
-    final bottomInset = mediaQuery.viewInsets.bottom;
-    final screenHeight = mediaQuery.size.height;
+    final bottomInset = MediaQuery.viewInsetsOf(context).bottom;
+    final screenHeight = MediaQuery.sizeOf(context).height;
     final contentHeight = (screenHeight * 0.9).clamp(
       0.0,
       screenHeight - widget.topPadding - bottomInset,
@@ -814,7 +794,7 @@ class _AiChatPageState extends ConsumerState<AiChatPage> {
         Expanded(
           child: chatState.messages.isEmpty
               ? _buildEmptyState(context, theme)
-              : _buildMessageList(context, ref, chatState),
+              : _buildMessageList(context, ref, chatState, chatNotifier),
         ),
 
         // 底部输入区
@@ -1011,6 +991,7 @@ class _AiChatPageState extends ConsumerState<AiChatPage> {
     BuildContext context,
     WidgetRef ref,
     TopicAiChatState chatState,
+    TopicAiChatNotifier chatNotifier,
   ) {
     final messages = chatState.messages;
     final positionKey = (widget.topicId, chatState.currentSessionId);
@@ -1036,8 +1017,14 @@ class _AiChatPageState extends ConsumerState<AiChatPage> {
             return const SizedBox(height: 8);
           }
           final message = messages[messages.length - index];
-          return AiChatMessageItem(
+          final selectionToggle = _selectionMode
+              ? () => _toggleMessageSelection(message.id)
+              : null;
+          final isSelected = _selectedMessageIds.contains(message.id);
+          return _AiChatMessageRow(
+            key: ValueKey(message.id),
             message: message,
+            streamingListenable: chatNotifier.streamingContentListenable,
             onRetry: message.status == MessageStatus.error
                 ? () {
                     final scope = ref.read(
@@ -1074,10 +1061,8 @@ class _AiChatPageState extends ConsumerState<AiChatPage> {
                 ? (att) => _replyImageToTopic(att)
                 : null,
             selectionMode: _selectionMode,
-            isSelected: _selectedMessageIds.contains(message.id),
-            onSelectionToggle: _selectionMode
-                ? () => _toggleMessageSelection(message.id)
-                : null,
+            isSelected: isSelected,
+            onSelectionToggle: selectionToggle,
           );
         },
       ),
@@ -1163,6 +1148,207 @@ class _AiChatPageState extends ConsumerState<AiChatPage> {
           ),
         ],
       ),
+    );
+  }
+}
+
+/// 回复话题时的图片附件临时文件管理与上传协调器。
+///
+/// 明确区分借用的原 `localPath`（`ownsTempFile == false`，绝不删除）与 Base64 回退
+/// 自建的临时文件（`ownsTempFile == true`，使用单调递增序号 + 微秒时间戳避免并发重名，
+/// 写盘失败立即删除半成品，上传结束无论成功失败都在 `finally` 中自动清理）。
+class AiReplyImageUploader {
+  AiReplyImageUploader._();
+
+  static int _tempFileSeq = 0;
+
+  static Future<({String path, bool ownsTempFile})?> prepareTempFile(
+    AiChatAttachment attachment, {
+    Future<Directory> Function()? tempDirProvider,
+    Future<void> Function(File file, Uint8List bytes)? writeBytes,
+  }) async {
+    final localPath = attachment.localPath;
+    if (localPath != null &&
+        localPath.isNotEmpty &&
+        await File(localPath).exists()) {
+      return (path: localPath, ownsTempFile: false);
+    }
+    final b64 = attachment.base64Data;
+    if (b64 != null && b64.isNotEmpty) {
+      final bytes = await AiBase64ImageCache.instance.loadBytes(b64);
+      if (bytes == null) return null;
+      final ext = _extFromMime(attachment.mimeType);
+      final tempDir = await (tempDirProvider ?? getTemporaryDirectory)();
+      final seq = ++_tempFileSeq;
+      final fileName =
+          'ai_reply_${DateTime.now().microsecondsSinceEpoch}_$seq.$ext';
+      final tempFile = File('${tempDir.path}${Platform.pathSeparator}$fileName');
+      try {
+        if (writeBytes != null) {
+          await writeBytes(tempFile, bytes);
+        } else {
+          await tempFile.writeAsBytes(bytes, flush: true);
+        }
+      } catch (_) {
+        await _deleteQuietly(tempFile.path);
+        rethrow;
+      }
+      return (path: tempFile.path, ownsTempFile: true);
+    }
+    return null;
+  }
+
+  static Future<String> uploadAttachment(
+    AiChatAttachment attachment, {
+    required Future<String> Function(String filePath) upload,
+    Future<Directory> Function()? tempDirProvider,
+    Future<void> Function(File file, Uint8List bytes)? writeBytes,
+  }) async {
+    ({String path, bool ownsTempFile})? prepared;
+    try {
+      prepared = await prepareTempFile(
+        attachment,
+        tempDirProvider: tempDirProvider,
+        writeBytes: writeBytes,
+      );
+      if (prepared == null) {
+        throw Exception('attachment has no readable bytes');
+      }
+      return await upload(prepared.path);
+    } finally {
+      if (prepared != null && prepared.ownsTempFile) {
+        await _deleteQuietly(prepared.path);
+      }
+    }
+  }
+
+  static String _extFromMime(String mime) {
+    final lower = mime.toLowerCase();
+    if (lower.contains('jpeg') || lower.contains('jpg')) return 'jpg';
+    if (lower.contains('webp')) return 'webp';
+    if (lower.contains('gif')) return 'gif';
+    return 'png';
+  }
+
+  static Future<void> _deleteQuietly(String path) async {
+    try {
+      final file = File(path);
+      if (await file.exists()) {
+        await file.delete();
+      }
+    } catch (_) {
+      // 清理失败静默忽略，不掩盖主流程结果或异常
+    }
+  }
+}
+
+/// 单条聊天消息行：流式与终态始终保持同一 Widget 类型与同一棵 [AiChatMessageItem] 子树，
+/// 避免流式完成或手动停止时换壳卸载重建而丢失思考块/优化提示词的手动展开状态。
+///
+/// 仅当 `message.status == MessageStatus.streaming` 时订阅 [streamingListenable]，
+/// 非流式历史气泡不订阅增量通道，在流式刷屏期间构建次数严格为 0。
+class _AiChatMessageRow extends StatefulWidget {
+  final AiChatMessage message;
+  final ValueListenable<AiChatStreamingSnapshot?> streamingListenable;
+  final VoidCallback? onRetry;
+  final VoidCallback? onShareAsImage;
+  final VoidCallback? onCopyText;
+  final void Function(AiChatAttachment attachment)? onReplyImage;
+  final bool selectionMode;
+  final bool isSelected;
+  final VoidCallback? onSelectionToggle;
+
+  const _AiChatMessageRow({
+    super.key,
+    required this.message,
+    required this.streamingListenable,
+    this.onRetry,
+    this.onShareAsImage,
+    this.onCopyText,
+    this.onReplyImage,
+    required this.selectionMode,
+    required this.isSelected,
+    this.onSelectionToggle,
+  });
+
+  @override
+  State<_AiChatMessageRow> createState() => _AiChatMessageRowState();
+}
+
+class _AiChatMessageRowState extends State<_AiChatMessageRow> {
+  bool _subscribed = false;
+
+  bool get _shouldSubscribe => widget.message.status == MessageStatus.streaming;
+
+  @override
+  void initState() {
+    super.initState();
+    _syncSubscription();
+  }
+
+  @override
+  void didUpdateWidget(_AiChatMessageRow oldWidget) {
+    super.didUpdateWidget(oldWidget);
+    if (oldWidget.streamingListenable != widget.streamingListenable) {
+      if (_subscribed) {
+        oldWidget.streamingListenable.removeListener(_onStreamingChanged);
+        _subscribed = false;
+      }
+      _syncSubscription();
+    } else if (_shouldSubscribe != _subscribed) {
+      _syncSubscription();
+    }
+  }
+
+  void _syncSubscription() {
+    if (_shouldSubscribe && !_subscribed) {
+      widget.streamingListenable.addListener(_onStreamingChanged);
+      _subscribed = true;
+    } else if (!_shouldSubscribe && _subscribed) {
+      widget.streamingListenable.removeListener(_onStreamingChanged);
+      _subscribed = false;
+    }
+  }
+
+  void _onStreamingChanged() {
+    if (!mounted) return;
+    final snapshot = widget.streamingListenable.value;
+    if (snapshot == null || snapshot.messageId == widget.message.id) {
+      setState(() {});
+    }
+  }
+
+  @override
+  void dispose() {
+    if (_subscribed) {
+      widget.streamingListenable.removeListener(_onStreamingChanged);
+      _subscribed = false;
+    }
+    super.dispose();
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    var effectiveMessage = widget.message;
+    if (effectiveMessage.status == MessageStatus.streaming) {
+      final snapshot = widget.streamingListenable.value;
+      if (snapshot != null && snapshot.messageId == effectiveMessage.id) {
+        effectiveMessage = effectiveMessage.copyWith(
+          content: snapshot.content,
+          thinkingContent:
+              snapshot.thinkingContent ?? effectiveMessage.thinkingContent,
+        );
+      }
+    }
+    return AiChatMessageItem(
+      message: effectiveMessage,
+      onRetry: widget.onRetry,
+      onShareAsImage: widget.onShareAsImage,
+      onCopyText: widget.onCopyText,
+      onReplyImage: widget.onReplyImage,
+      selectionMode: widget.selectionMode,
+      isSelected: widget.isSelected,
+      onSelectionToggle: widget.onSelectionToggle,
     );
   }
 }

@@ -1,9 +1,14 @@
 import 'dart:async';
+import 'dart:collection';
 import 'dart:convert';
 import 'dart:io';
+import 'dart:isolate';
+import 'dart:math' as math;
+import 'dart:ui' as ui;
 
 import 'package:common_ui/common_ui.dart';
 import 'package:ai_model_manager/ai_model_manager.dart';
+import 'package:flutter/foundation.dart' show SynchronousFuture;
 import 'package:material_ui/material_ui.dart';
 import 'package:app_icons/app_icons.dart';
 import 'package:flutter/services.dart';
@@ -17,8 +22,528 @@ import '../../../utils/image_save_utils.dart';
 
 import '../../../widgets/markdown_editor/markdown_renderer.dart';
 
+/// 图像比例自适应下采样模式。
+enum AiImageResizeMode {
+  /// 封面裁切（BoxFit.cover）：按 `max(targetW/srcW, targetH/srcH)` 下采样，
+  /// 仅当 `< 1.0` 时缩放，确保超宽/超高图裁切后短边保持目标清晰度不发糊。
+  cover,
+
+  /// 等比包含（BoxFit.contain）：按 `min(targetW/srcW, targetH/srcH)` 下采样，
+  /// 仅当 `< 1.0` 时缩放，确保超高/超宽图宽与高均不过度解码。
+  contain,
+}
+
+/// [AiAdaptiveResizeImage] 的缓存键（公开以兼容 `ImageProvider<T>` 类型约束）。
+@immutable
+class AiAdaptiveResizeImageKey {
+  const AiAdaptiveResizeImageKey._(
+    this._providerCacheKey,
+    this.targetWidth,
+    this.targetHeight,
+    this.mode,
+  );
+
+  final Object _providerCacheKey;
+  final int targetWidth;
+  final int targetHeight;
+  final AiImageResizeMode mode;
+
+  @override
+  bool operator ==(Object other) =>
+      identical(this, other) ||
+      other is AiAdaptiveResizeImageKey &&
+          other._providerCacheKey == _providerCacheKey &&
+          other.targetWidth == targetWidth &&
+          other.targetHeight == targetHeight &&
+          other.mode == mode;
+
+  @override
+  int get hashCode =>
+      Object.hash(_providerCacheKey, targetWidth, targetHeight, mode);
+}
+
+/// 基于 `ui.ImageDescriptor.encoded` 原图尺寸做比例自适应下采样的 `ImageProvider`。
+///
+/// 在解码前先读取自然宽高 `(srcW, srcH)`，结合渲染盒的 `BoxFit.cover` / `BoxFit.contain`
+/// 语义计算等比目标解码尺寸，杜绝固定单边 `cacheWidth` 导致的超宽 cover 模糊与超高 contain 过解码。
+class AiAdaptiveResizeImage extends ImageProvider<AiAdaptiveResizeImageKey> {
+  const AiAdaptiveResizeImage(
+    this.imageProvider, {
+    required this.targetWidth,
+    required this.targetHeight,
+    required this.mode,
+  }) : assert(targetWidth > 0),
+       assert(targetHeight > 0);
+
+  final ImageProvider imageProvider;
+  final int targetWidth;
+  final int targetHeight;
+  final AiImageResizeMode mode;
+
+  /// 根据原图自然宽高与目标物理像素盒计算不放大、等比下采样后的解码尺寸。
+  static ui.TargetImageSize computeTargetSize({
+    required int srcWidth,
+    required int srcHeight,
+    required int targetWidth,
+    required int targetHeight,
+    required AiImageResizeMode mode,
+  }) {
+    if (srcWidth <= 0 || srcHeight <= 0) {
+      return ui.TargetImageSize(width: targetWidth, height: targetHeight);
+    }
+    final scaleW = targetWidth / srcWidth;
+    final scaleH = targetHeight / srcHeight;
+    final scale = mode == AiImageResizeMode.cover
+        ? math.max(scaleW, scaleH)
+        : math.min(scaleW, scaleH);
+    if (scale >= 1.0) {
+      return ui.TargetImageSize(width: srcWidth, height: srcHeight);
+    }
+    final outW = (srcWidth * scale).round().clamp(1, srcWidth);
+    final outH = (srcHeight * scale).round().clamp(1, srcHeight);
+    return ui.TargetImageSize(width: outW, height: outH);
+  }
+
+  @override
+  Future<AiAdaptiveResizeImageKey> obtainKey(
+    ImageConfiguration configuration,
+  ) {
+    Completer<AiAdaptiveResizeImageKey>? completer;
+    SynchronousFuture<AiAdaptiveResizeImageKey>? result;
+    imageProvider.obtainKey(configuration).then((Object key) {
+      final resolved = AiAdaptiveResizeImageKey._(
+        key,
+        targetWidth,
+        targetHeight,
+        mode,
+      );
+      if (completer == null) {
+        result = SynchronousFuture<AiAdaptiveResizeImageKey>(resolved);
+      } else {
+        completer!.complete(resolved);
+      }
+    }, onError: (Object error, StackTrace stackTrace) {
+      completer ??= Completer<AiAdaptiveResizeImageKey>();
+      completer!.completeError(error, stackTrace);
+    });
+    if (result != null) {
+      return result!;
+    }
+    completer ??= Completer<AiAdaptiveResizeImageKey>();
+    return completer!.future;
+  }
+
+  @override
+  ImageStreamCompleter loadImage(
+    AiAdaptiveResizeImageKey key,
+    ImageDecoderCallback decode,
+  ) {
+    Future<ui.Codec> decodeAdaptive(
+      ui.ImmutableBuffer buffer, {
+      ui.TargetImageSizeCallback? getTargetSize,
+    }) async {
+      var targetSizeInvoked = false;
+      try {
+        return await decode(
+          buffer,
+          getTargetSize: (int intrinsicWidth, int intrinsicHeight) {
+            targetSizeInvoked = true;
+            return computeTargetSize(
+              srcWidth: intrinsicWidth,
+              srcHeight: intrinsicHeight,
+              targetWidth: targetWidth,
+              targetHeight: targetHeight,
+              mode: mode,
+            );
+          },
+        );
+      } on Object {
+        // ui.instantiateImageCodecWithSize 中 ImageDescriptor.encoded(buffer)
+        // 位于 try/finally 之外，损坏字节在进入 getTargetSize 前抛错不会释放 buffer；
+        // 仅在尚未进入 getTargetSize 且 buffer 尚未释放时补调 dispose，避免双释放。
+        var alreadyDisposed = false;
+        assert(() {
+          alreadyDisposed = buffer.debugDisposed;
+          return true;
+        }());
+        if (!targetSizeInvoked && !alreadyDisposed) {
+          buffer.dispose();
+        }
+        rethrow;
+      }
+    }
+
+    return imageProvider.loadImage(key._providerCacheKey, decodeAdaptive);
+  }
+
+  @override
+  bool operator ==(Object other) =>
+      identical(this, other) ||
+      other is AiAdaptiveResizeImage &&
+          other.imageProvider == imageProvider &&
+          other.targetWidth == targetWidth &&
+          other.targetHeight == targetHeight &&
+          other.mode == mode;
+
+  @override
+  int get hashCode =>
+      Object.hash(imageProvider, targetWidth, targetHeight, mode);
+}
+
+/// AI 聊天 Base64 图片解码有界 LRU 缓存（热缓存同步只读 + 冷缓存后台异步 single-flight 解码）。
+///
+/// - `peekMemoryImage` / `peekBytes` 仅查热缓存，绝不在 `build()` 中执行同步 `base64Decode`；
+/// - `loadMemoryImage` / `loadBytes` 在冷未命中时经 `Isolate.run` 异步解码，并按完整内容键
+///   做 single-flight 合并，避免并发预览重复解码；
+/// - 超过单图上限（默认 16 MiB）的大图不写入全局 LRU，但由各预览 [AiBase64ImageView]
+///   在组件生命周期内持有稳定 [MemoryImage]，避免连续 rebuild 反复解码。
+class AiBase64ImageCache {
+  static const int defaultMaxEntries = 32;
+  static const int defaultMaxTotalBytes = 16 * 1024 * 1024;
+
+  AiBase64ImageCache({
+    int maxEntries = defaultMaxEntries,
+    int maxTotalBytes = defaultMaxTotalBytes,
+  }) : assert(maxEntries > 0),
+       assert(maxTotalBytes > 0),
+       _maxEntries = maxEntries,
+       _maxTotalBytes = maxTotalBytes;
+
+  static final AiBase64ImageCache instance = AiBase64ImageCache();
+
+  /// 必须通过 static 方法调用 Isolate.run，避免实例方法闭包隐式捕获
+  /// `this`（含 `_inFlight` 中的不可跨 Isolate 发送的 Future）。
+  static Future<Uint8List> _decodeBase64InIsolate(String base64Data) =>
+      Isolate.run(() => base64Decode(base64Data));
+
+  int _maxEntries;
+  int _maxTotalBytes;
+
+  int get maxEntries => _maxEntries;
+  int get maxTotalBytes => _maxTotalBytes;
+
+  final LinkedHashMap<_Base64CacheKey, _Base64ImageCacheEntry> _entries =
+      LinkedHashMap<_Base64CacheKey, _Base64ImageCacheEntry>();
+  final Map<_Base64CacheKey, Future<_Base64ImageCacheEntry?>> _inFlight = {};
+  int _totalBytes = 0;
+
+  /// 仅供单测统计主线程同步解码次数（预览 `build()` 路径必须保持为 0）。
+  @visibleForTesting
+  int debugSyncDecodeCount = 0;
+
+  /// 仅供单测统计后台异步解码次数。
+  @visibleForTesting
+  int debugAsyncDecodeCount = 0;
+
+  /// 仅供单测统计总解码次数（同步 + 异步）。
+  @visibleForTesting
+  int get debugDecodeCount => debugSyncDecodeCount + debugAsyncDecodeCount;
+
+  /// 仅供单测拦截后台异步解码器（例如注入可控 `Completer` 验证并发、换图、卸载）。
+  @visibleForTesting
+  Future<Uint8List> Function(String base64Data)? debugAsyncDecoder;
+
+  @visibleForTesting
+  int get debugEntryCount => _entries.length;
+
+  @visibleForTesting
+  int get debugTotalBytes => _totalBytes;
+
+  @visibleForTesting
+  int get debugInFlightCount => _inFlight.length;
+
+  @visibleForTesting
+  void debugConfigure({int? maxEntries, int? maxTotalBytes}) {
+    if (maxEntries != null) {
+      assert(maxEntries > 0);
+      _maxEntries = maxEntries;
+    }
+    if (maxTotalBytes != null) {
+      assert(maxTotalBytes > 0);
+      _maxTotalBytes = maxTotalBytes;
+    }
+    _evictIfNeeded(incomingSize: 0, forInsert: false);
+  }
+
+  @visibleForTesting
+  void debugReset() {
+    _entries.clear();
+    _inFlight.clear();
+    _totalBytes = 0;
+    debugSyncDecodeCount = 0;
+    debugAsyncDecodeCount = 0;
+    debugAsyncDecoder = null;
+    _maxEntries = defaultMaxEntries;
+    _maxTotalBytes = defaultMaxTotalBytes;
+  }
+
+  /// 预热已知 `(base64Data, bytes)`，避免选图刚编码完立即渲染预览时再次解码。
+  void put(String base64Data, Uint8List bytes) {
+    if (base64Data.isEmpty || bytes.isEmpty) return;
+    if (bytes.lengthInBytes > _maxTotalBytes) return;
+    final key = _Base64CacheKey.from(base64Data);
+    final existing = _entries.remove(key);
+    if (existing != null) {
+      _totalBytes -= existing.bytes.lengthInBytes;
+    }
+    _insert(key, _Base64ImageCacheEntry(bytes));
+  }
+
+  /// 同步只读查询热缓存中的 `Uint8List`（未命中返回 `null`，绝不触发同步解码）。
+  Uint8List? peekBytes(String base64Data) => _peekEntry(base64Data)?.bytes;
+
+  /// 同步只读查询热缓存中的 `MemoryImage`（未命中返回 `null`，绝不触发同步解码）。
+  MemoryImage? peekMemoryImage(String base64Data) =>
+      _peekEntry(base64Data)?.memoryImage;
+
+  /// 异步解码并返回稳定 `Uint8List` 实例（热缓存直接返回，冷缓存 single-flight 后台解码）。
+  Future<Uint8List?> loadBytes(String base64Data) async =>
+      (await _loadEntry(base64Data))?.bytes;
+
+  /// 异步解码并返回稳定 `MemoryImage` 实例（热缓存直接返回，冷缓存 single-flight 后台解码）。
+  Future<MemoryImage?> loadMemoryImage(String base64Data) async =>
+      (await _loadEntry(base64Data))?.memoryImage;
+
+  _Base64ImageCacheEntry? _peekEntry(String base64Data) {
+    if (base64Data.isEmpty) return null;
+    final key = _Base64CacheKey.from(base64Data);
+    final cached = _entries.remove(key);
+    if (cached != null) {
+      _entries[key] = cached;
+      return cached;
+    }
+    return null;
+  }
+
+  Future<_Base64ImageCacheEntry?> _loadEntry(String base64Data) {
+    if (base64Data.isEmpty) {
+      return SynchronousFuture<_Base64ImageCacheEntry?>(null);
+    }
+    final key = _Base64CacheKey.from(base64Data);
+    final cached = _entries.remove(key);
+    if (cached != null) {
+      _entries[key] = cached;
+      return SynchronousFuture<_Base64ImageCacheEntry?>(cached);
+    }
+    final pending = _inFlight[key];
+    if (pending != null) {
+      return pending;
+    }
+    late final Future<_Base64ImageCacheEntry?> task;
+    task = () async {
+      try {
+        debugAsyncDecodeCount++;
+        final decoder = debugAsyncDecoder;
+        final bytes = decoder != null
+            ? await decoder(base64Data)
+            : await _decodeBase64InIsolate(base64Data);
+        final entry = _Base64ImageCacheEntry(bytes);
+        if (bytes.lengthInBytes <= _maxTotalBytes) {
+          _insert(key, entry);
+        }
+        return entry;
+      } on FormatException {
+        return null;
+      } finally {
+        if (identical(_inFlight[key], task)) {
+          _inFlight.remove(key);
+        }
+      }
+    }();
+    _inFlight[key] = task;
+    return task;
+  }
+
+  void _insert(_Base64CacheKey key, _Base64ImageCacheEntry entry) {
+    final existing = _entries.remove(key);
+    if (existing != null) {
+      _totalBytes -= existing.bytes.lengthInBytes;
+    }
+    final size = entry.bytes.lengthInBytes;
+    _evictIfNeeded(incomingSize: size, forInsert: true);
+    _entries[key] = entry;
+    _totalBytes += size;
+  }
+
+  void _evictIfNeeded({required int incomingSize, required bool forInsert}) {
+    final maxAllowed = forInsert ? _maxEntries - 1 : _maxEntries;
+    while (_entries.isNotEmpty &&
+        (_entries.length > maxAllowed ||
+            _totalBytes + incomingSize > _maxTotalBytes)) {
+      final oldestKey = _entries.keys.first;
+      final removed = _entries.remove(oldestKey);
+      if (removed != null) {
+        _totalBytes -= removed.bytes.lengthInBytes;
+      }
+    }
+  }
+}
+
+class _Base64CacheKey {
+  _Base64CacheKey._(this.source, this.length, this.fingerprint);
+
+  factory _Base64CacheKey.from(String source) {
+    final length = source.length;
+    final int fingerprint;
+    if (length <= 96) {
+      fingerprint = source.hashCode;
+    } else {
+      final mid = length >> 1;
+      fingerprint = Object.hash(
+        length,
+        source.substring(0, 32),
+        source.substring(mid - 16, mid + 16),
+        source.substring(length - 32),
+      );
+    }
+    return _Base64CacheKey._(source, length, fingerprint);
+  }
+
+  final String source;
+  final int length;
+  final int fingerprint;
+
+  @override
+  int get hashCode => Object.hash(length, fingerprint);
+
+  @override
+  bool operator ==(Object other) {
+    if (identical(this, other)) return true;
+    if (other is! _Base64CacheKey) return false;
+    if (length != other.length || fingerprint != other.fingerprint) {
+      return false;
+    }
+    return identical(source, other.source) || source == other.source;
+  }
+}
+
+class _Base64ImageCacheEntry {
+  _Base64ImageCacheEntry(this.bytes) : memoryImage = MemoryImage(bytes);
+
+  final Uint8List bytes;
+  final MemoryImage memoryImage;
+}
+
+/// 异步 Base64 图片预览组件（热缓存同步直出、冷缓存后台解码、组件级缓存超限单图）。
+class AiBase64ImageView extends StatefulWidget {
+  const AiBase64ImageView({
+    super.key,
+    required this.base64Data,
+    required this.targetWidth,
+    required this.targetHeight,
+    required this.resizeMode,
+    required this.fit,
+    required this.errorPlaceholder,
+    this.loadingPlaceholder,
+    this.width,
+    this.height,
+    this.cache,
+  });
+
+  final String base64Data;
+  final int targetWidth;
+  final int targetHeight;
+  final AiImageResizeMode resizeMode;
+  final BoxFit fit;
+  final Widget errorPlaceholder;
+  final Widget? loadingPlaceholder;
+  final double? width;
+  final double? height;
+  final AiBase64ImageCache? cache;
+
+  @override
+  State<AiBase64ImageView> createState() => _AiBase64ImageViewState();
+}
+
+class _AiBase64ImageViewState extends State<AiBase64ImageView> {
+  MemoryImage? _resolvedImage;
+  bool _failed = false;
+  int _loadToken = 0;
+
+  AiBase64ImageCache get _cache => widget.cache ?? AiBase64ImageCache.instance;
+
+  @override
+  void initState() {
+    super.initState();
+    _resolveOrLoad();
+  }
+
+  @override
+  void didUpdateWidget(AiBase64ImageView oldWidget) {
+    super.didUpdateWidget(oldWidget);
+    if (oldWidget.base64Data != widget.base64Data ||
+        oldWidget.cache != widget.cache) {
+      _resolveOrLoad();
+    }
+  }
+
+  void _resolveOrLoad() {
+    final requested = widget.base64Data;
+    final token = ++_loadToken;
+    if (requested.isEmpty) {
+      _resolvedImage = null;
+      _failed = true;
+      return;
+    }
+    final hot = _cache.peekMemoryImage(requested);
+    if (hot != null) {
+      _resolvedImage = hot;
+      _failed = false;
+      return;
+    }
+    _resolvedImage = null;
+    _failed = false;
+    unawaited(
+      _cache.loadMemoryImage(requested).then((memoryImage) {
+        if (!mounted || token != _loadToken || widget.base64Data != requested) {
+          return;
+        }
+        setState(() {
+          _resolvedImage = memoryImage;
+          _failed = memoryImage == null;
+        });
+      }),
+    );
+  }
+
+  @override
+  void dispose() {
+    _loadToken++;
+    _resolvedImage = null;
+    super.dispose();
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    if (_failed) {
+      return widget.errorPlaceholder;
+    }
+    final memoryImage = _resolvedImage;
+    if (memoryImage == null) {
+      return widget.loadingPlaceholder ??
+          SizedBox(width: widget.width, height: widget.height);
+    }
+    return Image(
+      image: AiAdaptiveResizeImage(
+        memoryImage,
+        targetWidth: widget.targetWidth,
+        targetHeight: widget.targetHeight,
+        mode: widget.resizeMode,
+      ),
+      width: widget.width,
+      height: widget.height,
+      fit: widget.fit,
+      errorBuilder: (_, _, _) => widget.errorPlaceholder,
+    );
+  }
+}
+
 /// AI 聊天消息气泡
 class AiChatMessageItem extends StatelessWidget {
+  /// 仅供单测观测各消息气泡的 `build` 次数。
+  @visibleForTesting
+  static void Function(String messageId)? debugOnBuild;
+
   final AiChatMessage message;
   final VoidCallback? onRetry;
   final VoidCallback? onShareAsImage;
@@ -47,6 +572,7 @@ class AiChatMessageItem extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
+    debugOnBuild?.call(message.id);
     final isUser = message.role == ChatRole.user;
 
     if (selectionMode) {
@@ -103,7 +629,7 @@ class AiChatMessageItem extends StatelessWidget {
         constraints: BoxConstraints(
           maxWidth: inSelectionMode
               ? double.infinity
-              : MediaQuery.of(context).size.width * 0.78,
+              : MediaQuery.sizeOf(context).width * 0.78,
         ),
         margin: inSelectionMode
             ? const EdgeInsets.only(top: 4, bottom: 4)
@@ -155,13 +681,21 @@ class AiChatMessageItem extends StatelessWidget {
     final showActions =
         isCompleted && (hasContent || hasAttachments) && !inSelectionMode;
 
+    final screenSize = MediaQuery.sizeOf(context);
+    final screenWidth = screenSize.width;
+    final imageMaxLogicalWidth = inSelectionMode
+        ? (screenWidth - 76).clamp(1.0, double.infinity)
+        : (screenWidth * 0.85 - 28).clamp(1.0, double.infinity);
+    final imageMaxLogicalHeight = (screenSize.height * 0.75).clamp(
+      240.0,
+      1200.0,
+    );
+
     return Align(
       alignment: Alignment.centerLeft,
       child: Container(
         constraints: BoxConstraints(
-          maxWidth: inSelectionMode
-              ? double.infinity
-              : MediaQuery.of(context).size.width * 0.85,
+          maxWidth: inSelectionMode ? double.infinity : screenWidth * 0.85,
         ),
         margin: inSelectionMode
             ? const EdgeInsets.only(top: 4, bottom: 4)
@@ -189,6 +723,7 @@ class AiChatMessageItem extends StatelessWidget {
               if (message.thinkingContent != null &&
                   message.thinkingContent!.isNotEmpty) ...[
                 _ThinkingBlock(
+                  key: const ValueKey('thinking_block'),
                   text: message.thinkingContent!,
                   isStreaming: isStreaming && message.content.isEmpty,
                 ),
@@ -197,6 +732,7 @@ class AiChatMessageItem extends StatelessWidget {
               ],
               if (message.content.isNotEmpty)
                 MarkdownBody(
+                  key: const ValueKey('markdown_body'),
                   data: '${message.content}${isStreaming ? ' ▊' : ''}',
                 ),
               // 纯文本流式开始时的小光标占位（图像生成走下面的 placeholder）
@@ -213,10 +749,13 @@ class AiChatMessageItem extends StatelessWidget {
                   (isStreaming && message.isImageGeneration)) ...[
                 if (hasContent) const SizedBox(height: 8),
                 _GeneratedImagesGrid(
+                  key: const ValueKey('generated_images_grid'),
                   attachments: attachments,
                   isStreaming: isStreaming,
                   loadingStage: message.loadingStage,
                   startedAt: message.createdAt,
+                  maxImageLogicalWidth: imageMaxLogicalWidth,
+                  maxImageLogicalHeight: imageMaxLogicalHeight,
                 ),
               ],
               // 优化后的 image prompt（用户可展开验证 optimizer 真的工作了）
@@ -224,6 +763,7 @@ class AiChatMessageItem extends StatelessWidget {
                   message.optimizedPrompt!.isNotEmpty) ...[
                 const SizedBox(height: 8),
                 _OptimizedPromptBlock(
+                  key: const ValueKey('optimized_prompt_block'),
                   prompt: message.optimizedPrompt!,
                   optimizerName: message.optimizerModelName,
                 ),
@@ -408,12 +948,15 @@ class AiChatMessageItem extends StatelessWidget {
     }
     final base64Data = att.base64Data;
     if (base64Data != null && base64Data.isNotEmpty) {
-      try {
-        return base64Decode(base64Data);
-      } catch (_) {}
+      return AiBase64ImageCache.instance.loadBytes(base64Data);
     }
     return null;
   }
+
+  /// 仅供单测校验点击查看/复制/保存动作读取到的仍为未下采样的原始附件字节。
+  @visibleForTesting
+  Future<Uint8List?> debugReadOriginalAttachmentBytes(AiChatAttachment att) =>
+      _readAttachmentBytes(att);
 
   Future<void> _copyImageAttachment(
     BuildContext context,
@@ -473,11 +1016,16 @@ class _GeneratedImagesGrid extends StatelessWidget {
   final bool isStreaming;
   final String? loadingStage;
   final DateTime startedAt;
+  final double maxImageLogicalWidth;
+  final double maxImageLogicalHeight;
 
   const _GeneratedImagesGrid({
+    super.key,
     required this.attachments,
     required this.isStreaming,
     required this.startedAt,
+    required this.maxImageLogicalWidth,
+    required this.maxImageLogicalHeight,
     this.loadingStage,
   });
 
@@ -495,7 +1043,11 @@ class _GeneratedImagesGrid extends StatelessWidget {
       mainAxisSize: MainAxisSize.min,
       children: [
         for (final att in attachments) ...[
-          _TappableImage(attachment: att),
+          _TappableImage(
+            attachment: att,
+            maxLogicalWidth: maxImageLogicalWidth,
+            maxLogicalHeight: maxImageLogicalHeight,
+          ),
           if (att != attachments.last) const SizedBox(height: 8),
         ],
         // 已有部分图片但仍在生成（多张图场景）
@@ -510,9 +1062,38 @@ class _GeneratedImagesGrid extends StatelessWidget {
 
 /// 点击全屏查看的图片（partial 帧带「草图」角标）
 class _TappableImage extends StatelessWidget {
-  final AiChatAttachment attachment;
+  static const ColorFilter _partialColorFilter = ColorFilter.matrix([
+    0.6,
+    0.3,
+    0.1,
+    0,
+    0,
+    0.3,
+    0.6,
+    0.1,
+    0,
+    0,
+    0.3,
+    0.3,
+    0.4,
+    0,
+    0,
+    0,
+    0,
+    0,
+    1,
+    0,
+  ]);
 
-  const _TappableImage({required this.attachment});
+  final AiChatAttachment attachment;
+  final double maxLogicalWidth;
+  final double maxLogicalHeight;
+
+  const _TappableImage({
+    required this.attachment,
+    required this.maxLogicalWidth,
+    required this.maxLogicalHeight,
+  });
 
   Future<Uint8List?> _readBytes() async {
     final localPath = attachment.localPath;
@@ -525,17 +1106,14 @@ class _TappableImage extends StatelessWidget {
     }
     final base64Data = attachment.base64Data;
     if (base64Data != null && base64Data.isNotEmpty) {
-      try {
-        return base64Decode(base64Data);
-      } catch (_) {
-        return null;
-      }
+      return AiBase64ImageCache.instance.loadBytes(base64Data);
     }
     return null;
   }
 
   @override
   Widget build(BuildContext context) {
+    final image = _imageWidget(context, attachment);
     return ClipRSuperellipse(
       borderRadius: context.shapes.borderRadius(10),
       child: Material(
@@ -550,34 +1128,13 @@ class _TappableImage extends StatelessWidget {
                       if (bytes == null || !context.mounted) return;
                       ImageViewerPage.openBytes(context, bytes);
                     },
-              child: ColorFiltered(
-                // partial 帧降低饱和度提示「草图」
-                colorFilter: attachment.isPartial
-                    ? const ColorFilter.matrix([
-                        0.6,
-                        0.3,
-                        0.1,
-                        0,
-                        0,
-                        0.3,
-                        0.6,
-                        0.1,
-                        0,
-                        0,
-                        0.3,
-                        0.3,
-                        0.4,
-                        0,
-                        0,
-                        0,
-                        0,
-                        0,
-                        1,
-                        0,
-                      ])
-                    : const ColorFilter.mode(Colors.transparent, BlendMode.dst),
-                child: _imageWidget(attachment),
-              ),
+              child: attachment.isPartial
+                  ? ColorFiltered(
+                      // partial 帧降低饱和度提示「草图」
+                      colorFilter: _partialColorFilter,
+                      child: image,
+                    )
+                  : image,
             ),
             if (attachment.isPartial)
               Positioned(top: 8, left: 8, child: _PartialBadge()),
@@ -587,28 +1144,49 @@ class _TappableImage extends StatelessWidget {
     );
   }
 
-  Widget _imageWidget(AiChatAttachment att) {
+  Widget _imageWidget(BuildContext context, AiChatAttachment att) {
+    final dpr = MediaQuery.devicePixelRatioOf(context);
+    final targetWidth = (maxLogicalWidth * dpr).round().clamp(1, 4096);
+    final targetHeight = (maxLogicalHeight * dpr).round().clamp(1, 4096);
+    final Widget content;
     final localPath = att.localPath;
     if (localPath != null && localPath.isNotEmpty) {
-      return Image.file(
-        File(localPath),
+      content = Image(
+        image: AiAdaptiveResizeImage(
+          FileImage(File(localPath)),
+          targetWidth: targetWidth,
+          targetHeight: targetHeight,
+          mode: AiImageResizeMode.contain,
+        ),
         fit: BoxFit.contain,
         errorBuilder: (_, _, _) => _brokenPlaceholder(),
       );
-    }
-    final base64Data = att.base64Data;
-    if (base64Data != null && base64Data.isNotEmpty) {
-      try {
-        return Image.memory(
-          base64Decode(base64Data),
+    } else {
+      final base64Data = att.base64Data;
+      if (base64Data != null && base64Data.isNotEmpty) {
+        content = AiBase64ImageView(
+          base64Data: base64Data,
+          targetWidth: targetWidth,
+          targetHeight: targetHeight,
+          resizeMode: AiImageResizeMode.contain,
           fit: BoxFit.contain,
-          errorBuilder: (_, _, _) => _brokenPlaceholder(),
+          loadingPlaceholder: Container(
+            height: 120,
+            color: Colors.black12,
+          ),
+          errorPlaceholder: _brokenPlaceholder(),
         );
-      } catch (_) {
-        return _brokenPlaceholder();
+      } else {
+        content = _brokenPlaceholder();
       }
     }
-    return _brokenPlaceholder();
+    return ConstrainedBox(
+      constraints: BoxConstraints(
+        maxWidth: maxLogicalWidth,
+        maxHeight: maxLogicalHeight,
+      ),
+      child: content,
+    );
   }
 
   Widget _brokenPlaceholder() => Container(
@@ -629,7 +1207,11 @@ class _OptimizedPromptBlock extends StatefulWidget {
   final String prompt;
   final String? optimizerName;
 
-  const _OptimizedPromptBlock({required this.prompt, this.optimizerName});
+  const _OptimizedPromptBlock({
+    super.key,
+    required this.prompt,
+    this.optimizerName,
+  });
 
   @override
   State<_OptimizedPromptBlock> createState() => _OptimizedPromptBlockState();
@@ -926,7 +1508,11 @@ class _ThinkingBlock extends StatefulWidget {
   final String text;
   final bool isStreaming;
 
-  const _ThinkingBlock({required this.text, required this.isStreaming});
+  const _ThinkingBlock({
+    super.key,
+    required this.text,
+    required this.isStreaming,
+  });
 
   @override
   State<_ThinkingBlock> createState() => _ThinkingBlockState();
@@ -1022,18 +1608,30 @@ class _AttachmentThumbnails extends StatelessWidget {
           final att = attachments[index];
           return ClipRSuperellipse(
             borderRadius: context.shapes.borderRadius(6),
-            child: _attachmentImage(att, size: 80),
+            child: _attachmentImage(context, att, size: 80),
           );
         },
       ),
     );
   }
 
-  Widget _attachmentImage(AiChatAttachment att, {required double size}) {
+  Widget _attachmentImage(
+    BuildContext context,
+    AiChatAttachment att, {
+    required double size,
+  }) {
+    final targetPx = (size * MediaQuery.devicePixelRatioOf(context))
+        .round()
+        .clamp(1, 4096);
     final remote = att.remoteUrl;
     if (remote != null && remote.isNotEmpty) {
-      return Image.network(
-        remote,
+      return Image(
+        image: AiAdaptiveResizeImage(
+          NetworkImage(remote),
+          targetWidth: targetPx,
+          targetHeight: targetPx,
+          mode: AiImageResizeMode.cover,
+        ),
         width: size,
         height: size,
         fit: BoxFit.cover,
@@ -1042,22 +1640,27 @@ class _AttachmentThumbnails extends StatelessWidget {
     }
     final base64Data = att.base64Data;
     if (base64Data != null && base64Data.isNotEmpty) {
-      try {
-        return Image.memory(
-          base64Decode(base64Data),
-          width: size,
-          height: size,
-          fit: BoxFit.cover,
-          errorBuilder: (_, _, _) => _placeholder(size),
-        );
-      } catch (_) {
-        return _placeholder(size);
-      }
+      return AiBase64ImageView(
+        base64Data: base64Data,
+        targetWidth: targetPx,
+        targetHeight: targetPx,
+        resizeMode: AiImageResizeMode.cover,
+        width: size,
+        height: size,
+        fit: BoxFit.cover,
+        loadingPlaceholder: _placeholder(size),
+        errorPlaceholder: _placeholder(size),
+      );
     }
     final localPath = att.localPath;
     if (localPath != null && localPath.isNotEmpty) {
-      return Image.file(
-        File(localPath),
+      return Image(
+        image: AiAdaptiveResizeImage(
+          FileImage(File(localPath)),
+          targetWidth: targetPx,
+          targetHeight: targetPx,
+          mode: AiImageResizeMode.cover,
+        ),
         width: size,
         height: size,
         fit: BoxFit.cover,
