@@ -182,7 +182,9 @@ impl TicketStore {
             return;
         }
         let store = self.clone();
-        tokio::spawn(async move {
+        let handle = tokio::runtime::Handle::try_current()
+            .unwrap_or_else(|_| crate::ffi::runtime().handle().clone());
+        handle.spawn(async move {
             loop {
                 tokio::time::sleep(Duration::from_secs(1)).await;
                 store.dirty.store(false, Ordering::Release);
@@ -318,6 +320,45 @@ mod tests {
 
         store.put_bytes_for_generation(&scope_key, vec![4, 5, 6], now() + 3600, new_gen);
         assert_eq!(store.take_bytes(&scope_key), Some(vec![4, 5, 6]));
+
+        let _ = std::fs::remove_dir_all(&root);
+    }
+
+    #[test]
+    fn clear_from_non_tokio_ffi_thread_does_not_panic_and_rejects_late_tickets() {
+        let root = std::env::temp_dir().join(format!(
+            "fluxdo-ticket-ffi-thread-{}-{}",
+            std::process::id(),
+            std::time::SystemTime::now()
+                .duration_since(std::time::UNIX_EPOCH)
+                .unwrap()
+                .as_nanos()
+        ));
+        let key = STANDARD.encode([22u8; 32]);
+        let store = TicketStore::open(root.join("tickets.bin"), &key).unwrap();
+        let scope_key = scope("ns", "linux.do", 443, None, None);
+
+        // 先放一张票据（通过裸线程写入也要使用应用 runtime handle，不依赖当前 tokio context）
+        let old_gen = store.generation();
+        let store_for_thread = store.clone();
+        let scope_for_thread = scope_key.clone();
+        std::thread::spawn(move || {
+            store_for_thread.put_bytes_for_generation(
+                &scope_for_thread,
+                vec![9, 9, 9],
+                now() + 3600,
+                old_gen,
+            );
+            store_for_thread.clear();
+        })
+        .join()
+        .expect("裸线程调用 clear 不得 panic");
+
+        assert_ne!(store.generation(), old_gen);
+        assert!(store.take_bytes(&scope_key).is_none());
+        // 迟到的旧代次票据被同步代次拦截
+        store.put_bytes_for_generation(&scope_key, vec![8, 8, 8], now() + 3600, old_gen);
+        assert!(store.take_bytes(&scope_key).is_none());
 
         let _ = std::fs::remove_dir_all(&root);
     }

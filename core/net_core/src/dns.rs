@@ -18,14 +18,14 @@ use std::future::Future;
 use std::pin::Pin;
 use std::sync::atomic::{AtomicU64, Ordering};
 use std::{
-    collections::{HashMap, HashSet},
+    collections::{HashMap, HashSet, VecDeque},
     net::IpAddr,
     sync::{Arc, OnceLock, Weak},
     time::Duration,
 };
 #[cfg(test)]
 use tokio::sync::Mutex;
-use tokio::sync::{Mutex as AsyncMutex, RwLock as AsyncRwLock};
+use tokio::sync::Mutex as AsyncMutex;
 use tracing::{debug, info, warn};
 
 type Flights = Arc<FlightMutex<HashMap<String, Arc<tokio::sync::watch::Sender<bool>>>>>;
@@ -90,6 +90,9 @@ pub(crate) trait DohTransport: Send + Sync {
     ) -> Pin<Box<dyn Future<Output = ()> + Send + 'a>> {
         Box::pin(async {})
     }
+
+    /// 同步逻辑失效到 DoH 服务器的池化连接与路由记录；旧连接在后台异步释放。
+    fn reset_connections_sync(&self, _clear_route_history: bool) {}
 }
 
 impl DohTransport for HttpEgressClient {
@@ -101,6 +104,10 @@ impl DohTransport for HttpEgressClient {
             self,
             clear_route_history,
         ))
+    }
+
+    fn reset_connections_sync(&self, clear_route_history: bool) {
+        HttpEgressClient::reset_connections_sync(self, clear_route_history);
     }
 
     fn get<'a>(
@@ -144,6 +151,14 @@ impl DohTransport for HttpEgressClient {
 
 /// 缓存条目上限
 const MAX_CACHE_SIZE: usize = 1000;
+/// 共享解析器空闲复用强引用 LRU 上限（覆盖 4~8 的有界预算）
+const MAX_SHARED_RESOLVERS: usize = 6;
+/// ECH 负缓存硬上限
+const MAX_ECH_NEGATIVE_CACHE_SIZE: usize = MAX_CACHE_SIZE;
+/// 路由偏好表（host -> preferred IP）硬上限
+const MAX_ROUTE_HOSTS: usize = 256;
+/// IP RTT 测量表硬上限
+const MAX_ROUTE_IPS: usize = 512;
 /// TTL 下限（秒）
 const MIN_TTL_SECS: u64 = 60;
 /// TTL 上限（秒）
@@ -1037,10 +1052,502 @@ mod ech_query_tests {
             "切网后 DoH 传输层的首次 TCP 拨号应重新按当前网络 DNS 顺序选址"
         );
     }
+
+    #[tokio::test]
+    async fn shared_resolver_lru_evicts_excess_while_weak_index_covers_live_resolvers() {
+        let registry = FlightMutex::new(SharedResolverRegistry::new(2));
+        let policy = EchDnsPolicy::default();
+
+        // 注册 3 个不同配置键，LRU 上限为 2；保留 r1 强引用模拟活动 Core 仍在用。
+        let r1 = DnsResolver::shared_with_policy_in(
+            &registry,
+            "https://127.0.0.1/dns-1",
+            None,
+            false,
+            None,
+            None,
+            policy.clone(),
+        )
+        .await
+        .unwrap();
+        r1.record_host_success("live-evicted.test", "192.0.2.1".parse().unwrap());
+
+        let r2 = DnsResolver::shared_with_policy_in(
+            &registry,
+            "https://127.0.0.1/dns-2",
+            None,
+            false,
+            None,
+            None,
+            policy.clone(),
+        )
+        .await
+        .unwrap();
+        let r3 = DnsResolver::shared_with_policy_in(
+            &registry,
+            "https://127.0.0.1/dns-3",
+            None,
+            false,
+            None,
+            None,
+            policy.clone(),
+        )
+        .await
+        .unwrap();
+        r2.record_host_success("in-lru.test", "192.0.2.2".parse().unwrap());
+        drop(r3);
+
+        // LRU 强引用表严格受上限 2 约束，r1 已被 LRU 淘汰，但仍在 Weak 索引中存活。
+        assert_eq!(registry.lock().lru.len(), 2);
+
+        // 诊断统计与清理必须覆盖被 LRU 淘汰但仍被活动 Core 持有的 r1！
+        let stats_before = DnsResolver::shared_cache_stats_in(&registry);
+        assert_eq!(stats_before.resolver_count, 3);
+        assert_eq!(stats_before.preferred_ip_count, 2);
+
+        // 同键再次查找 r1 时经 Weak 索引升级复用同一个实例，不重新构造。
+        let r1_reused = DnsResolver::shared_with_policy_in(
+            &registry,
+            "https://127.0.0.1/dns-1",
+            None,
+            false,
+            None,
+            None,
+            policy.clone(),
+        )
+        .await
+        .unwrap();
+        assert!(Arc::ptr_eq(&r1, &r1_reused));
+        drop(r1_reused);
+
+        // 再插入两个新键把 r1 再次挤出 LRU，随后触发全量清缓存，r1 必须仍被清理！
+        let _r4 = DnsResolver::shared_with_policy_in(
+            &registry,
+            "https://127.0.0.1/dns-4",
+            None,
+            false,
+            None,
+            None,
+            policy.clone(),
+        )
+        .await
+        .unwrap();
+        let _r5 = DnsResolver::shared_with_policy_in(
+            &registry,
+            "https://127.0.0.1/dns-5",
+            None,
+            false,
+            None,
+            None,
+            policy.clone(),
+        )
+        .await
+        .unwrap();
+        assert_eq!(registry.lock().lru.len(), 2);
+
+        DnsResolver::clear_shared_caches_in(&registry);
+        assert!(
+            r1.preferred_host_ip("live-evicted.test").is_none(),
+            "被 LRU 淘汰但仍存活的 resolver 必须被 clear_shared_caches 清理"
+        );
+        assert_eq!(
+            DnsResolver::shared_cache_stats_in(&registry).preferred_ip_count,
+            0
+        );
+
+        // 新注册实例自动继承当前清理代数，且外部释放 r1 后死 Weak 自动被清扫。
+        let clear_gen = registry.lock().clear_generation;
+        drop(r1);
+        let r6 = DnsResolver::shared_with_policy_in(
+            &registry,
+            "https://127.0.0.1/dns-6",
+            None,
+            false,
+            None,
+            None,
+            policy,
+        )
+        .await
+        .unwrap();
+        assert_eq!(r6.queries.lock().generation, clear_gen);
+        // 仅 r2, r3, _r4, _r5, r6 存活（加上 r6 淘汰后 LRU 最多保留 2 个强引用，但局部变量持有它们）
+        drop((r2, _r4, _r5, r6));
+        let stats_after_drop = DnsResolver::shared_cache_stats_in(&registry);
+        assert!(stats_after_drop.resolver_count <= 2);
+        assert!(registry.lock().live.len() <= 2);
+    }
+
+    #[test]
+    fn three_subcaches_evict_unexpired_entries_at_hard_limits_without_bumping_route_generation() {
+        let resolver = DnsResolver::empty(false);
+        let query_gen = resolver.queries.lock().generation;
+        let initial_route_gen = resolver.route_generation();
+
+        // 1. ech_negative_cache 超过硬上限（全部未过期）必须硬淘汰最早到期条目
+        for i in 0..(MAX_ECH_NEGATIVE_CACHE_SIZE + 50) {
+            resolver.put_ech_negative(&format!("neg-{i}.example"), query_gen);
+        }
+        assert!(
+            resolver.ech_negative_cache.read().len() <= MAX_ECH_NEGATIVE_CACHE_SIZE,
+            "ech_negative_cache 未过期条目超限时必须硬淘汰"
+        );
+
+        // 2. route_state.preferred_host_ips 超过硬上限（全部未过期）硬淘汰，且不推进切网代数
+        let base_ip = std::net::Ipv4Addr::new(192, 0, 2, 1);
+        for i in 0..(MAX_ROUTE_HOSTS + 40) {
+            resolver.record_host_success(&format!("host-{i}.example"), IpAddr::V4(base_ip));
+        }
+        assert!(
+            resolver.route_state.read().preferred_host_ips.len() <= MAX_ROUTE_HOSTS,
+            "preferred_host_ips 未过期条目超限时必须硬淘汰"
+        );
+        assert_eq!(
+            resolver.route_generation(),
+            initial_route_gen,
+            "普通容量淘汰不得推进路由切网代数"
+        );
+
+        // 3. route_state.ip_rtt 超过硬上限（全部未过期）硬淘汰，且不推进切网代数
+        for i in 0..(MAX_ROUTE_IPS + 60) {
+            let ip = IpAddr::V4(std::net::Ipv4Addr::new(
+                10,
+                ((i >> 16) & 0xff) as u8,
+                ((i >> 8) & 0xff) as u8,
+                (i & 0xff) as u8,
+            ));
+            resolver.record_ip_rtt(ip, Duration::from_millis(10 + (i as u64 % 50)));
+        }
+        assert!(
+            resolver.route_state.read().ip_rtt.len() <= MAX_ROUTE_IPS,
+            "ip_rtt 未过期条目超限时必须硬淘汰"
+        );
+        assert_eq!(
+            resolver.route_generation(),
+            initial_route_gen,
+            "ip_rtt 普通容量淘汰不得推进路由切网代数"
+        );
+    }
+
+    #[tokio::test]
+    async fn atomic_default_policy_concurrent_preferred_ip_and_cross_config_network_switch() {
+        // 1. 默认策略与 policy_generation 原子同锁取样：
+        //    锁外构造期间切换全局策略后，旧候选绝不污染新策略复用槽，后续默认读取返回新策略实例。
+        let registry = FlightMutex::new(SharedResolverRegistry::new(4));
+        let (old_policy, old_key, observed_gen) = {
+            let mut guard = registry.lock();
+            let policy = guard.shared_policy.clone().normalized();
+            let key = DnsResolver::shared_cache_key(
+                "https://127.0.0.1/dns-policy",
+                None,
+                false,
+                None,
+                None,
+                &policy,
+            );
+            let (_, policy_gen, _) = guard.lookup(&key);
+            (policy, key, policy_gen)
+        };
+        let mut new_policy = EchDnsPolicy::default();
+        new_policy.enabled = false;
+        let evicted = registry.lock().set_policy(new_policy.clone());
+        drop(evicted);
+
+        let mut stale_candidate =
+            DnsResolver::new("https://127.0.0.1/dns-policy", None, false, None, None)
+                .await
+                .unwrap();
+        stale_candidate.ech_dns_policy = old_policy.clone();
+        let stale_arc = Arc::new(stale_candidate);
+        let (_returned, to_drop) =
+            registry
+                .lock()
+                .register(old_key.clone(), stale_arc.clone(), observed_gen);
+        drop(to_drop);
+        assert!(
+            registry.lock().lru.is_empty(),
+            "策略切换后，旧默认策略构造的候选不得进入新策略表 LRU"
+        );
+
+        let fresh = DnsResolver::shared_in(
+            &registry,
+            "https://127.0.0.1/dns-policy",
+            None,
+            false,
+            None,
+            None,
+            None,
+        )
+        .await
+        .unwrap();
+        assert_eq!(fresh.ech_dns_policy, new_policy.normalized());
+        assert!(!Arc::ptr_eq(&fresh, &stale_arc));
+
+        // 2. 旧读遇并发新偏好不被误删：
+        //    旧查询观测到 old_ip 后释放读锁，期间并发写入 new_ip；
+        //    旧查询在单次写锁内复核发现已变更为 new_ip，绝不误删 new_ip！
+        let route_resolver = DnsResolver::empty(false);
+        let old_ip: IpAddr = "192.0.2.10".parse().unwrap();
+        let new_ip: IpAddr = "192.0.2.20".parse().unwrap();
+        let unrelated_ip: IpAddr = "192.0.2.30".parse().unwrap();
+        route_resolver.record_host_success("race.example", old_ip);
+        let observed = {
+            let state = route_resolver.route_state.read();
+            let entry = state.preferred_host_ips.get("race.example").unwrap();
+            (entry.addr, entry.expires_at)
+        };
+        // 并发写入新偏好 new_ip（覆盖 old_ip）
+        route_resolver.record_host_success("race.example", new_ip);
+        // 旧查询拿不包含 old_ip 也不包含 new_ip 的旧 DNS 答案集调用写锁复核：不得误删并发新偏好！
+        let reconciled = route_resolver.reconcile_preferred_host_ip_for_addrs(
+            "race.example",
+            &[unrelated_ip],
+            observed,
+        );
+        assert_eq!(reconciled, None);
+        assert_eq!(
+            route_resolver.preferred_host_ip("race.example"),
+            Some(new_ip),
+            "旧读遇并发新偏好绝不可误删新偏好"
+        );
+        // 当偏好确实未变化且不在新答案集中时，单次写锁内正确移除。
+        assert_eq!(
+            route_resolver.preferred_host_ip_for_addrs("race.example", &[unrelated_ip]),
+            None
+        );
+        assert_eq!(route_resolver.preferred_host_ip("race.example"), None);
+
+        // 3. 配置 A -> B -> 切网 -> 切回 A：
+        //    切回 A 复用 LRU 中的 resolver_a 时，其 DoH 传输连接池与路由记忆已全部重置，
+        //    但仍在 TTL 内的有效 DNS 答案完整保留！
+        let switch_registry = FlightMutex::new(SharedResolverRegistry::new(4));
+        let policy = EchDnsPolicy::default();
+
+        #[derive(Default)]
+        struct CountingResetTransport {
+            resets: std::sync::atomic::AtomicUsize,
+            route_resets: std::sync::atomic::AtomicUsize,
+        }
+        impl DohTransport for CountingResetTransport {
+            fn get<'a>(
+                &'a self,
+                _url: String,
+            ) -> Pin<Box<dyn Future<Output = Result<DohResponse>> + Send + 'a>> {
+                Box::pin(async { Err(NetError::Dns("unused".into())) })
+            }
+            fn reset_connections_sync(&self, clear_route_history: bool) {
+                self.resets.fetch_add(1, Ordering::SeqCst);
+                if clear_route_history {
+                    self.route_resets.fetch_add(1, Ordering::SeqCst);
+                }
+            }
+        }
+
+        let transport_a = Arc::new(CountingResetTransport::default());
+        let mut r_a = DnsResolver::empty(false);
+        r_a.ech_dns_policy = policy.clone();
+        r_a.transport = Some(transport_a.clone());
+        let key_a = DnsResolver::shared_cache_key(
+            "https://127.0.0.1/config-a",
+            None,
+            false,
+            None,
+            None,
+            &policy,
+        );
+        let r_a = Arc::new(r_a);
+        let query_gen_a = r_a.queries.lock().generation;
+        r_a.put_ip_cache("cached-a.test", vec![old_ip], Duration::from_secs(300), query_gen_a);
+        r_a.record_host_success("cached-a.test", old_ip);
+        let route_gen_a_before = r_a.route_generation();
+        let policy_gen = switch_registry.lock().policy_generation;
+        let _ = switch_registry
+            .lock()
+            .register(key_a.clone(), r_a.clone(), policy_gen);
+        drop(r_a); // 模拟从配置 A 切走，仅 LRU 强引用仍保留配置 A 的 resolver
+
+        // 切到配置 B
+        let r_b = DnsResolver::shared_with_policy_in(
+            &switch_registry,
+            "https://127.0.0.1/config-b",
+            None,
+            false,
+            None,
+            None,
+            policy.clone(),
+        )
+        .await
+        .unwrap();
+
+        // 在配置 B 活动期间发生切网：统一重置全部存活/LRU 共享解析器（含 LRU 中的 A）
+        DnsResolver::reset_shared_connections_in(&switch_registry, true, Some(&r_b));
+        assert_eq!(transport_a.resets.load(Ordering::SeqCst), 1);
+        assert_eq!(
+            transport_a.route_resets.load(Ordering::SeqCst),
+            1,
+            "切网必须同步重置 LRU 中休眠配置 A 的 DoH 传输与路由状态"
+        );
+
+        // 切回配置 A：复用原实例，无残留旧路由记忆，但 TTL 有效的 DNS 答案完整保留！
+        let r_a_reused = DnsResolver::shared_with_policy_in(
+            &switch_registry,
+            "https://127.0.0.1/config-a",
+            None,
+            false,
+            None,
+            None,
+            policy,
+        )
+        .await
+        .unwrap();
+        assert!(r_a_reused.route_generation() > route_gen_a_before);
+        assert_eq!(r_a_reused.preferred_host_ip("cached-a.test"), None);
+        assert_eq!(
+            r_a_reused.ip_cache.read().get("cached-a.test").map(|c| c.addrs.clone()),
+            Some(vec![old_ip]),
+            "切网后配置 A 仍在 TTL 内的有效 DNS 答案必须保留"
+        );
+    }
 }
 
-static SHARED_RESOLVERS: OnceLock<Arc<AsyncRwLock<HashMap<String, Arc<DnsResolver>>>>> =
-    OnceLock::new();
+struct SharedResolverRegistry {
+    max_lru: usize,
+    shared_policy: EchDnsPolicy,
+    /// 空闲复用强引用 LRU（头部最旧，尾部最新），长度硬上限 `max_lru`。
+    lru: VecDeque<(String, Arc<DnsResolver>)>,
+    /// 按完整配置键索引的弱引用表：被 LRU 淘汰但仍被活动 Core 持有的实例仍可升级复用。
+    by_key: HashMap<String, Weak<DnsResolver>>,
+    /// 全部仍存活的共享解析器弱引用列表：保证清理与诊断统计永不遗漏被 LRU 淘汰但仍在用的实例。
+    live: Vec<Weak<DnsResolver>>,
+    policy_generation: u64,
+    clear_generation: u64,
+}
+
+impl SharedResolverRegistry {
+    fn new(max_lru: usize) -> Self {
+        Self {
+            max_lru: max_lru.max(1),
+            shared_policy: EchDnsPolicy::default(),
+            lru: VecDeque::new(),
+            by_key: HashMap::new(),
+            live: Vec::new(),
+            policy_generation: 0,
+            clear_generation: 0,
+        }
+    }
+
+    fn sweep_dead(&mut self) {
+        self.by_key.retain(|_, weak| weak.strong_count() > 0);
+        self.live.retain(|weak| weak.strong_count() > 0);
+    }
+
+    fn push_live_if_absent(&mut self, resolver: &Arc<DnsResolver>) {
+        let ptr = Arc::as_ptr(resolver);
+        if !self.live.iter().any(|w| w.as_ptr() == ptr) {
+            self.live.push(Arc::downgrade(resolver));
+        }
+    }
+
+    fn touch_lru(&mut self, key: String, resolver: Arc<DnsResolver>) -> Vec<Arc<DnsResolver>> {
+        if let Some(pos) = self.lru.iter().position(|(k, _)| k == &key) {
+            self.lru.remove(pos);
+        }
+        self.lru.push_back((key, resolver));
+        let mut evicted = Vec::new();
+        while self.lru.len() > self.max_lru {
+            if let Some((_, old)) = self.lru.pop_front() {
+                evicted.push(old);
+            }
+        }
+        evicted
+    }
+
+    fn lookup(&mut self, key: &str) -> (Option<Arc<DnsResolver>>, u64, Vec<Arc<DnsResolver>>) {
+        self.sweep_dead();
+        let policy_gen = self.policy_generation;
+        if let Some(pos) = self.lru.iter().position(|(k, _)| k == key) {
+            let (entry_key, resolver) = self.lru.remove(pos).unwrap();
+            self.lru.push_back((entry_key, resolver.clone()));
+            return (Some(resolver), policy_gen, Vec::new());
+        }
+        if let Some(resolver) = self.by_key.get(key).and_then(Weak::upgrade) {
+            let evicted = self.touch_lru(key.to_owned(), resolver.clone());
+            return (Some(resolver), policy_gen, evicted);
+        }
+        (None, policy_gen, Vec::new())
+    }
+
+    fn register(
+        &mut self,
+        key: String,
+        candidate: Arc<DnsResolver>,
+        observed_policy_gen: u64,
+    ) -> (Arc<DnsResolver>, Vec<Arc<DnsResolver>>) {
+        self.sweep_dead();
+        let mut to_drop = Vec::new();
+        // 策略代数在锁外构造期间发生推进：不污染已清空的新表，但继承清理代数并纳入 live 管理。
+        if self.policy_generation != observed_policy_gen {
+            candidate.queries.lock().generation = self.clear_generation;
+            self.push_live_if_absent(&candidate);
+            return (candidate, to_drop);
+        }
+        if let Some(pos) = self.lru.iter().position(|(k, _)| k == &key) {
+            let (entry_key, existing) = self.lru.remove(pos).unwrap();
+            self.lru.push_back((entry_key, existing.clone()));
+            to_drop.push(candidate);
+            return (existing, to_drop);
+        }
+        if let Some(existing) = self.by_key.get(&key).and_then(Weak::upgrade) {
+            let evicted = self.touch_lru(key, existing.clone());
+            to_drop.extend(evicted);
+            to_drop.push(candidate);
+            return (existing, to_drop);
+        }
+
+        candidate.queries.lock().generation = self.clear_generation;
+        self.by_key.insert(key.clone(), Arc::downgrade(&candidate));
+        self.push_live_if_absent(&candidate);
+        let evicted = self.touch_lru(key, candidate.clone());
+        to_drop.extend(evicted);
+        (candidate, to_drop)
+    }
+
+    fn collect_live(&mut self, bump_clear_generation: bool) -> Vec<Arc<DnsResolver>> {
+        self.sweep_dead();
+        if bump_clear_generation {
+            self.clear_generation = self.clear_generation.wrapping_add(1);
+        }
+        let mut seen = HashSet::new();
+        let mut result = Vec::new();
+        for weak in &self.live {
+            if let Some(resolver) = weak.upgrade()
+                && seen.insert(Arc::as_ptr(&resolver) as usize)
+            {
+                result.push(resolver);
+            }
+        }
+        for (_, resolver) in &self.lru {
+            if seen.insert(Arc::as_ptr(resolver) as usize) {
+                result.push(resolver.clone());
+            }
+        }
+        result
+    }
+
+    fn set_policy(&mut self, policy: EchDnsPolicy) -> Option<Vec<Arc<DnsResolver>>> {
+        let policy = policy.normalized();
+        if self.shared_policy == policy {
+            return None;
+        }
+        self.sweep_dead();
+        self.shared_policy = policy;
+        self.policy_generation = self.policy_generation.wrapping_add(1);
+        self.clear_generation = self.clear_generation.wrapping_add(1);
+        self.by_key.clear();
+        Some(self.lru.drain(..).map(|(_, resolver)| resolver).collect())
+    }
+}
+
+static SHARED_RESOLVERS: OnceLock<FlightMutex<SharedResolverRegistry>> = OnceLock::new();
 
 /// DNS resolver with ECH config caching
 pub struct DnsResolver {
@@ -1130,6 +1637,46 @@ struct DnsRouteState {
     generation: u64,
 }
 
+impl DnsRouteState {
+    fn prune(&mut self, now: std::time::Instant) {
+        self.prune_with_limits(now, MAX_ROUTE_HOSTS, MAX_ROUTE_IPS);
+    }
+
+    /// 先去过期，仍超限则按最早到期硬淘汰；普通容量淘汰绝不推进切网代数。
+    fn prune_with_limits(&mut self, now: std::time::Instant, max_hosts: usize, max_ips: usize) {
+        if self.preferred_host_ips.len() > max_hosts {
+            self.preferred_host_ips.retain(|_, v| v.expires_at > now);
+            while self.preferred_host_ips.len() > max_hosts {
+                if let Some(oldest) = self
+                    .preferred_host_ips
+                    .iter()
+                    .min_by_key(|(_, v)| v.expires_at)
+                    .map(|(k, _)| k.clone())
+                {
+                    self.preferred_host_ips.remove(&oldest);
+                } else {
+                    break;
+                }
+            }
+        }
+        if self.ip_rtt.len() > max_ips {
+            self.ip_rtt.retain(|_, v| v.expires_at > now);
+            while self.ip_rtt.len() > max_ips {
+                if let Some(oldest) = self
+                    .ip_rtt
+                    .iter()
+                    .min_by_key(|(_, v)| v.expires_at)
+                    .map(|(k, _)| *k)
+                {
+                    self.ip_rtt.remove(&oldest);
+                } else {
+                    break;
+                }
+            }
+        }
+    }
+}
+
 /// HTTPS 记录中提取的 hint 信息
 #[derive(Default)]
 pub struct HttpsHints {
@@ -1138,20 +1685,20 @@ pub struct HttpsHints {
     pub ipv6_hints: Vec<IpAddr>,
 }
 
-static SHARED_ECH_DNS_POLICY: OnceLock<RwLock<EchDnsPolicy>> = OnceLock::new();
-
 impl DnsResolver {
+    fn shared_registry() -> &'static FlightMutex<SharedResolverRegistry> {
+        SHARED_RESOLVERS.get_or_init(|| FlightMutex::new(SharedResolverRegistry::new(MAX_SHARED_RESOLVERS)))
+    }
+
+    /// 同步发布新 ECH DNS 策略并失效旧复用槽，不阻塞控制线程，淘汰析构在锁外完成。
+    pub fn set_shared_ech_dns_policy_sync(policy: EchDnsPolicy) {
+        let evicted = Self::shared_registry().lock().set_policy(policy);
+        drop(evicted);
+    }
+
     /// 仅影响后续查询；已有连接持有自己的策略快照。
     pub async fn set_shared_ech_dns_policy(policy: EchDnsPolicy) {
-        let policy = policy.normalized();
-        {
-            let mut current = SHARED_ECH_DNS_POLICY.get_or_init(Default::default).write();
-            if *current == policy {
-                return;
-            }
-            *current = policy;
-        }
-        Self::shared_resolver_holder().write().await.clear();
+        Self::set_shared_ech_dns_policy_sync(policy);
     }
 
     fn shared_cache_key(
@@ -1179,10 +1726,6 @@ impl DnsResolver {
         )
     }
 
-    fn shared_resolver_holder() -> &'static Arc<AsyncRwLock<HashMap<String, Arc<DnsResolver>>>> {
-        SHARED_RESOLVERS.get_or_init(|| Arc::new(AsyncRwLock::new(HashMap::new())))
-    }
-
     pub async fn shared(
         doh_url: &str,
         doh_url_ech: Option<&str>,
@@ -1190,17 +1733,14 @@ impl DnsResolver {
         upstream_proxy: Option<UpstreamProxyConfig>,
         system_proxy: Option<UpstreamProxyConfig>,
     ) -> Result<Arc<Self>> {
-        let policy = SHARED_ECH_DNS_POLICY
-            .get_or_init(Default::default)
-            .read()
-            .clone();
-        Self::shared_with_policy(
+        Self::shared_in(
+            Self::shared_registry(),
             doh_url,
             doh_url_ech,
             prefer_ipv6,
             upstream_proxy,
             system_proxy,
-            policy,
+            None,
         )
         .await
     }
@@ -1213,23 +1753,74 @@ impl DnsResolver {
         system_proxy: Option<UpstreamProxyConfig>,
         ech_dns_policy: EchDnsPolicy,
     ) -> Result<Arc<Self>> {
-        let ech_dns_policy = ech_dns_policy.normalized();
-        let normalized_doh_url_ech = doh_url_ech.filter(|value| *value != doh_url);
-        let cache_key = Self::shared_cache_key(
+        Self::shared_in(
+            Self::shared_registry(),
             doh_url,
-            normalized_doh_url_ech,
+            doh_url_ech,
             prefer_ipv6,
-            upstream_proxy.as_ref(),
-            system_proxy.as_ref(),
-            &ech_dns_policy,
-        );
+            upstream_proxy,
+            system_proxy,
+            Some(ech_dns_policy),
+        )
+        .await
+    }
 
-        {
-            let guard = Self::shared_resolver_holder().read().await;
-            if let Some(resolver) = guard.get(&cache_key) {
-                return Ok(resolver.clone());
+    #[cfg(test)]
+    async fn shared_with_policy_in(
+        registry: &FlightMutex<SharedResolverRegistry>,
+        doh_url: &str,
+        doh_url_ech: Option<&str>,
+        prefer_ipv6: bool,
+        upstream_proxy: Option<UpstreamProxyConfig>,
+        system_proxy: Option<UpstreamProxyConfig>,
+        ech_dns_policy: EchDnsPolicy,
+    ) -> Result<Arc<Self>> {
+        Self::shared_in(
+            registry,
+            doh_url,
+            doh_url_ech,
+            prefer_ipv6,
+            upstream_proxy,
+            system_proxy,
+            Some(ech_dns_policy),
+        )
+        .await
+    }
+
+    async fn shared_in(
+        registry: &FlightMutex<SharedResolverRegistry>,
+        doh_url: &str,
+        doh_url_ech: Option<&str>,
+        prefer_ipv6: bool,
+        upstream_proxy: Option<UpstreamProxyConfig>,
+        system_proxy: Option<UpstreamProxyConfig>,
+        explicit_policy: Option<EchDnsPolicy>,
+    ) -> Result<Arc<Self>> {
+        let normalized_doh_url_ech = doh_url_ech.filter(|value| *value != doh_url);
+
+        // 默认策略与 policy_generation 在同一把注册表短锁内原子取样，
+        // 避免策略与代际跨两次锁失配导致旧默认策略实例污染新策略表。
+        let (ech_dns_policy, cache_key, observed_policy_gen) = {
+            let mut guard = registry.lock();
+            let ech_dns_policy = explicit_policy
+                .unwrap_or_else(|| guard.shared_policy.clone())
+                .normalized();
+            let cache_key = Self::shared_cache_key(
+                doh_url,
+                normalized_doh_url_ech,
+                prefer_ipv6,
+                upstream_proxy.as_ref(),
+                system_proxy.as_ref(),
+                &ech_dns_policy,
+            );
+            let (hit, policy_gen, evicted) = guard.lookup(&cache_key);
+            drop(guard);
+            drop(evicted);
+            if let Some(resolver) = hit {
+                return Ok(resolver);
             }
-        }
+            (ech_dns_policy, cache_key, policy_gen)
+        };
 
         let mut resolver = Self::new(
             doh_url,
@@ -1240,29 +1831,88 @@ impl DnsResolver {
         )
         .await?;
         resolver.ech_dns_policy = ech_dns_policy;
-        let resolver = Arc::new(resolver);
+        let candidate = Arc::new(resolver);
 
-        let mut guard = Self::shared_resolver_holder().write().await;
-        Ok(guard
-            .entry(cache_key)
-            .or_insert_with(|| resolver.clone())
-            .clone())
+        let (selected, to_drop) =
+            registry
+                .lock()
+                .register(cache_key, candidate, observed_policy_gen);
+        drop(to_drop);
+        Ok(selected)
+    }
+
+    /// 同步清理全部存活共享解析器缓存并推进清理代数；清理与析构均在注册表锁外执行。
+    pub fn clear_shared_caches_sync() {
+        Self::clear_shared_caches_in(Self::shared_registry());
+    }
+
+    fn clear_shared_caches_in(registry: &FlightMutex<SharedResolverRegistry>) {
+        let resolvers = registry.lock().collect_live(true);
+        for resolver in &resolvers {
+            resolver.clear_all_caches();
+        }
+        drop(resolvers);
+    }
+
+    /// 同步重置全部存活/LRU 共享解析器（及可选独立解析器）的 DoH 传输连接池与路由记忆，
+    /// 保留仍在 TTL 内的有效 DNS 答案；避免配置 A -> B -> 切网 -> 切回 A 时复用旧网络传输状态。
+    pub fn reset_shared_connections_sync(
+        clear_route_history: bool,
+        extra: Option<&Arc<DnsResolver>>,
+    ) {
+        Self::reset_shared_connections_in(Self::shared_registry(), clear_route_history, extra);
+    }
+
+    fn reset_shared_connections_in(
+        registry: &FlightMutex<SharedResolverRegistry>,
+        clear_route_history: bool,
+        extra: Option<&Arc<DnsResolver>>,
+    ) {
+        let mut resolvers = registry.lock().collect_live(false);
+        if let Some(extra) = extra
+            && !resolvers.iter().any(|existing| Arc::ptr_eq(existing, extra))
+        {
+            resolvers.push(extra.clone());
+        }
+        for resolver in &resolvers {
+            resolver.reset_connections_sync(clear_route_history);
+        }
+        drop(resolvers);
+    }
+
+    pub async fn reset_shared_connections_with_options(
+        clear_route_history: bool,
+        extra: Option<&Arc<DnsResolver>>,
+    ) {
+        let mut resolvers = Self::shared_registry().lock().collect_live(false);
+        if let Some(extra) = extra
+            && !resolvers.iter().any(|existing| Arc::ptr_eq(existing, extra))
+        {
+            resolvers.push(extra.clone());
+        }
+        for resolver in &resolvers {
+            resolver
+                .reset_connections_with_options(clear_route_history)
+                .await;
+        }
+        drop(resolvers);
     }
 
     pub async fn clear_shared_caches() {
-        let guard = Self::shared_resolver_holder().read().await;
-        for resolver in guard.values() {
-            resolver.clear_all_caches();
-        }
+        Self::clear_shared_caches_sync();
     }
 
-    pub async fn shared_cache_stats() -> DnsCacheStats {
-        let guard = Self::shared_resolver_holder().read().await;
+    pub fn shared_cache_stats_sync() -> DnsCacheStats {
+        Self::shared_cache_stats_in(Self::shared_registry())
+    }
+
+    fn shared_cache_stats_in(registry: &FlightMutex<SharedResolverRegistry>) -> DnsCacheStats {
+        let resolvers = registry.lock().collect_live(false);
         let mut stats = DnsCacheStats {
-            resolver_count: guard.len(),
+            resolver_count: resolvers.len(),
             ..Default::default()
         };
-        for resolver in guard.values() {
+        for resolver in &resolvers {
             let item = resolver.cache_stats();
             stats.host_count += item.host_count;
             stats.ip_count += item.ip_count;
@@ -1271,7 +1921,22 @@ impl DnsResolver {
             stats.ip_rtt_count += item.ip_rtt_count;
             stats.preferred_ip_count += item.preferred_ip_count;
         }
+        drop(resolvers);
         stats
+    }
+
+    pub async fn shared_cache_stats() -> DnsCacheStats {
+        Self::shared_cache_stats_sync()
+    }
+
+    /// 同步失效到 DoH 服务器的池化连接与（可选）路由记忆，旧连接后台异步关闭。
+    pub fn reset_connections_sync(&self, clear_route_history: bool) {
+        if clear_route_history {
+            self.clear_route_state();
+        }
+        if let Some(transport) = &self.transport {
+            transport.reset_connections_sync(clear_route_history);
+        }
     }
 
     /// 丢弃到 DoH 服务器的池化连接。同一网络恢复时保留路由偏好与有效 DNS 答案。
@@ -1304,13 +1969,22 @@ impl DnsResolver {
         state.preferred_host_ips.clear();
     }
 
-    pub async fn shared_cache_records() -> Vec<DnsCacheRecord> {
-        let guard = Self::shared_resolver_holder().read().await;
+    pub fn shared_cache_records_sync() -> Vec<DnsCacheRecord> {
+        Self::shared_cache_records_in(Self::shared_registry())
+    }
+
+    fn shared_cache_records_in(registry: &FlightMutex<SharedResolverRegistry>) -> Vec<DnsCacheRecord> {
+        let resolvers = registry.lock().collect_live(false);
         let mut records = Vec::new();
-        for resolver in guard.values() {
+        for resolver in &resolvers {
             records.extend(resolver.cache_records());
         }
+        drop(resolvers);
         records
+    }
+
+    pub async fn shared_cache_records() -> Vec<DnsCacheRecord> {
+        Self::shared_cache_records_sync()
     }
 
     /// Create a new DNS resolver using Cloudflare DOH
@@ -1855,23 +2529,51 @@ impl DnsResolver {
     }
 
     pub fn preferred_host_ip_for_addrs(&self, domain: &str, addrs: &[IpAddr]) -> Option<IpAddr> {
-        let preferred = self.preferred_host_ip(domain)?;
-        if addrs.iter().any(|addr| *addr == preferred) {
-            Some(preferred)
-        } else {
-            self.clear_preferred_host_ip(domain);
-            None
+        let now = std::time::Instant::now();
+        let stale_candidate = {
+            let state = self.route_state.read();
+            let entry = state.preferred_host_ips.get(domain)?;
+            if entry.expires_at > now && addrs.contains(&entry.addr) {
+                return Some(entry.addr);
+            }
+            (entry.addr, entry.expires_at)
+        };
+        self.reconcile_preferred_host_ip_for_addrs(domain, addrs, stale_candidate)
+    }
+
+    /// 在单次 route 写锁内复核并清理过期/失效偏好：若并发写者已写入新偏好，
+    /// 绝不被旧读结果误删。
+    fn reconcile_preferred_host_ip_for_addrs(
+        &self,
+        domain: &str,
+        addrs: &[IpAddr],
+        observed: (IpAddr, std::time::Instant),
+    ) -> Option<IpAddr> {
+        let now = std::time::Instant::now();
+        let mut state = self.route_state.write();
+        let current = state.preferred_host_ips.get(domain)?;
+        if current.expires_at > now && addrs.contains(&current.addr) {
+            return Some(current.addr);
         }
+        if current.expires_at <= now
+            || (current.addr == observed.0 && current.expires_at == observed.1)
+        {
+            state.preferred_host_ips.remove(domain);
+        }
+        None
     }
 
     pub fn record_host_success(&self, domain: &str, addr: IpAddr) {
-        self.route_state.write().preferred_host_ips.insert(
+        let now = std::time::Instant::now();
+        let mut state = self.route_state.write();
+        state.preferred_host_ips.insert(
             domain.to_string(),
             CachedPreferredHostIp {
                 addr,
-                expires_at: std::time::Instant::now() + Duration::from_secs(STICKY_IP_TTL_SECS),
+                expires_at: now + Duration::from_secs(STICKY_IP_TTL_SECS),
             },
         );
+        state.prune(now);
     }
 
     /// 仅当路由代次未推进时写入首选 IP 与 RTT，阻止切网前的在途握手回写旧网络结果。
@@ -1901,6 +2603,7 @@ impl DnsResolver {
                 expires_at: now + Duration::from_secs(600),
             },
         );
+        state.prune(now);
     }
 
     pub fn record_host_preference(&self, domain: &str, addr: IpAddr, ttl: Duration) {
@@ -1912,13 +2615,16 @@ impl DnsResolver {
             ttl
         };
 
-        self.route_state.write().preferred_host_ips.insert(
+        let now = std::time::Instant::now();
+        let mut state = self.route_state.write();
+        state.preferred_host_ips.insert(
             domain.to_string(),
             CachedPreferredHostIp {
                 addr,
-                expires_at: std::time::Instant::now() + ttl,
+                expires_at: now + ttl,
             },
         );
+        state.prune(now);
     }
 
     pub fn clear_preferred_host_ip(&self, domain: &str) {
@@ -1934,11 +2640,14 @@ impl DnsResolver {
     }
 
     pub fn record_ip_rtt(&self, addr: IpAddr, rtt: Duration) {
+        let now = std::time::Instant::now();
         let cached = CachedIpRtt {
             rtt_ms: rtt.as_millis(),
-            expires_at: std::time::Instant::now() + Duration::from_secs(600),
+            expires_at: now + Duration::from_secs(600),
         };
-        self.route_state.write().ip_rtt.insert(addr, cached);
+        let mut state = self.route_state.write();
+        state.ip_rtt.insert(addr, cached);
+        state.prune(now);
     }
 
     pub fn order_addrs_by_rtt(&self, mut addrs: Vec<IpAddr>) -> Vec<IpAddr> {
@@ -1959,6 +2668,12 @@ impl DnsResolver {
             (rtt, family_bias)
         });
         addrs
+    }
+
+    #[cfg(test)]
+    pub(crate) fn test_seed_ip_answer(&self, domain: &str, addrs: Vec<IpAddr>, ttl: Duration) {
+        let generation = self.queries.lock().generation;
+        self.put_ip_cache(domain, addrs, ttl, generation);
     }
 
     /// 写入 IP 缓存，超过上限时淘汰过期条目
@@ -2001,18 +2716,34 @@ impl DnsResolver {
         }
     }
 
-    /// 写入 ECH 负缓存（确定无 ECH 时调用）
+    /// 写入 ECH 负缓存（仅收到权威无 ECH 结果时调用），严格遵守硬上限淘汰。
     fn put_ech_negative(&self, domain: &str, generation: u64) {
         let queries = self.queries.lock();
         if queries.generation != generation {
             return;
         }
-        let expires_at = std::time::Instant::now() + Duration::from_secs(ECH_NEGATIVE_TTL_SECS);
+        let now = std::time::Instant::now();
+        let expires_at = now + Duration::from_secs(ECH_NEGATIVE_TTL_SECS);
         let mut cache = self.ech_negative_cache.write();
         cache.insert(domain.to_string(), expires_at);
-        if cache.len() > MAX_CACHE_SIZE {
-            let now = std::time::Instant::now();
-            cache.retain(|_, exp| *exp > now);
+        if cache.len() > MAX_ECH_NEGATIVE_CACHE_SIZE {
+            Self::evict_expired_ech_negative(&mut cache, now, MAX_ECH_NEGATIVE_CACHE_SIZE);
+        }
+    }
+
+    fn evict_expired_ech_negative(
+        cache: &mut HashMap<String, std::time::Instant>,
+        now: std::time::Instant,
+        max_size: usize,
+    ) {
+        cache.retain(|_, exp| *exp > now);
+        if cache.len() > max_size {
+            let remove_count = cache.len() - max_size;
+            let mut entries: Vec<_> = cache.iter().map(|(k, exp)| (k.clone(), *exp)).collect();
+            entries.sort_by_key(|(_, exp)| *exp);
+            for (key, _) in entries.into_iter().take(remove_count) {
+                cache.remove(&key);
+            }
         }
     }
 

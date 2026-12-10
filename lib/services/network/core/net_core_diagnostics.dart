@@ -16,6 +16,23 @@ class NetCoreDiagnosticSnapshot {
     } catch (_) {
       return const NetCoreDiagnosticSnapshot._('status_read_failed', null);
     }
+    return _parseRaw(raw);
+  }
+
+  /// 异步读取诊断快照（经后台控制 Isolate 读取，不阻塞主 isolate）。
+  static Future<NetCoreDiagnosticSnapshot> captureAsync(
+    Future<String?> Function() readJson,
+  ) async {
+    final String? raw;
+    try {
+      raw = await readJson();
+    } catch (_) {
+      return const NetCoreDiagnosticSnapshot._('status_read_failed', null);
+    }
+    return _parseRaw(raw);
+  }
+
+  static NetCoreDiagnosticSnapshot _parseRaw(String? raw) {
     if (raw == null) {
       return const NetCoreDiagnosticSnapshot._('status_unavailable', null);
     }

@@ -211,6 +211,129 @@ void main() {
       expect(bus.lastMessageIdFor('/topic/99'), 26);
     });
   });
+
+  group('MessageBusService Dio 生命周期与归属管理', () {
+    test('外部传入的 Dio 在 configure 覆写和 dispose 时都不会被误关', () {
+      final externalAdapter = _CloseTrackingAdapter();
+      final externalDio = Dio()..httpClientAdapter = externalAdapter;
+      final createdAdapters = <_CloseTrackingAdapter>[];
+
+      final bus = MessageBusService.withDio(
+        externalDio,
+        dioFactory: ({baseUrl, sharedSessionKey}) {
+          final adapter = _CloseTrackingAdapter();
+          createdAdapters.add(adapter);
+          return Dio(BaseOptions(baseUrl: baseUrl ?? 'https://main.test'))
+            ..httpClientAdapter = adapter;
+        },
+      );
+
+      // 首次 configure：外部 Dio 不应被关闭，同时建出第 1 个自建 Dio
+      bus.configure(
+        baseUrl: 'https://mb1.test',
+        sharedSessionKey: 'key-1',
+      );
+      expect(externalAdapter.closeCalls, 0);
+      expect(createdAdapters, hasLength(1));
+      expect(createdAdapters[0].closeCalls, 0);
+
+      // 参数未变化：不重建、不关闭
+      bus.configure(
+        baseUrl: 'https://mb1.test',
+        sharedSessionKey: 'key-1',
+      );
+      expect(createdAdapters, hasLength(1));
+      expect(createdAdapters[0].closeCalls, 0);
+
+      // 切换到新域名：应以 force=false 关闭第 1 个自建 Dio，并建出第 2 个
+      bus.configure(
+        baseUrl: 'https://mb2.test',
+        sharedSessionKey: 'key-2',
+      );
+      expect(externalAdapter.closeCalls, 0);
+      expect(createdAdapters, hasLength(2));
+      expect(createdAdapters[0].closeCalls, 1);
+      expect(createdAdapters[0].lastForce, isFalse);
+      expect(createdAdapters[1].closeCalls, 0);
+
+      // 恢复主站轮询（baseUrl == null）：关闭第 2 个自建 Dio，建出第 3 个
+      bus.configure(baseUrl: null, sharedSessionKey: null);
+      expect(createdAdapters, hasLength(3));
+      expect(createdAdapters[1].closeCalls, 1);
+      expect(createdAdapters[1].lastForce, isFalse);
+      expect(createdAdapters[2].closeCalls, 0);
+
+      // dispose 关闭最后一个自建 Dio，且外部 Dio 依然未被误关
+      bus.dispose();
+      bus.dispose();
+      expect(externalAdapter.closeCalls, 0);
+      expect(createdAdapters[2].closeCalls, 1);
+      expect(createdAdapters[2].lastForce, isTrue);
+
+      // dispose 后再次 configure 不再创建新的 Dio
+      bus.configure(baseUrl: 'https://mb3.test');
+      expect(createdAdapters, hasLength(3));
+
+      externalDio.close(force: true);
+    });
+
+    test('仅持有外部 Dio 时 dispose 不会关闭外部 Dio', () {
+      final externalAdapter = _CloseTrackingAdapter();
+      final externalDio = Dio()..httpClientAdapter = externalAdapter;
+      final bus = MessageBusService.withDio(externalDio);
+
+      bus.dispose();
+      expect(externalAdapter.closeCalls, 0);
+
+      externalDio.close(force: true);
+    });
+
+    test('自建初始 Dio 在 configure 与 dispose 时均正确关闭', () {
+      final initialAdapter = _CloseTrackingAdapter();
+      final initialDio = Dio()..httpClientAdapter = initialAdapter;
+      final createdAdapters = <_CloseTrackingAdapter>[];
+
+      final bus = MessageBusService.withDio(
+        initialDio,
+        ownsDio: true,
+        dioFactory: ({baseUrl, sharedSessionKey}) {
+          final adapter = _CloseTrackingAdapter();
+          createdAdapters.add(adapter);
+          return Dio()..httpClientAdapter = adapter;
+        },
+      );
+
+      bus.configure(baseUrl: 'https://mb.test');
+      expect(initialAdapter.closeCalls, 1);
+      expect(initialAdapter.lastForce, isFalse);
+      expect(createdAdapters, hasLength(1));
+      expect(createdAdapters.single.closeCalls, 0);
+
+      bus.dispose();
+      expect(createdAdapters.single.closeCalls, 1);
+      expect(createdAdapters.single.lastForce, isTrue);
+    });
+  });
+}
+
+class _CloseTrackingAdapter implements HttpClientAdapter {
+  int closeCalls = 0;
+  bool? lastForce;
+
+  @override
+  Future<ResponseBody> fetch(
+    RequestOptions options,
+    Stream<Uint8List>? requestStream,
+    Future<void>? cancelFuture,
+  ) async {
+    return ResponseBody.fromString('[]', 200);
+  }
+
+  @override
+  void close({bool force = false}) {
+    closeCalls++;
+    lastForce = force;
+  }
 }
 
 class _ChunkedTestAdapter implements HttpClientAdapter {

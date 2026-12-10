@@ -181,6 +181,17 @@ impl Core {
         current == *requested
     }
 
+    /// 通知监听停止（非阻塞）。
+    pub fn signal_stop_listener(&self) {
+        self.listener.stop();
+    }
+
+    /// 等待本地监听 socket 已 `drop(listener)` 释放，供同端口重绑安全等待。
+    pub async fn wait_listener_released(&self) {
+        let mut rx = self.listener.subscribe_socket_released();
+        let _ = rx.wait_for(|released| *released).await;
+    }
+
     /// 停止本地监听并等端口释放。客户端不受影响：在途请求照常走完，
     /// 重启期间新请求也仍由旧实例承接，直到新实例就位。
     pub async fn stop_listener(&self) {
@@ -188,7 +199,18 @@ impl Core {
         let task = self.serve_task.lock().take();
         if let Some(task) = task {
             let _ = task.await;
+        } else {
+            self.wait_listener_released().await;
         }
+    }
+
+    /// 同步完成连接池、H3 槽、活跃隧道、全部存活/LRU DoH 解析器传输状态与 PAC 缓存的逻辑失效；
+    /// 已摘下的旧连接与旧 QUIC endpoint 在后台异步关闭，不阻塞控制 FFI 线程。
+    pub fn reset_connections_sync(&self, clear_route_history: bool) {
+        self.client.reset_connections_sync(clear_route_history);
+        self.listener.close_all_connections();
+        DnsResolver::reset_shared_connections_sync(clear_route_history, self.dns.as_ref());
+        system_proxy::clear_pac_cache();
     }
 
     pub async fn reset_connections(&self) {
@@ -200,10 +222,8 @@ impl Core {
             .reset_connections_with_options(clear_route_history)
             .await;
         self.listener.close_all_connections();
-        if let Some(dns) = &self.dns {
-            dns.reset_connections_with_options(clear_route_history)
-                .await;
-        }
+        DnsResolver::reset_shared_connections_with_options(clear_route_history, self.dns.as_ref())
+            .await;
         system_proxy::clear_pac_cache();
     }
 
@@ -217,7 +237,7 @@ impl Core {
     /// 诊断宿主读取当前实例的校准结果；正式构建不暴露原始采样。
     #[cfg(debug_assertions)]
     pub fn diagnostic_h3_profile(&self) -> serde_json::Value {
-        let Some(reference) = self.templates.captured_snapshot() else {
+        let Some(reference) = self.templates.prepared_captured_snapshot() else {
             return serde_json::Value::Null;
         };
         let Some((_, profile)) = self.templates.h3.snapshot(reference.user_agent.as_deref()) else {
@@ -235,7 +255,7 @@ impl Core {
 
     /// 宿主用于判断「dio 现在能不能按浏览器指纹出站」以及是否需要重新采样。
     pub fn status_json(&self) -> String {
-        let template = self.templates.snapshot();
+        let template = self.templates.prepared_snapshot();
         serde_json::json!({
             "running": true,
             "established_connections": self.client.established_connections(),
@@ -251,7 +271,7 @@ impl Core {
             "template_source": template.as_ref().map(|template| template.source.name()),
             "template_mode": if self.config.fingerprint_preset.is_some() { "preset" } else { "auto" },
             "template_preset": template.as_ref().and_then(|template| template.source.id()),
-            "user_agent": template.and_then(|template| template.user_agent),
+            "user_agent": template.as_ref().and_then(|template| template.user_agent.clone()),
             "webview_mitm": self.config.webview_mitm,
             "allow_uncalibrated_http3": self.config.allow_uncalibrated_http3,
             "doh": self.config.enable_doh,

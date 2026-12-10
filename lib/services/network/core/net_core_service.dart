@@ -1,20 +1,544 @@
 import 'dart:async';
 import 'dart:convert';
+import 'dart:ffi';
 import 'dart:io';
+import 'dart:isolate';
 import 'dart:math';
 
-import '../../storage/secret_store.dart';
-import '../../storage/system_secret_store.dart';
-
+import 'package:ffi/ffi.dart';
 import 'package:flutter/foundation.dart';
 import 'package:jni/jni.dart';
 
+import '../../native/fluxdo_core_library.dart';
 import '../../network_logger.dart';
+import '../../storage/secret_store.dart';
+import '../../storage/system_secret_store.dart';
 import '../doh/ech_dns_policy.dart';
 import '../proxy/proxy_settings_service.dart';
 import 'net_core_bindings.dart';
 import 'net_core_diagnostics.dart';
 import 'network_health_monitor.dart';
+
+/// 后台控制 Isolate 启动/确保启动命令的结果快照。
+typedef NetCoreStartResult = ({int port, String? statusJson});
+
+/// 条件关停命令的执行结果。
+enum NetCoreShutdownResult {
+  /// 原生确认在匹配宿主代际下完成了关停。
+  stopped,
+
+  /// 宿主代际已推进（已被 detach 替换），原生未触碰新宿主的核心。
+  staleGeneration,
+}
+
+/// 网络核心耗时同步控制 FFI 的异步执行器抽象。
+///
+/// 生产实现通过后台常驻控制 Isolate 调用现有同步 C ABI，
+/// 绝不在后台 Isolate 注册日志或事件回调；测试可注入替身或自定义 worker 入口
+/// 验证串行保序、宿主代际防复活、错误真实传播与主线程非阻塞行为。
+abstract class NetCoreControlExecutor {
+  Future<int> readHostGeneration();
+
+  Future<NetCoreStartResult> start(
+    String configJson, {
+    required bool forceRestart,
+  });
+
+  Future<NetCoreShutdownResult> shutdown({int? expectedHostGeneration});
+
+  Future<String?> statusJson();
+
+  Future<String?> generateCa();
+
+  Future<String?> dnsCacheJson();
+
+  Future<void> dispose();
+}
+
+/// 后台常驻控制 Isolate 执行器：顺序执行耗时同步 FFI，不阻塞主 isolate。
+@visibleForTesting
+class IsolateNetCoreControlExecutor implements NetCoreControlExecutor {
+  IsolateNetCoreControlExecutor({
+    void Function(SendPort)? workerEntryPoint,
+  }) : _workerEntryPoint = workerEntryPoint ?? _controlIsolateEntry;
+
+  final void Function(SendPort) _workerEntryPoint;
+  Future<_ControlWorkerHandle>? _workerFuture;
+
+  Future<_ControlWorkerHandle> _ensureWorker() {
+    final existing = _workerFuture;
+    if (existing != null) return existing;
+    late final Future<_ControlWorkerHandle> created;
+    created = () async {
+      try {
+        return await _spawnWorker();
+      } catch (_) {
+        if (identical(_workerFuture, created)) {
+          _workerFuture = null;
+        }
+        rethrow;
+      }
+    }();
+    _workerFuture = created;
+    return created;
+  }
+
+  Future<_ControlWorkerHandle> _spawnWorker() async {
+    final initPort = ReceivePort();
+    final exitPort = ReceivePort();
+    final errorPort = ReceivePort();
+    final handshake = Completer<SendPort>();
+
+    StreamSubscription<dynamic>? initSub;
+    StreamSubscription<dynamic>? exitSub;
+    StreamSubscription<dynamic>? errorSub;
+
+    void failHandshake(Object error) {
+      if (!handshake.isCompleted) {
+        handshake.completeError(error);
+      }
+    }
+
+    initSub = initPort.listen((dynamic message) {
+      if (message is SendPort && !handshake.isCompleted) {
+        handshake.complete(message);
+      } else {
+        failHandshake(StateError('网络核心控制 Isolate 握手消息无效'));
+      }
+    });
+    exitSub = exitPort.listen((_) {
+      failHandshake(StateError('网络核心控制 Isolate 在握手前意外退出'));
+    });
+    errorSub = errorPort.listen((dynamic error) {
+      failHandshake(StateError('网络核心控制 Isolate 启动异常: $error'));
+    });
+
+    try {
+      final isolate = await Isolate.spawn<SendPort>(
+        _workerEntryPoint,
+        initPort.sendPort,
+        onExit: exitPort.sendPort,
+        onError: errorPort.sendPort,
+        debugName: 'net_core_control',
+      );
+      final commandPort = await handshake.future;
+      await initSub.cancel();
+      initPort.close();
+
+      return _ControlWorkerHandle(
+        isolate: isolate,
+        commandPort: commandPort,
+        exitPort: exitPort,
+        errorPort: errorPort,
+        exitSub: exitSub,
+        errorSub: errorSub,
+        onClosed: (closedHandle) {
+          final current = _workerFuture;
+          if (current != null) {
+            unawaited(
+              current.then(
+                (resolved) {
+                  if (identical(resolved, closedHandle)) {
+                    _workerFuture = null;
+                  }
+                },
+                onError: (_) {},
+              ),
+            );
+          }
+        },
+      );
+    } catch (_) {
+      await initSub.cancel();
+      await exitSub.cancel();
+      await errorSub.cancel();
+      initPort.close();
+      exitPort.close();
+      errorPort.close();
+      rethrow;
+    }
+  }
+
+  Future<T> _send<T>(Map<String, Object?> payload) async {
+    final worker = await _ensureWorker();
+    return worker.request<T>(payload);
+  }
+
+  @override
+  Future<int> readHostGeneration() async {
+    final gen = await _send<int>({'op': 'hostGeneration'});
+    if (gen <= 0) {
+      throw StateError('读取原生宿主代际失败 (code=$gen)');
+    }
+    return gen;
+  }
+
+  @override
+  Future<NetCoreStartResult> start(
+    String configJson, {
+    required bool forceRestart,
+  }) async {
+    final result = await _send<Map<Object?, Object?>>({
+      'op': 'start',
+      'configJson': configJson,
+      'forceRestart': forceRestart,
+    });
+    return (
+      port: result['port'] as int? ?? -1,
+      statusJson: result['statusJson'] as String?,
+    );
+  }
+
+  @override
+  Future<NetCoreShutdownResult> shutdown({int? expectedHostGeneration}) async {
+    final status = await _send<String>({
+      'op': 'shutdown',
+      'expectedHostGeneration': expectedHostGeneration,
+    });
+    return switch (status) {
+      'stopped' => NetCoreShutdownResult.stopped,
+      'stale' => NetCoreShutdownResult.staleGeneration,
+      _ => throw StateError('未知的关停状态: $status'),
+    };
+  }
+
+  @override
+  Future<String?> statusJson() => _send<String?>({'op': 'statusJson'});
+
+  @override
+  Future<String?> generateCa() => _send<String?>({'op': 'generateCa'});
+
+  @override
+  Future<String?> dnsCacheJson() => _send<String?>({'op': 'dnsCacheJson'});
+
+  @override
+  Future<void> dispose() async {
+    final pending = _workerFuture;
+    _workerFuture = null;
+    if (pending == null) return;
+    try {
+      final worker = await pending;
+      await worker.dispose();
+    } catch (_) {
+      // worker 启动失败或已退出时直接忽略。
+    }
+  }
+}
+
+class _ControlWorkerHandle {
+  _ControlWorkerHandle({
+    required this.isolate,
+    required this.commandPort,
+    required this.exitPort,
+    required this.errorPort,
+    required this._exitSub,
+    required this._errorSub,
+    required this._onClosed,
+  }) {
+    _responseSub = _responsePort.listen(_handleResponse);
+    _exitSub.onData((_) => _failAllAndClose('网络核心控制 Isolate 已退出'));
+    _errorSub.onData((dynamic error) {
+      _failAllAndClose('网络核心控制 Isolate 异常: $error');
+    });
+  }
+
+  final Isolate isolate;
+  final SendPort commandPort;
+  final ReceivePort exitPort;
+  final ReceivePort errorPort;
+  final void Function(_ControlWorkerHandle) _onClosed;
+
+  final ReceivePort _responsePort = ReceivePort();
+  late final StreamSubscription<dynamic> _responseSub;
+  final StreamSubscription<dynamic> _exitSub;
+  final StreamSubscription<dynamic> _errorSub;
+  final Map<int, Completer<Object?>> _inflight = {};
+  int _nextId = 1;
+  bool _closed = false;
+
+  Future<T> request<T>(Map<String, Object?> payload) {
+    if (_closed) {
+      return Future<T>.error(StateError('网络核心控制 Isolate 已关闭'));
+    }
+    final id = _nextId++;
+    final completer = Completer<Object?>();
+    _inflight[id] = completer;
+    commandPort.send({
+      ...payload,
+      'id': id,
+      'replyPort': _responsePort.sendPort,
+    });
+    return completer.future.then((value) => value as T);
+  }
+
+  void _handleResponse(dynamic message) {
+    if (message is! Map) return;
+    final id = message['id'] as int?;
+    if (id == null) return;
+    final completer = _inflight.remove(id);
+    if (completer == null || completer.isCompleted) return;
+    if (message['ok'] == true) {
+      completer.complete(message['value']);
+    } else {
+      completer.completeError(
+        StateError(message['error']?.toString() ?? '网络核心控制命令失败'),
+      );
+    }
+  }
+
+  void _failAllAndClose(String reason) {
+    if (_closed) return;
+    _closed = true;
+    _onClosed(this);
+    final pending = _inflight.values.toList();
+    _inflight.clear();
+    for (final completer in pending) {
+      if (!completer.isCompleted) {
+        completer.completeError(StateError(reason));
+      }
+    }
+    unawaited(_cleanupPorts());
+  }
+
+  Future<void> dispose() async {
+    if (_closed) return;
+    try {
+      await request<Object?>({'op': 'dispose'}).timeout(
+        const Duration(seconds: 2),
+        onTimeout: () => null,
+      );
+    } catch (_) {
+      // 忽略退出竞态错误，随后兜底关闭端口。
+    } finally {
+      _failAllAndClose('网络核心控制 Isolate 已释放');
+    }
+  }
+
+  Future<void> _cleanupPorts() async {
+    await _responseSub.cancel();
+    await _exitSub.cancel();
+    await _errorSub.cancel();
+    _responsePort.close();
+    exitPort.close();
+    errorPort.close();
+  }
+}
+
+/// 后台控制 Isolate 专用的最小 FFI 桥接：只绑定同步控制函数，绝不触碰日志/事件回调。
+class _ControlNativeBridge {
+  _ControlNativeBridge._(DynamicLibrary lib) {
+    _init = lib.lookupFunction<
+      Int32 Function(Pointer<Utf8>),
+      int Function(Pointer<Utf8>)
+    >('fluxdo_net_init');
+    if (lib.providesSymbol('fluxdo_net_ensure_init')) {
+      _ensureInit = lib.lookupFunction<
+        Int32 Function(Pointer<Utf8>),
+        int Function(Pointer<Utf8>)
+      >('fluxdo_net_ensure_init');
+    }
+    _shutdown = lib.lookupFunction<Void Function(), void Function()>(
+      'fluxdo_net_shutdown',
+    );
+    _statusJson = lib.lookupFunction<
+      Pointer<Utf8> Function(),
+      Pointer<Utf8> Function()
+    >('fluxdo_net_status_json');
+    _generateCa = lib.lookupFunction<
+      Pointer<Utf8> Function(),
+      Pointer<Utf8> Function()
+    >('fluxdo_net_generate_ca');
+    _dnsCacheJson = lib.lookupFunction<
+      Pointer<Utf8> Function(),
+      Pointer<Utf8> Function()
+    >('fluxdo_net_dns_cache_json');
+    _freeString = lib.lookupFunction<
+      Void Function(Pointer<Utf8>),
+      void Function(Pointer<Utf8>)
+    >('fluxdo_net_free_string');
+  }
+
+  static const int _staleHostGenerationCode = -2;
+
+  /// 控制命令 JSON 携带 `bind_port: "__control_op__"` 哨兵：
+  /// - 新版原生库在反序列化 `NetConfig` 之前优先识别 `_control_op` 正常执行；
+  /// - 旧版原生库直接按 `NetConfig`（`bind_port: u16`）反序列化时因类型冲突立即返回 `-1`，
+  ///   绝不会忽略未知字段按默认配置误启核心或把正端口误当成宿主代际。
+  static const String _hostGenerationQueryJson =
+      '{"_control_op":"host_generation","bind_port":"__control_op__"}';
+
+  static String buildConditionalShutdownPayload(int expectedHostGeneration) =>
+      jsonEncode({
+        '_control_op': 'shutdown_if_generation',
+        '_host_generation': expectedHostGeneration,
+        'bind_port': '__control_op__',
+      });
+
+  late final int Function(Pointer<Utf8>) _init;
+  int Function(Pointer<Utf8>)? _ensureInit;
+  late final void Function() _shutdown;
+  late final Pointer<Utf8> Function() _statusJson;
+  late final Pointer<Utf8> Function() _generateCa;
+  late final Pointer<Utf8> Function() _dnsCacheJson;
+  late final void Function(Pointer<Utf8>) _freeString;
+
+  static _ControlNativeBridge? open() {
+    final lib = FluxdoCoreLibrary.open(
+      requiredSymbol: 'fluxdo_net_init',
+      strictMacOsHost: true,
+    );
+    if (lib == null) return null;
+    return _ControlNativeBridge._(lib);
+  }
+
+  int readHostGeneration() =>
+      _withUtf8(_hostGenerationQueryJson, _ensureInit ?? _init);
+
+  int start(String configJson) => _withUtf8(configJson, _init);
+
+  int ensureStart(String configJson) =>
+      _withUtf8(configJson, _ensureInit ?? _init);
+
+  /// 携带期望代际时，在 Rust `LIFECYCLE_LOCK` 同一临界区内原子校验代际并关停，
+  /// 彻底消除读代际与关停之间的竞态窗口。
+  String shutdown({int? expectedHostGeneration}) {
+    if (expectedHostGeneration == null) {
+      _shutdown();
+      return 'stopped';
+    }
+    final payload = buildConditionalShutdownPayload(expectedHostGeneration);
+    final code = _withUtf8(payload, _ensureInit ?? _init);
+    if (code == 0) return 'stopped';
+    if (code == _staleHostGenerationCode) return 'stale';
+    throw StateError('条件关停网络核心失败 (code=$code)');
+  }
+
+  String? statusJson() => _takeString(_statusJson());
+
+  String? generateCa() => _takeString(_generateCa());
+
+  String? dnsCacheJson() => _takeString(_dnsCacheJson());
+
+  T _withUtf8<T>(String value, T Function(Pointer<Utf8>) action) {
+    final ptr = value.toNativeUtf8();
+    try {
+      return action(ptr);
+    } finally {
+      calloc.free(ptr);
+    }
+  }
+
+  String? _takeString(Pointer<Utf8> ptr) {
+    if (ptr == nullptr) return null;
+    try {
+      return ptr.toDartString();
+    } finally {
+      _freeString(ptr);
+    }
+  }
+}
+
+void _controlIsolateEntry(SendPort initPort) {
+  final commandPort = ReceivePort();
+  initPort.send(commandPort.sendPort);
+
+  _ControlNativeBridge? bridge;
+  String? bridgeError;
+  var bridgeAttempted = false;
+
+  _ControlNativeBridge requireBridge() {
+    if (!bridgeAttempted) {
+      bridgeAttempted = true;
+      try {
+        bridge = _ControlNativeBridge.open();
+        if (bridge == null) {
+          bridgeError = '无法加载网络核心动态库';
+        }
+      } catch (error) {
+        bridge = null;
+        bridgeError = '加载网络核心动态库异常: $error';
+      }
+    }
+    final native = bridge;
+    if (native == null) {
+      throw StateError(bridgeError ?? '网络核心动态库不可用');
+    }
+    return native;
+  }
+
+  commandPort.listen((dynamic raw) {
+    if (raw is! Map) return;
+    final id = raw['id'] as int?;
+    final replyPort = raw['replyPort'] as SendPort?;
+    final op = raw['op'] as String?;
+    if (id == null || replyPort == null || op == null) return;
+
+    if (op == 'dispose') {
+      replyPort.send({'id': id, 'ok': true, 'value': null});
+      commandPort.close();
+      return;
+    }
+
+    try {
+      final native = requireBridge();
+      switch (op) {
+        case 'hostGeneration':
+          final gen = native.readHostGeneration();
+          if (gen <= 0) {
+            replyPort.send({
+              'id': id,
+              'ok': false,
+              'error': '读取原生宿主代际失败 (code=$gen)',
+            });
+            return;
+          }
+          replyPort.send({'id': id, 'ok': true, 'value': gen});
+        case 'start':
+          final configJson = raw['configJson'] as String;
+          final forceRestart = raw['forceRestart'] == true;
+          final port = forceRestart
+              ? native.start(configJson)
+              : native.ensureStart(configJson);
+          final statusJson = port >= 0 ? native.statusJson() : null;
+          replyPort.send({
+            'id': id,
+            'ok': true,
+            'value': <String, Object?>{'port': port, 'statusJson': statusJson},
+          });
+        case 'shutdown':
+          final expectedGen = raw['expectedHostGeneration'] as int?;
+          final result = native.shutdown(expectedHostGeneration: expectedGen);
+          replyPort.send({'id': id, 'ok': true, 'value': result});
+        case 'statusJson':
+          replyPort.send({
+            'id': id,
+            'ok': true,
+            'value': native.statusJson(),
+          });
+        case 'generateCa':
+          replyPort.send({
+            'id': id,
+            'ok': true,
+            'value': native.generateCa(),
+          });
+        case 'dnsCacheJson':
+          replyPort.send({
+            'id': id,
+            'ok': true,
+            'value': native.dnsCacheJson(),
+          });
+        default:
+          replyPort.send({
+            'id': id,
+            'ok': false,
+            'error': '未知控制操作: $op',
+          });
+      }
+    } catch (error) {
+      replyPort.send({'id': id, 'ok': false, 'error': '$error'});
+    }
+  });
+}
 
 /// 网络核心的生命周期与配置。
 ///
@@ -22,14 +546,54 @@ import 'network_health_monitor.dart';
 /// （DoH / 代理模式下的 MITM）与指纹采样端点。配置变化时整体重启——
 /// 配置项互相牵连（换 DoH 要换解析器、换代理要清连接池），整体重建比逐项同步可靠。
 class NetCoreService {
-  NetCoreService._();
+  NetCoreService._()
+    : _bindings = NetCoreBindings.instance,
+      _controlExecutor = IsolateNetCoreControlExecutor(),
+      _resetConnectionsHandler = null,
+      _clearDnsCacheHandler = null,
+      _isAvailableOverride = null,
+      _lastInitErrorOverride = null,
+      _readHostGenerationOverride = null,
+      _onHealthMonitorReset = null;
+
+  @visibleForTesting
+  NetCoreService.forTesting({
+    NetCoreBindings? bindings,
+    required this._controlExecutor,
+    this._resetConnectionsHandler,
+    this._clearDnsCacheHandler,
+    bool isAvailable = true,
+    String? lastInitError,
+    int? Function()? readHostGeneration,
+    this._onHealthMonitorReset,
+  }) : _bindings = bindings ?? NetCoreBindings.instance,
+       _isAvailableOverride = isAvailable,
+       _lastInitErrorOverride = lastInitError,
+       _readHostGenerationOverride = readHostGeneration;
 
   static final NetCoreService instance = NetCoreService._();
 
-  final NetCoreBindings _bindings = NetCoreBindings.instance;
+  final NetCoreBindings _bindings;
+  final NetCoreControlExecutor _controlExecutor;
+  final Future<void> Function({required bool clearRouteHistory})?
+  _resetConnectionsHandler;
+  final Future<void> Function()? _clearDnsCacheHandler;
+  final bool? _isAvailableOverride;
+  final String? _lastInitErrorOverride;
+  final int? Function()? _readHostGenerationOverride;
+  final void Function(String reason)? _onHealthMonitorReset;
 
   /// 串行化 start/stop，避免并发配置变更互相覆盖。
   Future<void> _pending = Future<void>.value();
+
+  /// 宿主控制代际：detach 时递增，阻止已排队的旧 start/stop 在 detach 后复活或误关新核心。
+  int _controlGeneration = 0;
+
+  /// 本宿主周期从原生轻量控制接口绑定的 `HOST_GENERATION`（零 `status_json` 主线程开销）。
+  int? _boundHostGeneration;
+
+  /// 后台 CA 生成单飞，避免多处同时触发重复耗时生成。
+  Future<({String certPem, String keyPem})?>? _inFlightGenerateCa;
 
   NetCoreStatus _status = const NetCoreStatus.stopped();
   String? _lastError;
@@ -50,9 +614,10 @@ class NetCoreService {
   bool get isRunning => _status.running;
 
   /// 核心是否可用；不可用时 dio 回退到 Dart IO 应急路径。
-  bool get isAvailable => _bindings.isAvailable;
+  bool get isAvailable => _isAvailableOverride ?? _bindings.isAvailable;
 
-  String? get lastError => _lastError ?? _bindings.lastInitError;
+  String? get lastError =>
+      _lastError ?? _lastInitErrorOverride ?? _bindings.lastInitError;
 
   /// 本地监听端口（WebView 代理与采样探针用）。
   int? get port => _status.port;
@@ -60,18 +625,104 @@ class NetCoreService {
   /// 最近一次启动使用的配置快照（只读，用于诊断信息展示）。
   NetCoreConfig? get lastConfig => _lastConfig;
 
+  /// 当前 Dart 控制面代际（主要用于测试与宿主切换排空校验）。
+  @visibleForTesting
+  int get controlGeneration => _controlGeneration;
+
+  /// 经后台控制 Isolate 轻量读取当前原生宿主代际（不触发完整 `status_json` 诊断）。
+  Future<int> readHostGeneration() => _controlExecutor.readHostGeneration();
+
+  int? _peekPinnedHostGeneration() {
+    final override = _readHostGenerationOverride;
+    if (override != null) return override();
+    return _boundHostGeneration;
+  }
+
+  Future<int> _resolveExpectedHostGeneration(
+    int capturedControlGen,
+    int? pinnedHostGen,
+  ) async {
+    if (pinnedHostGen != null) {
+      if (pinnedHostGen <= 0) {
+        throw StateError('宿主代际无效 (gen=$pinnedHostGen)');
+      }
+      return pinnedHostGen;
+    }
+    if (capturedControlGen == _controlGeneration &&
+        _boundHostGeneration != null) {
+      return _boundHostGeneration!;
+    }
+    final gen = await _controlExecutor.readHostGeneration();
+    if (gen <= 0) {
+      throw StateError('读取宿主代际失败 (gen=$gen)');
+    }
+    if (capturedControlGen == _controlGeneration) {
+      _boundHostGeneration ??= gen;
+    }
+    return gen;
+  }
+
+  bool _isStaleGeneration(int capturedControlGen, int? capturedHostGen) {
+    if (capturedControlGen != _controlGeneration) return true;
+    final override = _readHostGenerationOverride;
+    if (override != null && capturedHostGen != null) {
+      final currentHostGen = override();
+      if (currentHostGen != null && currentHostGen != capturedHostGen) {
+        return true;
+      }
+    }
+    return false;
+  }
+
+  void _resetHealthMonitor(String reason) {
+    final hook = _onHealthMonitorReset;
+    if (hook != null) {
+      hook(reason);
+      return;
+    }
+    NetworkHealthMonitor.instance.reset(reason: reason);
+  }
+
+  /// 推进控制代际并排空/释放后台控制 Isolate。
+  ///
+  /// 在宿主 detach/热重启前调用：所有已排队未开始或正在等待返回的旧 `start`/`stop`
+  /// 都会因代际过期被丢弃，不会在 detach 后复活旧核心或污染新宿主状态。
+  Future<void> detachControlHost() async {
+    _controlGeneration++;
+    _boundHostGeneration = null;
+    _configSignature = null;
+    _publish(const NetCoreStatus.stopped());
+    await _pending;
+    await _controlExecutor.dispose();
+  }
+
   /// 按配置启动核心；显式重启不受相同配置去重影响。
   Future<bool> start(NetCoreConfig config, {bool forceRestart = false}) {
+    final capturedControlGen = _controlGeneration;
+    final pinnedHostGen = _peekPinnedHostGeneration();
     final result = _serialize(() async {
-      if (!_bindings.isAvailable) {
-        _lastError = _bindings.lastInitError ?? '网络核心不可用';
+      if (_isStaleGeneration(capturedControlGen, pinnedHostGen)) {
+        return false;
+      }
+      if (!isAvailable) {
+        _lastError = lastError ?? '网络核心不可用';
         NetworkLogger.log('[NetCore] $_lastError，改走应急路径', level: 'error');
         _publish(const NetCoreStatus.stopped());
+        return false;
+      }
+      final expectedHostGen = await _resolveExpectedHostGeneration(
+        capturedControlGen,
+        pinnedHostGen,
+      );
+      if (_isStaleGeneration(capturedControlGen, expectedHostGen)) {
         return false;
       }
       _lastConfig = config;
       // 签名按探测后的配置算：安卓系统代理变了也要重启，否则 dio 与 WebView 出口不一致
       final resolved = await config.withDetectedSystemProxy();
+      if (_isStaleGeneration(capturedControlGen, expectedHostGen)) {
+        return false;
+      }
       final signature = jsonEncode(resolved.toJson());
       if (!forceRestart && _status.running && signature == _configSignature) {
         return true;
@@ -103,13 +754,33 @@ class NetCoreService {
           NetworkLogger.log('[NetCore] TLS 票据使用内存缓存（$reason）', level: 'info');
         }
       }
+      if (_isStaleGeneration(capturedControlGen, expectedHostGen)) {
+        return false;
+      }
+      // 原生 init_core 在 LIFECYCLE_LOCK 内外双检该代际，防止旧 start 在 detach 后复活核心。
+      nativeConfig['_host_generation'] = expectedHostGen;
       final configJson = jsonEncode(nativeConfig);
       final restarting = _status.running;
       final started = DateTime.now();
-      NetworkHealthMonitor.instance.reset(reason: 'core_start');
-      final port = forceRestart
-          ? _bindings.start(configJson)
-          : _bindings.ensureStart(configJson);
+      _resetHealthMonitor('core_start');
+      final NetCoreStartResult startResult;
+      try {
+        startResult = await _controlExecutor.start(
+          configJson,
+          forceRestart: forceRestart,
+        );
+      } catch (error) {
+        if (_isStaleGeneration(capturedControlGen, expectedHostGen)) {
+          return false;
+        }
+        _lastError = '网络核心启动异常: $error';
+        NetworkLogger.log('[NetCore] $_lastError', level: 'error');
+        rethrow;
+      }
+      if (_isStaleGeneration(capturedControlGen, expectedHostGen)) {
+        return false;
+      }
+      final port = startResult.port;
       if (port < 0) {
         // 具体原因由核心日志给出（同在网络日志里）
         _lastError = '网络核心启动失败';
@@ -123,7 +794,28 @@ class NetCoreService {
       }
       _lastError = null;
       _configSignature = signature;
-      _refreshStatus();
+      if (startResult.statusJson != null) {
+        _publishStatusJson(startResult.statusJson);
+      } else {
+        // 不再在主 isolate 同步回退 _bindings.statusJson()：统一走后台控制 worker 异步读取。
+        String? asyncStatus;
+        try {
+          asyncStatus = await _controlExecutor.statusJson();
+        } catch (error) {
+          NetworkLogger.log(
+            '[NetCore] 启动后异步读取状态失败: $error',
+            level: 'warning',
+          );
+        }
+        if (_isStaleGeneration(capturedControlGen, expectedHostGen)) {
+          return false;
+        }
+        if (asyncStatus != null) {
+          _publishStatusJson(asyncStatus);
+        } else {
+          _publish(NetCoreStatus(running: true, port: port));
+        }
+      }
       NetworkLogger.log(
         '[NetCore] ${restarting ? (forceRestart ? '已手动重启' : '已按新配置重启') : '已启动'}，'
         '端口 $port，耗时 ${DateTime.now().difference(started).inMilliseconds}ms'
@@ -131,9 +823,11 @@ class NetCoreService {
       );
       return true;
     });
-    result.whenComplete(() {
-      if (!_firstStart.isCompleted) _firstStart.complete();
-    });
+    unawaited(
+      result.then<void>((_) {}, onError: (Object _, StackTrace _) {}).whenComplete(() {
+        if (!_firstStart.isCompleted) _firstStart.complete();
+      }),
+    );
     return result;
   }
 
@@ -155,10 +849,35 @@ class NetCoreService {
   }
 
   Future<void> stop() {
+    final capturedControlGen = _controlGeneration;
+    final pinnedHostGen = _peekPinnedHostGeneration();
     return _serialize(() async {
+      if (_isStaleGeneration(capturedControlGen, pinnedHostGen)) {
+        return;
+      }
       if (!_status.running) return;
-      NetworkHealthMonitor.instance.reset(reason: 'core_stop');
-      _bindings.shutdown();
+      final expectedHostGen = await _resolveExpectedHostGeneration(
+        capturedControlGen,
+        pinnedHostGen,
+      );
+      if (_isStaleGeneration(capturedControlGen, expectedHostGen)) {
+        return;
+      }
+      _resetHealthMonitor('core_stop');
+      final shutdownResult = await _controlExecutor.shutdown(
+        expectedHostGeneration: expectedHostGen,
+      );
+      if (_isStaleGeneration(capturedControlGen, expectedHostGen)) {
+        return;
+      }
+      if (shutdownResult == NetCoreShutdownResult.staleGeneration) {
+        // 原生已确认旧宿主代际过期、未关停新宿主核心，绝不将当前状态误报为 stopped。
+        NetworkLogger.log(
+          '[NetCore] 跳过过期代际($expectedHostGen)的停止请求，不干扰当前核心',
+          level: 'info',
+        );
+        return;
+      }
       _configSignature = null;
       _publish(const NetCoreStatus.stopped());
       NetworkLogger.log('[NetCore] 已停止');
@@ -166,27 +885,67 @@ class NetCoreService {
   }
 
   /// 重新读取核心状态（模板是否就绪等）。探针采样后调用。
-  void refreshStatus() => _refreshStatus();
+  /// 统一在后台控制 Isolate 异步读取，绝不阻塞主 isolate。
+  void refreshStatus() {
+    unawaited(refreshStatusAsync());
+  }
 
-  /// 导出时直接读取原生核心；失败不发布 stopped，也不把缓存伪装成实时状态。
+  /// 在后台控制 Isolate 异步刷新核心状态快照，供监听者显式等待刷新完成。
+  Future<void> refreshStatusAsync() async {
+    if (!isAvailable) return;
+    final capturedControlGen = _controlGeneration;
+    try {
+      final json = await _controlExecutor.statusJson();
+      if (capturedControlGen != _controlGeneration) return;
+      _publishStatusJson(json);
+    } catch (error) {
+      NetworkLogger.log('[NetCore] 异步刷新状态失败: $error', level: 'warning');
+    }
+  }
+
+  /// 导出时直接读取原生核心（保留同步接口供历史测试兼容；生产链路统一使用 [readDiagnosticsAsync]）。
   NetCoreDiagnosticSnapshot readDiagnostics() =>
       NetCoreDiagnosticSnapshot.capture(_bindings.statusJson);
+
+  /// 经后台控制 Isolate 异步读取诊断快照；失败保留未知，不发布 stopped，也不阻塞主 isolate。
+  Future<NetCoreDiagnosticSnapshot> readDiagnosticsAsync() =>
+      NetCoreDiagnosticSnapshot.captureAsync(() {
+        if (!isAvailable) return Future<String?>.value();
+        return _controlExecutor.statusJson();
+      });
 
   /// 丢弃所有池化连接。网络切换后调用：旧连接绑在旧网络的源地址上，
   /// 不主动丢弃会一直等到 NAT 超时才失败。
   ///
   /// [clearRouteHistory] 为 true 时一并失效系统 DNS 路由偏好与失败降权记录
   /// （用于切网、断网重连与用户手动重置）；同一网络前后台恢复保持 false 以沿用已验证地址。
-  void resetConnections({
+  /// Core 停止期间若 [clearRouteHistory] 为 true，只要原生库可用仍透传清理共享注册表
+  /// LRU 中缓存的 DoH 解析器传输连接与路由记忆（按 TTL 保留有效 DNS 答案）。
+  ///
+  /// 生产路径在返回前即经原生同步逻辑失效完成旧池/旧代际剥离；返回 [Future] 便于
+  /// 切网 ping、强制刷新 DNS 等调用方显式等待完成点。
+  Future<void> resetConnections({
     String reason = '',
     bool clearRouteHistory = false,
   }) {
-    if (!_status.running) return;
-    NetworkHealthMonitor.instance.reset(reason: reason);
+    if (!_status.running && !clearRouteHistory) return Future<void>.value();
+    final handler = _resetConnectionsHandler;
+    if (!_status.running && handler == null && !isAvailable) {
+      return Future<void>.value();
+    }
+    _resetHealthMonitor(reason);
+    if (handler != null) {
+      return handler(clearRouteHistory: clearRouteHistory).whenComplete(() {
+        NetworkLogger.log(
+          '[NetCore] 已清空连接池${clearRouteHistory ? '与路由记忆' : ''}${reason.isEmpty ? '' : '（$reason）'}',
+        );
+      });
+    }
     _bindings.resetConnections(clearRouteHistory: clearRouteHistory);
     NetworkLogger.log(
       '[NetCore] 已清空连接池${clearRouteHistory ? '与路由记忆' : ''}${reason.isEmpty ? '' : '（$reason）'}',
     );
+    return Future<void>.value();
   }
 
   /// 仅驱逐指定站点的池化连接，不关闭 QUIC 端点、不中断在途请求。
@@ -207,34 +966,72 @@ class NetCoreService {
     );
   }
 
-  /// 生成一份新的 CA（per-device 证书用）。
+  /// 同步生成一份新的 CA（保留供既有同步调用点兼容）。
   ({String certPem, String keyPem})? generateCa() {
-    if (!_bindings.isAvailable) return null;
-    final json = _bindings.generateCa();
+    if (!isAvailable) return null;
+    return _decodeCaJson(_bindings.generateCa());
+  }
+
+  /// 在后台控制 Isolate 生成一份新的 CA（带并发单飞，不阻塞主 isolate）。
+  Future<({String certPem, String keyPem})?> generateCaAsync() {
+    if (!isAvailable) return Future<({String certPem, String keyPem})?>.value();
+    final inflight = _inFlightGenerateCa;
+    if (inflight != null) return inflight;
+    final future = () async {
+      try {
+        final json = await _controlExecutor.generateCa();
+        return _decodeCaJson(json);
+      } catch (error) {
+        NetworkLogger.log('[NetCore] 后台生成 CA 异常: $error', level: 'error');
+        return null;
+      }
+    }();
+    _inFlightGenerateCa = future;
+    future.whenComplete(() {
+      if (identical(_inFlightGenerateCa, future)) {
+        _inFlightGenerateCa = null;
+      }
+    });
+    return future;
+  }
+
+  ({String certPem, String keyPem})? _decodeCaJson(String? json) {
     if (json == null) return null;
-    final decoded = jsonDecode(json) as Map<String, dynamic>;
-    if (decoded['ok'] != true) {
-      NetworkLogger.log(
-        '[NetCore] 生成 CA 失败: ${decoded['error']}',
-        level: 'error',
+    try {
+      final decoded = jsonDecode(json) as Map<String, dynamic>;
+      if (decoded['ok'] != true) {
+        NetworkLogger.log(
+          '[NetCore] 生成 CA 失败: ${decoded['error']}',
+          level: 'error',
+        );
+        return null;
+      }
+      return (
+        certPem: decoded['cert'] as String,
+        keyPem: decoded['key'] as String,
       );
+    } catch (error) {
+      NetworkLogger.log('[NetCore] 解析 CA 生成结果失败: $error', level: 'error');
       return null;
     }
-    return (
-      certPem: decoded['cert'] as String,
-      keyPem: decoded['key'] as String,
-    );
   }
 
   /// 设置公共 ECH 入口策略。
   bool configureEchDnsPolicy(EchDnsPolicy policy) {
-    if (!_bindings.isAvailable) return false;
+    if (!isAvailable) return false;
     return _bindings.setEchDnsPolicy(jsonEncode(policy.toJson())) == 0;
   }
 
+  /// 在后台控制 Isolate 读取 DNS 缓存概览与明细，不阻塞主 isolate。
   Future<NetCoreDnsCache> dnsCache() async {
-    if (!_bindings.isAvailable) return const NetCoreDnsCache.empty();
-    final json = _bindings.dnsCacheJson();
+    if (!isAvailable) return const NetCoreDnsCache.empty();
+    final String? json;
+    try {
+      json = await _controlExecutor.dnsCacheJson();
+    } catch (e) {
+      NetworkLogger.log('[NetCore] 读取 DNS 缓存失败: $e', level: 'warning');
+      return const NetCoreDnsCache.empty();
+    }
     if (json == null) return const NetCoreDnsCache.empty();
     try {
       return NetCoreDnsCache.fromJson(jsonDecode(json) as Map<String, dynamic>);
@@ -244,13 +1041,29 @@ class NetCoreService {
     }
   }
 
-  void clearDnsCache() {
-    if (_bindings.isAvailable) _bindings.clearDnsCache();
+  /// 清空共享 DNS 缓存。生产路径在返回前同步推进清理代数并清理存活解析器。
+  Future<void> clearDnsCache() {
+    if (!isAvailable) return Future<void>.value();
+    final handler = _clearDnsCacheHandler;
+    if (handler != null) {
+      return handler();
+    }
+    _bindings.clearDnsCache();
+    return Future<void>.value();
   }
 
-  void _refreshStatus() {
-    if (!_bindings.isAvailable) return;
-    final json = _bindings.statusJson();
+  /// 控制命令 JSON 载荷（供测试核对对旧原生库的无副作用哨兵兼容）。
+  @visibleForTesting
+  static String get hostGenerationControlPayload =>
+      _ControlNativeBridge._hostGenerationQueryJson;
+
+  @visibleForTesting
+  static String conditionalShutdownControlPayload(int expectedHostGeneration) =>
+      _ControlNativeBridge.buildConditionalShutdownPayload(
+        expectedHostGeneration,
+      );
+
+  void _publishStatusJson(String? json) {
     if (json == null) {
       _publish(const NetCoreStatus.stopped());
       return;
@@ -496,6 +1309,7 @@ class NetCoreStatus {
   final String? templateSource;
   final String? templatePreset;
   final String templateMode;
+
   /// 核心生成的脱敏能力摘要，不含原始握手、Cookie、票据或私钥。
   final Map<String, dynamic> templateDiagnostics;
 

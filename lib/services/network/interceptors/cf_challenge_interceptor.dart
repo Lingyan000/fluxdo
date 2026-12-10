@@ -357,8 +357,8 @@ class CfChallengeInterceptor extends Interceptor {
       );
       // 403 说明 cf_clearance 已失效，停止自动续期（避免与手动验证冲突）。
       // 这里不需要 await——真正要建验证 WebView 前，showManualVerify 内部
-      // 会自己再 await 一次 stop()，确保销毁完成。
-      unawaited(CfClearanceRefreshService().stop());
+      // 会自己再 await 一次 stop()，确保销毁完成；后台入口需吞掉并记录销毁异常避免逃逸到 Zone。
+      CfClearanceRefreshService().stopInBackground(reason: 'cf_challenge');
 
       final requestUrl = err.requestOptions.uri.toString();
       final requestMethod = err.requestOptions.method.toUpperCase();

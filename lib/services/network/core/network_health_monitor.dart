@@ -91,6 +91,7 @@ class NetworkHealthMonitor extends ChangeNotifier {
     int? connectionId,
     bool? reused,
   }) {
+    if (observation._settled) return;
     observation
       ..statusCode = statusCode
       ..protocol = protocol
@@ -110,17 +111,27 @@ class NetworkHealthMonitor extends ChangeNotifier {
 
   /// 仅累计核心交付的解压后字节，不逐块通知界面或记录日志。
   void received(CoreRequestObservation observation, int byteCount) {
-    if (byteCount <= 0) return;
+    if (byteCount <= 0 || observation._settled) return;
     observation
       ..receivedBytes += byteCount
       ..receivedChunks += 1
       ..lastDataAtMs = observation.elapsed.elapsedMilliseconds;
   }
 
+  /// 统一终态守卫：每个 [observation] 仅接受第一个终态（`completed`/`failed`/`discard` 互斥幂等）。
+  bool _settle(CoreRequestObservation observation) {
+    if (observation._settled) return false;
+    observation._settled = true;
+    final removed = _inFlight.remove(observation.sequence);
+    if (removed != null) {
+      _totalReceivedBytes += removed.receivedBytes;
+    }
+    return true;
+  }
+
   /// 读完响应体才结束故障记录，避免慢响应体在每次拿到头时被误报恢复。
   void completed(CoreRequestObservation observation) {
-    _inFlight.remove(observation.sequence);
-    _totalReceivedBytes += observation.receivedBytes;
+    if (!_settle(observation)) return;
     _recordRequest(observation, failed: false);
     final state = _state(observation);
     if (state == null ||
@@ -140,14 +151,21 @@ class NetworkHealthMonitor extends ChangeNotifier {
     if (changed) notifyListeners();
   }
 
+  /// 从在途表中移除已取消、被消费方放弃或静默超时的请求，不计入连通性故障或恢复。
+  ///
+  /// 幂等：每个观测仅接受第一个终态，若已由 [completed]、[failed] 或前一次 [discard] 结算则忽略。
+  void discard(CoreRequestObservation observation) {
+    if (!_settle(observation)) return;
+    recentRequestsVersion.value++;
+  }
+
   void failed(
     CoreRequestObservation observation, {
     required String kind,
     String? coreErrorKind,
     String? error,
   }) {
-    _inFlight.remove(observation.sequence);
-    _totalReceivedBytes += observation.receivedBytes;
+    if (!_settle(observation)) return;
     if (kind == 'cancelled') {
       recentRequestsVersion.value++;
       return;
@@ -342,6 +360,7 @@ class CoreRequestObservation {
   bool? reused;
   String? protocol, coreErrorKind, error;
   NetCoreTransportError? transportError;
+  bool _settled = false;
 }
 
 @immutable

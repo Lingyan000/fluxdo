@@ -993,16 +993,13 @@ impl EgressConnector {
     /// 候选上游，按优先级排列。
     async fn egress_targets(&self, host: &str, port: u16) -> Result<Vec<EgressTarget>> {
         if let Some(ips) = &self.pinned {
-            let proxy = self
-                .upstream_proxy
-                .clone()
-                .or_else(
-                    || match system_proxy::choose(self.system_proxy.as_ref(), host, port) {
-                        ProxyChoice::Proxy(proxy) => Some(proxy),
-                        _ => None,
-                    },
-                )
-                .map(Arc::new);
+            let proxy = match self.upstream_proxy.clone() {
+                Some(proxy) => Some(Arc::new(proxy)),
+                None => match system_proxy::choose_async(self.system_proxy.as_ref(), host, port).await {
+                    ProxyChoice::Proxy(proxy) => Some(Arc::new(proxy)),
+                    ProxyChoice::Direct => None,
+                },
+            };
             if self.proxy_resolves_host
                 && let Some(proxy) = &proxy
             {
@@ -1032,7 +1029,7 @@ impl EgressConnector {
         }
         // 系统代理：WebView 跟随它，dio 也必须跟随，否则两者出口 IP 不同
         if let ProxyChoice::Proxy(proxy) =
-            system_proxy::choose(self.system_proxy.as_ref(), host, port)
+            system_proxy::choose_async(self.system_proxy.as_ref(), host, port).await
         {
             return Ok(vec![EgressTarget::Proxy(Arc::new(proxy))]);
         }

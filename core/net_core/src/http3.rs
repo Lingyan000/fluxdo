@@ -28,54 +28,96 @@ struct Alternative {
     probing: bool,
 }
 
+/// 单把短锁保护的全部 H3 生命周期状态：generation、取消令牌、普通 endpoint 槽与 profile endpoint 列表。
+/// 所有代际推进与对象摘除在同一临界区内原子完成，彻底杜绝并发 reset 代际倒退或误关新代际 endpoint。
+struct H3LifecycleState {
+    generation: u64,
+    cancel: tokio_util::sync::CancellationToken,
+    v4: Option<Endpoint>,
+    v6: Option<Endpoint>,
+    profile_endpoints: Vec<std::sync::Weak<Endpoint>>,
+}
+
+impl Default for H3LifecycleState {
+    fn default() -> Self {
+        Self {
+            generation: 0,
+            cancel: tokio_util::sync::CancellationToken::new(),
+            v4: None,
+            v6: None,
+            profile_endpoints: Vec::new(),
+        }
+    }
+}
+
+pub(super) struct DetachedH3Endpoints {
+    endpoints: Vec<Endpoint>,
+    profile_endpoints: Vec<Arc<Endpoint>>,
+}
+
+impl DetachedH3Endpoints {
+    pub(super) fn is_empty(&self) -> bool {
+        self.endpoints.is_empty() && self.profile_endpoints.is_empty()
+    }
+
+    pub(super) fn close_all(self) {
+        for endpoint in self.profile_endpoints {
+            endpoint.close(0u32, b"network reset");
+        }
+        for endpoint in self.endpoints {
+            endpoint.close(0u32, b"network reset");
+        }
+    }
+}
+
+#[cfg(test)]
+type BindHook = Arc<dyn Fn() -> Pin<Box<dyn Future<Output = ()> + Send>> + Send + Sync>;
+
 pub(super) struct Http3Upgrade {
     alternatives: parking_lot::Mutex<HashMap<String, Alternative>>,
-    endpoints: tokio::sync::Mutex<(Option<Endpoint>, Option<Endpoint>)>,
+    lifecycle: parking_lot::Mutex<H3LifecycleState>,
     probes: Arc<Semaphore>,
-    profile_endpoints: parking_lot::Mutex<Vec<std::sync::Weak<Endpoint>>>,
     sessions: parking_lot::Mutex<Option<rama::extensions::Extensions>>,
+    /// 供无锁只读查询的代际镜像；唯一写入点为持 `lifecycle` 锁的 `detach_for_reset`。
     generation: AtomicU64,
     pub(super) established: AtomicU64,
-    cancel: parking_lot::Mutex<tokio_util::sync::CancellationToken>,
     next_alternative: AtomicU64,
     cache: Option<(Arc<cache::Store>, String)>,
     #[cfg(test)]
     test_tls: parking_lot::Mutex<Option<TlsClientConfig>>,
+    #[cfg(test)]
+    test_bind_hook: parking_lot::Mutex<Option<BindHook>>,
 }
 impl Default for Http3Upgrade {
     fn default() -> Self {
         Self {
             alternatives: Default::default(),
-            endpoints: Default::default(),
+            lifecycle: parking_lot::Mutex::new(H3LifecycleState::default()),
             probes: Arc::new(Semaphore::new(2)),
-            profile_endpoints: Default::default(),
             sessions: parking_lot::Mutex::new(BoringTlsProvider.session_defaults()),
             generation: AtomicU64::new(0),
             established: AtomicU64::new(0),
-            cancel: parking_lot::Mutex::new(tokio_util::sync::CancellationToken::new()),
             next_alternative: AtomicU64::new(1),
             cache: None,
             #[cfg(test)]
             test_tls: Default::default(),
+            #[cfg(test)]
+            test_bind_hook: Default::default(),
         }
     }
 }
 impl Drop for Http3Upgrade {
     fn drop(&mut self) {
-        self.cancel.get_mut().cancel();
-        for endpoint in self
+        let state = self.lifecycle.get_mut();
+        state.cancel.cancel();
+        for endpoint in state
             .profile_endpoints
-            .get_mut()
             .drain(..)
             .filter_map(|weak| weak.upgrade())
         {
             endpoint.close(0u32, b"client dropped");
         }
-        let endpoints = self.endpoints.get_mut();
-        for endpoint in [endpoints.0.take(), endpoints.1.take()]
-            .into_iter()
-            .flatten()
-        {
+        for endpoint in [state.v4.take(), state.v6.take()].into_iter().flatten() {
             endpoint.close(0u32, b"client dropped");
         }
     }
@@ -103,38 +145,47 @@ impl Http3Upgrade {
         state
     }
 
-    pub(super) async fn reset(&self) {
-        {
-            let mut token = self.cancel.lock();
-            self.generation.fetch_add(1, Ordering::Relaxed);
-            token.cancel();
-            *token = tokio_util::sync::CancellationToken::new();
+    /// 在同一把短锁临界区内原子推进代际、交换取消令牌、清空票据并摘下全部旧 QUIC endpoint；
+    /// 取消触发与旧 endpoint 关闭均在锁外执行，不阻塞控制线程，也绝不误关新代际对象。
+    pub(super) fn detach_for_reset(&self) -> DetachedH3Endpoints {
+        let (old_cancel, endpoints, profile_endpoints) = {
+            let mut state = self.lifecycle.lock();
+            state.generation = state.generation.wrapping_add(1);
+            self.generation.store(state.generation, Ordering::Release);
+            let old_cancel = std::mem::replace(
+                &mut state.cancel,
+                tokio_util::sync::CancellationToken::new(),
+            );
             *self.sessions.lock() = BoringTlsProvider.session_defaults();
-            for endpoint in self
-                .profile_endpoints
-                .lock()
-                .drain(..)
-                .filter_map(|weak| weak.upgrade())
-            {
-                endpoint.close(0u32, b"network reset");
-            }
             let now = Instant::now();
             self.alternatives.lock().retain(|_, alt| {
                 alt.probing = false;
                 alt.retry_after = now;
                 alt.persist && alt.expires > now
             });
-        }
-        let mut endpoints = self.endpoints.lock().await;
-        for endpoint in [endpoints.0.take(), endpoints.1.take()]
-            .into_iter()
-            .flatten()
-        {
-            endpoint.close(0u32, b"network reset");
+            let endpoints = [state.v4.take(), state.v6.take()]
+                .into_iter()
+                .flatten()
+                .collect();
+            let profile_endpoints = state
+                .profile_endpoints
+                .drain(..)
+                .filter_map(|weak| weak.upgrade())
+                .collect();
+            (old_cancel, endpoints, profile_endpoints)
+        };
+        old_cancel.cancel();
+        DetachedH3Endpoints {
+            endpoints,
+            profile_endpoints,
         }
     }
+
+    pub(super) async fn reset(&self) {
+        self.detach_for_reset().close_all();
+    }
     pub(super) fn generation(&self) -> u64 {
-        self.generation.load(Ordering::Relaxed)
+        self.generation.load(Ordering::Acquire)
     }
     pub(super) fn failed(&self, key: &str, generation: u64) {
         let mut alternatives = self.alternatives.lock();
@@ -239,10 +290,10 @@ impl Http3Upgrade {
 
     fn reserve(self: &Arc<Self>, key: &str) -> Option<Probe> {
         let permit = self.probes.clone().try_acquire_owned().ok()?;
-        // 与 reset 使用相同的锁顺序，防止新探针取得旧取消令牌。
-        let cancel = self.cancel.lock();
-        let token = cancel.clone();
-        let generation = self.generation.load(Ordering::Relaxed);
+        // 与 reset 使用相同的锁顺序（lifecycle -> alternatives），防止新探针取得旧取消令牌。
+        let state = self.lifecycle.lock();
+        let token = state.cancel.clone();
+        let generation = state.generation;
         let mut alternatives = self.alternatives.lock();
         let key = origin(key);
         let alt = alternatives.get_mut(key)?;
@@ -334,6 +385,7 @@ impl Http3Upgrade {
         let host = target.host.to_owned();
         let origin_port = target.port;
         let epoch = pool.epoch_for(&key);
+        let expected_identity = target.pool_identity();
         let h3_profile = target.h3_template.clone();
         let fallback_tls = h3_profile.is_none().then(|| {
             target
@@ -349,7 +401,7 @@ impl Http3Upgrade {
                     result.map_err(|_| BoxError::from("H3 probe timeout")).and_then(|r| r),
             };
             let mut alternatives = state.alternatives.lock();
-            if probe.generation != state.generation.load(Ordering::Relaxed) {
+            if probe.generation != state.generation.load(Ordering::Acquire) {
                 return;
             }
             let Some(alt) = alternatives
@@ -367,7 +419,7 @@ impl Http3Upgrade {
                         .expect("new H3 connection")
                         ._capacity = Some(capacity);
                     alt.retry_after = Instant::now();
-                    if pool.admit_h3_upgrade(&key, conn, epoch) {
+                    if pool.admit_h3_upgrade(&key, conn, epoch, &expected_identity) {
                         state.established.fetch_add(1, Ordering::Relaxed);
                         info!(
                             "HTTP/3 upgrade for {host}:{origin_port} ready in {}ms",
@@ -387,19 +439,58 @@ impl Http3Upgrade {
         });
     }
     async fn endpoint(&self, v6: bool, exec: Executor) -> Result<Endpoint, BoxError> {
-        let mut endpoints = self.endpoints.lock().await;
-        let slot = if v6 {
-            &mut endpoints.1
-        } else {
-            &mut endpoints.0
+        let expected_generation = {
+            let state = self.lifecycle.lock();
+            let slot = if v6 { &state.v6 } else { &state.v4 };
+            if let Some(endpoint) = slot.as_ref().filter(|e| !e.is_closed()) {
+                return Ok(endpoint.clone());
+            }
+            state.generation
         };
-        if let Some(endpoint) = slot.as_ref().filter(|e| !e.is_closed()) {
-            return Ok(endpoint.clone());
+        #[cfg(test)]
+        let bind_hook = self.test_bind_hook.lock().clone();
+        #[cfg(test)]
+        if let Some(hook) = bind_hook {
+            hook().await;
         }
         let bind: std::net::SocketAddr = if v6 { "[::]:0" } else { "0.0.0.0:0" }.parse()?;
         let endpoint = Endpoint::bind_client(exec, bind).await?;
-        *slot = Some(endpoint.clone());
-        Ok(endpoint)
+        let outcome = {
+            let mut state = self.lifecycle.lock();
+            if state.generation != expected_generation {
+                Err(endpoint)
+            } else {
+                let slot = if v6 { &mut state.v6 } else { &mut state.v4 };
+                if let Some(existing) = slot.as_ref().filter(|e| !e.is_closed()) {
+                    Ok((existing.clone(), Some(endpoint)))
+                } else {
+                    *slot = Some(endpoint.clone());
+                    Ok((endpoint, None))
+                }
+            }
+        };
+        match outcome {
+            Ok((active, duplicate)) => {
+                if let Some(duplicate) = duplicate {
+                    duplicate.close(0u32, b"duplicate endpoint");
+                }
+                Ok(active)
+            }
+            Err(stale) => {
+                stale.close(0u32, b"stale network reset");
+                Err(NetError::Cancelled.into())
+            }
+        }
+    }
+
+    fn register_profile_endpoint(&self, endpoint: &Arc<Endpoint>, expected_generation: u64) -> bool {
+        let mut state = self.lifecycle.lock();
+        if state.generation != expected_generation {
+            return false;
+        }
+        state.profile_endpoints.retain(|weak| weak.strong_count() > 0);
+        state.profile_endpoints.push(Arc::downgrade(endpoint));
+        true
     }
     async fn connect_profile(
         &self,
@@ -527,6 +618,7 @@ impl Http3Upgrade {
         let mut config = BoringTlsProvider
             .client_config(&tls, TlsOptions::default().with_early_data(false))?
             .with_transport_config(Arc::new(transport));
+        let expected_generation = self.generation();
         let endpoint = if let Some(profile) = profile {
             let quic = profile.connection_quic()?;
             config.apply_quic_profile(&quic)?;
@@ -553,10 +645,9 @@ impl Http3Upgrade {
             self.endpoint(address.is_ipv6(), exec.clone()).await?
         };
         let endpoint = Arc::new(endpoint);
-        if profile.is_some() {
-            let mut endpoints = self.profile_endpoints.lock();
-            endpoints.retain(|weak| weak.strong_count() > 0);
-            endpoints.push(Arc::downgrade(&endpoint));
+        if profile.is_some() && !self.register_profile_endpoint(&endpoint, expected_generation) {
+            endpoint.close(0u32, b"stale network reset");
+            return Err(NetError::Cancelled.into());
         }
         let connection = endpoint.connect_with(config, address, host)?.await?;
         let ech_status = ech_observation.load(Ordering::Acquire);
@@ -637,7 +728,7 @@ struct Probe {
 impl Probe {
     fn succeeded(&self) {
         let mut alternatives = self.state.alternatives.lock();
-        if self.generation == self.state.generation.load(Ordering::Relaxed)
+        if self.generation == self.state.generation.load(Ordering::Acquire)
             && let Some(alt) = alternatives
                 .get_mut(&self.key)
                 .filter(|a| a.id == self.alternative.id)
@@ -649,7 +740,7 @@ impl Probe {
 impl Drop for Probe {
     fn drop(&mut self) {
         let mut alternatives = self.state.alternatives.lock();
-        if self.generation == self.state.generation.load(Ordering::Relaxed)
+        if self.generation == self.state.generation.load(Ordering::Acquire)
             && let Some(alt) = alternatives
                 .get_mut(&self.key)
                 .filter(|a| a.id == self.alternative.id)
@@ -1067,6 +1158,8 @@ mod tests {
             uses_browser_fingerprint: false,
             allow_uncalibrated_http3: false,
             h3_template: None,
+            h3_revision: None,
+            h3_ua: None,
             secure: true,
         };
         state.observe(target.key, target.host, &headers);
@@ -1090,7 +1183,7 @@ mod tests {
         assert_eq!(pool.capacity.available_permits(), MAX_CONNECTIONS);
         assert!(!state.alternatives.lock()[origin(target.key)].probing);
         assert!(state.reserve(target.key).is_none());
-        let endpoint = state.endpoints.lock().await.0.clone().unwrap();
+        let endpoint = state.lifecycle.lock().v4.clone().unwrap();
         tokio::time::timeout(Duration::from_secs(4), async {
             while endpoint.open_connections() != 0 {
                 tokio::time::sleep(Duration::from_millis(10)).await;
@@ -1151,6 +1244,8 @@ mod tests {
             uses_browser_fingerprint: false,
             allow_uncalibrated_http3: false,
             h3_template: None,
+            h3_revision: None,
+            h3_ua: None,
             host: "not-resolved.invalid",
             port: 443,
             secure: true,
@@ -1177,7 +1272,7 @@ mod tests {
             .await;
         assert_eq!(result.err().unwrap().to_string(), "TCP sentinel");
         assert_eq!(state.probes.available_permits(), permits);
-        assert!(state.endpoints.lock().await.0.is_none());
+        assert!(state.lifecycle.lock().v4.is_none());
         assert!(!state.alternatives.lock()[target.key].probing);
     }
 
@@ -1230,6 +1325,8 @@ mod tests {
             uses_browser_fingerprint: false,
             allow_uncalibrated_http3: false,
             h3_template: None,
+            h3_revision: None,
+            h3_ua: None,
             host: "127.0.0.1",
             port,
             secure: true,
@@ -1435,7 +1532,7 @@ mod tests {
 
     #[tokio::test]
     async fn browser_template_neither_starts_h3_probe_nor_uses_cached_alternative() {
-        let template = crate::presets::by_id("android-webview133").unwrap();
+        let template = PreparedTemplate::new(crate::presets::by_id("android-webview133").unwrap());
         // 缓存缺失/清空后的采样窗口也必须保持相同限制。
         for sample in [Some(&template), None] {
             let state = Arc::new(Http3Upgrade::default());
@@ -1445,6 +1542,8 @@ mod tests {
                 uses_browser_fingerprint: true,
                 allow_uncalibrated_http3: false,
                 h3_template: None,
+                h3_revision: None,
+                h3_ua: None,
                 host: "localhost",
                 port: 443,
                 secure: true,
@@ -1492,7 +1591,7 @@ mod tests {
     async fn allow_uncalibrated_http3_unblocks_browser_template_and_keeps_proxy_guard() {
         let blackhole = tokio::net::UdpSocket::bind("127.0.0.1:0").await.unwrap();
         let port = blackhole.local_addr().unwrap().port();
-        let template = crate::presets::by_id("android-webview133").unwrap();
+        let template = PreparedTemplate::new(crate::presets::by_id("android-webview133").unwrap());
         // 确认从 TCP 浏览器模板构造的 TLS 配置可经 BoringSSL QUIC 构造器通过。
         let mut fallback_tls = {
             use rama::tls::boring::{client::BoringClientConfigExt as _, core::ssl::UnknownValues};
@@ -1526,6 +1625,8 @@ mod tests {
             uses_browser_fingerprint: true,
             allow_uncalibrated_http3: true,
             h3_template: None,
+            h3_revision: None,
+            h3_ua: None,
             host: "127.0.0.1",
             port: 443,
             secure: true,
@@ -1762,5 +1863,126 @@ mod tests {
         endpoint.close(0u32, b"test complete");
         server.abort();
         drop(tcp);
+    }
+
+    #[tokio::test]
+    async fn stale_bind_client_behind_barrier_never_blocks_reset_and_closes_on_completion() {
+        let state = Arc::new(Http3Upgrade::default());
+        let entered = Arc::new(tokio::sync::Notify::new());
+        let release = Arc::new(tokio::sync::Notify::new());
+        let armed = Arc::new(AtomicBool::new(true));
+
+        *state.test_bind_hook.lock() = Some(Arc::new({
+            let entered = entered.clone();
+            let release = release.clone();
+            let armed = armed.clone();
+            move || {
+                let entered = entered.clone();
+                let release = release.clone();
+                let should_block = armed.swap(false, Ordering::AcqRel);
+                Box::pin(async move {
+                    if should_block {
+                        entered.notify_one();
+                        release.notified().await;
+                    }
+                })
+            }
+        }));
+
+        // 1. 发起并发 H3 endpoint bind，并卡在锁外 bind_client 屏障处。
+        let old_bind = tokio::spawn({
+            let state = state.clone();
+            async move { state.endpoint(false, Executor::new()).await }
+        });
+        tokio::time::timeout(Duration::from_secs(1), entered.notified())
+            .await
+            .expect("旧 bind 应进入屏障");
+
+        // 2. 在裸线程（模拟 FFI 线程）同步执行 reset：绝不被卡住的旧 bind 阻塞！
+        let started = Instant::now();
+        let state_for_reset = state.clone();
+        std::thread::spawn(move || {
+            let detached = state_for_reset.detach_for_reset();
+            detached.close_all();
+        })
+        .join()
+        .unwrap();
+        assert!(
+            started.elapsed() < Duration::from_millis(200),
+            "同步 reset 不得被并发 bind_client 阻塞"
+        );
+
+        // 3. reset 后立即发起新 bind：直接拿到新代次活跃 endpoint。
+        let fresh = tokio::time::timeout(Duration::from_secs(1), state.endpoint(false, Executor::new()))
+            .await
+            .expect("reset 后新 bind 不应被旧 bind 阻塞")
+            .expect("新代次 bind 应成功");
+        assert!(!fresh.is_closed());
+        let fresh_addr = fresh.local_addr().unwrap();
+
+        // 4. 放行卡住的旧 bind：核对代际过期立即关闭，绝不覆盖新槽。
+        release.notify_one();
+        let old_result = tokio::time::timeout(Duration::from_secs(1), old_bind)
+            .await
+            .unwrap()
+            .unwrap();
+        assert!(old_result.is_err(), "过期 bind_client 结果必须被拒绝并关闭");
+
+        let slot_ep = state.lifecycle.lock().v4.clone().expect("新槽应保持活跃");
+        assert_eq!(slot_ep.local_addr().unwrap(), fresh_addr);
+        assert!(!slot_ep.is_closed());
+
+        state.reset().await;
+    }
+
+    #[tokio::test]
+    async fn concurrent_resets_keep_monotonic_generation_and_never_close_fresh_profile_endpoint() {
+        let state = Arc::new(Http3Upgrade::default());
+
+        // 1. 多线程并发执行 detach_for_reset，验证单锁临界区内 generation 严格单调递增无倒退。
+        let start_barrier = Arc::new(std::sync::Barrier::new(8));
+        let mut threads = Vec::new();
+        for _ in 0..8 {
+            let state = state.clone();
+            let barrier = start_barrier.clone();
+            threads.push(std::thread::spawn(move || {
+                barrier.wait();
+                for _ in 0..16 {
+                    let detached = state.detach_for_reset();
+                    detached.close_all();
+                }
+            }));
+        }
+        for handle in threads {
+            handle.join().unwrap();
+        }
+        let expected_total = 8 * 16;
+        assert_eq!(state.generation(), expected_total);
+        assert_eq!(state.lifecycle.lock().generation, expected_total);
+
+        // 2. reset 前后代际 profile endpoint 登记：
+        // 旧代际登记必须被拒并关闭；新代际紧随 reset 登记的 profile endpoint 绝不被旧 reset 误关。
+        let g_old = state.generation();
+        let detached_old = state.detach_for_reset();
+        let g_new = state.generation();
+        assert_eq!(g_new, g_old + 1);
+
+        let exec = Executor::new();
+        let bind_addr: std::net::SocketAddr = "0.0.0.0:0".parse().unwrap();
+        let fresh_profile = Arc::new(Endpoint::bind_client(exec.clone(), bind_addr).await.unwrap());
+        let stale_profile = Arc::new(Endpoint::bind_client(exec, bind_addr).await.unwrap());
+
+        assert!(state.register_profile_endpoint(&fresh_profile, g_new));
+        assert!(!state.register_profile_endpoint(&stale_profile, g_old));
+        stale_profile.close(0u32, b"stale network reset");
+
+        // 关闭旧 reset 摘下的对象，不得伤及新代际刚刚注册的 fresh_profile。
+        detached_old.close_all();
+        assert!(!fresh_profile.is_closed(), "新代际刚登记的 profile endpoint 不得被旧 reset 误关");
+        assert!(stale_profile.is_closed());
+
+        // 仅当下一次 reset 推进代际后，fresh_profile 才被摘除并关闭。
+        state.reset().await;
+        assert!(fresh_profile.is_closed());
     }
 }

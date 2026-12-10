@@ -135,7 +135,9 @@ class DohServer {
 }
 
 class NetworkSettingsService {
-  NetworkSettingsService._internal() {
+  NetworkSettingsService._internal()
+    : _coreService = NetCoreService.instance,
+      _testEnsureCaReady = null {
     _proxyService.notifier.addListener(_handleProxySettingsChanged);
     SystemProxyService.instance.version.addListener(_handleSystemProxyChanged);
     FingerprintTemplateService.instance.templateReady.addListener(
@@ -149,17 +151,75 @@ class NetworkSettingsService {
     );
   }
 
+  @visibleForTesting
+  NetworkSettingsService.forTesting({
+    required this._coreService,
+    Future<bool> Function()? ensureCaReady,
+    bool attachListeners = false,
+  }) : _testEnsureCaReady = ensureCaReady {
+    if (attachListeners) {
+      _attachedTestListeners = true;
+      _proxyService.notifier.addListener(_handleProxySettingsChanged);
+      FingerprintTemplateService.instance.templateReady.addListener(
+        _refreshTemplateStatus,
+      );
+      FingerprintTemplateService.instance.calibrationRevision.addListener(
+        _refreshTemplateStatus,
+      );
+    }
+  }
+
+  final Future<bool> Function()? _testEnsureCaReady;
+  bool _attachedTestListeners = false;
+  bool _startupDeferringEnvironment = false;
+
+  bool get _isDeferringWebViewEnvironment =>
+      _startupDeferringEnvironment ||
+      WindowsWebViewEnvironmentService.instance.isStartupProxyDecisionPending;
+
+  @visibleForTesting
+  void disposeForTesting() {
+    _applyDebounce?.cancel();
+    _applyDebounce = null;
+    if (_attachedTestListeners) {
+      _attachedTestListeners = false;
+      _proxyService.notifier.removeListener(_handleProxySettingsChanged);
+      FingerprintTemplateService.instance.templateReady.removeListener(
+        _refreshTemplateStatus,
+      );
+      FingerprintTemplateService.instance.calibrationRevision.removeListener(
+        _refreshTemplateStatus,
+      );
+    }
+  }
+
   void _refreshTemplateStatus() {
-    _coreService.refreshStatus();
+    unawaited(_refreshTemplateStatusAsync());
+  }
+
+  Future<void> _refreshTemplateStatusAsync() async {
+    await _coreService.refreshStatusAsync();
     if (!_needsWebViewMitm && _coreService.isRunning) {
-      unawaited(_syncWebViewProxyState());
+      final defer = _isDeferringWebViewEnvironment;
+      unawaited(
+        _syncWebViewProxyState(
+          waitForEnvironment: !defer,
+          autoStartEnvironment: !defer,
+        ),
+      );
     }
     _touch();
   }
 
   void _handleWebViewCompatChanged() {
     if (_prefs == null || _needsWebViewMitm || !_coreService.isRunning) return;
-    unawaited(_syncWebViewProxyState());
+    final defer = _isDeferringWebViewEnvironment;
+    unawaited(
+      _syncWebViewProxyState(
+        waitForEnvironment: !defer,
+        autoStartEnvironment: !defer,
+      ),
+    );
   }
 
   static final NetworkSettingsService instance =
@@ -213,7 +273,7 @@ class NetworkSettingsService {
   );
 
   /// 网络核心：dio 的网络栈，同时为 WebView 提供本地监听与指纹采样
-  final NetCoreService _coreService = NetCoreService.instance;
+  final NetCoreService _coreService;
   final ProxySettingsService _proxyService = ProxySettingsService.instance;
 
   /// DNS 缓存条目数（设置页展示）
@@ -261,7 +321,10 @@ class NetworkSettingsService {
 
   static const fingerprintPresetKey = 'network_fingerprint_preset';
 
-  Future<void> initialize(SharedPreferences prefs) async {
+  Future<void> initialize(
+    SharedPreferences prefs, {
+    bool deferWebViewEnvironmentStart = false,
+  }) async {
     if (_prefs != null) return;
     _prefs = prefs;
     final dohEnabled = prefs.getBool(_dohEnabledKey) ?? false;
@@ -320,9 +383,17 @@ class NetworkSettingsService {
       echDnsPolicy: echDnsPolicy,
     );
     _coreService.configureEchDnsPolicy(echDnsPolicy);
-    await _applyProxyState();
-    await refreshDnsCacheStats();
-    _touch();
+    _startupDeferringEnvironment = deferWebViewEnvironmentStart;
+    try {
+      await _applyProxyState(
+        deferWebViewEnvironment: true,
+        autoStartWebViewEnvironment: !deferWebViewEnvironmentStart,
+      );
+      await refreshDnsCacheStats();
+      _touch();
+    } finally {
+      _startupDeferringEnvironment = false;
+    }
   }
 
   Future<void> setFingerprintPreset(String value) async {
@@ -347,16 +418,25 @@ class NetworkSettingsService {
     _touch();
   }
 
-  Future<void> setDohEnabled(bool enabled) async {
+  Future<void> setDohEnabled(
+    bool enabled, {
+    bool deferWebViewEnvironment = false,
+    bool autoStartWebViewEnvironment = true,
+  }) async {
     final prefs = _prefs;
     if (prefs == null) return;
-    _beginApply();
+    if (!deferWebViewEnvironment) {
+      _beginApply();
+    }
     notifier.value = notifier.value.copyWith(dohEnabled: enabled);
     if (!enabled && _lastStartFailed) {
       _setStartFailed(false);
     }
     await prefs.setBool(_dohEnabledKey, enabled);
-    await _applyProxyState();
+    await _applyProxyState(
+      deferWebViewEnvironment: deferWebViewEnvironment,
+      autoStartWebViewEnvironment: autoStartWebViewEnvironment,
+    );
     _touch();
   }
 
@@ -645,7 +725,11 @@ class NetworkSettingsService {
   ///
   /// 核心在所有模式下都运行：它是 dio 的网络栈，同时为 WebView 提供
   /// 本地监听与指纹采样。DoH / 应用内代理开启时，WebView 额外经核心做 MITM。
-  Future<void> _applyProxyState({bool forceRestart = false}) async {
+  Future<void> _applyProxyState({
+    bool forceRestart = false,
+    bool deferWebViewEnvironment = false,
+    bool autoStartWebViewEnvironment = true,
+  }) async {
     final startedAt = DateTime.now();
     _applyDepth++;
     if (_applyDepth == 1) {
@@ -653,8 +737,10 @@ class NetworkSettingsService {
         _wasRunningBeforeApply = _coreService.isRunning;
         isApplying.value = true;
       }
-      // 给 UI 一帧时间渲染 Loading
-      await Future<void>.delayed(const Duration(milliseconds: 16));
+      if (!deferWebViewEnvironment) {
+        // 给 UI 一帧时间渲染 Loading
+        await Future<void>.delayed(const Duration(milliseconds: 16));
+      }
     }
 
     try {
@@ -668,9 +754,13 @@ class NetworkSettingsService {
       // per-device CA：iOS/macOS 用设备各自的 CA，其他平台可选
       String? caCertPem;
       String? caKeyPem;
-      if (webViewMitm && await CertPreferenceService.usePerDevice()) {
+      if (webViewMitm && _testEnsureCaReady != null) {
+        if (!await _testEnsureCaReady()) {
+          webViewMitm = false;
+        }
+      } else if (webViewMitm && await CertPreferenceService.usePerDevice()) {
         final certService = PerDeviceCertService.instance;
-        if (certService.isLoaded || await certService.ensureCaCert()) {
+        if (await ensurePerDeviceCaReady(certService: certService)) {
           caCertPem = certService.certPem;
           caKeyPem = certService.keyPem;
         } else {
@@ -725,7 +815,10 @@ class NetworkSettingsService {
       if (!started) {
         _setStartFailed(true);
         _setPendingStart(false);
-        await _clearWebViewProxy();
+        await _clearWebViewProxy(
+          waitForEnvironment: !deferWebViewEnvironment,
+          autoStartEnvironment: autoStartWebViewEnvironment,
+        );
         return;
       }
       _setStartFailed(false);
@@ -739,7 +832,11 @@ class NetworkSettingsService {
       }
 
       // WebView：需要 MITM 时全量指向核心；直连模式下若开启主站协议对齐则仅对主站挂零 MITM 隧道
-      await _syncWebViewProxyState(webViewMitmOverride: webViewMitm);
+      await _syncWebViewProxyState(
+        webViewMitmOverride: webViewMitm,
+        waitForEnvironment: !deferWebViewEnvironment,
+        autoStartEnvironment: autoStartWebViewEnvironment,
+      );
       // 直连模式下 WebView 不经过核心，指纹只能靠探针采样
       if (port != null &&
           current.fingerprintPreset == FingerprintPreset.automatic) {
@@ -747,9 +844,11 @@ class NetworkSettingsService {
           port,
           waitForH3: false,
         );
-        if (Platform.isWindows && fingerprintUserAgent == null) {
-          // 首次启动先确定代理，再获取真实 UA 并核对已有模板。
-          // 复用同一个采样任务，避免首个业务请求抢在版本校验前使用旧模板。
+        if (Platform.isWindows &&
+            fingerprintUserAgent == null &&
+            !deferWebViewEnvironment) {
+          // 运行期切换配置且尚未缓存真实 UA 时，复用同一次采样任务核对模板。
+          // 冷启动首帧前不阻塞 runApp()，改由后台异步完成。
           await validation;
         } else {
           unawaited(validation);
@@ -758,10 +857,12 @@ class NetworkSettingsService {
     } finally {
       _applyDepth--;
       if (_applyDepth == 0) {
-        final elapsed = DateTime.now().difference(startedAt);
-        const minDuration = Duration(milliseconds: 400);
-        if (elapsed < minDuration) {
-          await Future<void>.delayed(minDuration - elapsed);
+        if (!deferWebViewEnvironment) {
+          final elapsed = DateTime.now().difference(startedAt);
+          const minDuration = Duration(milliseconds: 400);
+          if (elapsed < minDuration) {
+            await Future<void>.delayed(minDuration - elapsed);
+          }
         }
         isApplying.value = false;
         await refreshDnsCacheStats();
@@ -772,6 +873,10 @@ class NetworkSettingsService {
 
   /// WebView MITM 的前置条件：Windows 要装好受信任 CA，macOS 要钥匙串信任。
   Future<bool> _webViewMitmCaReady() async {
+    final testEnsureCaReady = _testEnsureCaReady;
+    if (testEnsureCaReady != null) {
+      return testEnsureCaReady();
+    }
     if (Platform.isWindows &&
         !await WindowsCertTrustService.instance.isInstalled()) {
       NetworkLogger.log(
@@ -803,12 +908,23 @@ class NetworkSettingsService {
     );
   }
 
+  /// 确保 per-device CA 已落盘并加载就绪。
+  ///
+  /// 统一委派给 [PerDeviceCertService.ensureCaCert] 的单一串行队列，
+  /// 不绕过队列读取 `isLoaded`，避免紧随 `reset()` 之后读到已清空的 PEM，
+  /// 由队列在后台控制 Isolate 异步生成并原子发布，杜绝双写者竞态导致内存与磁盘 CA 分裂。
+  @visibleForTesting
+  Future<bool> ensurePerDeviceCaReady({PerDeviceCertService? certService}) {
+    final service = certService ?? PerDeviceCertService.instance;
+    return service.ensureCaCert();
+  }
+
   /// 指纹模板缓存文件：冷启动即可按模板出站，不必等 WebView 再经过一次。
   Future<String?> _fingerprintCachePath() async {
     try {
       final dir = await getApplicationSupportDirectory();
       final core = Directory('${dir.path}/net_core');
-      if (!core.existsSync()) {
+      if (!await core.exists()) {
         await core.create(recursive: true);
       }
       return '${core.path}/fingerprint_template.json';
@@ -846,16 +962,38 @@ class NetworkSettingsService {
       await restartProxy();
       return;
     }
-    _coreService.resetConnections(reason: '从后台恢复');
+    await _coreService.resetConnections(reason: '从后台恢复');
     // 挂起期间系统代理可能变了（安卓的变化不会通知过来），有变化会触发重启
     await _coreService.refreshSystemProxy();
   }
 
+  /// 立即冲刷代理变更的防抖队列（如冷启动 VPN 恢复/压制上游代理后），
+  /// 消除 350ms 防抖窗口，保证最终代理在创建 Windows WebView2 Environment 前已落定。
+  Future<void> flushPendingProxySync({
+    bool deferWebViewEnvironment = false,
+  }) async {
+    if (_prefs == null) return;
+    _applyDebounce?.cancel();
+    _applyDebounce = null;
+    final defer = deferWebViewEnvironment || _isDeferringWebViewEnvironment;
+    await _applyProxyState(
+      deferWebViewEnvironment: defer,
+      autoStartWebViewEnvironment: !defer,
+    );
+    _touch();
+  }
+
   void _scheduleApplyProxyState() {
-    _beginApply();
+    if (!_isDeferringWebViewEnvironment) {
+      _beginApply();
+    }
     _applyDebounce?.cancel();
     _applyDebounce = Timer(const Duration(milliseconds: 350), () async {
-      await _applyProxyState();
+      final defer = _isDeferringWebViewEnvironment;
+      await _applyProxyState(
+        deferWebViewEnvironment: defer,
+        autoStartWebViewEnvironment: !defer,
+      );
       _touch();
     });
   }
@@ -940,14 +1078,24 @@ class NetworkSettingsService {
     );
   }
 
-  Future<void> _syncWebViewProxyState({bool? webViewMitmOverride}) async {
+  Future<void> _syncWebViewProxyState({
+    bool? webViewMitmOverride,
+    bool waitForEnvironment = true,
+    bool autoStartEnvironment = true,
+  }) async {
     final useMitm = webViewMitmOverride ?? webViewUsesCoreMitm;
     if (useMitm) {
-      await _applyWebViewProxy();
+      await _applyWebViewProxy(
+        waitForEnvironment: waitForEnvironment,
+        autoStartEnvironment: autoStartEnvironment,
+      );
     } else if (_coreService.isRunning && _shouldUseWebViewSiteTunnel) {
       await _applySiteTunnelWebViewProxy();
     } else {
-      await _clearWebViewProxy();
+      await _clearWebViewProxy(
+        waitForEnvironment: waitForEnvironment,
+        autoStartEnvironment: autoStartEnvironment,
+      );
     }
   }
 
@@ -977,14 +1125,21 @@ class NetworkSettingsService {
     }
   }
 
-  Future<void> _applyWebViewProxy() async {
+  Future<void> _applyWebViewProxy({
+    bool waitForEnvironment = true,
+    bool autoStartEnvironment = true,
+  }) async {
     final port = _coreService.port;
     if (port == null) return;
 
-    if (Platform.isWindows) {
+    if (WindowsWebViewEnvironmentService.instance.isSupported) {
       try {
         final applied = await WindowsWebViewEnvironmentService.instance
-            .setProxy('http://127.0.0.1:$port');
+            .setProxy(
+              'http://127.0.0.1:$port',
+              waitForEnvironment: waitForEnvironment,
+              autoStartEnvironment: autoStartEnvironment,
+            );
         _webViewProxyMode = _WebViewProxyMode.mitm;
         NetworkLogger.log(
           applied
@@ -1022,11 +1177,18 @@ class NetworkSettingsService {
     }
   }
 
-  Future<bool> _clearWebViewProxy() async {
-    if (Platform.isWindows) {
+  Future<bool> _clearWebViewProxy({
+    bool waitForEnvironment = true,
+    bool autoStartEnvironment = true,
+  }) async {
+    if (WindowsWebViewEnvironmentService.instance.isSupported) {
       try {
         final applied = await WindowsWebViewEnvironmentService.instance
-            .setProxy(null);
+            .setProxy(
+              null,
+              waitForEnvironment: waitForEnvironment,
+              autoStartEnvironment: autoStartEnvironment,
+            );
         _webViewProxyMode = _WebViewProxyMode.none;
         NetworkLogger.log(
           applied
@@ -1118,14 +1280,14 @@ class NetworkSettingsService {
   }
 
   Future<void> clearDnsCache() async {
-    _coreService.clearDnsCache();
+    await _coreService.clearDnsCache();
     await refreshDnsCacheStats();
   }
 
   /// 清空缓存并丢弃连接池，下次请求重新解析。返回预热的域名数（核心按需解析，不预热）。
   Future<int> forceRefreshDnsCache() async {
-    _coreService.clearDnsCache();
-    _coreService.resetConnections(
+    await _coreService.clearDnsCache();
+    await _coreService.resetConnections(
       reason: '手动刷新 DNS 缓存',
       clearRouteHistory: true,
     );

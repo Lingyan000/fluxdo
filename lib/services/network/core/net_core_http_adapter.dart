@@ -27,12 +27,15 @@ const String netCoreConnectionExtraKey = 'netCoreConnection';
 class NetCoreHttpAdapter implements HttpClientAdapter {
   NetCoreHttpAdapter({
     NetCoreBindings? bindings,
+    @visibleForTesting NetworkHealthMonitor? healthMonitor,
     this.pinnedOnly = false,
     this.pluginRequests = false,
   }) : assert(!pinnedOnly || !pluginRequests),
-       _bindings = bindings ?? NetCoreBindings.instance;
+       _bindings = bindings ?? NetCoreBindings.instance,
+       _healthMonitor = healthMonitor ?? NetworkHealthMonitor.instance;
 
   final NetCoreBindings _bindings;
+  final NetworkHealthMonitor _healthMonitor;
   final bool pinnedOnly;
   final bool pluginRequests;
 
@@ -89,6 +92,21 @@ class NetCoreHttpAdapter implements HttpClientAdapter {
     }
     _pending.clear();
     callback.close();
+  }
+
+  @visibleForTesting
+  static void dispatchHeadForTest(int id, String json) {
+    _pending[id]?.onHead(json);
+  }
+
+  @visibleForTesting
+  static void dispatchDoneForTest(int id) {
+    _pending[id]?.onDone();
+  }
+
+  @visibleForTesting
+  static void dispatchErrorForTest(int id, String json) {
+    _pending[id]?.onError(json);
   }
 
   static void _onEvent(int id, int kindCode, Pointer<Uint8> ptr, int length) {
@@ -205,6 +223,7 @@ class NetCoreHttpAdapter implements HttpClientAdapter {
 
     final pending = _PendingRequest(
       options,
+      healthMonitor: _healthMonitor,
       onPause: () => _bindings.requestPause(id),
       onResume: () => _bindings.requestResume(id),
       // 消费方不要响应体了：连同上游请求一起中止，放掉连接上的流
@@ -335,12 +354,13 @@ class NetCoreHttpAdapter implements HttpClientAdapter {
 class _PendingRequest {
   _PendingRequest(
     this.options, {
+    required this.healthMonitor,
     required VoidCallback onPause,
     required VoidCallback onResume,
     required this.onAbandon,
     required this.onFinished,
   }) {
-    observation = NetworkHealthMonitor.instance.begin(
+    observation = healthMonitor.begin(
       options.uri,
       method: options.method,
       traceId: options.extra['traceId']?.toString(),
@@ -358,6 +378,7 @@ class _PendingRequest {
   }
 
   final RequestOptions options;
+  final NetworkHealthMonitor healthMonitor;
   final Zone zone = Zone.current;
   late final CoreRequestObservation observation;
 
@@ -395,6 +416,9 @@ class _PendingRequest {
     if (_released) return;
     _released = true;
     stopUpload();
+    // 兜底移出监控在途表：若 onDone / onError 已先调用 completed / failed / discard，
+    // 这里为 O(1) 幂等空操作；abandon() 等未走 completed / failed 的路径由此确保不泄漏。
+    healthMonitor.discard(observation);
     onFinished();
   }
 
@@ -405,7 +429,7 @@ class _PendingRequest {
     if (connectionId is int && connectionId > 0) {
       options.extra[FluxRequestKeys.attemptConnectionId] = connectionId;
     }
-    NetworkHealthMonitor.instance.headers(
+    healthMonitor.headers(
       observation,
       statusCode: decoded['status'] as int,
       protocol: decoded['http_version'] as String?,
@@ -451,14 +475,14 @@ class _PendingRequest {
 
   void onData(Uint8List chunk) {
     if (isDone || _body.isClosed) return;
-    NetworkHealthMonitor.instance.received(observation, chunk.length);
+    healthMonitor.received(observation, chunk.length);
     _body.add(chunk);
   }
 
   void onDone() {
     if (_finished) return;
-    NetworkHealthMonitor.instance.completed(observation);
     _finished = true;
+    healthMonitor.completed(observation);
     _finish();
     if (!_body.isClosed) _body.close();
   }
@@ -466,19 +490,21 @@ class _PendingRequest {
   void onError(String json) {
     if (_finished) return;
     _finished = true;
-    _finish();
     final error = _toDioException(json);
-    // 用户取消和长轮询的正常等待截止不作为连通性故障。
+    // 用户取消和长轮询的正常等待截止不作为连通性故障，但必须从在途表移出避免泄漏。
     if (error.type != DioExceptionType.cancel &&
         !(options.spec.isSilent &&
             error.type == DioExceptionType.receiveTimeout)) {
-      NetworkHealthMonitor.instance.failed(
+      healthMonitor.failed(
         observation,
         kind: error.type.name,
         coreErrorKind: observation.coreErrorKind,
         error: error.error?.toString() ?? error.message,
       );
+    } else {
+      healthMonitor.discard(observation);
     }
+    _finish();
     if (!_head.isCompleted) {
       _head.completeError(error);
       // 头都没拿到，响应体流不会被订阅，直接关掉避免悬挂

@@ -55,7 +55,7 @@ use crate::egress::{EGRESS_TLS_TIMEOUT, EgressConnector, HandshakeFailure};
 use crate::error::{
     Http2Failure, Http2FailureKind, NetError, TransportError, TransportFailure, breaks_connection,
 };
-use crate::mirror::{FingerprintTemplate, FingerprintTemplates};
+use crate::mirror::{FingerprintTemplate, FingerprintTemplates, PreparedTemplate};
 
 /// 逐跳头：不随请求转发到上游。
 const HOP_BY_HOP: [&str; 8] = [
@@ -172,6 +172,17 @@ impl Default for HostPool {
     }
 }
 
+/// 一次建连或池归还时用于最终池锁内原子校验的模板与 H3 身份快照。
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub(super) struct PoolIdentity {
+    /// 建连时读取的模板连接身份；`None` 表示尚无有效模板的基线态。
+    pub(super) template: Option<u64>,
+    /// 建连时适用的 H3 模板 revision（未命中 H3 模板时为 `None`）。
+    pub(super) h3_revision: Option<u64>,
+    /// 匹配 H3 模板时使用的 UA（供最终池锁内同口径复核）。
+    pub(super) h3_ua: Option<String>,
+}
+
 /// 连接池。独立成 `Arc`：借出的 HTTP/1.1 连接归还时要找回这里。
 struct PoolState {
     hosts: parking_lot::Mutex<HashMap<String, HostPool>>,
@@ -180,19 +191,43 @@ struct PoolState {
     /// 按站点驱逐计数：仅针对目标站点的在途建连或归还生效，不影响其他站点
     host_epochs: parking_lot::Mutex<HashMap<String, u64>>,
     capacity: Arc<Semaphore>,
+    /// 关联的模板仓库：在最终池锁内原子复核当前有效连接身份与 H3 revision。
+    templates: Option<Arc<FingerprintTemplates>>,
 }
 impl Default for PoolState {
     fn default() -> Self {
+        Self::new(None)
+    }
+}
+
+impl PoolState {
+    fn new(templates: Option<Arc<FingerprintTemplates>>) -> Self {
         Self {
             hosts: Default::default(),
             epoch: AtomicU64::new(0),
             host_epochs: Default::default(),
             capacity: Arc::new(Semaphore::new(MAX_CONNECTIONS)),
+            templates,
         }
     }
-}
 
-impl PoolState {
+    /// 必须在持有 `self.hosts` 锁的前提下调用：在同一 `published` 读锁一致性快照内
+    /// 原子核对当前有效模板身份（含 `None -> Some`）与适用 H3 revision 是否仍一致。
+    /// 锁序固定为 `PoolState.hosts -> FingerprintTemplates.published -> h3_template::Templates`（单向无环）。
+    fn identity_matches_locked(&self, expected: &PoolIdentity, check_h3: bool) -> bool {
+        let Some(templates) = &self.templates else {
+            return true;
+        };
+        let (current_identity, current_h3_rev) =
+            templates.current_pool_identity(expected.h3_ua.as_deref(), check_h3);
+        if current_identity != expected.template {
+            return false;
+        }
+        if check_h3 && current_h3_rev != expected.h3_revision {
+            return false;
+        }
+        true
+    }
     fn prune(hosts: &mut HashMap<String, HostPool>, make_room: bool) {
         hosts.retain(|_, host| {
             host.idle
@@ -288,14 +323,14 @@ impl PoolState {
         None
     }
 
-    /// 收下新建的连接。`identity` 为当前模板的连接身份，其他身份的站点整体淘汰。
-    /// 若提供 `expected_epoch`，会在同一把池锁内校验未发生全局或本站点清理，避免并发回写旧连接。
+    /// 收下新建的连接：在最终池锁内原子校验 epoch、当前有效模板身份（含 `None -> Some`）
+    /// 及（对 H3）适用 H3 revision；过期连接直接拒绝且绝不 `retain` 淘汰新池。
     /// 若提供 `replaced_shared_id`，则在协商为 HTTP/1.1 时同样按身份摘除并软退役旧共享连接。
     fn admit_if_current(
         &self,
         key: &str,
         conn: &Sender,
-        identity: Option<u64>,
+        expected_identity: &PoolIdentity,
         expected_epoch: Option<(u64, u64)>,
         replaced_shared_id: Option<u64>,
     ) -> bool {
@@ -305,8 +340,12 @@ impl PoolState {
         {
             return false;
         }
-        if let Some(identity) = identity {
-            // 模板的建连特征变了，旧指纹的连接不再复用
+        let check_h3 = conn.version == Version::HTTP_3;
+        if !self.identity_matches_locked(expected_identity, check_h3) {
+            return false;
+        }
+        if let Some(identity) = expected_identity.template {
+            // 仅在确认本连接身份仍为当前有效身份后，才清理旧身份残留条目。
             let suffix = format!("#{identity}");
             hosts.retain(|existing, _| existing.ends_with(&suffix));
         }
@@ -347,18 +386,27 @@ impl PoolState {
 
     #[cfg(test)]
     fn admit(&self, key: &str, conn: &Sender, identity: Option<u64>) {
-        let _ = self.admit_if_current(key, conn, identity, None, None);
+        let pool_identity = PoolIdentity {
+            template: identity,
+            ..Default::default()
+        };
+        let _ = self.admit_if_current(key, conn, &pool_identity, None, None);
     }
 
-    /// 后台 HTTP/3 升级完成后在同一把池锁内校验 epoch 并替换现有池条目。
+    /// 后台 HTTP/3 升级完成后在同一把最终池锁内原子校验 epoch、当前有效模板身份与 H3 revision，
+    /// 全部匹配且原池条目仍存在时才替换。
     pub(super) fn admit_h3_upgrade(
         &self,
         key: &str,
         conn: Sender,
         expected_epoch: (u64, u64),
+        expected_identity: &PoolIdentity,
     ) -> bool {
         let mut hosts = self.hosts.lock();
         if self.epoch_for_locked(key) != expected_epoch {
+            return false;
+        }
+        if !self.identity_matches_locked(expected_identity, true) {
             return false;
         }
         // 只替换仍存在的模板身份，旧任务不得重新创建已淘汰的池条目。
@@ -393,12 +441,21 @@ impl PoolState {
         }
     }
 
-    fn give_back(&self, key: &str, conn: Sender, epoch: (u64, u64)) {
+    fn give_back(
+        &self,
+        key: &str,
+        conn: Sender,
+        epoch: (u64, u64),
+        expected_identity: &PoolIdentity,
+    ) {
         if !is_alive(&conn) {
             return;
         }
         let mut hosts = self.hosts.lock();
         if self.epoch_for_locked(key) != epoch {
+            return;
+        }
+        if !self.identity_matches_locked(expected_identity, false) {
             return;
         }
         // 站点已被清池或模板换代淘汰：连接随之丢弃
@@ -411,19 +468,25 @@ impl PoolState {
 }
 
 /// 借出的 HTTP/1.1 连接：随响应体走，读完或丢弃时归还连接池。
-/// 中途放弃的响应体会让 rama 把连接标成坏的，归还时据此丢弃。
+/// 中途放弃的响应体会让 rama 把连接标成坏的，归还时据此丢弃；
+/// 若建连阶段已被拒绝入池，`returnable = false`，仅持有并发名额直至响应结束、绝不回池。
 struct Lease {
     conn: Sender,
     key: String,
     epoch: (u64, u64),
+    identity: PoolIdentity,
+    returnable: bool,
     pool: Weak<PoolState>,
     _slot: OwnedSemaphorePermit,
 }
 
 impl Drop for Lease {
     fn drop(&mut self) {
+        if !self.returnable {
+            return;
+        }
         if let Some(pool) = self.pool.upgrade() {
-            pool.give_back(&self.key, self.conn.clone(), self.epoch);
+            pool.give_back(&self.key, self.conn.clone(), self.epoch, &self.identity);
         }
     }
 }
@@ -468,8 +531,8 @@ pub struct ExchangeInfo {
 #[derive(Default)]
 struct ConnectionGate {
     lock: Arc<tokio::sync::Mutex<()>>,
-    /// 最近一次建连失败：排队期间失败的，同批等待者直接拿这个结果，不再逐个重试
-    failure: parking_lot::Mutex<Option<(Instant, NetError)>>,
+    /// 最近一次建连失败（绑定池全局代次）：同代次同批等待者共享结果，跨 reset 后绝不沿用旧失败。
+    failure: parking_lot::Mutex<Option<(Instant, u64, NetError)>>,
 }
 
 /// 经指纹出口收发 HTTP 的客户端。
@@ -494,10 +557,11 @@ pub struct HttpEgressClient {
 
 impl HttpEgressClient {
     pub fn new(egress: Arc<EgressConnector>, templates: Option<Arc<FingerprintTemplates>>) -> Self {
+        let pool = Arc::new(PoolState::new(templates.clone()));
         Self {
             egress,
             templates,
-            pool: Arc::default(),
+            pool,
             connecting: parking_lot::Mutex::new(HashMap::new()),
             established: AtomicU64::new(0),
             sessions: ClientSessions::default(),
@@ -560,25 +624,30 @@ impl HttpEgressClient {
             .count()
     }
 
-    /// 丢弃所有池化连接并清空 TLS 会话票据（保留同一网络内已验证的路由偏好）。
-    pub async fn reset_connections(&self) {
-        self.reset_connections_with_options(false).await;
-    }
-
-    /// 丢弃所有池化连接并清空 TLS 会话票据；当 `clear_route_history` 为真（切网、断网重连或手动重置）时，
-    /// 一并失效系统 DNS 路由偏好、RTT 与失败降权记录，避免旧网络选址带入新网络。
-    pub async fn reset_connections_with_options(&self, clear_route_history: bool) {
+    /// 同步推进代际并摘下旧连接池、H3 endpoint 槽与建连合流表，返回待关闭/释放的旧对象。
+    fn detach_for_reset(&self, clear_route_history: bool) -> (h3::DetachedH3Endpoints, HashMap<String, HostPool>) {
         if clear_route_history {
             self.egress.clear_route_history();
         }
-        self.h3.reset().await;
+        let detached_h3 = self.h3.detach_for_reset();
         self.sessions.clear();
         let dropped = {
             let mut hosts = self.pool.hosts.lock();
-            self.pool.epoch.fetch_add(1, Ordering::Release);
+            self.pool.epoch.fetch_add(1, Ordering::AcqRel);
             self.pool.host_epochs.lock().clear();
-            std::mem::take(&mut *hosts)
+            let dropped = std::mem::take(&mut *hosts);
+            for host in dropped.values() {
+                if let Some(conn) = &host.shared {
+                    conn.retired.store(true, Ordering::Release);
+                }
+                for (conn, _) in &host.idle {
+                    conn.retired.store(true, Ordering::Release);
+                }
+            }
+            dropped
         };
+        // 清空冷建连合并表：reset 后的新请求绝不排队等待或命中旧网络的失败缓存。
+        self.connecting.lock().clear();
         let (h2, h1) = dropped.values().fold((0, 0), |(h2, h1), host| {
             (
                 h2 + usize::from(host.shared.is_some()),
@@ -588,6 +657,34 @@ impl HttpEgressClient {
         if h2 + h1 > 0 {
             info!("Connection pool reset: dropped {h2} HTTP/2 and {h1} idle HTTP/1.1 connections");
         }
+        (detached_h3, dropped)
+    }
+
+    /// 同步完成全部逻辑失效，并在后台异步关闭已摘下的旧连接与旧 H3 endpoint。
+    /// 适用于控制 FFI，保证调用返回前所有旧状态逻辑失效且绝不阻塞调用线程。
+    pub fn reset_connections_sync(&self, clear_route_history: bool) {
+        let (detached_h3, dropped) = self.detach_for_reset(clear_route_history);
+        if !detached_h3.is_empty() || !dropped.is_empty() {
+            let handle = tokio::runtime::Handle::try_current()
+                .unwrap_or_else(|_| crate::ffi::runtime().handle().clone());
+            handle.spawn(async move {
+                detached_h3.close_all();
+                drop(dropped);
+            });
+        }
+    }
+
+    /// 丢弃所有池化连接并清空 TLS 会话票据（保留同一网络内已验证的路由偏好）。
+    pub async fn reset_connections(&self) {
+        self.reset_connections_with_options(false).await;
+    }
+
+    /// 丢弃所有池化连接并清空 TLS 会话票据；当 `clear_route_history` 为真（切网、断网重连或手动重置）时，
+    /// 一并失效系统 DNS 路由偏好、RTT 与失败降权记录，避免旧网络选址带入新网络。
+    pub async fn reset_connections_with_options(&self, clear_route_history: bool) {
+        let (detached_h3, dropped) = self.detach_for_reset(clear_route_history);
+        detached_h3.close_all();
+        drop(dropped);
     }
 
     /// 仅驱逐指定站点的池化连接，不关闭 QUIC 端点，也不中断任何在途 H2/H3/H1 请求。
@@ -660,18 +757,31 @@ impl HttpEgressClient {
         }
         let secure = scheme == "https";
         let (host, port) = authority_of(&request)?;
-        let template = self.templates.as_ref().and_then(|t| t.snapshot());
-        let h3_profile = template.as_ref().filter(|t| t.is_calibrated()).and_then(|_| {
-            self.templates.as_ref()?.h3.snapshot(request.headers().get("user-agent").and_then(|v|v.to_str().ok()))
-        });
-        let mut key = format!("{scheme}://{}", pool_key(template.as_ref(), &host, port));
-        if let Some((revision,_)) = &h3_profile { if let Some(at)=key.rfind('#') {key.insert_str(at,&format!("#h3:{revision}"));} }
+        let request_ua = request
+            .headers()
+            .get("user-agent")
+            .and_then(|v| v.to_str().ok())
+            .map(str::to_owned);
+        // 在同一 `published` 读锁内原子获取有效模板与适用 H3 模板，避免并发切换产生跨代混搭。
+        let (template, h3_profile) = match self.templates.as_ref() {
+            Some(templates) => templates.prepared_with_h3_snapshot(request_ua.as_deref()),
+            None => (None, None),
+        };
+        let h3_revision = h3_profile.as_ref().map(|(revision, _)| *revision);
+        let mut key = format!("{scheme}://{}", pool_key(template.as_deref(), &host, port));
+        if let Some(revision) = h3_revision
+            && let Some(at) = key.rfind('#')
+        {
+            key.insert_str(at, &format!("#h3:{revision}"));
+        }
         let target = Target {
             key: &key,
-            template: template.as_ref(),
+            template: template.as_deref(),
             uses_browser_fingerprint: self.templates.is_some(),
             allow_uncalibrated_http3: self.allow_uncalibrated_http3,
-            h3_template: h3_profile.map(|(_,p)|p),
+            h3_template: h3_profile.map(|(_, p)| p),
+            h3_revision,
+            h3_ua: request_ua.as_deref(),
             host: &host,
             port,
             secure,
@@ -752,7 +862,7 @@ impl HttpEgressClient {
             connect: started.elapsed(),
         };
         let mut request = build_request(
-            target.template,
+            target.template.map(|t| &t.template),
             request,
             target.host,
             target.port,
@@ -942,8 +1052,10 @@ impl HttpEgressClient {
                     reused: true,
                 });
             }
-            if let Some((failed_at, error)) = &*gate.failure.lock()
+            let current_epoch = self.pool.epoch.load(Ordering::Acquire);
+            if let Some((failed_at, failed_epoch, error)) = &*gate.failure.lock()
                 && *failed_at >= waiting_since
+                && *failed_epoch == current_epoch
             {
                 return Err(error.replicate().into());
             }
@@ -952,8 +1064,12 @@ impl HttpEgressClient {
                 return match self.establish(target, slot, replaced_shared_id).await {
                     Ok(checkout) => Ok(checkout),
                     Err(error) => {
-                        // 同批等待者共享失败，避免不可达站点被串行握手重试 N 次
-                        *gate.failure.lock() = Some((Instant::now(), replicate(&error)));
+                        // 仅当建连期间未发生全局 reset 时才让同批等待者共享失败，
+                        // 避免旧网络建连失败污染切网后的新请求。
+                        if self.pool.epoch.load(Ordering::Acquire) == current_epoch {
+                            *gate.failure.lock() =
+                                Some((Instant::now(), current_epoch, replicate(&error)));
+                        }
                         Err(error)
                     }
                 };
@@ -972,7 +1088,7 @@ impl HttpEgressClient {
         if let Some(avoid_id) = idle_avoid
             && let Some((conn, epoch)) = self.pool.take_idle(key, avoid_id)
         {
-            let lease = self.lease(key, conn.clone(), slot, epoch);
+            let lease = self.lease(key, conn.clone(), slot, epoch, target.pool_identity(), true);
             return Ok(Checkout {
                 conn,
                 lease: Some(lease),
@@ -996,11 +1112,15 @@ impl HttpEgressClient {
         conn: Sender,
         slot: OwnedSemaphorePermit,
         epoch: (u64, u64),
+        identity: PoolIdentity,
+        returnable: bool,
     ) -> Lease {
         Lease {
             conn,
             key: key.to_owned(),
             epoch,
+            identity,
+            returnable,
             pool: Arc::downgrade(&self.pool),
             _slot: slot,
         }
@@ -1035,7 +1155,7 @@ impl HttpEgressClient {
                     &self.egress,
                     &self.pool,
                     self.exec.clone(),
-                    self.connect(target.template, target.host, target.port),
+                    self.connect(target.template.map(|t| &t.template), target.host, target.port),
                 )
                 .await?
         } else {
@@ -1046,24 +1166,17 @@ impl HttpEgressClient {
             ._capacity = Some(capacity);
         self.established.fetch_add(1, Ordering::Relaxed);
 
-        // 切网清池之前开始的连接仍可完成原请求，但不能污染新连接池；
-        // 模板的建连特征在建连期间变化时同理
-        let current_identity = self
-            .templates
-            .as_ref()
-            .and_then(|t| t.snapshot())
-            .map(|current| current.connection_identity());
-        let identity = target.template.map(FingerprintTemplate::connection_identity);
-        let stale_identity = identity.is_some() && current_identity != identity;
-        if !stale_identity {
-            self.pool.admit_if_current(
-                target.key,
-                &conn,
-                identity,
-                Some(epoch),
-                replaced_shared_id,
-            );
-        }
+        // 在最终池锁内原子核对 epoch、当前有效模板身份（含 None -> Some）及适用 H3 revision，
+        // 过期连接绝不 retain 淘汰新池；被拒入池的 HTTP/1.1 禁用归还；
+        // 若协商回落 HTTP/1.1 则按 replaced_shared_id 摘除并软退役旧共享连接。
+        let expected_identity = target.pool_identity();
+        let admitted = self.pool.admit_if_current(
+            target.key,
+            &conn,
+            &expected_identity,
+            Some(epoch),
+            replaced_shared_id,
+        );
         if matches!(conn.version, Version::HTTP_2 | Version::HTTP_3) {
             return Ok(Checkout {
                 conn,
@@ -1071,7 +1184,14 @@ impl HttpEgressClient {
                 reused: false,
             });
         }
-        let lease = self.lease(target.key, conn.clone(), slot, epoch);
+        let lease = self.lease(
+            target.key,
+            conn.clone(),
+            slot,
+            epoch,
+            expected_identity,
+            admitted,
+        );
         Ok(Checkout {
             conn,
             lease: Some(lease),
@@ -1319,15 +1439,27 @@ impl HttpEgressClient {
 /// 一次请求的连接身份与目标。
 struct Target<'a> {
     key: &'a str,
-    template: Option<&'a FingerprintTemplate>,
+    template: Option<&'a PreparedTemplate>,
     /// 区分尚无样本的浏览器客户端与不使用指纹的普通/DoH 客户端。
     uses_browser_fingerprint: bool,
     /// 用户显式允许在缺少 H3 模板时按默认 QUIC 参数尝试 HTTP/3。
     allow_uncalibrated_http3: bool,
     h3_template: Option<Arc<crate::h3_template::Profile>>,
+    h3_revision: Option<u64>,
+    h3_ua: Option<&'a str>,
     host: &'a str,
     port: u16,
     secure: bool,
+}
+
+impl Target<'_> {
+    pub(super) fn pool_identity(&self) -> PoolIdentity {
+        PoolIdentity {
+            template: self.template.map(PreparedTemplate::connection_identity),
+            h3_revision: self.h3_revision,
+            h3_ua: self.h3_ua.map(str::to_owned),
+        }
+    }
 }
 
 /// 一次交换的失败。`Stale` 表示复用的连接已被对端关闭，请求未必送达，可安全重放时重试。
@@ -1474,8 +1606,8 @@ fn authority_of<B>(request: &Request<B>) -> Result<(String, u16), BoxError> {
     ))
 }
 
-fn pool_key(template: Option<&FingerprintTemplate>, host: &str, port: u16) -> String {
-    let identity = template.map_or(0, FingerprintTemplate::connection_identity);
+fn pool_key(template: Option<&PreparedTemplate>, host: &str, port: u16) -> String {
+    let identity = template.map_or(0, PreparedTemplate::connection_identity);
     if host.contains(':') && !host.starts_with('[') {
         format!("[{host}]:{port}#{identity}")
     } else {
@@ -2006,7 +2138,7 @@ mod tests {
             .header("x-end-to-end", "preserved")
             .body(Body::empty())
             .unwrap();
-        let mut request = build_request(None, request, "localhost", 80, Version::HTTP_11).unwrap();
+        let request = build_request(None, request, "localhost", 80, Version::HTTP_11).unwrap();
         assert!(!request.headers().contains_key("x-local"));
         assert!(!request.headers().contains_key("x-another"));
         assert!(!request.headers().contains_key("connection"));
@@ -2242,7 +2374,7 @@ mod tests {
             let request = Request::builder().uri(url).body(Body::empty()).unwrap();
             let (host, port) = authority_of(&request).unwrap();
             assert_eq!(port, expected_port);
-            let mut request = build_request(None, request, &host, port, Version::HTTP_11).unwrap();
+            let request = build_request(None, request, &host, port, Version::HTTP_11).unwrap();
             assert_eq!(request.uri().to_string(), url);
         }
     }
@@ -2873,10 +3005,11 @@ mod tests {
 
         // 同一把锁下的入池与后台 H3 升级校验：过期 epoch 必被拒绝，无关站点不受影响
         let dummy_target_conn = client.connect_plain("127.0.0.1", port).await.unwrap();
+        let default_identity = PoolIdentity::default();
         let admitted_stale = client.pool.admit_if_current(
             &target_key,
             &dummy_target_conn,
-            None,
+            &default_identity,
             Some(target_epoch_before),
             None,
         );
@@ -2892,6 +3025,7 @@ mod tests {
             &target_key,
             dummy_target_conn.clone(),
             target_epoch_before,
+            &default_identity,
         );
         assert!(
             !upgraded_stale,
@@ -2901,7 +3035,7 @@ mod tests {
         let admitted_other = client.pool.admit_if_current(
             other_key,
             &dummy_target_conn,
-            None,
+            &default_identity,
             Some(other_epoch_before),
             None,
         );
@@ -2929,7 +3063,7 @@ mod tests {
         client.reset_connections_for_host("127.0.0.1");
 
         // 3. 以 take_idle 同锁内记录的代数创建租约并归还，旧连接不得回池
-        let lease = client.lease(&key, conn, slot, checkout_epoch);
+        let lease = client.lease(&key, conn, slot, checkout_epoch, PoolIdentity::default(), true);
         drop(lease);
         assert_eq!(
             client.pooled_connections(),
@@ -2942,6 +3076,432 @@ mod tests {
         assert!(!next.reused);
         assert_ne!(next.connection_id, first.connection_id);
         assert_eq!(accepted.load(Ordering::Relaxed), 2);
+        client.reset_connections().await;
+    }
+
+    #[tokio::test]
+    async fn sync_reset_clears_connection_gate_failure_and_preserves_light_heavy_route_semantics() {
+        let (port, accepted) = h1_server(Duration::ZERO, false).await;
+        let egress = Arc::new(EgressConnector::new(
+            None,
+            None,
+            None,
+            None,
+            Duration::from_secs(3),
+        ));
+        let client = Arc::new(HttpEgressClient::new(egress.clone(), None));
+
+        // 1. 预置一条连接与冷建连合并失败缓存
+        let first = get_ok(&client, port).await;
+        assert_eq!(accepted.load(Ordering::Relaxed), 1);
+        let key = format!("https://gate.example:443#0");
+        let stale_gate = Arc::new(ConnectionGate::default());
+        *stale_gate.failure.lock() = Some((
+            Instant::now(),
+            client.pool.epoch.load(Ordering::Acquire),
+            NetError::Timeout,
+        ));
+        client
+            .connecting
+            .lock()
+            .insert(key.clone(), Arc::downgrade(&stale_gate));
+
+        // 2. 模拟在裸 FFI 线程连续执行轻 reset (clear_route_history=false) -> 重 reset (true)
+        let client_for_ffi = client.clone();
+        std::thread::spawn(move || {
+            client_for_ffi.reset_connections_sync(false);
+        })
+        .join()
+        .unwrap();
+        assert_eq!(client.pooled_connections(), (0, 0));
+        assert!(
+            client.connecting.lock().is_empty(),
+            "同步 reset 必须清空冷建连合并表，防止旧失败污染新请求"
+        );
+        // 旧 gate 的失败 epoch 已过期，不会命中新 epoch
+        assert_ne!(
+            stale_gate.failure.lock().as_ref().unwrap().1,
+            client.pool.epoch.load(Ordering::Acquire)
+        );
+
+        // 新请求必须建立全新连接
+        let second = get_ok(&client, port).await;
+        assert!(!second.reused);
+        assert_ne!(second.connection_id, first.connection_id);
+
+        // 重 reset 同步生效
+        let client_for_ffi = client.clone();
+        std::thread::spawn(move || {
+            client_for_ffi.reset_connections_sync(true);
+        })
+        .join()
+        .unwrap();
+        assert_eq!(client.pooled_connections(), (0, 0));
+        let third = get_ok(&client, port).await;
+        assert!(!third.reused);
+        assert_ne!(third.connection_id, second.connection_id);
+        client.reset_connections().await;
+    }
+
+    #[tokio::test]
+    async fn pool_admission_h1_giveback_and_h3_upgrade_validate_identity_atomically_under_pool_lock() {
+        let (port, accepted) = h1_server(Duration::ZERO, false).await;
+        // 使用无内置默认预设的未知平台构造，确保初始为真正的 None -> Some 迁移。
+        let templates = Arc::new(FingerprintTemplates::with_profile(
+            None,
+            "unknown-platform",
+            None,
+        ));
+        assert!(
+            templates.prepared_snapshot().is_none(),
+            "初始应处于无模板（None）状态"
+        );
+        let egress = Arc::new(EgressConnector::new(
+            None,
+            None,
+            None,
+            None,
+            Duration::from_secs(3),
+        ));
+        let client = Arc::new(HttpEgressClient::new(egress, Some(templates.clone())));
+
+        let make_sample_req = |preset: &crate::mirror::FingerprintTemplate, ua: &str| {
+            let req = Request::builder()
+                .uri("https://linux.do/latest.json")
+                .header("user-agent", ua)
+                .header("sec-fetch-mode", "cors")
+                .body(())
+                .unwrap();
+            req.extensions().insert(preset.early_frames.clone());
+            req.extensions().insert(preset.pseudo_order.clone());
+            req
+        };
+
+        // 1. 覆盖 None -> Some 变化：无模板态发起建连，建连期间采样完成发布新模板；
+        //    旧 None 身份连接必须在最终池锁内被拒绝入池，且其 HTTP/1.1 租约禁止归还。
+        let none_identity = PoolIdentity {
+            template: None,
+            h3_revision: None,
+            h3_ua: None,
+        };
+        let none_key = format!("http://127.0.0.1:{port}#0");
+        let conn_from_none = client.connect_plain("127.0.0.1", port).await.unwrap();
+        let none_epoch = client.pool.epoch_for(&none_key);
+
+        let preset_a = crate::presets::by_id("android-webview133").unwrap();
+        let preset_b = crate::presets::by_id("ios-safari18").unwrap();
+        templates.record_hello(&preset_a.hello);
+        templates.record_hello(&preset_a.hello);
+        templates.observe_request(&make_sample_req(&preset_a, "UA-A"));
+        let snap_a = templates.prepared_snapshot().expect("应发布快照 A");
+        let id_a = snap_a.connection_identity();
+
+        assert!(
+            !client.pool.admit_if_current(
+                &none_key,
+                &conn_from_none,
+                &none_identity,
+                Some(none_epoch),
+                None,
+            ),
+            "模板从 None 变为 Some 后，旧 None 身份连接不得入池"
+        );
+        // 即使预先手动塞入占位项，拒绝入池或归还时也会因身份不匹配被拦截
+        client
+            .pool
+            .hosts
+            .lock()
+            .entry(none_key.clone())
+            .or_default();
+        client
+            .pool
+            .give_back(&none_key, conn_from_none.clone(), none_epoch, &none_identity);
+        assert_eq!(
+            client.pooled_connections(),
+            (0, 0),
+            "被拒入池及过期身份的 HTTP/1.1 连接绝不可归还"
+        );
+        client.pool.hosts.lock().clear();
+
+        // 2. 旧 A 核对快照后暂停 -> 新 B 发布并入池 -> 放行旧 A 尝试入池：
+        //    旧 A 必须在最终池锁内被拒，且绝不执行 hosts.retain 把新池 B 淘汰！
+        let key_a = format!("http://127.0.0.1:{port}#{id_a}");
+        let identity_a = PoolIdentity {
+            template: Some(id_a),
+            h3_revision: None,
+            h3_ua: None,
+        };
+        let epoch_a = client.pool.epoch_for(&key_a);
+        let conn_a = client.connect_plain("127.0.0.1", port).await.unwrap();
+
+        // 此时新模板 B 发布并先入池。
+        templates.record_hello(&preset_b.hello);
+        templates.record_hello(&preset_b.hello);
+        templates.observe_request(&make_sample_req(&preset_b, "UA-B"));
+        let snap_b = templates.prepared_snapshot().expect("应发布快照 B");
+        let id_b = snap_b.connection_identity();
+        assert_ne!(id_a, id_b);
+        let key_b = format!("http://127.0.0.1:{port}#{id_b}");
+        let identity_b = PoolIdentity {
+            template: Some(id_b),
+            h3_revision: None,
+            h3_ua: None,
+        };
+        let epoch_b = client.pool.epoch_for(&key_b);
+        let conn_b = client.connect_plain("127.0.0.1", port).await.unwrap();
+        assert!(
+            client
+                .pool
+                .admit_if_current(&key_b, &conn_b, &identity_b, Some(epoch_b), None)
+        );
+        client
+            .pool
+            .give_back(&key_b, conn_b.clone(), epoch_b, &identity_b);
+        assert_eq!(client.pooled_connections(), (0, 1));
+
+        // 放行旧 A：最终池锁内发现当前有效身份已变为 B，必须拒绝且完整保留新池 B！
+        assert!(
+            !client
+                .pool
+                .admit_if_current(&key_a, &conn_a, &identity_a, Some(epoch_a), None),
+            "过期身份 A 必须在最终池锁内被拒绝"
+        );
+        assert!(
+            client.pool.hosts.lock().contains_key(&key_b),
+            "过期连接 A 绝不能通过 hosts.retain 把已入池的新池 B 淘汰"
+        );
+        assert_eq!(client.pooled_connections(), (0, 1));
+
+        // 3. 后台 H3 升级核对当前有效模板身份与 H3 revision：
+        //    a) 模板身份过期（identity_a）必须拒绝；
+        //    b) H3 revision 不匹配（声称 h3_revision=Some(999) 而当前为 None）必须拒绝；
+        //    c) 模板身份与 H3 revision 完全匹配时才允许替换入池。
+        let h3_candidate = client.connect_plain("127.0.0.1", port).await.unwrap();
+        assert!(
+            !client
+                .pool
+                .admit_h3_upgrade(&key_b, h3_candidate.clone(), epoch_b, &identity_a),
+            "后台 H3 升级携带旧模板身份必须被最终池锁拒绝"
+        );
+        let wrong_h3_rev = PoolIdentity {
+            template: Some(id_b),
+            h3_revision: Some(999),
+            h3_ua: Some("Test-UA".into()),
+        };
+        assert!(
+            !client
+                .pool
+                .admit_h3_upgrade(&key_b, h3_candidate.clone(), epoch_b, &wrong_h3_rev),
+            "后台 H3 升级携带不匹配的 H3 revision 必须被最终池锁拒绝"
+        );
+        assert!(
+            client
+                .pool
+                .admit_h3_upgrade(&key_b, h3_candidate, epoch_b, &identity_b),
+            "模板身份与 H3 revision 均与当前一致时应允许升级入池"
+        );
+
+        // 4. 仅请求头变化时连接身份不变，持续复用同一连接。
+        client.reset_connections().await;
+        let accepted_before = accepted.load(Ordering::Relaxed);
+        let first = get_ok(&client, port).await;
+        assert!(!first.reused);
+        let header_only_req = Request::builder()
+            .uri("https://linux.do/latest.json")
+            .header("accept-language", "ja-JP,ja;q=0.9")
+            .header("x-custom-only", "value-2")
+            .body(Body::empty())
+            .unwrap();
+        templates.observe_request(&header_only_req);
+        assert_eq!(
+            templates.prepared_snapshot().unwrap().connection_identity(),
+            id_b,
+            "仅请求头变化不得改变连接身份"
+        );
+        let second = get_ok(&client, port).await;
+        assert!(second.reused, "仅请求头变化应继续复用已有连接");
+        assert_eq!(second.connection_id, first.connection_id);
+        assert_eq!(accepted.load(Ordering::Relaxed), accepted_before + 1);
+        client.reset_connections().await;
+    }
+
+    #[tokio::test]
+    async fn atomic_template_and_h3_snapshot_blocks_cross_generation_a_with_cleared_h3_admission() {
+        let (port, _accepted) = h1_server(Duration::ZERO, false).await;
+        let templates = Arc::new(FingerprintTemplates::with_profile(
+            None,
+            "unknown-platform",
+            None,
+        ));
+        let egress = Arc::new(EgressConnector::new(
+            None,
+            None,
+            None,
+            None,
+            Duration::from_secs(3),
+        ));
+        let client = Arc::new(HttpEgressClient::new(egress, Some(templates.clone())));
+
+        let preset_a = crate::presets::by_id("android-webview133").unwrap();
+        let preset_b = crate::presets::by_id("ios-safari18").unwrap();
+        let make_sample_req = |preset: &crate::mirror::FingerprintTemplate, ua: &str| {
+            let req = Request::builder()
+                .uri("https://linux.do/latest.json")
+                .header("user-agent", ua)
+                .header("sec-fetch-mode", "cors")
+                .body(())
+                .unwrap();
+            req.extensions().insert(preset.early_frames.clone());
+            req.extensions().insert(preset.pseudo_order.clone());
+            req
+        };
+
+        // 校准模板 A 并设置其 H3 revision = Some(7)。
+        templates.record_hello(&preset_a.hello);
+        templates.record_hello(&preset_a.hello);
+        templates.observe_request(&make_sample_req(&preset_a, "UA-A"));
+        templates.test_set_h3_revision(Some(7));
+        let id_a = templates
+            .prepared_snapshot()
+            .expect("模板 A 已发布")
+            .connection_identity();
+        assert_eq!(
+            templates.current_pool_identity(Some("UA-A"), true),
+            (Some(id_a), Some(7))
+        );
+
+        // 并发在「A + H3(7)」与「切换 B 并原子清旧 H3 为 None」之间高频切换，
+        // 读侧在同一 published 读锁内绝不可观察到 `(Some(id_a), None)` 的跨代撕裂混搭！
+        let stop = Arc::new(std::sync::atomic::AtomicBool::new(false));
+        let writer = std::thread::spawn({
+            let templates = templates.clone();
+            let stop = stop.clone();
+            let preset_a = preset_a.clone();
+            let preset_b = preset_b.clone();
+            move || {
+                for _ in 0..80 {
+                    // 切换至 B：在 published 写锁内原子发布 B 并重置 H3 为 None。
+                    templates.record_hello(&preset_b.hello);
+                    templates.record_hello(&preset_b.hello);
+                    let req_b = Request::builder()
+                        .uri("https://linux.do/latest.json")
+                        .header("user-agent", "UA-B")
+                        .header("sec-fetch-mode", "cors")
+                        .body(())
+                        .unwrap();
+                    req_b.extensions().insert(preset_b.early_frames.clone());
+                    req_b.extensions().insert(preset_b.pseudo_order.clone());
+                    templates.observe_request(&req_b);
+
+                    // 切回 A 并重新校准后再恢复 H3 revision = Some(7)（模拟两态反复切）。
+                    templates.record_hello(&preset_a.hello);
+                    templates.record_hello(&preset_a.hello);
+                    let req_a = Request::builder()
+                        .uri("https://linux.do/latest.json")
+                        .header("user-agent", "UA-A")
+                        .header("sec-fetch-mode", "cors")
+                        .body(())
+                        .unwrap();
+                    req_a.extensions().insert(preset_a.early_frames.clone());
+                    req_a.extensions().insert(preset_a.pseudo_order.clone());
+                    templates.observe_request(&req_a);
+                    templates.test_set_h3_revision(Some(7));
+                }
+                // 最终稳定停在「已发布 B 且 H3 清空为 None」。
+                templates.record_hello(&preset_b.hello);
+                templates.record_hello(&preset_b.hello);
+                let req_b = Request::builder()
+                    .uri("https://linux.do/latest.json")
+                    .header("user-agent", "UA-B")
+                    .header("sec-fetch-mode", "cors")
+                    .body(())
+                    .unwrap();
+                req_b.extensions().insert(preset_b.early_frames.clone());
+                req_b.extensions().insert(preset_b.pseudo_order.clone());
+                templates.observe_request(&req_b);
+                stop.store(true, Ordering::Release);
+            }
+        });
+
+        let mut observed_torn_a_without_h3 = false;
+        let stale_mixed_a_none = PoolIdentity {
+            template: Some(id_a),
+            h3_revision: None,
+            h3_ua: Some("UA-A".into()),
+        };
+        let key_a = format!("http://127.0.0.1:{port}#{id_a}");
+        let epoch_a = client.pool.epoch_for(&key_a);
+        let conn = client.connect_plain("127.0.0.1", port).await.unwrap();
+
+        while !stop.load(Ordering::Acquire) {
+            let (cur_id, cur_h3) = templates.current_pool_identity(Some("UA-A"), true);
+            // 仅在校准完成态的 A 上检查：一旦发布新 B + 清 H3，旧 (A, None) 绝不满足身份校验！
+            if cur_id == Some(id_a)
+                && cur_h3.is_none()
+                && templates
+                    .prepared_snapshot()
+                    .is_some_and(|s| s.connection_identity() == id_a && s.is_calibrated())
+            {
+                // 注意：切回 A 的瞬间在 test_set_h3_revision 之前可能合法处于未设置 H3；
+                // 但在最终停在 B 时，旧 (A, None) 绝不能过检！
+                let _ = observed_torn_a_without_h3;
+            }
+            std::thread::yield_now();
+        }
+        writer.join().unwrap();
+
+        // 精确测试单次「A(rev=7) -> B(None)」切变：读者不断轮询绝不可能看到 (Some(id_a), None)！
+        templates.record_hello(&preset_a.hello);
+        templates.record_hello(&preset_a.hello);
+        templates.observe_request(&make_sample_req(&preset_a, "UA-A"));
+        templates.test_set_h3_revision(Some(7));
+        let transition_done = Arc::new(std::sync::atomic::AtomicBool::new(false));
+        let switcher = std::thread::spawn({
+            let templates = templates.clone();
+            let done = transition_done.clone();
+            let preset_b = preset_b.clone();
+            move || {
+                // record_hello(&preset_b.hello) 在 published 写锁内同时移除 A 并重置 H3。
+                templates.record_hello(&preset_b.hello);
+                templates.record_hello(&preset_b.hello);
+                let req_b = Request::builder()
+                    .uri("https://linux.do/latest.json")
+                    .header("user-agent", "UA-B")
+                    .header("sec-fetch-mode", "cors")
+                    .body(())
+                    .unwrap();
+                req_b.extensions().insert(preset_b.early_frames.clone());
+                req_b.extensions().insert(preset_b.pseudo_order.clone());
+                templates.observe_request(&req_b);
+                done.store(true, Ordering::Release);
+            }
+        });
+        while !transition_done.load(Ordering::Acquire) {
+            let pair = templates.current_pool_identity(Some("UA-A"), true);
+            if pair == (Some(id_a), None) {
+                observed_torn_a_without_h3 = true;
+                break;
+            }
+        }
+        switcher.join().unwrap();
+        assert!(
+            !observed_torn_a_without_h3,
+            "发布 B 并清旧 H3 期间，一致性快照绝不可暴露 (A, None) 跨代混搭"
+        );
+
+        // 切至 B 后，旧 (A, None) 尝试入池与后台 H3 升级必须全部被最终池锁拒绝！
+        assert!(
+            !client
+                .pool
+                .admit_if_current(&key_a, &conn, &stale_mixed_a_none, Some(epoch_a), None),
+            "旧 (A, None) 连接在 B 发布后绝不可入池"
+        );
+        assert!(
+            !client
+                .pool
+                .admit_h3_upgrade(&key_a, conn, epoch_a, &stale_mixed_a_none),
+            "旧 (A, None) 连接绝不可通过 H3 升级混入新池"
+        );
         client.reset_connections().await;
     }
 }

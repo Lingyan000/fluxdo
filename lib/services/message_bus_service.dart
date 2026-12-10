@@ -44,6 +44,10 @@ class MessageBusMessage {
 /// MessageBus 频道订阅
 typedef MessageBusCallback = void Function(MessageBusMessage message);
 
+/// 创建 MessageBus 轮询用 [Dio] 的工厂签名（测试可覆写）
+typedef MessageBusDioFactory =
+    Dio Function({String? baseUrl, String? sharedSessionKey});
+
 class _ChannelSubscription {
   final String channel;
   int lastMessageId;
@@ -70,6 +74,8 @@ class MessageBusService {
   factory MessageBusService() => _instance;
 
   Dio _dio;
+  bool _ownsDio;
+  final MessageBusDioFactory _dioFactory;
 
   final Map<String, _ChannelSubscription> _subscriptions = {};
   final String _clientId;
@@ -111,12 +117,17 @@ class MessageBusService {
 
   MessageBusService._internal()
       : _clientId = ClientIdGenerator.generate(),
-        _dio = _createPollingDio();
+        _dioFactory = _createPollingDio,
+        _dio = _createPollingDio(),
+        _ownsDio = true;
 
   @visibleForTesting
-  MessageBusService.withDio(Dio dio)
-      : _clientId = ClientIdGenerator.generate(),
-        _dio = dio;
+  MessageBusService.withDio(
+    this._dio, {
+    this._ownsDio = false,
+    MessageBusDioFactory? dioFactory,
+  }) : _clientId = ClientIdGenerator.generate(),
+       _dioFactory = dioFactory ?? _createPollingDio;
 
   /// 当前前台/后台轮询间隔(从 PreloadedDataService 读取站点设置)
   Duration get _callbackInterval {
@@ -153,16 +164,30 @@ class MessageBusService {
 
   /// 配置 MessageBus 独立域名(登录后从预加载数据获取)
   void configure({String? baseUrl, String? sharedSessionKey}) {
+    if (_disposed) return;
     final changed = _baseUrl != baseUrl || _sharedSessionKey != sharedSessionKey;
     _baseUrl = baseUrl;
     _sharedSessionKey = sharedSessionKey;
 
     if (changed && baseUrl != null) {
-      _dio = _createPollingDio(baseUrl: baseUrl, sharedSessionKey: sharedSessionKey);
+      _replaceDio(
+        _dioFactory(baseUrl: baseUrl, sharedSessionKey: sharedSessionKey),
+      );
       debugPrint('[MessageBus] 配置独立域名: $baseUrl');
     } else if (changed && baseUrl == null) {
-      _dio = _createPollingDio(sharedSessionKey: sharedSessionKey);
+      _replaceDio(_dioFactory(sharedSessionKey: sharedSessionKey));
       debugPrint('[MessageBus] 恢复主站轮询');
+    }
+  }
+
+  /// 切换为新的自建轮询 [Dio]，并在旧实例归本服务所有时关闭它以释放适配器与监听。
+  void _replaceDio(Dio nextDio) {
+    final previousDio = _dio;
+    final ownedPrevious = _ownsDio;
+    _dio = nextDio;
+    _ownsDio = true;
+    if (ownedPrevious) {
+      previousDio.close(force: false);
     }
   }
 
@@ -805,11 +830,18 @@ class MessageBusService {
 
   /// 释放资源
   void dispose() {
+    if (_disposed) return;
     _disposed = true;
     _stopPolling();
     _restartPollTimer?.cancel();
+    _restartPollTimer = null;
     _deferredDrainTimer?.cancel();
+    _deferredDrainTimer = null;
     _deferredMessages.clear();
+    if (_ownsDio) {
+      _ownsDio = false;
+      _dio.close(force: true);
+    }
     _messageController.close();
   }
 }

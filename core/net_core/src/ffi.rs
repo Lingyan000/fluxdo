@@ -67,6 +67,9 @@ type EventCallback = extern "C" fn(u64, u8, *mut u8, usize);
 
 static RUNTIME: OnceLock<Runtime> = OnceLock::new();
 static CORE: Mutex<Option<Arc<Core>>> = Mutex::new(None);
+/// 正在锁外释放监听 socket 的旧核心列表：在 `LIFECYCLE_LOCK` 内登记，
+/// 新 `init`/`ensure_init` 绑端口前等待其监听 socket 完全释放，消除同端口 `AddrInUse` 竞态。
+static PENDING_STOP_CORES: Mutex<Vec<Arc<Core>>> = Mutex::new(Vec::new());
 /// 串行化核心启停与复用检查，避免同进程多 isolate 并发停监听/绑同一端口竞态。
 static LIFECYCLE_LOCK: Mutex<()> = Mutex::new(());
 static CALLBACK: HostCallback<EventCallback> = HostCallback::new();
@@ -76,7 +79,100 @@ static HOST_CALLBACKS: Mutex<Option<HashMap<u64, Arc<HostCallback<EventCallback>
 static NEXT_HOST_ID: AtomicU64 = AtomicU64::new(1);
 static REQUESTS: Mutex<Option<HashMap<u64, RequestHandle>>> = Mutex::new(None);
 static NEXT_REQUEST_ID: AtomicU64 = AtomicU64::new(1);
-static HOST_GENERATION: AtomicU64 = AtomicU64::new(0);
+const MAX_HOST_GENERATION: u64 = i32::MAX as u64;
+/// 宿主代际，恒为 `1..=i32::MAX`（回绕避开 `<= 0`），用于通过既有 `c_int` 返回值无锁传递。
+static HOST_GENERATION: AtomicU64 = AtomicU64::new(1);
+
+fn current_host_generation() -> u64 {
+    HOST_GENERATION.load(Ordering::Acquire)
+}
+
+fn advance_host_generation() -> u64 {
+    let mut current = HOST_GENERATION.load(Ordering::Acquire);
+    loop {
+        let next = if current >= MAX_HOST_GENERATION {
+            1
+        } else {
+            current + 1
+        };
+        match HOST_GENERATION.compare_exchange_weak(
+            current,
+            next,
+            Ordering::AcqRel,
+            Ordering::Acquire,
+        ) {
+            Ok(_) => return next,
+            Err(observed) => current = observed,
+        }
+    }
+}
+
+#[cfg(test)]
+static TEST_BEFORE_CONDITIONAL_SHUTDOWN_LOCK: Mutex<Option<Arc<dyn Fn() + Send + Sync>>> =
+    Mutex::new(None);
+#[cfg(test)]
+static TEST_BEFORE_STOP_LISTENER: Mutex<Option<Arc<dyn Fn() + Send + Sync>>> = Mutex::new(None);
+
+/// 已在 `LIFECYCLE_LOCK` 内从 `CORE` 摘走并登记到 `PENDING_STOP_CORES` 的旧核心守卫：
+/// 正常路径下 `stop_blocking()` 持引用完成 `stop_listener()` 后由 `Drop` 注销，绝不提前注销；
+/// 异常/unwind 路径下 `Drop` 发停机信号并在 `catch_unwind` 安全边界内有界等待监听释放后注销，
+/// 杜绝遗留永久挂死项并避免同端口重绑撞 `AddrInUse`。
+struct StoppingCoreGuard {
+    core: Option<Arc<Core>>,
+    stopped: bool,
+}
+
+impl StoppingCoreGuard {
+    fn register_locked(core: Option<Arc<Core>>) -> Self {
+        if let Some(ref c) = core {
+            PENDING_STOP_CORES.lock().push(c.clone());
+        }
+        Self {
+            core,
+            stopped: false,
+        }
+    }
+
+    fn stop_blocking(mut self) {
+        let Some(core) = self.core.as_ref() else {
+            return;
+        };
+        #[cfg(test)]
+        {
+            let hook = TEST_BEFORE_STOP_LISTENER.lock().clone();
+            if let Some(hook) = hook {
+                hook();
+            }
+        }
+        runtime().block_on(core.stop_listener());
+        self.stopped = true;
+    }
+}
+
+impl Drop for StoppingCoreGuard {
+    fn drop(&mut self) {
+        let Some(core) = self.core.take() else {
+            return;
+        };
+        if !self.stopped {
+            core.signal_stop_listener();
+            // 必须将 tokio::time::timeout 放入 block_on(async { ... }) 内部求值，
+            // 避免在裸 FFI 线程上因无当前 Tokio 定时器上下文提前 panic 跳过监听释放等待。
+            let _ = catch_unwind(AssertUnwindSafe(|| {
+                runtime().block_on(async {
+                    let _ = tokio::time::timeout(
+                        Duration::from_secs(2),
+                        core.wait_listener_released(),
+                    )
+                    .await;
+                });
+            }));
+        }
+        PENDING_STOP_CORES
+            .lock()
+            .retain(|entry| !Arc::ptr_eq(entry, &core));
+    }
+}
 
 /// 请求始终属于发起它的 isolate，普通网络核心 stop/start 不改变这个归属。
 #[derive(Clone)]
@@ -90,7 +186,7 @@ impl RequestEvents {
     fn new(id: u64, host_callback: Option<Arc<HostCallback<EventCallback>>>) -> Self {
         Self {
             id,
-            host_generation: HOST_GENERATION.load(Ordering::Acquire),
+            host_generation: current_host_generation(),
             host_callback,
         }
     }
@@ -108,7 +204,7 @@ struct RequestHandle {
     paused: watch::Sender<bool>,
 }
 
-fn runtime() -> &'static Runtime {
+pub(crate) fn runtime() -> &'static Runtime {
     RUNTIME.get_or_init(|| {
         tokio::runtime::Builder::new_multi_thread()
             .enable_all()
@@ -420,13 +516,74 @@ pub extern "C" fn fluxdo_net_unregister_event_host(host_id: u64) {
     }));
 }
 
+/// 条件关停因宿主代际已过期被跳过时的专用返回码（未触碰新宿主的核心）。
+const CONTROL_STALE_HOST_GENERATION: c_int = -2;
+
+fn handle_control_op(raw_value: &serde_json::Value) -> Option<c_int> {
+    let op = raw_value.get("_control_op")?.as_str()?;
+    match op {
+        "host_generation" => Some(current_host_generation() as c_int),
+        "shutdown_if_generation" => {
+            let Some(expected) = raw_value
+                .get("_host_generation")
+                .and_then(serde_json::Value::as_u64)
+            else {
+                warn!("control shutdown_if_generation: missing _host_generation");
+                return Some(-1);
+            };
+            #[cfg(test)]
+            {
+                let hook = TEST_BEFORE_CONDITIONAL_SHUTDOWN_LOCK.lock().clone();
+                if let Some(hook) = hook {
+                    hook();
+                }
+            }
+            let (stopping_core, drained_requests) = {
+                let _lifecycle = LIFECYCLE_LOCK.lock();
+                if expected != current_host_generation() {
+                    debug!(
+                        "shutdown_if_generation: skipped stale host_generation={expected} (current={})",
+                        current_host_generation()
+                    );
+                    return Some(CONTROL_STALE_HOST_GENERATION);
+                }
+                let core = StoppingCoreGuard::register_locked(CORE.lock().take());
+                let drained: Vec<_> = requests().drain().collect();
+                (core, drained)
+            };
+            stopping_core.stop_blocking();
+            for (_, handle) in drained_requests {
+                handle.cancel.cancel();
+            }
+            Some(0)
+        }
+        other => {
+            warn!("control: unknown _control_op={other}");
+            Some(-1)
+        }
+    }
+}
+
 fn init_core(config_json: *const c_char, reuse_if_matching: bool) -> c_int {
     catch_unwind(AssertUnwindSafe(|| {
         let Some(json) = c_str(config_json) else {
             warn!("init: missing config");
             return -1;
         };
-        let config: NetConfig = match serde_json::from_str(&json) {
+        let raw_value: serde_json::Value = match serde_json::from_str(&json) {
+            Ok(value) => value,
+            Err(e) => {
+                warn!("init: invalid config: {e}");
+                return -1;
+            }
+        };
+        if let Some(code) = handle_control_op(&raw_value) {
+            return code;
+        }
+        let expected_host_generation = raw_value
+            .get("_host_generation")
+            .and_then(serde_json::Value::as_u64);
+        let config: NetConfig = match serde_json::from_value(raw_value) {
             Ok(config) => config,
             Err(e) => {
                 warn!("init: invalid config: {e}");
@@ -434,6 +591,12 @@ fn init_core(config_json: *const c_char, reuse_if_matching: bool) -> c_int {
             }
         };
         let _lifecycle = LIFECYCLE_LOCK.lock();
+        if let Some(expected) = expected_host_generation
+            && expected != current_host_generation()
+        {
+            warn!("init: rejected stale host_generation={expected}");
+            return -1;
+        }
         let previous = CORE.lock().clone();
         if reuse_if_matching
             && let Some(existing) = &previous
@@ -443,10 +606,16 @@ fn init_core(config_json: *const c_char, reuse_if_matching: bool) -> c_int {
             debug!("Network core reused with matching config (listener port {port})");
             return c_int::from(port);
         }
+        // 收集所有已摘槽但正在锁外释放监听的旧核心：新实例绑定端口前必须等它们
+        // 真正 `drop(listener)`，消除关停/detach 与同端口重启之间的 `AddrInUse` 竞态窗口。
+        let pending_stops: Vec<Arc<Core>> = PENDING_STOP_CORES.lock().clone();
         // 重启：先停旧实例的监听把端口让出来（WebView2 的代理端口定死在环境里，
         // 新实例必须绑回同一个端口），但旧实例留在 CORE 里继续承接请求，
         // 新实例就位后再原子替换——中间没有「核心不在」的空窗。
         let started = runtime().block_on(async {
+            for stopping in pending_stops {
+                stopping.wait_listener_released().await;
+            }
             if let Some(previous) = &previous {
                 previous.stop_listener().await;
             }
@@ -454,6 +623,14 @@ fn init_core(config_json: *const c_char, reuse_if_matching: bool) -> c_int {
         });
         match started {
             Ok(core) => {
+                if let Some(expected) = expected_host_generation
+                    && expected != current_host_generation()
+                {
+                    warn!("init: discarding core started for stale host_generation={expected}");
+                    runtime().block_on(core.stop_listener());
+                    *CORE.lock() = None;
+                    return -1;
+                }
                 let port = core.port().unwrap_or(0);
                 *CORE.lock() = Some(core);
                 info!("Network core started (listener port {port})");
@@ -493,25 +670,26 @@ pub unsafe extern "C" fn fluxdo_net_ensure_init(config_json: *const c_char) -> c
 #[unsafe(no_mangle)]
 pub extern "C" fn fluxdo_net_shutdown() {
     let _ = catch_unwind(AssertUnwindSafe(|| {
-        let _lifecycle = LIFECYCLE_LOCK.lock();
-        let core = CORE.lock().take();
-        if let Some(core) = core {
-            runtime().block_on(core.stop_listener());
-        }
-        for (_, handle) in requests().drain() {
+        let (stopping_core, drained) = {
+            let _lifecycle = LIFECYCLE_LOCK.lock();
+            let core = StoppingCoreGuard::register_locked(CORE.lock().take());
+            let drained: Vec<_> = requests().drain().collect();
+            (core, drained)
+        };
+        stopping_core.stop_blocking();
+        for (_, handle) in drained {
             handle.cancel.cancel();
         }
     }));
 }
 
 /// 在旧 Dart isolate 销毁前由原生宿主同步调用，不能等新 main() 启动后再清理。
-/// 先断开全部回调出口并等待正在投递的调用退出，再取消请求和停止监听。
-/// Tokio runtime 可以复用；新 isolate 会重新注册回调并启动核心。
+/// 先断开全部回调出口并等待正在投递的调用退出，再在 `LIFECYCLE_LOCK` 同一临界区内
+/// 原子推进宿主代际并摘取旧核心与请求，锁外关闭旧监听，确保旧关停/旧启动绝不伤及新宿主。
 #[unsafe(no_mangle)]
 pub extern "C" fn fluxdo_net_detach_host() {
     let _ = catch_unwind(AssertUnwindSafe(|| {
         CALLBACK.set(None);
-        HOST_GENERATION.fetch_add(1, Ordering::AcqRel);
         let removed_hosts: Vec<_> = host_callbacks()
             .drain()
             .map(|(_, entry)| entry)
@@ -520,20 +698,38 @@ pub extern "C" fn fluxdo_net_detach_host() {
             entry.set(None);
         }
         crate::log::clear_all_callbacks();
-        fluxdo_net_shutdown();
+        let (stopping_core, drained_requests) = {
+            let _lifecycle = LIFECYCLE_LOCK.lock();
+            advance_host_generation();
+            let core = StoppingCoreGuard::register_locked(CORE.lock().take());
+            let drained: Vec<_> = requests().drain().collect();
+            (core, drained)
+        };
+        stopping_core.stop_blocking();
+        for (_, handle) in drained_requests {
+            handle.cancel.cancel();
+        }
     }));
 }
 
-/// 当前状态 JSON：监听端口、模板是否就绪、采样时的 UA、是否检测到系统代理。
+/// 当前状态 JSON：监听端口、模板是否就绪、采样时的 UA、是否检测到系统代理与当前宿主代际。
 #[unsafe(no_mangle)]
 pub extern "C" fn fluxdo_net_status_json() -> *mut c_char {
     catch_unwind(AssertUnwindSafe(|| {
+        let host_generation = HOST_GENERATION.load(Ordering::Acquire);
         let core = CORE.lock().clone();
-        let status = match core {
-            Some(core) => core.status_json(),
-            None => serde_json::json!({ "running": false }).to_string(),
+        let mut value = match core {
+            Some(core) => serde_json::from_str::<serde_json::Value>(&core.status_json())
+                .unwrap_or_else(|_| serde_json::json!({ "running": true })),
+            None => serde_json::json!({ "running": false }),
         };
-        into_c_string(status)
+        if let Some(obj) = value.as_object_mut() {
+            obj.insert(
+                "host_generation".to_owned(),
+                serde_json::json!(host_generation),
+            );
+        }
+        into_c_string(value.to_string())
     }))
     .unwrap_or_else(|_| json_error("status panicked"))
 }
@@ -551,24 +747,34 @@ pub extern "C" fn fluxdo_net_diagnostic_h3_profile_json() -> *mut c_char {
 }
 
 /// 丢弃所有池化连接并清空 TLS 票据（同一网络前后台恢复时保留已学路由偏好）。
+/// 返回前同步完成全部逻辑失效，仅对已摘下的旧对象在后台异步关闭。
 #[unsafe(no_mangle)]
 pub extern "C" fn fluxdo_net_reset_connections() {
     let _ = catch_unwind(AssertUnwindSafe(|| {
         let core = CORE.lock().clone();
         if let Some(core) = core {
-            runtime().block_on(core.reset_connections());
+            core.reset_connections_sync(false);
+        } else {
+            // Core 停止期间仍同步失效共享注册表 LRU 中保留的 DoH 连接池与 PAC 缓存。
+            DnsResolver::reset_shared_connections_sync(false, None);
+            crate::system_proxy::clear_pac_cache();
         }
     }));
 }
 
 /// 网络切换、断网重连或手动重置时调用：丢弃池化连接与 TLS 票据的同时，
-/// 失效旧网络的系统 DNS 路由偏好与失败降权记录。
+/// 失效旧网络的系统 DNS 路由偏好与失败降权记录；返回前同步完成全部逻辑失效。
 #[unsafe(no_mangle)]
 pub extern "C" fn fluxdo_net_reset_network_state() {
     let _ = catch_unwind(AssertUnwindSafe(|| {
         let core = CORE.lock().clone();
         if let Some(core) = core {
-            runtime().block_on(core.reset_connections_with_options(true));
+            core.reset_connections_sync(true);
+        } else {
+            // Core 停止期间切网也必须清理 SHARED_RESOLVERS LRU 中缓存解析器的传输连接与路由记忆，
+            // 同时按 TTL 保留有效 DNS 答案，防止重启同配置核心后复用旧网络 DoH 传输/路由。
+            DnsResolver::reset_shared_connections_sync(true, None);
+            crate::system_proxy::clear_pac_cache();
         }
     }));
 }
@@ -595,12 +801,8 @@ pub extern "C" fn fluxdo_net_reset_host_connections(host: *const c_char) {
 #[unsafe(no_mangle)]
 pub extern "C" fn fluxdo_net_dns_cache_json() -> *mut c_char {
     catch_unwind(|| {
-        let (stats, records) = runtime().block_on(async {
-            (
-                DnsResolver::shared_cache_stats().await,
-                DnsResolver::shared_cache_records().await,
-            )
-        });
+        let stats = DnsResolver::shared_cache_stats_sync();
+        let records = DnsResolver::shared_cache_records_sync();
         into_c_string(
             serde_json::json!({
                 "stats": {
@@ -630,15 +832,15 @@ pub extern "C" fn fluxdo_net_dns_cache_json() -> *mut c_char {
     .unwrap_or_else(|_| json_error("dns_cache panicked"))
 }
 
-/// 清空所有 DNS 缓存。
+/// 清空所有 DNS 缓存；返回前同步发布清理代数与缓存失效。
 #[unsafe(no_mangle)]
 pub extern "C" fn fluxdo_net_clear_dns_cache() {
     let _ = catch_unwind(|| {
-        runtime().block_on(DnsResolver::clear_shared_caches());
+        DnsResolver::clear_shared_caches_sync();
     });
 }
 
-/// 设置公共 ECH 入口策略。返回 0 成功。
+/// 设置公共 ECH 入口策略；返回成功前同步发布新策略并失效旧复用槽。返回 0 成功。
 ///
 /// # Safety
 /// `policy_json` 必须是有效的 NUL 结尾字符串。
@@ -650,7 +852,7 @@ pub unsafe extern "C" fn fluxdo_net_set_ech_dns_policy(policy_json: *const c_cha
         };
         match serde_json::from_str(&json) {
             Ok(policy) => {
-                runtime().block_on(DnsResolver::set_shared_ech_dns_policy(policy));
+                DnsResolver::set_shared_ech_dns_policy_sync(policy);
                 0
             }
             Err(e) => {
@@ -1634,5 +1836,463 @@ mod tests {
             "message": NetError::Timeout.to_string(),
         });
         assert_eq!(payload["kind"], "timeout");
+    }
+
+    #[test]
+    fn host_generation_rejects_stale_init_after_detach_and_sync_dns_clear_reflects_immediately() {
+        let _host = crate::host_callback::TEST_HOST_LOCK.lock();
+
+        let read_status = || -> serde_json::Value {
+            let ptr = fluxdo_net_status_json();
+            assert!(!ptr.is_null());
+            let text = unsafe { CStr::from_ptr(ptr) }.to_str().unwrap().to_owned();
+            unsafe { fluxdo_net_free_string(ptr) };
+            serde_json::from_str(&text).unwrap()
+        };
+
+        let gen_before = read_status()["host_generation"].as_u64().unwrap();
+        let cfg = CString::new(format!(
+            r#"{{"_host_generation":{gen_before},"enable_doh":false}}"#
+        ))
+        .unwrap();
+        let port = unsafe { fluxdo_net_ensure_init(cfg.as_ptr()) };
+        assert!(port > 0);
+        assert_eq!(read_status()["host_generation"].as_u64(), Some(gen_before));
+
+        // 同步调用重置连接与重置网络状态均在裸线程直接返回且无 panic。
+        fluxdo_net_reset_connections();
+        fluxdo_net_reset_network_state();
+
+        // 写入 DNS 缓存后同步调用 fluxdo_net_clear_dns_cache，紧接着读取统计立即可见清零。
+        let resolver = runtime()
+            .block_on(DnsResolver::shared(
+                "https://127.0.0.1/dns-query",
+                None,
+                false,
+                None,
+                None,
+            ))
+            .unwrap();
+        resolver.record_host_success("ffi-sync-clear.test", "192.0.2.55".parse().unwrap());
+        let before_ptr = fluxdo_net_dns_cache_json();
+        let before_json: serde_json::Value = serde_json::from_str(
+            unsafe { CStr::from_ptr(before_ptr) }.to_str().unwrap(),
+        )
+        .unwrap();
+        unsafe { fluxdo_net_free_string(before_ptr) };
+        assert!(before_json["stats"]["preferred_ip_count"].as_u64().unwrap() >= 1);
+
+        fluxdo_net_clear_dns_cache();
+        let after_ptr = fluxdo_net_dns_cache_json();
+        let after_json: serde_json::Value = serde_json::from_str(
+            unsafe { CStr::from_ptr(after_ptr) }.to_str().unwrap(),
+        )
+        .unwrap();
+        unsafe { fluxdo_net_free_string(after_ptr) };
+        assert_eq!(after_json["stats"]["preferred_ip_count"].as_u64(), Some(0));
+        assert_eq!(after_json["records"].as_array().unwrap().len(), 0);
+        drop(resolver);
+
+        // detach_host 推进 host_generation 后，携带旧代际的 init/ensure_init 绝不能复活旧核心。
+        fluxdo_net_detach_host();
+        let gen_after = read_status()["host_generation"].as_u64().unwrap();
+        assert!(gen_after > gen_before);
+        assert_eq!(read_status()["running"].as_bool(), Some(false));
+
+        let stale_port = unsafe { fluxdo_net_init(cfg.as_ptr()) };
+        assert_eq!(stale_port, -1, "过期宿主代际的 init 不得复活核心");
+        let stale_ensure = unsafe { fluxdo_net_ensure_init(cfg.as_ptr()) };
+        assert_eq!(stale_ensure, -1, "过期宿主代际的 ensure_init 不得复活核心");
+        assert_eq!(read_status()["running"].as_bool(), Some(false));
+
+        // 新宿主代际可以正常启动并关闭。
+        let fresh_cfg = CString::new(format!(
+            r#"{{"_host_generation":{gen_after},"enable_doh":false}}"#
+        ))
+        .unwrap();
+        let fresh_port = unsafe { fluxdo_net_ensure_init(fresh_cfg.as_ptr()) };
+        assert!(fresh_port > 0);
+        fluxdo_net_detach_host();
+    }
+
+    #[test]
+    fn stale_shutdown_if_generation_behind_barrier_never_closes_new_core_after_detach() {
+        let _host = crate::host_callback::TEST_HOST_LOCK.lock();
+        let gen_query = CString::new(r#"{"_control_op":"host_generation"}"#).unwrap();
+        let g1 = unsafe { fluxdo_net_ensure_init(gen_query.as_ptr()) };
+        assert!(g1 >= 1, "无锁轻量控制指令应直接返回正宿主代际");
+
+        let cfg_g1 = CString::new(format!(
+            r#"{{"_host_generation":{g1},"enable_doh":false}}"#
+        ))
+        .unwrap();
+        let port1 = unsafe { fluxdo_net_ensure_init(cfg_g1.as_ptr()) };
+        assert!(port1 > 0);
+
+        // 在旧 shutdown_if_generation(g1) 进入 LIFECYCLE_LOCK 前用屏障暂停它。
+        let entered = Arc::new(std::sync::Barrier::new(2));
+        let release = Arc::new(std::sync::Barrier::new(2));
+        {
+            let entered = entered.clone();
+            let release = release.clone();
+            *TEST_BEFORE_CONDITIONAL_SHUTDOWN_LOCK.lock() = Some(Arc::new(move || {
+                entered.wait();
+                release.wait();
+            }));
+        }
+
+        let stale_shutdown = std::thread::spawn(move || {
+            let cmd = CString::new(format!(
+                r#"{{"_control_op":"shutdown_if_generation","_host_generation":{g1}}}"#
+            ))
+            .unwrap();
+            unsafe { fluxdo_net_ensure_init(cmd.as_ptr()) }
+        });
+
+        // 等旧关停刚好卡在进入 LIFECYCLE_LOCK 之前，随后清掉测试钩子。
+        entered.wait();
+        *TEST_BEFORE_CONDITIONAL_SHUTDOWN_LOCK.lock() = None;
+
+        // 此时发生原生 detach_host（推进至 g2）并启动新宿主的核心。
+        fluxdo_net_detach_host();
+        let g2 = unsafe { fluxdo_net_ensure_init(gen_query.as_ptr()) };
+        assert_ne!(g2, g1);
+        assert!(g2 >= 1);
+        let cfg_g2 = CString::new(format!(
+            r#"{{"_host_generation":{g2},"enable_doh":false}}"#
+        ))
+        .unwrap();
+        let port2 = unsafe { fluxdo_net_ensure_init(cfg_g2.as_ptr()) };
+        assert!(port2 > 0);
+
+        // 放行迟到的旧关停：必须返回 -2 且绝不伤及新宿主核心。
+        release.wait();
+        let stale_code = stale_shutdown.join().unwrap();
+        assert_eq!(stale_code, CONTROL_STALE_HOST_GENERATION);
+
+        // 校验新核心状态仍为运行中、原监听端口仍可 TCP 连接，且新请求正常走完 200 OK。
+        let status_ptr = fluxdo_net_status_json();
+        let status: serde_json::Value = serde_json::from_str(
+            unsafe { CStr::from_ptr(status_ptr) }.to_str().unwrap(),
+        )
+        .unwrap();
+        unsafe { fluxdo_net_free_string(status_ptr) };
+        assert_eq!(status["running"].as_bool(), Some(true));
+        assert_eq!(status["port"].as_i64(), Some(i64::from(port2)));
+        assert_eq!(status["host_generation"].as_i64(), Some(i64::from(g2)));
+        assert!(
+            std::net::TcpStream::connect(("127.0.0.1", port2 as u16)).is_ok(),
+            "旧代际关停后新宿主监听端口必须依然存活"
+        );
+
+        let core_after = CORE.lock().clone().expect("新核心必须仍在 CORE 槽中");
+        let response_status = runtime().block_on(async move {
+            use tokio::io::{AsyncReadExt, AsyncWriteExt};
+            let upstream = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+            let upstream_port = upstream.local_addr().unwrap().port();
+            let server = tokio::spawn(async move {
+                let (mut socket, _) = upstream.accept().await.unwrap();
+                let mut buf = [0u8; 512];
+                let _ = socket.read(&mut buf).await;
+                let _ = socket
+                    .write_all(b"HTTP/1.1 200 OK\r\nContent-Length: 2\r\nConnection: close\r\n\r\nok")
+                    .await;
+            });
+            let req = rama::http::Request::builder()
+                .method("GET")
+                .uri(format!("http://127.0.0.1:{upstream_port}/ping"))
+                .body(rama::http::Body::empty())
+                .unwrap();
+            let resp = core_after.client().send(req, None, None).await.unwrap();
+            let status = resp.status().as_u16();
+            let _ = server.await;
+            status
+        });
+        assert_eq!(response_status, 200);
+
+        // 用当前正确代际 g2 调 shutdown_if_generation 应精确返回 0 并关闭核心。
+        let valid_shutdown = CString::new(format!(
+            r#"{{"_control_op":"shutdown_if_generation","_host_generation":{g2},"bind_port":"__control_op__"}}"#
+        ))
+        .unwrap();
+        assert_eq!(unsafe { fluxdo_net_ensure_init(valid_shutdown.as_ptr()) }, 0);
+        assert!(CORE.lock().is_none());
+    }
+
+    #[test]
+    fn control_op_sentinel_payload_fails_legacy_net_config_deserialization() {
+        // 旧版原生库会直接把 JSON 按 NetConfig 反序列化；携带类型冲突的 `bind_port` 哨兵
+        // 必须导致反序列化失败并无副作用返回 -1，绝不会按默认 NetConfig 误启核心。
+        let host_gen_payload =
+            r#"{"_control_op":"host_generation","bind_port":"__control_op__"}"#;
+        let cond_shutdown_payload = r#"{"_control_op":"shutdown_if_generation","_host_generation":1,"bind_port":"__control_op__"}"#;
+
+        assert!(
+            serde_json::from_str::<NetConfig>(host_gen_payload).is_err(),
+            "host_generation 控制 JSON 必须在旧版 NetConfig 反序列化时直接失败"
+        );
+        assert!(
+            serde_json::from_str::<NetConfig>(cond_shutdown_payload).is_err(),
+            "shutdown_if_generation 控制 JSON 必须在旧版 NetConfig 反序列化时直接失败"
+        );
+
+        let _host = crate::host_callback::TEST_HOST_LOCK.lock();
+        let host_gen_c = CString::new(host_gen_payload).unwrap();
+        let host_gen = unsafe { fluxdo_net_ensure_init(host_gen_c.as_ptr()) };
+        assert!(host_gen >= 1, "新版原生库应优先识别 _control_op 并返回正宿主代际");
+        assert!(
+            CORE.lock().is_none(),
+            "host_generation 查询绝不可启动核心"
+        );
+    }
+
+    #[test]
+    fn shutdown_listener_release_barrier_prevents_same_port_addr_in_use_on_reinit() {
+        let _host = crate::host_callback::TEST_HOST_LOCK.lock();
+        let gen_query =
+            CString::new(r#"{"_control_op":"host_generation","bind_port":"__control_op__"}"#)
+                .unwrap();
+        let host_gen = unsafe { fluxdo_net_ensure_init(gen_query.as_ptr()) };
+        assert!(host_gen >= 1);
+
+        // 先启动第一个核心取得固定本地端口。
+        let cfg1 = CString::new(format!(
+            r#"{{"_host_generation":{host_gen},"enable_doh":false,"bind_port":0}}"#
+        ))
+        .unwrap();
+        let fixed_port = unsafe { fluxdo_net_ensure_init(cfg1.as_ptr()) };
+        assert!(fixed_port > 0);
+
+        // 用屏障把合法关停暂停在「已摘走 CORE 并释放 LIFECYCLE_LOCK、尚未释放监听 socket」之前。
+        let entered = Arc::new(std::sync::Barrier::new(2));
+        let release = Arc::new(std::sync::Barrier::new(2));
+        {
+            let entered = entered.clone();
+            let release = release.clone();
+            *TEST_BEFORE_STOP_LISTENER.lock() = Some(Arc::new(move || {
+                entered.wait();
+                release.wait();
+            }));
+        }
+
+        let shutdown_thread = std::thread::spawn(move || {
+            let cmd = CString::new(format!(
+                r#"{{"_control_op":"shutdown_if_generation","_host_generation":{host_gen},"bind_port":"__control_op__"}}"#
+            ))
+            .unwrap();
+            unsafe { fluxdo_net_ensure_init(cmd.as_ptr()) }
+        });
+
+        // 确认旧合法关停已摘走 CORE 并停在释放监听 socket 之前，随后清掉钩子。
+        entered.wait();
+        *TEST_BEFORE_STOP_LISTENER.lock() = None;
+        assert!(CORE.lock().is_none());
+
+        // 并发以同一固定端口启动新核心：必须等待旧监听 socket 释放，绝不能撞 AddrInUse 失败！
+        let reinit_done = Arc::new(std::sync::atomic::AtomicBool::new(false));
+        let reinit_thread = std::thread::spawn({
+            let reinit_done = reinit_done.clone();
+            move || {
+                let cfg_same_port = CString::new(format!(
+                    r#"{{"_host_generation":{host_gen},"enable_doh":false,"bind_port":{fixed_port}}}"#
+                ))
+                .unwrap();
+                let port = unsafe { fluxdo_net_ensure_init(cfg_same_port.as_ptr()) };
+                reinit_done.store(true, Ordering::Release);
+                port
+            }
+        });
+
+        // 放行旧关停前，新核心应处于等待监听释放屏障状态（而非立即报 -1）。
+        std::thread::sleep(Duration::from_millis(50));
+        assert!(
+            !reinit_done.load(Ordering::Acquire),
+            "旧监听未释放前新启动必须等待释放屏障，不能提前撞 AddrInUse 返回"
+        );
+
+        // 放行旧关停释放监听 socket -> 新核心立即同端口启动成功！
+        release.wait();
+        assert_eq!(shutdown_thread.join().unwrap(), 0);
+        let rebound_port = reinit_thread.join().unwrap();
+        assert_eq!(
+            rebound_port, fixed_port,
+            "新核心必须在等待旧监听释放后成功以同一固定端口启动"
+        );
+        assert!(
+            std::net::TcpStream::connect(("127.0.0.1", rebound_port as u16)).is_ok(),
+            "同端口重启后的新核心必须可正常建连"
+        );
+
+        fluxdo_net_shutdown();
+        assert!(CORE.lock().is_none());
+    }
+
+    #[test]
+    fn stopped_core_network_switch_resets_shared_lru_resolver_transport_and_routes_while_keeping_ttl_dns() {
+        let _host = crate::host_callback::TEST_HOST_LOCK.lock();
+        let doh_server = "https://127.0.0.1:9443/stopped-switch-test";
+        let cfg = CString::new(format!(
+            r#"{{"enable_doh":true,"doh_server":"{doh_server}"}}"#
+        ))
+        .unwrap();
+        let port1 = unsafe { fluxdo_net_ensure_init(cfg.as_ptr()) };
+        assert!(port1 > 0);
+
+        // 取得与当前运行核心共享的 DnsResolver，写入有效 TTL DNS 答案与旧网络路由记忆，
+        // 然后释放本测试持有的强引用，只保留 Weak 句柄以验证纯 LRU 存活场景。
+        let (weak_resolver, route_gen_before) = runtime().block_on(async {
+            let resolver = DnsResolver::shared_with_policy(
+                doh_server,
+                None,
+                false,
+                None,
+                None,
+                crate::ech_dns_policy::EchDnsPolicy::default(),
+            )
+            .await
+            .unwrap();
+            let ip: std::net::IpAddr = "192.0.2.88".parse().unwrap();
+            resolver.test_seed_ip_answer(
+                "stopped-switch.example",
+                vec![ip],
+                Duration::from_secs(120),
+            );
+            resolver.record_host_preference(
+                "stopped-switch.example",
+                ip,
+                Duration::from_secs(120),
+            );
+            resolver.record_ip_rtt(ip, Duration::from_millis(12));
+            let route_gen = resolver.route_generation();
+            let weak = Arc::downgrade(&resolver);
+            (weak, route_gen)
+        });
+
+        // 停机：CORE 置 None，此时该解析器仅被 SHARED_RESOLVERS 的强引用 LRU 持有！
+        fluxdo_net_shutdown();
+        assert!(CORE.lock().is_none());
+        assert!(
+            weak_resolver.upgrade().is_some(),
+            "Core 停止后共享解析器仍应保留在 SHARED_RESOLVERS LRU 中"
+        );
+
+        // 停机期间发生切网重置：即使 CORE == None 也必须清理 LRU 中解析器的传输与路由，
+        // 同时按 TTL 保留有效 DNS 答案！
+        fluxdo_net_reset_network_state();
+
+        // 同配置重启核心：应继续复用该共享解析器，但旧网络路由记忆已清且有效 DNS 答案仍在。
+        let port2 = unsafe { fluxdo_net_ensure_init(cfg.as_ptr()) };
+        assert!(port2 > 0);
+        runtime().block_on(async {
+            let reused = DnsResolver::shared_with_policy(
+                doh_server,
+                None,
+                false,
+                None,
+                None,
+                crate::ech_dns_policy::EchDnsPolicy::default(),
+            )
+            .await
+            .unwrap();
+            let original = weak_resolver.upgrade().expect("LRU 中共享解析器仍存活");
+            assert!(Arc::ptr_eq(&reused, &original), "同配置重启应复用原共享解析器");
+            assert!(
+                reused.route_generation() > route_gen_before,
+                "停机期间切网重置必须推进共享 LRU 解析器的 route_generation"
+            );
+            assert!(
+                reused.preferred_host_ip("stopped-switch.example").is_none(),
+                "停机期间切网重置必须清空旧网络首选 IP"
+            );
+            assert_eq!(
+                reused.cache_stats().ip_rtt_count,
+                0,
+                "停机期间切网重置必须清空旧网络 RTT 记录"
+            );
+            let addrs = reused.lookup_ip("stopped-switch.example").await.unwrap();
+            assert_eq!(
+                addrs,
+                vec!["192.0.2.88".parse::<std::net::IpAddr>().unwrap()],
+                "停机期间切网重置不得清空仍在 TTL 内的有效 DNS 答案"
+            );
+        });
+
+        fluxdo_net_shutdown();
+        assert!(CORE.lock().is_none());
+    }
+
+    #[test]
+    fn stopping_core_guard_unwind_releases_listener_cleans_pending_and_allows_same_port_rebind() {
+        let _host = crate::host_callback::TEST_HOST_LOCK.lock();
+        let gen_query =
+            CString::new(r#"{"_control_op":"host_generation","bind_port":"__control_op__"}"#)
+                .unwrap();
+        let host_gen = unsafe { fluxdo_net_ensure_init(gen_query.as_ptr()) };
+        assert!(host_gen >= 1);
+
+        // 启动核心取得固定端口。
+        let cfg1 = CString::new(format!(
+            r#"{{"_host_generation":{host_gen},"enable_doh":false,"bind_port":0}}"#
+        ))
+        .unwrap();
+        let fixed_port = unsafe { fluxdo_net_ensure_init(cfg1.as_ptr()) };
+        assert!(fixed_port > 0);
+
+        // 注入监听释放 150ms 延迟与停机前 panic，在独立裸 OS 线程（无 Tokio 上下文！）触发 unwind：
+        // 验证 Drop 在 Tokio runtime 内真正构造定时器并完整等待监听释放（耗时 >= 120ms），
+        // 绝不因在裸线程求值 tokio::time::timeout 而提前 panic 跳过等待！
+        *crate::listener::TEST_DELAY_BEFORE_DROP_LISTENER.lock() =
+            Some(Duration::from_millis(150));
+        *TEST_BEFORE_STOP_LISTENER.lock() = Some(Arc::new(|| {
+            panic!("injected stop_blocking unwind");
+        }));
+
+        let (code, elapsed) = std::thread::spawn(move || {
+            assert!(
+                tokio::runtime::Handle::try_current().is_err(),
+                "必须在无 Tokio 上下文的裸 OS 线程执行 unwind 回归验证"
+            );
+            let shutdown_cmd = CString::new(format!(
+                r#"{{"_control_op":"shutdown_if_generation","_host_generation":{host_gen},"bind_port":"__control_op__"}}"#
+            ))
+            .unwrap();
+            let started = std::time::Instant::now();
+            let code = unsafe { fluxdo_net_ensure_init(shutdown_cmd.as_ptr()) };
+            (code, started.elapsed())
+        })
+        .join()
+        .unwrap();
+
+        *TEST_BEFORE_STOP_LISTENER.lock() = None;
+        *crate::listener::TEST_DELAY_BEFORE_DROP_LISTENER.lock() = None;
+
+        assert_eq!(code, -1, "FFI catch_unwind 应捕获内部 panic 返回 -1");
+        assert!(
+            elapsed >= Duration::from_millis(120),
+            "裸线程 unwind Drop 必须真正等待监听释放完成而非提前 panic 跳过，实际耗时: {elapsed:?}"
+        );
+        assert!(CORE.lock().is_none());
+        assert!(
+            PENDING_STOP_CORES.lock().is_empty(),
+            "异常 unwind 后绝不可在 PENDING_STOP_CORES 中遗留悬挂登记项"
+        );
+
+        // 立即以同一固定端口重新启动核心：绝不能永久挂死或撞 AddrInUse！
+        let cfg_rebind = CString::new(format!(
+            r#"{{"_host_generation":{host_gen},"enable_doh":false,"bind_port":{fixed_port}}}"#
+        ))
+        .unwrap();
+        let rebound = unsafe { fluxdo_net_ensure_init(cfg_rebind.as_ptr()) };
+        assert_eq!(
+            rebound, fixed_port,
+            "unwind 清理后必须立即支持以同一固定端口重新启动核心"
+        );
+        assert!(
+            std::net::TcpStream::connect(("127.0.0.1", rebound as u16)).is_ok(),
+            "重绑后的新核心监听必须正常工作"
+        );
+
+        fluxdo_net_shutdown();
+        assert!(CORE.lock().is_none());
     }
 }
