@@ -28,9 +28,9 @@ set(NLOHMANN_JSON_VERSION "3.11.3")
 #   - WPEBackend-FDO (wpebackend-fdo-1.0): Legacy fallback for older systems
 #
 # Required packages:
-#   - wpe-webkit-2.0 (or wpe-webkit-1.1 on older systems)
+#   - wpe-webkit-2.0 (required for WebKitNetworkSession API)
 #   - wpe-platform-2.0 (preferred) OR wpebackend-fdo-1.0 (fallback)
-#   - libwpe-1.0
+#   - libwpe-1.0 (legacy FDO only)
 #
 # See WPE_BACKEND.md for installation instructions.
 
@@ -44,24 +44,14 @@ pkg_check_modules(GTK REQUIRED IMPORTED_TARGET gtk+-3.0)
 
 message(STATUS "flutter_inappwebview_linux: Using WPE WebKit backend")
 
-# Try wpe-webkit-2.0 first (newer API), fall back to wpe-webkit-1.1, then wpe-webkit-1.0
+# 全插件无条件依赖 WPE WebKit 2.0 独占的 WebKitNetworkSession API，不再回退至无法编译的 1.1/1.0
 pkg_check_modules(WPE_WEBKIT QUIET IMPORTED_TARGET wpe-webkit-2.0)
-if(NOT WPE_WEBKIT_FOUND)
-  pkg_check_modules(WPE_WEBKIT QUIET IMPORTED_TARGET wpe-webkit-1.1)
-  if(WPE_WEBKIT_FOUND)
-    message(STATUS "flutter_inappwebview_linux: Found wpe-webkit-1.1 (${WPE_WEBKIT_VERSION})")
-  else()
-    pkg_check_modules(WPE_WEBKIT QUIET IMPORTED_TARGET wpe-webkit-1.0)
-    if(WPE_WEBKIT_FOUND)
-      message(STATUS "flutter_inappwebview_linux: Found wpe-webkit-1.0 (${WPE_WEBKIT_VERSION})")
-    endif()
-  endif()
-else()
+if(WPE_WEBKIT_FOUND)
   message(STATUS "flutter_inappwebview_linux: Found wpe-webkit-2.0 (${WPE_WEBKIT_VERSION})")
-endif()
-
-if(NOT WPE_WEBKIT_FOUND)
-  message(FATAL_ERROR "WPE WebKit not found. Please install libwpewebkit-1.0-dev (Ubuntu/Debian) or wpe-webkit package.\n"
+else()
+  message(FATAL_ERROR "wpe-webkit-2.0 not found. This plugin requires WPE WebKit 2.0+ "
+                      "(WebKitNetworkSession API); wpe-webkit-1.1/1.0 are not supported.\n"
+                      "Please install libwpewebkit-2.0-dev (Ubuntu/Debian) or wpewebkit 2.0+.\n"
                       "See WPE_BACKEND.md or https://wpewebkit.org/about/get-wpe.html")
 endif()
 

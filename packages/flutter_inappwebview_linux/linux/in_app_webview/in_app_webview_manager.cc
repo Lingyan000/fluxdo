@@ -20,7 +20,6 @@ InAppWebViewManager::InAppWebViewManager(PluginInstance* plugin)
   texture_registrar_ = plugin->textureRegistrar();
   messenger_ = plugin->messenger();
 
-  gtk_window_ = plugin->gtkWindow();
   fl_view_ = plugin->flView();
 
   g_autoptr(FlStandardMethodCodec) codec = fl_standard_method_codec_new();
@@ -33,12 +32,23 @@ FlPluginRegistrar* InAppWebViewManager::registrar() const {
   return registrar_;
 }
 
+GtkWindow* InAppWebViewManager::gtk_window() const {
+  return plugin_ != nullptr ? plugin_->gtkWindow() : nullptr;
+}
+
 InAppWebViewManager::~InAppWebViewManager() {
+  // 先移出再析构，避免子视图析构回调重入 manager 容器操作时破坏 map::clear()
+  auto activeViews = std::move(platform_views_);
   platform_views_.clear();
-  
+  activeViews.clear();
+
+  auto keepAliveViews = std::move(keepAliveWebViews_);
   keepAliveWebViews_.clear();
-  
+  keepAliveViews.clear();
+
+  auto pendingWindowViews = std::move(windowWebViews_);
   windowWebViews_.clear();
+  pendingWindowViews.clear();
 
   if (method_channel_ != nullptr) {
     fl_method_channel_set_method_call_handler(method_channel_, nullptr, nullptr, nullptr);
@@ -174,22 +184,101 @@ void InAppWebViewManager::CreateInAppWebView(FlMethodCall* method_call) {
     keepAliveId = keepAliveIdOpt.value();
   }
 
+  // 1. 优先检查显式 windowId：不存在直接回复 WINDOW_NOT_FOUND 错误，绝不落入 keepAlive 复用或普通新建；
+  // 存在则走两段式事务：先完成 CustomPlatformView::Initialize() 确认纹理与通道全部就绪，再正式提交认领。
+  auto windowIdOpt = get_optional_fl_map_value<int64_t>(args, "windowId");
+  if (windowIdOpt.has_value()) {
+    const int64_t windowId = windowIdOpt.value();
+    WebViewTransport* transport = GetWindowWebView(windowId);
+    if (transport == nullptr || !transport->inAppWebView) {
+      fl_method_call_respond_error(
+          method_call, "WINDOW_NOT_FOUND",
+          "No pending WebView found for the specified windowId", nullptr, nullptr);
+      return;
+    }
+
+    std::shared_ptr<InAppWebView> webview = transport->inAppWebView;
+    auto platform_view =
+        std::make_unique<CustomPlatformView>(messenger_, texture_registrar_, webview);
+    if (!platform_view->Initialize()) {
+      // 准备失败：Initialize 已完整回滚通道与纹理，transport 与父视图待清理记录保持完整
+      fl_method_call_respond_error(
+          method_call, "CREATE_WEBVIEW_FAILED",
+          "Failed to initialize platform view for windowId", nullptr, nullptr);
+      return;
+    }
+
+    const int64_t texture_id = platform_view->texture_id();
+    if (!platform_view->IsValid() || texture_id < 0 ||
+        platform_views_.find(texture_id) != platform_views_.end()) {
+      fl_method_call_respond_error(
+          method_call, "CREATE_WEBVIEW_FAILED",
+          "Invalid or duplicate texture id for windowId", nullptr, nullptr);
+      return;
+    }
+
+    if (!keepAliveId.empty()) {
+      platform_view->set_keep_alive_id(keepAliveId);
+    }
+
+    // 全部就绪后提交认领事务
+    if (!platform_views_.emplace(texture_id, std::move(platform_view)).second) {
+      fl_method_call_respond_error(
+          method_call, "CREATE_WEBVIEW_FAILED",
+          "Duplicate texture id when registering platform view for windowId", nullptr, nullptr);
+      return;
+    }
+
+    auto claimedTransport = TakeWindowWebView(windowId);
+    if (claimedTransport && claimedTransport->on_claimed) {
+      claimedTransport->on_claimed();
+    }
+
+    webview->initializeWindowIdJS();
+
+    g_autoptr(FlValue) result = make_fl_value(texture_id);
+    fl_method_call_respond_success(method_call, result, nullptr);
+    return;
+  }
+
+  // 2. 未传 windowId 时才走 keepAliveId 命中复用分支
   if (!keepAliveId.empty()) {
     auto existingView = TakeKeepAliveWebView(keepAliveId);
     if (existingView != nullptr) {
+      if (!existingView->IsValid() || existingView->texture_id() < 0) {
+        fl_method_call_respond_error(
+            method_call, "CREATE_WEBVIEW_FAILED",
+            "Keep-alive WebView has invalid texture state", nullptr, nullptr);
+        return;
+      }
       int64_t texture_id = existingView->texture_id();
       platform_views_[texture_id] = std::move(existingView);
-      
+
       g_autoptr(FlValue) result = make_fl_value(texture_id);
       fl_method_call_respond_success(method_call, result, nullptr);
       return;
     }
   }
 
+  // 3. 普通新建路径：通过 PluginInstance GWeakRef 临时取得父 GTK 窗口强引用，用后立即释放
+  struct ScopedGtkWindowRef {
+    GtkWindow* window = nullptr;
+    explicit ScopedGtkWindowRef(GtkWindow* w) noexcept : window(w) {}
+    ~ScopedGtkWindowRef() {
+      if (window != nullptr) {
+        g_object_unref(window);
+      }
+    }
+    ScopedGtkWindowRef(const ScopedGtkWindowRef&) = delete;
+    ScopedGtkWindowRef& operator=(const ScopedGtkWindowRef&) = delete;
+    GtkWindow* get() const noexcept { return window; }
+  };
+  ScopedGtkWindowRef parentWindow(plugin_ != nullptr ? plugin_->getGtkWindowRef() : nullptr);
+
   InAppWebViewCreationParams params;
   params.id = next_id_++;
   params.plugin = plugin_;  // Pass plugin instance for accessing managers
-  params.gtkWindow = gtk_window_;  // Pass the cached GTK window
+  params.gtkWindow = parentWindow.get();  // 安全传递临时强引用（窗口已销毁时为 nullptr）
   params.flView = fl_view_;  // Pass the cached FlView for focus restoration
   params.manager = this;  // Pass manager for multi-window support
 
@@ -254,14 +343,32 @@ void InAppWebViewManager::CreateInAppWebView(FlMethodCall* method_call) {
 
   auto platform_view =
       std::make_unique<CustomPlatformView>(messenger_, texture_registrar_, webview);
+  if (!platform_view->Initialize()) {
+    fl_method_call_respond_error(
+        method_call, "CREATE_WEBVIEW_FAILED",
+        "Failed to initialize platform view texture or channels", nullptr, nullptr);
+    return;
+  }
 
-  int64_t texture_id = platform_view->texture_id();
+  const int64_t texture_id = platform_view->texture_id();
+  if (!platform_view->IsValid() || texture_id < 0 ||
+      platform_views_.find(texture_id) != platform_views_.end()) {
+    fl_method_call_respond_error(
+        method_call, "CREATE_WEBVIEW_FAILED",
+        "Invalid or duplicate texture id for platform view", nullptr, nullptr);
+    return;
+  }
 
   if (!keepAliveId.empty()) {
     platform_view->set_keep_alive_id(keepAliveId);
   }
 
-  platform_views_[texture_id] = std::move(platform_view);
+  if (!platform_views_.emplace(texture_id, std::move(platform_view)).second) {
+    fl_method_call_respond_error(
+        method_call, "CREATE_WEBVIEW_FAILED",
+        "Duplicate texture id when registering platform view", nullptr, nullptr);
+    return;
+  }
 
   g_autoptr(FlValue) result = make_fl_value(texture_id);
   fl_method_call_respond_success(method_call, result, nullptr);
@@ -294,6 +401,16 @@ WebViewTransport* InAppWebViewManager::GetWindowWebView(int64_t windowId) {
   return nullptr;
 }
 
+std::unique_ptr<WebViewTransport> InAppWebViewManager::TakeWindowWebView(int64_t windowId) {
+  auto it = windowWebViews_.find(windowId);
+  if (it != windowWebViews_.end()) {
+    auto transport = std::move(it->second);
+    windowWebViews_.erase(it);
+    return transport;
+  }
+  return nullptr;
+}
+
 void InAppWebViewManager::RemoveWindowWebView(int64_t windowId) {
   auto it = windowWebViews_.find(windowId);
   if (it != windowWebViews_.end()) {
@@ -301,16 +418,42 @@ void InAppWebViewManager::RemoveWindowWebView(int64_t windowId) {
   }
 }
 
+InAppWebView* InAppWebViewManager::GetWebViewByWindowId(int64_t windowId) const {
+  auto it = windowWebViews_.find(windowId);
+  if (it != windowWebViews_.end() && it->second && it->second->inAppWebView) {
+    return it->second->inAppWebView.get();
+  }
+  for (const auto& pair : platform_views_) {
+    if (pair.second && pair.second->webview() != nullptr) {
+      auto viewWindowId = pair.second->webview()->getWindowId();
+      if (viewWindowId.has_value() && viewWindowId.value() == windowId) {
+        return pair.second->webview();
+      }
+    }
+  }
+  for (const auto& pair : keepAliveWebViews_) {
+    if (pair.second && pair.second->webview() != nullptr) {
+      auto viewWindowId = pair.second->webview()->getWindowId();
+      if (viewWindowId.has_value() && viewWindowId.value() == windowId) {
+        return pair.second->webview();
+      }
+    }
+  }
+  return nullptr;
+}
+
 void InAppWebViewManager::ClearAllCache(FlMethodCall* method_call, bool includeDiskFiles) {
   WebKitNetworkSession* session = webkit_network_session_get_default();
   if (session == nullptr) {
-    fl_method_call_respond_success(method_call, fl_value_new_bool(FALSE), nullptr);
+    g_autoptr(FlValue) result = fl_value_new_bool(FALSE);
+    fl_method_call_respond_success(method_call, result, nullptr);
     return;
   }
 
   WebKitWebsiteDataManager* data_manager = webkit_network_session_get_website_data_manager(session);
   if (data_manager == nullptr) {
-    fl_method_call_respond_success(method_call, fl_value_new_bool(FALSE), nullptr);
+    g_autoptr(FlValue) result = fl_value_new_bool(FALSE);
+    fl_method_call_respond_success(method_call, result, nullptr);
     return;
   }
 
@@ -340,7 +483,8 @@ void InAppWebViewManager::ClearAllCache(FlMethodCall* method_call, bool includeD
               method_call, "CLEAR_CACHE_ERROR", error->message, nullptr, nullptr);
           g_error_free(error);
         } else {
-          fl_method_call_respond_success(method_call, fl_value_new_bool(success), nullptr);
+          g_autoptr(FlValue) result = fl_value_new_bool(success);
+          fl_method_call_respond_success(method_call, result, nullptr);
         }
 
         g_object_unref(method_call);

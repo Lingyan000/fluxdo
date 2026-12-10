@@ -32,6 +32,9 @@ namespace flutter_inappwebview_plugin
     const auto height = desc.Height;
 
     EnsureSurface(width, height);
+    if (!surface_) {
+      return;
+    }
 
     auto device_context = graphics_context_->d3d_device_context();
 
@@ -63,10 +66,15 @@ namespace flutter_inappwebview_plugin
         return;
       }
 
-      HANDLE shared_handle;
+      HANDLE shared_handle = nullptr;
+      dxgi_surface_ = nullptr;
       surface_.try_as(dxgi_surface_);
-      assert(dxgi_surface_);
-      dxgi_surface_->GetSharedHandle(&shared_handle);
+      if (!dxgi_surface_ || FAILED(dxgi_surface_->GetSharedHandle(&shared_handle)) || !shared_handle) {
+        std::cerr << "Getting DXGI shared handle failed" << std::endl;
+        surface_ = nullptr;
+        dxgi_surface_ = nullptr;
+        return;
+      }
 
       surface_descriptor_.handle = shared_handle;
       surface_descriptor_.width = surface_descriptor_.visible_width = width;

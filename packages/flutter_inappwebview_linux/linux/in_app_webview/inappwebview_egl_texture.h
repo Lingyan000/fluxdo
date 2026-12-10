@@ -59,6 +59,24 @@ void inappwebview_egl_texture_set_egl_image(InAppWebViewEGLTexture* self,
                                             uint32_t width,
                                             uint32_t height);
 
+/**
+ * 退役该 EGL 纹理：在锁下标记为已退役并摘除裸 webview 指针与借用帧引用，
+ * 重置画面有效标记，准备归还至引擎级纹理复用池。
+ *
+ * @param self 纹理实例。
+ */
+void inappwebview_egl_texture_retire(InAppWebViewEGLTexture* self);
+
+/**
+ * 重新绑定该 EGL 纹理到新的 WebView 实例（用于 Per-Engine 纹理复用池复用）：
+ * 在锁下清除退役标记并保持 1x1 透明初始态，直至新 WebView 首帧到达，绝不泄露上一页面画面。
+ *
+ * @param self 纹理实例。
+ * @param webview 新的 WebView 实例（非拥有）。
+ */
+void inappwebview_egl_texture_reattach(InAppWebViewEGLTexture* self,
+                                       flutter_inappwebview_plugin::WebViewType* webview);
+
 G_END_DECLS
 
 #endif  // FLUTTER_INAPPWEBVIEW_PLUGIN_INAPPWEBVIEW_EGL_TEXTURE_H_

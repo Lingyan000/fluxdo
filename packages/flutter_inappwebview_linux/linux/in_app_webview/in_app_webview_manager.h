@@ -29,7 +29,7 @@ class InAppWebViewManager {
 
   PluginInstance* plugin() const { return plugin_; }
   FlPluginRegistrar* registrar() const;
-  GtkWindow* gtk_window() const { return gtk_window_; }
+  GtkWindow* gtk_window() const;
   FlView* fl_view() const { return fl_view_; }
 
   CustomPlatformView* GetPlatformView(int64_t id) const;
@@ -51,7 +51,6 @@ class InAppWebViewManager {
  private:
   PluginInstance* plugin_ = nullptr;
   FlPluginRegistrar* registrar_ = nullptr;
-  GtkWindow* gtk_window_ = nullptr;  // Cached during plugin registration
   FlView* fl_view_ = nullptr;  // Cached FlView for focus restoration
   FlMethodChannel* method_channel_ = nullptr;
   FlTextureRegistrar* texture_registrar_ = nullptr;
@@ -85,7 +84,10 @@ class InAppWebViewManager {
   int64_t GetNextWindowId() { return ++windowAutoincrementId_; }
   void AddWindowWebView(int64_t windowId, std::unique_ptr<WebViewTransport> transport);
   WebViewTransport* GetWindowWebView(int64_t windowId);
+  std::unique_ptr<WebViewTransport> TakeWindowWebView(int64_t windowId);
   void RemoveWindowWebView(int64_t windowId);
+  // 按 windowId 查找对应子视图（覆盖待接管 transport 与已接管 platform/keepAlive 视图）
+  InAppWebView* GetWebViewByWindowId(int64_t windowId) const;
 };
 
 }  // namespace flutter_inappwebview_plugin

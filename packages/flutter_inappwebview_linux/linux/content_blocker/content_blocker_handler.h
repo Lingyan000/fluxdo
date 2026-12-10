@@ -7,6 +7,7 @@
 #include <functional>
 #include <memory>
 #include <string>
+#include <vector>
 
 namespace flutter_inappwebview_plugin {
 
@@ -87,12 +88,17 @@ class ContentBlockerHandler {
   WebKitUserContentFilterStore* filter_store_;  // Owned
   std::string filter_identifier_;
   std::string store_path_;
+  // 仅追踪本实例安装的 WebKitUserContentFilter*（持有 ref），清理时按所有者移除，绝不清空共享 manager
+  std::vector<WebKitUserContentFilter*> owned_filters_;
+  // 异步编译完成回调的存活守卫（析构时置为 false，防止访问已销毁的 handler）
+  std::shared_ptr<bool> alive_ = std::make_shared<bool>(true);
 
   /**
    * Context for async filter compilation callback.
    */
   struct CompileContext {
     ContentBlockerHandler* handler;
+    std::shared_ptr<bool> alive;
     std::function<void(bool)> callback;
   };
 };

@@ -76,6 +76,7 @@ namespace flutter_inappwebview_plugin {
 
 class InAppBrowser;
 class InAppWebViewManager;
+struct PendingDialogsState;
 class PluginInstance;
 class UserContentController;
 class WebMessageChannel;
@@ -357,15 +358,15 @@ class InAppWebView {
   // Hide and cleanup any visible date picker
   void HideDatePicker();
 
-  // Resolve an internal handler's Promise with a JSON result via WebKitScriptMessageReply
-  // Used by color/date picker dialogs to send the result back to JavaScript (works for iframes)
+  // 结算已 ref 的自有异步 WebKitScriptMessageReply（发送结果后释放调用方持有的那份引用）
+  // 注意：同步内部 handler 的借用 reply 严禁调用本接口
   void ResolveInternalHandlerWithReply(WebKitScriptMessageReply* reply, const std::string& jsonResult);
 
   // JavaScript bridge handler using with_reply API (enables iframe support)
   // Returns true if handled, false otherwise
   bool handleScriptMessageWithReply(const std::string& body, WebKitScriptMessageReply* reply);
   
-  // Reject an internal handler's Promise with an error message via WebKitScriptMessageReply
+  // 拒绝已 ref 的自有异步 WebKitScriptMessageReply（返回错误后释放调用方持有的那份引用）
   void RejectInternalHandlerWithReply(WebKitScriptMessageReply* reply, const std::string& errorMessage);
 
   // Hide all custom popups (context menu, color picker, file chooser, option menu, etc.)
@@ -441,17 +442,20 @@ class InAppWebView {
   // This injects JS to set window._flutter_inappwebview_windowId
   void initializeWindowIdJS();
 
-  // Get the GTK window (for focus restoration after popup dialogs)
-  GtkWindow* getGtkWindow() const { return gtk_window_; }
+  // Get the GTK window (for focus restoration after popup dialogs; returns nullptr if destroyed)
+  GtkWindow* getGtkWindow() const;
 
   // Get the FlView (for focus restoration after popup dialogs)
   FlView* getFlView() const { return fl_view_; }
 
  private:
+  // 安全获取父 GTK 窗口的临时强引用（须配对 g_object_unref），父窗口已销毁时返回 nullptr
+  GtkWindow* AcquireGtkWindowRef() const;
+
   PluginInstance* plugin_ = nullptr;  // Plugin instance for accessing managers
   FlPluginRegistrar* registrar_ = nullptr;
   FlBinaryMessenger* messenger_ = nullptr;  // Cached messenger from constructor
-  GtkWindow* gtk_window_ = nullptr;  // Cached GTK window for context menu display
+  mutable GWeakRef gtk_window_ref_;         // 弱引用父 GTK 窗口，防父窗口先销毁导致悬空访问
   FlView* fl_view_ = nullptr;  // Cached FlView for focus restoration
   InAppWebViewManager* manager_ = nullptr;  // Manager reference for multi-window support
   int64_t id_ = 0;
@@ -472,15 +476,21 @@ class InAppWebView {
   WPEDisplay* wpe_display_ = nullptr;     // Owned headless display
   WPEView* wpe_view_ = nullptr;           // From webkit_web_view_get_wpe_view, not owned
   WPEToplevel* wpe_toplevel_ = nullptr;   // From wpe_view_get_toplevel, not owned
-  
-  // Buffer rendering for WPEPlatform
-  WPEBuffer* current_buffer_ = nullptr;   // Current frame buffer (borrowed, not owned)
-  void* current_egl_image_ = nullptr;     // EGL image created from current buffer
-  uint32_t current_buffer_width_ = 0;     // Width of current buffer
-  uint32_t current_buffer_height_ = 0;    // Height of current buffer
+
+  // WPEPlatform headless 帧尺寸与信号句柄（WPEViewHeadless 自行管理 committedBuffer 归还，
+  // 插件不在回调外跨帧裸存 WPEBuffer* 或借用 EGLImage）
+  uint32_t current_buffer_width_ = 0;     // Width of latest rendered buffer
+  uint32_t current_buffer_height_ = 0;    // Height of latest rendered buffer
   gulong buffer_rendered_handler_ = 0;    // Signal handler ID for buffer-rendered
   gulong scale_changed_handler_ = 0;      // Signal handler ID for notify::scale-factor
-  mutable std::mutex wpe_buffer_mutex_;   // Mutex for thread-safe buffer access
+  mutable std::mutex wpe_buffer_mutex_;   // Mutex for thread-safe buffer metadata access
+
+  // 懒初始化自有离屏 EGL 上下文（供 buffer-rendered 无 current GL context 时的 DMA-BUF 同步回读）
+  void* readback_egl_context_ = nullptr;  // EGLContext
+  void* readback_egl_surface_ = nullptr;  // EGLSurface（非 surfaceless 时为 1x1 pbuffer）
+  bool readback_egl_init_attempted_ = false;
+  bool EnsureReadbackEglContext();
+  void DestroyReadbackEglContext();
 #endif
 
 #ifdef HAVE_WPE_BACKEND_LEGACY
@@ -502,11 +512,9 @@ class InAppWebView {
   std::atomic<bool> web_process_crashed_{false};
 #endif
 
-  // EGL context for reading back pixels (both APIs)
+  // EGL display/context state (readback FBO/texture 改为单次同步调用内局部 RAII 管理)
   void* egl_display_ = nullptr;        // EGLDisplay
   void* egl_context_ = nullptr;        // EGLContext for readback
-  unsigned int fbo_ = 0;               // Framebuffer object for EGL image binding
-  unsigned int readback_texture_ = 0;  // Texture for EGL image
 
   // Triple buffering for pixel data (fallback when DMA-BUF not available)
   static constexpr size_t kNumBuffers = 3;
@@ -557,29 +565,17 @@ class InAppWebView {
   // Window ID for multi-window support
   std::optional<int64_t> window_id_;
 
+  // 共享 WebKitUserContentManager 路由身份标识（有 windowId 时与其一致，否则为全局唯一负整数）
+  int64_t bridge_window_id_ = 0;
+
   // Flag to track if javaScriptBridgeEnabled
   bool java_script_bridge_enabled_ = true;
 
-  // Pending policy decisions
-  std::map<int64_t, WebKitPolicyDecision*> pending_policy_decisions_;
-  int64_t next_decision_id_ = 0;
+  // 待决弹窗与异步回调可失效共享状态（仅在 GTK/WebKit 主线程访问）
+  std::shared_ptr<PendingDialogsState> pending_state_;
 
-  // Pending script dialogs
-  std::map<int64_t, WebKitScriptDialog*> pending_script_dialogs_;
-  int64_t next_dialog_id_ = 0;
-
-  // Pending permission requests
-  std::map<int64_t, WebKitPermissionRequest*> pending_permission_requests_;
-  int64_t next_permission_id_ = 0;
-
-  // Pending authentication requests
-  std::map<int64_t, WebKitAuthenticationRequest*> pending_auth_requests_;
-  int64_t next_auth_id_ = 0;
-
-  // Pending custom scheme requests (for async handling)
-  std::map<WebKitURISchemeRequest*, int64_t> pending_custom_scheme_requests_;
-
-  // Frame available callback
+  // Frame available callback（跨线程读取/主线程清理，使用互斥锁保护）
+  mutable std::mutex frame_callback_mutex_;
   std::function<void()> on_frame_available_;
 
   // Cursor change callback
@@ -636,6 +632,9 @@ class InAppWebView {
 
   // Download signal handler ID
   gulong download_started_handler_id_ = 0;
+
+  // Frame displayed callback ID（析构时主动移除，避免析构期重入）
+  guint frame_displayed_callback_id_ = 0;
 
   // Context menu state
   std::unique_ptr<ContextMenuPopup> context_menu_popup_;
@@ -711,9 +710,21 @@ class InAppWebView {
 
  private:
   static void OnFrameDisplayed(void* data);
+  void NotifyFrameAvailable();
 
-  // Read pixels from EGL image to CPU buffer
-  void ReadPixelsFromEglImage(void* egl_image, uint32_t width, uint32_t height);
+  // 独立强制清理路径（绕过 200ms 防误关门槛与空操作 HideColorPicker，供析构及重入前调用）
+  void ForceCloseColorPicker();
+  void ForceCloseDatePicker();
+  void ForceCloseFileChooser();
+  void CloseAndReleaseOptionMenu();
+  void ForceCloseOptionMenu();
+  void ShowNativeFileChooser(WebKitFileChooserRequest* request,
+                             bool selectMultiple,
+                             const std::vector<std::string>& mimeTypes,
+                             GtkWindow* parentWindow);
+
+  // Read pixels from EGL image to CPU buffer（返回是否成功完成回读并发布）
+  bool ReadPixelsFromEglImage(void* egl_image, uint32_t width, uint32_t height);
 
   // === WebKit signals (same as WebKitGTK) ===
   static void OnLoadChanged(WebKitWebView* web_view, WebKitLoadEvent load_event,

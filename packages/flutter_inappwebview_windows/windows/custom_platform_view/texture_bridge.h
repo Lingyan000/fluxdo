@@ -29,8 +29,11 @@ namespace flutter_inappwebview_plugin
       ABI::Windows::UI::Composition::IVisual* visual);
     virtual ~TextureBridge();
 
+    bool IsValid() const { return valid_; }
     bool Start();
     void Stop();
+    // 在创建 STA 线程上停止捕获并释放 WinRT capture_item_，供纹理异步注销前调用
+    void Shutdown();
 
     void SetOnFrameAvailable(FrameAvailableCallback callback);
 
@@ -43,6 +46,8 @@ namespace flutter_inappwebview_plugin
     void SetFpsLimit(std::optional<int> max_fps);
 
   protected:
+    bool valid_ = false;
+    bool closed_event_registered_ = false;
     bool is_running_ = false;
     bool is_starting_ = false;
 

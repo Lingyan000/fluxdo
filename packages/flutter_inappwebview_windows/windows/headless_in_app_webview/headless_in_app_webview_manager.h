@@ -31,6 +31,7 @@ namespace flutter_inappwebview_plugin
     void run(const flutter::EncodableMap* arguments, std::unique_ptr<flutter::MethodResult<flutter::EncodableValue>> result);
   private:
     WNDCLASS windowClass_ = {};
+    std::shared_ptr<bool> aliveGuard_ = std::make_shared<bool>(true);
   };
 }
 #endif //FLUTTER_INAPPWEBVIEW_PLUGIN_HEADLESS_IN_APP_WEBVIEW_MANAGER_H_

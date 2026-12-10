@@ -25,7 +25,7 @@ class WebViewEnvironment;
 class PluginInstance {
 public:
   explicit PluginInstance(FlPluginRegistrar* registrar);
-  ~PluginInstance() = default;
+  ~PluginInstance();
 
   // Prevent copying
   PluginInstance(const PluginInstance&) = delete;
@@ -40,8 +40,11 @@ public:
   /// Get the Flutter texture registrar
   FlTextureRegistrar* textureRegistrar() const;
 
-  /// Get the GTK window (may be nullptr for headless scenarios)
-  GtkWindow* gtkWindow() const { return gtk_window_; }
+  /// 安全获取父 GTK 窗口的临时强引用（须配对 g_object_unref）；窗口已销毁时返回 nullptr
+  GtkWindow* getGtkWindowRef() const;
+
+  /// 兼容主线程借用查询（内部经 GWeakRef 校验窗口仍存活，已销毁时返回 nullptr）
+  GtkWindow* gtkWindow() const;
 
   /// Get the Flutter view (may be nullptr for headless scenarios)
   FlView* flView() const { return fl_view_; }
@@ -58,7 +61,7 @@ public:
 
 private:
   FlPluginRegistrar* registrar_ = nullptr;
-  GtkWindow* gtk_window_ = nullptr;  // Cached during plugin registration
+  mutable GWeakRef gtk_window_ref_;  // 弱引用父 GTK 窗口，防止窗口提前销毁后传递悬空裸指针
   FlView* fl_view_ = nullptr;        // Cached during plugin registration
 };
 

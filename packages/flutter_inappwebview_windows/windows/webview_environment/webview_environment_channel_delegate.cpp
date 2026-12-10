@@ -28,9 +28,13 @@ namespace flutter_inappwebview_plugin
     if (string_equals(methodName, "dispose")) {
       if (webViewEnvironment->plugin && webViewEnvironment->plugin->webViewEnvironmentManager) {
         std::map<std::string, std::unique_ptr<WebViewEnvironment>>& webViewEnvironments = webViewEnvironment->plugin->webViewEnvironmentManager->webViewEnvironments;
-        auto& id = webViewEnvironment->id;
-        if (map_contains(webViewEnvironments, id)) {
-          webViewEnvironments.erase(id);
+        const std::string envId = webViewEnvironment->id;
+        auto it = webViewEnvironments.find(envId);
+        if (it != webViewEnvironments.end() && it->second.get() == webViewEnvironment) {
+          if (webViewEnvironment->channelDelegate) {
+            webViewEnvironment->channelDelegate->UnregisterMethodCallHandler();
+          }
+          webViewEnvironments.erase(it);
         }
       }
       result->Success();

@@ -61,6 +61,11 @@ namespace flutter_inappwebview_plugin
       this                 // Additional application data
     );
 
+    if (!m_hWnd) {
+      std::cerr << "Cannot create the InAppBrowser window!" << std::endl;
+      return;
+    }
+
     SetLayeredWindowAttributes(m_hWnd, 0, (BYTE)(255 * settings->windowAlphaValue), LWA_ALPHA);
 
     ShowWindow(m_hWnd, settings->hidden ? SW_HIDE : SW_SHOW);
@@ -71,33 +76,80 @@ namespace flutter_inappwebview_plugin
       params.initialUserScripts
     };
 
-    auto webViewEnvironment = params.webViewEnvironmentId.has_value() && map_contains(plugin->webViewEnvironmentManager->webViewEnvironments, params.webViewEnvironmentId.value())
+    auto webViewEnvironment = plugin && plugin->webViewEnvironmentManager && params.webViewEnvironmentId.has_value() && map_contains(plugin->webViewEnvironmentManager->webViewEnvironments, params.webViewEnvironmentId.value())
       ? plugin->webViewEnvironmentManager->webViewEnvironments.at(params.webViewEnvironmentId.value()).get() : nullptr;
 
-    InAppWebView::createInAppWebViewEnv(m_hWnd, false, webViewEnvironment, params.initialWebViewSettings,
-      [this, params, webViewParams](wil::com_ptr<ICoreWebView2Environment> webViewEnv, wil::com_ptr<ICoreWebView2Controller> webViewController, wil::com_ptr<ICoreWebView2CompositionController> webViewCompositionController) -> void
+    auto aliveGuard = alive_;
+    const HWND browserHwnd = m_hWnd;
+    const std::string browserId = id;
+    InAppBrowser* browserPtr = this;
+
+    InAppWebView::createInAppWebViewEnv(browserHwnd, false, webViewEnvironment, params.initialWebViewSettings,
+      [aliveGuard, browserPtr, browserHwnd, browserId, params, webViewParams](
+        wil::com_ptr<ICoreWebView2Environment> webViewEnv,
+        wil::com_ptr<ICoreWebView2Controller> webViewController,
+        wil::com_ptr<ICoreWebView2CompositionController> /*webViewCompositionController*/) -> void
       {
-        if (webViewEnv && webViewController) {
-          webView = std::make_unique<InAppWebView>(this, this->plugin, webViewParams, m_hWnd, std::move(webViewEnv), std::move(webViewController), nullptr);
-          webView->initChannel(std::nullopt, InAppBrowser::METHOD_CHANNEL_NAME_PREFIX + id);
-
-          if (channelDelegate) {
-            channelDelegate->onBrowserCreated();
+        try {
+          if (!*aliveGuard || !IsWindow(browserHwnd)) {
+            // 浏览器窗口已在异步创建完成前关闭：绝不解引用已销毁的 browserPtr，在所属 STA 安全关闭 controller
+            if (webViewController) {
+              failedLog(webViewController->Close());
+            }
+            return;
           }
 
-          if (params.urlRequest.has_value()) {
-            webView->loadUrl(params.urlRequest.value());
+          if (webViewEnv && webViewController && browserPtr->plugin) {
+            auto createdWebView = std::make_unique<InAppWebView>(
+              browserPtr, browserPtr->plugin, webViewParams, browserHwnd,
+              std::move(webViewEnv), std::move(webViewController), nullptr);
+            if (!createdWebView->isInitialized() || !createdWebView->webView) {
+              createdWebView.reset();
+              std::cerr << "Cannot create the InAppWebView instance!" << std::endl;
+              if (*aliveGuard) {
+                browserPtr->close();
+              }
+              return;
+            }
+
+            browserPtr->webView = std::move(createdWebView);
+            browserPtr->webView->initChannel(std::nullopt, InAppBrowser::METHOD_CHANNEL_NAME_PREFIX + browserId);
+
+            if (browserPtr->channelDelegate) {
+              browserPtr->channelDelegate->onBrowserCreated();
+            }
+
+            if (!*aliveGuard || !browserPtr->webView) {
+              return;
+            }
+
+            if (params.urlRequest.has_value()) {
+              browserPtr->webView->loadUrl(params.urlRequest.value());
+            }
+            else if (params.assetFilePath.has_value()) {
+              browserPtr->webView->loadFile(params.assetFilePath.value());
+            }
+            else if (params.data.has_value()) {
+              browserPtr->webView->loadData(params.data.value());
+            }
           }
-          else if (params.assetFilePath.has_value()) {
-            webView->loadFile(params.assetFilePath.value());
+          else {
+            if (webViewController) {
+              failedLog(webViewController->Close());
+            }
+            std::cerr << "Cannot create the InAppWebView instance!" << std::endl;
+            if (*aliveGuard) {
+              browserPtr->close();
+            }
           }
-          else if (params.data.has_value()) {
-            webView->loadData(params.data.value());
+        } catch (...) {
+          OutputDebugStringA("[InAppBrowser] Exception in createInAppWebViewEnv callback\n");
+          if (webViewController) {
+            static_cast<void>(webViewController->Close());
           }
-        }
-        else {
-          std::cerr << "Cannot create the InAppWebView instance!" << std::endl;
-          close();
+          if (*aliveGuard && IsWindow(browserHwnd)) {
+            browserPtr->close();
+          }
         }
       });
   }
@@ -199,6 +251,7 @@ namespace flutter_inappwebview_plugin
       // might receive multiple WM_DESTROY messages.
       if (!destroyed_) {
         destroyed_ = true;
+        *alive_ = false;
 
         if (channelDelegate) {
           channelDelegate->onExit();
@@ -252,8 +305,11 @@ namespace flutter_inappwebview_plugin
   InAppBrowser::~InAppBrowser()
   {
     debugLog("dealloc InAppBrowser");
+    *alive_ = false;
     webView.reset();
-    SetWindowLongPtr(m_hWnd, GWLP_USERDATA, 0);
+    if (m_hWnd && IsWindow(m_hWnd)) {
+      SetWindowLongPtr(m_hWnd, GWLP_USERDATA, 0);
+    }
     plugin = nullptr;
   }
 

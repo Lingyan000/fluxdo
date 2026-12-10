@@ -3,6 +3,10 @@
 #include <gdk/gdk.h>
 
 #include <cstring>
+#include <exception>
+#include <memory>
+#include <mutex>
+#include <vector>
 
 #include "../utils/flutter.h"
 #include "../utils/log.h"
@@ -12,6 +16,128 @@
 namespace flutter_inappwebview_plugin {
 
 namespace {
+
+// Per-Engine（按 FlTextureRegistrar 隔离）外部纹理弱引用复用池：
+// 1. 池内只保存 GWeakRef（零额外强引用！）：纹理归池并释放 CustomPlatformView 强引用后，
+//    仅由 FlTextureRegistrar 内部表持有唯一强引用（refcount == 1）；
+// 2. 在 fl_engine_dispose() 中顺序为：Shutdown(停光栅线程) -> fl_texture_registrar_shutdown()
+//    -> g_clear_object(&opengl_manager) -> g_clear_object(&texture_registrar)。
+//    因为池子不持有强引用，所有池中纹理会在 fl_texture_registrar_shutdown() 时（光栅已停且
+//    opengl_manager 仍有效）精确归零析构，绝不晚于 opengl_manager 释放！
+// 3. 归池与取出复用时均调用 fl_texture_registrar_mark_texture_frame_available 强制清空
+//    EmbedderExternalTextureGL::last_image_，彻底杜绝上一页面旧画面闪现。
+constexpr const char* kEngineTexturePoolDataKey = "fluxdo_inappwebview_texture_pool";
+
+struct WeakTextureSlot {
+  GWeakRef ref;
+
+  explicit WeakTextureSlot(gpointer obj) { g_weak_ref_init(&ref, obj); }
+  ~WeakTextureSlot() { g_weak_ref_clear(&ref); }
+
+  WeakTextureSlot(const WeakTextureSlot&) = delete;
+  WeakTextureSlot& operator=(const WeakTextureSlot&) = delete;
+};
+
+struct EngineTexturePool {
+  std::mutex mutex;
+  std::vector<std::unique_ptr<WeakTextureSlot>> idle_egl_textures;
+  std::vector<std::unique_ptr<WeakTextureSlot>> idle_pixel_textures;
+};
+
+void DestroyEngineTexturePool(gpointer data) {
+  auto* pool = static_cast<EngineTexturePool*>(data);
+  if (pool == nullptr) {
+    return;
+  }
+  {
+    std::lock_guard<std::mutex> lock(pool->mutex);
+    pool->idle_egl_textures.clear();
+    pool->idle_pixel_textures.clear();
+  }
+  delete pool;
+}
+
+EngineTexturePool* GetOrCreateEngineTexturePool(FlTextureRegistrar* registrar) {
+  if (registrar == nullptr) {
+    return nullptr;
+  }
+  auto* pool = static_cast<EngineTexturePool*>(
+      g_object_get_data(G_OBJECT(registrar), kEngineTexturePoolDataKey));
+  if (pool == nullptr) {
+    pool = new EngineTexturePool();
+    // 池内仅存 GWeakRef，既不持有 FlTextureRegistrar 引用，也不延长已注册纹理超过 registrar_shutdown
+    g_object_set_data_full(G_OBJECT(registrar), kEngineTexturePoolDataKey, pool,
+                           DestroyEngineTexturePool);
+  }
+  return pool;
+}
+
+InAppWebViewEGLTexture* PopIdleEglTexture(FlTextureRegistrar* registrar) {
+  auto* pool = GetOrCreateEngineTexturePool(registrar);
+  if (pool == nullptr) {
+    return nullptr;
+  }
+  std::lock_guard<std::mutex> lock(pool->mutex);
+  while (!pool->idle_egl_textures.empty()) {
+    auto slot = std::move(pool->idle_egl_textures.back());
+    pool->idle_egl_textures.pop_back();
+    if (!slot) {
+      continue;
+    }
+    gpointer obj = g_weak_ref_get(&slot->ref);
+    if (obj != nullptr) {
+      return INAPPWEBVIEW_EGL_TEXTURE(obj);
+    }
+  }
+  return nullptr;
+}
+
+void PushIdleEglTexture(FlTextureRegistrar* registrar, InAppWebViewEGLTexture* tex) {
+  if (tex == nullptr || registrar == nullptr) {
+    return;
+  }
+  auto* pool = GetOrCreateEngineTexturePool(registrar);
+  if (pool == nullptr) {
+    return;
+  }
+  auto slot = std::make_unique<WeakTextureSlot>(tex);
+  std::lock_guard<std::mutex> lock(pool->mutex);
+  pool->idle_egl_textures.push_back(std::move(slot));
+}
+
+InAppWebViewTexture* PopIdlePixelTexture(FlTextureRegistrar* registrar) {
+  auto* pool = GetOrCreateEngineTexturePool(registrar);
+  if (pool == nullptr) {
+    return nullptr;
+  }
+  std::lock_guard<std::mutex> lock(pool->mutex);
+  while (!pool->idle_pixel_textures.empty()) {
+    auto slot = std::move(pool->idle_pixel_textures.back());
+    pool->idle_pixel_textures.pop_back();
+    if (!slot) {
+      continue;
+    }
+    gpointer obj = g_weak_ref_get(&slot->ref);
+    if (obj != nullptr) {
+      return INAPPWEBVIEW_TEXTURE(obj);
+    }
+  }
+  return nullptr;
+}
+
+void PushIdlePixelTexture(FlTextureRegistrar* registrar, InAppWebViewTexture* tex) {
+  if (tex == nullptr || registrar == nullptr) {
+    return;
+  }
+  auto* pool = GetOrCreateEngineTexturePool(registrar);
+  if (pool == nullptr) {
+    return;
+  }
+  auto slot = std::make_unique<WeakTextureSlot>(tex);
+  std::lock_guard<std::mutex> lock(pool->mutex);
+  pool->idle_pixel_textures.push_back(std::move(slot));
+}
+
 // Check if GL textures should be used (enabled by default, can be disabled)
 // Disable with FLUTTER_INAPPWEBVIEW_LINUX_DISABLE_GL=1 to force software rendering.
 bool UseGLTextureEnvOverride() {
@@ -82,102 +208,182 @@ bool UseGLTexture() {
 CustomPlatformView::CustomPlatformView(FlBinaryMessenger* messenger,
                                        FlTextureRegistrar* texture_registrar,
                                        std::shared_ptr<WebViewType> webview)
-    : webview_(std::move(webview)), texture_registrar_(texture_registrar) {
-  if (messenger == nullptr) {
+    : messenger_(messenger),
+      webview_(std::move(webview)),
+      texture_registrar_(texture_registrar) {}
+
+bool CustomPlatformView::Initialize() {
+  if (is_valid_) {
+    return true;
+  }
+
+  if (messenger_ == nullptr) {
     errorLog("CustomPlatformView: messenger is null");
-    return;
+    return false;
   }
 
   if (texture_registrar_ == nullptr) {
     errorLog("CustomPlatformView: texture_registrar is null");
-    return;
+    return false;
   }
 
-  // Create texture - two modes:
-  // 1. EGL/GL texture (hardware accelerated) - uses zero-copy EGL when available,
-  //    falls back to pixel buffer upload when EGL is not available (e.g., in VMs)
-  // 2. Pixel buffer texture (software) - pure software fallback when GL is disabled
-  //
-  // The EGL texture handles both EGL and SHM modes internally, providing the best
-  // performance for each environment.
-  if (UseGLTexture()) {
-    texture_ = FL_TEXTURE(inappwebview_egl_texture_new(webview_.get()));
-    egl_texture_ = INAPPWEBVIEW_EGL_TEXTURE(texture_);
-    // In zero-copy EGL mode, we don't need pixel readback - the EGL image is passed
-    // directly to Flutter. This improves performance and avoids GL context issues.
-    webview_->SetSkipPixelReadback(true);
-    debugLog("CustomPlatformView: using GL texture (hardware accelerated)");
-  } else {
-    texture_ = FL_TEXTURE(inappwebview_texture_new(webview_.get()));
-    debugLog("CustomPlatformView: using pixel buffer texture (software)");
+  if (webview_ == nullptr) {
+    errorLog("CustomPlatformView: webview is null");
+    return false;
   }
 
-  if (texture_ == nullptr) {
-    errorLog("CustomPlatformView: failed to create texture");
-    return;
-  }
-
-  // Register the texture - this assigns the texture ID
-  gboolean registered = fl_texture_registrar_register_texture(texture_registrar_, texture_);
-  if (!registered) {
-    errorLog("CustomPlatformView: failed to register texture");
-    g_object_unref(texture_);
-    texture_ = nullptr;
-    return;
-  }
-
-  // Now get the texture ID after registration
-  texture_id_ = fl_texture_get_id(texture_);
-
-  // Attach the webview method channel using the same id used on Dart side.
-  // Dart uses the returned id from createInAppWebView as both textureId and
-  // controller/view id.
-  if (webview_ != nullptr) {
-    webview_->AttachChannel(messenger, texture_id_);
-  }
-
-  // Set up the webview's callback to mark frame available
-  // For EGL texture, we also update the EGL image reference
-  webview_->SetOnFrameAvailable([this]() {
-    // If using EGL texture, update the EGL image reference before marking available
-    if (egl_texture_ != nullptr && webview_ != nullptr) {
-      uint32_t width = 0;
-      uint32_t height = 0;
-      void* egl_image = webview_->GetCurrentEglImage(&width, &height);
-      if (egl_image != nullptr) {
-        inappwebview_egl_texture_set_egl_image(egl_texture_, egl_image, width, height);
+  try {
+    // 1. 优先从挂在当前 engine FlTextureRegistrar 上的弱引用复用池取出已注册同类纹理；
+    // 池空时再新建并注册（g_weak_ref_get 返回已增加 ref 的对象，与新建对象持有计数一致）
+    if (UseGLTexture()) {
+      InAppWebViewEGLTexture* pooled = PopIdleEglTexture(texture_registrar_);
+      if (pooled != nullptr) {
+        // 取出复用对象后即刻通知引擎失效可能残留的 last_image_ 缓存，再重绑新视图
+        fl_texture_registrar_mark_texture_frame_available(texture_registrar_,
+                                                          FL_TEXTURE(pooled));
+        inappwebview_egl_texture_reattach(pooled, webview_.get());
+        egl_texture_ = pooled;
+        texture_ = FL_TEXTURE(pooled);
+        texture_registered_ = true;
+        debugLog("CustomPlatformView: reused pooled GL texture");
+      } else {
+        InAppWebViewEGLTexture* created = inappwebview_egl_texture_new(webview_.get());
+        if (created != nullptr) {
+          if (!fl_texture_registrar_register_texture(texture_registrar_, FL_TEXTURE(created))) {
+            errorLog("CustomPlatformView: failed to register GL texture");
+            inappwebview_egl_texture_retire(created);
+            g_object_unref(created);
+            return false;
+          }
+          egl_texture_ = created;
+          texture_ = FL_TEXTURE(created);
+          texture_registered_ = true;
+          debugLog("CustomPlatformView: using newly registered GL texture (hardware accelerated)");
+        }
+      }
+    } else {
+      InAppWebViewTexture* pooled = PopIdlePixelTexture(texture_registrar_);
+      if (pooled != nullptr) {
+        // 取出复用对象后即刻通知引擎失效可能残留的 last_image_ 缓存，再重绑新视图
+        fl_texture_registrar_mark_texture_frame_available(texture_registrar_,
+                                                          FL_TEXTURE(pooled));
+        inappwebview_texture_reattach(pooled, webview_.get());
+        pixel_texture_ = pooled;
+        texture_ = FL_TEXTURE(pooled);
+        texture_registered_ = true;
+        debugLog("CustomPlatformView: reused pooled pixel buffer texture");
+      } else {
+        InAppWebViewTexture* created = inappwebview_texture_new(webview_.get());
+        if (created != nullptr) {
+          if (!fl_texture_registrar_register_texture(texture_registrar_, FL_TEXTURE(created))) {
+            errorLog("CustomPlatformView: failed to register pixel buffer texture");
+            inappwebview_texture_retire(created);
+            g_object_unref(created);
+            return false;
+          }
+          pixel_texture_ = created;
+          texture_ = FL_TEXTURE(created);
+          texture_registered_ = true;
+          debugLog("CustomPlatformView: using newly registered pixel buffer texture (software)");
+        }
       }
     }
-    MarkTextureFrameAvailable();
-  });
 
-  // Set up cursor change callback
-  webview_->SetOnCursorChanged(
-      [this](const std::string& cursor_name) { EmitCursorChanged(cursor_name); });
+    if (texture_ == nullptr) {
+      errorLog("CustomPlatformView: failed to acquire texture");
+      Cleanup();
+      return false;
+    }
 
-  // Create method channel for platform view operations
-  std::string method_channel_name =
-      "com.pichillilorenzo/custom_platform_view_" + std::to_string(texture_id_);
-  g_autoptr(FlStandardMethodCodec) codec = fl_standard_method_codec_new();
-  method_channel_ =
-      fl_method_channel_new(messenger, method_channel_name.c_str(), FL_METHOD_CODEC(codec));
-  if (method_channel_ != nullptr) {
+    const int64_t tid = fl_texture_get_id(texture_);
+    if (tid < 0) {
+      errorLog("CustomPlatformView: acquired texture has invalid id");
+      Cleanup();
+      return false;
+    }
+
+    // 2. 创建并安装 method/event channel（立即赋给成员，确保后续任一步抛异常时 Cleanup 可精确撤销 handler）
+    std::string method_channel_name =
+        "com.pichillilorenzo/custom_platform_view_" + std::to_string(tid);
+    g_autoptr(FlStandardMethodCodec) codec = fl_standard_method_codec_new();
+    method_channel_ =
+        fl_method_channel_new(messenger_, method_channel_name.c_str(), FL_METHOD_CODEC(codec));
+    if (method_channel_ == nullptr) {
+      errorLog("CustomPlatformView: failed to create method channel");
+      Cleanup();
+      return false;
+    }
+
+    std::string event_channel_name =
+        "com.pichillilorenzo/custom_platform_view_" + std::to_string(tid) + "_events";
+    g_autoptr(FlStandardMethodCodec) event_codec = fl_standard_method_codec_new();
+    event_channel_ =
+        fl_event_channel_new(messenger_, event_channel_name.c_str(), FL_METHOD_CODEC(event_codec));
+    if (event_channel_ == nullptr) {
+      errorLog("CustomPlatformView: failed to create event channel");
+      Cleanup();
+      return false;
+    }
+
     fl_method_channel_set_method_call_handler(method_channel_, HandleMethodCall, this, nullptr);
-  }
-
-  // Create event channel for cursor changes, etc.
-  std::string event_channel_name =
-      "com.pichillilorenzo/custom_platform_view_" + std::to_string(texture_id_) + "_events";
-  g_autoptr(FlStandardMethodCodec) event_codec = fl_standard_method_codec_new();
-  event_channel_ =
-      fl_event_channel_new(messenger, event_channel_name.c_str(), FL_METHOD_CODEC(event_codec));
-  if (event_channel_ != nullptr) {
     fl_event_channel_set_stream_handlers(event_channel_, OnListen, OnCancel, this, nullptr);
+
+    if (egl_texture_ != nullptr) {
+      // Zero-copy EGL mode skips CPU pixel readback on legacy FDO backend
+      webview_->SetSkipPixelReadback(true);
+    }
+
+    // 3. 挂载帧与光标回调（SetOnFrameAvailable 内部先完成堆分配再存回调；
+    // 紧接设置 callbacks_attached_ 确保后续任意步骤抛异常时 Cleanup 必能解绑）
+    webview_->SetOnFrameAvailable([this]() {
+      if (webview_ != nullptr) {
+        if (egl_texture_ != nullptr) {
+          // 同步当前借用 EGLImage 引用（导入失败或像素复制路径下传 nullptr 以立即摘除旧借用帧）
+          uint32_t width = 0;
+          uint32_t height = 0;
+          void* egl_image = webview_->GetCurrentEglImage(&width, &height);
+          inappwebview_egl_texture_set_egl_image(egl_texture_, egl_image, width, height);
+        } else if (pixel_texture_ != nullptr) {
+          // 软件像素纹理：在生产侧仅写入 staging_buffer_，光栅线程独占 upload_buffer_
+          inappwebview_texture_update_from_webview(pixel_texture_);
+        }
+      }
+      MarkTextureFrameAvailable();
+    });
+    callbacks_attached_ = true;
+
+    webview_->SetOnCursorChanged(
+        [this](const std::string& cursor_name) { EmitCursorChanged(cursor_name); });
+
+    // 4. 最后绑定 WebView 主通道与查找通道（AttachChannel 内部自带分段失败回滚）；
+    // 此步之后无抛异常操作，保证任何初始化失败均不会在认领的 WebView 上残留半安装通道。
+    webview_->AttachChannel(messenger_, tid);
+
+    // 5. 返回 textureId 给 Dart 前再次确保向光栅 FIFO 队列投递新帧通知，清空 last_image_ 缓存。
+    fl_texture_registrar_mark_texture_frame_available(texture_registrar_, texture_);
+
+    texture_id_ = tid;
+    is_valid_ = true;
+    return true;
+  } catch (const std::exception& e) {
+    g_warning("CustomPlatformView::Initialize failed: %s",
+              e.what() != nullptr ? e.what() : "unknown");
+    Cleanup();
+    return false;
+  } catch (...) {
+    g_warning("CustomPlatformView::Initialize failed: unknown exception");
+    Cleanup();
+    return false;
   }
 }
 
-CustomPlatformView::~CustomPlatformView() {
-  debugLog("dealloc CustomPlatformView");
+void CustomPlatformView::Cleanup() {
+  // 1. 仅当本实例实际安装了回调时才停止帧/光标生产回调，避免初始化失败的 wrapper 误清旧回调
+  if (callbacks_attached_ && webview_ != nullptr) {
+    webview_->SetOnFrameAvailable(nullptr);
+    webview_->SetOnCursorChanged(nullptr);
+    callbacks_attached_ = false;
+  }
 
   if (method_channel_ != nullptr) {
     fl_method_channel_set_method_call_handler(method_channel_, nullptr, nullptr, nullptr);
@@ -191,14 +397,47 @@ CustomPlatformView::~CustomPlatformView() {
     event_channel_ = nullptr;
   }
 
-  if (texture_registrar_ != nullptr && texture_ != nullptr) {
-    fl_texture_registrar_unregister_texture(texture_registrar_, texture_);
+  // 2. 退役纹理、强制清空 Engine 缓存旧图、以 GWeakRef 登记回池并释放本实例强引用：
+  // 归池后仅由 FlTextureRegistrar 持有唯一强引用（refcount == 1），在 fl_engine_dispose()
+  // 调用 fl_texture_registrar_shutdown()（光栅已停且 opengl_manager 仍存活）时精确归零析构。
+  if (egl_texture_ != nullptr) {
+    inappwebview_egl_texture_retire(egl_texture_);
+    InAppWebViewEGLTexture* returningEgl = egl_texture_;
+    egl_texture_ = nullptr;
+    texture_ = nullptr;
+    if (texture_registered_ && texture_registrar_ != nullptr) {
+      fl_texture_registrar_mark_texture_frame_available(texture_registrar_,
+                                                        FL_TEXTURE(returningEgl));
+      try {
+        PushIdleEglTexture(texture_registrar_, returningEgl);
+      } catch (...) {
+      }
+    }
+    g_object_unref(returningEgl);
+  } else if (pixel_texture_ != nullptr) {
+    inappwebview_texture_retire(pixel_texture_);
+    InAppWebViewTexture* returningPixel = pixel_texture_;
+    pixel_texture_ = nullptr;
+    texture_ = nullptr;
+    if (texture_registered_ && texture_registrar_ != nullptr) {
+      fl_texture_registrar_mark_texture_frame_available(texture_registrar_,
+                                                        FL_TEXTURE(returningPixel));
+      try {
+        PushIdlePixelTexture(texture_registrar_, returningPixel);
+      } catch (...) {
+      }
+    }
+    g_object_unref(returningPixel);
   }
 
-  if (texture_ != nullptr) {
-    g_object_unref(texture_);
-    texture_ = nullptr;
-  }
+  texture_registered_ = false;
+  texture_id_ = -1;
+  is_valid_ = false;
+}
+
+CustomPlatformView::~CustomPlatformView() {
+  debugLog("dealloc CustomPlatformView");
+  Cleanup();
 }
 
 void CustomPlatformView::MarkTextureFrameAvailable() {

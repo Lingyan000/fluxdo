@@ -17,31 +17,59 @@ namespace flutter_inappwebview_plugin
     ABI::Windows::UI::Composition::IVisual* visual)
     : graphics_context_(graphics_context)
   {
+    if (!graphics_context_ || !visual) {
+      return;
+    }
+
     capture_item_ =
       graphics_context_->CreateGraphicsCaptureItemFromVisual(visual);
-    assert(capture_item_);
+    if (!capture_item_) {
+      std::cerr << "Creating graphics capture item failed." << std::endl;
+      return;
+    }
 
-    capture_item_->add_Closed(
+    if (SUCCEEDED(capture_item_->add_Closed(
       Microsoft::WRL::Callback<ABI::Windows::Foundation::ITypedEventHandler<
       ABI::Windows::Graphics::Capture::GraphicsCaptureItem*,
       IInspectable*>>(
-        [](ABI::Windows::Graphics::Capture::IGraphicsCaptureItem* item,
-          IInspectable* args) -> HRESULT
+        [](ABI::Windows::Graphics::Capture::IGraphicsCaptureItem* /*item*/,
+          IInspectable* /*args*/) -> HRESULT
         {
           std::cerr << "Capture item was closed." << std::endl;
           return S_OK;
         })
       .Get(),
-          &on_closed_token_);
+      &on_closed_token_))) {
+      closed_event_registered_ = true;
+    }
+
+    valid_ = true;
+  }
+
+  void TextureBridge::Shutdown()
+  {
+    Stop();
+    winrt::com_ptr<ABI::Windows::Graphics::Capture::IGraphicsCaptureItem>
+      capture_item;
+    EventRegistrationToken closed_token = {};
+    bool remove_closed = false;
+    {
+      const std::lock_guard<std::mutex> lock(mutex_);
+      valid_ = false;
+      capture_item = std::move(capture_item_);
+      remove_closed = closed_event_registered_;
+      closed_event_registered_ = false;
+      closed_token = on_closed_token_;
+      on_closed_token_ = {};
+    }
+    if (capture_item && remove_closed) {
+      capture_item->remove_Closed(closed_token);
+    }
   }
 
   TextureBridge::~TextureBridge()
   {
-    Stop();
-    auto capture_item = capture_item_;
-    if (capture_item) {
-      capture_item->remove_Closed(on_closed_token_);
-    }
+    Shutdown();
   }
 
   void TextureBridge::SetOnFrameAvailable(FrameAvailableCallback callback)
@@ -56,7 +84,11 @@ namespace flutter_inappwebview_plugin
       capture_item;
     {
       const std::lock_guard<std::mutex> lock(mutex_);
-      if (is_running_ || is_starting_ || !capture_item_) {
+      // 已在运行或启动中时幂等返回 true，仅将真正的启动失败返回 false 交给 setSize 报错
+      if (is_running_ || is_starting_) {
+        return true;
+      }
+      if (!capture_item_) {
         return false;
       }
       is_starting_ = true;
@@ -81,27 +113,40 @@ namespace flutter_inappwebview_plugin
       return false;
     }
 
+    auto closeFramePool = [&frame_pool]()
+    {
+      if (auto closable = frame_pool.try_as<ABI::Windows::Foundation::IClosable>()) {
+        closable->Close();
+      }
+    };
+
     EventRegistrationToken frame_arrived_token = {};
-    frame_pool->add_FrameArrived(
+    if (FAILED(frame_pool->add_FrameArrived(
       Microsoft::WRL::Callback<ABI::Windows::Foundation::ITypedEventHandler<
       ABI::Windows::Graphics::Capture::Direct3D11CaptureFramePool*,
       IInspectable*>>(
-        [this](ABI::Windows::Graphics::Capture::IDirect3D11CaptureFramePool*
-          pool,
-          IInspectable* args) -> HRESULT
+        [this](ABI::Windows::Graphics::Capture::IDirect3D11CaptureFramePool* /*pool*/,
+          IInspectable* /*args*/) -> HRESULT
         {
           OnFrameArrived();
           return S_OK;
         })
       .Get(),
-          &frame_arrived_token);
+      &frame_arrived_token))) {
+      std::cerr << "Registering FrameArrived handler failed." << std::endl;
+      closeFramePool();
+      const std::lock_guard<std::mutex> lock(mutex_);
+      is_starting_ = false;
+      return false;
+    }
 
     winrt::com_ptr<ABI::Windows::Graphics::Capture::IGraphicsCaptureSession>
       capture_session;
     if (FAILED(frame_pool->CreateCaptureSession(capture_item.get(),
-      capture_session.put()))) {
+      capture_session.put())) || !capture_session) {
       std::cerr << "Creating capture session failed." << std::endl;
       frame_pool->remove_FrameArrived(frame_arrived_token);
+      closeFramePool();
       const std::lock_guard<std::mutex> lock(mutex_);
       is_starting_ = false;
       return false;
@@ -127,6 +172,7 @@ namespace flutter_inappwebview_plugin
       ABI::Windows::Foundation::IClosable>()) {
       closable->Close();
     }
+    closeFramePool();
     return false;
   }
 

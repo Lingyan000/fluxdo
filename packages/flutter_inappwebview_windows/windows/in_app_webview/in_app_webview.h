@@ -4,6 +4,7 @@
 #include <functional>
 #include <WebView2.h>
 #include <wil/com.h>
+#include <wil/resource.h>
 #include <windows.ui.composition.desktop.h>
 #include <windows.ui.composition.h>
 #include <winrt/base.h>
@@ -130,6 +131,15 @@ namespace flutter_inappwebview_plugin
       wil::com_ptr<ICoreWebView2Controller> webViewController,
       wil::com_ptr<ICoreWebView2CompositionController> webViewCompositionController)> completionHandler);
 
+    bool isInitialized() const
+    {
+      return initialized_;
+    }
+    void setOwnedHostWindow(wil::unique_hwnd hwnd)
+    {
+      ownedHostWindow_ = std::move(hwnd);
+    }
+
     // custom_platform_view
     ABI::Windows::UI::Composition::IVisual* const surface()
     {
@@ -248,6 +258,11 @@ namespace flutter_inappwebview_plugin
 
     static bool isSslError(const COREWEBVIEW2_WEB_ERROR_STATUS& webErrorStatus);
   private:
+    bool initialized_ = false;
+    // 仅由显式创建专用宿主窗口的创建方移交所有权；InAppBrowser / Flutter 主窗口 /
+    // Cookie 临时窗口绝不写入此成员，防止析构时误毁非专用窗口。
+    wil::unique_hwnd ownedHostWindow_;
+
     // custom_platform_view
     winrt::com_ptr<ABI::Windows::UI::Composition::IVisual> surface_;
     SurfaceSizeChangedCallback surfaceSizeChangedCallback_;

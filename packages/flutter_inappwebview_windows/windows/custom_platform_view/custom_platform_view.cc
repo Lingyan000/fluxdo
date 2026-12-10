@@ -1,8 +1,10 @@
+#include "../types/channel_delegate.h"
 #include "../utils/log.h"
 #include "custom_platform_view.h"
 
 #include <flutter/event_stream_handler_functions.h>
 #include <flutter/method_result_functions.h>
+#include <mutex>
 
 #ifdef HAVE_FLUTTER_D3D_TEXTURE
 #include "texture_bridge_gpu.h"
@@ -115,107 +117,219 @@ namespace flutter_inappwebview_plugin
   CustomPlatformView::CustomPlatformView(flutter::BinaryMessenger* messenger,
     flutter::TextureRegistrar* texture_registrar,
     GraphicsContext* graphics_context,
-    HWND hwnd,
     std::shared_ptr<flutter_inappwebview_plugin::InAppWebView> webView)
-    : hwnd_(hwnd), view(std::move(webView)), texture_registrar_(texture_registrar)
+    : view(std::move(webView)),
+      messenger_(messenger),
+      graphics_context_(graphics_context),
+      texture_registrar_(texture_registrar)
+  {}
+
+  bool CustomPlatformView::Initialize()
   {
+    if (valid_) {
+      return true;
+    }
+    if (!messenger_ || !texture_registrar_ || !graphics_context_ || !view || !view->surface()) {
+      return false;
+    }
+
+    try {
+      auto keep_alive = std::make_shared<TextureKeepAlive>();
 #ifdef HAVE_FLUTTER_D3D_TEXTURE
-    auto texture_bridge =
-      std::make_shared<TextureBridgeGpu>(graphics_context, view->surface());
-    texture_bridge_ = texture_bridge;
+      auto texture_bridge =
+        std::make_shared<TextureBridgeGpu>(graphics_context_, view->surface());
+      if (!texture_bridge || !texture_bridge->IsValid()) {
+        return false;
+      }
+      keep_alive->texture_bridge = texture_bridge;
 
-    flutter_texture_ =
-      std::make_unique<flutter::TextureVariant>(flutter::GpuSurfaceTexture(
-        kFlutterDesktopGpuSurfaceTypeDxgiSharedHandle,
-        [bridge = std::move(texture_bridge)](
-          size_t width,
-          size_t height) -> const FlutterDesktopGpuSurfaceDescriptor*
-        {
-          return bridge->GetSurfaceDescriptor(width, height);
-        }));
+      keep_alive->flutter_texture =
+        std::make_shared<flutter::TextureVariant>(flutter::GpuSurfaceTexture(
+          kFlutterDesktopGpuSurfaceTypeDxgiSharedHandle,
+          [bridge = std::move(texture_bridge)](
+            size_t width,
+            size_t height) -> const FlutterDesktopGpuSurfaceDescriptor*
+          {
+            return bridge->GetSurfaceDescriptor(width, height);
+          }));
 #else
-    auto texture_bridge = std::make_shared<TextureBridgeFallback>(
-      graphics_context, view->surface());
-    texture_bridge_ = texture_bridge;
+      auto texture_bridge = std::make_shared<TextureBridgeFallback>(
+        graphics_context_, view->surface());
+      if (!texture_bridge || !texture_bridge->IsValid()) {
+        return false;
+      }
+      keep_alive->texture_bridge = texture_bridge;
 
-    flutter_texture_ =
-      std::make_unique<flutter::TextureVariant>(flutter::PixelBufferTexture(
-        [bridge = std::move(texture_bridge)](
-          size_t width, size_t height) -> const FlutterDesktopPixelBuffer*
-        {
-          return bridge->CopyPixelBuffer(width, height);
-        }));
+      keep_alive->flutter_texture =
+        std::make_shared<flutter::TextureVariant>(flutter::PixelBufferTexture(
+          [bridge = std::move(texture_bridge)](
+            size_t width, size_t height) -> const FlutterDesktopPixelBuffer*
+          {
+            return bridge->CopyPixelBuffer(width, height);
+          }));
 #endif
 
-    texture_id_ = texture_registrar->RegisterTexture(flutter_texture_.get());
-    texture_bridge_->SetOnFrameAvailable(
-      [this]() { texture_registrar_->MarkTextureFrameAvailable(texture_id_); });
-    // texture_bridge_->SetOnSurfaceSizeChanged([this](Size size) {
-    //  view->SetSurfaceSize(size.width, size.height);
-    //});
+      // 在 RegisterTexture 前完成独立保活盒构造与挂接
+      texture_keep_alive_ = std::move(keep_alive);
 
-    const auto method_channel_name = "com.pichillilorenzo/custom_platform_view_" + std::to_string(texture_id_);
-    method_channel_ =
-      std::make_unique<flutter::MethodChannel<flutter::EncodableValue>>(
-        messenger, method_channel_name,
-        &flutter::StandardMethodCodec::GetInstance());
-    method_channel_->SetMethodCallHandler([this](const auto& call, auto result)
-      {
-        HandleMethodCall(call, std::move(result));
-      });
+      texture_id_ = texture_registrar_->RegisterTexture(texture_keep_alive_->flutter_texture.get());
+      if (texture_id_ < 0) {
+        texture_keep_alive_->texture_bridge->Shutdown();
+        texture_keep_alive_.reset();
+        return false;
+      }
+      texture_registered_ = true;
 
-    const auto event_channel_name = "com.pichillilorenzo/custom_platform_view_" + std::to_string(texture_id_) + "_events";
-    event_channel_ =
-      std::make_unique<flutter::EventChannel<flutter::EncodableValue>>(
-        messenger, event_channel_name,
-        &flutter::StandardMethodCodec::GetInstance());
+      texture_keep_alive_->texture_bridge->SetOnFrameAvailable(
+        [this]() { texture_registrar_->MarkTextureFrameAvailable(texture_id_); });
 
-    auto handler = std::make_unique<
-      flutter::StreamHandlerFunctions<flutter::EncodableValue>>(
-        [this](const flutter::EncodableValue* arguments,
-          std::unique_ptr<flutter::EventSink<flutter::EncodableValue>>&&
-          events)
+      const auto method_channel_name = "com.pichillilorenzo/custom_platform_view_" + std::to_string(texture_id_);
+      method_channel_ =
+        std::make_unique<flutter::MethodChannel<flutter::EncodableValue>>(
+          messenger_, method_channel_name,
+          &flutter::StandardMethodCodec::GetInstance());
+      method_channel_->SetMethodCallHandler([this](const auto& call, auto result)
         {
-          event_sink_ = std::move(events);
-          RegisterEventHandlers();
-          return nullptr;
-        },
-        [this](const flutter::EncodableValue* arguments)
-        {
-          return nullptr;
+          HandleMethodCall(call, std::move(result));
         });
+      method_handler_registered_ = true;
 
-    event_channel_->SetStreamHandler(std::move(handler));
+      const auto event_channel_name = "com.pichillilorenzo/custom_platform_view_" + std::to_string(texture_id_) + "_events";
+      event_channel_ =
+        std::make_unique<flutter::EventChannel<flutter::EncodableValue>>(
+          messenger_, event_channel_name,
+          &flutter::StandardMethodCodec::GetInstance());
+
+      auto handler = std::make_unique<
+        flutter::StreamHandlerFunctions<flutter::EncodableValue>>(
+          [this](const flutter::EncodableValue* /*arguments*/,
+            std::unique_ptr<flutter::EventSink<flutter::EncodableValue>>&&
+            events)
+          {
+            event_sink_ = std::move(events);
+            RegisterEventHandlers();
+            return nullptr;
+          },
+          [this](const flutter::EncodableValue* /*arguments*/)
+          {
+            event_sink_ = nullptr;
+            return nullptr;
+          });
+
+      event_channel_->SetStreamHandler(std::move(handler));
+      stream_handler_registered_ = true;
+      valid_ = true;
+      return true;
+    } catch (...) {
+      OutputDebugStringA("[CustomPlatformView] Exception thrown in Initialize\n");
+      DetachWrapperHandlers();
+      method_channel_.reset();
+      event_channel_.reset();
+      UnregisterTextureSafely();
+      texture_id_ = -1;
+      valid_ = false;
+      return false;
+    }
   }
 
-  void CustomPlatformView::UnregisterMethodCallHandler() const
+  void CustomPlatformView::UnregisterTextureSafely() noexcept
   {
-    if (method_channel_) {
-      method_channel_->SetMethodCallHandler(nullptr);
-      if (view && view->channelDelegate) {
-        view->channelDelegate->UnregisterMethodCallHandler();
+    if (texture_keep_alive_ && texture_keep_alive_->texture_bridge) {
+      texture_keep_alive_->texture_bridge->SetOnFrameAvailable(nullptr);
+      // 在当前 STA 平台线程停止捕获并释放 capture_item_，避免跨线程析构 WinRT STA 对象
+      texture_keep_alive_->texture_bridge->Shutdown();
+    }
+
+    if (texture_registered_ && texture_registrar_ && texture_keep_alive_) {
+      // 不提前 std::move 掏空成员保活盒，改为拷贝传入回调；仅当 UnregisterTexture 正常返回后
+      // 才清空本对象上的 texture_keep_alive_，防止 UnregisterTexture 内部 Captures 分配抛 bad_alloc
+      // 时提前释放 TextureVariant 造成光栅线程 UAF。
+      auto keep_alive_copy = texture_keep_alive_;
+      try {
+        texture_registrar_->UnregisterTexture(
+          texture_id_,
+          [keep_alive_copy]() mutable
+          {
+            keep_alive_copy.reset();
+          });
+        texture_registered_ = false;
+        texture_keep_alive_.reset();
+        return;
+      } catch (...) {
+        OutputDebugStringA("[CustomPlatformView] UnregisterTexture callback allocation failed; retaining TextureVariant\n");
+        try {
+          texture_registrar_->UnregisterTexture(texture_id_, nullptr);
+        } catch (...) {
+        }
+        // 以侵入式静态链表零分配保活，确保引擎彻底退出前绝不释放悬空的 TextureVariant 指针
+        static std::mutex leaked_mutex;
+        static std::shared_ptr<TextureKeepAlive> leaked_head;
+        {
+          const std::lock_guard<std::mutex> lock(leaked_mutex);
+          texture_keep_alive_->leaked_next = std::move(leaked_head);
+          leaked_head = std::move(texture_keep_alive_);
+        }
+        texture_registered_ = false;
+        return;
       }
+    }
+
+    texture_registered_ = false;
+    texture_keep_alive_.reset();
+  }
+
+  void CustomPlatformView::DetachWrapperHandlers()
+  {
+    if (method_handler_registered_) {
+      method_handler_registered_ = false;
+      if (method_channel_ && !ChannelDelegate::IsMessengerShuttingDown(messenger_)) {
+        method_channel_->SetMethodCallHandler(nullptr);
+      }
+    }
+    if (stream_handler_registered_) {
+      stream_handler_registered_ = false;
+      if (event_channel_ && !ChannelDelegate::IsMessengerShuttingDown(messenger_)) {
+        event_channel_->SetStreamHandler(nullptr);
+      }
+    }
+    event_sink_ = nullptr;
+    // 仅当本 wrapper 实际安装过视图回调时才清空，避免失败的新 wrapper 误清旧 wrapper 回调
+    if (callbacks_attached_ && view) {
+      view->onSurfaceSizeChanged(nullptr);
+      view->onCursorChanged(nullptr);
+    }
+    callbacks_attached_ = false;
+  }
+
+  void CustomPlatformView::UnregisterMethodCallHandler()
+  {
+    DetachWrapperHandlers();
+    if (view && view->channelDelegate) {
+      view->channelDelegate->UnregisterMethodCallHandler();
     }
   }
 
   CustomPlatformView::~CustomPlatformView()
   {
     debugLog("dealloc CustomPlatformView");
-    event_sink_ = nullptr;
-    texture_bridge_->SetOnFrameAvailable(nullptr);
-    texture_bridge_->Stop();
-    texture_registrar_->UnregisterTexture(texture_id_, nullptr);
+    // 幂等解绑已安装的 method/event handler（受 ShutdownScope 保护）及本 wrapper 挂载的视图回调，
+    // 确保插表失败或早退析构时绝不在 messenger 残留悬空 this 回调。
+    DetachWrapperHandlers();
+    UnregisterTextureSafely();
   }
 
   void CustomPlatformView::RegisterEventHandlers()
   {
-    if (!view) {
+    auto* bridge = texture_bridge();
+    if (!view || !bridge) {
       return;
     }
 
-    view->onSurfaceSizeChanged([this](size_t width, size_t height)
+    view->onSurfaceSizeChanged([this](size_t /*width*/, size_t /*height*/)
       {
-        texture_bridge_->NotifySurfaceSizeChanged();
+        if (auto* active_bridge = texture_bridge()) {
+          active_bridge->NotifySurfaceSizeChanged();
+        }
       });
 
     view->onCursorChanged([this](const HCURSOR cursor)
@@ -229,6 +343,8 @@ namespace flutter_inappwebview_plugin
           { flutter::EncodableValue(kEventValue), name }});
         EmitEvent(event);
       });
+
+    callbacks_attached_ = true;
   }
 
   void CustomPlatformView::HandleMethodCall(
@@ -304,14 +420,16 @@ namespace flutter_inappwebview_plugin
     // setSize: [double width, double height, double scale_factor]
     if (method_name.compare(kMethodSetSize) == 0) {
       auto size = GetPointAndScaleFactorFromArgs(method_call.arguments());
-      if (size && view) {
+      if (auto* bridge = texture_bridge(); size && view && bridge) {
         const auto [width, height, scale_factor] = size.value();
 
         view->setSurfaceSize(static_cast<size_t>(width),
           static_cast<size_t>(height),
           static_cast<float>(scale_factor));
 
-        texture_bridge_->Start();
+        if (!bridge->Start()) {
+          return result->Error("textureStartFailed", "Failed to start texture capture.");
+        }
         return result->Success();
       }
       return result->Error(kErrorInvalidArgs);
@@ -331,8 +449,10 @@ namespace flutter_inappwebview_plugin
     }
     else if (method_name.compare(kMethodSetFpsLimit) == 0) {
       if (const auto value = std::get_if<int32_t>(method_call.arguments())) {
-        texture_bridge_->SetFpsLimit(*value == 0 ? std::nullopt
-          : std::make_optional(*value));
+        if (auto* bridge = texture_bridge()) {
+          bridge->SetFpsLimit(*value == 0 ? std::nullopt
+            : std::make_optional(*value));
+        }
         return result->Success();
       }
     }

@@ -28,8 +28,11 @@ namespace flutter_inappwebview_plugin
     const auto width = desc.Width;
     const auto height = desc.Height;
 
-    bool is_exact_size;
+    bool is_exact_size = false;
     EnsureStagingTexture(width, height, is_exact_size);
+    if (!staging_texture_) {
+      return;
+    }
 
     auto device_context = graphics_context_->d3d_device_context();
     auto staging_texture = staging_texture_.get();

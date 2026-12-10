@@ -52,11 +52,13 @@ namespace flutter_inappwebview_plugin
     if (registrar) {
       registrar->UnregisterTopLevelWindowProcDelegate(window_proc_id);
     }
-    webViewEnvironmentManager = nullptr;
+    // 先销毁依赖 WebViewEnvironment 及其宿主 HWND 的业务管理器（尤其是 CookieManager
+    // 延迟关闭队列中的临时控制器），最后再销毁 webViewEnvironmentManager。
+    cookieManager = nullptr;
     inAppWebViewManager = nullptr;
     inAppBrowserManager = nullptr;
     headlessInAppWebViewManager = nullptr;
-    cookieManager = nullptr;
+    webViewEnvironmentManager = nullptr;
     platformUtil = nullptr;
   }
 

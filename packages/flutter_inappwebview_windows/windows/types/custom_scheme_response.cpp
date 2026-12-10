@@ -33,19 +33,26 @@ namespace flutter_inappwebview_plugin
       wil::com_ptr<IStream> postDataStream = nullptr;
       if (!data.empty()) {
         auto postData = std::string(data.begin(), data.end());
-        postDataStream = SHCreateMemStream(
-          reinterpret_cast<const BYTE*>(postData.data()), static_cast<UINT>(postData.length()));
+        // SHCreateMemStream 返回自有引用（计数为 1），用 attach 接管避免多一次 AddRef
+        postDataStream.attach(SHCreateMemStream(
+          reinterpret_cast<const BYTE*>(postData.data()), static_cast<UINT>(postData.length())));
+        if (!postDataStream) {
+          return nullptr;
+        }
       }
 
-      webViewEnvironment->CreateWebResourceResponse(
+      const auto created = webViewEnvironment->CreateWebResourceResponse(
         postDataStream.get(),
         200, // Default to 200
         L"OK", // Default to "OK"
         nullptr,
         &webResourceResponse);
+      if (FAILED(created) || !webResourceResponse) {
+        return nullptr;
+      }
 
       wil::com_ptr<ICoreWebView2HttpResponseHeaders> responseHeaders;
-      if (SUCCEEDED(webResourceResponse->get_Headers(&responseHeaders))) {
+      if (SUCCEEDED(webResourceResponse->get_Headers(&responseHeaders)) && responseHeaders) {
         if (!contentType.empty()) {
           responseHeaders->AppendHeader(L"Content-Type", utf8_to_wide(contentType).c_str());
         }
@@ -54,9 +61,10 @@ namespace flutter_inappwebview_plugin
         }
       }
 
-      webResourceResponse->AddRef();
+      // 调用方通过 wil::com_ptr::attach 接管这唯一一份所有权引用
+      return webResourceResponse.detach();
     }
 
-    return webResourceResponse.get();
+    return nullptr;
   }
 }

@@ -4,6 +4,7 @@
 #include <flutter/method_channel.h>
 #include <flutter/standard_message_codec.h>
 #include <map>
+#include <set>
 #include <string>
 #include <variant>
 #include <wil/com.h>
@@ -59,6 +60,8 @@ namespace flutter_inappwebview_plugin
     inline static winrt::com_ptr<ABI::Windows::UI::Composition::ICompositor> compositor_;
     WNDCLASS windowClass_ = {};
     inline static bool valid_ = false;
+    std::set<std::string> pendingKeepAliveIds_;
+    std::shared_ptr<bool> aliveGuard_ = std::make_shared<bool>(true);
   };
 }
 #endif //FLUTTER_INAPPWEBVIEW_PLUGIN_IN_APP_WEBVIEW_MANAGER_H_

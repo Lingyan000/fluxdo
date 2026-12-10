@@ -62,6 +62,12 @@ struct _InAppWebViewEGLTexture {
   gboolean extension_checked;
   gboolean extension_available;
 
+  // 纹理退役标记：置为 TRUE 后不再解引用 webview 或借用 EGLImage，也不再新建业务纹理
+  gboolean retired;
+
+  // 当前绑定的 WebView 是否已在本轮产出有效画面（用于池化复用时隔离上一页面隐私画面）
+  gboolean has_content;
+
   // Mutex to protect frame data access
   GMutex mutex;
 };
@@ -112,10 +118,38 @@ static gboolean inappwebview_egl_texture_populate(FlTextureGL* texture, uint32_t
 
   g_mutex_lock(&self->mutex);
 
+  // 已退役的纹理绝不解引用已销毁的 webview 或借用 EGLImage，仅返回 1x1 透明默认纹理
+  if (self->retired) {
+    if (!self->default_texture_initialized && has_current_gl_context()) {
+      glGenTextures(1, &self->default_texture_id);
+      glBindTexture(GL_TEXTURE_2D, self->default_texture_id);
+      uint8_t pixel[4] = {0, 0, 0, 0};  // Transparent
+      glTexImage2D(GL_TEXTURE_2D, 0, GL_RGBA8, 1, 1, 0, GL_RGBA, GL_UNSIGNED_BYTE, pixel);
+      glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MIN_FILTER, GL_NEAREST);
+      glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MAG_FILTER, GL_NEAREST);
+      glBindTexture(GL_TEXTURE_2D, 0);
+      self->default_texture_initialized = TRUE;
+    }
+
+    if (self->default_texture_initialized && self->default_texture_id != 0) {
+      *target = GL_TEXTURE_2D;
+      *name = self->default_texture_id;
+      *out_width = 1;
+      *out_height = 1;
+      g_mutex_unlock(&self->mutex);
+      return TRUE;
+    }
+
+    g_mutex_unlock(&self->mutex);
+    g_set_error(error, g_quark_from_static_string("InAppWebViewEGLTexture"), 2,
+                "Texture has been retired");
+    return FALSE;
+  }
+
   // CRITICAL: Verify we have a current GL context before any GL operations.
   if (!has_current_gl_context()) {
-    // Return cached texture if available
-    if (self->texture_initialized && self->texture_id != 0) {
+    // 仅当本轮已产出有效画面时才返回缓存纹理，避免复用池首帧到达前泄露上一页面画面
+    if (self->has_content && self->texture_initialized && self->texture_id != 0) {
       *target = GL_TEXTURE_2D;
       *name = self->texture_id;
       *out_width = self->texture_width > 0 ? self->texture_width : 1;
@@ -167,6 +201,7 @@ static gboolean inappwebview_egl_texture_populate(FlTextureGL* texture, uint32_t
       // Update tracked dimensions
       self->texture_width = self->width;
       self->texture_height = self->height;
+      self->has_content = TRUE;
 
       *target = GL_TEXTURE_2D;
       *name = self->texture_id;
@@ -232,6 +267,8 @@ static gboolean inappwebview_egl_texture_populate(FlTextureGL* texture, uint32_t
 
           glBindTexture(GL_TEXTURE_2D, 0);
 
+          self->has_content = TRUE;
+
           *target = GL_TEXTURE_2D;
           *name = self->texture_id;
           *out_width = buf_width;
@@ -252,6 +289,7 @@ static gboolean inappwebview_egl_texture_populate(FlTextureGL* texture, uint32_t
     glTexImage2D(GL_TEXTURE_2D, 0, GL_RGBA8, 1, 1, 0, GL_RGBA, GL_UNSIGNED_BYTE, pixel);
     glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MIN_FILTER, GL_NEAREST);
     glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MAG_FILTER, GL_NEAREST);
+    glBindTexture(GL_TEXTURE_2D, 0);
     self->default_texture_initialized = TRUE;
   }
 
@@ -269,33 +307,50 @@ static void inappwebview_egl_texture_dispose(GObject* object) {
 
   g_mutex_lock(&self->mutex);
 
-  // Free fallback buffer
-  if (self->fallback_buffer != nullptr) {
-    g_free(self->fallback_buffer);
-    self->fallback_buffer = nullptr;
-    self->fallback_buffer_size = 0;
-  }
+  self->retired = TRUE;
+  self->has_content = FALSE;
+  self->webview = nullptr;
+  self->current_egl_image = nullptr;
+  self->width = 0;
+  self->height = 0;
+  self->has_new_frame = FALSE;
 
-  // Note: We don't call glDeleteTextures here because:
-  // 1. The GL context may not be current
-  // 2. Flutter's texture registrar will handle texture cleanup
+  // 说明：此处严禁调用 glDeleteTextures。
+  // 业务 WebView 销毁时本纹理以 GWeakRef 归还至挂在 FlTextureRegistrar 上的 Per-Engine 复用池
+  // 并释放业务侧强引用；仅由 FlTextureRegistrar 持有唯一强引用，待 fl_engine_dispose() 同步停止
+  // 并 join 光栅线程后调用 fl_texture_registrar_shutdown()（opengl_manager 仍存活）时归零析构。
+  // 且 dispose 通常在主线程执行，无 current GL context 时 libepoxy 会断言崩溃，命中其他上下文则会误删有效纹理。
   self->texture_id = 0;
   self->texture_initialized = FALSE;
   self->texture_width = 0;
   self->texture_height = 0;
   self->default_texture_id = 0;
   self->default_texture_initialized = FALSE;
-  self->current_egl_image = nullptr;
 
   g_mutex_unlock(&self->mutex);
-  g_mutex_clear(&self->mutex);
 
   G_OBJECT_CLASS(inappwebview_egl_texture_parent_class)->dispose(object);
 }
 
+static void inappwebview_egl_texture_finalize(GObject* object) {
+  InAppWebViewEGLTexture* self = INAPPWEBVIEW_EGL_TEXTURE(object);
+
+  // 软件回退像素缓冲区与 GMutex 均在只执行一次的 finalize 中清理，确保 dispose 可安全重入
+  if (self->fallback_buffer != nullptr) {
+    g_free(self->fallback_buffer);
+    self->fallback_buffer = nullptr;
+    self->fallback_buffer_size = 0;
+  }
+  g_mutex_clear(&self->mutex);
+
+  G_OBJECT_CLASS(inappwebview_egl_texture_parent_class)->finalize(object);
+}
+
 static void inappwebview_egl_texture_class_init(InAppWebViewEGLTextureClass* klass) {
   FL_TEXTURE_GL_CLASS(klass)->populate = inappwebview_egl_texture_populate;
-  G_OBJECT_CLASS(klass)->dispose = inappwebview_egl_texture_dispose;
+  GObjectClass* object_class = G_OBJECT_CLASS(klass);
+  object_class->dispose = inappwebview_egl_texture_dispose;
+  object_class->finalize = inappwebview_egl_texture_finalize;
 }
 
 static void inappwebview_egl_texture_init(InAppWebViewEGLTexture* self) {
@@ -315,6 +370,8 @@ static void inappwebview_egl_texture_init(InAppWebViewEGLTexture* self) {
   self->glEGLImageTargetTexture2DOES = nullptr;
   self->extension_checked = FALSE;
   self->extension_available = FALSE;
+  self->retired = FALSE;
+  self->has_content = FALSE;
   g_mutex_init(&self->mutex);
 }
 
@@ -334,11 +391,49 @@ void inappwebview_egl_texture_set_egl_image(InAppWebViewEGLTexture* self, void* 
   }
 
   g_mutex_lock(&self->mutex);
+  if (self->retired) {
+    g_mutex_unlock(&self->mutex);
+    return;
+  }
 
   self->current_egl_image = egl_image;
-  self->width = width;
-  self->height = height;
-  self->has_new_frame = TRUE;
+  self->width = egl_image != nullptr ? width : 0;
+  self->height = egl_image != nullptr ? height : 0;
+  self->has_new_frame = egl_image != nullptr ? TRUE : FALSE;
 
+  g_mutex_unlock(&self->mutex);
+}
+
+void inappwebview_egl_texture_retire(InAppWebViewEGLTexture* self) {
+  if (self == nullptr) {
+    return;
+  }
+
+  g_mutex_lock(&self->mutex);
+  self->retired = TRUE;
+  self->has_content = FALSE;
+  self->webview = nullptr;
+  self->current_egl_image = nullptr;
+  self->width = 0;
+  self->height = 0;
+  self->has_new_frame = FALSE;
+  g_mutex_unlock(&self->mutex);
+}
+
+void inappwebview_egl_texture_reattach(InAppWebViewEGLTexture* self,
+                                       flutter_inappwebview_plugin::WebViewType* webview) {
+  if (self == nullptr) {
+    return;
+  }
+
+  g_mutex_lock(&self->mutex);
+  // 复用时清空借用句柄并置 has_content=FALSE，保持 1x1 透明初始态直至新 WebView 首帧到达
+  self->webview = webview;
+  self->current_egl_image = nullptr;
+  self->width = 0;
+  self->height = 0;
+  self->has_new_frame = FALSE;
+  self->has_content = FALSE;
+  self->retired = FALSE;
   g_mutex_unlock(&self->mutex);
 }

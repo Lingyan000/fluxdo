@@ -63,25 +63,28 @@ namespace flutter_inappwebview_plugin
     webViewEnv(std::move(webViewEnv)), webViewController(std::move(webViewController)), webViewCompositionController(std::move(webViewCompositionController)),
     settings(params.initialSettings), userContentController(std::make_unique<UserContentController>(this))
   {
-    if (failedAndLog(this->webViewController->get_CoreWebView2(webView.put()))) {
+    if (!this->webViewController || failedAndLog(this->webViewController->get_CoreWebView2(webView.put())) || !webView) {
       std::cerr << "Cannot create CoreWebView2." << std::endl;
+      return;
     }
 
     if (this->webViewCompositionController) {
-      if (!createSurface(parentWindow, plugin->inAppWebViewManager->compositor())) {
+      if (!plugin || !plugin->inAppWebViewManager || !createSurface(parentWindow, plugin->inAppWebViewManager->compositor())) {
         std::cerr << "Cannot create InAppWebView surface." << std::endl;
+        return;
       }
       registerSurfaceEventHandlers();
     }
     else {
       this->webViewController->put_IsVisible(true);
       // Resize WebView to fit the bounds of the parent window
-      RECT bounds;
+      RECT bounds = {};
       GetClientRect(parentWindow, &bounds);
       this->webViewController->put_Bounds(bounds);
     }
 
     prepare(params);
+    initialized_ = true;
   }
 
   InAppWebView::InAppWebView(InAppBrowser* inAppBrowser, const FlutterInappwebviewWindowsPlugin* plugin, const InAppWebViewCreationParams& params, const HWND parentWindow, wil::com_ptr<ICoreWebView2Environment> webViewEnv,
@@ -96,115 +99,182 @@ namespace flutter_inappwebview_plugin
     wil::com_ptr<ICoreWebView2Controller> webViewController,
     wil::com_ptr<ICoreWebView2CompositionController> webViewCompositionController)> completionHandler)
   {
-    auto callback = [parentWindow, willBeSurface, completionHandler, initialSettings](HRESULT result, wil::com_ptr<ICoreWebView2Environment> env) -> HRESULT
-      {
-        if (failedAndLog(result) || !env) {
-          completionHandler(nullptr, nullptr, nullptr);
+    auto completed = std::make_shared<bool>(false);
+    auto notifyCompletion = [completed, completionHandler = std::move(completionHandler)](
+      wil::com_ptr<ICoreWebView2Environment> webViewEnv,
+      wil::com_ptr<ICoreWebView2Controller> webViewController,
+      wil::com_ptr<ICoreWebView2CompositionController> webViewCompositionController)
+    {
+      if (*completed) {
+        if (webViewController) {
+          failedLog(webViewController->Close());
+        }
+        return;
+      }
+      *completed = true;
+      if (completionHandler) {
+        try {
+          completionHandler(std::move(webViewEnv), std::move(webViewController), std::move(webViewCompositionController));
+        } catch (...) {
+          OutputDebugStringA("[InAppWebView] Exception in createInAppWebViewEnv completionHandler\n");
+        }
+      }
+      else if (webViewController) {
+        failedLog(webViewController->Close());
+      }
+    };
+
+    auto handleCompositionCompleted = [notifyCompletion](
+      wil::com_ptr<ICoreWebView2Environment> env,
+      HRESULT result,
+      wil::com_ptr<ICoreWebView2CompositionController> compositionController) -> HRESULT
+    {
+      try {
+        if (failedAndLog(result) || !compositionController) {
+          if (compositionController) {
+            if (auto controller = compositionController.try_query<ICoreWebView2Controller>()) {
+              failedLog(controller->Close());
+            }
+          }
+          notifyCompletion(nullptr, nullptr, nullptr);
           return E_FAIL;
         }
 
-        wil::com_ptr<ICoreWebView2Environment3> webViewEnv3;
-        wil::com_ptr<ICoreWebView2Environment10> webViewEnv10;
-        wil::com_ptr<ICoreWebView2ControllerOptions> options;
-        if (initialSettings && succeededOrLog(env->QueryInterface(IID_PPV_ARGS(&webViewEnv10))) && succeededOrLog(webViewEnv10->CreateCoreWebView2ControllerOptions(&options))) {
-          options->put_IsInPrivateModeEnabled(initialSettings->incognito);
-        }
-        else {
-          webViewEnv10 = nullptr;
-          options = nullptr;
-          failedLog(env->QueryInterface(IID_PPV_ARGS(&webViewEnv3)));
-        }
-        if (willBeSurface && (webViewEnv10 || webViewEnv3)) {
-          if (webViewEnv10 && options) {
-            failedLog(webViewEnv10->CreateCoreWebView2CompositionControllerWithOptions(parentWindow, options.get(), Callback<ICoreWebView2CreateCoreWebView2CompositionControllerCompletedHandler>(
-              [completionHandler, env](HRESULT result, wil::com_ptr<ICoreWebView2CompositionController> compositionController) -> HRESULT
-              {
-                wil::com_ptr<ICoreWebView2Controller3> webViewController = compositionController.try_query<ICoreWebView2Controller3>();
-
-                if (failedAndLog(result) || !webViewController) {
-                  completionHandler(nullptr, nullptr, nullptr);
-                  return E_FAIL;
-                }
-
-                ICoreWebView2Controller3* webViewController3;
-                if (succeededOrLog(webViewController->QueryInterface(IID_PPV_ARGS(&webViewController3)))) {
-                  webViewController3->put_BoundsMode(COREWEBVIEW2_BOUNDS_MODE_USE_RAW_PIXELS);
-                  webViewController3->put_ShouldDetectMonitorScaleChanges(FALSE);
-                  webViewController3->put_RasterizationScale(1.0);
-                }
-
-                completionHandler(std::move(env), std::move(webViewController), std::move(compositionController));
-                return S_OK;
-              }
-            ).Get()));
+        wil::com_ptr<ICoreWebView2Controller3> webViewController = compositionController.try_query<ICoreWebView2Controller3>();
+        if (!webViewController) {
+          if (auto controller = compositionController.try_query<ICoreWebView2Controller>()) {
+            failedLog(controller->Close());
           }
-          else {
-            failedLog(webViewEnv3->CreateCoreWebView2CompositionController(parentWindow, Callback<ICoreWebView2CreateCoreWebView2CompositionControllerCompletedHandler>(
-              [completionHandler, env](HRESULT result, wil::com_ptr<ICoreWebView2CompositionController> compositionController) -> HRESULT
-              {
-                wil::com_ptr<ICoreWebView2Controller3> webViewController = compositionController.try_query<ICoreWebView2Controller3>();
-
-                if (failedAndLog(result) || !webViewController) {
-                  completionHandler(nullptr, nullptr, nullptr);
-                  return E_FAIL;
-                }
-
-                ICoreWebView2Controller3* webViewController3;
-                if (succeededOrLog(webViewController->QueryInterface(IID_PPV_ARGS(&webViewController3)))) {
-                  webViewController3->put_BoundsMode(COREWEBVIEW2_BOUNDS_MODE_USE_RAW_PIXELS);
-                  webViewController3->put_ShouldDetectMonitorScaleChanges(FALSE);
-                  webViewController3->put_RasterizationScale(1.0);
-                }
-
-                completionHandler(std::move(env), std::move(webViewController), std::move(compositionController));
-                return S_OK;
-              }
-            ).Get()));
-          }
+          notifyCompletion(nullptr, nullptr, nullptr);
+          return E_FAIL;
         }
-        else {
-          if (webViewEnv10 && options) {
-            failedLog(webViewEnv10->CreateCoreWebView2ControllerWithOptions(parentWindow, options.get(), Callback<ICoreWebView2CreateCoreWebView2ControllerCompletedHandler>(
-              [completionHandler, env](HRESULT result, wil::com_ptr<ICoreWebView2Controller> controller) -> HRESULT
-              {
-                if (failedAndLog(result) || !controller) {
-                  completionHandler(nullptr, nullptr, nullptr);
-                  return E_FAIL;
-                }
 
-                completionHandler(std::move(env), std::move(controller), nullptr);
-                return S_OK;
-              }).Get()));
-          }
-          else {
-            failedLog(env->CreateCoreWebView2Controller(parentWindow, Callback<ICoreWebView2CreateCoreWebView2ControllerCompletedHandler>(
-              [completionHandler, env](HRESULT result, wil::com_ptr<ICoreWebView2Controller> controller) -> HRESULT
-              {
-                if (failedAndLog(result) || !controller) {
-                  completionHandler(nullptr, nullptr, nullptr);
-                  return E_FAIL;
-                }
+        // 直接使用已有 wil::com_ptr<ICoreWebView2Controller3>，不再重复裸 QueryInterface
+        webViewController->put_BoundsMode(COREWEBVIEW2_BOUNDS_MODE_USE_RAW_PIXELS);
+        webViewController->put_ShouldDetectMonitorScaleChanges(FALSE);
+        webViewController->put_RasterizationScale(1.0);
 
-                completionHandler(std::move(env), std::move(controller), nullptr);
-                return S_OK;
-              }).Get()));
-          }
-        }
+        notifyCompletion(std::move(env), std::move(webViewController), std::move(compositionController));
         return S_OK;
+      } catch (...) {
+        OutputDebugStringA("[InAppWebView] Exception in CreateCoreWebView2CompositionController callback\n");
+        if (compositionController) {
+          if (auto controller = compositionController.try_query<ICoreWebView2Controller>()) {
+            static_cast<void>(controller->Close());
+          }
+        }
+        notifyCompletion(nullptr, nullptr, nullptr);
+        return E_FAIL;
+      }
+    };
+
+    auto handleControllerCompleted = [notifyCompletion](
+      wil::com_ptr<ICoreWebView2Environment> env,
+      HRESULT result,
+      wil::com_ptr<ICoreWebView2Controller> controller) -> HRESULT
+    {
+      try {
+        if (failedAndLog(result) || !controller) {
+          if (controller) {
+            failedLog(controller->Close());
+          }
+          notifyCompletion(nullptr, nullptr, nullptr);
+          return E_FAIL;
+        }
+
+        notifyCompletion(std::move(env), std::move(controller), nullptr);
+        return S_OK;
+      } catch (...) {
+        OutputDebugStringA("[InAppWebView] Exception in CreateCoreWebView2Controller callback\n");
+        if (controller) {
+          static_cast<void>(controller->Close());
+        }
+        notifyCompletion(nullptr, nullptr, nullptr);
+        return E_FAIL;
+      }
+    };
+
+    auto callback = [parentWindow, willBeSurface, notifyCompletion, handleCompositionCompleted, handleControllerCompleted, initialSettings](HRESULT result, wil::com_ptr<ICoreWebView2Environment> env) -> HRESULT
+      {
+        try {
+          if (failedAndLog(result) || !env) {
+            notifyCompletion(nullptr, nullptr, nullptr);
+            return E_FAIL;
+          }
+
+          wil::com_ptr<ICoreWebView2Environment3> webViewEnv3;
+          wil::com_ptr<ICoreWebView2Environment10> webViewEnv10;
+          wil::com_ptr<ICoreWebView2ControllerOptions> options;
+          if (initialSettings && succeededOrLog(env->QueryInterface(IID_PPV_ARGS(&webViewEnv10))) && succeededOrLog(webViewEnv10->CreateCoreWebView2ControllerOptions(&options))) {
+            options->put_IsInPrivateModeEnabled(initialSettings->incognito);
+          }
+          else {
+            webViewEnv10 = nullptr;
+            options = nullptr;
+            failedLog(env->QueryInterface(IID_PPV_ARGS(&webViewEnv3)));
+          }
+
+          HRESULT createHr = E_FAIL;
+          if (willBeSurface) {
+            if (webViewEnv10 && options) {
+              createHr = webViewEnv10->CreateCoreWebView2CompositionControllerWithOptions(parentWindow, options.get(), Callback<ICoreWebView2CreateCoreWebView2CompositionControllerCompletedHandler>(
+                [handleCompositionCompleted, env](HRESULT compResult, wil::com_ptr<ICoreWebView2CompositionController> compositionController) -> HRESULT
+                {
+                  return handleCompositionCompleted(env, compResult, std::move(compositionController));
+                }
+              ).Get());
+            }
+            else if (webViewEnv3) {
+              createHr = webViewEnv3->CreateCoreWebView2CompositionController(parentWindow, Callback<ICoreWebView2CreateCoreWebView2CompositionControllerCompletedHandler>(
+                [handleCompositionCompleted, env](HRESULT compResult, wil::com_ptr<ICoreWebView2CompositionController> compositionController) -> HRESULT
+                {
+                  return handleCompositionCompleted(env, compResult, std::move(compositionController));
+                }
+              ).Get());
+            }
+            else {
+              createHr = E_NOINTERFACE;
+            }
+          }
+          else {
+            if (webViewEnv10 && options) {
+              createHr = webViewEnv10->CreateCoreWebView2ControllerWithOptions(parentWindow, options.get(), Callback<ICoreWebView2CreateCoreWebView2ControllerCompletedHandler>(
+                [handleControllerCompleted, env](HRESULT ctrlResult, wil::com_ptr<ICoreWebView2Controller> controller) -> HRESULT
+                {
+                  return handleControllerCompleted(env, ctrlResult, std::move(controller));
+                }).Get());
+            }
+            else {
+              createHr = env->CreateCoreWebView2Controller(parentWindow, Callback<ICoreWebView2CreateCoreWebView2ControllerCompletedHandler>(
+                [handleControllerCompleted, env](HRESULT ctrlResult, wil::com_ptr<ICoreWebView2Controller> controller) -> HRESULT
+                {
+                  return handleControllerCompleted(env, ctrlResult, std::move(controller));
+                }).Get());
+            }
+          }
+
+          if (failedAndLog(createHr)) {
+            notifyCompletion(nullptr, nullptr, nullptr);
+            return createHr;
+          }
+          return S_OK;
+        } catch (...) {
+          OutputDebugStringA("[InAppWebView] Exception in CreateCoreWebView2Environment callback\n");
+          notifyCompletion(nullptr, nullptr, nullptr);
+          return E_FAIL;
+        }
       };
 
-    HRESULT hr;
     if (webViewEnvironment && webViewEnvironment->getEnvironment()) {
-      hr = callback(S_OK, webViewEnvironment->getEnvironment());
+      callback(S_OK, webViewEnvironment->getEnvironment());
     }
     else {
-      hr = CreateCoreWebView2EnvironmentWithOptions(
+      HRESULT hr = CreateCoreWebView2EnvironmentWithOptions(
         nullptr, nullptr, nullptr,
         Callback<ICoreWebView2CreateCoreWebView2EnvironmentCompletedHandler>(callback).Get());
-    }
-
-    if (failedAndLog(hr)) {
-      completionHandler(nullptr, nullptr, nullptr);
+      if (failedAndLog(hr)) {
+        notifyCompletion(nullptr, nullptr, nullptr);
+      }
     }
   }
 
@@ -315,12 +385,32 @@ namespace flutter_inappwebview_plugin
       }
     ).Get()));
 
+    auto frameTreeAliveGuard = aliveGuard;
     failedLog(webView->CallDevToolsProtocolMethod(L"Page.getFrameTree", L"{}", Callback<ICoreWebView2CallDevToolsProtocolMethodCompletedHandler>(
-      [this](HRESULT errorCode, LPCWSTR returnObjectAsJson)
+      [this, frameTreeAliveGuard](HRESULT errorCode, LPCWSTR returnObjectAsJson) -> HRESULT
       {
-        if (succeededOrLog(errorCode)) {
-          auto treeJson = nlohmann::json::parse(wide_to_utf8(returnObjectAsJson));
-          pageFrameId_ = treeJson["frameTree"]["frame"]["id"].get<std::string>();
+        try {
+          if (!*frameTreeAliveGuard) {
+            return S_OK;
+          }
+          if (succeededOrLog(errorCode) && returnObjectAsJson != nullptr) {
+            auto treeJson = nlohmann::json::parse(wide_to_utf8(returnObjectAsJson));
+            if (treeJson.is_object() && treeJson.contains("frameTree") && treeJson["frameTree"].is_object()) {
+              const auto& frameTree = treeJson["frameTree"];
+              if (frameTree.contains("frame") && frameTree["frame"].is_object()) {
+                const auto& frame = frameTree["frame"];
+                if (frame.contains("id") && frame["id"].is_string()) {
+                  pageFrameId_ = frame["id"].get<std::string>();
+                }
+              }
+            }
+          }
+        } catch (const nlohmann::json::exception&) {
+          OutputDebugStringA("[InAppWebView] JSON error in Page.getFrameTree callback\n");
+        } catch (const std::exception&) {
+          OutputDebugStringA("[InAppWebView] Exception in Page.getFrameTree callback\n");
+        } catch (...) {
+          OutputDebugStringA("[InAppWebView] Unknown exception in Page.getFrameTree callback\n");
         }
         return S_OK;
       }
@@ -753,10 +843,21 @@ namespace flutter_inappwebview_plugin
     ).Get(), nullptr);
     failedLog(add_HistoryChanged_HResult);
 
+    auto webMessageAliveGuard = aliveGuard;
     auto add_WebMessageReceived_HResult = webView->add_WebMessageReceived(Callback<ICoreWebView2WebMessageReceivedEventHandler>(
-      [this](ICoreWebView2* sender, ICoreWebView2WebMessageReceivedEventArgs* args)
+      [this, webMessageAliveGuard](ICoreWebView2* /*sender*/, ICoreWebView2WebMessageReceivedEventArgs* args) -> HRESULT
       {
-        return this->onCallJsHandler(true, args);
+        try {
+          if (!*webMessageAliveGuard || !args) {
+            return S_OK;
+          }
+          return this->onCallJsHandler(true, args);
+        } catch (const std::exception&) {
+          OutputDebugStringA("[InAppWebView] Exception in WebMessageReceived callback\n");
+        } catch (...) {
+          OutputDebugStringA("[InAppWebView] Unknown exception in WebMessageReceived callback\n");
+        }
+        return S_OK;
       }
     ).Get(), nullptr);
     failedLog(add_WebMessageReceived_HResult);
@@ -1125,10 +1226,21 @@ namespace flutter_inappwebview_plugin
             wil::com_ptr<ICoreWebView2Frame> frame;
             wil::com_ptr<ICoreWebView2Frame2> frame2;
             if (succeededOrLog(args->get_Frame(&frame)) && SUCCEEDED(frame->QueryInterface(IID_PPV_ARGS(&frame2)))) {
+              auto frameMessageAliveGuard = aliveGuard;
               auto frame_add_WebMessageReceived_HResult = frame2->add_WebMessageReceived(Callback<ICoreWebView2FrameWebMessageReceivedEventHandler>(
-                [this](ICoreWebView2Frame* sender, ICoreWebView2WebMessageReceivedEventArgs* args)
+                [this, frameMessageAliveGuard](ICoreWebView2Frame* /*sender*/, ICoreWebView2WebMessageReceivedEventArgs* args) -> HRESULT
                 {
-                  return this->onCallJsHandler(false, args);
+                  try {
+                    if (!*frameMessageAliveGuard || !args) {
+                      return S_OK;
+                    }
+                    return this->onCallJsHandler(false, args);
+                  } catch (const std::exception&) {
+                    OutputDebugStringA("[InAppWebView] Exception in Frame WebMessageReceived callback\n");
+                  } catch (...) {
+                    OutputDebugStringA("[InAppWebView] Unknown exception in Frame WebMessageReceived callback\n");
+                  }
+                  return S_OK;
                 }).Get(), nullptr);
               failedLog(frame_add_WebMessageReceived_HResult);
             }
@@ -2089,8 +2201,13 @@ namespace flutter_inappwebview_plugin
       wil::com_ptr<IStream> postDataStream = nullptr;
       if (urlRequest->body.has_value()) {
         auto postData = std::string(urlRequest->body->begin(), urlRequest->body->end());
-        postDataStream = SHCreateMemStream(
-          reinterpret_cast<const BYTE*>(postData.data()), static_cast<UINT>(postData.length()));
+        // SHCreateMemStream 返回自有引用（计数为 1），用 attach 接管避免多一次 AddRef
+        postDataStream.attach(SHCreateMemStream(
+          reinterpret_cast<const BYTE*>(postData.data()), static_cast<UINT>(postData.length())));
+        if (!postDataStream) {
+          debugLog("SHCreateMemStream failed in InAppWebView::loadUrl");
+          return;
+        }
       }
       if (succeededOrLog(webViewEnv2->CreateWebResourceRequest(
         url.c_str(),
@@ -3863,39 +3980,53 @@ namespace flutter_inappwebview_plugin
     }
   }
 
-  bool InAppWebView::createSurface(const HWND parentWindow,
+  bool InAppWebView::createSurface(const HWND /*parentWindow*/,
     winrt::com_ptr<ABI::Windows::UI::Composition::ICompositor> compositor)
   {
-    if (!webViewCompositionController || !webViewController) {
+    if (!webViewCompositionController || !webViewController || !compositor) {
       return false;
     }
 
     winrt::com_ptr<ABI::Windows::UI::Composition::IContainerVisual> root;
-    if (FAILED(compositor->CreateContainerVisual(root.put()))) {
+    if (FAILED(compositor->CreateContainerVisual(root.put())) || !root) {
       return false;
     }
     surface_ = root.try_as<ABI::Windows::UI::Composition::IVisual>();
-    assert(surface_);
+    if (!surface_) {
+      return false;
+    }
 
     // initial size. doesn't matter as we resize the surface anyway.
     surface_->put_Size({ 1280, 720 });
     surface_->put_IsVisible(true);
 
-    winrt::com_ptr<ABI::Windows::UI::Composition::IVisual> webview_visual;
-    compositor->CreateContainerVisual(
-      reinterpret_cast<ABI::Windows::UI::Composition::IContainerVisual**>(
-        webview_visual.put()));
-
-    auto webview_visual2 =
-      webview_visual.try_as<ABI::Windows::UI::Composition::IVisual2>();
-    if (webview_visual2) {
-      webview_visual2->put_RelativeSizeAdjustment({ 1.0f, 1.0f });
+    winrt::com_ptr<ABI::Windows::UI::Composition::IContainerVisual> webview_container;
+    if (FAILED(compositor->CreateContainerVisual(webview_container.put())) || !webview_container) {
+      surface_ = nullptr;
+      return false;
     }
 
+    auto webview_visual = webview_container.try_as<ABI::Windows::UI::Composition::IVisual>();
+    auto webview_visual2 = webview_container.try_as<ABI::Windows::UI::Composition::IVisual2>();
+    if (!webview_visual || !webview_visual2) {
+      surface_ = nullptr;
+      return false;
+    }
+    webview_visual2->put_RelativeSizeAdjustment({ 1.0f, 1.0f });
+
     winrt::com_ptr<ABI::Windows::UI::Composition::IVisualCollection> children;
-    root->get_Children(children.put());
-    children->InsertAtTop(webview_visual.get());
-    webViewCompositionController->put_RootVisualTarget(webview_visual2.get());
+    if (FAILED(root->get_Children(children.put())) || !children) {
+      surface_ = nullptr;
+      return false;
+    }
+    if (FAILED(children->InsertAtTop(webview_visual.get()))) {
+      surface_ = nullptr;
+      return false;
+    }
+    if (FAILED(webViewCompositionController->put_RootVisualTarget(webview_visual2.get()))) {
+      surface_ = nullptr;
+      return false;
+    }
 
     webViewController->put_IsVisible(true);
 
@@ -3909,242 +4040,273 @@ namespace flutter_inappwebview_plugin
 
   HRESULT InAppWebView::onCallJsHandler(const bool& isMainFrame, ICoreWebView2WebMessageReceivedEventArgs* args)
   {
-    if (!channelDelegate) {
-      return S_OK;
-    }
-
-    wil::unique_cotaskmem_string json;
-    if (succeededOrLog(args->get_WebMessageAsJson(&json))) {
-      nlohmann::basic_json<> message;
-      try {
-        message = nlohmann::json::parse(wide_to_utf8(json.get()));
-      }
-      catch (nlohmann::json::parse_error& ex) {
-        debugLog("Error parsing JSON message of callHandler method: " + std::string(ex.what()));
+    try {
+      if (!channelDelegate || !args) {
         return S_OK;
       }
 
-      if (message.is_object() && message.contains("name") && message.at("name").is_string() && message.contains("body") && message.at("body").is_object()) {
-        auto name = message.at("name").get<std::string>();
-        auto body = message.at("body").get<nlohmann::json>();
+      wil::unique_cotaskmem_string json;
+      if (succeededOrLog(args->get_WebMessageAsJson(&json)) && json) {
+        nlohmann::basic_json<> message;
+        try {
+          message = nlohmann::json::parse(wide_to_utf8(json.get()));
+        }
+        catch (const nlohmann::json::exception&) {
+          OutputDebugStringA("[InAppWebView] Error parsing JSON message of callHandler method\n");
+          return S_OK;
+        }
 
-        if (name.compare("callHandler") == 0) {
-          if (!body.contains("handlerName") || !body.at("handlerName").is_string()) {
-            debugLog("handlerName is null or undefined");
-            return S_OK;
-          }
+        if (message.is_object() && message.contains("name") && message.at("name").is_string() && message.contains("body") && message.at("body").is_object()) {
+          auto name = message.at("name").get<std::string>();
+          auto body = message.at("body").get<nlohmann::json>();
 
-          auto handlerName = body.at("handlerName").get<std::string>();
-          auto bridgeSecret = body.contains("_bridgeSecret") && body.at("_bridgeSecret").is_string() ? body.at("_bridgeSecret").get<std::string>() : "";
-          auto callHandlerID = body.contains("_callHandlerID") && body.at("_callHandlerID").is_number_integer() ? body.at("_callHandlerID").get<int64_t>() : 0;
-          auto origin = body.contains("origin") && body.at("origin").is_string() ? body.at("origin").get<std::string>() : "";
-          auto requestUrl = body.contains("requestUrl") && body.at("requestUrl").is_string() ? body.at("requestUrl").get<std::string>() : "";
-          auto handlerArgs = body.contains("args") && body.at("args").is_string() ? body.at("args").get<std::string>() : "";
+          if (name.compare("callHandler") == 0) {
+            if (!body.contains("handlerName") || !body.at("handlerName").is_string()) {
+              debugLog("handlerName is null or undefined");
+              return S_OK;
+            }
 
-          wil::unique_cotaskmem_string sourceUrl;
-          if (succeededOrLog(args->get_Source(&sourceUrl))) {
-            requestUrl = wide_to_utf8(sourceUrl.get());
-            origin = get_origin_from_url(requestUrl);
-          }
+            auto handlerName = body.at("handlerName").get<std::string>();
+            auto bridgeSecret = body.contains("_bridgeSecret") && body.at("_bridgeSecret").is_string() ? body.at("_bridgeSecret").get<std::string>() : "";
+            auto callHandlerID = body.contains("_callHandlerID") && body.at("_callHandlerID").is_number_integer() ? body.at("_callHandlerID").get<int64_t>() : 0;
+            auto origin = body.contains("origin") && body.at("origin").is_string() ? body.at("origin").get<std::string>() : "";
+            auto requestUrl = body.contains("requestUrl") && body.at("requestUrl").is_string() ? body.at("requestUrl").get<std::string>() : "";
+            auto handlerArgs = body.contains("args") && body.at("args").is_string() ? body.at("args").get<std::string>() : "";
 
-          if (!string_equals(expectedBridgeSecret, bridgeSecret)) {
-            debugLog("Bridge access attempt with wrong secret token, possibly from malicious code from origin: " + origin);
-            return S_OK;
-          }
+            wil::unique_cotaskmem_string sourceUrl;
+            if (succeededOrLog(args->get_Source(&sourceUrl)) && sourceUrl) {
+              requestUrl = wide_to_utf8(sourceUrl.get());
+              origin = get_origin_from_url(requestUrl);
+            }
 
-          auto resolveInternalHandler = [this, callHandlerID]()
-            {
-              evaluateJavascript("if (window." + JavaScriptBridgeJS::get_JAVASCRIPT_BRIDGE_NAME() + "[" + std::to_string(callHandlerID) + "] != null) { \
-                      window." + JavaScriptBridgeJS::get_JAVASCRIPT_BRIDGE_NAME() + "[" + std::to_string(callHandlerID) + "].resolve(null); \
-                      delete window." + JavaScriptBridgeJS::get_JAVASCRIPT_BRIDGE_NAME() + "[" + std::to_string(callHandlerID) + "]; \
-                    }", ContentWorld::page(), nullptr);
-            };
+            if (!string_equals(expectedBridgeSecret, bridgeSecret)) {
+              debugLog("Bridge access attempt with wrong secret token, possibly from malicious code from origin: " + origin);
+              return S_OK;
+            }
 
-          if (handlerName == "onWebMessagePortMessageReceived") {
-            std::string webMessageChannelId = "";
-            int portIndex = 0;
-            std::string messageData = "";
-            int64_t messageType = 0;
+            auto resolveInternalHandler = [this, callHandlerID]()
+              {
+                evaluateJavascript("if (window." + JavaScriptBridgeJS::get_JAVASCRIPT_BRIDGE_NAME() + "[" + std::to_string(callHandlerID) + "] != null) { \
+                        window." + JavaScriptBridgeJS::get_JAVASCRIPT_BRIDGE_NAME() + "[" + std::to_string(callHandlerID) + "].resolve(null); \
+                        delete window." + JavaScriptBridgeJS::get_JAVASCRIPT_BRIDGE_NAME() + "[" + std::to_string(callHandlerID) + "]; \
+                      }", ContentWorld::page(), nullptr);
+              };
 
-            if (!handlerArgs.empty()) {
-              try {
-                auto argsJson = nlohmann::json::parse(handlerArgs);
-                if (argsJson.is_array() && !argsJson.empty()) {
-                  auto firstArg = argsJson[0];
-                  if (firstArg.contains("webMessageChannelId") && firstArg["webMessageChannelId"].is_string()) {
-                    webMessageChannelId = firstArg["webMessageChannelId"].get<std::string>();
-                  }
-                  if (firstArg.contains("index") && firstArg["index"].is_number()) {
-                    portIndex = firstArg["index"].get<int>();
-                  }
-                  if (firstArg.contains("message") && firstArg["message"].is_object()) {
-                    auto messageObj = firstArg["message"];
-                    if (messageObj.contains("type") && messageObj["type"].is_number()) {
-                      messageType = messageObj["type"].get<int64_t>();
+            if (handlerName == "onWebMessagePortMessageReceived") {
+              std::string webMessageChannelId = "";
+              int portIndex = 0;
+              std::string messageData = "";
+              int64_t messageType = 0;
+              bool payloadValid = true;
+
+              if (!handlerArgs.empty()) {
+                try {
+                  auto argsJson = nlohmann::json::parse(handlerArgs);
+                  if (argsJson.is_array() && !argsJson.empty() && argsJson[0].is_object()) {
+                    const auto& firstArg = argsJson[0];
+                    if (firstArg.contains("webMessageChannelId") && firstArg["webMessageChannelId"].is_string()) {
+                      webMessageChannelId = firstArg["webMessageChannelId"].get<std::string>();
                     }
-                    if (messageObj.contains("data")) {
-                      if (messageType == 1 && messageObj["data"].is_array()) {
-                        std::string bytes;
-                        for (auto& byte : messageObj["data"]) {
-                          if (!bytes.empty()) bytes += ",";
-                          bytes += std::to_string(byte.get<int>());
+                    if (firstArg.contains("index") && firstArg["index"].is_number_integer()) {
+                      portIndex = firstArg["index"].get<int>();
+                    }
+                    if (firstArg.contains("message") && firstArg["message"].is_object()) {
+                      const auto& messageObj = firstArg["message"];
+                      if (messageObj.contains("type") && messageObj["type"].is_number_integer()) {
+                        messageType = messageObj["type"].get<int64_t>();
+                      }
+                      if (messageObj.contains("data")) {
+                        if (messageType == 1 && messageObj["data"].is_array()) {
+                          std::string bytes;
+                          for (const auto& byteItem : messageObj["data"]) {
+                            if (!byteItem.is_number_integer()) {
+                              payloadValid = false;
+                              break;
+                            }
+                            if (!bytes.empty()) bytes += ",";
+                            bytes += std::to_string(byteItem.get<int>());
+                          }
+                          if (payloadValid) {
+                            messageData = std::move(bytes);
+                          }
                         }
-                        messageData = bytes;
-                      }
-                      else if (messageObj["data"].is_string()) {
-                        messageData = messageObj["data"].get<std::string>();
-                      }
-                      else if (!messageObj["data"].is_null()) {
-                        messageData = messageObj["data"].dump();
+                        else if (messageObj["data"].is_string()) {
+                          messageData = messageObj["data"].get<std::string>();
+                        }
+                        else if (!messageObj["data"].is_null()) {
+                          messageData = messageObj["data"].dump();
+                        }
                       }
                     }
                   }
                 }
+                catch (const nlohmann::json::exception&) {
+                  OutputDebugStringA("[InAppWebView] JSON error parsing onWebMessagePortMessageReceived payload\n");
+                  payloadValid = false;
+                }
+                catch (const std::exception&) {
+                  OutputDebugStringA("[InAppWebView] Exception parsing onWebMessagePortMessageReceived payload\n");
+                  payloadValid = false;
+                }
+                catch (...) {
+                  OutputDebugStringA("[InAppWebView] Unknown exception parsing onWebMessagePortMessageReceived payload\n");
+                  payloadValid = false;
+                }
               }
-              catch (nlohmann::json::parse_error&) {}
+
+              if (payloadValid && !webMessageChannelId.empty()) {
+                auto channel = getWebMessageChannel(webMessageChannelId);
+                if (channel != nullptr) {
+                  channel->onMessage(portIndex, messageData.empty() ? nullptr : &messageData, messageType);
+                }
+              }
+              resolveInternalHandler();
+              return S_OK;
             }
 
-            if (!webMessageChannelId.empty()) {
-              auto channel = getWebMessageChannel(webMessageChannelId);
-              if (channel != nullptr) {
-                channel->onMessage(portIndex, messageData.empty() ? nullptr : &messageData, messageType);
-              }
-            }
-            resolveInternalHandler();
-            return S_OK;
-          }
+            if (handlerName == "onWebMessageListenerPostMessageReceived") {
+              std::string jsObjectName = "";
+              std::string messageData = "";
+              int64_t messageType = 0;
+              std::string sourceOriginStr = "";
+              bool isMainFrameMsg = true;
+              bool payloadValid = true;
 
-          if (handlerName == "onWebMessageListenerPostMessageReceived") {
-            std::string jsObjectName = "";
-            std::string messageData = "";
-            int64_t messageType = 0;
-            std::string sourceOriginStr = "";
-            bool isMainFrameMsg = true;
-
-            if (!handlerArgs.empty()) {
-              try {
-                auto argsJson = nlohmann::json::parse(handlerArgs);
-                if (argsJson.is_array() && !argsJson.empty()) {
-                  auto firstArg = argsJson[0];
-                  if (firstArg.contains("jsObjectName") && firstArg["jsObjectName"].is_string()) {
-                    jsObjectName = firstArg["jsObjectName"].get<std::string>();
-                  }
-                  if (firstArg.contains("sourceOrigin") && firstArg["sourceOrigin"].is_string()) {
-                    sourceOriginStr = firstArg["sourceOrigin"].get<std::string>();
-                  }
-                  if (firstArg.contains("isMainFrame") && firstArg["isMainFrame"].is_boolean()) {
-                    isMainFrameMsg = firstArg["isMainFrame"].get<bool>();
-                  }
-                  if (firstArg.contains("message") && firstArg["message"].is_object()) {
-                    auto messageObj = firstArg["message"];
-                    if (messageObj.contains("type") && messageObj["type"].is_number()) {
-                      messageType = messageObj["type"].get<int64_t>();
+              if (!handlerArgs.empty()) {
+                try {
+                  auto argsJson = nlohmann::json::parse(handlerArgs);
+                  if (argsJson.is_array() && !argsJson.empty() && argsJson[0].is_object()) {
+                    const auto& firstArg = argsJson[0];
+                    if (firstArg.contains("jsObjectName") && firstArg["jsObjectName"].is_string()) {
+                      jsObjectName = firstArg["jsObjectName"].get<std::string>();
                     }
-                    if (messageObj.contains("data")) {
-                      if (messageType == 1 && messageObj["data"].is_array()) {
-                        std::string bytes;
-                        for (auto& byte : messageObj["data"]) {
-                          if (!bytes.empty()) bytes += ",";
-                          bytes += std::to_string(byte.get<int>());
+                    if (firstArg.contains("sourceOrigin") && firstArg["sourceOrigin"].is_string()) {
+                      sourceOriginStr = firstArg["sourceOrigin"].get<std::string>();
+                    }
+                    if (firstArg.contains("isMainFrame") && firstArg["isMainFrame"].is_boolean()) {
+                      isMainFrameMsg = firstArg["isMainFrame"].get<bool>();
+                    }
+                    if (firstArg.contains("message") && firstArg["message"].is_object()) {
+                      const auto& messageObj = firstArg["message"];
+                      if (messageObj.contains("type") && messageObj["type"].is_number_integer()) {
+                        messageType = messageObj["type"].get<int64_t>();
+                      }
+                      if (messageObj.contains("data")) {
+                        if (messageType == 1 && messageObj["data"].is_array()) {
+                          std::string bytes;
+                          for (const auto& byteItem : messageObj["data"]) {
+                            if (!byteItem.is_number_integer()) {
+                              payloadValid = false;
+                              break;
+                            }
+                            if (!bytes.empty()) bytes += ",";
+                            bytes += std::to_string(byteItem.get<int>());
+                          }
+                          if (payloadValid) {
+                            messageData = std::move(bytes);
+                          }
                         }
-                        messageData = bytes;
-                      }
-                      else if (messageObj["data"].is_string()) {
-                        messageData = messageObj["data"].get<std::string>();
-                      }
-                      else if (!messageObj["data"].is_null()) {
-                        messageData = messageObj["data"].dump();
+                        else if (messageObj["data"].is_string()) {
+                          messageData = messageObj["data"].get<std::string>();
+                        }
+                        else if (!messageObj["data"].is_null()) {
+                          messageData = messageObj["data"].dump();
+                        }
                       }
                     }
                   }
                 }
+                catch (const nlohmann::json::exception&) {
+                  OutputDebugStringA("[InAppWebView] JSON error parsing onWebMessageListenerPostMessageReceived payload\n");
+                  payloadValid = false;
+                }
+                catch (const std::exception&) {
+                  OutputDebugStringA("[InAppWebView] Exception parsing onWebMessageListenerPostMessageReceived payload\n");
+                  payloadValid = false;
+                }
+                catch (...) {
+                  OutputDebugStringA("[InAppWebView] Unknown exception parsing onWebMessageListenerPostMessageReceived payload\n");
+                  payloadValid = false;
+                }
               }
-              catch (nlohmann::json::parse_error&) {}
+
+              if (payloadValid && !jsObjectName.empty()) {
+                auto it = webMessageListeners_.find(jsObjectName);
+                if (it != webMessageListeners_.end() && it->second) {
+                  it->second->onPostMessage(
+                    messageData.empty() ? nullptr : &messageData,
+                    messageType,
+                    sourceOriginStr,
+                    isMainFrameMsg);
+                }
+              }
+              resolveInternalHandler();
+              return S_OK;
             }
 
-            if (!jsObjectName.empty()) {
-              auto it = webMessageListeners_.find(jsObjectName);
-              if (it != webMessageListeners_.end() && it->second) {
-                it->second->onPostMessage(
-                  messageData.empty() ? nullptr : &messageData,
-                  messageType,
-                  sourceOriginStr,
-                  isMainFrameMsg);
+            bool isOriginAllowed = false;
+            if (settings && settings->javaScriptHandlersOriginAllowList.has_value()) {
+              for (const auto& allowedOrigin : settings->javaScriptHandlersOriginAllowList.value()) {
+                try {
+                  if (std::regex_match(origin, std::regex(allowedOrigin))) {
+                    isOriginAllowed = true;
+                    break;
+                  }
+                } catch (const std::regex_error&) {
+                  OutputDebugStringA("[InAppWebView] Invalid regex in javaScriptHandlersOriginAllowList\n");
+                }
               }
             }
-            resolveInternalHandler();
-            return S_OK;
-          }
-
-          bool isOriginAllowed = false;
-          if (settings->javaScriptHandlersOriginAllowList.has_value()) {
-            for (auto& allowedOrigin : settings->javaScriptHandlersOriginAllowList.value()) {
-              if (std::regex_match(origin, std::regex(allowedOrigin))) {
-                isOriginAllowed = true;
-                break;
-              }
+            else {
+              // origin is by default allowed if the allow list is null
+              isOriginAllowed = true;
             }
+            if (!isOriginAllowed) {
+              debugLog("Bridge access attempt from an origin not allowed: " + origin);
+              return S_OK;
+            }
+
+            if (settings && settings->javaScriptHandlersForMainFrameOnly && !isMainFrame) {
+              debugLog("Bridge access attempt from a sub-frame origin: " + origin);
+              return S_OK;
+            }
+
+            auto callback = std::make_unique<WebViewChannelDelegate::CallJsHandlerCallback>();
+            callback->aliveGuard = aliveGuard;
+            callback->defaultBehaviour = [this, callHandlerID](const std::optional<std::string> response)
+              {
+                const auto json = response.value_or("null");
+
+                evaluateJavascript("if (window." + JavaScriptBridgeJS::get_JAVASCRIPT_BRIDGE_NAME() + "[" + std::to_string(callHandlerID) + "] != null) { \
+                        window." + JavaScriptBridgeJS::get_JAVASCRIPT_BRIDGE_NAME() + "[" + std::to_string(callHandlerID) + "].resolve(" + json + "); \
+                        delete window." + JavaScriptBridgeJS::get_JAVASCRIPT_BRIDGE_NAME() + "[" + std::to_string(callHandlerID) + "]; \
+                      }", ContentWorld::page(), nullptr);
+              };
+            callback->error = [this, callHandlerID](const std::string& error_code, const std::string& error_message, const flutter::EncodableValue* /*error_details*/)
+              {
+                auto errorMessage = error_code + ", " + error_message;
+                debugLog(errorMessage);
+
+                evaluateJavascript("if (window." + JavaScriptBridgeJS::get_JAVASCRIPT_BRIDGE_NAME() + "[" + std::to_string(callHandlerID) + "] != null) { \
+                        window." + JavaScriptBridgeJS::get_JAVASCRIPT_BRIDGE_NAME() + "[" + std::to_string(callHandlerID) + "].reject(new Error('" + replace_all_copy(errorMessage, "\'", "\\'") + "')); \
+                        delete window." + JavaScriptBridgeJS::get_JAVASCRIPT_BRIDGE_NAME() + "[" + std::to_string(callHandlerID) + "]; \
+                      }", ContentWorld::page(), nullptr);
+              };
+
+            auto data = std::make_unique<JavaScriptHandlerFunctionData>(origin, requestUrl, isMainFrame, handlerArgs);
+            channelDelegate->onCallJsHandler(handlerName, std::move(data), std::move(callback));
           }
-          else {
-            // origin is by default allowed if the allow list is null
-            isOriginAllowed = true;
-          }
-          if (!isOriginAllowed) {
-            debugLog("Bridge access attempt from an origin not allowed: " + origin);
-            return S_OK;
-          }
-
-          if (settings->javaScriptHandlersForMainFrameOnly && !isMainFrame) {
-            debugLog("Bridge access attempt from a sub-frame origin: " + origin);
-            return S_OK;
-          }
-
-          /*
-          boolean isInternalHandler = true;
-          switch (handlerName) {
-          default:
-            isInternalHandler = false;
-            break;
-          }
-
-          if (isInternalHandler) {
-            evaluateJavascript("if (window." + JavaScriptBridgeJS::get_JAVASCRIPT_BRIDGE_NAME() + "[" + std::to_string(callHandlerID) + "] != null) { \
-                window." + JavaScriptBridgeJS::get_JAVASCRIPT_BRIDGE_NAME() + "[" + std::to_string(callHandlerID) + "].resolve(); \
-                delete window." + JavaScriptBridgeJS::get_JAVASCRIPT_BRIDGE_NAME() + "[" + std::to_string(callHandlerID) + "]; \
-              }", ContentWorld::page(), nullptr);
-            return S_OK;
-          }
-          */
-
-          auto callback = std::make_unique<WebViewChannelDelegate::CallJsHandlerCallback>();
-          callback->aliveGuard = aliveGuard;
-          callback->defaultBehaviour = [this, callHandlerID](const std::optional<std::string> response)
-            {
-              const auto json = response.value_or("null");
-
-              evaluateJavascript("if (window." + JavaScriptBridgeJS::get_JAVASCRIPT_BRIDGE_NAME() + "[" + std::to_string(callHandlerID) + "] != null) { \
-                      window." + JavaScriptBridgeJS::get_JAVASCRIPT_BRIDGE_NAME() + "[" + std::to_string(callHandlerID) + "].resolve(" + json + "); \
-                      delete window." + JavaScriptBridgeJS::get_JAVASCRIPT_BRIDGE_NAME() + "[" + std::to_string(callHandlerID) + "]; \
-                    }", ContentWorld::page(), nullptr);
-            };
-          callback->error = [this, callHandlerID](const std::string& error_code, const std::string& error_message, const flutter::EncodableValue* error_details)
-            {
-              auto errorMessage = error_code + ", " + error_message;
-              debugLog(errorMessage);
-
-              evaluateJavascript("if (window." + JavaScriptBridgeJS::get_JAVASCRIPT_BRIDGE_NAME() + "[" + std::to_string(callHandlerID) + "] != null) { \
-                      window." + JavaScriptBridgeJS::get_JAVASCRIPT_BRIDGE_NAME() + "[" + std::to_string(callHandlerID) + "].reject(new Error('" + replace_all_copy(errorMessage, "\'", "\\'") + "')); \
-                      delete window." + JavaScriptBridgeJS::get_JAVASCRIPT_BRIDGE_NAME() + "[" + std::to_string(callHandlerID) + "]; \
-                    }", ContentWorld::page(), nullptr);
-            };
-
-          auto data = std::make_unique<JavaScriptHandlerFunctionData>(origin, requestUrl, isMainFrame, handlerArgs);
-          channelDelegate->onCallJsHandler(handlerName, std::move(data), std::move(callback));
+        }
+        else {
+          debugLog("Invalid JSON message of callHandler method");
         }
       }
-      else {
-        debugLog("Invalid JSON message of callHandler method");
-      }
+    } catch (const nlohmann::json::exception&) {
+      OutputDebugStringA("[InAppWebView] Unhandled JSON error in onCallJsHandler\n");
+    } catch (const std::exception&) {
+      OutputDebugStringA("[InAppWebView] Unhandled exception in onCallJsHandler\n");
+    } catch (...) {
+      OutputDebugStringA("[InAppWebView] Unknown exception in onCallJsHandler\n");
     }
 
     return S_OK;
@@ -4154,20 +4316,10 @@ namespace flutter_inappwebview_plugin
   {
     debugLog("dealloc InAppWebView");
     *aliveGuard = false;
+    surfaceSizeChangedCallback_ = nullptr;
+    cursorChangedCallback_ = nullptr;
     userContentController = nullptr;
-    if (webView) {
-      failedLog(webView->Stop());
-    }
-    HWND parentWindow = nullptr;
-    if (webViewCompositionController && webViewController && succeededOrLog(webViewController->get_ParentWindow(&parentWindow))) {
-      // if it's an InAppWebView (so webViewCompositionController will be not a nullptr!),
-      // then destroy the Window created with it
-      DestroyWindow(parentWindow);
-    }
-    if (webViewController) {
-      failedLog(webViewController->Close());
-    }
-    for (auto& [id, channel] : webMessageChannels_) {
+    for (auto& [channelId, channel] : webMessageChannels_) {
       if (channel) {
         channel->dispose();
       }
@@ -4189,6 +4341,19 @@ namespace flutter_inappwebview_plugin
       findInteractionController.reset();
     }
     navigationActions_.clear();
+    if (webView) {
+      failedLog(webView->Stop());
+    }
+    if (webViewController) {
+      failedLog(webViewController->Close());
+    }
+    // 先释放所有 WebView2 COM 对象与组合 surface，最后销毁本实例显式拥有的专用宿主窗口；
+    // 非专用窗口（InAppBrowser/Flutter 主窗口/Cookie 临时宿主）绝不进入 ownedHostWindow_。
+    surface_ = nullptr;
+    webViewCompositionController = nullptr;
+    webViewController = nullptr;
+    webView = nullptr;
+    ownedHostWindow_.reset();
     inAppBrowser = nullptr;
     plugin = nullptr;
   }

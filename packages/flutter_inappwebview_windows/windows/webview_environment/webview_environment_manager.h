@@ -2,8 +2,12 @@
 #define FLUTTER_INAPPWEBVIEW_PLUGIN_WEBVIEW_ENVIRONMENT_MANAGER_H_
 
 #include <flutter/method_channel.h>
+#include <functional>
 #include <map>
+#include <memory>
 #include <string>
+#include <vector>
+#include <Windows.h>
 #include <winrt/base.h>
 
 #include "../flutter_inappwebview_windows_plugin.h"
@@ -34,11 +38,27 @@ namespace flutter_inappwebview_plugin
     {
       return hwnd_;
     }
+    std::shared_ptr<bool> aliveGuard() const
+    {
+      return aliveGuard_;
+    }
+    // 投递回调到本管理器的 STA 消息循环，用于定时器失败时的兜底清理
+    bool postToSta(std::function<void()> callback);
 
     static std::optional<std::string> getAvailableVersion(std::optional<std::string> browserExecutableFolder);
     static std::optional<int> compareBrowserVersions(std::string version1, std::string version2);
   private:
+    static constexpr UINT kDrainCallbacksMessage = WM_APP + 1;
+    static LRESULT CALLBACK WndProc(HWND hwnd, UINT message, WPARAM wparam, LPARAM lparam) noexcept;
+    void drainDeferredStaCallbacks();
+
     std::unique_ptr<WebViewEnvironment> defaultEnvironment_;
+    std::unique_ptr<WebViewEnvironment> pendingDefaultEnvironment_;
+    bool creatingDefaultEnvironment_ = false;
+    std::vector<std::function<void(WebViewEnvironment*)>> pendingDefaultEnvCallbacks_;
+    std::vector<std::function<void()>> deferredStaCallbacks_;
+    std::shared_ptr<bool> aliveGuard_ = std::make_shared<bool>(true);
+    uint64_t nextEnvGeneration_ = 0;
     WNDCLASS windowClass_ = {};
     HWND hwnd_ = nullptr;
   };

@@ -12,6 +12,7 @@
 #include <unistd.h>
 
 #include <algorithm>
+#include <cctype>
 #include <cmath>
 #include <cstring>
 #include <filesystem>
@@ -100,7 +101,10 @@ struct FileChooserContext {
   }
   
   ~FileChooserContext() {
-    g_object_unref(request);
+    if (request != nullptr) {
+      g_object_unref(request);
+      request = nullptr;
+    }
   }
 };
 
@@ -124,7 +128,449 @@ static void wpe_export_shm_buffer_callback(void* data, struct wpe_fdo_shm_export
 
 namespace flutter_inappwebview_plugin {
 
+// 借用同步版前置声明，供 OwnedScriptMessageReply 与异步工具调用
 namespace {
+void ResolveBorrowedScriptMessageReply(WebKitScriptMessageReply* reply,
+                                       const std::string& jsonResult);
+[[maybe_unused]] void RejectBorrowedScriptMessageReply(WebKitScriptMessageReply* reply,
+                                                       const std::string& errorMessage);
+}  // namespace
+
+// 自有 WebKitScriptMessageReply 的异常安全 RAII 包装：
+// 1. 仅接管已执行过 webkit_script_message_reply_ref 的引用；
+// 2. 无论正常 Resolve/Reject 还是后续字符串拼接/内存分配抛出异常，析构前均确保使用固定常量
+//    错误串兜底结算并执行唯一一次 webkit_script_message_reply_unref，绝不泄漏或双释放。
+class OwnedScriptMessageReply {
+ public:
+  OwnedScriptMessageReply() noexcept = default;
+  explicit OwnedScriptMessageReply(WebKitScriptMessageReply* owned_reply) noexcept
+      : reply_(owned_reply) {}
+
+  OwnedScriptMessageReply(OwnedScriptMessageReply&& other) noexcept : reply_(other.reply_) {
+    other.reply_ = nullptr;
+  }
+
+  OwnedScriptMessageReply& operator=(OwnedScriptMessageReply&& other) noexcept {
+    if (this != &other) {
+      ResetWithFallbackError();
+      reply_ = other.reply_;
+      other.reply_ = nullptr;
+    }
+    return *this;
+  }
+
+  OwnedScriptMessageReply(const OwnedScriptMessageReply&) = delete;
+  OwnedScriptMessageReply& operator=(const OwnedScriptMessageReply&) = delete;
+
+  ~OwnedScriptMessageReply() { ResetWithFallbackError(); }
+
+  static OwnedScriptMessageReply Ref(WebKitScriptMessageReply* borrowed) noexcept {
+    if (borrowed == nullptr) {
+      return OwnedScriptMessageReply();
+    }
+    webkit_script_message_reply_ref(borrowed);
+    return OwnedScriptMessageReply(borrowed);
+  }
+
+  explicit operator bool() const noexcept { return reply_ != nullptr; }
+
+  void Resolve(const std::string& jsonResult) noexcept {
+    WebKitScriptMessageReply* r = reply_;
+    reply_ = nullptr;
+    if (r == nullptr) {
+      return;
+    }
+    try {
+      ResolveBorrowedScriptMessageReply(r, jsonResult);
+    } catch (...) {
+      webkit_script_message_reply_return_error_message(r, "Internal error");
+    }
+    webkit_script_message_reply_unref(r);
+  }
+
+  void Reject(const char* errorMessage) noexcept {
+    WebKitScriptMessageReply* r = reply_;
+    reply_ = nullptr;
+    if (r == nullptr) {
+      return;
+    }
+    webkit_script_message_reply_return_error_message(
+        r, errorMessage != nullptr ? errorMessage : "Internal error");
+    webkit_script_message_reply_unref(r);
+  }
+
+  void Reject(const std::string& errorMessage) noexcept { Reject(errorMessage.c_str()); }
+
+ private:
+  void ResetWithFallbackError() noexcept {
+    WebKitScriptMessageReply* r = reply_;
+    reply_ = nullptr;
+    if (r != nullptr) {
+      webkit_script_message_reply_return_error_message(r, "Internal error");
+      webkit_script_message_reply_unref(r);
+    }
+  }
+
+  WebKitScriptMessageReply* reply_ = nullptr;
+};
+
+// 待决弹窗与异步回调可失效共享状态（仅在 GTK/WebKit 主线程访问）
+struct PendingDialogsState {
+  bool alive = true;
+  InAppWebView* owner = nullptr;
+
+  // 覆盖 navigation-action 与 response-policy 两类异步策略决策
+  std::map<int64_t, WebKitPolicyDecision*> policy_decisions;
+  int64_t next_policy_id = 0;
+
+  // WebKitScriptDialog 为 boxed 类型（非 GObject），须使用 webkit_script_dialog_ref/unref
+  std::map<int64_t, WebKitScriptDialog*> script_dialogs;
+  int64_t next_dialog_id = 0;
+
+  std::map<int64_t, WebKitPermissionRequest*> permission_requests;
+  int64_t next_permission_id = 0;
+
+  std::map<int64_t, WebKitAuthenticationRequest*> auth_requests;
+  int64_t next_auth_id = 0;
+
+  // 等待 Dart 侧 onShowFileChooser 回复的请求
+  std::map<int64_t, WebKitFileChooserRequest*> file_chooser_requests;
+  int64_t next_file_chooser_id = 0;
+
+  // 等待 Dart 侧 onLoadResourceWithCustomScheme 回复的请求
+  std::map<int64_t, WebKitURISchemeRequest*> custom_scheme_requests;
+  int64_t next_custom_scheme_id = 0;
+
+  // 等待 Dart 侧 onCallJsHandler 异步回复的 WebKitScriptMessageReply（RAII 自有托管）
+  std::map<int64_t, OwnedScriptMessageReply> script_message_replies;
+  int64_t next_script_message_reply_id = 0;
+
+  // 等待 Dart 侧 onReceivedServerTrustAuthRequest 回复的 TLS challenge（已 ref）
+  struct PendingTlsChallenge {
+    GTlsCertificate* certificate = nullptr;
+    WebKitWebView* web_view = nullptr;
+  };
+  std::map<int64_t, PendingTlsChallenge> tls_challenges;
+  int64_t next_tls_challenge_id = 0;
+
+  // 等待 Dart 侧 onDownloadStarting 回复的下载对象（已 ref）
+  std::map<int64_t, WebKitDownload*> pending_downloads;
+  int64_t next_download_id = 0;
+
+  // 等待 Dart 侧实际取走接管的新窗口 ID（对应 manager 中的 transport）
+  std::set<int64_t> pending_create_windows;
+};
+
+namespace {
+
+// 临时持有通过 GWeakRef 获取的 GtkWindow* 强引用，离开作用域自动 g_object_unref
+struct ScopedGtkWindowRef {
+  GtkWindow* window = nullptr;
+  explicit ScopedGtkWindowRef(GtkWindow* w) noexcept : window(w) {}
+  ~ScopedGtkWindowRef() {
+    if (window != nullptr) {
+      g_object_unref(window);
+    }
+  }
+  ScopedGtkWindowRef(const ScopedGtkWindowRef&) = delete;
+  ScopedGtkWindowRef& operator=(const ScopedGtkWindowRef&) = delete;
+  explicit operator bool() const noexcept { return window != nullptr; }
+  GtkWindow* get() const noexcept { return window; }
+};
+
+std::string NormalizeUriScheme(const char* raw_scheme) {
+  if (raw_scheme == nullptr) {
+    return "";
+  }
+  std::string out(raw_scheme);
+  for (char& ch : out) {
+    ch = static_cast<char>(std::tolower(static_cast<unsigned char>(ch)));
+  }
+  return out;
+}
+
+// 挂在共享 WebKitWebContext 上的自定义 scheme 视图路由表：
+// 1. 避免把裸 InAppWebView* 传给 webkit_web_context_register_uri_scheme 导致跨视图 UAF；
+// 2. 按视图记录其声明的 schemes 白名单，防止未声明该 scheme 的同 context 视图收到误派发。
+struct CustomSchemeContextRegistry {
+  struct ViewEntry {
+    std::weak_ptr<PendingDialogsState> state;
+    std::unordered_set<std::string> schemes;
+  };
+  std::map<WebKitWebView*, ViewEntry> views;
+  std::set<std::string> registered_schemes;
+};
+
+constexpr const char* kCustomSchemeRegistryDataKey = "fluxdo-custom-scheme-registry";
+
+CustomSchemeContextRegistry* GetCustomSchemeRegistry(WebKitWebContext* context) {
+  if (context == nullptr) {
+    return nullptr;
+  }
+  return static_cast<CustomSchemeContextRegistry*>(
+      g_object_get_data(G_OBJECT(context), kCustomSchemeRegistryDataKey));
+}
+
+CustomSchemeContextRegistry* GetOrCreateCustomSchemeRegistry(WebKitWebContext* context) {
+  if (context == nullptr) {
+    return nullptr;
+  }
+  auto* registry = GetCustomSchemeRegistry(context);
+  if (registry == nullptr) {
+    registry = new CustomSchemeContextRegistry();
+    g_object_set_data_full(
+        G_OBJECT(context),
+        kCustomSchemeRegistryDataKey,
+        registry,
+        +[](gpointer data) { delete static_cast<CustomSchemeContextRegistry*>(data); });
+  }
+  return registry;
+}
+
+void FinishScriptDialogDefault(WebKitScriptDialog* dialog) {
+  if (dialog == nullptr) {
+    return;
+  }
+  switch (webkit_script_dialog_get_dialog_type(dialog)) {
+    case WEBKIT_SCRIPT_DIALOG_CONFIRM:
+      webkit_script_dialog_confirm_set_confirmed(dialog, FALSE);
+      break;
+    case WEBKIT_SCRIPT_DIALOG_BEFORE_UNLOAD_CONFIRM:
+      webkit_script_dialog_confirm_set_confirmed(dialog, TRUE);
+      break;
+    case WEBKIT_SCRIPT_DIALOG_ALERT:
+    case WEBKIT_SCRIPT_DIALOG_PROMPT:
+    default:
+      break;
+  }
+  webkit_script_dialog_close(dialog);
+  webkit_script_dialog_unref(dialog);
+}
+
+WebKitPolicyDecision* TakePendingPolicyDecision(
+    const std::weak_ptr<PendingDialogsState>& weakState, int64_t decisionId) {
+  auto state = weakState.lock();
+  if (!state || !state->alive) {
+    return nullptr;
+  }
+  auto it = state->policy_decisions.find(decisionId);
+  if (it == state->policy_decisions.end()) {
+    return nullptr;
+  }
+  WebKitPolicyDecision* decision = it->second;
+  state->policy_decisions.erase(it);
+  return decision;
+}
+
+WebKitScriptDialog* TakePendingScriptDialog(
+    const std::weak_ptr<PendingDialogsState>& weakState, int64_t dialogId) {
+  auto state = weakState.lock();
+  if (!state || !state->alive) {
+    return nullptr;
+  }
+  auto it = state->script_dialogs.find(dialogId);
+  if (it == state->script_dialogs.end()) {
+    return nullptr;
+  }
+  WebKitScriptDialog* dialog = it->second;
+  state->script_dialogs.erase(it);
+  return dialog;
+}
+
+WebKitPermissionRequest* TakePendingPermissionRequest(
+    const std::weak_ptr<PendingDialogsState>& weakState, int64_t requestId) {
+  auto state = weakState.lock();
+  if (!state || !state->alive) {
+    return nullptr;
+  }
+  auto it = state->permission_requests.find(requestId);
+  if (it == state->permission_requests.end()) {
+    return nullptr;
+  }
+  WebKitPermissionRequest* request = it->second;
+  state->permission_requests.erase(it);
+  return request;
+}
+
+WebKitAuthenticationRequest* TakePendingAuthRequest(
+    const std::weak_ptr<PendingDialogsState>& weakState, int64_t requestId) {
+  auto state = weakState.lock();
+  if (!state || !state->alive) {
+    return nullptr;
+  }
+  auto it = state->auth_requests.find(requestId);
+  if (it == state->auth_requests.end()) {
+    return nullptr;
+  }
+  WebKitAuthenticationRequest* request = it->second;
+  state->auth_requests.erase(it);
+  return request;
+}
+
+WebKitFileChooserRequest* TakePendingFileChooserRequest(
+    const std::weak_ptr<PendingDialogsState>& weakState, int64_t requestId) {
+  auto state = weakState.lock();
+  if (!state || !state->alive) {
+    return nullptr;
+  }
+  auto it = state->file_chooser_requests.find(requestId);
+  if (it == state->file_chooser_requests.end()) {
+    return nullptr;
+  }
+  WebKitFileChooserRequest* request = it->second;
+  state->file_chooser_requests.erase(it);
+  return request;
+}
+
+WebKitURISchemeRequest* TakePendingCustomSchemeRequest(
+    const std::weak_ptr<PendingDialogsState>& weakState, int64_t requestId) {
+  auto state = weakState.lock();
+  if (!state || !state->alive) {
+    return nullptr;
+  }
+  auto it = state->custom_scheme_requests.find(requestId);
+  if (it == state->custom_scheme_requests.end()) {
+    return nullptr;
+  }
+  WebKitURISchemeRequest* request = it->second;
+  state->custom_scheme_requests.erase(it);
+  return request;
+}
+
+OwnedScriptMessageReply TakePendingScriptMessageReply(
+    const std::weak_ptr<PendingDialogsState>& weakState, int64_t replyId) {
+  auto state = weakState.lock();
+  if (!state || !state->alive) {
+    return OwnedScriptMessageReply();
+  }
+  auto it = state->script_message_replies.find(replyId);
+  if (it == state->script_message_replies.end()) {
+    return OwnedScriptMessageReply();
+  }
+  OwnedScriptMessageReply reply = std::move(it->second);
+  state->script_message_replies.erase(it);
+  return reply;
+}
+
+// 待决外部 JS 回复的全链路 RAII 守卫：
+// 覆盖插表后安装 std::function、构造发往 Dart 参数、以及异步回包转换抛异常的全部路径；
+// 若析构时仍未结算（!settled），自动摘表并用固定常量错误串兜底结算并唯一 unref，绝不令 JS Promise 永久挂起。
+struct PendingScriptMessageReplyGuard {
+  std::weak_ptr<PendingDialogsState> weak_state;
+  int64_t reply_id = 0;
+  bool settled = false;
+
+  PendingScriptMessageReplyGuard(std::weak_ptr<PendingDialogsState> state, int64_t id) noexcept
+      : weak_state(std::move(state)), reply_id(id) {}
+
+  ~PendingScriptMessageReplyGuard() {
+    if (!settled) {
+      OwnedScriptMessageReply pending = TakePendingScriptMessageReply(weak_state, reply_id);
+      if (pending) {
+        pending.Reject("Internal error");
+      }
+    }
+  }
+
+  OwnedScriptMessageReply TakeForSettle() noexcept {
+    settled = true;
+    return TakePendingScriptMessageReply(weak_state, reply_id);
+  }
+};
+
+std::optional<PendingDialogsState::PendingTlsChallenge> TakePendingTlsChallenge(
+    const std::weak_ptr<PendingDialogsState>& weakState, int64_t challengeId) {
+  auto state = weakState.lock();
+  if (!state || !state->alive) {
+    return std::nullopt;
+  }
+  auto it = state->tls_challenges.find(challengeId);
+  if (it == state->tls_challenges.end()) {
+    return std::nullopt;
+  }
+  auto entry = it->second;
+  state->tls_challenges.erase(it);
+  return entry;
+}
+
+WebKitDownload* TakePendingDownload(
+    const std::weak_ptr<PendingDialogsState>& weakState, int64_t downloadId) {
+  auto state = weakState.lock();
+  if (!state || !state->alive) {
+    return nullptr;
+  }
+  auto it = state->pending_downloads.find(downloadId);
+  if (it == state->pending_downloads.end()) {
+    return nullptr;
+  }
+  WebKitDownload* download = it->second;
+  state->pending_downloads.erase(it);
+  return download;
+}
+
+// 借用同步版：用于 script-message-with-reply-received 信号内的同步处理，绝不调用 unref
+void ResolveBorrowedScriptMessageReply(WebKitScriptMessageReply* reply,
+                                       const std::string& jsonResult) {
+  if (reply == nullptr) {
+    debugLog("ResolveBorrowedScriptMessageReply: reply is NULL, cannot respond");
+    return;
+  }
+
+  JSCContext* context = jsc_context_new();
+  if (context == nullptr) {
+    webkit_script_message_reply_return_error_message(reply, "Failed to create JSC context");
+    return;
+  }
+
+  JSCValue* replyValue = nullptr;
+  if (jsonResult == "null" || jsonResult.empty()) {
+    replyValue = jsc_value_new_null(context);
+  } else if (jsonResult[0] == '"') {
+    replyValue = jsc_context_evaluate(context, jsonResult.c_str(), -1);
+  } else {
+    std::string parseScript = "(" + jsonResult + ")";
+    replyValue = jsc_context_evaluate(context, parseScript.c_str(), -1);
+  }
+
+  if (replyValue == nullptr) {
+    replyValue = jsc_value_new_string(context, jsonResult.c_str());
+  }
+
+  webkit_script_message_reply_return_value(reply, replyValue);
+
+  g_object_unref(replyValue);
+  g_object_unref(context);
+}
+
+// 借用同步版：仅写错误回复，绝不调用 unref
+[[maybe_unused]] void RejectBorrowedScriptMessageReply(WebKitScriptMessageReply* reply,
+                                                       const std::string& errorMessage) {
+  if (reply == nullptr) {
+    return;
+  }
+  webkit_script_message_reply_return_error_message(reply, errorMessage.c_str());
+}
+
+// 自有异步版：用于提前 webkit_script_message_reply_ref 后的异步路径，异常安全地结算并唯一 unref
+void ResolveOwnedScriptMessageReply(WebKitScriptMessageReply* reply,
+                                    const std::string& jsonResult) {
+  if (reply == nullptr) {
+    debugLog("ResolveOwnedScriptMessageReply: reply is NULL, cannot respond");
+    return;
+  }
+  OwnedScriptMessageReply owned(reply);
+  owned.Resolve(jsonResult);
+}
+
+// 自有异步版：用于提前 webkit_script_message_reply_ref 后的异步错误/析构路径，执行唯一一次 unref
+void RejectOwnedScriptMessageReply(WebKitScriptMessageReply* reply,
+                                   const std::string& errorMessage) {
+  if (reply == nullptr) {
+    return;
+  }
+  OwnedScriptMessageReply owned(reply);
+  owned.Reject(errorMessage);
+}
 
 std::optional<std::map<std::string, std::string>> ReadHttpHeaders(SoupMessageHeaders* headers) {
   if (headers == nullptr) return std::nullopt;
@@ -254,16 +700,25 @@ bool InAppWebView::PreflightDmaBufSupport() {
 
 InAppWebView::InAppWebView(FlPluginRegistrar* registrar, FlBinaryMessenger* messenger, int64_t id,
                            const InAppWebViewCreationParams& params)
-    : plugin_(params.plugin), registrar_(registrar), messenger_(messenger), gtk_window_(params.gtkWindow), fl_view_(params.flView), manager_(params.manager), id_(id), settings_(params.initialSettings),
-      initial_user_scripts_(params.initialUserScripts) {
+    : plugin_(params.plugin), registrar_(registrar), messenger_(messenger), fl_view_(params.flView), manager_(params.manager), id_(id), settings_(params.initialSettings),
+      initial_user_scripts_(params.initialUserScripts),
+      pending_state_(std::make_shared<PendingDialogsState>()) {
+  g_weak_ref_init(&gtk_window_ref_, params.gtkWindow);
+  pending_state_->owner = this;
   g_message(
       "InAppWebView[%ld]: ctor start (window=%p, fl_view=%p, sandbox=%s, libgl_sw=%s)",
-      id_, gtk_window_, fl_view_, SafeEnv("WEBKIT_DISABLE_SANDBOX_THIS_IS_DANGEROUS"),
+      id_, params.gtkWindow, fl_view_, SafeEnv("WEBKIT_DISABLE_SANDBOX_THIS_IS_DANGEROUS"),
       SafeEnv("LIBGL_ALWAYS_SOFTWARE"));
   js_bridge_secret_ = GenerateRandomSecret();
   
   if (params.windowId.has_value()) {
     window_id_ = params.windowId.value();
+    bridge_window_id_ = params.windowId.value();
+  } else {
+    // 为无显式 windowId 的视图分配全局唯一负整数桥接身份，避免与正数 windowId 冲突，
+    // 用于多视图共享 WebKitUserContentManager 时的精确来源路由。
+    static std::atomic<int64_t> next_implicit_bridge_window_id{-1};
+    bridge_window_id_ = next_implicit_bridge_window_id.fetch_sub(1, std::memory_order_relaxed);
   }
 
   if (params.contextMenu.has_value()) {
@@ -301,24 +756,30 @@ InAppWebView::InAppWebView(FlPluginRegistrar* registrar, FlBinaryMessenger* mess
     auto initialDataBaseUrl = params.initialDataBaseUrl;
     auto initialFile = params.initialFile;
 
+    std::weak_ptr<PendingDialogsState> weakState = pending_state_;
     content_blocker_handler_->setContentBlockers(
         settings_->contentBlockers,
-        [this, initialUrlRequest, initialData, initialDataMimeType, initialDataEncoding,
+        [weakState, initialUrlRequest, initialData, initialDataMimeType, initialDataEncoding,
          initialDataBaseUrl, initialFile](bool success) {
+          auto state = weakState.lock();
+          if (!state || !state->alive || state->owner == nullptr) {
+            return;
+          }
+          InAppWebView* self = state->owner;
           if (!success) {
             debugLog("InAppWebView: Content blockers failed to apply, loading content anyway");
           }
 
           // Now load initial content
           if (initialUrlRequest.has_value()) {
-            loadUrl(initialUrlRequest.value());
+            self->loadUrl(initialUrlRequest.value());
           } else if (initialData.has_value()) {
             std::string mimeType = initialDataMimeType.value_or("text/html");
             std::string encoding = initialDataEncoding.value_or("UTF-8");
             std::string baseUrl = initialDataBaseUrl.value_or("about:blank");
-            loadData(initialData.value(), mimeType, encoding, baseUrl);
+            self->loadData(initialData.value(), mimeType, encoding, baseUrl);
           } else if (initialFile.has_value()) {
-            loadFile(initialFile.value());
+            self->loadFile(initialFile.value());
           }
         });
   } else {
@@ -343,12 +804,20 @@ void InAppWebView::AttachChannel(FlBinaryMessenger* messenger, int64_t channel_i
     errorLog("InAppWebView: AttachChannel messenger is null");
     return;
   }
+  messenger_ = messenger;
 
   std::string channelName = std::string(METHOD_CHANNEL_NAME_PREFIX) + std::to_string(channel_id_);
-  channel_delegate_ = std::make_unique<WebViewChannelDelegate>(this, messenger, channelName);
+  auto newDelegate = std::make_unique<WebViewChannelDelegate>(this, messenger, channelName);
+  channel_delegate_ = std::move(newDelegate);
 
   if (findInteractionController_) {
-    findInteractionController_->attachChannel(messenger, std::to_string(channel_id_));
+    try {
+      findInteractionController_->attachChannel(messenger, std::to_string(channel_id_));
+    } catch (...) {
+      // 查找通道安装失败时撤销刚安装的主通道，避免残留半安装 handler
+      channel_delegate_.reset();
+      throw;
+    }
   }
 }
 
@@ -358,6 +827,7 @@ void InAppWebView::AttachChannel(FlBinaryMessenger* messenger, const std::string
     errorLog("InAppWebView: AttachChannel messenger is null");
     return;
   }
+  messenger_ = messenger;
 
   // Determine the channel name:
   // - If is_full_channel_name (InAppBrowser case), use it directly
@@ -370,17 +840,78 @@ void InAppWebView::AttachChannel(FlBinaryMessenger* messenger, const std::string
     // Just an ID, prepend the prefix (HeadlessInAppWebView case)
     channelName = std::string(METHOD_CHANNEL_NAME_PREFIX) + channel_id;
   }
-  channel_delegate_ = std::make_unique<WebViewChannelDelegate>(this, messenger, channelName);
+  auto newDelegate = std::make_unique<WebViewChannelDelegate>(this, messenger, channelName);
+  channel_delegate_ = std::move(newDelegate);
 
   if (findInteractionController_) {
-    findInteractionController_->attachChannel(messenger, channel_id);
+    try {
+      findInteractionController_->attachChannel(messenger, channel_id);
+    } catch (...) {
+      channel_delegate_.reset();
+      throw;
+    }
   }
 }
 
 InAppWebView::~InAppWebView() {
   debugLog("dealloc InAppWebView");
 
+  // 1. 析构开头即标记失效，停止接收新请求并拦截所有迟到的 Dart 异步回调
+  is_disposing_.store(true);
+  if (pending_state_) {
+    pending_state_->alive = false;
+    pending_state_->owner = nullptr;
+  }
+
+  {
+    std::lock_guard<std::mutex> lock(frame_callback_mutex_);
+    on_frame_available_ = nullptr;
+  }
+  on_cursor_changed_ = nullptr;
+  on_progress_changed_ = nullptr;
+  on_navigation_state_changed_ = nullptr;
+
+  // 2. 先断开所有以 this 为 user_data 的信号与帧回调，防止清理阶段重入
   CleanupMonitorChangeHandlers();
+
+#ifdef HAVE_WPE_PLATFORM
+  if (wpe_view_ != nullptr) {
+    g_signal_handlers_disconnect_by_data(wpe_view_, this);
+    buffer_rendered_handler_ = 0;
+  }
+#endif
+
+  if (webview_ != nullptr) {
+    if (frame_displayed_callback_id_ != 0) {
+      webkit_web_view_remove_frame_displayed_callback(webview_, frame_displayed_callback_id_);
+      frame_displayed_callback_id_ = 0;
+    }
+    g_signal_handlers_disconnect_by_data(webview_, this);
+
+    WebKitBackForwardList* bfList = webkit_web_view_get_back_forward_list(webview_);
+    if (bfList != nullptr) {
+      g_signal_handlers_disconnect_by_data(bfList, this);
+    }
+
+    WebKitNetworkSession* network_session = webkit_web_view_get_network_session(webview_);
+    if (network_session != nullptr) {
+      g_signal_handlers_disconnect_by_data(network_session, this);
+    }
+    download_started_handler_id_ = 0;
+
+    // 从共享 WebKitWebContext 的自定义 scheme 路由表反登记本视图，防止跨视图 UAF
+    WebKitWebContext* webContext = webkit_web_view_get_context(webview_);
+    if (auto* registry = GetCustomSchemeRegistry(webContext); registry != nullptr) {
+      registry->views.erase(webview_);
+    }
+  }
+
+  // 3. 在 webview_ 仍有效时，强制关闭全部本地弹窗并排空所有待决 WebKit 对象
+  ForceCloseColorPicker();
+  ForceCloseDatePicker();
+  ForceCloseFileChooser();
+  ForceCloseOptionMenu();
+  option_menu_popup_.reset();
 
   context_menu_popup_.reset();
 
@@ -403,13 +934,82 @@ InAppWebView::~InAppWebView() {
     last_hit_test_result_ = nullptr;
   }
 
-  // Disconnect download-started signal from NetworkSession before destroying webview
-  if (webview_ != nullptr && download_started_handler_id_ != 0) {
-    WebKitNetworkSession* network_session = webkit_web_view_get_network_session(webview_);
-    if (network_session != nullptr) {
-      g_signal_handler_disconnect(network_session, download_started_handler_id_);
+  // 排空所有待决请求：严格遵守“先从表摘除 -> 再调可能重入的 WebKit API -> 最后释放引用”
+  if (pending_state_) {
+    auto scriptDialogs = std::move(pending_state_->script_dialogs);
+    pending_state_->script_dialogs.clear();
+    for (auto& pair : scriptDialogs) {
+      FinishScriptDialogDefault(pair.second);
     }
-    download_started_handler_id_ = 0;
+
+    auto permRequests = std::move(pending_state_->permission_requests);
+    pending_state_->permission_requests.clear();
+    for (auto& pair : permRequests) {
+      webkit_permission_request_deny(pair.second);
+      g_object_unref(pair.second);
+    }
+
+    auto authRequests = std::move(pending_state_->auth_requests);
+    pending_state_->auth_requests.clear();
+    for (auto& pair : authRequests) {
+      webkit_authentication_request_cancel(pair.second);
+      g_object_unref(pair.second);
+    }
+
+    auto policyDecisions = std::move(pending_state_->policy_decisions);
+    pending_state_->policy_decisions.clear();
+    for (auto& pair : policyDecisions) {
+      webkit_policy_decision_ignore(pair.second);
+      g_object_unref(pair.second);
+    }
+
+    auto fileRequests = std::move(pending_state_->file_chooser_requests);
+    pending_state_->file_chooser_requests.clear();
+    for (auto& pair : fileRequests) {
+      webkit_file_chooser_request_cancel(pair.second);
+      g_object_unref(pair.second);
+    }
+
+    auto customSchemeRequests = std::move(pending_state_->custom_scheme_requests);
+    pending_state_->custom_scheme_requests.clear();
+    for (auto& pair : customSchemeRequests) {
+      g_autoptr(GError) error =
+          g_error_new(G_IO_ERROR, G_IO_ERROR_CANCELLED, "WebView disposed");
+      webkit_uri_scheme_request_finish_error(pair.second, error);
+      g_object_unref(pair.second);
+    }
+
+    auto scriptReplies = std::move(pending_state_->script_message_replies);
+    pending_state_->script_message_replies.clear();
+    for (auto& pair : scriptReplies) {
+      pair.second.Reject("WebView disposed");
+    }
+
+    auto tlsChallenges = std::move(pending_state_->tls_challenges);
+    pending_state_->tls_challenges.clear();
+    for (auto& pair : tlsChallenges) {
+      if (pair.second.certificate != nullptr) {
+        g_object_unref(pair.second.certificate);
+      }
+      if (pair.second.web_view != nullptr) {
+        g_object_unref(pair.second.web_view);
+      }
+    }
+
+    auto downloads = std::move(pending_state_->pending_downloads);
+    pending_state_->pending_downloads.clear();
+    for (auto& pair : downloads) {
+      webkit_download_cancel(pair.second);
+      g_object_unref(pair.second);
+    }
+
+    auto pendingWindows = std::move(pending_state_->pending_create_windows);
+    pending_state_->pending_create_windows.clear();
+    if (manager_ != nullptr) {
+      for (int64_t pendingWindowId : pendingWindows) {
+        manager_->RemoveWindowWebView(pendingWindowId);
+      }
+    }
   }
 
   for (auto& pair : web_message_channels_) {
@@ -435,79 +1035,43 @@ InAppWebView::~InAppWebView() {
   // The ContentBlockerHandler destructor calls removeAllFilters which needs a valid content manager
   content_blocker_handler_.reset();
 
-  for (auto& pair : pending_policy_decisions_) {
-    webkit_policy_decision_ignore(pair.second);
-    g_object_unref(pair.second);
-  }
-  pending_policy_decisions_.clear();
-
 #ifdef HAVE_WPE_PLATFORM
   // === WPEPlatform proper shutdown sequence ===
-  // Mark as disposing to prevent buffer callbacks from processing
-  is_disposing_.store(true);
-  
-  // 1. First disconnect signals to stop receiving callbacks
-  if (wpe_view_ != nullptr && buffer_rendered_handler_ != 0) {
-    g_signal_handler_disconnect(wpe_view_, buffer_rendered_handler_);
-    buffer_rendered_handler_ = 0;
-  }
-  // Note: scale_changed_handler_ is connected to gtk_window_, not wpe_view_
-  if (gtk_window_ != nullptr && scale_changed_handler_ != 0) {
-    g_signal_handler_disconnect(gtk_window_, scale_changed_handler_);
-    scale_changed_handler_ = 0;
-  }
-  
   if (wpe_view_ != nullptr) {
     wpe_view_focus_out(wpe_view_);
   }
-  
+
   if (wpe_view_ != nullptr) {
     wpe_view_unmap(wpe_view_);
   }
-  
-  // 4. Release any pending buffer back to WPE and clean up EGL image
+
+  // WPEViewHeadless 自行管理 committedBuffer 的归还，此处仅清空尺寸元数据，严禁手动调用 wpe_view_buffer_released
   {
     std::lock_guard<std::mutex> lock(wpe_buffer_mutex_);
-    
-    // Clean up EGL image first (while display is still valid)
-    if (current_egl_image_ != nullptr && egl_display_ != nullptr) {
-      static PFNEGLDESTROYIMAGEKHRPROC eglDestroyImageKHR = nullptr;
-      if (eglDestroyImageKHR == nullptr) {
-        eglDestroyImageKHR = (PFNEGLDESTROYIMAGEKHRPROC)eglGetProcAddress("eglDestroyImageKHR");
-      }
-      if (eglDestroyImageKHR != nullptr) {
-        eglDestroyImageKHR(static_cast<EGLDisplay>(egl_display_), 
-                           static_cast<EGLImageKHR>(current_egl_image_));
-      }
-      current_egl_image_ = nullptr;
-    }
-    
-    // Release pending buffer back to WPE
-    if (current_buffer_ != nullptr && wpe_view_ != nullptr) {
-      wpe_view_buffer_released(wpe_view_, current_buffer_);
-    }
-    current_buffer_ = nullptr;
     current_buffer_width_ = 0;
     current_buffer_height_ = 0;
   }
-  
+
   if (wpe_view_ != nullptr) {
     wpe_view_closed(wpe_view_);
   }
-  
+
   wpe_view_ = nullptr;
   wpe_toplevel_ = nullptr;
-  
+
   if (webview_ != nullptr) {
     g_object_unref(webview_);
     webview_ = nullptr;
   }
-  
+
+  // 在销毁 wpe_display_ / 失效 egl_display_ 前释放自有离屏回读 EGL context 与 surface
+  DestroyReadbackEglContext();
+
   if (wpe_display_ != nullptr) {
     g_object_unref(wpe_display_);
     wpe_display_ = nullptr;
   }
-  
+
   egl_display_ = nullptr;
 #elif defined(HAVE_WPE_BACKEND_LEGACY)
   {
@@ -524,6 +1088,21 @@ InAppWebView::~InAppWebView() {
     webview_ = nullptr;
   }
 #endif
+
+  g_weak_ref_clear(&gtk_window_ref_);
+}
+
+GtkWindow* InAppWebView::AcquireGtkWindowRef() const {
+  return static_cast<GtkWindow*>(g_weak_ref_get(&gtk_window_ref_));
+}
+
+GtkWindow* InAppWebView::getGtkWindow() const {
+  // 仅在 GTK 主线程调用：通过 GWeakRef 验证父窗口仍存活，避免返回悬空指针
+  GtkWindow* window = AcquireGtkWindowRef();
+  if (window != nullptr) {
+    g_object_unref(window);
+  }
+  return window;
 }
 
 void InAppWebView::InitWpeBackend() {
@@ -697,7 +1276,9 @@ void InAppWebView::InitWebView(const InAppWebViewCreationParams& params) {
   // Create WebKit settings
   WebKitSettings* settings = webkit_settings_new();
   
-  bool useIncognito = params.initialSettings && params.initialSettings->incognito;
+  // 基于父视图创建 related-view 时 WebKit 自动继承父视图 session，跳过单独创建无痕会话
+  bool useIncognito =
+      params.relatedWebView == nullptr && params.initialSettings && params.initialSettings->incognito;
   WebKitNetworkSession* networkSession = nullptr;
   
   if (useIncognito) {
@@ -707,7 +1288,10 @@ void InAppWebView::InitWebView(const InAppWebViewCreationParams& params) {
   
   WebKitWebContext* webContext = params.webContext;
   
-  // Check if we're creating a related webview (for multi-window support)
+  // Check if we're creating a related webview (for multi-window support).
+  // WPE WebKit 2.54.3 在 create 信号中会复用父页面的 PageConfiguration（含父 WebUserContentControllerProxy），
+  // 必须将父视图的 user-content-manager 传给子视图以与底层控制器保持一致，再由共享控制器引用计数、
+  // 原子过滤器 ID 以及主/子 frame 的 _windowId 路由（含跨域 iframe 握手）完成隔离。
   if (params.relatedWebView != nullptr) {
     webview_ = WEBKIT_WEB_VIEW(g_object_new(WEBKIT_TYPE_WEB_VIEW,
         "display", wpe_display_,
@@ -744,12 +1328,11 @@ void InAppWebView::InitWebView(const InAppWebViewCreationParams& params) {
   }
   
   g_object_unref(settings);
+  // webkit_network_session_new_ephemeral 返回独立 full ref，g_object_new 已增引用，此处立即释放调用方引用
+  g_clear_object(&networkSession);
   
   if (webview_ == nullptr) {
     errorLog("InAppWebView: Failed to create WebKitWebView with WPEPlatform");
-    if (networkSession != nullptr) {
-      g_object_unref(networkSession);
-    }
     return;
   }
   g_message("InAppWebView[%ld]: WebKitWebView created (%p)", id_, webview_);
@@ -781,9 +1364,9 @@ void InAppWebView::InitWebView(const InAppWebViewCreationParams& params) {
   
   // WPEDisplayHeadless doesn't track real display scale, so we need to get it from GTK
   // and manually notify WPE when it changes
-  if (gtk_window_ != nullptr) {
+  if (ScopedGtkWindowRef gtk_window(AcquireGtkWindowRef()); gtk_window) {
     // Get initial scale from GTK window (which tracks the actual display scale)
-    int gtk_scale = gtk_widget_get_scale_factor(GTK_WIDGET(gtk_window_));
+    int gtk_scale = gtk_widget_get_scale_factor(GTK_WIDGET(gtk_window.get()));
     if (gtk_scale > 0 && static_cast<double>(gtk_scale) != scale_factor_) {
       scale_factor_ = static_cast<double>(gtk_scale);
       // Notify WPE about the real display scale
@@ -793,8 +1376,9 @@ void InAppWebView::InitWebView(const InAppWebViewCreationParams& params) {
     }
     
     // Connect to GTK window's scale-factor changes (triggered for example by Ubuntu display settings)
-    scale_changed_handler_ = g_signal_connect(gtk_window_, "notify::scale-factor",
+    scale_changed_handler_ = g_signal_connect(gtk_window.get(), "notify::scale-factor",
         G_CALLBACK(+[](GObject* object, GParamSpec* pspec, gpointer user_data) {
+          (void)pspec;
           auto* self = static_cast<InAppWebView*>(user_data);
           auto* widget = GTK_WIDGET(object);
           int new_scale = gtk_widget_get_scale_factor(widget);
@@ -808,9 +1392,7 @@ void InAppWebView::InitWebView(const InAppWebViewCreationParams& params) {
             }
             
             // Notify Flutter that dimensions may have changed
-            if (self->on_frame_available_) {
-              self->on_frame_available_();
-            }
+            self->NotifyFrameAvailable();
           }
         }), this);
   } else {
@@ -847,7 +1429,8 @@ void InAppWebView::InitWebView(const InAppWebViewCreationParams& params) {
     return;
   }
 
-  // Check if we're creating a related webview (for multi-window support)
+  // Check if we're creating a related webview (for multi-window support).
+  // 与 WPEPlatform 分支一致，传入父视图的 user-content-manager 以与 WebKit create 信号复用父配置的行为对齐。
   if (params.relatedWebView != nullptr) {
     webview_ = WEBKIT_WEB_VIEW(g_object_new(WEBKIT_TYPE_WEB_VIEW,
         "backend", backend_,
@@ -900,13 +1483,13 @@ void InAppWebView::InitWebView(const InAppWebViewCreationParams& params) {
       webview_ = webkit_web_view_new(backend_);
     }
 
+    // webkit_network_session_new_ephemeral 返回独立 full ref，g_object_new 已增引用，此处立即释放调用方引用
+    g_clear_object(&networkSession);
+
     if (webview_ == nullptr) {
       errorLog("InAppWebView: Failed to create WebKitWebView");
       if (settings != nullptr) {
         g_object_unref(settings);
-      }
-      if (networkSession != nullptr) {
-        g_object_unref(networkSession);
       }
       return;
     }
@@ -947,6 +1530,13 @@ void InAppWebView::RegisterEventHandlers() {
 
   // Set up the script message handler callback
   if (user_content_controller_) {
+    // 绑定本视图的唯一桥接路由标识（供共享 WebKitUserContentManager 无歧义分发）
+    user_content_controller_->setOwnerWindowId(bridge_window_id_);
+
+    // 同一共享 WebKitUserContentManager 下的父/子视图共用同一 JS 桥密钥，
+    // 保证父视图先关闭后，已认领子视图的 bridge 验签仍然有效。
+    js_bridge_secret_ = user_content_controller_->getOrSetSharedBridgeSecret(js_bridge_secret_);
+
     // Set up handler callback for the callHandler message handler
     // The registration is done via messageHandlerNames in plugin scripts (javascript_bridge_js.h)
     // This uses the with_reply API for proper Promise resolution in iframes
@@ -1008,7 +1598,7 @@ void InAppWebView::RegisterEventHandlers() {
   g_signal_connect(webview_, "notify::microphone-capture-state",
                    G_CALLBACK(OnNotifyMicrophoneCaptureState), this);
 
-  webkit_web_view_add_frame_displayed_callback(
+  frame_displayed_callback_id_ = webkit_web_view_add_frame_displayed_callback(
       webview_,
       [](WebKitWebView*, gpointer data) {
         auto* self = static_cast<InAppWebView*>(data);
@@ -1025,6 +1615,18 @@ void InAppWebView::PrepareAndAddUserScripts() {
   bool javaScriptBridgeEnabled = java_script_bridge_enabled_;
   if (settings_) {
     javaScriptBridgeEnabled = settings_->javaScriptBridgeEnabled;
+  }
+
+  // 若外部显式共享的 WebKitUserContentManager 已安装共享插件脚本，仅参与 "callHandler" 引用计数递增并添加本实例用户脚本；
+  // 独立 manager（含已隔离的 related-view 子窗口）则完整安装自身 JS 桥与插件脚本。
+  if (user_content_controller_->hasSharedPluginScriptsInstalled()) {
+    if (javaScriptBridgeEnabled) {
+      user_content_controller_->registerScriptMessageHandlerWithReply("callHandler");
+    }
+    for (const auto& userScript : initial_user_scripts_) {
+      user_content_controller_->addUserScript(userScript);
+    }
+    return;
   }
 
   if (!javaScriptBridgeEnabled) {
@@ -1121,6 +1723,8 @@ void InAppWebView::PrepareAndAddUserScripts() {
       pluginScriptsOriginAllowList, pluginScriptsForMainFrameOnly);
   user_content_controller_->addPluginScript(std::move(printInterceptionScript));
 
+  user_content_controller_->markSharedPluginScriptsInstalled();
+
   // TODO: Add additional plugin scripts as needed:
   // - FindTextHighlightJS
   // - etc.
@@ -1164,9 +1768,9 @@ void InAppWebView::SetupMonitorChangeHandlers() {
 
   // Connect to configure-event on the toplevel window to detect window moves/resizes
   // This helps us detect when the window moves between monitors
-  if (gtk_window_ != nullptr) {
+  if (ScopedGtkWindowRef gtk_window(AcquireGtkWindowRef()); gtk_window) {
     configure_event_handler_id_ = g_signal_connect(
-        gtk_window_, "configure-event",
+        gtk_window.get(), "configure-event",
         G_CALLBACK(+[](GtkWidget*, GdkEventConfigure*, gpointer user_data) -> gboolean {
           auto* self = static_cast<InAppWebView*>(user_data);
           self->UpdateMonitorRefreshRate();
@@ -1177,29 +1781,33 @@ void InAppWebView::SetupMonitorChangeHandlers() {
 }
 
 void InAppWebView::CleanupMonitorChangeHandlers() {
-  // Disconnect monitors-changed signal
-  if (monitors_changed_handler_id_ != 0) {
-    GdkDisplay* display = gdk_display_get_default();
-    if (display != nullptr) {
-      g_signal_handler_disconnect(display, monitors_changed_handler_id_);
-    }
-    monitors_changed_handler_id_ = 0;
+  // 一次性断开全局 GdkDisplay 上以 this 为 user_data 的全部信号（覆盖 monitor-added 与 monitor-removed）
+  GdkDisplay* display = gdk_display_get_default();
+  if (display != nullptr) {
+    g_signal_handlers_disconnect_by_data(display, this);
   }
+  monitors_changed_handler_id_ = 0;
 
-  // Disconnect configure-event signal
-  if (configure_event_handler_id_ != 0 && gtk_window_ != nullptr) {
-    g_signal_handler_disconnect(gtk_window_, configure_event_handler_id_);
-    configure_event_handler_id_ = 0;
+  // 通过 GWeakRef 确认父 GTK 窗口仍存活后才断开信号（覆盖 configure-event 与 scale-factor），
+  // 避免父窗口先销毁后向悬空 GtkWindow* 调用 g_signal_handlers_disconnect_by_data。
+  if (ScopedGtkWindowRef gtk_window(AcquireGtkWindowRef()); gtk_window) {
+    g_signal_handlers_disconnect_by_data(gtk_window.get(), this);
   }
+  configure_event_handler_id_ = 0;
+#ifdef HAVE_WPE_PLATFORM
+  scale_changed_handler_ = 0;
+#endif
 }
 
 void InAppWebView::UpdateMonitorRefreshRate() {
 #ifdef HAVE_WPE_BACKEND_LEGACY
-  if (gtk_window_ == nullptr || wpe_backend_ == nullptr) {
+  ScopedGtkWindowRef gtk_window(AcquireGtkWindowRef());
+  if (!gtk_window || wpe_backend_ == nullptr) {
     return;
   }
 
-  int refresh_rate_mhz = flutter_inappwebview_linux_plugin_get_monitor_refresh_rate_for_window(gtk_window_);
+  int refresh_rate_mhz =
+      flutter_inappwebview_linux_plugin_get_monitor_refresh_rate_for_window(gtk_window.get());
   if (refresh_rate_mhz > 0) {
     uint32_t new_rate = static_cast<uint32_t>(refresh_rate_mhz);
     // Only update if the rate has actually changed
@@ -1213,12 +1821,26 @@ void InAppWebView::UpdateMonitorRefreshRate() {
 
 // === WPE Backend Callbacks ===
 
+void InAppWebView::NotifyFrameAvailable() {
+  if (is_disposing_.load()) {
+    return;
+  }
+  std::function<void()> callback;
+  {
+    std::lock_guard<std::mutex> lock(frame_callback_mutex_);
+    callback = on_frame_available_;
+  }
+  if (callback) {
+    callback();
+  }
+}
+
 void InAppWebView::OnFrameDisplayed(void* data) {
   auto* self = static_cast<InAppWebView*>(data);
-
-  if (self->on_frame_available_) {
-    self->on_frame_available_();
+  if (self == nullptr) {
+    return;
   }
+  self->NotifyFrameAvailable();
 }
 
 #ifdef HAVE_WPE_BACKEND_LEGACY
@@ -1227,42 +1849,64 @@ void InAppWebView::OnExportDmaBuf(::wpe_fdo_egl_exported_image* image) {
     return;
   }
 
+  if (is_disposing_.load()) {
+    if (exportable_ != nullptr) {
+      ::wpe_view_backend_exportable_fdo_egl_dispatch_release_exported_image(exportable_, image);
+      wpe_view_backend_exportable_fdo_dispatch_frame_complete(exportable_);
+    }
+    return;
+  }
+
   uint32_t img_width = wpe_fdo_egl_exported_image_get_width(image);
   uint32_t img_height = wpe_fdo_egl_exported_image_get_height(image);
 
   // Get the EGL image from the exported image
   EGLImageKHR egl_image = wpe_fdo_egl_exported_image_get_egl_image(image);
+  if (egl_image == EGL_NO_IMAGE_KHR) {
+    // 导出无效 EGLImage 时，清空旧句柄并通知纹理摘除失效借用指针，随后归还旧帧与当前帧
+    ::wpe_fdo_egl_exported_image* previous_image = nullptr;
+    {
+      std::lock_guard<std::mutex> lock(exported_image_mutex_);
+      previous_image = exported_image_;
+      exported_image_ = nullptr;
+    }
+    NotifyFrameAvailable();
+    if (exportable_ != nullptr) {
+      if (previous_image != nullptr && previous_image != image) {
+        ::wpe_view_backend_exportable_fdo_egl_dispatch_release_exported_image(exportable_,
+                                                                              previous_image);
+      }
+      ::wpe_view_backend_exportable_fdo_egl_dispatch_release_exported_image(exportable_, image);
+      wpe_view_backend_exportable_fdo_dispatch_frame_complete(exportable_);
+    }
+    return;
+  }
 
   // Only do pixel readback if:
   // 1. skip_pixel_readback_ is false (not using zero-copy mode)
   // 2. egl_display_ is available
   // 3. We have a valid EGL image
-  if (!skip_pixel_readback_ && egl_image != EGL_NO_IMAGE_KHR && egl_display_ != nullptr) {
+  if (!skip_pixel_readback_ && egl_display_ != nullptr) {
     ReadPixelsFromEglImage(egl_image, img_width, img_height);
   }
 
-  // Protect exported_image_ access - this method is called from WPE's thread
-  // while GetCurrentEglImage may be called from Flutter's rendering thread
+  // 先切到新帧，再通知纹理更新，最后再通过 FDO 归还上一帧导出的 image
+  ::wpe_fdo_egl_exported_image* previous_image = nullptr;
   {
     std::lock_guard<std::mutex> lock(exported_image_mutex_);
-    
-    // Release previous exported image
-    if (exported_image_ != nullptr && exportable_ != nullptr) {
-      ::wpe_view_backend_exportable_fdo_egl_dispatch_release_exported_image(exportable_,
-                                                                            exported_image_);
-    }
-
+    previous_image = exported_image_;
     exported_image_ = image;
   }
 
-  // Call on_frame_available BEFORE dispatch_frame_complete
-  // This ensures the EGL image is captured before we signal WPE we're ready for more
-  if (on_frame_available_) {
-    on_frame_available_();
+  // Call on_frame_available BEFORE releasing previous image and dispatch_frame_complete
+  NotifyFrameAvailable();
+
+  if (previous_image != nullptr && previous_image != image && exportable_ != nullptr) {
+    ::wpe_view_backend_exportable_fdo_egl_dispatch_release_exported_image(exportable_,
+                                                                          previous_image);
   }
 
   // Dispatch frame complete to allow WebKit to render next frame
-  // Note: This is moved AFTER on_frame_available to ensure the EGL image is used first
   if (exportable_ != nullptr) {
     wpe_view_backend_exportable_fdo_dispatch_frame_complete(exportable_);
   }
@@ -1275,21 +1919,21 @@ void InAppWebView::OnWpePlatformBufferRendered(WPEBuffer* buffer) {
     return;
   }
 
-  static std::atomic<uint64_t> rendered_buffer_log_count{0};
-  const uint64_t render_index = rendered_buffer_log_count.fetch_add(1, std::memory_order_relaxed);
-  
-  // Don't process buffers during destruction
+  // WPEViewHeadless 会在发出下一帧 buffer-rendered 前自行归还旧 committedBuffer，
+  // 因此析构期间直接退出即可，绝不可额外调用 wpe_view_buffer_released。
   if (is_disposing_.load()) {
-    // Still need to release the buffer back to WPE
-    if (wpe_view_ != nullptr) {
-      wpe_view_buffer_released(wpe_view_, buffer);
-    }
     return;
   }
-  
+
+  static std::atomic<uint64_t> rendered_buffer_log_count{0};
+  const uint64_t render_index = rendered_buffer_log_count.fetch_add(1, std::memory_order_relaxed);
+
   // Get buffer dimensions
   uint32_t buf_width = static_cast<uint32_t>(wpe_buffer_get_width(buffer));
   uint32_t buf_height = static_cast<uint32_t>(wpe_buffer_get_height(buffer));
+  if (buf_width == 0 || buf_height == 0) {
+    return;
+  }
 
   if (render_index < 5) {
     g_message(
@@ -1297,261 +1941,543 @@ void InAppWebView::OnWpePlatformBufferRendered(WPEBuffer* buffer) {
         " (buffer=%p, %ux%u, egl_display=%p)",
         id_, render_index + 1, buffer, buf_width, buf_height, egl_display_);
   }
-  
-  
-  WPEBuffer* previous_buffer = nullptr;
+
+  // 在当前 buffer-rendered 回调有效期内将像素同步拷贝到自有 pixel_buffers_：
+  // 上游 WPEViewHeadless 自行管理 committedBuffer 归还，不能跨帧裸存 WPEBuffer* 或借用 EGLImage。
   bool buffer_handled = false;
-  bool keep_buffer_until_next_frame = false;
-  
-  // Track EGL import failures to avoid repeated attempts
-  // Static because if EGL fails once, it will likely keep failing (e.g., no GPU)
-  static bool egl_import_failed_permanently = false;
-  
-  {
-    std::lock_guard<std::mutex> lock(wpe_buffer_mutex_);
-    
-    // Store reference to previous buffer - we'll release it AFTER importing the new one
-    // This ensures the EGL image's backing memory stays valid until we have a new frame
-    previous_buffer = current_buffer_;
-    
-    // Destroy previous EGL image if we created one
-    if (current_egl_image_ != nullptr && egl_display_ != nullptr) {
-      static PFNEGLDESTROYIMAGEKHRPROC eglDestroyImageKHR = nullptr;
-      if (eglDestroyImageKHR == nullptr) {
-        eglDestroyImageKHR = (PFNEGLDESTROYIMAGEKHRPROC)eglGetProcAddress("eglDestroyImageKHR");
-      }
-      if (eglDestroyImageKHR != nullptr) {
-        eglDestroyImageKHR(static_cast<EGLDisplay>(egl_display_), 
-                           static_cast<EGLImageKHR>(current_egl_image_));
-      }
-      current_egl_image_ = nullptr;
-    }
-    
-    // Check buffer type to determine best rendering path
-    bool is_dma_buf = WPE_IS_BUFFER_DMA_BUF(buffer);
-    bool is_shm = WPE_IS_BUFFER_SHM(buffer);
-    
-    // === Priority 1: Try EGL image import (zero-copy, best performance) ===
-    // Only attempt EGL for DMA-BUF buffers (SHM buffers cannot be imported via EGL)
-    // Skip if previous EGL attempts failed
-    if (egl_display_ != nullptr && 
-        is_dma_buf && !egl_import_failed_permanently) {
-      GError* error = nullptr;
-      void* egl_image = wpe_buffer_import_to_egl_image(buffer, &error);
-      
-      if (egl_image != nullptr) {
-        current_egl_image_ = egl_image;
-        current_buffer_width_ = buf_width;
-        current_buffer_height_ = buf_height;
-        buffer_handled = true;
-        keep_buffer_until_next_frame = true;
-        if (render_index < 5) {
-          g_message("InAppWebView[%ld]: buffer #%" G_GUINT64_FORMAT
-                    " imported as EGL image (%p)",
-                    id_, render_index + 1, egl_image);
-        }
-      } else {
-        // Mark EGL as permanently failed so we don't keep trying
-        // This is common in VMs or software-only environments
-        egl_import_failed_permanently = true;
-        if (error != nullptr) {
-          g_warning("InAppWebView[%ld]: buffer #%" G_GUINT64_FORMAT
-                    " EGL import failed: %s",
-                    id_, render_index + 1, error->message);
-          g_clear_error(&error);
-        }
-      }
-    }
-    
-    // === Priority 2: Direct SHM buffer access (no GBM required) ===
-    // WPEBufferSHM provides direct pixel access without requiring GBM device
-    if (!buffer_handled && is_shm) {
-      WPEBufferSHM* shm_buffer = WPE_BUFFER_SHM(buffer);
-      GBytes* data = wpe_buffer_shm_get_data(shm_buffer);
-      
-      if (data != nullptr) {
-        guint stride = wpe_buffer_shm_get_stride(shm_buffer);
-        WPEPixelFormat format = wpe_buffer_shm_get_format(shm_buffer);
-        
-        gsize size;
-        const uint8_t* pixels = static_cast<const uint8_t*>(g_bytes_get_data(data, &size));
-        
-        if (pixels != nullptr && size > 0) {
-          // Store in pixel buffer for software rendering
-          size_t write_idx = write_buffer_index_.load(std::memory_order_relaxed);
-          auto& pixel_buffer = pixel_buffers_[write_idx];
-          
-          if (pixel_buffer.data.size() != size) {
-            pixel_buffer.data.resize(size);
-          }
-          memcpy(pixel_buffer.data.data(), pixels, size);
-          
-          // WPE SHM buffers use ARGB8888 format (BGRA in memory on little-endian)
-          // Flutter expects RGBA8888, so we need to convert
-          // ConvertARGB32ToRGBA handles the BGRA -> RGBA conversion
-          if (format == WPE_PIXEL_FORMAT_ARGB8888) {
-            ConvertARGB32ToRGBA(pixel_buffer.data.data(),    // source (in-place)
-                                pixel_buffer.data.data(),    // destination (in-place)
-                                buf_width, buf_height,
-                                stride);
-          }
-          
-          pixel_buffer.width = buf_width;
-          pixel_buffer.height = buf_height;
-          
-          // Swap buffers
-          {
-            std::lock_guard<std::mutex> swap_lock(buffer_swap_mutex_);
-            read_buffer_index_.store(write_idx, std::memory_order_release);
-            write_buffer_index_.store((write_idx + 1) % kNumBuffers, std::memory_order_relaxed);
-          }
-          
-          current_buffer_width_ = buf_width;
-          current_buffer_height_ = buf_height;
-          buffer_handled = true;
-          if (render_index < 5) {
-            g_message("InAppWebView[%ld]: buffer #%" G_GUINT64_FORMAT
-                      " handled via SHM import", id_, render_index + 1);
-          }
-        }
-        // Note: Don't unref data - it's borrowed from the buffer
-      }
-    }
-    
-    // === Priority 3: Generic pixel import (works for DMA-BUF with GBM device) ===
-    // This is a fallback for DMA-BUF when EGL failed but GBM device is available
-    if (!buffer_handled) {
-      GError* error = nullptr;
-      GBytes* pixels = wpe_buffer_import_to_pixels(buffer, &error);
-      if (pixels != nullptr) {
-        gsize size;
-        const uint8_t* data = static_cast<const uint8_t*>(g_bytes_get_data(pixels, &size));
-        
-        // Store in pixel buffer for software rendering
+  const bool is_dma_buf = WPE_IS_BUFFER_DMA_BUF(buffer);
+  const bool is_shm = WPE_IS_BUFFER_SHM(buffer);
+
+  if (static_cast<size_t>(buf_width) >
+      (std::numeric_limits<size_t>::max() / 4) / static_cast<size_t>(buf_height)) {
+    return;
+  }
+  const size_t tight_row_bytes = static_cast<size_t>(buf_width) * 4;
+  const size_t tight_size = tight_row_bytes * static_cast<size_t>(buf_height);
+
+  // === Priority 1: 直接读取 WPEBufferSHM（无需 GBM 或 GL 上下文）===
+  if (is_shm) {
+    WPEBufferSHM* shm_buffer = WPE_BUFFER_SHM(buffer);
+    // wpe_buffer_shm_get_data 返回借用 GBytes*，严禁 g_bytes_unref
+    GBytes* data = wpe_buffer_shm_get_data(shm_buffer);
+
+    if (data != nullptr) {
+      guint stride = wpe_buffer_shm_get_stride(shm_buffer);
+      WPEPixelFormat format = wpe_buffer_shm_get_format(shm_buffer);
+
+      gsize size = 0;
+      const uint8_t* pixels = static_cast<const uint8_t*>(g_bytes_get_data(data, &size));
+      const size_t min_required =
+          stride >= tight_row_bytes
+              ? (static_cast<size_t>(buf_height - 1) * static_cast<size_t>(stride) +
+                 tight_row_bytes)
+              : 0;
+
+      if (pixels != nullptr && min_required > 0 && size >= min_required) {
         size_t write_idx = write_buffer_index_.load(std::memory_order_relaxed);
         auto& pixel_buffer = pixel_buffers_[write_idx];
-        
-        if (pixel_buffer.data.size() != size) {
-          pixel_buffer.data.resize(size);
+
+        if (pixel_buffer.data.size() != tight_size) {
+          pixel_buffer.data.resize(tight_size);
         }
-        memcpy(pixel_buffer.data.data(), data, size);
-        
-        // GBM pixel import also returns ARGB8888, convert to RGBA
-        uint32_t stride = buf_width * 4;
-        ConvertARGB32ToRGBA(pixel_buffer.data.data(),
-                            pixel_buffer.data.data(),
-                            buf_width, buf_height,
-                            stride);
-        
+
+        if (format == WPE_PIXEL_FORMAT_ARGB8888) {
+          // ConvertARGB32ToRGBA 直接按 src_stride 转换到紧凑 RGBA 目标缓冲
+          ConvertARGB32ToRGBA(pixels, pixel_buffer.data.data(), static_cast<int>(buf_width),
+                              static_cast<int>(buf_height), static_cast<int>(stride));
+        } else if (stride == tight_row_bytes) {
+          memcpy(pixel_buffer.data.data(), pixels, tight_size);
+        } else {
+          for (uint32_t y = 0; y < buf_height; ++y) {
+            memcpy(pixel_buffer.data.data() + static_cast<size_t>(y) * tight_row_bytes,
+                   pixels + static_cast<size_t>(y) * static_cast<size_t>(stride), tight_row_bytes);
+          }
+        }
+
         pixel_buffer.width = buf_width;
         pixel_buffer.height = buf_height;
-        
-        // Swap buffers
+
         {
           std::lock_guard<std::mutex> swap_lock(buffer_swap_mutex_);
           read_buffer_index_.store(write_idx, std::memory_order_release);
           write_buffer_index_.store((write_idx + 1) % kNumBuffers, std::memory_order_relaxed);
         }
-        
-        g_bytes_unref(pixels);
-        current_buffer_width_ = buf_width;
-        current_buffer_height_ = buf_height;
+
         buffer_handled = true;
         if (render_index < 5) {
-          g_message("InAppWebView[%ld]: buffer #%" G_GUINT64_FORMAT
-                    " handled via generic pixel import", id_, render_index + 1);
-        }
-      } else {
-        if (error != nullptr) {
-          g_warning("InAppWebView[%ld]: buffer #%" G_GUINT64_FORMAT
-                    " generic pixel import failed: %s",
-                    id_, render_index + 1, error->message);
-          g_clear_error(&error);
+          g_message("InAppWebView[%ld]: buffer #%" G_GUINT64_FORMAT " handled via SHM import", id_,
+                    render_index + 1);
         }
       }
     }
-    
-    if (!buffer_handled) {
-      debugLog("ERROR: No rendering method succeeded!");
-    }
+  }
 
-    if (keep_buffer_until_next_frame) {
-      // Only the EGL-image path needs to retain the buffer until the next frame.
-      // For SHM/generic pixel imports we have already copied the pixels out.
-      current_buffer_ = buffer;
+  // === Priority 2: 通用像素导入（适用于带 GBM 的 DMA-BUF 等缓冲区）===
+  if (!buffer_handled) {
+    GError* error = nullptr;
+    // 注意：wpe_buffer_import_to_pixels 返回 WPEBuffer 借用的 GBytes*（transfer none），
+    // 严禁调用 g_bytes_unref，其有效期绑定于当前 WPEBuffer
+    GBytes* pixels = wpe_buffer_import_to_pixels(buffer, &error);
+    if (pixels != nullptr) {
+      gsize size = 0;
+      const uint8_t* data = static_cast<const uint8_t*>(g_bytes_get_data(pixels, &size));
+
+      if (data != nullptr && size >= tight_size) {
+        size_t write_idx = write_buffer_index_.load(std::memory_order_relaxed);
+        auto& pixel_buffer = pixel_buffers_[write_idx];
+
+        if (pixel_buffer.data.size() != tight_size) {
+          pixel_buffer.data.resize(tight_size);
+        }
+
+        // GBM 像素导入格式为 ARGB8888，直接转换为紧凑 RGBA
+        ConvertARGB32ToRGBA(data, pixel_buffer.data.data(), static_cast<int>(buf_width),
+                            static_cast<int>(buf_height), static_cast<int>(tight_row_bytes));
+
+        pixel_buffer.width = buf_width;
+        pixel_buffer.height = buf_height;
+
+        {
+          std::lock_guard<std::mutex> swap_lock(buffer_swap_mutex_);
+          read_buffer_index_.store(write_idx, std::memory_order_release);
+          write_buffer_index_.store((write_idx + 1) % kNumBuffers, std::memory_order_relaxed);
+        }
+
+        buffer_handled = true;
+        if (render_index < 5) {
+          g_message("InAppWebView[%ld]: buffer #%" G_GUINT64_FORMAT
+                    " handled via generic pixel import",
+                    id_, render_index + 1);
+        }
+      }
+    } else if (error != nullptr) {
+      if (render_index < 5) {
+        g_warning("InAppWebView[%ld]: buffer #%" G_GUINT64_FORMAT
+                  " generic pixel import failed: %s",
+                  id_, render_index + 1, error->message);
+      }
+      g_clear_error(&error);
+    }
+  }
+
+  // === Priority 3: DMA-BUF 同步 EGLImage 回读（仅在当前回调内消费，不跨帧保存句柄）===
+  if (!buffer_handled && is_dma_buf && egl_display_ != nullptr) {
+    GError* error = nullptr;
+    // 注意：wpe_buffer_import_to_egl_image 返回 transfer none 借用句柄，严禁调用 eglDestroyImageKHR
+    void* egl_image = wpe_buffer_import_to_egl_image(buffer, &error);
+    if (egl_image != nullptr) {
+      buffer_handled = ReadPixelsFromEglImage(egl_image, buf_width, buf_height);
+      if (buffer_handled && render_index < 5) {
+        g_message("InAppWebView[%ld]: buffer #%" G_GUINT64_FORMAT
+                  " handled via synchronous EGLImage readback (%p)",
+                  id_, render_index + 1, egl_image);
+      }
+    } else if (error != nullptr) {
+      if (render_index < 5) {
+        g_warning("InAppWebView[%ld]: buffer #%" G_GUINT64_FORMAT " EGL import failed: %s", id_,
+                  render_index + 1, error->message);
+      }
+      g_clear_error(&error);
+    }
+  }
+
+  if (buffer_handled) {
+    {
+      std::lock_guard<std::mutex> lock(wpe_buffer_mutex_);
+      current_buffer_width_ = buf_width;
+      current_buffer_height_ = buf_height;
+    }
+    if (render_index < 5) {
+      g_message("InAppWebView[%ld]: notifying Flutter about frame #%" G_GUINT64_FORMAT, id_,
+                render_index + 1);
+    }
+    NotifyFrameAvailable();
+    if (render_index < 5) {
+      g_message("InAppWebView[%ld]: Flutter notified for frame #%" G_GUINT64_FORMAT, id_,
+                render_index + 1);
+    }
+  } else {
+    debugLog("ERROR: No rendering method succeeded for WPEPlatform buffer!");
+  }
+}
+
+bool InAppWebView::EnsureReadbackEglContext() {
+  if (readback_egl_context_ != nullptr) {
+    return true;
+  }
+  if (readback_egl_init_attempted_) {
+    return false;
+  }
+  readback_egl_init_attempted_ = true;
+
+  EGLDisplay display = static_cast<EGLDisplay>(egl_display_);
+  if (display == EGL_NO_DISPLAY) {
+    return false;
+  }
+
+  const char* egl_exts = eglQueryString(display, EGL_EXTENSIONS);
+  const bool supports_surfaceless =
+      (egl_exts != nullptr && strstr(egl_exts, "EGL_KHR_surfaceless_context") != nullptr);
+#ifdef EGL_NO_CONFIG_KHR
+  const bool supports_no_config =
+      (egl_exts != nullptr && strstr(egl_exts, "EGL_KHR_no_config_context") != nullptr);
+#endif
+
+  const EGLenum prev_api = eglQueryAPI();
+  auto restore_api = [prev_api]() {
+    if (prev_api != EGL_NONE && eglQueryAPI() != prev_api) {
+      eglBindAPI(prev_api);
+    }
+  };
+
+  enum class ProbeResult { kOk, kBindFailed, kRestoreFailed };
+  bool restore_failed = false;
+
+  auto probe_make_current = [&](EGLSurface surf, EGLContext ctx) -> ProbeResult {
+    const EGLDisplay prev_display = eglGetCurrentDisplay();
+    const EGLSurface prev_draw = eglGetCurrentSurface(EGL_DRAW);
+    const EGLSurface prev_read = eglGetCurrentSurface(EGL_READ);
+    const EGLContext prev_ctx = eglGetCurrentContext();
+
+    const bool ok = (eglMakeCurrent(display, surf, surf, ctx) == EGL_TRUE);
+    bool restored = false;
+    if (prev_display != EGL_NO_DISPLAY && prev_ctx != EGL_NO_CONTEXT) {
+      restored = (eglMakeCurrent(prev_display, prev_draw, prev_read, prev_ctx) == EGL_TRUE);
     } else {
-      current_buffer_ = nullptr;
+      restored =
+          (eglMakeCurrent(display, EGL_NO_SURFACE, EGL_NO_SURFACE, EGL_NO_CONTEXT) == EGL_TRUE);
     }
+    if (!restored) {
+      return ProbeResult::kRestoreFailed;
+    }
+    return ok ? ProbeResult::kOk : ProbeResult::kBindFailed;
+  };
+
+  auto try_create_context = [&](EGLenum api, EGLint renderable_type,
+                                const EGLint* ctx_attribs) -> bool {
+    if (restore_failed || !eglBindAPI(api)) {
+      return false;
+    }
+
+    // 1. 优先尝试 EGL_KHR_surfaceless_context，并以首次试探 eglMakeCurrent 成功且原绑定恢复成功作为唯一缓存提交点；
+    // 若仅试探绑定失败，销毁候选上下文并降级 1x1 pbuffer；若恢复原绑定失败，立即销毁候选并终止本轮全部后续候选。
+    if (supports_surfaceless) {
+      EGLConfig config = nullptr;
+      bool have_config = false;
+#ifdef EGL_NO_CONFIG_KHR
+      if (supports_no_config) {
+        config = EGL_NO_CONFIG_KHR;
+        have_config = true;
+      }
+#endif
+      if (!have_config) {
+        const EGLint config_attribs[] = {
+            EGL_RENDERABLE_TYPE, renderable_type,
+            EGL_RED_SIZE, 8,
+            EGL_GREEN_SIZE, 8,
+            EGL_BLUE_SIZE, 8,
+            EGL_ALPHA_SIZE, 8,
+            EGL_NONE,
+        };
+        EGLint num_configs = 0;
+        if (eglChooseConfig(display, config_attribs, &config, 1, &num_configs) &&
+            num_configs > 0) {
+          have_config = true;
+        }
+      }
+
+      if (have_config) {
+        EGLContext ctx = eglCreateContext(display, config, EGL_NO_CONTEXT, ctx_attribs);
+        if (ctx != EGL_NO_CONTEXT) {
+          const ProbeResult probe = probe_make_current(EGL_NO_SURFACE, ctx);
+          if (probe == ProbeResult::kOk) {
+            readback_egl_context_ = ctx;
+            readback_egl_surface_ = nullptr;  // EGL_NO_SURFACE
+            return true;
+          }
+          eglDestroyContext(display, ctx);
+          if (probe == ProbeResult::kRestoreFailed) {
+            restore_failed = true;
+            return false;
+          }
+        }
+      }
+    }
+
+    // 2. 不支持 surfaceless 或仅试探绑定失败时降级为 1x1 pbuffer surface，同样须试探与恢复均成功才缓存
+    const EGLint pbuffer_config_attribs[] = {
+        EGL_SURFACE_TYPE, EGL_PBUFFER_BIT,
+        EGL_RENDERABLE_TYPE, renderable_type,
+        EGL_RED_SIZE, 8,
+        EGL_GREEN_SIZE, 8,
+        EGL_BLUE_SIZE, 8,
+        EGL_ALPHA_SIZE, 8,
+        EGL_NONE,
+    };
+    EGLConfig config = nullptr;
+    EGLint num_configs = 0;
+    if (!eglChooseConfig(display, pbuffer_config_attribs, &config, 1, &num_configs) ||
+        num_configs <= 0) {
+      return false;
+    }
+
+    const EGLint pbuffer_attribs[] = {
+        EGL_WIDTH, 1,
+        EGL_HEIGHT, 1,
+        EGL_NONE,
+    };
+    EGLSurface surf = eglCreatePbufferSurface(display, config, pbuffer_attribs);
+    if (surf == EGL_NO_SURFACE) {
+      return false;
+    }
+
+    EGLContext ctx = eglCreateContext(display, config, EGL_NO_CONTEXT, ctx_attribs);
+    if (ctx == EGL_NO_CONTEXT) {
+      eglDestroySurface(display, surf);
+      return false;
+    }
+
+    const ProbeResult pbuffer_probe = probe_make_current(surf, ctx);
+    if (pbuffer_probe != ProbeResult::kOk) {
+      eglDestroyContext(display, ctx);
+      eglDestroySurface(display, surf);
+      if (pbuffer_probe == ProbeResult::kRestoreFailed) {
+        restore_failed = true;
+      }
+      return false;
+    }
+
+    readback_egl_context_ = ctx;
+    readback_egl_surface_ = surf;
+    return true;
+  };
+
+  // 优先 OpenGL ES 2+（原生支持 GL_OES_EGL_image），仅在未发生恢复失败时再回退桌面 OpenGL
+  const EGLint gles2_attribs[] = {EGL_CONTEXT_CLIENT_VERSION, 2, EGL_NONE};
+  const EGLint gl_attribs[] = {EGL_NONE};
+  bool created = try_create_context(EGL_OPENGL_ES_API, EGL_OPENGL_ES2_BIT, gles2_attribs);
+  if (!created && !restore_failed) {
+    created = try_create_context(EGL_OPENGL_API, EGL_OPENGL_BIT, gl_attribs);
+  }
+  restore_api();
+  return created;
+}
+
+void InAppWebView::DestroyReadbackEglContext() {
+  EGLDisplay display = static_cast<EGLDisplay>(egl_display_);
+  EGLContext ctx = static_cast<EGLContext>(readback_egl_context_);
+  EGLSurface surf = readback_egl_surface_ != nullptr
+                        ? static_cast<EGLSurface>(readback_egl_surface_)
+                        : EGL_NO_SURFACE;
+
+  readback_egl_context_ = nullptr;
+  readback_egl_surface_ = nullptr;
+  readback_egl_init_attempted_ = false;
+
+  if (display == EGL_NO_DISPLAY) {
+    return;
   }
 
-  if (buffer_handled && !keep_buffer_until_next_frame && wpe_view_ != nullptr && WPE_IS_BUFFER(buffer)) {
-    if (render_index < 5) {
-      g_message("InAppWebView[%ld]: releasing current copied buffer for frame #%" G_GUINT64_FORMAT
-                " immediately (buffer=%p, view=%p)",
-                id_, render_index + 1, buffer, wpe_view_);
-    }
-    wpe_view_buffer_released(wpe_view_, buffer);
-    if (render_index < 5) {
-      g_message("InAppWebView[%ld]: released current copied buffer for frame #%" G_GUINT64_FORMAT,
-                id_, render_index + 1);
-    }
+  if ((ctx != EGL_NO_CONTEXT && eglGetCurrentContext() == ctx) ||
+      (surf != EGL_NO_SURFACE &&
+       (eglGetCurrentSurface(EGL_DRAW) == surf || eglGetCurrentSurface(EGL_READ) == surf))) {
+    eglMakeCurrent(display, EGL_NO_SURFACE, EGL_NO_SURFACE, EGL_NO_CONTEXT);
   }
 
-  // Release the PREVIOUS buffer now that we have a new one
-  // The previous EGL image has been destroyed and we have a new frame,
-  // so it's safe to let WPE reuse the old buffer's memory
-  if (previous_buffer != nullptr && wpe_view_ != nullptr && WPE_IS_BUFFER(previous_buffer)) {
-    if (render_index < 5) {
-      g_message("InAppWebView[%ld]: releasing previous buffer after frame #%" G_GUINT64_FORMAT
-                " (previous=%p, view=%p)",
-                id_, render_index + 1, previous_buffer, wpe_view_);
-    }
-    wpe_view_buffer_released(wpe_view_, previous_buffer);
-    if (render_index < 5) {
-      g_message("InAppWebView[%ld]: released previous buffer after frame #%" G_GUINT64_FORMAT,
-                id_, render_index + 1);
-    }
+  if (ctx != EGL_NO_CONTEXT) {
+    eglDestroyContext(display, ctx);
   }
-  
-  if (buffer_handled && on_frame_available_) {
-    if (render_index < 5) {
-      g_message("InAppWebView[%ld]: notifying Flutter about frame #%" G_GUINT64_FORMAT,
-                id_, render_index + 1);
-    }
-    on_frame_available_();
-    if (render_index < 5) {
-      g_message("InAppWebView[%ld]: Flutter notified for frame #%" G_GUINT64_FORMAT,
-                id_, render_index + 1);
-    }
+  if (surf != EGL_NO_SURFACE) {
+    eglDestroySurface(display, surf);
   }
 }
 #endif
 
-void InAppWebView::ReadPixelsFromEglImage(void* egl_image, uint32_t width, uint32_t height) {
-  // CRITICAL: Check for GL context before any GL operations
-  // WPE WebKit calls this from its own thread which may not have a GL context
-  if (!HasCurrentGLContext()) {
-    return;
-  }
-  
+bool InAppWebView::ReadPixelsFromEglImage(void* egl_image, uint32_t width, uint32_t height) {
   EGLDisplay display = static_cast<EGLDisplay>(egl_display_);
   EGLImageKHR image = static_cast<EGLImageKHR>(egl_image);
 
-  if (display == EGL_NO_DISPLAY || image == EGL_NO_IMAGE_KHR) {
-    return;
+  if (display == EGL_NO_DISPLAY || image == EGL_NO_IMAGE_KHR || width == 0 || height == 0) {
+    return false;
   }
 
-  // Create texture from EGL image if we haven't already
-  if (readback_texture_ == 0) {
-    glGenTextures(1, &readback_texture_);
+  if (static_cast<size_t>(width) >
+      (std::numeric_limits<size_t>::max() / 4) / static_cast<size_t>(height)) {
+    return false;
   }
 
-  // Create FBO if needed
-  if (fbo_ == 0) {
-    glGenFramebuffers(1, &fbo_);
+  // 外层 RAII 守卫：在 HAVE_WPE_PLATFORM 下当调用线程无 current GL context 时，
+  // 切入视图自有离屏 EGL context 完成回读，函数退出时（晚于内层 GL 守卫）严格恢复原 EGL 绑定。
+  struct ScopedReadbackEglContextGuard {
+    EGLDisplay prev_display = EGL_NO_DISPLAY;
+    EGLSurface prev_draw = EGL_NO_SURFACE;
+    EGLSurface prev_read = EGL_NO_SURFACE;
+    EGLContext prev_context = EGL_NO_CONTEXT;
+    EGLDisplay active_display = EGL_NO_DISPLAY;
+    bool switched = false;
+
+    bool EnsureCurrent(InAppWebView* self) {
+      if (HasCurrentGLContext()) {
+        return true;
+      }
+#ifdef HAVE_WPE_PLATFORM
+      if (self == nullptr || !self->EnsureReadbackEglContext()) {
+        return false;
+      }
+      EGLDisplay target_display = static_cast<EGLDisplay>(self->egl_display_);
+      EGLContext target_ctx = static_cast<EGLContext>(self->readback_egl_context_);
+      EGLSurface target_surf = self->readback_egl_surface_ != nullptr
+                                   ? static_cast<EGLSurface>(self->readback_egl_surface_)
+                                   : EGL_NO_SURFACE;
+      if (target_display == EGL_NO_DISPLAY || target_ctx == EGL_NO_CONTEXT) {
+        return false;
+      }
+      prev_display = eglGetCurrentDisplay();
+      prev_draw = eglGetCurrentSurface(EGL_DRAW);
+      prev_read = eglGetCurrentSurface(EGL_READ);
+      prev_context = eglGetCurrentContext();
+      if (!eglMakeCurrent(target_display, target_surf, target_surf, target_ctx)) {
+        return false;
+      }
+      active_display = target_display;
+      switched = true;
+      return true;
+#else
+      (void)self;
+      return false;
+#endif
+    }
+
+    ~ScopedReadbackEglContextGuard() {
+      if (!switched) {
+        return;
+      }
+      if (prev_display != EGL_NO_DISPLAY && prev_context != EGL_NO_CONTEXT) {
+        eglMakeCurrent(prev_display, prev_draw, prev_read, prev_context);
+      } else if (active_display != EGL_NO_DISPLAY) {
+        eglMakeCurrent(active_display, EGL_NO_SURFACE, EGL_NO_SURFACE, EGL_NO_CONTEXT);
+      }
+    }
+  };
+
+  ScopedReadbackEglContextGuard egl_guard;
+  if (!egl_guard.EnsureCurrent(this)) {
+    return false;
   }
 
-  glBindTexture(GL_TEXTURE_2D, readback_texture_);
+  // 内层 RAII 守卫：在已确认存在 current GL context 的同一次同步调用内保存与恢复全部受影响
+  // GL 状态（独立读写 FBO / 活动纹理单元 / 2D 纹理 / 像素打包对齐与行参数 / Pack PBO），
+  // 并无条件删除本次临时纹理与 FBO，覆盖扩展缺失、FBO 不完整、回读报错与正常完成全部退出路径。
+  struct ScopedReadbackGlGuard {
+    bool has_separate_fbo = false;
+    bool has_pack_row_params = false;
+    bool has_pack_pbo = false;
+
+    GLint prev_fbo = 0;
+    GLint prev_draw_fbo = 0;
+    GLint prev_read_fbo = 0;
+    GLint prev_active_texture = GL_TEXTURE0;
+    GLint prev_texture_2d = 0;
+    GLint prev_pack_alignment = 4;
+    GLint prev_pack_row_length = 0;
+    GLint prev_pack_skip_pixels = 0;
+    GLint prev_pack_skip_rows = 0;
+    GLint prev_pack_pbo = 0;
+
+    GLuint fbo = 0;
+    GLuint texture = 0;
+
+    ScopedReadbackGlGuard() {
+      const bool is_desktop_gl = epoxy_is_desktop_gl();
+      const int gl_version = epoxy_gl_version();
+      // 补充 GLES 2 独立读写 FBO 扩展判定（NV / ANGLE framebuffer_blit 及 APPLE_framebuffer_multisample）
+      has_separate_fbo =
+          is_desktop_gl
+              ? (gl_version >= 30 || epoxy_has_gl_extension("GL_ARB_framebuffer_object") ||
+                 epoxy_has_gl_extension("GL_EXT_framebuffer_blit"))
+              : (gl_version >= 30 || epoxy_has_gl_extension("GL_NV_framebuffer_blit") ||
+                 epoxy_has_gl_extension("GL_ANGLE_framebuffer_blit") ||
+                 epoxy_has_gl_extension("GL_APPLE_framebuffer_multisample"));
+      // 补充 GLES 2 扩展判定：GL_NV_pack_subimage 支持 pack 行参数
+      has_pack_row_params =
+          is_desktop_gl || gl_version >= 30 || epoxy_has_gl_extension("GL_NV_pack_subimage");
+      // 补充 GLES 2 扩展判定：GL_NV_pixel_buffer_object / GL_ARB_pixel_buffer_object
+      has_pack_pbo =
+          is_desktop_gl
+              ? (gl_version >= 21 || epoxy_has_gl_extension("GL_ARB_pixel_buffer_object") ||
+                 epoxy_has_gl_extension("GL_EXT_pixel_buffer_object"))
+              : (gl_version >= 30 || epoxy_has_gl_extension("GL_NV_pixel_buffer_object") ||
+                 epoxy_has_gl_extension("GL_ARB_pixel_buffer_object"));
+
+      if (has_separate_fbo) {
+        glGetIntegerv(GL_DRAW_FRAMEBUFFER_BINDING, &prev_draw_fbo);
+        glGetIntegerv(GL_READ_FRAMEBUFFER_BINDING, &prev_read_fbo);
+      } else {
+        glGetIntegerv(GL_FRAMEBUFFER_BINDING, &prev_fbo);
+      }
+      glGetIntegerv(GL_ACTIVE_TEXTURE, &prev_active_texture);
+      glGetIntegerv(GL_TEXTURE_BINDING_2D, &prev_texture_2d);
+
+      glGetIntegerv(GL_PACK_ALIGNMENT, &prev_pack_alignment);
+      glPixelStorei(GL_PACK_ALIGNMENT, 1);
+
+      if (has_pack_row_params) {
+        glGetIntegerv(GL_PACK_ROW_LENGTH, &prev_pack_row_length);
+        glGetIntegerv(GL_PACK_SKIP_PIXELS, &prev_pack_skip_pixels);
+        glGetIntegerv(GL_PACK_SKIP_ROWS, &prev_pack_skip_rows);
+        glPixelStorei(GL_PACK_ROW_LENGTH, 0);
+        glPixelStorei(GL_PACK_SKIP_PIXELS, 0);
+        glPixelStorei(GL_PACK_SKIP_ROWS, 0);
+      }
+
+      if (has_pack_pbo) {
+        glGetIntegerv(GL_PIXEL_PACK_BUFFER_BINDING, &prev_pack_pbo);
+        if (prev_pack_pbo != 0) {
+          glBindBuffer(GL_PIXEL_PACK_BUFFER, 0);
+        }
+      }
+    }
+
+    ScopedReadbackGlGuard(const ScopedReadbackGlGuard&) = delete;
+    ScopedReadbackGlGuard& operator=(const ScopedReadbackGlGuard&) = delete;
+
+    ~ScopedReadbackGlGuard() {
+      if (has_separate_fbo) {
+        glBindFramebuffer(GL_DRAW_FRAMEBUFFER, static_cast<GLuint>(prev_draw_fbo));
+        glBindFramebuffer(GL_READ_FRAMEBUFFER, static_cast<GLuint>(prev_read_fbo));
+      } else {
+        glBindFramebuffer(GL_FRAMEBUFFER, static_cast<GLuint>(prev_fbo));
+      }
+      glActiveTexture(static_cast<GLenum>(prev_active_texture));
+      glBindTexture(GL_TEXTURE_2D, static_cast<GLuint>(prev_texture_2d));
+
+      glPixelStorei(GL_PACK_ALIGNMENT, prev_pack_alignment);
+      if (has_pack_row_params) {
+        glPixelStorei(GL_PACK_ROW_LENGTH, prev_pack_row_length);
+        glPixelStorei(GL_PACK_SKIP_PIXELS, prev_pack_skip_pixels);
+        glPixelStorei(GL_PACK_SKIP_ROWS, prev_pack_skip_rows);
+      }
+      if (has_pack_pbo) {
+        glBindBuffer(GL_PIXEL_PACK_BUFFER, static_cast<GLuint>(prev_pack_pbo));
+      }
+
+      if (fbo != 0) {
+        glDeleteFramebuffers(1, &fbo);
+      }
+      if (texture != 0) {
+        glDeleteTextures(1, &texture);
+      }
+    }
+  };
+
+  ScopedReadbackGlGuard guard;
+  glGenTextures(1, &guard.texture);
+  glGenFramebuffers(1, &guard.fbo);
+  if (guard.texture == 0 || guard.fbo == 0) {
+    return false;
+  }
+
+  glBindTexture(GL_TEXTURE_2D, guard.texture);
 
   // Use the OES_EGL_image extension to create texture from EGL image
   static PFNGLEGLIMAGETARGETTEXTURE2DOESPROC glEGLImageTargetTexture2DOES = nullptr;
@@ -1560,24 +2486,20 @@ void InAppWebView::ReadPixelsFromEglImage(void* egl_image, uint32_t width, uint3
         (PFNGLEGLIMAGETARGETTEXTURE2DOESPROC)eglGetProcAddress("glEGLImageTargetTexture2DOES");
   }
 
-  if (glEGLImageTargetTexture2DOES != nullptr) {
-    glEGLImageTargetTexture2DOES(GL_TEXTURE_2D, image);
-  } else {
-    glBindTexture(GL_TEXTURE_2D, 0);
-    return;
+  if (glEGLImageTargetTexture2DOES == nullptr) {
+    return false;
   }
+  glEGLImageTargetTexture2DOES(GL_TEXTURE_2D, image);
 
-  glBindFramebuffer(GL_FRAMEBUFFER, fbo_);
-  glFramebufferTexture2D(GL_FRAMEBUFFER, GL_COLOR_ATTACHMENT0, GL_TEXTURE_2D, readback_texture_, 0);
+  glBindFramebuffer(GL_FRAMEBUFFER, guard.fbo);
+  glFramebufferTexture2D(GL_FRAMEBUFFER, GL_COLOR_ATTACHMENT0, GL_TEXTURE_2D, guard.texture, 0);
 
   GLenum status = glCheckFramebufferStatus(GL_FRAMEBUFFER);
   if (status != GL_FRAMEBUFFER_COMPLETE) {
-    glBindFramebuffer(GL_FRAMEBUFFER, 0);
-    glBindTexture(GL_TEXTURE_2D, 0);
-    return;
+    return false;
   }
 
-  size_t buffer_size = width * height * 4;  // RGBA
+  size_t buffer_size = static_cast<size_t>(width) * static_cast<size_t>(height) * 4;  // RGBA
 
   // Use triple buffering
   size_t write_idx = write_buffer_index_.load(std::memory_order_relaxed);
@@ -1590,16 +2512,20 @@ void InAppWebView::ReadPixelsFromEglImage(void* egl_image, uint32_t width, uint3
   buffer.width = width;
   buffer.height = height;
 
+  // 回读前清空可能残留的待决 GL 错误，调用后严格校验 glGetError() == GL_NO_ERROR 才提交新帧
+  while (glGetError() != GL_NO_ERROR) {
+  }
   glReadPixels(0, 0, width, height, GL_RGBA, GL_UNSIGNED_BYTE, buffer.data.data());
+  if (glGetError() != GL_NO_ERROR) {
+    return false;
+  }
 
   {
     std::lock_guard<std::mutex> lock(buffer_swap_mutex_);
     read_buffer_index_.store(write_idx, std::memory_order_release);
     write_buffer_index_.store((write_idx + 1) % kNumBuffers, std::memory_order_relaxed);
   }
-
-  glBindFramebuffer(GL_FRAMEBUFFER, 0);
-  glBindTexture(GL_TEXTURE_2D, 0);
+  return true;
 }
 
 // === Navigation Methods ===
@@ -3713,8 +4639,9 @@ bool InAppWebView::CopyPixelBufferTo(uint8_t* dst, size_t dst_size, uint32_t* ou
 
 bool InAppWebView::HasDmaBufExport() const {
 #ifdef HAVE_WPE_PLATFORM
-  std::lock_guard<std::mutex> lock(wpe_buffer_mutex_);
-  return current_egl_image_ != nullptr;
+  // WPEPlatform headless 模式下上游 WPEViewHeadless 会在下一帧前自动归还旧 committedBuffer，
+  // 不再跨帧暴露借用 EGLImage，统一经自有 pixel_buffers_ 安全上传。
+  return false;
 #elif defined(HAVE_WPE_BACKEND_LEGACY)
   std::lock_guard<std::mutex> lock(exported_image_mutex_);
   return exported_image_ != nullptr;
@@ -3751,24 +4678,12 @@ bool InAppWebView::GetDmaBufFd(int* fd, uint32_t* stride, uint32_t* width, uint3
 
 void* InAppWebView::GetCurrentEglImage(uint32_t* out_width, uint32_t* out_height) const {
 #ifdef HAVE_WPE_PLATFORM
-  // WPEPlatform: Return the EGL image from our buffer-rendered callback
-  std::lock_guard<std::mutex> lock(wpe_buffer_mutex_);
-  
-  if (current_egl_image_ == nullptr) {
-    if (out_width)
-      *out_width = 0;
-    if (out_height)
-      *out_height = 0;
-    return nullptr;
-  }
-  
+  // WPEPlatform headless 模式下不再跨帧暴露借用 EGLImage，避免光栅线程消费到已被 WPE 归还的句柄
   if (out_width)
-    *out_width = current_buffer_width_;
+    *out_width = 0;
   if (out_height)
-    *out_height = current_buffer_height_;
-  
-  return current_egl_image_;
-  
+    *out_height = 0;
+  return nullptr;
 #elif defined(HAVE_WPE_BACKEND_LEGACY)
   // Protect exported_image_ access - OnExportDmaBuf may be called from WPE's thread
   std::lock_guard<std::mutex> lock(exported_image_mutex_);
@@ -3803,34 +4718,48 @@ void* InAppWebView::GetCurrentEglImage(uint32_t* out_width, uint32_t* out_height
 }
 
 void InAppWebView::SetOnFrameAvailable(std::function<void()> callback) {
-  on_frame_available_ = std::move(callback);
-  
+  bool hasCallback = static_cast<bool>(callback);
+#ifdef HAVE_WPE_PLATFORM
+  struct DeferredResizeData {
+    std::weak_ptr<PendingDialogsState> weakState;
+    int width;
+    int height;
+  };
+  // 先完成堆分配再保存回调，确保分配抛异常时不会在 on_frame_available_ 留下半安装悬空回调
+  std::unique_ptr<DeferredResizeData> resizeData;
+  if (hasCallback && wpe_toplevel_ != nullptr && pending_state_) {
+    resizeData = std::make_unique<DeferredResizeData>(
+        DeferredResizeData{pending_state_, width_, height_});
+  }
+#else
+  (void)hasCallback;
+#endif
+
+  {
+    std::lock_guard<std::mutex> lock(frame_callback_mutex_);
+    on_frame_available_ = std::move(callback);
+  }
+
 #ifdef HAVE_WPE_PLATFORM
   // Force WPE to render a new frame by triggering a resize.
-  // This is needed because:
-  // 1. The first frame may have been rendered before this callback was set
-  // 2. We release buffers immediately in OnWpePlatformBufferRendered, so
-  //    old EGL images may be invalid
-  // 3. A resize notification causes WPE to re-render with the current content
-  //
-  // We use g_idle_add to defer this slightly, ensuring the texture registration
-  // is complete before we trigger the new frame.
-  if (on_frame_available_ && wpe_toplevel_ != nullptr) {
-    WPEToplevel* toplevel = wpe_toplevel_;
-    int w = width_;
-    int h = height_;
-    g_idle_add_full(G_PRIORITY_HIGH, [](gpointer user_data) -> gboolean {
-      auto* data = static_cast<std::tuple<WPEToplevel*, int, int>*>(user_data);
-      WPEToplevel* tl = std::get<0>(*data);
-      int width = std::get<1>(*data);
-      int height = std::get<2>(*data);
-      // Trigger a resize to force WPE to render a new frame
-      if (tl != nullptr) {
-        wpe_toplevel_resize(tl, width, height);
-      }
-      delete data;
-      return G_SOURCE_REMOVE;
-    }, new std::tuple<WPEToplevel*, int, int>(toplevel, w, h), nullptr);
+  // 使用 weak_ptr 守护生命周期并通过 GDestroyNotify 释放 DeferredResizeData，防悬空访问与泄漏
+  if (resizeData) {
+    g_idle_add_full(
+        G_PRIORITY_HIGH,
+        [](gpointer user_data) -> gboolean {
+          auto* data = static_cast<DeferredResizeData*>(user_data);
+          auto state = data->weakState.lock();
+          if (state && state->alive && state->owner != nullptr &&
+              state->owner->wpe_toplevel_ != nullptr) {
+            wpe_toplevel_resize(state->owner->wpe_toplevel_, data->width,
+                                data->height);
+          }
+          return G_SOURCE_REMOVE;
+        },
+        resizeData.release(),
+        +[](gpointer user_data) {
+          delete static_cast<DeferredResizeData*>(user_data);
+        });
   }
 #endif
 }
@@ -3848,12 +4777,18 @@ void InAppWebView::SetOnNavigationStateChanged(std::function<void()> callback) {
 }
 
 void InAppWebView::OnShouldOverrideUrlLoadingDecision(int64_t decision_id, bool allow) {
-  auto it = pending_policy_decisions_.find(decision_id);
-  if (it == pending_policy_decisions_.end()) {
+  if (!pending_state_) {
+    return;
+  }
+  auto it = pending_state_->policy_decisions.find(decision_id);
+  if (it == pending_state_->policy_decisions.end()) {
     return;
   }
 
+  // 先从待决表中摘除，再调用可能重入的 WebKit API，最后释放该份引用
   WebKitPolicyDecision* decision = it->second;
+  pending_state_->policy_decisions.erase(it);
+
   if (allow) {
     webkit_policy_decision_use(decision);
   } else {
@@ -3861,7 +4796,6 @@ void InAppWebView::OnShouldOverrideUrlLoadingDecision(int64_t decision_id, bool 
   }
 
   g_object_unref(decision);
-  pending_policy_decisions_.erase(it);
 }
 
 // === WebKit Signal Handlers ===
@@ -3871,8 +4805,14 @@ void InAppWebView::OnLoadChanged(WebKitWebView* web_view, WebKitLoadEvent load_e
   auto* self = static_cast<InAppWebView*>(user_data);
   
   // Check if WebView is still valid (WebProcess may have crashed)
-  if (!WEBKIT_IS_WEB_VIEW(web_view)) {
+  if (self == nullptr || !WEBKIT_IS_WEB_VIEW(web_view)) {
     return;
+  }
+
+  // 每次文档提交均恢复注入当前视图的 _windowId 桥接身份（含尚未认领/未绑定 channel 的子窗口），
+  // 确保多视图共享 WebKitUserContentManager 跨文档导航后仍可精确区分消息来源。
+  if (load_event == WEBKIT_LOAD_COMMITTED) {
+    self->initializeWindowIdJS();
   }
   
   if (self->channel_delegate_ == nullptr) {
@@ -3906,6 +4846,9 @@ void InAppWebView::OnLoadChanged(WebKitWebView* web_view, WebKitLoadEvent load_e
 gboolean InAppWebView::OnDecidePolicy(WebKitWebView* web_view, WebKitPolicyDecision* decision,
                                       WebKitPolicyDecisionType decision_type, gpointer user_data) {
   auto* self = static_cast<InAppWebView*>(user_data);
+  if (self == nullptr || !self->pending_state_ || !self->pending_state_->alive) {
+    return FALSE;
+  }
 
   // Handle response policy decisions (for onNavigationResponse and downloads)
   if (decision_type == WEBKIT_POLICY_DECISION_TYPE_RESPONSE) {
@@ -3923,53 +4866,84 @@ gboolean InAppWebView::OnDecidePolicy(WebKitWebView* web_view, WebKitPolicyDecis
     
     // If channel_delegate exists and settings permit, send onNavigationResponse event
     if (self->channel_delegate_ && self->settings_ && self->settings_->useOnNavigationResponse) {
-      // Keep decision alive for async callback
+      // 登记入待决策略表，避免析构泄漏及迟到回复悬空访问 self
+      int64_t decision_id = self->pending_state_->next_policy_id++;
       g_object_ref(decision);
+      self->pending_state_->policy_decisions[decision_id] = decision;
+      std::weak_ptr<PendingDialogsState> weakState = self->pending_state_;
       
       auto callback = std::make_unique<WebViewChannelDelegate::NavigationResponseCallback>();
       
-      callback->nonNullSuccess = [self, decision, is_mime_type_supported](int action) -> bool {
+      callback->nonNullSuccess = [weakState, decision_id, is_mime_type_supported](int action) -> bool {
+        auto state = weakState.lock();
+        if (!state || !state->alive || state->owner == nullptr) {
+          return false;
+        }
+        WebKitPolicyDecision* pendingDecision = TakePendingPolicyDecision(weakState, decision_id);
+        if (pendingDecision == nullptr) {
+          return false;
+        }
+        InAppWebView* owner = state->owner;
         // NavigationResponseAction: CANCEL=0, ALLOW=1, DOWNLOAD=2
         switch (action) {
           case 0:  // CANCEL
-            webkit_policy_decision_ignore(decision);
+            webkit_policy_decision_ignore(pendingDecision);
             break;
           case 2:  // DOWNLOAD
-            webkit_policy_decision_download(decision);
+            webkit_policy_decision_download(pendingDecision);
             break;
           case 1:  // ALLOW (default)
           default:
-            if (!is_mime_type_supported && self->settings_ && self->settings_->useOnDownloadStart) {
+            if (!is_mime_type_supported && owner->settings_ && owner->settings_->useOnDownloadStart) {
               // WebKit can't display this - convert to download
-              webkit_policy_decision_download(decision);
+              webkit_policy_decision_download(pendingDecision);
             } else {
-              webkit_policy_decision_use(decision);
+              webkit_policy_decision_use(pendingDecision);
             }
             break;
         }
-        g_object_unref(decision);
+        g_object_unref(pendingDecision);
         return false;  // Don't run defaultBehaviour
       };
       
-      callback->defaultBehaviour = [decision, is_mime_type_supported, self](const std::optional<int>& action) {
-        // Default: allow navigation (or download if MIME not supported and download enabled)
-        if (!is_mime_type_supported && self->settings_ && self->settings_->useOnDownloadStart) {
-          webkit_policy_decision_download(decision);
-        } else {
-          webkit_policy_decision_use(decision);
+      callback->defaultBehaviour = [weakState, decision_id, is_mime_type_supported](const std::optional<int>& action) {
+        (void)action;
+        auto state = weakState.lock();
+        if (!state || !state->alive || state->owner == nullptr) {
+          return;
         }
-        g_object_unref(decision);
+        WebKitPolicyDecision* pendingDecision = TakePendingPolicyDecision(weakState, decision_id);
+        if (pendingDecision == nullptr) {
+          return;
+        }
+        InAppWebView* owner = state->owner;
+        // Default: allow navigation (or download if MIME not supported and download enabled)
+        if (!is_mime_type_supported && owner->settings_ && owner->settings_->useOnDownloadStart) {
+          webkit_policy_decision_download(pendingDecision);
+        } else {
+          webkit_policy_decision_use(pendingDecision);
+        }
+        g_object_unref(pendingDecision);
       };
       
-      callback->error = [decision, is_mime_type_supported, self](const std::string& code, const std::string& message) {
+      callback->error = [weakState, decision_id, is_mime_type_supported](const std::string& code, const std::string& message) {
         debugLog("Error in onNavigationResponse: " + code + " - " + message);
-        // On error, allow navigation
-        if (!is_mime_type_supported && self->settings_ && self->settings_->useOnDownloadStart) {
-          webkit_policy_decision_download(decision);
-        } else {
-          webkit_policy_decision_use(decision);
+        auto state = weakState.lock();
+        if (!state || !state->alive || state->owner == nullptr) {
+          return;
         }
-        g_object_unref(decision);
+        WebKitPolicyDecision* pendingDecision = TakePendingPolicyDecision(weakState, decision_id);
+        if (pendingDecision == nullptr) {
+          return;
+        }
+        InAppWebView* owner = state->owner;
+        // On error, allow navigation
+        if (!is_mime_type_supported && owner->settings_ && owner->settings_->useOnDownloadStart) {
+          webkit_policy_decision_download(pendingDecision);
+        } else {
+          webkit_policy_decision_use(pendingDecision);
+        }
+        g_object_unref(pendingDecision);
       };
       
       self->channel_delegate_->onNavigationResponse(
@@ -4012,9 +4986,10 @@ gboolean InAppWebView::OnDecidePolicy(WebKitWebView* web_view, WebKitPolicyDecis
 
   if (self->settings_ && self->settings_->useShouldOverrideUrlLoading) {
     if (self->channel_delegate_) {
-      int64_t decision_id = self->next_decision_id_++;
+      int64_t decision_id = self->pending_state_->next_policy_id++;
       g_object_ref(decision);
-      self->pending_policy_decisions_[decision_id] = decision;
+      self->pending_state_->policy_decisions[decision_id] = decision;
+      std::weak_ptr<PendingDialogsState> weakState = self->pending_state_;
 
       // Best-effort main frame detection: frame name is usually null/empty for main frame.
       bool is_for_main_frame = true;
@@ -4058,18 +5033,25 @@ gboolean InAppWebView::OnDecidePolicy(WebKitWebView* web_view, WebKitPolicyDecis
       // Create callback to handle the response
       auto callback = std::make_unique<WebViewChannelDelegate::ShouldOverrideUrlLoadingCallback>();
       
-      // CRITICAL: Set error handler to prevent navigation from being blocked on channel errors
-      // Allow navigation on error to prevent page from being stuck
-      callback->error = [self, decision_id](const std::string& code, const std::string& message) {
+      // 回调仅持 weakState 与 decision_id，避免 WebView 销毁后迟到回复悬空访问 self
+      callback->error = [weakState, decision_id](const std::string& code, const std::string& message) {
         g_warning("shouldOverrideUrlLoading channel error: %s - %s", code.c_str(), message.c_str());
+        auto state = weakState.lock();
+        if (!state || !state->alive || state->owner == nullptr) {
+          return;
+        }
         // Allow navigation on error to prevent page from being stuck
-        self->OnShouldOverrideUrlLoadingDecision(decision_id, true);
+        state->owner->OnShouldOverrideUrlLoadingDecision(decision_id, true);
       };
       
       callback->defaultBehaviour =
-          [self, decision_id](const std::optional<NavigationActionPolicy> result) {
+          [weakState, decision_id](const std::optional<NavigationActionPolicy> result) {
+            auto state = weakState.lock();
+            if (!state || !state->alive || state->owner == nullptr) {
+              return;
+            }
             bool allow = result.has_value() && result.value() == NavigationActionPolicy::allow;
-            self->OnShouldOverrideUrlLoadingDecision(decision_id, allow);
+            state->owner->OnShouldOverrideUrlLoadingDecision(decision_id, allow);
           };
 
       // Notify Dart side with callback
@@ -4153,7 +5135,8 @@ gboolean InAppWebView::OnLoadFailedWithTlsErrors(WebKitWebView* web_view, gchar*
                                                  GTlsCertificateFlags errors, gpointer user_data) {
   auto* self = static_cast<InAppWebView*>(user_data);
 
-  if (!self->channel_delegate_) {
+  if (self == nullptr || !self->pending_state_ || !self->pending_state_->alive ||
+      !self->channel_delegate_) {
     return FALSE;
   }
 
@@ -4162,39 +5145,73 @@ gboolean InAppWebView::OnLoadFailedWithTlsErrors(WebKitWebView* web_view, gchar*
   auto challenge = ServerTrustChallenge::fromTlsError(failingUri, certificate, errors);
   const std::string host = challenge->protectionSpace->host;
 
-  // Keep a reference to the certificate and web view for later use
-  g_object_ref(certificate);
-  g_object_ref(web_view);
+  // 纳入 pending_state_->tls_challenges 统一管理，确保析构立即排空并防迟到回调二次释放
+  if (certificate != nullptr) {
+    g_object_ref(certificate);
+  }
+  if (web_view != nullptr) {
+    g_object_ref(web_view);
+  }
+  const int64_t challengeId = ++self->pending_state_->next_tls_challenge_id;
+  self->pending_state_->tls_challenges[challengeId] = {certificate, web_view};
+  std::weak_ptr<PendingDialogsState> weakState = self->pending_state_;
 
   auto callback = std::make_unique<WebViewChannelDelegate::ServerTrustAuthRequestCallback>();
-  callback->nonNullSuccess = [web_view, failingUri, host, certificate](
+  callback->nonNullSuccess = [weakState, challengeId, failingUri, host](
       const ServerTrustAuthResponse& response) -> bool {
-    if (response.action == ServerTrustAuthResponseAction::PROCEED) {
-      // Allow the certificate for this host
-      if (!host.empty()) {
-        // Get the network session from the web view
-        WebKitNetworkSession* network_session = webkit_web_view_get_network_session(web_view);
-        webkit_network_session_allow_tls_certificate_for_host(network_session, certificate, host.c_str());
-        // A first navigation that fails TLS has no committed page to reload.
-        // Retry its URI explicitly after allowing this certificate for the host.
-        webkit_web_view_load_uri(web_view, failingUri.c_str());
-      }
+    auto entry = TakePendingTlsChallenge(weakState, challengeId);
+    if (!entry.has_value()) {
+      return false;
     }
-    g_object_unref(certificate);
-    g_object_unref(web_view);
+    if (response.action == ServerTrustAuthResponseAction::PROCEED && !host.empty() &&
+        entry->web_view != nullptr && entry->certificate != nullptr) {
+      // Allow the certificate for this host
+      WebKitNetworkSession* network_session = webkit_web_view_get_network_session(entry->web_view);
+      if (network_session != nullptr) {
+        webkit_network_session_allow_tls_certificate_for_host(
+            network_session, entry->certificate, host.c_str());
+      }
+      // A first navigation that fails TLS has no committed page to reload.
+      // Retry its URI explicitly after allowing this certificate for the host.
+      webkit_web_view_load_uri(entry->web_view, failingUri.c_str());
+    }
+    if (entry->certificate != nullptr) {
+      g_object_unref(entry->certificate);
+    }
+    if (entry->web_view != nullptr) {
+      g_object_unref(entry->web_view);
+    }
     return false;
   };
 
-  callback->defaultBehaviour = [certificate, web_view](const std::optional<ServerTrustAuthResponse>& response) {
+  callback->defaultBehaviour = [weakState, challengeId](
+      const std::optional<ServerTrustAuthResponse>& response) {
+    (void)response;
     // Default: cancel the request (do nothing, WebKit will handle the error)
-    g_object_unref(certificate);
-    g_object_unref(web_view);
+    auto entry = TakePendingTlsChallenge(weakState, challengeId);
+    if (!entry.has_value()) {
+      return;
+    }
+    if (entry->certificate != nullptr) {
+      g_object_unref(entry->certificate);
+    }
+    if (entry->web_view != nullptr) {
+      g_object_unref(entry->web_view);
+    }
   };
 
-  callback->error = [certificate, web_view](const std::string& code, const std::string& message) {
+  callback->error = [weakState, challengeId](const std::string& code, const std::string& message) {
     debugLog("Error in onReceivedServerTrustAuthRequest: " + code + " - " + message);
-    g_object_unref(certificate);
-    g_object_unref(web_view);
+    auto entry = TakePendingTlsChallenge(weakState, challengeId);
+    if (!entry.has_value()) {
+      return;
+    }
+    if (entry->certificate != nullptr) {
+      g_object_unref(entry->certificate);
+    }
+    if (entry->web_view != nullptr) {
+      g_object_unref(entry->web_view);
+    }
   };
 
   self->channel_delegate_->onReceivedServerTrustAuthRequest(std::move(challenge), std::move(callback));
@@ -4233,29 +5250,10 @@ void InAppWebView::OnCloseRequest(WebKitWebView* web_view, gpointer user_data) {
 WebKitWebView* InAppWebView::OnCreateWebView(WebKitWebView* web_view,
                                              WebKitNavigationAction* navigation_action,
                                              gpointer user_data) {
+  (void)web_view;
   auto* self = static_cast<InAppWebView*>(user_data);
-
-  // Check if JavaScript can open windows automatically
-  if (!self->settings_ || !self->settings_->javaScriptCanOpenWindowsAutomatically) {
-    // Default to allowing navigation in current window
-    WebKitURIRequest* request = webkit_navigation_action_get_request(navigation_action);
-    if (request != nullptr) {
-      const gchar* uri = webkit_uri_request_get_uri(request);
-      if (uri != nullptr && self->webview_ != nullptr) {
-        webkit_web_view_load_uri(self->webview_, uri);
-      }
-    }
+  if (self == nullptr || !self->pending_state_ || !self->pending_state_->alive) {
     return nullptr;
-  }
-
-  // Get window ID from manager
-  int64_t windowId = 0;
-  if (self->manager_ != nullptr) {
-    windowId = self->manager_->GetNextWindowId();
-  } else {
-    // Fallback to static counter if no manager
-    static int64_t window_autoincrement_id = 0;
-    windowId = ++window_autoincrement_id;
   }
 
   // Get the URL from the navigation action
@@ -4268,25 +5266,37 @@ WebKitWebView* InAppWebView::OnCreateWebView(WebKitWebView* web_view,
     }
   }
 
+  // 未开启自动弹窗、或缺少 manager / channel_delegate 时直接回退到父视图加载，避免创建并泄漏孤儿窗口
+  if (!self->settings_ || !self->settings_->javaScriptCanOpenWindowsAutomatically ||
+      self->manager_ == nullptr || !self->channel_delegate_) {
+    if (url_to_load.has_value() && self->webview_ != nullptr) {
+      webkit_web_view_load_uri(self->webview_, url_to_load.value().c_str());
+    }
+    return nullptr;
+  }
+
+  // Get window ID from manager
+  int64_t windowId = self->manager_->GetNextWindowId();
+
   // Create a new InAppWebView that shares the web process with the parent
-  // This is the key difference from the old implementation - we actually create
-  // a real WebView that WebKit can use for the popup window
+  ScopedGtkWindowRef parent_gtk_window(self->AcquireGtkWindowRef());
   InAppWebViewCreationParams windowParams;
   windowParams.id = windowId;
-  windowParams.gtkWindow = self->gtk_window_;
+  windowParams.plugin = self->plugin_;
+  windowParams.gtkWindow = parent_gtk_window.get();
   windowParams.flView = self->fl_view_;  // Pass FlView for focus restoration
   windowParams.manager = self->manager_;
   windowParams.initialSettings = self->settings_;  // Share parent settings
   windowParams.windowId = windowId;
   windowParams.relatedWebView = self->webview_;  // Share web process with parent
-  
+
   // Create the new InAppWebView for the popup window
-  auto windowWebView = std::make_unique<InAppWebView>(
+  auto windowWebView = std::make_shared<InAppWebView>(
       self->registrar_, nullptr, windowId, windowParams);
-  
+
   // Get the WebKitWebView* to return to WebKit BEFORE moving the unique_ptr
   WebKitWebView* newWebKitWebView = windowWebView->webview();
-  
+
   if (newWebKitWebView == nullptr) {
     errorLog("InAppWebView::OnCreateWebView: Failed to create popup WebView");
     // Fall back to loading in parent
@@ -4296,50 +5306,90 @@ WebKitWebView* InAppWebView::OnCreateWebView(WebKitWebView* web_view,
     return nullptr;
   }
 
-  // Store the InAppWebView in the manager for later attachment by Dart
-  if (self->manager_ != nullptr) {
-    auto transport = std::make_unique<WebViewTransport>(std::move(windowWebView), url_to_load);
-    self->manager_->AddWindowWebView(windowId, std::move(transport));
-  }
+  // 父/子视图共享同一 WebKitUserContentManager：立即同步父视图与子视图当前文档的 _windowId 身份标记
+  self->initializeWindowIdJS();
+  windowWebView->initializeWindowIdJS();
+
+  std::weak_ptr<PendingDialogsState> weakState = self->pending_state_;
+  std::string captured_url = url_to_load.value_or("");
+  int64_t capturedWindowId = windowId;
+
+  // Store the InAppWebView in the manager for later attachment by Dart；
+  // 只有当 CreateInAppWebView 真正取走 transport 触发 on_claimed 时，才从父视图待清理集合移出。
+  auto onClaimed = [weakState, capturedWindowId]() {
+    auto state = weakState.lock();
+    if (state && state->alive) {
+      state->pending_create_windows.erase(capturedWindowId);
+    }
+  };
+  auto transport = std::make_unique<WebViewTransport>(
+      std::move(windowWebView), url_to_load, std::move(onClaimed));
+  self->manager_->AddWindowWebView(windowId, std::move(transport));
+  self->pending_state_->pending_create_windows.insert(windowId);
 
   auto createWindowAction =
       std::make_unique<CreateWindowAction>(navigation_action, windowId, nullptr);
 
   auto callback = std::make_unique<WebViewChannelDelegate::CreateWindowCallback>();
 
-  callback->nonNullSuccess = [](bool handledByClient) { return !handledByClient; };
-
-  // Capture for cleanup on default behaviour
-  auto* manager = self->manager_;
-  auto* parentWebview = self->webview_;
-  std::string captured_url = url_to_load.value_or("");
-  int64_t capturedWindowId = windowId;
-  
-  callback->defaultBehaviour = [manager, parentWebview, captured_url, capturedWindowId](std::optional<bool>) {
-    // If the Dart side doesn't handle the window, clean up and load in current view
-    if (manager != nullptr) {
-      manager->RemoveWindowWebView(capturedWindowId);
+  auto fallbackInParent = [weakState, captured_url, capturedWindowId]() {
+    auto state = weakState.lock();
+    if (!state || !state->alive || state->owner == nullptr) {
+      return;
     }
-    // Load the URL in the parent view instead
-    if (!captured_url.empty() && parentWebview != nullptr) {
-      webkit_web_view_load_uri(parentWebview, captured_url.c_str());
+    auto it = state->pending_create_windows.find(capturedWindowId);
+    if (it == state->pending_create_windows.end()) {
+      return;
+    }
+    state->pending_create_windows.erase(it);
+
+    InAppWebView* owner = state->owner;
+    if (owner->manager_ != nullptr) {
+      owner->manager_->RemoveWindowWebView(capturedWindowId);
+    }
+    if (!captured_url.empty() && owner->webview_ != nullptr) {
+      webkit_web_view_load_uri(owner->webview_, captured_url.c_str());
     }
   };
 
-  if (self->channel_delegate_) {
-    self->channel_delegate_->onCreateWindow(std::move(createWindowAction), std::move(callback));
-  } else {
-    callback->defaultBehaviour(std::nullopt);
+  callback->nonNullSuccess = [](bool handledByClient) {
+    if (handledByClient) {
+      // 暂留在 pending_create_windows 中，直到 Dart 通过 createInAppWebView(windowId)
+      // 真正取走 transport 触发 on_claimed 才移除，避免 Dart 返回 true 却未创建子视图时泄漏孤儿窗口
+      return false;
+    }
+    return true;  // 交给 defaultBehaviour 清理 transport 并回退在父视图加载
+  };
+
+  callback->defaultBehaviour = [fallbackInParent](std::optional<bool>) {
+    fallbackInParent();
+  };
+
+  callback->error = [fallbackInParent](const std::string& code, const std::string& message) {
+    debugLog("Error in onCreateWindow: " + code + " - " + message);
+    fallbackInParent();
+  };
+
+  // 先为 WebKit "create" 信号取得独立 full ref（windowWebView 析构会释放其自持的一份 ref），
+  // 防止 onCreateWindow 在通道未就绪时同步回退销毁 windowWebView 导致悬空访问
+  g_object_ref(newWebKitWebView);
+  self->channel_delegate_->onCreateWindow(std::move(createWindowAction), std::move(callback));
+
+  // 若 onCreateWindow 同步触发了回退并移除了 transport，则释放该份 ref 并返回 nullptr
+  if (self->manager_->GetWindowWebView(windowId) == nullptr) {
+    g_object_unref(newWebKitWebView);
+    return nullptr;
   }
 
-  // Return the new WebKitWebView* to WebKit
-  // This allows window.open() to return a real window object to JavaScript
   return newWebKitWebView;
 }
 
 gboolean InAppWebView::OnScriptDialog(WebKitWebView* web_view, WebKitScriptDialog* dialog,
                                       gpointer user_data) {
   auto* self = static_cast<InAppWebView*>(user_data);
+  if (self == nullptr || !self->pending_state_ || !self->pending_state_->alive) {
+    return FALSE;
+  }
 
   WebKitScriptDialogType dialogType = webkit_script_dialog_get_dialog_type(dialog);
   const gchar* message = webkit_script_dialog_get_message(dialog);
@@ -4356,28 +5406,37 @@ gboolean InAppWebView::OnScriptDialog(WebKitWebView* web_view, WebKitScriptDialo
 
   std::string messageStr = message ? std::string(message) : "";
 
-  // Keep a reference to the dialog for async handling
+  // WebKitScriptDialog 非 GObject，使用 webkit_script_dialog_ref 登记到待决表
   webkit_script_dialog_ref(dialog);
-  int64_t dialogId = self->next_dialog_id_++;
-  self->pending_script_dialogs_[dialogId] = dialog;
+  int64_t dialogId = self->pending_state_->next_dialog_id++;
+  self->pending_state_->script_dialogs[dialogId] = dialog;
+  std::weak_ptr<PendingDialogsState> weakState = self->pending_state_;
 
   switch (dialogType) {
     case WEBKIT_SCRIPT_DIALOG_ALERT: {
       auto request = std::make_unique<JsAlertRequest>(url, messageStr, true);
       auto callback = std::make_unique<WebViewChannelDelegate::JsAlertCallback>();
 
-      auto* pendingDialogs = &self->pending_script_dialogs_;
-      int64_t capturedId = dialogId;
-
-      callback->nonNullSuccess = [](JsAlertResponse response) { return !response.handledByClient; };
-
-      callback->defaultBehaviour = [pendingDialogs, capturedId](std::optional<JsAlertResponse>) {
-        auto it = pendingDialogs->find(capturedId);
-        if (it != pendingDialogs->end()) {
-          webkit_script_dialog_close(it->second);
-          webkit_script_dialog_unref(it->second);
-          pendingDialogs->erase(it);
+      // 修复 alert 在 handledByClient=true 时跳过唯一 close 分支的泄漏/卡死 bug
+      callback->nonNullSuccess = [weakState, dialogId](JsAlertResponse response) {
+        (void)response;
+        WebKitScriptDialog* pendingDialog = TakePendingScriptDialog(weakState, dialogId);
+        if (pendingDialog != nullptr) {
+          webkit_script_dialog_close(pendingDialog);
+          webkit_script_dialog_unref(pendingDialog);
         }
+        return false;
+      };
+
+      callback->defaultBehaviour = [weakState, dialogId](std::optional<JsAlertResponse>) {
+        WebKitScriptDialog* pendingDialog = TakePendingScriptDialog(weakState, dialogId);
+        FinishScriptDialogDefault(pendingDialog);
+      };
+
+      callback->error = [weakState, dialogId](const std::string& code, const std::string& message) {
+        debugLog("Error in onJsAlert: " + code + " - " + message);
+        WebKitScriptDialog* pendingDialog = TakePendingScriptDialog(weakState, dialogId);
+        FinishScriptDialogDefault(pendingDialog);
       };
 
       self->channel_delegate_->onJsAlert(std::move(request), std::move(callback));
@@ -4388,29 +5447,26 @@ gboolean InAppWebView::OnScriptDialog(WebKitWebView* web_view, WebKitScriptDialo
       auto request = std::make_unique<JsConfirmRequest>(url, messageStr, true);
       auto callback = std::make_unique<WebViewChannelDelegate::JsConfirmCallback>();
 
-      auto* pendingDialogs = &self->pending_script_dialogs_;
-      int64_t capturedId = dialogId;
-
-      callback->nonNullSuccess = [pendingDialogs, capturedId](JsConfirmResponse response) {
-        auto it = pendingDialogs->find(capturedId);
-        if (it != pendingDialogs->end()) {
+      callback->nonNullSuccess = [weakState, dialogId](JsConfirmResponse response) {
+        WebKitScriptDialog* pendingDialog = TakePendingScriptDialog(weakState, dialogId);
+        if (pendingDialog != nullptr) {
           webkit_script_dialog_confirm_set_confirmed(
-              it->second, response.action == JsConfirmResponseAction::CONFIRM);
-          webkit_script_dialog_close(it->second);
-          webkit_script_dialog_unref(it->second);
-          pendingDialogs->erase(it);
+              pendingDialog, response.action == JsConfirmResponseAction::CONFIRM);
+          webkit_script_dialog_close(pendingDialog);
+          webkit_script_dialog_unref(pendingDialog);
         }
         return false;
       };
 
-      callback->defaultBehaviour = [pendingDialogs, capturedId](std::optional<JsConfirmResponse>) {
-        auto it = pendingDialogs->find(capturedId);
-        if (it != pendingDialogs->end()) {
-          webkit_script_dialog_confirm_set_confirmed(it->second, FALSE);
-          webkit_script_dialog_close(it->second);
-          webkit_script_dialog_unref(it->second);
-          pendingDialogs->erase(it);
-        }
+      callback->defaultBehaviour = [weakState, dialogId](std::optional<JsConfirmResponse>) {
+        WebKitScriptDialog* pendingDialog = TakePendingScriptDialog(weakState, dialogId);
+        FinishScriptDialogDefault(pendingDialog);
+      };
+
+      callback->error = [weakState, dialogId](const std::string& code, const std::string& message) {
+        debugLog("Error in onJsConfirm: " + code + " - " + message);
+        WebKitScriptDialog* pendingDialog = TakePendingScriptDialog(weakState, dialogId);
+        FinishScriptDialogDefault(pendingDialog);
       };
 
       self->channel_delegate_->onJsConfirm(std::move(request), std::move(callback));
@@ -4427,29 +5483,27 @@ gboolean InAppWebView::OnScriptDialog(WebKitWebView* web_view, WebKitScriptDialo
       auto request = std::make_unique<JsPromptRequest>(url, messageStr, defaultValueStr, true);
       auto callback = std::make_unique<WebViewChannelDelegate::JsPromptCallback>();
 
-      auto* pendingDialogs = &self->pending_script_dialogs_;
-      int64_t capturedId = dialogId;
-
-      callback->nonNullSuccess = [pendingDialogs, capturedId](JsPromptResponse response) {
-        auto it = pendingDialogs->find(capturedId);
-        if (it != pendingDialogs->end()) {
+      callback->nonNullSuccess = [weakState, dialogId](JsPromptResponse response) {
+        WebKitScriptDialog* pendingDialog = TakePendingScriptDialog(weakState, dialogId);
+        if (pendingDialog != nullptr) {
           if (response.action == JsPromptResponseAction::CONFIRM && response.value.has_value()) {
-            webkit_script_dialog_prompt_set_text(it->second, response.value.value().c_str());
+            webkit_script_dialog_prompt_set_text(pendingDialog, response.value.value().c_str());
           }
-          webkit_script_dialog_close(it->second);
-          webkit_script_dialog_unref(it->second);
-          pendingDialogs->erase(it);
+          webkit_script_dialog_close(pendingDialog);
+          webkit_script_dialog_unref(pendingDialog);
         }
         return false;
       };
 
-      callback->defaultBehaviour = [pendingDialogs, capturedId](std::optional<JsPromptResponse>) {
-        auto it = pendingDialogs->find(capturedId);
-        if (it != pendingDialogs->end()) {
-          webkit_script_dialog_close(it->second);
-          webkit_script_dialog_unref(it->second);
-          pendingDialogs->erase(it);
-        }
+      callback->defaultBehaviour = [weakState, dialogId](std::optional<JsPromptResponse>) {
+        WebKitScriptDialog* pendingDialog = TakePendingScriptDialog(weakState, dialogId);
+        FinishScriptDialogDefault(pendingDialog);
+      };
+
+      callback->error = [weakState, dialogId](const std::string& code, const std::string& message) {
+        debugLog("Error in onJsPrompt: " + code + " - " + message);
+        WebKitScriptDialog* pendingDialog = TakePendingScriptDialog(weakState, dialogId);
+        FinishScriptDialogDefault(pendingDialog);
       };
 
       self->channel_delegate_->onJsPrompt(std::move(request), std::move(callback));
@@ -4459,29 +5513,26 @@ gboolean InAppWebView::OnScriptDialog(WebKitWebView* web_view, WebKitScriptDialo
     case WEBKIT_SCRIPT_DIALOG_BEFORE_UNLOAD_CONFIRM: {
       auto callback = std::make_unique<WebViewChannelDelegate::JsBeforeUnloadCallback>();
 
-      auto* pendingDialogs = &self->pending_script_dialogs_;
-      int64_t capturedId = dialogId;
-
-      callback->nonNullSuccess = [pendingDialogs, capturedId](JsBeforeUnloadResponse response) {
-        auto it = pendingDialogs->find(capturedId);
-        if (it != pendingDialogs->end()) {
-          webkit_script_dialog_confirm_set_confirmed(it->second, response.shouldAllowNavigation);
-          webkit_script_dialog_close(it->second);
-          webkit_script_dialog_unref(it->second);
-          pendingDialogs->erase(it);
+      callback->nonNullSuccess = [weakState, dialogId](JsBeforeUnloadResponse response) {
+        WebKitScriptDialog* pendingDialog = TakePendingScriptDialog(weakState, dialogId);
+        if (pendingDialog != nullptr) {
+          webkit_script_dialog_confirm_set_confirmed(pendingDialog, response.shouldAllowNavigation);
+          webkit_script_dialog_close(pendingDialog);
+          webkit_script_dialog_unref(pendingDialog);
         }
         return false;
       };
 
-      callback->defaultBehaviour = [pendingDialogs,
-                                    capturedId](std::optional<JsBeforeUnloadResponse>) {
-        auto it = pendingDialogs->find(capturedId);
-        if (it != pendingDialogs->end()) {
-          webkit_script_dialog_confirm_set_confirmed(it->second, TRUE);
-          webkit_script_dialog_close(it->second);
-          webkit_script_dialog_unref(it->second);
-          pendingDialogs->erase(it);
-        }
+      callback->defaultBehaviour = [weakState,
+                                    dialogId](std::optional<JsBeforeUnloadResponse>) {
+        WebKitScriptDialog* pendingDialog = TakePendingScriptDialog(weakState, dialogId);
+        FinishScriptDialogDefault(pendingDialog);
+      };
+
+      callback->error = [weakState, dialogId](const std::string& code, const std::string& message) {
+        debugLog("Error in onJsBeforeUnload: " + code + " - " + message);
+        WebKitScriptDialog* pendingDialog = TakePendingScriptDialog(weakState, dialogId);
+        FinishScriptDialogDefault(pendingDialog);
       };
 
       self->channel_delegate_->onJsBeforeUnload(
@@ -4492,8 +5543,8 @@ gboolean InAppWebView::OnScriptDialog(WebKitWebView* web_view, WebKitScriptDialo
 
     default:
       // Unknown dialog type, let WebKit handle it
+      self->pending_state_->script_dialogs.erase(dialogId);
       webkit_script_dialog_unref(dialog);
-      self->pending_script_dialogs_.erase(dialogId);
       return FALSE;
   }
 
@@ -4504,7 +5555,8 @@ gboolean InAppWebView::OnPermissionRequest(WebKitWebView* web_view,
                                            WebKitPermissionRequest* request, gpointer user_data) {
   auto* self = static_cast<InAppWebView*>(user_data);
 
-  if (!self->channel_delegate_) {
+  if (self == nullptr || !self->pending_state_ || !self->pending_state_->alive ||
+      !self->channel_delegate_) {
     webkit_permission_request_deny(request);
     return TRUE;
   }
@@ -4525,34 +5577,39 @@ gboolean InAppWebView::OnPermissionRequest(WebKitWebView* web_view,
 
   // Keep reference to the WebKit request
   g_object_ref(request);
-  int64_t requestId = self->next_permission_id_++;
-  self->pending_permission_requests_[requestId] = request;
+  int64_t requestId = self->pending_state_->next_permission_id++;
+  self->pending_state_->permission_requests[requestId] = request;
+  std::weak_ptr<PendingDialogsState> weakState = self->pending_state_;
 
   auto callback = std::make_unique<WebViewChannelDelegate::PermissionRequestCallback>();
 
-  auto* pendingRequests = &self->pending_permission_requests_;
-  int64_t capturedId = requestId;
-
-  callback->nonNullSuccess = [pendingRequests, capturedId](PermissionResponse response) {
-    auto it = pendingRequests->find(capturedId);
-    if (it != pendingRequests->end()) {
+  callback->nonNullSuccess = [weakState, requestId](PermissionResponse response) {
+    WebKitPermissionRequest* pendingRequest = TakePendingPermissionRequest(weakState, requestId);
+    if (pendingRequest != nullptr) {
       if (response.action == PermissionResponseAction::GRANT) {
-        webkit_permission_request_allow(it->second);
+        webkit_permission_request_allow(pendingRequest);
       } else {
-        webkit_permission_request_deny(it->second);
+        webkit_permission_request_deny(pendingRequest);
       }
-      g_object_unref(it->second);
-      pendingRequests->erase(it);
+      g_object_unref(pendingRequest);
     }
     return false;
   };
 
-  callback->defaultBehaviour = [pendingRequests, capturedId](std::optional<PermissionResponse>) {
-    auto it = pendingRequests->find(capturedId);
-    if (it != pendingRequests->end()) {
-      webkit_permission_request_deny(it->second);
-      g_object_unref(it->second);
-      pendingRequests->erase(it);
+  callback->defaultBehaviour = [weakState, requestId](std::optional<PermissionResponse>) {
+    WebKitPermissionRequest* pendingRequest = TakePendingPermissionRequest(weakState, requestId);
+    if (pendingRequest != nullptr) {
+      webkit_permission_request_deny(pendingRequest);
+      g_object_unref(pendingRequest);
+    }
+  };
+
+  callback->error = [weakState, requestId](const std::string& code, const std::string& message) {
+    debugLog("Error in onPermissionRequest: " + code + " - " + message);
+    WebKitPermissionRequest* pendingRequest = TakePendingPermissionRequest(weakState, requestId);
+    if (pendingRequest != nullptr) {
+      webkit_permission_request_deny(pendingRequest);
+      g_object_unref(pendingRequest);
     }
   };
 
@@ -4563,9 +5620,11 @@ gboolean InAppWebView::OnPermissionRequest(WebKitWebView* web_view,
 
 gboolean InAppWebView::OnAuthenticate(WebKitWebView* web_view, WebKitAuthenticationRequest* request,
                                       gpointer user_data) {
+  (void)web_view;
   auto* self = static_cast<InAppWebView*>(user_data);
 
-  if (!self->channel_delegate_) {
+  if (self == nullptr || !self->pending_state_ || !self->pending_state_->alive ||
+      !self->channel_delegate_) {
     webkit_authentication_request_cancel(request);
     return TRUE;
   }
@@ -4590,26 +5649,17 @@ gboolean InAppWebView::OnAuthenticate(WebKitWebView* web_view, WebKitAuthenticat
     
     // Keep reference to the request
     g_object_ref(request);
-    int64_t requestId = self->next_auth_id_++;
-    self->pending_auth_requests_[requestId] = request;
+    int64_t requestId = self->pending_state_->next_auth_id++;
+    self->pending_state_->auth_requests[requestId] = request;
+    std::weak_ptr<PendingDialogsState> weakState = self->pending_state_;
     
     auto callback = std::make_unique<WebViewChannelDelegate::ClientCertRequestCallback>();
     
-    auto* pendingRequests = &self->pending_auth_requests_;
-    int64_t capturedId = requestId;
-    
-    callback->nonNullSuccess = [pendingRequests, capturedId](ClientCertResponse response) {
-      auto it = pendingRequests->find(capturedId);
-      if (it != pendingRequests->end()) {
+    callback->nonNullSuccess = [weakState, requestId](ClientCertResponse response) {
+      WebKitAuthenticationRequest* pendingRequest = TakePendingAuthRequest(weakState, requestId);
+      if (pendingRequest != nullptr) {
         switch (response.action) {
           case ClientCertResponseAction::PROCEED: {
-            // WPE WebKit's webkit_credential_new_for_certificate() API (since 2.34)
-            // allows providing a client certificate.
-            // GTlsCertificate constructors (from docs.gtk.org/gio/class.TlsCertificate.html):
-            // - g_tls_certificate_new_from_file: PEM file containing cert + optionally private key
-            // - g_tls_certificate_new_from_file_with_password: Password-protected file (since 2.72)
-            // - g_tls_certificate_new_from_files: Separate cert and key files
-            // - g_tls_certificate_new_from_pkcs12: PKCS#12 data with password (since 2.72)
             if (response.certificatePath.has_value() && !response.certificatePath->empty()) {
               GError* error = nullptr;
               GTlsCertificate* cert = nullptr;
@@ -4619,10 +5669,7 @@ gboolean InAppWebView::OnAuthenticate(WebKitWebView* web_view, WebKitAuthenticat
               std::optional<std::string> password = response.certificatePassword;
               
               if (keyStoreType == "PKCS12" || keyStoreType == "pkcs12") {
-                // For PKCS12, we need to read the file and use g_tls_certificate_new_from_pkcs12
-                // which requires GLib 2.72+
                 #if GLIB_CHECK_VERSION(2, 72, 0)
-                // Read the PKCS12 file
                 gchar* data = nullptr;
                 gsize length = 0;
                 if (g_file_get_contents(certPath.c_str(), &data, &length, &error)) {
@@ -4635,11 +5682,9 @@ gboolean InAppWebView::OnAuthenticate(WebKitWebView* web_view, WebKitAuthenticat
                 }
                 #else
                 debugLog("PKCS12 certificates require GLib 2.72+. Trying PEM fallback...");
-                // Fallback to trying as PEM
                 cert = g_tls_certificate_new_from_file(certPath.c_str(), &error);
                 #endif
               } else if (password.has_value() && !password->empty()) {
-                // Password-protected file (e.g., encrypted PEM) - requires GLib 2.72+
                 #if GLIB_CHECK_VERSION(2, 72, 0)
                 cert = g_tls_certificate_new_from_file_with_password(
                     certPath.c_str(),
@@ -4650,15 +5695,13 @@ gboolean InAppWebView::OnAuthenticate(WebKitWebView* web_view, WebKitAuthenticat
                 cert = g_tls_certificate_new_from_file(certPath.c_str(), &error);
                 #endif
               } else {
-                // Standard PEM file (certificate + optional private key in same file)
                 cert = g_tls_certificate_new_from_file(certPath.c_str(), &error);
               }
               
               if (cert != nullptr) {
-                // Create credential from certificate
                 WebKitCredential* credential = webkit_credential_new_for_certificate(
                     cert, WEBKIT_CREDENTIAL_PERSISTENCE_FOR_SESSION);
-                webkit_authentication_request_authenticate(it->second, credential);
+                webkit_authentication_request_authenticate(pendingRequest, credential);
                 webkit_credential_free(credential);
                 g_object_unref(cert);
               } else {
@@ -4666,39 +5709,44 @@ gboolean InAppWebView::OnAuthenticate(WebKitWebView* web_view, WebKitAuthenticat
                   debugLog("Failed to load client certificate: " + std::string(error->message));
                   g_error_free(error);
                 }
-                webkit_authentication_request_cancel(it->second);
+                webkit_authentication_request_cancel(pendingRequest);
               }
             } else {
-              // No certificate path provided, cancel
               debugLog("Client certificate PROCEED without certificate path - canceling");
-              webkit_authentication_request_cancel(it->second);
+              webkit_authentication_request_cancel(pendingRequest);
             }
             break;
           }
           
           case ClientCertResponseAction::IGNORE:
-            // Ignore means don't handle this request (let WebKit handle or retry later)
-            webkit_authentication_request_cancel(it->second);
+            webkit_authentication_request_cancel(pendingRequest);
             break;
           
           case ClientCertResponseAction::CANCEL:
           default:
-            webkit_authentication_request_cancel(it->second);
+            webkit_authentication_request_cancel(pendingRequest);
             break;
         }
         
-        g_object_unref(it->second);
-        pendingRequests->erase(it);
+        g_object_unref(pendingRequest);
       }
       return false;
     };
     
-    callback->defaultBehaviour = [pendingRequests, capturedId](std::optional<ClientCertResponse>) {
-      auto it = pendingRequests->find(capturedId);
-      if (it != pendingRequests->end()) {
-        webkit_authentication_request_cancel(it->second);
-        g_object_unref(it->second);
-        pendingRequests->erase(it);
+    callback->defaultBehaviour = [weakState, requestId](std::optional<ClientCertResponse>) {
+      WebKitAuthenticationRequest* pendingRequest = TakePendingAuthRequest(weakState, requestId);
+      if (pendingRequest != nullptr) {
+        webkit_authentication_request_cancel(pendingRequest);
+        g_object_unref(pendingRequest);
+      }
+    };
+
+    callback->error = [weakState, requestId](const std::string& code, const std::string& message) {
+      debugLog("Error in onReceivedClientCertRequest: " + code + " - " + message);
+      WebKitAuthenticationRequest* pendingRequest = TakePendingAuthRequest(weakState, requestId);
+      if (pendingRequest != nullptr) {
+        webkit_authentication_request_cancel(pendingRequest);
+        g_object_unref(pendingRequest);
       }
     };
     
@@ -4723,19 +5771,22 @@ gboolean InAppWebView::OnAuthenticate(WebKitWebView* web_view, WebKitAuthenticat
 
   // Keep reference to the request
   g_object_ref(request);
-  int64_t requestId = self->next_auth_id_++;
-  self->pending_auth_requests_[requestId] = request;
+  int64_t requestId = self->pending_state_->next_auth_id++;
+  self->pending_state_->auth_requests[requestId] = request;
+  std::weak_ptr<PendingDialogsState> weakState = self->pending_state_;
 
   auto callback = std::make_unique<WebViewChannelDelegate::HttpAuthRequestCallback>();
 
-  auto* pendingRequests = &self->pending_auth_requests_;
-  int64_t capturedId = requestId;
   ProtectionSpace capturedPs = credProtectionSpace;
-  PluginInstance* capturedPlugin = self->plugin_;
 
-  callback->nonNullSuccess = [pendingRequests, capturedId, capturedPs, capturedPlugin](HttpAuthResponse response) {
-    auto it = pendingRequests->find(capturedId);
-    if (it != pendingRequests->end()) {
+  callback->nonNullSuccess = [weakState, requestId, capturedPs](HttpAuthResponse response) {
+    auto state = weakState.lock();
+    if (!state || !state->alive || state->owner == nullptr) {
+      return false;
+    }
+    WebKitAuthenticationRequest* pendingRequest = TakePendingAuthRequest(weakState, requestId);
+    if (pendingRequest != nullptr) {
+      PluginInstance* plugin = state->owner->plugin_;
       switch (response.action) {
         case HttpAuthResponseAction::PROCEED:
           if (response.username.has_value() && response.password.has_value()) {
@@ -4743,11 +5794,11 @@ gboolean InAppWebView::OnAuthenticate(WebKitWebView* web_view, WebKitAuthenticat
                 response.username.value().c_str(), response.password.value().c_str(),
                 response.permanentPersistence ? WEBKIT_CREDENTIAL_PERSISTENCE_PERMANENT
                                               : WEBKIT_CREDENTIAL_PERSISTENCE_FOR_SESSION);
-            webkit_authentication_request_authenticate(it->second, credential);
+            webkit_authentication_request_authenticate(pendingRequest, credential);
             
             // Save credential to libsecret if permanent persistence requested
             if (response.permanentPersistence) {
-              auto* credDb = capturedPlugin ? capturedPlugin->credentialDatabase : nullptr;
+              auto* credDb = plugin ? plugin->credentialDatabase : nullptr;
               if (credDb != nullptr) {
                 Credential cred(response.username.value(), response.password.value());
                 credDb->setHttpAuthCredential(capturedPs, cred);
@@ -4756,23 +5807,20 @@ gboolean InAppWebView::OnAuthenticate(WebKitWebView* web_view, WebKitAuthenticat
             
             webkit_credential_free(credential);
           } else {
-            webkit_authentication_request_cancel(it->second);
+            webkit_authentication_request_cancel(pendingRequest);
           }
           break;
 
         case HttpAuthResponseAction::USE_SAVED_CREDENTIAL: {
-          // Look up credential from our secure storage
-          auto* credDb = capturedPlugin ? capturedPlugin->credentialDatabase : nullptr;
+          auto* credDb = plugin ? plugin->credentialDatabase : nullptr;
           std::optional<Credential> savedCred = std::nullopt;
           
           if (credDb != nullptr) {
-            // Try to get a saved credential
             savedCred = credDb->lookupFirstCredential(capturedPs);
           }
 
-          // Fall back to WebKit's proposed credential if we don't have one
           if (!savedCred.has_value()) {
-            WebKitCredential* proposed = webkit_authentication_request_get_proposed_credential(it->second);
+            WebKitCredential* proposed = webkit_authentication_request_get_proposed_credential(pendingRequest);
             if (proposed != nullptr) {
               const gchar* username = webkit_credential_get_username(proposed);
               const gchar* password = webkit_credential_get_password(proposed);
@@ -4788,33 +5836,39 @@ gboolean InAppWebView::OnAuthenticate(WebKitWebView* web_view, WebKitAuthenticat
                 savedCred->username.c_str(),
                 savedCred->password.c_str(),
                 WEBKIT_CREDENTIAL_PERSISTENCE_FOR_SESSION);
-            webkit_authentication_request_authenticate(it->second, credential);
+            webkit_authentication_request_authenticate(pendingRequest, credential);
             webkit_credential_free(credential);
           } else {
-            // No saved credential found, cancel
-            webkit_authentication_request_cancel(it->second);
+            webkit_authentication_request_cancel(pendingRequest);
           }
           break;
         }
 
         case HttpAuthResponseAction::CANCEL:
         default:
-          webkit_authentication_request_cancel(it->second);
+          webkit_authentication_request_cancel(pendingRequest);
           break;
       }
       
-      g_object_unref(it->second);
-      pendingRequests->erase(it);
+      g_object_unref(pendingRequest);
     }
     return false;
   };
 
-  callback->defaultBehaviour = [pendingRequests, capturedId](std::optional<HttpAuthResponse>) {
-    auto it = pendingRequests->find(capturedId);
-    if (it != pendingRequests->end()) {
-      webkit_authentication_request_cancel(it->second);
-      g_object_unref(it->second);
-      pendingRequests->erase(it);
+  callback->defaultBehaviour = [weakState, requestId](std::optional<HttpAuthResponse>) {
+    WebKitAuthenticationRequest* pendingRequest = TakePendingAuthRequest(weakState, requestId);
+    if (pendingRequest != nullptr) {
+      webkit_authentication_request_cancel(pendingRequest);
+      g_object_unref(pendingRequest);
+    }
+  };
+
+  callback->error = [weakState, requestId](const std::string& code, const std::string& message) {
+    debugLog("Error in onReceivedHttpAuthRequest: " + code + " - " + message);
+    WebKitAuthenticationRequest* pendingRequest = TakePendingAuthRequest(weakState, requestId);
+    if (pendingRequest != nullptr) {
+      webkit_authentication_request_cancel(pendingRequest);
+      g_object_unref(pendingRequest);
     }
   };
 
@@ -4876,15 +5930,16 @@ void InAppWebView::OnContextMenuDismissed(WebKitWebView* web_view, gpointer user
 }
 
 void InAppWebView::ShowNativeContextMenu() {
-  // Use cached GTK window for the popup menu
-  if (gtk_window_ == nullptr) {
+  // 通过 GWeakRef 确认父 GTK 窗口仍存活
+  ScopedGtkWindowRef gtk_window(AcquireGtkWindowRef());
+  if (!gtk_window) {
     errorLog("InAppWebView: Cannot show context menu - no window available");
     return;
   }
 
   // Create context menu popup if needed
   if (!context_menu_popup_) {
-    context_menu_popup_ = std::make_unique<ContextMenuPopup>(gtk_window_);
+    context_menu_popup_ = std::make_unique<ContextMenuPopup>(gtk_window.get());
 
     // Set up callbacks
     context_menu_popup_->SetItemCallback(
@@ -5445,38 +6500,65 @@ static std::string RgbaToHexColor(const GdkRGBA* rgba, bool includeAlpha) {
 // Static callback for non-blocking color dialog response
 static void OnColorDialogResponse(GtkDialog* dialog, gint response_id, gpointer user_data) {
   auto* self = static_cast<InAppWebView*>(user_data);
-  
-  // Capture and clear reply before resolving (to prevent use after cleanup)
-  WebKitScriptMessageReply* reply = self->pending_color_reply_;
-  self->pending_color_reply_ = nullptr;
-  
-  if (reply == nullptr) {
-    // No reply object - just cleanup
+  if (self == nullptr) {
     gtk_widget_destroy(GTK_WIDGET(dialog));
     g_object_unref(dialog);
-    self->active_color_dialog_ = nullptr;
-    self->color_dialog_show_time_ = 0;
     return;
   }
-  
-  if (response_id == GTK_RESPONSE_OK) {
-    // User selected a color
+
+  // 先断开本对象全部信号（含 response 与 destroy）并摘除成员，防止重入导致二次清理或误清后续新弹窗
+  g_signal_handlers_disconnect_by_data(dialog, self);
+  if (self->active_color_dialog_ == GTK_WIDGET(dialog)) {
+    self->active_color_dialog_ = nullptr;
+    self->color_dialog_show_time_ = 0;
+  }
+
+  WebKitScriptMessageReply* reply = self->pending_color_reply_;
+  self->pending_color_reply_ = nullptr;
+
+  std::string replyJson = "null";
+  if (reply != nullptr && response_id == GTK_RESPONSE_OK) {
     GdkRGBA selectedRgba;
     gtk_color_chooser_get_rgba(GTK_COLOR_CHOOSER(dialog), &selectedRgba);
-    
     std::string hexColor = RgbaToHexColor(&selectedRgba, self->active_color_alpha_enabled_);
-    // Resolve the Promise with the selected color via webkit reply
-    self->ResolveInternalHandlerWithReply(reply, "\"" + hexColor + "\"");
-  } else {
-    // User cancelled or closed the dialog - resolve with null
-    self->ResolveInternalHandlerWithReply(reply, "null");
+    replyJson = "\"" + hexColor + "\"";
   }
-  
-  // Cleanup
+
+  // 先销毁 widget 并释放自持引用，再结算 Promise（避免重入干扰局部 dialog）
   gtk_widget_destroy(GTK_WIDGET(dialog));
-  g_object_unref(dialog);  // Release our extra reference
-  self->active_color_dialog_ = nullptr;
-  self->color_dialog_show_time_ = 0;
+  g_object_unref(dialog);
+
+  if (reply != nullptr) {
+    // pending_color_reply_ 为提前 ref 后的自有引用，须调用 ResolveOwnedScriptMessageReply 结算并 unref
+    ResolveOwnedScriptMessageReply(reply, replyJson);
+  }
+}
+
+// 父窗口被外部先销毁时兜底清理颜色对话框追踪状态并结算待决 reply
+static void OnColorDialogDestroy(GtkWidget* dialog, gpointer user_data) {
+  auto* self = static_cast<InAppWebView*>(user_data);
+  if (self == nullptr) {
+    return;
+  }
+
+  g_signal_handlers_disconnect_by_data(dialog, self);
+  WebKitScriptMessageReply* reply = nullptr;
+  bool should_unref_dialog = false;
+  if (self->active_color_dialog_ == dialog) {
+    self->active_color_dialog_ = nullptr;
+    self->color_dialog_show_time_ = 0;
+    reply = self->pending_color_reply_;
+    self->pending_color_reply_ = nullptr;
+    should_unref_dialog = true;
+  }
+
+  if (should_unref_dialog) {
+    // 释放 ShowColorPicker 额外持有的引用（destroy 信号派发期间 GObject 仍保持临时强引用）
+    g_object_unref(dialog);
+  }
+  if (reply != nullptr) {
+    ResolveOwnedScriptMessageReply(reply, "null");
+  }
 }
 
 void InAppWebView::ShowColorPicker(const std::string& initialColor, int x, int y,
@@ -5486,25 +6568,30 @@ void InAppWebView::ShowColorPicker(const std::string& initialColor, int x, int y
   (void)x;  // Position not used for non-modal dialog
   (void)y;
   (void)colorSpace;  // GTK3 color chooser doesn't support color spaces
-  
-  // Close any existing color dialog first
+
+  // 若仍有残留旧颜色对话框，先断开信号并清理（保留本次已登记的新 pending_color_reply_）
   if (active_color_dialog_ != nullptr) {
-    gtk_widget_destroy(active_color_dialog_);
-    g_object_unref(active_color_dialog_);
+    GtkWidget* oldDialog = active_color_dialog_;
     active_color_dialog_ = nullptr;
+    color_dialog_show_time_ = 0;
+    g_signal_handlers_disconnect_by_data(oldDialog, this);
+    gtk_widget_destroy(oldDialog);
+    g_object_unref(oldDialog);
   }
   
   // Store the initial color for cancel restoration
   pending_color_input_value_ = initialColor;
   active_color_alpha_enabled_ = alphaEnabled;
   
-  // Create the color chooser dialog with parent window
-  GtkWidget* dialog = gtk_color_chooser_dialog_new("Select Color", gtk_window_);
+  // Create the color chooser dialog with parent window（经 GWeakRef 安全获取）
+  ScopedGtkWindowRef gtk_window(AcquireGtkWindowRef());
+  GtkWidget* dialog = gtk_color_chooser_dialog_new("Select Color", gtk_window.get());
   active_color_dialog_ = dialog;
   
-  // Set dialog as transient for parent (floats above but doesn't block)
-  if (gtk_window_) {
-    gtk_window_set_transient_for(GTK_WINDOW(dialog), gtk_window_);
+  // Set dialog as transient & destroy-with-parent so closing parent cleanly triggers OnColorDialogDestroy
+  if (gtk_window) {
+    gtk_window_set_transient_for(GTK_WINDOW(dialog), gtk_window.get());
+    gtk_window_set_destroy_with_parent(GTK_WINDOW(dialog), TRUE);
   }
   
   // Take an extra reference to prevent premature destruction
@@ -5541,8 +6628,9 @@ void InAppWebView::ShowColorPicker(const std::string& initialColor, int x, int y
     }
   }
   
-  // Connect to response signal for non-blocking behavior
+  // Connect to response & destroy signals for non-blocking behavior and parent-destroy safety
   g_signal_connect(dialog, "response", G_CALLBACK(OnColorDialogResponse), this);
+  g_signal_connect(dialog, "destroy", G_CALLBACK(OnColorDialogDestroy), this);
   
   // Show the dialog and all its children (non-blocking)
   gtk_widget_show_all(dialog);
@@ -5558,6 +6646,56 @@ void InAppWebView::HideColorPicker() {
   // This is intentionally a no-op - the dialog manages its own lifecycle.
 }
 
+void InAppWebView::ForceCloseColorPicker() {
+  GtkWidget* dialog = active_color_dialog_;
+  active_color_dialog_ = nullptr;
+  color_dialog_show_time_ = 0;
+
+  WebKitScriptMessageReply* reply = pending_color_reply_;
+  pending_color_reply_ = nullptr;
+
+  if (dialog != nullptr) {
+    g_signal_handlers_disconnect_by_data(dialog, this);
+    gtk_widget_destroy(dialog);
+    g_object_unref(dialog);
+  }
+  if (reply != nullptr) {
+    // pending_color_reply_ 为提前 ref 后的自有引用，须调用 ResolveOwnedScriptMessageReply 结算并 unref
+    ResolveOwnedScriptMessageReply(reply, "null");
+  }
+}
+
+void InAppWebView::ForceCloseFileChooser() {
+  GtkWidget* dialog = active_file_dialog_;
+  active_file_dialog_ = nullptr;
+  file_dialog_show_time_ = 0;
+
+  auto* context = static_cast<FileChooserContext*>(file_chooser_context_);
+  file_chooser_context_ = nullptr;
+
+  if (dialog != nullptr && context != nullptr) {
+    if (context->response_handler_id != 0) {
+      g_signal_handler_disconnect(dialog, context->response_handler_id);
+      context->response_handler_id = 0;
+    }
+    g_signal_handlers_disconnect_by_data(dialog, context);
+  }
+
+  if (context != nullptr) {
+    context->webview = nullptr;
+    if (context->request != nullptr) {
+      webkit_file_chooser_request_cancel(context->request);
+    }
+    // FileChooserContext 析构函数负责 g_object_unref(request)
+    delete context;
+  }
+
+  if (dialog != nullptr) {
+    gtk_widget_destroy(dialog);
+    g_object_unref(dialog);
+  }
+}
+
 void InAppWebView::HideFileChooser() {
   if (active_file_dialog_ != nullptr) {
     // Don't close the dialog if it was just shown (within 200ms)
@@ -5567,26 +6705,28 @@ void InAppWebView::HideFileChooser() {
     if (elapsed_us < 200000) {
       return;
     }
-    
-    // Cancel the WebKit request if we have context
-    if (file_chooser_context_ != nullptr) {
-      auto* context = static_cast<FileChooserContext*>(file_chooser_context_);
-      // Disconnect the signal handler to prevent callback from being called
-      if (context->response_handler_id != 0) {
-        g_signal_handler_disconnect(active_file_dialog_, context->response_handler_id);
-        context->response_handler_id = 0;
-      }
-      // Cancel the WebKit request so future file chooser signals work
-      webkit_file_chooser_request_cancel(context->request);
-      delete context;
-      file_chooser_context_ = nullptr;
-    }
-    
-    gtk_widget_destroy(active_file_dialog_);
-    g_object_unref(active_file_dialog_);
-    active_file_dialog_ = nullptr;
-    file_dialog_show_time_ = 0;
+    ForceCloseFileChooser();
   }
+}
+
+void InAppWebView::CloseAndReleaseOptionMenu() {
+  WebKitOptionMenu* menu = webkit_option_menu_;
+  webkit_option_menu_ = nullptr;
+  if (menu != nullptr) {
+    webkit_option_menu_close(menu);
+    g_object_unref(menu);
+  }
+}
+
+void InAppWebView::ForceCloseOptionMenu() {
+  if (option_menu_popup_) {
+    // 先清回调再隐藏并清空菜单引用，避免 Hide 期间二次重入；随后经统一一次性出口收口
+    option_menu_popup_->SetItemSelectedCallback(nullptr);
+    option_menu_popup_->SetDismissedCallback(nullptr);
+    option_menu_popup_->Hide();
+    option_menu_popup_->SetOptionMenu(nullptr);
+  }
+  CloseAndReleaseOptionMenu();
 }
 
 void InAppWebView::HideOptionMenu() {
@@ -5605,53 +6745,13 @@ void InAppWebView::HideAllPopups() {
 }
 
 void InAppWebView::ResolveInternalHandlerWithReply(WebKitScriptMessageReply* reply, const std::string& jsonResult) {
-  if (reply == nullptr) {
-    debugLog("ResolveInternalHandlerWithReply: reply is NULL, cannot respond");
-    return;
-  }
-
-  // Create a JSCContext to build the reply value
-  JSCContext* context = jsc_context_new();
-  if (context == nullptr) {
-    webkit_script_message_reply_return_error_message(reply, "Failed to create JSC context");
-    webkit_script_message_reply_unref(reply);
-    return;
-  }
-  
-  // Parse the JSON result and create a JSCValue
-  JSCValue* replyValue = nullptr;
-  
-  if (jsonResult == "null" || jsonResult.empty()) {
-    replyValue = jsc_value_new_null(context);
-  } else if (jsonResult[0] == '"') {
-    // It's a quoted string - evaluate it to get the actual string value
-    replyValue = jsc_context_evaluate(context, jsonResult.c_str(), -1);
-  } else {
-    // Parse as JSON
-    std::string parseScript = "(" + jsonResult + ")";
-    replyValue = jsc_context_evaluate(context, parseScript.c_str(), -1);
-  }
-  
-  if (replyValue == nullptr) {
-    // Fallback: return the raw string
-    replyValue = jsc_value_new_string(context, jsonResult.c_str());
-  }
-  
-  // Send the reply back to JavaScript
-  webkit_script_message_reply_return_value(reply, replyValue);
-  
-  // Cleanup
-  g_object_unref(replyValue);
-  g_object_unref(context);
-  webkit_script_message_reply_unref(reply);
+  // 仅用于已提前 webkit_script_message_reply_ref 的异步内部处理器，消费并释放该份所有权
+  ResolveOwnedScriptMessageReply(reply, jsonResult);
 }
 
 void InAppWebView::RejectInternalHandlerWithReply(WebKitScriptMessageReply* reply, const std::string& errorMessage) {
-  if (reply == nullptr) {
-    return;
-  }
-  webkit_script_message_reply_return_error_message(reply, errorMessage.c_str());
-  webkit_script_message_reply_unref(reply);
+  // 仅用于已提前 webkit_script_message_reply_ref 的异步内部处理器，消费并释放该份所有权
+  RejectOwnedScriptMessageReply(reply, errorMessage);
 }
 
 // === Date/Time Picker Methods ===
@@ -5701,16 +6801,27 @@ static bool ParseIsoDate(const std::string& isoDate, int* year, int* month, int*
 
 // Context struct for date dialog callback
 struct DateDialogContext {
-  InAppWebView* webview;
+  InAppWebView* webview = nullptr;
   std::string inputType;
-  GtkWidget* calendar;     // GtkCalendar widget (may be null for time-only)
-  GtkWidget* hourSpin;     // Hour spinner (for time/datetime-local)
-  GtkWidget* minuteSpin;   // Minute spinner (for time/datetime-local)
-  GtkWidget* dialog;       // Reference to the dialog for validation
+  GWeakRef calendar_ref;           // 弱引用 GtkCalendar，防止父窗口先销毁子控件导致悬空指针 UAF
+  GtkWidget* hourSpin = nullptr;   // Hour spinner (for time/datetime-local)
+  GtkWidget* minuteSpin = nullptr; // Minute spinner (for time/datetime-local)
+  GtkWidget* dialog = nullptr;     // Reference to the dialog for validation
   // Min/max constraints (parsed)
-  int minYear, minMonth, minDay, minHour, minMinute;
-  int maxYear, maxMonth, maxDay, maxHour, maxMinute;
-  bool hasMin, hasMax;
+  int minYear = 0, minMonth = 0, minDay = 0, minHour = 0, minMinute = 0;
+  int maxYear = 0, maxMonth = 0, maxDay = 0, maxHour = 0, maxMinute = 0;
+  bool hasMin = false, hasMax = false;
+
+  DateDialogContext() {
+    g_weak_ref_init(&calendar_ref, nullptr);
+  }
+
+  ~DateDialogContext() {
+    g_weak_ref_clear(&calendar_ref);
+  }
+
+  DateDialogContext(const DateDialogContext&) = delete;
+  DateDialogContext& operator=(const DateDialogContext&) = delete;
 };
 
 // Helper to compare dates
@@ -5730,6 +6841,9 @@ static int CompareTimes(int h1, int m1, int h2, int m2) {
 // Callback for calendar day selection to validate against min/max
 static void OnCalendarDaySelected(GtkCalendar* calendar, gpointer user_data) {
   auto* ctx = static_cast<DateDialogContext*>(user_data);
+  if (ctx == nullptr || ctx->dialog == nullptr) {
+    return;
+  }
   
   guint year, month, day;
   gtk_calendar_get_date(calendar, &year, &month, &day);
@@ -5759,46 +6873,87 @@ static void OnCalendarDaySelected(GtkCalendar* calendar, gpointer user_data) {
   }
 }
 
+// 父窗口先销毁触发 GTK_DIALOG_DESTROY_WITH_PARENT 时兜底清理状态、解绑信号并结算 reply
+static void OnDateDialogDestroy(GtkWidget* dialog, gpointer user_data) {
+  auto* ctx = static_cast<DateDialogContext*>(user_data);
+  if (ctx == nullptr) {
+    return;
+  }
+
+  InAppWebView* self = ctx->webview;
+  g_signal_handlers_disconnect_by_data(dialog, ctx);
+  if (gpointer calObj = g_weak_ref_get(&ctx->calendar_ref)) {
+    g_signal_handlers_disconnect_by_data(calObj, ctx);
+    g_object_unref(calObj);
+  }
+  ctx->webview = nullptr;
+  ctx->dialog = nullptr;
+
+  WebKitScriptMessageReply* reply = nullptr;
+  bool should_unref_dialog = false;
+  if (self != nullptr && self->active_date_dialog_ == dialog) {
+    self->active_date_dialog_ = nullptr;
+    self->date_dialog_show_time_ = 0;
+    reply = self->pending_date_reply_;
+    self->pending_date_reply_ = nullptr;
+    should_unref_dialog = true;
+  }
+
+  if (should_unref_dialog) {
+    // 释放 ShowDatePicker 持有的那一份额外引用（destroy 信号派发期间 GObject 保持临时强引用）
+    g_object_unref(dialog);
+  }
+  if (reply != nullptr) {
+    ResolveOwnedScriptMessageReply(reply, "null");
+  }
+}
+
 // Static callback for date dialog response
 static void OnDateDialogResponse(GtkDialog* dialog, gint response_id, gpointer user_data) {
   auto* ctx = static_cast<DateDialogContext*>(user_data);
-  InAppWebView* self = ctx->webview;
-  
-  // Capture and clear reply before resolving (to prevent use after cleanup)
-  WebKitScriptMessageReply* reply = self->pending_date_reply_;
-  self->pending_date_reply_ = nullptr;
-  
-  // Helper lambda for cleanup
-  auto cleanup = [&]() {
-    delete ctx;
+  if (ctx == nullptr) {
     gtk_widget_destroy(GTK_WIDGET(dialog));
     g_object_unref(dialog);
-    self->active_date_dialog_ = nullptr;
-    self->date_dialog_show_time_ = 0;
-  };
-  
-  if (reply == nullptr) {
-    // No reply object - just cleanup
-    cleanup();
     return;
   }
-  
-  if (response_id == GTK_RESPONSE_OK) {
+
+  InAppWebView* self = ctx->webview;
+
+  // 先断开本对话框与日历控件上的相关信号（含 response 与 destroy），再摘除 webview 侧追踪状态；
+  // ctx 生命周期由 dialog 的 g_object_set_data_full 唯一释放。
+  g_signal_handlers_disconnect_by_data(dialog, ctx);
+  gpointer calObj = g_weak_ref_get(&ctx->calendar_ref);
+  if (calObj != nullptr) {
+    g_signal_handlers_disconnect_by_data(calObj, ctx);
+  }
+  ctx->webview = nullptr;
+  ctx->dialog = nullptr;
+
+  WebKitScriptMessageReply* reply = nullptr;
+  if (self != nullptr) {
+    if (self->active_date_dialog_ == GTK_WIDGET(dialog)) {
+      self->active_date_dialog_ = nullptr;
+      self->date_dialog_show_time_ = 0;
+    }
+    reply = self->pending_date_reply_;
+    self->pending_date_reply_ = nullptr;
+  }
+
+  std::string replyJson = "null";
+  if (reply != nullptr && response_id == GTK_RESPONSE_OK) {
     std::string result;
-    
+
     if (ctx->inputType == "time") {
-      // Time only
       int hour = gtk_spin_button_get_value_as_int(GTK_SPIN_BUTTON(ctx->hourSpin));
       int minute = gtk_spin_button_get_value_as_int(GTK_SPIN_BUTTON(ctx->minuteSpin));
       char buf[16];
       snprintf(buf, sizeof(buf), "%02d:%02d", hour, minute);
       result = buf;
-    } else if (ctx->calendar != nullptr) {
-      // Get date from calendar
+    } else if (calObj != nullptr) {
       guint year, month, day;
-      gtk_calendar_get_date(GTK_CALENDAR(ctx->calendar), &year, &month, &day);
+      gtk_calendar_get_date(GTK_CALENDAR(calObj), &year, &month, &day);
       month += 1;  // GtkCalendar months are 0-based
-      
+
       if (ctx->inputType == "date") {
         char buf[16];
         snprintf(buf, sizeof(buf), "%04d-%02d-%02d", year, month, day);
@@ -5814,7 +6969,6 @@ static void OnDateDialogResponse(GtkDialog* dialog, gint response_id, gpointer u
         snprintf(buf, sizeof(buf), "%04d-%02d", year, month);
         result = buf;
       } else if (ctx->inputType == "week") {
-        // Calculate ISO week number
         GDateTime* dt = g_date_time_new_local(year, month, day, 0, 0, 0);
         if (dt) {
           int isoYear = g_date_time_get_year(dt);
@@ -5826,21 +6980,23 @@ static void OnDateDialogResponse(GtkDialog* dialog, gint response_id, gpointer u
         }
       }
     }
-    
+
     if (!result.empty()) {
-      // Resolve the Promise with the selected value via webkit reply
-      self->ResolveInternalHandlerWithReply(reply, "\"" + result + "\"");
-    } else {
-      // No valid result - resolve with null
-      self->ResolveInternalHandlerWithReply(reply, "null");
+      replyJson = "\"" + result + "\"";
     }
-  } else {
-    // User cancelled - resolve with null
-    self->ResolveInternalHandlerWithReply(reply, "null");
   }
-  
-  // Cleanup
-  cleanup();
+
+  if (calObj != nullptr) {
+    g_object_unref(calObj);
+  }
+
+  // 销毁并 unref dialog，触发 g_object_set_data_full 唯一 deleter 释放 ctx
+  gtk_widget_destroy(GTK_WIDGET(dialog));
+  g_object_unref(dialog);
+
+  if (reply != nullptr) {
+    ResolveOwnedScriptMessageReply(reply, replyJson);
+  }
 }
 
 void InAppWebView::ShowDatePicker(const std::string& inputType, const std::string& value,
@@ -5849,11 +7005,24 @@ void InAppWebView::ShowDatePicker(const std::string& inputType, const std::strin
   (void)x;     // Position not used - GTK handles dialog placement
   (void)y;
   
-  // Close any existing date dialog
+  // 若仍有残留旧日期对话框，先断信号并销毁（保留本次已登记的新 pending_date_reply_）
   if (active_date_dialog_ != nullptr) {
-    gtk_widget_destroy(active_date_dialog_);
-    g_object_unref(active_date_dialog_);
+    GtkWidget* oldDialog = active_date_dialog_;
     active_date_dialog_ = nullptr;
+    date_dialog_show_time_ = 0;
+    auto* oldCtx = static_cast<DateDialogContext*>(
+        g_object_get_data(G_OBJECT(oldDialog), "date-dialog-context"));
+    if (oldCtx != nullptr) {
+      g_signal_handlers_disconnect_by_data(oldDialog, oldCtx);
+      if (gpointer oldCal = g_weak_ref_get(&oldCtx->calendar_ref)) {
+        g_signal_handlers_disconnect_by_data(oldCal, oldCtx);
+        g_object_unref(oldCal);
+      }
+      oldCtx->webview = nullptr;
+      oldCtx->dialog = nullptr;
+    }
+    gtk_widget_destroy(oldDialog);
+    g_object_unref(oldDialog);
   }
   
   pending_date_input_value_ = value;
@@ -5870,10 +7039,11 @@ void InAppWebView::ShowDatePicker(const std::string& inputType, const std::strin
   else if (inputType == "week") title = "Select Week";
   else title = "Select Date";
   
-  // Create a dialog with the parent window
+  // Create a dialog with the parent window（经 GWeakRef 安全获取）
+  ScopedGtkWindowRef gtk_window(AcquireGtkWindowRef());
   GtkWidget* dialog = gtk_dialog_new_with_buttons(
       title.c_str(),
-      gtk_window_,
+      gtk_window.get(),
       GTK_DIALOG_DESTROY_WITH_PARENT,
       "_Cancel", GTK_RESPONSE_CANCEL,
       "_OK", GTK_RESPONSE_OK,
@@ -5883,8 +7053,8 @@ void InAppWebView::ShowDatePicker(const std::string& inputType, const std::strin
   g_object_ref(dialog);
   
   // Set dialog as transient for parent (floats above but doesn't block)
-  if (gtk_window_) {
-    gtk_window_set_transient_for(GTK_WINDOW(dialog), gtk_window_);
+  if (gtk_window) {
+    gtk_window_set_transient_for(GTK_WINDOW(dialog), gtk_window.get());
   }
   
   // Make the window non-resizable
@@ -5893,14 +7063,18 @@ void InAppWebView::ShowDatePicker(const std::string& inputType, const std::strin
   GtkWidget* content_area = gtk_dialog_get_content_area(GTK_DIALOG(dialog));
   gtk_container_set_border_width(GTK_CONTAINER(content_area), 10);
   
-  // Create context for callback
+  // 创建上下文并交由 dialog 的 GObject data 唯一托管释放（覆盖未触发 response 即销毁的路径）
   auto* ctx = new DateDialogContext();
   ctx->webview = this;
   ctx->inputType = inputType;
-  ctx->calendar = nullptr;
   ctx->hourSpin = nullptr;
   ctx->minuteSpin = nullptr;
   ctx->dialog = dialog;
+  g_object_set_data_full(
+      G_OBJECT(dialog),
+      "date-dialog-context",
+      ctx,
+      +[](gpointer data) { delete static_cast<DateDialogContext*>(data); });
   
   // Parse min/max constraints
   ctx->hasMin = ParseIsoDate(min, &ctx->minYear, &ctx->minMonth, &ctx->minDay, &ctx->minHour, &ctx->minMinute);
@@ -5924,7 +7098,7 @@ void InAppWebView::ShowDatePicker(const std::string& inputType, const std::strin
   if (inputType == "date" || inputType == "datetime-local" || 
       inputType == "month" || inputType == "week") {
     GtkWidget* calendar = gtk_calendar_new();
-    ctx->calendar = calendar;
+    g_weak_ref_set(&ctx->calendar_ref, calendar);
     
     // Set initial date (GtkCalendar months are 0-based)
     gtk_calendar_select_month(GTK_CALENDAR(calendar), initialMonth - 1, initialYear);
@@ -6036,8 +7210,9 @@ void InAppWebView::ShowDatePicker(const std::string& inputType, const std::strin
     }
   }
   
-  // Connect response signal
+  // Connect response and destroy signals
   g_signal_connect(dialog, "response", G_CALLBACK(OnDateDialogResponse), ctx);
+  g_signal_connect(dialog, "destroy", G_CALLBACK(OnDateDialogDestroy), ctx);
   
   // Handle focus-out to auto-close (like a dropdown)
   g_signal_connect(dialog, "focus-out-event",
@@ -6054,6 +7229,37 @@ void InAppWebView::ShowDatePicker(const std::string& inputType, const std::strin
   date_dialog_show_time_ = g_get_monotonic_time();
 }
 
+void InAppWebView::ForceCloseDatePicker() {
+  GtkWidget* dialog = active_date_dialog_;
+  active_date_dialog_ = nullptr;
+  date_dialog_show_time_ = 0;
+
+  WebKitScriptMessageReply* reply = pending_date_reply_;
+  pending_date_reply_ = nullptr;
+
+  if (dialog != nullptr) {
+    auto* ctx = static_cast<DateDialogContext*>(
+        g_object_get_data(G_OBJECT(dialog), "date-dialog-context"));
+    if (ctx != nullptr) {
+      g_signal_handlers_disconnect_by_data(dialog, ctx);
+      if (gpointer calObj = g_weak_ref_get(&ctx->calendar_ref)) {
+        g_signal_handlers_disconnect_by_data(calObj, ctx);
+        g_object_unref(calObj);
+      }
+      ctx->webview = nullptr;
+      ctx->dialog = nullptr;
+    }
+    // 销毁并 unref 后触发 g_object_set_data_full 唯一 deleter 释放 DateDialogContext
+    gtk_widget_destroy(dialog);
+    g_object_unref(dialog);
+  }
+
+  if (reply != nullptr) {
+    // pending_date_reply_ 为提前 ref 后的自有引用，须调用 ResolveOwnedScriptMessageReply 结算并 unref
+    ResolveOwnedScriptMessageReply(reply, "null");
+  }
+}
+
 void InAppWebView::HideDatePicker() {
   if (active_date_dialog_ != nullptr) {
     int64_t now = g_get_monotonic_time();
@@ -6061,20 +7267,7 @@ void InAppWebView::HideDatePicker() {
     if (elapsed_us < 200000) {
       return;  // Don't close if just shown
     }
-    
-    // Capture and clear reply before resolving
-    WebKitScriptMessageReply* reply = pending_date_reply_;
-    pending_date_reply_ = nullptr;
-    
-    // Resolve the pending Promise with null when hiding the picker
-    if (reply != nullptr) {
-      ResolveInternalHandlerWithReply(reply, "null");
-    }
-    
-    gtk_widget_destroy(active_date_dialog_);
-    g_object_unref(active_date_dialog_);
-    active_date_dialog_ = nullptr;
-    date_dialog_show_time_ = 0;
+    ForceCloseDatePicker();
   }
 }
 
@@ -6496,9 +7689,14 @@ void InAppWebView::saveWebArchive(const std::string& filePath, bool autoname,
 void InAppWebView::copyToClipboard() {
   if (webview_ == nullptr) return;
 
-  getSelectedText([this](const std::optional<std::string>& text) {
+  std::weak_ptr<PendingDialogsState> weakState = pending_state_;
+  getSelectedText([weakState](const std::optional<std::string>& text) {
+    auto state = weakState.lock();
+    if (!state || !state->alive || state->owner == nullptr) {
+      return;
+    }
     if (text.has_value() && !text->empty()) {
-      copyTextToClipboard(*text);
+      state->owner->copyTextToClipboard(*text);
     }
   });
 
@@ -6509,9 +7707,14 @@ void InAppWebView::copyToClipboard() {
 void InAppWebView::cutToClipboard() {
   if (webview_ == nullptr) return;
 
-  getSelectedText([this](const std::optional<std::string>& text) {
+  std::weak_ptr<PendingDialogsState> weakState = pending_state_;
+  getSelectedText([weakState](const std::optional<std::string>& text) {
+    auto state = weakState.lock();
+    if (!state || !state->alive || state->owner == nullptr) {
+      return;
+    }
     if (text.has_value() && !text->empty()) {
-      copyTextToClipboard(*text);
+      state->owner->copyTextToClipboard(*text);
     }
   });
 
@@ -6793,11 +7996,26 @@ void InAppWebView::OnWebProcessTerminated(WebKitWebView* web_view,
 
   g_warning("InAppWebView[%ld]: WebProcess terminated (reason=%s, didCrash=%s)",
             self->id_, reason_str, didCrash ? "true" : "false");
+#ifdef HAVE_WPE_PLATFORM
+  uint32_t current_w = 0;
+  uint32_t current_h = 0;
+  {
+    std::lock_guard<std::mutex> lock(self->wpe_buffer_mutex_);
+    current_w = self->current_buffer_width_;
+    current_h = self->current_buffer_height_;
+  }
   g_warning(
       "InAppWebView[%ld]: termination state (webview=%p, wpe_display=%p, wpe_view=%p, "
-      "wpe_toplevel=%p, egl_display=%p, current_buffer=%p, current_egl_image=%p)",
+      "wpe_toplevel=%p, egl_display=%p, last_buffer=%ux%u)",
       self->id_, self->webview_, self->wpe_display_, self->wpe_view_, self->wpe_toplevel_,
-      self->egl_display_, self->current_buffer_, self->current_egl_image_);
+      self->egl_display_, current_w, current_h);
+#elif defined(HAVE_WPE_BACKEND_LEGACY)
+  g_warning(
+      "InAppWebView[%ld]: termination state (webview=%p, exportable=%p, egl_display=%p, "
+      "exported_image=%p)",
+      self->id_, self->webview_, self->exportable_, self->egl_display_,
+      static_cast<void*>(self->exported_image_));
+#endif
 
 #ifdef HAVE_WPE_BACKEND_LEGACY
   // IMPORTANT: When WebProcess crashes (especially from "Failed to bind wl_compositor"),
@@ -6807,6 +8025,7 @@ void InAppWebView::OnWebProcessTerminated(WebKitWebView* web_view,
   // The exported_image_ was being used by the crashed WebProcess, and its underlying
   // Wayland resources are now invalid. Calling wpe_view_backend_exportable_fdo_egl_dispatch_release_exported_image
   // on a broken connection can cause further issues.
+  bool cleared_exported_image = false;
   {
     std::lock_guard<std::mutex> lock(self->exported_image_mutex_);
     if (self->exported_image_ != nullptr) {
@@ -6814,7 +8033,12 @@ void InAppWebView::OnWebProcessTerminated(WebKitWebView* web_view,
                 self->id_, (void*)self->exported_image_);
       // Don't call WPE FDO release - the connection is broken
       self->exported_image_ = nullptr;
+      cleared_exported_image = true;
     }
+  }
+  // 通知纹理立即摘除已失效的借用 EGLImage 句柄，避免光栅线程继续采样崩溃 WebProcess 的旧图像
+  if (cleared_exported_image) {
+    self->NotifyFrameAvailable();
   }
 #endif  // HAVE_WPE_BACKEND_LEGACY
 
@@ -6826,14 +8050,31 @@ void InAppWebView::OnWebProcessTerminated(WebKitWebView* web_view,
 // Static callback for non-blocking file chooser dialog response
 static void OnFileChooserDialogResponse(GtkDialog* dialog, gint response_id, gpointer user_data) {
   auto* context = static_cast<FileChooserContext*>(user_data);
-  
-  // Check if this dialog is still the active one (prevents double-cleanup)
-  if (context->webview && context->webview->active_file_dialog_ != GTK_WIDGET(dialog)) {
-    // Dialog was already cleaned up by HideFileChooser(), just delete context
-    delete context;
+  if (context == nullptr) {
+    gtk_widget_destroy(GTK_WIDGET(dialog));
+    g_object_unref(dialog);
     return;
   }
-  
+
+  // 若该对话框已不再是当前活动对话框，避免重复清理
+  if (context->webview != nullptr && context->webview->active_file_dialog_ != GTK_WIDGET(dialog)) {
+    return;
+  }
+
+  // 先断开信号并摘除 webview 追踪状态，防止 WebKit 回调重入触发二次销毁
+  if (context->response_handler_id != 0) {
+    g_signal_handler_disconnect(dialog, context->response_handler_id);
+    context->response_handler_id = 0;
+  }
+  g_signal_handlers_disconnect_by_data(dialog, context);
+
+  if (context->webview != nullptr) {
+    context->webview->active_file_dialog_ = nullptr;
+    context->webview->file_dialog_show_time_ = 0;
+    context->webview->file_chooser_context_ = nullptr;
+    context->webview = nullptr;
+  }
+
   GtkFileChooser* chooser = GTK_FILE_CHOOSER(dialog);
 
   if (response_id == GTK_RESPONSE_ACCEPT) {
@@ -6888,40 +8129,18 @@ static void OnFileChooserDialogResponse(GtkDialog* dialog, gint response_id, gpo
     webkit_file_chooser_request_cancel(context->request);
   }
 
-  // Clear tracking in webview
-  if (context->webview) {
-    context->webview->active_file_dialog_ = nullptr;
-    context->webview->file_dialog_show_time_ = 0;
-    context->webview->file_chooser_context_ = nullptr;
-  }
-
   gtk_widget_destroy(GTK_WIDGET(dialog));
   g_object_unref(dialog);  // Release our extra reference
-  delete context;
+  delete context;          // FileChooserContext 析构函数负责 g_object_unref(request)
 }
 
-// Helper function to show native GTK file chooser dialog (non-blocking)
-static void ShowNativeFileChooser(InAppWebView* webview,
-                                   WebKitFileChooserRequest* request,
-                                   bool selectMultiple,
-                                   const std::vector<std::string>& mimeTypes,
-                                   GtkWindow* parentWindow) {
-  // Close any existing file dialog first
-  if (webview && webview->active_file_dialog_ != nullptr) {
-    // Clean up old context if it exists
-    if (webview->file_chooser_context_ != nullptr) {
-      auto* old_context = static_cast<FileChooserContext*>(webview->file_chooser_context_);
-      if (old_context->response_handler_id != 0) {
-        g_signal_handler_disconnect(webview->active_file_dialog_, old_context->response_handler_id);
-      }
-      webkit_file_chooser_request_cancel(old_context->request);
-      delete old_context;
-      webview->file_chooser_context_ = nullptr;
-    }
-    gtk_widget_destroy(webview->active_file_dialog_);
-    g_object_unref(webview->active_file_dialog_);
-    webview->active_file_dialog_ = nullptr;
-  }
+// Helper method to show native GTK file chooser dialog (non-blocking)
+void InAppWebView::ShowNativeFileChooser(WebKitFileChooserRequest* request,
+                                         bool selectMultiple,
+                                         const std::vector<std::string>& mimeTypes,
+                                         GtkWindow* parentWindow) {
+  // 先强制关闭已存在的旧文件选择对话框
+  ForceCloseFileChooser();
 
   // Create the file chooser dialog with parent window
   GtkWidget* dialog = gtk_file_chooser_dialog_new(
@@ -6932,10 +8151,7 @@ static void ShowNativeFileChooser(InAppWebView* webview,
       "_Open", GTK_RESPONSE_ACCEPT,
       nullptr);
 
-  // Track the dialog in webview
-  if (webview) {
-    webview->active_file_dialog_ = dialog;
-  }
+  active_file_dialog_ = dialog;
 
   // Set dialog as transient for parent (floats above but doesn't block)
   if (parentWindow) {
@@ -6966,31 +8182,30 @@ static void ShowNativeFileChooser(InAppWebView* webview,
     gtk_file_chooser_add_filter(chooser, allFilter);
   }
 
-  // Create context for the callback
-  auto* context = new FileChooserContext(request, selectMultiple, webview);
-  
-  // Store context pointer in webview for cleanup in HideFileChooser
-  if (webview) {
-    webview->file_chooser_context_ = context;
-  }
-  
+  // Create context for the callback（构造内 g_object_ref(request)）
+  auto* context = new FileChooserContext(request, selectMultiple, this);
+  file_chooser_context_ = context;
+
   // Connect to response signal for non-blocking behavior
-  context->response_handler_id = g_signal_connect(dialog, "response", 
+  context->response_handler_id = g_signal_connect(dialog, "response",
       G_CALLBACK(OnFileChooserDialogResponse), context);
-  
+
   // Show the dialog and all its children (non-blocking)
   gtk_widget_show_all(dialog);
 
   // Record show time to prevent immediate close by pointer events
-  if (webview) {
-    webview->file_dialog_show_time_ = g_get_monotonic_time();
-  }
+  file_dialog_show_time_ = g_get_monotonic_time();
 }
 
 gboolean InAppWebView::OnRunFileChooser(WebKitWebView* web_view,
                                         WebKitFileChooserRequest* request,
                                         gpointer user_data) {
+  (void)web_view;
   auto* self = static_cast<InAppWebView*>(user_data);
+  if (self == nullptr || !self->pending_state_ || !self->pending_state_->alive) {
+    webkit_file_chooser_request_cancel(request);
+    return TRUE;
+  }
 
   // Get file chooser properties
   gboolean select_multiple = webkit_file_chooser_request_get_select_multiple(request);
@@ -7006,20 +8221,23 @@ gboolean InAppWebView::OnRunFileChooser(WebKitWebView* web_view,
 
   // If no channel delegate, show native dialog directly
   if (!self->channel_delegate_) {
-    ShowNativeFileChooser(self, request, select_multiple, acceptTypes, self->gtk_window_);
+    ScopedGtkWindowRef parent_window(self->AcquireGtkWindowRef());
+    self->ShowNativeFileChooser(request, select_multiple != FALSE, acceptTypes,
+                                parent_window.get());
     return TRUE;
   }
 
-  // Keep request alive during async callback
+  // 登记到待决文件选择表，防止析构泄漏及迟到 Dart 回复悬空访问 self
   g_object_ref(request);
+  int64_t requestId = self->pending_state_->next_file_chooser_id++;
+  self->pending_state_->file_chooser_requests[requestId] = request;
+  std::weak_ptr<PendingDialogsState> weakState = self->pending_state_;
 
   // Determine mode: OPEN or OPEN_MULTIPLE (WPE doesn't have folder/save modes in this API)
   int mode = select_multiple ? 1 : 0;  // 0 = OPEN, 1 = OPEN_MULTIPLE
 
-  // Capture variables for the lambda
-  bool selectMultipleCopy = select_multiple;
+  bool selectMultipleCopy = select_multiple != FALSE;
   std::vector<std::string> acceptTypesCopy = acceptTypes;
-  GtkWindow* parentWindow = self->gtk_window_;
 
   self->channel_delegate_->onShowFileChooser(
       mode,
@@ -7027,26 +8245,37 @@ gboolean InAppWebView::OnRunFileChooser(WebKitWebView* web_view,
       false,  // isCaptureEnabled - not exposed by WPE API
       std::nullopt,  // title
       std::nullopt,  // filenameHint
-      [self, request, selectMultipleCopy, acceptTypesCopy, parentWindow](ShowFileChooserResponse response) {
+      [weakState, requestId, selectMultipleCopy, acceptTypesCopy](ShowFileChooserResponse response) {
+        auto state = weakState.lock();
+        if (!state || !state->alive || state->owner == nullptr) {
+          return;
+        }
+        WebKitFileChooserRequest* pendingRequest =
+            TakePendingFileChooserRequest(weakState, requestId);
+        if (pendingRequest == nullptr) {
+          return;
+        }
+
         if (response.handledByClient) {
           // Client handled it - use the file paths from Dart
           if (response.filePaths.has_value() && !response.filePaths->empty()) {
-            // Convert to gchar** format
             std::vector<const gchar*> files;
+            files.reserve(response.filePaths->size() + 1);
             for (const auto& path : *response.filePaths) {
               files.push_back(path.c_str());
             }
             files.push_back(nullptr);  // NULL-terminated
-            webkit_file_chooser_request_select_files(request, files.data());
+            webkit_file_chooser_request_select_files(pendingRequest, files.data());
           } else {
-            // Client handled but no files selected (cancelled)
-            webkit_file_chooser_request_cancel(request);
+            webkit_file_chooser_request_cancel(pendingRequest);
           }
         } else {
           // Client didn't handle it - show native GTK file chooser
-          ShowNativeFileChooser(self, request, selectMultipleCopy, acceptTypesCopy, parentWindow);
+          ScopedGtkWindowRef parent_window(state->owner->AcquireGtkWindowRef());
+          state->owner->ShowNativeFileChooser(pendingRequest, selectMultipleCopy, acceptTypesCopy,
+                                              parent_window.get());
         }
-        g_object_unref(request);
+        g_object_unref(pendingRequest);
       });
 
   return TRUE;  // We handled it
@@ -7058,57 +8287,45 @@ gboolean InAppWebView::OnShowOptionMenu(WebKitWebView* web_view,
                                         WebKitOptionMenu* menu,
                                         WebKitRectangle* rectangle,
                                         gpointer user_data) {
+  (void)web_view;
   auto* self = static_cast<InAppWebView*>(user_data);
-  
-  // Hide any existing option menu first
-  if (self->option_menu_popup_) {
-    self->option_menu_popup_->Hide();
-  }
-  
-  // Get the parent GTK window
-  GtkWindow* parent_window = self->gtk_window_;
-  if (parent_window == nullptr) {
+  if (self == nullptr || !self->pending_state_ || !self->pending_state_->alive) {
     return FALSE;
   }
-  
+
+  // 先经统一强制清理入口收口任意残留的旧 option menu
+  self->ForceCloseOptionMenu();
+
+  // Get the parent GTK window（经 GWeakRef 确认仍存活）
+  ScopedGtkWindowRef parent_window(self->AcquireGtkWindowRef());
+  if (!parent_window) {
+    return FALSE;
+  }
+
   // Create the popup if needed
   if (!self->option_menu_popup_) {
-    self->option_menu_popup_ = std::make_unique<OptionMenuPopup>(parent_window);
+    self->option_menu_popup_ = std::make_unique<OptionMenuPopup>(parent_window.get());
   }
-  
+
   // Take a reference to the WebKit option menu to keep it alive
   g_object_ref(menu);
   self->webkit_option_menu_ = menu;
-  
+
   // Set the option menu data
   self->option_menu_popup_->SetOptionMenu(menu);
-  
-  // Set callbacks
-  self->option_menu_popup_->SetItemSelectedCallback([self](guint index) {
-    // Activate the selected item
-    if (self->webkit_option_menu_ != nullptr) {
-      webkit_option_menu_activate_item(self->webkit_option_menu_, index);
+
+  // 选中项与关闭取消共用 CloseAndReleaseOptionMenu 一次性出口，防止泄漏或双 close/unref
+  self->option_menu_popup_->SetItemSelectedCallback([self](int index) {
+    if (self->webkit_option_menu_ != nullptr && index >= 0) {
+      webkit_option_menu_activate_item(self->webkit_option_menu_, static_cast<guint>(index));
     }
+    self->CloseAndReleaseOptionMenu();
   });
-  
+
   self->option_menu_popup_->SetDismissedCallback([self]() {
-    // Close the WebKit option menu
-    if (self->webkit_option_menu_ != nullptr) {
-      webkit_option_menu_close(self->webkit_option_menu_);
-      g_object_unref(self->webkit_option_menu_);
-      self->webkit_option_menu_ = nullptr;
-    }
+    self->CloseAndReleaseOptionMenu();
   });
-  
-  // Calculate popup position
-  // On Wayland, absolute window positions aren't available (gdk_window_get_origin returns 0,0).
-  // Instead, we use the current pointer screen position and calculate the offset needed
-  // to position the popup at the bottom-left of the select element.
-  //
-  // The rectangle is in web content coordinates.
-  // cursor_x_/cursor_y_ contains where the click happened in WebView coordinates.
-  // We calculate where the popup should appear relative to the click position.
-  
+
   // Get the current pointer screen position (where user clicked)
   gint pointer_x = 0, pointer_y = 0;
   GdkDisplay* gdk_display = gdk_display_get_default();
@@ -7121,20 +8338,21 @@ gboolean InAppWebView::OnShowOptionMenu(WebKitWebView* web_view,
       }
     }
   }
-  
-  // The click was at (cursor_x_, cursor_y_) in WebView coordinates
-  // The rectangle is in web content coordinates (same as WebView coordinates for our purpose)
-  // Calculate how far the click was from the left edge and bottom of the element
+
   double click_offset_from_left = self->cursor_x_ - rectangle->x;
   double click_offset_from_bottom = (rectangle->y + rectangle->height) - self->cursor_y_;
-  
-  // Position popup: left-aligned with element, just below element
+
   int popup_x = pointer_x - static_cast<int>(click_offset_from_left);
   int popup_y = pointer_y + static_cast<int>(click_offset_from_bottom);
-  
-  // Show the popup - use rectangle->width as the exact width to match the select element
+
   self->option_menu_popup_->Show(popup_x, popup_y, rectangle->width);
-  
+
+  // 若列表为空导致 popup 未显示，则立即释放 menu 引用并交还 WebKit
+  if (!self->option_menu_popup_->IsVisible()) {
+    self->ForceCloseOptionMenu();
+    return FALSE;
+  }
+
   return TRUE;  // We handled it
 }
 
@@ -7197,7 +8415,23 @@ void InAppWebView::OnNotifyMicrophoneCaptureState(GObject* object, GParamSpec* p
 void InAppWebView::OnDownloadStarted(WebKitNetworkSession* network_session,
                                      WebKitDownload* download,
                                      gpointer user_data) {
+  (void)network_session;
   auto* self = static_cast<InAppWebView*>(user_data);
+
+  if (download == nullptr || self == nullptr || self->webview_ == nullptr) {
+    return;
+  }
+
+  // 多个 WebView 可共享同一个 WebKitNetworkSession，仅处理归属于本视图的下载信号，
+  // 绝不登记、通知或误取消其他视图发起的下载。
+  if (webkit_download_get_web_view(download) != self->webview_) {
+    return;
+  }
+
+  if (!self->pending_state_ || !self->pending_state_->alive) {
+    webkit_download_cancel(download);
+    return;
+  }
 
   // Check if download callback is enabled via settings
   if (!self->settings_ || !self->settings_->useOnDownloadStart) {
@@ -7217,27 +8451,45 @@ void InAppWebView::OnDownloadStarted(WebKitNetworkSession* network_session,
   // Create callback for async response
   auto callback = std::make_unique<WebViewChannelDelegate::DownloadStartCallback>();
 
-  // Keep download reference alive during async callback
+  // 纳入 pending_state_->pending_downloads 统一管理，确保析构立即取消并释放且迟到回调不二次操作
   g_object_ref(download);
+  const int64_t downloadId = ++self->pending_state_->next_download_id;
+  self->pending_state_->pending_downloads[downloadId] = download;
+  std::weak_ptr<PendingDialogsState> weakState = self->pending_state_;
 
-  callback->nonNullSuccess = [download](DownloadStartResponse response) -> bool {
+  callback->nonNullSuccess = [weakState, downloadId](DownloadStartResponse response) -> bool {
+    (void)response;
+    WebKitDownload* pendingDownload = TakePendingDownload(weakState, downloadId);
+    if (pendingDownload == nullptr) {
+      return false;
+    }
     // Cancel the download regardless of response - we just notify Dart
     // The Dart side is responsible for handling the actual download if needed
-    webkit_download_cancel(download);
-    g_object_unref(download);
+    webkit_download_cancel(pendingDownload);
+    g_object_unref(pendingDownload);
     return false;  // Return false to prevent defaultBehaviour from running
   };
 
-  callback->defaultBehaviour = [download](const std::optional<DownloadStartResponse>& response) {
+  callback->defaultBehaviour = [weakState, downloadId](
+      const std::optional<DownloadStartResponse>& response) {
+    (void)response;
+    WebKitDownload* pendingDownload = TakePendingDownload(weakState, downloadId);
+    if (pendingDownload == nullptr) {
+      return;
+    }
     // Default: cancel the download
-    webkit_download_cancel(download);
-    g_object_unref(download);
+    webkit_download_cancel(pendingDownload);
+    g_object_unref(pendingDownload);
   };
 
-  callback->error = [download](const std::string& code, const std::string& message) {
+  callback->error = [weakState, downloadId](const std::string& code, const std::string& message) {
     debugLog("Error in onDownloadStarting: " + code + " - " + message);
-    webkit_download_cancel(download);
-    g_object_unref(download);
+    WebKitDownload* pendingDownload = TakePendingDownload(weakState, downloadId);
+    if (pendingDownload == nullptr) {
+      return;
+    }
+    webkit_download_cancel(pendingDownload);
+    g_object_unref(pendingDownload);
   };
 
   // Call onDownloadStarting to match the Dart side callback
@@ -7425,21 +8677,26 @@ bool InAppWebView::handleScriptMessageWithReply(const std::string& body, WebKitS
 
   // === Multi-Window Support: Extract _windowId ===
   std::optional<int64_t> windowId;
-  if (bodyJson.contains("_windowId") && bodyJson["_windowId"].is_number()) {
+  if (bodyJson.contains("_windowId") && bodyJson["_windowId"].is_number_integer()) {
     windowId = bodyJson["_windowId"].get<int64_t>();
   }
 
   InAppWebView* targetWebView = this;
-  
-  // Multi-window support: lookup by windowId if available
-  if (windowId.has_value() && manager_ != nullptr) {
-    WebViewTransport* transport = manager_->GetWindowWebView(windowId.value());
-    if (transport != nullptr && transport->inAppWebView != nullptr) {
-      targetWebView = transport->inAppWebView.get();
+
+  // 若消息显式携带了非本视图的 _windowId，仅在找到精确目标视图时派发，绝不静默误投给 this
+  if (windowId.has_value() && windowId.value() != bridge_window_id_) {
+    InAppWebView* matched =
+        manager_ != nullptr ? manager_->GetWebViewByWindowId(windowId.value()) : nullptr;
+    if (matched == nullptr) {
+      RejectBorrowedScriptMessageReply(reply, "Unknown target windowId");
+      return true;
     }
+    targetWebView = matched;
   }
 
   // === Handle Internal Handlers ===
+  // 以下同步内部处理器均在 script-message-with-reply-received 回调内同步结算借用 reply，
+  // 必须调用 ResolveBorrowedScriptMessageReply（绝不可 unref 借用 reply）
   
   if (handlerName == "onConsoleMessage") {
     // Handle console message interception
@@ -7475,7 +8732,7 @@ bool InAppWebView::handleScriptMessageWithReply(const std::string& body, WebKitS
     if (targetWebView->channel_delegate_) {
       targetWebView->channel_delegate_->onConsoleMessage(message, messageLevel);
     }
-    ResolveInternalHandlerWithReply(reply, "null");
+    ResolveBorrowedScriptMessageReply(reply, "null");
     return true;
   }
   
@@ -7510,7 +8767,7 @@ bool InAppWebView::handleScriptMessageWithReply(const std::string& body, WebKitS
     if (targetWebView->channel_delegate_) {
       targetWebView->channel_delegate_->onLoadResource(url, initiatorType, startTime, duration);
     }
-    ResolveInternalHandlerWithReply(reply, "null");
+    ResolveBorrowedScriptMessageReply(reply, "null");
     return true;
   }
 
@@ -7562,7 +8819,7 @@ bool InAppWebView::handleScriptMessageWithReply(const std::string& body, WebKitS
         channel->onMessage(portIndex, messageData.empty() ? nullptr : &messageData, messageType);
       }
     }
-    ResolveInternalHandlerWithReply(reply, "null");
+    ResolveBorrowedScriptMessageReply(reply, "null");
     return true;
   }
 
@@ -7622,21 +8879,21 @@ bool InAppWebView::handleScriptMessageWithReply(const std::string& body, WebKitS
             isMainFrameMsg);
       }
     }
-    ResolveInternalHandlerWithReply(reply, "null");
+    ResolveBorrowedScriptMessageReply(reply, "null");
     return true;
   }
 
   if (handlerName == "onPrintRequest") {
     // Handle print request - currently just acknowledge it
     // Full print implementation would require platform-specific print dialog
-    ResolveInternalHandlerWithReply(reply, "null");
+    ResolveBorrowedScriptMessageReply(reply, "null");
     return true;
   }
 
   if (handlerName == "onFindResultReceived") {
     // Handle find result - this is typically sent by FindInteractionController
     // The find results are already handled via the native find API
-    ResolveInternalHandlerWithReply(reply, "null");
+    ResolveBorrowedScriptMessageReply(reply, "null");
     return true;
   }
 
@@ -7650,11 +8907,14 @@ bool InAppWebView::handleScriptMessageWithReply(const std::string& body, WebKitS
         }
       } catch (...) {}
     }
-    ResolveInternalHandlerWithReply(reply, "null");
+    ResolveBorrowedScriptMessageReply(reply, "null");
     return true;
   }
 
   if (handlerName == "_onColorInputClicked") {
+    if (is_disposing_.load() || !pending_state_ || !pending_state_->alive) {
+      return false;
+    }
     // Handle color input click - args: { currentColor, elemRect, predefinedColors, alphaEnabled, colorSpace }
     std::string currentColor = "#000000";
     std::vector<std::string> predefinedColors;
@@ -7692,14 +8952,13 @@ bool InAppWebView::handleScriptMessageWithReply(const std::string& body, WebKitS
           }
         }
       } catch (const json::parse_error& e) {
-        debugLog("_onColorInputClicked: JSON parse error: " + std::string(e.what()));
+        g_warning("InAppWebView: _onColorInputClicked JSON parse error: %s",
+                  e.what() != nullptr ? e.what() : "unknown");
       }
     }
 
-    // Store the reply object for async response (add ref to keep it alive)
-    if (pending_color_reply_ != nullptr) {
-      webkit_script_message_reply_unref(pending_color_reply_);
-    }
+    // 先强制关闭可能残留的旧颜色对话框并结算旧 reply，再登记新 reply（异步消费须先 ref）
+    ForceCloseColorPicker();
     pending_color_reply_ = reply;
     webkit_script_message_reply_ref(reply);
 
@@ -7724,6 +8983,9 @@ bool InAppWebView::handleScriptMessageWithReply(const std::string& body, WebKitS
   }
 
   if (handlerName == "_onDateInputClicked") {
+    if (is_disposing_.load() || !pending_state_ || !pending_state_->alive) {
+      return false;
+    }
     // Handle date input click - args: { inputType, currentValue, minValue, maxValue, step, elemRect }
     std::string inputType = "date";
     std::string currentValue = "";
@@ -7761,14 +9023,13 @@ bool InAppWebView::handleScriptMessageWithReply(const std::string& body, WebKitS
           // elemRect is for positioning, we use screen cursor position instead
         }
       } catch (const json::parse_error& e) {
-        debugLog("_onDateInputClicked: JSON parse error: " + std::string(e.what()));
+        g_warning("InAppWebView: _onDateInputClicked JSON parse error: %s",
+                  e.what() != nullptr ? e.what() : "unknown");
       }
     }
 
-    // Store the reply object for async response (add ref to keep it alive)
-    if (pending_date_reply_ != nullptr) {
-      webkit_script_message_reply_unref(pending_date_reply_);
-    }
+    // 先强制关闭可能残留的旧日期对话框并结算旧 reply，再登记新 reply（异步消费须先 ref）
+    ForceCloseDatePicker();
     pending_date_reply_ = reply;
     webkit_script_message_reply_ref(reply);
 
@@ -7811,7 +9072,8 @@ bool InAppWebView::handleScriptMessageWithReply(const std::string& body, WebKitS
             }
           }
         } catch (const json::parse_error& e) {
-          debugLog("_onPrintRequest: JSON parse error: " + std::string(e.what()));
+          g_warning("InAppWebView: _onPrintRequest JSON parse error: %s",
+                    e.what() != nullptr ? e.what() : "unknown");
         }
       }
       
@@ -7819,23 +9081,34 @@ bool InAppWebView::handleScriptMessageWithReply(const std::string& body, WebKitS
     }
     
     // Return false to JS - we handled it natively
-    ResolveInternalHandlerWithReply(reply, "false");
+    ResolveBorrowedScriptMessageReply(reply, "false");
     return true;
   }
 
   // === External Handler - Send to Dart ===
-  if (targetWebView->channel_delegate_) {
+  if (targetWebView->channel_delegate_ && targetWebView->pending_state_ &&
+      targetWebView->pending_state_->alive) {
+    // 1. 先用 OwnedScriptMessageReply 接管 ref；插表前先分配 PendingScriptMessageReplyGuard。
+    //    若插表前抛异常，ownedReply 析构兜底结算并唯一 unref；
+    //    插表后由 guard 全链路保护（覆盖安装 std::function、参数序列化、异步回包转换等任意异常路径），
+    //    未结算即析构时自动摘表并以固定常量错误串兜底结算，绝不令 JS Promise 永久挂起。
+    OwnedScriptMessageReply ownedReply = OwnedScriptMessageReply::Ref(reply);
+    const int64_t replyId = ++targetWebView->pending_state_->next_script_message_reply_id;
+    std::weak_ptr<PendingDialogsState> weakState = targetWebView->pending_state_;
+    auto replyGuard = std::make_shared<PendingScriptMessageReplyGuard>(weakState, replyId);
+    targetWebView->pending_state_->script_message_replies.emplace(replyId, std::move(ownedReply));
+
     auto data = std::make_unique<JavaScriptHandlerFunctionData>(
         sourceOrigin, requestUrl, isMainFrame, argsJsonStr);
 
     auto callback = std::make_unique<WebViewChannelDelegate::CallJsHandlerCallback>();
 
-    // Hold a reference to reply for async callback
-    webkit_script_message_reply_ref(reply);
-    InAppWebView* capturedTargetWebView = targetWebView;
-
-    callback->defaultBehaviour = [capturedTargetWebView, reply](
+    callback->defaultBehaviour = [replyGuard](
         const std::optional<FlValue*>& response) {
+      OwnedScriptMessageReply pendingReply = replyGuard->TakeForSettle();
+      if (!pendingReply) {
+        return;
+      }
       std::string jsonResult = "null";
       if (response.has_value() && response.value() != nullptr) {
         FlValue* val = response.value();
@@ -7843,16 +9116,20 @@ bool InAppWebView::handleScriptMessageWithReply(const std::string& body, WebKitS
           jsonResult = fl_value_get_string(val);
         }
       }
-      capturedTargetWebView->ResolveInternalHandlerWithReply(reply, jsonResult);
+      pendingReply.Resolve(jsonResult);
     };
 
-    callback->error = [capturedTargetWebView, reply](
+    callback->error = [replyGuard](
         const std::string& code, const std::string& message) {
+      OwnedScriptMessageReply pendingReply = replyGuard->TakeForSettle();
+      if (!pendingReply) {
+        return;
+      }
       std::string errorMessage = code;
       if (!message.empty()) {
         errorMessage += ", " + message;
       }
-      capturedTargetWebView->RejectInternalHandlerWithReply(reply, errorMessage);
+      pendingReply.Reject(errorMessage);
     };
 
     targetWebView->channel_delegate_->onCallJsHandler(handlerName, std::move(data), std::move(callback));
@@ -7868,19 +9145,17 @@ void InAppWebView::dispatchPlatformReady() {
 }
 
 void InAppWebView::initializeWindowIdJS() {
-  // Initialize Window ID for JS
-  // Injects JavaScript to set the window ID variable for multi-window support
-  if (!window_id_.has_value()) {
+  // 统一使用 bridge_window_id_ 注入当前文档的 _windowId 身份标记（显式弹窗为正数 windowId，
+  // 普通视图为唯一负整数），确保共享 WebKitUserContentManager 时可跨文档精确路由消息来源。
+  if (webview_ == nullptr || bridge_window_id_ == 0) {
     return;
   }
-
-  int64_t windowId = window_id_.value();
 
   // Build the JavaScript to initialize the window ID
   std::string script = R"JS(
 (function() {
     )JS" + JavaScriptBridgeJS::WINDOW_ID_VARIABLE_JS_SOURCE() +
-                       R"JS( = )JS" + std::to_string(windowId) + R"JS(;
+                       R"JS( = )JS" + std::to_string(bridge_window_id_) + R"JS(;
     return )JS" + JavaScriptBridgeJS::WINDOW_ID_VARIABLE_JS_SOURCE() +
                        R"JS(;
 })()
@@ -7895,12 +9170,23 @@ void InAppWebView::OnExportShmBuffer(struct wpe_fdo_shm_exported_buffer* buffer)
     return;
   }
 
+  // 本实例经 wpe_view_backend_exportable_fdo_egl_create 创建（底层为 ClientBundleEGL），
+  // 归还 SHM exported buffer 必须统一使用 *_fdo_egl_dispatch_release_shm_exported_buffer。
+  if (is_disposing_.load()) {
+    if (exportable_ != nullptr) {
+      wpe_view_backend_exportable_fdo_egl_dispatch_release_shm_exported_buffer(exportable_, buffer);
+      wpe_view_backend_exportable_fdo_dispatch_frame_complete(exportable_);
+    }
+    return;
+  }
+
   // Get the wl_shm_buffer from the exported buffer
   struct wl_shm_buffer* shm_buffer = wpe_fdo_shm_exported_buffer_get_shm_buffer(buffer);
   if (shm_buffer == nullptr) {
-    // Release the buffer
+    // 归还无效帧并补发 frame_complete，避免 WebKit 渲染管线永久卡死等待帧完成信号
     if (exportable_ != nullptr) {
-      wpe_view_backend_exportable_fdo_dispatch_release_shm_exported_buffer(exportable_, buffer);
+      wpe_view_backend_exportable_fdo_egl_dispatch_release_shm_exported_buffer(exportable_, buffer);
+      wpe_view_backend_exportable_fdo_dispatch_frame_complete(exportable_);
     }
     return;
   }
@@ -7951,15 +9237,30 @@ void InAppWebView::OnExportShmBuffer(struct wpe_fdo_shm_exported_buffer* buffer)
   // End access
   wl_shm_buffer_end_access(shm_buffer);
 
-  // Release the buffer back to WPE
-  if (exportable_ != nullptr) {
-    wpe_view_backend_exportable_fdo_dispatch_release_shm_exported_buffer(exportable_, buffer);
-    wpe_view_backend_exportable_fdo_dispatch_frame_complete(exportable_);
+  // 若此前残留了旧 DMA-BUF 导出的 exported_image_，先摘除并经 NotifyFrameAvailable()
+  // 通知纹理清空旧借用 EGLImage 句柄，避免 InAppWebViewEGLTexture 继续优先展示旧 DMA-BUF 画面。
+  ::wpe_fdo_egl_exported_image* previous_egl_image = nullptr;
+  {
+    std::lock_guard<std::mutex> lock(exported_image_mutex_);
+    previous_egl_image = exported_image_;
+    exported_image_ = nullptr;
   }
 
-  // Notify that a new frame is available
-  if (on_frame_available_) {
-    on_frame_available_();
+  // 先归还当前 SHM buffer（像素已拷贝完毕）
+  if (exportable_ != nullptr) {
+    wpe_view_backend_exportable_fdo_egl_dispatch_release_shm_exported_buffer(exportable_, buffer);
+  }
+
+  // 通知纹理切换到最新 SHM 帧（同时令 EGL 纹理清除残留旧 EGLImage 引用）
+  NotifyFrameAvailable();
+
+  // 纹理已清除旧 EGLImage 引用后，再归还旧 DMA-BUF exported_image_ 并派发 frame_complete
+  if (exportable_ != nullptr) {
+    if (previous_egl_image != nullptr) {
+      ::wpe_view_backend_exportable_fdo_egl_dispatch_release_exported_image(exportable_,
+                                                                            previous_egl_image);
+    }
+    wpe_view_backend_exportable_fdo_dispatch_frame_complete(exportable_);
   }
 }
 #endif  // HAVE_WPE_BACKEND_LEGACY
@@ -7967,7 +9268,7 @@ void InAppWebView::OnExportShmBuffer(struct wpe_fdo_shm_exported_buffer* buffer)
 // === Custom Scheme Handler ===
 
 void InAppWebView::RegisterCustomSchemes() {
-  if (webview_ == nullptr || settings_ == nullptr) {
+  if (webview_ == nullptr || settings_ == nullptr || !pending_state_ || !pending_state_->alive) {
     return;
   }
 
@@ -7982,6 +9283,13 @@ void InAppWebView::RegisterCustomSchemes() {
     return;
   }
 
+  // 在共享 WebKitWebContext 上登记本视图路由与该视图声明的 scheme 白名单，
+  // 回调 user_data 传 nullptr，避免跨视图共享 context 时持有已销毁 InAppWebView 裸指针或误派发给未声明视图。
+  auto* registry = GetOrCreateCustomSchemeRegistry(context);
+  if (registry == nullptr) {
+    return;
+  }
+
   // Built-in schemes that cannot be overridden per WebKit API
   // WPE WebKit explicitly prohibits registering these - the warning says:
   // "Registering special URI scheme https is no longer allowed"
@@ -7989,28 +9297,70 @@ void InAppWebView::RegisterCustomSchemes() {
     "http", "https", "file", "data", "about", "blob"
   };
 
+  std::unordered_set<std::string> allowedSchemes;
   for (const auto& scheme : schemes) {
-    if (scheme.empty()) {
+    std::string normalized = NormalizeUriScheme(scheme.c_str());
+    if (normalized.empty()) {
       continue;
     }
 
     // Don't allow overriding built-in schemes - WebKit will reject them
-    if (builtInSchemes.find(scheme) != builtInSchemes.end()) {
+    if (builtInSchemes.find(normalized) != builtInSchemes.end()) {
       continue;
     }
 
-    // Register the custom URI scheme with the web context
-    webkit_web_context_register_uri_scheme(
-        context, scheme.c_str(), InAppWebView::OnCustomSchemeRequest, this, nullptr);
+    allowedSchemes.insert(normalized);
+
+    // 同一 WebKitWebContext 下每个自定义 scheme 仅注册一次
+    if (registry->registered_schemes.insert(normalized).second) {
+      webkit_web_context_register_uri_scheme(
+          context, normalized.c_str(), InAppWebView::OnCustomSchemeRequest, nullptr, nullptr);
+    }
+  }
+
+  if (!allowedSchemes.empty()) {
+    auto& entry = registry->views[webview_];
+    entry.state = pending_state_;
+    entry.schemes = std::move(allowedSchemes);
   }
 }
 
 void InAppWebView::OnCustomSchemeRequest(WebKitURISchemeRequest* request, gpointer user_data) {
-  auto* self = static_cast<InAppWebView*>(user_data);
+  (void)user_data;
+  if (request == nullptr) {
+    return;
+  }
+
+  // 通过 request 关联的 WebKitWebView 与 WebKitWebContext 路由表解析当前仍存活的宿主实例，
+  // 并核对该视图确实声明了当前请求的 scheme，避免同一 context 下未声明该 scheme 的其他视图被误派发。
+  WebKitWebView* request_view = webkit_uri_scheme_request_get_web_view(request);
+  WebKitWebContext* context =
+      request_view != nullptr ? webkit_web_view_get_context(request_view) : nullptr;
+  auto* registry = GetCustomSchemeRegistry(context);
+  const std::string request_scheme =
+      NormalizeUriScheme(webkit_uri_scheme_request_get_scheme(request));
+
+  std::shared_ptr<PendingDialogsState> state;
+  bool scheme_allowed = false;
+  if (registry != nullptr && request_view != nullptr && !request_scheme.empty()) {
+    auto it = registry->views.find(request_view);
+    if (it != registry->views.end()) {
+      state = it->second.state.lock();
+      if (!state || !state->alive) {
+        registry->views.erase(it);
+        state.reset();
+      } else {
+        scheme_allowed = (it->second.schemes.find(request_scheme) != it->second.schemes.end());
+      }
+    }
+  }
+
+  InAppWebView* self = (state && state->alive && scheme_allowed) ? state->owner : nullptr;
   if (self == nullptr || self->webview_ == nullptr || self->channel_delegate_ == nullptr) {
-    // Finish with error if we can't handle it
-    g_autoptr(GError) error =
-        g_error_new(G_IO_ERROR, G_IO_ERROR_FAILED, "WebView not available");
+    // Finish with error if the view is unavailable or did not register this scheme
+    g_autoptr(GError) error = g_error_new(
+        G_IO_ERROR, G_IO_ERROR_FAILED,
+        scheme_allowed ? "WebView not available" : "Custom scheme not registered for this WebView");
     webkit_uri_scheme_request_finish_error(request, error);
     return;
   }
@@ -8032,50 +9382,78 @@ void InAppWebView::OnCustomSchemeRequest(WebKitURISchemeRequest* request, gpoint
   auto webResourceRequest =
       std::make_shared<WebResourceRequest>(url_str, method_str, headers_map, true);
 
-  // Hold a reference to the request while we wait for the Dart callback
+  // 纳入 pending_state_->custom_scheme_requests 统一管理，确保析构立即 finish_error+unref
   g_object_ref(request);
+  const int64_t requestId = ++state->next_custom_scheme_id;
+  state->custom_scheme_requests[requestId] = request;
+  std::weak_ptr<PendingDialogsState> weakState = state;
 
   // Create callback to handle response from Dart
   auto callback = std::make_unique<WebViewChannelDelegate::LoadResourceWithCustomSchemeCallback>();
 
   // Set up the nonNullSuccess handler to process the response
-  callback->nonNullSuccess = [request](const std::shared_ptr<CustomSchemeResponse>& response) -> bool {
+  callback->nonNullSuccess = [weakState, requestId](
+      const std::shared_ptr<CustomSchemeResponse>& response) -> bool {
+    WebKitURISchemeRequest* pendingRequest = TakePendingCustomSchemeRequest(weakState, requestId);
+    if (pendingRequest == nullptr) {
+      return false;
+    }
     if (response == nullptr || response->data.empty()) {
       // No response provided - finish with error
       g_autoptr(GError) error =
           g_error_new(G_IO_ERROR, G_IO_ERROR_NOT_FOUND, "Resource not found");
-      webkit_uri_scheme_request_finish_error(request, error);
+      webkit_uri_scheme_request_finish_error(pendingRequest, error);
     } else {
       // Create input stream from response data
-      GInputStream* stream =
-          g_memory_input_stream_new_from_data(g_memdup2(response->data.data(), response->data.size()),
-                                              response->data.size(), g_free);
+      GInputStream* stream = g_memory_input_stream_new_from_data(
+          g_memdup2(response->data.data(), response->data.size()), response->data.size(), g_free);
 
       // Finish the request with the response data
-      webkit_uri_scheme_request_finish(request, stream, response->data.size(),
+      webkit_uri_scheme_request_finish(pendingRequest, stream, response->data.size(),
                                        response->contentType.c_str());
 
       g_object_unref(stream);
     }
-    g_object_unref(request);
+    g_object_unref(pendingRequest);
     return false;  // Don't run defaultBehaviour
   };
 
   // Set up the nullSuccess handler for when Dart returns null
-  callback->nullSuccess = [request]() -> bool {
+  callback->nullSuccess = [weakState, requestId]() -> bool {
+    WebKitURISchemeRequest* pendingRequest = TakePendingCustomSchemeRequest(weakState, requestId);
+    if (pendingRequest == nullptr) {
+      return false;
+    }
     g_autoptr(GError) error =
         g_error_new(G_IO_ERROR, G_IO_ERROR_NOT_FOUND, "Resource not found");
-    webkit_uri_scheme_request_finish_error(request, error);
-    g_object_unref(request);
+    webkit_uri_scheme_request_finish_error(pendingRequest, error);
+    g_object_unref(pendingRequest);
     return false;  // Don't run defaultBehaviour
   };
 
+  // 兜底 handleNotImplemented 路径，避免 Dart 未实现时泄漏 WebKitURISchemeRequest
+  callback->defaultBehaviour = [weakState, requestId](
+      const std::optional<std::shared_ptr<CustomSchemeResponse>>&) {
+    WebKitURISchemeRequest* pendingRequest = TakePendingCustomSchemeRequest(weakState, requestId);
+    if (pendingRequest == nullptr) {
+      return;
+    }
+    g_autoptr(GError) error =
+        g_error_new(G_IO_ERROR, G_IO_ERROR_NOT_FOUND, "Resource not found");
+    webkit_uri_scheme_request_finish_error(pendingRequest, error);
+    g_object_unref(pendingRequest);
+  };
+
   // Set up the error handler
-  callback->error = [request](const std::string& code, const std::string& message) {
+  callback->error = [weakState, requestId](const std::string& code, const std::string& message) {
+    WebKitURISchemeRequest* pendingRequest = TakePendingCustomSchemeRequest(weakState, requestId);
+    if (pendingRequest == nullptr) {
+      return;
+    }
     g_autoptr(GError) error =
         g_error_new(G_IO_ERROR, G_IO_ERROR_FAILED, "%s: %s", code.c_str(), message.c_str());
-    webkit_uri_scheme_request_finish_error(request, error);
-    g_object_unref(request);
+    webkit_uri_scheme_request_finish_error(pendingRequest, error);
+    g_object_unref(pendingRequest);
   };
 
   // Invoke the Dart callback

@@ -1,6 +1,8 @@
 #include "webview_channel_delegate.h"
 
 #include <cstring>
+#include <exception>
+#include <memory>
 
 #include "../in_app_browser/in_app_browser.h"
 #include "../types/client_cert_challenge.h"
@@ -24,6 +26,49 @@ namespace {
 // Helper to compare method names
 bool string_equals(const gchar* a, const char* b) {
   return strcmp(a, b) == 0;
+}
+
+// 统一处理 MethodChannel 异步响应：
+// 1. std::unique_ptr RAII 释放回调对象，避免异常跳过 delete
+// 2. code / message / error->message 统一判空转空串，避免 std::string(nullptr) 抛 std::logic_error
+// 3. try/catch 兜底，绝不让 C++ 异常越过 GLib C 回调 ABI
+template <typename CallbackT>
+void HandleMethodChannelAsyncResult(GObject* source, GAsyncResult* result, gpointer user_data) {
+  std::unique_ptr<CallbackT> cb(static_cast<CallbackT*>(user_data));
+  if (!cb) {
+    return;
+  }
+
+  try {
+    FlMethodChannel* ch = FL_METHOD_CHANNEL(source);
+
+    g_autoptr(GError) error = nullptr;
+    g_autoptr(FlMethodResponse) response =
+        fl_method_channel_invoke_method_finish(ch, result, &error);
+
+    if (error != nullptr) {
+      std::string message =
+          error->message != nullptr ? std::string(error->message) : std::string();
+      cb->handleError("CHANNEL_ERROR", message);
+    } else if (response != nullptr && FL_IS_METHOD_SUCCESS_RESPONSE(response)) {
+      FlValue* returnValue =
+          fl_method_success_response_get_result(FL_METHOD_SUCCESS_RESPONSE(response));
+      cb->handleResult(returnValue);
+    } else if (response != nullptr && FL_IS_METHOD_ERROR_RESPONSE(response)) {
+      FlMethodErrorResponse* errorResponse = FL_METHOD_ERROR_RESPONSE(response);
+      const gchar* rawCode = fl_method_error_response_get_code(errorResponse);
+      const gchar* rawMessage = fl_method_error_response_get_message(errorResponse);
+      cb->handleError(rawCode != nullptr ? std::string(rawCode) : std::string(),
+                      rawMessage != nullptr ? std::string(rawMessage) : std::string());
+    } else {
+      cb->handleNotImplemented();
+    }
+  } catch (const std::exception& e) {
+    g_warning("WebViewChannelDelegate: uncaught exception in async response: %s",
+              e.what() != nullptr ? e.what() : "unknown");
+  } catch (...) {
+    g_warning("WebViewChannelDelegate: uncaught unknown exception in async response");
+  }
 }
 }  // namespace
 
@@ -231,7 +276,8 @@ void WebViewChannelDelegate::HandleMethodCall(FlMethodCall* method_call) {
   if (string_equals(methodName, "show")) {
     if (inAppBrowser) {
       inAppBrowser->show();
-      fl_method_call_respond_success(method_call, fl_value_new_bool(true), nullptr);
+      g_autoptr(FlValue) result = fl_value_new_bool(true);
+      fl_method_call_respond_success(method_call, result, nullptr);
     } else {
       fl_method_call_respond_not_implemented(method_call, nullptr);
     }
@@ -241,7 +287,8 @@ void WebViewChannelDelegate::HandleMethodCall(FlMethodCall* method_call) {
   if (string_equals(methodName, "hide")) {
     if (inAppBrowser) {
       inAppBrowser->hide();
-      fl_method_call_respond_success(method_call, fl_value_new_bool(true), nullptr);
+      g_autoptr(FlValue) result = fl_value_new_bool(true);
+      fl_method_call_respond_success(method_call, result, nullptr);
     } else {
       fl_method_call_respond_not_implemented(method_call, nullptr);
     }
@@ -251,7 +298,8 @@ void WebViewChannelDelegate::HandleMethodCall(FlMethodCall* method_call) {
   if (string_equals(methodName, "close")) {
     if (inAppBrowser) {
       inAppBrowser->close();
-      fl_method_call_respond_success(method_call, fl_value_new_bool(true), nullptr);
+      g_autoptr(FlValue) result = fl_value_new_bool(true);
+      fl_method_call_respond_success(method_call, result, nullptr);
     } else {
       fl_method_call_respond_not_implemented(method_call, nullptr);
     }
@@ -261,7 +309,8 @@ void WebViewChannelDelegate::HandleMethodCall(FlMethodCall* method_call) {
   if (string_equals(methodName, "isHidden")) {
     if (inAppBrowser) {
       bool hidden = inAppBrowser->isHidden();
-      fl_method_call_respond_success(method_call, fl_value_new_bool(hidden), nullptr);
+      g_autoptr(FlValue) result = fl_value_new_bool(hidden);
+      fl_method_call_respond_success(method_call, result, nullptr);
     } else {
       fl_method_call_respond_not_implemented(method_call, nullptr);
     }
@@ -702,7 +751,7 @@ void WebViewChannelDelegate::HandleMethodCall(FlMethodCall* method_call) {
     bool autoname = get_fl_map_value<bool>(args, "autoname", false);
     
     if (filePath.empty()) {
-      fl_method_call_respond_success(method_call, fl_value_new_null(), nullptr);
+      fl_method_call_respond_success(method_call, nullptr, nullptr);
       return;
     }
     
@@ -714,7 +763,7 @@ void WebViewChannelDelegate::HandleMethodCall(FlMethodCall* method_call) {
         g_autoptr(FlValue) flResult = fl_value_new_string(result->c_str());
         fl_method_call_respond_success(method_call, flResult, nullptr);
       } else {
-        fl_method_call_respond_success(method_call, fl_value_new_null(), nullptr);
+        fl_method_call_respond_success(method_call, nullptr, nullptr);
       }
       g_object_unref(method_call);
     });
@@ -865,7 +914,7 @@ void WebViewChannelDelegate::HandleMethodCall(FlMethodCall* method_call) {
         });
         fl_method_call_respond_success(method_call, result, nullptr);
       } else {
-        fl_method_call_respond_success(method_call, fl_value_new_null(), nullptr);
+        fl_method_call_respond_success(method_call, nullptr, nullptr);
       }
       g_object_unref(method_call);
     });
@@ -1173,37 +1222,14 @@ void WebViewChannelDelegate::shouldOverrideUrlLoading(
     return;
   }
 
-  FlValue* args = navigationAction->toFlValue();
+  g_autoptr(FlValue) args = navigationAction->toFlValue();
 
   // Store callback for async response handling
   auto* callbackPtr = callback.release();
 
   invokeMethodWithResult(
       "shouldOverrideUrlLoading", args,
-      [](GObject* source, GAsyncResult* result, gpointer user_data) {
-        auto* cb = static_cast<ShouldOverrideUrlLoadingCallback*>(user_data);
-        FlMethodChannel* ch = FL_METHOD_CHANNEL(source);
-
-        g_autoptr(GError) error = nullptr;
-        g_autoptr(FlMethodResponse) response =
-            fl_method_channel_invoke_method_finish(ch, result, &error);
-
-        if (error != nullptr) {
-          cb->handleError("CHANNEL_ERROR", error->message);
-        } else if (FL_IS_METHOD_SUCCESS_RESPONSE(response)) {
-          FlValue* returnValue =
-              fl_method_success_response_get_result(FL_METHOD_SUCCESS_RESPONSE(response));
-          cb->handleResult(returnValue);
-        } else if (FL_IS_METHOD_ERROR_RESPONSE(response)) {
-          FlMethodErrorResponse* errorResponse = FL_METHOD_ERROR_RESPONSE(response);
-          cb->handleError(fl_method_error_response_get_code(errorResponse),
-                          fl_method_error_response_get_message(errorResponse));
-        } else {
-          cb->handleNotImplemented();
-        }
-
-        delete cb;
-      },
+      HandleMethodChannelAsyncResult<ShouldOverrideUrlLoadingCallback>,
       callbackPtr);
 }
 
@@ -1277,30 +1303,7 @@ void WebViewChannelDelegate::onCallJsHandler(
 
   invokeMethodWithResult(
       "onCallJsHandler", args,
-      [](GObject* source, GAsyncResult* result, gpointer user_data) {
-        auto* cb = static_cast<CallJsHandlerCallback*>(user_data);
-        FlMethodChannel* ch = FL_METHOD_CHANNEL(source);
-
-        g_autoptr(GError) error = nullptr;
-        g_autoptr(FlMethodResponse) response =
-            fl_method_channel_invoke_method_finish(ch, result, &error);
-
-        if (error != nullptr) {
-          cb->handleError("CHANNEL_ERROR", error->message);
-        } else if (FL_IS_METHOD_SUCCESS_RESPONSE(response)) {
-          FlValue* returnValue =
-              fl_method_success_response_get_result(FL_METHOD_SUCCESS_RESPONSE(response));
-          cb->handleResult(returnValue);
-        } else if (FL_IS_METHOD_ERROR_RESPONSE(response)) {
-          FlMethodErrorResponse* errorResponse = FL_METHOD_ERROR_RESPONSE(response);
-          cb->handleError(fl_method_error_response_get_code(errorResponse),
-                          fl_method_error_response_get_message(errorResponse));
-        } else {
-          cb->handleNotImplemented();
-        }
-
-        delete cb;
-      },
+      HandleMethodChannelAsyncResult<CallJsHandlerCallback>,
       callbackPtr);
 }
 
@@ -1354,36 +1357,13 @@ void WebViewChannelDelegate::shouldInterceptRequest(
     return;
   }
 
-  FlValue* args = request->toFlValue();
+  g_autoptr(FlValue) args = request->toFlValue();
 
   auto* callbackPtr = callback.release();
 
   invokeMethodWithResult(
       "shouldInterceptRequest", args,
-      [](GObject* source, GAsyncResult* result, gpointer user_data) {
-        auto* cb = static_cast<ShouldInterceptRequestCallback*>(user_data);
-        FlMethodChannel* ch = FL_METHOD_CHANNEL(source);
-
-        g_autoptr(GError) error = nullptr;
-        g_autoptr(FlMethodResponse) response =
-            fl_method_channel_invoke_method_finish(ch, result, &error);
-
-        if (error != nullptr) {
-          cb->handleError("CHANNEL_ERROR", error->message);
-        } else if (FL_IS_METHOD_SUCCESS_RESPONSE(response)) {
-          FlValue* returnValue =
-              fl_method_success_response_get_result(FL_METHOD_SUCCESS_RESPONSE(response));
-          cb->handleResult(returnValue);
-        } else if (FL_IS_METHOD_ERROR_RESPONSE(response)) {
-          FlMethodErrorResponse* errorResponse = FL_METHOD_ERROR_RESPONSE(response);
-          cb->handleError(fl_method_error_response_get_code(errorResponse),
-                          fl_method_error_response_get_message(errorResponse));
-        } else {
-          cb->handleNotImplemented();
-        }
-
-        delete cb;
-      },
+      HandleMethodChannelAsyncResult<ShouldInterceptRequestCallback>,
       callbackPtr);
 }
 
@@ -1414,35 +1394,12 @@ void WebViewChannelDelegate::onCreateWindow(std::unique_ptr<CreateWindowAction> 
     return;
   }
 
-  FlValue* args = createWindowAction->toFlValue();
+  g_autoptr(FlValue) args = createWindowAction->toFlValue();
   auto* callbackPtr = callback.release();
 
   invokeMethodWithResult(
       "onCreateWindow", args,
-      [](GObject* source, GAsyncResult* result, gpointer user_data) {
-        auto* cb = static_cast<CreateWindowCallback*>(user_data);
-        FlMethodChannel* ch = FL_METHOD_CHANNEL(source);
-
-        g_autoptr(GError) error = nullptr;
-        g_autoptr(FlMethodResponse) response =
-            fl_method_channel_invoke_method_finish(ch, result, &error);
-
-        if (error != nullptr) {
-          cb->handleError("CHANNEL_ERROR", error->message);
-        } else if (FL_IS_METHOD_SUCCESS_RESPONSE(response)) {
-          FlValue* returnValue =
-              fl_method_success_response_get_result(FL_METHOD_SUCCESS_RESPONSE(response));
-          cb->handleResult(returnValue);
-        } else if (FL_IS_METHOD_ERROR_RESPONSE(response)) {
-          FlMethodErrorResponse* errorResponse = FL_METHOD_ERROR_RESPONSE(response);
-          cb->handleError(fl_method_error_response_get_code(errorResponse),
-                          fl_method_error_response_get_message(errorResponse));
-        } else {
-          cb->handleNotImplemented();
-        }
-
-        delete cb;
-      },
+      HandleMethodChannelAsyncResult<CreateWindowCallback>,
       callbackPtr);
 }
 
@@ -1453,35 +1410,12 @@ void WebViewChannelDelegate::onJsAlert(std::unique_ptr<JsAlertRequest> request,
     return;
   }
 
-  FlValue* args = request->toFlValue();
+  g_autoptr(FlValue) args = request->toFlValue();
   auto* callbackPtr = callback.release();
 
   invokeMethodWithResult(
       "onJsAlert", args,
-      [](GObject* source, GAsyncResult* result, gpointer user_data) {
-        auto* cb = static_cast<JsAlertCallback*>(user_data);
-        FlMethodChannel* ch = FL_METHOD_CHANNEL(source);
-
-        g_autoptr(GError) error = nullptr;
-        g_autoptr(FlMethodResponse) response =
-            fl_method_channel_invoke_method_finish(ch, result, &error);
-
-        if (error != nullptr) {
-          cb->handleError("CHANNEL_ERROR", error->message);
-        } else if (FL_IS_METHOD_SUCCESS_RESPONSE(response)) {
-          FlValue* returnValue =
-              fl_method_success_response_get_result(FL_METHOD_SUCCESS_RESPONSE(response));
-          cb->handleResult(returnValue);
-        } else if (FL_IS_METHOD_ERROR_RESPONSE(response)) {
-          FlMethodErrorResponse* errorResponse = FL_METHOD_ERROR_RESPONSE(response);
-          cb->handleError(fl_method_error_response_get_code(errorResponse),
-                          fl_method_error_response_get_message(errorResponse));
-        } else {
-          cb->handleNotImplemented();
-        }
-
-        delete cb;
-      },
+      HandleMethodChannelAsyncResult<JsAlertCallback>,
       callbackPtr);
 }
 
@@ -1492,35 +1426,12 @@ void WebViewChannelDelegate::onJsConfirm(std::unique_ptr<JsConfirmRequest> reque
     return;
   }
 
-  FlValue* args = request->toFlValue();
+  g_autoptr(FlValue) args = request->toFlValue();
   auto* callbackPtr = callback.release();
 
   invokeMethodWithResult(
       "onJsConfirm", args,
-      [](GObject* source, GAsyncResult* result, gpointer user_data) {
-        auto* cb = static_cast<JsConfirmCallback*>(user_data);
-        FlMethodChannel* ch = FL_METHOD_CHANNEL(source);
-
-        g_autoptr(GError) error = nullptr;
-        g_autoptr(FlMethodResponse) response =
-            fl_method_channel_invoke_method_finish(ch, result, &error);
-
-        if (error != nullptr) {
-          cb->handleError("CHANNEL_ERROR", error->message);
-        } else if (FL_IS_METHOD_SUCCESS_RESPONSE(response)) {
-          FlValue* returnValue =
-              fl_method_success_response_get_result(FL_METHOD_SUCCESS_RESPONSE(response));
-          cb->handleResult(returnValue);
-        } else if (FL_IS_METHOD_ERROR_RESPONSE(response)) {
-          FlMethodErrorResponse* errorResponse = FL_METHOD_ERROR_RESPONSE(response);
-          cb->handleError(fl_method_error_response_get_code(errorResponse),
-                          fl_method_error_response_get_message(errorResponse));
-        } else {
-          cb->handleNotImplemented();
-        }
-
-        delete cb;
-      },
+      HandleMethodChannelAsyncResult<JsConfirmCallback>,
       callbackPtr);
 }
 
@@ -1531,35 +1442,12 @@ void WebViewChannelDelegate::onJsPrompt(std::unique_ptr<JsPromptRequest> request
     return;
   }
 
-  FlValue* args = request->toFlValue();
+  g_autoptr(FlValue) args = request->toFlValue();
   auto* callbackPtr = callback.release();
 
   invokeMethodWithResult(
       "onJsPrompt", args,
-      [](GObject* source, GAsyncResult* result, gpointer user_data) {
-        auto* cb = static_cast<JsPromptCallback*>(user_data);
-        FlMethodChannel* ch = FL_METHOD_CHANNEL(source);
-
-        g_autoptr(GError) error = nullptr;
-        g_autoptr(FlMethodResponse) response =
-            fl_method_channel_invoke_method_finish(ch, result, &error);
-
-        if (error != nullptr) {
-          cb->handleError("CHANNEL_ERROR", error->message);
-        } else if (FL_IS_METHOD_SUCCESS_RESPONSE(response)) {
-          FlValue* returnValue =
-              fl_method_success_response_get_result(FL_METHOD_SUCCESS_RESPONSE(response));
-          cb->handleResult(returnValue);
-        } else if (FL_IS_METHOD_ERROR_RESPONSE(response)) {
-          FlMethodErrorResponse* errorResponse = FL_METHOD_ERROR_RESPONSE(response);
-          cb->handleError(fl_method_error_response_get_code(errorResponse),
-                          fl_method_error_response_get_message(errorResponse));
-        } else {
-          cb->handleNotImplemented();
-        }
-
-        delete cb;
-      },
+      HandleMethodChannelAsyncResult<JsPromptCallback>,
       callbackPtr);
 }
 
@@ -1578,30 +1466,7 @@ void WebViewChannelDelegate::onJsBeforeUnload(
 
   invokeMethodWithResult(
       "onJsBeforeUnload", args,
-      [](GObject* source, GAsyncResult* result, gpointer user_data) {
-        auto* cb = static_cast<JsBeforeUnloadCallback*>(user_data);
-        FlMethodChannel* ch = FL_METHOD_CHANNEL(source);
-
-        g_autoptr(GError) error = nullptr;
-        g_autoptr(FlMethodResponse) response =
-            fl_method_channel_invoke_method_finish(ch, result, &error);
-
-        if (error != nullptr) {
-          cb->handleError("CHANNEL_ERROR", error->message);
-        } else if (FL_IS_METHOD_SUCCESS_RESPONSE(response)) {
-          FlValue* returnValue =
-              fl_method_success_response_get_result(FL_METHOD_SUCCESS_RESPONSE(response));
-          cb->handleResult(returnValue);
-        } else if (FL_IS_METHOD_ERROR_RESPONSE(response)) {
-          FlMethodErrorResponse* errorResponse = FL_METHOD_ERROR_RESPONSE(response);
-          cb->handleError(fl_method_error_response_get_code(errorResponse),
-                          fl_method_error_response_get_message(errorResponse));
-        } else {
-          cb->handleNotImplemented();
-        }
-
-        delete cb;
-      },
+      HandleMethodChannelAsyncResult<JsBeforeUnloadCallback>,
       callbackPtr);
 }
 
@@ -1613,35 +1478,12 @@ void WebViewChannelDelegate::onPermissionRequest(
     return;
   }
 
-  FlValue* args = request->toFlValue();
+  g_autoptr(FlValue) args = request->toFlValue();
   auto* callbackPtr = callback.release();
 
   invokeMethodWithResult(
       "onPermissionRequest", args,
-      [](GObject* source, GAsyncResult* result, gpointer user_data) {
-        auto* cb = static_cast<PermissionRequestCallback*>(user_data);
-        FlMethodChannel* ch = FL_METHOD_CHANNEL(source);
-
-        g_autoptr(GError) error = nullptr;
-        g_autoptr(FlMethodResponse) response =
-            fl_method_channel_invoke_method_finish(ch, result, &error);
-
-        if (error != nullptr) {
-          cb->handleError("CHANNEL_ERROR", error->message);
-        } else if (FL_IS_METHOD_SUCCESS_RESPONSE(response)) {
-          FlValue* returnValue =
-              fl_method_success_response_get_result(FL_METHOD_SUCCESS_RESPONSE(response));
-          cb->handleResult(returnValue);
-        } else if (FL_IS_METHOD_ERROR_RESPONSE(response)) {
-          FlMethodErrorResponse* errorResponse = FL_METHOD_ERROR_RESPONSE(response);
-          cb->handleError(fl_method_error_response_get_code(errorResponse),
-                          fl_method_error_response_get_message(errorResponse));
-        } else {
-          cb->handleNotImplemented();
-        }
-
-        delete cb;
-      },
+      HandleMethodChannelAsyncResult<PermissionRequestCallback>,
       callbackPtr);
 }
 
@@ -1653,35 +1495,12 @@ void WebViewChannelDelegate::onReceivedHttpAuthRequest(
     return;
   }
 
-  FlValue* args = challenge->toFlValue();
+  g_autoptr(FlValue) args = challenge->toFlValue();
   auto* callbackPtr = callback.release();
 
   invokeMethodWithResult(
       "onReceivedHttpAuthRequest", args,
-      [](GObject* source, GAsyncResult* result, gpointer user_data) {
-        auto* cb = static_cast<HttpAuthRequestCallback*>(user_data);
-        FlMethodChannel* ch = FL_METHOD_CHANNEL(source);
-
-        g_autoptr(GError) error = nullptr;
-        g_autoptr(FlMethodResponse) response =
-            fl_method_channel_invoke_method_finish(ch, result, &error);
-
-        if (error != nullptr) {
-          cb->handleError("CHANNEL_ERROR", error->message);
-        } else if (FL_IS_METHOD_SUCCESS_RESPONSE(response)) {
-          FlValue* returnValue =
-              fl_method_success_response_get_result(FL_METHOD_SUCCESS_RESPONSE(response));
-          cb->handleResult(returnValue);
-        } else if (FL_IS_METHOD_ERROR_RESPONSE(response)) {
-          FlMethodErrorResponse* errorResponse = FL_METHOD_ERROR_RESPONSE(response);
-          cb->handleError(fl_method_error_response_get_code(errorResponse),
-                          fl_method_error_response_get_message(errorResponse));
-        } else {
-          cb->handleNotImplemented();
-        }
-
-        delete cb;
-      },
+      HandleMethodChannelAsyncResult<HttpAuthRequestCallback>,
       callbackPtr);
 }
 
@@ -1693,35 +1512,12 @@ void WebViewChannelDelegate::onReceivedServerTrustAuthRequest(
     return;
   }
 
-  FlValue* args = challenge->toFlValue();
+  g_autoptr(FlValue) args = challenge->toFlValue();
   auto* callbackPtr = callback.release();
 
   invokeMethodWithResult(
       "onReceivedServerTrustAuthRequest", args,
-      [](GObject* source, GAsyncResult* result, gpointer user_data) {
-        auto* cb = static_cast<ServerTrustAuthRequestCallback*>(user_data);
-        FlMethodChannel* ch = FL_METHOD_CHANNEL(source);
-
-        g_autoptr(GError) error = nullptr;
-        g_autoptr(FlMethodResponse) response =
-            fl_method_channel_invoke_method_finish(ch, result, &error);
-
-        if (error != nullptr) {
-          cb->handleError("CHANNEL_ERROR", error->message);
-        } else if (FL_IS_METHOD_SUCCESS_RESPONSE(response)) {
-          FlValue* returnValue =
-              fl_method_success_response_get_result(FL_METHOD_SUCCESS_RESPONSE(response));
-          cb->handleResult(returnValue);
-        } else if (FL_IS_METHOD_ERROR_RESPONSE(response)) {
-          FlMethodErrorResponse* errorResponse = FL_METHOD_ERROR_RESPONSE(response);
-          cb->handleError(fl_method_error_response_get_code(errorResponse),
-                          fl_method_error_response_get_message(errorResponse));
-        } else {
-          cb->handleNotImplemented();
-        }
-
-        delete cb;
-      },
+      HandleMethodChannelAsyncResult<ServerTrustAuthRequestCallback>,
       callbackPtr);
 }
 
@@ -1733,35 +1529,12 @@ void WebViewChannelDelegate::onReceivedClientCertRequest(
     return;
   }
 
-  FlValue* args = challenge->toFlValue();
+  g_autoptr(FlValue) args = challenge->toFlValue();
   auto* callbackPtr = callback.release();
 
   invokeMethodWithResult(
       "onReceivedClientCertRequest", args,
-      [](GObject* source, GAsyncResult* result, gpointer user_data) {
-        auto* cb = static_cast<ClientCertRequestCallback*>(user_data);
-        FlMethodChannel* ch = FL_METHOD_CHANNEL(source);
-
-        g_autoptr(GError) error = nullptr;
-        g_autoptr(FlMethodResponse) response =
-            fl_method_channel_invoke_method_finish(ch, result, &error);
-
-        if (error != nullptr) {
-          cb->handleError("CHANNEL_ERROR", error->message);
-        } else if (FL_IS_METHOD_SUCCESS_RESPONSE(response)) {
-          FlValue* returnValue =
-              fl_method_success_response_get_result(FL_METHOD_SUCCESS_RESPONSE(response));
-          cb->handleResult(returnValue);
-        } else if (FL_IS_METHOD_ERROR_RESPONSE(response)) {
-          FlMethodErrorResponse* errorResponse = FL_METHOD_ERROR_RESPONSE(response);
-          cb->handleError(fl_method_error_response_get_code(errorResponse),
-                          fl_method_error_response_get_message(errorResponse));
-        } else {
-          cb->handleNotImplemented();
-        }
-
-        delete cb;
-      },
+      HandleMethodChannelAsyncResult<ClientCertRequestCallback>,
       callbackPtr);
 }
 
@@ -1773,35 +1546,12 @@ void WebViewChannelDelegate::onDownloadStarting(
     return;
   }
 
-  FlValue* args = request->toFlValue();
+  g_autoptr(FlValue) args = request->toFlValue();
   auto* callbackPtr = callback.release();
 
   invokeMethodWithResult(
       "onDownloadStarting", args,
-      [](GObject* source, GAsyncResult* result, gpointer user_data) {
-        auto* cb = static_cast<DownloadStartCallback*>(user_data);
-        FlMethodChannel* ch = FL_METHOD_CHANNEL(source);
-
-        g_autoptr(GError) error = nullptr;
-        g_autoptr(FlMethodResponse) response =
-            fl_method_channel_invoke_method_finish(ch, result, &error);
-
-        if (error != nullptr) {
-          cb->handleError("CHANNEL_ERROR", error->message);
-        } else if (FL_IS_METHOD_SUCCESS_RESPONSE(response)) {
-          FlValue* returnValue =
-              fl_method_success_response_get_result(FL_METHOD_SUCCESS_RESPONSE(response));
-          cb->handleResult(returnValue);
-        } else if (FL_IS_METHOD_ERROR_RESPONSE(response)) {
-          FlMethodErrorResponse* errorResponse = FL_METHOD_ERROR_RESPONSE(response);
-          cb->handleError(fl_method_error_response_get_code(errorResponse),
-                          fl_method_error_response_get_message(errorResponse));
-        } else {
-          cb->handleNotImplemented();
-        }
-
-        delete cb;
-      },
+      HandleMethodChannelAsyncResult<DownloadStartCallback>,
       callbackPtr);
 }
 
@@ -1876,26 +1626,38 @@ void WebViewChannelDelegate::onShowFileChooser(
   invokeMethodWithResult(
       "onShowFileChooser", args,
       [](GObject* source, GAsyncResult* result, gpointer user_data) {
-        auto* data = static_cast<ShowFileChooserCallbackData*>(user_data);
-        FlMethodChannel* ch = FL_METHOD_CHANNEL(source);
-
-        g_autoptr(GError) error = nullptr;
-        g_autoptr(FlMethodResponse) response =
-            fl_method_channel_invoke_method_finish(ch, result, &error);
-
-        if (error != nullptr || !FL_IS_METHOD_SUCCESS_RESPONSE(response)) {
-          data->callback(ShowFileChooserResponse());
-          delete data;
+        std::unique_ptr<ShowFileChooserCallbackData> data(
+            static_cast<ShowFileChooserCallbackData*>(user_data));
+        if (!data) {
           return;
         }
+        try {
+          FlMethodChannel* ch = FL_METHOD_CHANNEL(source);
 
-        FlValue* returnValue =
-            fl_method_success_response_get_result(FL_METHOD_SUCCESS_RESPONSE(response));
+          g_autoptr(GError) error = nullptr;
+          g_autoptr(FlMethodResponse) response =
+              fl_method_channel_invoke_method_finish(ch, result, &error);
 
-        // Errors / null / unexpected types should behave as: handledByClient=false.
-        data->callback(ShowFileChooserResponse::fromFlValue(returnValue));
+          if (error != nullptr || response == nullptr ||
+              !FL_IS_METHOD_SUCCESS_RESPONSE(response)) {
+            if (data->callback) {
+              data->callback(ShowFileChooserResponse());
+            }
+            return;
+          }
 
-        delete data;
+          FlValue* returnValue =
+              fl_method_success_response_get_result(FL_METHOD_SUCCESS_RESPONSE(response));
+
+          if (data->callback) {
+            data->callback(ShowFileChooserResponse::fromFlValue(returnValue));
+          }
+        } catch (const std::exception& e) {
+          g_warning("WebViewChannelDelegate: uncaught exception in onShowFileChooser: %s",
+                    e.what() != nullptr ? e.what() : "unknown");
+        } catch (...) {
+          g_warning("WebViewChannelDelegate: uncaught unknown exception in onShowFileChooser");
+        }
       },
       callbackData);
 }
@@ -1940,36 +1702,13 @@ void WebViewChannelDelegate::onLoadResourceWithCustomScheme(
     return;
   }
 
-  FlValue* args = request->toFlValue();
+  g_autoptr(FlValue) args = request->toFlValue();
 
   auto* callbackPtr = callback.release();
 
   invokeMethodWithResult(
       "onLoadResourceWithCustomScheme", args,
-      [](GObject* source, GAsyncResult* result, gpointer user_data) {
-        auto* cb = static_cast<LoadResourceWithCustomSchemeCallback*>(user_data);
-        FlMethodChannel* ch = FL_METHOD_CHANNEL(source);
-
-        g_autoptr(GError) error = nullptr;
-        g_autoptr(FlMethodResponse) response =
-            fl_method_channel_invoke_method_finish(ch, result, &error);
-
-        if (error != nullptr) {
-          cb->handleError("CHANNEL_ERROR", error->message);
-        } else if (FL_IS_METHOD_SUCCESS_RESPONSE(response)) {
-          FlValue* returnValue =
-              fl_method_success_response_get_result(FL_METHOD_SUCCESS_RESPONSE(response));
-          cb->handleResult(returnValue);
-        } else if (FL_IS_METHOD_ERROR_RESPONSE(response)) {
-          FlMethodErrorResponse* errorResponse = FL_METHOD_ERROR_RESPONSE(response);
-          cb->handleError(fl_method_error_response_get_code(errorResponse),
-                          fl_method_error_response_get_message(errorResponse));
-        } else {
-          cb->handleNotImplemented();
-        }
-
-        delete cb;
-      },
+      HandleMethodChannelAsyncResult<LoadResourceWithCustomSchemeCallback>,
       callbackPtr);
 }
 
@@ -2039,30 +1778,7 @@ void WebViewChannelDelegate::onNavigationResponse(
 
   invokeMethodWithResult(
       "onNavigationResponse", args,
-      [](GObject* source, GAsyncResult* result, gpointer user_data) {
-        auto* cb = static_cast<NavigationResponseCallback*>(user_data);
-        FlMethodChannel* ch = FL_METHOD_CHANNEL(source);
-
-        g_autoptr(GError) error = nullptr;
-        g_autoptr(FlMethodResponse) response =
-            fl_method_channel_invoke_method_finish(ch, result, &error);
-
-        if (error != nullptr) {
-          cb->handleError("CHANNEL_ERROR", error->message);
-        } else if (FL_IS_METHOD_SUCCESS_RESPONSE(response)) {
-          FlValue* returnValue =
-              fl_method_success_response_get_result(FL_METHOD_SUCCESS_RESPONSE(response));
-          cb->handleResult(returnValue);
-        } else if (FL_IS_METHOD_ERROR_RESPONSE(response)) {
-          FlMethodErrorResponse* errorResponse = FL_METHOD_ERROR_RESPONSE(response);
-          cb->handleError(fl_method_error_response_get_code(errorResponse),
-                          fl_method_error_response_get_message(errorResponse));
-        } else {
-          cb->handleNotImplemented();
-        }
-
-        delete cb;
-      },
+      HandleMethodChannelAsyncResult<NavigationResponseCallback>,
       callbackPtr);
 }
 

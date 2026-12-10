@@ -1,6 +1,7 @@
 #ifndef FLUTTER_INAPPWEBVIEW_PLUGIN_IN_APP_BROWSER_H_
 #define FLUTTER_INAPPWEBVIEW_PLUGIN_IN_APP_BROWSER_H_
 
+#include <memory>
 #include <optional>
 #include <string>
 #include <Windows.h>
@@ -61,6 +62,9 @@ namespace flutter_inappwebview_plugin
     const HINSTANCE m_hInstance;
     HWND m_hWnd;
     bool destroyed_ = false;
+    // 独立生命周期标记：异步创建回调按值捕获，窗口提前关闭触发 WM_DESTROY/析构时置 false，
+    // 防止迟到回调解引用悬空 this。
+    std::shared_ptr<bool> alive_ = std::make_shared<bool>(true);
     static InAppBrowser* GetThisFromHandle(HWND window) noexcept;
     LRESULT MessageHandler(HWND window,
       UINT message,

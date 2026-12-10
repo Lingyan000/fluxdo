@@ -32,6 +32,7 @@ namespace flutter_inappwebview_plugin
       {
         this->HandleMethodCall(call, std::move(result));
       });
+    handler_registered_ = true;
   }
 
   void ChannelDelegate::HandleMethodCall(
@@ -39,15 +40,26 @@ namespace flutter_inappwebview_plugin
     std::unique_ptr<flutter::MethodResult<flutter::EncodableValue>> result)
   {}
 
+  bool ChannelDelegate::IsMessengerShuttingDown(flutter::BinaryMessenger* messenger)
+  {
+    return shuttingDownMessengers.find(messenger) != shuttingDownMessengers.end();
+  }
+
   void ChannelDelegate::UnregisterMethodCallHandler() const
   {
-    if (channel && shuttingDownMessengers.find(messenger) == shuttingDownMessengers.end()) {
+    if (!handler_registered_) {
+      return;
+    }
+    handler_registered_ = false;
+    if (channel && !IsMessengerShuttingDown(messenger)) {
       channel->SetMethodCallHandler(nullptr);
     }
   }
 
   ChannelDelegate::~ChannelDelegate()
   {
+    // 任意早退/插表失败析构时自动幂等注销自身 handler（受 handler_registered_ 与 ShutdownScope 保护）
+    UnregisterMethodCallHandler();
     messenger = nullptr;
     channel.reset();
   }

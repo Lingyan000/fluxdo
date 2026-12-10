@@ -15,10 +15,6 @@ namespace flutter_inappwebview_plugin {
 HeadlessInAppWebViewManager::HeadlessInAppWebViewManager(PluginInstance* plugin)
     : plugin_(plugin), registrar_(plugin->registrar()) {
   messenger_ = plugin->messenger();
-  
-  // Cache the GTK window from the plugin instance
-  // This may return nullptr for headless scenarios, which is fine
-  gtk_window_ = plugin->gtkWindow();
 
   // Create the method channel
   g_autoptr(FlStandardMethodCodec) codec = fl_standard_method_codec_new();
@@ -119,11 +115,26 @@ void HeadlessInAppWebViewManager::Run(FlMethodCall* method_call) {
   headlessParams.initialWidth = initialWidth >= 0 ? initialWidth : 800;
   headlessParams.initialHeight = initialHeight >= 0 ? initialHeight : 600;
 
+  // 通过 PluginInstance 的 GWeakRef 临时获取父 GTK 窗口强引用，用后立即释放（不长期缓存裸指针）
+  struct ScopedGtkWindowRef {
+    GtkWindow* window = nullptr;
+    explicit ScopedGtkWindowRef(GtkWindow* w) noexcept : window(w) {}
+    ~ScopedGtkWindowRef() {
+      if (window != nullptr) {
+        g_object_unref(window);
+      }
+    }
+    ScopedGtkWindowRef(const ScopedGtkWindowRef&) = delete;
+    ScopedGtkWindowRef& operator=(const ScopedGtkWindowRef&) = delete;
+    GtkWindow* get() const noexcept { return window; }
+  };
+  ScopedGtkWindowRef parentWindow(plugin_ != nullptr ? plugin_->getGtkWindowRef() : nullptr);
+
   // Create InAppWebView params
   InAppWebViewCreationParams webviewParams;
   webviewParams.id = 0;  // Not used for headless
   webviewParams.plugin = plugin_;  // Pass plugin instance for accessing managers
-  webviewParams.gtkWindow = gtk_window_;  // Use cached GTK window (may be nullptr for headless)
+  webviewParams.gtkWindow = parentWindow.get();  // May be nullptr if headless or parent closed
   webviewParams.manager = nullptr;  // Not needed for headless
 
   // Parse initial settings

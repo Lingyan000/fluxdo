@@ -8,6 +8,7 @@
 
 #include "in_app_webview.h"
 #include "inappwebview_egl_texture.h"
+#include "inappwebview_texture.h"
 
 namespace flutter_inappwebview_plugin {
 
@@ -22,6 +23,10 @@ class CustomPlatformView {
                      std::shared_ptr<WebViewType> webview);
   ~CustomPlatformView();
 
+  // 两段式初始化：获取/复用纹理、注册通道并绑定 WebView；任一步失败或抛异常均自动完整回滚
+  bool Initialize();
+
+  bool IsValid() const { return is_valid_; }
   int64_t texture_id() const { return texture_id_; }
   WebViewType* webview() const { return webview_.get(); }
 
@@ -34,16 +39,24 @@ class CustomPlatformView {
   void MarkTextureFrameAvailable();
 
  private:
+  FlBinaryMessenger* messenger_ = nullptr;
   std::shared_ptr<WebViewType> webview_;
-  FlTextureRegistrar* texture_registrar_;
+  FlTextureRegistrar* texture_registrar_ = nullptr;
   FlTexture* texture_ = nullptr;
   InAppWebViewEGLTexture* egl_texture_ = nullptr;  // Pointer to EGL texture if using zero-copy mode
+  InAppWebViewTexture* pixel_texture_ = nullptr;   // 软件回退像素缓冲纹理指针
   int64_t texture_id_ = -1;
+  bool texture_registered_ = false;
+  bool is_valid_ = false;
+  bool callbacks_attached_ = false;
   std::string keepAliveId_;  // Keep-alive ID for preserving WebView across widget disposal
 
   FlMethodChannel* method_channel_ = nullptr;
   FlEventChannel* event_channel_ = nullptr;
   bool event_sink_active_ = false;
+
+  // 幂等清理已安装回调、通道与纹理（供 Initialize 异常回滚与析构共用）
+  void Cleanup();
 
   // Method call handler
   static void HandleMethodCall(FlMethodChannel* channel, FlMethodCall* method_call,

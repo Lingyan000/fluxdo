@@ -3,7 +3,10 @@
 #include <nlohmann/json.hpp>
 
 #include <algorithm>
+#include <atomic>
+#include <cstdint>
 #include <cstring>
+#include <exception>
 #include <filesystem>
 
 #include "../utils/log.h"
@@ -15,8 +18,12 @@ namespace flutter_inappwebview_plugin {
 
 ContentBlockerHandler::ContentBlockerHandler(WebKitUserContentManager* content_manager)
     : content_manager_(content_manager),
-      filter_store_(nullptr),
-      filter_identifier_("flutter_inappwebview_content_rules") {
+      filter_store_(nullptr) {
+  // 为每个 ContentBlockerHandler 分配原子递增的唯一过滤器标识，彻底消除共享 manager 下父子同名覆盖与误删
+  static std::atomic<uint64_t> next_filter_id{1};
+  filter_identifier_ = "flutter_inappwebview_content_rules_" +
+                       std::to_string(next_filter_id.fetch_add(1, std::memory_order_relaxed));
+
   if (content_manager_ == nullptr) {
     errorLog("ContentBlockerHandler: content_manager is null");
     return;
@@ -49,6 +56,10 @@ ContentBlockerHandler::ContentBlockerHandler(WebKitUserContentManager* content_m
 }
 
 ContentBlockerHandler::~ContentBlockerHandler() {
+  if (alive_) {
+    *alive_ = false;
+  }
+
   removeAllFilters();
 
   if (filter_store_ != nullptr) {
@@ -91,10 +102,19 @@ void ContentBlockerHandler::setContentBlockers(FlValue* contentBlockers,
 }
 
 void ContentBlockerHandler::removeAllFilters() {
-  // Check if content_manager is still valid before calling WebKit API
-  // The content_manager becomes invalid when the webview is destroyed
-  if (content_manager_ != nullptr && WEBKIT_IS_USER_CONTENT_MANAGER(content_manager_)) {
-    webkit_user_content_manager_remove_all_filters(content_manager_);
+  // 仅按所有者移除本实例安装的过滤器（绝不调用 remove_all_filters 破坏共享 manager 的其他视图过滤器）
+  const bool manager_valid =
+      content_manager_ != nullptr && WEBKIT_IS_USER_CONTENT_MANAGER(content_manager_);
+  auto filters = std::move(owned_filters_);
+  owned_filters_.clear();
+
+  for (WebKitUserContentFilter* filter : filters) {
+    if (filter != nullptr) {
+      if (manager_valid) {
+        webkit_user_content_manager_remove_filter(content_manager_, filter);
+      }
+      webkit_user_content_filter_unref(filter);
+    }
   }
 }
 
@@ -295,7 +315,7 @@ void ContentBlockerHandler::compileContentBlockers(const std::string& jsonSource
   GBytes* sourceBytes = g_bytes_new(jsonSource.c_str(), jsonSource.length());
 
   // Create context for async callback
-  auto* context = new CompileContext{this, std::move(callback)};
+  auto* context = new CompileContext{this, alive_, std::move(callback)};
 
   // Start async compilation
   webkit_user_content_filter_store_save(filter_store_, filter_identifier_.c_str(), sourceBytes,
@@ -307,46 +327,76 @@ void ContentBlockerHandler::compileContentBlockers(const std::string& jsonSource
 
 void ContentBlockerHandler::onFilterCompiled(GObject* source, GAsyncResult* result,
                                               gpointer user_data) {
-  auto* context = static_cast<CompileContext*>(user_data);
-  if (context == nullptr) {
+  std::unique_ptr<CompileContext> context(static_cast<CompileContext*>(user_data));
+
+  // 先使用 GLib 交付的 source_object 完成 save_finish，确保无论 handler 是否仍存活都能释放结果与错误
+  GError* error = nullptr;
+  WebKitUserContentFilter* filter = nullptr;
+  if (source != nullptr) {
+    filter = webkit_user_content_filter_store_save_finish(
+        WEBKIT_USER_CONTENT_FILTER_STORE(source), result, &error);
+  }
+
+  // handler 已析构时严禁解引用 context->handler，仅释放编译产物后退出
+  if (!context || !context->alive || !(*context->alive) || context->handler == nullptr) {
+    if (error != nullptr) {
+      g_error_free(error);
+    }
+    if (filter != nullptr) {
+      webkit_user_content_filter_unref(filter);
+    }
     return;
   }
 
   auto* handler = context->handler;
   auto callback = std::move(context->callback);
-  delete context;
 
-  if (handler == nullptr || handler->filter_store_ == nullptr) {
-    if (callback) callback(false);
-    return;
+  try {
+    if (error != nullptr) {
+      std::string errMsg = error->message != nullptr ? std::string(error->message) : "unknown error";
+      errorLog("ContentBlockerHandler: Failed to compile content blockers: " + errMsg);
+      g_error_free(error);
+      if (filter != nullptr) {
+        webkit_user_content_filter_unref(filter);
+      }
+      if (callback) callback(false);
+      return;
+    }
+
+    if (filter == nullptr) {
+      errorLog("ContentBlockerHandler: Compiled filter is null");
+      if (callback) callback(false);
+      return;
+    }
+
+    // 先移除本实例可能遗留的旧过滤器，再安装本次新过滤器并记录所有权（持有 1 份 ref）
+    if (handler->content_manager_ != nullptr &&
+        WEBKIT_IS_USER_CONTENT_MANAGER(handler->content_manager_)) {
+      handler->removeAllFilters();
+      handler->owned_filters_.reserve(handler->owned_filters_.size() + 1);
+      webkit_user_content_manager_add_filter(handler->content_manager_, filter);
+      handler->owned_filters_.push_back(filter);
+      filter = nullptr;  // 所有权已移交至 owned_filters_
+    }
+
+    if (filter != nullptr) {
+      webkit_user_content_filter_unref(filter);
+      filter = nullptr;
+    }
+
+    if (callback) callback(true);
+  } catch (const std::exception& e) {
+    if (filter != nullptr) {
+      webkit_user_content_filter_unref(filter);
+    }
+    g_warning("ContentBlockerHandler: uncaught exception in onFilterCompiled: %s",
+              e.what() != nullptr ? e.what() : "unknown");
+  } catch (...) {
+    if (filter != nullptr) {
+      webkit_user_content_filter_unref(filter);
+    }
+    g_warning("ContentBlockerHandler: uncaught unknown exception in onFilterCompiled");
   }
-
-  GError* error = nullptr;
-  WebKitUserContentFilter* filter =
-      webkit_user_content_filter_store_save_finish(handler->filter_store_, result, &error);
-
-  if (error != nullptr) {
-    errorLog("ContentBlockerHandler: Failed to compile content blockers: " +
-             std::string(error->message));
-    g_error_free(error);
-    if (callback) callback(false);
-    return;
-  }
-
-  if (filter == nullptr) {
-    errorLog("ContentBlockerHandler: Compiled filter is null");
-    if (callback) callback(false);
-    return;
-  }
-
-  // Add the compiled filter to the content manager
-  if (handler->content_manager_ != nullptr) {
-    webkit_user_content_manager_add_filter(handler->content_manager_, filter);
-  }
-
-  webkit_user_content_filter_unref(filter);
-
-  if (callback) callback(true);
 }
 
 }  // namespace flutter_inappwebview_plugin

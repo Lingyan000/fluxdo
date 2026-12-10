@@ -32,7 +32,12 @@ namespace flutter_inappwebview_plugin
       const flutter::MethodCall<flutter::EncodableValue>& method_call,
       std::unique_ptr<flutter::MethodResult<flutter::EncodableValue>> result);
 
+    static bool IsMessengerShuttingDown(flutter::BinaryMessenger* messenger);
+
     void UnregisterMethodCallHandler() const;
+
+  private:
+    mutable bool handler_registered_ = false;
   };
 }
 
