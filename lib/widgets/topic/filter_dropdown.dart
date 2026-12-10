@@ -36,34 +36,42 @@ class FilterDropdown extends ConsumerWidget {
     this.style = DropdownStyle.normal,
   });
 
+  /// 仅供测试：观测 FilterDropdown build 次数。
+  @visibleForTesting
+  static VoidCallback? debugOnBuild;
+
   @override
   Widget build(BuildContext context, WidgetRef ref) {
+    assert(() {
+      debugOnBuild?.call();
+      return true;
+    }());
     final colorScheme = Theme.of(context).colorScheme;
 
-    // 读取追踪状态计数
-    final trackingNotifier = ref.watch(topicTrackingStateProvider.notifier);
-    final categoryId = ref.watch(currentTabCategoryIdProvider);
-    // watch state 本身以触发 rebuild
-    ref.watch(topicTrackingStateProvider);
-    final newCount = isLoggedIn
-        ? trackingNotifier.countNew(categoryId: categoryId)
+    // 精准 .select 仅订阅当前按钮真实展示所需的计数；未登录或不展示计数的筛选模式不订阅。
+    final needsButtonCount =
+        isLoggedIn &&
+        (currentFilter == TopicListFilter.newTopics ||
+            currentFilter == TopicListFilter.unread);
+    final categoryId = needsButtonCount
+        ? ref.watch(currentTabCategoryIdProvider)
+        : null;
+    final buttonCount = needsButtonCount
+        ? ref.watch(
+            topicTrackingCountsProvider(categoryId).select(
+              (counts) => _countForFilter(
+                currentFilter,
+                counts.newCount,
+                counts.unreadCount,
+              ),
+            ),
+          )
         : 0;
-    final unreadCount = isLoggedIn
-        ? trackingNotifier.countUnread(categoryId: categoryId)
-        : 0;
-
-    /// 获取筛选选项的显示文本（带计数）
-    String optionLabel(TopicListFilter filter, String baseLabel) {
-      final count = _countForFilter(filter, newCount, unreadCount);
-      if (count > 0) return '$baseLabel ($count)';
-      return baseLabel;
-    }
 
     /// 获取当前筛选按钮的显示文本（带计数）
     String buttonLabel() {
       final base = filterLabel(currentFilter);
-      final count = _countForFilter(currentFilter, newCount, unreadCount);
-      if (count > 0) return '$base ($count)';
+      if (buttonCount > 0) return '$base ($buttonCount)';
       return base;
     }
 
@@ -73,6 +81,23 @@ class FilterDropdown extends ConsumerWidget {
       shape: RoundedSuperellipseBorder(borderRadius: context.shapes.borderRadius(12)),
       tooltip: S.current.topic_filterTooltip(filterLabel(currentFilter)),
       itemBuilder: (context) {
+        final menuCategoryId = isLoggedIn
+            ? ref.read(currentTabCategoryIdProvider)
+            : null;
+        final menuCounts = isLoggedIn
+            ? ref.read(topicTrackingCountsProvider(menuCategoryId))
+            : (newCount: 0, unreadCount: 0);
+
+        String optionLabel(TopicListFilter filter, String baseLabel) {
+          final count = _countForFilter(
+            filter,
+            menuCounts.newCount,
+            menuCounts.unreadCount,
+          );
+          if (count > 0) return '$baseLabel ($count)';
+          return baseLabel;
+        }
+
         return filterOptions
             .where(
               (option) =>

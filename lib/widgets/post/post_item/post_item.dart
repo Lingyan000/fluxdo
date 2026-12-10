@@ -345,9 +345,11 @@ class _PostItemState extends ConsumerState<PostItem> {
                                                     .bodyMedium
                                                     ?.fontSize ??
                                                 14) *
-                                            ref
-                                                .watch(preferencesProvider)
-                                                .contentFontScale,
+                                            ref.watch(
+                                              preferencesProvider.select(
+                                                (p) => p.contentFontScale,
+                                              ),
+                                            ),
                                       ),
                                   // 自研选区恒开(外层系统 SelectionArea 已拆):
                                   // 未登录时 onQuoteRequest 为 null,toolbar 自动

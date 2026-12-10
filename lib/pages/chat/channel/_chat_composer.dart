@@ -6,6 +6,53 @@ part of 'chat_channel_page.dart';
 /// 移动端输入条底部面板类型(键盘位互换,编辑器同款机制)
 enum _ComposerPanel { none, keyboard, emoji }
 
+/// 仅供单测驱动真实 [_ChatComposer] 图片确认、上传重试与退场清理流程。
+@visibleForTesting
+class ChatComposerTestHarness {
+  _ChatComposerState? _state;
+
+  UploadTaskController get uploads => _state!._uploads;
+
+  Future<void> confirmAndUploadImages(
+    List<String> paths,
+    List<String> names,
+  ) => _state!._confirmAndUploadImages(paths, names);
+
+  Future<void> send() => _state!._handleSend();
+}
+
+@visibleForTesting
+Widget buildChatComposerForTest({
+  required ChatComposerTestHarness harness,
+  required ChatComposerController controller,
+  required FocusNode focusNode,
+  required Future<void> Function(List<int> uploadIds) onSend,
+  Future<ImageUploadResult?> Function(
+    BuildContext context,
+    String imagePath,
+    String imageName,
+  )?
+  confirmSingleImage,
+  Future<List<ImageUploadResult>?> Function(
+    BuildContext context,
+    List<String> imagePaths,
+    List<String> imageNames,
+  )?
+  confirmMultiImages,
+}) => _ChatComposer(
+  controller: controller,
+  focusNode: focusNode,
+  canSend: false,
+  editing: null,
+  replyingTo: null,
+  onSend: onSend,
+  onSendSticker: (_) {},
+  onCancelContext: () {},
+  debugHarness: harness,
+  debugConfirmSingleImage: confirmSingleImage,
+  debugConfirmMultiImages: confirmMultiImages,
+);
+
 /// 输入条复用工具条玻璃材质与统一提交按钮。
 /// 能力:附件(图片确认处理后上传、文件选即传，带 upload_ids 发送)、@提及自动补全。
 class _ChatComposer extends ConsumerStatefulWidget {
@@ -25,6 +72,22 @@ class _ChatComposer extends ConsumerStatefulWidget {
   /// 面板开合上报:PopScope.canPop 是页面构建期快照,面板态只在
   /// composer 内部 setState 的话页面不重建,返回键会直接退页
   final ValueChanged<bool>? onPanelOpenChanged;
+  @visibleForTesting
+  final ChatComposerTestHarness? debugHarness;
+  @visibleForTesting
+  final Future<ImageUploadResult?> Function(
+    BuildContext context,
+    String imagePath,
+    String imageName,
+  )?
+  debugConfirmSingleImage;
+  @visibleForTesting
+  final Future<List<ImageUploadResult>?> Function(
+    BuildContext context,
+    List<String> imagePaths,
+    List<String> imageNames,
+  )?
+  debugConfirmMultiImages;
 
   const _ChatComposer({
     super.key,
@@ -37,6 +100,9 @@ class _ChatComposer extends ConsumerStatefulWidget {
     required this.onSendSticker,
     required this.onCancelContext,
     this.onPanelOpenChanged,
+    this.debugHarness,
+    this.debugConfirmSingleImage,
+    this.debugConfirmMultiImages,
   });
 
   @override
@@ -141,6 +207,7 @@ class _ChatComposerState extends ConsumerState<_ChatComposer> {
   @override
   void initState() {
     super.initState();
+    widget.debugHarness?._state = this;
     _uploads.addListener(_onUploadsChanged);
     widget.controller.addListener(_onTextChanged);
     // 弹层开合同步表情按钮高亮:关闭路径不止按钮(外点/ESC/resize
@@ -172,6 +239,9 @@ class _ChatComposerState extends ConsumerState<_ChatComposer> {
 
   @override
   void dispose() {
+    if (identical(widget.debugHarness?._state, this)) {
+      widget.debugHarness?._state = null;
+    }
     _uploads.removeListener(_onUploadsChanged);
     _uploads.dispose();
     widget.controller.removeListener(_onTextChanged);
@@ -308,40 +378,68 @@ class _ChatComposerState extends ConsumerState<_ChatComposer> {
     List<String> names,
   ) async {
     if (!mounted || paths.isEmpty) return;
-    final List<ImageUploadResult> results;
-    if (paths.length == 1) {
-      final result = await showImageUploadDialog(
-        context,
-        imagePath: paths.single,
-        imageName: names.single,
-      );
-      if (result == null || !mounted) return;
-      results = [result];
-    } else {
-      final confirmed = await showMultiImageUploadDialog(
-        context,
-        imagePaths: paths,
-        imageNames: names,
-      );
-      if (confirmed == null || !mounted) return;
-      results = confirmed;
+    List<ImageUploadResult>? confirmedResults;
+    var enqueued = false;
+    try {
+      if (paths.length == 1) {
+        final result = widget.debugConfirmSingleImage != null
+            ? await widget.debugConfirmSingleImage!(
+                context,
+                paths.single,
+                names.single,
+              )
+            : await showImageUploadDialog(
+                context,
+                imagePath: paths.single,
+                imageName: names.single,
+              );
+        if (result == null) return;
+        confirmedResults = [result];
+      } else {
+        final confirmed = widget.debugConfirmMultiImages != null
+            ? await widget.debugConfirmMultiImages!(context, paths, names)
+            : await showMultiImageUploadDialog(
+                context,
+                imagePaths: paths,
+                imageNames: names,
+              );
+        if (confirmed == null || confirmed.isEmpty) return;
+        confirmedResults = confirmed;
+      }
+      if (!mounted) return;
+      _uploads.addBatch([
+        for (final result in confirmedResults)
+          _uploadRequest(
+            result.path,
+            result.originalName,
+            isImage: true,
+            onDispose: result.ownedTempPaths.isNotEmpty
+                ? result.releaseOwnedFiles
+                : null,
+          ),
+      ]);
+      enqueued = true;
+    } finally {
+      if (!enqueued && confirmedResults != null) {
+        for (final result in confirmedResults) {
+          unawaited(result.releaseOwnedFiles());
+        }
+      }
     }
-    _uploads.addBatch([
-      for (final result in results)
-        _uploadRequest(result.path, result.originalName, isImage: true),
-    ]);
   }
 
   UploadTaskRequest _uploadRequest(
     String path,
     String name, {
     required bool isImage,
+    UploadDisposed? onDispose,
   }) {
     final service = ref.read(discourseServiceProvider);
     return UploadTaskRequest(
       path: path,
       name: name,
       isImage: isImage,
+      onDispose: onDispose,
       execute: (cancelToken, onProgress) async {
         final result = await service.uploadFile(
           path,
@@ -488,7 +586,9 @@ class _ChatComposerState extends ConsumerState<_ChatComposer> {
   @override
   Widget build(BuildContext context) {
     final theme = Theme.of(context);
-    final bottomPadding = MediaQuery.of(context).padding.bottom;
+    final bottomPadding = PlatformUtils.isDesktop
+        ? MediaQuery.paddingOf(context).bottom
+        : 0.0;
     final editing = widget.editing;
     final replyingTo = widget.replyingTo;
     final contextMessage = editing ?? replyingTo;

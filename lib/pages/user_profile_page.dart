@@ -122,6 +122,8 @@ class _UserProfilePageState extends ConsumerState<UserProfilePage>
   Object? _summaryError;
   StackTrace? _summaryErrorStack;
   List<badge_model.UserBadge>? _badges;
+  List<badge_model.UserBadge>? _cachedBadgeRowsSource;
+  List<_BadgeListRow> _cachedBadgeRows = const <_BadgeListRow>[];
   bool _badgesLoading = false;
   Object? _badgesError;
   StackTrace? _badgesErrorStack;
@@ -1369,25 +1371,25 @@ class _UserProfilePageState extends ConsumerState<UserProfilePage>
     final theme = Theme.of(context);
     var actionWidth = 48.0;
     if (!own && _user!.canFollow == true) {
-      final painter = TextPainter(
-        textDirection: Directionality.of(context),
-        textScaler: MediaQuery.textScalerOf(context),
-        maxLines: 1,
+      final direction = Directionality.of(context);
+      final scaler = MediaQuery.textScalerOf(context);
+      final labelStyle = theme.textTheme.labelLarge?.copyWith(
+        fontWeight: FontWeight.w700,
       );
       for (final label in [
         context.l10n.userProfile_follow,
         context.l10n.userProfile_followed,
       ]) {
-        painter.text = TextSpan(
+        final measuredWidth = ProfileTextMeasureCache.measure(
           text: label,
-          style: theme.textTheme.labelLarge?.copyWith(
-            fontWeight: FontWeight.w700,
-          ),
-        );
-        painter.layout();
-        actionWidth = math.max(actionWidth, painter.width + 40);
+          style: labelStyle,
+          maxWidth: double.infinity,
+          textScaler: scaler,
+          textDirection: direction,
+          maxLines: 1,
+        ).width;
+        actionWidth = math.max(actionWidth, measuredWidth + 40);
       }
-      painter.dispose();
     }
     final iconOnly = actionWidth > width - 112;
     if (iconOnly) actionWidth = 48;
@@ -2453,6 +2455,37 @@ class _UserProfilePageState extends ConsumerState<UserProfilePage>
     );
   }
 
+  List<_BadgeListRow> _badgeRowsFor(List<badge_model.UserBadge> badges) {
+    if (identical(_cachedBadgeRowsSource, badges)) {
+      return _cachedBadgeRows;
+    }
+    final grouped = <badge_model.BadgeType, List<badge_model.UserBadge>>{};
+    for (final entry in badges) {
+      final type = entry.badge?.badgeType;
+      if (type == null) continue;
+      (grouped[type] ??= []).add(entry);
+    }
+    final rows = <_BadgeListRow>[];
+    for (final type in badge_model.BadgeType.values) {
+      final items = grouped[type];
+      if (items == null || items.isEmpty) continue;
+      rows.add(_BadgeHeaderRow(type));
+      for (var i = 0; i < items.length; i++) {
+        rows.add(
+          _BadgeItemRow(
+            type: type,
+            entry: items[i],
+            indexInGroup: i,
+            groupCount: items.length,
+          ),
+        );
+      }
+    }
+    _cachedBadgeRowsSource = badges;
+    _cachedBadgeRows = rows;
+    return rows;
+  }
+
   Widget _buildBadgesTab() {
     if (_badgesError != null) {
       return ErrorView(
@@ -2466,76 +2499,97 @@ class _UserProfilePageState extends ConsumerState<UserProfilePage>
     if (badges == null) return const UserBadgeListSkeleton();
     final own = ref.watch(currentUserProvider).value?.id == _user?.id;
     final theme = Theme.of(context);
-    return ListView(
+    if (badges.isEmpty) {
+      return ListView.builder(
+        key: PageStorageKey('user_${_username}_badges'),
+        physics: const AlwaysScrollableScrollPhysics(),
+        padding: const EdgeInsets.all(20),
+        itemCount: 1,
+        itemBuilder: (context, _) => AppEmptyState(
+          icon: const Icon(Symbols.workspace_premium_rounded),
+          title: context.l10n.myBadges_empty,
+        ),
+      );
+    }
+
+    final rows = _badgeRowsFor(badges);
+    return ListView.builder(
       key: PageStorageKey('user_${_username}_badges'),
       physics: const AlwaysScrollableScrollPhysics(),
       padding: const EdgeInsets.all(20),
-      children: [
-        if (badges.isEmpty)
-          AppEmptyState(
-            icon: const Icon(Symbols.workspace_premium_rounded),
-            title: context.l10n.myBadges_empty,
-          ),
-        for (final type in badge_model.BadgeType.values)
-          if (badges.any((entry) => entry.badge?.badgeType == type)) ...[
-            Padding(
+      itemCount: rows.length,
+      itemBuilder: (context, index) {
+        final row = rows[index];
+        switch (row) {
+          case _BadgeHeaderRow(:final type):
+            return Padding(
               padding: const EdgeInsets.only(top: 8, bottom: 8),
               child: Text(type.label, style: theme.textTheme.titleSmall),
-            ),
-            SegmentedCardGroup(
-              children: [
-                for (final entry in badges.where(
-                  (item) => item.badge?.badgeType == type,
-                ))
-                  ListTile(
-                    contentPadding: const EdgeInsets.symmetric(
-                      horizontal: 16,
-                      vertical: 4,
+            );
+          case _BadgeItemRow(
+            :final type,
+            :final entry,
+            :final indexInGroup,
+            :final groupCount,
+          ):
+            final tile = SegmentedCardItem(
+              index: indexInGroup,
+              count: groupCount,
+              gap: 3,
+              child: ListTile(
+                contentPadding: const EdgeInsets.symmetric(
+                  horizontal: 16,
+                  vertical: 4,
+                ),
+                leading: FaIcon(
+                  BadgeUIUtils.getBadgeIcon(type),
+                  color: BadgeUIUtils.getBadgeColor(context, type),
+                  size: 24,
+                ),
+                title: Text(entry.badge!.name),
+                subtitle: CollapsedHtmlContent(
+                  html: entry.badge!.description,
+                  textStyle: theme.textTheme.bodySmall,
+                ),
+                onTap: () => Navigator.of(context).push(
+                  InteractionPageRoute(
+                    builder: (_) => BadgePage(
+                      badgeId: entry.badgeId,
+                      username: _username,
                     ),
-                    leading: FaIcon(
-                      BadgeUIUtils.getBadgeIcon(type),
-                      color: BadgeUIUtils.getBadgeColor(context, type),
-                      size: 24,
-                    ),
-                    title: Text(entry.badge!.name),
-                    subtitle: CollapsedHtmlContent(
-                      html: entry.badge!.description,
-                      textStyle: theme.textTheme.bodySmall,
-                    ),
-                    onTap: () => Navigator.of(context).push(
-                      InteractionPageRoute(
-                        builder: (_) => BadgePage(
-                          badgeId: entry.badgeId,
-                          username: _username,
-                        ),
-                      ),
-                    ),
-                    trailing: own && entry.canFavorite == true
-                        ? IconButton(
-                            tooltip: entry.isFavorite == true
-                                ? context.l10n.userProfile_unfeatureBadge
-                                : context.l10n.userProfile_featureBadge,
-                            isSelected: entry.isFavorite == true,
-                            selectedIcon: const Icon(
-                              Symbols.star_rounded,
-                              fill: 1,
-                            ),
-                            icon: _savingBadgeId == entry.id
-                                ? const LoadingSpinner(size: 20)
-                                : const Icon(Symbols.star_rounded),
-                            onPressed: _savingBadgeId == null
-                                ? () => _toggleFavoriteBadge(entry)
-                                : null,
-                          )
-                        : entry.count > 1
-                        ? Text('× ${entry.count}')
-                        : null,
                   ),
-              ],
-            ),
-            const SizedBox(height: 16),
-          ],
-      ],
+                ),
+                trailing: own && entry.canFavorite == true
+                    ? IconButton(
+                        tooltip: entry.isFavorite == true
+                            ? context.l10n.userProfile_unfeatureBadge
+                            : context.l10n.userProfile_featureBadge,
+                        isSelected: entry.isFavorite == true,
+                        selectedIcon: const Icon(
+                          Symbols.star_rounded,
+                          fill: 1,
+                        ),
+                        icon: _savingBadgeId == entry.id
+                            ? const LoadingSpinner(size: 20)
+                            : const Icon(Symbols.star_rounded),
+                        onPressed: _savingBadgeId == null
+                            ? () => _toggleFavoriteBadge(entry)
+                            : null,
+                      )
+                    : entry.count > 1
+                    ? Text('× ${entry.count}')
+                    : null,
+              ),
+            );
+            if (indexInGroup == groupCount - 1) {
+              return Padding(
+                padding: const EdgeInsets.only(bottom: 16),
+                child: tile,
+              );
+            }
+            return tile;
+        }
+      },
     );
   }
 
@@ -4078,4 +4132,28 @@ class _ProfileTabsDelegate extends SliverPersistentHeaderDelegate {
   @override
   bool shouldRebuild(_ProfileTabsDelegate oldDelegate) =>
       child != oldDelegate.child;
+}
+
+sealed class _BadgeListRow {
+  const _BadgeListRow();
+}
+
+class _BadgeHeaderRow extends _BadgeListRow {
+  const _BadgeHeaderRow(this.type);
+
+  final badge_model.BadgeType type;
+}
+
+class _BadgeItemRow extends _BadgeListRow {
+  const _BadgeItemRow({
+    required this.type,
+    required this.entry,
+    required this.indexInGroup,
+    required this.groupCount,
+  });
+
+  final badge_model.BadgeType type;
+  final badge_model.UserBadge entry;
+  final int indexInGroup;
+  final int groupCount;
 }

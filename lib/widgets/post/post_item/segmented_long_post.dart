@@ -265,8 +265,11 @@ class NewEngineChunkSegment extends ConsumerWidget {
           // 不传时 NodeFactory 回退 theme.bodyMedium,长帖 chunk 的字号设置失效。
           baseTextStyle: theme.textTheme.bodyMedium?.copyWith(
             height: 1.5,
-            fontSize: (theme.textTheme.bodyMedium?.fontSize ?? 14) *
-                ref.watch(preferencesProvider).contentFontScale,
+            fontSize:
+                (theme.textTheme.bodyMedium?.fontSize ?? 14) *
+                ref.watch(
+                  preferencesProvider.select((p) => p.contentFontScale),
+                ),
           ),
           imageIndexOffset: imageIndexOffset,
           footnotesHtml: footnotesHtml,

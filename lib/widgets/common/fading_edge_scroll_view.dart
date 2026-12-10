@@ -1,3 +1,6 @@
+import 'dart:ui' as ui;
+
+import 'package:flutter/rendering.dart';
 import 'package:material_ui/material_ui.dart';
 
 /// 为可滚动子组件添加边缘渐变遮罩
@@ -5,6 +8,10 @@ import 'package:material_ui/material_ui.dart';
 /// 自动监听子组件的滚动位置，在未到达边缘的方向显示渐隐效果。
 /// 水平方向使用 [fadeLeft]/[fadeRight]；垂直方向使用 [scrollDirection]: [Axis.vertical]
 /// 时，[fadeLeft] 对应顶部渐隐，[fadeRight] 对应底部渐隐。
+///
+/// 当两侧均不需要渐隐（内容未溢出或已滚到唯一启用的边缘）时，直接在绘制阶段
+/// 短路跳过 `ShaderMaskLayer` 离屏 `saveLayer`；Widget 树结构保持恒定，切换
+/// 渐隐状态不会重新挂载子组件或丢失内部 `Scrollable` 状态。
 class FadingEdgeScrollView extends StatefulWidget {
   final Widget child;
 
@@ -80,38 +87,186 @@ class _FadingEdgeScrollViewState extends State<FadingEdgeScrollView> {
           }
           return false;
         },
-        child: ShaderMask(
-          shaderCallback: (Rect bounds) {
-            if (!showStart && !showEnd) {
-              return const LinearGradient(
-                colors: [Colors.white, Colors.white],
-              ).createShader(bounds);
-            }
-            final span = vertical ? bounds.height : bounds.width;
-            final extent = widget.fadePixels != null && span > 0
-                ? (widget.fadePixels! / span).clamp(0.0, 0.35)
-                : widget.fadeExtent.clamp(0.0, 0.5);
-            return LinearGradient(
-              begin: vertical ? Alignment.topCenter : Alignment.centerLeft,
-              end: vertical ? Alignment.bottomCenter : Alignment.centerRight,
-              colors: [
-                if (showStart) Colors.white.withValues(alpha: 0),
-                Colors.white,
-                Colors.white,
-                if (showEnd) Colors.white.withValues(alpha: 0),
-              ],
-              stops: [
-                if (showStart) 0.0,
-                showStart ? extent : 0.0,
-                showEnd ? 1.0 - extent : 1.0,
-                if (showEnd) 1.0,
-              ],
-            ).createShader(bounds);
-          },
-          blendMode: BlendMode.dstIn,
+        child: _ConditionalFadingEdgeMask(
+          showStart: showStart,
+          showEnd: showEnd,
+          vertical: vertical,
+          fadeExtent: widget.fadeExtent,
+          fadePixels: widget.fadePixels,
           child: widget.child,
         ),
       ),
     );
+  }
+}
+
+/// 保持固定树深度的条件边缘渐隐遮罩：
+/// 仅在 [showStart] 或 [showEnd] 为真时开启合成并压入 [ShaderMaskLayer]，
+/// 否则直接绘制子节点，零离屏 `saveLayer`、零子树重挂载。
+class _ConditionalFadingEdgeMask extends SingleChildRenderObjectWidget {
+  const _ConditionalFadingEdgeMask({
+    required this.showStart,
+    required this.showEnd,
+    required this.vertical,
+    required this.fadeExtent,
+    required this.fadePixels,
+    required super.child,
+  });
+
+  final bool showStart;
+  final bool showEnd;
+  final bool vertical;
+  final double fadeExtent;
+  final double? fadePixels;
+
+  @override
+  _RenderConditionalFadingEdgeMask createRenderObject(BuildContext context) =>
+      _RenderConditionalFadingEdgeMask(
+        showStart: showStart,
+        showEnd: showEnd,
+        vertical: vertical,
+        fadeExtent: fadeExtent,
+        fadePixels: fadePixels,
+      );
+
+  @override
+  void updateRenderObject(
+    BuildContext context,
+    _RenderConditionalFadingEdgeMask renderObject,
+  ) {
+    renderObject
+      ..showStart = showStart
+      ..showEnd = showEnd
+      ..vertical = vertical
+      ..fadeExtent = fadeExtent
+      ..fadePixels = fadePixels;
+  }
+}
+
+class _RenderConditionalFadingEdgeMask extends RenderProxyBox {
+  _RenderConditionalFadingEdgeMask({
+    required this._showStart,
+    required this._showEnd,
+    required this._vertical,
+    required this._fadeExtent,
+    required this._fadePixels,
+  });
+
+  bool _showStart;
+  set showStart(bool value) {
+    if (value == _showStart) return;
+    final hadMask = _needsMask;
+    _showStart = value;
+    _invalidateShader();
+    if (hadMask != _needsMask) {
+      markNeedsCompositingBitsUpdate();
+    }
+    markNeedsPaint();
+  }
+
+  bool _showEnd;
+  set showEnd(bool value) {
+    if (value == _showEnd) return;
+    final hadMask = _needsMask;
+    _showEnd = value;
+    _invalidateShader();
+    if (hadMask != _needsMask) {
+      markNeedsCompositingBitsUpdate();
+    }
+    markNeedsPaint();
+  }
+
+  bool _vertical;
+  set vertical(bool value) {
+    if (value == _vertical) return;
+    _vertical = value;
+    _invalidateShader();
+    markNeedsPaint();
+  }
+
+  double _fadeExtent;
+  set fadeExtent(double value) {
+    if (value == _fadeExtent) return;
+    _fadeExtent = value;
+    _invalidateShader();
+    markNeedsPaint();
+  }
+
+  double? _fadePixels;
+  set fadePixels(double? value) {
+    if (value == _fadePixels) return;
+    _fadePixels = value;
+    _invalidateShader();
+    markNeedsPaint();
+  }
+
+  ui.Shader? _cachedShader;
+  Rect? _cachedBounds;
+
+  bool get _needsMask => _showStart || _showEnd;
+
+  @override
+  bool get alwaysNeedsCompositing => _needsMask && child != null;
+
+  void _invalidateShader() {
+    _cachedShader = null;
+    _cachedBounds = null;
+  }
+
+  ui.Shader _resolveShader(Rect bounds) {
+    final cached = _cachedShader;
+    if (cached != null && _cachedBounds == bounds) {
+      return cached;
+    }
+    final span = _vertical ? bounds.height : bounds.width;
+    final extent = _fadePixels != null && span > 0
+        ? (_fadePixels! / span).clamp(0.0, 0.35)
+        : _fadeExtent.clamp(0.0, 0.5);
+    final shader = LinearGradient(
+      begin: _vertical ? Alignment.topCenter : Alignment.centerLeft,
+      end: _vertical ? Alignment.bottomCenter : Alignment.centerRight,
+      colors: [
+        if (_showStart) Colors.white.withValues(alpha: 0),
+        Colors.white,
+        Colors.white,
+        if (_showEnd) Colors.white.withValues(alpha: 0),
+      ],
+      stops: [
+        if (_showStart) 0.0,
+        _showStart ? extent : 0.0,
+        _showEnd ? 1.0 - extent : 1.0,
+        if (_showEnd) 1.0,
+      ],
+    ).createShader(bounds);
+    _cachedShader = shader;
+    _cachedBounds = bounds;
+    return shader;
+  }
+
+  @override
+  void paint(PaintingContext context, Offset offset) {
+    if (child == null) {
+      layer = null;
+      return;
+    }
+    if (!_needsMask || size.isEmpty) {
+      layer = null;
+      super.paint(context, offset);
+      return;
+    }
+    assert(needsCompositing);
+    final maskLayer = (layer as ShaderMaskLayer?) ?? ShaderMaskLayer();
+    layer = maskLayer;
+    maskLayer
+      ..shader = _resolveShader(Offset.zero & size)
+      ..maskRect = offset & size
+      ..blendMode = BlendMode.dstIn;
+    context.pushLayer(maskLayer, super.paint, offset);
+  }
+
+  @override
+  void dispose() {
+    _invalidateShader();
+    super.dispose();
   }
 }

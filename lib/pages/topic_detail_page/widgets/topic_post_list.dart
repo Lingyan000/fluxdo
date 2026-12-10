@@ -437,8 +437,12 @@ class _TopicPostListState extends State<TopicPostList> {
     if (!position.hasContentDimensions || position.outOfRange) return;
     final viewportHeight = position.viewportDimension;
 
-    // 视口可见区域的上下边界
-    final topBoundary = kToolbarHeight + MediaQuery.of(context).padding.top;
+    // 视口可见区域的上下边界（在回调中仅瞬时读取顶部安全区，避免给整棵列表 State
+    // 注册全量 MediaQuery/padding 依赖导致软键盘动画每帧触发列表重建）
+    final topPadding =
+        context.getInheritedWidgetOfExactType<MediaQuery>()?.data.padding.top ??
+        MediaQuery.paddingOf(context).top;
+    final topBoundary = kToolbarHeight + topPadding;
     final bottomBoundary = viewportHeight;
 
     // === 计算 eyeline 位置 ===

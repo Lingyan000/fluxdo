@@ -44,7 +44,7 @@ class _RoutePageBackgroundState extends State<RoutePageBackground> {
 
   @override
   Widget build(BuildContext context) {
-    final scope = PageBackgroundScope.maybeOf(context);
+    final builder = PageBackgroundScope.maybeOf(context)?.backgroundBuilder;
     return _PageBackgroundHost(
       pageKey: _pageKey,
       child: Stack(
@@ -55,9 +55,9 @@ class _RoutePageBackgroundState extends State<RoutePageBackground> {
             child: IgnorePointer(
               child: ExcludeSemantics(
                 child: RepaintBoundary(
-                  child:
-                      scope?.backgroundBuilder?.call(context) ??
-                      const SizedBox.shrink(),
+                  child: builder == null
+                      ? const SizedBox.shrink()
+                      : Builder(builder: builder),
                 ),
               ),
             ),
@@ -147,9 +147,14 @@ class _AlignedBackdrop extends SingleChildRenderObjectWidget {
 /// 子节点（页面背景）按整页尺寸布局，绘制时平移到与页面原点对齐，
 /// 再裁剪到自身区域。
 class _RenderAlignedBackdrop extends RenderProxyBox {
-  _RenderAlignedBackdrop(this.pageKey, this._pageSize);
+  _RenderAlignedBackdrop(this._pageKey, this._pageSize);
 
-  GlobalKey? pageKey;
+  GlobalKey? _pageKey;
+  set pageKey(GlobalKey? value) {
+    if (value == _pageKey) return;
+    _pageKey = value;
+    markNeedsPaint();
+  }
 
   Size _pageSize;
   set pageSize(Size value) {
@@ -170,7 +175,7 @@ class _RenderAlignedBackdrop extends RenderProxyBox {
 
   /// 自身原点在页面坐标中的位置；找不到页面时按全局坐标对齐
   Offset _originInPage() {
-    final page = pageKey?.currentContext?.findRenderObject();
+    final page = _pageKey?.currentContext?.findRenderObject();
     if (page is RenderBox && page.attached) {
       return localToGlobal(Offset.zero, ancestor: page);
     }
@@ -180,13 +185,17 @@ class _RenderAlignedBackdrop extends RenderProxyBox {
   @override
   void paint(PaintingContext context, Offset offset) {
     final child = this.child;
-    if (child == null) return;
+    if (child == null || size.isEmpty) {
+      layer = null;
+      return;
+    }
     final origin = _originInPage();
-    context.pushClipRect(
+    layer = context.pushClipRect(
       needsCompositing,
       offset,
       Offset.zero & size,
       (context, offset) => context.paintChild(child, offset - origin),
+      oldLayer: layer as ClipRectLayer?,
     );
   }
 }

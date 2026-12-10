@@ -286,10 +286,32 @@ class MarkdownToolbarState extends State<MarkdownToolbar> {
     return false;
   }
 
+  Future<void> _deleteOwnedTempFiles(Iterable<String> paths) async {
+    for (final path in paths) {
+      if (path.isEmpty) continue;
+      final file = File(path);
+      final maxAttempts = Platform.isWindows ? 5 : 1;
+      for (var attempt = 0; attempt < maxAttempts; attempt++) {
+        try {
+          if (!await file.exists()) break;
+          await file.delete();
+          break;
+        } on FileSystemException {
+          if (attempt + 1 >= maxAttempts) break;
+          await Future<void>.delayed(const Duration(milliseconds: 25));
+        } catch (_) {
+          break;
+        }
+      }
+    }
+  }
+
   /// 处理粘贴事件：仅检测剪贴板图片，文本粘贴由 TextField 自行处理
   Future<bool> pasteImageFromClipboard() async {
     final anchor = _uploadAnchors.capture();
     _uploadingCount++;
+    String? createdTempPath;
+    var delegated = false;
     try {
       final clipboard = SystemClipboard.instance;
       if (clipboard == null) return false;
@@ -298,15 +320,18 @@ class MarkdownToolbarState extends State<MarkdownToolbar> {
       if (result != null) {
         final (bytes, ext) = result;
         final tempDir = await getTemporaryDirectory();
-        final fileName = 'paste_${DateTime.now().millisecondsSinceEpoch}.$ext';
+        final fileName = 'paste_${DateTime.now().microsecondsSinceEpoch}.$ext';
         final tempFile = File(p.join(tempDir.path, fileName));
+        createdTempPath = tempFile.path;
         await tempFile.writeAsBytes(bytes);
 
         if (!mounted) return false;
+        delegated = true;
         await uploadImageFromPath(
           imagePath: tempFile.path,
           imageName: fileName,
           insertionAnchor: _uploadAnchors.fork(anchor),
+          extraOwnedTempPaths: <String>[tempFile.path],
         );
         return true;
       }
@@ -315,6 +340,9 @@ class MarkdownToolbarState extends State<MarkdownToolbar> {
     } finally {
       _uploadingCount--;
       _uploadAnchors.release(anchor);
+      if (!delegated && createdTempPath != null) {
+        unawaited(_deleteOwnedTempFiles(<String>[createdTempPath]));
+      }
     }
     return false;
   }
@@ -323,19 +351,35 @@ class MarkdownToolbarState extends State<MarkdownToolbar> {
   Future<void> uploadImageFromBytes({
     required Uint8List bytes,
     required String fileName,
+    @visibleForTesting
+    Future<void> Function(File file, Uint8List bytes)? debugWriteBytes,
   }) async {
     final anchor = _uploadAnchors.capture();
     _uploadingCount++;
+    String? createdTempPath;
+    var delegated = false;
     try {
       final tempDir = await getTemporaryDirectory();
-      final tempFile = File(p.join(tempDir.path, fileName));
-      await tempFile.writeAsBytes(bytes);
+      final tempFile = File(
+        p.join(
+          tempDir.path,
+          'upload_${DateTime.now().microsecondsSinceEpoch}_${p.basename(fileName)}',
+        ),
+      );
+      createdTempPath = tempFile.path;
+      if (debugWriteBytes != null) {
+        await debugWriteBytes(tempFile, bytes);
+      } else {
+        await tempFile.writeAsBytes(bytes);
+      }
 
       if (!mounted) return;
+      delegated = true;
       await uploadImageFromPath(
         imagePath: tempFile.path,
         imageName: fileName,
         insertionAnchor: _uploadAnchors.fork(anchor),
+        extraOwnedTempPaths: <String>[tempFile.path],
       );
     } on DioException catch (_) {
       // 网络错误已由 ErrorInterceptor 处理
@@ -344,6 +388,9 @@ class MarkdownToolbarState extends State<MarkdownToolbar> {
     } finally {
       _uploadingCount--;
       _uploadAnchors.release(anchor);
+      if (!delegated && createdTempPath != null) {
+        unawaited(_deleteOwnedTempFiles(<String>[createdTempPath]));
+      }
     }
   }
 
@@ -1070,12 +1117,14 @@ class MarkdownToolbarState extends State<MarkdownToolbar> {
     required MarkdownInsertionAnchor anchor,
     required bool image,
     PreparedMediaUpload? media,
+    UploadDisposed? onDispose,
   }) {
     _uploads.add(
       UploadTaskRequest(
         path: path,
         name: name,
         isImage: image,
+        onDispose: onDispose,
         execute:
             media?.execute ??
             (token, progress) => image
@@ -1111,19 +1160,31 @@ class MarkdownToolbarState extends State<MarkdownToolbar> {
     required String imageName,
     String? motionPath,
     MarkdownInsertionAnchor? insertionAnchor,
+    PickedPhotoLease? photoLease,
+    List<String> extraOwnedTempPaths = const <String>[],
   }) async {
     final anchor = insertionAnchor ?? _uploadAnchors.capture();
     var registered = false;
+    PickedPhotoLease? localLease;
+    ImageUploadResult? confirmed;
+    PreparedLivePhotoUpload? live;
     _uploadingCount++;
     try {
       if (!mounted) return;
-      final photo = motionPath != null
-          ? PickedPhoto(
-              path: imagePath,
-              name: imageName,
-              motionPath: motionPath,
-            )
-          : await LivePhotoPicker.fromPath(imagePath, imageName);
+      final PickedPhoto photo;
+      if (photoLease != null) {
+        photo = photoLease.photo;
+      } else if (motionPath != null) {
+        photo = PickedPhoto(
+          path: imagePath,
+          name: imageName,
+          motionPath: motionPath,
+        );
+      } else {
+        photo = await LivePhotoPicker.fromPath(imagePath, imageName);
+        localLease = PickedPhotoLease(photo);
+      }
+      final activeLease = photoLease ?? localLease;
       if (!mounted) return;
       final result = await showImageUploadDialog(
         context,
@@ -1131,24 +1192,62 @@ class MarkdownToolbarState extends State<MarkdownToolbar> {
         imageName: imageName,
         motionPath: photo.motionPath,
       );
+      confirmed = result;
       if (result == null || !mounted) return;
-      final live = result.motionPath == null
+      live = result.motionPath == null
           ? null
           : await prepareLivePhotoUpload(context, result);
       if (!mounted || (result.motionPath != null && live == null)) return;
+      final preparedLive = live;
+      final ownedExtras = List<String>.unmodifiable(extraOwnedTempPaths);
+      final needsDispose =
+          (activeLease != null && activeLease.photo.hasOwnedTemp) ||
+          preparedLive != null ||
+          result.ownedTempPaths.isNotEmpty ||
+          ownedExtras.isNotEmpty;
+      final UploadDisposed? onDispose = needsDispose
+          ? () async {
+              await activeLease?.release();
+              if (preparedLive != null) {
+                await preparedLive.releaseOwnedFiles();
+              } else {
+                await result.releaseOwnedFiles();
+              }
+              if (ownedExtras.isNotEmpty) {
+                await _deleteOwnedTempFiles(ownedExtras);
+              }
+            }
+          : null;
       _enqueueUpload(
         path: result.path,
         name: result.originalName,
         anchor: anchor,
         image: true,
-        media: live,
+        media: preparedLive,
+        onDispose: onDispose,
       );
+      activeLease?.markClaimed();
+      live = null;
+      confirmed = null;
       registered = true;
     } catch (e, s) {
       AppErrorHandler.handleUnexpected(e, s);
     } finally {
       _uploadingCount--;
-      if (!registered) _uploadAnchors.release(anchor);
+      if (!registered) {
+        _uploadAnchors.release(anchor);
+        if (live != null) {
+          unawaited(live.releaseOwnedFiles());
+        } else if (confirmed != null) {
+          unawaited(confirmed.releaseOwnedFiles());
+        }
+        if (extraOwnedTempPaths.isNotEmpty) {
+          unawaited(_deleteOwnedTempFiles(extraOwnedTempPaths));
+        }
+      }
+      if (localLease != null) {
+        unawaited(localLease.releaseIfUnclaimed());
+      }
     }
   }
 
@@ -1156,43 +1255,76 @@ class MarkdownToolbarState extends State<MarkdownToolbar> {
   Future<void> pickAndUploadImages() async {
     final anchor = _uploadAnchors.capture();
     _uploadingCount++;
+    var leases = <PickedPhotoLease>[];
+    List<ImageUploadResult>? multiResults;
+    final enqueuedResults = <ImageUploadResult>{};
     try {
       final images = await LivePhotoPicker.pickImages();
-      if (!mounted || images.isEmpty) return;
-      if (images.length == 1 ||
-          images.any((image) => image.motionPath != null)) {
-        for (final image in images) {
+      leases = [for (final image in images) PickedPhotoLease(image)];
+      if (!mounted || leases.isEmpty) return;
+      if (leases.length == 1 ||
+          leases.any((lease) => lease.photo.motionPath != null)) {
+        for (final lease in leases) {
           if (!mounted) return;
           await uploadImageFromPath(
-            imagePath: image.path,
-            imageName: image.name,
-            motionPath: image.motionPath,
+            imagePath: lease.photo.path,
+            imageName: lease.photo.name,
+            motionPath: lease.photo.motionPath,
             insertionAnchor: _uploadAnchors.fork(anchor),
+            photoLease: lease,
           );
         }
         return;
       }
       final results = await showMultiImageUploadDialog(
         context,
-        imagePaths: images.map((e) => e.path).toList(),
-        imageNames: images.map((e) => e.name).toList(),
+        imagePaths: leases.map((e) => e.photo.path).toList(),
+        imageNames: leases.map((e) => e.photo.name).toList(),
       );
+      multiResults = results;
       if (!mounted || results == null || results.isEmpty) return;
       // 先创建全部锚点，完成顺序不影响正文中的原始选择顺序。
       final anchors = [for (final _ in results) _uploadAnchors.fork(anchor)];
       for (var i = 0; i < results.length; i++) {
+        final result = results[i];
+        final lease =
+            result.sourceIndex >= 0 && result.sourceIndex < leases.length
+            ? leases[result.sourceIndex]
+            : null;
+        final needsDispose =
+            (lease != null && lease.photo.hasOwnedTemp) ||
+            result.ownedTempPaths.isNotEmpty;
+        final UploadDisposed? onDispose = needsDispose
+            ? () async {
+                await lease?.release();
+                await result.releaseOwnedFiles();
+              }
+            : null;
         _enqueueUpload(
-          path: results[i].path,
-          name: results[i].originalName,
+          path: result.path,
+          name: result.originalName,
           anchor: anchors[i],
           image: true,
+          onDispose: onDispose,
         );
+        enqueuedResults.add(result);
+        lease?.markClaimed();
       }
     } catch (e, s) {
       AppErrorHandler.handleUnexpected(e, s);
     } finally {
       _uploadingCount--;
       _uploadAnchors.release(anchor);
+      if (multiResults != null) {
+        for (final result in multiResults) {
+          if (!enqueuedResults.contains(result)) {
+            unawaited(result.releaseOwnedFiles());
+          }
+        }
+      }
+      if (leases.isNotEmpty) {
+        unawaited(LivePhotoPicker.releaseUnclaimed(leases));
+      }
     }
   }
 
@@ -1227,29 +1359,58 @@ class MarkdownToolbarState extends State<MarkdownToolbar> {
     required bool isAudio,
     required MarkdownInsertionAnchor anchor,
     bool voice = false,
+    List<String> extraOwnedTempPaths = const <String>[],
   }) async {
-    final prepared = await prepareMediaUpload(
-      context,
-      path: path,
-      name: name,
-      isAudio: isAudio,
-      voice: voice,
-    );
-    if (prepared == null || !mounted) return false;
-    _uploads.add(
-      UploadTaskRequest(
-        path: prepared.path,
-        name: prepared.name,
-        execute: prepared.execute,
-        onCompleted: (task, result) {
-          if (!mounted || !_uploads.isDeliveryActive(task.id, task.generation)) {
-            return;
-          }
-          _uploadAnchors.insertBlock(anchor, prepared.markdown(result));
-        },
-      ),
-    );
-    return true;
+    final ownedExtras = List<String>.unmodifiable(extraOwnedTempPaths);
+    PreparedMediaUpload? prepared;
+    var enqueued = false;
+    try {
+      prepared = await prepareMediaUpload(
+        context,
+        path: path,
+        name: name,
+        isAudio: isAudio,
+        voice: voice,
+      );
+      if (prepared == null || !mounted) return false;
+      final preparedUpload = prepared;
+      final needsDispose =
+          preparedUpload.ownedTempPaths.isNotEmpty || ownedExtras.isNotEmpty;
+      final UploadDisposed? onDispose = needsDispose
+          ? () async {
+              await preparedUpload.releaseOwnedFiles();
+              if (ownedExtras.isNotEmpty) {
+                await _deleteOwnedTempFiles(ownedExtras);
+              }
+            }
+          : null;
+      _uploads.add(
+        UploadTaskRequest(
+          path: preparedUpload.path,
+          name: preparedUpload.name,
+          onDispose: onDispose,
+          execute: preparedUpload.execute,
+          onCompleted: (task, result) {
+            if (!mounted ||
+                !_uploads.isDeliveryActive(task.id, task.generation)) {
+              return;
+            }
+            _uploadAnchors.insertBlock(anchor, preparedUpload.markdown(result));
+          },
+        ),
+      );
+      enqueued = true;
+      return true;
+    } finally {
+      if (!enqueued) {
+        if (prepared != null) {
+          unawaited(prepared.releaseOwnedFiles());
+        }
+        if (ownedExtras.isNotEmpty) {
+          unawaited(_deleteOwnedTempFiles(ownedExtras));
+        }
+      }
+    }
   }
 
   Future<void> pickAndUploadMedia({required bool isAudio}) async {
@@ -1345,21 +1506,29 @@ class MarkdownToolbarState extends State<MarkdownToolbar> {
     final anchor = _uploadAnchors.capture();
     var registered = false;
     _uploadingCount++;
+    String? voicePath;
+    var delegated = false;
     try {
       final path = await showVoiceRecorderSheet(context);
+      voicePath = path;
       if (path == null || !mounted) return;
+      delegated = true;
       registered = await _prepareMediaTask(
         path: path,
         name: p.basename(path),
         isAudio: true,
         voice: true,
         anchor: anchor,
+        extraOwnedTempPaths: <String>[path],
       );
     } catch (e, s) {
       AppErrorHandler.handleUnexpected(e, s);
     } finally {
       _uploadingCount--;
       if (!registered) _uploadAnchors.release(anchor);
+      if (!delegated && voicePath != null) {
+        unawaited(_deleteOwnedTempFiles(<String>[voicePath]));
+      }
     }
   }
 

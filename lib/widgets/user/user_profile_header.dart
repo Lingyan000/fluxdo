@@ -1,3 +1,4 @@
+import 'dart:collection' show LinkedHashMap;
 import 'dart:math' as math;
 import 'dart:ui' show ImageFilter;
 
@@ -14,6 +15,114 @@ import '../common/relative_time_text.dart';
 import '../content/collapsed_html_content.dart';
 import 'user_profile_cover.dart';
 import 'avatar_action_menu.dart';
+
+typedef _ProfileTextMeasureKey = ({
+  String text,
+  TextStyle? style,
+  double maxWidth,
+  TextScaler textScaler,
+  TextDirection textDirection,
+  int? maxLines,
+});
+
+/// 个人主页高频单行文本测量结果的有界 LRU 缓存。
+///
+/// 仅缓存纯数值 [Size]，每次缓存未命中时在局部创建 [TextPainter] 并在 `finally` 中
+/// 立即调用 [TextPainter.dispose] 释放底层原生 `Paragraph`，消除滚动/下拉期间重复
+/// 排版开销的同时确保零原生排版对象泄漏。
+class ProfileTextMeasureCache {
+  ProfileTextMeasureCache._();
+
+  static const int maxEntries = 64;
+  static final LinkedHashMap<_ProfileTextMeasureKey, Size> _cache =
+      LinkedHashMap<_ProfileTextMeasureKey, Size>();
+
+  static int _hits = 0;
+  static int _misses = 0;
+  static int _undisposedPainters = 0;
+
+  @visibleForTesting
+  static int get debugCacheHits => _hits;
+
+  @visibleForTesting
+  static int get debugCacheMisses => _misses;
+
+  @visibleForTesting
+  static int get debugCacheLength => _cache.length;
+
+  @visibleForTesting
+  static int get debugUndisposedPainterCount => _undisposedPainters;
+
+  @visibleForTesting
+  static void debugReset() {
+    _cache.clear();
+    _hits = 0;
+    _misses = 0;
+    _undisposedPainters = 0;
+  }
+
+  static Size measure({
+    required String text,
+    required TextStyle? style,
+    required double maxWidth,
+    required TextScaler textScaler,
+    required TextDirection textDirection,
+    int? maxLines = 1,
+  }) {
+    final normalizedMaxWidth = maxWidth.isFinite
+        ? math.max(0.0, maxWidth)
+        : double.infinity;
+    final key = (
+      text: text,
+      style: style,
+      maxWidth: normalizedMaxWidth,
+      textScaler: textScaler,
+      textDirection: textDirection,
+      maxLines: maxLines,
+    );
+    final cached = _cache.remove(key);
+    if (cached != null) {
+      _cache[key] = cached;
+      assert(() {
+        _hits++;
+        return true;
+      }());
+      return cached;
+    }
+
+    assert(() {
+      _misses++;
+      return true;
+    }());
+    final painter = TextPainter(
+      text: TextSpan(text: text, style: style),
+      textDirection: textDirection,
+      textScaler: textScaler,
+      maxLines: maxLines,
+    );
+    assert(() {
+      _undisposedPainters++;
+      return true;
+    }());
+    final Size size;
+    try {
+      painter.layout(maxWidth: normalizedMaxWidth);
+      size = painter.size;
+    } finally {
+      painter.dispose();
+      assert(() {
+        _undisposedPainters--;
+        return true;
+      }());
+    }
+
+    _cache[key] = size;
+    while (_cache.length > maxEntries) {
+      _cache.remove(_cache.keys.first);
+    }
+    return size;
+  }
+}
 
 /// 资料内容沿同一滚动轴上移，封面连续收起并成为模糊顶栏。
 class UserProfileHeader extends StatelessWidget {
@@ -39,14 +148,14 @@ class UserProfileHeader extends StatelessWidget {
   ) {
     final style = Theme.of(context).textTheme.titleLarge!
         .copyWith(fontWeight: FontWeight.w700);
-    final painter = TextPainter(
-      text: TextSpan(text: user.name ?? user.username, style: style),
-      textDirection: Directionality.of(context),
+    final titleHeight = ProfileTextMeasureCache.measure(
+      text: user.name ?? user.username,
+      style: style,
+      maxWidth: width - 32,
       textScaler: MediaQuery.textScalerOf(context),
+      textDirection: Directionality.of(context),
       maxLines: 1,
-    )..layout(maxWidth: width - 32);
-    final titleHeight = painter.height;
-    painter.dispose();
+    ).height;
     final coverHeight = math.max(
       topInset + kToolbarHeight + 32,
       (width / 3).clamp(112.0, 224.0),

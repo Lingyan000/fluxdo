@@ -426,10 +426,15 @@ final userStatusProvider =
 /// 对齐网页 UserStatusTracker：显式清除覆盖旧快照，到期后只清除本地显示。
 final userStatusForProvider = Provider.autoDispose
     .family<UserStatus?, ({int? userId, UserStatus? initial})>((ref, user) {
-      final current = ref.watch(
-        currentUserProvider.select((value) {
+      final currentStatus = ref.watch(
+        currentUserProvider.select<({bool isCurrent, UserStatus? status})>((
+          value,
+        ) {
           final current = value.value;
-          return current?.id == user.userId ? current : null;
+          if (current == null || current.id != user.userId) {
+            return (isCurrent: false, status: null);
+          }
+          return (isCurrent: true, status: current.status);
         }),
       );
       final update = ref.watch(
@@ -438,8 +443,8 @@ final userStatusForProvider = Provider.autoDispose
               (statuses.containsKey(user.userId), statuses[user.userId]),
         ),
       );
-      final status = current != null
-          ? current.status
+      final status = currentStatus.isCurrent
+          ? currentStatus.status
           : update.$1
           ? update.$2
           : user.initial;

@@ -1,3 +1,5 @@
+import 'dart:collection';
+
 import 'package:material_ui/material_ui.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 
@@ -46,7 +48,9 @@ class PostSignatureBlock extends ConsumerStatefulWidget {
   static bool shouldRender(WidgetRef ref, Post post, {int? categoryId}) {
     final preloaded = PreloadedDataService();
     if (!preloaded.signaturesEnabled) return false;
-    if (!ref.watch(preferencesProvider).showSignatures) return false;
+    if (!ref.watch(preferencesProvider.select((p) => p.showSignatures))) {
+      return false;
+    }
     final signature = post.effectiveSignature;
     if (signature == null) return false;
     // URL 模式:必须是合法绝对 http(s) URL。插件端同款校验只在
@@ -74,6 +78,25 @@ class PostSignatureBlock extends ConsumerStatefulWidget {
         (uri.scheme == 'http' || uri.scheme == 'https') &&
         uri.host.isNotEmpty;
   }
+
+  @visibleForTesting
+  static const int maxKnownBrokenSignatures = 512;
+
+  @visibleForTesting
+  static void debugMarkKnownBrokenSignature(String url) =>
+      _SilentlyCollapsingImageState._markKnownBroken(url);
+
+  @visibleForTesting
+  static bool debugIsKnownBrokenSignature(String url) =>
+      _SilentlyCollapsingImageState._isKnownBroken(url);
+
+  @visibleForTesting
+  static int get debugKnownBrokenSignatureCount =>
+      _SilentlyCollapsingImageState._knownBroken.length;
+
+  @visibleForTesting
+  static void debugClearKnownBrokenSignatures() =>
+      _SilentlyCollapsingImageState._knownBroken.clear();
 
   @override
   ConsumerState<PostSignatureBlock> createState() => _PostSignatureBlockState();
@@ -192,12 +215,26 @@ class _SilentlyCollapsingImage extends StatefulWidget {
 }
 
 class _SilentlyCollapsingImageState extends State<_SilentlyCollapsingImage> {
-  /// url → 已知失败(会话级;失败的签名服务不反复重试拉起占位)。
-  static final Set<String> _knownBroken = <String>{};
+  /// url → 已知失败(会话级 LRU 上限;失败的签名服务不反复重试拉起占位)。
+  static final LinkedHashSet<String> _knownBroken = LinkedHashSet<String>();
+
+  static bool _isKnownBroken(String url) {
+    if (!_knownBroken.remove(url)) return false;
+    _knownBroken.add(url);
+    return true;
+  }
+
+  static void _markKnownBroken(String url) {
+    _knownBroken.remove(url);
+    _knownBroken.add(url);
+    while (_knownBroken.length > PostSignatureBlock.maxKnownBrokenSignatures) {
+      _knownBroken.remove(_knownBroken.first);
+    }
+  }
 
   @override
   Widget build(BuildContext context) {
-    if (_knownBroken.contains(widget.url)) return const SizedBox.shrink();
+    if (_isKnownBroken(widget.url)) return const SizedBox.shrink();
     return DiscourseImage(
       url: widget.url,
       fit: BoxFit.scaleDown,
@@ -205,7 +242,7 @@ class _SilentlyCollapsingImageState extends State<_SilentlyCollapsingImage> {
       // 加载阶段没有占位 spinner,失败后仅剩分隔线:成功才发生落位。
       placeholderBuilder: (_) => const SizedBox.shrink(),
       errorBuilder: (_) {
-        _knownBroken.add(widget.url);
+        _markKnownBroken(widget.url);
         return const SizedBox.shrink();
       },
     );

@@ -74,12 +74,73 @@ class MasterDetailPaneHost extends ConsumerStatefulWidget {
 }
 
 class _MasterDetailPaneHostState extends ConsumerState<MasterDetailPaneHost> {
+  /// 按容器隔离记录每个 [SelectedTopicProvider] 当前挂载的宿主数量。
+  /// 极罕见的同 key 页面叠开（如同一分类页叠开两层）时，只有最后一层卸载才清栈；
+  /// 使用 [Expando] 弱引用容器，容器销毁后自动回收不残留。
+  static final Expando<Map<SelectedTopicProvider, int>>
+  _mountedHostCountsByContainer = Expando<Map<SelectedTopicProvider, int>>();
+
   /// ESC 两段式标准件(见 [PaneHostEscBinding]):本页可能是 IndexedStack
   /// 常驻 tab(草稿/浏览历史),不活跃时注册失效,否则截胡其他 tab 的 ESC。
   late final PaneHostEscBinding _escBinding = PaneHostEscBinding(
     ref: ref,
     enabled: () => widget.isActive,
   );
+
+  ProviderContainer? _boundContainer;
+  SelectedTopicProvider? _boundStackProvider;
+  SelectedTopicNotifier? _boundStackNotifier;
+
+  static Map<SelectedTopicProvider, int> _countsFor(
+    ProviderContainer container,
+  ) {
+    return _mountedHostCountsByContainer[container] ??=
+        <SelectedTopicProvider, int>{};
+  }
+
+  void _syncHostBinding(
+    ProviderContainer container,
+    SelectedTopicProvider provider,
+  ) {
+    if (identical(_boundContainer, container) &&
+        _boundStackProvider == provider) {
+      return;
+    }
+    _detachHost();
+    _boundContainer = container;
+    _boundStackProvider = provider;
+    _boundStackNotifier = ref.read(provider.notifier);
+    final counts = _countsFor(container);
+    counts[provider] = (counts[provider] ?? 0) + 1;
+  }
+
+  void _detachHost() {
+    final container = _boundContainer;
+    final provider = _boundStackProvider;
+    final notifier = _boundStackNotifier;
+    _boundContainer = null;
+    _boundStackProvider = null;
+    _boundStackNotifier = null;
+    if (container == null || provider == null) return;
+
+    final counts = _countsFor(container);
+    final remaining = (counts[provider] ?? 1) - 1;
+    if (remaining > 0) {
+      counts[provider] = remaining;
+      return;
+    }
+    counts.remove(provider);
+    if (notifier != null) {
+      // 推迟到 widget 树卸载完成后再清栈，避免 finalizing 阶段修改 provider 抛异常；
+      // 若 provider 为 autoDispose 且已随最后一个 watcher 回收，则 notifier.mounted 为 false。
+      Future.microtask(() {
+        if ((counts[provider] ?? 0) > 0) return;
+        if (notifier.mounted) {
+          notifier.clear();
+        }
+      });
+    }
+  }
 
   @override
   void initState() {
@@ -93,7 +154,24 @@ class _MasterDetailPaneHostState extends ConsumerState<MasterDetailPaneHost> {
   }
 
   @override
+  void didChangeDependencies() {
+    super.didChangeDependencies();
+    final container = ProviderScope.containerOf(context, listen: false);
+    _syncHostBinding(container, widget.stackProvider);
+  }
+
+  @override
+  void didUpdateWidget(covariant MasterDetailPaneHost oldWidget) {
+    super.didUpdateWidget(oldWidget);
+    if (oldWidget.stackProvider != widget.stackProvider) {
+      final container = ProviderScope.containerOf(context, listen: false);
+      _syncHostBinding(container, widget.stackProvider);
+    }
+  }
+
+  @override
   void dispose() {
+    _detachHost();
     _escBinding.dispose();
     super.dispose();
   }

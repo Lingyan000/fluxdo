@@ -13,6 +13,13 @@ import 'package:native_animated_image/native_animated_image.dart'
     show NativeAnimatedImageProvider;
 import 'package:window_manager/legacy.dart';
 import 'package:flutter_acrylic/flutter_acrylic.dart' as acrylic;
+import 'package:flutter_acrylic/macos/converters/window_effect_to_material_converter.dart'
+    show WindowEffectToMaterialConverter;
+// flutter_acrylic 1.1.4 在 macOS 分支未返回/await WindowManipulator 的 Future；
+// 直接调用底层公开接口确保 macOS 同样按真实平台完成结果驱动去重与失败重试。
+// ignore: depend_on_referenced_packages
+import 'package:macos_window_utils/window_manipulator.dart'
+    show WindowManipulator;
 
 import 'pages/topics_page.dart';
 import 'pages/data_management_page.dart';
@@ -195,6 +202,200 @@ Future<void> androidMiniAppWindowMain() async {
 // ignore: deprecated_member_use
 final _desktopWindowManager = windowManager;
 
+/// 冷启动首帧前后任务编排器：
+/// - 首帧前必需任务用 `Future.wait` 并行完成（主题、字体、语言、桌面窗口、基础网络栈）；
+/// - 非首帧必需任务统一推迟至首帧光栅化后并行后台执行，绝不阻塞 `runApp()`。
+@visibleForTesting
+Future<void> runStartupBootstrap({
+  required List<Future<void> Function()> preFirstFrameTasks,
+  required FutureOr<void> Function() launchApp,
+  required Future<void> firstFrameReady,
+  required List<Future<void> Function()> postFirstFrameTasks,
+  Duration firstFrameFallbackTimeout = const Duration(seconds: 3),
+}) async {
+  if (preFirstFrameTasks.isNotEmpty) {
+    await Future.wait([for (final task in preFirstFrameTasks) task()]);
+  }
+  await launchApp();
+  if (postFirstFrameTasks.isEmpty) return;
+  unawaited(() async {
+    await Future.any([
+      firstFrameReady,
+      Future<void>.delayed(firstFrameFallbackTimeout),
+    ]);
+    await Future.wait([
+      for (final task in postFirstFrameTasks)
+        () async {
+          try {
+            await task();
+          } catch (e, s) {
+            debugPrint('[Main] 首帧后后台初始化任务失败（忽略）: $e\n$s');
+          }
+        }(),
+    ]);
+  }());
+}
+
+Future<void> _configureInitialLocale(SharedPreferences prefs) async {
+  final savedLocale = prefs.getString('pref_locale');
+  if (savedLocale != null && savedLocale != 'system') {
+    final parts = savedLocale.split('_');
+    AiL10n.configureLocale(
+      Locale(parts[0], parts.length > 1 ? parts[1] : null),
+    );
+    await LocaleSettings.setLocaleRaw(savedLocale);
+  } else {
+    await LocaleSettings.useDeviceLocale();
+  }
+}
+
+Future<void> _initializeDesktopWindow(SharedPreferences prefs) async {
+  await acrylic.Window.setEffect(
+    effect: Platform.isMacOS
+        ? acrylic.WindowEffect.sidebar
+        : Platform.isWindows
+        ? acrylic.WindowEffect.mica
+        : acrylic.WindowEffect.disabled,
+  );
+  final isVisible = await _desktopWindowManager.isVisible();
+  await _desktopWindowManager.setPreventClose(true);
+  // 立即开始监听窗口事件，确保在 OnboardingPage/PreheatGate 等
+  // MainPage 尚未挂载的阶段也能正常响应窗口关闭
+  WindowStateService.instance.startListening();
+  if (isVisible) {
+    // 窗口已可见（热重启，或原生隐藏启动未生效的兜底路径）：
+    // macOS 走 restore() 读取并应用保存的窗口状态——attach() 只刷新
+    // 最大化缓存不读状态文件，曾导致 macOS 冷启动永远回到 XIB 默认
+    // 位置；Windows/Linux 可见说明状态已恢复过，attach 即可。
+    if (Platform.isMacOS) {
+      await WindowStateService.instance.restore(prefs);
+    } else {
+      await WindowStateService.instance.attach(prefs);
+    }
+    if (Platform.isLinux) {
+      await _desktopWindowManager.focus();
+    }
+  } else {
+    // 冷启动：窗口保持隐藏，推迟到 Flutter 首帧光栅化后再恢复位置并显示，
+    // 避免 main() 后续初始化（迁移/网络栈等）期间露出空白窗口。
+    // Future.any 兜底：极端情况下首帧迟迟未到时也要把窗口显示出来。
+    unawaited(() async {
+      await Future.any([
+        WidgetsBinding.instance.waitUntilFirstFrameRasterized,
+        Future.delayed(const Duration(seconds: 3)),
+      ]);
+      await _desktopWindowManager.waitUntilReadyToShow(null, () async {
+        await WindowStateService.instance.restore(prefs);
+        if (Platform.isLinux) {
+          await _desktopWindowManager.focus();
+        }
+      });
+    }());
+  }
+}
+
+Future<void> _applyPortraitLock(SharedPreferences prefs) async {
+  final portraitLock = prefs.getBool('pref_portrait_lock') ?? false;
+  if (!portraitLock) return;
+  PreferencesNotifier.isPortraitLocked = true;
+  await SystemChrome.setPreferredOrientations([
+    DeviceOrientation.portraitUp,
+    DeviceOrientation.portraitDown,
+  ]);
+}
+
+Future<void> _initializeAndroidCrashlytics(SharedPreferences prefs) async {
+  final crashlyticsEnabled = prefs.getBool('pref_crashlytics') ?? true;
+  var crashContextEnabled = false;
+  try {
+    await const MethodChannel(
+      'com.github.lingyan000.fluxdo/crashlytics',
+    ).invokeMethod<void>('setCrashlyticsEnabled', {
+      'enabled': crashlyticsEnabled,
+    });
+    crashContextEnabled = crashlyticsEnabled;
+  } catch (error) {
+    // 崩溃上报不可用时不影响正常运行。
+    debugPrint('[Main] Crashlytics 初始化失败: $error');
+  }
+  // 跟随同一开关:关闭时导航上下文也不再上报
+  CrashContextReporter.setEnabled(crashContextEnabled);
+}
+
+Future<void> _initializeNetworkBeforeRunApp(SharedPreferences prefs) async {
+  // 初始连通性检查不依赖迁移与网络配置，提前并行发起以缩短串行等待链。
+  final connectivityFuture = () async {
+    try {
+      return await ConnectivityService.safeCheckConnectivity();
+    } catch (e) {
+      debugPrint('[Main] 初始连通性检测失败: $e');
+      return null;
+    }
+  }();
+
+  // 数据迁移：在所有依赖 prefs 的网络相关服务启动之前执行
+  await MigrationService.runAll(prefs);
+
+  // 依赖 prefs 的网络配置并行初始化
+  await Future.wait([
+    CoreFallbackService.instance.initialize(prefs),
+    ProxySettingsService.instance.initialize(prefs),
+    WebViewAdapterSettingsService.instance.initialize(prefs),
+    ErudaSettingsService.instance.initialize(prefs),
+  ]);
+
+  // Windows 的系统代理必须先于网络核心读取，核心才能按
+  // 「应用代理 > 系统代理 > 直连」选择首次启动的上游出口。
+  if (Platform.isWindows) {
+    SystemProxyService.instance.start();
+  }
+  if (WindowsWebViewEnvironmentService.instance.isSupported) {
+    WindowsWebViewEnvironmentService.instance.beginStartupProxyDecision();
+  }
+  try {
+    await NetworkSettingsService.instance.initialize(
+      prefs,
+      deferWebViewEnvironmentStart: true,
+    );
+
+    VpnAutoToggleService.instance.initialize(prefs);
+    try {
+      final initialConnectivity = await connectivityFuture;
+      if (initialConnectivity != null) {
+        await VpnAutoToggleService.instance.syncInitialState(
+          initialConnectivity,
+          deferWebViewEnvironment: true,
+        );
+      }
+    } catch (e) {
+      debugPrint('[Main] 初始 VPN 状态同步失败: $e');
+    }
+  } finally {
+    WindowsWebViewEnvironmentService.instance.completeStartupProxyDecision();
+  }
+
+  // 待 NetworkSettingsService 与 VpnAutoToggleService 的最终代理决策全部落定后，
+  // 再按最终代理以非阻塞后台单飞创建 Windows WebView2 Environment，既不阻塞首帧
+  // 也不因中间态代理提前固化 Environment。
+  if (WindowsWebViewEnvironmentService.instance.isSupported) {
+    unawaited(WindowsWebViewEnvironmentService.instance.initialize());
+  }
+
+  // 必须等 DoH / 系统代理 / VPN 自动切换全部落定后再预热 Cookie。
+  BrowserTrustCoordinator.instance.prepareStartup(reason: 'startup');
+
+  // 初始化下载服务（纯同步构造 Dio，依赖网络栈已就绪）
+  DownloadService().initialize();
+
+  // 提前触发预加载数据请求，与 runApp 并行执行。
+  // PreheatGate 中的 ensurePreloaded() 会复用这个已在进行的请求。
+  unawaited(
+    BrowserTrustCoordinator.instance
+        .ensurePreloaded(reason: 'startup')
+        .catchError((Object _) {}),
+  );
+}
+
 Future<void> main(List<String> arguments) async {
   // 自定义 binding:接管标准图片解码入口,全局限制解码并发(= 限制
   // Impeller 纹理上传并发,图密话题快滚 raster 尖峰的对症闸门,
@@ -290,56 +491,51 @@ Future<void> main(List<String> arguments) async {
   // 启用 Edge-to-Edge 模式（小白条沉浸式）
   SystemChrome.setEnabledSystemUIMode(SystemUiMode.edgeToEdge);
 
-  // 初始化语法高亮服务（预热 Isolate Worker 和字体）
-  HighlighterService.instance.initialize(); // 不需要 await，后台初始化
-
-  // 初始化本地通知服务（请求权限）
-  LocalNotificationService().initialize(); // 不需要 await，后台初始化
-
   // Android：临时关闭 WebView DevTools 调试，停用原生 CDP 链路
   if (Platform.isAndroid) {
     InAppWebViewController.setWebContentsDebuggingEnabled(false);
   }
 
-  // 阶段 1：并行执行所有不相互依赖的初始化
-  final futures = <Future<dynamic>>[
+  // 阶段 1：仅并行执行首帧必需且无 prefs 依赖的初始化。
+  // 非首帧必需项（TZDB、WebView UA 校验、LogWriter、安全存储 CSRF、
+  // Workmanager、WebView Polyfill、Windows 协议注册）统一移至首帧后，
+  // 彻底消除冷启动 runApp() 前阻塞链。
+  final stage1Futures = <Future<dynamic>>[
     SharedPreferences.getInstance(),
-    if (!Platform.isWindows) AppConstants.initUserAgent(),
-    LogWriter.init(),
-    ProxyCertificate.initialize(),
-    // Windows 深链协议注册(discourse:// / fluxdo://):写 HKCU 免管理员,
-    // 幂等,失败不阻塞启动。其他平台由清单/plist 声明,此调用为 no-op。
-    if (Platform.isWindows) ensureWindowsProtocolsRegistered(),
-    CookieJarService().initialize(),
-    CsrfTokenService().init(),
-    BackgroundNotificationService().initialize(),
-    TimeUtils.initialize(),
     // 内置固定配色主题（JSON 资产），需在 themeProvider 首次读取前就绪
     ThemeRegistry.loadBuiltins(),
     // 可下载字体目录（随包内置），字体注册依赖它
     FontCatalog.load(),
     // 节日表（随包内置），节日主题判定依赖它
     FestivalCalendar.load(),
-    // 把 compat polyfill asset 读到内存，让 WebView 同步 getter 直接拿。
-    // 失败不阻塞启动，仅影响老 WebView 兼容性。
-    WebViewSettings.preloadPolyfill(),
+    // 启动页首帧要知道原生启动屏是否已画过 logo（Android 13+ 描线交接）
+    LaunchSplashHandoff.init(),
+    // 迁移与首批预加载请求前置依赖 CookieJar / MITM 证书
+    CookieJarService().initialize(),
+    ProxyCertificate.initialize(),
+    if (Platform.isMacOS || Platform.isWindows || Platform.isLinux) ...[
+      _desktopWindowManager.ensureInitialized(),
+      acrylic.Window.initialize(),
+    ],
   ];
-  // 桌面平台初始化 window_manager 和 flutter_acrylic
-  if (Platform.isMacOS || Platform.isWindows || Platform.isLinux) {
-    futures.add(_desktopWindowManager.ensureInitialized());
-    futures.add(acrylic.Window.initialize());
-  }
-  final results = await Future.wait(futures);
-  final prefs = results[0] as SharedPreferences;
-  await AuthIssueNoticeService.instance.initialize(prefs);
-  // 已下载字体：扫描安装目录，并在首帧前注册已选字体，避免先闪系统字体
-  await FontDownloadService.instance.initialize(prefs);
-  await ThemeNotifier.preloadFonts(prefs);
+  final stage1Results = await Future.wait(stage1Futures);
+  final prefs = stage1Results[0] as SharedPreferences;
+
+  // 同步极速恢复持久化缓存 UA（命中直接用真实 UA，未命中/系统升级用默认 UA），
+  // 绝不在 runApp() 前启动 HeadlessInAppWebView；真实 UA 校验在首帧后后台单飞完成。
+  AppConstants.initUserAgentFromCache(prefs);
 
   // release 下按设置开关启用性能监控(debug/profile 已在上方无条件启用)
   if (kReleaseMode && (prefs.getBool(FrameJankMonitor.prefKey) ?? false)) {
     FrameJankMonitor.start();
   }
+
+  final developerMode = prefs.getBool('developer_mode') ?? false;
+  CfChallengeLogger.setEnabled(developerMode);
+  // 开发者模式下 debug 级日志落盘（高频追踪信息）
+  AppLogger.setVerbose(developerMode);
+  // 未初始化 Android Crashlytics 前默认关闭导航上下文上报，首帧后按原生回调更新
+  CrashContextReporter.setEnabled(false);
 
   // v0.4.0: 注册 Cookie 引擎 DevTools service extensions (仅 debug/profile 模式)
   // 设计依据: docs/cookie-sync-design-v0.4.0.md §11.4
@@ -350,175 +546,9 @@ Future<void> main(List<String> arguments) async {
   // Android 由 WV onLoadStop 等 hook 主动调 notifyExternalChange()。
   CookieStoreObserver.instance.attach();
 
-  // 桌面平台：三端 runner 均隐藏启动（macOS 在 MainFlutterWindow 首次
-  // order 时隐藏，Windows/Linux 由 runner 创建隐藏窗口），正常冷启动都
-  // 走下方 else 分支：首帧光栅化后恢复窗口状态再显示，避免默认位置闪烁。
-  if (Platform.isMacOS || Platform.isWindows || Platform.isLinux) {
-    await acrylic.Window.setEffect(
-      effect: Platform.isMacOS
-          ? acrylic.WindowEffect.sidebar
-          : Platform.isWindows
-          ? acrylic.WindowEffect.mica
-          : acrylic.WindowEffect.disabled,
-    );
-    final isVisible = await _desktopWindowManager.isVisible();
-    await _desktopWindowManager.setPreventClose(true);
-    // 立即开始监听窗口事件，确保在 OnboardingPage/PreheatGate 等
-    // MainPage 尚未挂载的阶段也能正常响应窗口关闭
-    WindowStateService.instance.startListening();
-    if (isVisible) {
-      // 窗口已可见（热重启，或原生隐藏启动未生效的兜底路径）：
-      // macOS 走 restore() 读取并应用保存的窗口状态——attach() 只刷新
-      // 最大化缓存不读状态文件，曾导致 macOS 冷启动永远回到 XIB 默认
-      // 位置；Windows/Linux 可见说明状态已恢复过，attach 即可。
-      if (Platform.isMacOS) {
-        await WindowStateService.instance.restore(prefs);
-      } else {
-        await WindowStateService.instance.attach(prefs);
-      }
-      if (Platform.isLinux) {
-        await _desktopWindowManager.focus();
-      }
-    } else {
-      // 冷启动：窗口保持隐藏，推迟到 Flutter 首帧光栅化后再恢复位置并显示，
-      // 避免 main() 后续初始化（迁移/网络栈等）期间露出空白窗口。
-      // Future.any 兜底：极端情况下首帧迟迟未到时也要把窗口显示出来。
-      unawaited(() async {
-        await Future.any([
-          WidgetsBinding.instance.waitUntilFirstFrameRasterized,
-          Future.delayed(const Duration(seconds: 3)),
-        ]);
-        await _desktopWindowManager.waitUntilReadyToShow(null, () async {
-          await WindowStateService.instance.restore(prefs);
-          if (Platform.isLinux) {
-            await _desktopWindowManager.focus();
-          }
-        });
-      }());
-    }
-  }
-
-  // 数据迁移：在所有依赖 prefs 的网络相关服务启动之前执行
-  await MigrationService.runAll(prefs);
-
-  // 阶段 2：依赖 prefs 的步骤并行
-  final crashlyticsEnabled = prefs.getBool('pref_crashlytics') ?? true;
-  var crashContextEnabled = false;
-  final developerMode = prefs.getBool('developer_mode') ?? false;
-  CfChallengeLogger.setEnabled(developerMode);
-  // 开发者模式下 debug 级日志落盘（高频追踪信息）
-  AppLogger.setVerbose(developerMode);
-  await Future.wait([
-    CoreFallbackService.instance.initialize(prefs),
-    ProxySettingsService.instance.initialize(prefs),
-    if (Platform.isAndroid)
-      const MethodChannel(
-        'com.github.lingyan000.fluxdo/crashlytics',
-      ).invokeMethod<void>('setCrashlyticsEnabled', {
-        'enabled': crashlyticsEnabled,
-      }).then<void>((_) {
-        crashContextEnabled = crashlyticsEnabled;
-      }).catchError((Object error) {
-        // 崩溃上报不可用时仍要绘制首屏。
-        debugPrint('[Main] Crashlytics 初始化失败: $error');
-      }),
-  ]);
-  // 跟随同一开关:关闭时导航上下文也不再上报
-  CrashContextReporter.setEnabled(crashContextEnabled);
-  // WebView 适配器设置
-  await WebViewAdapterSettingsService.instance.initialize(prefs);
-  // Eruda 调试控制台开关 (默认关)
-  await ErudaSettingsService.instance.initialize(prefs);
-  // Windows 的系统代理必须先于网络核心读取，核心才能按
-  // 「应用代理 > 系统代理 > 直连」选择首次启动的上游出口。
-  if (Platform.isWindows) {
-    SystemProxyService.instance.start();
-  }
-  await NetworkSettingsService.instance.initialize(prefs);
-  // WindowsWebViewEnvironmentService 必须等 NetworkSettingsService 把本次
-  // 会话真正要用的代理端口定下来之后再创建 Environment。之前放在最早那批
-  // 并行初始化里,等的是"猜的"8s 超时——NetworkSettingsService 前面还排
-  // 着好几个服务,8s 经常等不到真实端口就用旧端口摆烂,导致 WebView2 全程连着一个不存在的代理、CF 验证怎么
-  // 也过不去。现在严格排在 NetworkSettingsService 完全初始化(本地代理
-  // 已经启动、setProxy() 已经真正调用过)之后再建,proxyDecision 这时
-  // 早就 complete 了,创建时直接读到确定值,不用再赌超时。
-  if (Platform.isWindows) {
-    await WindowsWebViewEnvironmentService.instance.initialize();
-    await AppConstants.initUserAgent();
-  }
-  VpnAutoToggleService.instance.initialize(prefs);
-  try {
-    final initialConnectivity =
-        await ConnectivityService.safeCheckConnectivity();
-    await VpnAutoToggleService.instance.syncInitialState(initialConnectivity);
-  } catch (e) {
-    debugPrint('[Main] 初始 VPN 状态同步失败: $e');
-  }
-
-  // 必须等 DoH / 系统代理 / VPN 自动切换全部落定后再预热 Cookie。
-  // Windows 设置本地代理会销毁并重建 WebView2 Environment；若提前预热，
-  // 任务会继续操作已销毁的旧环境并反复重试，显著拉长开屏时间。
-  BrowserTrustCoordinator.instance.prepareStartup(reason: 'startup');
-
-  // 初始化下载服务（依赖网络栈已就绪）
-  DownloadService().initialize();
-
-  // 冷启动自动清除图片缓存（如果用户开启了该选项）
-  if (prefs.getBool('pref_clear_cache_on_exit') == true) {
-    BlobImageCache.clearAll()
-        .then((_) => CacheSizeService.deleteImageCacheDirs())
-        .ignore();
-  }
-
-  // 应用竖屏锁定设置（仅移动端）
-  if (Platform.isIOS || Platform.isAndroid) {
-    final portraitLock = prefs.getBool('pref_portrait_lock') ?? false;
-    if (portraitLock) {
-      PreferencesNotifier.isPortraitLocked = true;
-      await SystemChrome.setPreferredOrientations([
-        DeviceOrientation.portraitUp,
-        DeviceOrientation.portraitDown,
-      ]);
-    }
-  }
-
-  // 应用 Android 屏幕刷新率偏好（不阻塞启动）
-  if (Platform.isAndroid) {
-    unawaited(_applyAndroidDisplayMode(prefs));
-  }
-
-  // 提前触发预加载数据请求，与 runApp 并行执行。
-  // PreheatGate 中的 ensurePreloaded() 会复用这个已在进行的请求。
-  unawaited(
-    BrowserTrustCoordinator.instance
-        .ensurePreloaded(reason: 'startup')
-        .catchError((Object _) {}),
-  );
-
-  // 记录应用启动日志
-  LogWriter.instance.write({
-    'timestamp': DateTime.now().toIso8601String(),
-    'level': 'info',
-    'type': 'lifecycle',
-    'event': 'app_start',
-    'message': '应用启动',
-  });
-
-  // 启动后台维护:迁移 trash 目录清扫(v7/v8 rename 出来的待删区)+
-  // blob 缓存过期扫描(24h 节流)。都在首帧渲染完 + 60s 空闲后跑,
-  // 重活全在 Isolate.run,不与启动/首屏抢资源。
-  unawaited(() async {
-    await WidgetsBinding.instance.waitUntilFirstFrameRasterized;
-    await Future.delayed(const Duration(seconds: 60));
-    await MigrationService.purgeTrash();
-    await BlobImageCache.sweep(prefs);
-  }());
-
-  // 注入 hashtag 药丸的图标解析与点击导航(fluxdo_render 注入点)
+  // 纯内存同步注入（零 I/O）
   installHashtagHandlers();
   AiContentBadge.descriptionOf = (context) => context.l10n.editor_aiDescription;
-
-  // 注入 AI 模型管理包的消息提示实现
   AiToastDelegate.configure((message, {type = AiToastType.info}) {
     switch (type) {
       case AiToastType.success:
@@ -529,21 +559,18 @@ Future<void> main(List<String> arguments) async {
         ToastService.showInfo(message);
     }
   });
-
-  // 根据当前语言配置 AI 模型管理包的语言
-  final savedLocale = prefs.getString('pref_locale');
-  if (savedLocale != null && savedLocale != 'system') {
-    final parts = savedLocale.split('_');
-    AiL10n.configureLocale(
-      Locale(parts[0], parts.length > 1 ? parts[1] : null),
-    );
-    await LocaleSettings.setLocaleRaw(savedLocale);
-  } else {
-    await LocaleSettings.useDeviceLocale();
-  }
-
-  // 启动页首帧要知道原生启动屏是否已画过 logo（Android 13+ 描线交接）
-  await LaunchSplashHandoff.init();
+  // 把 ai_model_manager 包内的诊断日志桥接到主应用 AppLogger,
+  // 让 release 模式下也能写到日志文件供反馈用户提交排查。
+  AiPackageLogger.handler = (level, tag, message) {
+    switch (level) {
+      case 'error':
+        AppLogger.error(message, tag: tag);
+      case 'warning':
+        AppLogger.warning(message, tag: tag);
+      default:
+        AppLogger.info(message, tag: tag);
+    }
+  };
 
   // 过滤 Flutter 框架已知 bug（https://github.com/flutter/flutter/issues/115787）
   // SelectionArea + CustomScrollView 拖选时触发的断言错误，仅 debug 模式出现
@@ -575,49 +602,103 @@ Future<void> main(List<String> arguments) async {
     logger: FilteredCatcherLogger(),
   );
 
-  // 把 ai_model_manager 包内的诊断日志桥接到主应用 AppLogger,
-  // 让 release 模式下也能写到日志文件供反馈用户提交排查。
-  AiPackageLogger.handler = (level, tag, message) {
-    switch (level) {
-      case 'error':
-        AppLogger.error(message, tag: tag);
-      case 'warning':
-        AppLogger.warning(message, tag: tag);
-      default:
-        AppLogger.info(message, tag: tag);
-    }
-  };
-
-  Catcher2(
-    navigatorKey: navigatorKey,
-    rootWidget: ProviderScope(
-      // 禁用 Riverpod 3 默认的自动重试机制
-      // 默认会对所有失败的异步 provider 指数退避重试 10 次，
-      // 在网络不通时会造成大量无意义的重复请求
-      retry: (_, _) => null,
-      overrides: [
-        sharedPreferencesProvider.overrideWithValue(prefs),
-        aiSharedPreferencesProvider.overrideWithValue(prefs),
-        aiDialogPresenterProvider.overrideWithValue(showAppDialog),
-        aiBottomSheetPresenterProvider.overrideWithValue(showAppBottomSheet),
-        aiDioAdapterFactoryProvider.overrideWithValue(
-          createExternalHttpAdapter,
+  // 阶段 2（首帧前并行）→ 启动首帧 → 首帧光栅化后执行全部非首帧必需后台初始化
+  await runStartupBootstrap(
+    preFirstFrameTasks: [
+      () => AuthIssueNoticeService.instance.initialize(prefs),
+      // 已下载字体：扫描安装目录并在首帧前注册已选字体，避免先闪系统字体
+      () async {
+        await FontDownloadService.instance.initialize(prefs);
+        await ThemeNotifier.preloadFonts(prefs);
+      },
+      // 语言配置：首帧前完成，避免先闪默认语言再切换
+      () => _configureInitialLocale(prefs),
+      if (Platform.isMacOS || Platform.isWindows || Platform.isLinux)
+        () => _initializeDesktopWindow(prefs),
+      if (Platform.isIOS || Platform.isAndroid)
+        () => _applyPortraitLock(prefs),
+      () => _initializeNetworkBeforeRunApp(prefs),
+    ],
+    launchApp: () {
+      Catcher2(
+        navigatorKey: navigatorKey,
+        rootWidget: ProviderScope(
+          // 禁用 Riverpod 3 默认的自动重试机制
+          // 默认会对所有失败的异步 provider 指数退避重试 10 次，
+          // 在网络不通时会造成大量无意义的重复请求
+          retry: (_, _) => null,
+          overrides: [
+            sharedPreferencesProvider.overrideWithValue(prefs),
+            aiSharedPreferencesProvider.overrideWithValue(prefs),
+            aiDialogPresenterProvider.overrideWithValue(showAppDialog),
+            aiBottomSheetPresenterProvider.overrideWithValue(
+              showAppBottomSheet,
+            ),
+            aiDioAdapterFactoryProvider.overrideWithValue(
+              createExternalHttpAdapter,
+            ),
+            // 内置 PromptPreset 列表：在 override 函数内 watch localeProvider，
+            // locale 切换时整个 builtInPresetsProvider 重建 → 下游
+            // promptPresetListProvider 的 StateNotifier 重新构造 → preset i18n
+            // 文本随之刷新。
+            builtInPresetsProvider.overrideWith((ref) {
+              ref.watch(localeProvider);
+              return BuiltInPresetsFactory.create();
+            }),
+          ],
+          child: const MainApp(),
         ),
-        // 内置 PromptPreset 列表：在 override 函数内 watch localeProvider，
-        // locale 切换时整个 builtInPresetsProvider 重建 → 下游
-        // promptPresetListProvider 的 StateNotifier 重新构造 → preset i18n
-        // 文本随之刷新。
-        builtInPresetsProvider.overrideWith((ref) {
-          ref.watch(localeProvider);
-          return BuiltInPresetsFactory.create();
-        }),
-      ],
-      child: const MainApp(),
-    ),
-    debugConfig: debugConfig,
-    releaseConfig: releaseConfig,
-    profileConfig: releaseConfig,
-    enableLogger: kDebugMode,
+        debugConfig: debugConfig,
+        releaseConfig: releaseConfig,
+        profileConfig: releaseConfig,
+        enableLogger: kDebugMode,
+      );
+    },
+    firstFrameReady: WidgetsBinding.instance.waitUntilFirstFrameRasterized,
+    postFirstFrameTasks: [
+      // 日志落盘与启动日志（LogWriter 初始化前的日志已自动缓存在内存中，init 后自动 flush）
+      () async {
+        await LogWriter.init();
+        LogWriter.instance.write({
+          'timestamp': DateTime.now().toIso8601String(),
+          'level': 'info',
+          'type': 'lifecycle',
+          'event': 'app_start',
+          'message': '应用启动',
+        });
+      },
+      // 完整时区库（latest_all）与设备本地时区首帧后后台初始化（首帧前按需懒加载兜底，0ms 阻塞）
+      () => TimeUtils.initialize(),
+      // 后台单飞校验刷新真实 WebView UA（变更时更新持久化缓存、内存与已注册 Dio headers）
+      () async {
+        await AppConstants.refreshUserAgentInBackground(prefs: prefs);
+      },
+      // 安全存储恢复 CSRF（首页预加载 skipCsrf 且会从 HTML 提取最新 token）
+      () => CsrfTokenService().init(),
+      // 后台通知与 Workmanager 仅在退后台时使用
+      () => BackgroundNotificationService().initialize(),
+      // 把 compat polyfill asset 读到内存，供后续 WebView 使用
+      () => WebViewSettings.preloadPolyfill(),
+      // 语法高亮与本地通知权限预热（分别 await，由编排器统一隔离异常）
+      () => HighlighterService.instance.initialize(),
+      () => LocalNotificationService().initialize(),
+      if (Platform.isWindows) () => ensureWindowsProtocolsRegistered(),
+      if (Platform.isAndroid) () => _initializeAndroidCrashlytics(prefs),
+      if (Platform.isAndroid) () => _applyAndroidDisplayMode(prefs),
+      if (prefs.getBool('pref_clear_cache_on_exit') == true)
+        () async {
+          await BlobImageCache.clearAll();
+          await CacheSizeService.deleteImageCacheDirs();
+        },
+      // 后台维护:迁移 trash 目录清扫(v7/v8 rename 出来的待删区)+
+      // blob 缓存过期扫描(24h 节流)。首帧渲染完 + 60s 空闲后跑,
+      // 返回真实 Future 使异常统一进入编排器 catch 隔离。
+      () async {
+        await Future<void>.delayed(const Duration(seconds: 60));
+        await MigrationService.purgeTrash();
+        await BlobImageCache.sweep(prefs);
+      },
+    ],
   );
 }
 
@@ -683,13 +764,244 @@ WidgetBuilder _userBackgroundBuilder(AppBackground background) {
 
 final _routeInteractionObserver = RouteInteractionObserver();
 
-class MainApp extends ConsumerWidget {
-  const MainApp({super.key, this.windowHome, this.windowTitle = 'FluxDO'});
-  final Widget? windowHome;
-  final String windowTitle;
+typedef WindowEffectApplier =
+    Future<void> Function({
+      required acrylic.WindowEffect effect,
+      required Color color,
+      required bool dark,
+    });
+
+typedef MacOSBrightnessApplier = Future<void> Function({required bool dark});
+
+typedef _WindowEffectParams = ({
+  acrylic.WindowEffect effect,
+  Color color,
+  bool dark,
+});
+
+/// 桌面窗口效果参数去重器。
+///
+/// `MaterialApp.builder` 在 `AnimatedTheme` 过渡期间每帧都会被调用，
+/// 相同的 `(effect, color, dark)` 或 `dark` 不重复跨平台通道调用原生接口。
+/// 仅在调用成功且代际匹配时写入已生效状态；失败时清在途状态允许后续同参重试，
+/// 乱序晚到的旧请求不会覆盖新请求的状态。
+@visibleForTesting
+class WindowEffectDeduplicator {
+  WindowEffectDeduplicator({
+    WindowEffectApplier? applyEffect,
+    MacOSBrightnessApplier? applyMacOSBrightness,
+  }) : _applyEffect = applyEffect ?? _defaultApplyEffect,
+       _applyMacOSBrightness =
+           applyMacOSBrightness ?? _defaultApplyMacOSBrightness;
+
+  static Future<void> _defaultApplyEffect({
+    required acrylic.WindowEffect effect,
+    required Color color,
+    required bool dark,
+  }) {
+    if (Platform.isMacOS) {
+      final material =
+          WindowEffectToMaterialConverter.convertWindowEffectToMaterial(effect);
+      return WindowManipulator.setMaterial(material);
+    }
+    return acrylic.Window.setEffect(effect: effect, color: color, dark: dark);
+  }
+
+  static Future<void> _defaultApplyMacOSBrightness({required bool dark}) =>
+      WindowManipulator.overrideMacOSBrightness(dark: dark);
+
+  final WindowEffectApplier _applyEffect;
+  final MacOSBrightnessApplier _applyMacOSBrightness;
+
+  _WindowEffectParams? _appliedEffect;
+  _WindowEffectParams? _inFlightEffect;
+  int _effectGen = 0;
+
+  bool? _appliedMacOSDark;
+  bool? _inFlightMacOSDark;
+  int _macOSBrightnessGen = 0;
+
+  Future<void>? setEffect({
+    required acrylic.WindowEffect effect,
+    Color color = Colors.transparent,
+    bool dark = true,
+  }) {
+    final next = (effect: effect, color: color, dark: dark);
+    final effectiveTarget = _inFlightEffect ?? _appliedEffect;
+    if (effectiveTarget == next) return null;
+    final gen = ++_effectGen;
+    // 发起新目标时原生状态即将变迁，立即清除旧已生效快照，避免后续回切失败时误判命中旧态。
+    _appliedEffect = null;
+    _inFlightEffect = next;
+    return _runEffect(gen, next);
+  }
+
+  Future<void> _runEffect(int gen, _WindowEffectParams next) async {
+    try {
+      await _applyEffect(
+        effect: next.effect,
+        color: next.color,
+        dark: next.dark,
+      );
+      if (gen == _effectGen) {
+        _appliedEffect = next;
+        _inFlightEffect = null;
+      }
+    } catch (_) {
+      if (gen == _effectGen) {
+        _appliedEffect = null;
+        _inFlightEffect = null;
+      }
+      rethrow;
+    }
+  }
+
+  Future<void>? overrideMacOSBrightness({required bool dark}) {
+    final effectiveTarget = _inFlightMacOSDark ?? _appliedMacOSDark;
+    if (effectiveTarget == dark) return null;
+    final gen = ++_macOSBrightnessGen;
+    _appliedMacOSDark = null;
+    _inFlightMacOSDark = dark;
+    return _runMacOSBrightness(gen, dark);
+  }
+
+  Future<void> _runMacOSBrightness(int gen, bool dark) async {
+    try {
+      await _applyMacOSBrightness(dark: dark);
+      if (gen == _macOSBrightnessGen) {
+        _appliedMacOSDark = dark;
+        _inFlightMacOSDark = null;
+      }
+    } catch (_) {
+      if (gen == _macOSBrightnessGen) {
+        _appliedMacOSDark = null;
+        _inFlightMacOSDark = null;
+      }
+      rethrow;
+    }
+  }
+
+  void reset() {
+    _effectGen++;
+    _appliedEffect = null;
+    _inFlightEffect = null;
+    _macOSBrightnessGen++;
+    _appliedMacOSDark = null;
+    _inFlightMacOSDark = null;
+  }
+}
+
+/// 修复小米 HyperOS 小窗(freeform)页面空白只剩底栏:
+/// 引擎(API 35+)把 viewPaddingTop 抬到 WindowInsets captionBar
+/// boundingRect.bottom(flutter/engine#54294),HyperOS 小窗上报的
+/// rect 坐标系错误,padding.top 可达 600+(flutter/flutter#161086),
+/// SafeArea/AppBar 内容被整体推出可视区。top padding 超过窗口
+/// 高度 30% 必为异常值(真实状态栏 <100dp),钳回合理值。
+///
+/// 独立为子组件并仅在轻包裹节点按需判断：正常态直接透传 [child]，不创建新的
+/// MediaQuery，也不触发 MaterialApp.builder 根壳或下游内容子树重建。
+@visibleForTesting
+class AndroidHyperOsInsetsClamp extends StatelessWidget {
+  const AndroidHyperOsInsetsClamp({super.key, required this.child});
+
+  final Widget child;
 
   @override
-  Widget build(BuildContext context, WidgetRef ref) {
+  Widget build(BuildContext context) {
+    final height = MediaQuery.heightOf(context);
+    final threshold = height * 0.3;
+    final padTop = MediaQuery.paddingOf(context).top;
+    final viewTop = MediaQuery.viewPaddingOf(context).top;
+    if (padTop <= threshold && viewTop <= threshold) {
+      return child;
+    }
+    return _AndroidHyperOsInsetsClampOverride(
+      threshold: threshold,
+      child: child,
+    );
+  }
+}
+
+class _AndroidHyperOsInsetsClampOverride extends StatelessWidget {
+  const _AndroidHyperOsInsetsClampOverride({
+    required this.threshold,
+    required this.child,
+  });
+
+  final double threshold;
+  final Widget child;
+
+  @override
+  Widget build(BuildContext context) {
+    final mq = MediaQuery.of(context);
+    final padTop = mq.padding.top;
+    final viewTop = mq.viewPadding.top;
+    if (padTop <= threshold && viewTop <= threshold) {
+      return child;
+    }
+    return MediaQuery(
+      data: mq.copyWith(
+        padding: mq.padding.copyWith(
+          top: padTop > threshold ? 20.0 : padTop,
+        ),
+        viewPadding: mq.viewPadding.copyWith(
+          top: viewTop > threshold ? 20.0 : viewTop,
+        ),
+      ),
+      child: child,
+    );
+  }
+}
+
+class MainApp extends ConsumerStatefulWidget {
+  const MainApp({
+    super.key,
+    this.windowHome,
+    this.windowTitle = 'FluxDO',
+    @visibleForTesting this.debugWindowEffectApplier,
+    @visibleForTesting this.debugEnableDesktopWindowEffect,
+  });
+  final Widget? windowHome;
+  final String windowTitle;
+  @visibleForTesting
+  final WindowEffectApplier? debugWindowEffectApplier;
+  @visibleForTesting
+  final bool? debugEnableDesktopWindowEffect;
+
+  @override
+  ConsumerState<MainApp> createState() => _MainAppState();
+}
+
+class _MainAppState extends ConsumerState<MainApp> {
+  // JankNavObserver 给 [JANK] 日志加导航归因(debug/profile 观测用)
+  // KeyboardFocusGuard 压掉浮层关闭后键盘自弹(移动端)
+  // EscFallbackObserver 登记全屏页,桌面 ESC 路由级自动兜底
+  // 崩溃/ANR 现场带上当前页面与最近导航轨迹(Crashlytics custom keys)
+  final _jankNavObserver = JankNavObserver();
+  final _escFallbackObserver = EscFallbackObserver();
+  final _crashContextNavObserver = CrashContextNavObserver();
+  late final List<NavigatorObserver> _navigatorObservers = [
+    _routeInteractionObserver,
+    browserDockObserver,
+    appRouteObserver,
+    contentPageRouteObserver,
+    keyboardFocusGuard,
+    _jankNavObserver,
+    _escFallbackObserver,
+    _crashContextNavObserver,
+  ];
+  late final _windowEffectDeduplicator = WindowEffectDeduplicator(
+    applyEffect: widget.debugWindowEffectApplier,
+  );
+
+  @override
+  void dispose() {
+    _escFallbackObserver.detach();
+    super.dispose();
+  }
+
+  @override
+  Widget build(BuildContext context) {
     final themeState = ref.watch(themeProvider);
     final fullscreenSwipeBack = ref.watch(
       preferencesProvider.select((p) => p.fullscreenSwipeBack),
@@ -713,6 +1025,7 @@ class MainApp extends ConsumerWidget {
             ? lightDynamic.primary
             : null;
         WidgetsBinding.instance.addPostFrameCallback((_) {
+          if (!mounted) return;
           ref.read(themeProvider.notifier).setDynamicPrimary(rawDynamicPrimary);
         });
 
@@ -741,22 +1054,8 @@ class MainApp extends ConsumerWidget {
             builder: (context) => MaterialApp(
               scrollBehavior: const DesktopScrollInteractionBehavior(),
               navigatorKey: navigatorKey,
-              // JankNavObserver 给 [JANK] 日志加导航归因(debug/profile 观测用)
-              // KeyboardFocusGuard 压掉浮层关闭后键盘自弹(移动端)
-              // EscFallbackObserver 登记全屏页,桌面 ESC 路由级自动兜底
-              navigatorObservers: [
-                _routeInteractionObserver,
-                browserDockObserver,
-                appRouteObserver,
-                contentPageRouteObserver,
-                keyboardFocusGuard,
-                JankNavObserver(),
-                EscFallbackObserver(),
-                // 崩溃/ANR 现场带上当前页面与最近导航轨迹(Crashlytics
-                // custom keys);未开启崩溃采集时内部 no-op。
-                CrashContextNavObserver(),
-              ],
-              title: windowTitle,
+              navigatorObservers: _navigatorObservers,
+              title: widget.windowTitle,
               locale: TranslationProvider.of(context).flutterLocale,
               localizationsDelegates: GlobalMaterialLocalizations.delegates,
               supportedLocales: AppLocaleUtils.supportedLocales,
@@ -808,26 +1107,38 @@ class MainApp extends ConsumerWidget {
                 final iconBrightness = brightness == Brightness.light
                     ? Brightness.dark
                     : Brightness.light;
-                // 桌面平台：跟随应用主题明暗切换窗口效果
-                if (windowHome == null &&
-                    (Platform.isMacOS ||
-                        Platform.isWindows ||
-                        Platform.isLinux)) {
+                // 桌面平台：跟随应用主题明暗切换窗口效果（参数去重，避免 AnimatedTheme 逐帧跨通道调用）
+                final enableDesktopWindowEffect =
+                    widget.debugEnableDesktopWindowEffect ??
+                    (widget.windowHome == null &&
+                        (Platform.isMacOS ||
+                            Platform.isWindows ||
+                            Platform.isLinux));
+                if (enableDesktopWindowEffect) {
                   final isDark = brightness == Brightness.dark;
-                  acrylic.Window.setEffect(
-                    // 有页面背景（自定义背景、主题纹理）时禁用系统窗口
-                    // 效果，避免桌面壁纸与页面背景叠在一起
-                    effect: themeState.hasPageBackground
-                        ? acrylic.WindowEffect.disabled
-                        : Platform.isMacOS
-                        ? acrylic.WindowEffect.sidebar
-                        : Platform.isWindows
-                        ? acrylic.WindowEffect.mica
-                        : acrylic.WindowEffect.disabled,
+                  final effect = themeState.hasPageBackground
+                      // 有页面背景（自定义背景、主题纹理）时禁用系统窗口
+                      // 效果，避免桌面壁纸与页面背景叠在一起
+                      ? acrylic.WindowEffect.disabled
+                      : Platform.isMacOS
+                      ? acrylic.WindowEffect.sidebar
+                      : Platform.isWindows
+                      ? acrylic.WindowEffect.mica
+                      : acrylic.WindowEffect.disabled;
+                  final effectFuture = _windowEffectDeduplicator.setEffect(
+                    effect: effect,
                     dark: isDark,
                   );
-                  if (Platform.isMacOS) {
-                    acrylic.Window.overrideMacOSBrightness(dark: isDark);
+                  if (effectFuture != null) {
+                    unawaited(effectFuture.catchError((Object _) {}));
+                  }
+                  if (Platform.isMacOS &&
+                      widget.debugEnableDesktopWindowEffect == null) {
+                    final brightnessFuture = _windowEffectDeduplicator
+                        .overrideMacOSBrightness(dark: isDark);
+                    if (brightnessFuture != null) {
+                      unawaited(brightnessFuture.catchError((Object _) {}));
+                    }
                   }
                 }
                 Widget result = AnnotatedRegion<SystemUiOverlayStyle>(
@@ -843,7 +1154,7 @@ class MainApp extends ConsumerWidget {
                     systemNavigationBarContrastEnforced: false,
                   ),
                   child: BrowserDockHost(
-                    enabled: windowHome == null,
+                    enabled: widget.windowHome == null,
                     blurEnabled: ref.watch(
                       preferencesProvider.select((p) => p.dialogBlur),
                     ),
@@ -894,7 +1205,7 @@ class MainApp extends ConsumerWidget {
                             child: child!,
                           ),
                         ),
-                        if (windowHome == null) const ReadLaterBubble(),
+                        if (widget.windowHome == null) const ReadLaterBubble(),
                       ],
                     ),
                   ),
@@ -903,7 +1214,7 @@ class MainApp extends ConsumerWidget {
                 result = Listener(
                   behavior: HitTestBehavior.translucent,
                   onPointerDown: (event) {
-                    if (windowHome == null) {
+                    if (widget.windowHome == null) {
                       UserPresenceService().markUserActivity();
                     }
                     // 鼠标侧键返回（第 4 按钮，bit flag 0x08）
@@ -912,12 +1223,12 @@ class MainApp extends ConsumerWidget {
                     }
                   },
                   onPointerMove: (_) {
-                    if (windowHome == null) {
+                    if (widget.windowHome == null) {
                       UserPresenceService().markUserActivity();
                     }
                   },
                   onPointerSignal: (_) {
-                    if (windowHome == null) {
+                    if (widget.windowHome == null) {
                       UserPresenceService().markUserActivity();
                     }
                   },
@@ -935,7 +1246,7 @@ class MainApp extends ConsumerWidget {
                 );
 
                 // 桌面端：全局键盘快捷键（HardwareKeyboard）
-                if (PlatformUtils.isDesktop && windowHome == null) {
+                if (PlatformUtils.isDesktop && widget.windowHome == null) {
                   result = KeyboardShortcutHandler(
                     navigatorKey: navigatorKey,
                     child: result,
@@ -946,30 +1257,8 @@ class MainApp extends ConsumerWidget {
                 // 须在 HyperOS 钳位之内,读到的是钳过的值
                 result = ImmersiveInsetsHoldScope(child: result);
 
-                // 修复小米 HyperOS 小窗(freeform)页面空白只剩底栏:
-                // 引擎(API 35+)把 viewPaddingTop 抬到 WindowInsets captionBar
-                // boundingRect.bottom(flutter/engine#54294),HyperOS 小窗上报的
-                // rect 坐标系错误,padding.top 可达 600+(flutter/flutter#161086),
-                // SafeArea/AppBar 内容被整体推出可视区。top padding 超过窗口
-                // 高度 30% 必为异常值(真实状态栏 <100dp),钳回合理值。
                 if (Platform.isAndroid) {
-                  final mq = MediaQuery.of(context);
-                  final threshold = mq.size.height * 0.3;
-                  final padTop = mq.padding.top;
-                  final viewTop = mq.viewPadding.top;
-                  if (padTop > threshold || viewTop > threshold) {
-                    result = MediaQuery(
-                      data: mq.copyWith(
-                        padding: mq.padding.copyWith(
-                          top: padTop > threshold ? 20.0 : padTop,
-                        ),
-                        viewPadding: mq.viewPadding.copyWith(
-                          top: viewTop > threshold ? 20.0 : viewTop,
-                        ),
-                      ),
-                      child: result,
-                    );
-                  }
+                  result = AndroidHyperOsInsetsClamp(child: result);
                 }
 
                 return AppThemeBridge(
@@ -987,7 +1276,7 @@ class MainApp extends ConsumerWidget {
                 );
               },
               home:
-                  windowHome ??
+                  widget.windowHome ??
                   const OnboardingGate(child: PreheatGate(child: MainPage())),
             ),
           ),
@@ -1040,6 +1329,9 @@ class _MainPageState extends ConsumerState<MainPage>
   ProviderSubscription<ReviewableCountsState>? _reviewableCountsSub;
   ProviderSubscription<void>? _siteChangesSub;
   ProviderSubscription<AsyncValue<bool>>? _connectivitySub;
+  ProviderSubscription<Object?>? _metaverseTaskDriverSub;
+  ProviderSubscription<Object?>? _metaverseLinkDefaultsSub;
+  ProviderSubscription<Object?>? _metaverseUpdateDriverSub;
   bool _messageBusInitialized = false;
   int? _lastTappedIndex;
   DateTime? _lastTapTime;
@@ -1125,6 +1417,23 @@ class _MainPageState extends ConsumerState<MainPage>
     // 分类/站点设置变更同样是公开频道，匿名也需要跟进
     _siteChangesSub?.close();
     _siteChangesSub = ref.listenManual<void>(siteChangesProvider, (_, _) {});
+
+    // Metaverse 后台驱动使用 listenManual 保活，避免状态更新触发整棵 MainPage 重建
+    _metaverseTaskDriverSub?.close();
+    _metaverseTaskDriverSub = ref.listenManual(
+      metaverseTaskDriverProvider,
+      (_, _) {},
+    );
+    _metaverseLinkDefaultsSub?.close();
+    _metaverseLinkDefaultsSub = ref.listenManual(
+      metaverseLinkDefaultsProvider,
+      (_, _) {},
+    );
+    _metaverseUpdateDriverSub?.close();
+    _metaverseUpdateDriverSub = ref.listenManual(
+      metaverseUpdateDriverProvider,
+      (_, _) {},
+    );
 
     // 初始化连通性检测服务
     ConnectivityService().init();
@@ -1523,6 +1832,9 @@ class _MainPageState extends ConsumerState<MainPage>
     _reviewableCountsSub?.close();
     _siteChangesSub?.close();
     _connectivitySub?.close();
+    _metaverseTaskDriverSub?.close();
+    _metaverseLinkDefaultsSub?.close();
+    _metaverseUpdateDriverSub?.close();
     super.dispose();
   }
 
@@ -1721,19 +2033,20 @@ class _MainPageState extends ConsumerState<MainPage>
 
   @override
   Widget build(BuildContext context) {
-    // 监听当前用户状态
-    final currentUserAsync = ref.watch(currentUserProvider);
-    final user = currentUserAsync.value;
-
-    ref.watch(metaverseTaskDriverProvider);
-    ref.watch(metaverseLinkDefaultsProvider);
-    ref.watch(metaverseUpdateDriverProvider);
+    // 仅订阅登录态布尔值，避免未读数/积分等高频字段变化触发整棵 MainPage 重建
+    final isLoggedIn = ref.watch(
+      currentUserProvider.select((s) => s.value != null),
+    );
 
     // 从偏好读取底栏布局，按注册表解析为 entry 列表（含所有 kind）
     final bottomNavIds = ref.watch(
       preferencesProvider.select((p) => p.bottomNavIds),
     );
-    final entries = _resolveEntries(bottomNavIds, user, ref.watch(navEntriesProvider));
+    final entries = _resolveEntries(
+      bottomNavIds,
+      isLoggedIn,
+      ref.watch(navEntriesProvider),
+    );
     _lastResolvedEntries = entries;
 
     // page kind 的子集用于 IndexedStack
@@ -1779,11 +2092,19 @@ class _MainPageState extends ConsumerState<MainPage>
       for (final e in entries)
         AdaptiveDestination(
           id: e.id,
+          // 自定义图标内部会 watch 未读数/用户头像，下沉到局部 Consumer 隔离订阅，
+          // 防止未读数或用户字段变动触发整棵 MainPage 重建。
           icon: e.customIconBuilder != null
-              ? e.customIconBuilder!(context, ref)
+              ? Consumer(
+                  builder: (context, ref, _) =>
+                      e.customIconBuilder!(context, ref),
+                )
               : Icon(e.iconData),
           selectedIcon: e.customSelectedIconBuilder != null
-              ? e.customSelectedIconBuilder!(context, ref)
+              ? Consumer(
+                  builder: (context, ref, _) =>
+                      e.customSelectedIconBuilder!(context, ref),
+                )
               // 同一 IconData 用 fill:1 表达选中态，避免不同字形错位
               : Icon(e.selectedIconData, fill: 1),
           label: e.label(context),
@@ -1864,7 +2185,7 @@ class _MainPageState extends ConsumerState<MainPage>
                 selectedIndex: selectedBottomIndex,
                 onDestinationSelected: _onDestinationSelected,
                 destinations: destinations,
-                railBottomLeading: (user != null && !hasNotificationEntry)
+                railBottomLeading: (isLoggedIn && !hasNotificationEntry)
                     ? const NotificationIconButton()
                     : null,
                 hideNavigationRail: hideNavigationRail,
@@ -1884,15 +2205,22 @@ class _MainPageState extends ConsumerState<MainPage>
                             excluding: safePageIndex != i,
                             child: KeyboardInsetIsolation(
                               active: safePageIndex == i,
-                              child: NavigationActivityScope(
+                              child: _NavTabActivityScope(
+                                entryId: pageEntries[i].id,
                                 active: safePageIndex == i,
-                                action: ref.watch(navActionBusProvider),
                                 child: pageEntries[i].lazy
                                     ? LazyNavigationPage(
                                         active: safePageIndex == i,
-                                        builder: (context) => pageEntries[i].pageBuilder!(context, safePageIndex == i),
+                                        builder: (context) => pageEntries[i]
+                                            .pageBuilder!(
+                                          context,
+                                          safePageIndex == i,
+                                        ),
                                       )
-                                    : pageEntries[i].pageBuilder!(context, safePageIndex == i),
+                                    : pageEntries[i].pageBuilder!(
+                                        context,
+                                        safePageIndex == i,
+                                      ),
                               ),
                             ),
                           ),
@@ -1919,10 +2247,38 @@ class _MainPageState extends ConsumerState<MainPage>
   /// - 未登录时过滤掉 requiresLogin 的 entry
   /// - 去重
   /// - 补齐 locked entry（防御；正常情况编辑器已保证包含）
-  List<NavEntry> _resolveEntries(List<String> ids, User? user, List<NavEntry> all) {
-    final resolved = resolveNavigationEntries(all, ids, loggedIn: user != null);
+  List<NavEntry> _resolveEntries(
+    List<String> ids,
+    bool loggedIn,
+    List<NavEntry> all,
+  ) {
+    final resolved = resolveNavigationEntries(all, ids, loggedIn: loggedIn);
     return PlatformUtils.isDesktop
         ? NavEntryRegistry.desktopEntries(resolved)
         : resolved;
+  }
+}
+
+/// 单 Tab 局部导航动作作用域：仅订阅目标为 [entryId] 的动作，
+/// 避免单次导航动作唤醒整棵 MainPage 或其他 Tab 重建。
+class _NavTabActivityScope extends ConsumerWidget {
+  const _NavTabActivityScope({
+    required this.entryId,
+    required this.active,
+    required this.child,
+  });
+
+  final String entryId;
+  final bool active;
+  final Widget child;
+
+  @override
+  Widget build(BuildContext context, WidgetRef ref) {
+    final action = ref.watch(navActionForProvider(entryId));
+    return NavigationActivityScope(
+      active: active,
+      action: action,
+      child: child,
+    );
   }
 }

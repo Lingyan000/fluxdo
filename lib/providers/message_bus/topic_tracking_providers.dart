@@ -1,4 +1,5 @@
 import 'dart:async';
+import 'dart:collection' show LinkedHashMap, LinkedHashSet, MapBase;
 
 import 'package:flutter/foundation.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
@@ -89,9 +90,291 @@ class TrackedTopicState {
   }
 }
 
+/// 指定分类（null 表示全部）的新话题与未读话题计数快照。
+typedef TopicTrackingCounts = ({int newCount, int unreadCount});
+
+/// 话题追踪状态的单次增量变更批次。
+///
+/// 每次 [TopicTrackingStateNotifier] 状态发生真实变更时递增 [version] 并发布：
+/// - [fullSync] 为 true 表示全量重置/异步预加载合并，列表侧需执行一次全量对账；
+/// - [fullSync] 为 false 时，仅 [changedTopicIds] 中的话题发生了状态变化，
+///   列表侧通过 O(1) 索引定位增量更新，避免每条全站消息触发所有常驻列表线性扫描。
+@immutable
+class TopicTrackingDelta {
+  const TopicTrackingDelta({
+    required this.version,
+    this.changedTopicIds = const <int>{},
+    this.changedCategoryIds = const <int>{},
+    this.hasUnknownCategory = false,
+    this.changedStates = const <int, TrackedTopicState>{},
+    this.fullSync = false,
+  });
+
+  final int version;
+  final Set<int> changedTopicIds;
+  final Set<int> changedCategoryIds;
+
+  /// 本批次中是否包含无分类 ID 的变更话题（用于列表侧保守跳过分类预过滤）。
+  final bool hasUnknownCategory;
+
+  /// 本批次发生变更后的最新话题状态，确保即使冷条目刚被容量上限收缩，
+  /// 下游列表仍可拿到完整终态（如刚完成的已读/忽略游标）。
+  final Map<int, TrackedTopicState> changedStates;
+  final bool fullSync;
+}
+
+/// 话题追踪增量变更批次 Provider（由 [topicTrackingStateProvider] 派生）。
+///
+/// 账号切换 / `invalidate(topicTrackingStateProvider)` 重建时随状态重置同步归 `null`，
+/// 避免在 `build()` 期跨 provider 写状态，同时彻底杜绝旧账号最后一次 `changedStates` 残留。
+final topicTrackingDeltaProvider = Provider<TopicTrackingDelta?>((ref) {
+  ref.watch(topicTrackingStateProvider);
+  return ref.read(topicTrackingStateProvider.notifier).latestDelta;
+});
+
+class _MutedCategorySetCache {
+  bool _initialized = false;
+  Object? _mutedRef;
+  List<int?>? _mutedSnapshot;
+  Object? _indirectRef;
+  List<int?>? _indirectSnapshot;
+  Set<int> _cached = const <int>{};
+  int buildCount = 0;
+
+  static bool _matchesRawIntList(
+    Object? raw,
+    Object? cachedRef,
+    List<int?>? snapshot,
+  ) {
+    if (!identical(raw, cachedRef)) return false;
+    if (raw is! List) return snapshot == null;
+    if (snapshot == null || raw.length != snapshot.length) return false;
+    for (var i = 0; i < raw.length; i++) {
+      final item = raw[i];
+      if ((item is int ? item : null) != snapshot[i]) return false;
+    }
+    return true;
+  }
+
+  static List<int?>? _captureIntList(Object? raw) {
+    if (raw is! List) return null;
+    return List<int?>.generate(
+      raw.length,
+      (i) => raw[i] is int ? raw[i] as int : null,
+      growable: false,
+    );
+  }
+
+  Set<int> resolve(Map<String, dynamic>? user) {
+    final rawMuted = user?['muted_category_ids'];
+    final rawIndirect = user?['indirectly_muted_category_ids'];
+    if (_initialized &&
+        _matchesRawIntList(rawMuted, _mutedRef, _mutedSnapshot) &&
+        _matchesRawIntList(rawIndirect, _indirectRef, _indirectSnapshot)) {
+      return _cached;
+    }
+    _initialized = true;
+    _mutedRef = rawMuted;
+    _mutedSnapshot = _captureIntList(rawMuted);
+    _indirectRef = rawIndirect;
+    _indirectSnapshot = _captureIntList(rawIndirect);
+    assert(() {
+      buildCount++;
+      return true;
+    }());
+
+    final next = <int>{};
+    if (rawMuted is List) {
+      for (final item in rawMuted) {
+        if (item is int) next.add(item);
+      }
+    }
+    if (rawIndirect is List) {
+      for (final item in rawIndirect) {
+        if (item is int) next.add(item);
+      }
+    }
+    _cached = next.isEmpty ? const <int>{} : Set<int>.unmodifiable(next);
+    return _cached;
+  }
+
+  void reset({bool clearBuildCount = false}) {
+    _initialized = false;
+    _mutedRef = null;
+    _mutedSnapshot = null;
+    _indirectRef = null;
+    _indirectSnapshot = null;
+    _cached = const <int>{};
+    if (clearBuildCount) {
+      buildCount = 0;
+    }
+  }
+}
+
+class _MutedTagSetCache {
+  bool _initialized = false;
+  Object? _tagsRef;
+  List<int?>? _tagIdSnapshot;
+  Set<int> _cached = const <int>{};
+  int buildCount = 0;
+
+  bool _matchesRawTags(Object? rawTags) {
+    if (!identical(rawTags, _tagsRef)) return false;
+    if (rawTags is! List) return _tagIdSnapshot == null;
+    final snapshot = _tagIdSnapshot;
+    if (snapshot == null || rawTags.length != snapshot.length) return false;
+    for (var i = 0; i < rawTags.length; i++) {
+      if (TopicTrackingStateNotifier._extractTagId(rawTags[i]) != snapshot[i]) {
+        return false;
+      }
+    }
+    return true;
+  }
+
+  Set<int> resolve(Map<String, dynamic>? user) {
+    final rawTags = user?['muted_tags'];
+    if (_initialized && _matchesRawTags(rawTags)) {
+      return _cached;
+    }
+    _initialized = true;
+    _tagsRef = rawTags;
+    _tagIdSnapshot = rawTags is List
+        ? List<int?>.generate(
+            rawTags.length,
+            (i) => TopicTrackingStateNotifier._extractTagId(rawTags[i]),
+            growable: false,
+          )
+        : null;
+    assert(() {
+      buildCount++;
+      return true;
+    }());
+
+    final next = TopicTrackingStateNotifier._tagIds(rawTags);
+    _cached = next.isEmpty ? const <int>{} : Set<int>.unmodifiable(next);
+    return _cached;
+  }
+
+  void reset() {
+    _initialized = false;
+    _tagsRef = null;
+    _tagIdSnapshot = null;
+    _cached = const <int>{};
+    buildCount = 0;
+  }
+}
+
+/// 不可变增量快照：由不可变基线 `_base` 与有界增量补丁 `_patch` 叠加构成。
+///
+/// 每次发布 `state` 均为彼此独立的不可变快照，不受后续写入或访问顺序变化影响，
+/// 同时把常规单条消息的发布复杂度从 O(N) 整表拷贝降为 O(patchSize)。
+class _TrackedStateSnapshot extends MapBase<int, TrackedTopicState> {
+  _TrackedStateSnapshot(this._base, this._patch, this._length);
+
+  final Map<int, TrackedTopicState> _base;
+  final Map<int, TrackedTopicState?> _patch;
+  final int _length;
+
+  @override
+  int get length => _length;
+
+  @override
+  bool get isEmpty => _length == 0;
+
+  @override
+  bool get isNotEmpty => _length != 0;
+
+  @override
+  TrackedTopicState? operator [](Object? key) {
+    if (key is! int) return null;
+    if (_patch.containsKey(key)) return _patch[key];
+    return _base[key];
+  }
+
+  @override
+  bool containsKey(Object? key) {
+    if (key is! int) return false;
+    if (_patch.containsKey(key)) return _patch[key] != null;
+    return _base.containsKey(key);
+  }
+
+  @override
+  Iterable<int> get keys sync* {
+    for (final key in _base.keys) {
+      if (!_patch.containsKey(key)) {
+        yield key;
+      }
+    }
+    for (final entry in _patch.entries) {
+      if (entry.value != null) {
+        yield entry.key;
+      }
+    }
+  }
+
+  @override
+  void operator []=(int key, TrackedTopicState value) {
+    throw UnsupportedError('Cannot modify unmodifiable map');
+  }
+
+  @override
+  TrackedTopicState? remove(Object? key) {
+    throw UnsupportedError('Cannot modify unmodifiable map');
+  }
+
+  @override
+  void clear() {
+    throw UnsupportedError('Cannot modify unmodifiable map');
+  }
+}
+
 /// 全局话题追踪状态 Notifier
 /// 对齐 Discourse 网页版的 topic-tracking-state.js
 class TopicTrackingStateNotifier extends Notifier<Map<int, TrackedTopicState>> {
+  /// 追踪状态表冷条目有界 LRU 上限；活跃 NEW/UNREAD 条目不受此上限淘汰，
+  /// 确保任意分类的未读/新话题计数绝不因其他分类高频涌入而被静默丢弃。
+  static const int maxTrackedTopics = 2000;
+
+  /// 增量快照补丁达到该阈值后压实为新的不可变基线，平摊 O(1) 构造与查询。
+  static const int _snapshotCompactThreshold = 64;
+
+  static final _MutedTagSetCache _mutedTagCache = _MutedTagSetCache();
+
+  @visibleForTesting
+  static List<Map<String, dynamic>>? Function()? debugSyncStatesOverride;
+
+  @visibleForTesting
+  static Future<List<Map<String, dynamic>>?> Function()? debugAsyncStatesLoader;
+
+  final LinkedHashMap<int, TrackedTopicState> _entries =
+      LinkedHashMap<int, TrackedTopicState>();
+
+  /// 仅维护不贡献 NEW/UNREAD 计数的冷条目 LRU 顺序（头部最旧、尾部最新）。
+  final LinkedHashSet<int> _coldOrder = LinkedHashSet<int>();
+
+  Map<int, TrackedTopicState> _snapshotBase = const <int, TrackedTopicState>{};
+  final Map<int, TrackedTopicState?> _snapshotPatch =
+      <int, TrackedTopicState?>{};
+  Map<int, TrackedTopicState>? _publishedSnapshot;
+  Map<int, TrackedTopicState>? _syncedExternalState;
+
+  int _buildGeneration = 0;
+  int _deltaVersion = 0;
+  TopicTrackingDelta? _latestDelta;
+
+  /// 当前会话重建代际号，供列表延迟回灌校验避免跨账号污染。
+  int get buildGeneration => _buildGeneration;
+
+  /// 最近一次提交的增量变更批次；切号/重建时同步重置为 `null`。
+  TopicTrackingDelta? get latestDelta => _latestDelta;
+
+  int _totalNewCount = 0;
+  int _totalUnreadCount = 0;
+  final Map<int, int> _newCountByCategory = <int, int>{};
+  final Map<int, int> _unreadCountByCategory = <int, int>{};
+
+  final _MutedCategorySetCache _mutedCategoryCache = _MutedCategorySetCache();
+
   bool _loadingPreloadedStates = false;
 
   /// 临时静音/取消静音的话题（topicId → 登记时间）
@@ -105,67 +388,347 @@ class TopicTrackingStateNotifier extends Notifier<Map<int, TrackedTopicState>> {
 
   static const Duration _muteMemoryWindow = Duration(seconds: 60);
 
-  @override
-  Map<int, TrackedTopicState> build() {
-    // 从预加载数据初始化
-    final preloaded = PreloadedDataService();
-    final states = preloaded.topicTrackingStatesSync;
-    if (states != null) {
-      return _buildPreloadedStateMap(states);
-    }
-    _loadPreloadedStatesAsync(preloaded);
-    return {};
+  @visibleForTesting
+  int get debugMutedCategorySetBuildCount => _mutedCategoryCache.buildCount;
+
+  @visibleForTesting
+  Set<int> get debugCachedMutedCategoryIds =>
+      _mutedCategoryCache.resolve(PreloadedDataService().currentUserSync);
+
+  @visibleForTesting
+  int get debugColdEntryCount => _coldOrder.length;
+
+  @visibleForTesting
+  static int get debugMutedTagSetBuildCount => _mutedTagCache.buildCount;
+
+  @visibleForTesting
+  static Set<int> get debugCachedMutedTagIds =>
+      _mutedTagCache.resolve(PreloadedDataService().currentUserSync);
+
+  @visibleForTesting
+  static void debugResetMuteCaches() {
+    _mutedTagCache.reset();
   }
 
-  Map<int, TrackedTopicState> _buildPreloadedStateMap(
-    List<Map<String, dynamic>> states,
+  void _resetAllInternalState() {
+    _buildGeneration++;
+    _latestDelta = null;
+    _entries.clear();
+    _coldOrder.clear();
+    _resetCounters();
+    _mutedTopics.clear();
+    _unmutedTopics.clear();
+    _mutedCategoryCache.reset();
+    _snapshotBase = const <int, TrackedTopicState>{};
+    _snapshotPatch.clear();
+    _publishedSnapshot = null;
+    _syncedExternalState = null;
+    _loadingPreloadedStates = false;
+  }
+
+  @override
+  Map<int, TrackedTopicState> build() {
+    // 每次重建（含账号切换 / 登出 invalidate）必须彻底清零实例内部缓存并递增代际，
+    // 防止旧账号状态与在途异步预加载串入新会话。
+    _resetAllInternalState();
+    final generation = _buildGeneration;
+    final preloaded = PreloadedDataService();
+    final states = debugSyncStatesOverride != null
+        ? debugSyncStatesOverride!()
+        : preloaded.topicTrackingStatesSync;
+    if (states != null) {
+      _loadInitialStates(states);
+      return _publishSnapshot(forceCompact: true);
+    }
+    _loadPreloadedStatesAsync(preloaded, generation: generation);
+    return _publishSnapshot(forceCompact: true);
+  }
+
+  void _recordSnapshotChange(int topicId, TrackedTopicState? value) {
+    if (value == null) {
+      if (_snapshotBase.containsKey(topicId)) {
+        _snapshotPatch[topicId] = null;
+      } else {
+        _snapshotPatch.remove(topicId);
+      }
+      return;
+    }
+    if (identical(_snapshotBase[topicId], value)) {
+      _snapshotPatch.remove(topicId);
+    } else {
+      _snapshotPatch[topicId] = value;
+    }
+  }
+
+  Map<int, TrackedTopicState> _publishSnapshot({bool forceCompact = false}) {
+    final Map<int, TrackedTopicState> snapshot;
+    if (forceCompact || _snapshotPatch.length >= _snapshotCompactThreshold) {
+      _snapshotBase = _entries.isEmpty
+          ? const <int, TrackedTopicState>{}
+          : Map<int, TrackedTopicState>.unmodifiable(_entries);
+      _snapshotPatch.clear();
+      snapshot = _snapshotBase;
+    } else if (_snapshotPatch.isEmpty) {
+      snapshot = _TrackedStateSnapshot(
+        _snapshotBase,
+        const <int, TrackedTopicState?>{},
+        _entries.length,
+      );
+    } else {
+      snapshot = _TrackedStateSnapshot(
+        _snapshotBase,
+        Map<int, TrackedTopicState?>.unmodifiable(_snapshotPatch),
+        _entries.length,
+      );
+    }
+    _publishedSnapshot = snapshot;
+    _syncedExternalState = null;
+    return snapshot;
+  }
+
+  void _resetCounters() {
+    _totalNewCount = 0;
+    _totalUnreadCount = 0;
+    _newCountByCategory.clear();
+    _unreadCountByCategory.clear();
+  }
+
+  void _syncFromStateIfNeeded() {
+    final current = state;
+    if (identical(current, _publishedSnapshot) ||
+        identical(current, _syncedExternalState)) {
+      return;
+    }
+    _entries.clear();
+    _coldOrder.clear();
+    _resetCounters();
+    for (final entry in current.entries) {
+      _putEntryInternal(
+        entry.key,
+        entry.value,
+        recordSnapshot: false,
+        evict: false,
+      );
+    }
+    _evictColdOverflow(recordSnapshot: false);
+    _snapshotBase = _entries.isEmpty
+        ? const <int, TrackedTopicState>{}
+        : Map<int, TrackedTopicState>.unmodifiable(_entries);
+    _snapshotPatch.clear();
+    _syncedExternalState = current;
+  }
+
+  static void _adjustCategoryCount(
+    Map<int, int> counts,
+    int? categoryId,
+    int delta,
   ) {
-    final map = <int, TrackedTopicState>{};
+    if (categoryId == null) return;
+    final next = (counts[categoryId] ?? 0) + delta;
+    if (next <= 0) {
+      counts.remove(categoryId);
+    } else {
+      counts[categoryId] = next;
+    }
+  }
+
+  void _applyCountDelta(
+    TrackedTopicState? oldState,
+    TrackedTopicState? newState,
+  ) {
+    if (oldState != null) {
+      if (_isNew(oldState)) {
+        _totalNewCount--;
+        _adjustCategoryCount(_newCountByCategory, oldState.categoryId, -1);
+      }
+      if (_isUnread(oldState)) {
+        _totalUnreadCount--;
+        _adjustCategoryCount(_unreadCountByCategory, oldState.categoryId, -1);
+      }
+    }
+    if (newState != null) {
+      if (_isNew(newState)) {
+        _totalNewCount++;
+        _adjustCategoryCount(_newCountByCategory, newState.categoryId, 1);
+      }
+      if (_isUnread(newState)) {
+        _totalUnreadCount++;
+        _adjustCategoryCount(_unreadCountByCategory, newState.categoryId, 1);
+      }
+    }
+  }
+
+  bool _isActiveForCounts(TrackedTopicState s) => _isNew(s) || _isUnread(s);
+
+  void _touchLruInternal(int topicId, TrackedTopicState existing) {
+    if (_isActiveForCounts(existing)) return;
+    if (_coldOrder.remove(topicId)) {
+      _coldOrder.add(topicId);
+    }
+  }
+
+  void _evictColdOverflow({required bool recordSnapshot}) {
+    while (_entries.length > maxTrackedTopics && _coldOrder.isNotEmpty) {
+      final oldestColdId = _coldOrder.first;
+      _coldOrder.remove(oldestColdId);
+      final evicted = _entries.remove(oldestColdId);
+      if (evicted != null) {
+        _applyCountDelta(evicted, null);
+        if (recordSnapshot) {
+          _recordSnapshotChange(oldestColdId, null);
+        }
+      }
+    }
+  }
+
+  void _putEntryInternal(
+    int topicId,
+    TrackedTopicState value, {
+    Set<int>? changedCategoryIds,
+    void Function()? onUnknownCategory,
+    bool recordSnapshot = true,
+    bool evict = true,
+  }) {
+    final previous = _entries[topicId];
+    _entries[topicId] = value;
+    _applyCountDelta(previous, value);
+    if (recordSnapshot) {
+      _recordSnapshotChange(topicId, value);
+    }
+    if (_isActiveForCounts(value)) {
+      _coldOrder.remove(topicId);
+    } else {
+      _coldOrder.remove(topicId);
+      _coldOrder.add(topicId);
+    }
+    if (changedCategoryIds != null) {
+      final prevCat = previous?.categoryId;
+      if (prevCat != null) changedCategoryIds.add(prevCat);
+      final nextCat = value.categoryId;
+      if (nextCat != null) changedCategoryIds.add(nextCat);
+    }
+    if (onUnknownCategory != null &&
+        ((previous != null && previous.categoryId == null) ||
+            value.categoryId == null)) {
+      onUnknownCategory();
+    }
+    if (evict) {
+      _evictColdOverflow(recordSnapshot: recordSnapshot);
+    }
+  }
+
+  void _commitState({
+    Set<int> changedTopicIds = const <int>{},
+    Set<int> changedCategoryIds = const <int>{},
+    bool hasUnknownCategory = false,
+    Map<int, TrackedTopicState> changedStates = const <int, TrackedTopicState>{},
+    bool fullSync = false,
+    bool forceCompact = false,
+  }) {
+    _latestDelta = TopicTrackingDelta(
+      version: ++_deltaVersion,
+      changedTopicIds: changedTopicIds,
+      changedCategoryIds: changedCategoryIds,
+      hasUnknownCategory: hasUnknownCategory,
+      changedStates: changedStates,
+      fullSync: fullSync,
+    );
+    state = _publishSnapshot(forceCompact: forceCompact);
+  }
+
+  void _loadInitialStates(List<Map<String, dynamic>> states) {
+    _entries.clear();
+    _coldOrder.clear();
+    _resetCounters();
     for (final json in states) {
       final tracked = TrackedTopicState.fromJson(json);
-      map[tracked.topicId] = tracked;
+      _putEntryInternal(
+        tracked.topicId,
+        tracked,
+        recordSnapshot: false,
+        evict: false,
+      );
     }
+    _evictColdOverflow(recordSnapshot: false);
     // 调试：打印首条数据的字段和计数
     if (states.isNotEmpty) {
       debugPrint('[TopicTrackingState] 首条原始数据 keys: ${states.first.keys.toList()}');
       debugPrint('[TopicTrackingState] 首条原始数据: ${states.first}');
     }
-    final newCount = map.values.where((s) => _isNew(s)).length;
-    final unreadCount = map.values.where((s) => _isUnread(s)).length;
-    debugPrint('[TopicTrackingState] 从预加载数据初始化 ${map.length} 条追踪状态, new=$newCount, unread=$unreadCount');
-    return map;
+    debugPrint(
+      '[TopicTrackingState] 从预加载数据初始化 ${_entries.length} 条追踪状态, '
+      'new=$_totalNewCount, unread=$_totalUnreadCount',
+    );
   }
 
-  void _loadPreloadedStatesAsync(PreloadedDataService preloaded) {
+  void _loadPreloadedStatesAsync(
+    PreloadedDataService preloaded, {
+    required int generation,
+  }) {
     if (_loadingPreloadedStates) return;
     _loadingPreloadedStates = true;
+    final loader = debugAsyncStatesLoader != null
+        ? debugAsyncStatesLoader!()
+        : preloaded.getTopicTrackingStates();
     unawaited(
-      preloaded.getTopicTrackingStates().then((states) {
+      loader.then((states) {
+        // 代际过期（已发生切号/重建）或 provider 已销毁时直接丢弃旧请求结果。
+        if (generation != _buildGeneration || !ref.mounted) return;
         _loadingPreloadedStates = false;
-        if (!ref.mounted || states == null) return;
-        final loaded = _buildPreloadedStateMap(states);
-        state = state.isEmpty ? loaded : {...loaded, ...state};
+        if (states == null) return;
+        _syncFromStateIfNeeded();
+        // 仅保留本代际等待期间到达的实时更新，放到新预加载状态之后覆盖旧条目。
+        final existing = List<MapEntry<int, TrackedTopicState>>.of(
+          _entries.entries,
+        );
+        _loadInitialStates(states);
+        for (final entry in existing) {
+          _putEntryInternal(
+            entry.key,
+            entry.value,
+            recordSnapshot: false,
+            evict: false,
+          );
+        }
+        _evictColdOverflow(recordSnapshot: false);
+        _commitState(fullSync: true, forceCompact: true);
       }).catchError((Object e, StackTrace st) {
-        _loadingPreloadedStates = false;
+        if (generation == _buildGeneration) {
+          _loadingPreloadedStates = false;
+        }
         debugPrint('[TopicTrackingState] 异步加载预加载追踪状态失败: $e');
       }),
     );
   }
 
+  /// 读取单条话题追踪状态并刷新其 LRU 顺序。
+  TrackedTopicState? getTrackedState(int topicId) {
+    _syncFromStateIfNeeded();
+    final existing = _entries[topicId];
+    if (existing != null) {
+      _touchLruInternal(topicId, existing);
+    }
+    return existing;
+  }
+
+  /// 获取指定分类（null 表示全部）的新话题与未读话题计数（O(1) 查表）。
+  TopicTrackingCounts countsFor({int? categoryId}) => (
+    newCount: countNew(categoryId: categoryId),
+    unreadCount: countUnread(categoryId: categoryId),
+  );
+
   /// 统计 NEW 话题数量（对齐网页版 countNew）
   int countNew({int? categoryId}) {
-    return state.values.where((s) {
-      if (categoryId != null && s.categoryId != categoryId) return false;
-      return _isNew(s);
-    }).length;
+    _syncFromStateIfNeeded();
+    if (categoryId == null) return _totalNewCount;
+    return _newCountByCategory[categoryId] ?? 0;
   }
 
   /// 统计 UNREAD 话题数量（对齐网页版 countUnread）
   int countUnread({int? categoryId}) {
-    return state.values.where((s) {
-      if (categoryId != null && s.categoryId != categoryId) return false;
-      return _isUnread(s);
-    }).length;
+    _syncFromStateIfNeeded();
+    if (categoryId == null) return _totalUnreadCount;
+    return _unreadCountByCategory[categoryId] ?? 0;
   }
 
   /// 判断是否为 NEW 话题（对齐网页版 isNew）
@@ -223,8 +786,10 @@ class TopicTrackingStateNotifier extends Notifier<Map<int, TrackedTopicState>> {
       }
     }
 
+    _syncFromStateIfNeeded();
+
     final topicId = data['topic_id'] as int?;
-    final old = topicId == null ? null : state[topicId];
+    final old = topicId == null ? null : _entries[topicId];
     if (topicId != null &&
         (messageType == 'latest' || messageType == 'new_topic' ||
             (messageType == 'unread' &&
@@ -264,7 +829,7 @@ class TopicTrackingStateNotifier extends Notifier<Map<int, TrackedTopicState>> {
       final topicId = data['topic_id'] as int?;
       if (topicId == null) return;
 
-      final existing = state[topicId];
+      final existing = _entries[topicId];
 
       // 合并 payload 到已有 state（对齐 deepMerge(old, data.payload)）
       final payload = data['payload'] as Map<String, dynamic>? ?? {};
@@ -290,18 +855,34 @@ class TopicTrackingStateNotifier extends Notifier<Map<int, TrackedTopicState>> {
           ?? (lastRead == null); // 未读过则视为新话题
       final isSeen = existing?.isSeen ?? false;
 
-      state = {
-        ...state,
-        topicId: TrackedTopicState(
-          topicId: topicId,
-          lastReadPostNumber: lastRead,
-          highestPostNumber: highest,
-          categoryId: categoryId,
-          notificationLevel: notifLevel,
-          createdInNewPeriod: createdInNewPeriod,
-          isSeen: isSeen,
-        ),
-      };
+      final next = TrackedTopicState(
+        topicId: topicId,
+        lastReadPostNumber: lastRead,
+        highestPostNumber: highest,
+        categoryId: categoryId,
+        notificationLevel: notifLevel,
+        createdInNewPeriod: createdInNewPeriod,
+        isSeen: isSeen,
+      );
+      if (_sameState(existing, next)) {
+        _touchLruInternal(topicId, existing!);
+        return;
+      }
+
+      final changedCategories = <int>{};
+      var hasUnknownCategory = false;
+      _putEntryInternal(
+        topicId,
+        next,
+        changedCategoryIds: changedCategories,
+        onUnknownCategory: () => hasUnknownCategory = true,
+      );
+      _commitState(
+        changedTopicIds: {topicId},
+        changedCategoryIds: changedCategories,
+        hasUnknownCategory: hasUnknownCategory,
+        changedStates: {topicId: next},
+      );
       return;
     }
   }
@@ -325,6 +906,7 @@ class TopicTrackingStateNotifier extends Notifier<Map<int, TrackedTopicState>> {
 
   /// 清理超过时间窗口的静音记录（对齐网页版 pruneOldMutedAndUnmutedTopics）
   void _pruneOldMutedAndUnmutedTopics() {
+    if (_mutedTopics.isEmpty && _unmutedTopics.isEmpty) return;
     final cutoff = DateTime.now().subtract(_muteMemoryWindow);
     _mutedTopics.removeWhere((_, at) => at.isBefore(cutoff));
     _unmutedTopics.removeWhere((_, at) => at.isBefore(cutoff));
@@ -349,11 +931,9 @@ class TopicTrackingStateNotifier extends Notifier<Map<int, TrackedTopicState>> {
     final categoryId = payload?['category_id'] as int?;
     if (categoryId == null) return false;
 
-    final user = PreloadedDataService().currentUserSync;
-    final muted = <int>{
-      ..._intList(user?['muted_category_ids']),
-      ..._intList(user?['indirectly_muted_category_ids']),
-    };
+    final muted = _mutedCategoryCache.resolve(
+      PreloadedDataService().currentUserSync,
+    );
     final category = ref.read(categoryMapProvider).value?[categoryId];
     final override = ref.read(categoryNotificationOverridesProvider)[categoryId];
     final isMuted = override != null
@@ -381,8 +961,9 @@ class TopicTrackingStateNotifier extends Notifier<Map<int, TrackedTopicState>> {
     final rawTags = payload?['tags'];
     if (rawTags is! List || rawTags.isEmpty) return false;
 
-    final user = PreloadedDataService().currentUserSync;
-    final mutedTagIds = _tagIds(user?['muted_tags']);
+    final mutedTagIds = _mutedTagCache.resolve(
+      PreloadedDataService().currentUserSync,
+    );
     if (mutedTagIds.isEmpty) return false;
 
     final mode = PreloadedDataService()
@@ -391,13 +972,30 @@ class TopicTrackingStateNotifier extends Notifier<Map<int, TrackedTopicState>> {
         'always';
     if (mode == 'never') return false;
 
-    final topicTagIds = _tagIds(rawTags);
-    if (topicTagIds.isEmpty) return false;
-
     if (mode == 'only_muted') {
-      return topicTagIds.every(mutedTagIds.contains);
+      var hasAnyTagId = false;
+      for (final item in rawTags) {
+        final tagId = _extractTagId(item);
+        if (tagId == null) continue;
+        hasAnyTagId = true;
+        if (!mutedTagIds.contains(tagId)) return false;
+      }
+      return hasAnyTagId;
     }
-    return topicTagIds.any(mutedTagIds.contains);
+
+    for (final item in rawTags) {
+      final tagId = _extractTagId(item);
+      if (tagId != null && mutedTagIds.contains(tagId)) {
+        return true;
+      }
+    }
+    return false;
+  }
+
+  static int? _extractTagId(dynamic item) {
+    if (item is int) return item;
+    if (item is Map && item['id'] is int) return item['id'] as int;
+    return null;
   }
 
   /// 从 `[{id: 1}, ...]` 或 `[1, ...]` 两种形态里抽标签 ID
@@ -409,18 +1007,10 @@ class TopicTrackingStateNotifier extends Notifier<Map<int, TrackedTopicState>> {
     if (raw is! List) return const {};
     final ids = <int>{};
     for (final item in raw) {
-      if (item is int) {
-        ids.add(item);
-      } else if (item is Map && item['id'] is int) {
-        ids.add(item['id'] as int);
-      }
+      final id = _extractTagId(item);
+      if (id != null) ids.add(id);
     }
     return ids;
-  }
-
-  static Set<int> _intList(dynamic raw) {
-    if (raw is! List) return const {};
-    return raw.whereType<int>().toSet();
   }
 
   /// 翻转话题的软删除标记（/delete、/recover 频道）
@@ -432,10 +1022,25 @@ class TopicTrackingStateNotifier extends Notifier<Map<int, TrackedTopicState>> {
     final topicId = data['topic_id'] as int?;
     if (topicId == null) return;
 
-    final existing = state[topicId];
+    _syncFromStateIfNeeded();
+    final existing = _entries[topicId];
     if (existing == null || existing.deleted == deleted) return;
 
-    state = {...state, topicId: existing.copyWith(deleted: deleted)};
+    final changedCategories = <int>{};
+    var hasUnknownCategory = false;
+    final next = existing.copyWith(deleted: deleted);
+    _putEntryInternal(
+      topicId,
+      next,
+      changedCategoryIds: changedCategories,
+      onUnknownCategory: () => hasUnknownCategory = true,
+    );
+    _commitState(
+      changedTopicIds: {topicId},
+      changedCategoryIds: changedCategories,
+      hasUnknownCategory: hasUnknownCategory,
+      changedStates: {topicId: next},
+    );
   }
 
   /// 批量忽略新话题：设置 isSeen=true
@@ -454,14 +1059,34 @@ class TopicTrackingStateNotifier extends Notifier<Map<int, TrackedTopicState>> {
   /// 本地主动忽略指定新话题，与 MessageBus dismiss_new 使用相同语义。
   void dismissNewTopicIds(Iterable<int> topicIds) {
     if (topicIds.isEmpty) return;
-    final newState = Map<int, TrackedTopicState>.from(state);
+    _syncFromStateIfNeeded();
+    final changedIds = <int>{};
+    final changedCategories = <int>{};
+    final changedStates = <int, TrackedTopicState>{};
+    var hasUnknownCategory = false;
     for (final id in topicIds) {
-      final existing = newState[id];
-      if (existing != null) {
-        newState[id] = existing.copyWith(isSeen: true);
+      final existing = _entries[id];
+      if (existing != null && !existing.isSeen) {
+        final next = existing.copyWith(isSeen: true);
+        _putEntryInternal(
+          id,
+          next,
+          changedCategoryIds: changedCategories,
+          onUnknownCategory: () => hasUnknownCategory = true,
+          evict: false,
+        );
+        changedIds.add(id);
+        changedStates[id] = next;
       }
     }
-    state = newState;
+    if (changedIds.isEmpty) return;
+    _evictColdOverflow(recordSnapshot: true);
+    _commitState(
+      changedTopicIds: changedIds,
+      changedCategoryIds: changedCategories,
+      hasUnknownCategory: hasUnknownCategory,
+      changedStates: changedStates,
+    );
   }
 
   /// 批量忽略未读帖子：将 lastReadPostNumber 设为 highestPostNumber
@@ -475,16 +1100,36 @@ class TopicTrackingStateNotifier extends Notifier<Map<int, TrackedTopicState>> {
     final topicIds = payload?['topic_ids'] as List?;
     if (topicIds == null || topicIds.isEmpty) return;
 
-    final newState = Map<int, TrackedTopicState>.from(state);
+    _syncFromStateIfNeeded();
+    final changedIds = <int>{};
+    final changedCategories = <int>{};
+    final changedStates = <int, TrackedTopicState>{};
+    var hasUnknownCategory = false;
     for (final id in topicIds.whereType<int>()) {
-      final existing = newState[id];
+      final existing = _entries[id];
       if (existing != null && _isUnread(existing)) {
-        newState[id] = existing.copyWith(
+        final next = existing.copyWith(
           lastReadPostNumber: existing.highestPostNumber,
         );
+        _putEntryInternal(
+          id,
+          next,
+          changedCategoryIds: changedCategories,
+          onUnknownCategory: () => hasUnknownCategory = true,
+          evict: false,
+        );
+        changedIds.add(id);
+        changedStates[id] = next;
       }
     }
-    state = newState;
+    if (changedIds.isEmpty) return;
+    _evictColdOverflow(recordSnapshot: true);
+    _commitState(
+      changedTopicIds: changedIds,
+      changedCategoryIds: changedCategories,
+      hasUnknownCategory: hasUnknownCategory,
+      changedStates: changedStates,
+    );
   }
 
   // ─── 列表加载后的对账（对齐网页版 TopicTrackingState.sync）───
@@ -502,11 +1147,15 @@ class TopicTrackingStateNotifier extends Notifier<Map<int, TrackedTopicState>> {
     List<Topic> topics, {
     required bool isNewList,
   }) {
+    _syncFromStateIfNeeded();
     final newNewView = _newNewViewEnabled;
     var changed = false;
     final result = <Topic>[];
     for (final topic in topics) {
-      final tracked = state[topic.id];
+      final tracked = _entries[topic.id];
+      if (tracked != null) {
+        _touchLruInternal(topic.id, tracked);
+      }
       final delayed =
           tracked != null &&
           (tracked.lastReadPostNumber ?? 0) > 0 &&
@@ -532,19 +1181,33 @@ class TopicTrackingStateNotifier extends Notifier<Map<int, TrackedTopicState>> {
   /// 无标签、无 subset 等额外参数、没有下一页，对齐 _shouldCompensateState）：
   /// 追踪状态里有、列表里却没有的话题，按该列表语义视为已读/已看过。
   void syncFromTopicList(List<Topic> topics, {TopicListFilter? compensate}) {
-    Map<int, TrackedTopicState>? next;
+    _syncFromStateIfNeeded();
+    final changedIds = <int>{};
+    final changedCategories = <int>{};
+    final changedStates = <int, TrackedTopicState>{};
+    var hasUnknownCategory = false;
 
     for (final topic in topics) {
       final fromList = _stateFromListTopic(topic);
-      if (fromList == null || _sameState(state[topic.id], fromList)) continue;
-      (next ??= {...state})[topic.id] = fromList;
+      if (fromList == null || _sameState(_entries[topic.id], fromList)) {
+        continue;
+      }
+      _putEntryInternal(
+        topic.id,
+        fromList,
+        changedCategoryIds: changedCategories,
+        onUnknownCategory: () => hasUnknownCategory = true,
+        evict: false,
+      );
+      changedIds.add(topic.id);
+      changedStates[topic.id] = fromList;
     }
 
     if (compensate == TopicListFilter.newTopics ||
         compensate == TopicListFilter.unread) {
       final listed = {for (final topic in topics) topic.id};
       final corrections = <int, TrackedTopicState>{};
-      for (final entry in (next ?? state).entries) {
+      for (final entry in _entries.entries) {
         if (listed.contains(entry.key)) continue;
         final s = entry.value;
         if (compensate == TopicListFilter.unread && _isUnread(s)) {
@@ -555,10 +1218,28 @@ class TopicTrackingStateNotifier extends Notifier<Map<int, TrackedTopicState>> {
           corrections[entry.key] = s.copyWith(lastReadPostNumber: 1);
         }
       }
-      if (corrections.isNotEmpty) (next ??= {...state}).addAll(corrections);
+      for (final entry in corrections.entries) {
+        _putEntryInternal(
+          entry.key,
+          entry.value,
+          changedCategoryIds: changedCategories,
+          onUnknownCategory: () => hasUnknownCategory = true,
+          evict: false,
+        );
+        changedIds.add(entry.key);
+        changedStates[entry.key] = entry.value;
+      }
     }
 
-    if (next != null) state = next;
+    if (changedIds.isNotEmpty) {
+      _evictColdOverflow(recordSnapshot: true);
+      _commitState(
+        changedTopicIds: changedIds,
+        changedCategoryIds: changedCategories,
+        hasUnknownCategory: hasUnknownCategory,
+        changedStates: changedStates,
+      );
+    }
   }
 
   /// 对齐网页版 _newStateFromListTopic：只回灌新话题/有未读的话题；
@@ -573,7 +1254,7 @@ class TopicTrackingStateNotifier extends Notifier<Map<int, TrackedTopicState>> {
       return null;
     }
 
-    final existing = state[topic.id];
+    final existing = _entries[topic.id];
     final categoryId = int.tryParse(topic.categoryId);
     final level = topic.notificationLevel;
     return TrackedTopicState(
@@ -612,15 +1293,32 @@ class TopicTrackingStateNotifier extends Notifier<Map<int, TrackedTopicState>> {
 
   /// 本地阅读话题后更新追踪状态（减少 new/unread 计数）
   void updateTopicRead(int topicId, int lastReadPostNumber, int highestPostNumber) {
-    final existing = state[topicId];
-    if (existing != null) {
-      final updated = existing.copyWith(
-        lastReadPostNumber: lastReadPostNumber,
-        highestPostNumber: highestPostNumber,
-        isSeen: true,
-      );
-      state = {...state, topicId: updated};
+    _syncFromStateIfNeeded();
+    final existing = _entries[topicId];
+    if (existing == null) return;
+    final updated = existing.copyWith(
+      lastReadPostNumber: lastReadPostNumber,
+      highestPostNumber: highestPostNumber,
+      isSeen: true,
+    );
+    if (_sameState(existing, updated)) {
+      _touchLruInternal(topicId, existing);
+      return;
     }
+    final changedCategories = <int>{};
+    var hasUnknownCategory = false;
+    _putEntryInternal(
+      topicId,
+      updated,
+      changedCategoryIds: changedCategories,
+      onUnknownCategory: () => hasUnknownCategory = true,
+    );
+    _commitState(
+      changedTopicIds: {topicId},
+      changedCategoryIds: changedCategories,
+      hasUnknownCategory: hasUnknownCategory,
+      changedStates: {topicId: updated},
+    );
   }
 
   /// 标记话题为未读:游标显式回退(对齐服务端 PostTiming.destroy_last_for
@@ -637,51 +1335,103 @@ class TopicTrackingStateNotifier extends Notifier<Map<int, TrackedTopicState>> {
     int? notificationLevel,
     bool all = false,
   }) {
-    final existing = state[topicId];
+    _syncFromStateIfNeeded();
+    final existing = _entries[topicId];
     final highest = existing != null && existing.highestPostNumber > highestPostNumber
         ? existing.highestPostNumber
         : highestPostNumber;
     final lastRead = all ? null : (highest > 1 ? highest - 1 : null);
-    state = {
-      ...state,
-      topicId: TrackedTopicState(
-        topicId: topicId,
-        lastReadPostNumber: lastRead,
-        highestPostNumber: highest,
-        categoryId: categoryId ?? existing?.categoryId,
-        notificationLevel: notificationLevel ?? existing?.notificationLevel ?? 1,
-        createdInNewPeriod: existing?.createdInNewPeriod ?? all,
-        isSeen: all ? false : (existing?.isSeen ?? true),
-      ),
-    };
+    final next = TrackedTopicState(
+      topicId: topicId,
+      lastReadPostNumber: lastRead,
+      highestPostNumber: highest,
+      categoryId: categoryId ?? existing?.categoryId,
+      notificationLevel: notificationLevel ?? existing?.notificationLevel ?? 1,
+      createdInNewPeriod: existing?.createdInNewPeriod ?? all,
+      isSeen: all ? false : (existing?.isSeen ?? true),
+    );
+    if (_sameState(existing, next)) {
+      _touchLruInternal(topicId, existing!);
+      return;
+    }
+    final changedCategories = <int>{};
+    var hasUnknownCategory = false;
+    _putEntryInternal(
+      topicId,
+      next,
+      changedCategoryIds: changedCategories,
+      onUnknownCategory: () => hasUnknownCategory = true,
+    );
+    _commitState(
+      changedTopicIds: {topicId},
+      changedCategoryIds: changedCategories,
+      hasUnknownCategory: hasUnknownCategory,
+      changedStates: {topicId: next},
+    );
   }
 
   /// 忽略所有新话题（本地调用，用于 dismissAll 同步）
   void dismissNewTopics({int? categoryId}) {
-    final newState = Map<int, TrackedTopicState>.from(state);
-    for (final entry in newState.entries) {
-      if (_isNew(entry.value)) {
-        if (categoryId == null || entry.value.categoryId == categoryId) {
-          newState[entry.key] = entry.value.copyWith(isSeen: true);
-        }
+    _syncFromStateIfNeeded();
+    final updates = <int, TrackedTopicState>{};
+    for (final entry in _entries.entries) {
+      if (_isNew(entry.value) &&
+          (categoryId == null || entry.value.categoryId == categoryId)) {
+        updates[entry.key] = entry.value.copyWith(isSeen: true);
       }
     }
-    state = newState;
+    if (updates.isEmpty) return;
+    final changedCategories = <int>{};
+    var hasUnknownCategory = false;
+    for (final entry in updates.entries) {
+      _putEntryInternal(
+        entry.key,
+        entry.value,
+        changedCategoryIds: changedCategories,
+        onUnknownCategory: () => hasUnknownCategory = true,
+        evict: false,
+      );
+    }
+    _evictColdOverflow(recordSnapshot: true);
+    _commitState(
+      changedTopicIds: updates.keys.toSet(),
+      changedCategoryIds: changedCategories,
+      hasUnknownCategory: hasUnknownCategory,
+      changedStates: updates,
+    );
   }
 
   /// 忽略所有未读帖子（本地调用，用于 dismissAll 同步）
   void dismissUnreadTopics({int? categoryId}) {
-    final newState = Map<int, TrackedTopicState>.from(state);
-    for (final entry in newState.entries) {
-      if (_isUnread(entry.value)) {
-        if (categoryId == null || entry.value.categoryId == categoryId) {
-          newState[entry.key] = entry.value.copyWith(
-            lastReadPostNumber: entry.value.highestPostNumber,
-          );
-        }
+    _syncFromStateIfNeeded();
+    final updates = <int, TrackedTopicState>{};
+    for (final entry in _entries.entries) {
+      if (_isUnread(entry.value) &&
+          (categoryId == null || entry.value.categoryId == categoryId)) {
+        updates[entry.key] = entry.value.copyWith(
+          lastReadPostNumber: entry.value.highestPostNumber,
+        );
       }
     }
-    state = newState;
+    if (updates.isEmpty) return;
+    final changedCategories = <int>{};
+    var hasUnknownCategory = false;
+    for (final entry in updates.entries) {
+      _putEntryInternal(
+        entry.key,
+        entry.value,
+        changedCategoryIds: changedCategories,
+        onUnknownCategory: () => hasUnknownCategory = true,
+        evict: false,
+      );
+    }
+    _evictColdOverflow(recordSnapshot: true);
+    _commitState(
+      changedTopicIds: updates.keys.toSet(),
+      changedCategoryIds: changedCategories,
+      hasUnknownCategory: hasUnknownCategory,
+      changedStates: updates,
+    );
   }
 }
 
@@ -689,6 +1439,18 @@ final topicTrackingStateProvider =
     NotifierProvider<TopicTrackingStateNotifier, Map<int, TrackedTopicState>>(
   TopicTrackingStateNotifier.new,
 );
+
+/// 按分类（null 表示全部）精准派生的 (newCount, unreadCount) Provider。
+///
+/// 借助 Record 值相等语义短路：只有指定分类的新话题或未读话题计数真实变化时
+/// 才通知下游，结合 `.select` 杜绝下拉筛选菜单因无关话题状态变更反复重绘。
+final topicTrackingCountsProvider =
+    Provider.autoDispose.family<TopicTrackingCounts, int?>((ref, categoryId) {
+      ref.watch(topicTrackingStateProvider);
+      return ref
+          .read(topicTrackingStateProvider.notifier)
+          .countsFor(categoryId: categoryId);
+    });
 
 /// MessageBus 初始化 Notifier
 /// 统一管理所有频道的批量订阅，避免串行等待

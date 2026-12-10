@@ -170,16 +170,30 @@ class AppPreferences {
   /// 设置 → 内容过滤，不会因此不可达。
   final bool showFilterHint;
 
+  List<String>? _normalizedFilterKeywords;
+  Set<String>? _normalizedBlockedUsernames;
+
+  static List<String> _buildNormalizedFilterKeywords(List<String> keywords) {
+    if (keywords.isEmpty) return const <String>[];
+    return List<String>.unmodifiable(
+      keywords
+          .map((keyword) => keyword.trim().toLowerCase())
+          .where((keyword) => keyword.isNotEmpty),
+    );
+  }
+
+  static Set<String> _buildNormalizedBlockedUsernames(List<String> usernames) {
+    if (usernames.isEmpty) return const <String>{};
+    return BlockedUserFilter.normalizedUsernames(usernames);
+  }
+
   /// 话题关键词过滤的归一化形式（lowercase），匹配时使用
-  late final List<String> normalizedFilterKeywords = List.unmodifiable(
-    topicFilterKeywords
-        .map((keyword) => keyword.trim().toLowerCase())
-        .where((keyword) => keyword.isNotEmpty),
-  );
+  List<String> get normalizedFilterKeywords => _normalizedFilterKeywords ??=
+      _buildNormalizedFilterKeywords(topicFilterKeywords);
 
   /// 本地内容屏蔽用户名的归一化集合，匹配时使用。
-  late final Set<String> normalizedBlockedUsernames =
-      BlockedUserFilter.normalizedUsernames(blockedUsernames);
+  Set<String> get normalizedBlockedUsernames => _normalizedBlockedUsernames ??=
+      _buildNormalizedBlockedUsernames(blockedUsernames);
 
   /// 崩溃日志上报（仅 Android）
   final bool crashlytics;
@@ -516,7 +530,7 @@ class AppPreferences {
     bool? imageDirectTextSelect,
     OcrEnginePreference? ocrEngine,
   }) {
-    return AppPreferences(
+    final next = AppPreferences(
       autoPanguSpacing: autoPanguSpacing ?? this.autoPanguSpacing,
       displayPanguSpacing: displayPanguSpacing ?? this.displayPanguSpacing,
       anonymousShare: anonymousShare ?? this.anonymousShare,
@@ -616,6 +630,46 @@ class AppPreferences {
           imageDirectTextSelect ?? this.imageDirectTextSelect,
       ocrEngine: ocrEngine ?? this.ocrEngine,
     );
+
+    // 原始过滤词/屏蔽名单未变（或归一化内容一致）时复用上一份不可变集合引用，
+    // 防止修改无关偏好导致 `.select((p) => p.normalizedBlockedUsernames)` 等热路径误触发重建。
+    if (topicFilterKeywords == null ||
+        identical(topicFilterKeywords, this.topicFilterKeywords) ||
+        const ListEquality<String>().equals(
+          topicFilterKeywords,
+          this.topicFilterKeywords,
+        )) {
+      next._normalizedFilterKeywords = normalizedFilterKeywords;
+    } else {
+      final nextNormalized = _buildNormalizedFilterKeywords(
+        topicFilterKeywords,
+      );
+      final prevNormalized = normalizedFilterKeywords;
+      next._normalizedFilterKeywords =
+          const ListEquality<String>().equals(nextNormalized, prevNormalized)
+          ? prevNormalized
+          : nextNormalized;
+    }
+
+    if (blockedUsernames == null ||
+        identical(blockedUsernames, this.blockedUsernames) ||
+        const ListEquality<String>().equals(
+          blockedUsernames,
+          this.blockedUsernames,
+        )) {
+      next._normalizedBlockedUsernames = normalizedBlockedUsernames;
+    } else {
+      final nextNormalized = _buildNormalizedBlockedUsernames(
+        blockedUsernames,
+      );
+      final prevNormalized = normalizedBlockedUsernames;
+      next._normalizedBlockedUsernames =
+          const SetEquality<String>().equals(nextNormalized, prevNormalized)
+          ? prevNormalized
+          : nextNormalized;
+    }
+
+    return next;
   }
 }
 

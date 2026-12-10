@@ -70,6 +70,10 @@ class TopicFilterMenuButton extends ConsumerStatefulWidget {
     this.titlePrefix,
   });
 
+  /// 仅供测试：观测 TopicFilterMenuButton build 次数。
+  @visibleForTesting
+  static VoidCallback? debugOnBuild;
+
   @override
   ConsumerState<TopicFilterMenuButton> createState() =>
       _TopicFilterMenuButtonState();
@@ -86,33 +90,35 @@ class _TopicFilterMenuButtonState extends ConsumerState<TopicFilterMenuButton> {
 
   @override
   Widget build(BuildContext context) {
+    assert(() {
+      TopicFilterMenuButton.debugOnBuild?.call();
+      return true;
+    }());
     final colorScheme = Theme.of(context).colorScheme;
 
-    // 读取追踪状态计数（与原 FilterDropdown 同源）
-    final trackingNotifier = ref.watch(topicTrackingStateProvider.notifier);
-    final categoryId = ref.watch(currentTabCategoryIdProvider);
-    // watch state 本身以触发 rebuild
-    ref.watch(topicTrackingStateProvider);
-    final newCount = widget.isLoggedIn
-        ? trackingNotifier.countNew(categoryId: categoryId)
+    // 精准 .select 仅订阅当前按钮真实展示所需的计数；未登录或不展示计数的筛选模式不订阅。
+    final needsButtonCount =
+        widget.isLoggedIn &&
+        (widget.currentFilter == TopicListFilter.newTopics ||
+            widget.currentFilter == TopicListFilter.unread);
+    final categoryId = needsButtonCount
+        ? ref.watch(currentTabCategoryIdProvider)
+        : null;
+    final buttonCount = needsButtonCount
+        ? ref.watch(
+            topicTrackingCountsProvider(categoryId).select(
+              (counts) => _countForFilter(
+                widget.currentFilter,
+                counts.newCount,
+                counts.unreadCount,
+              ),
+            ),
+          )
         : 0;
-    final unreadCount = widget.isLoggedIn
-        ? trackingNotifier.countUnread(categoryId: categoryId)
-        : 0;
-
-    String optionLabel(TopicListFilter filter, String baseLabel) {
-      final count = _countForFilter(filter, newCount, unreadCount);
-      return count > 0 ? '$baseLabel ($count)' : baseLabel;
-    }
 
     String buttonLabel() {
       final base = filterLabel(widget.currentFilter);
-      final count = _countForFilter(
-        widget.currentFilter,
-        newCount,
-        unreadCount,
-      );
-      return count > 0 ? '$base ($count)' : base;
+      return buttonCount > 0 ? '$base ($buttonCount)' : base;
     }
 
     final orderActive = widget.currentOrder != TopicSortOrder.defaultOrder;
@@ -146,6 +152,22 @@ class _TopicFilterMenuButtonState extends ConsumerState<TopicFilterMenuButton> {
       ),
       tooltip: S.current.topic_filterTooltip(filterLabel(widget.currentFilter)),
       itemBuilder: (context) {
+        final menuCategoryId = widget.isLoggedIn
+            ? ref.read(currentTabCategoryIdProvider)
+            : null;
+        final menuCounts = widget.isLoggedIn
+            ? ref.read(topicTrackingCountsProvider(menuCategoryId))
+            : (newCount: 0, unreadCount: 0);
+
+        String optionLabel(TopicListFilter filter, String baseLabel) {
+          final count = _countForFilter(
+            filter,
+            menuCounts.newCount,
+            menuCounts.unreadCount,
+          );
+          return count > 0 ? '$baseLabel ($count)' : baseLabel;
+        }
+
         final items = <PopupMenuEntry<Object>>[];
 
         // —— 筛选模式 ——

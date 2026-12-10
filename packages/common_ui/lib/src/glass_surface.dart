@@ -221,6 +221,47 @@ class GlassRecipe {
     fallbackLightAlpha: 0.46,
     fallbackDarkAlpha: 0.08,
   );
+
+  @override
+  bool operator ==(Object other) =>
+      identical(this, other) ||
+      other is GlassRecipe &&
+          other.blurSigmaPx == blurSigmaPx &&
+          other.tintAlpha == tintAlpha &&
+          other.tintDarkAlpha == tintDarkAlpha &&
+          other.saturation == saturation &&
+          other.brightness == brightness &&
+          other.contrast == contrast &&
+          other.refractionHeight == refractionHeight &&
+          other.refractionAmount == refractionAmount &&
+          other.depthEffect == depthEffect &&
+          other.chromaticAberration == chromaticAberration &&
+          other.highlightAlpha == highlightAlpha &&
+          other.darkHighlightMultiplier == darkHighlightMultiplier &&
+          other.noise == noise &&
+          other.fallbackEdgeWidth == fallbackEdgeWidth &&
+          other.fallbackLightAlpha == fallbackLightAlpha &&
+          other.fallbackDarkAlpha == fallbackDarkAlpha;
+
+  @override
+  int get hashCode => Object.hash(
+    blurSigmaPx,
+    tintAlpha,
+    tintDarkAlpha,
+    saturation,
+    brightness,
+    contrast,
+    refractionHeight,
+    refractionAmount,
+    depthEffect,
+    chromaticAberration,
+    highlightAlpha,
+    darkHighlightMultiplier,
+    noise,
+    fallbackEdgeWidth,
+    fallbackLightAlpha,
+    fallbackDarkAlpha,
+  );
 }
 
 /// 柔光玻璃表面。
@@ -250,6 +291,10 @@ class GlassSurface extends StatefulWidget {
   /// Impeller 的 shader 滤镜，各平台都支持；描边切换仍须依据本实例实际
   /// 渲染路径（shader 加载完成前、失败时走降级）。
   static bool get opticalEdgeAvailable => true;
+
+  /// 测试用：累计 [GlassSurface] build 次数，用于验证无关 MediaQuery 字段变更不触发重建。
+  @visibleForTesting
+  static int debugBuildCount = 0;
 
   /// 提前加载折射 shader。
   ///
@@ -325,7 +370,7 @@ class _GlassSurfaceState extends State<GlassSurface> {
     final settings = GlassSettingsScope.of(context);
     if (!settings.allowsOptics(
           shaderSupported: GlassSurface.opticalEdgeAvailable,
-          highContrast: MediaQuery.maybeOf(context)?.highContrast ?? false,
+          highContrast: MediaQuery.maybeHighContrastOf(context) ?? false,
           locallyEnabled: widget.enabled,
         ) ||
         _program != null ||
@@ -415,13 +460,17 @@ class _GlassSurfaceState extends State<GlassSurface> {
 
   @override
   Widget build(BuildContext context) {
+    assert(() {
+      GlassSurface.debugBuildCount++;
+      return true;
+    }());
     final theme = Theme.of(context);
     final isDark = theme.brightness == Brightness.dark;
     final recipe = widget.recipe;
     final tint = widget.tintColor ?? GlassRecipe.tintFor(theme.colorScheme);
 
     final settings = GlassSettingsScope.of(context);
-    final highContrast = MediaQuery.maybeOf(context)?.highContrast ?? false;
+    final highContrast = MediaQuery.maybeHighContrastOf(context) ?? false;
     final enabled = settings.allowsBlur(
       highContrast: highContrast,
       locallyEnabled: widget.enabled,
@@ -458,15 +507,13 @@ class _GlassSurfaceState extends State<GlassSurface> {
         if (useShader && widget.drawOpticalBorder)
           Positioned.fill(
             child: IgnorePointer(
-              child: LayoutBuilder(
-                builder: (context, constraints) => CustomPaint(
-                  painter: GlassOpticalBorder(
-                    radius:
-                        _cornerRadiusOf(widget.opticalShape ?? widget.shape) ??
-                        constraints.maxHeight / 2,
-                    isDark: isDark,
-                    strength: recipe.highlightAlpha,
-                  ),
+              child: CustomPaint(
+                painter: GlassOpticalBorder(
+                  radius:
+                      _cornerRadiusOf(widget.opticalShape ?? widget.shape) ??
+                      double.infinity,
+                  isDark: isDark,
+                  strength: recipe.highlightAlpha,
                 ),
               ),
             ),
@@ -505,12 +552,18 @@ class _GlassSurfaceState extends State<GlassSurface> {
           blurSigma: recipe.blurSigmaPx / dpr,
           program: program,
           bend: recipe.refractionAmount + recipe.chromaticAberration,
-          opticalUniforms: (size) => _opticalUniforms(
-            size: size,
+          opticalUniformProvider: _GlassOpticalUniformSpec(
             dpr: dpr,
-            radiusLogical: cornerRadius ?? size.height / 2,
+            cornerRadius: cornerRadius,
             superellipse: superellipse,
-            recipe: recipe,
+            refractionHeight: recipe.refractionHeight,
+            refractionAmount: recipe.refractionAmount,
+            depthEffect: recipe.depthEffect,
+            chromaticAberration: recipe.chromaticAberration,
+            noise: recipe.noise,
+            saturation: recipe.saturation,
+            brightness: recipe.brightness,
+            contrast: recipe.contrast,
           ),
         ),
         DecoratedBox(
@@ -521,42 +574,6 @@ class _GlassSurfaceState extends State<GlassSurface> {
         ),
       ],
     );
-  }
-
-  /// shader 在取样映射之后的 uniform（顺序见 glass_surface.frag）：
-  /// u_dpr / u_rect / u_radius / 折射带、折射量、深度、色散 / 高光 /
-  /// 噪点 / 饱和度、亮度、对比度 / 超椭圆开关与两段 octant
-  static List<double> _opticalUniforms({
-    required Size size,
-    required double dpr,
-    required double radiusLogical,
-    required bool superellipse,
-    required GlassRecipe recipe,
-  }) {
-    // 窄高光由色罩上方的光学轮廓统一负责；shader 不重复加白边。
-    // 高光颜色取白：用黑边会让深色玻璃显脏
-    const highlightAlpha = 0.0;
-    const highlightGray = 1.0;
-    final radius = radiusLogical.clamp(0.0, size.shortestSide / 2) * dpr;
-    return [
-      dpr,
-      size.width * dpr,
-      size.height * dpr,
-      radiusLogical * dpr,
-      recipe.refractionHeight * dpr,
-      recipe.refractionAmount * dpr,
-      recipe.depthEffect,
-      recipe.chromaticAberration * dpr,
-      highlightAlpha,
-      highlightGray,
-      recipe.noise,
-      recipe.saturation,
-      recipe.brightness,
-      recipe.contrast,
-      superellipse ? 1 : 0,
-      ...glassSuperellipseOctant(size.width * dpr / 2, radius),
-      ...glassSuperellipseOctant(size.height * dpr / 2, radius),
-    ];
   }
 
   /// 降级:均匀模糊 + 色罩 + 实描边。
@@ -602,4 +619,99 @@ class _GlassSurfaceState extends State<GlassSurface> {
       ],
     );
   }
+}
+
+/// 具备值相等语义的玻璃光学 uniform 配置对象。
+///
+/// 替代原匿名闭包传入 [GlassBackdrop]，避免父级重建时因闭包引用变化触发无谓重绘。
+@immutable
+class _GlassOpticalUniformSpec extends GlassOpticalUniformProvider {
+  const _GlassOpticalUniformSpec({
+    required this.dpr,
+    required this.cornerRadius,
+    required this.superellipse,
+    required this.refractionHeight,
+    required this.refractionAmount,
+    required this.depthEffect,
+    required this.chromaticAberration,
+    required this.noise,
+    required this.saturation,
+    required this.brightness,
+    required this.contrast,
+  });
+
+  final double dpr;
+  final double? cornerRadius;
+  final bool superellipse;
+  final double refractionHeight;
+  final double refractionAmount;
+  final double depthEffect;
+  final double chromaticAberration;
+  final double noise;
+  final double saturation;
+  final double brightness;
+  final double contrast;
+
+  /// shader 在取样映射之后的 uniform（顺序见 glass_surface.frag）：
+  /// u_dpr / u_rect / u_radius / 折射带、折射量、深度、色散 / 高光 /
+  /// 噪点 / 饱和度、亮度、对比度 / 超椭圆开关与两段 octant
+  @override
+  List<double> resolve(Size size) {
+    // 窄高光由色罩上方的光学轮廓统一负责；shader 不重复加白边。
+    // 高光颜色取白：用黑边会让深色玻璃显脏
+    const highlightAlpha = 0.0;
+    const highlightGray = 1.0;
+    final radiusLogical = cornerRadius ?? size.height / 2;
+    final radius = radiusLogical.clamp(0.0, size.shortestSide / 2) * dpr;
+    return [
+      dpr,
+      size.width * dpr,
+      size.height * dpr,
+      radiusLogical * dpr,
+      refractionHeight * dpr,
+      refractionAmount * dpr,
+      depthEffect,
+      chromaticAberration * dpr,
+      highlightAlpha,
+      highlightGray,
+      noise,
+      saturation,
+      brightness,
+      contrast,
+      superellipse ? 1 : 0,
+      ...glassSuperellipseOctant(size.width * dpr / 2, radius),
+      ...glassSuperellipseOctant(size.height * dpr / 2, radius),
+    ];
+  }
+
+  @override
+  bool operator ==(Object other) =>
+      identical(this, other) ||
+      other is _GlassOpticalUniformSpec &&
+          other.dpr == dpr &&
+          other.cornerRadius == cornerRadius &&
+          other.superellipse == superellipse &&
+          other.refractionHeight == refractionHeight &&
+          other.refractionAmount == refractionAmount &&
+          other.depthEffect == depthEffect &&
+          other.chromaticAberration == chromaticAberration &&
+          other.noise == noise &&
+          other.saturation == saturation &&
+          other.brightness == brightness &&
+          other.contrast == contrast;
+
+  @override
+  int get hashCode => Object.hash(
+    dpr,
+    cornerRadius,
+    superellipse,
+    refractionHeight,
+    refractionAmount,
+    depthEffect,
+    chromaticAberration,
+    noise,
+    saturation,
+    brightness,
+    contrast,
+  );
 }

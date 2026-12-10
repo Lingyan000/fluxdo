@@ -104,12 +104,20 @@ class _PostAvatarState extends ConsumerState<PostAvatar> {
 
   @override
   Widget build(BuildContext context) {
-    final current = ref.watch(
-      currentUserProvider.select(
-        (value) => value.value?.id == widget.post.userId ? value.value : null,
-      ),
+    final currentAvatar = ref.watch(
+      currentUserProvider.select((value) {
+        final current = value.value;
+        if (current == null || current.id != widget.post.userId) return null;
+        return (
+          avatarUrl: current.getAvatarUrl(),
+          flairUrl: current.flairUrl,
+          flairName: current.flairName,
+          flairBgColor: current.flairBgColor,
+          flairColor: current.flairColor,
+        );
+      }),
     );
-    final avatarUrl = current?.getAvatarUrl() ?? widget.post.getAvatarUrl();
+    final avatarUrl = currentAvatar?.avatarUrl ?? widget.post.getAvatarUrl();
     final glowColor = AppConstants.siteCustomization.matchAvatarGlow(
       widget.post,
     );
@@ -118,12 +126,18 @@ class _PostAvatarState extends ConsumerState<PostAvatar> {
       flairSize: widget.radius * 0.85,
       flairRight: -4,
       flairBottom: -2,
-      flairUrl: current != null ? current.flairUrl : widget.post.flairUrl,
-      flairName: current != null ? current.flairName : widget.post.flairName,
-      flairBgColor: current != null
-          ? current.flairBgColor
+      flairUrl: currentAvatar != null
+          ? currentAvatar.flairUrl
+          : widget.post.flairUrl,
+      flairName: currentAvatar != null
+          ? currentAvatar.flairName
+          : widget.post.flairName,
+      flairBgColor: currentAvatar != null
+          ? currentAvatar.flairBgColor
           : widget.post.flairBgColor,
-      flairColor: current != null ? current.flairColor : widget.post.flairColor,
+      flairColor: currentAvatar != null
+          ? currentAvatar.flairColor
+          : widget.post.flairColor,
       avatar: SmartAvatar(
         imageUrl: avatarUrl.isNotEmpty ? avatarUrl : null,
         radius: widget.radius,

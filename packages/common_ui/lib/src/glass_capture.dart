@@ -58,8 +58,30 @@ class GlassCaptureHost extends StatelessWidget {
   @visibleForTesting
   static int debugCaptures = 0;
 
+  /// 测试用：累计在 `_snapshot` 中实际创建 `PictureRecorder` 执行重放/合成的次数。
+  /// 缓存命中的静止帧不应递增该计数。
+  @visibleForTesting
+  static int debugPictureRecordings = 0;
+
   @visibleForTesting
   static ({int snapshots, int panes})? debugLastCapture;
+
+  /// 测试用：读取指定 [GlassBackdrop] 渲染对象累计执行 `paint` 的次数。
+  @visibleForTesting
+  static int debugPaintCountOf(RenderObject renderObject) =>
+      renderObject is RenderGlassBackdrop ? renderObject._debugPaintCount : 0;
+
+  /// 测试用：读取指定 [GlassBackdrop] 渲染对象当前图层持有的折射 shader。
+  @visibleForTesting
+  static ui.FragmentShader? debugShaderOf(RenderObject renderObject) =>
+      renderObject is RenderGlassBackdrop ? renderObject._layer.layer?._shader : null;
+
+  /// 测试用：读取指定 [GlassBackdrop] 渲染对象当前与 shader 配对的 FragmentProgram。
+  @visibleForTesting
+  static ui.FragmentProgram? debugShaderProgramOf(RenderObject renderObject) =>
+      renderObject is RenderGlassBackdrop
+      ? renderObject._layer.layer?._shaderProgram
+      : null;
 
   @override
   Widget build(BuildContext context) {
@@ -330,8 +352,11 @@ class _GlassHostLayer extends ContainerLayer {
       );
     }
     double step(double extent) => (extent / _atlasStep).ceil() * _atlasStep;
-    final bands = <_Band>[];
-    final pictures = <ui.Picture>[];
+
+    // 阶段 1：纯 Dart 轻量签名收集，完全不创建 PictureRecorder / Canvas / Picture。
+    // 缓存命中时直接复用上一帧快照，跳过全部录制与 toImageSync。
+    final plans =
+        <({Rect rect, double sigma, List<_Behind> entries, List<Object?> drawn})>[];
     var top = 0.0;
     for (final entries in classes.values) {
       var bottom = 0.0;
@@ -344,37 +369,20 @@ class _GlassHostLayer extends ContainerLayer {
       final rect = Rect.fromLTWH(0, top, step(width), step(bottom));
       final sigma = entries.first.blurSigma;
       final drawn = <Object?>[sigma, rect.size];
-      final recorder = ui.PictureRecorder();
-      // Impeller 按图层覆盖范围缩放大半径模糊，先铺满整带
-      final canvas = Canvas(recorder)
-        ..drawRect(
-          Offset.zero & rect.size,
-          Paint()
-            ..color = const Color(0x00000000)
-            ..blendMode = BlendMode.src,
-        );
       for (final entry in entries) {
         final place = entry.place.shift(-rect.topLeft);
         drawn
           ..add(place)
           ..add(entry.slot)
+          ..add(entry.texelsPerDp)
           ..addAll(entry.rootToHost.storage);
-        canvas
-          ..save()
-          ..clipRect(place)
-          ..translate(place.left, place.top)
-          ..scale(entry.texelsPerDp)
-          ..translate(-entry.slot.left, -entry.slot.top)
-          ..transform(entry.rootToHost.storage);
-        _Replay(canvas, drawn, entry).run();
-        canvas.restore();
+        _Replay.collect(drawn, entry);
       }
-      bands.add((rect: rect, sigma: sigma, drawn: drawn));
-      pictures.add(recorder.endRecording());
+      plans.add((rect: rect, sigma: sigma, entries: entries, drawn: drawn));
       top = rect.bottom;
     }
     final size = Size(
-      bands.fold(0.0, (width, band) => math.max(width, band.rect.width)),
+      plans.fold(0.0, (width, plan) => math.max(width, plan.rect.width)),
       top,
     );
     final previous = level < _atlases.length ? _atlases[level] : null;
@@ -382,24 +390,29 @@ class _GlassHostLayer extends ContainerLayer {
     if (previous != null &&
         previous.image.width == size.width &&
         previous.image.height == size.height &&
-        last.length == bands.length &&
-        bands.indexed.every(
-          (band) =>
-              band.$2.rect == last[band.$1].rect &&
-              listEquals(band.$2.drawn, last[band.$1].drawn),
+        last.length == plans.length &&
+        plans.indexed.every(
+          (plan) =>
+              plan.$2.rect == last[plan.$1].rect &&
+              listEquals(plan.$2.drawn, last[plan.$1].drawn),
         )) {
-      for (final picture in pictures) {
-        picture.dispose();
-      }
       return (atlas: previous.image, taken: false);
     }
+
+    // 阶段 2：仅在签名变化时才创建 PictureRecorder 执行重放与光栅化。
+    assert(() {
+      GlassCaptureHost.debugPictureRecordings++;
+      return true;
+    }());
     // Skia 的图片会一直引用绘制它的内容，从上一张截取拷贝会把之前每一张
     // 都串着留在内存里，只在 Impeller 上复用未变的色带
     final carry = ui.ImageFilter.isShaderFilterSupported;
+    final bands = <_Band>[];
     final recorder = ui.PictureRecorder();
     final canvas = Canvas(recorder);
-    for (final (index, band) in bands.indexed) {
-      final picture = pictures[index];
+    for (final plan in plans) {
+      final band = (rect: plan.rect, sigma: plan.sigma, drawn: plan.drawn);
+      bands.add(band);
       final old = carry
           ? last.where((old) => listEquals(old.drawn, band.drawn)).firstOrNull
           : null;
@@ -413,35 +426,43 @@ class _GlassHostLayer extends ContainerLayer {
             ..blendMode = BlendMode.src,
         );
       } else {
-        final sigma = band.sigma;
-        canvas
-          ..save()
-          ..clipRect(band.rect);
-        if (sigma > 0) {
-          canvas.saveLayer(
-            band.rect,
-            Paint()
-              ..imageFilter = ui.ImageFilter.blur(
-                sigmaX: sigma,
-                sigmaY: sigma,
-                tileMode: TileMode.clamp,
-              ),
-          );
+        final bandPicture = _recordBand(plan.rect, plan.entries);
+        try {
+          final sigma = band.sigma;
+          canvas
+            ..save()
+            ..clipRect(band.rect);
+          if (sigma > 0) {
+            canvas.saveLayer(
+              band.rect,
+              Paint()
+                ..imageFilter = ui.ImageFilter.blur(
+                  sigmaX: sigma,
+                  sigmaY: sigma,
+                  tileMode: TileMode.clamp,
+                ),
+            );
+          }
+          // Impeller 按图层还原时的变换应用滤镜，平移放进图层里面
+          canvas
+            ..save()
+            ..translate(band.rect.left, band.rect.top)
+            ..drawPicture(bandPicture)
+            ..restore();
+          if (sigma > 0) canvas.restore();
+          canvas.restore();
+        } finally {
+          bandPicture.dispose();
         }
-        // Impeller 按图层还原时的变换应用滤镜，平移放进图层里面
-        canvas
-          ..save()
-          ..translate(band.rect.left, band.rect.top)
-          ..drawPicture(picture)
-          ..restore();
-        if (sigma > 0) canvas.restore();
-        canvas.restore();
       }
-      picture.dispose();
     }
     final picture = recorder.endRecording();
-    final image = picture.toImageSync(size.width.toInt(), size.height.toInt());
-    picture.dispose();
+    final ui.Image image;
+    try {
+      image = picture.toImageSync(size.width.toInt(), size.height.toInt());
+    } finally {
+      picture.dispose();
+    }
     if (previous == null) {
       _atlases.add((image: image, bands: bands));
     } else {
@@ -449,6 +470,31 @@ class _GlassHostLayer extends ContainerLayer {
       _atlases[level] = (image: image, bands: bands);
     }
     return (atlas: image, taken: true);
+  }
+
+  ui.Picture _recordBand(Rect rect, List<_Behind> entries) {
+    final recorder = ui.PictureRecorder();
+    // Impeller 按图层覆盖范围缩放大半径模糊，先铺满整带
+    final canvas = Canvas(recorder)
+      ..drawRect(
+        Offset.zero & rect.size,
+        Paint()
+          ..color = const Color(0x00000000)
+          ..blendMode = BlendMode.src,
+      );
+    for (final entry in entries) {
+      final place = entry.place.shift(-rect.topLeft);
+      canvas
+        ..save()
+        ..clipRect(place)
+        ..translate(place.left, place.top)
+        ..scale(entry.texelsPerDp)
+        ..translate(-entry.slot.left, -entry.slot.top)
+        ..transform(entry.rootToHost.storage);
+      _Replay.paint(canvas, entry);
+      canvas.restore();
+    }
+    return recorder.endRecording();
   }
 
   void _publish(_Behind entry, ui.Image atlas) {
@@ -558,12 +604,21 @@ bool _drawsOffscreen(Layer layer) {
   };
 }
 
-/// 把玻璃所在根图层里、玻璃之前画的内容按引擎合成的方式重画到截取上
+/// 把玻璃所在根图层里、玻璃之前画的内容按引擎合成的方式收集签名或重画到截取上。
+///
+/// 签名模式（`canvas == null`）与绘制模式（`canvas != null`）共享同一套图层遍历、
+/// 裁剪与效果判定逻辑，保证缓存签名与真实绘制 100% 同源、绝不出现残影。
 class _Replay {
-  _Replay(this.canvas, this.drawn, this.entry) : _toHost = [entry.rootToHost];
+  _Replay._(this.canvas, this.drawn, this.entry) : _toHost = [entry.rootToHost];
 
-  final Canvas canvas;
-  final List<Object?> drawn;
+  static void collect(List<Object?> drawn, _Behind entry) =>
+      _Replay._(null, drawn, entry).run();
+
+  static void paint(Canvas canvas, _Behind entry) =>
+      _Replay._(canvas, null, entry).run();
+
+  final Canvas? canvas;
+  final List<Object?>? drawn;
   final _Behind entry;
   final List<Matrix4> _toHost;
 
@@ -619,13 +674,16 @@ class _Replay {
     while (_saves.length < _entered.length) {
       _saves.add(_apply(_entered[_saves.length]));
     }
-    final shift = _wholeTexelShift();
-    canvas
-      ..save()
-      ..translate(shift.dx, shift.dy)
-      ..drawPicture(picture)
-      ..restore();
-    drawn.add(picture);
+    final c = canvas;
+    if (c != null) {
+      final shift = _wholeTexelShift();
+      c
+        ..save()
+        ..translate(shift.dx, shift.dy)
+        ..drawPicture(picture)
+        ..restore();
+    }
+    drawn?.add(picture);
   }
 
   /// 内容按截取图的整像素落位：列表以亚像素滚动时，截取逐像素整体移动，
@@ -646,85 +704,119 @@ class _Replay {
 
   int _apply((ContainerLayer, Matrix4?, bool) entered) {
     final (layer, geometry, root) = entered;
+    final c = canvas;
+    final d = drawn;
     var saves = 0;
     if (geometry != null) {
-      canvas
-        ..save()
-        ..transform(geometry.storage);
-      drawn.addAll(geometry.storage);
+      if (c != null) {
+        c
+          ..save()
+          ..transform(geometry.storage);
+      }
+      d?.addAll(geometry.storage);
       saves++;
     }
-    final effect = root ? null : _effectOf(layer);
-    if (effect case (final paint, final key)?) {
-      canvas.saveLayer(null, paint);
-      drawn
-        ..add(layer.runtimeType)
-        ..add(key);
-      saves++;
+    if (!root) {
+      final (hasEffect, key) = _effectKeyOf(layer);
+      if (hasEffect) {
+        if (c != null) {
+          c.saveLayer(null, _effectPaintOf(layer));
+        }
+        if (d != null) {
+          d
+            ..add(layer.runtimeType)
+            ..add(key);
+        }
+        saves++;
+      }
     }
     if (_clip(layer)) saves++;
     return saves;
   }
 
-  static (Paint, Object?)? _effectOf(ContainerLayer layer) => switch (layer) {
-    OpacityLayer(:final alpha?) when alpha < 255 => (
+  static (bool, Object?) _effectKeyOf(ContainerLayer layer) => switch (layer) {
+    OpacityLayer(:final alpha?) when alpha < 255 => (true, alpha),
+    ColorFilterLayer(:final colorFilter?) => (true, colorFilter),
+    ImageFilterLayer(:final imageFilter?) => (true, imageFilter),
+    // FragmentShader 等可变自定义 shader 可能在不换对象引用的前提下原地改写 uniform；
+    // 仅对可证不可变的 Gradient / ImageShader 走引用缓存，其余每次生成唯一 token 绕过复用。
+    ShaderMaskLayer(:final shader) => (
+      true,
+      shader == null || shader is ui.Gradient || shader is ui.ImageShader
+          ? shader
+          : Object(),
+    ),
+    _ => (false, null),
+  };
+
+  static Paint _effectPaintOf(ContainerLayer layer) => switch (layer) {
+    OpacityLayer(:final alpha?) when alpha < 255 =>
       Paint()..color = Color.fromARGB(alpha, 0, 0, 0),
-      alpha,
-    ),
-    ColorFilterLayer(:final colorFilter?) => (
-      Paint()..colorFilter = colorFilter,
-      colorFilter,
-    ),
-    ImageFilterLayer(:final imageFilter?) => (
-      Paint()..imageFilter = imageFilter,
-      imageFilter,
-    ),
-    ShaderMaskLayer(:final shader) => (Paint(), shader),
-    _ => null,
+    ColorFilterLayer(:final colorFilter?) => Paint()..colorFilter = colorFilter,
+    ImageFilterLayer(:final imageFilter?) => Paint()..imageFilter = imageFilter,
+    ShaderMaskLayer() => Paint(),
+    _ => Paint(),
   };
 
   bool _clip(ContainerLayer layer) {
+    final c = canvas;
+    final d = drawn;
     final Object clip;
+    bool? doAntiAlias;
     switch (layer) {
       case ClipRectLayer(:final clipRect?, :final clipBehavior)
           when clipBehavior != Clip.none:
-        canvas
-          ..save()
-          ..clipRect(clipRect, doAntiAlias: clipBehavior != Clip.hardEdge);
+        doAntiAlias = clipBehavior != Clip.hardEdge;
+        if (c != null) {
+          c
+            ..save()
+            ..clipRect(clipRect, doAntiAlias: doAntiAlias);
+        }
         clip = clipRect;
       case ClipRRectLayer(:final clipRRect?, :final clipBehavior)
           when clipBehavior != Clip.none:
-        canvas
-          ..save()
-          ..clipRRect(clipRRect, doAntiAlias: clipBehavior != Clip.hardEdge);
+        doAntiAlias = clipBehavior != Clip.hardEdge;
+        if (c != null) {
+          c
+            ..save()
+            ..clipRRect(clipRRect, doAntiAlias: doAntiAlias);
+        }
         clip = clipRRect;
       case ClipRSuperellipseLayer(
             :final clipRSuperellipse?,
             :final clipBehavior,
           )
           when clipBehavior != Clip.none:
-        canvas
-          ..save()
-          ..clipRSuperellipse(
-            clipRSuperellipse,
-            doAntiAlias: clipBehavior != Clip.hardEdge,
-          );
+        doAntiAlias = clipBehavior != Clip.hardEdge;
+        if (c != null) {
+          c
+            ..save()
+            ..clipRSuperellipse(clipRSuperellipse, doAntiAlias: doAntiAlias);
+        }
         clip = clipRSuperellipse;
       case ClipPathLayer(:final clipPath?, :final clipBehavior)
           when clipBehavior != Clip.none:
-        canvas
-          ..save()
-          ..clipPath(clipPath, doAntiAlias: clipBehavior != Clip.hardEdge);
+        doAntiAlias = clipBehavior != Clip.hardEdge;
+        if (c != null) {
+          c
+            ..save()
+            ..clipPath(clipPath, doAntiAlias: doAntiAlias);
+        }
         clip = clipPath;
       default:
         final bounds = layer.describeClipBounds();
         if (bounds == null) return false;
-        canvas
-          ..save()
-          ..clipRect(bounds);
+        if (c != null) {
+          c
+            ..save()
+            ..clipRect(bounds);
+        }
         clip = bounds;
     }
-    drawn.add(clip);
+    if (d != null) {
+      d.add(clip);
+      if (doAntiAlias != null) d.add(doAntiAlias);
+    }
     return true;
   }
 
@@ -732,28 +824,47 @@ class _Replay {
     final (layer, _, root) = _entered.removeLast();
     if (_saves.length <= _entered.length) return;
     final saves = _saves.removeLast();
+    final c = canvas;
+    final d = drawn;
     if (layer case ShaderMaskLayer(
       :final shader?,
       :final maskRect?,
       :final blendMode?,
     ) when !root) {
-      canvas
-        ..translate(maskRect.left, maskRect.top)
-        ..drawRect(
-          Offset.zero & maskRect.size,
-          Paint()
-            ..shader = shader
-            ..blendMode = blendMode,
-        );
-      drawn
-        ..add(maskRect)
-        ..add(blendMode);
+      if (c != null) {
+        c
+          ..translate(maskRect.left, maskRect.top)
+          ..drawRect(
+            Offset.zero & maskRect.size,
+            Paint()
+              ..shader = shader
+              ..blendMode = blendMode,
+          );
+      }
+      if (d != null) {
+        d
+          ..add(maskRect)
+          ..add(blendMode);
+      }
     }
-    for (var index = 0; index < saves; index++) {
-      canvas.restore();
+    if (c != null) {
+      for (var index = 0; index < saves; index++) {
+        c.restore();
+      }
     }
-    drawn.add(saves);
+    d?.add(saves);
   }
+}
+
+/// 具备值相等语义的玻璃光学 uniform 提供者。
+///
+/// 由 [GlassSurface] 传入不可变配置对象，避免每次 build 生成新闭包导致
+/// [RenderGlassBackdrop] 比较恒不等而强制重绘。
+abstract class GlassOpticalUniformProvider {
+  const GlassOpticalUniformProvider();
+
+  /// 按玻璃逻辑尺寸计算 shader 在取样映射之后的 uniform（见 glass_surface.frag）。
+  List<double> resolve(Size size);
 }
 
 /// 玻璃面的背景：在宿主里按统一截取绘制（有折射 shader 时走光学材质，
@@ -767,8 +878,13 @@ class GlassBackdrop extends LeafRenderObjectWidget {
     required this.blurSigma,
     this.program,
     this.opticalUniforms,
+    this.opticalUniformProvider,
     this.bend = 0,
-  }) : assert(program == null || opticalUniforms != null);
+  }) : assert(
+         program == null ||
+             opticalUniforms != null ||
+             opticalUniformProvider != null,
+       );
 
   /// 主模糊 sigma（逻辑像素）
   final double blurSigma;
@@ -776,8 +892,12 @@ class GlassBackdrop extends LeafRenderObjectWidget {
   /// 折射 shader；为 null 时只画模糊后的背景
   final ui.FragmentProgram? program;
 
-  /// 按玻璃尺寸给出 shader 在取样映射之后的 uniform（见 glass_surface.frag）
+  /// 按玻璃尺寸给出 shader 在取样映射之后的 uniform（见 glass_surface.frag）。
+  /// 优先推荐传入具备值相等语义的 [opticalUniformProvider]。
   final List<double> Function(Size size)? opticalUniforms;
+
+  /// 具备值相等语义的光学 uniform 配置对象。
+  final GlassOpticalUniformProvider? opticalUniformProvider;
 
   /// 折射与色散向外取样的最远距离（逻辑像素），截取要多留出这么多
   final double bend;
@@ -788,6 +908,7 @@ class GlassBackdrop extends LeafRenderObjectWidget {
         blurSigma: blurSigma,
         program: program,
         opticalUniforms: opticalUniforms,
+        opticalUniformProvider: opticalUniformProvider,
         bend: bend,
       );
 
@@ -800,6 +921,7 @@ class GlassBackdrop extends LeafRenderObjectWidget {
       ..blurSigma = blurSigma
       ..program = program
       ..opticalUniforms = opticalUniforms
+      ..opticalUniformProvider = opticalUniformProvider
       ..bend = bend;
   }
 }
@@ -809,13 +931,18 @@ class RenderGlassBackdrop extends RenderBox {
     required double blurSigma,
     ui.FragmentProgram? program,
     List<double> Function(Size size)? opticalUniforms,
+    GlassOpticalUniformProvider? opticalUniformProvider,
     double bend = 0,
   }) : _blurSigma = blurSigma,
        _program = program,
        _opticalUniforms = opticalUniforms,
+       _opticalUniformProvider = opticalUniformProvider,
        _bend = bend;
 
   final _layer = LayerHandle<_GlassPaneLayer>();
+  int _debugPaintCount = 0;
+  Size? _cachedLookSize;
+  List<double>? _cachedLook;
 
   double _blurSigma;
   set blurSigma(double value) {
@@ -828,12 +955,26 @@ class RenderGlassBackdrop extends RenderBox {
   set program(ui.FragmentProgram? value) {
     if (identical(value, _program)) return;
     _program = value;
+    _cachedLookSize = null;
+    _cachedLook = null;
     markNeedsPaint();
   }
 
   List<double> Function(Size size)? _opticalUniforms;
   set opticalUniforms(List<double> Function(Size size)? value) {
+    if (value == _opticalUniforms) return;
     _opticalUniforms = value;
+    _cachedLookSize = null;
+    _cachedLook = null;
+    markNeedsPaint();
+  }
+
+  GlassOpticalUniformProvider? _opticalUniformProvider;
+  set opticalUniformProvider(GlassOpticalUniformProvider? value) {
+    if (value == _opticalUniformProvider) return;
+    _opticalUniformProvider = value;
+    _cachedLookSize = null;
+    _cachedLook = null;
     markNeedsPaint();
   }
 
@@ -855,24 +996,44 @@ class RenderGlassBackdrop extends RenderBox {
 
   @override
   void paint(PaintingContext context, Offset offset) {
+    assert(() {
+      _debugPaintCount++;
+      return true;
+    }());
     if (size.isEmpty) {
       _layer.layer = null;
       return;
     }
     final program = _program;
+    final List<double> look;
+    if (program == null) {
+      look = const [];
+    } else if (_opticalUniformProvider != null) {
+      if (_cachedLookSize == size && _cachedLook != null) {
+        look = _cachedLook!;
+      } else {
+        look = _opticalUniformProvider!.resolve(size);
+        _cachedLookSize = size;
+        _cachedLook = look;
+      }
+    } else {
+      look = _opticalUniforms!(size);
+    }
     final pane = _layer.layer ??= _GlassPaneLayer();
     pane
       ..rect = offset & size
       ..blur = _blurSigma
       ..bend = program == null ? 0 : _bend
       ..program = program
-      ..look = program == null ? const [] : _opticalUniforms!(size);
+      ..look = look;
     context.addLayer(pane);
   }
 
   @override
   void dispose() {
     _layer.layer = null;
+    _cachedLookSize = null;
+    _cachedLook = null;
     super.dispose();
   }
 }
@@ -887,7 +1048,8 @@ class _GlassPaneLayer extends Layer {
   int _capturedPass = -1;
   ui.Picture? _captured;
   ui.FragmentShader? _shader;
-  (ui.Image, BlendMode, ui.FragmentProgram?, List<double>)? _captureKey;
+  ui.FragmentProgram? _shaderProgram;
+  (ui.Image, Rect, BlendMode, ui.FragmentProgram?, List<double>)? _captureKey;
 
   @override
   bool get alwaysNeedsAddToScene => true;
@@ -935,9 +1097,16 @@ class _GlassPaneLayer extends Layer {
       ...mapping,
       ...look,
     ];
-    if (_captureKey case (final image, final mode, final shaded, final values)?
+    if (_captureKey case (
+          final image,
+          final targetRect,
+          final mode,
+          final shaded,
+          final values,
+        )?
         when _captured != null &&
             identical(image, atlas) &&
+            targetRect == rect &&
             mode == blendMode &&
             identical(shaded, program) &&
             listEquals(values, uniforms)) {
@@ -946,6 +1115,12 @@ class _GlassPaneLayer extends Layer {
     final recorder = ui.PictureRecorder();
     final canvas = Canvas(recorder);
     if (program == null) {
+      // 从光学模式降级为纯模糊时立即释放旧 shader，避免继续持有采样图与原生资源
+      if (_shader != null) {
+        _shader!.dispose();
+        _shader = null;
+        _shaderProgram = null;
+      }
       // 只要模糊：截取里已经带着模糊，按映射把对应部分贴上
       canvas.drawImageRect(
         atlas,
@@ -961,7 +1136,12 @@ class _GlassPaneLayer extends Layer {
           ..blendMode = blendMode,
       );
     } else {
-      final shader = _shader ??= program.fragmentShader();
+      if (_shader == null || !identical(_shaderProgram, program)) {
+        _shader?.dispose();
+        _shader = program.fragmentShader();
+        _shaderProgram = program;
+      }
+      final shader = _shader!;
       shader.setImageSampler(0, atlas, filterQuality: FilterQuality.low);
       for (final (index, value) in uniforms.indexed) {
         shader.setFloat(index, value);
@@ -974,7 +1154,7 @@ class _GlassPaneLayer extends Layer {
       );
     }
     _hold(recorder.endRecording());
-    _captureKey = (atlas, blendMode, program, uniforms);
+    _captureKey = (atlas, rect, blendMode, program, uniforms);
   }
 
   /// 本轮截取里看不到这块玻璃，什么都不画
@@ -989,6 +1169,7 @@ class _GlassPaneLayer extends Layer {
     _captureKey = null;
     _shader?.dispose();
     _shader = null;
+    _shaderProgram = null;
   }
 
   void _hold(ui.Picture? captured) {
