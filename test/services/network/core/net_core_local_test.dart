@@ -20,8 +20,11 @@ import 'package:fluxdo/services/network/deadline_dio.dart';
 import 'package:fluxdo/services/network/cookie/csrf_session_trace.dart';
 import 'package:fluxdo/services/network/core/net_core_service.dart';
 import 'package:fluxdo/services/network/core/network_health_monitor.dart';
+import 'package:fluxdo/services/network/flux_request_spec.dart';
 import 'package:fluxdo/services/network/interceptors/redirect_interceptor.dart';
 import 'package:fluxdo/services/network/proxy/proxy_settings_service.dart';
+import 'package:fluxdo/services/network/recovery/policies.dart';
+import 'package:fluxdo/services/network/recovery/recovery_coordinator.dart';
 
 void main() {
   final skip = Platform.environment['FLUXDO_LIVE'] != '1'
@@ -974,4 +977,158 @@ void main() {
     }
     expect(received, 8 * 1024 * 1024 + 17);
   }, skip: skip);
+
+  for (final sendFirstChunk in [false, true]) {
+    final label = sendFirstChunk ? '后续正文块超时' : '正文首字节超时';
+    test('真实核心适配器在$label时保留失败连接 ID 并复用已有健康连接', () async {
+      final localServer = await ServerSocket.bind(
+        InternetAddress.loopbackIPv4,
+        0,
+      );
+      var acceptedSockets = 0;
+      var stallCount = 0;
+      final openSockets = <Socket>[];
+      final stalledReady = Completer<void>();
+      final healthyReady = Completer<void>();
+
+      localServer.listen((socket) {
+        acceptedSockets++;
+        openSockets.add(socket);
+        final buffer = StringBuffer();
+        socket.listen(
+          (data) {
+            buffer.write(utf8.decode(data, allowMalformed: true));
+            while (buffer.toString().contains('\r\n\r\n')) {
+              final raw = buffer.toString();
+              final headerEnd = raw.indexOf('\r\n\r\n');
+              final headerBlock = raw.substring(0, headerEnd);
+              buffer
+                ..clear()
+                ..write(raw.substring(headerEnd + 4));
+              final firstLine = headerBlock.split('\r\n').first;
+              final path = firstLine.split(' ')[1];
+              if (path.startsWith('/stall') && stallCount++ == 0) {
+                socket.write(
+                  'HTTP/1.1 200 OK\r\n'
+                  'Content-Type: application/json\r\n'
+                  'Content-Length: 11\r\n'
+                  'Connection: keep-alive\r\n\r\n',
+                );
+                if (sendFirstChunk) {
+                  socket.write('{"ok":');
+                }
+                unawaited(socket.flush());
+                if (!stalledReady.isCompleted) stalledReady.complete();
+              } else {
+                const body = '{"ok":true}';
+                socket.write(
+                  'HTTP/1.1 200 OK\r\n'
+                  'Content-Type: application/json\r\n'
+                  'Content-Length: ${body.length}\r\n'
+                  'Connection: keep-alive\r\n\r\n'
+                  '$body',
+                );
+                unawaited(socket.flush());
+                if (path == '/healthy' && !healthyReady.isCompleted) {
+                  healthyReady.complete();
+                }
+              }
+            }
+          },
+          onError: (_) {},
+        );
+      });
+
+      final recordedFresh = <bool>[];
+      final recordedAvoid = <int?>[];
+      final recordedAttemptIdBeforeFetch = <int?>[];
+      final realAdapter = NetCoreHttpAdapter();
+      final testDio = Dio(
+        BaseOptions(
+          baseUrl: 'http://127.0.0.1:${localServer.port}',
+          connectTimeout: const Duration(seconds: 2),
+          receiveTimeout: const Duration(milliseconds: 120),
+          validateStatus: (status) => status != null && status < 400,
+        ),
+      )..httpClientAdapter = _ObservingAdapter(
+          realAdapter,
+          onBeforeFetch: (options) {
+            if (options.path.startsWith('/stall')) {
+              recordedFresh.add(options.spec.preferFreshConnection);
+              recordedAvoid.add(options.spec.avoidConnectionId);
+              recordedAttemptIdBeforeFetch.add(
+                options.spec.attemptConnectionId,
+              );
+            }
+          },
+        );
+      testDio.interceptors.add(
+        RecoveryCoordinator(
+          dio: testDio,
+          policies: const [
+            TransientRetryPolicy(delays: [Duration(milliseconds: 80)]),
+          ],
+        ),
+      );
+
+      try {
+        // 请求 A 触发响应头到达后的正文超时（首字节或后续块停顿）
+        final retryUri = '/stall?case=$sendFirstChunk';
+        final requestA = testDio.get<Map<String, dynamic>>(retryUri);
+        await stalledReady.future.timeout(const Duration(seconds: 2));
+
+        // 同时请求 B 建立第 2 条健康 HTTP/1.1 连接并归还空闲池
+        final responseB = await testDio.get<Map<String, dynamic>>('/healthy');
+        await healthyReady.future.timeout(const Duration(seconds: 2));
+        final healthyConnId =
+            (responseB.extra[netCoreConnectionExtraKey]
+                as Map<String, dynamic>)['connectionId'] as int;
+
+        // 关闭服务端监听端口，保留已建立连接：A 的重试若丢掉 ID 走 fresh_connection 会直接 Connection refused
+        await localServer.close();
+
+        final responseA = await requestA;
+        expect(responseA.statusCode, 200);
+        expect(responseA.data, {'ok': true});
+        final retriedConn =
+            responseA.extra[netCoreConnectionExtraKey] as Map<String, dynamic>;
+        expect(retriedConn['connectionId'], healthyConnId);
+        expect(retriedConn['reused'], isTrue);
+        expect(acceptedSockets, 2);
+
+        expect(recordedFresh, [false, false]);
+        expect(recordedAvoid.length, 2);
+        expect(recordedAvoid[0], isNull);
+        expect(recordedAvoid[1], isNotNull);
+        expect(recordedAvoid[1], isNot(healthyConnId));
+        expect(recordedAttemptIdBeforeFetch, [null, null]);
+      } finally {
+        testDio.close(force: true);
+        await localServer.close();
+        for (final socket in openSockets) {
+          socket.destroy();
+        }
+      }
+    }, skip: skip);
+  }
+}
+
+class _ObservingAdapter implements HttpClientAdapter {
+  _ObservingAdapter(this._inner, {required this.onBeforeFetch});
+
+  final HttpClientAdapter _inner;
+  final void Function(RequestOptions options) onBeforeFetch;
+
+  @override
+  Future<ResponseBody> fetch(
+    RequestOptions options,
+    Stream<Uint8List>? requestStream,
+    Future<void>? cancelFuture,
+  ) {
+    onBeforeFetch(options);
+    return _inner.fetch(options, requestStream, cancelFuture);
+  }
+
+  @override
+  void close({bool force = false}) => _inner.close(force: force);
 }

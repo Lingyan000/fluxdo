@@ -60,6 +60,11 @@ class NetCoreTransportError {
   final int? http2ReasonCode;
   final int? http2StreamId, http2LastStreamId;
 
+  /// 单条 HTTP/2 流被重置且底层连接仍健康可用（核心未将其驱逐出池）。
+  bool get isHealthyStreamOnlyReset =>
+      (kind == 'h2_reset' || http2Kind == 'rst_stream') &&
+      connectionEvicted == false;
+
   /// h2 的远端 CANCEL 仍是传输失败，只有宿主主动取消才映射为 cancel。
   DioException toDioException(RequestOptions options) => switch (kind) {
     'timeout' => DioException.connectionTimeout(

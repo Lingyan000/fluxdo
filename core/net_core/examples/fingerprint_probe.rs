@@ -425,7 +425,7 @@ async fn main() -> Result<(), rama::error::BoxError> {
     assert!(
         failure
             .downcast_ref::<fluxdo_net::NetError>()
-            .is_some_and(|e| matches!(e, fluxdo_net::NetError::ReceiveTimeout)),
+            .is_some_and(|e| e.kind() == "receive_timeout"),
         "实际错误：{failure}"
     );
     let recovered = exchange(&client, &template, sink_port, "after-timeout").await?;

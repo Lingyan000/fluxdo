@@ -142,6 +142,7 @@ class NetCoreHttpAdapter implements HttpClientAdapter {
     Stream<Uint8List>? requestStream,
     Future<void>? cancelFuture,
   ) async {
+    options.extra.remove(FluxRequestKeys.attemptConnectionId);
     if (_closed) {
       throw StateError(
         "Can't establish connection after the adapter was closed.",
@@ -179,6 +180,9 @@ class NetCoreHttpAdapter implements HttpClientAdapter {
       'connect_timeout_ms': ?options.connectTimeout?.inMilliseconds,
       'receive_timeout_ms': ?options.receiveTimeout?.inMilliseconds,
       'send_timeout_ms': ?options.sendTimeout?.inMilliseconds,
+      if (options.spec.preferFreshConnection) 'fresh_connection': true,
+      if (options.spec.avoidConnectionId != null)
+        'avoid_connection_id': options.spec.avoidConnectionId,
     });
     final id = pluginRequests
         ? _bindings.pluginRequestStart(meta)
@@ -397,13 +401,17 @@ class _PendingRequest {
   void onHead(String json) {
     if (_head.isCompleted) return;
     final decoded = jsonDecode(json) as Map<String, dynamic>;
+    final connectionId = decoded['connection_id'];
+    if (connectionId is int && connectionId > 0) {
+      options.extra[FluxRequestKeys.attemptConnectionId] = connectionId;
+    }
     NetworkHealthMonitor.instance.headers(
       observation,
       statusCode: decoded['status'] as int,
       protocol: decoded['http_version'] as String?,
       connectMs: decoded['connect_ms'] as int?,
       ttfbMs: decoded['ttfb_ms'] as int?,
-      connectionId: decoded['connection_id'] as int?,
+      connectionId: connectionId as int?,
       reused: decoded['reused'] as bool?,
     );
     if ((decoded['status'] as int) >= 400) stopUpload();

@@ -604,6 +604,7 @@ impl Http3Upgrade {
             tls_backend: "QUIC",
             id: NEXT_CONNECTION_ID.fetch_add(1, Ordering::Relaxed),
             retired: std::sync::atomic::AtomicBool::new(false),
+            consecutive_head_timeouts: std::sync::atomic::AtomicU32::new(0),
             service: established.conn,
             version: Version::HTTP_3,
             resumed,

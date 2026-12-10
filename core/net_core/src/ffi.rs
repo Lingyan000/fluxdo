@@ -31,7 +31,7 @@ use crate::NetConfig;
 use crate::client::{ExchangeInfo, HttpEgressClient};
 use crate::core::Core;
 use crate::dns::DnsResolver;
-use crate::error::NetError;
+use crate::error::{NetError, TransportError, TransportFailure};
 use crate::host_callback::HostCallback;
 
 /// 事件类型，与 Dart 侧约定的取值。
@@ -211,6 +211,12 @@ struct RequestMeta {
     /// 之后管相邻两个数据块的间隔。有请求体时不管等头——那段含上传耗时。
     #[serde(default)]
     receive_timeout_ms: Option<u64>,
+    /// 绕过当前池里的旧连接新建连接并平滑接管连接池（等头超时/连接故障后的重放用）。
+    #[serde(default)]
+    fresh_connection: bool,
+    /// 需要避开的失败连接 ID：若连接池已被其他请求替换成新连接则直接复用，不再重复建连。
+    #[serde(default)]
+    avoid_connection_id: Option<u64>,
 }
 
 impl RequestMeta {
@@ -911,7 +917,13 @@ async fn run_request(
         }
     };
     let started = std::time::Instant::now();
-    let exchange = client.send(request, connect_timeout, head_timeout);
+    let exchange = client.send_with_options(
+        request,
+        connect_timeout,
+        head_timeout,
+        meta.fresh_connection,
+        meta.avoid_connection_id,
+    );
     tokio::pin!(exchange);
     let response = if meta.has_body {
         // 上传不计入 receiveTimeout；请求体送完后等待响应头仍必须有上限。
@@ -996,6 +1008,25 @@ async fn run_request(
         receive_timeout,
     )
     .await
+    .map_err(|err| match (err, info.as_ref()) {
+        (NetError::ReceiveTimeout, Some(info)) => NetError::from(TransportError::new(
+            Box::new(NetError::ReceiveTimeout),
+            TransportFailure {
+                connection_id: info.connection_id,
+                http_version: match info.version {
+                    rama::http::Version::HTTP_2 => "2.0",
+                    rama::http::Version::HTTP_3 => "3.0",
+                    rama::http::Version::HTTP_10 => "1.0",
+                    _ => "1.1",
+                },
+                reused: info.reused,
+                connection_evicted: false,
+                http2: None,
+            },
+            "receive_timeout",
+        )),
+        (err, _) => err,
+    })
 }
 
 async fn stream_response_body<S>(

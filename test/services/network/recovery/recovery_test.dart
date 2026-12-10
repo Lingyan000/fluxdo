@@ -1,8 +1,11 @@
+import 'dart:async';
 import 'dart:typed_data';
 
 import 'package:dio/dio.dart';
 import 'package:flutter_test/flutter_test.dart';
+import 'package:fluxdo/services/network/core/net_core_transport_error.dart';
 import 'package:fluxdo/services/network/exceptions/api_exception.dart';
+import 'package:fluxdo/services/network/flux_request_spec.dart';
 import 'package:fluxdo/services/network/recovery/policies.dart';
 import 'package:fluxdo/services/network/recovery/recovery_coordinator.dart';
 import 'package:fluxdo/services/network/recovery/recovery_policy.dart';
@@ -249,6 +252,288 @@ void main() {
       // 两个策略都没接手 → 不重放
       expect(adapter.callCount, 1);
     });
+
+    test('receiveTimeout 无 connectionId 时回退 preferFreshConnection，非传输错误重放自动清除', () async {
+      final seenFresh = <bool>[];
+      final seenAvoid = <int?>[];
+      var attempt = 0;
+      final adapter = _CallbackAdapter((options) async {
+        seenFresh.add(options.spec.preferFreshConnection);
+        seenAvoid.add(options.spec.avoidConnectionId);
+        attempt++;
+        if (attempt == 1) {
+          throw DioException.receiveTimeout(
+            timeout: const Duration(seconds: 15),
+            requestOptions: options,
+          );
+        }
+        if (attempt == 2) {
+          return ResponseBody.fromString('unavailable', 503);
+        }
+        return ResponseBody.fromString(
+          '{"ok":true}',
+          200,
+          headers: {
+            Headers.contentTypeHeader: const ['application/json'],
+          },
+        );
+      });
+      final dio = Dio(
+        BaseOptions(
+          baseUrl: 'https://linux.do',
+          validateStatus: (status) => status != null && status < 400,
+        ),
+      )..httpClientAdapter = adapter;
+      dio.interceptors.add(
+        RecoveryCoordinator(
+          dio: dio,
+          policies: const [
+            TransientRetryPolicy(delays: [Duration.zero, Duration.zero]),
+          ],
+        ),
+      );
+
+      final response = await dio.get<Map<String, dynamic>>('/t/3330000/1.json');
+      expect(response.statusCode, 200);
+      expect(seenFresh, [false, true, false]);
+      expect(seenAvoid, [null, null, null]);
+      dio.close(force: true);
+    });
+
+    test('带 connectionId 的 receiveTimeout 仅避开失败连接，非传输错误重放自动清除', () async {
+      final seenFresh = <bool>[];
+      final seenAvoid = <int?>[];
+      var attempt = 0;
+      final adapter = _CallbackAdapter((options) async {
+        seenFresh.add(options.spec.preferFreshConnection);
+        seenAvoid.add(options.spec.avoidConnectionId);
+        attempt++;
+        if (attempt == 1) {
+          throw NetCoreTransportError(
+            kind: 'receive_timeout',
+            message: 'Receive timeout',
+            connectionId: 6,
+            httpVersion: '2.0',
+            reused: true,
+            connectionEvicted: false,
+          ).toDioException(options);
+        }
+        if (attempt == 2) {
+          return ResponseBody.fromString('unavailable', 503);
+        }
+        return ResponseBody.fromString(
+          '{"ok":true}',
+          200,
+          headers: {
+            Headers.contentTypeHeader: const ['application/json'],
+          },
+        );
+      });
+      final dio = Dio(
+        BaseOptions(
+          baseUrl: 'https://linux.do',
+          validateStatus: (status) => status != null && status < 400,
+        ),
+      )..httpClientAdapter = adapter;
+      dio.interceptors.add(
+        RecoveryCoordinator(
+          dio: dio,
+          policies: const [
+            TransientRetryPolicy(delays: [Duration.zero, Duration.zero]),
+          ],
+        ),
+      );
+
+      final response = await dio.get<Map<String, dynamic>>('/t/3330000/1.json');
+      expect(response.statusCode, 200);
+      expect(seenFresh, [false, false, false]);
+      expect(seenAvoid, [null, 6, null]);
+      dio.close(force: true);
+    });
+
+    test('健康连接上的单流 RST_STREAM(CANCEL) 重放继续复用池中连接，不触发整条换连', () async {
+      final seenFresh = <bool>[];
+      final seenAvoid = <int?>[];
+      var attempt = 0;
+      final adapter = _CallbackAdapter((options) async {
+        seenFresh.add(options.spec.preferFreshConnection);
+        seenAvoid.add(options.spec.avoidConnectionId);
+        attempt++;
+        if (attempt == 1) {
+          throw NetCoreTransportError(
+            kind: 'h2_reset',
+            message: 'stream error received: refused or cancelled',
+            connectionId: 6,
+            httpVersion: '2.0',
+            reused: true,
+            connectionEvicted: false,
+            http2Kind: 'rst_stream',
+            http2ReasonCode: 8,
+            http2Reason: 'CANCEL',
+            http2Initiator: 'remote',
+          ).toDioException(options);
+        }
+        return ResponseBody.fromString(
+          '{"ok":true}',
+          200,
+          headers: {
+            Headers.contentTypeHeader: const ['application/json'],
+          },
+        );
+      });
+      final dio = Dio(
+        BaseOptions(
+          baseUrl: 'https://linux.do',
+          validateStatus: (status) => status != null && status < 400,
+        ),
+      )..httpClientAdapter = adapter;
+      dio.interceptors.add(
+        RecoveryCoordinator(
+          dio: dio,
+          policies: const [
+            TransientRetryPolicy(delays: [Duration.zero]),
+          ],
+        ),
+      );
+
+      final response = await dio.get<Map<String, dynamic>>('/latest.json');
+      expect(response.statusCode, 200);
+      expect(seenFresh, [false, false]);
+      expect(seenAvoid, [null, null]);
+      dio.close(force: true);
+    });
+
+    test('Dio 流正文首字节与后续块超时均通过 attemptConnectionId 保留失败连接 ID', () async {
+      final seenFresh = <bool>[];
+      final seenAvoid = <int?>[];
+      final seenAttemptIdOnEntry = <int?>[];
+      final controllers = <StreamController<Uint8List>>[];
+      var attempt = 0;
+
+      final adapter = _CallbackAdapter((options) async {
+        seenFresh.add(options.spec.preferFreshConnection);
+        seenAvoid.add(options.spec.avoidConnectionId);
+        seenAttemptIdOnEntry.add(options.spec.attemptConnectionId);
+        attempt++;
+
+        if (attempt == 1) {
+          // 模拟收到响应头（连接 11）后，正文首字节一直不来，由 Dio 流计时器触发 receiveTimeout
+          options.extra[FluxRequestKeys.attemptConnectionId] = 11;
+          final controller = StreamController<Uint8List>();
+          controllers.add(controller);
+          return ResponseBody(
+            controller.stream,
+            200,
+            headers: {
+              Headers.contentTypeHeader: const ['application/json'],
+            },
+          );
+        }
+        if (attempt == 2) {
+          // 模拟收到响应头（连接 12）并收到第一块正文后，后续块停顿，由 Dio 流计时器触发 receiveTimeout
+          options.extra[FluxRequestKeys.attemptConnectionId] = 12;
+          final controller = StreamController<Uint8List>();
+          controllers.add(controller);
+          controller.add(Uint8List.fromList('{"ok":'.codeUnits));
+          return ResponseBody(
+            controller.stream,
+            200,
+            headers: {
+              Headers.contentTypeHeader: const ['application/json'],
+            },
+          );
+        }
+        options.extra[FluxRequestKeys.attemptConnectionId] = 13;
+        return ResponseBody.fromString(
+          '{"ok":true}',
+          200,
+          headers: {
+            Headers.contentTypeHeader: const ['application/json'],
+          },
+        );
+      });
+      final dio = Dio(
+        BaseOptions(
+          baseUrl: 'https://linux.do',
+          receiveTimeout: const Duration(milliseconds: 60),
+          validateStatus: (status) => status != null && status < 400,
+        ),
+      )..httpClientAdapter = adapter;
+      dio.interceptors.add(
+        RecoveryCoordinator(
+          dio: dio,
+          policies: const [
+            TransientRetryPolicy(delays: [Duration.zero, Duration.zero]),
+          ],
+        ),
+      );
+
+      final response = await dio.get<Map<String, dynamic>>('/body-stall.json');
+      expect(response.statusCode, 200);
+      expect(response.data, {'ok': true});
+      expect(seenFresh, [false, false, false]);
+      expect(seenAvoid, [null, 11, 12]);
+      expect(seenAttemptIdOnEntry, [null, null, null]);
+
+      for (final controller in controllers) {
+        await controller.close();
+      }
+      dio.close(force: true);
+    });
+
+    test('新尝试清掉上一轮响应头的 attemptConnectionId，头前失败不得继承旧连接 ID', () async {
+      final seenFresh = <bool>[];
+      final seenAvoid = <int?>[];
+      final seenAttemptIdOnEntry = <int?>[];
+      var attempt = 0;
+
+      final adapter = _CallbackAdapter((options) async {
+        seenFresh.add(options.spec.preferFreshConnection);
+        seenAvoid.add(options.spec.avoidConnectionId);
+        seenAttemptIdOnEntry.add(options.spec.attemptConnectionId);
+        attempt++;
+
+        if (attempt == 1) {
+          options.extra[FluxRequestKeys.attemptConnectionId] = 21;
+          return ResponseBody.fromString('unavailable', 503);
+        }
+        if (attempt == 2) {
+          // 第 2 次尝试在收到响应头前就建连超时，不能继承第 1 次的连接 21
+          throw DioException.connectionTimeout(
+            timeout: const Duration(milliseconds: 50),
+            requestOptions: options,
+          );
+        }
+        return ResponseBody.fromString(
+          '{"ok":true}',
+          200,
+          headers: {
+            Headers.contentTypeHeader: const ['application/json'],
+          },
+        );
+      });
+      final dio = Dio(
+        BaseOptions(
+          baseUrl: 'https://linux.do',
+          validateStatus: (status) => status != null && status < 400,
+        ),
+      )..httpClientAdapter = adapter;
+      dio.interceptors.add(
+        RecoveryCoordinator(
+          dio: dio,
+          policies: const [
+            TransientRetryPolicy(delays: [Duration.zero, Duration.zero]),
+          ],
+        ),
+      );
+
+      final response = await dio.get<Map<String, dynamic>>('/no-leak.json');
+      expect(response.statusCode, 200);
+      expect(seenAttemptIdOnEntry, [null, null, null]);
+      expect(seenFresh, [false, false, true]);
+      expect(seenAvoid, [null, null, null]);
+      dio.close(force: true);
+    });
   });
 }
 
@@ -339,6 +624,22 @@ class _ScriptedAdapter implements HttpClientAdapter {
       },
     );
   }
+
+  @override
+  void close({bool force = false}) {}
+}
+
+class _CallbackAdapter implements HttpClientAdapter {
+  _CallbackAdapter(this._onFetch);
+
+  final Future<ResponseBody> Function(RequestOptions options) _onFetch;
+
+  @override
+  Future<ResponseBody> fetch(
+    RequestOptions options,
+    Stream<Uint8List>? requestStream,
+    Future<void>? cancelFuture,
+  ) => _onFetch(options);
 
   @override
   void close({bool force = false}) {}

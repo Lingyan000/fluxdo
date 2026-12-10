@@ -95,6 +95,15 @@ class FluxRequestKeys {
 
   /// CF 重放绕过调度器的"验证期冻结"与浏览器信任门。
   static const String skipCfBlock = 'skipCfBlock';
+
+  /// 绕过当前连接池里可能已劣化的旧连接新建连接（无具体连接 ID 时的超时/连接故障重放用）。
+  static const String preferFreshConnection = 'preferFreshConnection';
+
+  /// 重放时需要避开的失败连接 ID（若池中已被其他请求替换为新连接则直接复用，不再重复建连）。
+  static const String avoidConnectionId = 'avoidConnectionId';
+
+  /// 当次尝试收到响应头后由适配器写入的底层连接 ID（每次新尝试前清空，防止跨次继承）。
+  static const String attemptConnectionId = '_attemptConnectionId';
 }
 
 /// 调度优先级取值。
@@ -166,6 +175,20 @@ extension type const FluxRequestSpec(Map<String, dynamic> _extra) {
   bool get skipCfChallenge => _extra[FluxRequestKeys.skipCfChallenge] == true;
 
   bool get skipCfBlock => _extra[FluxRequestKeys.skipCfBlock] == true;
+
+  bool get preferFreshConnection =>
+      _extra[FluxRequestKeys.preferFreshConnection] == true;
+
+  int? get avoidConnectionId {
+    final value = _extra[FluxRequestKeys.avoidConnectionId];
+    return value is int && value > 0 ? value : null;
+  }
+
+  /// 当次尝试收到响应头后记录的底层连接 ID，供 Dio 流超时等缺少底层错误对象的路径回溯。
+  int? get attemptConnectionId {
+    final value = _extra[FluxRequestKeys.attemptConnectionId];
+    return value is int && value > 0 ? value : null;
+  }
 }
 
 /// 让拦截器与调用方都能写 `options.spec.isSilent`。

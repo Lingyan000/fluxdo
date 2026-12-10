@@ -561,10 +561,12 @@ async fn body_drop_cancellation_timeout_and_invalid_gzip_do_not_poison_http2_con
     });
     let _pending = server.next().await;
     let error = request.await.unwrap().unwrap_err();
-    assert!(matches!(
-        error.downcast_ref::<NetError>(),
-        Some(NetError::ReceiveTimeout)
-    ));
+    assert_eq!(
+        error.downcast_ref::<NetError>().map(NetError::kind),
+        Some("receive_timeout")
+    );
+    assert_eq!(details(&error).connection_id, initial.connection_id);
+    assert!(!details(&error).connection_evicted);
     assert_eq!(server.ok().await.connection_id, initial.connection_id);
 
     let request = server.send("GET", Body::empty());
@@ -882,9 +884,462 @@ async fn retired_reused_http2_connection_retries_get_on_head_timeout_only() {
     assert!(post_conn.retired.load(Ordering::Acquire));
 
     let error = post_req.await.unwrap().unwrap_err();
-    assert!(matches!(
-        error.downcast_ref::<NetError>(),
-        Some(NetError::ReceiveTimeout)
-    ));
+    assert_eq!(
+        error.downcast_ref::<NetError>().map(NetError::kind),
+        Some("receive_timeout")
+    );
+    assert_eq!(details(&error).connection_id, post_conn.id);
+    assert!(details(&error).connection_evicted);
     assert!(server.incoming.try_recv().is_err(), "POST 不得重放");
+}
+
+#[tokio::test]
+async fn consecutive_head_timeouts_soft_retire_degraded_http2_connection_and_recover() {
+    let mut server = Server::new().await;
+    let initial = server.ok().await;
+    let old_conn = server.client.pool.shared(&server.key()).unwrap();
+    let port = server.port;
+
+    // 保留一条在途流在旧连接上，确认软退役不会中断在途响应
+    let inflight = server.send("GET", Body::empty());
+    let mut inflight_incoming = server.next().await;
+
+    // 第 1 次等头超时：单次超时不误退役健康连接
+    let first_timeout = {
+        let client = server.client.clone();
+        tokio::spawn(async move {
+            client
+                .send(
+                    Request::builder()
+                        .method("GET")
+                        .uri(format!("https://localhost:{port}/slow-1"))
+                        .body(Body::empty())
+                        .unwrap(),
+                    Some(LIMIT),
+                    Some(Duration::from_millis(80)),
+                )
+                .await
+        })
+    };
+    let _stalled_1 = server.next().await;
+    let err1 = first_timeout.await.unwrap().unwrap_err();
+    assert_eq!(
+        err1.downcast_ref::<NetError>().map(NetError::kind),
+        Some("receive_timeout")
+    );
+    assert_eq!(details(&err1).connection_id, initial.connection_id);
+    assert!(!details(&err1).connection_evicted);
+    assert!(
+        !old_conn.retired.load(Ordering::Acquire),
+        "单次等头超时不得误退役复用 H2 连接"
+    );
+
+    // 第 2 次连续等头超时（期间无任何成功响应头）：软退役旧连接并立即换新连接重放一次 GET
+    let second_timeout = {
+        let client = server.client.clone();
+        tokio::spawn(async move {
+            client
+                .send(
+                    Request::builder()
+                        .method("GET")
+                        .uri(format!("https://localhost:{port}/slow-2"))
+                        .body(Body::empty())
+                        .unwrap(),
+                    Some(LIMIT),
+                    Some(Duration::from_millis(80)),
+                )
+                .await
+        })
+    };
+    let _stalled_2 = server.next().await;
+    let mut recovered_incoming = server.next().await;
+    reply_ok(&mut recovered_incoming.respond);
+    let recovered = second_timeout.await.unwrap().unwrap();
+    let recovered_info = recovered
+        .extensions()
+        .get_ref::<ExchangeInfo>()
+        .unwrap()
+        .clone();
+    assert_eq!(read_body(recovered).await.unwrap(), b"ok");
+    assert!(old_conn.retired.load(Ordering::Acquire));
+    assert_ne!(recovered_info.connection_id, initial.connection_id);
+    assert_eq!(server.client.established_connections(), 2);
+
+    // 旧连接上的在途流仍可正常完成，新请求则走新连接
+    reply_ok(&mut inflight_incoming.respond);
+    let inflight_resp = inflight.await.unwrap().unwrap();
+    assert_eq!(read_body(inflight_resp).await.unwrap(), b"ok");
+    assert_eq!(server.ok().await.connection_id, recovered_info.connection_id);
+}
+
+#[tokio::test]
+async fn fresh_connection_replaces_pooled_http2_connection_without_killing_inflight_streams() {
+    let mut server = Server::new().await;
+    let initial = server.ok().await;
+    let old_conn = server.client.pool.shared(&server.key()).unwrap();
+    let port = server.port;
+
+    // 旧连接上有在途流，且旧连接本身仍存活（模拟劣化灰故障）
+    let inflight = server.send("GET", Body::empty());
+    let mut inflight_incoming = server.next().await;
+
+    // 并发两条 fresh_connection 请求：必须跳过旧连接、共用同一条新建连接，不重复建连
+    let fresh_1 = {
+        let client = server.client.clone();
+        tokio::spawn(async move {
+            client
+                .send_with_options(
+                    Request::builder()
+                        .method("GET")
+                        .uri(format!("https://localhost:{port}/retry-1"))
+                        .body(Body::empty())
+                        .unwrap(),
+                    Some(LIMIT),
+                    Some(LIMIT),
+                    true,
+                    None,
+                )
+                .await
+        })
+    };
+    let fresh_2 = {
+        let client = server.client.clone();
+        tokio::spawn(async move {
+            client
+                .send_with_options(
+                    Request::builder()
+                        .method("GET")
+                        .uri(format!("https://localhost:{port}/retry-2"))
+                        .body(Body::empty())
+                        .unwrap(),
+                    Some(LIMIT),
+                    Some(LIMIT),
+                    true,
+                    None,
+                )
+                .await
+        })
+    };
+
+    let mut in_1 = server.next().await;
+    reply_ok(&mut in_1.respond);
+    let mut in_2 = server.next().await;
+    reply_ok(&mut in_2.respond);
+
+    let r1 = fresh_1.await.unwrap().unwrap();
+    let r2 = fresh_2.await.unwrap().unwrap();
+    let id1 = r1.extensions().get_ref::<ExchangeInfo>().unwrap().connection_id;
+    let id2 = r2.extensions().get_ref::<ExchangeInfo>().unwrap().connection_id;
+    assert_eq!(read_body(r1).await.unwrap(), b"ok");
+    assert_eq!(read_body(r2).await.unwrap(), b"ok");
+    assert_ne!(id1, initial.connection_id, "fresh_connection 必须绕过旧连接");
+    assert_eq!(id1, id2, "并发 fresh_connection 重试应共用同一条新连接");
+    assert_eq!(server.client.established_connections(), 2);
+    assert!(old_conn.retired.load(Ordering::Acquire));
+
+    // 旧连接上的在途流继续正常完成，后续普通请求自动切到新连接
+    reply_ok(&mut inflight_incoming.respond);
+    let inflight_resp = inflight.await.unwrap().unwrap();
+    assert_eq!(read_body(inflight_resp).await.unwrap(), b"ok");
+    assert_eq!(server.ok().await.connection_id, id1);
+}
+
+#[tokio::test]
+async fn staggered_retry_with_avoid_connection_id_reuses_already_replaced_connection() {
+    let mut server = Server::new().await;
+    let initial = server.ok().await;
+    let port = server.port;
+
+    // 请求 A 在旧连接 #1 上先等头超时，拿到失败连接 ID（此时尚未触发软退役）
+    let req_a = {
+        let client = server.client.clone();
+        tokio::spawn(async move {
+            client
+                .send(
+                    Request::builder()
+                        .method("GET")
+                        .uri(format!("https://localhost:{port}/a"))
+                        .body(Body::empty())
+                        .unwrap(),
+                    Some(LIMIT),
+                    Some(Duration::from_millis(80)),
+                )
+                .await
+        })
+    };
+    let _stalled_a = server.next().await;
+    let err_a = req_a.await.unwrap().unwrap_err();
+    assert_eq!(
+        err_a.downcast_ref::<NetError>().map(NetError::kind),
+        Some("receive_timeout")
+    );
+    let failed_conn_id = details(&err_a).connection_id;
+    assert_eq!(failed_conn_id, initial.connection_id);
+
+    // 请求 B 稍后在同一旧连接上触发第 2 次连续超时，核心软退役旧连接并切到新连接 #2
+    let req_b = {
+        let client = server.client.clone();
+        tokio::spawn(async move {
+            client
+                .send(
+                    Request::builder()
+                        .method("GET")
+                        .uri(format!("https://localhost:{port}/b"))
+                        .body(Body::empty())
+                        .unwrap(),
+                    Some(LIMIT),
+                    Some(Duration::from_millis(80)),
+                )
+                .await
+        })
+    };
+    let _stalled_b = server.next().await;
+    let mut recovered_b = server.next().await;
+    reply_ok(&mut recovered_b.respond);
+    let resp_b = req_b.await.unwrap().unwrap();
+    let info_b = resp_b.extensions().get_ref::<ExchangeInfo>().unwrap().clone();
+    assert_eq!(read_body(resp_b).await.unwrap(), b"ok");
+    assert_ne!(info_b.connection_id, failed_conn_id);
+    assert_eq!(server.client.established_connections(), 2);
+
+    // 请求 A 错峰重放，携带 avoid_connection_id = #1：池中已是健康新连接 #2，应直接复用 #2，不再新建 #3 也不淘汰 #2
+    let replay_a = {
+        let client = server.client.clone();
+        tokio::spawn(async move {
+            client
+                .send_with_options(
+                    Request::builder()
+                        .method("GET")
+                        .uri(format!("https://localhost:{port}/a"))
+                        .body(Body::empty())
+                        .unwrap(),
+                    Some(LIMIT),
+                    Some(LIMIT),
+                    false,
+                    Some(failed_conn_id),
+                )
+                .await
+        })
+    };
+    let mut in_a = server.next().await;
+    reply_ok(&mut in_a.respond);
+    let resp_a = replay_a.await.unwrap().unwrap();
+    let info_a = resp_a.extensions().get_ref::<ExchangeInfo>().unwrap().clone();
+    assert_eq!(read_body(resp_a).await.unwrap(), b"ok");
+    assert_eq!(info_a.connection_id, info_b.connection_id);
+    assert!(info_a.reused);
+    assert_eq!(server.client.established_connections(), 2);
+    assert_eq!(server.ok().await.connection_id, info_b.connection_id);
+}
+
+#[tokio::test]
+async fn forced_replacement_renegotiating_http1_retires_old_h2_and_reuses_http1() {
+    use std::sync::atomic::AtomicUsize;
+    use tokio::io::{AsyncReadExt, AsyncWriteExt};
+
+    let (chain, key) = rama_crypto::cert::generate_server_auth(
+        rama_crypto::cert::GeneratedServerAuthConfig::generated_ca_for(
+            rama::net::address::Domain::from_static("localhost"),
+        ),
+    )
+    .unwrap();
+    let mut trust = TlsClientConfig::new()
+        .with_server_name(Host::from_static("localhost"))
+        .try_with_server_trust_anchors([chain.last().unwrap().clone()])
+        .unwrap();
+    trust.set_alpn(
+        [ApplicationProtocol::HTTP_2, ApplicationProtocol::HTTP_11]
+            .into_iter()
+            .collect(),
+    );
+
+    let accepted = Arc::new(AtomicUsize::new(0));
+    let mut acceptor = SslAcceptor::mozilla_intermediate_v5(SslMethod::tls()).unwrap();
+    acceptor
+        .set_certificate(&X509::from_der(chain[0].as_ref()).unwrap())
+        .unwrap();
+    acceptor
+        .set_private_key(&PKey::private_key_from_der(key.secret_der()).unwrap())
+        .unwrap();
+    let alpn_counter = accepted.clone();
+    acceptor.set_alpn_select_callback(move |_, _| {
+        // 第 1 条连接协商 HTTP/2，后续换连全部协商回落到 HTTP/1.1
+        if alpn_counter.fetch_add(1, Ordering::AcqRel) == 0 {
+            Ok(b"h2")
+        } else {
+            Ok(b"http/1.1")
+        }
+    });
+    let acceptor = Arc::new(acceptor.build());
+
+    let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let port = listener.local_addr().unwrap().port();
+    let (h2_tx, mut h2_rx) = mpsc::unbounded_channel();
+    let server_task = tokio::spawn(async move {
+        while let Ok((socket, _)) = listener.accept().await {
+            let acceptor = acceptor.clone();
+            let h2_tx = h2_tx.clone();
+            tokio::spawn(async move {
+                let mut io = accept(&acceptor, socket).await?;
+                if io.ssl().selected_alpn_protocol() == Some(b"h2") {
+                    let mut conn = h2::server::handshake(ServiceInput::new(io)).await?;
+                    while let Some(Ok((request, respond))) = conn.accept().await {
+                        if h2_tx.send((request, respond)).is_err() {
+                            break;
+                        }
+                    }
+                } else {
+                    let mut buf = Vec::new();
+                    let mut chunk = [0u8; 1024];
+                    loop {
+                        while !buf.windows(4).any(|w| w == b"\r\n\r\n") {
+                            let n = io.read(&mut chunk).await?;
+                            if n == 0 {
+                                return Ok::<_, BoxError>(());
+                            }
+                            buf.extend_from_slice(&chunk[..n]);
+                        }
+                        let end = buf
+                            .windows(4)
+                            .position(|w| w == b"\r\n\r\n")
+                            .unwrap()
+                            + 4;
+                        buf.drain(..end);
+                        io.write_all(
+                            b"HTTP/1.1 200 OK\r\nContent-Length: 2\r\nConnection: keep-alive\r\n\r\nok",
+                        )
+                        .await?;
+                        io.flush().await?;
+                    }
+                }
+                Ok::<_, BoxError>(())
+            });
+        }
+    });
+
+    let client = Arc::new(HttpEgressClient::new(
+        Arc::new(EgressConnector::new(None, None, None, None, LIMIT)),
+        None,
+    ));
+    *client.test_tls.lock() = Some(trust);
+    let pool_key = format!("https://localhost:{port}#0");
+
+    // 1. 建立初始 HTTP/2 连接 #1
+    let init_req = {
+        let client = client.clone();
+        tokio::spawn(async move {
+            client
+                .send(
+                    Request::builder()
+                        .method("GET")
+                        .uri(format!("https://localhost:{port}/init"))
+                        .body(Body::empty())
+                        .unwrap(),
+                    Some(LIMIT),
+                    Some(LIMIT),
+                )
+                .await
+        })
+    };
+    let (_, mut init_respond) = tokio::time::timeout(LIMIT, h2_rx.recv())
+        .await
+        .unwrap()
+        .unwrap();
+    reply_ok(&mut init_respond);
+    let init_resp = init_req.await.unwrap().unwrap();
+    let init_info = init_resp
+        .extensions()
+        .get_ref::<ExchangeInfo>()
+        .unwrap()
+        .clone();
+    assert_eq!(init_info.version, Version::HTTP_2);
+    assert_eq!(read_body(init_resp).await.unwrap(), b"ok");
+    let old_conn = client.pool.shared(&pool_key).unwrap();
+
+    // 2. 在旧 H2 连接上保留一条在途流
+    let inflight_req = {
+        let client = client.clone();
+        tokio::spawn(async move {
+            client
+                .send(
+                    Request::builder()
+                        .method("GET")
+                        .uri(format!("https://localhost:{port}/inflight"))
+                        .body(Body::empty())
+                        .unwrap(),
+                    Some(LIMIT),
+                    Some(LIMIT),
+                )
+                .await
+        })
+    };
+    let (_, mut inflight_respond) = tokio::time::timeout(LIMIT, h2_rx.recv())
+        .await
+        .unwrap()
+        .unwrap();
+
+    // 3. 避开旧 H2 连接重建，新连接协商回落为 HTTP/1.1：旧 H2 必须被摘除并软退役，且连接池切到 HTTP/1.1
+    let replacement = client
+        .send_with_options(
+            Request::builder()
+                .method("GET")
+                .uri(format!("https://localhost:{port}/retry"))
+                .body(Body::empty())
+                .unwrap(),
+            Some(LIMIT),
+            Some(LIMIT),
+            false,
+            Some(init_info.connection_id),
+        )
+        .await
+        .unwrap();
+    let replacement_info = replacement
+        .extensions()
+        .get_ref::<ExchangeInfo>()
+        .unwrap()
+        .clone();
+    assert_eq!(replacement_info.version, Version::HTTP_11);
+    assert_ne!(replacement_info.connection_id, init_info.connection_id);
+    assert!(!replacement_info.reused);
+    assert_eq!(read_body(replacement).await.unwrap(), b"ok");
+    assert!(
+        old_conn.retired.load(Ordering::Acquire),
+        "协商回落为 HTTP/1.1 后旧 H2 必须软退役"
+    );
+    assert!(
+        client.pool.shared(&pool_key).is_none(),
+        "协商回落为 HTTP/1.1 后 host.shared 不得继续保留旧 H2"
+    );
+    assert!(client.pool.is_http1(&pool_key));
+
+    // 4. 后续普通 GET 必须复用新建的 HTTP/1.1 keep-alive 连接，不能掉回旧 H2
+    let followup = client
+        .send(
+            Request::builder()
+                .method("GET")
+                .uri(format!("https://localhost:{port}/followup"))
+                .body(Body::empty())
+                .unwrap(),
+            Some(LIMIT),
+            Some(LIMIT),
+        )
+        .await
+        .unwrap();
+    let followup_info = followup
+        .extensions()
+        .get_ref::<ExchangeInfo>()
+        .unwrap()
+        .clone();
+    assert_eq!(followup_info.version, Version::HTTP_11);
+    assert_eq!(followup_info.connection_id, replacement_info.connection_id);
+    assert!(followup_info.reused);
+    assert_eq!(read_body(followup).await.unwrap(), b"ok");
+    assert_eq!(client.established_connections(), 2);
+
+    // 5. 旧 H2 上的在途流不受影响，仍可正常读完
+    reply_ok(&mut inflight_respond);
+    let inflight_resp = inflight_req.await.unwrap().unwrap();
+    assert_eq!(read_body(inflight_resp).await.unwrap(), b"ok");
+
+    server_task.abort();
 }

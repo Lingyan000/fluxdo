@@ -14,7 +14,7 @@ use std::{
     pin::Pin,
     sync::{
         Arc, Weak,
-        atomic::{AtomicBool, AtomicU64, Ordering},
+        atomic::{AtomicBool, AtomicU32, AtomicU64, Ordering},
     },
     time::{Duration, Instant},
 };
@@ -80,6 +80,9 @@ const HTTP1_IDLE_TIMEOUT: Duration = Duration::from_secs(90);
 const H2_KEEP_ALIVE_INTERVAL: Duration = Duration::from_secs(8);
 /// HTTP/2 PING ACK 等待上限：超时后关闭并淘汰半开连接，避免死连接长期留在池中。
 const H2_KEEP_ALIVE_TIMEOUT: Duration = Duration::from_secs(4);
+/// 同一复用 HTTP/2 连接在无任何成功响应头的间隔内连续触发该次数等头超时，
+/// 判定为单连接灰故障（底层仍可能回 PING，但业务流持续卡死），将其软退役出池。
+const H2_DEGRADED_HEAD_TIMEOUT_THRESHOLD: u32 = 2;
 const MAX_POOL_HOSTS: usize = 32;
 const MAX_CONNECTIONS: usize = 64;
 
@@ -92,6 +95,8 @@ struct Conn {
     id: u64,
     /// 已确认连接级故障后禁止再次借出，不中断仍在读取的其他响应。
     retired: AtomicBool,
+    /// 该连接在无正常响应头期间连续触发 `head_timeout` 的次数；任意响应头到达即归零。
+    consecutive_head_timeouts: AtomicU32,
     service: HttpClientService<Body>,
     version: Version,
     /// TLS 握手恢复了之前的会话（省掉证书校验与完整密钥交换）
@@ -266,11 +271,16 @@ impl PoolState {
 
     /// 取一条可用的空闲 HTTP/1.1 连接，并在同一把池锁内记下其清理代数，
     /// 避免取出与建租约之间发生站点清理时误给旧连接贴上新代数。
-    fn take_idle(&self, key: &str) -> Option<(Sender, (u64, u64))> {
+    /// 若指定 `avoid_id`，跳过该连接 ID 并将其软退役，但仍可复用已被其他请求建出的新空闲连接。
+    fn take_idle(&self, key: &str, avoid_id: Option<u64>) -> Option<(Sender, (u64, u64))> {
         let mut hosts = self.hosts.lock();
         let epoch = self.epoch_for_locked(key);
         let idle = &mut hosts.get_mut(key)?.idle;
         while let Some((conn, since)) = idle.pop() {
+            if avoid_id == Some(conn.id) {
+                conn.retired.store(true, Ordering::Release);
+                continue;
+            }
             if since.elapsed() < HTTP1_IDLE_TIMEOUT && is_alive(&conn) {
                 return Some((conn, epoch));
             }
@@ -280,12 +290,14 @@ impl PoolState {
 
     /// 收下新建的连接。`identity` 为当前模板的连接身份，其他身份的站点整体淘汰。
     /// 若提供 `expected_epoch`，会在同一把池锁内校验未发生全局或本站点清理，避免并发回写旧连接。
+    /// 若提供 `replaced_shared_id`，则在协商为 HTTP/1.1 时同样按身份摘除并软退役旧共享连接。
     fn admit_if_current(
         &self,
         key: &str,
         conn: &Sender,
         identity: Option<u64>,
         expected_epoch: Option<(u64, u64)>,
+        replaced_shared_id: Option<u64>,
     ) -> bool {
         let mut hosts = self.hosts.lock();
         if let Some(expected) = expected_epoch
@@ -306,16 +318,36 @@ impl PoolState {
         let host = hosts.entry(key.to_owned()).or_default();
         host.touched = Instant::now();
         if matches!(conn.version, Version::HTTP_2 | Version::HTTP_3) {
-            host.shared = Some(conn.clone());
+            host.http1 = false;
+            if let Some(previous) = host.shared.replace(conn.clone())
+                && !Arc::ptr_eq(&previous, conn)
+            {
+                // 旧共享连接已被新连接替代，标记软退役以阻止再复用并允许残留超时请求换连，
+                // 但不中断其上仍在正常读取的在途响应体。
+                previous.retired.store(true, Ordering::Release);
+            }
         } else {
-            host.http1 = true;
+            // 强制换连后若协商回落为 HTTP/1.1，按发起替换时记录的连接身份摘除旧 H2，
+            // 防止后续普通请求回到旧 H2，同时保留旧 H2 上仍在途的流。
+            if let Some(replaced_id) = replaced_shared_id
+                && host
+                    .shared
+                    .as_ref()
+                    .is_some_and(|shared| shared.id == replaced_id)
+                && let Some(previous) = host.shared.take()
+            {
+                previous.retired.store(true, Ordering::Release);
+            }
+            if host.shared.is_none() {
+                host.http1 = true;
+            }
         }
         true
     }
 
     #[cfg(test)]
     fn admit(&self, key: &str, conn: &Sender, identity: Option<u64>) {
-        let _ = self.admit_if_current(key, conn, identity, None);
+        let _ = self.admit_if_current(key, conn, identity, None, None);
     }
 
     /// 后台 HTTP/3 升级完成后在同一把池锁内校验 epoch 并替换现有池条目。
@@ -403,6 +435,19 @@ struct Checkout {
     lease: Option<Lease>,
     /// 连接不是为这次请求新建的
     reused: bool,
+}
+
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum CheckoutMode {
+    /// 正常复用共享 H2/H3 连接或空闲 HTTP/1.1 连接。
+    Reuse,
+    /// 核心内部瞬态重放：跳过空闲 HTTP/1.1 套接字；共享 H2 连接若已退役/摘除则新建，
+    /// 若仍健康存活（如单流 REFUSED_STREAM）则继续复用。
+    RetryInCore,
+    /// 避开指定的失败连接 ID：若其他请求已替换为新连接则直接复用，仅当池中仍是该失败连接时才换连。
+    AvoidConnection(u64),
+    /// 调用方未提供具体连接 ID 但显式要求换新连接：跳过当前池中旧共享连接并平滑替换。
+    ForceFresh,
 }
 
 /// 响应附带的连接信息，供宿主记日志与诊断。
@@ -595,6 +640,20 @@ impl HttpEgressClient {
         connect_timeout: Option<Duration>,
         head_timeout: Option<Duration>,
     ) -> Result<Response, BoxError> {
+        self.send_with_options(request, connect_timeout, head_timeout, false, None)
+            .await
+    }
+
+    /// 发送一个请求；`avoid_connection_id` 指定需要避开的失败连接 ID（若池中已被其他请求替换
+    /// 则直接复用新连接，避免重复建连）；未指定 ID 且 `fresh_connection` 为真时绕过当前池里的旧连接。
+    pub async fn send_with_options(
+        &self,
+        request: Request<Body>,
+        connect_timeout: Option<Duration>,
+        head_timeout: Option<Duration>,
+        fresh_connection: bool,
+        avoid_connection_id: Option<u64>,
+    ) -> Result<Response, BoxError> {
         let scheme = request.uri().scheme_str().unwrap_or("https");
         if scheme != "http" && scheme != "https" {
             return Err(NetError::InvalidUrl(format!("Unsupported scheme: {scheme}")).into());
@@ -627,8 +686,19 @@ impl HttpEgressClient {
                     request.headers().clone(),
                 )
             });
+        let initial_mode = match avoid_connection_id {
+            Some(id) => CheckoutMode::AvoidConnection(id),
+            None if fresh_connection => CheckoutMode::ForceFresh,
+            None => CheckoutMode::Reuse,
+        };
         match self
-            .exchange(&target, request, connect_timeout, head_timeout, false)
+            .exchange(
+                &target,
+                request,
+                connect_timeout,
+                head_timeout,
+                initial_mode,
+            )
             .await
         {
             Err(Failure::Stale(error)) => match replay {
@@ -638,9 +708,15 @@ impl HttpEgressClient {
                     *request.method_mut() = method;
                     *request.uri_mut() = uri;
                     *request.headers_mut() = headers;
-                    self.exchange(&target, request, connect_timeout, head_timeout, true)
-                        .await
-                        .map_err(Failure::into_error)
+                    self.exchange(
+                        &target,
+                        request,
+                        connect_timeout,
+                        head_timeout,
+                        CheckoutMode::RetryInCore,
+                    )
+                    .await
+                    .map_err(Failure::into_error)
                 }
                 None => Err(error),
             },
@@ -654,11 +730,11 @@ impl HttpEgressClient {
         request: Request<Body>,
         connect_timeout: Option<Duration>,
         head_timeout: Option<Duration>,
-        fresh: bool,
+        mode: CheckoutMode,
     ) -> Result<Response, Failure> {
         let started = Instant::now();
         let h3_generation = self.h3.generation();
-        let checkout = self.checkout(target, fresh);
+        let checkout = self.checkout(target, mode);
         let checkout = match connect_timeout {
             Some(limit) => tokio::time::timeout(limit, checkout)
                 .await
@@ -710,22 +786,43 @@ impl HttpEgressClient {
                 Err(_) if checkout.conn.version == Version::HTTP_3 => {
                     self.h3.failed(target.key, h3_generation);
                     self.pool.discard(target.key, &checkout.conn);
-                    return Err(Failure::Stale(NetError::ReceiveTimeout.into()));
+                    return Err(Failure::Stale(head_timeout_error(&checkout, true)));
                 }
                 Err(_) => {
-                // 等头超时多半是服务端慢，不无条件拆掉健康 HTTP/2 连接；
-                // 但若复用的连接已因清池、宿主淘汰或保活超时失效，移出池并允许无体幂等请求换连重试一次。
-                self.pool.evict(target.key, &checkout.conn);
-                if checkout.reused && !is_alive(&checkout.conn) {
-                    return Err(Failure::Stale(NetError::ReceiveTimeout.into()));
+                    if checkout.conn.version == Version::HTTP_2 && checkout.reused {
+                        let timeouts = checkout
+                            .conn
+                            .consecutive_head_timeouts
+                            .fetch_add(1, Ordering::AcqRel)
+                            + 1;
+                        if timeouts >= H2_DEGRADED_HEAD_TIMEOUT_THRESHOLD {
+                            checkout.conn.retired.store(true, Ordering::Release);
+                            self.pool.discard(target.key, &checkout.conn);
+                            warn!(
+                                "Retiring degraded HTTP/2 connection #{} for {}:{} after {timeouts} consecutive head timeouts",
+                                checkout.conn.id, target.host, target.port
+                            );
+                            return Err(Failure::Stale(head_timeout_error(&checkout, true)));
+                        }
+                    }
+                    // 单次等头超时多半是偶发慢接口，不无条件拆掉健康 HTTP/2 连接；
+                    // 但若复用的连接已因清池、宿主淘汰、被新连接替代或保活超时失效，移出池并允许无体幂等请求换连重试一次。
+                    self.pool.evict(target.key, &checkout.conn);
+                    let evicted = !is_alive(&checkout.conn);
+                    if checkout.reused && evicted {
+                        return Err(Failure::Stale(head_timeout_error(&checkout, true)));
+                    }
+                    return Err(Failure::Fatal(head_timeout_error(&checkout, evicted)));
                 }
-                return Err(Failure::Fatal(NetError::ReceiveTimeout.into()));
-            }
             },
             None => exchange.await,
         };
         match result {
             Ok(response) => {
+                checkout
+                    .conn
+                    .consecutive_head_timeouts
+                    .store(0, Ordering::Release);
                 if target.secure && checkout.conn.version == Version::HTTP_3 {
                     self.h3
                         .observe_at(target.key, target.host, response.headers(), h3_generation);
@@ -792,15 +889,35 @@ impl HttpEgressClient {
     }
 
     /// 取（或新建）到站点的连接。
-    async fn checkout(&self, target: &Target<'_>, fresh: bool) -> Result<Checkout, BoxError> {
+    async fn checkout(&self, target: &Target<'_>, mode: CheckoutMode) -> Result<Checkout, BoxError> {
         let key = target.key;
-        if !fresh && let Some(conn) = self.pool.shared(key) {
-            return Ok(Checkout {
-                conn,
-                lease: None,
-                reused: true,
-            });
-        }
+        // AvoidConnection(id) 仅避开指定失败连接：若其他请求已替换为新连接，直接复用；
+        // ForceFresh 则记录此刻池中共享连接 ID，进入建连锁后绝不复用同一条旧连接。
+        let replaced_shared_id = match mode {
+            CheckoutMode::Reuse | CheckoutMode::RetryInCore => {
+                if let Some(conn) = self.pool.shared(key) {
+                    return Ok(Checkout {
+                        conn,
+                        lease: None,
+                        reused: true,
+                    });
+                }
+                None
+            }
+            CheckoutMode::AvoidConnection(avoid_id) => {
+                if let Some(conn) = self.pool.shared(key)
+                    && conn.id != avoid_id
+                {
+                    return Ok(Checkout {
+                        conn,
+                        lease: None,
+                        reused: true,
+                    });
+                }
+                Some(avoid_id)
+            }
+            CheckoutMode::ForceFresh => self.pool.shared(key).map(|conn| conn.id),
+        };
 
         // 协议未知（或已知是 HTTP/2）的冷建连：同站点只建一条，等它谈出协议
         if target.secure && !self.pool.is_http1(key) {
@@ -816,7 +933,9 @@ impl HttpEgressClient {
             };
             let waiting_since = Instant::now();
             let guard = gate.lock.clone().lock_owned().await;
-            if let Some(conn) = self.pool.shared(key) {
+            if let Some(conn) = self.pool.shared(key)
+                && replaced_shared_id != Some(conn.id)
+            {
                 return Ok(Checkout {
                     conn,
                     lease: None,
@@ -830,7 +949,7 @@ impl HttpEgressClient {
             }
             if !self.pool.is_http1(key) {
                 let slot = self.slot(key).await?;
-                return match self.establish(target, slot).await {
+                return match self.establish(target, slot, replaced_shared_id).await {
                     Ok(checkout) => Ok(checkout),
                     Err(error) => {
                         // 同批等待者共享失败，避免不可达站点被串行握手重试 N 次
@@ -845,7 +964,14 @@ impl HttpEgressClient {
 
         // HTTP/1.1：每个请求独占一条连接，同站点最多 HTTP1_MAX_PER_HOST 条
         let slot = self.slot(key).await?;
-        if !fresh && let Some((conn, epoch)) = self.pool.take_idle(key) {
+        let idle_avoid = match mode {
+            CheckoutMode::Reuse => Some(None),
+            CheckoutMode::AvoidConnection(avoid_id) => Some(Some(avoid_id)),
+            CheckoutMode::RetryInCore | CheckoutMode::ForceFresh => None,
+        };
+        if let Some(avoid_id) = idle_avoid
+            && let Some((conn, epoch)) = self.pool.take_idle(key, avoid_id)
+        {
             let lease = self.lease(key, conn.clone(), slot, epoch);
             return Ok(Checkout {
                 conn,
@@ -853,7 +979,7 @@ impl HttpEgressClient {
                 reused: true,
             });
         }
-        self.establish(target, slot).await
+        self.establish(target, slot, replaced_shared_id).await
     }
 
     async fn slot(&self, key: &str) -> Result<OwnedSemaphorePermit, BoxError> {
@@ -885,6 +1011,7 @@ impl HttpEgressClient {
         &self,
         target: &Target<'_>,
         slot: OwnedSemaphorePermit,
+        replaced_shared_id: Option<u64>,
     ) -> Result<Checkout, BoxError> {
         let epoch = self.pool.epoch_for(target.key);
         // Keep cached idle sockets from holding every global permit.
@@ -929,8 +1056,13 @@ impl HttpEgressClient {
         let identity = target.template.map(FingerprintTemplate::connection_identity);
         let stale_identity = identity.is_some() && current_identity != identity;
         if !stale_identity {
-            self.pool
-                .admit_if_current(target.key, &conn, identity, Some(epoch));
+            self.pool.admit_if_current(
+                target.key,
+                &conn,
+                identity,
+                Some(epoch),
+                replaced_shared_id,
+            );
         }
         if matches!(conn.version, Version::HTTP_2 | Version::HTTP_3) {
             return Ok(Checkout {
@@ -968,6 +1100,7 @@ impl HttpEgressClient {
             _h3_endpoint: None,
             id: NEXT_CONNECTION_ID.fetch_add(1, Ordering::Relaxed),
             retired: AtomicBool::new(false),
+            consecutive_head_timeouts: AtomicU32::new(0),
             service: established.conn,
             version: Version::HTTP_11,
             resumed: false,
@@ -1062,6 +1195,7 @@ impl HttpEgressClient {
                         _h3_endpoint: None,
                         id: NEXT_CONNECTION_ID.fetch_add(1, Ordering::Relaxed),
                         retired: AtomicBool::new(false),
+                        consecutive_head_timeouts: AtomicU32::new(0),
                         service: established.conn, version, resumed, ech_applied: false,
                         ech_accepted: false, tls_backend: "GnuTLS", _capacity: None,
                     }), version, false, resumed));
@@ -1142,6 +1276,7 @@ impl HttpEgressClient {
                     _h3_endpoint: None,
                     id: NEXT_CONNECTION_ID.fetch_add(1, Ordering::Relaxed),
                     retired: AtomicBool::new(false),
+                    consecutive_head_timeouts: AtomicU32::new(0),
                     service: established.conn,
                     version,
                     resumed,
@@ -1372,6 +1507,27 @@ fn host_from_pool_key(key: &str) -> Option<&str> {
             .map(|(host, _)| host)
             .or(Some(authority))
     }
+}
+
+fn head_timeout_error(checkout: &Checkout, evicted: bool) -> BoxError {
+    let details = TransportFailure {
+        connection_id: checkout.conn.id,
+        http_version: match checkout.conn.version {
+            Version::HTTP_2 => "2.0",
+            Version::HTTP_3 => "3.0",
+            Version::HTTP_10 => "1.0",
+            _ => "1.1",
+        },
+        reused: checkout.reused,
+        connection_evicted: evicted,
+        http2: None,
+    };
+    NetError::from(TransportError::new(
+        Box::new(NetError::ReceiveTimeout),
+        details,
+        "receive_timeout",
+    ))
+    .into()
 }
 
 /// HTTP/2 连接结束后其准入状态随之释放，尝试准入即可判断连接是否仍可用。
@@ -2722,6 +2878,7 @@ mod tests {
             &dummy_target_conn,
             None,
             Some(target_epoch_before),
+            None,
         );
         assert!(!admitted_stale, "驱逐前快照的 epoch 不得将旧连接写回连接池");
 
@@ -2746,6 +2903,7 @@ mod tests {
             &dummy_target_conn,
             None,
             Some(other_epoch_before),
+            None,
         );
         assert!(admitted_other, "驱逐目标站点不应使无关站点的 epoch 失效");
         client.reset_connections().await;
@@ -2766,7 +2924,7 @@ mod tests {
         let slot = client.slot(&key).await.unwrap();
         let (conn, checkout_epoch) = client
             .pool
-            .take_idle(&key)
+            .take_idle(&key, None)
             .expect("预热后应能取出空闲 HTTP/1.1 连接");
         client.reset_connections_for_host("127.0.0.1");
 

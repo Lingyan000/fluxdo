@@ -78,6 +78,8 @@ class RequestCoalescer {
         spec.allowRedirectSetCookie ||
         spec.skipCfChallenge ||
         spec.skipCfBlock ||
+        spec.preferFreshConnection ||
+        spec.avoidConnectionId != null ||
         spec.callTimeout != null) {
       return false;
     }
