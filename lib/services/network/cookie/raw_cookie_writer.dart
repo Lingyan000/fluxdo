@@ -15,6 +15,14 @@ class CookieStoreReadTimeout extends TimeoutException {
     : super('Cookie store read timed out', timeout);
 }
 
+/// 原生 CookieStore 枚举结果：显式区分真实空快照与平台枚举失败（如 PlatformException），
+/// 防止调用方把失败误判为空集合并写入成功节流或就绪缓存。
+typedef CookieStoreReadResult = ({
+  List<CookieFullInfo> cookies,
+  bool failed,
+  Object? error,
+});
+
 /// 通过原生平台通道写入 / 读取 / 删除 WebView cookie store。
 ///
 /// 保留完整的 cookie 语义（host-only / domain / sameSite 等）。
@@ -28,18 +36,30 @@ class CookieStoreReadTimeout extends TimeoutException {
 /// - Windows / Linux: Dart 层 [RawCookieWriterFallback] 包装
 ///   flutter_inappwebview 的 CookieManager (无需 native)
 class RawCookieWriter {
-  RawCookieWriter._() : _forceNativeChannel = false;
+  RawCookieWriter._()
+    : _forceNativeChannel = false,
+      _forceDartFallback = false;
 
   /// 单元测试通过模拟 MethodChannel 验证共享读取，避免依赖宿主平台插件。
   @visibleForTesting
-  RawCookieWriter.forTesting() : _forceNativeChannel = true;
+  RawCookieWriter.forTesting()
+    : _forceNativeChannel = true,
+      _forceDartFallback = false;
+
+  /// 单元测试强制走 Windows/Linux 桌面 Dart fallback 路径（跨平台可测）。
+  @visibleForTesting
+  RawCookieWriter.forFallbackTesting()
+    : _forceNativeChannel = false,
+      _forceDartFallback = true;
 
   final bool _forceNativeChannel;
+  final bool _forceDartFallback;
   static final instance = RawCookieWriter._();
 
   static const _channel = MethodChannel('com.fluxdo/raw_cookie');
   static const _readTimeout = Duration(seconds: 5);
-  final Map<String, Future<List<CookieFullInfo>>> _reads = {};
+  static final Object _throwOnReadFailureKey = Object();
+  final Map<String, Future<CookieStoreReadResult>> _reads = {};
 
   void invalidateReads() => _reads.clear();
   static const _sharedStorageIsolatedCookieNames = {
@@ -51,13 +71,13 @@ class RawCookieWriter {
   /// 当前平台是否有 native method channel 实现。
   bool get _hasNativeChannel =>
       _forceNativeChannel ||
-      io.Platform.isAndroid ||
-      io.Platform.isIOS ||
-      io.Platform.isMacOS;
+      (!_forceDartFallback &&
+          (io.Platform.isAndroid || io.Platform.isIOS || io.Platform.isMacOS));
 
   /// 当前平台是否走 Dart fallback (flutter_inappwebview CookieManager)。
   bool get _hasDartFallback =>
-      !_forceNativeChannel && (io.Platform.isWindows || io.Platform.isLinux);
+      _forceDartFallback ||
+      (!_forceNativeChannel && (io.Platform.isWindows || io.Platform.isLinux));
 
   /// 是否支持当前平台 (native 或 Dart fallback 任一可用即支持)。
   bool get isSupported => _hasNativeChannel || _hasDartFallback;
@@ -307,6 +327,34 @@ class RawCookieWriter {
   ///
   /// 验证项：V12（flutter_inappwebview Android getCookies 实际行为）。
   Future<List<CookieFullInfo>> getAllCookieInfos(String url) async {
+    final result = await _getAllCookieInfosShared(url);
+    if (result.failed && Zone.current[_throwOnReadFailureKey] == true) {
+      throw result.error ?? StateError('Cookie store read failed for $url');
+    }
+    return result.cookies;
+  }
+
+  /// 读取完整 Cookie 列表并保留平台枚举失败状态（不把 PlatformException 伪装成空列表）。
+  /// 采用静态包装调用 [RawCookieWriter.getAllCookieInfos]，既复用实例共享去重，
+  /// 又完全兼容仅 `implements RawCookieWriter` 的测试替身。
+  static Future<CookieStoreReadResult> readAllWithStatus(
+    RawCookieWriter writer,
+    String url,
+  ) async {
+    try {
+      final cookies = await runZoned(
+        () => writer.getAllCookieInfos(url),
+        zoneValues: {_throwOnReadFailureKey: true},
+      );
+      return (cookies: cookies, failed: false, error: null);
+    } on CookieStoreReadTimeout {
+      rethrow;
+    } catch (e) {
+      return (cookies: const <CookieFullInfo>[], failed: true, error: e);
+    }
+  }
+
+  Future<CookieStoreReadResult> _getAllCookieInfosShared(String url) async {
     final uri = Uri.parse(url);
     final key = uri.replace(query: '', fragment: '').toString();
     final existing = _reads[key];
@@ -314,7 +362,7 @@ class RawCookieWriter {
     // Keep this shorter than Sentinel's lock-acquisition timeout. A stalled
     // platform read must not hold a per-name lock or the shared read forever.
     // Writes/deletes deliberately do not use this timeout: they can finish late.
-    final read = _readAllCookieInfos(url).timeout(
+    final read = _readAllCookieInfosResult(url).timeout(
       _readTimeout,
       onTimeout: () {
         CookieLogger.readTimeout(url: url, elapsed: _readTimeout);
@@ -329,17 +377,19 @@ class RawCookieWriter {
     }
   }
 
-  Future<List<CookieFullInfo>> _readAllCookieInfos(String url) async {
+  Future<CookieStoreReadResult> _readAllCookieInfosResult(String url) async {
     if (_hasDartFallback) {
-      return RawCookieWriterFallback.instance.getAllCookieInfos(url);
+      return RawCookieWriterFallback.instance.readAllCookieInfosWithStatus(url);
     }
     try {
       final raw = await _channel.invokeListMethod<Map<dynamic, dynamic>>(
         'getAllCookieInfos',
         {'url': url},
       );
-      if (raw == null) return const [];
-      return raw
+      if (raw == null) {
+        return (cookies: const <CookieFullInfo>[], failed: false, error: null);
+      }
+      final cookies = raw
           .map((m) {
             final map = Map<String, dynamic>.from(m);
             return CookieFullInfo(
@@ -363,12 +413,13 @@ class RawCookieWriter {
                 domain.toLowerCase() == Uri.parse(url).host.toLowerCase();
           })
           .toList(growable: false);
+      return (cookies: cookies, failed: false, error: null);
     } on PlatformException catch (e) {
       debugPrint('[RawCookieWriter] getAllCookieInfos failed: $e');
-      return const [];
-    } on MissingPluginException {
+      return (cookies: const <CookieFullInfo>[], failed: true, error: e);
+    } on MissingPluginException catch (e) {
       debugPrint('[RawCookieWriter] Platform channel not available');
-      return const [];
+      return (cookies: const <CookieFullInfo>[], failed: true, error: e);
     }
   }
 

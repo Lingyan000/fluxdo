@@ -236,9 +236,53 @@ class DiscourseCookService {
   // 的 oneboxer 缓存 → 重 cook 时占位替换成卡片/标题）
   // -------------------------------------------------------------------
 
-  /// 已请求过的 URL（成功已 seed / 失败不重试），进程级
-  final Set<String> _oneboxAttempted = {};
-  final Set<String> _inlineOneboxAttempted = {};
+  /// 已请求过的 URL（成功已 seed / 失败不重试），进程级 LRU 上限
+  @visibleForTesting
+  static const int oneboxAttemptedLimit = 512;
+  @visibleForTesting
+  static const int inlineOneboxAttemptedLimit = 1024;
+  final LinkedHashSet<String> _oneboxAttempted = LinkedHashSet<String>();
+  final LinkedHashSet<String> _inlineOneboxAttempted = LinkedHashSet<String>();
+
+  static bool _recordAttempted(
+    LinkedHashSet<String> set,
+    String url,
+    int limit,
+  ) {
+    if (set.remove(url)) {
+      set.add(url);
+      return false;
+    }
+    set.add(url);
+    while (set.length > limit) {
+      set.remove(set.first);
+    }
+    return true;
+  }
+
+  @visibleForTesting
+  bool debugRecordOneboxAttempted(String url) =>
+      _recordAttempted(_oneboxAttempted, url, oneboxAttemptedLimit);
+
+  @visibleForTesting
+  bool debugRecordInlineOneboxAttempted(String url) => _recordAttempted(
+    _inlineOneboxAttempted,
+    url,
+    inlineOneboxAttemptedLimit,
+  );
+
+  @visibleForTesting
+  int get debugOneboxAttemptedCount => _oneboxAttempted.length;
+
+  @visibleForTesting
+  int get debugInlineOneboxAttemptedCount => _inlineOneboxAttempted.length;
+
+  @visibleForTesting
+  bool debugHasOneboxAttempted(String url) => _oneboxAttempted.contains(url);
+
+  @visibleForTesting
+  bool debugHasInlineOneboxAttempted(String url) =>
+      _inlineOneboxAttempted.contains(url);
 
   /// 编辑器 Onebox 成功 LRU 缓存（仅缓存成功结果，失败不缓存以支持重试）。
   static const int _kOneboxHtmlCacheLimit = 100;
@@ -278,6 +322,8 @@ class DiscourseCookService {
     })?
     inlineOneboxFetcher,
   }) {
+    _oneboxAttempted.clear();
+    _inlineOneboxAttempted.clear();
     _oneboxHtmlCache.clear();
     _inlineOneboxCache.clear();
     _oneboxPreviewFetcherOverride = oneboxPreviewFetcher;
@@ -383,7 +429,9 @@ class DiscourseCookService {
     // 块级：串行
     for (final url in targets.blockUrls) {
       if (!identical(engine, _engine)) return false;
-      if (!_oneboxAttempted.add(url)) continue;
+      if (!_recordAttempted(_oneboxAttempted, url, oneboxAttemptedLimit)) {
+        continue;
+      }
       final html = await service.fetchOneboxPreview(url);
       if (html == null) continue;
       try {
@@ -400,7 +448,13 @@ class DiscourseCookService {
     // 行内：分批
     if (!identical(engine, _engine)) return false;
     final pendingInline = targets.inlineUrls
-        .where(_inlineOneboxAttempted.add)
+        .where(
+          (url) => _recordAttempted(
+            _inlineOneboxAttempted,
+            url,
+            inlineOneboxAttemptedLimit,
+          ),
+        )
         .toList();
     for (var i = 0; i < pendingInline.length; i += 10) {
       if (!identical(engine, _engine)) return false;

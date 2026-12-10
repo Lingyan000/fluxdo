@@ -1,3 +1,4 @@
+import 'package:flutter/foundation.dart';
 import 'package:html/parser.dart' as html_parser;
 import 'package:html/dom.dart' as dom;
 
@@ -6,41 +7,67 @@ import 'package:html/dom.dart' as dom;
 /// 复刻 Discourse 的 to-markdown.js 架构：
 /// Tag 基类 + Element 类的双层递归转换
 class HtmlToMarkdown {
+  static final RegExp _leadingBoldTagRegex = RegExp(r'^<b>');
+  static final RegExp _trailingBoldTagRegex = RegExp(r'<\/b>$');
+  static final RegExp _newlineLeadingSpaceRegex = RegExp(r'\n +');
+  static final RegExp _trailingSpaceNewlineRegex = RegExp(r' +\n');
+  static final RegExp _multiSpaceRegex = RegExp(r' {2,}');
+  static final RegExp _multiNewlineRegex = RegExp(r'\n{3,}');
+  static final RegExp _bodyTagRegex = RegExp(r'<body[^>]*>([\s\S]*?)<\/body>');
+  static final RegExp _unwantedWhitespaceRegex = RegExp(
+    r'\r|\n|&nbsp;|\u00A0',
+  );
+  static final RegExp _textNodeNewlineNbspRegex = RegExp(r'[\r\n\u00A0]');
+  static const String _sentinel = '\uE000';
+  static const int _sentinelCodeUnit = 0xE000;
+
   /// 将 HTML 转换为 Markdown
   static String convert(String html) {
     try {
-      // 1. 代码块占位符
-      final placeholders = <List<String>>[];
-      var processedHtml = _putPlaceholders(html, placeholders);
+      // 1. 直接解析原始 HTML 为真实 DOM 树（不在解析前正则改写原始 HTML，
+      //    彻底避免误改 <img alt='<code>...</code>'> 等属性值及中间串膨胀）。
+      final body = html_parser.parse(html).body;
+      if (body == null) return '';
 
-      // 2. 预处理 HTML
-      processedHtml = _trimUnwanted(processedHtml);
+      // 2. 在已解码的 DOM 树内直接识别真实 <code> 元素：
+      //    仅存在代码节点时才启用 Unicode 哨兵双射转义（\uE000 -> \uE000\uE000），
+      //    并将真实代码节点提取至 placeholders，替换为固定短标记 \uE000P<idx>;。
+      final rootNodes = body.nodes;
+      final hasCodeElements = _hasCodeElement(rootNodes);
+      final placeholders = <String>[];
+      final elements = _transformNodes(
+        rootNodes,
+        escapeSentinel: hasCodeElements,
+        placeholders: placeholders,
+      );
 
-      // 3. 解析为 DOM 并转换
-      final fragment = html_parser.parseFragment(processedHtml);
-      final elements = _transformNodes(fragment.nodes);
-
-      // 4. 解析为 Markdown
+      // 3. 解析为 Markdown
       var markdown = _MdElement.parse(elements).trim();
 
-      // 5. 最终清理
+      // 4. 最终清理
       markdown = markdown
-          .replaceAll(RegExp(r'^<b>'), '')
-          .replaceAll(RegExp(r'<\/b>$'), '')
+          .replaceAll(_leadingBoldTagRegex, '')
+          .replaceAll(_trailingBoldTagRegex, '')
           .trim();
       markdown = markdown
-          .replaceAll(RegExp(r'\n +'), '\n')
-          .replaceAll(RegExp(r' +\n'), '\n')
-          .replaceAll(RegExp(r' {2,}'), ' ')
-          .replaceAll(RegExp(r'\n{3,}'), '\n\n')
+          .replaceAll(_newlineLeadingSpaceRegex, '\n')
+          .replaceAll(_trailingSpaceNewlineRegex, '\n')
+          .replaceAll(_multiSpaceRegex, ' ')
+          .replaceAll(_multiNewlineRegex, '\n\n')
           .replaceAll('\t', '  ');
 
-      // 6. 还原占位符
-      return _replacePlaceholders(markdown, placeholders);
+      // 5. 单趟 O(n) 还原真实代码占位符与转义字面哨兵（严格与转义配对，数学零碰撞）
+      return hasCodeElements
+          ? _replacePlaceholders(markdown, placeholders)
+          : markdown;
     } catch (_) {
       return '';
     }
   }
+
+  /// 仅测试用：直接暴露预处理函数以验证线性复杂度与字节级等价性。
+  @visibleForTesting
+  static String trimUnwantedForTest(String html) => _trimUnwanted(html);
 
   /// 从 URL 提取扩展名（公开复用版）。
   ///
@@ -66,44 +93,153 @@ class HtmlToMarkdown {
     );
   }
 
-  /// 预处理：移除 body 标签、&nbsp; 等
+  static bool _isRegExpWhitespace(int codeUnit) {
+    if (codeUnit == 0x20) return true;
+    if (codeUnit < 0x80) {
+      return codeUnit >= 0x09 && codeUnit <= 0x0D;
+    }
+    return codeUnit == 0xA0 ||
+        codeUnit == 0x1680 ||
+        (codeUnit >= 0x2000 && codeUnit <= 0x200A) ||
+        codeUnit == 0x2028 ||
+        codeUnit == 0x2029 ||
+        codeUnit == 0x202F ||
+        codeUnit == 0x205F ||
+        codeUnit == 0x3000 ||
+        codeUnit == 0xFEFF;
+  }
+
+  /// O(n) 单趟压缩标签间多余空白，与原循环正则替换语义 100% 字节级等价。
+  static String _collapseInterTagWhitespace(String html) {
+    final len = html.length;
+    if (len < 6) return html;
+
+    StringBuffer? buffer;
+    var lastCopied = 0;
+    var i = 0;
+    var cachedGt = -1;
+
+    while (i < len) {
+      if (html.codeUnitAt(i) != 0x3C /* '<' */) {
+        final nextLt = html.indexOf('<', i + 1);
+        if (nextLt < 0) break;
+        i = nextLt;
+        cachedGt = -1;
+      }
+
+      if (i + 1 >= len) break;
+      final afterLt = html.codeUnitAt(i + 1);
+      if (afterLt == 0x3E /* '>' */ || _isRegExpWhitespace(afterLt)) {
+        i++;
+        cachedGt = -1;
+        continue;
+      }
+
+      final gt = cachedGt > i ? cachedGt : html.indexOf('>', i + 2);
+      if (gt < 0) break;
+      cachedGt = -1;
+
+      final wsStart = gt + 1;
+      var wsEnd = wsStart;
+      while (wsEnd < len && _isRegExpWhitespace(html.codeUnitAt(wsEnd))) {
+        wsEnd++;
+      }
+
+      if (wsEnd - wsStart >= 2 &&
+          wsEnd < len &&
+          html.codeUnitAt(wsEnd) == 0x3C /* '<' */) {
+        if (wsEnd + 1 >= len) break;
+        final rightAfterLt = html.codeUnitAt(wsEnd + 1);
+        if (rightAfterLt == 0x3E /* '>' */ ||
+            _isRegExpWhitespace(rightAfterLt)) {
+          i = wsEnd + 1;
+          continue;
+        }
+        final rightGt = html.indexOf('>', wsEnd + 2);
+        if (rightGt < 0) break;
+
+        buffer ??= StringBuffer();
+        buffer
+          ..write(html.substring(lastCopied, wsStart))
+          ..write(' ');
+        lastCopied = wsEnd;
+        i = wsEnd;
+        cachedGt = rightGt;
+        continue;
+      }
+
+      i = wsEnd;
+    }
+
+    if (buffer == null) return html;
+    buffer.write(html.substring(lastCopied));
+    return buffer.toString();
+  }
+
+  /// 预处理：移除 body 标签、&nbsp; 等，并以 O(n) 单趟扫描压缩标签间多余空白
   static String _trimUnwanted(String html) {
-    final body = RegExp(r'<body[^>]*>([\s\S]*?)<\/body>').firstMatch(html);
+    final body = _bodyTagRegex.firstMatch(html);
     html = body != null ? body.group(1)! : html;
-    html = html.replaceAll(RegExp(r'\r|\n|&nbsp;'), ' ');
-    html = html.replaceAll('\u00A0', ' ');
-
-    // 压缩标签间多余空白
-    RegExpMatch? match;
-    while ((match = RegExp(r'<[^\s>]+[^>]*>\s{2,}<[^\s>]+[^>]*>').firstMatch(html)) != null) {
-      final original = match!.group(0)!;
-      html = html.replaceFirst(original, original.replaceAll(RegExp(r'>\s{2,}<'), '> <'));
-    }
-
-    return html;
+    html = html.replaceAll(_unwantedWhitespaceRegex, ' ');
+    return _collapseInterTagWhitespace(html);
   }
 
-  /// 代码块占位符：转换前将 <code> 内容替换为占位符
-  static String _putPlaceholders(String html, List<List<String>> placeholders) {
-    final codeRegex = RegExp(r'<code[^>]*>([\s\S]*?)<\/code>', caseSensitive: false);
-
-    return html.replaceAllMapped(codeRegex, (match) {
-      final placeholder = 'DISCOURSE_PLACEHOLDER_${placeholders.length + 1}';
-      // 解码 HTML 实体
-      var code = match.group(1)!;
-      code = _decodeHtmlEntities(code);
-      code = code.replaceAll(RegExp(r'^\n'), '').replaceAll(RegExp(r'\n$'), '');
-      placeholders.add([placeholder, code]);
-      return '<code>$placeholder</code>';
-    });
+  static bool _hasCodeElement(List<dom.Node> nodes) {
+    for (final node in nodes) {
+      if (node is dom.Element) {
+        if (node.localName?.toLowerCase() == 'code') return true;
+        if (node.nodes.isNotEmpty && _hasCodeElement(node.nodes)) return true;
+      }
+    }
+    return false;
   }
 
-  /// 还原占位符
-  static String _replacePlaceholders(String markdown, List<List<String>> placeholders) {
-    for (final p in placeholders) {
-      markdown = markdown.replaceFirst(p[0], p[1]);
+  static String _escapeSentinel(String text) {
+    if (!text.contains(_sentinel)) return text;
+    return text.replaceAll(_sentinel, '$_sentinel$_sentinel');
+  }
+
+  /// O(n) 单趟还原：
+  /// - `\uE000\uE000` 还原为正文原始字面 `\uE000`；
+  /// - `\uE000P<idx>;` 还原为对应真实代码块并跳过已还原内容，绝不与正文实体解码或跨标签拼接碰撞。
+  static String _replacePlaceholders(
+    String markdown,
+    List<String> placeholders,
+  ) {
+    if (!markdown.contains(_sentinel)) return markdown;
+    final buffer = StringBuffer();
+    final len = markdown.length;
+    var cursor = 0;
+    while (true) {
+      final pos = markdown.indexOf(_sentinel, cursor);
+      if (pos < 0) {
+        buffer.write(markdown.substring(cursor));
+        break;
+      }
+      buffer.write(markdown.substring(cursor, pos));
+      if (pos + 1 < len) {
+        final next = markdown.codeUnitAt(pos + 1);
+        if (next == _sentinelCodeUnit) {
+          buffer.write(_sentinel);
+          cursor = pos + 2;
+          continue;
+        }
+        if (next == 0x50 /* 'P' */) {
+          final semi = markdown.indexOf(';', pos + 2);
+          if (semi > pos + 2) {
+            final idx = int.tryParse(markdown.substring(pos + 2, semi));
+            if (idx != null && idx >= 0 && idx < placeholders.length) {
+              buffer.write(placeholders[idx]);
+              cursor = semi + 1;
+              continue;
+            }
+          }
+        }
+      }
+      buffer.write(_sentinel);
+      cursor = pos + 1;
     }
-    return markdown;
+    return buffer.toString();
   }
 
   /// HTML 实体解码
@@ -120,41 +256,110 @@ class HtmlToMarkdown {
   }
 
   /// 将 DOM 节点列表转换为内部 _NodeData 列表
-  static List<_NodeData> _transformNodes(List<dom.Node> nodes) {
+  static List<_NodeData> _transformNodes(
+    List<dom.Node> nodes, {
+    required bool escapeSentinel,
+    required List<String> placeholders,
+  }) {
     final result = <_NodeData>[];
     for (final node in nodes) {
       if (node.nodeType == dom.Node.COMMENT_NODE) continue;
-      result.add(_transformNode(node));
+      result.add(
+        _transformNode(
+          node,
+          escapeSentinel: escapeSentinel,
+          placeholders: placeholders,
+        ),
+      );
     }
     return result;
   }
 
-  /// 将单个 DOM 节点转换为 _NodeData
-  static _NodeData _transformNode(dom.Node node) {
+  /// 将单个 DOM 节点转换为 _NodeData：
+  /// - 真实 `<code>` 元素直接按 DOM 解码文本提取至 [placeholders] 并替换为固定短哨兵 `\uE000P<idx>;`，
+  ///   保留内部缩进、连续空格与换行；
+  /// - 非 `<code>` 文本节点归一化 `\r`/`\n`/`\u00A0` 为空格，仅在存在代码元素时转义字面 `\uE000`。
+  static _NodeData _transformNode(
+    dom.Node node, {
+    required bool escapeSentinel,
+    required List<String> placeholders,
+  }) {
     if (node.nodeType == dom.Node.TEXT_NODE) {
+      final rawText = node.text;
+      if (rawText == null) {
+        return _NodeData(
+          name: '#text',
+          data: null,
+          children: [],
+          attributes: {},
+        );
+      }
+      var normalized = rawText.replaceAll(_textNodeNewlineNbspRegex, ' ');
+      if (escapeSentinel) {
+        normalized = _escapeSentinel(normalized);
+      }
       return _NodeData(
         name: '#text',
-        data: node.text,
+        data: normalized,
         children: [],
         attributes: {},
       );
     }
 
     final element = node as dom.Element;
+    final tagName = element.localName!.toLowerCase();
+    if (tagName == 'code') {
+      var code = element.text;
+      if (code.isEmpty) {
+        return _NodeData(
+          name: 'code',
+          data: null,
+          children: [],
+          attributes: {},
+        );
+      }
+      code = code.replaceAll('\u00A0', ' ');
+      if (code.startsWith('\n')) code = code.substring(1);
+      if (code.endsWith('\n')) code = code.substring(0, code.length - 1);
+      final idx = placeholders.length;
+      placeholders.add(code);
+      return _NodeData(
+        name: 'code',
+        data: null,
+        children: [
+          _NodeData(
+            name: '#text',
+            data: '${_sentinel}P$idx;',
+            children: [],
+            attributes: {},
+          ),
+        ],
+        attributes: {},
+      );
+    }
+
     final children = <_NodeData>[];
     for (final child in element.nodes) {
       if (child.nodeType != dom.Node.COMMENT_NODE) {
-        children.add(_transformNode(child));
+        children.add(
+          _transformNode(
+            child,
+            escapeSentinel: escapeSentinel,
+            placeholders: placeholders,
+          ),
+        );
       }
     }
 
     final attributes = <String, String>{};
     element.attributes.forEach((key, value) {
-      attributes[key.toString()] = value;
+      attributes[key.toString()] = escapeSentinel
+          ? _escapeSentinel(value)
+          : value;
     });
 
     return _NodeData(
-      name: element.localName!.toLowerCase(),
+      name: tagName,
       data: null,
       children: children,
       attributes: attributes,
@@ -260,6 +465,9 @@ class _HeadingTag extends _BlockTag {
 
 /// Emphasis Tag (b, strong, em, i, s, strike)
 class _EmphasisTag extends _Tag {
+  static final RegExp _leadingWhitespaceRegex = RegExp(r'^\s');
+  static final RegExp _trailingWhitespaceRegex = RegExp(r'\s$');
+
   final String tagName;
   final String decorator;
 
@@ -273,12 +481,12 @@ class _EmphasisTag extends _Tag {
       suffix = '</$tagName>';
     }
 
-    final leadingSpace = RegExp(r'^\s').firstMatch(text);
+    final leadingSpace = _leadingWhitespaceRegex.firstMatch(text);
     if (leadingSpace != null) {
       prefix = '${leadingSpace.group(0)}$prefix';
     }
 
-    final trailingSpace = RegExp(r'\s$').firstMatch(text);
+    final trailingSpace = _trailingWhitespaceRegex.firstMatch(text);
     if (trailingSpace != null) {
       suffix = '$suffix${trailingSpace.group(0)}';
     }
@@ -307,6 +515,8 @@ class _CodeTag extends _Tag {
 
 /// Link Tag (a)
 class _LinkTag extends _Tag {
+  static final RegExp _multiNewlinesRegex = RegExp(r'\n{2,}');
+
   _LinkTag() : super('', '', true);
 
   @override
@@ -372,7 +582,7 @@ class _LinkTag extends _Tag {
     // 普通链接
     final href = attr['href'];
     if (href != null && text != href) {
-      text = text.replaceAll(RegExp(r'\n{2,}'), '\n');
+      text = text.replaceAll(_multiNewlinesRegex, '\n');
       var linkModifier = '';
       if (cssClass.contains('attachment')) {
         linkModifier = '|attachment';
@@ -386,6 +596,10 @@ class _LinkTag extends _Tag {
 
 /// Image Tag (img)
 class _ImageTag extends _Tag {
+  static final RegExp _base64ImageRegex = RegExp(
+    r'^data:image\/([a-zA-Z]*);base64,',
+  );
+
   _ImageTag() : super('', '', true);
 
   @override
@@ -422,7 +636,7 @@ class _ImageTag extends _Tag {
     }
 
     if (src != null) {
-      if (RegExp(r'^data:image\/([a-zA-Z]*);base64,').hasMatch(src)) {
+      if (_base64ImageRegex.hasMatch(src)) {
         return '[image]';
       }
 
@@ -448,13 +662,15 @@ class _ImageTag extends _Tag {
 
 /// Blockquote Tag
 class _BlockquoteTag extends _Tag {
+  static final RegExp _multiNewlineQuoteRegex = RegExp(r'\n{2,}>');
+
   _BlockquoteTag() : super('\n> ', '\n');
 
   @override
   String decorate(String text) {
     text = text
         .trim()
-        .replaceAll(RegExp(r'\n{2,}>'), '\n>')
+        .replaceAll(_multiNewlineQuoteRegex, '\n>')
         .replaceAll('\n', '\n> ');
     return super.decorate(text);
   }
@@ -462,12 +678,15 @@ class _BlockquoteTag extends _Tag {
 
 /// Aside Tag (aside.quote)
 class _AsideTag extends _BlockTag {
+  static final RegExp _quoteClassRegex = RegExp(r'\bquote\b');
+  static final RegExp _quotePrefixLineRegex = RegExp(r'^> ', multiLine: true);
+
   _AsideTag() : super('', '');
 
   @override
   String toMarkdown() {
     final cssClass = element!.attributes['class'] ?? '';
-    if (!RegExp(r'\bquote\b').hasMatch(cssClass)) {
+    if (!_quoteClassRegex.hasMatch(cssClass)) {
       return super.toMarkdown();
     }
 
@@ -477,7 +696,7 @@ class _AsideTag extends _BlockTag {
     }
 
     var text = blockquote.innerMarkdown();
-    text = text.trim().replaceAll(RegExp(r'^> ', multiLine: true), '').trim();
+    text = text.trim().replaceAll(_quotePrefixLineRegex, '').trim();
     if (text.isEmpty) return '';
 
     final username = element!.attributes['data-username'];
@@ -521,23 +740,38 @@ class _LiTag extends _SliceTag {
 
 /// OL Tag
 class _OlTag extends _ListTag {
+  static final RegExp _bulletRegex = RegExp(r'\n\t*\*');
+
   _OlTag() : super('ol');
 
   @override
   String decorate(String text) {
     text = '\n$text';
-    final bulletMatch = RegExp(r'\n\t*\*').firstMatch(text);
+    final bulletMatch = _bulletRegex.firstMatch(text);
     if (bulletMatch == null) return super.decorate(text.substring(1));
 
     final bullet = bulletMatch.group(0)!;
+    final bulletPrefix = bullet.substring(0, bullet.length - 1);
     var i = int.tryParse(element!.attributes['start'] ?? '1') ?? 1;
 
-    while (text.contains(bullet)) {
-      text = text.replaceFirst(bullet, bullet.replaceFirst('*', '$i.'));
+    final buffer = StringBuffer();
+    var cursor = 0;
+    while (true) {
+      final index = text.indexOf(bullet, cursor);
+      if (index < 0) {
+        buffer.write(text.substring(cursor));
+        break;
+      }
+      buffer
+        ..write(text.substring(cursor, index))
+        ..write(bulletPrefix)
+        ..write(i)
+        ..write('.');
       i++;
+      cursor = index + bullet.length;
     }
 
-    return super.decorate(text.substring(1));
+    return super.decorate(buffer.toString().substring(1));
   }
 }
 
@@ -617,17 +851,20 @@ class _TrTag extends _SliceTag {
 
 /// Table Tag
 class _TableTag extends _BlockTag {
+  static final RegExp _unescapedPipeRegex = RegExp(r'(?<!\\)\|');
+  static final RegExp _tableBlankLineRegex = RegExp(r'\|\n{2,}\|');
+
   bool isValid = true;
 
   _TableTag() : super('', '');
 
   int _countPipes(String text) {
-    return RegExp(r'(?<!\\)\|').allMatches(text).length;
+    return _unescapedPipeRegex.allMatches(text).length;
   }
 
   @override
   String decorate(String text) {
-    text = super.decorate(text).replaceAll(RegExp(r'\|\n{2,}\|'), '|\n|');
+    text = super.decorate(text).replaceAll(_tableBlankLineRegex, '|\n|');
     final rows = text.trim().split('\n');
     if (rows.isEmpty) return text;
 
@@ -650,6 +887,9 @@ class _TableTag extends _BlockTag {
 
 /// Span Tag
 class _SpanTag extends _Tag {
+  static final RegExp _mathjaxMathClassRegex = RegExp(r'\bmathjax-math\b');
+  static final RegExp _mathClassRegex = RegExp(r'\bmath\b');
+
   _SpanTag() : super();
 
   @override
@@ -660,9 +900,9 @@ class _SpanTag extends _Tag {
     if (cssClass == 'badge badge-notification clicks') return '';
     if (cssClass.contains('click-count')) return '';
 
-    if (RegExp(r'\bmathjax-math\b').hasMatch(cssClass)) return '';
+    if (_mathjaxMathClassRegex.hasMatch(cssClass)) return '';
 
-    if (RegExp(r'\bmath\b').hasMatch(cssClass) &&
+    if (_mathClassRegex.hasMatch(cssClass) &&
         attr.containsKey('data-applied-mathjax')) {
       return '\$$text\$';
     }
@@ -680,9 +920,9 @@ class _DivTag extends _BlockTag {
     final attr = element!.attributes;
     final cssClass = attr['class'] ?? '';
 
-    if (RegExp(r'\bmathjax-math\b').hasMatch(cssClass)) return '';
+    if (_SpanTag._mathjaxMathClassRegex.hasMatch(cssClass)) return '';
 
-    if (RegExp(r'\bmath\b').hasMatch(cssClass) &&
+    if (_SpanTag._mathClassRegex.hasMatch(cssClass) &&
         attr.containsKey('data-applied-mathjax')) {
       return '\n\$\$\n$text\n\$\$\n';
     }
@@ -913,6 +1153,8 @@ class _MdElement {
     return tag().toMarkdown();
   }
 
+  static final RegExp _inlineWhitespaceRegex = RegExp(r'[\s\t]+');
+
   /// 文本节点处理
   String _text() {
     var text = data ?? '';
@@ -920,7 +1162,7 @@ class _MdElement {
     if (_leftTrimmable()) text = text.trimLeft();
     if (_rightTrimmable()) text = text.trimRight();
 
-    text = text.replaceAll(RegExp(r'[\s\t]+'), ' ');
+    text = text.replaceAll(_inlineWhitespaceRegex, ' ');
     return text;
   }
 
@@ -942,10 +1184,12 @@ class _MdElement {
 // 工具函数
 // ================================================================
 
+final RegExp _urlExtensionRegex = RegExp(r'\.([a-zA-Z0-9]+)(?:\?|$)');
+
 /// 从 URL 中提取文件扩展名
 String? _extensionFromUrl(String? url) {
   if (url == null || url.isEmpty) return null;
-  final match = RegExp(r'\.([a-zA-Z0-9]+)(?:\?|$)').firstMatch(url);
+  final match = _urlExtensionRegex.firstMatch(url);
   return match?.group(1)?.toLowerCase();
 }
 

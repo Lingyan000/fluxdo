@@ -224,6 +224,8 @@ class _WebViewLoginPageState extends ConsumerState<WebViewLoginPage> {
   Future<void>? _initialCookieFlushFuture;
   Completer<void>? _fingerprintCompleter;
   bool _fingerprintDone = false;
+  bool _webViewReady = WebViewSettings.isWebViewReady;
+  bool _webViewInitFailed = false;
 
   /// 对话框期间用静态截图盖住 WebView，避免 BackdropFilter 对
   /// hybrid composition 实时回读造成的卡顿。
@@ -232,11 +234,44 @@ class _WebViewLoginPageState extends ConsumerState<WebViewLoginPage> {
   @override
   void initState() {
     super.initState();
-    // v0.4.0: WV cookie 重灌 (取代 RawSetCookieQueue.flush + 启动自检)
+    if (_webViewReady) {
+      // v0.4.0: WV cookie 重灌 (取代 RawSetCookieQueue.flush + 启动自检)
+      _initialCookieFlushFuture = WebViewCookiePriming.instance.prime(
+        AppConstants.baseUrl,
+      );
+    } else {
+      unawaited(_prepareWebViewAndCookies());
+    }
+    _loadSavedUsername();
+  }
+
+  Future<void> _prepareWebViewAndCookies() async {
+    final ready = await WebViewSettings.ensureWebViewReady();
+    if (!mounted) return;
+    if (!ready) {
+      setState(() {
+        _webViewReady = false;
+        _webViewInitFailed = true;
+        _isLoading = false;
+      });
+      return;
+    }
     _initialCookieFlushFuture = WebViewCookiePriming.instance.prime(
       AppConstants.baseUrl,
     );
-    _loadSavedUsername();
+    setState(() {
+      _webViewReady = true;
+      _webViewInitFailed = false;
+      _isLoading = true;
+    });
+  }
+
+  void _retryWebViewInit() {
+    setState(() {
+      _webViewInitFailed = false;
+      _isLoading = true;
+    });
+    unawaited(_prepareWebViewAndCookies());
   }
 
   Future<void> _loadSavedUsername() async {
@@ -334,10 +369,27 @@ class _WebViewLoginPageState extends ConsumerState<WebViewLoginPage> {
           Expanded(
             child: Stack(
               children: [
-                Offstage(
-                  offstage: _webViewSnapshot != null,
-                  child: WebViewSettings.wrapWithScrollFix(
-                    InAppWebView(
+                if (_webViewInitFailed)
+                  Center(
+                    child: Column(
+                      mainAxisSize: MainAxisSize.min,
+                      children: [
+                        Text(context.l10n.common_loadFailed),
+                        const SizedBox(height: 12),
+                        FilledButton(
+                          onPressed: _retryWebViewInit,
+                          child: Text(context.l10n.common_retry),
+                        ),
+                      ],
+                    ),
+                  )
+                else if (!_webViewReady)
+                  const Center(child: CircularProgressIndicator())
+                else
+                  Offstage(
+                    offstage: _webViewSnapshot != null,
+                    child: WebViewSettings.wrapWithScrollFix(
+                      InAppWebView(
                       webViewEnvironment: windowsWebViewEnvironment,
                       initialSettings: WebViewSettings.visible,
                       initialUserScripts: UnmodifiableListView([

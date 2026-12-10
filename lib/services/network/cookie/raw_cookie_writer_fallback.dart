@@ -39,11 +39,21 @@ class RawCookieWriterFallback {
   RawCookieWriterFallback._();
   static final RawCookieWriterFallback instance = RawCookieWriterFallback._();
 
+  CookieManager? _cookieManagerOverrideForTesting;
+
+  /// 仅测试用：替换底层 CookieManager 以覆盖桌面 fallback 路径及异常处理。
+  @visibleForTesting
+  void setCookieManagerForTesting(CookieManager? manager) {
+    _cookieManagerOverrideForTesting = manager;
+  }
+
   /// 取当前平台对应的 CookieManager。
   /// Windows 必须先 [WindowsWebViewEnvironmentService.instance.initialize()],
   /// 否则环境未就绪 getter 会回退到默认实例,可能写到不同的 cookie store。
   /// `main.dart` 启动时 `Future.wait` 已保证先 init env, 这里安全。
   CookieManager get _cookieManager {
+    final override = _cookieManagerOverrideForTesting;
+    if (override != null) return override;
     if (io.Platform.isWindows) {
       return WindowsWebViewEnvironmentService.instance.cookieManager;
     }
@@ -177,17 +187,29 @@ class RawCookieWriterFallback {
     }
   }
 
-  /// 读取指定 url 下所有 cookie 的完整信息。
-  Future<List<CookieFullInfo>> getAllCookieInfos(String url) async {
+  /// 读取指定 url 下所有 cookie 的完整信息并保留异常失败状态，
+  /// 供 `RawCookieWriter.readAllWithStatus` 区分真实空集合与桌面枚举失败。
+  Future<({List<CookieFullInfo> cookies, bool failed, Object? error})>
+  readAllCookieInfosWithStatus(String url) async {
     try {
       final cookies = await _cookieManager.getCookies(url: WebUri(url));
-      return cookies
-          .map(CookieFullInfo.fromWebViewCookie)
-          .toList(growable: false);
+      return (
+        cookies: cookies
+            .map(CookieFullInfo.fromWebViewCookie)
+            .toList(growable: false),
+        failed: false,
+        error: null,
+      );
     } catch (e) {
       debugPrint('[RawCookieWriterFallback] getAllCookieInfos failed: $e');
-      return const [];
+      return (cookies: const <CookieFullInfo>[], failed: true, error: e);
     }
+  }
+
+  /// 读取指定 url 下所有 cookie 的完整信息（兼容旧契约：异常返回空列表）。
+  Future<List<CookieFullInfo>> getAllCookieInfos(String url) async {
+    final result = await readAllCookieInfosWithStatus(url);
+    return result.cookies;
   }
 
   /// 统计指定 url 下 cookie name 的变体数。

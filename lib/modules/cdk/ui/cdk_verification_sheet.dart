@@ -1,7 +1,6 @@
 import 'dart:async';
 import 'dart:collection' show UnmodifiableListView;
 import 'dart:convert';
-import 'dart:io';
 
 import 'package:app_icons/app_icons.dart';
 import 'package:common_ui/common_ui.dart';
@@ -381,6 +380,12 @@ class _CdkChallengeState extends State<_CdkChallenge> {
       CdkClient.projectPath(widget.projectId);
       await widget.client.check();
       if (!mounted) return;
+      final ready = await WebViewSettings.ensureWebViewReady();
+      if (!mounted) return;
+      if (!ready) {
+        _send(const CdkVerificationEvent('error', 'unavailable'));
+        return;
+      }
       await WebViewCookiePriming.instance.prime(CdkClient.origin);
       await widget.client.check();
       if (mounted) setState(() => _primed = true);
@@ -437,7 +442,7 @@ class _CdkChallengeState extends State<_CdkChallenge> {
       };
     return WebViewSettings.wrapWithScrollFix(
       InAppWebView(
-        webViewEnvironment: Platform.isWindows
+        webViewEnvironment: WindowsWebViewEnvironmentService.instance.isSupported
             ? WindowsWebViewEnvironmentService.instance.environment
             : null,
         initialUrlRequest: URLRequest(url: WebUri(url)),

@@ -28,6 +28,9 @@ class MetaverseTaskActions {
 
   Future<Object?> call(String method, Map<String, Object?> params) async {
     checkActive();
+    // 首次启用插件时宿主后台同步控制表可能尚在握手/落盘中，先等待当前代际同步就绪。
+    await store.waitForSyncReady();
+    checkActive();
     final plugin = manifest.id;
     switch (method) {
       case 'tasks.schedule':

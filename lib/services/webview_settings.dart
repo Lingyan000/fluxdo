@@ -14,6 +14,7 @@ import 'eruda_settings_service.dart';
 import 'log/log_writer.dart';
 import 'network/doh/network_settings_service.dart';
 import 'network/core/net_core_bindings.dart';
+import 'windows_webview_environment_service.dart';
 
 /// WebView 配置工具类
 /// 区分 Headless（后台同步）和 Visible（用户可见页面）两种场景
@@ -194,16 +195,83 @@ class WebViewSettings {
   /// 抬基线 / 升 polyfill 全部去那边改。
   static const _polyfillAssetPath = 'assets/polyfill/compat-polyfill.js';
   static UnmodifiableListView<UserScript>? _compatPolyfillScripts;
-  static bool _polyfillLoadAttempted = false;
+  static Future<void>? _polyfillLoadFuture;
 
-  /// 启动期调用一次（main.dart 并行初始化阶段），把 asset 内容读入内存。
-  /// 加载失败不抛错，只打日志 —— polyfill 缺失最坏只影响老平台兼容性，
-  /// 不应让整个 app 启动失败。
-  static Future<void> preloadPolyfill() async {
-    if (_polyfillLoadAttempted) return;
-    _polyfillLoadAttempted = true;
+  @visibleForTesting
+  static Future<String> Function(String assetPath)? debugPolyfillAssetLoader;
+
+  @visibleForTesting
+  static void resetPolyfillForTesting() {
+    _compatPolyfillScripts = null;
+    _polyfillLoadFuture = null;
+    debugPolyfillAssetLoader = null;
+  }
+
+  /// compat polyfill 脚本是否已加载成功。
+  static bool get isPolyfillReady => _compatPolyfillScripts != null;
+
+  /// compat polyfill 脚本与 Windows WebView2 Environment 是否均已就绪。
+  /// 已就绪时页面可同步直出 InAppWebView，零额外构建帧。
+  static bool get isWebViewReady {
+    if (_compatPolyfillScripts == null) return false;
+    final winEnv = WindowsWebViewEnvironmentService.instance;
+    if (winEnv.isSupported && winEnv.environment == null) return false;
+    return true;
+  }
+
+  /// 幂等并发等待 compat polyfill 与 Windows WebView2 Environment 就绪。
+  ///
+  /// 仅当 polyfill 加载完成且（非 Windows 或 Windows WebView2 Environment 非空）时
+  /// 返回 `true`；若 polyfill 加载失败或 Windows Environment 创建失败（`_environment == null`），
+  /// 返回 `false`，由调用方展示可点击重试态，绝不在默认 profile 上创建 WebView。
+  static Future<bool> ensureWebViewReady() async {
+    final winEnv = WindowsWebViewEnvironmentService.instance;
+    if (winEnv.isSupported) {
+      await Future.wait([preloadPolyfill(), winEnv.initialize()]);
+      return _compatPolyfillScripts != null && winEnv.environment != null;
+    }
+    await preloadPolyfill();
+    return _compatPolyfillScripts != null;
+  }
+
+  /// 幂等单飞加载 compat polyfill asset 到内存。
+  ///
+  /// 多个并发调用共享同一个加载 Future，确保等待方返回时
+  /// [compatPolyfillScripts] 已完整就绪；加载失败不抛错、不缓存空列表，
+  /// 并清空单飞槽允许后续重试。
+  static Future<void> preloadPolyfill() {
+    if (_compatPolyfillScripts != null) return Future<void>.value();
+    final existing = _polyfillLoadFuture;
+    if (existing != null) return existing;
+    var cleared = false;
+    Future<void>? self;
+    Future<void> run() async {
+      try {
+        await _loadPolyfill();
+      } finally {
+        if (_compatPolyfillScripts == null) {
+          cleared = true;
+          if (identical(_polyfillLoadFuture, self)) {
+            _polyfillLoadFuture = null;
+          }
+        }
+      }
+    }
+
+    final future = run();
+    self = future;
+    if (!cleared) {
+      _polyfillLoadFuture = future;
+    }
+    return future;
+  }
+
+  static Future<void> _loadPolyfill() async {
     try {
-      final source = await rootBundle.loadString(_polyfillAssetPath);
+      final loader = debugPolyfillAssetLoader;
+      final source = loader != null
+          ? await loader(_polyfillAssetPath)
+          : await rootBundle.loadString(_polyfillAssetPath);
       _compatPolyfillScripts = UnmodifiableListView([
         UserScript(
           source: source,
@@ -224,7 +292,6 @@ class WebViewSettings {
         '[WebViewSettings] 加载 compat polyfill asset 失败: $e。'
         '请确认已运行 `cd tools/polyfill-bundle && pnpm build`。',
       );
-      _compatPolyfillScripts = UnmodifiableListView<UserScript>([]);
       LogWriter.instance.write({
         'timestamp': DateTime.now().toIso8601String(),
         'level': 'error',
@@ -247,17 +314,17 @@ class WebViewSettings {
   );
 
   /// 兼容性脚本列表，传给 `InAppWebView.initialUserScripts`。
-  /// 必须先在启动期调 [preloadPolyfill]；未加载时返回空列表 + 一次性告警。
+  /// 必须先在启动期或首次创建 WebView 前 await [preloadPolyfill]；未加载时返回空列表 + 告警。
   ///
   /// Eruda 开关关闭时 (默认), 在 polyfill 前追加禁用脚本; 打开时原样返回让
   /// bundle 内的 eruda 正常初始化。
   static UnmodifiableListView<UserScript> get compatPolyfillScripts {
     final cached = _compatPolyfillScripts;
     if (cached == null) {
-      if (!_polyfillLoadAttempted) {
+      if (_polyfillLoadFuture == null) {
         debugPrint(
           '[WebViewSettings] compatPolyfillScripts 在 preloadPolyfill() 完成前被读取，'
-          '老 WebView 兼容性会缺失。请检查 main.dart 初始化序列。',
+          '老 WebView 兼容性会缺失。请检查初始化序列。',
         );
       }
       return UnmodifiableListView<UserScript>([]);

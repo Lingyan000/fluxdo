@@ -81,6 +81,10 @@ class WebViewHttpAdapter implements HttpClientAdapter {
   };
   @visibleForTesting
   static const String defaultApiFetchCacheMode = 'no-store';
+
+  /// 轻量响应帧前缀（非 JSON 起始字节）：`\x1e<metaUtf16Len>:<metaJson><rawBody>`，
+  /// 避免在 JS 侧对大文本/JSON 响应体做二次 `JSON.stringify` 转义及在 Dart 主线程二次 `jsonDecode`。
+  static const String _framedResultPrefix = '\x1e';
   final _responseTransport = WebViewResponseTransport(
     isAndroid: Platform.isAndroid,
     supportsArrayBuffer: () => WebViewFeature.isFeatureSupported(
@@ -143,6 +147,10 @@ class WebViewHttpAdapter implements HttpClientAdapter {
     Duration? browserWaitElapsed;
     Duration? cookieBackSyncElapsed;
     String? bodyRequestId;
+    var hasBrowserTask = false;
+    var hasStreamedBody = false;
+    var streamBodyPortConfirmed = false;
+    var hasUploadDiagnostics = false;
 
     final url = options.uri.toString();
     final method = options.method.toUpperCase();
@@ -175,17 +183,18 @@ class WebViewHttpAdapter implements HttpClientAdapter {
 
       if (prepareAppCookies) {
         // v0.4.0: 取代 RawSetCookieQueue.flush + _repair + _syncCookiesFromJar
-        // 1. Priming: 确保 WV 中 jar 的 critical cookies 已就绪
-        // 2. sweepAll: 清理 critical cookies 的多变体 (兜底)
+        // 1. Priming: 已就绪时走 isPrimed 短路；未就绪/失效时核对并复用最新快照
+        // 2. sweepAll: 复用本次快照（或节流窗口内短路），避免每请求重复全量扫描
         // 3. mark as path B: 让 onResponse 走路径 B 处理 (跳过 jar 写入,
         //    sweep 反向同步)
         final cookiePrepWatch = Stopwatch()..start();
+        CookiePrimingResult? primingResult;
         try {
           if (isHtmlSyncRequest) {
             releaseAuthBackSyncWindow = await WebViewCookiePriming.instance
                 .primeAndEnterAuthBackSyncWindow(url, cancelFuture: cancelled);
           } else {
-            await WebViewCookiePriming.instance.prime(
+            primingResult = await WebViewCookiePriming.instance.primeForRequest(
               url,
               cancelFuture: cancelled,
             );
@@ -198,7 +207,11 @@ class WebViewHttpAdapter implements HttpClientAdapter {
           );
         }
         if (syncAppCookies) {
-          final sweepFuture = SessionCookieSentinel.instance.sweepAll(url);
+          final sweepFuture = SessionCookieSentinel.instance.sweepAll(
+            url,
+            force: primingResult == null || !primingResult.shortCircuited,
+            prefetchedSnapshot: primingResult?.snapshot,
+          );
           unawaited(sweepFuture.then<void>((_) {}, onError: (Object _) {}));
           await _awaitWithCancel(
             sweepFuture,
@@ -279,12 +292,17 @@ class WebViewHttpAdapter implements HttpClientAdapter {
             requestId: requestId,
             requestUri: requestUri,
             guard: bodyGuard,
+            onStreamBridgeRegistered: () => hasStreamedBody = true,
+            onStreamBridgeConfirmed: () => streamBodyPortConfirmed = true,
           ),
         );
       } finally {
         bodyGuard.dispose();
       }
       final bodyScript = bodyPlan.script;
+      if (bodyPlan.usesStreamBridge) {
+        hasStreamedBody = true;
+      }
       _throwIfSessionExpired(options);
       if (cancelSignal.isCancelled) {
         throw DioException(
@@ -294,6 +312,7 @@ class WebViewHttpAdapter implements HttpClientAdapter {
       }
 
       if (wantsBinaryStream) {
+        hasBrowserTask = true;
         final response = await _fetchBinaryStreamResponse(
           options,
           requestId: requestId,
@@ -302,6 +321,7 @@ class WebViewHttpAdapter implements HttpClientAdapter {
           headersMap: headersMap,
           bodyScript: bodyScript,
           fetchCacheMode: fetchCacheMode,
+          prepareAppCookies: prepareAppCookies,
           cancelFuture: cancelFuture,
           totalWatch: totalWatch,
           cookiePrepElapsed: cookiePrepElapsed,
@@ -359,14 +379,13 @@ class WebViewHttpAdapter implements HttpClientAdapter {
           const headersObj = {};
           response.headers.forEach((v, k) => headersObj[k] = v);
 
-          const result = JSON.stringify({
+          const meta = JSON.stringify({
             ok: true,
             status: response.status,
             statusText: response.statusText,
-            headers: headersObj,
-            body: bodyData,
-            isBase64: false
+            headers: headersObj
           });
+          const result = '\\x1e' + meta.length + ':' + meta + bodyData;
 
           uploadTrace('result_dispatch');
           await window.flutter_inappwebview.callHandler('fetchResult', {
@@ -413,6 +432,11 @@ class WebViewHttpAdapter implements HttpClientAdapter {
             }
           }, onError: (_) {}),
         );
+      }
+
+      hasBrowserTask = true;
+      if (traceUpload) {
+        hasUploadDiagnostics = true;
       }
 
       // 超时从 RequestOptions 读取，默认 30 秒
@@ -483,7 +507,7 @@ class WebViewHttpAdapter implements HttpClientAdapter {
       browserWaitWatch.stop();
       browserWaitElapsed = browserWaitWatch.elapsed;
 
-      final responseData = jsonDecode(resultStr) as Map<String, dynamic>;
+      final responseData = parseFetchResult(resultStr);
 
       if (responseData['ok'] != true) {
         throw DioException(
@@ -512,6 +536,12 @@ class WebViewHttpAdapter implements HttpClientAdapter {
           type: DioExceptionType.cancel,
         );
       }
+
+      _invalidatePrimingIfAuthSignal(
+        prepareAppCookies,
+        statusCode,
+        responseHeaders,
+      );
 
       if (syncAppCookies) {
         bool trustsWebViewSession;
@@ -690,14 +720,18 @@ class WebViewHttpAdapter implements HttpClientAdapter {
           if (id != null) {
             _runtime.removeResponse(id);
             _pendingRequests.remove(id);
-            // 先终止浏览器任务，再允许独占任务导航；清理超时则淘汰当前无响应实例
-            // 但保留排队请求（failWaiters: false），待析构重建后在新实例上继续派发。
-            if (await _abortWebViewFetch(id)) {
-              if (!await _clearRequestBody(id)) {
+            // 合并请求收尾清理为单次 JS IPC，先终止浏览器任务并释放缓存，再允许独占任务导航；
+            // 清理超时或流式端口未确认即退出时淘汰当前无响应实例，但保留排队请求
+            // （failWaiters: false），待析构重建后在新实例上继续派发。
+            if (hasBrowserTask || hasStreamedBody || hasUploadDiagnostics) {
+              final cleaned = await _cleanupWebViewRequest(
+                id,
+                clearBody: hasStreamedBody,
+                clearDiagnostics: hasUploadDiagnostics,
+              );
+              if (!cleaned || (hasStreamedBody && !streamBodyPortConfirmed)) {
                 acquired?.invalidate(failWaiters: false);
               }
-            } else {
-              acquired?.invalidate(failWaiters: false);
             }
           }
         } finally {
@@ -723,6 +757,7 @@ class WebViewHttpAdapter implements HttpClientAdapter {
     required Map<String, String> headersMap,
     required String bodyScript,
     required String? fetchCacheMode,
+    required bool prepareAppCookies,
     required Future<void>? cancelFuture,
     required Stopwatch totalWatch,
     required Duration? cookiePrepElapsed,
@@ -883,6 +918,14 @@ class WebViewHttpAdapter implements HttpClientAdapter {
     );
     headerWatch.stop();
     totalWatch.stop();
+
+    // 二进制流/bytes 及 readOnly 站内资源拿到响应头后同样校验鉴权失效信号，
+    // 确保浏览器丢凭据时触发 priming 失效而不向 jar 回写响应 Cookie。
+    _invalidatePrimingIfAuthSignal(
+      prepareAppCookies,
+      headers.statusCode,
+      headers.headers,
+    );
 
     _recordTimings(
       options,
@@ -1196,6 +1239,19 @@ class WebViewHttpAdapter implements HttpClientAdapter {
     return false;
   }
 
+  void _invalidatePrimingIfAuthSignal(
+    bool prepareAppCookies,
+    int statusCode,
+    Map<String, List<String>> responseHeaders,
+  ) {
+    if (!prepareAppCookies) return;
+    if (statusCode == 401 ||
+        statusCode == 403 ||
+        _hasNonEmptyResponseHeader(responseHeaders, 'discourse-logged-out')) {
+      WebViewCookiePriming.instance.invalidate();
+    }
+  }
+
   static bool _hasNonEmptyResponseHeader(
     Map<String, List<String>> responseHeaders,
     String name,
@@ -1237,6 +1293,8 @@ class WebViewHttpAdapter implements HttpClientAdapter {
     required String requestId,
     required Uri requestUri,
     required WebViewOperationGuard guard,
+    required VoidCallback onStreamBridgeRegistered,
+    required VoidCallback onStreamBridgeConfirmed,
   }) async {
     if (method == 'GET' || method == 'HEAD') {
       return const _RequestBodyPlan(script: '');
@@ -1253,9 +1311,14 @@ class WebViewHttpAdapter implements HttpClientAdapter {
       requestId: requestId,
       requestUri: requestUri,
       guard: guard,
+      onStreamBridgeRegistered: onStreamBridgeRegistered,
+      onStreamBridgeConfirmed: onStreamBridgeConfirmed,
     );
     if (streamedBodyScript != null) {
-      return _RequestBodyPlan(script: streamedBodyScript);
+      return _RequestBodyPlan(
+        script: streamedBodyScript,
+        usesStreamBridge: true,
+      );
     }
 
     final requestBytes = await _readRequestBytes(requestStream, guard);
@@ -1302,6 +1365,8 @@ class WebViewHttpAdapter implements HttpClientAdapter {
     required String requestId,
     required Uri requestUri,
     required WebViewOperationGuard guard,
+    required VoidCallback onStreamBridgeRegistered,
+    required VoidCallback onStreamBridgeConfirmed,
   }) async {
     if (requestStream == null) {
       return null;
@@ -1314,6 +1379,7 @@ class WebViewHttpAdapter implements HttpClientAdapter {
 
     WebMessageChannel? channel;
     var transferStarted = false;
+    var bridgeRegistered = false;
 
     try {
       await guard.run(() => _installRequestBodyBridge(controller));
@@ -1357,6 +1423,10 @@ class WebViewHttpAdapter implements HttpClientAdapter {
       );
 
       final origin = requestUri.origin;
+      // 一旦准备向浏览器注册请求体端口即登记清理责任，确保超时/取消时外层 finally
+      // 在持有租约期间 await 清理完毕，失败时使租约失效不复用。
+      bridgeRegistered = true;
+      onStreamBridgeRegistered();
       await guard.run(
         () => controller.postWebMessage(
           message: WebMessage(
@@ -1374,6 +1444,7 @@ class WebViewHttpAdapter implements HttpClientAdapter {
           requestId: requestId,
         ),
       );
+      onStreamBridgeConfirmed();
 
       // 上传与下载复用同一原生能力查询，必须在消费流之前决定编码。
       final useBase64 = await guard.run(_responseTransport.usesBase64);
@@ -1416,7 +1487,6 @@ class WebViewHttpAdapter implements HttpClientAdapter {
       _setNetworkLogField(options, 'webViewUploadPhase', 'complete');
       return 'fetchOptions.body = window.__fluxdoTakeRequestBody(${jsonEncode(requestId)});';
     } catch (e) {
-      unawaited(_clearRequestBody(requestId));
       _setNetworkLogField(
         options,
         'webViewUploadPhase',
@@ -1430,9 +1500,13 @@ class WebViewHttpAdapter implements HttpClientAdapter {
       if (e is DioException &&
           (e.type == DioExceptionType.cancel ||
               e.type == DioExceptionType.sendTimeout)) {
+        // 清理责任已通过 onStreamBridgeRegistered 交由持有租约的外层 finally await 完成。
         rethrow;
       }
       if (!transferStarted) {
+        if (bridgeRegistered) {
+          await _clearRequestBody(requestId);
+        }
         debugPrint(
           '[WebViewAdapter] Stream bridge unavailable, fallback to base64: $e',
         );
@@ -1536,25 +1610,36 @@ class WebViewHttpAdapter implements HttpClientAdapter {
     return "fetchOptions.body = ${jsonEncode(bodyText)};";
   }
 
-  Future<void> _installRequestBodyBridge(
-    InAppWebViewController controller,
-  ) async {
-    await controller.evaluateJavascript(
-      source:
-          '''
+  /// 仅测试用：返回请求体桥安装脚本以验证有界已取消墓碑集对迟到端口的拦截逻辑。
+  @visibleForTesting
+  static String get requestBodyBridgeInstallScriptForTesting =>
+      _buildRequestBodyBridgeInstallScript();
+
+  static String _buildRequestBodyBridgeInstallScript() =>
+      '''
         (function() {
           if (window.__fluxdoRequestBodyBridgeInstalled) return;
           window.__fluxdoRequestBodyBridgeInstalled = true;
           window.__fluxdoRequestBodyTransfers = new Map();
+          window.__fluxdoDiscardedRequestBodies = new Set();
+          var maxDiscardedRequestBodies = 64;
 
           window.__fluxdoDiscardRequestBody = function(requestId) {
             var state = window.__fluxdoRequestBodyTransfers.get(requestId);
-            if (!state) return;
-            state.discarded = true;
-            state.chunks = [];
-            state.body = null;
-            if (state.port) state.port.close();
-            window.__fluxdoRequestBodyTransfers.delete(requestId);
+            if (state) {
+              state.discarded = true;
+              state.chunks = [];
+              state.body = null;
+              if (state.port) state.port.close();
+              window.__fluxdoRequestBodyTransfers.delete(requestId);
+              return;
+            }
+            window.__fluxdoDiscardedRequestBodies.delete(requestId);
+            window.__fluxdoDiscardedRequestBodies.add(requestId);
+            while (window.__fluxdoDiscardedRequestBodies.size > maxDiscardedRequestBodies) {
+              var oldest = window.__fluxdoDiscardedRequestBodies.values().next().value;
+              window.__fluxdoDiscardedRequestBodies.delete(oldest);
+            }
           };
 
           function ensureState(requestId) {
@@ -1587,6 +1672,12 @@ class WebViewHttpAdapter implements HttpClientAdapter {
             var requestId = event.data.substring('__fluxdo:body:'.length);
             var port = event.ports && event.ports[0];
             if (!port) return;
+
+            if (window.__fluxdoDiscardedRequestBodies.has(requestId)) {
+              window.__fluxdoDiscardedRequestBodies.delete(requestId);
+              if (port.close) port.close();
+              return;
+            }
 
             var state = ensureState(requestId);
             state.chunks = [];
@@ -1638,7 +1729,13 @@ class WebViewHttpAdapter implements HttpClientAdapter {
             port.postMessage(JSON.stringify({ kind: 'ready', requestId: requestId }));
           });
         })();
-      ''',
+      ''';
+
+  Future<void> _installRequestBodyBridge(
+    InAppWebViewController controller,
+  ) async {
+    await controller.evaluateJavascript(
+      source: _buildRequestBodyBridgeInstallScript(),
     );
   }
 
@@ -1915,6 +2012,88 @@ class WebViewHttpAdapter implements HttpClientAdapter {
     return future;
   }
 
+  /// 解析 JS `fetchResult` 回调负载：
+  /// - 轻量帧格式 `\x1e<metaLen>:<metaJson><rawBody>` 仅反序列化极小元数据，
+  ///   原始响应正文直接按偏移切片，消除对同一 JSON 负载的二次 encode/decode；
+  /// - 完整向后兼容旧版纯 JSON 整包格式。
+  @visibleForTesting
+  static Map<String, dynamic> parseFetchResult(String resultStr) {
+    if (resultStr.startsWith(_framedResultPrefix)) {
+      final colon = resultStr.indexOf(':', 1);
+      if (colon <= 1) {
+        throw const FormatException('Invalid framed WebView fetch result');
+      }
+      final metaLength = int.parse(resultStr.substring(1, colon));
+      final metaStart = colon + 1;
+      final metaEnd = metaStart + metaLength;
+      if (metaLength < 0 || metaEnd > resultStr.length) {
+        throw const FormatException('Truncated framed WebView fetch result');
+      }
+      final decoded = jsonDecode(resultStr.substring(metaStart, metaEnd));
+      if (decoded is! Map) {
+        throw const FormatException(
+          'WebView fetch result metadata must be a JSON object',
+        );
+      }
+      final meta = Map<String, dynamic>.from(decoded);
+      meta['body'] = resultStr.substring(metaEnd);
+      return meta;
+    }
+    final decoded = jsonDecode(resultStr);
+    if (decoded is! Map) {
+      throw const FormatException('WebView fetch result must be a JSON object');
+    }
+    return Map<String, dynamic>.from(decoded);
+  }
+
+  /// 生成单次合并收尾清理脚本：同时终止在途 fetch 并按需清理请求体与上传诊断。
+  @visibleForTesting
+  static String buildCleanupScript(
+    String requestId, {
+    bool clearBody = false,
+    bool clearDiagnostics = false,
+  }) {
+    final encodedId = jsonEncode(requestId);
+    final buffer = StringBuffer(
+      'if (window.__fluxdoAbortFetch) window.__fluxdoAbortFetch($encodedId);',
+    );
+    if (clearBody) {
+      buffer.write(
+        'if (window.__fluxdoDiscardRequestBody) window.__fluxdoDiscardRequestBody($encodedId);',
+      );
+    }
+    if (clearDiagnostics) {
+      buffer.write(
+        'if (window.__fluxdoUploadDiagnostics) delete window.__fluxdoUploadDiagnostics[$encodedId];',
+      );
+    }
+    return buffer.toString();
+  }
+
+  Future<bool> _cleanupWebViewRequest(
+    String requestId, {
+    required bool clearBody,
+    required bool clearDiagnostics,
+  }) async {
+    final controller = _controller;
+    if (controller == null) return false;
+    try {
+      final future = controller.evaluateJavascript(
+        source: buildCleanupScript(
+          requestId,
+          clearBody: clearBody,
+          clearDiagnostics: clearDiagnostics,
+        ),
+      );
+      unawaited(future.then<void>((_) {}, onError: (Object _) {}));
+      await future.timeout(cleanupTimeout);
+      return true;
+    } catch (e) {
+      debugPrint('[WebViewAdapter] Cleanup request failed: $e');
+      return false;
+    }
+  }
+
   Future<bool> _abortWebViewFetch(String requestId) async {
     final controller = _controller;
     if (controller == null) return false;
@@ -2067,9 +2246,10 @@ class WebViewAuthCookieBackSyncException implements Exception {
 }
 
 class _RequestBodyPlan {
-  const _RequestBodyPlan({required this.script});
+  const _RequestBodyPlan({required this.script, this.usesStreamBridge = false});
 
   final String script;
+  final bool usesStreamBridge;
 }
 
 enum _WebViewCookieMode { sync, readOnly, none }

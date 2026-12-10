@@ -36,6 +36,12 @@ class FingerprintTemplateService {
   Future<void> Function(int, Future<void>)? _testProbe;
   Future<String> Function()? _testUserAgent;
 
+  @visibleForTesting
+  Future<Map<String, dynamic>?> Function(int)? debugStatusOverride;
+
+  @visibleForTesting
+  Future<String> Function()? debugUserAgentOverride;
+
   static final FingerprintTemplateService instance =
       FingerprintTemplateService._();
 
@@ -117,8 +123,9 @@ class FingerprintTemplateService {
       templateReady.value = false;
       return;
     }
-    final userAgent =
-        await (_testUserAgent?.call() ?? AppConstants.getUserAgent());
+    final userAgent = await (debugUserAgentOverride?.call() ??
+        _testUserAgent?.call() ??
+        AppConstants.getUserAgent());
     if (!_isCurrent(port, generation)) return;
     if (!status.ready ||
         status.needsRevalidation ||
@@ -211,6 +218,15 @@ class FingerprintTemplateService {
           port: port, spki: spki ?? '', cancelled: cancelled,
         );
         if (stopped) return;
+      } else if (WindowsWebViewEnvironmentService.instance.isSupported) {
+        await Future.any([
+          WindowsWebViewEnvironmentService.instance.initialize(),
+          cancelled,
+        ]);
+        if (stopped ||
+            WindowsWebViewEnvironmentService.instance.environment == null) {
+          return;
+        }
       }
       webView = HeadlessInAppWebView(
         webViewEnvironment:
@@ -266,8 +282,9 @@ class FingerprintTemplateService {
   }
 
   Future<_TemplateStatus?> _status(int port) async {
-    if (_testStatus != null) {
-      final value = await _testStatus!(port);
+    final override = debugStatusOverride ?? _testStatus;
+    if (override != null) {
+      final value = await override(port);
       return value == null ? null : _parseStatus(value);
     }
     final client = HttpClient()..findProxy = (_) => 'DIRECT';

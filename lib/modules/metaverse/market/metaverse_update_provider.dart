@@ -13,11 +13,19 @@ import 'metaverse_market_provider.dart';
 import 'metaverse_plugin_updater.dart';
 import 'metaverse_update_store.dart';
 
-final metaverseUpdateStoreProvider = FutureProvider(
-  (ref) async => MetaverseUpdateStore(
+final metaverseUpdateStoreProvider = FutureProvider((ref) async {
+  final store = MetaverseUpdateStore(
     await ref.watch(metaversePluginDirectoryProvider.future),
-  ),
-);
+  );
+  ref.onDispose(
+    () => unawaited(
+      store.close().catchError((Object error, StackTrace stackTrace) {
+        debugPrint('关闭插件更新存储失败：$error');
+      }),
+    ),
+  );
+  return store;
+});
 
 final metaverseUpdatesProvider =
     AsyncNotifierProvider<MetaverseUpdatesController, MetaverseUpdateState>(
@@ -26,32 +34,50 @@ final metaverseUpdatesProvider =
 
 final metaverseAttentionProvider = Provider<Set<String>>((ref) {
   final reports = ref.watch(metaverseUpdatesProvider).value?.reports ?? const {};
-  return {for (final plugin in ref.watch(metaversePluginsProvider))
-    if (plugin.suspendedReason != null || (reports[plugin.id]?['status'] == 'review' &&
-        reports[plugin.id]?['source'] == plugin.source)) plugin.id};
+  return {
+    for (final plugin in ref.watch(metaversePluginsProvider))
+      if (plugin.suspendedReason != null ||
+          (reports[plugin.id]?['status'] == 'review' &&
+              reports[plugin.id]?['source'] == plugin.source))
+        plugin.id,
+  };
 });
 
 class MetaverseUpdatesController extends AsyncNotifier<MetaverseUpdateState> {
   @override
-  Future<MetaverseUpdateState> build() async =>
-      (await ref.watch(metaverseUpdateStoreProvider.future)).snapshot();
+  Future<MetaverseUpdateState> build() async {
+    final store = await ref.watch(metaverseUpdateStoreProvider.future);
+    final plugins = ref.read(metaversePluginsProvider);
+    if (plugins.isEmpty && !await store.hasDatabaseOrPendingWork()) {
+      return const MetaverseUpdateState();
+    }
+    return store.snapshotAsync();
+  }
+
   Future<void> reload() async {
     final store = await ref.read(metaverseUpdateStoreProvider.future);
-    if (ref.mounted) state = AsyncData(store.snapshot());
+    final plugins = ref.read(metaversePluginsProvider);
+    final next = plugins.isEmpty && !await store.hasDatabaseOrPendingWork()
+        ? const MetaverseUpdateState()
+        : await store.snapshotAsync();
+    if (ref.mounted) state = AsyncData(next);
   }
 
   Future<void> setFrequency(MetaverseUpdateFrequency value) async {
-    (await ref.read(metaverseUpdateStoreProvider.future)).setFrequency(value);
+    final store = await ref.read(metaverseUpdateStoreProvider.future);
+    await store.setFrequencyAsync(value);
     await reload();
   }
+
   Future<void> setPreview(bool value) async {
-    (await ref.read(metaverseUpdateStoreProvider.future)).setPreview(value);
+    final store = await ref.read(metaverseUpdateStoreProvider.future);
+    await store.setPreviewAsync(value);
     await reload();
   }
 
   Future<void> setAllowed(InstalledMetaversePlugin plugin, bool allowed) async {
-    (await ref.read(metaverseUpdateStoreProvider.future))
-        .setAllowed(plugin, allowed);
+    final store = await ref.read(metaverseUpdateStoreProvider.future);
+    await store.setAllowedAsync(plugin, allowed);
     await reload();
   }
 }
@@ -92,6 +118,10 @@ class MetaverseUpdateDriver with WidgetsBindingObserver {
   final MetaverseUpdateStore store;
   Timer? _timer;
   bool _open = true, _busy = false, _queued = false;
+  bool _scheduling = false, _rerunSchedule = false;
+  int _lastVersion = 0;
+  Future<void>? _scheduleFuture;
+  bool? _lastUpdateWake;
   Completer<void>? _finished;
   bool get _foreground =>
       WidgetsBinding.instance.lifecycleState == null ||
@@ -119,29 +149,111 @@ class MetaverseUpdateDriver with WidgetsBindingObserver {
     schedule();
   }
 
+  /// 等待当前串行调度队列与在途微任务收尾（供确定性测试断言使用）。
+  @visibleForTesting
+  Future<void> waitForScheduleIdleForTesting() async {
+    while (_queued || _scheduling) {
+      final running = _scheduleFuture;
+      if (running != null) {
+        await running;
+      } else {
+        await Future<void>.delayed(Duration.zero);
+      }
+    }
+  }
+
   void schedule() {
-    if (!_open || _queued) return;
+    if (!_open) return;
+    _lastVersion = store.allocateCatalogVersion();
+    if (_scheduling) {
+      _rerunSchedule = true;
+      return;
+    }
+    if (_queued) return;
     _queued = true;
-    scheduleMicrotask(() async {
+    scheduleMicrotask(() {
       _queued = false;
       if (!_open) return;
-      try {
-        await _schedule();
-      } catch (error) {
-        debugPrint('插件更新计划未就绪：$error');
-      }
+      unawaited(_runScheduleLoop());
     });
   }
 
-  Future<void> _schedule() async {
+  Future<void> _runScheduleLoop() async {
+    if (_scheduling || !_open) return;
+    _scheduling = true;
+    final done = Completer<void>();
+    _scheduleFuture = done.future;
+    try {
+      while (_open) {
+        _rerunSchedule = false;
+        final version = _lastVersion;
+        try {
+          await _scheduleOnce(version);
+        } catch (error) {
+          debugPrint('插件更新计划未就绪：$error');
+        }
+        if (!_rerunSchedule) break;
+      }
+    } finally {
+      _scheduling = false;
+      if (identical(_scheduleFuture, done.future)) {
+        _scheduleFuture = null;
+      }
+      if (!done.isCompleted) done.complete();
+    }
+  }
+
+  Future<void> _scheduleOnce(int version) async {
     if (!_open) return;
-    for (final event in store.takeEvents()) {
+    final plugins = ref.read(metaversePluginsProvider);
+    // 零插件且无历史库时直接短路，绝不创建/打开/fsync SQLite。
+    if (plugins.isEmpty && !await store.hasDatabaseOrPendingWork()) {
+      if (!_open || version != store.catalogVersion) {
+        if (_open) _rerunSchedule = true;
+        return;
+      }
+      _timer?.cancel();
+      if (_lastUpdateWake == true) {
+        _lastUpdateWake = false;
+        await BackgroundNotificationService().setPluginUpdateWake(false);
+      }
+      return;
+    }
+    final events = await store.takeEventsAsync();
+    // 已从数据库消费的事件必须全部写盘，绝不因版本更新或关闭丢失日志。
+    for (final event in events) {
       LogWriter.instance.write(event, inheritPluginContext: false);
     }
-    final plugins = ref.read(metaversePluginsProvider);
-    if (!_busy) store.reconcile(plugins);
-    final state = store.snapshot();
-    final enabled = state.enabled && plugins.any(updater.eligible);
+    if (!_open) return;
+    if (version != store.catalogVersion) {
+      _rerunSchedule = true;
+      return;
+    }
+    if (!_busy) {
+      final applied = await store.reconcileAsync(
+        plugins,
+        expectedVersion: version,
+      );
+      if (!_open) return;
+      if (!applied || version != store.catalogVersion) {
+        _rerunSchedule = true;
+        return;
+      }
+    }
+    final state = await store.snapshotAsync();
+    if (!_open) return;
+    if (version != store.catalogVersion) {
+      _rerunSchedule = true;
+      return;
+    }
+    final market = ref.read(metaverseMarketProvider);
+    final enabled =
+        state.enabled &&
+        plugins.any(
+          (plugin) =>
+              state.allows(plugin) &&
+              market.sources.any((s) => s.id == plugin.source && s.enabled),
+        );
     _timer?.cancel();
     if (enabled && !_busy && (_foreground || _desktop)) {
       final pending = state.reports.values.any((r) => r['status'] == 'ready');
@@ -153,7 +265,10 @@ class MetaverseUpdateDriver with WidgetsBindingObserver {
         () => unawaited(check()),
       );
     }
-    await BackgroundNotificationService().setPluginUpdateWake(enabled);
+    if (_lastUpdateWake != enabled) {
+      _lastUpdateWake = enabled;
+      await BackgroundNotificationService().setPluginUpdateWake(enabled);
+    }
   }
 
   bool _idle(String id) {
@@ -176,6 +291,14 @@ class MetaverseUpdateDriver with WidgetsBindingObserver {
   Future<void> check({bool force = false}) async {
     if (_busy) return _finished?.future;
     if (!_open || (!_foreground && !_desktop)) return;
+    final plugins = ref.read(metaversePluginsProvider);
+    if (plugins.isEmpty) {
+      if (!await store.hasDatabaseOrPendingWork()) return;
+      if (!force) {
+        schedule();
+        return;
+      }
+    }
     final finished = _finished = Completer<void>();
     _busy = true;
     _timer?.cancel();
@@ -200,8 +323,13 @@ class MetaverseUpdateDriver with WidgetsBindingObserver {
     } finally {
       _busy = false;
       try {
-        if (_open) { await ref.read(metaverseUpdatesProvider.notifier).reload(); schedule(); }
-      } finally { finished.complete(); }
+        if (_open) {
+          await ref.read(metaverseUpdatesProvider.notifier).reload();
+          schedule();
+        }
+      } finally {
+        finished.complete();
+      }
     }
   }
 
@@ -212,10 +340,15 @@ class MetaverseUpdateDriver with WidgetsBindingObserver {
     _busy = true;
     final finished = _finished = Completer<void>();
     try {
-      await updater.apply(installer: MetaversePluginInstaller(
-        network: ref.read(metaversePluginNetworkProvider), reservedHosts: ref.read(metaversePluginStoreProvider).reservedHosts),
-        available: () => _open && _foreground, idle: (candidate) => candidate == id && _idle(id),
-        install: ref.read(metaversePluginsProvider.notifier).installAutomatic);
+      await updater.apply(
+        installer: MetaversePluginInstaller(
+          network: ref.read(metaversePluginNetworkProvider),
+          reservedHosts: ref.read(metaversePluginStoreProvider).reservedHosts,
+        ),
+        available: () => _open && _foreground,
+        idle: (candidate) => candidate == id && _idle(id),
+        install: ref.read(metaversePluginsProvider.notifier).installAutomatic,
+      );
     } finally {
       _busy = false;
       try {
@@ -224,14 +357,21 @@ class MetaverseUpdateDriver with WidgetsBindingObserver {
           await ref.read(metaverseUpdatesProvider.notifier).reload();
           schedule();
         }
-      } finally { finished.complete(); }
+      } finally {
+        finished.complete();
+      }
     }
   }
 
   @override
   void didChangeAppLifecycleState(AppLifecycleState state) {
+    if (!_open) return;
     if (state == AppLifecycleState.resumed) {
-      unawaited(check());
+      if (ref.read(metaversePluginsProvider).isEmpty) {
+        schedule();
+      } else {
+        unawaited(check());
+      }
     } else {
       schedule();
     }
@@ -239,7 +379,13 @@ class MetaverseUpdateDriver with WidgetsBindingObserver {
 
   void close() {
     _open = false;
+    _lastVersion = store.allocateCatalogVersion();
     _timer?.cancel();
     WidgetsBinding.instance.removeObserver(this);
+    unawaited(
+      store.detachWorker().catchError((Object error, StackTrace stackTrace) {
+        debugPrint('分离插件更新后台线程失败：$error');
+      }),
+    );
   }
 }

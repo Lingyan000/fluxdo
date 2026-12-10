@@ -22,6 +22,7 @@ import 'network/exceptions/api_exception.dart';
 import 'network/webview/webview_adapter_settings_service.dart';
 import 'preloaded_data_service.dart';
 import 'webview_session_cookie_refresh_service.dart';
+import 'windows_webview_environment_service.dart';
 
 enum BrowserTrustPreloadPath { native, webView }
 
@@ -87,6 +88,7 @@ class BrowserTrustCoordinator {
       ValueNotifier<BrowserTrustPreloadStage?>(null);
   Future<bool>? _activeBrowserTrust;
   Future<bool>? _activeBrowserTrustGate;
+  Future<void>? _activeStartupPriming;
   Timer? _backgroundPauseTimer;
   String? _pendingClearanceRefreshReason;
 
@@ -118,13 +120,28 @@ class BrowserTrustCoordinator {
     _preload.setNavigatorContext(context);
   }
 
+  @visibleForTesting
+  Future<void>? get activeStartupPrimingForTesting => _activeStartupPriming;
+
   /// 启动期轻量准备：只做 cookie priming，不加载首页，不阻塞 runApp。
   void prepareStartup({String reason = 'startup'}) {
-    unawaited(
-      _primeWebViewCookies(reason: reason).catchError((Object e) {
+    Future<void>? self;
+    Future<void> run() async {
+      try {
+        await _primeWebViewCookies(reason: reason);
+      } catch (e) {
         _log('startup priming failed: $e', level: 'warning');
-      }),
-    );
+      } finally {
+        if (identical(_activeStartupPriming, self)) {
+          _activeStartupPriming = null;
+        }
+      }
+    }
+
+    final future = run();
+    self = future;
+    _activeStartupPriming = future;
+    unawaited(future);
   }
 
   void pauseForBackground() {
@@ -580,6 +597,15 @@ class BrowserTrustCoordinator {
 
   Future<void> _primeWebViewCookies({required String reason}) async {
     try {
+      final winEnv = WindowsWebViewEnvironmentService.instance;
+      if (winEnv.isSupported) {
+        await winEnv.initialize();
+        if (winEnv.environment == null) {
+          throw StateError(
+            'Windows WebView2 Environment 未就绪，拒绝在默认 profile 预热 Cookie ($reason)',
+          );
+        }
+      }
       await WebViewCookiePriming.instance.prime(AppConstants.baseUrl);
     } catch (e) {
       _log(

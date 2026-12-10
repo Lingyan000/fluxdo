@@ -309,6 +309,8 @@ class _BrowserPageState extends ConsumerState<_BrowserPage>
   bool _tabGesture = false;
   bool _tabSettling = false;
   bool _detachWebView = false;
+  bool _webViewReady = WebViewSettings.isWebViewReady;
+  bool _webViewInitFailed = false;
   BrowserTabSession? _handoffTarget;
   final _pageStackKey = GlobalKey();
   static const _searchPullThreshold = 76.0;
@@ -605,6 +607,9 @@ class _BrowserPageState extends ConsumerState<_BrowserPage>
   @override
   void initState() {
     super.initState();
+    if (!_webViewReady) {
+      unawaited(_ensureWebViewReady());
+    }
     _session = widget.session;
     _session.attach();
     _tabs = ref.read(browserTabsProvider);
@@ -1730,11 +1735,41 @@ class _BrowserPageState extends ConsumerState<_BrowserPage>
                                         _schedulePreview();
                                       },
                                       child:
-                                          _detachWebView ||
+                                          !_webViewReady ||
+                                              _webViewInitFailed ||
+                                              _detachWebView ||
                                               (_currentUrl.isEmpty &&
                                                   !_session.hasWebView &&
                                                   _session.windowId == null)
-                                          ? const SizedBox.expand()
+                                          ? (_webViewInitFailed &&
+                                                    !_showStart &&
+                                                    _currentUrl.isNotEmpty
+                                                ? Center(
+                                                    child: Column(
+                                                      mainAxisSize:
+                                                          MainAxisSize.min,
+                                                      children: [
+                                                        Text(
+                                                          context
+                                                              .l10n
+                                                              .common_loadFailed,
+                                                        ),
+                                                        const SizedBox(
+                                                          height: 12,
+                                                        ),
+                                                        FilledButton(
+                                                          onPressed:
+                                                              _retryWebViewInit,
+                                                          child: Text(
+                                                            context
+                                                                .l10n
+                                                                .common_retry,
+                                                          ),
+                                                        ),
+                                                      ],
+                                                    ),
+                                                  )
+                                                : const SizedBox.expand())
                                           : _nativeWebView,
                                     ),
                                   ),
@@ -2571,6 +2606,24 @@ class _BrowserPageState extends ConsumerState<_BrowserPage>
         _showLoadError(error.toString());
       }
     }
+  }
+
+  Future<void> _ensureWebViewReady() async {
+    final ready = await WebViewSettings.ensureWebViewReady();
+    if (!mounted) return;
+    setState(() {
+      _webViewReady = ready;
+      _webViewInitFailed = !ready;
+      if (!ready) _isLoading = false;
+    });
+  }
+
+  void _retryWebViewInit() {
+    setState(() {
+      _webViewInitFailed = false;
+      _isLoading = true;
+    });
+    unawaited(_ensureWebViewReady());
   }
 
   void _closeBrowser() {

@@ -1,3 +1,4 @@
+import 'dart:async';
 import 'dart:io';
 
 import 'package:common_ui/common_ui.dart';
@@ -158,6 +159,8 @@ class _IframeWidgetState extends State<IframeWidget> with RouteAware {
   bool _hasError = false;
   bool _didLockLayout = false;
   bool _webViewActivated = false;
+  bool _webViewReady = WebViewSettings.isWebViewReady;
+  bool _webViewInitFailed = false;
   int _webViewEpoch = 0;
   EmbeddedBrowserLease? _browserLease;
   DeviceGestureSettings? _gestureSettings;
@@ -171,12 +174,36 @@ class _IframeWidgetState extends State<IframeWidget> with RouteAware {
   /// 避免 hybrid composition 持续脏帧触发 BackdropFilter 全屏重算。
   bool _routeOverlayed = false;
 
+  bool get _deferWindowsWebView =>
+      WindowsWebViewEnvironmentService.instance.isSupported;
+
   @override
   void initState() {
     super.initState();
     DynamicContentSuspensionService.instance.addListener(
       _handleDynamicContentSuspension,
     );
+    if (!_deferWindowsWebView && !_webViewReady) {
+      unawaited(_prepareWebViewReady());
+    }
+  }
+
+  Future<void> _prepareWebViewReady() async {
+    final epoch = _webViewEpoch;
+    final ready = await WebViewSettings.ensureWebViewReady();
+    if (!mounted || epoch != _webViewEpoch) return;
+    setState(() {
+      _webViewReady = ready;
+      _webViewInitFailed = !ready;
+    });
+  }
+
+  void _retryWebViewReady() {
+    setState(() {
+      _webViewInitFailed = false;
+      _hasError = false;
+    });
+    unawaited(_prepareWebViewReady());
   }
 
   void _handleDynamicContentSuspension() {
@@ -234,7 +261,15 @@ class _IframeWidgetState extends State<IframeWidget> with RouteAware {
       return;
     }
     _browserLease = lease;
-    setState(() => _webViewActivated = true);
+    final ready = WebViewSettings.isWebViewReady;
+    setState(() {
+      _webViewActivated = true;
+      _webViewReady = ready;
+      _webViewInitFailed = false;
+    });
+    if (!ready) {
+      unawaited(_prepareWebViewReady());
+    }
   }
 
   void _deactivateWindowsWebView() {
@@ -247,6 +282,7 @@ class _IframeWidgetState extends State<IframeWidget> with RouteAware {
     _browserLease = null;
     setState(() {
       _webViewActivated = false;
+      _webViewInitFailed = false;
       _isLoaded = false;
       _hasError = false;
     });
@@ -321,9 +357,10 @@ class _IframeWidgetState extends State<IframeWidget> with RouteAware {
       Uri.tryParse(attrs.fullUrl)?.host,
     );
     final theme = Theme.of(context);
-    final deferWindowsWebView =
-        !kIsWeb && defaultTargetPlatform == TargetPlatform.windows;
+    final deferWindowsWebView = _deferWindowsWebView;
     final showWebView = !deferWindowsWebView || _webViewActivated;
+    final canMountWebView =
+        showWebView && _webViewReady && !_webViewInitFailed;
 
     // 构建内容 Widget
     Widget content = ClipRSuperellipse(
@@ -332,7 +369,7 @@ class _IframeWidgetState extends State<IframeWidget> with RouteAware {
         children: [
           // Windows 快速滚动时禁止自动创建 WebView2 Controller。用户明确
           // 点击后才加载，避免列表构建/回收堵住 Win32 平台消息线程。
-          if (showWebView)
+          if (canMountWebView)
             Offstage(
               offstage: _routeOverlayed,
               child: InAppWebView(
@@ -479,10 +516,39 @@ class _IframeWidgetState extends State<IframeWidget> with RouteAware {
               ),
             ),
           // 加载指示器
-          if (showWebView && !_isLoaded && !_hasError)
+          if (showWebView && !_isLoaded && !_hasError && !_webViewInitFailed)
             Container(
               color: theme.colorScheme.surfaceContainerHighest,
               child: const Center(child: LoadingSpinner()),
+            ),
+          // WebView 初始化失败重试态（如 Windows Environment 创建失败）
+          if (showWebView && _webViewInitFailed)
+            Container(
+              color: theme.colorScheme.surfaceContainerHighest,
+              child: Center(
+                child: Column(
+                  mainAxisSize: MainAxisSize.min,
+                  children: [
+                    Icon(
+                      Symbols.error_rounded,
+                      size: 40,
+                      color: theme.colorScheme.error,
+                    ),
+                    const SizedBox(height: 8),
+                    Text(
+                      S.current.common_loadFailed,
+                      style: TextStyle(
+                        color: theme.colorScheme.onSurfaceVariant,
+                      ),
+                    ),
+                    const SizedBox(height: 8),
+                    FilledButton(
+                      onPressed: _retryWebViewReady,
+                      child: Text(S.current.common_retry),
+                    ),
+                  ],
+                ),
+              ),
             ),
           // 错误状态
           if (_hasError)

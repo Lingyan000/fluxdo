@@ -41,7 +41,31 @@ class WindowsWebViewEnvironmentService {
   /// [setProxy] 时完成)。本地代理端口每次启动可能不同(上次的端口被
   /// TIME_WAIT / 残留会话占用时会随机漂移),Environment 一旦创建又不能
   /// 重建,拿着上次的旧端口创建会让整个会话的 WebView 全部断网。
-  final Completer<void> _proxyDecision = Completer<void>();
+  Completer<void> _proxyDecision = Completer<void>();
+
+  /// 冷启动网络与 VPN 自动切换总门禁：未调用 [beginStartupProxyDecision] 时默认放行；
+  /// 一旦进入冷启动代理决策窗口，任何对 [initialize] 的并发调用（含指纹探针、模板回调、
+  /// 提前打开的页面）均先等待 [completeStartupProxyDecision] 落定最终代理后再创建原生环境。
+  Completer<void>? _startupDecisionCompleter;
+
+  bool get isStartupProxyDecisionPending {
+    final gate = _startupDecisionCompleter;
+    return gate != null && !gate.isCompleted;
+  }
+
+  void beginStartupProxyDecision() {
+    final existing = _startupDecisionCompleter;
+    if (existing == null || existing.isCompleted) {
+      _startupDecisionCompleter = Completer<void>();
+    }
+  }
+
+  void completeStartupProxyDecision() {
+    final gate = _startupDecisionCompleter;
+    if (gate != null && !gate.isCompleted) {
+      gate.complete();
+    }
+  }
 
   /// 代理决策的最长等待。超时兜底用上次持久化的期望值,避免代理启动
   /// 失败时卡死 Environment 创建。
@@ -53,14 +77,44 @@ class WindowsWebViewEnvironmentService {
   /// 放宽到 15s，盖过前序服务初始化 + 网络核心实际启动耗时的合理上限。
   static const _proxyDecisionTimeout = Duration(seconds: 15);
 
-  bool get _isSupported => !kIsWeb && Platform.isWindows;
+  @visibleForTesting
+  Future<WebViewEnvironment?> Function(WebViewEnvironmentSettings settings)?
+  debugCreateEnvironmentOverride;
+
+  @visibleForTesting
+  Future<String> Function()? debugUserDataFolderOverride;
+
+  @visibleForTesting
+  bool debugForceSupportedForTesting = false;
+
+  @visibleForTesting
+  void resetForTesting() {
+    _environment = null;
+    _cookieManager = null;
+    _initializeFuture = null;
+    _userDataFolder = null;
+    _activeProxyUrl = null;
+    _desiredProxyUrl = null;
+    _proxyDecision = Completer<void>();
+    _startupDecisionCompleter = null;
+    proxyRestartRequiredNotifier.value = false;
+    debugCreateEnvironmentOverride = null;
+    debugUserDataFolderOverride = null;
+    debugForceSupportedForTesting = false;
+  }
+
+  bool get isSupported =>
+      debugForceSupportedForTesting || (!kIsWeb && Platform.isWindows);
+
+  bool get _isSupported => isSupported;
 
   WebViewEnvironment? get environment => _environment;
 
   String? get userDataFolder => _userDataFolder;
   String? get activeProxyUrl => _activeProxyUrl;
   String? get desiredProxyUrl => _desiredProxyUrl;
-  bool get proxyRestartRequired => _activeProxyUrl != _desiredProxyUrl;
+  bool get proxyRestartRequired =>
+      _environment != null && _activeProxyUrl != _desiredProxyUrl;
   int? get activeLocalProxyPort => parseLocalProxyPort(_activeProxyUrl);
 
   @visibleForTesting
@@ -100,6 +154,23 @@ class WindowsWebViewEnvironmentService {
     return CookieManager.instance();
   }
 
+  /// 异步获取绑定当前 WebView2 Environment 的 [CookieManager]。
+  ///
+  /// Windows 平台当 `_environment` 尚未就绪时先等待 [initialize] 完成；
+  /// 若创建仍失败（`_environment == null`），返回 `null` 而绝不回退默认
+  /// `CookieManager.instance()` 污染另一 profile。
+  Future<CookieManager?> getCookieManagerAsync() async {
+    if (!_isSupported) {
+      return CookieManager.instance();
+    }
+    if (_environment == null) {
+      await initialize();
+    }
+    final env = _environment;
+    if (env == null) return null;
+    return _cookieManager ??= CookieManager.instance(webViewEnvironment: env);
+  }
+
   Future<void> initialize() {
     if (!_isSupported || _environment != null) {
       return Future.value();
@@ -108,8 +179,16 @@ class WindowsWebViewEnvironmentService {
   }
 
   /// 登记期望代理。Environment 已创建时不在运行期重建，变更将在下次
-  /// 启动时生效。返回 true 表示当前 Environment 已经使用该代理。
-  Future<bool> setProxy(String? proxyUrl) async {
+  /// 启动时生效。返回 true 表示当前 Environment 已经（或即将）使用该代理。
+  ///
+  /// 当 [waitForEnvironment] 为 false 时（如冷启动首帧前网络初始化），
+  /// 仅登记代理决策而不阻塞调用方等待 WebView2 Environment；
+  /// 若 [autoStartEnvironment] 为 false，则等待后续最终网络决策落定后再统一触发 [initialize]。
+  Future<bool> setProxy(
+    String? proxyUrl, {
+    bool waitForEnvironment = true,
+    bool autoStartEnvironment = true,
+  }) async {
     if (!_isSupported) return true;
     _desiredProxyUrl = proxyUrl;
     final prefs = await SharedPreferences.getInstance();
@@ -122,6 +201,24 @@ class WindowsWebViewEnvironmentService {
     // 放行等待中的 Environment 创建(见 _proxyDecision 注释)。
     if (!_proxyDecision.isCompleted) {
       _proxyDecision.complete();
+    }
+
+    if (!waitForEnvironment) {
+      if (autoStartEnvironment &&
+          _environment == null &&
+          _initializeFuture == null) {
+        unawaited(initialize());
+      }
+      final applied = _environment == null || _activeProxyUrl == proxyUrl;
+      _syncProxyRestartRequired();
+      if (!applied) {
+        debugPrint(
+          '[WebViewEnv] proxy change deferred until restart: '
+          'active=${_activeProxyUrl ?? 'direct'}, '
+          'desired=${proxyUrl ?? 'direct'}',
+        );
+      }
+      return applied;
     }
 
     // 尚未开始创建时，可以直接让首次 Environment 使用最新期望值。
@@ -145,6 +242,11 @@ class WindowsWebViewEnvironmentService {
 
   Future<void> _createEnvironment() async {
     try {
+      final startupGate = _startupDecisionCompleter;
+      if (startupGate != null && !startupGate.isCompleted) {
+        await startupGate.future;
+      }
+
       final prefs = await SharedPreferences.getInstance();
       _desiredProxyUrl ??= prefs.getString(_desiredProxyPrefKey);
 
@@ -161,38 +263,53 @@ class WindowsWebViewEnvironmentService {
         }
       }
       if (_userDataFolder == null) {
-        final supportDirectory = await getApplicationSupportDirectory();
-        _userDataFolder = path.join(supportDirectory.path, 'webview2');
-        final userDataDirectory = Directory(_userDataFolder!);
-        if (!await userDataDirectory.exists()) {
-          await userDataDirectory.create(recursive: true);
+        final folderOverride = debugUserDataFolderOverride;
+        if (folderOverride != null) {
+          _userDataFolder = await folderOverride();
+        } else {
+          final supportDirectory = await getApplicationSupportDirectory();
+          _userDataFolder = path.join(supportDirectory.path, 'webview2');
+          final userDataDirectory = Directory(_userDataFolder!);
+          if (!await userDataDirectory.exists()) {
+            await userDataDirectory.create(recursive: true);
+          }
         }
       }
+
+      // 在原生创建前捕获不可变代理快照：若创建挂起期间 _desiredProxyUrl 变更为新值，
+      // 创建完成后 _activeProxyUrl 必须反映真实创建参数，确保 proxyRestartRequired 准确告警。
+      final createProxyUrl = _desiredProxyUrl;
 
       // 动态 SVG 等帖子内容会频繁创建/销毁 CompositionController。WebView2
       // 默认会为这些 data 页面保留大量独立 renderer，实机曾累计到 20+
       // 个存活进程并拖慢系统消息泵。限制的是 renderer 数量，不影响浏览器、
       // GPU、网络服务等基础子进程；6 个也足够登录/CF 与帖子内容并行。
       final browserArguments = <String>['--renderer-process-limit=6'];
-      if (_desiredProxyUrl != null) {
-        browserArguments.add('--proxy-server=$_desiredProxyUrl');
+      if (createProxyUrl != null) {
+        browserArguments.add('--proxy-server=$createProxyUrl');
       }
       final additionalBrowserArguments = browserArguments.join(' ');
-
-      _environment = await WebViewEnvironment.create(
-        settings: WebViewEnvironmentSettings(
-          userDataFolder: _userDataFolder,
-          additionalBrowserArguments: additionalBrowserArguments,
-        ),
+      final envSettings = WebViewEnvironmentSettings(
+        userDataFolder: _userDataFolder,
+        additionalBrowserArguments: additionalBrowserArguments,
       );
-      _activeProxyUrl = _desiredProxyUrl;
+
+      final createOverride = debugCreateEnvironmentOverride;
+      _environment = createOverride != null
+          ? await createOverride(envSettings)
+          : await WebViewEnvironment.create(settings: envSettings);
+      _activeProxyUrl = createProxyUrl;
       _syncProxyRestartRequired();
-      _cookieManager = CookieManager.instance(webViewEnvironment: _environment);
+      if (createOverride == null && _environment != null) {
+        _cookieManager = CookieManager.instance(
+          webViewEnvironment: _environment,
+        );
+      }
 
       debugPrint(
         '[WebViewEnv] Windows WebView2 environment initialized: '
         'userDataFolder=$_userDataFolder'
-        '${_desiredProxyUrl != null ? ', proxy=$_activeProxyUrl' : ''}, '
+        '${createProxyUrl != null ? ', proxy=$_activeProxyUrl' : ''}, '
         'rendererLimit=6',
       );
     } catch (e, stackTrace) {

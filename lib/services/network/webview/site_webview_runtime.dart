@@ -1,4 +1,5 @@
 import 'dart:async';
+import 'dart:collection';
 import 'dart:convert';
 import 'dart:io';
 
@@ -55,14 +56,44 @@ class SiteWebViewRuntime {
     Future<void>? cancelled,
   }) => _resources.acquire(exclusive: exclusive, cancelled: cancelled);
 
+  /// 首次创建后台 WebView 前确保 compat polyfill 脚本与 Windows WebView2 Environment 均已就绪。
+  ///
+  /// polyfill 未加载成功或 Windows 下 Environment 为 null 时必须抛 [StateError]，
+  /// 绝不向 [HeadlessInAppWebView] 传入空脚本或 null environment，且允许后续再次 acquire() 重试。
+  @visibleForTesting
+  Future<({
+    WebViewEnvironment? environment,
+    UnmodifiableListView<UserScript> userScripts,
+  })> prepareCreateResourcesForTesting({bool? isWindowsOverride}) async {
+    final winEnv = WindowsWebViewEnvironmentService.instance;
+    final useWindowsEnv = isWindowsOverride ?? winEnv.isSupported;
+    if (useWindowsEnv) {
+      await Future.wait([WebViewSettings.preloadPolyfill(), winEnv.initialize()]);
+    } else {
+      await WebViewSettings.preloadPolyfill();
+    }
+    if (!WebViewSettings.isPolyfillReady) {
+      throw StateError('compat polyfill 未就绪，拒绝创建后台 WebView');
+    }
+    final environment = useWindowsEnv ? winEnv.environment : null;
+    if (useWindowsEnv && environment == null) {
+      throw StateError(
+        'Windows WebView2 Environment 未就绪，拒绝在默认 profile 创建后台 WebView',
+      );
+    }
+    return (
+      environment: environment,
+      userScripts: WebViewSettings.compatPolyfillScripts,
+    );
+  }
+
   Future<SiteWebView> _create() async {
+    final prepared = await prepareCreateResourcesForTesting();
     final view = SiteWebView();
     view.webView = HeadlessInAppWebView(
-      webViewEnvironment: Platform.isWindows
-          ? WindowsWebViewEnvironmentService.instance.environment
-          : null,
+      webViewEnvironment: prepared.environment,
       initialSettings: WebViewSettings.headless,
-      initialUserScripts: WebViewSettings.compatPolyfillScripts,
+      initialUserScripts: prepared.userScripts,
       onReceivedServerTrustAuthRequest: (_, challenge) =>
           WebViewSettings.handleServerTrustAuthRequest(challenge),
       onWebViewCreated: (controller) {

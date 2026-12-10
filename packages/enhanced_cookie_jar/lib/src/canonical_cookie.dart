@@ -1,4 +1,3 @@
-import 'dart:convert';
 import 'dart:io' as io;
 
 const _encodedCookiePrefix = '~enc~';
@@ -68,7 +67,9 @@ class CanonicalCookie {
   final DateTime? lastSyncedFromWebViewAt;
   final String? rawSetCookie;
 
-  String? get normalizedDomain {
+  late final String? normalizedDomain = _computeNormalizedDomain();
+
+  String? _computeNormalizedDomain() {
     final trimmed = domain?.trim();
     if (trimmed == null || trimmed.isEmpty) {
       if (!hostOnly) return null;
@@ -110,12 +111,18 @@ class CanonicalCookie {
   /// 故意不含 hostOnly：同域名同名 cookie 只保留一份，新的替换旧的。
   /// 虽然 RFC 6265bis 将 host-only-flag 纳入 identity，但各平台 WebView API
   /// 无法可靠还原 hostOnly，保留它会导致同名 cookie 以不同 hostOnly 共存（多副本 bug）。
-  String get storageKey => jsonEncode([
-    name,
-    normalizedDomain,
-    path,
-    partitionKey,
-  ]);
+  ///
+  /// 仅用于内存去重与索引（不写入磁盘）：采用长度前缀双射编码替代 `jsonEncode`，
+  /// 严格区分 `null` 与 `""` 且对含 `:` / `|` 等特殊字符无碰撞；实例不可变，惰性缓存。
+  late final String storageKey = _buildStorageKey();
+
+  String _buildStorageKey() {
+    final d = normalizedDomain;
+    final pk = partitionKey;
+    final dPart = d == null ? '-' : '${d.length}:$d';
+    final pkPart = pk == null ? '-' : '${pk.length}:$pk';
+    return '${name.length}:$name|$dPart|${path.length}:$path|$pkPart';
+  }
 
   /// 同 storageKey 覆盖决策：本 cookie 是否比 [other] 更应保留（更新鲜）。
   ///

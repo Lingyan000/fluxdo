@@ -10,8 +10,30 @@ import 'cookie_full_info.dart';
 import 'cookie_jar_service.dart';
 import 'cookie_logger.dart';
 import 'raw_cookie_writer.dart';
+import 'webview_cookie_priming.dart';
 
 typedef _CookieSession = ({int generation, int cancellation});
+
+/// 在读取原生 CookieStore 当时绑定作用域、会话代次与存储修订号的不可变快照。
+/// 仅当作用域与修订号全部一致时才允许跨步骤（如 Priming -> sweepAll）复用，
+/// 防止快照采集后发生的写入/失效或不同路径并发导致漏扫。
+class CookieStoreSnapshot {
+  const CookieStoreSnapshot({
+    required this.url,
+    required this.origin,
+    required this.cookies,
+    required this.sessionGeneration,
+    required this.cancellationGeneration,
+    required this.storeRevision,
+  });
+
+  final String url;
+  final String origin;
+  final List<CookieFullInfo> cookies;
+  final int sessionGeneration;
+  final int cancellationGeneration;
+  final int storeRevision;
+}
 
 /// Cookie 变体清扫内核（"Sweep" 操作）。
 ///
@@ -61,6 +83,8 @@ class SessionCookieSentinel {
   static const Duration _throttleWindow = Duration(seconds: 1);
   static const Duration defaultWriteTimeout = Duration(seconds: 5);
   static const Duration defaultDrainTimeout = Duration(seconds: 2);
+  static const Duration _sweepAllThrottleWindow = Duration(seconds: 5);
+  static const int _maxTrackedOrigins = 32;
   static const int _maxConsecutiveLockTimeouts = 3;
   static const String _pathDefault = '/';
 
@@ -72,13 +96,27 @@ class SessionCookieSentinel {
 
   final Map<String, Lock> _locks = {};
   final Map<String, DateTime> _lastSweptAt = {};
+  final Map<String, ({DateTime at, _CookieSession session, int revision})>
+  _lastSweepAll = {};
   final Map<String, int> _consecutiveLockTimeouts = {};
 
   /// 每次取消递增，原生操作晚于取消返回时仍能识别旧任务。
   int _cancellationGeneration = 0;
+
+  /// 原生 CookieStore 修订号：每次写/删、外部变更失效、取消均递增，
+  /// 用于在读取当时绑定快照版本并拦截过期快照复用。
+  int _storeRevision = 0;
   int _authBackSyncSuspendCount = 0;
   int _authBackSyncWindowCount = 0;
   int? _authForwardSyncBlockedGeneration;
+
+  int get storeRevision => _storeRevision;
+
+  int get cancellationGeneration => _cancellationGeneration;
+
+  void bumpStoreRevision() {
+    _storeRevision++;
+  }
   final Set<Future<dynamic>> _operations = {};
   final Set<Future<dynamic>> _authOperations = {};
   final Set<Future<void>> _inFlightAuthWrites = {};
@@ -652,6 +690,7 @@ class SessionCookieSentinel {
         if (isAborted()) {
           return _emitCancelled(url, name, session, watch);
         }
+        _storeRevision++;
         final writeFuture = _writer.setRawCookie(
           url,
           cookie.toSetCookieHeader(),
@@ -663,6 +702,7 @@ class SessionCookieSentinel {
         unawaited(
           writeFuture.then<void>(
             (_) {
+              _storeRevision++;
               if (!abandoned) return;
               if (!_isCancelled(session) && !_isAuthBackSyncBlocked(name)) {
                 scheduleSyncFromJar(url, [name]);
@@ -674,7 +714,9 @@ class SessionCookieSentinel {
                 unawaited(syncFromJar(url, name));
               }
             },
-            onError: (Object _) {},
+            onError: (Object _) {
+              _storeRevision++;
+            },
           ),
         );
         final outcome = await _awaitOpWithCancelAndTimeout(
@@ -920,29 +962,266 @@ class SessionCookieSentinel {
     }
   }
 
+  /// 使 `sweepAll` 的站点级节流缓存失效并推进存储修订号（如 CookieJar 变更、登出、CF 刷新后）。
+  void invalidateSweepAllCache() {
+    _storeRevision++;
+    _lastSweepAll.clear();
+  }
+
+  bool _wasRecentlySweptAll(
+    String scopeKey,
+    _CookieSession session, {
+    Duration within = _sweepAllThrottleWindow,
+  }) {
+    final record = _lastSweepAll[scopeKey];
+    if (record == null ||
+        record.session != session ||
+        record.revision != _storeRevision) {
+      return false;
+    }
+    return DateTime.now().difference(record.at) < within;
+  }
+
+  void _recordSweepAll(
+    String scopeKey,
+    _CookieSession session,
+    int revision,
+  ) {
+    _lastSweepAll.remove(scopeKey);
+    if (_lastSweepAll.length >= _maxTrackedOrigins) {
+      _lastSweepAll.remove(_lastSweepAll.keys.first);
+    }
+    _lastSweepAll[scopeKey] = (
+      at: DateTime.now(),
+      session: session,
+      revision: revision,
+    );
+  }
+
   /// 对当前 url 适用的所有 cookie name 并发执行 sweep。
   ///
   /// name 集合 = jar 中适用 cookie 的 name ∪ WV 中已有 cookie 的 name。
   /// 这样既同步 jar 已有的, 也清理 WV 中孤儿/重复的。
-  Future<List<SweepResult>> sweepAll(String url) async {
+  ///
+  /// - [force] 为 false 且未传入 [prefetchedSnapshot] 时，仅在同范围、同会话且修订号未变
+  ///   的成功节流窗口内短路（枚举/清理失败绝不记节流）；
+  /// - 传入 [prefetchedSnapshot] 时严格校验其读取当时绑定的 `(url, session, storeRevision)`，
+  ///   任一失配立即丢弃并重新枚举；
+  /// - 发现 jar 中任意应同步的有效 Cookie（含认证与业务 Cookie）在 WebView 侧丢失时，
+  ///   立即失效 priming 并回写修复。
+  Future<List<SweepResult>> sweepAll(
+    String url, {
+    bool force = true,
+    CookieStoreSnapshot? prefetchedSnapshot,
+  }) async {
     final entryGen = _session;
+    final startRevision = _storeRevision;
     final uri = Uri.parse(url);
+    final normalizedUrl = uri.replace(query: '', fragment: '').toString();
+    final origin = uri.origin;
+    final scopeKey = normalizedUrl;
+
+    if (!force &&
+        prefetchedSnapshot == null &&
+        (_wasRecentlySweptAll(scopeKey, entryGen) ||
+            _wasRecentlySweptAll(origin, entryGen))) {
+      return const [];
+    }
+
     final names = <String>{};
+    List<CanonicalCookie> jarCookies = const [];
+    var jarLookupFailed = false;
     try {
-      final jarCookies = await _jar.loadCanonicalCookiesForRequest(uri);
+      jarCookies = await _jar.loadCanonicalCookiesForRequest(uri);
       names.addAll(jarCookies.map((c) => c.name));
     } catch (e) {
+      jarLookupFailed = true;
       debugPrint('[Sentinel] sweepAll jar lookup failed: $e');
     }
-    try {
-      final wvCookies = await _writer.getAllCookieInfos(url);
-      names.addAll(wvCookies.map((c) => c.name));
-    } catch (e) {
-      debugPrint('[Sentinel] sweepAll wv lookup failed: $e');
+
+    // 校验预取快照在读取当时绑定的 URL、会话代次与存储修订号是否仍然新鲜
+    List<CookieFullInfo>? wvCookies;
+    int? snapshotRevision;
+    var wvLookupFailed = false;
+    if (prefetchedSnapshot != null &&
+        prefetchedSnapshot.url == normalizedUrl &&
+        prefetchedSnapshot.origin == origin &&
+        prefetchedSnapshot.sessionGeneration == entryGen.generation &&
+        prefetchedSnapshot.cancellationGeneration == entryGen.cancellation &&
+        prefetchedSnapshot.storeRevision == _storeRevision) {
+      wvCookies = prefetchedSnapshot.cookies;
+      snapshotRevision = prefetchedSnapshot.storeRevision;
+    } else {
+      final revBeforeRead = _storeRevision;
+      try {
+        final readResult = await RawCookieWriter.readAllWithStatus(
+          _writer,
+          url,
+        );
+        if (readResult.failed) {
+          wvLookupFailed = true;
+          debugPrint('[Sentinel] sweepAll wv lookup failed: ${readResult.error}');
+        } else {
+          wvCookies = readResult.cookies;
+          // 若读取期间未发生写/删或失效，绑定读取前修订号供锁内校验；否则不复用
+          snapshotRevision =
+              _storeRevision == revBeforeRead ? revBeforeRead : null;
+        }
+      } catch (e) {
+        wvLookupFailed = true;
+        debugPrint('[Sentinel] sweepAll wv lookup failed: $e');
+      }
     }
-    if (_isCancelled(entryGen) || names.isEmpty) return const [];
-    final futures = names.map((name) => sweep(url, name, force: true));
-    return await Future.wait(futures);
+    if (wvCookies != null) {
+      names.addAll(wvCookies.map((c) => c.name));
+    }
+    if (_isCancelled(entryGen)) return const [];
+    if (names.isEmpty) {
+      if (!jarLookupFailed &&
+          !wvLookupFailed &&
+          _storeRevision == startRevision) {
+        _recordSweepAll(scopeKey, entryGen, startRevision);
+      }
+      return const [];
+    }
+
+    Map<String, int>? countsByName;
+    final missingJarNames = <String>{};
+    if (wvCookies != null) {
+      countsByName = <String, int>{};
+      final wvByName = <String, List<CookieFullInfo>>{};
+      for (final cookie in wvCookies) {
+        countsByName[cookie.name] = (countsByName[cookie.name] ?? 0) + 1;
+        wvByName.putIfAbsent(cookie.name, () => <CookieFullInfo>[]).add(cookie);
+      }
+      if (!jarLookupFailed) {
+        final expectedByName = <String, List<CanonicalCookie>>{};
+        for (final cookie in jarCookies) {
+          if (cookie.name == 'cf_clearance' ||
+              cookie.value.isEmpty ||
+              cookie.isExpired) {
+            continue;
+          }
+          if (isAuthBackSyncSuspended &&
+              CookieJarService.authCookieNames.contains(cookie.name)) {
+            continue;
+          }
+          expectedByName
+              .putIfAbsent(cookie.name, () => <CanonicalCookie>[])
+              .add(cookie);
+        }
+        // 按可辨识作用域 1-对-1 核对（含 path/domain/标志），避免同名不同 path
+        // 业务 Cookie 丢掉其一时仅靠名称计数误判为存在。
+        for (final entry in expectedByName.entries) {
+          final remaining = List<CookieFullInfo>.of(
+            wvByName[entry.key] ?? const <CookieFullInfo>[],
+          );
+          for (final expected in entry.value) {
+            final matchIdx = remaining.indexWhere(
+              (actual) =>
+                  matchesCanonical(actual, expected, compareValue: false),
+            );
+            if (matchIdx < 0) {
+              missingJarNames.add(entry.key);
+              break;
+            }
+            remaining.removeAt(matchIdx);
+          }
+        }
+      }
+    }
+
+    if (missingJarNames.isNotEmpty) {
+      // 监测到 WebView 侧丢失应同步的认证或业务 Cookie，立即失效 priming 并回写补齐。
+      WebViewCookiePriming.instance.invalidate();
+    }
+
+    final futures = names.map((name) {
+      if (missingJarNames.contains(name)) {
+        return _syncFromJar(url, name, entryGen);
+      }
+      return _sweepWithOptionalSnapshot(
+        url,
+        name,
+        entryGen,
+        prefetchedCount:
+            (countsByName != null && snapshotRevision != null)
+            ? (countsByName[name] ?? 0)
+            : null,
+        snapshotRevision: snapshotRevision,
+      );
+    });
+    final results = await Future.wait(futures);
+    final allSucceeded = results.every(
+      (r) => r.status != SweepStatus.failed && r.status != SweepStatus.cancelled,
+    );
+    if (!_isCancelled(entryGen) &&
+        !jarLookupFailed &&
+        !wvLookupFailed &&
+        allSucceeded &&
+        missingJarNames.isEmpty &&
+        _storeRevision == startRevision) {
+      final recordKey = await _resolveSweepAllScopeKey(uri, normalizedUrl);
+      if (!_isCancelled(entryGen) && _storeRevision == startRevision) {
+        _recordSweepAll(recordKey, entryGen, startRevision);
+      }
+    }
+    return results;
+  }
+
+  /// 若当前站点在 jar 中不存在非根路径 Cookie，则可安全按 origin 记节流；
+  /// 否则严格按规范 URL 隔离节流，避免不同路径互相跳过检查。
+  Future<String> _resolveSweepAllScopeKey(Uri uri, String normalizedUrl) async {
+    try {
+      final all = await _jar.loadAllCanonicalCookies();
+      final host = uri.host.toLowerCase();
+      for (final cookie in all) {
+        if (cookie.isExpired || cookie.value.isEmpty) continue;
+        if (cookie.path.isEmpty || cookie.path == '/') continue;
+        final domain = cookie.normalizedDomain ?? host;
+        if (host == domain || (!cookie.hostOnly && host.endsWith('.$domain'))) {
+          return normalizedUrl;
+        }
+      }
+      return uri.origin;
+    } catch (_) {
+      return normalizedUrl;
+    }
+  }
+
+  Future<SweepResult> _sweepWithOptionalSnapshot(
+    String url,
+    String name,
+    _CookieSession entryGen, {
+    int? prefetchedCount,
+    int? snapshotRevision,
+  }) async {
+    try {
+      return await _exclusive(
+        name,
+        () => _sweepInternal(
+          url,
+          name,
+          SweepIntent.ensureUnique,
+          entryGen,
+          prefetchedCount: prefetchedCount,
+          snapshotRevision: snapshotRevision,
+        ),
+      );
+    } on CookieStoreReadTimeout catch (error) {
+      return _handleReadTimeout(name, error);
+    } on TimeoutException {
+      return _handleLockTimeout(name);
+    } catch (e, s) {
+      debugPrint('[Sentinel] sweep $name @ $url failed: $e\n$s');
+      return SweepResult(
+        name: name,
+        status: SweepStatus.failed,
+        variantsBefore: 0,
+        variantsAfter: 0,
+        elapsed: Duration.zero,
+      );
+    }
   }
 
   /// 保留既有恢复入口，按名称锁核对并修复 jar 与 WV 的全部适用 Cookie。
@@ -986,8 +1265,10 @@ class SessionCookieSentinel {
   /// 推进取消代次，旧任务在下个检查点退出，新任务使用新代次。
   Future<void> cancelAllSweeps() async {
     _cancellationGeneration++;
+    _storeRevision++;
     _dirtySync.clear();
     _lastSweptAt.clear();
+    _lastSweepAll.clear();
   }
 
   /// 该 name 最近 [within] 时长内是否 sweep 过。
@@ -1002,8 +1283,10 @@ class SessionCookieSentinel {
   void resetForTest() {
     _locks.clear();
     _lastSweptAt.clear();
+    _lastSweepAll.clear();
     _consecutiveLockTimeouts.clear();
     _cancellationGeneration++;
+    _storeRevision = 0;
     _authBackSyncSuspendCount = 0;
     _authBackSyncWindowCount = 0;
     _authForwardSyncBlockedGeneration = null;
@@ -1022,8 +1305,10 @@ class SessionCookieSentinel {
     String url,
     String name,
     SweepIntent intent,
-    _CookieSession entryGen,
-  ) async {
+    _CookieSession entryGen, {
+    int? prefetchedCount,
+    int? snapshotRevision,
+  }) async {
     final stopwatch = Stopwatch()..start();
     _eventController.add(SweepInvoked(url: url, name: name, intent: intent));
     CookieLogger.sweep(
@@ -1039,7 +1324,14 @@ class SessionCookieSentinel {
       return _emitCancelled(url, name, entryGen, stopwatch);
     }
 
-    final variantsBefore = await _writer.countCookiesByName(url, name);
+    final int variantsBefore;
+    if (prefetchedCount != null &&
+        snapshotRevision != null &&
+        snapshotRevision == _storeRevision) {
+      variantsBefore = prefetchedCount;
+    } else {
+      variantsBefore = await _writer.countCookiesByName(url, name);
+    }
     if (_isCancelled(entryGen)) {
       return _emitCancelled(url, name, entryGen, stopwatch);
     }
@@ -1377,12 +1669,17 @@ class SessionCookieSentinel {
     }
 
     if (_isCancelled(entryGen)) return 0;
-    return _writer.nukeAllVariants(
-      url: url,
-      name: name,
-      domainCandidates: domainCandidates.toList(growable: false),
-      pathCandidates: pathCandidates.toList(growable: false),
-    );
+    _storeRevision++;
+    try {
+      return await _writer.nukeAllVariants(
+        url: url,
+        name: name,
+        domainCandidates: domainCandidates.toList(growable: false),
+        pathCandidates: pathCandidates.toList(growable: false),
+      );
+    } finally {
+      _storeRevision++;
+    }
   }
 
   /// 从 host 提取 registrable domain（简化版：取最后两段）。
@@ -1538,11 +1835,16 @@ class SessionCookieSentinel {
       final cookieToWrite = winnerValue == canonical.value
           ? canonical
           : canonical.copyWith(value: winnerValue);
-      await _writer.setRawCookie(
-        url,
-        cookieToWrite.toSetCookieHeader(),
-        writeSharedStorage: cookieToWrite.name != 'cf_clearance',
-      );
+      _storeRevision++;
+      try {
+        await _writer.setRawCookie(
+          url,
+          cookieToWrite.toSetCookieHeader(),
+          writeSharedStorage: cookieToWrite.name != 'cf_clearance',
+        );
+      } finally {
+        _storeRevision++;
+      }
       return;
     }
 
@@ -1583,11 +1885,16 @@ class SessionCookieSentinel {
     if (sameSite != null && sameSite.isNotEmpty) {
       attrs.add('SameSite=$sameSite');
     }
-    await _writer.setRawCookie(
-      url,
-      attrs.join('; '),
-      writeSharedStorage: winner.name != 'cf_clearance',
-    );
+    _storeRevision++;
+    try {
+      await _writer.setRawCookie(
+        url,
+        attrs.join('; '),
+        writeSharedStorage: winner.name != 'cf_clearance',
+      );
+    } finally {
+      _storeRevision++;
+    }
   }
 
   /// 反向同步 winner 到 jar（路径 B 场景）。

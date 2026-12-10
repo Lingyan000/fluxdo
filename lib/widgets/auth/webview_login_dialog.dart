@@ -253,6 +253,7 @@ class _WebViewLoginDialogState extends State<_WebViewLoginDialog> {
   bool _windowsInlineHtmlInjected = false;
   bool _cfRetryUsed = false; // CF 拦截自动重验证只做一次, 避免死循环
   bool _badCsrfRetryUsed = false; // BAD CSRF 同 WebView 重取 CSRF 重试只做一次
+  bool _webViewReady = WebViewSettings.isWebViewReady;
   VoidCallback? _releaseAuthBackSyncGuard;
   final int _flowGeneration = AuthSession().generation;
   // 最近一次 _runLogin 的参数, 重试时按阶段决定是否复用 hcaptchaToken。
@@ -262,11 +263,24 @@ class _WebViewLoginDialogState extends State<_WebViewLoginDialog> {
   @override
   void initState() {
     super.initState();
+    if (!_webViewReady) {
+      unawaited(_ensureWebViewReady());
+    }
     // 登录期间挂起 Jar → WebView 的认证 Cookie 回写，避免后台任务覆盖
     // 登录 WebView 刚拿到的 _forum_session，破坏与 CSRF token 的对应关系。
     _releaseAuthBackSyncGuard = SessionCookieSentinel.instance
         .suspendAuthBackSync();
     _startLoadTimeout();
+  }
+
+  Future<void> _ensureWebViewReady() async {
+    final ready = await WebViewSettings.ensureWebViewReady();
+    if (!mounted || _finished) return;
+    if (ready) {
+      setState(() => _webViewReady = true);
+    } else {
+      _failVerification();
+    }
   }
 
   void _releaseAuthGuard() {
@@ -302,14 +316,19 @@ class _WebViewLoginDialogState extends State<_WebViewLoginDialog> {
 
   void _retryVerification() {
     if (_finished || _phase != CaptchaPanelPhase.failed) return;
+    final ready = WebViewSettings.isWebViewReady;
     setState(() {
       _attempt++;
       _checkboxHeight = null;
       _challengeHeight = null;
       _controller = null;
       _windowsInlineHtmlInjected = false;
+      _webViewReady = ready;
       _phase = CaptchaPanelPhase.loading;
     });
+    if (!ready) {
+      unawaited(_ensureWebViewReady());
+    }
     _startLoadTimeout();
   }
 
@@ -1184,7 +1203,7 @@ document.close();
           : _challengeHeight,
       message: message,
       onRetry: _retryVerification,
-      child: _phase == CaptchaPanelPhase.failed
+      child: _phase == CaptchaPanelPhase.failed || !_webViewReady
           ? null
           : LayoutBuilder(
               builder: (context, bounds) {
@@ -1202,7 +1221,7 @@ document.close();
 
   Widget _webView(int attempt, String document) => InAppWebView(
     key: ValueKey(attempt),
-    webViewEnvironment: Platform.isWindows
+    webViewEnvironment: WindowsWebViewEnvironmentService.instance.isSupported
         ? WindowsWebViewEnvironmentService.instance.environment
         : null,
     initialUrlRequest: Platform.isWindows

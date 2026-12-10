@@ -16,6 +16,14 @@ import 'cf_challenge_service.dart';
 import 'cf_clearance_refresh_service.dart';
 import 'preloaded_html_parser.dart';
 
+/// 单飞共享加载槽的收敛结果，用于明确区分显式 reset 取消与 hydrateFromHtml 接管。
+enum _SharedLoadOutcome {
+  succeeded,
+  supersededByHydrate,
+  hydrateFailed,
+  cancelledByReset,
+}
+
 /// 预加载数据服务
 /// 从首页 HTML 中提取 Discourse 预加载数据，避免额外 API 请求。
 /// 新版站点为 `<script type="application/json" id="data-preloaded">` 标签
@@ -35,13 +43,9 @@ class PreloadedDataService {
   Map<String, dynamic>? _siteSettings;
   Map<String, dynamic>? _site; // 站点信息（包含 categories）
   Map<String, dynamic>? _topicTrackingStateMeta;
-  Map<String, dynamic>? _topicListData; // 首页话题列表原始数据
   TopicListResponse? _cachedTopicListResponse; // 缓存的已解析话题列表
-  Completer<TopicListResponse?>? _topicListResponseCompleter;
   List<Map<String, dynamic>>? _customEmoji; // 自定义 emoji
   List<Map<String, dynamic>>? _topicTrackingStates; // 话题追踪状态
-  String? _topicTrackingStatesRawJson;
-  Completer<List<Map<String, dynamic>>?>? _topicTrackingStatesCompleter;
   List<String>? _enabledReactions;
   String? _sharedSessionKey; // MessageBus 跨域认证 key
   String? _longPollingBaseUrl; // MessageBus 独立域名
@@ -50,12 +54,34 @@ class PreloadedDataService {
   String? _s3CdnUrl; // S3 CDN 域名（如 https://cdn3.linux.do）
   String? _s3BaseUrl; // S3 基础 URL（如 //linuxdo-uploads.s3.linux.do）
   List<String>? _pluginCandidates; // 首页 HTML 中扫到的 plugin js url 列表
-  bool _hasDiscourseSetup = false; // 是否提取到 data-discourse-setup 标签
   bool _loaded = false;
-  int _resetEpoch = 0;
-  int? _activeLoadEpoch;
-  int? _activeLoadGeneration;
-  Future<void>? _activeLoadFuture;
+  /// 单调递增加载代际：每次 reset / refresh / hydrate / debugSeed 递增，
+  /// 彻底阻止旧代际 HTTP/compute 晚到覆盖新状态或误标 `_loaded = true`。
+  int _loadGeneration = 0;
+
+  /// 仅在显式 reset / refresh / debugSeed 时递增，用于跨账号保护消费型 getter
+  /// （与同账号登录期 hydrateFromHtml 接管区分开）。
+  int _resetVersion = 0;
+
+  /// 单飞加载共享 Completer，替代 50ms 轮询等待（覆盖 HTTP 加载与 hydrateFromHtml）。
+  Completer<_SharedLoadOutcome>? _loadingCompleter;
+  int? _loadingGeneration;
+  int? _loadingAuthGeneration;
+
+  /// 对外 ensureLoaded() 共享等待 Future，支持在 hydrate 接管与失败回退间无缝跟随。
+  Future<void>? _sharedEnsureFuture;
+  int? _sharedEnsureAuthGeneration;
+
+  @visibleForTesting
+  int computeCallCountForTesting = 0;
+
+  @visibleForTesting
+  Future<void> Function()? debugBeforeComputeForTesting;
+
+  @visibleForTesting
+  void resetComputeCallCountForTesting() {
+    computeCallCountForTesting = 0;
+  }
 
   PreloadedDataService._internal()
     : _dio = DiscourseDio.create(
@@ -121,10 +147,9 @@ class PreloadedDataService {
     _cfChallenge.setContext(context);
   }
 
-  /// 确保预加载数据已准备好
-  Future<void> ensureLoaded({bool skipWebViewAdapter = false}) async {
-    await _ensureLoaded(skipWebViewAdapter: skipWebViewAdapter);
-  }
+  /// 确保预加载数据已准备好（直接返回 single-flight 共享 Future）
+  Future<void> ensureLoaded({bool skipWebViewAdapter = false}) =>
+      _ensureLoaded(skipWebViewAdapter: skipWebViewAdapter);
 
   /// 获取 currentUser 数据（包含通知计数等）
   Future<Map<String, dynamic>?> getCurrentUser() async {
@@ -429,12 +454,6 @@ class PreloadedDataService {
   /// 用于初始化侧边栏的未读计数
   Future<List<Map<String, dynamic>>?> getTopicTrackingStates() async {
     await _ensureLoaded();
-    if (_topicTrackingStates != null) return _topicTrackingStates;
-    if (_topicTrackingStatesRawJson == null &&
-        _topicTrackingStatesCompleter == null) {
-      return null;
-    }
-    await _decodeTopicTrackingStatesAsync();
     return _topicTrackingStates;
   }
 
@@ -452,42 +471,15 @@ class PreloadedDataService {
   /// 获取预加载的首页话题列表（仅首次加载时有效）
   /// 返回 TopicListResponse 或 null
   Future<TopicListResponse?> getInitialTopicList() async {
+    final callResetVersion = _resetVersion;
     await _ensureLoaded();
-    if (_cachedTopicListResponse != null) {
-      final response = _cachedTopicListResponse;
-      _cachedTopicListResponse = null;
-      _topicListData = null;
-      _topicListResponseCompleter = null;
-      return response;
-    }
-    if (_topicListData == null && _topicListResponseCompleter == null) {
-      return null;
-    }
-
-    try {
-      if (_cachedTopicListResponse == null &&
-          _topicListResponseCompleter != null) {
-        await _topicListResponseCompleter!.future;
-      }
-      if (_cachedTopicListResponse == null) return null;
-      final response = _cachedTopicListResponse;
-      _cachedTopicListResponse = null;
-      _topicListData = null;
-      _topicListResponseCompleter = null;
-      return response;
-    } catch (e) {
-      debugPrint('[PreloadedData] 解析 topic_list 失败: $e');
-      _topicListData = null;
-      _topicListResponseCompleter = null;
-      return null;
-    }
+    // 若等待期间发生显式 reset / refresh / 切号，绝不消费新账号的一次性话题列表。
+    if (callResetVersion != _resetVersion) return null;
+    return getInitialTopicListSync();
   }
 
   /// 检查是否有预加载的话题列表可用
-  bool get hasInitialTopicList =>
-      _cachedTopicListResponse != null ||
-      _topicListData != null ||
-      _topicListResponseCompleter != null;
+  bool get hasInitialTopicList => _cachedTopicListResponse != null;
 
   /// 同步获取预加载的话题列表（如果已加载）
   /// 返回 TopicListResponse 或 null
@@ -496,67 +488,86 @@ class PreloadedDataService {
     if (_cachedTopicListResponse == null) return null;
     final response = _cachedTopicListResponse;
     _cachedTopicListResponse = null; // 消费后清除
-    _topicListData = null;
-    _topicListResponseCompleter = null;
     return response;
   }
 
-  /// 强制刷新预加载数据
+  /// 显式重置/刷新推进代际并主动解除旧代际在途等待者，避免依赖永不返回的旧 HTTP/I/O。
+  int _cancelInFlightForReset() {
+    _resetVersion++;
+    final generation = ++_loadGeneration;
+    final previous = _loadingCompleter;
+    _loadingCompleter = null;
+    _loadingGeneration = null;
+    _loadingAuthGeneration = null;
+    _sharedEnsureFuture = null;
+    _sharedEnsureAuthGeneration = null;
+    if (previous != null && !previous.isCompleted) {
+      previous.complete(_SharedLoadOutcome.cancelledByReset);
+    }
+    return generation;
+  }
+
+  /// 强制刷新预加载数据（先拉取并校验新快照，成功后原子替换；失败/损坏时零污染保留旧会话）
   Future<void> refresh() async {
-    _resetEpoch++;
-    _clearCachedData();
-    await _loadPreloadedData();
+    _cancelInFlightForReset();
+    await _ensureLoaded(forceReload: true);
   }
 
   /// 直接从已有 HTML 快照恢复预加载数据。
   ///
   /// 适用于登录 WebView 已经拿到完整页面的场景，避免重复请求首页。
+  /// 接管在途加载时先挂好新 hydrate 槽再以 `supersededByHydrate` 通知旧等待者，
+  /// 使正在等待的 `ensureLoaded()` 无缝继续等待 hydrate 结果（并在失败时自动单飞回退 HTTP）。
+  /// 在新快照通过完整结构与引导数据校验前，绝不清空或覆写现有有效会话及任何元数据。
   /// 返回是否成功解析到 data-preloaded。
   Future<bool> hydrateFromHtml(String html) async {
-    final startEpoch = ++_resetEpoch;
-    final generation = AuthSession().generation;
-    _clearCachedData();
-    final preloaded = await PreloadedHtmlParser.parseHtmlInIsolate(html);
-    if (_resetEpoch != startEpoch || !AuthSession().isValid(generation)) {
-      return false;
-    }
-    if (preloaded == null) {
-      debugPrint('[PreloadedData] HTML 快照不包含可用的 data-preloaded');
-      return false;
-    }
-    if (!_isPreloadedComplete(
-      html,
-      preloaded,
-      requireReusableBootstrap: true,
-    )) {
-      debugPrint('[PreloadedData] HTML 快照缺少完整引导数据，跳过恢复');
-      return false;
-    }
-    // 提交前推进代次并清空缓存（含可能被并发 HTTP 先写入的会话级字段）：
-    // 既避免与在途 ensureLoaded() 混合写入，也防止旧 HTTP 响应的
-    // sharedSessionKey / longPollingBaseUrl 残留在登录快照用户缓存中。
-    final commitEpoch = ++_resetEpoch;
-    _clearCachedData(clearSessionFields: true);
-    if (!_applyParsedPreloadedHtml(
-      html,
-      preloaded,
-      epoch: commitEpoch,
-      generation: generation,
-      requireReusableBootstrap: true,
-    )) {
-      debugPrint(
-        '[PreloadedData] HTML 快照缺少完整引导数据或解析失败: '
-        'hasSetup=$_hasDiscourseSetup, '
-        'hasCurrentUser=${_currentUser != null && _currentUser!.isNotEmpty}, '
-        'hasSiteSettings=${_siteSettings != null}, '
-        'hasSite=${_site != null}',
-      );
-      return false;
+    final generation = ++_loadGeneration;
+    final authGeneration = AuthSession().generation;
+    final previous = _loadingCompleter;
+    final completer = Completer<_SharedLoadOutcome>();
+    _loadingCompleter = completer;
+    _loadingGeneration = generation;
+    _loadingAuthGeneration = authGeneration;
+    if (previous != null && !previous.isCompleted) {
+      previous.complete(_SharedLoadOutcome.supersededByHydrate);
     }
 
-    _loaded = true;
-    debugPrint('[PreloadedData] 已从 HTML 快照恢复数据');
-    return true;
+    var outcome = _SharedLoadOutcome.hydrateFailed;
+    try {
+      final parsed = await _parsePreloadedDataFromHtml(
+        html,
+        generation: generation,
+        authGeneration: authGeneration,
+        requireReusableBootstrap: true,
+      );
+      if (generation != _loadGeneration ||
+          !AuthSession().isValid(authGeneration)) {
+        return false;
+      }
+      if (!parsed) {
+        debugPrint('[PreloadedData] HTML 快照不包含可用或完整的 data-preloaded');
+        return false;
+      }
+
+      _loaded = true;
+      outcome = _SharedLoadOutcome.succeeded;
+      debugPrint('[PreloadedData] 已从 HTML 快照恢复数据');
+      return true;
+    } finally {
+      if (identical(_loadingCompleter, completer)) {
+        _loadingCompleter = null;
+        _loadingGeneration = null;
+        _loadingAuthGeneration = null;
+      }
+      if (!completer.isCompleted) {
+        completer.complete(
+          generation != _loadGeneration ||
+                  !AuthSession().isValid(authGeneration)
+              ? _SharedLoadOutcome.cancelledByReset
+              : outcome,
+        );
+      }
+    }
   }
 
   void _clearCachedData({bool clearSessionFields = false}) {
@@ -565,16 +576,11 @@ class PreloadedDataService {
     _siteSettings = null;
     AvatarUrl.configure(_siteSettings?['avatar_sizes']);
     _site = null;
-    _topicListData = null;
     _cachedTopicListResponse = null;
-    _topicListResponseCompleter = null;
     _customEmoji = null;
     _topicTrackingStates = null;
-    _topicTrackingStatesRawJson = null;
-    _topicTrackingStatesCompleter = null;
     _enabledReactions = null;
     _topicTrackingStateMeta = null;
-    _hasDiscourseSetup = false;
     if (clearSessionFields) {
       _sharedSessionKey = null;
       _longPollingBaseUrl = null;
@@ -599,6 +605,7 @@ class PreloadedDataService {
     Map<String, dynamic>? siteSettings,
     bool? loaded,
   }) {
+    _cancelInFlightForReset();
     _currentUser = currentUser;
     _siteSettings = siteSettings;
     if (loaded != null) _loaded = loaded;
@@ -606,272 +613,626 @@ class PreloadedDataService {
   }
 
   void reset() {
-    _resetEpoch++;
-    _clearCachedData();
+    _cancelInFlightForReset();
+    _clearCachedData(clearSessionFields: true);
     _baseUri = '';
     _cdnUrl = null;
     _s3CdnUrl = null;
     _s3BaseUrl = null;
-    _sharedSessionKey = null;
-    _longPollingBaseUrl = null;
-    _pluginCandidates = null;
   }
 
-  /// 确保数据已加载
-  Future<void> _ensureLoaded({bool skipWebViewAdapter = false}) async {
-    if (_loaded) return;
-    final inFlight = _activeLoadFuture;
-    if (inFlight != null &&
-        _activeLoadEpoch == _resetEpoch &&
-        _activeLoadGeneration == AuthSession().generation) {
-      try {
-        await inFlight;
-      } catch (_) {
-        // 同代在途请求失败后，由当前调用方重新发起尝试。
-      }
-      if (_loaded) return;
+  /// 确保数据已加载（single-flight 共享等待，支持 hydrate 接管与失败单飞回退）
+  Future<void> _ensureLoaded({
+    bool skipWebViewAdapter = false,
+    bool forceReload = false,
+  }) {
+    if (!forceReload && _loaded) return Future<void>.value();
+    final authGeneration = AuthSession().generation;
+    final existing = _sharedEnsureFuture;
+    if (existing != null && _sharedEnsureAuthGeneration == authGeneration) {
+      return existing;
     }
-    await _loadPreloadedData(skipWebViewAdapter: skipWebViewAdapter);
+
+    final done = Completer<void>();
+    final future = done.future;
+    _sharedEnsureFuture = future;
+    _sharedEnsureAuthGeneration = authGeneration;
+    () async {
+      try {
+        await _runEnsureLoop(
+          skipWebViewAdapter: skipWebViewAdapter,
+          forceReload: forceReload,
+          authGeneration: authGeneration,
+        );
+        if (identical(_sharedEnsureFuture, future)) {
+          _sharedEnsureFuture = null;
+          _sharedEnsureAuthGeneration = null;
+        }
+        if (!done.isCompleted) done.complete();
+      } catch (error, stackTrace) {
+        if (identical(_sharedEnsureFuture, future)) {
+          _sharedEnsureFuture = null;
+          _sharedEnsureAuthGeneration = null;
+        }
+        if (!done.isCompleted) done.completeError(error, stackTrace);
+      }
+    }();
+    return future;
+  }
+
+  Future<void> _runEnsureLoop({
+    required bool skipWebViewAdapter,
+    required int authGeneration,
+    bool forceReload = false,
+  }) async {
+    final startResetVersion = _resetVersion;
+    var pendingForceReload = forceReload;
+    while (true) {
+      if (startResetVersion != _resetVersion ||
+          !AuthSession().isValid(authGeneration)) {
+        return;
+      }
+      if (!pendingForceReload && _loaded) return;
+      final inFlight = _loadingCompleter;
+      final _SharedLoadOutcome outcome;
+      if (inFlight != null &&
+          !inFlight.isCompleted &&
+          _loadingGeneration == _loadGeneration &&
+          _loadingAuthGeneration == authGeneration) {
+        outcome = await inFlight.future;
+      } else {
+        pendingForceReload = false;
+        outcome = await _loadPreloadedData(
+          skipWebViewAdapter: skipWebViewAdapter,
+          authGeneration: authGeneration,
+        );
+      }
+      switch (outcome) {
+        case _SharedLoadOutcome.succeeded:
+        case _SharedLoadOutcome.cancelledByReset:
+          return;
+        case _SharedLoadOutcome.supersededByHydrate:
+          // hydrateFromHtml 接管：不提前返回，立即继续循环等待新 hydrate 槽位。
+          continue;
+        case _SharedLoadOutcome.hydrateFailed:
+          // 让出一个微任务：若 hydrateFromHtml 的调用方在收到 false 后紧接着同步调用
+          // refresh()/reset()，优先让显式刷新接管并避免多发一次重复回退请求；
+          // 否则在当前代际自动发起一次单飞回退 HTTP。
+          await Future<void>.value();
+          if (!pendingForceReload && _loaded) return;
+          if (startResetVersion != _resetVersion ||
+              !AuthSession().isValid(authGeneration)) {
+            return;
+          }
+          continue;
+      }
+    }
   }
 
   /// 加载预加载数据
-  Future<void> _loadPreloadedData({bool skipWebViewAdapter = false}) async {
-    final generation = AuthSession().generation;
-    final resetEpoch = _resetEpoch;
-    final existing = _activeLoadFuture;
+  Future<_SharedLoadOutcome> _loadPreloadedData({
+    bool skipWebViewAdapter = false,
+    int? authGeneration,
+  }) {
+    final generation = _loadGeneration;
+    final activeAuthGeneration = authGeneration ?? AuthSession().generation;
+    final existing = _loadingCompleter;
     if (existing != null &&
-        _activeLoadEpoch == resetEpoch &&
-        _activeLoadGeneration == generation) {
-      return existing;
-    }
-    late final Future<void> loadFuture;
-    loadFuture = _runLoadPreloadedData(
-      generation: generation,
-      resetEpoch: resetEpoch,
-      skipWebViewAdapter: skipWebViewAdapter,
-    ).whenComplete(() {
-      if (identical(_activeLoadFuture, loadFuture)) {
-        _activeLoadFuture = null;
-        _activeLoadEpoch = null;
-        _activeLoadGeneration = null;
-      }
-    });
-    _activeLoadFuture = loadFuture;
-    _activeLoadEpoch = resetEpoch;
-    _activeLoadGeneration = generation;
-    return loadFuture;
-  }
-
-  Future<void> _runLoadPreloadedData({
-    required int generation,
-    required int resetEpoch,
-    required bool skipWebViewAdapter,
-  }) async {
-    // 发起 HTTP 请求获取数据
-    debugPrint('[PreloadedData] 发起 HTTP 请求');
-    final response = await _dio.get(
-      AppConstants.baseUrl,
-      options: Options(
-        extra: {
-          if (AppConstants.skipCsrfForHomeRequest) 'skipCsrf': true,
-          // 诊断标注:首页 HTML 是 CF 盾高发路径,日志里需可辨识
-          'requestTag': 'preload-home',
-          // 允许在兼容模式（永久或临时）及 CF 重试兜底时由 WebView 适配器接管。
-          WebViewHttpAdapter.resourceKindExtraKey:
-              WebViewHttpAdapter.resourceKindHtml,
-          if (skipWebViewAdapter) FluxRequestKeys.skipWebViewAdapter: true,
-        },
-      ),
-    );
-
-    if (!AuthSession().isValid(generation) || _resetEpoch != resetEpoch) {
-      // 已被新会话、reset()、refresh() 或 hydrateFromHtml() 接管：过期任务直接退出，不清空新缓存。
-      return;
+        !existing.isCompleted &&
+        _loadingGeneration == generation &&
+        _loadingAuthGeneration == activeAuthGeneration) {
+      return existing.future;
     }
 
-    final rawData = response.data;
-    if (rawData is! String) {
-      throw const FormatException('首页响应不是有效的 HTML 文本');
-    }
-    final preDecoded = response.requestOptions.extra.remove(
-      WebViewHttpAdapter.decodedPreloadedExtraKey,
-    );
-    final preloaded = preDecoded is Map<String, dynamic>
-        ? preDecoded
-        : await PreloadedHtmlParser.parseHtmlInIsolate(rawData);
-    if (!AuthSession().isValid(generation) || _resetEpoch != resetEpoch) {
-      return;
-    }
-    if (preloaded == null ||
-        !_applyParsedPreloadedHtml(
+    final completer = Completer<_SharedLoadOutcome>();
+    _loadingCompleter = completer;
+    _loadingGeneration = generation;
+    _loadingAuthGeneration = activeAuthGeneration;
+
+    () async {
+      try {
+        // 发起 HTTP 请求获取数据
+        debugPrint('[PreloadedData] 发起 HTTP 请求');
+        final response = await _dio.get(
+          AppConstants.baseUrl,
+          options: Options(
+            extra: {
+              if (AppConstants.skipCsrfForHomeRequest) 'skipCsrf': true,
+              // 诊断标注:首页 HTML 是 CF 盾高发路径,日志里需可辨识
+              'requestTag': 'preload-home',
+              // 允许在兼容模式（永久或临时）及 CF 重试兜底时由 WebView 适配器接管。
+              WebViewHttpAdapter.resourceKindExtraKey:
+                  WebViewHttpAdapter.resourceKindHtml,
+              if (skipWebViewAdapter) FluxRequestKeys.skipWebViewAdapter: true,
+            },
+          ),
+        );
+
+        if (generation != _loadGeneration ||
+            !AuthSession().isValid(activeAuthGeneration)) {
+          if (identical(_loadingCompleter, completer)) {
+            _loadingCompleter = null;
+            _loadingGeneration = null;
+            _loadingAuthGeneration = null;
+          }
+          if (!completer.isCompleted) {
+            completer.complete(_SharedLoadOutcome.cancelledByReset);
+          }
+          return;
+        }
+
+        final rawData = response.data;
+        if (rawData is! String) {
+          throw const FormatException('首页响应不是有效的 HTML 文本');
+        }
+        final preDecoded = response.requestOptions.extra.remove(
+          WebViewHttpAdapter.decodedPreloadedExtraKey,
+        );
+        final parsed = await _parsePreloadedDataFromHtml(
           rawData,
-          preloaded,
-          epoch: resetEpoch,
           generation: generation,
-          requireReusableBootstrap: false,
-        )) {
-      // 保留未加载状态，让启动页展示失败并允许重新请求。
-      throw const FormatException('首页 HTML 未解析出有效的 data-preloaded 数据');
-    }
-    debugPrint('[PreloadedData] 数据加载成功');
-    _loaded = true;
-    // 预热完成后仅更新站点基础数据和 sitekey。cf_clearance 自动续期
-    // 由 BrowserTrustCoordinator 统一判断启动，避免预加载服务绕过生命周期门禁。
+          authGeneration: activeAuthGeneration,
+          preDecoded: preDecoded is Map<String, dynamic> ? preDecoded : null,
+        );
+
+        if (generation != _loadGeneration ||
+            !AuthSession().isValid(activeAuthGeneration)) {
+          if (identical(_loadingCompleter, completer)) {
+            _loadingCompleter = null;
+            _loadingGeneration = null;
+            _loadingAuthGeneration = null;
+          }
+          if (!completer.isCompleted) {
+            completer.complete(_SharedLoadOutcome.cancelledByReset);
+          }
+          return;
+        }
+
+        if (!parsed) {
+          // 保留未加载状态，让启动页展示失败并允许重新请求。
+          throw const FormatException('首页 HTML 未解析出有效的 data-preloaded 数据');
+        }
+        debugPrint('[PreloadedData] 数据加载成功');
+        _loaded = true;
+        if (identical(_loadingCompleter, completer)) {
+          _loadingCompleter = null;
+          _loadingGeneration = null;
+          _loadingAuthGeneration = null;
+        }
+        if (!completer.isCompleted) {
+          completer.complete(_SharedLoadOutcome.succeeded);
+        }
+        // 预热完成后仅更新站点基础数据和 sitekey。cf_clearance 自动续期
+        // 由 BrowserTrustCoordinator 统一判断启动，避免预加载服务绕过生命周期门禁。
+      } catch (error, stackTrace) {
+        // 失败或超时先清理在途状态再通知调用方，确保立即重试时可重新发起请求
+        if (identical(_loadingCompleter, completer)) {
+          _loadingCompleter = null;
+          _loadingGeneration = null;
+          _loadingAuthGeneration = null;
+        }
+        if (!completer.isCompleted) {
+          if (generation != _loadGeneration ||
+              !AuthSession().isValid(activeAuthGeneration)) {
+            completer.complete(_SharedLoadOutcome.cancelledByReset);
+          } else {
+            completer.completeError(error, stackTrace);
+          }
+        }
+      }
+    }();
+
+    return completer.future;
   }
 
-  static final RegExp _discourseSetupTagPattern = RegExp(
-    r'''id=["']data-discourse-setup["'][^>]*>''',
-    caseSensitive: false,
-  );
-
-  /// 匿名与登录态都应至少包含站点配置或站点元信息，避免空 `{}` 被永久标成已加载。
-  bool _hasMinimumBootstrapData() {
-    return _siteSettings != null || _site != null;
-  }
-
-  /// 纯只读校验预加载映射与 HTML 是否满足引导完整性要求，
-  /// 在写入 CSRF token、`sharedSessionKey` 等任何会话/单例状态前调用。
-  bool _isPreloadedComplete(
-    String html,
-    Map<String, dynamic> preloaded, {
-    required bool requireReusableBootstrap,
-  }) {
-    final currentUser = preloaded['currentUser'];
-    final siteSettings = preloaded['siteSettings'];
-    final site = preloaded['site'];
-    if (currentUser != null && currentUser is! Map<String, dynamic>) {
-      return false;
-    }
-    if (siteSettings != null && siteSettings is! Map<String, dynamic>) {
-      return false;
-    }
-    if (site != null && site is! Map<String, dynamic>) {
-      return false;
-    }
-    if (preloaded['topicTrackingStateMeta'] != null &&
-        preloaded['topicTrackingStateMeta'] is! Map<String, dynamic>) {
-      return false;
-    }
-    if (preloaded['customEmoji'] != null &&
-        preloaded['customEmoji'] is! List) {
-      return false;
-    }
-    final hasCurrentUser = currentUser is Map && currentUser.isNotEmpty;
-    final hasSiteSettings = siteSettings is Map<String, dynamic>;
-    final hasSite = site is Map<String, dynamic>;
-    if (requireReusableBootstrap) {
-      final hasSetup = _discourseSetupTagPattern.hasMatch(html);
-      return hasSetup && hasCurrentUser && hasSiteSettings && hasSite;
-    }
-    return hasSiteSettings || hasSite;
-  }
-
-  /// 将已解码的首页预加载数据与 HTML 元信息原子写入当前缓存。
+  /// 在单次后台 Isolate `compute` 中完成 HTML 元数据提取、JSON 解码与
+  /// `TopicListResponse` 构造，只跨 Isolate 传输一次结构化结果，避免双倍深拷贝。
   ///
-  /// 先做纯只读完整性校验，只有满足引导要求且核心字段解析成功后，才提交
-  /// CSRF / `sharedSessionKey` / CDN 等会话数据并启动后台 isolate 解析，
-  /// 避免被拒绝的快照污染会话或回写脏状态。
-  bool _applyParsedPreloadedHtml(
-    String html,
-    Map<String, dynamic> preloaded, {
-    required int epoch,
+  /// 损坏判定前移至所有状态发布与持久化之前：一旦存在 `data-preloaded` 损坏或
+  /// 引导数据不完整，绝不更新 CSRF、`sharedSessionKey`、`cdnUrl`、
+  /// `currentUser`、`siteSettings`、`site`、`isLoaded` 中的任何一项。
+  Future<bool> _parsePreloadedDataFromHtml(
+    String html, {
     required int generation,
-    required bool requireReusableBootstrap,
-  }) {
-    if (!_isPreloadedComplete(
+    required int authGeneration,
+    bool requireReusableBootstrap = false,
+    Map<String, dynamic>? preDecoded,
+  }) async {
+    final beforeCompute = debugBeforeComputeForTesting;
+    if (beforeCompute != null) {
+      await beforeCompute();
+      if (generation != _loadGeneration ||
+          !AuthSession().isValid(authGeneration)) {
+        return false;
+      }
+    }
+    computeCallCountForTesting++;
+    final parsed = await compute(_parsePreloadedHtmlInIsolate, <Object?>[
       html,
-      preloaded,
-      requireReusableBootstrap: requireReusableBootstrap,
-    )) {
+      AppConstants.baseUrl,
+      preDecoded,
+    ]);
+
+    // 后台解析返回时如已发生 reset / 切号 / 新一轮刷新，彻底丢弃过期结果。
+    if (generation != _loadGeneration ||
+        !AuthSession().isValid(authGeneration)) {
       return false;
     }
-    if (!_applyPreloadedMapSync(preloaded)) {
-      _resetEpoch++;
-      _clearCachedData();
+
+    if (parsed.hasCorruptPreloadedData) {
+      debugPrint('[PreloadedData] data-preloaded 结构或字段类型损坏，拒绝发布任何状态与元数据');
       return false;
     }
-    _extractCdnUrlFromHtml(html);
+
+    if (!parsed.hasPreloadedData) {
+      // 仅对根本不含 data-preloaded 的挑战页提取 Turnstile sitekey，
+      // 绝不覆写已存在的 CSRF / sharedSessionKey / cdnUrl / 会话缓存。
+      if (!requireReusableBootstrap &&
+          parsed.turnstileSitekey != null &&
+          parsed.turnstileSitekey!.isNotEmpty) {
+        CfClearanceRefreshService().updateSitekey(parsed.turnstileSitekey!);
+      }
+      debugPrint('[PreloadedData] 未找到或无法解析 data-preloaded 数据');
+      return false;
+    }
+
     final isComplete = requireReusableBootstrap
-        ? _hasReusableBootstrapData()
-        : _hasMinimumBootstrapData();
+        ? _hasReusableBootstrapDataForResult(parsed)
+        : (parsed.siteSettings != null || parsed.site != null);
     if (!isComplete) {
-      _resetEpoch++;
-      _clearCachedData();
+      debugPrint(
+        '[PreloadedData] HTML 快照缺少完整引导数据: '
+        'hasSetup=${parsed.hasDiscourseSetup}, '
+        'hasCurrentUser=${parsed.currentUser != null && parsed.currentUser!.isNotEmpty}, '
+        'hasSiteSettings=${parsed.siteSettings != null}, '
+        'hasSite=${parsed.site != null}',
+      );
       return false;
     }
-    _extractCsrfTokenFromHtml(html);
-    _extractSharedSessionKeyFromHtml(html);
-    _extractTurnstileSitekeyFromHtml(html);
-    _extractBaseUriFromHtml(html);
-    _extractPluginCandidatesInBackground(
-      html,
-      epoch: epoch,
-      generation: generation,
-    );
-    _parseTopicListFromPreloaded(
-      preloaded,
-      epoch: epoch,
-      generation: generation,
-    );
+
+    // 所有字段与结构预校验均已通过，原子替换缓存与站点元数据。
+    // 登录快照提交（requireReusableBootstrap）同步清空旧会话级字段，避免与并发 HTTP 混写。
+    _clearCachedData(clearSessionFields: requireReusableBootstrap);
+
+    if (parsed.csrfToken != null && parsed.csrfToken!.isNotEmpty) {
+      _cookieSync.setCsrfToken(parsed.csrfToken);
+    }
+    if (parsed.sharedSessionKey != null &&
+        parsed.sharedSessionKey!.isNotEmpty) {
+      _sharedSessionKey = parsed.sharedSessionKey;
+      debugPrint('[PreloadedData] sharedSessionKey 提取成功');
+    }
+    if (parsed.turnstileSitekey != null &&
+        parsed.turnstileSitekey!.isNotEmpty) {
+      CfClearanceRefreshService().updateSitekey(parsed.turnstileSitekey!);
+    }
+    _baseUri = parsed.baseUri;
+    if (_baseUri.isNotEmpty) {
+      debugPrint('[PreloadedData] baseUri: $_baseUri');
+    }
+    if (parsed.hasDiscourseSetup) {
+      _cdnUrl = parsed.cdnUrl;
+      _s3CdnUrl = parsed.s3CdnUrl;
+      _s3BaseUrl = parsed.s3BaseUrl;
+      if (_cdnUrl != null) {
+        debugPrint('[PreloadedData] cdnUrl: $_cdnUrl');
+      }
+      if (_s3CdnUrl != null) {
+        debugPrint(
+          '[PreloadedData] s3CdnUrl: $_s3CdnUrl, s3BaseUrl: $_s3BaseUrl',
+        );
+      }
+    }
+    _pluginCandidates =
+        parsed.pluginCandidates == null || parsed.pluginCandidates!.isEmpty
+        ? null
+        : List.unmodifiable(parsed.pluginCandidates!);
+    if (_pluginCandidates != null) {
+      debugPrint(
+        '[PreloadedData] pluginCandidates: ${_pluginCandidates!.length} items',
+      );
+    }
+
+    if (parsed.currentUser != null) {
+      _currentUser = parsed.currentUser;
+      debugPrint(
+        '[PreloadedData] currentUser 解析成功: id=${_currentUser?['id']}, '
+        'unread_notifications=${_currentUser?['unread_notifications']}, '
+        'all_unread=${_currentUser?['all_unread_notifications_count']}',
+      );
+    }
+    if (parsed.siteSettings != null) {
+      _siteSettings = parsed.siteSettings;
+      AvatarUrl.configure(_siteSettings?['avatar_sizes']);
+      if (parsed.enabledReactions != null) {
+        _enabledReactions = parsed.enabledReactions;
+        debugPrint('[PreloadedData] reactions: $_enabledReactions');
+      }
+      if (parsed.longPollingBaseUrl != null) {
+        _longPollingBaseUrl = parsed.longPollingBaseUrl;
+        debugPrint('[PreloadedData] longPollingBaseUrl: $_longPollingBaseUrl');
+      }
+    }
+    if (parsed.site != null) {
+      _site = parsed.site;
+      final rawCategories = _site?['categories'];
+      final categoryCount = rawCategories is List ? rawCategories.length : 0;
+      debugPrint('[PreloadedData] site 解析成功, categories=$categoryCount');
+    }
+    if (parsed.topicTrackingStateMeta != null) {
+      _topicTrackingStateMeta = parsed.topicTrackingStateMeta;
+      debugPrint(
+        '[PreloadedData] topicTrackingStateMeta: $_topicTrackingStateMeta',
+      );
+    }
+    if (parsed.topicTrackingStates != null) {
+      _topicTrackingStates = parsed.topicTrackingStates;
+      debugPrint(
+        '[PreloadedData] topicTrackingStates: ${_topicTrackingStates?.length ?? 0} items',
+      );
+    }
+    if (parsed.customEmoji != null) {
+      _customEmoji = parsed.customEmoji;
+      debugPrint(
+        '[PreloadedData] customEmoji: ${_customEmoji?.length ?? 0} items',
+      );
+    }
+    if (parsed.initialTopicList != null) {
+      _cachedTopicListResponse = parsed.initialTopicList;
+      debugPrint(
+        '[PreloadedData] TopicListResponse 单次 compute 解析缓存成功, '
+        'topics=${_cachedTopicListResponse!.topics.length}',
+      );
+    }
     return true;
   }
 
-  void _extractCsrfTokenFromHtml(String html) {
-    final match = RegExp(
-      "<meta[^>]+name=[\"']csrf-token[\"'][^>]+content=[\"']([^\"']+)[\"']",
-      caseSensitive: false,
-    ).firstMatch(html);
-    if (match == null) return;
-    final raw = match.group(1);
-    if (raw == null || raw.isEmpty) return;
-    final decoded = raw
-        .replaceAll('&quot;', '"')
-        .replaceAll('&amp;', '&')
-        .replaceAll('&lt;', '<')
-        .replaceAll('&gt;', '>')
-        .replaceAll('&#39;', "'");
-    _cookieSync.setCsrfToken(decoded);
+  bool _hasReusableBootstrapDataForResult(_ParsedPreloadedHtmlResult parsed) {
+    return parsed.hasDiscourseSetup &&
+        parsed.currentUser != null &&
+        parsed.currentUser!.isNotEmpty &&
+        parsed.siteSettings != null &&
+        parsed.site != null;
   }
+}
 
-  /// 从 HTML 中提取 shared_session_key（MessageBus 跨域认证）
-  void _extractSharedSessionKeyFromHtml(String html) {
-    final match = RegExp(
-      "<meta[^>]+name=[\"']shared_session_key[\"'][^>]+content=[\"']([^\"']+)[\"']",
-      caseSensitive: false,
-    ).firstMatch(html);
-    if (match == null) return;
-    final raw = match.group(1);
-    if (raw == null || raw.isEmpty) return;
-    _sharedSessionKey = raw
-        .replaceAll('&quot;', '"')
-        .replaceAll('&amp;', '&')
-        .replaceAll('&lt;', '<')
-        .replaceAll('&gt;', '>')
-        .replaceAll('&#39;', "'");
-    debugPrint('[PreloadedData] sharedSessionKey 提取成功');
+class _ParsedPreloadedHtmlResult {
+  const _ParsedPreloadedHtmlResult({
+    required this.hasPreloadedData,
+    this.hasCorruptPreloadedData = false,
+    this.csrfToken,
+    this.sharedSessionKey,
+    this.turnstileSitekey,
+    this.baseUri = '',
+    this.hasDiscourseSetup = false,
+    this.cdnUrl,
+    this.s3CdnUrl,
+    this.s3BaseUrl,
+    this.pluginCandidates,
+    this.currentUser,
+    this.siteSettings,
+    this.site,
+    this.topicTrackingStateMeta,
+    this.topicTrackingStates,
+    this.customEmoji,
+    this.enabledReactions,
+    this.longPollingBaseUrl,
+    this.initialTopicList,
+  });
+
+  final bool hasPreloadedData;
+  final bool hasCorruptPreloadedData;
+  final String? csrfToken;
+  final String? sharedSessionKey;
+  final String? turnstileSitekey;
+  final String baseUri;
+  final bool hasDiscourseSetup;
+  final String? cdnUrl;
+  final String? s3CdnUrl;
+  final String? s3BaseUrl;
+  final List<String>? pluginCandidates;
+  final Map<String, dynamic>? currentUser;
+  final Map<String, dynamic>? siteSettings;
+  final Map<String, dynamic>? site;
+  final Map<String, dynamic>? topicTrackingStateMeta;
+  final List<Map<String, dynamic>>? topicTrackingStates;
+  final List<Map<String, dynamic>>? customEmoji;
+  final List<String>? enabledReactions;
+  final String? longPollingBaseUrl;
+  final TopicListResponse? initialTopicList;
+}
+
+String _decodeHtmlEntities(String raw) => raw
+    .replaceAll('&quot;', '"')
+    .replaceAll('&amp;', '&')
+    .replaceAll('&lt;', '<')
+    .replaceAll('&gt;', '>')
+    .replaceAll('&#39;', "'");
+
+Map<String, dynamic>? _asStringMap(Object? value) {
+  if (value is Map<String, dynamic>) return value;
+  if (value is Map) return value.cast<String, dynamic>();
+  return null;
+}
+
+Map<String, dynamic>? _parseStrictJsonMap(
+  Map<String, dynamic> preloaded,
+  String key,
+) {
+  if (!preloaded.containsKey(key)) return null;
+  final raw = preloaded[key];
+  if (raw == null) return null;
+  final Object? decoded = raw is String ? jsonDecode(raw) : raw;
+  if (decoded == null) return null;
+  if (decoded is Map<String, dynamic>) return decoded;
+  if (decoded is Map) return decoded.cast<String, dynamic>();
+  throw FormatException('data-preloaded.$key 不是合法 Map');
+}
+
+List<Map<String, dynamic>>? _parseStrictJsonListOfMaps(
+  Map<String, dynamic> preloaded,
+  String key,
+) {
+  if (!preloaded.containsKey(key)) return null;
+  final raw = preloaded[key];
+  if (raw == null) return null;
+  final Object? decoded = raw is String ? jsonDecode(raw) : raw;
+  if (decoded == null) return null;
+  if (decoded is! List) {
+    throw FormatException('data-preloaded.$key 不是合法 List');
   }
-
-  /// 从 HTML 中提取 Turnstile sitekey（cf_clearance 自动续期用）
-  void _extractTurnstileSitekeyFromHtml(String html) {
-    final match = RegExp(r'data-sitekey="([0-9a-zA-Zx_-]+)"').firstMatch(html);
-    if (match == null) return;
-    final sitekey = match.group(1);
-    if (sitekey != null && sitekey.isNotEmpty) {
-      CfClearanceRefreshService().updateSitekey(sitekey);
+  final result = <Map<String, dynamic>>[];
+  for (final item in decoded) {
+    if (item is Map<String, dynamic>) {
+      result.add(item);
+    } else if (item is Map) {
+      result.add(item.cast<String, dynamic>());
+    } else {
+      throw FormatException('data-preloaded.$key 包含非 Map 元素');
     }
   }
+  return result;
+}
 
-  /// 从 HTML 中提取 CDN 配置（data-discourse-setup meta 标签）
-  void _extractCdnUrlFromHtml(String html) {
-    // 找到 data-discourse-setup 标签的完整内容
-    final tagMatch = RegExp(
-      r'''id=["']data-discourse-setup["'][^>]*>''',
-      caseSensitive: false,
-    ).firstMatch(html);
-    if (tagMatch == null) return;
-    _hasDiscourseSetup = true;
-    final tag = tagMatch.group(0)!;
+String? _parseStrictOptionalString(Map<String, dynamic> map, String key) {
+  if (!map.containsKey(key)) return null;
+  final value = map[key];
+  if (value == null) return null;
+  if (value is String) return value;
+  throw FormatException('preloaded.$key 不是合法 String');
+}
 
+void _validateOptionalTypedFields(
+  Map<String, dynamic>? site,
+  Map<String, dynamic>? siteSettings,
+) {
+  if (site != null) {
+    if (site.containsKey('categories') && site['categories'] != null) {
+      final categories = site['categories'];
+      if (categories is! List) {
+        throw const FormatException('site.categories 不是合法 List<Map>');
+      }
+      for (final item in categories) {
+        if (item is! Map) {
+          throw const FormatException('site.categories 包含非 Map 元素');
+        }
+        Category.fromJson(Map<String, dynamic>.from(item));
+      }
+    }
+    if (site.containsKey('top_tags') && site['top_tags'] != null) {
+      final topTags = site['top_tags'];
+      if (topTags is! List) {
+        throw const FormatException('site.top_tags 不是合法 List');
+      }
+      for (final item in topTags) {
+        if (item is String) continue;
+        if (item is Map) {
+          final name = item['name'];
+          if (name != null && name is! String) {
+            throw const FormatException('site.top_tags[].name 不是合法 String');
+          }
+          continue;
+        }
+        throw const FormatException('site.top_tags 包含非法元素类型');
+      }
+    }
+    if (site.containsKey('notification_types') &&
+        site['notification_types'] != null &&
+        site['notification_types'] is! Map) {
+      throw const FormatException('site.notification_types 不是合法 Map');
+    }
+    if (site.containsKey('post_action_types') &&
+        site['post_action_types'] != null) {
+      final types = site['post_action_types'];
+      if (types is! List || types.any((e) => e is! Map)) {
+        throw const FormatException('site.post_action_types 不是合法 List<Map>');
+      }
+    }
+    _parseStrictOptionalString(site, 'system_user_avatar_template');
+    if (site.containsKey('can_tag_topics') &&
+        site['can_tag_topics'] != null &&
+        site['can_tag_topics'] is! bool) {
+      throw const FormatException('site.can_tag_topics 不是合法 bool');
+    }
+  }
+  if (siteSettings != null) {
+    if (siteSettings.containsKey('signatures_max_image_height') &&
+        siteSettings['signatures_max_image_height'] != null &&
+        siteSettings['signatures_max_image_height'] is! num) {
+      throw const FormatException(
+        'siteSettings.signatures_max_image_height 不是合法 num',
+      );
+    }
+    _parseStrictOptionalString(siteSettings, 'signatures_show_in_categories');
+    _parseStrictOptionalString(siteSettings, 'assign_statuses');
+  }
+}
+
+_ParsedPreloadedHtmlResult _parsePreloadedHtmlInIsolate(List<Object?> input) {
+  final html = input[0] as String;
+  final baseUrl = input[1] as String;
+  final preDecoded = input.length > 2 && input[2] is Map<String, dynamic>
+      ? input[2] as Map<String, dynamic>
+      : null;
+
+  // 1. 提取 CSRF token
+  String? csrfToken;
+  final csrfMatch = RegExp(
+    "<meta[^>]+name=[\"']csrf-token[\"'][^>]+content=[\"']([^\"']+)[\"']",
+    caseSensitive: false,
+  ).firstMatch(html);
+  final rawCsrf = csrfMatch?.group(1);
+  if (rawCsrf != null && rawCsrf.isNotEmpty) {
+    csrfToken = _decodeHtmlEntities(rawCsrf);
+  }
+
+  // 2. 提取 shared_session_key
+  String? sharedSessionKey;
+  final sessionMatch = RegExp(
+    "<meta[^>]+name=[\"']shared_session_key[\"'][^>]+content=[\"']([^\"']+)[\"']",
+    caseSensitive: false,
+  ).firstMatch(html);
+  final rawSession = sessionMatch?.group(1);
+  if (rawSession != null && rawSession.isNotEmpty) {
+    sharedSessionKey = _decodeHtmlEntities(rawSession);
+  }
+
+  // 3. 提取 Turnstile sitekey
+  String? turnstileSitekey;
+  final sitekeyMatch = RegExp(
+    r'data-sitekey="([0-9a-zA-Zx_-]+)"',
+  ).firstMatch(html);
+  final rawSitekey = sitekeyMatch?.group(1);
+  if (rawSitekey != null && rawSitekey.isNotEmpty) {
+    turnstileSitekey = rawSitekey;
+  }
+
+  // 4. 提取 discourse-base-uri
+  var baseUri = '';
+  final baseUriMatch = RegExp(
+    "<meta[^>]+name=[\"']discourse-base-uri[\"'][^>]+content=[\"']([^\"']*)[\"']",
+    caseSensitive: false,
+  ).firstMatch(html);
+  final rawBaseUri = baseUriMatch?.group(1) ?? '';
+  if (rawBaseUri.isNotEmpty && rawBaseUri != '/') {
+    final normalized = rawBaseUri.startsWith('/') ? rawBaseUri : '/$rawBaseUri';
+    baseUri = normalized.endsWith('/')
+        ? normalized.substring(0, normalized.length - 1)
+        : normalized;
+  }
+
+  // 5. 提取 data-discourse-setup CDN 配置
+  var hasDiscourseSetup = false;
+  String? cdnUrl;
+  String? s3CdnUrl;
+  String? s3BaseUrl;
+  final setupMatch = RegExp(
+    r'''id=["']data-discourse-setup["'][^>]*>''',
+    caseSensitive: false,
+  ).firstMatch(html);
+  if (setupMatch != null) {
+    hasDiscourseSetup = true;
+    final tag = setupMatch.group(0)!;
     String? extractAttr(String attrName) {
       final m = RegExp('''data-$attrName=["']([^"']+)["']''').firstMatch(tag);
       if (m == null) return null;
@@ -880,335 +1241,132 @@ class PreloadedDataService {
       return v.endsWith('/') ? v.substring(0, v.length - 1) : v;
     }
 
-    _cdnUrl = extractAttr('cdn');
-    _s3CdnUrl = extractAttr('s3-cdn');
-    _s3BaseUrl = extractAttr('s3-base-url');
+    cdnUrl = extractAttr('cdn');
+    s3CdnUrl = extractAttr('s3-cdn');
+    s3BaseUrl = extractAttr('s3-base-url');
+  }
 
-    if (_cdnUrl != null) {
-      debugPrint('[PreloadedData] cdnUrl: $_cdnUrl');
-    }
-    if (_s3CdnUrl != null) {
-      debugPrint(
-        '[PreloadedData] s3CdnUrl: $_s3CdnUrl, s3BaseUrl: $_s3BaseUrl',
+  // 6. 提取插件 JS 候选列表
+  final pluginCandidates = extractPluginCandidatesFromHtml(html, baseUrl);
+
+  _ParsedPreloadedHtmlResult buildMissingPreloadedResult() =>
+      _ParsedPreloadedHtmlResult(
+        hasPreloadedData: false,
+        hasCorruptPreloadedData: false,
+        turnstileSitekey: turnstileSitekey,
       );
+
+  _ParsedPreloadedHtmlResult buildCorruptPreloadedResult() =>
+      const _ParsedPreloadedHtmlResult(
+        hasPreloadedData: false,
+        hasCorruptPreloadedData: true,
+      );
+
+  // 7. 复用 WebViewHttpAdapter 透传的预解码结果，或统一经 PreloadedHtmlParser
+  // O(N) 线性扫描提取并解码 data-preloaded（跳过注释与非活动容器，兼容新旧两版）。
+  Map<String, dynamic>? preloaded = preDecoded;
+  if (preloaded == null) {
+    final payload = PreloadedHtmlParser.extractPayload(html);
+    if (payload == null) {
+      return buildMissingPreloadedResult();
+    }
+    try {
+      final unescaped = payload.htmlEntityEncoded
+          ? _decodeHtmlEntities(payload.raw)
+          : payload.raw;
+      preloaded = _asStringMap(jsonDecode(unescaped));
+    } catch (_) {
+      preloaded = null;
+    }
+    if (preloaded == null) {
+      return buildCorruptPreloadedResult();
     }
   }
 
-  /// 从首页 HTML 扫出 plugin js url 列表。
-  ///
-  /// 这是 WebView session bootstrap 的优化数据，不是启动页展示的必要数据。
-  /// 全 HTML 正则扫描可能较重，因此放到后台 isolate 异步填充，避免阻塞
-  /// PreheatLogo 动画和预加载关键路径。未及时产出时 bootstrap 会降级为
-  /// 自己 fetch 首页扫描，功能不受影响。
-  void _extractPluginCandidatesInBackground(
-    String html, {
-    required int epoch,
-    required int generation,
-  }) {
-    final baseUrl = AppConstants.baseUrl;
-    unawaited(() async {
+  try {
+    final rawCurrentUser = _parseStrictJsonMap(preloaded, 'currentUser');
+    final currentUser =
+        rawCurrentUser != null && rawCurrentUser.isEmpty ? null : rawCurrentUser;
+    final siteSettings = _parseStrictJsonMap(preloaded, 'siteSettings');
+    final site = _parseStrictJsonMap(preloaded, 'site');
+    final topicTrackingStateMeta = _parseStrictJsonMap(
+      preloaded,
+      'topicTrackingStateMeta',
+    );
+    final topicTrackingStates = _parseStrictJsonListOfMaps(
+      preloaded,
+      'topicTrackingStates',
+    );
+    final customEmoji = _parseStrictJsonListOfMaps(preloaded, 'customEmoji');
+
+    // 在跨 Isolate 发布结果之前校验 site / siteSettings 全部结构字段，
+    // 消除主 isolate 中任何未经校验强转导致的异常与部分字段残留。
+    _validateOptionalTypedFields(site, siteSettings);
+
+    List<String>? enabledReactions;
+    String? longPollingBaseUrl;
+    if (siteSettings != null) {
+      final reactionsStr = _parseStrictOptionalString(
+        siteSettings,
+        'discourse_reactions_enabled_reactions',
+      );
+      if (reactionsStr != null && reactionsStr.isNotEmpty) {
+        enabledReactions = reactionsStr.split('|');
+      }
+      final pollingUrl = _parseStrictOptionalString(
+        siteSettings,
+        'long_polling_base_url',
+      );
+      if (pollingUrl != null && pollingUrl.isNotEmpty && pollingUrl != '/') {
+        longPollingBaseUrl = pollingUrl.endsWith('/')
+            ? pollingUrl.substring(0, pollingUrl.length - 1)
+            : pollingUrl;
+      }
+    }
+
+    // 8. 在同一次后台 Isolate 内直接解析 topic_list 并构造 TopicListResponse，
+    // 彻底消除二次 compute 与中间 Map 跨 Isolate 深拷贝。
+    TopicListResponse? initialTopicList;
+    for (final key in const ['topicList', 'topic_list', 'latest']) {
+      if (!preloaded.containsKey(key)) continue;
       try {
-        // 让当前解析流程先归还事件循环，避免在同一帧继续抢 UI isolate。
-        await Future<void>.delayed(Duration.zero);
-        final ordered = await compute<List<String>, List<String>>(
-          _extractPluginCandidatesInIsolate,
-          [html, baseUrl],
-        );
-        if (!AuthSession().isValid(generation) || _resetEpoch != epoch) {
-          return;
+        final topicMap = _parseStrictJsonMap(preloaded, key);
+        if (topicMap != null) {
+          initialTopicList = TopicListResponse.fromJson(topicMap);
+          break;
         }
-        _pluginCandidates = ordered.isEmpty ? null : List.unmodifiable(ordered);
-        if (ordered.isNotEmpty) {
-          debugPrint(
-            '[PreloadedData] pluginCandidates: ${ordered.length} items',
-          );
-        }
-      } catch (e) {
-        debugPrint('[PreloadedData] pluginCandidates 提取失败: $e');
+      } catch (_) {
+        // 单个 topic_list 解析异常不影响其他预加载字段恢复
       }
-    }());
-  }
-
-  bool _hasReusableBootstrapData() {
-    return _hasDiscourseSetup &&
-        _currentUser != null &&
-        _currentUser!.isNotEmpty &&
-        _siteSettings != null &&
-        _site != null;
-  }
-
-  /// 从 HTML 中提取 discourse-base-uri（子路径部署前缀）
-  void _extractBaseUriFromHtml(String html) {
-    final match = RegExp(
-      "<meta[^>]+name=[\"']discourse-base-uri[\"'][^>]+content=[\"']([^\"']*)[\"']",
-      caseSensitive: false,
-    ).firstMatch(html);
-
-    final raw = match?.group(1) ?? '';
-    if (raw.isEmpty || raw == '/') {
-      _baseUri = '';
-      return;
     }
 
-    final normalized = raw.startsWith('/') ? raw : '/$raw';
-    _baseUri = normalized.endsWith('/')
-        ? normalized.substring(0, normalized.length - 1)
-        : normalized;
-    debugPrint('[PreloadedData] baseUri: $_baseUri');
-  }
-
-  /// 将外层与首屏核心 key 已解码的预加载映射同步写入单例缓存（不启动后台任务）。
-  bool _applyPreloadedMapSync(Map<String, dynamic> preloaded) {
-    try {
-
-      // 解析 currentUser（已在 Isolate 中完成 jsonDecode）
-      final rawCurrentUser = preloaded['currentUser'];
-      if (rawCurrentUser is Map<String, dynamic>) {
-        _currentUser = rawCurrentUser.isEmpty ? null : rawCurrentUser;
-        debugPrint(
-          '[PreloadedData] currentUser 解析成功: id=${_currentUser?['id']}, '
-          'unread_notifications=${_currentUser?['unread_notifications']}, '
-          'all_unread=${_currentUser?['all_unread_notifications_count']}',
-        );
-      }
-
-      // 解析 siteSettings
-      final rawSiteSettings = preloaded['siteSettings'];
-      if (rawSiteSettings is Map<String, dynamic>) {
-        _siteSettings = rawSiteSettings;
-        AvatarUrl.configure(_siteSettings?['avatar_sizes']);
-
-        // 提取 reactions 配置
-        final reactionsStr =
-            _siteSettings?['discourse_reactions_enabled_reactions'] as String?;
-        if (reactionsStr != null && reactionsStr.isNotEmpty) {
-          _enabledReactions = reactionsStr.split('|');
-          debugPrint('[PreloadedData] reactions: $_enabledReactions');
-        }
-
-        // 提取 MessageBus 长轮询独立域名
-        final pollingUrl = _siteSettings?['long_polling_base_url'] as String?;
-        if (pollingUrl != null && pollingUrl.isNotEmpty && pollingUrl != '/') {
-          _longPollingBaseUrl = pollingUrl.endsWith('/')
-              ? pollingUrl.substring(0, pollingUrl.length - 1)
-              : pollingUrl;
-          debugPrint(
-            '[PreloadedData] longPollingBaseUrl: $_longPollingBaseUrl',
-          );
-        }
-      }
-
-      // 解析 site（包含 categories、top_tags 等）
-      if (preloaded.containsKey('site')) {
-        _site = preloaded['site'] as Map<String, dynamic>;
-        debugPrint(
-          '[PreloadedData] site 解析成功, categories=${(_site?['categories'] as List?)?.length ?? 0}',
-        );
-      }
-
-      // 解析 topicTrackingStateMeta（MessageBus 频道初始 ID）
-      if (preloaded.containsKey('topicTrackingStateMeta')) {
-        _topicTrackingStateMeta =
-            preloaded['topicTrackingStateMeta'] as Map<String, dynamic>;
-        debugPrint(
-          '[PreloadedData] topicTrackingStateMeta: $_topicTrackingStateMeta',
-        );
-      }
-
-      // 解析 topicTrackingStates（话题追踪状态）
-      if (preloaded.containsKey('topicTrackingStates')) {
-        final value = preloaded['topicTrackingStates'];
-        if (value is List) {
-          _topicTrackingStates = value.cast<Map<String, dynamic>>();
-          _topicTrackingStatesRawJson = null;
-          debugPrint(
-            '[PreloadedData] topicTrackingStates: ${_topicTrackingStates?.length ?? 0} items',
-          );
-        } else if (value is String && value.isNotEmpty) {
-          _topicTrackingStatesRawJson = value;
-          _topicTrackingStates = null;
-          debugPrint('[PreloadedData] topicTrackingStates 延迟解析');
-        }
-      }
-
-      // 解析 customEmoji（自定义 emoji）
-      if (preloaded.containsKey('customEmoji')) {
-        _customEmoji = (preloaded['customEmoji'] as List)
-            .cast<Map<String, dynamic>>();
-        debugPrint(
-          '[PreloadedData] customEmoji: ${_customEmoji?.length ?? 0} items',
-        );
-      }
-
-      return true;
-    } catch (e) {
-      debugPrint('[PreloadedData] JSON 解析失败: $e');
-      return false;
-    }
-  }
-
-  /// 从预加载数据中解析话题列表
-  void _parseTopicListFromPreloaded(
-    Map<String, dynamic> preloaded, {
-    required int epoch,
-    required int generation,
-  }) {
-    // 尝试多个可能的 key
-    final possibleKeys = ['topicList', 'topic_list', 'latest'];
-
-    for (final key in possibleKeys) {
-      if (preloaded.containsKey(key)) {
-        try {
-          final value = preloaded[key];
-          if (value is String) {
-            _decodeTopicListAsync(value, epoch: epoch, generation: generation);
-            return;
-          } else if (value is Map) {
-            _topicListData = value as Map<String, dynamic>;
-          }
-
-          if (_topicListData != null) {
-            final topicsCount =
-                (_topicListData?['topic_list']?['topics'] as List?)?.length ??
-                (_topicListData?['topics'] as List?)?.length ??
-                0;
-            debugPrint(
-              '[PreloadedData] topic_list 解析成功 (key=$key), topics=$topicsCount',
-            );
-            _parseTopicListResponseAsync(
-              _topicListData!,
-              epoch: epoch,
-              generation: generation,
-            );
-            return;
-          }
-        } catch (e) {
-          debugPrint('[PreloadedData] 解析 $key 失败: $e');
-        }
-      }
-    }
-  }
-
-  void _decodeTopicListAsync(
-    String rawJson, {
-    required int epoch,
-    required int generation,
-  }) {
-    final completer = _topicListResponseCompleter ??=
-        Completer<TopicListResponse?>();
-    compute(_decodeTopicListInIsolate, rawJson)
-        .then((decoded) {
-          if (_resetEpoch != epoch || !AuthSession().isValid(generation)) {
-            if (!completer.isCompleted) completer.complete(null);
-            return;
-          }
-          if (decoded == null) {
-            if (!completer.isCompleted) completer.complete(null);
-            return;
-          }
-          _topicListData = decoded;
-          final topicsCount =
-              (_topicListData?['topic_list']?['topics'] as List?)?.length ??
-              (_topicListData?['topics'] as List?)?.length ??
-              0;
-          debugPrint(
-            '[PreloadedData] topic_list 解析成功 (async), topics=$topicsCount',
-          );
-          _parseTopicListResponseAsync(
-            decoded,
-            epoch: epoch,
-            generation: generation,
-          );
-        })
-        .catchError((e) {
-          debugPrint('[PreloadedData] 异步解析 topic_list 失败: $e');
-          if (!completer.isCompleted) completer.complete(null);
-        });
-  }
-
-  void _parseTopicListResponseAsync(
-    Map<String, dynamic> data, {
-    required int epoch,
-    required int generation,
-  }) {
-    final completer = _topicListResponseCompleter ??=
-        Completer<TopicListResponse?>();
-    compute(_parseTopicListInIsolate, data)
-        .then((result) {
-          if (_resetEpoch != epoch || !AuthSession().isValid(generation)) {
-            if (!completer.isCompleted) completer.complete(null);
-            return;
-          }
-          _cachedTopicListResponse = result;
-          debugPrint('[PreloadedData] TopicListResponse 异步缓存成功');
-          if (!completer.isCompleted) completer.complete(result);
-        })
-        .catchError((e) {
-          debugPrint('[PreloadedData] 异步解析 TopicListResponse 失败: $e');
-          if (!completer.isCompleted) completer.complete(null);
-        });
-  }
-
-  Future<void> _decodeTopicTrackingStatesAsync() async {
-    if (_topicTrackingStates != null) return;
-    final pending = _topicTrackingStatesCompleter;
-    if (pending != null) {
-      await pending.future;
-      return;
-    }
-
-    final rawJson = _topicTrackingStatesRawJson;
-    if (rawJson == null || rawJson.isEmpty) return;
-
-    final epoch = _resetEpoch;
-    final generation = AuthSession().generation;
-    final completer = Completer<List<Map<String, dynamic>>?>();
-    _topicTrackingStatesCompleter = completer;
-    try {
-      final decoded = await compute(_decodeTopicTrackingStatesInIsolate, rawJson);
-      if (_resetEpoch != epoch || !AuthSession().isValid(generation)) {
-        completer.complete(null);
-        return;
-      }
-      _topicTrackingStates = decoded;
-      _topicTrackingStatesRawJson = null;
-      debugPrint(
-        '[PreloadedData] topicTrackingStates 异步解析成功: ${decoded?.length ?? 0} items',
-      );
-      completer.complete(decoded);
-    } catch (e) {
-      debugPrint('[PreloadedData] 异步解析 topicTrackingStates 失败: $e');
-      completer.complete(null);
-    } finally {
-      if (identical(_topicTrackingStatesCompleter, completer)) {
-        _topicTrackingStatesCompleter = null;
-      }
-    }
+    return _ParsedPreloadedHtmlResult(
+      hasPreloadedData: true,
+      csrfToken: csrfToken,
+      sharedSessionKey: sharedSessionKey,
+      turnstileSitekey: turnstileSitekey,
+      baseUri: baseUri,
+      hasDiscourseSetup: hasDiscourseSetup,
+      cdnUrl: cdnUrl,
+      s3CdnUrl: s3CdnUrl,
+      s3BaseUrl: s3BaseUrl,
+      pluginCandidates: pluginCandidates,
+      currentUser: currentUser,
+      siteSettings: siteSettings,
+      site: site,
+      topicTrackingStateMeta: topicTrackingStateMeta,
+      topicTrackingStates: topicTrackingStates,
+      customEmoji: customEmoji,
+      enabledReactions: enabledReactions,
+      longPollingBaseUrl: longPollingBaseUrl,
+      initialTopicList: initialTopicList,
+    );
+  } catch (_) {
+    // 关键预加载字段类型损坏时统一降级为 hasCorruptPreloadedData: true，
+    // 绝不更新 CSRF / sharedSessionKey / cdnUrl 或任何现有有效会话状态。
+    return buildCorruptPreloadedResult();
   }
 }
-
-Map<String, dynamic>? _decodeTopicListInIsolate(String rawJson) {
-  final decoded = jsonDecode(rawJson);
-  if (decoded is Map<String, dynamic>) {
-    return decoded;
-  }
-  if (decoded is Map) {
-    return decoded.cast<String, dynamic>();
-  }
-  return null;
-}
-
-List<Map<String, dynamic>>? _decodeTopicTrackingStatesInIsolate(
-  String rawJson,
-) {
-  final decoded = jsonDecode(rawJson);
-  if (decoded is! List) return null;
-  return decoded.cast<Map<String, dynamic>>();
-}
-
-List<String> _extractPluginCandidatesInIsolate(List<String> input) =>
-    extractPluginCandidatesFromHtml(input[0], input[1]);
-
 /// 从首页 HTML 中扫描插件 JS URL，并按结构特征分层排序：
 /// 1. `data-official="false"` 的非 `_chunk.` 插件主包（站点自定义插件优先）
 /// 2. 其他 `<script>` 中的非 `_chunk.` 插件主包
@@ -1326,6 +1484,3 @@ String? _normalizePluginCandidateUrl(String raw, String baseUrl) {
     return null;
   }
 }
-
-TopicListResponse _parseTopicListInIsolate(Map<String, dynamic> json) =>
-    TopicListResponse.fromJson(json);

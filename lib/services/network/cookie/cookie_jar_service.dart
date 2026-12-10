@@ -16,6 +16,7 @@ import 'session_cookie_sentinel.dart';
 import 'raw_cookie_writer.dart';
 import 'cookie_value_codec.dart';
 import 'strategy/platform_cookie_strategy.dart';
+import 'webview_cookie_priming.dart';
 
 export 'cookie_value_codec.dart';
 
@@ -32,12 +33,22 @@ class CookieJarService {
 
   CookieJar? _cookieJar;
   bool _initialized = false;
-  late final PlatformCookieStrategy _strategy;
+  PlatformCookieStrategy? _strategy;
   RawCookieWriter _rawWriter = RawCookieWriter.instance;
+
+  PlatformCookieStrategy get _effectiveStrategy =>
+      _strategy ??= PlatformCookieStrategy.create();
 
   @visibleForTesting
   void setRawCookieWriterForTesting(RawCookieWriter? writer) {
     _rawWriter = writer ?? RawCookieWriter.instance;
+  }
+
+  /// 仅测试用：替换托管 CookieJar 实例以验证真实托管路径与磁盘写入行为。
+  @visibleForTesting
+  void setCookieJarForTesting(CookieJar? jar) {
+    _cookieJar = jar;
+    _initialized = jar != null;
   }
 
   /// Discourse 论坛登录 session(仅 _t / _forum_session)。
@@ -108,7 +119,7 @@ class CookieJarService {
       );
 
       _initialized = true;
-      _strategy = PlatformCookieStrategy.create();
+      _strategy ??= PlatformCookieStrategy.create();
       debugPrint('[CookieJar] Initialized with path: $cookiePath');
     } catch (e) {
       debugPrint(
@@ -116,7 +127,7 @@ class CookieJarService {
       );
       _cookieJar = CookieJar();
       _initialized = true;
-      _strategy = PlatformCookieStrategy.create();
+      _strategy ??= PlatformCookieStrategy.create();
     }
 
     await _migrateSessionCookiesToHostOnly();
@@ -207,6 +218,9 @@ class CookieJarService {
         );
       }
 
+      if (changed > 0) {
+        WebViewCookiePriming.instance.invalidate();
+      }
       return changed;
     } catch (e) {
       debugPrint('[CookieJar] Auth cookie policy failed: $e');
@@ -257,7 +271,10 @@ class CookieJarService {
     return b.value.length.compareTo(a.value.length);
   }
 
-  int _authCookieScore(CanonicalCookie cookie, String baseHost) {
+  int _authCookieScore(CanonicalCookie cookie, String baseHost) =>
+      authCookieScore(cookie, baseHost);
+
+  static int authCookieScore(CanonicalCookie cookie, String baseHost) {
     var score = 0;
     final normalizedDomain = cookie.normalizedDomain;
     if (normalizedDomain == baseHost) score += 100000;
@@ -268,8 +285,45 @@ class CookieJarService {
     return score;
   }
 
-  CanonicalCookie _normalizeAuthCookie(CanonicalCookie source, Uri baseUri) {
-    final baseHost = baseUri.host.toLowerCase();
+  /// 判断同 `storageKey` 的新认证 Cookie 候选是否允许就地替换既有条目。
+  ///
+  /// 防止低优先级作用域（例如 `Domain=linux.do; Path=/`）因与主站根 `hostOnly=true`
+  /// 认证 Cookie 共享 `storageKey` 而在策略选优前直接覆盖高优先级既有凭证。
+  static bool canReplaceAuthCookieInPlace(
+    CanonicalCookie incoming,
+    CanonicalCookie existing, {
+    Uri? baseUri,
+  }) {
+    if (!hostOnlyCookieNames.contains(incoming.name)) return true;
+    final resolvedBaseUri = baseUri ?? Uri.parse(AppConstants.baseUrl);
+    final baseHost = resolvedBaseUri.host.toLowerCase();
+    if (!matchesAppHost(existing.normalizedDomain ?? existing.domain)) {
+      return true;
+    }
+    if (existing.isExpired ||
+        existing.value.isEmpty ||
+        existing.value == 'del') {
+      return true;
+    }
+    if (incoming.isExpired ||
+        incoming.value.isEmpty ||
+        incoming.value == 'del') {
+      return true;
+    }
+    return authCookieScore(incoming, baseHost) >=
+        authCookieScore(existing, baseHost);
+  }
+
+  /// 将主站认证 Cookie 规范化为 `(hostOnly=true, domain=baseHost, path=/, rawSetCookie=null)`。
+  ///
+  /// 供写入前预规范化（[AppCookieManager]）与策略收敛（[enforceAuthCookiePolicy]）共用，
+  /// 避免写入带原始 `rawSetCookie` 后紧接着被策略再次覆写触发双次全量写盘。
+  static CanonicalCookie normalizeAuthCookie(
+    CanonicalCookie source, {
+    Uri? baseUri,
+  }) {
+    final resolvedBaseUri = baseUri ?? Uri.parse(AppConstants.baseUrl);
+    final baseHost = resolvedBaseUri.host.toLowerCase();
     return CanonicalCookie(
       name: source.name,
       value: source.value,
@@ -278,7 +332,7 @@ class CookieJarService {
       expiresAt: source.effectiveExpiresAt,
       maxAge: source.maxAge,
       maxAgeResolved: source.maxAgeResolved || source.maxAge != null,
-      secure: source.secure || baseUri.scheme == 'https',
+      secure: source.secure || resolvedBaseUri.scheme == 'https',
       httpOnly: source.httpOnly || authCookieNames.contains(source.name),
       sameSite: source.sameSite,
       hostOnly: true,
@@ -300,11 +354,15 @@ class CookieJarService {
     );
   }
 
+  CanonicalCookie _normalizeAuthCookie(CanonicalCookie source, Uri baseUri) =>
+      normalizeAuthCookie(source, baseUri: baseUri);
+
   bool _isCanonicalAuthCookie(
     CanonicalCookie cookie,
     CanonicalCookie normalized,
     String baseHost,
   ) {
+    // 严格保持认证 Cookie 的 rawSetCookie == null 不变量，避免旧原始头属性残留。
     return cookie.value == normalized.value &&
         cookie.hostOnly &&
         cookie.normalizedDomain == baseHost &&
@@ -312,6 +370,24 @@ class CookieJarService {
         cookie.secure == normalized.secure &&
         cookie.httpOnly == normalized.httpOnly &&
         cookie.rawSetCookie == null;
+  }
+
+  /// 判断候选认证 Cookie 本身是否已严格属于主站根 host-only 作用域。
+  ///
+  /// 仅当原本就是主站根 host-only 且无独立分区键时，写入前预规范化才与
+  /// “原样落库再走 `enforceAuthCookiePolicy` 选优” 100% 等价；子域、domain 级
+  /// 或非根路径候选必须保留原作用域参与评分选优，严禁提前改写覆盖既有主站根凭证。
+  static bool isMainHostRootAuthCookie(
+    CanonicalCookie cookie, {
+    Uri? baseUri,
+  }) {
+    if (!hostOnlyCookieNames.contains(cookie.name)) return false;
+    final resolvedBaseUri = baseUri ?? Uri.parse(AppConstants.baseUrl);
+    final baseHost = resolvedBaseUri.host.toLowerCase();
+    return cookie.hostOnly &&
+        cookie.normalizedDomain == baseHost &&
+        cookie.path == '/' &&
+        cookie.partitionKey == null;
   }
 
   // ---------------------------------------------------------------------------
@@ -509,15 +585,25 @@ class CookieJarService {
     if (!_initialized) await initialize();
 
     try {
-      final uri =
-          Uri.tryParse(url ?? AppConstants.baseUrl) ??
-          Uri.parse(AppConstants.baseUrl);
-      final cookie = io.Cookie(name, value)
-        ..path = path ?? '/'
-        ..secure = secure
-        ..httpOnly = httpOnly;
-
+      final baseUri = Uri.parse(AppConstants.baseUrl);
+      final baseHost = baseUri.host.toLowerCase();
+      final uri = Uri.tryParse(url ?? AppConstants.baseUrl) ?? baseUri;
       final normalizedDomain = domain?.trim();
+      final effectivePath = path ?? '/';
+      // 仅当调用方传入的本来就是主站根 host-only 作用域时才一步补齐安全标志避免双写；
+      // 子域、domain 级或非根路径候选必须保留原作用域，交给 enforceAuthCookiePolicy 评分选优。
+      final isExactMainHostRootAuth =
+          hostOnlyCookieNames.contains(name) &&
+          (normalizedDomain == null || normalizedDomain.isEmpty) &&
+          uri.host.toLowerCase() == baseHost &&
+          effectivePath == '/';
+      final cookie = io.Cookie(name, value)
+        ..path = effectivePath
+        ..secure = isExactMainHostRootAuth
+            ? (secure || baseUri.scheme == 'https')
+            : secure
+        ..httpOnly = isExactMainHostRootAuth ? true : httpOnly;
+
       if (normalizedDomain != null && normalizedDomain.isNotEmpty) {
         cookie.domain = normalizedDomain;
       }
@@ -526,21 +612,30 @@ class CookieJarService {
       }
 
       final jar = _cookieJar;
-      if (trusted && jar is EnhancedPersistCookieJar) {
-        await jar.saveFromResponseTrusted(uri, [cookie], trusted: true);
+      if (jar is EnhancedPersistCookieJar) {
+        await jar.saveFromResponseTrusted(
+          uri,
+          [cookie],
+          trusted: trusted,
+          canReplace: canReplaceAuthCookieInPlace,
+        );
       } else {
         await _cookieJar!.saveFromResponse(uri, [cookie]);
       }
       if (hostOnlyCookieNames.contains(name)) {
         await enforceAuthCookiePolicy(reason: 'setCookie', names: {name});
       }
+      WebViewCookiePriming.instance.invalidate();
     } catch (e) {
       debugPrint('[CookieJar] Failed to set cookie $name: $e');
     }
   }
 
-  /// 删除指定 Cookie
-  Future<void> deleteCookie(String name) async {
+  /// 删除指定 Cookie。
+  ///
+  /// [throwOnError] 为 true 时传播持久化写入失败；底层 [EnhancedPersistCookieJar]
+  /// 在串行临界区内先完成落盘再提交内存缓存，失败时不会向并发后续操作暴露脏缓存。
+  Future<void> deleteCookie(String name, {bool throwOnError = false}) async {
     if (!_initialized) await initialize();
 
     try {
@@ -579,9 +674,11 @@ class CookieJarService {
         }
       }
 
+      WebViewCookiePriming.instance.invalidate();
       CookieLogger.delete(name: name, source: 'deleteCookie');
     } catch (e) {
       debugPrint('[CookieJar] Failed to delete cookie $name: $e');
+      if (throwOnError) rethrow;
     }
   }
 
@@ -596,6 +693,7 @@ class CookieJarService {
     if (jar is! EnhancedPersistCookieJar) return;
     try {
       await jar.reloadPersistedCookies();
+      WebViewCookiePriming.instance.invalidate();
     } catch (e) {
       debugPrint('[CookieJar] Failed to reload cookies from disk: $e');
     }
@@ -611,13 +709,17 @@ class CookieJarService {
       final knownHosts = await getKnownHostsForDomain(baseHost);
 
       await SessionCookieSentinel.instance.cancelAllSweeps();
+      WebViewCookiePriming.instance.invalidate();
       await _cookieJar!.deleteAll();
       await SessionCookieSentinel.instance.drain();
 
       // 直接清理平台存储也必须使在途快照失效。
       _rawWriter.invalidateReads();
       try {
-        await _strategy.clearWebViewCookies(webViewCookieManager, knownHosts);
+        await _effectiveStrategy.clearWebViewCookies(
+          webViewCookieManager,
+          knownHosts,
+        );
         for (final name in authCookieNames) {
           await _deleteWebViewCookieVariants(
             name,
@@ -627,6 +729,7 @@ class CookieJarService {
         }
       } finally {
         _rawWriter.invalidateReads();
+        WebViewCookiePriming.instance.invalidate();
       }
 
       CookieLogger.delete(name: '*', source: 'clearAll');
@@ -650,6 +753,7 @@ class CookieJarService {
       final baseHost = Uri.parse(AppConstants.baseUrl).host;
       final hosts = await getKnownHostsForDomain(baseHost);
       await _deleteWebViewCookieVariants(name, hosts, baseHost: baseHost);
+      WebViewCookiePriming.instance.invalidate();
     } catch (e) {
       debugPrint('[CookieJar] Failed to delete WebView cookie $name: $e');
     }
@@ -765,6 +869,7 @@ class CookieJarService {
     try {
       final uri = Uri.parse(AppConstants.baseUrl);
       await _cookieJar!.saveFromResponse(uri, [cookie]);
+      WebViewCookiePriming.instance.invalidate();
     } catch (e) {
       debugPrint('[CookieJar] Failed to restore cf_clearance: $e');
     }
@@ -1120,6 +1225,7 @@ class CookieJarService {
             names: authNames,
           );
         }
+        WebViewCookiePriming.instance.invalidate();
         return filtered.length;
       }
 
@@ -1175,6 +1281,7 @@ class CookieJarService {
           names: authNames,
         );
       }
+      WebViewCookiePriming.instance.invalidate();
       return toSave.length;
     } catch (e) {
       debugPrint('[CookieJar][Windows] Failed to sync live cookies: $e');
