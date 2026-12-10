@@ -241,7 +241,26 @@ class ShareUtils {
           displayName: saved.displayName.isEmpty ? fileName : saved.displayName,
         );
       } catch (e, stackTrace) {
-        // 原生导出失败时尝试 file_picker，并保留原生异常供正式版排查。
+        if (!_shouldFallbackToFilePicker(e)) {
+          final isCancelled =
+              e is PlatformException &&
+              (e.code == 'CANCELLED' || e.code == 'USER_CANCELLED');
+          if (!isCancelled) {
+            final isBusy = e is PlatformException && e.code == 'BUSY';
+            _logSaveFailure(
+              'nativeSaveAs',
+              file,
+              e,
+              stackTrace,
+              recoverable: isBusy,
+            );
+            if (!isBusy) {
+              ToastService.showError(S.current.share_saveFailed);
+            }
+          }
+          return const ShareOutcome(shared: false);
+        }
+        // 仅原生通道或系统选择器不可用时尝试 file_picker，并保留原生异常供正式版排查。
         _logSaveFailure('nativeSaveAs', file, e, stackTrace, recoverable: true);
       }
     }
@@ -263,6 +282,22 @@ class ShareUtils {
       ToastService.showError(S.current.share_saveFailed);
       return const ShareOutcome(shared: false);
     }
+  }
+
+  /// 仅在原生导出通道缺失或系统选择器不可用时允许回退到需整文件读入内存的 file_picker。
+  static bool _shouldFallbackToFilePicker(Object error) {
+    if (error is MissingPluginException) return true;
+    if (error is PlatformException) {
+      return switch (error.code) {
+        'UNSUPPORTED' ||
+        'NO_PICKER' ||
+        'NO_ACTIVITY' ||
+        'NO_VIEW_CONTROLLER' =>
+          true,
+        _ => false,
+      };
+    }
+    return false;
   }
 
   /// 回退路径：写入应用自己的下载目录（与下载功能同一目录）。

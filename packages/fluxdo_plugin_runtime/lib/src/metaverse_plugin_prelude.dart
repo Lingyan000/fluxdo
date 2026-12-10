@@ -268,6 +268,9 @@ const metaversePluginPrelude = r'''
         if (!fn) return;
         delete timers[id];
         try { fn(); } catch (error) { report('setTimeout', error); }
+      },
+      dropTimer: function (id) {
+        delete timers[id];
       }
     })
   });

@@ -266,6 +266,70 @@ void main() {
     expect(picker.calls, 0);
   });
 
+  test('Android SAF 另存为取消或宿主重建收口返回 null 时，不触发备用选择器读入内存', () async {
+    PublicFileChannel.debugPlatformOverride = TargetPlatform.android;
+    nativeResult = null;
+    final outcome = await ShareUtils.saveFileAs(XFile(source.path));
+    expect(outcome.shared, isFalse);
+    expect(outcome.finalPath, isNull);
+    expect(nativeCalls, ['saveAs']);
+    expect(picker.calls, 0);
+    expect(await readLogs(), isEmpty);
+  });
+
+  testWidgets('Android SAF 另存为返回 NO_PICKER 时记录原生异常并回退备用选择器', (tester) async {
+    PublicFileChannel.debugPlatformOverride = TargetPlatform.android;
+    nativeError = PlatformException(code: 'NO_PICKER', message: 'no saf picker');
+    await tester.pumpWidget(
+      TranslationProvider(
+        child: MaterialApp(
+          navigatorKey: navigatorKey,
+          home: const Scaffold(body: SizedBox.shrink()),
+        ),
+      ),
+    );
+    final outcome = await tester.runAsync(
+      () => ShareUtils.saveFileAs(XFile(source.path)),
+    );
+    expect(outcome!.shared, isTrue);
+    expect(nativeCalls, ['saveAs']);
+    expect(picker.calls, 1);
+    expect(picker.bytes, source.readAsBytesSync());
+    final warning = (await tester.runAsync(readLogs))!.single;
+    expect(warning['level'], 'warning');
+    expect(warning['stage'], 'nativeSaveAs');
+    expect(warning['platformCode'], 'NO_PICKER');
+  });
+
+  test('Android SAF 另存为返回 BUSY 时不读入文件字节也不触发备用选择器', () async {
+    PublicFileChannel.debugPlatformOverride = TargetPlatform.android;
+    nativeError = PlatformException(
+      code: 'BUSY',
+      message: 'another save-as is in progress',
+    );
+    final outcome = await ShareUtils.saveFileAs(XFile(source.path));
+    expect(outcome.shared, isFalse);
+    expect(outcome.finalPath, isNull);
+    expect(nativeCalls, ['saveAs']);
+    expect(picker.calls, 0);
+    expect(picker.bytes, isNull);
+    final warning = (await readLogs()).single;
+    expect(warning['level'], 'warning');
+    expect(warning['stage'], 'nativeSaveAs');
+    expect(warning['platformCode'], 'BUSY');
+  });
+
+  test('Android SAF 另存为返回 CANCELLED 时直接取消，不读入字节也不记录错误', () async {
+    PublicFileChannel.debugPlatformOverride = TargetPlatform.android;
+    nativeError = PlatformException(code: 'CANCELLED', message: 'cancelled');
+    final outcome = await ShareUtils.saveFileAs(XFile(source.path));
+    expect(outcome.shared, isFalse);
+    expect(nativeCalls, ['saveAs']);
+    expect(picker.calls, 0);
+    expect(picker.bytes, isNull);
+    expect(await readLogs(), isEmpty);
+  });
+
   testWidgets('桌面保存仍将文件复制到用户选择的位置', (tester) async {
     await tester.pumpWidget(
       TranslationProvider(

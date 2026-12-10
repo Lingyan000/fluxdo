@@ -69,6 +69,7 @@ import WebKit
         if targetClass == nil {
             var count: UInt32 = 0
             if let classes = objc_copyClassList(&count) {
+                defer { free(UnsafeMutableRawPointer(classes)) }
                 for i in 0..<Int(count) {
                     let cls: AnyClass = classes[i]
                     if cls is WKWebView.Type,

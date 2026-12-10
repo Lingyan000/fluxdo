@@ -1,3 +1,4 @@
+import 'dart:async';
 import 'dart:convert';
 import 'dart:io';
 
@@ -34,13 +35,40 @@ class PreparedLivePhotoUpload extends PreparedMediaUpload {
     required String coverPath,
     required super.name,
     required this.motion,
+    super.ownedTempPaths = const <String>[],
     this.uploadCover,
+    this.ownedMotionPath,
+    this.onDispose,
   }) : super(path: coverPath, isAudio: false, voice: false);
 
   final PreparedMediaUpload motion;
   final UploadExecutor? uploadCover;
+
+  /// 由 [prepareLivePhotoUpload] 新建的兼容转码短片路径，退场时幂等清理；绝不指向用户原文件。
+  final String? ownedMotionPath;
+  final FutureOr<void> Function()? onDispose;
   UploadResult? _cover;
   UploadResult? _video;
+  bool _disposed = false;
+
+  /// 任务退场或预处理结果未被入队时，清理本次流程产出的封面派生图、转码短片与额外资源。
+  @override
+  Future<void> releaseOwnedFiles() async {
+    if (_disposed) return;
+    _disposed = true;
+    await super.releaseOwnedFiles();
+    await motion.releaseOwnedFiles();
+    final tempMotion = ownedMotionPath;
+    if (tempMotion != null && tempMotion.isNotEmpty) {
+      await _deleteFileQuietly(tempMotion);
+    }
+    try {
+      await onDispose?.call();
+    } catch (_) {}
+  }
+
+  /// [releaseOwnedFiles] 的兼容别名。
+  Future<void> dispose() => releaseOwnedFiles();
 
   @override
   Future<UploadResult> execute(
@@ -81,6 +109,24 @@ class PreparedLivePhotoUpload extends PreparedMediaUpload {
   }
 }
 
+Future<void> _deleteFileQuietly(String path) async {
+  if (path.isEmpty) return;
+  final file = File(path);
+  final maxAttempts = Platform.isWindows ? 5 : 1;
+  for (var attempt = 0; attempt < maxAttempts; attempt++) {
+    try {
+      if (!await file.exists()) break;
+      await file.delete();
+      break;
+    } on FileSystemException {
+      if (attempt + 1 >= maxAttempts) break;
+      await Future<void>.delayed(const Duration(milliseconds: 25));
+    } catch (_) {
+      break;
+    }
+  }
+}
+
 Future<PreparedLivePhotoUpload?> prepareLivePhotoUpload(
   BuildContext context,
   ImageUploadResult image,
@@ -97,15 +143,28 @@ Future<PreparedLivePhotoUpload?> prepareLivePhotoUpload(
     maxBytes: maxBytes ?? size * 2,
     forceCompatible: true,
   );
-  if (preparedPath == null || !context.mounted) return null;
+  final createdTempMotion = preparedPath != null && preparedPath != motionPath
+      ? preparedPath
+      : null;
+  if (preparedPath == null || !context.mounted) {
+    if (createdTempMotion != null) {
+      unawaited(_deleteFileQuietly(createdTempMotion));
+    }
+    return null;
+  }
   return PreparedLivePhotoUpload(
     coverPath: image.path,
     name: image.originalName,
+    ownedTempPaths: image.ownedTempPaths,
     motion: PreparedMediaUpload(
       path: preparedPath,
       name: image.originalName,
       isAudio: false,
       voice: false,
+      ownedTempPaths: createdTempMotion == null
+          ? const <String>[]
+          : <String>[createdTempMotion],
     ),
+    ownedMotionPath: createdTempMotion,
   );
 }

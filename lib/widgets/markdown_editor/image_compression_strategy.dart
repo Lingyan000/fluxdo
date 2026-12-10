@@ -66,6 +66,8 @@ class PassthroughImageCompressionStrategy extends ImageCompressionStrategy {
 }
 
 class StaticImageCompressionStrategy extends ImageCompressionStrategy {
+  static int _nextOutputSeq = 0;
+
   const StaticImageCompressionStrategy({
     required this.displayName,
     required this.format,
@@ -96,9 +98,10 @@ class StaticImageCompressionStrategy extends ImageCompressionStrategy {
     }
 
     final tempDir = await getTemporaryDirectory();
+    final seq = ++_nextOutputSeq;
     final targetPath = p.join(
       tempDir.path,
-      'compressed_${DateTime.now().millisecondsSinceEpoch}.$extension',
+      'compressed_${DateTime.now().microsecondsSinceEpoch}_$seq.$extension',
     );
 
     if (_useNativeCompress) {
@@ -119,16 +122,24 @@ class StaticImageCompressionStrategy extends ImageCompressionStrategy {
       ImageOutputFormat.webp => CompressFormat.webp,
     };
 
-    final result = await FlutterImageCompress.compressAndGetFile(
-      sourcePath,
-      targetPath,
-      quality: quality,
-      minWidth: 1920,
-      minHeight: 1920,
-      format: nativeFormat,
-    );
-
-    return result?.path ?? sourcePath;
+    try {
+      final result = await FlutterImageCompress.compressAndGetFile(
+        sourcePath,
+        targetPath,
+        quality: quality,
+        minWidth: 1920,
+        minHeight: 1920,
+        format: nativeFormat,
+      );
+      if (result == null) {
+        await _deleteQuietly(targetPath);
+        return sourcePath;
+      }
+      return result.path;
+    } catch (_) {
+      await _deleteQuietly(targetPath);
+      rethrow;
+    }
   }
 
   /// Windows/Linux：使用 image 包在 Isolate 中压缩
@@ -163,8 +174,22 @@ class StaticImageCompressionStrategy extends ImageCompressionStrategy {
 
     if (encoded == null) return sourcePath;
 
-    await File(targetPath).writeAsBytes(encoded);
-    return targetPath;
+    try {
+      await File(targetPath).writeAsBytes(encoded);
+      return targetPath;
+    } catch (_) {
+      await _deleteQuietly(targetPath);
+      rethrow;
+    }
+  }
+
+  static Future<void> _deleteQuietly(String path) async {
+    try {
+      final file = File(path);
+      if (await file.exists()) {
+        await file.delete();
+      }
+    } catch (_) {}
   }
 }
 

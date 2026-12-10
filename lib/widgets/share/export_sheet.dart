@@ -28,6 +28,99 @@ import '../common/app_bottom_sheet.dart';
 /// 导出与收藏动作：本地文件保存/另存为/分享、收入本地收藏（可选含正文）、导出到 Notion。
 enum _ExportAction { save, saveAs, share, localBookmark, notion }
 
+/// 分享导出到 Notion 的执行结果。
+@visibleForTesting
+enum ExportToNotionOutcome { completed, aborted, needsConfig }
+
+/// 分享导出到 Notion 核心编排：
+/// 在首个 `await` 之前即固定原账号与认证代际；
+/// 若 Notion 同步期间发生切号或登出，本地书签与导出历史均仅显式写回原账号，
+/// 绝不污染新账号的书签或导出历史。
+@visibleForTesting
+Future<ExportToNotionOutcome> exportTopicToNotionForContainer({
+  required ProviderContainer container,
+  required TopicDetail detail,
+  required bool includeAllPosts,
+  required int postCount,
+  bool syncContent = true,
+  void Function(int current, int total)? onProgress,
+}) async {
+  final store = container.read(cloudBookmarksProvider.notifier);
+  final initialContext = store.captureAccountContext();
+
+  await container.read(notionConfigProvider.notifier).ensureLoaded();
+  if (!store.isAccountContextValid(initialContext)) {
+    return ExportToNotionOutcome.aborted;
+  }
+
+  final cfg = container.read(notionConfigProvider);
+  if (!cfg.isComplete) {
+    return ExportToNotionOutcome.needsConfig;
+  }
+
+  final BookmarkAccountContext accountContext;
+  try {
+    accountContext = await store.resolveAccountContext(initialContext);
+  } on BookmarkAccountSwitchedException {
+    return ExportToNotionOutcome.aborted;
+  }
+
+  final existing = container
+      .read(cloudBookmarksProvider)
+      .findByKey(detail.id);
+  final categoryMap = container.read(categoryMapProvider).value;
+  final siteCategoryName = categoryMap?[detail.categoryId]?.name;
+  final draft =
+      existing ??
+      CloudBookmarkItem.fromTopicDetail(
+        detail: detail,
+        siteCategoryName: siteCategoryName,
+      );
+
+  final CloudBookmarkItem synced;
+  try {
+    synced = await store.syncToNotionSingle(
+      item: draft,
+      detail: detail,
+      syncContent: syncContent,
+      includeAllPosts: includeAllPosts,
+      onProgress: onProgress,
+      accountContext: accountContext,
+    );
+  } on BookmarkAccountSwitchedException {
+    return ExportToNotionOutcome.aborted;
+  }
+
+  final expectedUsername = accountContext.username;
+  if (synced.effectiveDocumentUrl != null &&
+      expectedUsername != null &&
+      expectedUsername.isNotEmpty) {
+    await container
+        .read(exportHistoryProvider.notifier)
+        .add(
+          ExportHistoryEntry(
+            id: const Uuid().v4(),
+            sourceType: ExportHistorySource.topic,
+            sourceTopicId: detail.id,
+            sourceTitle: detail.title,
+            format: ExportHistoryFormat.notion,
+            targetType: ExportHistoryTarget.notion,
+            targetRef: synced.effectiveDocumentUrl!,
+            status: ExportHistoryStatus.success,
+            createdAt: DateTime.now(),
+            size: 0,
+            postCount: postCount,
+          ),
+          expectedAccountId: expectedUsername,
+          expectedAuthGeneration: accountContext.authGeneration,
+        );
+  }
+
+  return store.isAccountContextValid(accountContext)
+      ? ExportToNotionOutcome.completed
+      : ExportToNotionOutcome.aborted;
+}
+
 /// 导出文章选项 Sheet
 class ExportSheet extends ConsumerStatefulWidget {
   final TopicDetail detail;
@@ -83,6 +176,10 @@ class _ExportSheetState extends ConsumerState<ExportSheet> {
         case _ExportAction.notion:
           await _exportToNotion();
       }
+    } on BookmarkAccountSwitchedException {
+      // 导出/同步途中切号或登出，静默退出
+    } on ExportAccountSwitchedException {
+      // 导出途中切号或登出，静默退出
     } catch (e) {
       if (mounted) {
         ToastService.showError(
@@ -97,11 +194,18 @@ class _ExportSheetState extends ConsumerState<ExportSheet> {
   }
 
   Future<void> _exportLocal(ExportDelivery delivery) async {
+    final container = ProviderScope.containerOf(context, listen: false);
+    final store = container.read(cloudBookmarksProvider.notifier);
+    final accountContext = await store.resolveAccountContext(
+      store.captureAccountContext(),
+    );
     final result = await ExportUtils.exportTopic(
       detail: widget.detail,
       scope: _scope,
       format: _format,
       delivery: delivery,
+      isAccountStillValid: () => store.isAccountContextValid(accountContext),
+      discourseService: container.read(discourseServiceProvider),
       onProgress: (current, total) {
         if (mounted) {
           setState(() {
@@ -114,27 +218,33 @@ class _ExportSheetState extends ConsumerState<ExportSheet> {
     final isSaving =
         delivery == ExportDelivery.save || delivery == ExportDelivery.saveAs;
     if (isSaving && !result.shared) return;
-    await ref
-        .read(exportHistoryProvider.notifier)
-        .add(
-          ExportHistoryEntry(
-            id: const Uuid().v4(),
-            sourceType: ExportHistorySource.topic,
-            sourceTopicId: widget.detail.id,
-            sourceTitle: widget.detail.title,
-            format: _format == ExportFormat.markdown
-                ? ExportHistoryFormat.markdown
-                : ExportHistoryFormat.html,
-            targetType: isSaving
-                ? ExportHistoryTarget.localFile
-                : ExportHistoryTarget.shared,
-            targetRef: isSaving ? (result.finalPath ?? '') : '',
-            status: ExportHistoryStatus.success,
-            createdAt: DateTime.now(),
-            size: result.byteSize,
-            postCount: result.postCount,
-          ),
-        );
+    final expectedUsername = accountContext.username;
+    if (expectedUsername != null && expectedUsername.isNotEmpty) {
+      await container
+          .read(exportHistoryProvider.notifier)
+          .add(
+            ExportHistoryEntry(
+              id: const Uuid().v4(),
+              sourceType: ExportHistorySource.topic,
+              sourceTopicId: widget.detail.id,
+              sourceTitle: widget.detail.title,
+              format: _format == ExportFormat.markdown
+                  ? ExportHistoryFormat.markdown
+                  : ExportHistoryFormat.html,
+              targetType: isSaving
+                  ? ExportHistoryTarget.localFile
+                  : ExportHistoryTarget.shared,
+              targetRef: isSaving ? (result.finalPath ?? '') : '',
+              status: ExportHistoryStatus.success,
+              createdAt: DateTime.now(),
+              size: result.byteSize,
+              postCount: result.postCount,
+            ),
+            expectedAccountId: expectedUsername,
+            expectedAuthGeneration: accountContext.authGeneration,
+          );
+    }
+    if (!store.isAccountContextValid(accountContext)) return;
     if (isSaving) {
       final name = result.displayName?.isNotEmpty == true
           ? result.displayName!
@@ -145,10 +255,14 @@ class _ExportSheetState extends ConsumerState<ExportSheet> {
   }
 
   Future<void> _saveToLocalBookmark() async {
+    final store = ref.read(cloudBookmarksProvider.notifier);
+    final accountContext = await store.resolveAccountContext(
+      store.captureAccountContext(),
+    );
+    if (!mounted || !store.isAccountContextValid(accountContext)) return;
     final existing = ref
         .read(cloudBookmarksProvider)
         .findByKey(widget.detail.id);
-    if (!mounted) return;
     final edited = await showCloudBookmarkEditSheet(
       context: context,
       ref: ref,
@@ -160,9 +274,10 @@ class _ExportSheetState extends ConsumerState<ExportSheet> {
       initialSyncContent: existing == null || !existing.hasLocalArticle,
       allowDelete: existing != null,
     );
-    if (edited == null || !mounted) return;
+    if (edited == null || !mounted || !store.isAccountContextValid(accountContext)) {
+      return;
+    }
 
-    final store = ref.read(cloudBookmarksProvider.notifier);
     if (edited.deleted && existing != null) {
       await deleteLocalBookmarkWithUndo(store, existing);
       if (mounted) Navigator.pop(context);
@@ -187,12 +302,14 @@ class _ExportSheetState extends ConsumerState<ExportSheet> {
             note: edited.note,
           );
 
-    final saved = await store.upsertLocal(draft);
+    final saved = await store.upsertLocal(draft, accountContext: accountContext);
     if (edited.alsoSyncContent) {
+      if (!store.isAccountContextValid(accountContext)) return;
       await store.saveOfflineArticle(
         item: saved,
         detail: widget.detail,
         includeAllPosts: _scope == ExportScope.allPosts,
+        accountContext: accountContext,
         onProgress: (cur, total) {
           if (!mounted) return;
           setState(() {
@@ -202,7 +319,7 @@ class _ExportSheetState extends ConsumerState<ExportSheet> {
         },
       );
     }
-    if (mounted) {
+    if (mounted && store.isAccountContextValid(accountContext)) {
       ToastService.showSuccess(
         edited.alsoSyncContent
             ? S.current.bookmarkSync_savedWithOfflineArticle
@@ -213,68 +330,32 @@ class _ExportSheetState extends ConsumerState<ExportSheet> {
   }
 
   Future<void> _exportToNotion() async {
-    await ref.read(notionConfigProvider.notifier).ensureLoaded();
-    final cfg = ref.read(notionConfigProvider);
-    if (!cfg.isComplete) {
-      if (!mounted) return;
-      Navigator.push(
-        context,
-        InteractionPageRoute(builder: (_) => const NotionSettingsPage()),
-      );
-      return;
-    }
-
-    final existing = ref
-        .read(cloudBookmarksProvider)
-        .findByKey(widget.detail.id);
-    final categoryMap = ref.read(categoryMapProvider).value;
-    final siteCategoryName = categoryMap?[widget.detail.categoryId]?.name;
-    final draft =
-        existing ??
-        CloudBookmarkItem.fromTopicDetail(
-          detail: widget.detail,
-          siteCategoryName: siteCategoryName,
+    final container = ProviderScope.containerOf(context, listen: false);
+    final outcome = await exportTopicToNotionForContainer(
+      container: container,
+      detail: widget.detail,
+      includeAllPosts: _scope == ExportScope.allPosts,
+      postCount: _scope == ExportScope.allPosts ? _totalPostsCount : 1,
+      onProgress: (cur, total) {
+        if (!mounted) return;
+        setState(() {
+          _progress = cur;
+          _total = total;
+        });
+      },
+    );
+    if (!mounted) return;
+    switch (outcome) {
+      case ExportToNotionOutcome.needsConfig:
+        Navigator.push(
+          context,
+          InteractionPageRoute(builder: (_) => const NotionSettingsPage()),
         );
-
-    final synced = await ref
-        .read(cloudBookmarksProvider.notifier)
-        .syncToNotionSingle(
-          item: draft,
-          detail: widget.detail,
-          syncContent: true,
-          includeAllPosts: _scope == ExportScope.allPosts,
-          onProgress: (cur, total) {
-            if (!mounted) return;
-            setState(() {
-              _progress = cur;
-              _total = total;
-            });
-          },
-        );
-
-    if (synced.effectiveDocumentUrl != null) {
-      await ref
-          .read(exportHistoryProvider.notifier)
-          .add(
-            ExportHistoryEntry(
-              id: const Uuid().v4(),
-              sourceType: ExportHistorySource.topic,
-              sourceTopicId: widget.detail.id,
-              sourceTitle: widget.detail.title,
-              format: ExportHistoryFormat.notion,
-              targetType: ExportHistoryTarget.notion,
-              targetRef: synced.effectiveDocumentUrl!,
-              status: ExportHistoryStatus.success,
-              createdAt: DateTime.now(),
-              size: 0,
-              postCount: _scope == ExportScope.allPosts ? _totalPostsCount : 1,
-            ),
-          );
-    }
-
-    if (mounted) {
-      ToastService.showSuccess(S.current.notion_syncSucceed);
-      Navigator.pop(context);
+      case ExportToNotionOutcome.completed:
+        ToastService.showSuccess(S.current.notion_syncSucceed);
+        Navigator.pop(context);
+      case ExportToNotionOutcome.aborted:
+        break;
     }
   }
 

@@ -12,10 +12,31 @@ library;
 
 import 'dart:io';
 
-import 'package:flutter/foundation.dart' show kIsWeb;
+import 'package:flutter/foundation.dart' show kIsWeb, visibleForTesting;
 import 'package:flutter/services.dart';
+import 'package:path/path.dart' as p;
 
 import 'ffmpeg_process_transcoder.dart';
+
+/// 判断两个文件路径在规范化后是否指向同一文件（防止转码误删源文件）。
+bool isSameMediaFilePath(String first, String second) {
+  String normalize(String raw) {
+    final trimmed = raw.trim();
+    if (trimmed.isEmpty) return '';
+    try {
+      final entity = File(trimmed);
+      if (entity.existsSync()) {
+        return p.canonicalize(entity.resolveSymbolicLinksSync());
+      }
+    } catch (_) {}
+    return p.canonicalize(trimmed);
+  }
+
+  final normA = normalize(first);
+  final normB = normalize(second);
+  if (normA.isEmpty || normB.isEmpty) return false;
+  return normA == normB;
+}
 
 /// 媒体探测结果。
 class MediaProbeInfo {
@@ -46,6 +67,7 @@ class TranscodeSpec {
     required this.input,
     required this.output,
     required this.audioBitrate,
+    this.taskId,
     this.audioOnly = false,
     this.videoBitrate,
     this.videoCodec = 'h264',
@@ -54,6 +76,9 @@ class TranscodeSpec {
     this.audioSampleRate = 44100,
     this.audioChannels = 2,
   });
+
+  /// 本次转码任务标识，用于贯通 transcode/progress/cancel 避免跨页面误杀。
+  final String? taskId;
 
   final String input;
 
@@ -82,6 +107,7 @@ class TranscodeSpec {
   final int audioChannels;
 
   Map<String, Object?> toChannelMap() => {
+    'taskId': ?taskId,
     'input': input,
     'output': output,
     'audioOnly': audioOnly,
@@ -96,6 +122,19 @@ class TranscodeSpec {
 }
 
 abstract class MediaTranscoder {
+  static int _nextTaskSeq = 0;
+
+  /// 生成全局唯一的转码任务标识，用于贯通通道协议与输出文件命名。
+  static String nextTaskId() {
+    _nextTaskSeq++;
+    return 't_${DateTime.now().microsecondsSinceEpoch}_$_nextTaskSeq';
+  }
+
+  /// 仅供单测直接校验原生 MethodChannel 协议编码。
+  @visibleForTesting
+  static MediaTranscoder get channelInstanceForTest =>
+      _ChannelTranscoder.instance;
+
   /// 当前平台的转码器;null = 平台不支持(web)。桌面 ffmpeg 腿的
   /// 可用性(Windows 未下载/Linux 未安装)由 [ensureReady] 惰性解决。
   static MediaTranscoder? forCurrentPlatform() {
@@ -120,10 +159,11 @@ abstract class MediaTranscoder {
   /// 执行转码。true = 完成;false = 被 [cancel] 中断。失败抛异常。
   Future<bool> transcode(TranscodeSpec spec);
 
-  /// 当前任务进度 0..1(无任务返回 0)。
-  Future<double> progress();
+  /// 当前任务进度 0..1(无任务或 [taskId] 不匹配返回 0)。
+  Future<double> progress({String? taskId});
 
-  Future<void> cancel();
+  /// 取消当前任务；传入非空 [taskId] 且与活动任务不一致时静默忽略。
+  Future<void> cancel({String? taskId});
 }
 
 /// iOS/macOS/Android:MethodChannel 到原生实现。
@@ -153,14 +193,27 @@ class _ChannelTranscoder extends MediaTranscoder {
 
   @override
   Future<bool> transcode(TranscodeSpec spec) async {
+    if (spec.input.trim().isEmpty || spec.output.trim().isEmpty) {
+      throw PlatformException(code: 'ARGS', message: 'input/output 缺失');
+    }
+    if (isSameMediaFilePath(spec.input, spec.output)) {
+      throw PlatformException(code: 'ARGS', message: 'input 与 output 不能相同');
+    }
     final res = await _ch.invokeMethod<bool>('transcode', spec.toChannelMap());
     return res ?? false;
   }
 
   @override
-  Future<double> progress() async =>
-      await _ch.invokeMethod<double>('progress') ?? 0;
+  Future<double> progress({String? taskId}) async =>
+      await _ch.invokeMethod<double>(
+        'progress',
+        taskId == null ? null : {'taskId': taskId},
+      ) ??
+      0;
 
   @override
-  Future<void> cancel() => _ch.invokeMethod('cancel');
+  Future<void> cancel({String? taskId}) => _ch.invokeMethod(
+        'cancel',
+        taskId == null ? null : {'taskId': taskId},
+      );
 }

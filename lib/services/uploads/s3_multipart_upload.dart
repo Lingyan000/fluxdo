@@ -1,7 +1,9 @@
+import 'dart:async';
 import 'dart:io';
-import 'dart:typed_data';
+import 'dart:math' as math;
 
 import 'package:dio/dio.dart';
+import 'package:flutter/foundation.dart';
 
 import '../network/flux_request_spec.dart';
 import 'upload_trace.dart';
@@ -9,12 +11,24 @@ import 'upload_progress.dart';
 
 /// 控制请求沿用站点客户端，签名 PUT 使用无站点凭据的独立客户端。
 class S3MultipartUpload {
-  S3MultipartUpload(this.control, {Dio? storage, UploadTrace? trace})
-    : trace = trace ?? UploadTrace(),
-      storage =
-          storage ??
-          Dio(BaseOptions(connectTimeout: const Duration(seconds: 30)));
+  S3MultipartUpload(
+    this.control, {
+    Dio? storage,
+    UploadTrace? trace,
+    int maxConcurrency = defaultMaxConcurrency,
+    @visibleForTesting this.partSizeOverride,
+  }) : maxConcurrency = maxConcurrency < 1 ? 1 : maxConcurrency,
+       trace = trace ?? UploadTrace(),
+       storage =
+           storage ??
+           Dio(BaseOptions(connectTimeout: const Duration(seconds: 30)));
 
+  /// 默认并发分片上传数。
+  static const int defaultMaxConcurrency = 3;
+
+  final int maxConcurrency;
+  @visibleForTesting
+  final int? partSizeOverride;
   final UploadTrace trace;
   final Dio control;
   final Dio storage;
@@ -79,6 +93,18 @@ class S3MultipartUpload {
     return value;
   }
 
+  static Uri _parsePresignedUri(Object? rawUrl) {
+    final uri = rawUrl is String ? Uri.tryParse(rawUrl) : null;
+    if (uri == null ||
+        uri.scheme != 'https' ||
+        uri.host.isEmpty ||
+        uri.userInfo.isNotEmpty ||
+        uri.hasFragment) {
+      throw const FormatException('无效的分片上传地址');
+    }
+    return uri;
+  }
+
   Future<Map<String, dynamic>> upload(
     File file,
     String filename, {
@@ -93,10 +119,12 @@ class S3MultipartUpload {
       checkUploadCancelled(cancelToken);
       onProgress?.call(const UploadProgress(phase: UploadPhase.preparing));
       input = await file.open();
-      final size = await input.length();
+      final raf = input;
+      final size = await raf.length();
       checkUploadCancelled(cancelToken);
-      var completedBytes = 0;
-      final bytesPerPart = chunkSize(size);
+      final overrideSize = partSizeOverride;
+      final bytesPerPart =
+          (overrideSize != null && overrideSize > 0) ? overrideSize : chunkSize(size);
       final count = (size / bytesPerPart).ceil();
       if (count < 1 || count > 10000) {
         throw const FormatException('文件大小不适合分片上传');
@@ -107,6 +135,7 @@ class S3MultipartUpload {
           'fileBytes': size,
           'partBytes': bytesPerPart,
           'partCount': count,
+          'concurrency': math.min(maxConcurrency, count),
         },
       );
       final created = await _post('create-multipart', {
@@ -116,8 +145,58 @@ class S3MultipartUpload {
       }, cancelToken: cancelToken);
       externalId = _requiredString(created, 'external_upload_identifier');
       final identifier = _requiredString(created, 'unique_identifier');
-      final parts = <Map<String, dynamic>>[];
+
+      // 各分片独立记录高水位，并发/重试上报时全局累计进度严格单调不倒退。
+      final partHighWater = List<int>.filled(count + 1, 0);
+      var totalSentBytes = 0;
+      final completedParts = <int, String>{};
+
+      // 整次上传只向外部 CancelToken 注册一次取消转发，指向当前活跃批次的内部 token，
+      // 避免大文件每 5 片积累一次 whenCancel 回调闭包。
+      CancelToken? activeBatchCancelToken;
+      if (cancelToken != null) {
+        unawaited(
+          cancelToken.whenCancel.then<void>((err) {
+            final current = activeBatchCancelToken;
+            if (current != null && !current.isCancelled) {
+              current.cancel(err.error ?? '上传已取消');
+            }
+          }, onError: (_) {}),
+        );
+      }
+
+      // 串行化单句柄定位读取，避免并发 worker 共享 RandomAccessFile 产生 setPosition/read 竞态；
+      // 读完分片字节即释放读锁，进入并发网络 PUT。
+      Future<void> readSerial = Future<void>.value();
+      Future<Uint8List> readPartBytes({
+        required int offset,
+        required int expected,
+        required bool Function() isAborted,
+        required CancelToken? effectiveToken,
+      }) {
+        final task = readSerial.then((_) async {
+          checkUploadCancelled(cancelToken);
+          checkUploadCancelled(effectiveToken);
+          if (isAborted()) {
+            throw DioException(
+              requestOptions: RequestOptions(),
+              type: DioExceptionType.cancel,
+              error: '分片上传已中止',
+            );
+          }
+          await raf.setPosition(offset);
+          final bytes = await raf.read(expected);
+          if (bytes.length != expected) {
+            throw const FileSystemException('上传文件已变化');
+          }
+          return bytes;
+        });
+        readSerial = task.then<void>((_) {}, onError: (_) {});
+        return task;
+      }
+
       for (var start = 1; start <= count; start += 5) {
+        checkUploadCancelled(cancelToken);
         final numbers = [
           for (var n = start; n < start + 5 && n <= count; n++) n,
         ];
@@ -127,53 +206,131 @@ class S3MultipartUpload {
         }, cancelToken: cancelToken);
         final urls = signed['presigned_urls'];
         if (urls is! Map) throw const FormatException('缺少分片签名');
+
+        final batchTasks = <({int number, Uri uri, int offset, int expected})>[];
         for (final number in numbers) {
-          final url = urls['$number'];
-          final uri = url is String ? Uri.tryParse(url) : null;
-          if (uri == null ||
-              uri.scheme != 'https' ||
-              uri.host.isEmpty ||
-              uri.userInfo.isNotEmpty ||
-              uri.hasFragment) {
-            throw const FormatException('无效的分片上传地址');
-          }
-          final remaining = size - (number - 1) * bytesPerPart;
+          final uri = _parsePresignedUri(urls['$number']);
+          final offset = (number - 1) * bytesPerPart;
+          final remaining = size - offset;
           final expected = remaining < bytesPerPart ? remaining : bytesPerPart;
-          checkUploadCancelled(cancelToken);
-          final bytes = await input.read(expected);
-          if (bytes.length != expected) {
-            throw const FileSystemException('上传文件已变化');
+          batchTasks.add((
+            number: number,
+            uri: uri,
+            offset: offset,
+            expected: expected,
+          ));
+        }
+
+        final workerCount = math.min(maxConcurrency, batchTasks.length);
+        final useBatchCancel = workerCount > 1;
+        final batchCancelToken = useBatchCancel ? CancelToken() : null;
+        final effectiveToken = batchCancelToken ?? cancelToken;
+
+        if (batchCancelToken != null) {
+          activeBatchCancelToken = batchCancelToken;
+          if (cancelToken?.isCancelled == true) {
+            batchCancelToken.cancel(cancelToken!.cancelError?.error ?? '上传已取消');
           }
-          var partHighWater = 0;
-          final etag = await _put(
-            uri,
-            bytes,
-            number,
-            cancelToken: cancelToken,
-            onSendProgress: (sent, _) {
-              // 同一分片重试只更新高水位，避免累计重复字节或进度倒退。
-              final current = sent.clamp(0, expected);
-              if (current > partHighWater) partHighWater = current;
-              onProgress?.call(
-                UploadProgress(
-                  phase: UploadPhase.uploading,
-                  sentBytes: completedBytes + partHighWater,
-                  totalBytes: size,
-                ),
+        }
+
+        Object? firstError;
+        StackTrace? firstStack;
+        var nextIndex = 0;
+
+        bool isAborted() =>
+            firstError != null ||
+            cancelToken?.isCancelled == true ||
+            batchCancelToken?.isCancelled == true;
+
+        void updatePartProgress(int partNumber, int sent, int expected) {
+          if (isAborted()) return;
+          final clamped = sent.clamp(0, expected);
+          final prev = partHighWater[partNumber];
+          if (clamped > prev) {
+            partHighWater[partNumber] = clamped;
+            totalSentBytes += clamped - prev;
+            onProgress?.call(
+              UploadProgress(
+                phase: UploadPhase.uploading,
+                sentBytes: totalSentBytes,
+                totalBytes: size,
+              ),
+            );
+          }
+        }
+
+        Future<void> runWorker() async {
+          while (true) {
+            if (isAborted()) return;
+            final index = nextIndex++;
+            if (index >= batchTasks.length) return;
+            final task = batchTasks[index];
+            try {
+              final bytes = await readPartBytes(
+                offset: task.offset,
+                expected: task.expected,
+                isAborted: isAborted,
+                effectiveToken: effectiveToken,
               );
-            },
-          );
-          completedBytes += expected;
-          onProgress?.call(
-            UploadProgress(
-              phase: UploadPhase.uploading,
-              sentBytes: completedBytes,
-              totalBytes: size,
-            ),
-          );
-          parts.add({'part_number': number, 'etag': etag});
+              if (isAborted()) return;
+              final etag = await _put(
+                task.uri,
+                bytes,
+                task.number,
+                cancelToken: effectiveToken,
+                onSendProgress: (sent, _) {
+                  updatePartProgress(task.number, sent, task.expected);
+                },
+              );
+              if (isAborted()) return;
+              completedParts[task.number] = etag;
+              updatePartProgress(task.number, task.expected, task.expected);
+            } catch (error, stackTrace) {
+              if (cancelToken?.isCancelled == true) {
+                if (batchCancelToken != null && !batchCancelToken.isCancelled) {
+                  batchCancelToken.cancel(
+                    cancelToken!.cancelError?.error ?? '上传已取消',
+                  );
+                }
+              } else if (firstError == null) {
+                firstError = error;
+                firstStack = stackTrace;
+                if (batchCancelToken != null && !batchCancelToken.isCancelled) {
+                  batchCancelToken.cancel('分片上传失败，中止其余在途分片');
+                }
+              }
+              return;
+            }
+          }
+        }
+
+        try {
+          await Future.wait([
+            for (var w = 0; w < workerCount; w++) runWorker(),
+          ]);
+
+          // 确保串行文件读队列完全收尾再继续或退出，避免在读操作在途时关闭句柄。
+          await readSerial;
+        } finally {
+          if (identical(activeBatchCancelToken, batchCancelToken)) {
+            activeBatchCancelToken = null;
+          }
+        }
+
+        checkUploadCancelled(cancelToken);
+        if (firstError != null) {
+          Error.throwWithStackTrace(firstError!, firstStack!);
         }
       }
+
+      if (completedParts.length != count) {
+        throw const FormatException('分片上传结果不完整');
+      }
+      final parts = <Map<String, dynamic>>[
+        for (var number = 1; number <= count; number++)
+          {'part_number': number, 'etag': completedParts[number]!},
+      ];
+
       onProgress?.call(
         UploadProgress(
           phase: UploadPhase.processing,

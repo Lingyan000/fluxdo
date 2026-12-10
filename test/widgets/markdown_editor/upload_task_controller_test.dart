@@ -271,4 +271,86 @@ void main() {
     await settle();
     expect(second.tasks.single.phase, UploadTaskPhase.succeeded);
   });
+
+  test('失败重试、取消保留与成功态不提前触发 onDispose，移除或清除成功卡片后精确触发一次', () async {
+    var attempts = 0;
+    var disposed = 0;
+    final controller = UploadTaskController();
+    addTearDown(controller.dispose);
+
+    final id = controller.add(
+      UploadTaskRequest(
+        path: '/tmp/live_cover.jpg',
+        name: 'live_cover.jpg',
+        isImage: true,
+        execute: (_, _) async {
+          if (++attempts == 1) throw StateError('临时失败');
+          return result();
+        },
+        onDispose: () => disposed++,
+      ),
+    );
+    await settle();
+    expect(controller.tasks.single.phase, UploadTaskPhase.failed);
+    expect(disposed, 0);
+
+    controller.cancel(id);
+    expect(controller.tasks.single.phase, UploadTaskPhase.cancelled);
+    expect(disposed, 0);
+
+    controller.retry(id);
+    await settle();
+    expect(controller.tasks.single.phase, UploadTaskPhase.succeeded);
+    expect(disposed, 0);
+
+    controller.clearSucceeded();
+    expect(controller.tasks, isEmpty);
+    expect(disposed, 1);
+
+    controller.dispose();
+    expect(disposed, 1);
+  });
+
+  for (final useDispose in [false, true]) {
+    test('${useDispose ? 'dispose' : 'remove'} 时等待全部在途执行器退出后再触发一次 onDispose', () async {
+      final runs = <Completer<UploadResult>>[];
+      var disposed = 0;
+      final controller = UploadTaskController();
+      if (!useDispose) addTearDown(controller.dispose);
+
+      final id = controller.add(
+        UploadTaskRequest(
+          path: '/tmp/live_cover.jpg',
+          name: 'live_cover.jpg',
+          isImage: true,
+          execute: (_, _) {
+            final completer = Completer<UploadResult>();
+            runs.add(completer);
+            return completer.future;
+          },
+          onDispose: () => disposed++,
+        ),
+      );
+      // 取消并重试，制造两个重叠的在途执行器。
+      controller.cancel(id);
+      controller.retry(id);
+      expect(runs, hasLength(2));
+      expect(disposed, 0);
+
+      if (useDispose) {
+        controller.dispose();
+      } else {
+        controller.remove(id);
+      }
+      expect(disposed, 0, reason: '在途执行器尚未退出时不得提前释放临时资源');
+
+      runs[0].completeError(StateError('旧请求退出'));
+      await settle();
+      expect(disposed, 0, reason: '仍有第二个在途执行器未退出');
+
+      runs[1].complete(result());
+      await settle();
+      expect(disposed, 1, reason: '全部在途执行器退出后必须精确释放一次');
+    });
+  }
 }

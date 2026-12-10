@@ -48,6 +48,19 @@ external QJSABIVoidOrError qjs_array_value_set_at_index(
     ffi.Pointer<QJSABIRuntime>,
     ffi.Pointer<ffi.Uint8>,
     ffi.Size,
+  )
+>()
+external QJSABIArrayBufferOrError qjs_arraybuffer_create_copy(
+  ffi.Pointer<QJSABIRuntime> rt,
+  ffi.Pointer<ffi.Uint8> data,
+  int size,
+);
+
+@ffi.Native<
+  QJSABIArrayBufferOrError Function(
+    ffi.Pointer<QJSABIRuntime>,
+    ffi.Pointer<ffi.Uint8>,
+    ffi.Size,
     ffi.Pointer<ffi.Void>,
     QJSABIMutableBufferRelease,
   )
@@ -74,6 +87,23 @@ external QJSABIUint8PtrOrError qjs_arraybuffer_get_data(
 external QJSABISizeTOrError qjs_arraybuffer_get_size(
   ffi.Pointer<QJSABIRuntime> rt,
   QJSABIArrayBuffer ab,
+);
+
+@ffi.Native<
+  QJSABIVoidOrError Function(
+    ffi.Pointer<QJSABIRuntime>,
+    QJSABIArrayBuffer,
+    ffi.Size,
+    ffi.Pointer<ffi.Uint8>,
+    ffi.Size,
+  )
+>()
+external QJSABIVoidOrError qjs_arraybuffer_write_bytes(
+  ffi.Pointer<QJSABIRuntime> rt,
+  QJSABIArrayBuffer ab,
+  int offset,
+  ffi.Pointer<ffi.Uint8> data,
+  int length,
 );
 
 @ffi.Native<ffi.Int64 Function(ffi.Pointer<QJSABIRuntime>, QJSABIBigInt)>()
@@ -478,6 +508,14 @@ external QJSABIStringData qjs_propnameid_get_data(
 );
 
 @ffi.Native<
+  QJSABIStringDataOrError Function(ffi.Pointer<QJSABIRuntime>, QJSABIPropNameID)
+>()
+external QJSABIStringDataOrError qjs_propnameid_get_data_owned(
+  ffi.Pointer<QJSABIRuntime> rt,
+  QJSABIPropNameID prop,
+);
+
+@ffi.Native<
   ffi.Pointer<QJSABIPropNameIDList> Function(
     ffi.Pointer<QJSABIPropNameID>,
     ffi.Size,
@@ -654,10 +692,24 @@ external void qjs_runtime_set_promise_rejection_tracker(
   QJSABIPromiseRejectionTracker tracker,
 );
 
+@ffi.Native<ffi.Void Function(ffi.Pointer<QJSABIRuntime>, QJSABIStringData)>()
+external void qjs_string_data_release(
+  ffi.Pointer<QJSABIRuntime> rt,
+  QJSABIStringData data,
+);
+
 @ffi.Native<
   QJSABIStringData Function(ffi.Pointer<QJSABIRuntime>, QJSABIString)
 >()
 external QJSABIStringData qjs_string_get_data(
+  ffi.Pointer<QJSABIRuntime> rt,
+  QJSABIString str,
+);
+
+@ffi.Native<
+  QJSABIStringDataOrError Function(ffi.Pointer<QJSABIRuntime>, QJSABIString)
+>()
+external QJSABIStringDataOrError qjs_string_get_data_owned(
   ffi.Pointer<QJSABIRuntime> rt,
   QJSABIString str,
 );
@@ -1272,6 +1324,16 @@ final class QJSABIStringData extends ffi.Struct {
     ..ref.length = length;
 }
 
+final class QJSABIStringDataOrError extends ffi.Struct {
+  @ffi.Bool()
+  external bool is_error;
+
+  @ffi.Uint32()
+  external int error;
+
+  external QJSABIStringData data;
+}
+
 final class QJSABIStringOrError extends ffi.Struct {
   @ffi.UintPtr()
   external int ptr_or_error;
@@ -1395,3 +1457,12 @@ final class UnnamedUnion$2 extends ffi.Union {
 
 @ffi.Native<ffi.Void Function(ffi.Pointer<QJSABIRuntime>)>()
 external void qjs_runtime_update_stack_top(ffi.Pointer<QJSABIRuntime> rt);
+
+@ffi.Native<ffi.Void Function(ffi.Int)>()
+external void qjs_debug_fail_next_propnameid_clone(int countdown);
+
+@ffi.Native<ffi.Void Function(ffi.Int)>()
+external void qjs_debug_fail_next_add_module_export(int countdown);
+
+@ffi.Native<ffi.Int64 Function()>()
+external int qjs_debug_get_prepared_late_release_count();

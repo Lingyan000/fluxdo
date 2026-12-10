@@ -284,6 +284,8 @@ class MainActivity : FlutterFragmentActivity() {
     private var interactiveKeyboardChannel: InteractiveKeyboardChannel? = null
     private var browserSafeAreaChannel: BrowserSafeAreaChannel? = null
     private var webViewSurfaceChannel: WebViewSurfaceChannel? = null
+    private var publicFileChannel: PublicFileChannel? = null
+    private var mediaTranscodeBinding: MediaTranscodeChannel.Binding? = null
 
     // Cookie IPC 专用后台线程。CookieManager 的 getCookie / setCookie /
     // getCookieInfo 可从任意线程调用(Chromium cookie store 在自己的 IO
@@ -315,6 +317,15 @@ class MainActivity : FlutterFragmentActivity() {
     }
 
     override fun onDestroy() {
+        publicFileChannel?.unbind(
+            activity = this,
+            engineDestroying = shouldDestroyEngineWithHost(),
+        )
+        publicFileChannel = null
+        if (shouldDestroyEngineWithHost()) {
+            mediaTranscodeBinding?.unbind(engineDestroying = true)
+            mediaTranscodeBinding = null
+        }
         cookieThread?.quitSafely()
         cookieThread = null
         cookieHandler = null
@@ -322,13 +333,26 @@ class MainActivity : FlutterFragmentActivity() {
     }
 
     // SAF「另存为」建档结果先给 PublicFileChannel 认领,不是它的再交给插件
+    @Suppress("DEPRECATION")
     override fun onActivityResult(requestCode: Int, resultCode: Int, data: Intent?) {
-        if (PublicFileChannel.handleActivityResult(requestCode, resultCode, data)) return
+        if (publicFileChannel?.handleActivityResult(requestCode, resultCode, data) == true) return
+        if (PublicFileChannel.isOwnedSafRequestCode(requestCode)) return
         super.onActivityResult(requestCode, resultCode, data)
     }
 
     override fun cleanUpFlutterEngine(flutterEngine: FlutterEngine) {
         HcppOverlayWorkaroundFlutterJNI.unbindHost(flutterEngine)
+        publicFileChannel?.unbind(
+            activity = this,
+            engine = flutterEngine,
+            engineDestroying = shouldDestroyEngineWithHost(),
+        )
+        publicFileChannel = null
+        mediaTranscodeBinding?.unbind(
+            engine = flutterEngine,
+            engineDestroying = shouldDestroyEngineWithHost(),
+        )
+        mediaTranscodeBinding = null
         splashChannel?.setMethodCallHandler(null)
         splashChannel = null
         interactiveKeyboardChannel?.dispose()
@@ -388,12 +412,17 @@ class MainActivity : FlutterFragmentActivity() {
         interactiveKeyboardChannel = InteractiveKeyboardChannel(this, flutterEngine.dartExecutor.binaryMessenger)
         // 公平内存预警 → Dart 标准 memoryPressure 的转发依赖 engine 引用
         FairMemoryReceiver.attachEngine(flutterEngine)
-        // 媒体转码通道(音视频压缩到 4MB:media3 Transformer 硬编)
-        MediaTranscodeChannel.register(this, flutterEngine.dartExecutor.binaryMessenger)
+        // 媒体转码通道(音视频压缩到站点上限:media3 Transformer 硬编)
+        mediaTranscodeBinding?.unbind(engine = flutterEngine)
+        mediaTranscodeBinding = MediaTranscodeChannel.register(
+            applicationContext,
+            flutterEngine,
+        )
         // AVIF 解码(后台任务队列,避开系统解码器让 UI 线程等 IO 线程)
         AndroidAvifChannel.register(flutterEngine.dartExecutor.binaryMessenger)
         // 公共文件落盘通道(MediaStore 下载目录 / SAF 另存为 / 打开 content uri)
-        PublicFileChannel.register(this, flutterEngine.dartExecutor.binaryMessenger)
+        publicFileChannel?.unbind(activity = this)
+        publicFileChannel = PublicFileChannel.bind(this, flutterEngine)
         PluginFileChannel.register(applicationContext, flutterEngine.dartExecutor.binaryMessenger)
         AndroidSecretStoreChannel.register(applicationContext, flutterEngine.dartExecutor.binaryMessenger)
         NetworkRouteChannel.register(applicationContext, flutterEngine.dartExecutor.binaryMessenger)

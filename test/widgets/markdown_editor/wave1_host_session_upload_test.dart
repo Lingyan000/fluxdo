@@ -85,10 +85,10 @@ class _FakeTranscoder extends MediaTranscoder {
   Future<bool> transcode(TranscodeSpec spec) async => false;
 
   @override
-  Future<double> progress() async => 0.4;
+  Future<double> progress({String? taskId}) async => 0.4;
 
   @override
-  Future<void> cancel() async {
+  Future<void> cancel({String? taskId}) async {
     cancelCalls++;
   }
 }

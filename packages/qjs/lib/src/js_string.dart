@@ -43,7 +43,11 @@ extension type JSString(JSPointer jsPointer) implements Finalizable {
 
   /// Returns this JavaScript string as a Dart [String].
   String get string {
-    return qjs_string_get_data(_rt.ptr, ptr).toDartString();
+    final rtPtr = _rt.ptr;
+    return qjs_string_get_data_owned(
+      rtPtr,
+      ptr,
+    ).toDartStringAndRelease(_rt, rtPtr);
   }
 
   /// Returns true if this string is equal to [other].

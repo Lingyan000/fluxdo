@@ -28,6 +28,14 @@ import workmanager_apple
     return UISceneConfiguration(name: "flutter", sessionRole: session.role)
   }
 
+  override func application(
+    _ application: UIApplication,
+    didDiscardSceneSessions sceneSessions: Set<UISceneSession>
+  ) {
+    // FlutterAppDelegate 父类未实现该 selector，绝不调用 super。
+    MiniAppScenes.shared.didDiscardSceneSessions(sceneSessions)
+  }
+
   func connectFlutterViewController(_ controller: FlutterViewController) {
     flutterViewController = controller
     MiniAppScenes.shared.presenter = { [weak self] in self?.flutterViewController }
@@ -50,11 +58,20 @@ import workmanager_apple
 
   func didInitializeImplicitFlutterEngine(_ engineBridge: FlutterImplicitEngineBridge) {
     GeneratedPluginRegistrant.register(with: engineBridge.pluginRegistry)
+    if let registrar = engineBridge.pluginRegistry.registrar(forPlugin: "FluxdoPluginFileHandler") {
+      PluginFileHandler.shared.register(registrar: registrar)
+    } else {
+      PluginFileHandler.shared.register(messenger: engineBridge.applicationRegistrar.messenger())
+    }
+    if let registrar = engineBridge.pluginRegistry.registrar(forPlugin: "FluxdoLivePhotoHandler") {
+      LivePhotoHandler.shared.register(registrar: registrar)
+    } else {
+      LivePhotoHandler.shared.register(messenger: engineBridge.applicationRegistrar.messenger())
+    }
     registerNativeChannels(messenger: engineBridge.applicationRegistrar.messenger())
   }
 
   private func registerNativeChannels(messenger: FlutterBinaryMessenger) {
-    PluginFileHandler.shared.register(messenger: messenger)
     let systemInfoChannel = FlutterMethodChannel(
       name: "com.fluxdo/system_info", binaryMessenger: messenger
     )
@@ -68,7 +85,6 @@ import workmanager_apple
 
     MiniAppScenes.shared.attach(messenger)
     PublicFileHandler.shared.register(messenger: messenger)
-    LivePhotoHandler.shared.register(messenger: messenger)
     // 媒体转码通道(音视频压缩到 4MB:AVAssetWriter 硬编,零依赖)
     MediaTranscodeHandler.shared.register(
       messenger: messenger
@@ -902,84 +918,478 @@ class CookieStoreObserverHandler: NSObject, WKHTTPCookieStoreObserver {
 private final class MiniAppScenes {
   static let shared = MiniAppScenes()
   static let kind = "com.fluxdo.miniapp"
-  struct Entry { let url: URL; let name: String; let key: String }
+
+  struct Entry {
+    let appId: String
+    let url: URL
+    let name: String
+    let key: String
+  }
+
+  struct SessionRecord {
+    let appId: String
+    let key: String
+    let session: UISceneSession
+  }
+
+  private struct PendingActivation {
+    let appId: String
+    let key: String
+    let requestId: String
+    /// 若本次是对已存在会话的再次激活，保留原 entry 以便激活被系统拒绝时无损恢复原窗口状态。
+    let previousEntry: Entry?
+    var replies: [FlutterResult]
+  }
+
   var entries: [String: Entry] = [:]
-  var sessions: [String: UISceneSession] = [:]
+  private var sessionsByPersistentId: [String: SessionRecord] = [:]
+  private var sessionIdByAppId: [String: String] = [:]
   var hosts: [String: MiniAppFlutterHost] = [:]
   var channel: FlutterMethodChannel?
   var presenter: (() -> FlutterViewController?)?
   private let engines = FlutterEngineGroup(name: "mini-app-windows", project: nil)
-  private var pending: [String: [FlutterResult]] = [:]
+  private var pendingByAppId: [String: PendingActivation] = [:]
+  private var dartReady = false
+  private var pendingClosedKeys: [String] = []
 
-  func makeHost(_ id: String, close: @escaping () -> Void) -> MiniAppFlutterHost? {
-    guard let entry = entries[id] else { return nil }
-    let engine = engines.makeEngine(withEntrypoint: "miniAppWindowMain",
-      libraryURI: "package:fluxdo/modules/mini_apps/mini_app_window_app.dart")
+  func sessionRecord(forPersistentId persistentId: String) -> SessionRecord? {
+    sessionsByPersistentId[persistentId]
+  }
+
+  func registerSession(_ session: UISceneSession, appId: String, key: String) {
+    let pid = session.persistentIdentifier
+    if let oldPid = sessionIdByAppId[appId], oldPid != pid {
+      sessionsByPersistentId.removeValue(forKey: oldPid)
+    }
+    sessionsByPersistentId[pid] = SessionRecord(appId: appId, key: key, session: session)
+    sessionIdByAppId[appId] = pid
+  }
+
+  func makeHost(
+    _ id: String,
+    expectedKey: String,
+    isSceneHosted: Bool,
+    close: @escaping () -> Void
+  ) -> MiniAppFlutterHost? {
+    guard let entry = entries[id], entry.key == expectedKey else { return nil }
+    let engine = engines.makeEngine(
+      withEntrypoint: "miniAppWindowMain",
+      libraryURI: "package:fluxdo/modules/mini_apps/mini_app_window_app.dart"
+    )
     GeneratedPluginRegistrant.register(with: engine)
-    let host = MiniAppFlutterHost(engine: engine, id: id, entry: entry, close: close)
+    let host = MiniAppFlutterHost(
+      engine: engine,
+      id: id,
+      entry: entry,
+      isSceneHosted: isSceneHosted,
+      close: close
+    )
     hosts[id] = host
     return host
   }
+
   func attach(_ messenger: FlutterBinaryMessenger) {
+    channel?.setMethodCallHandler(nil)
+    dartReady = false
     let bridge = FlutterMethodChannel(name: "com.fluxdo/mini_app_windows", binaryMessenger: messenger)
     channel = bridge
     bridge.setMethodCallHandler { [weak self] call, reply in
       guard let self = self else { reply(false); return }
-      if call.method == "getLaunch" { reply(nil); return }
-      if call.method == "invalidate" {
-        self.entries.removeAll()
-        for key in Array(self.pending.keys) { self.resolve(key, false) }
-        for host in Array(self.hosts.values) { host.revoke() }
-        for session in self.sessions.values {
-          UIApplication.shared.requestSceneSessionDestruction(session, options: nil, errorHandler: nil)
+      switch call.method {
+      case "getLaunch":
+        reply(nil)
+      case "ready":
+        self.dartReady = true
+        reply(Array(self.pendingClosedKeys))
+      case "ackClosedKeys":
+        if let keys = call.arguments as? [String], !keys.isEmpty {
+          let acked = Set(keys)
+          self.pendingClosedKeys.removeAll { acked.contains($0) }
         }
-        self.hosts.removeAll()
-        self.sessions.removeAll()
-        reply(nil); return
+        reply(nil)
+      case "invalidate":
+        self.invalidateAll()
+        reply(nil)
+      case "open":
+        self.handleOpen(arguments: call.arguments, reply: reply)
+      default:
+        reply(FlutterMethodNotImplemented)
       }
-      guard call.method == "open" else { reply(FlutterMethodNotImplemented); return }
-      guard let args = call.arguments as? [String: Any], let id = args["id"] as? String,
-            let key = args["key"] as? String, UUID(uuidString: id) != nil,
-            let raw = args["url"] as? String, let url = URL(string: raw),
-            url.scheme == "https", url.host == "linux.do", url.user == nil, url.password == nil,
-            url.port == nil, url.path == "/apps/" + id else {
-        reply(FlutterError(code: "INVALID_ENTRY", message: nil, details: nil)); return
-      }
-      self.entries[id] = Entry(url: url, name: args["name"] as? String ?? "FluxDO", key: key)
-      self.sessions = self.sessions.filter { UIApplication.shared.openSessions.contains($0.value) }
-      if UIApplication.shared.supportsMultipleScenes {
-        let activity = NSUserActivity(activityType: Self.kind)
-        activity.userInfo = ["id": id]
-        if self.pending[id] != nil { self.pending[id]?.append(reply); return }
-        self.pending[id] = [reply]
-        UIApplication.shared.requestSceneSessionActivation(self.sessions[id], userActivity: activity, options: nil) { _ in
-          // 系统拒绝新场景时仍展示完整 Flutter 控制器。
-          self.present(id) { ok in self.resolve(id, ok) }
-        }
-      } else { self.present(id, completion: reply) }
     }
   }
-  private func present(_ id: String, completion: @escaping FlutterResult) {
-    guard let presenter = presenter?() else { completion(false); return }
-    if let host = hosts[id] {
-      host.activate()
-      if host.controller.presentingViewController == nil {
-        presenter.present(host.controller, animated: true) { completion(true) }
-      } else { completion(true) }
+
+  private func invalidateAll() {
+    entries.removeAll()
+    let pendingList = Array(pendingByAppId.values)
+    pendingByAppId.removeAll()
+    for pending in pendingList {
+      pending.replies.forEach { $0(false) }
+    }
+    let currentHosts = Array(hosts.values)
+    hosts.removeAll()
+    let openIds = Set(UIApplication.shared.openSessions.map(\.persistentIdentifier))
+    let sessionsToDestroy = sessionsByPersistentId.values
+      .filter { openIds.contains($0.session.persistentIdentifier) }
+      .map(\.session)
+    sessionsByPersistentId.removeAll()
+    sessionIdByAppId.removeAll()
+    for host in currentHosts {
+      host.revoke()
+    }
+    for session in sessionsToDestroy {
+      UIApplication.shared.requestSceneSessionDestruction(session, options: nil, errorHandler: nil)
+    }
+  }
+
+  private func handleOpen(arguments: Any?, reply: @escaping FlutterResult) {
+    guard let args = arguments as? [String: Any],
+          let id = args["id"] as? String,
+          let key = args["key"] as? String, !key.isEmpty,
+          UUID(uuidString: id) != nil,
+          let raw = args["url"] as? String, let url = URL(string: raw),
+          url.scheme == "https", url.host == "linux.do", url.user == nil, url.password == nil,
+          url.port == nil, url.path == "/apps/" + id else {
+      reply(FlutterError(code: "INVALID_ENTRY", message: nil, details: nil))
       return
     }
-    guard let host = makeHost(id, close: { [weak self] in
-      guard let host = self?.hosts.removeValue(forKey: id) else { return }
-      host.controller.dismiss(animated: true)
-      if let entry = self?.entries.removeValue(forKey: id) {
-        self?.channel?.invokeMethod("closed", arguments: ["key": entry.key])
+    let name = args["name"] as? String ?? "FluxDO"
+
+    // 不静默丢弃仍需通知 Dart 的失效 session 映射。
+    pruneMissingSessions(preservingAppId: id, preservingKey: key)
+
+    var preservedExistingEntry: Entry?
+    if let oldEntry = entries[id] {
+      if oldEntry.key != key {
+        finalizeClose(
+          appId: id,
+          expectedKey: oldEntry.key,
+          requestDestruction: true
+        )
+      } else {
+        preservedExistingEntry = oldEntry
       }
-    }) else { completion(false); return }
-    host.controller.modalPresentationStyle = .fullScreen
-    presenter.present(host.controller, animated: true) { completion(true) }
+    }
+    entries[id] = Entry(appId: id, url: url, name: name, key: key)
+
+    if UIApplication.shared.supportsMultipleScenes {
+      if let existingPending = pendingByAppId[id] {
+        if existingPending.key == key {
+          pendingByAppId[id]?.replies.append(reply)
+          return
+        }
+        resolvePending(appId: id, result: false, closing: true)
+      }
+      let requestId = UUID().uuidString
+      pendingByAppId[id] = PendingActivation(
+        appId: id,
+        key: key,
+        requestId: requestId,
+        previousEntry: preservedExistingEntry,
+        replies: [reply]
+      )
+      let activity = NSUserActivity(activityType: Self.kind)
+      activity.userInfo = [
+        "id": id,
+        "key": key,
+        "requestId": requestId,
+      ]
+      let reusableSession = activeSession(forAppId: id, key: key)
+      UIApplication.shared.requestSceneSessionActivation(
+        reusableSession,
+        userActivity: activity,
+        options: nil
+      ) { [weak self] _ in
+        DispatchQueue.main.async {
+          self?.handleActivationError(appId: id, key: key, requestId: requestId)
+        }
+      }
+    } else {
+      presentModal(appId: id, expectedKey: key, expectedRequestId: nil) { [weak self] ok in
+        if (ok as? Bool) != true, let self, self.entries[id]?.key == key {
+          if let previous = preservedExistingEntry {
+            self.entries[id] = previous
+          } else if self.hosts[id] == nil {
+            self.entries.removeValue(forKey: id)
+          }
+        }
+        reply(ok)
+      }
+    }
   }
-  func resolve(_ id: String, _ result: Any?) {
-    pending.removeValue(forKey: id)?.forEach { $0(result) }
+
+  private func activeSession(forAppId appId: String, key: String) -> UISceneSession? {
+    guard let pid = sessionIdByAppId[appId],
+          let record = sessionsByPersistentId[pid],
+          record.key == key,
+          UIApplication.shared.openSessions.contains(where: { $0.persistentIdentifier == pid }) else {
+      return nil
+    }
+    return record.session
+  }
+
+  private func pruneMissingSessions(preservingAppId: String, preservingKey: String) {
+    let openIds = Set(UIApplication.shared.openSessions.map(\.persistentIdentifier))
+    let staleIds = sessionsByPersistentId.keys.filter { !openIds.contains($0) }
+    for pid in staleIds {
+      guard let record = sessionsByPersistentId[pid] else { continue }
+      if record.appId == preservingAppId && record.key == preservingKey {
+        // 本次 open 正要重新激活同一会话，仅清理失效的旧 session 映射与场景 host，不误发 closed。
+        sessionsByPersistentId.removeValue(forKey: pid)
+        if sessionIdByAppId[record.appId] == pid {
+          sessionIdByAppId.removeValue(forKey: record.appId)
+        }
+        if let existingHost = hosts[record.appId],
+           existingHost.entryKey == record.key,
+           existingHost.isSceneHosted {
+          hosts.removeValue(forKey: record.appId)
+        }
+        continue
+      }
+      finalizeClose(
+        appId: record.appId,
+        expectedKey: record.key,
+        expectedSessionId: pid,
+        requestDestruction: false
+      )
+    }
+  }
+
+  private func handleActivationError(appId: String, key: String, requestId: String) {
+    guard let pending = pendingByAppId[appId],
+          pending.key == key,
+          pending.requestId == requestId,
+          entries[appId]?.key == key else {
+      return
+    }
+    // 已有独立场景 host 或已绑定到活跃场景时，绝不把该 controller 拿去模态重复展示，
+    // 由公共 resolvePending 统一回滚 previousEntry 并保持原窗口会话完好存活。
+    if let existingHost = hosts[appId], existingHost.entryKey == key, existingHost.isSceneHosted {
+      resolvePending(appId: appId, result: false, expectedKey: key, expectedRequestId: requestId)
+      return
+    }
+    if activeSession(forAppId: appId, key: key) != nil {
+      resolvePending(appId: appId, result: false, expectedKey: key, expectedRequestId: requestId)
+      return
+    }
+    // 系统拒绝新建场景时回退展示完整模态 Flutter 控制器。
+    presentModal(appId: appId, expectedKey: key, expectedRequestId: requestId) { [weak self] ok in
+      self?.resolvePending(appId: appId, result: ok, expectedKey: key, expectedRequestId: requestId)
+    }
+  }
+
+  private func presentModal(
+    appId: String,
+    expectedKey: String,
+    expectedRequestId: String?,
+    completion: @escaping FlutterResult
+  ) {
+    guard entries[appId]?.key == expectedKey else { completion(false); return }
+    if let expectedRequestId {
+      guard let pending = pendingByAppId[appId],
+            pending.key == expectedKey,
+            pending.requestId == expectedRequestId else {
+        completion(false)
+        return
+      }
+    }
+    guard let presenter = presenter?() else { completion(false); return }
+    if let host = hosts[appId] {
+      if host.isSceneHosted {
+        // 已有独立场景控制器，不得拿去模态重复展示。
+        completion(false)
+        return
+      }
+      if host.entryKey == expectedKey {
+        host.activate()
+        if host.controller.presentingViewController == nil {
+          presenter.present(host.controller, animated: true) { completion(true) }
+        } else {
+          completion(true)
+        }
+        return
+      }
+      finalizeClose(
+        appId: appId,
+        expectedKey: host.entryKey,
+        expectedHost: host,
+        requestDestruction: false
+      )
+    }
+    weak var createdHost: MiniAppFlutterHost?
+    guard let host = makeHost(appId, expectedKey: expectedKey, isSceneHosted: false, close: { [weak self] in
+      self?.finalizeClose(
+        appId: appId,
+        expectedKey: expectedKey,
+        expectedHost: createdHost,
+        requestDestruction: false
+      )
+    }) else {
+      completion(false)
+      return
+    }
+    createdHost = host
+    host.controller.modalPresentationStyle = .fullScreen
+    presenter.present(host.controller, animated: true) { [weak self, weak host] in
+      guard let self, let host,
+            self.entries[appId]?.key == expectedKey,
+            self.hosts[appId] === host else {
+        completion(false)
+        return
+      }
+      completion(true)
+    }
+  }
+
+  /// `willConnectTo` 与 `scene(_:continue:)` 共用的成功结算出口。
+  @discardableResult
+  func completeSceneActivation(
+    appId: String,
+    entryKey: String,
+    requestId: String?,
+    session: UISceneSession,
+    host: MiniAppFlutterHost?
+  ) -> Bool {
+    guard let currentEntry = entries[appId], currentEntry.key == entryKey,
+          let validHost = host, validHost.entryKey == entryKey, validHost.isSceneHosted,
+          hosts[appId] === validHost,
+          let record = sessionsByPersistentId[session.persistentIdentifier],
+          record.appId == appId, record.key == entryKey,
+          sessionIdByAppId[appId] == session.persistentIdentifier else {
+      resolvePending(appId: appId, result: false, expectedKey: entryKey, expectedRequestId: requestId)
+      return false
+    }
+    resolvePending(appId: appId, result: true, expectedKey: entryKey, expectedRequestId: requestId)
+    return true
+  }
+
+  func detachSceneHost(appId: String?, expectedKey: String?, host: MiniAppFlutterHost?) {
+    guard let appId, let expectedKey else { return }
+    if let host, hosts[appId] === host {
+      hosts.removeValue(forKey: appId)
+    }
+    if entries[appId]?.key == expectedKey {
+      channel?.invokeMethod("updated", arguments: appId)
+    }
+  }
+
+  func didDiscardSceneSessions(_ sceneSessions: Set<UISceneSession>) {
+    for session in sceneSessions {
+      let pid = session.persistentIdentifier
+      // 冷启动或无法匹配的旧系统 session 直接忽略，绝不凭 appId 误关新窗。
+      guard let record = sessionsByPersistentId[pid] else { continue }
+      finalizeClose(
+        appId: record.appId,
+        expectedKey: record.key,
+        expectedSessionId: pid,
+        requestDestruction: false
+      )
+    }
+  }
+
+  /// 显式关闭、系统丢弃、激活失败与会话替换共用的身份校验与幂等清理入口。
+  func finalizeClose(
+    appId: String,
+    expectedKey: String,
+    expectedHost: MiniAppFlutterHost? = nil,
+    expectedSessionId: String? = nil,
+    requestDestruction: Bool,
+    sessionToDestroy: UISceneSession? = nil
+  ) {
+    var matchedSession: UISceneSession? = sessionToDestroy
+    var hadTrackedState = false
+    if let pid = expectedSessionId {
+      if let record = sessionsByPersistentId[pid],
+         record.appId == appId, record.key == expectedKey {
+        sessionsByPersistentId.removeValue(forKey: pid)
+        if sessionIdByAppId[appId] == pid {
+          sessionIdByAppId.removeValue(forKey: appId)
+        }
+        matchedSession = matchedSession ?? record.session
+        hadTrackedState = true
+      }
+    } else if let pid = sessionIdByAppId[appId],
+              let record = sessionsByPersistentId[pid],
+              record.key == expectedKey {
+      sessionsByPersistentId.removeValue(forKey: pid)
+      sessionIdByAppId.removeValue(forKey: appId)
+      matchedSession = matchedSession ?? record.session
+      hadTrackedState = true
+    }
+
+    if let currentHost = hosts[appId],
+       currentHost.entryKey == expectedKey,
+       (expectedHost == nil || currentHost === expectedHost) {
+      hosts.removeValue(forKey: appId)
+      hadTrackedState = true
+      if !currentHost.isSceneHosted && currentHost.controller.presentingViewController != nil {
+        currentHost.controller.dismiss(animated: true)
+      }
+    } else if let expectedHost,
+              !expectedHost.isSceneHosted,
+              expectedHost.controller.presentingViewController != nil {
+      expectedHost.controller.dismiss(animated: true)
+    }
+
+    resolvePending(
+      appId: appId,
+      result: false,
+      expectedKey: expectedKey,
+      expectedRequestId: nil,
+      closing: true
+    )
+
+    if entries[appId]?.key == expectedKey {
+      entries.removeValue(forKey: appId)
+      hadTrackedState = true
+      notifyClosed(key: expectedKey)
+    }
+
+    if requestDestruction, hadTrackedState, let session = matchedSession {
+      let pid = session.persistentIdentifier
+      // 已 discard 时不再重复请求 destruction。
+      if UIApplication.shared.openSessions.contains(where: { $0.persistentIdentifier == pid }) {
+        UIApplication.shared.requestSceneSessionDestruction(session, options: nil, errorHandler: nil)
+      }
+    }
+  }
+
+  private func notifyClosed(key: String) {
+    if !pendingClosedKeys.contains(key) {
+      pendingClosedKeys.append(key)
+    }
+    guard dartReady, let bridge = channel else { return }
+    bridge.invokeMethod("closed", arguments: ["key": key]) { [weak self] response in
+      guard let self else { return }
+      let isNotImplemented = (response as AnyObject?) === (FlutterMethodNotImplemented as AnyObject)
+      if !(response is FlutterError) && !isNotImplemented {
+        self.pendingClosedKeys.removeAll { $0 == key }
+      }
+    }
+  }
+
+  func resolvePending(
+    appId: String,
+    result: Any?,
+    expectedKey: String? = nil,
+    expectedRequestId: String? = nil,
+    closing: Bool = false
+  ) {
+    guard let pending = pendingByAppId[appId] else { return }
+    if let expectedKey, pending.key != expectedKey { return }
+    if let expectedRequestId, pending.requestId != expectedRequestId { return }
+    // 先移除再处理回滚与遍历回复，避免回调重入重复回复。
+    guard let removed = pendingByAppId.removeValue(forKey: appId) else { return }
+    let succeeded = (result as? Bool) == true
+    // 统一覆盖 errorHandler / completeSceneActivation / willConnectTo / scene(_:continue:) 全部失败出口：
+    // 若窗口未被关闭且当前仍对应同一会话，则恢复既有 previousEntry（新建失败且无活跃 host/session 时清理）。
+    if !succeeded && !closing && entries[appId]?.key == removed.key {
+      if let previousEntry = removed.previousEntry {
+        entries[appId] = previousEntry
+      } else if hosts[appId] == nil && activeSession(forAppId: appId, key: removed.key) == nil {
+        entries.removeValue(forKey: appId)
+      }
+    }
+    removed.replies.forEach { $0(result) }
   }
 }
 
@@ -988,11 +1398,22 @@ private final class MiniAppFlutterHost {
   let controller: FlutterViewController
   let bridge: FlutterMethodChannel
   private let controls: FlutterMethodChannel
-  private let id: String
+  let id: String
+  let entryKey: String
+  let isSceneHosted: Bool
   private let close: () -> Void
-  init(engine: FlutterEngine, id: String, entry: MiniAppScenes.Entry, close: @escaping () -> Void) {
+
+  init(
+    engine: FlutterEngine,
+    id: String,
+    entry: MiniAppScenes.Entry,
+    isSceneHosted: Bool,
+    close: @escaping () -> Void
+  ) {
     self.engine = engine
     self.id = id
+    self.entryKey = entry.key
+    self.isSceneHosted = isSceneHosted
     self.close = close
     controller = FlutterViewController(engine: engine, nibName: nil, bundle: nil)
     bridge = FlutterMethodChannel(name: "com.fluxdo/mini_app_windows", binaryMessenger: engine.binaryMessenger)
@@ -1015,11 +1436,20 @@ private final class MiniAppFlutterHost {
       else { reply(FlutterMethodNotImplemented) }
     }
   }
+
   func activate() {
-    guard let entry = MiniAppScenes.shared.entries[id] else { revoke(); return }
+    guard let entry = MiniAppScenes.shared.entries[id], entry.key == entryKey else {
+      revoke()
+      return
+    }
     bridge.invokeMethod("activate", arguments: entry.url.absoluteString)
   }
-  func revoke() { bridge.invokeMethod("revoke", arguments: nil); close() }
+
+  func revoke() {
+    bridge.invokeMethod("revoke", arguments: nil)
+    close()
+  }
+
   deinit {
     bridge.setMethodCallHandler(nil)
     controls.setMethodCallHandler(nil)
@@ -1029,43 +1459,175 @@ private final class MiniAppFlutterHost {
 
 final class MiniAppSceneDelegate: UIResponder, UIWindowSceneDelegate {
   var window: UIWindow?
-  private var id: String?
+  private var appId: String?
+  private var entryKey: String?
+  private var sessionPersistentId: String?
   private var host: MiniAppFlutterHost?
+
   func scene(_ scene: UIScene, willConnectTo session: UISceneSession, options: UIScene.ConnectionOptions) {
-    let requested = options.userActivities.first(where: { $0.activityType == MiniAppScenes.kind })?.userInfo?["id"] as? String
-    let retained = MiniAppScenes.shared.sessions.first(where: { $0.value.persistentIdentifier == session.persistentIdentifier })?.key
-    guard let ws = scene as? UIWindowScene, let key = requested ?? retained,
-          let entry = MiniAppScenes.shared.entries[key] else {
-      UIApplication.shared.requestSceneSessionDestruction(session, options: nil, errorHandler: nil); return
-    }
-    id = key
-    MiniAppScenes.shared.sessions[key] = session
-    host = MiniAppScenes.shared.makeHost(key, close: { [weak self] in
-      self?.window?.rootViewController = nil
-      self?.host = nil
-      MiniAppScenes.shared.hosts.removeValue(forKey: key)
-      if let entry = MiniAppScenes.shared.entries.removeValue(forKey: key) {
-        MiniAppScenes.shared.channel?.invokeMethod("closed", arguments: ["key": entry.key])
+    let activity = options.userActivities.first(where: { $0.activityType == MiniAppScenes.kind })
+    let actId = activity?.userInfo?["id"] as? String
+    let actKey = activity?.userInfo?["key"] as? String
+    let actRequestId = activity?.userInfo?["requestId"] as? String
+    let retained = MiniAppScenes.shared.sessionRecord(forPersistentId: session.persistentIdentifier)
+
+    let resolvedAppId: String
+    let resolvedKey: String
+    let resolvedRequestId: String?
+
+    if let activity {
+      guard activity.activityType == MiniAppScenes.kind,
+            let id = actId, !id.isEmpty,
+            let key = actKey, !key.isEmpty else {
+        if let id = actId {
+          MiniAppScenes.shared.resolvePending(
+            appId: id,
+            result: false,
+            expectedKey: actKey,
+            expectedRequestId: actRequestId
+          )
+        }
+        UIApplication.shared.requestSceneSessionDestruction(session, options: nil, errorHandler: nil)
+        return
       }
+      if let retained, retained.appId != id || retained.key != key {
+        MiniAppScenes.shared.resolvePending(
+          appId: id,
+          result: false,
+          expectedKey: key,
+          expectedRequestId: actRequestId
+        )
+        UIApplication.shared.requestSceneSessionDestruction(session, options: nil, errorHandler: nil)
+        return
+      }
+      resolvedAppId = id
+      resolvedKey = key
+      resolvedRequestId = actRequestId
+    } else if let retained {
+      resolvedAppId = retained.appId
+      resolvedKey = retained.key
+      resolvedRequestId = nil
+    } else {
       UIApplication.shared.requestSceneSessionDestruction(session, options: nil, errorHandler: nil)
-    })
+      return
+    }
+
+    guard let ws = scene as? UIWindowScene,
+          let entry = MiniAppScenes.shared.entries[resolvedAppId],
+          entry.key == resolvedKey else {
+      MiniAppScenes.shared.resolvePending(
+        appId: resolvedAppId,
+        result: false,
+        expectedKey: resolvedKey,
+        expectedRequestId: resolvedRequestId
+      )
+      UIApplication.shared.requestSceneSessionDestruction(session, options: nil, errorHandler: nil)
+      return
+    }
+
+    let pid = session.persistentIdentifier
+    appId = resolvedAppId
+    entryKey = resolvedKey
+    sessionPersistentId = pid
+    MiniAppScenes.shared.registerSession(session, appId: resolvedAppId, key: resolvedKey)
+
+    weak var createdHost: MiniAppFlutterHost?
+    guard let newHost = MiniAppScenes.shared.makeHost(
+      resolvedAppId,
+      expectedKey: resolvedKey,
+      isSceneHosted: true,
+      close: { [weak self, weak session] in
+        if self?.entryKey == resolvedKey {
+          self?.window?.rootViewController = nil
+          self?.window = nil
+          self?.host = nil
+        }
+        MiniAppScenes.shared.finalizeClose(
+          appId: resolvedAppId,
+          expectedKey: resolvedKey,
+          expectedHost: createdHost,
+          expectedSessionId: pid,
+          requestDestruction: true,
+          sessionToDestroy: session
+        )
+      }
+    ) else {
+      MiniAppScenes.shared.finalizeClose(
+        appId: resolvedAppId,
+        expectedKey: resolvedKey,
+        expectedSessionId: pid,
+        requestDestruction: true,
+        sessionToDestroy: session
+      )
+      return
+    }
+    createdHost = newHost
+    host = newHost
+
     let window = UIWindow(windowScene: ws)
-    window.rootViewController = host?.controller
+    window.rootViewController = newHost.controller
     self.window = window
     ws.title = entry.name
     window.makeKeyAndVisible()
-    MiniAppScenes.shared.resolve(key, true)
+    MiniAppScenes.shared.completeSceneActivation(
+      appId: resolvedAppId,
+      entryKey: resolvedKey,
+      requestId: resolvedRequestId,
+      session: session,
+      host: newHost
+    )
   }
-  func scene(_ scene: UIScene, continue userActivity: NSUserActivity) { host?.activate() }
-  func sceneDidEnterBackground(_ scene: UIScene) {
-    if let id = id { MiniAppScenes.shared.channel?.invokeMethod("updated", arguments: id) }
-  }
-  func sceneDidDisconnect(_ scene: UIScene) {
-    window?.rootViewController = nil
-    host = nil
-    if let id = id {
-      MiniAppScenes.shared.hosts.removeValue(forKey: id)
-      MiniAppScenes.shared.channel?.invokeMethod("updated", arguments: id)
+
+  func scene(_ scene: UIScene, continue userActivity: NSUserActivity) {
+    guard userActivity.activityType == MiniAppScenes.kind else { return }
+    let actId = userActivity.userInfo?["id"] as? String
+    let actKey = userActivity.userInfo?["key"] as? String
+    let actRequestId = userActivity.userInfo?["requestId"] as? String
+
+    guard let ws = scene as? UIWindowScene,
+          let id = actId, !id.isEmpty,
+          let key = actKey, !key.isEmpty,
+          appId == id,
+          entryKey == key,
+          sessionPersistentId == ws.session.persistentIdentifier,
+          let currentHost = host,
+          currentHost.entryKey == key,
+          let entry = MiniAppScenes.shared.entries[id],
+          entry.key == key else {
+      if let id = actId {
+        MiniAppScenes.shared.resolvePending(
+          appId: id,
+          result: false,
+          expectedKey: actKey,
+          expectedRequestId: actRequestId
+        )
+      }
+      return
     }
+
+    ws.title = entry.name
+    currentHost.activate()
+    MiniAppScenes.shared.completeSceneActivation(
+      appId: id,
+      entryKey: key,
+      requestId: actRequestId,
+      session: ws.session,
+      host: currentHost
+    )
+  }
+
+  func sceneDidEnterBackground(_ scene: UIScene) {
+    if let appId, let entryKey, MiniAppScenes.shared.entries[appId]?.key == entryKey {
+      MiniAppScenes.shared.channel?.invokeMethod("updated", arguments: appId)
+    }
+  }
+
+  func sceneDidDisconnect(_ scene: UIScene) {
+    // 仅释放 window 和 host，保留 entries 与 session 映射以便系统重连或后续 didDiscardSceneSessions 清理。
+    window?.rootViewController = nil
+    window = nil
+    let detachedHost = host
+    host = nil
+    MiniAppScenes.shared.detachSceneHost(appId: appId, expectedKey: entryKey, host: detachedHost)
   }
 }

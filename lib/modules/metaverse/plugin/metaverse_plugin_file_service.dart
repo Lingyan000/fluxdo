@@ -19,8 +19,8 @@ class MetaversePluginFileService {
   MetaversePluginFileService._();
   static final instance = MetaversePluginFileService._();
   static const _channel = MethodChannel('com.fluxdo/plugin_files');
-  final _queue = MetaversePluginFileQueue(
-    onConsumed: (uri) => unawaited(_releaseFile(uri)),
+  late final _queue = MetaversePluginFileQueue(
+    onEntryConsumed: (entry) => unawaited(_releaseFile(entry)),
     onError: (error, _) {
       ToastService.showError(
         error is SecretStoreException
@@ -32,15 +32,48 @@ class MetaversePluginFileService {
   BuildContext? _context;
   bool _started = false;
 
-  static Future<void> _releaseFile(Uri uri) async {
+  static Future<void> _releaseFile(MetaversePluginFileEntry entry) async {
     if (!Platform.isIOS && !Platform.isMacOS) return;
+    await releaseFileForPlatform(entry);
+  }
+
+  /// 向 Apple 原生通道发送文件授权释放参数（有 token 优先传结构化负载，兼容旧 URI 字符串）。
+  @visibleForTesting
+  static Future<void> releaseFileForPlatform(
+    MetaversePluginFileEntry entry,
+  ) async {
+    final Object arguments = entry.token != null && entry.token!.isNotEmpty
+        ? <String, String>{'uri': entry.uri.toString(), 'token': entry.token!}
+        : entry.uri.toString();
     try {
-      await _channel.invokeMethod<void>('releaseFile', uri.toString());
+      await _channel.invokeMethod<void>('releaseFile', arguments);
     } on PlatformException catch (error) {
       debugPrint('[PluginFiles] ${error.code}');
     } on MissingPluginException {
       // 旧 runner 热重启时没有文件授权通道。
     }
+  }
+
+  /// 解析原生 `takePendingFiles` 的单项（兼容新 `{uri, token}` 结构与旧路径/URI 字符串）。
+  @visibleForTesting
+  static MetaversePluginFileEntry? parseNativePendingItem(
+    Object? raw, {
+    required bool windows,
+  }) {
+    if (raw is String) {
+      final uri = fileArgument(raw, windows: windows);
+      return uri == null ? null : MetaversePluginFileEntry(uri: uri);
+    }
+    if (raw is Map) {
+      final rawUri = raw['uri'];
+      if (rawUri is! String) return null;
+      final uri = fileArgument(rawUri, windows: windows);
+      if (uri == null) return null;
+      final rawToken = raw['token'];
+      final token = rawToken is String && rawToken.isNotEmpty ? rawToken : null;
+      return MetaversePluginFileEntry(uri: uri, token: token);
+    }
+    return null;
   }
 
   void initialize(List<String> arguments) {
@@ -63,10 +96,15 @@ class MetaversePluginFileService {
 
   Future<void> _takeNativeFiles() async {
     try {
-      final paths = await _channel.invokeListMethod<String>('takePendingFiles');
-      for (final path in paths ?? <String>[]) {
-        final uri = fileArgument(path, windows: Platform.isWindows);
-        if (uri != null) _queue.add(uri);
+      final items = await _channel.invokeListMethod<dynamic>(
+        'takePendingFiles',
+      );
+      for (final item in items ?? const <dynamic>[]) {
+        final entry = parseNativePendingItem(
+          item,
+          windows: Platform.isWindows,
+        );
+        if (entry != null) _queue.addEntry(entry);
       }
     } on MissingPluginException {
       // 热重启可能仍使用尚未包含文件入口的旧 runner。
@@ -116,7 +154,7 @@ class MetaversePluginFileService {
 
   void attach(BuildContext context) {
     _context = context;
-    _queue.attach((uri) => _install(context, uri));
+    _queue.attachEntries((entry) => _install(context, entry));
   }
 
   void detach(BuildContext context) {
@@ -125,7 +163,10 @@ class MetaversePluginFileService {
     _queue.detach();
   }
 
-  Future<bool> _install(BuildContext context, Uri uri) async {
+  Future<bool> _install(
+    BuildContext context,
+    MetaversePluginFileEntry entry,
+  ) async {
     if (!context.mounted) return false;
     final container = ProviderScope.containerOf(context, listen: false);
     final installer = MetaversePluginInstaller(
@@ -133,21 +174,24 @@ class MetaversePluginFileService {
       reservedHosts: container.read(metaversePluginStoreProvider).reservedHosts,
     );
     final package = await installer.importBundle(
-      MetaversePluginFileReader.read(uri),
+      MetaversePluginFileReader.read(entry.uri, token: entry.token),
     );
     if (!context.mounted) return false;
     final controller = container.read(metaversePluginsProvider.notifier);
     final choices = await showMetaversePluginInstallSheet(
       context,
       package.manifest,
-      package: package, previous: controller.byId(package.manifest.id),
+      package: package,
+      previous: controller.byId(package.manifest.id),
       isUpdate: controller.byId(package.manifest.id) != null,
       initialBlocked: controller.reviewPermissions(package),
     );
     if (choices == null) return true;
     await controller.install(package, choices: choices);
     ToastService.showSuccess(
-      S.current.metaverse_pluginInstalled(package.manifest.localizedName(S.current.localeName)),
+      S.current.metaverse_pluginInstalled(
+        package.manifest.localizedName(S.current.localeName),
+      ),
     );
     return true;
   }

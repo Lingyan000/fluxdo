@@ -240,6 +240,12 @@ struct QJSABIStringData {
   size_t length;
 };
 
+struct QJSABIStringDataOrError {
+  bool is_error;
+  uint32_t error;
+  struct QJSABIStringData data;
+};
+
 // Runtime
 
 QJS_DART_EXPORT struct QJSABIPreparedJavaScriptOrError
@@ -291,6 +297,24 @@ QJS_DART_EXPORT struct QJSABIStringData qjs_string_get_data(
 QJS_DART_EXPORT struct QJSABIStringData qjs_propnameid_get_data(
   struct QJSABIRuntime *rt,
   struct QJSABIPropNameID prop
+);
+
+// 返回由调用方拥有所有权的 UTF-16 字符串视图；区分合法空串（is_error == false,
+// data.data != NULL, data.length == 0）与转换/分配/归属错误（is_error == true）。
+// 成功返回后须调用 qjs_string_data_release 立即释放。
+QJS_DART_EXPORT struct QJSABIStringDataOrError qjs_string_get_data_owned(
+  struct QJSABIRuntime *rt,
+  struct QJSABIString str
+);
+
+QJS_DART_EXPORT struct QJSABIStringDataOrError qjs_propnameid_get_data_owned(
+  struct QJSABIRuntime *rt,
+  struct QJSABIPropNameID prop
+);
+
+QJS_DART_EXPORT void qjs_string_data_release(
+  struct QJSABIRuntime *rt,
+  struct QJSABIStringData data
 );
 
 QJS_DART_EXPORT struct QJSABIValueOrError qjs_array_value_get_at_index(
@@ -633,6 +657,14 @@ QJS_DART_EXPORT size_t qjs_array_get_length(
 
 // ArrayBuffers
 
+// 创建由 QuickJS 引擎自有存储管理的 ArrayBuffer；data 非空时拷贝 size 字节，
+// data 为空时按零初始化。
+QJS_DART_EXPORT struct QJSABIArrayBufferOrError qjs_arraybuffer_create_copy(
+  struct QJSABIRuntime *rt,
+  const uint8_t *data,
+  size_t size
+);
+
 QJS_DART_EXPORT struct QJSABIArrayBufferOrError qjs_arraybuffer_create_from_external_data(
   struct QJSABIRuntime *rt,
   uint8_t *data,
@@ -650,6 +682,20 @@ QJS_DART_EXPORT struct QJSABISizeTOrError qjs_arraybuffer_get_size(
   struct QJSABIRuntime *rt,
   struct QJSABIArrayBuffer ab
 );
+
+// 同步向未 detached 的 ArrayBuffer 的 [offset, offset + length) 区间写入字节。
+QJS_DART_EXPORT struct QJSABIVoidOrError qjs_arraybuffer_write_bytes(
+  struct QJSABIRuntime *rt,
+  struct QJSABIArrayBuffer ab,
+  size_t offset,
+  const uint8_t *data,
+  size_t length
+);
+
+// 测试专用故障注入与观测钩子（生产路径默认均为 0，零额外开销）。
+QJS_DART_EXPORT void qjs_debug_fail_next_propnameid_clone(int countdown);
+QJS_DART_EXPORT void qjs_debug_fail_next_add_module_export(int countdown);
+QJS_DART_EXPORT int64_t qjs_debug_get_prepared_late_release_count(void);
 
 #ifdef __cplusplus
 }

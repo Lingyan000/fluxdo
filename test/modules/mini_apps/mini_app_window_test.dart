@@ -310,4 +310,478 @@ void main() {
     );
     expect(calls, 1);
   });
+
+  group('移动端/iPadOS 桥接生命周期与积压关闭 key (L-P1-12)', () {
+    tearDown(() {
+      MiniAppWindowBridge.debugResetForTest();
+      binding.defaultBinaryMessenger.setMockMethodCallHandler(
+        MiniAppWindowBridge.channel,
+        null,
+      );
+    });
+
+    Future<Object?> invokeFromNative(String method, Object? arguments) {
+      final done = Completer<Object?>();
+      binding.defaultBinaryMessenger.handlePlatformMessage(
+        MiniAppWindowBridge.channel.name,
+        codec.encodeMethodCall(MethodCall(method, arguments)),
+        (reply) {
+          try {
+            done.complete(codec.decodeEnvelope(reply!));
+          } catch (error, stack) {
+            done.completeError(error, stack);
+          }
+        },
+      );
+      return done.future.timeout(const Duration(seconds: 3));
+    }
+
+    test('初始化发送 ready 拉取并去重确认积压关闭 key；closed 对未知 key 幂等，需认证调用仍拒绝', () async {
+      MiniAppWindowBridge.debugResetForTest();
+      MiniAppWindowBridge.debugDesktopOverride = false;
+      final service = _Service();
+      final container = ProviderContainer(
+        overrides: [
+          miniAppServiceProvider.overrideWithValue(service),
+          currentUserProvider.overrideWith(_Me.new),
+        ],
+      );
+      addTearDown(container.dispose);
+
+      final ackedBatches = <List<Object?>>[];
+      final openedKeys = <String>[];
+      var readyCalls = 0;
+      binding.defaultBinaryMessenger.setMockMethodCallHandler(
+        MiniAppWindowBridge.channel,
+        (call) async {
+          switch (call.method) {
+            case 'ready':
+              readyCalls++;
+              return ['cold-stale-1', 'cold-stale-1', 'cold-stale-2'];
+            case 'ackClosedKeys':
+              ackedBatches.add(List<Object?>.from(call.arguments as List));
+              return null;
+            case 'open':
+              final args = Map<String, dynamic>.from(call.arguments as Map);
+              openedKeys.add(args['key'] as String);
+              return true;
+            case 'invalidate':
+              return null;
+          }
+          return null;
+        },
+      );
+
+      final launch = Uri.parse(launchDetails.embedUrl);
+      expect(
+        await MiniAppWindowBridge.open(
+          launchDetails,
+          launch,
+          container: container,
+          community: (_) async {},
+        ),
+        isTrue,
+      );
+      expect(readyCalls, 1);
+      expect(ackedBatches, [
+        ['cold-stale-1', 'cold-stale-2'],
+      ]);
+      expect(openedKeys, hasLength(1));
+
+      // 冷启动无法匹配的旧 key 或未知 key 触发 closed 必须幂等成功且不误关新窗。
+      expect(
+        await invokeFromNative('closed', {'key': 'unknown-stale-key'}),
+        isNull,
+      );
+      final bootstrap = miniAppWindowMap(
+        await invokeFromNative('bootstrap', {
+          'key': openedKeys.single,
+          'args': <String, Object?>{},
+        }),
+      );
+      expect(bootstrap['engine'], 'lightweight');
+
+      // 需认证调用对未知 key 仍必须拒绝。
+      await expectLater(
+        invokeFromNative('bootstrap', {
+          'key': 'unknown-stale-key',
+          'args': <String, Object?>{},
+        }),
+        throwsA(
+          isA<PlatformException>().having((e) => e.code, 'code', 'SESSION_REVOKED'),
+        ),
+      );
+
+      // 真实 key 关闭后撤销会话，重复 closed 保持幂等成功。
+      final updated = MiniAppWindowBridge.updates.stream.first;
+      expect(
+        await invokeFromNative('closed', {'key': openedKeys.single}),
+        isNull,
+      );
+      expect(await updated, app.id);
+      expect(
+        await invokeFromNative('closed', {'key': openedKeys.single}),
+        isNull,
+      );
+      await expectLater(
+        invokeFromNative('bootstrap', {
+          'key': openedKeys.single,
+          'args': <String, Object?>{},
+        }),
+        throwsA(
+          isA<PlatformException>().having((e) => e.code, 'code', 'SESSION_REVOKED'),
+        ),
+      );
+    });
+
+    test('open 挂起期间切号或提前关闭时重验 generation 与 session，不误删新会话且必清理 _opening', () async {
+      MiniAppWindowBridge.debugResetForTest();
+      MiniAppWindowBridge.debugDesktopOverride = false;
+      final service = _Service();
+      final container = ProviderContainer(
+        overrides: [
+          miniAppServiceProvider.overrideWithValue(service),
+          currentUserProvider.overrideWith(_Me.new),
+        ],
+      );
+      addTearDown(container.dispose);
+
+      final pendingOpens = <Completer<bool>>[];
+      final openedKeys = <String>[];
+      binding.defaultBinaryMessenger.setMockMethodCallHandler(
+        MiniAppWindowBridge.channel,
+        (call) async {
+          switch (call.method) {
+            case 'ready':
+              return <String>[];
+            case 'open':
+              final args = Map<String, dynamic>.from(call.arguments as Map);
+              openedKeys.add(args['key'] as String);
+              final completer = Completer<bool>();
+              pendingOpens.add(completer);
+              return completer.future;
+            case 'invalidate':
+              return null;
+          }
+          return null;
+        },
+      );
+
+      final launch = Uri.parse(launchDetails.embedUrl);
+      // 1. 挂起期间被原生 closed 提前关闭，随后迟到返回 true 必须重验并返回 false，且释放 _opening。
+      final firstOpen = MiniAppWindowBridge.open(
+        launchDetails,
+        launch,
+        container: container,
+        community: (_) async {},
+      );
+      await Future<void>.delayed(Duration.zero);
+      expect(openedKeys, hasLength(1));
+      await invokeFromNative('closed', {'key': openedKeys.first});
+      pendingOpens.first.complete(true);
+      expect(await firstOpen, isFalse);
+
+      // 2. 再次 open 不会被旧 _opening 卡住；挂起期间切号后返回 true 必须返回 false。
+      final secondOpen = MiniAppWindowBridge.open(
+        launchDetails,
+        launch,
+        container: container,
+        community: (_) async {},
+      );
+      await Future<void>.delayed(Duration.zero);
+      expect(openedKeys, hasLength(2));
+      expect(openedKeys[1], isNot(openedKeys[0]));
+      AuthSession().advance();
+      pendingOpens[1].complete(true);
+      expect(await secondOpen, isFalse);
+
+      // 3. 切号后再开新会话正常成功。
+      final thirdOpen = MiniAppWindowBridge.open(
+        launchDetails,
+        launch,
+        container: container,
+        community: (_) async {},
+      );
+      await Future<void>.delayed(Duration.zero);
+      pendingOpens[2].complete(true);
+      expect(await thirdOpen, isTrue);
+      final bootstrap = miniAppWindowMap(
+        await invokeFromNative('bootstrap', {
+          'key': openedKeys[2],
+          'args': <String, Object?>{},
+        }),
+      );
+      expect(bootstrap['engine'], 'lightweight');
+    });
+
+    test('已打开的既有窗口再次激活被拒绝或失败时保留原会话与 URL，随后原生 closed 精确关闭一次', () async {
+      MiniAppWindowBridge.debugResetForTest();
+      MiniAppWindowBridge.debugDesktopOverride = false;
+      final service = _Service();
+      final container = ProviderContainer(
+        overrides: [
+          miniAppServiceProvider.overrideWithValue(service),
+          currentUserProvider.overrideWith(_Me.new),
+        ],
+      );
+      addTearDown(container.dispose);
+
+      var openCount = 0;
+      final openedKeys = <String>[];
+      binding.defaultBinaryMessenger.setMockMethodCallHandler(
+        MiniAppWindowBridge.channel,
+        (call) async {
+          switch (call.method) {
+            case 'ready':
+              return <String>[];
+            case 'open':
+              openCount++;
+              final args = Map<String, dynamic>.from(call.arguments as Map);
+              openedKeys.add(args['key'] as String);
+              if (openCount == 1) return true;
+              if (openCount == 2) return false;
+              throw PlatformException(
+                code: 'SCENE_BUSY',
+                message: '系统拒绝再次激活',
+              );
+            case 'invalidate':
+              return null;
+          }
+          return null;
+        },
+      );
+
+      final firstLaunch = Uri.parse('${launchDetails.embedUrl}&room=first');
+      final secondLaunch = Uri.parse('${launchDetails.embedUrl}&room=second');
+      final thirdLaunch = Uri.parse('${launchDetails.embedUrl}&room=third');
+
+      // 1. 首次打开成功。
+      expect(
+        await MiniAppWindowBridge.open(
+          launchDetails,
+          firstLaunch,
+          container: container,
+          community: (_) async {},
+        ),
+        isTrue,
+      );
+      expect(openedKeys, hasLength(1));
+      final activeKey = openedKeys.single;
+
+      // 2. 第二次对同一小程序激活返回 false（模拟 iPad UIKit 拒绝再次激活）。
+      expect(
+        await MiniAppWindowBridge.open(
+          launchDetails,
+          secondLaunch,
+          container: container,
+          community: (_) async {},
+        ),
+        isFalse,
+      );
+      expect(openedKeys, [activeKey, activeKey]);
+
+      // 原窗口仍存活：bootstrap 与 rate 使用原 key 必须继续成功，且 entry 恢复为原 URL。
+      final bootstrapAfterFalse = miniAppWindowMap(
+        await invokeFromNative('bootstrap', {
+          'key': activeKey,
+          'args': <String, Object?>{},
+        }),
+      );
+      expect(bootstrapAfterFalse['entry'], firstLaunch.toString());
+      expect(
+        await invokeFromNative('rate', {
+          'key': activeKey,
+          'args': <String, Object?>{'score': 5},
+        }),
+        {'value': null},
+      );
+      expect(service.scores, [5]);
+
+      // 3. 第三次再次激活抛异常同样不得误删既有存活会话。
+      await expectLater(
+        MiniAppWindowBridge.open(
+          launchDetails,
+          thirdLaunch,
+          container: container,
+          community: (_) async {},
+        ),
+        throwsA(isA<PlatformException>()),
+      );
+      final bootstrapAfterError = miniAppWindowMap(
+        await invokeFromNative('bootstrap', {
+          'key': activeKey,
+          'args': <String, Object?>{},
+        }),
+      );
+      expect(bootstrapAfterError['entry'], firstLaunch.toString());
+
+      // 4. 原生随后发 closed(key) 精确关闭一次并撤销会话，重复 closed 幂等不再广播。
+      final updatedEvents = <String>[];
+      final sub = MiniAppWindowBridge.updates.stream.listen(updatedEvents.add);
+      addTearDown(sub.cancel);
+
+      expect(await invokeFromNative('closed', {'key': activeKey}), isNull);
+      await Future<void>.delayed(Duration.zero);
+      expect(updatedEvents, [app.id]);
+
+      expect(await invokeFromNative('closed', {'key': activeKey}), isNull);
+      await Future<void>.delayed(Duration.zero);
+      expect(updatedEvents, [app.id]);
+
+      await expectLater(
+        invokeFromNative('bootstrap', {
+          'key': activeKey,
+          'args': <String, Object?>{},
+        }),
+        throwsA(
+          isA<PlatformException>().having(
+            (e) => e.code,
+            'code',
+            'SESSION_REVOKED',
+          ),
+        ),
+      );
+    });
+
+    test('既有窗口再次激活挂起期间收到原生 closed 后，迟到的激活失败绝不恢复旧会话或旧 URL', () async {
+      MiniAppWindowBridge.debugResetForTest();
+      MiniAppWindowBridge.debugDesktopOverride = false;
+      final service = _Service();
+      final container = ProviderContainer(
+        overrides: [
+          miniAppServiceProvider.overrideWithValue(service),
+          currentUserProvider.overrideWith(_Me.new),
+        ],
+      );
+      addTearDown(container.dispose);
+
+      final pendingReopens = <Completer<bool>>[];
+      final openedKeys = <String>[];
+      var openCount = 0;
+      binding.defaultBinaryMessenger.setMockMethodCallHandler(
+        MiniAppWindowBridge.channel,
+        (call) async {
+          switch (call.method) {
+            case 'ready':
+              return <String>[];
+            case 'open':
+              openCount++;
+              final args = Map<String, dynamic>.from(call.arguments as Map);
+              openedKeys.add(args['key'] as String);
+              // 第 1、3、5 次为新建窗口直接成功；第 2、4 次为既有窗口再激活，挂起等待并发 closed。
+              if (openCount == 2 || openCount == 4) {
+                final completer = Completer<bool>();
+                pendingReopens.add(completer);
+                return completer.future;
+              }
+              return true;
+            case 'invalidate':
+              return null;
+          }
+          return null;
+        },
+      );
+
+      final firstLaunch = Uri.parse('${launchDetails.embedUrl}&room=first');
+      final secondLaunch = Uri.parse('${launchDetails.embedUrl}&room=second');
+      final thirdLaunch = Uri.parse('${launchDetails.embedUrl}&room=third');
+
+      // 场景 A：再激活挂起期间收到 closed，随后再激活返回 false，绝不恢复已关闭会话。
+      expect(
+        await MiniAppWindowBridge.open(
+          launchDetails,
+          firstLaunch,
+          container: container,
+          community: (_) async {},
+        ),
+        isTrue,
+      );
+      final keyA = openedKeys.last;
+      final reopenFalseFuture = MiniAppWindowBridge.open(
+        launchDetails,
+        secondLaunch,
+        container: container,
+        community: (_) async {},
+      );
+      await Future<void>.delayed(Duration.zero);
+      expect(pendingReopens, hasLength(1));
+
+      expect(await invokeFromNative('closed', {'key': keyA}), isNull);
+      pendingReopens.last.complete(false);
+      expect(await reopenFalseFuture, isFalse);
+      await expectLater(
+        invokeFromNative('bootstrap', {
+          'key': keyA,
+          'args': <String, Object?>{},
+        }),
+        throwsA(
+          isA<PlatformException>().having(
+            (e) => e.code,
+            'code',
+            'SESSION_REVOKED',
+          ),
+        ),
+      );
+
+      // 场景 B：再激活挂起期间收到 closed，随后再激活抛异常，同样绝不恢复旧会话。
+      expect(
+        await MiniAppWindowBridge.open(
+          launchDetails,
+          firstLaunch,
+          container: container,
+          community: (_) async {},
+        ),
+        isTrue,
+      );
+      final keyB = openedKeys.last;
+      expect(keyB, isNot(keyA));
+      final reopenErrorFuture = MiniAppWindowBridge.open(
+        launchDetails,
+        secondLaunch,
+        container: container,
+        community: (_) async {},
+      );
+      await Future<void>.delayed(Duration.zero);
+      expect(pendingReopens, hasLength(2));
+
+      expect(await invokeFromNative('closed', {'key': keyB}), isNull);
+      pendingReopens.last.completeError(
+        PlatformException(code: 'SCENE_CLOSED', message: '场景已关闭'),
+      );
+      await expectLater(reopenErrorFuture, throwsA(isA<PlatformException>()));
+      await expectLater(
+        invokeFromNative('bootstrap', {
+          'key': keyB,
+          'args': <String, Object?>{},
+        }),
+        throwsA(
+          isA<PlatformException>().having(
+            (e) => e.code,
+            'code',
+            'SESSION_REVOKED',
+          ),
+        ),
+      );
+
+      // 场景 C：随后新开会话拿到全新 key 与最新 URL 正常可用。
+      expect(
+        await MiniAppWindowBridge.open(
+          launchDetails,
+          thirdLaunch,
+          container: container,
+          community: (_) async {},
+        ),
+        isTrue,
+      );
+      final keyC = openedKeys.last;
+      expect(keyC, isNot(keyB));
+      final bootstrapC = miniAppWindowMap(
+        await invokeFromNative('bootstrap', {
+          'key': keyC,
+          'args': <String, Object?>{},
+        }),
+      );
+      expect(bootstrapC['entry'], thirdLaunch.toString());
+    });
+  });
 }

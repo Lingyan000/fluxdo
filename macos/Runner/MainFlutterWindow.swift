@@ -6,9 +6,17 @@ import desktop_multi_window
 /// Flutter 会同步等待此钩子结束，再销毁旧 isolate。
 /// Dart 的 dispose/main 都无法覆盖回调地址失效前的这个窗口。
 class NetworkFlutterViewController: FlutterViewController {
+  var pluginFileGeneration: UInt64?
+
   override func onPreEngineRestart() {
     NetCoreLibraryHost.shared.detachHost()
     super.onPreEngineRestart()
+  }
+
+  deinit {
+    if let generation = pluginFileGeneration {
+      PluginFileHandler.shared.detach(forGeneration: generation)
+    }
   }
 }
 
@@ -45,7 +53,9 @@ class MainFlutterWindow: NSWindow {
 
     RegisterGeneratedPlugins(registry: flutterViewController)
     LocalKeychainKeys.register(with: flutterViewController.engine)
-    PluginFileHandler.shared.register(messenger: flutterViewController.engine.binaryMessenger)
+    flutterViewController.pluginFileGeneration = PluginFileHandler.shared.register(
+      messenger: flutterViewController.engine.binaryMessenger
+    )
     ImageZoomCursor.register(with: flutterViewController.engine)
     MacOSUpdateHandler.shared.register(messenger: flutterViewController.engine.binaryMessenger)
     FlutterMultiWindowPlugin.setOnWindowCreatedCallback { controller in

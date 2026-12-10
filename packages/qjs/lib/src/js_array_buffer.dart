@@ -4,6 +4,7 @@ import 'dart:typed_data';
 import 'package:ffi/ffi.dart';
 import 'package:meta/meta.dart';
 import 'package:qjs/qjs.g.dart';
+import 'package:qjs/src/js_error.dart';
 import 'package:qjs/src/js_object.dart';
 import 'package:qjs/src/js_pointer.dart';
 import 'package:qjs/src/js_runtime.dart';
@@ -17,15 +18,14 @@ int _nextBufferId = 1;
 /// Create a buffer with [JSArrayBuffer.create] or [JSArrayBuffer.fromBytes],
 /// or access one created in JavaScript via [JSValue.asArrayBuffer].
 ///
-/// The [data] getter returns a [Uint8List] view directly over the native
-/// memory — reads and writes go straight to the underlying buffer with no
-/// copying.
+/// The [data] getter returns an independent [Uint8List] copy of the buffer
+/// bytes, and [writeBytes] copies Dart bytes back into the underlying buffer.
 ///
 /// Example:
 /// ```dart
-/// // Create an empty buffer and fill it.
+/// // Create an empty buffer and write bytes into it.
 /// final ab = JSArrayBuffer.create(rt, 16);
-/// ab.data.fillRange(0, 16, 0xFF);
+/// ab.writeBytes(Uint8List.fromList([1, 2, 3]), offset: 0);
 ///
 /// // Create from existing bytes (copies data in).
 /// final ab2 = JSArrayBuffer.fromBytes(rt, Uint8List.fromList([1, 2, 3]));
@@ -33,7 +33,7 @@ int _nextBufferId = 1;
 /// // Access a buffer created in JS.
 /// final ab3 = rt.evaluateJavascript('new ArrayBuffer(16)').asArrayBuffer;
 /// print(ab3.byteLength); // 16
-/// ab3.data[0] = 42;
+/// print(ab3.data[0]);
 /// ```
 extension type JSArrayBuffer(JSPointer jsPointer) implements Finalizable {
   /// Creates a new `ArrayBuffer` of [size] bytes, initialized to zero.
@@ -47,13 +47,9 @@ extension type JSArrayBuffer(JSPointer jsPointer) implements Finalizable {
   /// ab.data.fillRange(0, 1024, 0xFF);
   /// ```
   factory JSArrayBuffer.create(JSRuntime rt, int size) {
-    final nativePtr = calloc<Uint8>(size);
-    return JSArrayBuffer.fromPointer(
-      rt,
-      nativePtr,
-      size,
-      onRelease: () => calloc.free(nativePtr),
-    );
+    final rtPtr = rt.ptr;
+    RangeError.checkNotNegative(size, 'size');
+    return _createOwned(rt, rtPtr, nullptr, size);
   }
 
   /// Creates a new `ArrayBuffer` from a [Uint8List], copying the data into
@@ -66,15 +62,36 @@ extension type JSArrayBuffer(JSPointer jsPointer) implements Finalizable {
   /// print(ab.data); // [1, 2, 3, 4]
   /// ```
   factory JSArrayBuffer.fromBytes(JSRuntime rt, Uint8List bytes) {
+    final rtPtr = rt.ptr;
     final size = bytes.length;
-    final nativePtr = calloc<Uint8>(size);
-    nativePtr.asTypedList(size).setAll(0, bytes);
-    return JSArrayBuffer.fromPointer(
-      rt,
-      nativePtr,
-      size,
-      onRelease: () => calloc.free(nativePtr),
-    );
+    if (size == 0) {
+      return _createOwned(rt, rtPtr, nullptr, 0);
+    }
+    final tempPtr = malloc<Uint8>(size);
+    try {
+      tempPtr.asTypedList(size).setAll(0, bytes);
+      return _createOwned(rt, rtPtr, tempPtr, size);
+    } finally {
+      malloc.free(tempPtr);
+    }
+  }
+
+  static JSArrayBuffer _createOwned(
+    JSRuntime rt,
+    Pointer<QJSABIRuntime> rtPtr,
+    Pointer<Uint8> data,
+    int size,
+  ) {
+    final result = qjs_arraybuffer_create_copy(rtPtr, data, size);
+    final handle = rt.unwrapManagedPtr(result.ptr_or_error);
+    try {
+      return JSArrayBuffer(
+        JSPointer(rt, handle, externalSize: size + 128),
+      );
+    } catch (_) {
+      qjs_pointer_release(handle);
+      rethrow;
+    }
   }
 
   @internal
@@ -84,6 +101,22 @@ extension type JSArrayBuffer(JSPointer jsPointer) implements Finalizable {
     int size, {
     void Function()? onRelease,
   }) {
+    late final Pointer<QJSABIRuntime> rtPtr;
+    try {
+      rtPtr = rt.ptr;
+      RangeError.checkNotNegative(size, 'size');
+      if (data == nullptr && size > 0) {
+        throw ArgumentError.value(
+          data,
+          'data',
+          'External ArrayBuffer pointer cannot be null when size > 0',
+        );
+      }
+    } catch (_) {
+      onRelease?.call();
+      rethrow;
+    }
+
     Pointer<Void> userData = nullptr;
 
     if (onRelease != null) {
@@ -92,56 +125,116 @@ extension type JSArrayBuffer(JSPointer jsPointer) implements Finalizable {
       userData = Pointer.fromAddress(id);
     }
 
+    // 进入 C 入口后，外部缓冲区的释放责任即移交给 C 与异步 release listener；
+    // 失败时 C 会同步触发 release_cb，Dart 侧绝不可再次调用 onRelease 防止 double-free。
     final result = qjs_arraybuffer_create_from_external_data(
-      rt.ptr,
+      rtPtr,
       data,
       size,
       userData,
       onRelease != null ? _bufferReleaseCallable.nativeFunction : nullptr,
     );
 
-    return JSArrayBuffer(
-      JSPointer(
-        rt,
-        rt.unwrapManagedPtr(result.ptr_or_error),
-        externalSize: size + 128,
-      ),
-    );
+    final handle = rt.unwrapManagedPtr(result.ptr_or_error);
+    try {
+      return JSArrayBuffer(
+        JSPointer(rt, handle, externalSize: size + 128),
+      );
+    } catch (_) {
+      qjs_pointer_release(handle);
+      rethrow;
+    }
   }
 
   QJSABIArrayBuffer get ptr => jsPointer.asArrayBuffer;
 
   JSRuntime get _rt => jsPointer.rt;
 
+  StateError _arrayBufferError(int errorCode) {
+    if (errorCode == QJSABIErrorCode.QJSABIErrorCodeNativeException.value) {
+      final msg = _rt.getAndClearNativeExceptionMessage();
+      return StateError(msg.isEmpty ? 'ArrayBuffer is detached.' : msg);
+    }
+    final jsErr = _rt.getAndClearJSErrorValue();
+    try {
+      return StateError(JSException(jsErr).toString());
+    } finally {
+      jsErr.release();
+    }
+  }
+
   /// The length of the buffer in bytes.
+  ///
+  /// Throws [StateError] if the handle/runtime has been released or the
+  /// underlying `ArrayBuffer` has been detached.
   int get byteLength {
     final result = qjs_arraybuffer_get_size(_rt.ptr, ptr);
 
     if (result.is_error) {
-      _rt.handleErrorCode(result.data.error);
+      throw _arrayBufferError(result.data.error);
     }
 
     return result.data.val;
   }
 
-  /// A [Uint8List] view over the underlying buffer data.
+  /// Returns an independent [Uint8List] copy of the buffer contents.
   ///
-  /// This is a zero-copy view — reading from and writing to this list
-  /// directly accesses the native memory backing the `ArrayBuffer`.
-  ///
-  /// Example:
-  /// ```dart
-  /// ab.data[0] = 42;
-  /// ab.data.fillRange(0, ab.byteLength, 0xFF);
-  /// ```
+  /// Throws [StateError] if the handle/runtime has been released or the
+  /// underlying `ArrayBuffer` has been detached.
   Uint8List get data {
-    final result = qjs_arraybuffer_get_data(_rt.ptr, ptr);
+    final rtPtr = _rt.ptr;
+    final abPtr = ptr;
+    final size = byteLength;
+    final result = qjs_arraybuffer_get_data(rtPtr, abPtr);
 
     if (result.is_error) {
-      _rt.handleErrorCode(result.data.error);
+      throw _arrayBufferError(result.data.error);
     }
 
-    return result.data.val.asTypedList(byteLength);
+    if (size == 0) return Uint8List(0);
+    final copy = Uint8List(size);
+    copy.setAll(0, result.data.val.asTypedList(size));
+    return copy;
+  }
+
+  /// Synchronously writes [bytes] into the underlying `ArrayBuffer` starting
+  /// at [offset].
+  ///
+  /// Throws [StateError] if the handle/runtime has been released or the
+  /// underlying `ArrayBuffer` has been detached, or [RangeError] if
+  /// `[offset, offset + bytes.length)` exceeds [byteLength].
+  void writeBytes(Uint8List bytes, {int offset = 0}) {
+    final rtPtr = _rt.ptr;
+    final abPtr = ptr;
+    RangeError.checkNotNegative(offset, 'offset');
+    final currentLength = byteLength;
+    final length = bytes.length;
+    if (offset > currentLength || length > currentLength - offset) {
+      throw RangeError.range(
+        offset + length,
+        0,
+        currentLength,
+        'offset + bytes.length',
+      );
+    }
+    if (length == 0) return;
+
+    final tempPtr = malloc<Uint8>(length);
+    try {
+      tempPtr.asTypedList(length).setAll(0, bytes);
+      final result = qjs_arraybuffer_write_bytes(
+        rtPtr,
+        abPtr,
+        offset,
+        tempPtr,
+        length,
+      );
+      if ((result.void_or_error & 1) != 0) {
+        throw _arrayBufferError(result.void_or_error >> 2);
+      }
+    } finally {
+      malloc.free(tempPtr);
+    }
   }
 
   JSObject get asObject => JSObject(jsPointer);

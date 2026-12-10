@@ -7,13 +7,24 @@ import 'package:flutter/services.dart';
 class MetaversePluginFileReader {
   static const channel = MethodChannel('com.fluxdo/plugin_files');
 
-  static Stream<List<int>> read(Uri uri) async* {
-    if (uri.scheme == 'content' ||
-        defaultTargetPlatform == TargetPlatform.iOS ||
-        defaultTargetPlatform == TargetPlatform.macOS) {
+  static Stream<List<int>> read(Uri uri, {String? token}) async* {
+    if (uri.scheme == 'content') {
       final bytes = await channel.invokeMethod<Uint8List>(
         'readFile',
         uri.toString(),
+      );
+      if (bytes == null) throw const FormatException('无法读取插件文件');
+      yield bytes;
+      return;
+    }
+    if (defaultTargetPlatform == TargetPlatform.iOS ||
+        defaultTargetPlatform == TargetPlatform.macOS) {
+      final Object arguments = token != null && token.isNotEmpty
+          ? <String, String>{'uri': uri.toString(), 'token': token}
+          : uri.toString();
+      final bytes = await channel.invokeMethod<Uint8List>(
+        'readFile',
+        arguments,
       );
       if (bytes == null) throw const FormatException('无法读取插件文件');
       yield bytes;

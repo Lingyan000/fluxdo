@@ -19,6 +19,8 @@ typedef volatile LONG qjs_refcount_t;
 #define qjs_refcount_dec(p) InterlockedDecrement(p)
 typedef volatile LONG qjs_atomic_flag_t;
 #define qjs_atomic_flag_exchange(p, v) InterlockedExchange((p), (v))
+#define qjs_atomic_flag_load(p) InterlockedCompareExchange((p), 0, 0)
+#define qjs_atomic_flag_store(p, v) ((void)InterlockedExchange((p), (v)))
 static SRWLOCK g_live_runtimes_lock = SRWLOCK_INIT;
 #define qjs_live_runtimes_lock() AcquireSRWLockExclusive(&g_live_runtimes_lock)
 #define qjs_live_runtimes_unlock() ReleaseSRWLockExclusive(&g_live_runtimes_lock)
@@ -34,6 +36,8 @@ typedef int qjs_refcount_t;
 #define qjs_refcount_dec(p) __atomic_sub_fetch(p, 1, __ATOMIC_ACQ_REL)
 typedef int qjs_atomic_flag_t;
 #define qjs_atomic_flag_exchange(p, v) __atomic_exchange_n((p), (v), __ATOMIC_ACQ_REL)
+#define qjs_atomic_flag_load(p) __atomic_load_n((p), __ATOMIC_ACQUIRE)
+#define qjs_atomic_flag_store(p, v) __atomic_store_n((p), (v), __ATOMIC_RELEASE)
 static pthread_mutex_t g_live_runtimes_lock = PTHREAD_MUTEX_INITIALIZER;
 #define qjs_live_runtimes_lock() pthread_mutex_lock(&g_live_runtimes_lock)
 #define qjs_live_runtimes_unlock() pthread_mutex_unlock(&g_live_runtimes_lock)
@@ -53,27 +57,36 @@ typedef union QJSValueOrAtom {
   JSAtom atom;
 } QJSValueOrAtom;
 
+typedef struct QJSPendingFree {
+  QJSValueOrAtom u;
+  bool is_atom;
+  struct QJSPendingFree *next;
+} QJSPendingFree;
+
 struct QJSABIManagedPointerImpl {
   struct QJSABIManagedPointer base;
   struct QJSABIRuntime *rt;
+  uint64_t rt_id;
   QJSValueOrAtom u;
   bool is_atom;
+  bool is_invalidated;
+  // 创建时预分配的独立延迟释放节点，由 free_mutex 保护；交接后置 NULL，
+  // 从而在低内存场景无需再 malloc，且解锁后 mutator 绝不访问已归 finalizer 的 impl。
+  QJSPendingFree *free_node;
   struct QJSABIManagedPointerImpl *prev;
   struct QJSABIManagedPointerImpl *next;
 };
 
 struct QJSABIPreparedJavaScript {
   struct QJSABIRuntime *rt;
+  uint64_t rt_id;
   JSValue func_obj;
+  bool is_invalidated;
+  // 同上：创建时预分配的独立延迟释放节点，归 free_mutex 保护。
+  QJSPendingFree *free_node;
   struct QJSABIPreparedJavaScript *prev;
   struct QJSABIPreparedJavaScript *next;
 };
-
-typedef struct QJSPendingFree {
-  QJSValueOrAtom u;
-  bool is_atom;
-  struct QJSPendingFree *next;
-} QJSPendingFree;
 
 typedef struct QJSRejectionEvent {
   JSValue promise;
@@ -110,7 +123,9 @@ struct QJSABIRuntime {
   // prepared pointer. The struct (and free_mutex) outlives JS_FreeRuntime
   // until the last reference is dropped, so finalizers can always lock it.
   qjs_refcount_t refcount;
-  QJSPendingFree * volatile pending_frees;
+  // 严格在 free_mutex 保护下读写；锁外快路径仅通过原子标志 has_pending_frees 探测。
+  QJSPendingFree *pending_frees;
+  qjs_atomic_flag_t has_pending_frees;
   // Sandbox controls. deadline_us is only touched on the isolate's thread;
   // interrupt_requested may be set from any thread.
   uint64_t deadline_us;
@@ -149,6 +164,21 @@ static int drain_jobs_if_needed(struct QJSABIRuntime *rt) {
 
 static struct QJSABIRuntime *g_live_runtimes_head;
 static uint64_t g_next_runtime_id = 1;
+static int g_debug_fail_next_propnameid_clone = 0;
+static int g_debug_fail_next_add_module_export = 0;
+static qjs_refcount_t g_debug_prepared_late_release_count = 0;
+
+void qjs_debug_fail_next_propnameid_clone(int countdown) {
+  g_debug_fail_next_propnameid_clone = countdown > 0 ? countdown : 0;
+}
+
+void qjs_debug_fail_next_add_module_export(int countdown) {
+  g_debug_fail_next_add_module_export = countdown > 0 ? countdown : 0;
+}
+
+int64_t qjs_debug_get_prepared_late_release_count(void) {
+  return (int64_t)qjs_atomic_flag_load(&g_debug_prepared_late_release_count);
+}
 
 static void live_runtimes_add(struct QJSABIRuntime *rt) {
   qjs_live_runtimes_lock();
@@ -210,15 +240,15 @@ static void runtime_unref(struct QJSABIRuntime *rt) {
   }
 }
 
-// Must be called with free_mutex held and is_released == false.
-static void push_pending_free_locked(struct QJSABIRuntime *rt, QJSValueOrAtom u, bool is_atom) {
-  QJSPendingFree *pf = (QJSPendingFree *)malloc(sizeof(QJSPendingFree));
-  if (pf) {
-    pf->u = u;
-    pf->is_atom = is_atom;
-    pf->next = rt->pending_frees;
-    rt->pending_frees = pf;
-  }
+// 必须在持有 free_mutex 且 is_released == false 时调用。
+// 接管预分配的独立释放节点并置空原指针，无堆分配，低内存下绝不丢释。
+static void enqueue_pending_free_locked(struct QJSABIRuntime *rt, QJSPendingFree **pnode) {
+  QJSPendingFree *node = *pnode;
+  if (!node) return;
+  *pnode = NULL;
+  node->next = rt->pending_frees;
+  rt->pending_frees = node;
+  qjs_atomic_flag_store(&rt->has_pending_frees, 1);
 }
 
 static void free_pending_list(JSContext *ctx, QJSPendingFree *curr) {
@@ -237,11 +267,16 @@ static void free_pending_list(JSContext *ctx, QJSPendingFree *curr) {
 }
 
 static inline void flush_pending_frees(struct QJSABIRuntime *rt) {
-  if (!rt || !rt->ctx || rt->is_released || !rt->pending_frees) return;
+  if (!rt || !rt->ctx) return;
+  if (!qjs_atomic_flag_load(&rt->has_pending_frees)) return;
 
   qjs_mutex_lock(&rt->free_mutex);
-  QJSPendingFree *curr = rt->pending_frees;
-  rt->pending_frees = NULL;
+  QJSPendingFree *curr = NULL;
+  if (!rt->is_released) {
+    curr = rt->pending_frees;
+    rt->pending_frees = NULL;
+    qjs_atomic_flag_store(&rt->has_pending_frees, 0);
+  }
   qjs_mutex_unlock(&rt->free_mutex);
 
   free_pending_list(rt->ctx, curr);
@@ -251,6 +286,7 @@ static void managed_pointer_invalidate(struct QJSABIManagedPointer *self) {
   if (!self) return;
   struct QJSABIManagedPointerImpl *impl = (struct QJSABIManagedPointerImpl *)self;
   struct QJSABIRuntime *rt = impl->rt;
+  QJSPendingFree *orphan_node = NULL;
   if (rt) {
     qjs_mutex_lock(&rt->free_mutex);
     if (!rt->is_released) {
@@ -264,12 +300,20 @@ static void managed_pointer_invalidate(struct QJSABIManagedPointer *self) {
       }
       impl->prev = NULL;
       impl->next = NULL;
-      push_pending_free_locked(rt, impl->u, impl->is_atom);
+      impl->is_invalidated = true;
+      enqueue_pending_free_locked(rt, &impl->free_node);
     }
+    orphan_node = impl->free_node;
+    impl->free_node = NULL;
     qjs_mutex_unlock(&rt->free_mutex);
     impl->rt = NULL;
     runtime_unref(rt);
+  } else {
+    impl->is_invalidated = true;
+    orphan_node = impl->free_node;
+    impl->free_node = NULL;
   }
+  free(orphan_node);
   free(impl);
 }
 
@@ -277,9 +321,14 @@ static const struct QJSABIManagedPointerVTable g_managed_vtable = {
   managed_pointer_invalidate
 };
 
-static void set_out_of_memory(struct QJSABIRuntime *rt) {
+static void set_native_error(struct QJSABIRuntime *rt, const char *message) {
+  if (!rt) return;
   free(rt->last_native_exception);
-  rt->last_native_exception = strdup("out of memory");
+  rt->last_native_exception = message ? strdup(message) : NULL;
+}
+
+static void set_out_of_memory(struct QJSABIRuntime *rt) {
+  set_native_error(rt, "out of memory");
 }
 
 // Takes ownership of val/atom. Returns NULL and records an "out of memory"
@@ -293,7 +342,11 @@ static struct QJSABIManagedPointerImpl *create_managed(
   if (rt) flush_pending_frees(rt);
   struct QJSABIManagedPointerImpl *impl =
     (struct QJSABIManagedPointerImpl *)malloc(sizeof(struct QJSABIManagedPointerImpl));
-  if (!impl) {
+  QJSPendingFree *free_node =
+    rt ? (QJSPendingFree *)malloc(sizeof(QJSPendingFree)) : NULL;
+  if (!impl || (rt && !free_node)) {
+    free(impl);
+    free(free_node);
     if (rt && rt->ctx) {
       if (is_atom) {
         JS_FreeAtom(rt->ctx, atom);
@@ -306,12 +359,20 @@ static struct QJSABIManagedPointerImpl *create_managed(
   }
   impl->base.vtable = &g_managed_vtable;
   impl->rt = rt;
+  impl->rt_id = rt ? rt->id : 0;
   if (is_atom) {
     impl->u.atom = atom;
   } else {
     impl->u.val = val;
   }
   impl->is_atom = is_atom;
+  impl->is_invalidated = false;
+  if (free_node) {
+    free_node->u = impl->u;
+    free_node->is_atom = is_atom;
+    free_node->next = NULL;
+  }
+  impl->free_node = free_node;
   if (rt) {
     runtime_retain(rt);
     qjs_mutex_lock(&rt->free_mutex);
@@ -342,15 +403,87 @@ static inline enum QJSABIErrorCode get_error_from_ptr(uintptr_t ptr) {
   return (enum QJSABIErrorCode)(ptr >> 2);
 }
 
+static inline bool is_valid_managed_pointer_for_runtime(
+  const struct QJSABIRuntime *rt,
+  const struct QJSABIManagedPointer *p
+) {
+  if (!rt || !rt->ctx || rt->is_released || !p) return false;
+  const struct QJSABIManagedPointerImpl *impl = (const struct QJSABIManagedPointerImpl *)p;
+  return impl->rt == rt && impl->rt_id == rt->id && !impl->is_invalidated;
+}
+
+static inline bool is_valid_abi_value_for_runtime(
+  const struct QJSABIRuntime *rt,
+  const struct QJSABIValue *val
+) {
+  if (!val) return true;
+  if (val->kind & QJS_ABI_POINTER_MASK) {
+    return is_valid_managed_pointer_for_runtime(rt, val->data.pointer);
+  }
+  return true;
+}
+
+static inline bool is_valid_prepared_for_runtime(
+  const struct QJSABIRuntime *rt,
+  const struct QJSABIPreparedJavaScript *prep
+) {
+  if (!rt || !rt->ctx || rt->is_released || !prep) return false;
+  return prep->rt == rt && prep->rt_id == rt->id && !prep->is_invalidated;
+}
+
+static struct QJSABIValue return_native_error_val(
+  struct QJSABIRuntime *rt,
+  const char *message
+) {
+  set_native_error(rt, message);
+  struct QJSABIValue err;
+  memset(&err, 0, sizeof(err));
+  err.kind = QJSABIValueKindError;
+  err.data.error = QJSABIErrorCodeNativeException;
+  return err;
+}
+
 static inline JSValue get_js_value(struct QJSABIManagedPointer *p) {
   if (!p) return JS_UNDEFINED;
   return ((struct QJSABIManagedPointerImpl *)p)->u.val;
 }
 
-static inline JSAtom get_js_atom(struct QJSABIManagedPointer *p) {
-  if (!p) return 0;
+// 统一返回拥有所有权的 JSAtom（原为 atom 时增引用，原为 value 时转换）；
+// 先校验句柄归属当前存活 runtime，绝不跨 runtime 触碰 atom 表。
+// 调用方必须显式 JS_FreeAtom 或移交所有权。失败时返回 JS_ATOM_NULL。
+static inline JSAtom dup_js_atom(struct QJSABIRuntime *rt, struct QJSABIManagedPointer *p) {
+  if (!is_valid_managed_pointer_for_runtime(rt, p)) return JS_ATOM_NULL;
   struct QJSABIManagedPointerImpl *impl = (struct QJSABIManagedPointerImpl *)p;
-  return impl->is_atom ? impl->u.atom : JS_ValueToAtom(impl->rt->ctx, impl->u.val);
+  return impl->is_atom
+    ? JS_DupAtom(rt->ctx, impl->u.atom)
+    : JS_ValueToAtom(rt->ctx, impl->u.val);
+}
+
+static bool managed_pointers_atom_equals(
+  struct QJSABIRuntime *rt,
+  struct QJSABIManagedPointer *a,
+  struct QJSABIManagedPointer *b
+) {
+  if (!is_valid_managed_pointer_for_runtime(rt, a) ||
+      !is_valid_managed_pointer_for_runtime(rt, b)) {
+    return false;
+  }
+  if (a == b) return true;
+  JSAtom atom_a = dup_js_atom(rt, a);
+  if (atom_a == JS_ATOM_NULL) {
+    if (JS_HasException(rt->ctx)) JS_FreeValue(rt->ctx, JS_GetException(rt->ctx));
+    return false;
+  }
+  JSAtom atom_b = dup_js_atom(rt, b);
+  if (atom_b == JS_ATOM_NULL) {
+    JS_FreeAtom(rt->ctx, atom_a);
+    if (JS_HasException(rt->ctx)) JS_FreeValue(rt->ctx, JS_GetException(rt->ctx));
+    return false;
+  }
+  bool eq = (atom_a == atom_b);
+  JS_FreeAtom(rt->ctx, atom_a);
+  JS_FreeAtom(rt->ctx, atom_b);
+  return eq;
 }
 
 static void record_js_exception(struct QJSABIRuntime *rt) {
@@ -639,7 +772,21 @@ static int host_object_has_own_key(JSContext *ctx, QJSHostObjectBridge *bridge, 
   if (!list) return 0;
   int found = 0;
   for (size_t i = 0; i < list->size; i++) {
-    if (get_js_atom(list->props[i].pointer) == atom) {
+    struct QJSABIManagedPointer *prop_ptr = list->props[i].pointer;
+    if (!prop_ptr) continue;
+    if (!is_valid_managed_pointer_for_runtime(bridge->rt, prop_ptr)) {
+      JS_ThrowTypeError(ctx, "PropNameID belongs to a different or released JSRuntime");
+      found = -1;
+      break;
+    }
+    JSAtom prop_atom = dup_js_atom(bridge->rt, prop_ptr);
+    if (prop_atom == JS_ATOM_NULL) {
+      found = -1;
+      break;
+    }
+    bool matched = (prop_atom == atom);
+    JS_FreeAtom(ctx, prop_atom);
+    if (matched) {
       found = 1;
       break;
     }
@@ -698,8 +845,32 @@ static int host_object_get_own_property_names(
         return -1;
       }
       for (size_t i = 0; i < list->size; i++) {
+        struct QJSABIManagedPointer *prop_ptr = list->props[i].pointer;
+        if (!is_valid_managed_pointer_for_runtime(bridge->rt, prop_ptr)) {
+          for (size_t j = 0; j < i; j++) {
+            JS_FreeAtom(ctx, tab[j].atom);
+          }
+          js_free(ctx, tab);
+          if (list->vtable && list->vtable->release) list->vtable->release(list);
+          *ptab = NULL;
+          *plen = 0;
+          JS_ThrowTypeError(ctx, "PropNameID belongs to a different or released JSRuntime");
+          return -1;
+        }
+        JSAtom prop_atom = dup_js_atom(bridge->rt, prop_ptr);
+        if (prop_atom == JS_ATOM_NULL) {
+          for (size_t j = 0; j < i; j++) {
+            JS_FreeAtom(ctx, tab[j].atom);
+          }
+          js_free(ctx, tab);
+          if (list->vtable && list->vtable->release) list->vtable->release(list);
+          *ptab = NULL;
+          *plen = 0;
+          return -1;
+        }
         tab[i].is_enumerable = true;
-        tab[i].atom = JS_DupAtom(ctx, get_js_atom(list->props[i].pointer));
+        // 直接把 dup_js_atom 的所有权移交给 QuickJS 枚举表，避免额外 Dup 泄漏。
+        tab[i].atom = prop_atom;
       }
       *ptab = tab;
       *plen = (uint32_t)list->size;
@@ -916,6 +1087,7 @@ struct QJSABIRuntime *qjs_runtime_create(struct QJSABIRuntimeConfig config) {
   qjs_mutex_init(&rt->free_mutex);
   rt->refcount = 1;
   rt->pending_frees = NULL;
+  rt->has_pending_frees = 0;
   rt->microtask_queue = config.microtask_queue;
   JS_SetInterruptHandler(rt->rt, interrupt_handler, rt);
   live_runtimes_add(rt);
@@ -943,8 +1115,9 @@ void qjs_runtime_release(struct QJSABIRuntime *rt) {
   while (curr) {
     struct QJSABIManagedPointerImpl *next = curr->next;
     // The impl stays owned by its Dart finalizer, which may free it as soon
-    // as the lock is released, so copy the value out now.
-    push_pending_free_locked(rt, curr->u, curr->is_atom);
+    // as the lock is released, so invalidate it and transfer its free node now.
+    curr->is_invalidated = true;
+    enqueue_pending_free_locked(rt, &curr->free_node);
     curr->prev = NULL;
     curr->next = NULL;
     curr = next;
@@ -954,8 +1127,9 @@ void qjs_runtime_release(struct QJSABIRuntime *rt) {
   struct QJSABIPreparedJavaScript *pcurr = rt->prepared_head;
   while (pcurr) {
     struct QJSABIPreparedJavaScript *pnext = pcurr->next;
-    QJSValueOrAtom u = { .val = pcurr->func_obj };
-    push_pending_free_locked(rt, u, false);
+    pcurr->is_invalidated = true;
+    pcurr->func_obj = JS_UNDEFINED;
+    enqueue_pending_free_locked(rt, &pcurr->free_node);
     pcurr->prev = NULL;
     pcurr->next = NULL;
     pcurr = pnext;
@@ -964,6 +1138,7 @@ void qjs_runtime_release(struct QJSABIRuntime *rt) {
 
   QJSPendingFree *pfree = rt->pending_frees;
   rt->pending_frees = NULL;
+  qjs_atomic_flag_store(&rt->has_pending_frees, 0);
   rt->is_released = true;
   qjs_mutex_unlock(&rt->free_mutex);
 
@@ -1044,6 +1219,7 @@ _Static_assert(sizeof(struct QJSABIMemoryUsage) == sizeof(JSMemoryUsage),
                "QJSABIMemoryUsage must mirror JSMemoryUsage");
 
 struct QJSABIMemoryUsage qjs_runtime_get_memory_usage(struct QJSABIRuntime *rt) {
+  flush_pending_frees(rt);
   JSMemoryUsage usage;
   JS_ComputeMemoryUsage(rt->rt, &usage);
   struct QJSABIMemoryUsage res;
@@ -1254,28 +1430,60 @@ static JSModuleDef *create_exports_module(JSContext *ctx, const char *name, JSVa
   JSValue exports = JS_NewArray(ctx);
   bool failed = JS_IsException(exports);
   for (uint32_t i = 0; i < len && !failed; i++) {
+    JSValue export_name = JS_AtomToString(ctx, tab[i].atom);
+    if (JS_IsException(export_name)) {
+      failed = true;
+      break;
+    }
+    // JS_SetPropertyInt64 无条件消费 export_name 所有权，失败后绝不可再次释放。
+    if (JS_SetPropertyInt64(ctx, exports, 2 * (int64_t)i, export_name) < 0) {
+      failed = true;
+      break;
+    }
     JSValue value = JS_GetProperty(ctx, obj, tab[i].atom);
-    failed = JS_IsException(value) ||
-      JS_SetPropertyInt64(ctx, exports, 2 * (int64_t)i, JS_AtomToString(ctx, tab[i].atom)) < 0 ||
-      JS_SetPropertyInt64(ctx, exports, 2 * (int64_t)i + 1, value) < 0;
+    if (JS_IsException(value)) {
+      failed = true;
+      break;
+    }
+    // JS_SetPropertyInt64 无条件消费 value 所有权，失败后绝不可再次释放。
+    if (JS_SetPropertyInt64(ctx, exports, 2 * (int64_t)i + 1, value) < 0) {
+      failed = true;
+      break;
+    }
   }
   JS_FreeValue(ctx, obj);
 
   JSModuleDef *m = failed ? NULL : JS_NewCModule(ctx, name, exports_module_init);
-  for (uint32_t i = 0; m && i < len; i++) {
+  if (!m) {
+    failed = true;
+  }
+  for (uint32_t i = 0; !failed && i < len; i++) {
     const char *export_name = JS_AtomToCString(ctx, tab[i].atom);
-    if (export_name) {
-      JS_AddModuleExport(ctx, m, export_name);
-      JS_FreeCString(ctx, export_name);
+    if (!export_name) {
+      failed = true;
+      break;
     }
+    int add_ret = (g_debug_fail_next_add_module_export > 0 &&
+                   --g_debug_fail_next_add_module_export == 0)
+      ? -1
+      : JS_AddModuleExport(ctx, m, export_name);
+    if (add_ret < 0) {
+      if (!JS_HasException(ctx)) {
+        JS_ThrowInternalError(ctx, "failed to add module export '%s'", export_name);
+      }
+      JS_FreeCString(ctx, export_name);
+      failed = true;
+      break;
+    }
+    JS_FreeCString(ctx, export_name);
   }
   JS_FreePropertyEnum(ctx, tab, len);
-  if (m) {
+  if (!failed) {
     JS_SetModulePrivateValue(ctx, m, exports);
-  } else {
-    JS_FreeValue(ctx, exports);
+    return m;
   }
-  return m;
+  JS_FreeValue(ctx, exports);
+  return NULL;
 }
 
 static JSModuleDef *module_loader(
@@ -1337,6 +1545,7 @@ struct QJSABIValueOrError qjs_runtime_evaluate_module(
   const char *name,
   struct QJSABIValue *out_promise
 ) {
+  flush_pending_frees(rt);
   memset(out_promise, 0, sizeof(*out_promise));
   out_promise->kind = QJSABIValueKindUndefined;
   struct QJSABIValueOrError res;
@@ -1374,8 +1583,24 @@ struct QJSABIValueOrError qjs_runtime_evaluate_module(
     res.value = return_js_error_val(rt);
     return res;
   }
-  *out_promise = to_qjs_abi_value(rt, promise);
-  res.value = to_qjs_abi_value(rt, ns);
+  // 原子交付 promise 与 namespace：任一包装失败时回滚释放另一侧并重置 out_promise。
+  struct QJSABIValue abi_promise = to_qjs_abi_value(rt, promise);
+  if (abi_promise.kind == QJSABIValueKindError) {
+    JS_FreeValue(rt->ctx, ns);
+    res.value = abi_promise;
+    return res;
+  }
+  struct QJSABIValue abi_ns = to_qjs_abi_value(rt, ns);
+  if (abi_ns.kind == QJSABIValueKindError) {
+    release_value(&abi_promise);
+    flush_pending_frees(rt);
+    memset(out_promise, 0, sizeof(*out_promise));
+    out_promise->kind = QJSABIValueKindUndefined;
+    res.value = abi_ns;
+    return res;
+  }
+  *out_promise = abi_promise;
+  res.value = abi_ns;
   return res;
 }
 
@@ -1431,6 +1656,7 @@ struct QJSABIValue qjs_evaluate_javascript(
   size_t script_len,
   const char *source_url
 ) {
+  flush_pending_frees(rt);
   JSValue val = JS_Eval(rt->ctx, (const char *)script, script_len, source_url ? source_url : "<eval>", JS_EVAL_TYPE_GLOBAL);
   return finish_top_level_call(rt, val);
 }
@@ -1441,6 +1667,7 @@ struct QJSABIPreparedJavaScriptOrError qjs_runtime_prepared_javascript_create(
   size_t source_length,
   const char *source_url
 ) {
+  flush_pending_frees(rt);
   JSValue func_obj = JS_Eval(
     rt->ctx,
     (const char *)utf8_source,
@@ -1458,14 +1685,24 @@ struct QJSABIPreparedJavaScriptOrError qjs_runtime_prepared_javascript_create(
 
   struct QJSABIPreparedJavaScript *prep =
     (struct QJSABIPreparedJavaScript *)malloc(sizeof(struct QJSABIPreparedJavaScript));
-  if (!prep) {
+  QJSPendingFree *free_node = (QJSPendingFree *)malloc(sizeof(QJSPendingFree));
+  if (!prep || !free_node) {
+    free(prep);
+    free(free_node);
     JS_FreeValue(rt->ctx, func_obj);
+    set_out_of_memory(rt);
     res.ptr_or_error = make_error_ptr(QJSABIErrorCodeNativeException);
     return res;
   }
+  free_node->u.val = func_obj;
+  free_node->is_atom = false;
+  free_node->next = NULL;
   runtime_retain(rt);
   prep->rt = rt;
+  prep->rt_id = rt->id;
   prep->func_obj = func_obj;
+  prep->is_invalidated = false;
+  prep->free_node = free_node;
   qjs_mutex_lock(&rt->free_mutex);
   prep->prev = NULL;
   prep->next = rt->prepared_head;
@@ -1480,10 +1717,14 @@ struct QJSABIValueOrError qjs_runtime_prepared_javascript_evaluate(
   struct QJSABIRuntime *rt,
   struct QJSABIPreparedJavaScript *prepared
 ) {
-  if (!prepared) {
-    struct QJSABIValueOrError res;
-    res.value.kind = QJSABIValueKindError;
-    res.value.data.error = QJSABIErrorCodeNativeException;
+  flush_pending_frees(rt);
+  if (!is_valid_prepared_for_runtime(rt, prepared)) {
+    struct QJSABIValueOrError res = {
+      .value = return_native_error_val(
+        rt,
+        "PreparedJavaScript belongs to a different or released JSRuntime"
+      )
+    };
     return res;
   }
   JSValue result = JS_EvalFunction(rt->ctx, JS_DupValue(rt->ctx, prepared->func_obj));
@@ -1496,6 +1737,8 @@ void qjs_preparedjavascript_release(struct QJSABIPreparedJavaScript *prepared) {
   // May run from a NativeFinalizer on a GC thread, so the value is only
   // queued here and freed by the mutator in flush_pending_frees.
   struct QJSABIRuntime *rt = prepared->rt;
+  QJSPendingFree *orphan_node = NULL;
+  bool released_after_runtime = false;
   if (rt) {
     qjs_mutex_lock(&rt->free_mutex);
     if (!rt->is_released) {
@@ -1509,17 +1752,32 @@ void qjs_preparedjavascript_release(struct QJSABIPreparedJavaScript *prepared) {
       }
       prepared->prev = NULL;
       prepared->next = NULL;
-      QJSValueOrAtom u = { .val = prepared->func_obj };
-      push_pending_free_locked(rt, u, false);
+      prepared->is_invalidated = true;
+      prepared->func_obj = JS_UNDEFINED;
+      enqueue_pending_free_locked(rt, &prepared->free_node);
+    } else {
+      released_after_runtime = true;
     }
+    orphan_node = prepared->free_node;
+    prepared->free_node = NULL;
     qjs_mutex_unlock(&rt->free_mutex);
     prepared->rt = NULL;
     runtime_unref(rt);
+  } else {
+    prepared->is_invalidated = true;
+    prepared->func_obj = JS_UNDEFINED;
+    orphan_node = prepared->free_node;
+    prepared->free_node = NULL;
   }
+  if (released_after_runtime) {
+    qjs_refcount_inc(&g_debug_prepared_late_release_count);
+  }
+  free(orphan_node);
   free(prepared);
 }
 
 bool qjs_runtime_drain_microtasks(struct QJSABIRuntime *rt, int max_microtasks_hint) {
+  flush_pending_frees(rt);
   JSContext *pctx;
   int count = 0;
   while (max_microtasks_hint < 0 || count < max_microtasks_hint) {
@@ -1622,7 +1880,15 @@ struct QJSABIManagedPointer *qjs_managed_pointer_clone(
   struct QJSABIRuntime *rt,
   struct QJSABIManagedPointer *ptr
 ) {
-  if (!ptr) return NULL;
+  if (!is_valid_managed_pointer_for_runtime(rt, ptr)) {
+    set_native_error(rt, "Handle belongs to a different or released JSRuntime");
+    return NULL;
+  }
+  if (g_debug_fail_next_propnameid_clone > 0 &&
+      --g_debug_fail_next_propnameid_clone == 0) {
+    set_out_of_memory(rt);
+    return NULL;
+  }
   struct QJSABIManagedPointerImpl *impl = (struct QJSABIManagedPointerImpl *)ptr;
   if (impl->is_atom) {
     return (struct QJSABIManagedPointer *)create_managed_atom(rt, JS_DupAtom(rt->ctx, impl->u.atom));
@@ -1636,12 +1902,15 @@ bool qjs_managed_pointer_strict_equals(
   struct QJSABIManagedPointer *a,
   struct QJSABIManagedPointer *b
 ) {
+  if (!is_valid_managed_pointer_for_runtime(rt, a) ||
+      !is_valid_managed_pointer_for_runtime(rt, b)) {
+    return false;
+  }
   if (a == b) return true;
-  if (!a || !b) return false;
   struct QJSABIManagedPointerImpl *implA = (struct QJSABIManagedPointerImpl *)a;
   struct QJSABIManagedPointerImpl *implB = (struct QJSABIManagedPointerImpl *)b;
   if (implA->is_atom || implB->is_atom) {
-    return get_js_atom(a) == get_js_atom(b);
+    return managed_pointers_atom_equals(rt, a, b);
   }
   return JS_IsStrictEqual(rt->ctx, implA->u.val, implB->u.val) != 0;
 }
@@ -1667,6 +1936,11 @@ struct QJSABIValue qjs_object_get_property_from_value(
   struct QJSABIObject obj,
   struct QJSABIValue key
 ) {
+  flush_pending_frees(rt);
+  if (!is_valid_managed_pointer_for_runtime(rt, obj.pointer) ||
+      !is_valid_abi_value_for_runtime(rt, &key)) {
+    return return_native_error_val(rt, "Handle belongs to a different or released JSRuntime");
+  }
   JSAtom atom = abi_value_to_atom(rt, &key);
   if (atom == JS_ATOM_NULL) return return_js_error_val(rt);
 
@@ -1682,6 +1956,14 @@ struct QJSABIVoidOrError qjs_object_set_property_from_value(
   struct QJSABIValue key,
   struct QJSABIValue value
 ) {
+  flush_pending_frees(rt);
+  if (!is_valid_managed_pointer_for_runtime(rt, obj.pointer) ||
+      !is_valid_abi_value_for_runtime(rt, &key) ||
+      !is_valid_abi_value_for_runtime(rt, &value)) {
+    set_native_error(rt, "Handle belongs to a different or released JSRuntime");
+    struct QJSABIVoidOrError res = { .void_or_error = make_error_ptr(QJSABIErrorCodeNativeException) };
+    return res;
+  }
   JSAtom atom = abi_value_to_atom(rt, &key);
   if (atom == JS_ATOM_NULL) {
     struct QJSABIVoidOrError res = { .void_or_error = return_void_or_error(rt, -1) };
@@ -1699,6 +1981,13 @@ struct QJSABIBoolOrError qjs_object_has_property_from_value(
   struct QJSABIObject obj,
   struct QJSABIValue key
 ) {
+  flush_pending_frees(rt);
+  if (!is_valid_managed_pointer_for_runtime(rt, obj.pointer) ||
+      !is_valid_abi_value_for_runtime(rt, &key)) {
+    set_native_error(rt, "Handle belongs to a different or released JSRuntime");
+    struct QJSABIBoolOrError res = { .bool_or_error = make_error_ptr(QJSABIErrorCodeNativeException) };
+    return res;
+  }
   JSAtom atom = abi_value_to_atom(rt, &key);
   if (atom == JS_ATOM_NULL) {
     struct QJSABIBoolOrError res = { .bool_or_error = return_bool_or_error(rt, -1) };
@@ -1716,7 +2005,16 @@ struct QJSABIValue qjs_object_get_property_from_propnameid(
   struct QJSABIObject obj,
   struct QJSABIPropNameID name
 ) {
-  JSValue res = JS_GetProperty(rt->ctx, get_js_value(obj.pointer), get_js_atom(name.pointer));
+  flush_pending_frees(rt);
+  if (!is_valid_managed_pointer_for_runtime(rt, obj.pointer) ||
+      !is_valid_managed_pointer_for_runtime(rt, name.pointer)) {
+    return return_native_error_val(rt, "Handle belongs to a different or released JSRuntime");
+  }
+  JSAtom atom = dup_js_atom(rt, name.pointer);
+  if (atom == JS_ATOM_NULL) return return_js_error_val(rt);
+
+  JSValue res = JS_GetProperty(rt->ctx, get_js_value(obj.pointer), atom);
+  JS_FreeAtom(rt->ctx, atom);
   if (JS_IsException(res)) return return_js_error_val(rt);
   return to_qjs_abi_value(rt, res);
 }
@@ -1727,7 +2025,22 @@ struct QJSABIVoidOrError qjs_object_set_property_from_propnameid(
   struct QJSABIPropNameID name,
   struct QJSABIValue value
 ) {
-  int ret = JS_SetProperty(rt->ctx, get_js_value(obj.pointer), get_js_atom(name.pointer), from_qjs_abi_value(rt, &value));
+  flush_pending_frees(rt);
+  if (!is_valid_managed_pointer_for_runtime(rt, obj.pointer) ||
+      !is_valid_managed_pointer_for_runtime(rt, name.pointer) ||
+      !is_valid_abi_value_for_runtime(rt, &value)) {
+    set_native_error(rt, "Handle belongs to a different or released JSRuntime");
+    struct QJSABIVoidOrError res = { .void_or_error = make_error_ptr(QJSABIErrorCodeNativeException) };
+    return res;
+  }
+  JSAtom atom = dup_js_atom(rt, name.pointer);
+  if (atom == JS_ATOM_NULL) {
+    struct QJSABIVoidOrError res = { .void_or_error = return_void_or_error(rt, -1) };
+    return res;
+  }
+
+  int ret = JS_SetProperty(rt->ctx, get_js_value(obj.pointer), atom, from_qjs_abi_value(rt, &value));
+  JS_FreeAtom(rt->ctx, atom);
   struct QJSABIVoidOrError res = { .void_or_error = return_void_or_error(rt, ret) };
   return res;
 }
@@ -1737,7 +2050,21 @@ struct QJSABIBoolOrError qjs_object_has_property_from_propnameid(
   struct QJSABIObject obj,
   struct QJSABIPropNameID name
 ) {
-  int ret = JS_HasProperty(rt->ctx, get_js_value(obj.pointer), get_js_atom(name.pointer));
+  flush_pending_frees(rt);
+  if (!is_valid_managed_pointer_for_runtime(rt, obj.pointer) ||
+      !is_valid_managed_pointer_for_runtime(rt, name.pointer)) {
+    set_native_error(rt, "Handle belongs to a different or released JSRuntime");
+    struct QJSABIBoolOrError res = { .bool_or_error = make_error_ptr(QJSABIErrorCodeNativeException) };
+    return res;
+  }
+  JSAtom atom = dup_js_atom(rt, name.pointer);
+  if (atom == JS_ATOM_NULL) {
+    struct QJSABIBoolOrError res = { .bool_or_error = return_bool_or_error(rt, -1) };
+    return res;
+  }
+
+  int ret = JS_HasProperty(rt->ctx, get_js_value(obj.pointer), atom);
+  JS_FreeAtom(rt->ctx, atom);
   struct QJSABIBoolOrError res = { .bool_or_error = return_bool_or_error(rt, ret) };
   return res;
 }
@@ -1787,8 +2114,8 @@ bool qjs_object_is_array(struct QJSABIRuntime *rt, struct QJSABIObject obj) {
 }
 
 bool qjs_object_is_arraybuffer(struct QJSABIRuntime *rt, struct QJSABIObject obj) {
-  size_t size;
-  return JS_GetArrayBuffer(rt->ctx, &size, get_js_value(obj.pointer)) != NULL;
+  if (!is_valid_managed_pointer_for_runtime(rt, obj.pointer)) return false;
+  return JS_IsArrayBuffer(get_js_value(obj.pointer));
 }
 
 struct QJSABIBoolOrError qjs_instance_of(
@@ -1816,6 +2143,7 @@ struct QJSABIObjectOrError qjs_object_create_from_host_object(
   QJSHostObjectBridge *bridge = (QJSHostObjectBridge *)malloc(sizeof(QJSHostObjectBridge));
   if (!bridge) {
     if (release_cb) release_cb(user_data);
+    set_out_of_memory(rt);
     res.ptr_or_error = make_error_ptr(QJSABIErrorCodeNativeException);
     return res;
   }
@@ -1837,7 +2165,7 @@ struct QJSABIObjectOrError qjs_object_create_from_host_object(
   bridge->release_cb = release_cb;
 
   JS_SetOpaque(obj, bridge);
-  res.ptr_or_error = (uintptr_t)create_managed_pointer(rt, obj);
+  res.ptr_or_error = return_ptr_or_error(rt, obj);
   return res;
 }
 
@@ -1865,9 +2193,17 @@ struct QJSABIVoidOrError qjs_object_set_native_state(
   void *user_data,
   QJSABINativeStateRelease release_cb
 ) {
+  flush_pending_frees(rt);
+  if (!is_valid_managed_pointer_for_runtime(rt, obj.pointer)) {
+    if (release_cb) release_cb(user_data);
+    set_native_error(rt, "Handle belongs to a different or released JSRuntime");
+    struct QJSABIVoidOrError res = { .void_or_error = make_error_ptr(QJSABIErrorCodeNativeException) };
+    return res;
+  }
   QJSNativeStateBridge *b = (QJSNativeStateBridge *)malloc(sizeof(QJSNativeStateBridge));
   if (!b) {
     if (release_cb) release_cb(user_data);
+    set_out_of_memory(rt);
     struct QJSABIVoidOrError res = { .void_or_error = make_error_ptr(QJSABIErrorCodeNativeException) };
     return res;
   }
@@ -1910,6 +2246,7 @@ struct QJSABIVoidOrError qjs_object_set_native_state(
 }
 
 void *qjs_object_get_native_state_data(struct QJSABIRuntime *rt, struct QJSABIObject obj) {
+  if (!is_valid_managed_pointer_for_runtime(rt, obj.pointer)) return NULL;
   JSValue holder = get_own_native_state_holder(rt, get_js_value(obj.pointer));
   if (JS_IsException(holder)) {
     // Only a Proxy trap can throw here; report "no state" and drop the error.
@@ -1930,6 +2267,7 @@ struct QJSABIValue qjs_function_call(
   struct QJSABIValue *args,
   size_t arg_count
 ) {
+  flush_pending_frees(rt);
   JSValue this_val = from_qjs_abi_value(rt, &js_this);
   JSValue stack_args[MAX_STACK_ARGS];
   JSValue *js_args = (arg_count <= MAX_STACK_ARGS)
@@ -1960,6 +2298,7 @@ struct QJSABIValue qjs_function_call_as_constructor(
   struct QJSABIValue *args,
   size_t arg_count
 ) {
+  flush_pending_frees(rt);
   JSValue stack_args[MAX_STACK_ARGS];
   JSValue *js_args = (arg_count <= MAX_STACK_ARGS)
     ? stack_args
@@ -1990,9 +2329,16 @@ struct QJSABIFunctionOrError qjs_function_create_from_host(
   QJSABIHostFunctionRelease release_cb
 ) {
   struct QJSABIFunctionOrError res;
+  if (name.pointer && !is_valid_managed_pointer_for_runtime(rt, name.pointer)) {
+    if (release_cb) release_cb(user_data);
+    set_native_error(rt, "PropNameID belongs to a different or released JSRuntime");
+    res.ptr_or_error = make_error_ptr(QJSABIErrorCodeNativeException);
+    return res;
+  }
   QJSHostFunctionBridge *b = (QJSHostFunctionBridge *)malloc(sizeof(QJSHostFunctionBridge));
   if (!b) {
     if (release_cb) release_cb(user_data);
+    set_out_of_memory(rt);
     res.ptr_or_error = make_error_ptr(QJSABIErrorCodeNativeException);
     return res;
   }
@@ -2018,13 +2364,18 @@ struct QJSABIFunctionOrError qjs_function_create_from_host(
     return res;
   }
 
-  JSAtom name_atom = get_js_atom(name.pointer);
-  if (name_atom != 0) {
+  JSAtom name_atom = dup_js_atom(rt, name.pointer);
+  if (name_atom != JS_ATOM_NULL) {
     const char *name_str = JS_AtomToCString(rt->ctx, name_atom);
+    JS_FreeAtom(rt->ctx, name_atom);
     if (name_str) {
       JS_DefinePropertyValueStr(rt->ctx, fn, "name", JS_NewString(rt->ctx, name_str), JS_PROP_CONFIGURABLE);
       JS_FreeCString(rt->ctx, name_str);
     }
+  } else if (JS_HasException(rt->ctx)) {
+    JS_FreeValue(rt->ctx, fn);
+    res.ptr_or_error = return_ptr_or_error(rt, JS_EXCEPTION);
+    return res;
   }
 
   res.ptr_or_error = return_ptr_or_error(rt, fn);
@@ -2039,10 +2390,40 @@ struct QJSABIStringOrError qjs_create_string_from_utf8(struct QJSABIRuntime *rt,
 }
 
 char *qjs_string_to_utf8(struct QJSABIRuntime *rt, struct QJSABIString str) {
+  if (!is_valid_managed_pointer_for_runtime(rt, str.pointer)) {
+    set_native_error(rt, "String belongs to a different or released JSRuntime");
+    return NULL;
+  }
   const char *cstr = JS_ToCString(rt->ctx, get_js_value(str.pointer));
   if (!cstr) return NULL;
   char *res = strdup(cstr);
   JS_FreeCString(rt->ctx, cstr);
+  return res;
+}
+
+static struct QJSABIStringDataOrError copy_utf16_string_data_owned(
+  struct QJSABIRuntime *rt,
+  JSValue val
+) {
+  struct QJSABIStringDataOrError res;
+  memset(&res, 0, sizeof(res));
+  size_t len = 0;
+  const uint16_t *ptr = JS_ToCStringLenUTF16(rt->ctx, &len, val);
+  if (!ptr) {
+    res.is_error = true;
+    if (JS_HasException(rt->ctx)) {
+      record_js_exception(rt);
+      res.error = (uint32_t)QJSABIErrorCodeJSError;
+    } else {
+      set_native_error(rt, "Failed to convert JS string to UTF-16");
+      res.error = (uint32_t)QJSABIErrorCodeNativeException;
+    }
+    return res;
+  }
+  res.is_error = false;
+  res.data.is_ascii = false;
+  res.data.data = ptr;
+  res.data.length = len;
   return res;
 }
 
@@ -2053,8 +2434,10 @@ static struct QJSABIStringData get_utf16_string_data(struct QJSABIRuntime *rt, J
   }
   size_t len = 0;
   const uint16_t *ptr = JS_ToCStringLenUTF16(rt->ctx, &len, val);
+  if (!ptr && JS_HasException(rt->ctx)) {
+    JS_FreeValue(rt->ctx, JS_GetException(rt->ctx));
+  }
   rt->temp_string_buf = (void *)ptr;
-
   struct QJSABIStringData res = {
     .is_ascii = false,
     .data = ptr,
@@ -2064,7 +2447,34 @@ static struct QJSABIStringData get_utf16_string_data(struct QJSABIRuntime *rt, J
 }
 
 struct QJSABIStringData qjs_string_get_data(struct QJSABIRuntime *rt, struct QJSABIString str) {
+  if (!is_valid_managed_pointer_for_runtime(rt, str.pointer)) {
+    struct QJSABIStringData empty = { .is_ascii = false, .data = NULL, .length = 0 };
+    return empty;
+  }
   return get_utf16_string_data(rt, get_js_value(str.pointer));
+}
+
+struct QJSABIStringDataOrError qjs_string_get_data_owned(
+  struct QJSABIRuntime *rt,
+  struct QJSABIString str
+) {
+  if (!is_valid_managed_pointer_for_runtime(rt, str.pointer)) {
+    struct QJSABIStringDataOrError res;
+    memset(&res, 0, sizeof(res));
+    set_native_error(rt, "String belongs to a different or released JSRuntime");
+    res.is_error = true;
+    res.error = (uint32_t)QJSABIErrorCodeNativeException;
+    return res;
+  }
+  return copy_utf16_string_data_owned(rt, get_js_value(str.pointer));
+}
+
+void qjs_string_data_release(
+  struct QJSABIRuntime *rt,
+  struct QJSABIStringData data
+) {
+  if (!rt || !rt->ctx || !data.data) return;
+  JS_FreeCStringUTF16(rt->ctx, (const uint16_t *)data.data);
 }
 
 // PropNameIDs
@@ -2074,6 +2484,11 @@ struct QJSABIPropNameIDOrError qjs_propnameid_create_from_string(
   struct QJSABIString str
 ) {
   struct QJSABIPropNameIDOrError res;
+  if (!is_valid_managed_pointer_for_runtime(rt, str.pointer)) {
+    set_native_error(rt, "String belongs to a different or released JSRuntime");
+    res.ptr_or_error = make_error_ptr(QJSABIErrorCodeNativeException);
+    return res;
+  }
   JSAtom atom = JS_ValueToAtom(rt->ctx, get_js_value(str.pointer));
   if (atom == JS_ATOM_NULL) {
     record_js_exception(rt);
@@ -2090,6 +2505,11 @@ struct QJSABIPropNameIDOrError qjs_propnameid_create_from_symbol(
   struct QJSABISymbol sym
 ) {
   struct QJSABIPropNameIDOrError res;
+  if (!is_valid_managed_pointer_for_runtime(rt, sym.pointer)) {
+    set_native_error(rt, "Symbol belongs to a different or released JSRuntime");
+    res.ptr_or_error = make_error_ptr(QJSABIErrorCodeNativeException);
+    return res;
+  }
   JSAtom atom = JS_ValueToAtom(rt->ctx, get_js_value(sym.pointer));
   if (atom == JS_ATOM_NULL) {
     record_js_exception(rt);
@@ -2102,7 +2522,17 @@ struct QJSABIPropNameIDOrError qjs_propnameid_create_from_symbol(
 }
 
 char *qjs_propnameid_to_utf8(struct QJSABIRuntime *rt, struct QJSABIPropNameID name) {
-  const char *str = JS_AtomToCString(rt->ctx, get_js_atom(name.pointer));
+  if (!is_valid_managed_pointer_for_runtime(rt, name.pointer)) {
+    set_native_error(rt, "PropNameID belongs to a different or released JSRuntime");
+    return NULL;
+  }
+  JSAtom atom = dup_js_atom(rt, name.pointer);
+  if (atom == JS_ATOM_NULL) {
+    if (JS_HasException(rt->ctx)) JS_FreeValue(rt->ctx, JS_GetException(rt->ctx));
+    return NULL;
+  }
+  const char *str = JS_AtomToCString(rt->ctx, atom);
+  JS_FreeAtom(rt->ctx, atom);
   if (!str) return NULL;
   char *res = strdup(str);
   JS_FreeCString(rt->ctx, str);
@@ -2110,8 +2540,28 @@ char *qjs_propnameid_to_utf8(struct QJSABIRuntime *rt, struct QJSABIPropNameID n
 }
 
 struct QJSABIPropNameID qjs_propnameid_clone(struct QJSABIRuntime *rt, struct QJSABIPropNameID name) {
+  if (!is_valid_managed_pointer_for_runtime(rt, name.pointer)) {
+    set_native_error(rt, "PropNameID belongs to a different or released JSRuntime");
+    struct QJSABIPropNameID res = { .pointer = NULL };
+    return res;
+  }
+  JSAtom atom = dup_js_atom(rt, name.pointer);
+  if (atom == JS_ATOM_NULL) {
+    if (JS_HasException(rt->ctx)) JS_FreeValue(rt->ctx, JS_GetException(rt->ctx));
+    set_native_error(rt, "Failed to clone PropNameID");
+    struct QJSABIPropNameID res = { .pointer = NULL };
+    return res;
+  }
+  if (g_debug_fail_next_propnameid_clone > 0 &&
+      --g_debug_fail_next_propnameid_clone == 0) {
+    JS_FreeAtom(rt->ctx, atom);
+    set_out_of_memory(rt);
+    struct QJSABIPropNameID res = { .pointer = NULL };
+    return res;
+  }
+  // 直接将 dup_js_atom 的所有权移交给 create_managed_atom，不再额外 DupAtom。
   struct QJSABIPropNameID res = {
-    .pointer = (struct QJSABIManagedPointer *)create_managed_atom(rt, JS_DupAtom(rt->ctx, get_js_atom(name.pointer)))
+    .pointer = (struct QJSABIManagedPointer *)create_managed_atom(rt, atom)
   };
   return res;
 }
@@ -2121,16 +2571,68 @@ bool qjs_propnameid_equals(
   struct QJSABIPropNameID a,
   struct QJSABIPropNameID b
 ) {
-  (void)rt;
-  return get_js_atom(a.pointer) == get_js_atom(b.pointer);
+  return managed_pointers_atom_equals(rt, a.pointer, b.pointer);
 }
 
 struct QJSABIStringData qjs_propnameid_get_data(
   struct QJSABIRuntime *rt,
   struct QJSABIPropNameID prop
 ) {
-  JSValue str = JS_AtomToString(rt->ctx, get_js_atom(prop.pointer));
+  if (!is_valid_managed_pointer_for_runtime(rt, prop.pointer)) {
+    struct QJSABIStringData empty = { .is_ascii = false, .data = NULL, .length = 0 };
+    return empty;
+  }
+  JSAtom atom = dup_js_atom(rt, prop.pointer);
+  if (atom == JS_ATOM_NULL) {
+    if (JS_HasException(rt->ctx)) JS_FreeValue(rt->ctx, JS_GetException(rt->ctx));
+    struct QJSABIStringData empty = { .is_ascii = false, .data = NULL, .length = 0 };
+    return empty;
+  }
+  JSValue str = JS_AtomToString(rt->ctx, atom);
+  JS_FreeAtom(rt->ctx, atom);
+  if (JS_IsException(str)) {
+    JS_FreeValue(rt->ctx, JS_GetException(rt->ctx));
+    struct QJSABIStringData empty = { .is_ascii = false, .data = NULL, .length = 0 };
+    return empty;
+  }
   struct QJSABIStringData res = get_utf16_string_data(rt, str);
+  JS_FreeValue(rt->ctx, str);
+  return res;
+}
+
+struct QJSABIStringDataOrError qjs_propnameid_get_data_owned(
+  struct QJSABIRuntime *rt,
+  struct QJSABIPropNameID prop
+) {
+  struct QJSABIStringDataOrError err_res;
+  memset(&err_res, 0, sizeof(err_res));
+  if (!is_valid_managed_pointer_for_runtime(rt, prop.pointer)) {
+    set_native_error(rt, "PropNameID belongs to a different or released JSRuntime");
+    err_res.is_error = true;
+    err_res.error = (uint32_t)QJSABIErrorCodeNativeException;
+    return err_res;
+  }
+  JSAtom atom = dup_js_atom(rt, prop.pointer);
+  if (atom == JS_ATOM_NULL) {
+    err_res.is_error = true;
+    if (JS_HasException(rt->ctx)) {
+      record_js_exception(rt);
+      err_res.error = (uint32_t)QJSABIErrorCodeJSError;
+    } else {
+      set_native_error(rt, "Failed to convert PropNameID to JSAtom");
+      err_res.error = (uint32_t)QJSABIErrorCodeNativeException;
+    }
+    return err_res;
+  }
+  JSValue str = JS_AtomToString(rt->ctx, atom);
+  JS_FreeAtom(rt->ctx, atom);
+  if (JS_IsException(str)) {
+    record_js_exception(rt);
+    err_res.is_error = true;
+    err_res.error = (uint32_t)QJSABIErrorCodeJSError;
+    return err_res;
+  }
+  struct QJSABIStringDataOrError res = copy_utf16_string_data_owned(rt, str);
   JS_FreeValue(rt->ctx, str);
   return res;
 }
@@ -2154,6 +2656,7 @@ struct QJSABIPropNameIDList *qjs_propnameid_list_create(
   const struct QJSABIPropNameID *props,
   size_t size
 ) {
+  if (size > 0 && !props) return NULL;
   struct QJSABIPropNameIDList *list =
     (struct QJSABIPropNameIDList *)malloc(sizeof(struct QJSABIPropNameIDList));
   struct QJSABIPropNameID *copy =
@@ -2164,8 +2667,26 @@ struct QJSABIPropNameIDList *qjs_propnameid_list_create(
     return NULL;
   }
   for (size_t i = 0; i < size; i++) {
-    struct QJSABIManagedPointerImpl *impl = (struct QJSABIManagedPointerImpl *)props[i].pointer;
-    copy[i].pointer = impl ? qjs_managed_pointer_clone(impl->rt, props[i].pointer) : NULL;
+    struct QJSABIManagedPointer *src = props[i].pointer;
+    struct QJSABIManagedPointerImpl *impl = (struct QJSABIManagedPointerImpl *)src;
+    if (!impl || !is_valid_managed_pointer_for_runtime(impl->rt, src)) {
+      for (size_t j = 0; j < i; j++) {
+        qjs_pointer_release(copy[j].pointer);
+      }
+      free(copy);
+      free(list);
+      return NULL;
+    }
+    struct QJSABIManagedPointer *cloned = qjs_managed_pointer_clone(impl->rt, src);
+    if (!cloned) {
+      for (size_t j = 0; j < i; j++) {
+        qjs_pointer_release(copy[j].pointer);
+      }
+      free(copy);
+      free(list);
+      return NULL;
+    }
+    copy[i].pointer = cloned;
   }
   list->vtable = &g_prop_list_vtable;
   list->size = size;
@@ -2257,6 +2778,17 @@ static void *array_buffer_realloc_cb(JSRuntime *rt, void *opaque, void *ptr, siz
   return NULL;
 }
 
+struct QJSABIArrayBufferOrError qjs_arraybuffer_create_copy(
+  struct QJSABIRuntime *rt,
+  const uint8_t *data,
+  size_t size
+) {
+  flush_pending_frees(rt);
+  JSValue ab = JS_NewArrayBufferCopy(rt->ctx, (data && size > 0) ? data : NULL, size);
+  struct QJSABIArrayBufferOrError res = { .ptr_or_error = return_ptr_or_error(rt, ab) };
+  return res;
+}
+
 struct QJSABIArrayBufferOrError qjs_arraybuffer_create_from_external_data(
   struct QJSABIRuntime *rt,
   uint8_t *data,
@@ -2264,16 +2796,32 @@ struct QJSABIArrayBufferOrError qjs_arraybuffer_create_from_external_data(
   void *user_data,
   QJSABIMutableBufferRelease release_cb
 ) {
+  flush_pending_frees(rt);
+  // QuickJS 对 buf == NULL 会分配 1 字节内部缓冲并忽略外部 realloc_func；
+  // 此处直接触发 release_cb，避免桥接结构泄漏与回调丢失。
+  if (!data) {
+    if (release_cb) release_cb(user_data);
+    if (size > 0) {
+      JS_ThrowRangeError(rt->ctx, "external array buffer data cannot be null");
+      struct QJSABIArrayBufferOrError res = { .ptr_or_error = return_ptr_or_error(rt, JS_EXCEPTION) };
+      return res;
+    }
+    JSValue ab = JS_NewArrayBufferCopy(rt->ctx, NULL, 0);
+    struct QJSABIArrayBufferOrError res = { .ptr_or_error = return_ptr_or_error(rt, ab) };
+    return res;
+  }
+
   QJSArrayBufferBridge *b = (QJSArrayBufferBridge *)malloc(sizeof(QJSArrayBufferBridge));
   if (!b) {
     if (release_cb) release_cb(user_data);
+    set_out_of_memory(rt);
     struct QJSABIArrayBufferOrError res = { .ptr_or_error = make_error_ptr(QJSABIErrorCodeNativeException) };
     return res;
   }
   b->user_data = user_data;
   b->release_cb = release_cb;
 
-  JSValue ab = JS_NewArrayBuffer(rt->ctx, data, size, size, array_buffer_realloc_cb, b, false);
+  JSValue ab = JS_NewArrayBuffer(rt->ctx, data, size, 0, array_buffer_realloc_cb, b, false);
   if (JS_IsException(ab)) {
     if (b->release_cb) b->release_cb(b->user_data);
     free(b);
@@ -2282,13 +2830,48 @@ struct QJSABIArrayBufferOrError qjs_arraybuffer_create_from_external_data(
   return res;
 }
 
+static uint8_t *get_live_arraybuffer_data(
+  struct QJSABIRuntime *rt,
+  struct QJSABIArrayBuffer ab,
+  size_t *out_size
+) {
+  if (out_size) *out_size = 0;
+  if (!is_valid_managed_pointer_for_runtime(rt, ab.pointer)) {
+    set_native_error(rt, "ArrayBuffer belongs to a different or released JSRuntime");
+    return NULL;
+  }
+  JSValueConst val = get_js_value(ab.pointer);
+  size_t size = 0;
+  uint8_t *ptr = JS_GetArrayBuffer(rt->ctx, &size, val);
+  if (!ptr) {
+    if (JS_HasException(rt->ctx)) {
+      JS_FreeValue(rt->ctx, JS_GetException(rt->ctx));
+    }
+    set_native_error(
+      rt,
+      JS_IsArrayBuffer(val) ? "ArrayBuffer is detached" : "Value is not an ArrayBuffer"
+    );
+    return NULL;
+  }
+  if (out_size) *out_size = size;
+  return ptr;
+}
+
 struct QJSABIUint8PtrOrError qjs_arraybuffer_get_data(
   struct QJSABIRuntime *rt,
   struct QJSABIArrayBuffer ab
 ) {
-  size_t size;
-  uint8_t *ptr = JS_GetArrayBuffer(rt->ctx, &size, get_js_value(ab.pointer));
-  struct QJSABIUint8PtrOrError res = { .is_error = (ptr == NULL), .data.val = ptr };
+  struct QJSABIUint8PtrOrError res;
+  memset(&res, 0, sizeof(res));
+  size_t size = 0;
+  uint8_t *ptr = get_live_arraybuffer_data(rt, ab, &size);
+  if (!ptr) {
+    res.is_error = true;
+    res.data.error = (uint16_t)QJSABIErrorCodeNativeException;
+    return res;
+  }
+  res.is_error = false;
+  res.data.val = ptr;
   return res;
 }
 
@@ -2296,8 +2879,48 @@ struct QJSABISizeTOrError qjs_arraybuffer_get_size(
   struct QJSABIRuntime *rt,
   struct QJSABIArrayBuffer ab
 ) {
+  struct QJSABISizeTOrError res;
+  memset(&res, 0, sizeof(res));
   size_t size = 0;
-  uint8_t *ptr = JS_GetArrayBuffer(rt->ctx, &size, get_js_value(ab.pointer));
-  struct QJSABISizeTOrError res = { .is_error = (ptr == NULL), .data.val = size };
+  uint8_t *ptr = get_live_arraybuffer_data(rt, ab, &size);
+  if (!ptr) {
+    res.is_error = true;
+    res.data.error = (uint16_t)QJSABIErrorCodeNativeException;
+    return res;
+  }
+  res.is_error = false;
+  res.data.val = size;
+  return res;
+}
+
+struct QJSABIVoidOrError qjs_arraybuffer_write_bytes(
+  struct QJSABIRuntime *rt,
+  struct QJSABIArrayBuffer ab,
+  size_t offset,
+  const uint8_t *data,
+  size_t length
+) {
+  flush_pending_frees(rt);
+  struct QJSABIVoidOrError res;
+  size_t size = 0;
+  uint8_t *buf = get_live_arraybuffer_data(rt, ab, &size);
+  if (!buf) {
+    res.void_or_error = make_error_ptr(QJSABIErrorCodeNativeException);
+    return res;
+  }
+  if (offset > size || length > size - offset) {
+    set_native_error(rt, "ArrayBuffer write range out of bounds");
+    res.void_or_error = make_error_ptr(QJSABIErrorCodeNativeException);
+    return res;
+  }
+  if (length > 0) {
+    if (!data) {
+      set_native_error(rt, "ArrayBuffer write source data cannot be null");
+      res.void_or_error = make_error_ptr(QJSABIErrorCodeNativeException);
+      return res;
+    }
+    memcpy(buf + offset, data, length);
+  }
+  res.void_or_error = 0;
   return res;
 }

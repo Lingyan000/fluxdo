@@ -2,6 +2,7 @@ import 'dart:ffi';
 
 import 'package:meta/meta.dart';
 import 'package:qjs/qjs.g.dart';
+import 'package:qjs/src/js_error.dart';
 import 'package:qjs/src/js_object.dart';
 import 'package:qjs/src/js_pointer.dart';
 import 'package:qjs/src/js_runtime.dart';
@@ -56,20 +57,35 @@ extension type JSPropNameId(JSPointer _pointer) implements Finalizable {
 
   JSRuntime get _rt => _pointer.rt;
 
+  @internal
+  JSRuntime get runtime => _pointer.rt;
+
   /// Returns the string representation of this property ID.
   String get string {
-    return qjs_propnameid_get_data(_rt.ptr, ptr).toDartString();
+    final rtPtr = _rt.ptr;
+    return qjs_propnameid_get_data_owned(
+      rtPtr,
+      ptr,
+    ).toDartStringAndRelease(_rt, rtPtr);
   }
 
   /// Returns true if this property ID is equal to [other].
   bool equals(JSPropNameId other) {
+    if (!identical(_rt, other._rt)) return false;
     return qjs_propnameid_equals(_rt.ptr, ptr, other.ptr);
   }
 
   /// Increments the native reference count and returns a new handle to the
   /// same property ID.
   JSPropNameId retain() {
-    final cloned = qjs_propnameid_clone(_rt.ptr, ptr);
+    final rtPtr = _rt.ptr;
+    final cloned = qjs_propnameid_clone(rtPtr, ptr);
+    if (cloned.pointer == nullptr) {
+      final msg = _rt.getAndClearNativeExceptionMessage();
+      throw JSNativeException(
+        msg.isEmpty ? 'Failed to clone JSPropNameId' : msg,
+      );
+    }
     return JSPropNameId(JSPointer(_rt, cloned.pointer));
   }
 }

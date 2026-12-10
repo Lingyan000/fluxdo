@@ -113,6 +113,10 @@ class JSRuntime implements Finalizable {
     return JSValue.fromABI(this, result);
   });
 
+  static final Expando<JSRuntime> _preparedOwner = Expando<JSRuntime>(
+    'JSPreparedJavaScript.owner',
+  );
+
   /// Prepares JavaScript source code for execution.
   JSPreparedJavaScript prepareJavaScript(
     String source, {
@@ -126,11 +130,26 @@ class JSRuntime implements Finalizable {
       nativeSource.length,
       nativeSourceUrl.cast(),
     );
-    return JSPreparedJavaScript(unwrapPtr(res.ptr_or_error));
+    final prepared = JSPreparedJavaScript(unwrapPtr(res.ptr_or_error));
+    _preparedOwner[prepared] = this;
+    return prepared;
   });
 
   /// Evaluates prepared JavaScript bytecode.
   JSValue evaluatePreparedJavaScript(JSPreparedJavaScript prepared) {
+    final owner = _preparedOwner[prepared];
+    if (owner != null && !identical(owner, this)) {
+      throw ArgumentError.value(
+        prepared,
+        'prepared',
+        'JSPreparedJavaScript belongs to a different JSRuntime.',
+      );
+    }
+    if (owner != null && owner.isReleased) {
+      throw StateError(
+        'JSPreparedJavaScript owner JSRuntime has been released.',
+      );
+    }
     final result = qjs_runtime_prepared_javascript_evaluate(
       ptr,
       prepared.ptr,
@@ -473,4 +492,4 @@ final _promiseRejectionTrackerCallable =
         // uncaught async error instead.
         scheduleMicrotask(() => Error.throwWithStackTrace(error, stackTrace));
       }
-    });
+    })..keepIsolateAlive = false;

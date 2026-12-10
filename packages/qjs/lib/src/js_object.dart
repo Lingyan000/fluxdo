@@ -1,6 +1,7 @@
 import 'dart:ffi';
 
 import 'package:ffi/ffi.dart';
+import 'package:meta/meta.dart';
 import 'package:qjs/qjs.g.dart';
 import 'package:qjs/src/js_array.dart';
 import 'package:qjs/src/js_error.dart';
@@ -70,6 +71,18 @@ int _nextHostObjectId = 1;
 final Map<int, Object> _nativeStateRegistry = {};
 int _nextNativeStateId = 1;
 
+int _debugHostObjectGetOwnKeysAllocBalance = 0;
+
+@visibleForTesting
+int get debugHostObjectRegistryCount => _hostObjectsRegistry.length;
+
+@visibleForTesting
+int get debugNativeStateRegistryCount => _nativeStateRegistry.length;
+
+@visibleForTesting
+int get debugHostObjectGetOwnKeysAllocBalance =>
+    _debugHostObjectGetOwnKeysAllocBalance;
+
 /// Represents a JavaScript `Object`.
 ///
 /// Example:
@@ -87,20 +100,44 @@ extension type JSObject(JSPointer jsPointer) implements Finalizable {
 
   /// Creates an object backed by a Dart [object].
   factory JSObject.createFromHostObject(JSRuntime rt, JSHostObject object) {
+    // 先校验 runtime 存活，再登记全局表，防止 rt.ptr 抛错时留下强引用泄漏。
+    final rtPtr = rt.ptr;
     final id = _nextHostObjectId++;
     _hostObjectsRegistry[id] = object;
 
-    final result = qjs_object_create_from_host_object(
-      rt.ptr,
-      Pointer.fromAddress(id),
-      _hostObjectGetCallable.nativeFunction,
-      _hostObjectSetCallable.nativeFunction,
-      _hostObjectGetOwnKeysCallable.nativeFunction,
-      _hostObjectHasCallable.nativeFunction,
-      _hostObjectReleaseCallable.nativeFunction,
-    );
+    final QJSABIObjectOrError result;
+    try {
+      result = qjs_object_create_from_host_object(
+        rtPtr,
+        Pointer.fromAddress(id),
+        _hostObjectGetCallable.nativeFunction,
+        _hostObjectSetCallable.nativeFunction,
+        _hostObjectGetOwnKeysCallable.nativeFunction,
+        _hostObjectHasCallable.nativeFunction,
+        _hostObjectReleaseCallable.nativeFunction,
+      );
+    } catch (_) {
+      _hostObjectsRegistry.remove(id);
+      rethrow;
+    }
 
-    return JSObject(JSPointer(rt, rt.unwrapManagedPtr(result.ptr_or_error)));
+    final Pointer<QJSABIManagedPointer> handle;
+    try {
+      handle = rt.unwrapManagedPtr(result.ptr_or_error);
+    } catch (_) {
+      // C 失败会异步投递 release_cb；此处同步移出全局表并通知释放，
+      // 异步回调到达时 remove 返回 null，天然幂等无重复释放。
+      final removed = _hostObjectsRegistry.remove(id);
+      removed?.release();
+      rethrow;
+    }
+
+    try {
+      return JSObject(JSPointer(rt, handle));
+    } catch (_) {
+      qjs_pointer_release(handle);
+      rethrow;
+    }
   }
 
   /// Returns a JSObject associated with a given unique ID, or null.
@@ -140,6 +177,9 @@ extension type JSObject(JSPointer jsPointer) implements Finalizable {
   }
 
   void setProperty(String name, JSValue value) {
+    if (value.jsPointer case final valuePtr?) {
+      _checkSameRuntime(valuePtr.rt, 'value');
+    }
     final keyVal = JSValue.string(_rt, name, attachFinalizer: false);
     try {
       final result = qjs_object_set_property_from_value(
@@ -168,7 +208,18 @@ extension type JSObject(JSPointer jsPointer) implements Finalizable {
     }
   }
 
+  void _checkSameRuntime(JSRuntime other, String name) {
+    if (!identical(_rt, other)) {
+      throw ArgumentError.value(
+        other,
+        name,
+        'Handle belongs to a different JSRuntime.',
+      );
+    }
+  }
+
   JSValue getPropertyFromPropNameId(JSPropNameId id) {
+    _checkSameRuntime(id.runtime, 'id');
     final result = qjs_object_get_property_from_propnameid(
       _rt.ptr,
       ptr,
@@ -179,6 +230,10 @@ extension type JSObject(JSPointer jsPointer) implements Finalizable {
   }
 
   void setPropertyFromPropNameId(JSPropNameId id, JSValue value) {
+    _checkSameRuntime(id.runtime, 'id');
+    if (value.jsPointer case final valuePtr?) {
+      _checkSameRuntime(valuePtr.rt, 'value');
+    }
     final result = qjs_object_set_property_from_propnameid(
       _rt.ptr,
       ptr,
@@ -190,6 +245,7 @@ extension type JSObject(JSPointer jsPointer) implements Finalizable {
   }
 
   bool hasPropertyFromPropNameId(JSPropNameId id) {
+    _checkSameRuntime(id.runtime, 'id');
     final result = qjs_object_has_property_from_propnameid(
       _rt.ptr,
       ptr,
@@ -332,17 +388,31 @@ extension type JSObject(JSPointer jsPointer) implements Finalizable {
 
   /// Associates arbitrary Dart [state] with this object.
   void setNativeState(Object state) {
+    // 先校验 runtime 与对象句柄均有效，再登记全局表防止抛错泄漏强引用。
+    final rtPtr = _rt.ptr;
+    final objPtr = ptr;
     final id = _nextNativeStateId++;
     _nativeStateRegistry[id] = state;
 
-    final result = qjs_object_set_native_state(
-      _rt.ptr,
-      ptr,
-      Pointer.fromAddress(id),
-      _nativeStateReleaseCallable.nativeFunction,
-    );
+    final QJSABIVoidOrError result;
+    try {
+      result = qjs_object_set_native_state(
+        rtPtr,
+        objPtr,
+        Pointer.fromAddress(id),
+        _nativeStateReleaseCallable.nativeFunction,
+      );
+    } catch (_) {
+      _nativeStateRegistry.remove(id);
+      rethrow;
+    }
 
-    _rt.unwrapVoid(result.void_or_error);
+    try {
+      _rt.unwrapVoid(result.void_or_error);
+    } catch (_) {
+      _nativeStateRegistry.remove(id);
+      rethrow;
+    }
   }
 
   /// Returns the Dart state associated with this object.
@@ -464,14 +534,31 @@ final _hostObjectGetOwnKeysCallable =
 
       try {
         final keys = object.getPropertyNames(rt);
-        final props = calloc<QJSABIPropNameID>(keys.length);
-
         for (var i = 0; i < keys.length; i++) {
-          props[i] = keys[i].ptr;
+          if (!identical(keys[i].runtime, rt)) {
+            throw ArgumentError.value(
+              keys[i],
+              'keys[$i]',
+              'JSPropNameId belongs to a different JSRuntime.',
+            );
+          }
+        }
+        final props = calloc<QJSABIPropNameID>(keys.length);
+        _debugHostObjectGetOwnKeysAllocBalance++;
+        final Pointer<QJSABIPropNameIDList> list;
+        try {
+          for (var i = 0; i < keys.length; i++) {
+            props[i] = keys[i].ptr;
+          }
+          list = qjs_propnameid_list_create(props, keys.length);
+        } finally {
+          calloc.free(props);
+          _debugHostObjectGetOwnKeysAllocBalance--;
         }
 
-        final list = qjs_propnameid_list_create(props, keys.length);
-        calloc.free(props);
+        if (list == nullptr) {
+          throw JSNativeException('Failed to allocate property name list');
+        }
 
         return Struct.create<QJSABIPropNameIDListPtrOrError>()
           ..ptr_or_error = list.address;
@@ -523,4 +610,4 @@ final _hostObjectHasCallable =
         return Struct.create<QJSABIBoolOrError>()
           ..bool_or_error = error(.QJSABIErrorCodeNativeException);
       }
-    });
+    })..keepIsolateAlive = false;

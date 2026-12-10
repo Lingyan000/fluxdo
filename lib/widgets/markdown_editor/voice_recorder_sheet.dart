@@ -39,11 +39,27 @@ Future<String?> showVoiceRecorderSheet(BuildContext context) {
   );
 }
 
+/// 仅供单测注入可控录音器与临时目录，验证异步启动期间关闭面板时的清理。
+@visibleForTesting
+Widget buildVoiceRecorderSheetForTest({
+  AudioRecorder Function()? recorderFactory,
+  Future<Directory> Function()? tempDirProvider,
+}) => _VoiceRecorderSheet(
+  recorderFactory: recorderFactory,
+  tempDirProvider: tempDirProvider,
+);
+
 /// 录制时长上限(32kbps 下 ≈ 2.4MB,留足 4MB 余量)。
 const _kMaxRecordDuration = Duration(minutes: 10);
 
 class _VoiceRecorderSheet extends StatefulWidget {
-  const _VoiceRecorderSheet();
+  const _VoiceRecorderSheet({
+    this.recorderFactory,
+    this.tempDirProvider,
+  });
+
+  final AudioRecorder Function()? recorderFactory;
+  final Future<Directory> Function()? tempDirProvider;
 
   @override
   State<_VoiceRecorderSheet> createState() => _VoiceRecorderSheetState();
@@ -64,80 +80,272 @@ class _VoiceRecorderSheetState extends State<_VoiceRecorderSheet> {
   double _amplitude = 0; // 0..1 归一化(录制中脉冲指示)
   StreamSubscription<Amplitude>? _ampSub;
   String? _error;
+  String? _activeTranscodeTaskId;
+  bool _closing = false;
+  bool _disposed = false;
+  bool _delivered = false;
+  bool _starting = false;
+  bool _stopRequested = false;
+  int _startGeneration = 0;
+  Future<void>? _pendingCleanup;
+
+  bool get _isInactive => _disposed || _closing || !mounted;
+
+  /// 点击取消或路由确认 pop（进入退场动画前）立即失效，
+  /// 防止退场动画期间挂起的 recorder.start() 续体创建订阅、Timer 并写入 _path。
+  void _beginClosing() {
+    if (_closing) return;
+    _closing = true;
+    _startGeneration++;
+    _ticker?.cancel();
+    _ticker = null;
+    final ampSub = _ampSub;
+    _ampSub = null;
+    if (ampSub != null) {
+      unawaited(ampSub.cancel().catchError((_) {}));
+    }
+    final taskId = _activeTranscodeTaskId;
+    _activeTranscodeTaskId = null;
+    if (taskId != null) {
+      final transcoder = MediaTranscoder.forCurrentPlatform();
+      if (transcoder != null) {
+        unawaited(transcoder.cancel(taskId: taskId).catchError((_) {}));
+      }
+    }
+  }
+
+  Future<void> _stopAndCleanupUndelivered({
+    required AudioRecorder? recorder,
+    required String? undeliveredPath,
+    required bool stopRecorder,
+    required bool disposeRecorder,
+  }) async {
+    final prev = _pendingCleanup;
+    Future<void> run() async {
+      if (prev != null) {
+        try {
+          await prev;
+        } catch (_) {}
+      }
+      String? stoppedPath;
+      if (recorder != null && stopRecorder && !_stopRequested) {
+        _stopRequested = true;
+        try {
+          stoppedPath = await recorder.stop();
+        } catch (_) {}
+      }
+      if (undeliveredPath != null && undeliveredPath.isNotEmpty) {
+        await _deleteVoiceTempFile(undeliveredPath);
+      }
+      if (stoppedPath != null &&
+          stoppedPath.isNotEmpty &&
+          stoppedPath != undeliveredPath) {
+        await _deleteVoiceTempFile(stoppedPath);
+      }
+      if (recorder != null && disposeRecorder) {
+        try {
+          await recorder.dispose();
+        } catch (_) {}
+      }
+    }
+
+    final future = run();
+    _pendingCleanup = future;
+    await future;
+  }
 
   @override
   void dispose() {
-    _ticker?.cancel();
-    _ampSub?.cancel();
-    _recorder?.dispose();
+    _disposed = true;
+    _beginClosing();
+    final undeliveredPath = _delivered ? null : _path;
+    _path = null;
+    final wasRecording = _phase == _Phase.recording;
+    if (!_starting) {
+      final recorder = _recorder;
+      _recorder = null;
+      if (recorder != null || undeliveredPath != null) {
+        unawaited(
+          _stopAndCleanupUndelivered(
+            recorder: recorder,
+            undeliveredPath: undeliveredPath,
+            // Android record 插件 dispose(delete=false) 不会删除临时文件，
+            // 未交付时须先 stop() 再显式删除磁盘文件后 dispose。
+            stopRecorder: wasRecording || undeliveredPath != null,
+            disposeRecorder: true,
+          ),
+        );
+      }
+    } else if (undeliveredPath != null) {
+      unawaited(_deleteVoiceTempFile(undeliveredPath));
+    }
     _player?.dispose();
     super.dispose();
   }
 
-  Future<void> _start() async {
-    final recorder = _recorder ??= AudioRecorder();
+  Future<void> _deleteVoiceTempFile(String filePath) async {
+    if (filePath.isEmpty) return;
     try {
-      if (!await recorder.hasPermission()) {
-        if (mounted) {
+      final file = File(filePath);
+      if (await file.exists()) {
+        await file.delete();
+      }
+    } catch (_) {}
+  }
+
+  Future<void> _cleanupAbortedStart(
+    AudioRecorder recorder, {
+    String? filePath,
+    bool stopRecorder = false,
+  }) async {
+    String? stoppedPath;
+    if (stopRecorder) {
+      try {
+        stoppedPath = await recorder.stop();
+      } catch (_) {}
+    }
+    if (filePath != null && filePath.isNotEmpty) {
+      await _deleteVoiceTempFile(filePath);
+    }
+    if (stoppedPath != null &&
+        stoppedPath.isNotEmpty &&
+        stoppedPath != filePath) {
+      await _deleteVoiceTempFile(stoppedPath);
+    }
+    if (_disposed) {
+      if (identical(_recorder, recorder)) {
+        _recorder = null;
+      }
+      try {
+        await recorder.dispose();
+      } catch (_) {}
+    }
+  }
+
+  Future<void> _start() async {
+    if (_isInactive || _phase != _Phase.idle || _starting) return;
+    final gen = ++_startGeneration;
+    _starting = true;
+    final recorder =
+        _recorder ??= widget.recorderFactory?.call() ?? AudioRecorder();
+    String? startedPath;
+    var recorderStarted = false;
+    try {
+      try {
+        if (!await recorder.hasPermission()) {
+          if (_isInactive || gen != _startGeneration) {
+            await _cleanupAbortedStart(recorder);
+            return;
+          }
           setState(() => _error = '未获得麦克风权限,请在系统设置中允许');
+          return;
+        }
+      } on MissingPluginException {
+        if (_isInactive || gen != _startGeneration) {
+          await _cleanupAbortedStart(recorder);
+          return;
+        }
+        // 新加的原生插件,热重启不注册平台实现 —— 只能完整冷启动
+        setState(() => _error = '录音组件未就绪,请完全退出并重新打开应用');
+        return;
+      } catch (e) {
+        if (_isInactive || gen != _startGeneration) {
+          await _cleanupAbortedStart(recorder);
+          return;
+        }
+        setState(() => _error = '录音初始化失败:$e');
+        return;
+      }
+      if (_isInactive || gen != _startGeneration) {
+        await _cleanupAbortedStart(recorder);
+        return;
+      }
+      final dir = await (widget.tempDirProvider?.call() ??
+          getTemporaryDirectory());
+      if (_isInactive || gen != _startGeneration) {
+        await _cleanupAbortedStart(recorder);
+        return;
+      }
+      final path = p.join(
+        dir.path,
+        'voice_${DateTime.now().millisecondsSinceEpoch}.m4a',
+      );
+      startedPath = path;
+      try {
+        await recorder.start(
+          const RecordConfig(
+            encoder: AudioEncoder.aacLc,
+            bitRate: 32000,
+            sampleRate: 16000,
+            numChannels: 1,
+          ),
+          path: path,
+        );
+        recorderStarted = true;
+      } catch (e) {
+        // recorder.start() 可能先建档或部分启动后抛错：无论面板是否仍活跃，
+        // 一律兜底 stop() 并删除 startedPath 临时残件，保证可干净重试。
+        await _cleanupAbortedStart(
+          recorder,
+          filePath: path,
+          stopRecorder: true,
+        );
+        if (!_isInactive && gen == _startGeneration) {
+          setState(() => _error = '录音启动失败:$e');
         }
         return;
       }
-    } on MissingPluginException {
-      // 新加的原生插件,热重启不注册平台实现 —— 只能完整冷启动
-      if (mounted) {
-        setState(() => _error = '录音组件未就绪,请完全退出并重新打开应用');
+      if (_isInactive || gen != _startGeneration) {
+        await _cleanupAbortedStart(
+          recorder,
+          filePath: path,
+          stopRecorder: recorderStarted,
+        );
+        return;
       }
-      return;
-    } catch (e) {
-      if (mounted) setState(() => _error = '录音初始化失败:$e');
-      return;
+      _ampSub = recorder
+          .onAmplitudeChanged(const Duration(milliseconds: 120))
+          .listen((a) {
+        // dBFS(约 -45..0)→ 0..1
+        final norm = ((a.current + 45) / 45).clamp(0.0, 1.0);
+        if (!_isInactive) setState(() => _amplitude = norm);
+      });
+      _ticker = Timer.periodic(const Duration(seconds: 1), (_) {
+        if (_isInactive) return;
+        setState(() => _elapsed += const Duration(seconds: 1));
+        if (_elapsed >= _kMaxRecordDuration) _stop();
+      });
+      setState(() {
+        _phase = _Phase.recording;
+        _path = path;
+        _elapsed = Duration.zero;
+        _error = null;
+      });
+    } finally {
+      _starting = false;
+      if (_disposed && identical(_recorder, recorder)) {
+        _recorder = null;
+        if (startedPath != null && !recorderStarted) {
+          unawaited(_deleteVoiceTempFile(startedPath));
+        }
+        unawaited(recorder.dispose().catchError((_) {}));
+      }
     }
-    final dir = await getTemporaryDirectory();
-    final path = p.join(
-      dir.path,
-      'voice_${DateTime.now().millisecondsSinceEpoch}.m4a',
-    );
-    try {
-      await recorder.start(
-        const RecordConfig(
-          encoder: AudioEncoder.aacLc,
-          bitRate: 32000,
-          sampleRate: 16000,
-          numChannels: 1,
-        ),
-        path: path,
-      );
-    } catch (e) {
-      if (mounted) setState(() => _error = '录音启动失败:$e');
-      return;
-    }
-    _ampSub = recorder
-        .onAmplitudeChanged(const Duration(milliseconds: 120))
-        .listen((a) {
-      // dBFS(约 -45..0)→ 0..1
-      final norm = ((a.current + 45) / 45).clamp(0.0, 1.0);
-      if (mounted) setState(() => _amplitude = norm);
-    });
-    _ticker = Timer.periodic(const Duration(seconds: 1), (_) {
-      if (!mounted) return;
-      setState(() => _elapsed += const Duration(seconds: 1));
-      if (_elapsed >= _kMaxRecordDuration) _stop();
-    });
-    setState(() {
-      _phase = _Phase.recording;
-      _path = path;
-      _elapsed = Duration.zero;
-      _error = null;
-    });
   }
 
   Future<void> _stop() async {
     _ticker?.cancel();
-    await _ampSub?.cancel();
+    _ticker = null;
+    final ampSub = _ampSub;
     _ampSub = null;
+    await ampSub?.cancel();
     final path = await _recorder?.stop();
-    if (!mounted) return;
+    if (_isInactive) {
+      if (!_delivered && path != null && path.isNotEmpty) {
+        await _deleteVoiceTempFile(path);
+      }
+      return;
+    }
     if (path == null) {
       setState(() {
         _phase = _Phase.idle;
@@ -164,12 +372,22 @@ class _VoiceRecorderSheetState extends State<_VoiceRecorderSheet> {
       if (mounted) setState(() => _error = '合成失败:$e');
       return;
     }
+    final wavPath = path;
     final transcoder = MediaTranscoder.forCurrentPlatform();
     if (transcoder != null && await transcoder.ensureReady() == null) {
+      if (!mounted) {
+        unawaited(File(wavPath).delete().catchError((_) => File(wavPath)));
+        return;
+      }
+      final taskId = MediaTranscoder.nextTaskId();
+      _activeTranscodeTaskId = taskId;
+      final m4a = wavPath.endsWith('.wav')
+          ? '${wavPath.substring(0, wavPath.length - 4)}_$taskId.m4a'
+          : '${wavPath}_$taskId.m4a';
       try {
-        final m4a = path.replaceFirst(RegExp(r'\.wav$'), '.m4a');
         final ok = await transcoder.transcode(TranscodeSpec(
-          input: path,
+          taskId: taskId,
+          input: wavPath,
           output: m4a,
           audioOnly: true,
           audioBitrate: 32000,
@@ -179,9 +397,19 @@ class _VoiceRecorderSheetState extends State<_VoiceRecorderSheet> {
         if (ok) path = m4a;
       } catch (_) {
         // 转码腿不可用(如热重启后通道缺失):wav 直用
+      } finally {
+        if (_activeTranscodeTaskId == taskId) {
+          _activeTranscodeTaskId = null;
+        }
       }
     }
-    if (!mounted) return;
+    if (_isInactive) {
+      unawaited(File(path).delete().catchError((_) => File(path)));
+      if (path != wavPath) {
+        unawaited(File(wavPath).delete().catchError((_) => File(wavPath)));
+      }
+      return;
+    }
     setState(() {
       _phase = _Phase.recorded;
       _path = path;
@@ -218,11 +446,34 @@ class _VoiceRecorderSheetState extends State<_VoiceRecorderSheet> {
   }
 
   void _cancel() {
+    _beginClosing();
     final path = _path;
-    if (path != null) {
-      unawaited(File(path).delete().catchError((_) => File(path)));
+    _path = null;
+    final wasRecording = _phase == _Phase.recording;
+    if (!_starting) {
+      final recorder = _recorder;
+      if (recorder != null || path != null) {
+        unawaited(
+          _stopAndCleanupUndelivered(
+            recorder: recorder,
+            undeliveredPath: path,
+            stopRecorder: wasRecording || path != null,
+            disposeRecorder: false,
+          ),
+        );
+      }
+    } else if (path != null) {
+      unawaited(_deleteVoiceTempFile(path));
     }
     Navigator.of(context).pop(null);
+  }
+
+  void _send() {
+    final path = _path;
+    _delivered = true;
+    _path = null;
+    _beginClosing();
+    Navigator.of(context).pop(path);
   }
 
   String _fmt(Duration d) {
@@ -240,6 +491,11 @@ class _VoiceRecorderSheetState extends State<_VoiceRecorderSheet> {
       // 为 false 只挡点击遮罩与下拉,**挡不住预测返回手势**(实测两者为
       // false 时 popGestureEnabled 仍为 true),必须靠 PopScope。
       canPop: _phase == _Phase.idle,
+      onPopInvokedWithResult: (didPop, _) {
+        if (didPop && !_delivered) {
+          _beginClosing();
+        }
+      },
       child: SafeArea(
         child: SingleChildScrollView(
           padding: const EdgeInsets.fromLTRB(24, 0, 24, 20),
@@ -338,7 +594,7 @@ class _VoiceRecorderSheetState extends State<_VoiceRecorderSheet> {
                     FilledButton.icon(
                       icon: const Icon(Icons.send_rounded, size: 18),
                       label: const Text('发送'),
-                      onPressed: () => Navigator.of(context).pop(_path),
+                      onPressed: _send,
                     ),
                   ],
                 ],

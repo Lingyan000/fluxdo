@@ -16,6 +16,7 @@ typedef UploadCompleted = FutureOr<void> Function(
   UploadTask task,
   UploadResult result,
 );
+typedef UploadDisposed = FutureOr<void> Function();
 
 enum UploadTaskPhase { queued, uploading, succeeded, failed, cancelled }
 
@@ -27,6 +28,7 @@ class UploadTaskRequest {
     required this.execute,
     this.isImage = false,
     this.onCompleted,
+    this.onDispose,
   });
 
   final String path;
@@ -34,6 +36,9 @@ class UploadTaskRequest {
   final UploadExecutor execute;
   final bool isImage;
   final UploadCompleted? onCompleted;
+
+  /// 任务移除、清除成功卡片或控制器销毁，且全部在途执行器退出后触发一次。
+  final UploadDisposed? onDispose;
 }
 
 /// 只读任务快照；真实路径仅用于执行和本地缩略图，不应写入日志。
@@ -72,13 +77,35 @@ class UploadTask {
 }
 
 class _TaskEntry {
-  _TaskEntry(this.task, this.execute, this.onCompleted);
+  _TaskEntry(this.task, this.execute, this.onCompleted, this.onDispose);
   UploadTask task;
   final UploadExecutor execute;
   final UploadCompleted? onCompleted;
+  final UploadDisposed? onDispose;
   CancelToken? token;
   int generation = 0;
   bool delivered = false;
+  int inFlightRuns = 0;
+  bool retired = false;
+  bool disposed = false;
+
+  void markRetiredAndDisposeIfIdle() {
+    retired = true;
+    disposeIfRetiredAndIdle();
+  }
+
+  void disposeIfRetiredAndIdle() {
+    if (!retired || disposed || inFlightRuns > 0) return;
+    disposed = true;
+    final callback = onDispose;
+    if (callback == null) return;
+    try {
+      final result = callback();
+      if (result is Future<void>) {
+        unawaited(result.catchError((Object _, StackTrace _) {}));
+      }
+    } catch (_) {}
+  }
 }
 
 /// 每个编辑器应创建独立实例，并在销毁时 dispose。
@@ -119,6 +146,7 @@ class UploadTaskController extends ChangeNotifier {
       ),
       request.execute,
       request.onCompleted,
+      request.onDispose,
     );
     notifyListeners();
     if (_entries[id]?.task.phase == UploadTaskPhase.queued) _start(id);
@@ -149,6 +177,7 @@ class UploadTaskController extends ChangeNotifier {
         ),
         request.execute,
         request.onCompleted,
+        request.onDispose,
       );
       ids.add(id);
     }
@@ -171,7 +200,7 @@ class UploadTaskController extends ChangeNotifier {
     }
     if (entry.task.result != null) {
       final generation = ++entry.generation;
-      unawaited(_deliver(id, entry, generation, entry.task.result!));
+      unawaited(_runDelivery(id, entry, generation, entry.task.result!));
     } else {
       _start(id);
     }
@@ -211,6 +240,7 @@ class UploadTaskController extends ChangeNotifier {
     entry.generation++;
     entry.token?.cancel();
     notifyListeners();
+    entry.markRetiredAndDisposeIfIdle();
   }
 
   bool _isCurrent(String id, _TaskEntry entry, int generation) =>
@@ -256,28 +286,49 @@ class UploadTaskController extends ChangeNotifier {
     int generation,
     CancelToken token,
   ) async {
-    UploadResult result;
+    entry.inFlightRuns++;
     try {
-      result = await entry.execute(token, (progress) {
-        if (!_isCurrent(id, entry, generation) ||
-            entry.task.phase != UploadTaskPhase.uploading) {
-          return;
-        }
-        _update(entry, UploadTaskPhase.uploading, progress: progress);
+      UploadResult result;
+      try {
+        result = await entry.execute(token, (progress) {
+          if (!_isCurrent(id, entry, generation) ||
+              entry.task.phase != UploadTaskPhase.uploading) {
+            return;
+          }
+          _update(entry, UploadTaskPhase.uploading, progress: progress);
+          notifyListeners();
+        });
+      } catch (error) {
+        if (!_isCurrent(id, entry, generation)) return;
+        _update(
+          entry,
+          token.isCancelled ? UploadTaskPhase.cancelled : UploadTaskPhase.failed,
+          error: error,
+        );
         notifyListeners();
-      });
-    } catch (error) {
-      if (!_isCurrent(id, entry, generation)) return;
-      _update(
-        entry,
-        token.isCancelled ? UploadTaskPhase.cancelled : UploadTaskPhase.failed,
-        error: error,
-      );
-      notifyListeners();
-      return;
+        return;
+      }
+      if (!_isCurrent(id, entry, generation) || token.isCancelled) return;
+      await _deliver(id, entry, generation, result);
+    } finally {
+      entry.inFlightRuns--;
+      entry.disposeIfRetiredAndIdle();
     }
-    if (!_isCurrent(id, entry, generation) || token.isCancelled) return;
-    await _deliver(id, entry, generation, result);
+  }
+
+  Future<void> _runDelivery(
+    String id,
+    _TaskEntry entry,
+    int generation,
+    UploadResult result,
+  ) async {
+    entry.inFlightRuns++;
+    try {
+      await _deliver(id, entry, generation, result);
+    } finally {
+      entry.inFlightRuns--;
+      entry.disposeIfRetiredAndIdle();
+    }
   }
 
   Future<void> _deliver(
@@ -312,11 +363,13 @@ class UploadTaskController extends ChangeNotifier {
   void dispose() {
     if (_disposed) return;
     _disposed = true;
-    for (final entry in _entries.values) {
+    final entries = _entries.values.toList();
+    _entries.clear();
+    for (final entry in entries) {
       entry.generation++;
       entry.token?.cancel();
+      entry.markRetiredAndDisposeIfIdle();
     }
-    _entries.clear();
     super.dispose();
   }
 }

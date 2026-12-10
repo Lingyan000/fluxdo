@@ -58,11 +58,46 @@ class MiniAppWindowBridge {
   static final _sessions = <String, _WindowSession>{};
   static final _opening = <String, Future<bool>>{};
   static Future<void>? _initialized;
+  static bool _listeningAuth = false;
+
+  @visibleForTesting
+  static bool? debugDesktopOverride;
+
   static bool get desktop =>
-      Platform.isWindows || Platform.isMacOS || Platform.isLinux;
+      debugDesktopOverride ??
+      (Platform.isWindows || Platform.isMacOS || Platform.isLinux);
+
+  @visibleForTesting
+  static void debugResetForTest() {
+    if (_listeningAuth) {
+      AuthSession().generationChanges.removeListener(_invalidate);
+      _listeningAuth = false;
+    }
+    _sessions.clear();
+    _opening.clear();
+    _initialized = null;
+    debugDesktopOverride = null;
+    channel.setMethodCallHandler(null);
+  }
+
+  static Future<void> _ensureInitialized() {
+    final existing = _initialized;
+    if (existing != null) return existing;
+    final future = _initialize();
+    _initialized = future;
+    return future.catchError((Object error, StackTrace stack) {
+      if (identical(_initialized, future)) {
+        _initialized = null;
+      }
+      Error.throwWithStackTrace(error, stack);
+    });
+  }
 
   static Future<void> _initialize() async {
-    AuthSession().generationChanges.addListener(_invalidate);
+    if (!_listeningAuth) {
+      AuthSession().generationChanges.addListener(_invalidate);
+      _listeningAuth = true;
+    }
     if (desktop) {
       // 0.3.1 只在首次 invokeMethod 时安装 Dart 接收器；仅注册 handler
       // 会让第一个子窗口的 bootstrap 永久等候。先激活传输再注册宿主。
@@ -75,7 +110,9 @@ class MiniAppWindowBridge {
             .map((w) => w.windowId)
             .toSet();
         for (final s in _sessions.values.toList()) {
-          if (s.window != null && !live.contains(s.window!.windowId)) {
+          if (s.window != null &&
+              !live.contains(s.window!.windowId) &&
+              identical(_sessions[s.details.app.id], s)) {
             _sessions.remove(s.details.app.id);
             updates.add(s.details.app.id);
           }
@@ -83,6 +120,46 @@ class MiniAppWindowBridge {
       });
     } else {
       channel.setMethodCallHandler(_handle);
+      await _syncNativeClosedKeys();
+    }
+  }
+
+  /// 安装移动/iPadOS 原生通道 handler 后通知原生就绪，拉取并确认积压的已关闭会话 key。
+  static Future<void> _syncNativeClosedKeys() async {
+    List<dynamic>? rawKeys;
+    try {
+      rawKeys = await channel.invokeListMethod<dynamic>('ready');
+    } on MissingPluginException {
+      return;
+    } on PlatformException {
+      return;
+    }
+    if (rawKeys == null || rawKeys.isEmpty) return;
+    final keys = <String>{
+      for (final item in rawKeys)
+        if (item is String && item.isNotEmpty) item,
+    }.toList();
+    if (keys.isEmpty) return;
+    for (final key in keys) {
+      _handleClosedKey(key);
+    }
+    try {
+      await channel.invokeMethod<void>('ackClosedKeys', keys);
+    } on MissingPluginException {
+      // 忽略旧 runner 或不实现确认的平台。
+    } on PlatformException {
+      // 确认失败保留在原生待下次重试，且关闭处理本身幂等。
+    }
+  }
+
+  /// 仅按精确会话 key 幂等关闭会话；冷启动无法匹配的旧系统 session 直接忽略，绝不凭 appId 关新窗。
+  static void _handleClosedKey(String key) {
+    final matches = _sessions.values.where((s) => s.key == key).toList();
+    for (final s in matches) {
+      if (identical(_sessions[s.details.app.id], s)) {
+        _sessions.remove(s.details.app.id);
+        updates.add(s.details.app.id);
+      }
     }
   }
 
@@ -95,13 +172,17 @@ class MiniAppWindowBridge {
     MiniAppEngine engine = MiniAppEngine.lightweight,
   }) {
     final id = details.app.id;
-    return _opening.putIfAbsent(
-      id,
-      () => _open(details, uri, container, community, iconBrightness, engine)
-          .whenComplete(() {
+    final existing = _opening[id];
+    if (existing != null) return existing;
+    late final Future<bool> future;
+    future = _open(details, uri, container, community, iconBrightness, engine)
+        .whenComplete(() {
+          if (identical(_opening[id], future)) {
             _opening.remove(id);
-          }),
-    );
+          }
+        });
+    _opening[id] = future;
+    return future;
   }
 
   static Future<bool> _open(
@@ -112,16 +193,24 @@ class MiniAppWindowBridge {
     Brightness iconBrightness,
     MiniAppEngine engine,
   ) async {
-    await (_initialized ??= _initialize());
+    await _ensureInitialized();
     final entry = MiniAppUrl.embed(
       uri.toString(),
       details.app.id,
       AppConstants.baseUrl,
     );
-    final s = _sessions.putIfAbsent(
-      details.app.id,
-      () => _WindowSession(details, entry, container, community, engine),
-    );
+    final existing = _sessions[details.app.id];
+    final createdNewSession = existing == null;
+    final s =
+        existing ??
+        (_sessions[details.app.id] = _WindowSession(
+          details,
+          entry,
+          container,
+          community,
+          engine,
+        ));
+    final previousEntry = s.entry;
     s.entry = entry;
     try {
       // 先创建加载窗口；运行页在 WebView 创建后通过 prime 请求对齐 Cookie，
@@ -132,7 +221,10 @@ class MiniAppWindowBridge {
       if (desktop) {
         if (s.window != null) {
           await s.ready.future.timeout(const Duration(seconds: 20));
-          if (!AuthSession().isValid(s.generation)) return false;
+          if (!AuthSession().isValid(s.generation) ||
+              !identical(_sessions[details.app.id], s)) {
+            return false;
+          }
           await s.window!.invokeMethod('activate', entry.toString());
         } else {
           s.window = await WindowController.create(
@@ -153,7 +245,11 @@ class MiniAppWindowBridge {
                 : (kProfileMode ? 'profile' : 'release'),
           });
         }
-        if (!AuthSession().isValid(s.generation)) {
+        if (!AuthSession().isValid(s.generation) ||
+            !identical(_sessions[details.app.id], s)) {
+          if (identical(_sessions[details.app.id], s)) {
+            _sessions.remove(details.app.id);
+          }
           await s.window?.invokeMethod('revoke');
           return false;
         }
@@ -166,15 +262,35 @@ class MiniAppWindowBridge {
         'key': s.key,
       });
       if (opened != true) {
-        _sessions.remove(details.app.id);
-      } else if (Platform.isAndroid) {
+        if (identical(_sessions[details.app.id], s)) {
+          if (createdNewSession || !AuthSession().isValid(s.generation)) {
+            _sessions.remove(details.app.id);
+          } else {
+            // 已打开的既有窗口再次激活被系统拒绝时，原窗口仍然存活，绝不能撤销既有会话。
+            s.entry = previousEntry;
+          }
+        }
+        return false;
+      }
+      if (!AuthSession().isValid(s.generation) ||
+          !identical(_sessions[details.app.id], s)) {
+        if (identical(_sessions[details.app.id], s)) {
+          _sessions.remove(details.app.id);
+        }
+        return false;
+      }
+      if (Platform.isAndroid) {
         // 图标下载不能阻塞窗口首帧；全屏打开也不依赖工具栏截图。
         unawaited(_updateTaskIcon(s, iconBrightness));
       }
-      return opened == true;
+      return true;
     } catch (_) {
       if (identical(_sessions[details.app.id], s)) {
-        _sessions.remove(details.app.id);
+        if (createdNewSession || !AuthSession().isValid(s.generation)) {
+          _sessions.remove(details.app.id);
+        } else {
+          s.entry = previousEntry;
+        }
       }
       rethrow;
     }
@@ -211,14 +327,16 @@ class MiniAppWindowBridge {
       return null;
     }
     final args = miniAppWindowMap(call.arguments);
+    if (call.method == 'closed') {
+      final key = args['key'];
+      if (key is String && key.isNotEmpty) {
+        _handleClosedKey(key);
+      }
+      return null;
+    }
     final matches = _sessions.values.where((s) => s.key == args['key']);
     if (matches.isEmpty) throw PlatformException(code: 'SESSION_REVOKED');
     final s = matches.first;
-    if (call.method == 'closed') {
-      _sessions.remove(s.details.app.id);
-      updates.add(s.details.app.id);
-      return null;
-    }
     if (!AuthSession().isValid(s.generation)) {
       throw PlatformException(code: 'SESSION_REVOKED');
     }
