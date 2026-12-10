@@ -806,9 +806,24 @@ class RichComposerEditorState extends State<RichComposerEditor> {
   final _panelController = ChatBottomPanelContainerController<_RichPanelType>();
   _RichPanelType _currentPanel = _RichPanelType.none;
   bool _returningToKeyboard = false;
+  final _keyboardHeightTracker = ComposerKeyboardHeightTracker();
+  double? _lockedEmojiPanelHeight;
+  Timer? _keyboardReturnTimer;
 
   /// 用户意图面板(防焦点竞争:表情面板打开期间焦点变化不得关面板)。
   _RichPanelType _intendedPanel = _RichPanelType.none;
+  bool _interactiveKeyboardActive = false;
+  bool get _isBottomPanelActive =>
+      _intendedPanel != _RichPanelType.none ||
+      _showEmojiPanel ||
+      _toolsAnchor.presenting;
+
+  void _onInteractiveKeyboardChanged(bool active) {
+    _interactiveKeyboardActive = active;
+    if (active) {
+      _keyboardHeightTracker.cancelPending();
+    }
+  }
 
   bool get _isDesktop => PlatformUtils.isDesktop;
 
@@ -1034,6 +1049,7 @@ class RichComposerEditorState extends State<RichComposerEditor> {
     _linkToolbarFocus.addListener(_onContextToolbarFocusChanged);
     _objectToolbarFocus.addListener(_onContextToolbarFocusChanged);
     _objectSelection.addListener(_onObjectSelectionChangedForToolbar);
+    _toolsAnchor.addListener(_onToolsAnchorChanged);
     _toolsAnchor.contextExtent.addListener(_tableExtentChanged);
     _rawMirror = ComposerRawMirror(
       widget.controller,
@@ -1177,9 +1193,33 @@ class RichComposerEditorState extends State<RichComposerEditor> {
         }
       });
     }
-    if (_returningToKeyboard &&
-        MediaQuery.viewInsetsOf(context).bottom >= _panelHeight - 1) {
+    final viewInsetBottom = MediaQuery.viewInsetsOf(context).bottom;
+    final orientation = MediaQuery.orientationOf(context);
+    final orientationChanged = _keyboardHeightTracker.observe(
+      insetBottom: viewInsetBottom,
+      orientation: orientation,
+      panelActive: _isBottomPanelActive || _interactiveKeyboardActive,
+      returningToKeyboard: _returningToKeyboard,
+      pluginKeyboardHeight: _panelController.keyboardHeight,
+      readLiveInset: () => MediaQuery.viewInsetsOf(context).bottom,
+      isActiveForCommit: () =>
+          mounted &&
+          !_isBottomPanelActive &&
+          !_interactiveKeyboardActive &&
+          !_returningToKeyboard,
+    );
+    if (orientationChanged) {
+      _cancelKeyboardReturnTimeout();
       _returningToKeyboard = false;
+      _lockedEmojiPanelHeight = null;
+    } else if (_returningToKeyboard && viewInsetBottom >= _panelHeight - 1) {
+      _cancelKeyboardReturnTimeout();
+      _returningToKeyboard = false;
+      _lockedEmojiPanelHeight = null;
+      _keyboardHeightTracker.commitSettled(
+        viewInsetBottom,
+        orientation: orientation,
+      );
     }
     _recoveryScope ??= _currentRecoveryScope();
     _recoveryUserSub ??= ProviderScope.containerOf(context, listen: false)
@@ -1208,17 +1248,59 @@ class RichComposerEditorState extends State<RichComposerEditor> {
     }
   }
 
+  void _cancelKeyboardReturnTimeout() {
+    _keyboardReturnTimer?.cancel();
+    _keyboardReturnTimer = null;
+  }
+
+  void _scheduleKeyboardReturnTimeout() {
+    _cancelKeyboardReturnTimeout();
+    _keyboardReturnTimer = Timer(
+      const Duration(milliseconds: 900),
+      _finishKeyboardHandoff,
+    );
+  }
+
+  double? get _effectiveHeldKeyboardHeight {
+    final returning = _returningToKeyboard ? _panelHeight : null;
+    final switching = _heldSwitchKeyboardHeight;
+    if (returning == null) return switching;
+    if (switching == null) return returning;
+    return max(returning, switching);
+  }
+
   void _finishKeyboardHandoff() {
+    _cancelKeyboardReturnTimeout();
+    final previousLock = _lockedEmojiPanelHeight;
     final hadHold = _heldSwitchKeyboardHeight != null;
     if (hadHold) {
       _switchKeyboardHoldTimer?.cancel();
       _switchKeyboardHoldTimer = null;
     }
-    if (mounted && (_returningToKeyboard || hadHold)) {
+    if (mounted &&
+        (_returningToKeyboard || hadHold || _lockedEmojiPanelHeight != null)) {
       setState(() {
         _returningToKeyboard = false;
         _heldSwitchKeyboardHeight = null;
+        _lockedEmojiPanelHeight = null;
       });
+    }
+    if (mounted) {
+      // 超时释放布局锁后，保留交接前锁高作为采样参考，经稳态确认再收敛偏矮高度。
+      _keyboardHeightTracker.observe(
+        insetBottom: MediaQuery.viewInsetsOf(context).bottom,
+        orientation: MediaQuery.orientationOf(context),
+        panelActive: _isBottomPanelActive || _interactiveKeyboardActive,
+        returningToKeyboard: false,
+        pluginKeyboardHeight: _panelController.keyboardHeight,
+        referenceHeight: previousLock,
+        readLiveInset: () => MediaQuery.viewInsetsOf(context).bottom,
+        isActiveForCommit: () =>
+            mounted &&
+            !_isBottomPanelActive &&
+            !_interactiveKeyboardActive &&
+            !_returningToKeyboard,
+      );
     }
   }
 
@@ -1245,12 +1327,15 @@ class RichComposerEditorState extends State<RichComposerEditor> {
     // 保存读到旧文本(丢最后一句话)。
     flushToController();
     _rawMirror.dispose();
+    _toolsAnchor.removeListener(_onToolsAnchorChanged);
     _toolsAnchor.contextExtent.removeListener(_tableExtentChanged);
     _toolsAnchor.dispose();
     _emojiPopover?.dispose();
     _serializeDebounce?.cancel();
     _serializeDeadline?.cancel();
     _switchKeyboardHoldTimer?.cancel();
+    _keyboardReturnTimer?.cancel();
+    _keyboardHeightTracker.dispose();
     _dismissAllFloatingOverlays();
     _autocomplete.dispose();
     _objectSelection.dispose();
@@ -1353,6 +1438,15 @@ class RichComposerEditorState extends State<RichComposerEditor> {
 
   Future<void>? _toolsTask;
 
+  void _onToolsAnchorChanged() {
+    if (_toolsAnchor.presenting) {
+      _keyboardHeightTracker.cancelPending();
+    }
+    if (_toolsAnchor.expanded && !_toolsAnchor.preservesKeyboard) {
+      closeEmojiPanel(dismissTools: false);
+    }
+  }
+
   Future<void> showQuickPanel() async {
     if (_toolsAnchor.presenting) {
       _toolsAnchor.collapse();
@@ -1366,6 +1460,9 @@ class RichComposerEditorState extends State<RichComposerEditor> {
       if (_toolsAnchor.expanded) {
         _toolsAnchor.collapse();
       } else {
+        // 收起动画尚未结束时反向再开工具：先关闭可能刚打开的表情面板并清理锁高，
+        // 避免表情面板与重新展开的工具抽屉同时显示。
+        closeEmojiPanel(dismissTools: false);
         _toolsAnchor.reopen();
       }
       return _toolsTask ?? Future.value();
@@ -1387,7 +1484,7 @@ class RichComposerEditorState extends State<RichComposerEditor> {
     final toolContext = _buildToolContext(editor);
     final snapshot = _buildToolSnapshot(editor);
     final keyboardWasVisible = MediaQuery.viewInsetsOf(context).bottom > 0;
-    closeEmojiPanel();
+    closeEmojiPanel(dismissTools: false);
     void run(VoidCallback action) {
       if (!_isSessionLive(epoch, editor)) return;
       resumeEditing();
@@ -2215,14 +2312,15 @@ class RichComposerEditorState extends State<RichComposerEditor> {
   /// 表情面板开关(MarkdownEditor._togglePanel 同构:移动端经
   /// ChatBottomPanelContainer 与键盘等高互切零跳变;桌面走悬浮弹层)。
   void _toggleEmojiPanel() {
-    _toolsAnchor.dismiss();
     // 桌面端:悬浮弹层,不收 IME、焦点/光标原地不动;
     // _showEmojiPanel 由 popover listener 同步(驱动按钮高亮)
     if (_isDesktop) {
+      _toolsAnchor.dismiss();
       _emojiPopover!.toggle(context, panel: _ensureEmojiPanelChild());
       return;
     }
     if (_intendedPanel == _RichPanelType.emoji) {
+      _toolsAnchor.dismiss();
       _intendedPanel = _RichPanelType.none;
       // 切回键盘:显式 TextInput.show —— 编辑器自管连接一直挂着且
       // 焦点从未离开,requestFocus 无事发生、syncFromState 判无变化
@@ -2230,24 +2328,34 @@ class RichComposerEditorState extends State<RichComposerEditor> {
       _panelController.updatePanelType(ChatBottomPanelType.keyboard);
       _editorFocus.requestFocus();
       SystemChannels.textInput.invokeMethod('TextInput.show');
-      setState(() => _showEmojiPanel = false);
-      widget.onEmojiPanelChanged?.call(false);
+      if (_showEmojiPanel) {
+        setState(() => _showEmojiPanel = false);
+        widget.onEmojiPanelChanged?.call(false);
+      }
     } else {
+      // 键盘回升过渡期再次切回表情时复用已有锁高，避免被半程键盘高度覆盖而下跳。
+      final previousLock =
+          _returningToKeyboard ? _lockedEmojiPanelHeight : null;
+      _cancelKeyboardReturnTimeout();
+      _keyboardHeightTracker.cancelPending();
       _intendedPanel = _RichPanelType.emoji;
-      // 编辑器自管 IME(非 TextField):面板打开时显式收软键盘 ——
-      // 连接保持(硬件键盘仍可打),焦点/光标不丢;容器的
-      // forceHandleFocus 只管 TextField 场景,对自管连接不作为。
+      _lockedEmojiPanelHeight = previousLock ?? _resolveCurrentPanelHeight();
+      // 富文本自管 IME（不依赖 TextField.readOnly 重建），先同步切面板占位再发
+      // TextInput.hide 并收起工具抽屉，避免中间空档及软键盘高度变化引起工具岛抖动。
+      _panelController.updatePanelType(
+        ChatBottomPanelType.other,
+        data: _RichPanelType.emoji,
+        forceHandleFocus: ChatBottomHandleFocus.requestFocus,
+      );
       SystemChannels.textInput.invokeMethod('TextInput.hide');
-      WidgetsBinding.instance.addPostFrameCallback((_) {
-        if (!mounted) return;
-        _panelController.updatePanelType(
-          ChatBottomPanelType.other,
-          data: _RichPanelType.emoji,
-          forceHandleFocus: ChatBottomHandleFocus.requestFocus,
-        );
-      });
-      setState(() => _showEmojiPanel = true);
-      widget.onEmojiPanelChanged?.call(true);
+      if (!_showEmojiPanel || _returningToKeyboard) {
+        setState(() {
+          _returningToKeyboard = false;
+          _showEmojiPanel = true;
+        });
+        widget.onEmojiPanelChanged?.call(true);
+      }
+      _toolsAnchor.dismiss();
     }
   }
 
@@ -2321,8 +2429,10 @@ class RichComposerEditorState extends State<RichComposerEditor> {
     _intendedPanel = _RichPanelType.none;
     _panelController.updatePanelType(ChatBottomPanelType.keyboard);
     SystemChannels.textInput.invokeMethod('TextInput.show');
-    setState(() => _showEmojiPanel = false);
-    widget.onEmojiPanelChanged?.call(false);
+    if (_showEmojiPanel) {
+      setState(() => _showEmojiPanel = false);
+      widget.onEmojiPanelChanged?.call(false);
+    }
   }
 
   void _onEditorAreaPointerCancel(PointerCancelEvent event) {
@@ -2336,32 +2446,61 @@ class RichComposerEditorState extends State<RichComposerEditor> {
   /// MarkdownEditor.closeEmojiPanel 同构):收面板不弹键盘。
   /// 宿主页 PopScope 只认 onEmojiPanelChanged 回落 canPop,这里
   /// 直接同步状态,不等容器 onPanelTypeChange 转一圈。
-  void closeEmojiPanel() {
-    _toolsAnchor.dismiss();
+  void closeEmojiPanel({bool dismissTools = true}) {
+    if (dismissTools) _toolsAnchor.dismiss();
     if (_isDesktop) {
       _emojiPopover?.hide();
       return;
     }
-    if (_intendedPanel == _RichPanelType.none &&
-        _currentPanel != _RichPanelType.emoji) {
+    final wasReturningToKeyboard = _returningToKeyboard;
+    final hadReturnHold =
+        wasReturningToKeyboard ||
+        _lockedEmojiPanelHeight != null ||
+        _keyboardReturnTimer != null;
+    final hadEmoji =
+        _intendedPanel != _RichPanelType.none ||
+        _currentPanel == _RichPanelType.emoji ||
+        _showEmojiPanel;
+    if (!hadReturnHold && !hadEmoji) {
       return;
     }
+    _cancelKeyboardReturnTimeout();
     _intendedPanel = _RichPanelType.none;
-    _panelController.updatePanelType(
-      ChatBottomPanelType.none,
-      forceHandleFocus: ChatBottomHandleFocus.none,
-    );
-    if (_showEmojiPanel) {
-      setState(() => _showEmojiPanel = false);
+    if (wasReturningToKeyboard) {
+      unawaited(SystemChannels.textInput.invokeMethod<void>('TextInput.hide'));
+    }
+    if (hadEmoji) {
+      _panelController.updatePanelType(
+        ChatBottomPanelType.none,
+        forceHandleFocus: ChatBottomHandleFocus.none,
+      );
+    }
+    final wasShowingEmoji = _showEmojiPanel;
+    if (_returningToKeyboard ||
+        _lockedEmojiPanelHeight != null ||
+        _showEmojiPanel) {
+      setState(() {
+        _returningToKeyboard = false;
+        _lockedEmojiPanelHeight = null;
+        _showEmojiPanel = false;
+      });
+    }
+    if (wasShowingEmoji) {
       widget.onEmojiPanelChanged?.call(false);
     }
   }
 
-  double get _panelHeight => resolveComposerPanelHeight(
-    keyboardHeight: _panelController.keyboardHeight,
-    fallbackHeight: widget.emojiPanelHeight,
-    safeBottom: MediaQuery.viewPaddingOf(context).bottom,
-  );
+  double _resolveCurrentPanelHeight() {
+    return _keyboardHeightTracker.resolvePanelHeight(
+      liveInset: MediaQuery.viewInsetsOf(context).bottom,
+      pluginKeyboardHeight: _panelController.keyboardHeight,
+      fallbackHeight: widget.emojiPanelHeight,
+      safeBottom: MediaQuery.viewPaddingOf(context).bottom,
+    );
+  }
+
+  double get _panelHeight =>
+      _lockedEmojiPanelHeight ?? _resolveCurrentPanelHeight();
 
   /// 构建(或复用)EmojiStickerPanel 缓存实例,docked 与桌面悬浮弹层共用
   Widget _ensureEmojiPanelChild() {
@@ -4460,8 +4599,9 @@ class RichComposerEditorState extends State<RichComposerEditor> {
 
     return ComposerEditorLayout(
       onResumeKeyboard: resumeEditing,
+      onInteractiveKeyboardChanged: _onInteractiveKeyboardChanged,
       customPanelVisible: _showEmojiPanel,
-      heldKeyboardHeight: _heldSwitchKeyboardHeight,
+      heldKeyboardHeight: _effectiveHeldKeyboardHeight,
       extraToolbarHeight: !_isDesktop && widget.toolbarBanner != null
           ? ComposerWorkbench.bannerOccupiedHeight
           : 0,
@@ -4857,16 +4997,29 @@ class RichComposerEditorState extends State<RichComposerEditor> {
           final wasCustom = _currentPanel == _RichPanelType.emoji;
           final isCustom = next == _RichPanelType.emoji;
           setState(() {
-            // 表情切回键盘时保留格式行，直到真实键盘高度接上。
+            // 表情切回键盘时同步锁住面板与外层工具岛高度，直到真实键盘接上或超时。
             if (next != _RichPanelType.keyboard) {
+              _cancelKeyboardReturnTimeout();
               _returningToKeyboard = false;
+              if (next == _RichPanelType.none) {
+                _lockedEmojiPanelHeight = null;
+              }
             } else if (wasCustom) {
+              final effectiveKeyboardHeight =
+                  _keyboardHeightTracker.observedHeight ??
+                  _panelController.keyboardHeight;
+              final expectsDockedKeyboard =
+                  effectiveKeyboardHeight == 0 ||
+                  isComposerDockedKeyboardHeight(effectiveKeyboardHeight);
               _returningToKeyboard =
-                  MediaQuery.viewInsetsOf(context).bottom == 0 &&
-                  (_panelController.keyboardHeight == 0 ||
-                      isComposerDockedKeyboardHeight(
-                        _panelController.keyboardHeight,
-                      ));
+                  MediaQuery.viewInsetsOf(context).bottom < _panelHeight - 1 &&
+                  expectsDockedKeyboard;
+              if (_returningToKeyboard) {
+                _scheduleKeyboardReturnTimeout();
+              } else {
+                _cancelKeyboardReturnTimeout();
+                _lockedEmojiPanelHeight = null;
+              }
             }
             _currentPanel = next;
             _showEmojiPanel = next == _RichPanelType.emoji;
@@ -4884,10 +5037,23 @@ class RichComposerEditorState extends State<RichComposerEditor> {
           }
           switch (panelType) {
             case ChatBottomPanelType.keyboard:
+              if (_returningToKeyboard &&
+                  _panelController.isKeyboardHeightChangedByItself) {
+                final reported = _panelController.keyboardHeight;
+                if (isComposerDockedKeyboardHeight(reported)) {
+                  _keyboardHeightTracker.commitSettled(
+                    reported,
+                    orientation: MediaQuery.orientationOf(context),
+                  );
+                  _lockedEmojiPanelHeight = resolveComposerPanelHeight(
+                    keyboardHeight: reported,
+                    fallbackHeight: widget.emojiPanelHeight,
+                    safeBottom: MediaQuery.viewPaddingOf(context).bottom,
+                  );
+                }
+              }
               return ComposerKeyboardSpace(
-                heldHeight: _returningToKeyboard
-                    ? _panelHeight
-                    : _heldSwitchKeyboardHeight,
+                heldHeight: _effectiveHeldKeyboardHeight,
                 // 仅表情切回键盘走 onHandoffComplete；双模切换锁由定时自动释放，
                 // 防止首帧 actualHeight == heldHeight 误判交接完成而提前解锁。
                 onHandoffComplete: _returningToKeyboard

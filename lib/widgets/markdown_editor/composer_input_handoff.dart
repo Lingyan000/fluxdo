@@ -54,9 +54,13 @@ class ComposerInputHandoff extends ChangeNotifier {
       return math.max(_safeBottom, inputHeight * (1 - _progress));
     }
     if (keyboard.active) return keyboard.visibleHeight;
-    // 表情也让出同一块空间，但不需要驱动系统 IME。
+    // 表情也让出同一块空间，但不需要驱动系统 IME；
+    // 若展开后真实软键盘意外弹起，必须以实际 _inset 为下界，避免与底部键盘空间双倍算账。
     if (active && !_fromKeyboard && !_returnRequested && _restoreInput) {
-      return math.max(_safeBottom, inputHeight * (1 - _progress));
+      return math.max(
+        math.max(_safeBottom, _inset),
+        inputHeight * (1 - _progress),
+      );
     }
     return math.max(_safeBottom, _inset);
   }
@@ -78,8 +82,15 @@ class ComposerInputHandoff extends ChangeNotifier {
   }) {
     _inset = inset;
     _safeBottom = safeBottom;
+    final enteredCustomPanel = !_customPanel && customPanel;
     _customPanel = customPanel;
     _disableAnimations = disableAnimations;
+    // 表情面板已无缝接管底部空间，停止可能因同帧切换顺序启动的 _release 缩回动画。
+    if (active && enteredCustomPanel) {
+      _returnTimeout?.cancel();
+      _release.stop();
+      _release.value = 1;
+    }
   }
 
   void begin(ui.FlutterView view, double panelHeight) {
@@ -143,7 +154,7 @@ class ComposerInputHandoff extends ChangeNotifier {
       } else {
         _animateRelease(1);
       }
-      if (_fromKeyboard && !_controlling) {
+      if ((_fromKeyboard || _inset > _safeBottom) && !_controlling) {
         unawaited(
           SystemChannels.textInput.invokeMethod<void>('TextInput.hide'),
         );

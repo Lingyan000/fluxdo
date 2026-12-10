@@ -134,7 +134,12 @@ class ComposerKeyboardDismissController extends ChangeNotifier
       }
       if (_disposed || _session != session) return false;
       _interactive = true;
-      _height.value = _initialHeight - _distance;
+      final nextHeight = _initialHeight - _distance;
+      if (_height.value != nextHeight) {
+        _height.value = nextHeight;
+      } else {
+        notifyListeners();
+      }
       await _moveNative(session);
       return true;
     } on MissingPluginException {

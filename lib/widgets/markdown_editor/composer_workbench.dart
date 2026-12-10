@@ -1,3 +1,4 @@
+import 'dart:async';
 import 'dart:math' as math;
 import 'dart:ui' as ui;
 
@@ -103,6 +104,9 @@ class _ComposerWorkbenchState extends State<ComposerWorkbench>
   bool _dragging = false;
   ComposerKeyboardDismissController? _keyboardGesture;
   bool _dragWasExpanded = false;
+  bool _expandedByDrag = false;
+  bool _keyboardAppearedDuringDrag = false;
+  final _bannerKey = GlobalKey();
   double _expansionHeight = 400;
   double _gestureExtent = 400;
   double? _lastDragY;
@@ -122,9 +126,60 @@ class _ComposerWorkbenchState extends State<ComposerWorkbench>
   @override
   void didChangeDependencies() {
     super.didChangeDependencies();
-    _input = context
-        .dependOnInheritedWidgetOfExactType<_WorkbenchViewport>()
-        ?.input;
+    final viewport = context
+        .dependOnInheritedWidgetOfExactType<_WorkbenchViewport>();
+    _input = viewport?.input;
+    final currentKeyboardInset = viewport?.keyboardInset ?? 0.0;
+    final safeBottom = MediaQuery.viewPaddingOf(context).bottom;
+    final previousInset = _lastObservedKeyboardInset;
+    _lastObservedKeyboardInset = currentKeyboardInset;
+    final anchor = widget.toolsAnchor;
+    // 工具抽屉处于呈现态（非搜索、非保键盘面板）期间收到软键盘从关闭跃迁到打开：
+    // - 拖拽进行中：记录本次跃迁，松手/取消确立展开后压制迟到键盘，防止丢失跃迁叠高；
+    // - 展开交接动画尚未完成时：视为先前请求的迟到键盘，压制键盘而非撤销刚点的展开；
+    // - 稳定展开态下：自动收起工具抽屉，避免二者叠高挤爆界面。
+    final keyboardRose =
+        previousInset != null &&
+        previousInset <= safeBottom &&
+        currentKeyboardInset > safeBottom;
+    if (currentKeyboardInset <= safeBottom) {
+      _keyboardAppearedDuringDrag = false;
+    } else if (!PlatformUtils.isDesktop &&
+        keyboardRose &&
+        _presenting &&
+        anchor != null &&
+        !anchor.searching &&
+        !anchor.preservesKeyboard) {
+      if (_dragging) {
+        _keyboardAppearedDuringDrag = true;
+      } else if (anchor.expanded) {
+        if (!_animation.isCompleted) {
+          if (!(_input?.keyboard.active ?? false)) {
+            unawaited(
+              SystemChannels.textInput.invokeMethod<void>('TextInput.hide'),
+            );
+          }
+        } else {
+          WidgetsBinding.instance.addPostFrameCallback((_) {
+            if (!mounted ||
+                !_presenting ||
+                _dragging ||
+                !_animation.isCompleted) {
+              return;
+            }
+            final currentAnchor = widget.toolsAnchor;
+            if (currentAnchor != null &&
+                currentAnchor.expanded &&
+                !currentAnchor.searching &&
+                !currentAnchor.preservesKeyboard &&
+                MediaQuery.viewInsetsOf(context).bottom >
+                    MediaQuery.viewPaddingOf(context).bottom) {
+              currentAnchor.collapse();
+            }
+          });
+        }
+      }
+    }
   }
 
   void _moveInput() {
@@ -133,13 +188,16 @@ class _ComposerWorkbenchState extends State<ComposerWorkbench>
     }
   }
 
-  bool _onHardwareKey(KeyEvent event) {
+  KeyEvent? _lastHandledEscapeEvent;
+
+  bool _handleEscape(KeyEvent event) {
     if (!_presenting ||
         event is! KeyDownEvent ||
         event.logicalKey != LogicalKeyboardKey.escape ||
-        ModalRoute.of(context)?.isCurrent != true) {
+        identical(_lastHandledEscapeEvent, event)) {
       return false;
     }
+    _lastHandledEscapeEvent = event;
     if (widget.toolsAnchor?.searching == true) {
       widget.toolsAnchor?.setSearching(false);
       return true;
@@ -148,8 +206,24 @@ class _ComposerWorkbenchState extends State<ComposerWorkbench>
     return true;
   }
 
+  KeyEventResult _onFocusKeyEvent(FocusNode node, KeyEvent event) {
+    if (ModalRoute.of(context)?.isCurrent != true) {
+      return KeyEventResult.ignored;
+    }
+    return _handleEscape(event)
+        ? KeyEventResult.handled
+        : KeyEventResult.ignored;
+  }
+
+  bool _onHardwareKey(KeyEvent event) {
+    if (ModalRoute.of(context)?.isCurrent != true) return false;
+    return _handleEscape(event);
+  }
+
   bool _lastExpanded = false;
   bool _lastRestoreInput = true;
+  bool _lastSearching = false;
+  double? _lastObservedKeyboardInset;
 
   @override
   void didUpdateWidget(covariant ComposerWorkbench oldWidget) {
@@ -166,6 +240,8 @@ class _ComposerWorkbenchState extends State<ComposerWorkbench>
       _presenting = true;
       _lastExpanded = true;
       _lastRestoreInput = anchor.restoreInput;
+      _lastSearching = anchor.searching;
+      _expandedByDrag = _dragging;
       if (!PlatformUtils.isDesktop && !anchor.preservesKeyboard) {
         final viewport = context
             .dependOnInheritedWidgetOfExactType<_WorkbenchViewport>();
@@ -205,8 +281,21 @@ class _ComposerWorkbenchState extends State<ComposerWorkbench>
       final expansionChanged =
           anchor.expanded != _lastExpanded ||
           (!anchor.expanded && anchor.restoreInput != _lastRestoreInput);
+      final exitedSearch = _lastSearching && !anchor.searching;
       _lastExpanded = anchor.expanded;
       _lastRestoreInput = anchor.restoreInput;
+      _lastSearching = anchor.searching;
+      if (expansionChanged && !anchor.expanded) {
+        _expandedByDrag = false;
+      }
+      if (exitedSearch &&
+          anchor.expanded &&
+          !PlatformUtils.isDesktop &&
+          !anchor.hasActiveSearchInput) {
+        unawaited(
+          SystemChannels.textInput.invokeMethod<void>('TextInput.hide'),
+        );
+      }
       if (!_dragging && expansionChanged) _settle(anchor.expanded);
       if (mounted) setState(() {});
     } else if (mounted) {
@@ -227,6 +316,9 @@ class _ComposerWorkbenchState extends State<ComposerWorkbench>
     _presenting = false;
     _lastExpanded = false;
     _lastRestoreInput = true;
+    _lastSearching = false;
+    _expandedByDrag = false;
+    _keyboardAppearedDuringDrag = false;
     _expandedTools = null;
     final history = _history;
     _history = null;
@@ -239,6 +331,7 @@ class _ComposerWorkbenchState extends State<ComposerWorkbench>
   @override
   void dispose() {
     HardwareKeyboard.instance.removeHandler(_onHardwareKey);
+    _lastHandledEscapeEvent = null;
     widget.toolsAnchor?.removeListener(_changed);
     widget.toolsAnchor?.finish();
     _history?.remove();
@@ -309,6 +402,7 @@ class _ComposerWorkbenchState extends State<ComposerWorkbench>
   void _startDrag(DragStartDetails details) {
     _dragWasExpanded = widget.toolsAnchor?.expanded ?? false;
     _dragging = true;
+    _keyboardAppearedDuringDrag = false;
     _lastDragY = details.globalPosition.dy;
     _gestureExtent = _input?.active == true
         ? math.max(48, _mobileLift)
@@ -345,6 +439,7 @@ class _ComposerWorkbenchState extends State<ComposerWorkbench>
       if (_input?.active == true) _gestureExtent = math.max(48, _mobileLift);
     }
     if (!_presenting || _gestureExtent <= 0) return;
+    _expandedByDrag = true;
     // value 就是几何进度，拖动不经过补间曲线，也不依赖移动控件的局部坐标。
     _animation.value = (_animation.value - delta / _gestureExtent).clamp(
       0.0,
@@ -360,6 +455,24 @@ class _ComposerWorkbenchState extends State<ComposerWorkbench>
     return delta - (previous - _animation.value) * _gestureExtent;
   }
 
+  void _consumeKeyboardAppearedDuringDrag(bool open) {
+    final hadRise = _keyboardAppearedDuringDrag;
+    _keyboardAppearedDuringDrag = false;
+    if (!hadRise || PlatformUtils.isDesktop || !_presenting || !open) return;
+    final anchor = widget.toolsAnchor;
+    if (anchor == null ||
+        !anchor.expanded ||
+        anchor.searching ||
+        anchor.preservesKeyboard) {
+      return;
+    }
+    if (MediaQuery.viewInsetsOf(context).bottom >
+            MediaQuery.viewPaddingOf(context).bottom &&
+        !(_input?.keyboard.active ?? false)) {
+      unawaited(SystemChannels.textInput.invokeMethod<void>('TextInput.hide'));
+    }
+  }
+
   void _cancelDrag() {
     // 轻点按钮赢得手势竞争时也会收到 cancel，此时并没有开始拖动。
     if (!_dragging) return;
@@ -367,9 +480,13 @@ class _ComposerWorkbenchState extends State<ComposerWorkbench>
     final keyboard = _keyboardGesture;
     _keyboardGesture = null;
     if (keyboard != null) {
+      _keyboardAppearedDuringDrag = false;
       keyboard.end(0, cancel: true);
     } else if (_presenting) {
       _setExpansion(_dragWasExpanded);
+      _consumeKeyboardAppearedDuringDrag(_dragWasExpanded);
+    } else {
+      _keyboardAppearedDuringDrag = false;
     }
   }
 
@@ -379,15 +496,20 @@ class _ComposerWorkbenchState extends State<ComposerWorkbench>
     final keyboard = _keyboardGesture;
     _keyboardGesture = null;
     if (keyboard != null) {
+      _keyboardAppearedDuringDrag = false;
       keyboard.end(velocity);
       return;
     }
-    if (!_presenting) return;
+    if (!_presenting) {
+      _keyboardAppearedDuringDrag = false;
+      return;
+    }
     final progress = _animation.value;
     final open =
         velocity < -240 ||
         (velocity <= 240 && progress > (_dragWasExpanded ? .84 : .16));
     _setExpansion(open);
+    _consumeKeyboardAppearedDuringDrag(open);
     if (open && PlatformUtils.isDesktop) _focus.requestFocus();
   }
 
@@ -556,31 +678,30 @@ class _ComposerWorkbenchState extends State<ComposerWorkbench>
         onTapOutside: _presenting ? (_) => widget.toolsAnchor?.dismiss() : null,
         child: Listener(
           onPointerCancel: (_) => _cancelDrag(),
-          child: CallbackShortcuts(
-            bindings: {
-              if (_presenting)
-                const SingleActivator(LogicalKeyboardKey.escape): () {
-                  if (widget.toolsAnchor?.searching == true) {
-                    widget.toolsAnchor?.setSearching(false);
-                  } else {
-                    widget.toolsAnchor?.collapse();
-                  }
-                },
-            },
-            child: Focus(
-              focusNode: _focus,
-              child: ConstrainedBox(
+          child: Focus(
+            focusNode: _focus,
+            onKeyEvent: _onFocusKeyEvent,
+            child: ConstrainedBox(
                 constraints: BoxConstraints(
                   maxWidth: desktop ? 640 : (docked ? double.infinity : 720),
                 ),
                 child: AnimatedBuilder(
                   animation: Listenable.merge([_animation, _input]),
                   builder: (context, _) {
+                    // 非拖拽点按展开时，Android 尚未授予 IME 控制权前键盘一动未动，
+                    // 此时不先用 _mobileLift 单独撑高空白外壳，避免出现空黑灰条闪烁；
+                    // 由上拖启动的展开则在松手后延续手指拖出的高度，避免回弹一帧。
+                    final waitingControl =
+                        !_dragging &&
+                        !_expandedByDrag &&
+                        (_input?.keyboard.awaitingAndroidControl ?? false);
                     final revealed = takeover
                         ? math.min(
                             math.max(0.0, available - baseHeight - 40),
                             _input!.replacementHeight +
-                                _mobileLift * _animation.value,
+                                (waitingControl
+                                    ? 0.0
+                                    : _mobileLift * _animation.value),
                           )
                         : expansionHeight * _animation.value;
                     if (widget.toolsAnchor?.preservesKeyboard == true) {
@@ -737,49 +858,49 @@ class _ComposerWorkbenchState extends State<ComposerWorkbench>
                       ),
                     );
                     if (desktop) return island;
+                    final bannerSlot = bannerChild == null
+                        ? const SizedBox.shrink()
+                        : KeyedSubtree(
+                            key: _bannerKey,
+                            child: ClipRect(
+                              child: Align(
+                                alignment: Alignment.bottomCenter,
+                                heightFactor: (1 - progress).clamp(0.0, 1.0),
+                                child: IgnorePointer(
+                                  ignoring: progress > 0.2,
+                                  child: Opacity(
+                                    opacity: (1 - progress * 1.4).clamp(
+                                      0.0,
+                                      1.0,
+                                    ),
+                                    child: Padding(
+                                      padding: const EdgeInsets.fromLTRB(
+                                        kComposerIslandInset,
+                                        0,
+                                        kComposerIslandInset,
+                                        ComposerWorkbench.bannerGap,
+                                      ),
+                                      child: bannerChild,
+                                    ),
+                                  ),
+                                ),
+                              ),
+                            ),
+                          );
                     return Column(
                       mainAxisSize: MainAxisSize.min,
                       crossAxisAlignment: CrossAxisAlignment.stretch,
                       children: [
-                        AnimatedSize(
-                          duration: reduceMotion
-                              ? Duration.zero
-                              : const Duration(milliseconds: 220),
-                          reverseDuration: reduceMotion
-                              ? Duration.zero
-                              : const Duration(milliseconds: 160),
-                          curve: Curves.easeOutCubic,
-                          alignment: Alignment.bottomCenter,
-                          child: bannerChild == null
-                              ? const SizedBox.shrink()
-                              : ClipRect(
-                                  child: Align(
-                                    alignment: Alignment.bottomCenter,
-                                    heightFactor: (1 - progress).clamp(
-                                      0.0,
-                                      1.0,
-                                    ),
-                                    child: IgnorePointer(
-                                      ignoring: progress > 0.2,
-                                      child: Opacity(
-                                        opacity: (1 - progress * 1.4).clamp(
-                                          0.0,
-                                          1.0,
-                                        ),
-                                        child: Padding(
-                                          padding: const EdgeInsets.fromLTRB(
-                                            kComposerIslandInset,
-                                            0,
-                                            kComposerIslandInset,
-                                            ComposerWorkbench.bannerGap,
-                                          ),
-                                          child: bannerChild,
-                                        ),
-                                      ),
-                                    ),
-                                  ),
-                                ),
-                        ),
+                        if (reduceMotion)
+                          bannerSlot
+                        else
+                          AnimatedSize(
+                            duration: const Duration(milliseconds: 220),
+                            reverseDuration: const Duration(milliseconds: 160),
+                            curve: Curves.easeOutCubic,
+                            alignment: Alignment.bottomCenter,
+                            child: bannerSlot,
+                          ),
                         island,
                       ],
                     );
@@ -789,8 +910,7 @@ class _ComposerWorkbenchState extends State<ComposerWorkbench>
             ),
           ),
         ),
-      ),
-    );
+      );
   }
 }
 
@@ -825,6 +945,7 @@ class _WorkbenchViewport extends InheritedWidget {
   const _WorkbenchViewport({
     required this.height,
     required this.panelHeight,
+    this.keyboardInset = 0,
     this.docked = false,
     this.sheetSafeBottom = 0,
     this.input,
@@ -832,6 +953,7 @@ class _WorkbenchViewport extends InheritedWidget {
   });
   final double height;
   final double panelHeight;
+  final double keyboardInset;
   final bool docked;
   final double sheetSafeBottom;
   final ComposerInputHandoff? input;
@@ -839,6 +961,7 @@ class _WorkbenchViewport extends InheritedWidget {
   bool updateShouldNotify(_WorkbenchViewport oldWidget) =>
       height != oldWidget.height ||
       panelHeight != oldWidget.panelHeight ||
+      keyboardInset != oldWidget.keyboardInset ||
       docked != oldWidget.docked ||
       sheetSafeBottom != oldWidget.sheetSafeBottom ||
       input != oldWidget.input;
@@ -852,6 +975,7 @@ class ComposerEditorLayout extends StatefulWidget {
     required this.toolbar,
     required this.panel,
     this.onResumeKeyboard,
+    this.onInteractiveKeyboardChanged,
     this.customPanelVisible = false,
     this.extraToolbarHeight = 0,
     this.heldKeyboardHeight,
@@ -865,6 +989,7 @@ class ComposerEditorLayout extends StatefulWidget {
   final Widget toolbar;
   final Widget panel;
   final VoidCallback? onResumeKeyboard;
+  final ValueChanged<bool>? onInteractiveKeyboardChanged;
   final bool customPanelVisible;
 
   /// 工具岛顶部一体化横幅额外占用的高度，用于联动抬升正文底部留白与覆盖层。
@@ -940,11 +1065,15 @@ class _ComposerEditorLayoutState extends State<ComposerEditorLayout>
     if (!mounted) return;
     if (_keyboardActive != _keyboard.active) {
       setState(() => _keyboardActive = _keyboard.active);
+      widget.onInteractiveKeyboardChanged?.call(_keyboardActive);
     }
   }
 
   @override
   void dispose() {
+    if (_keyboardActive) {
+      widget.onInteractiveKeyboardChanged?.call(false);
+    }
     _toolsInput.removeListener(_onToolsInput);
     _toolsInput.dispose();
     _keyboard.removeListener(_onKeyboardActivity);
@@ -1027,7 +1156,7 @@ class _ComposerEditorLayoutState extends State<ComposerEditorLayout>
                     ? _keyboard.visibleHeight
                     : (_toolsInput.visibleHeight > _safeBottom
                           ? _toolsInput.visibleHeight
-                          : effectiveKeyboardInset);
+                          : _keyboardInset);
                 spaceHeight = liveHeight;
                 sheetSafeBottom = math.max(0.0, _safeBottom - liveHeight);
               } else {
@@ -1118,6 +1247,7 @@ class _ComposerEditorLayoutState extends State<ComposerEditorLayout>
                                         child: _WorkbenchViewport(
                                           docked: docked,
                                           sheetSafeBottom: sheetSafeBottom,
+                                          keyboardInset: _keyboardInset,
                                           input: PlatformUtils.isDesktop
                                               ? null
                                               : _toolsInput,

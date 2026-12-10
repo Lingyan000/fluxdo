@@ -30,6 +30,8 @@ class ComposerToolsAnchor extends ChangeNotifier {
   bool customizing = false;
   bool searching = false;
   String searchQuery = '';
+  FocusNode? _searchFocusNode;
+  bool get hasActiveSearchInput => _searchFocusNode?.hasFocus == true;
   int _pinnedRevision = 0;
   int get pinnedRevision => _pinnedRevision;
   ComposerToolAction? _picked;
@@ -120,6 +122,16 @@ class ComposerToolsAnchor extends ChangeNotifier {
     if (searchQuery == query) return;
     searchQuery = query;
     notifyListeners();
+  }
+
+  void _attachSearchFocus(FocusNode node) {
+    _searchFocusNode = node;
+  }
+
+  void _detachSearchFocus(FocusNode node) {
+    if (identical(_searchFocusNode, node)) {
+      _searchFocusNode = null;
+    }
   }
 
   /// 同步最新固定工具顺序并通知面板刷新；[regroup] 为 true 时立即重排分组。
@@ -372,6 +384,7 @@ class _InlineToolsSearchFieldState extends State<_InlineToolsSearchField> {
   @override
   void initState() {
     super.initState();
+    widget.anchor._attachSearchFocus(_focusNode);
     // 编辑器正文本身仍持有焦点，autofocus 不会跨节点抢焦点，需在挂载后显式聚焦并唤起键盘。
     WidgetsBinding.instance.addPostFrameCallback((_) {
       if (!mounted) return;
@@ -381,7 +394,17 @@ class _InlineToolsSearchFieldState extends State<_InlineToolsSearchField> {
   }
 
   @override
+  void didUpdateWidget(covariant _InlineToolsSearchField oldWidget) {
+    super.didUpdateWidget(oldWidget);
+    if (oldWidget.anchor != widget.anchor) {
+      oldWidget.anchor._detachSearchFocus(_focusNode);
+      widget.anchor._attachSearchFocus(_focusNode);
+    }
+  }
+
+  @override
   void dispose() {
+    widget.anchor._detachSearchFocus(_focusNode);
     _focusNode.dispose();
     _controller.dispose();
     super.dispose();
@@ -439,8 +462,8 @@ class _InlineToolsSearchFieldState extends State<_InlineToolsSearchField> {
               ),
               onPressed: () {
                 _controller.clear();
-                _focusNode.unfocus();
                 widget.anchor.setSearching(false);
+                _focusNode.unfocus();
               },
               icon: Icon(
                 Symbols.close_rounded,
