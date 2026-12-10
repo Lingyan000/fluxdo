@@ -86,6 +86,13 @@ String getAdapterDisplayName(AdapterType type) {
 HttpClientAdapter createExternalHttpAdapter() =>
     _WebViewAware(_DynamicAdapter());
 
+/// 仅供测试：构造穿过真实 [_WebViewAware] 分流层的适配器，仅替换底层传输。
+@visibleForTesting
+HttpClientAdapter createWebViewAwareAdapterForTesting({
+  required HttpClientAdapter inner,
+  required HttpClientAdapter Function() createWebViewAdapter,
+}) => _WebViewAware(inner, createWebViewAdapter: createWebViewAdapter);
+
 /// 配置平台适配器
 void configurePlatformAdapter(Dio dio, {bool preferWebViewFallback = false}) {
   if (Platform.isWindows && preferWebViewFallback) {
@@ -163,17 +170,22 @@ HttpClientAdapter _createEmergencyAdapter() {
 
 /// WebView 包装：兼容模式下主域名的 API 请求改由浏览器内核代发。
 class _WebViewAware implements HttpClientAdapter {
-  _WebViewAware(this._inner) {
+  _WebViewAware(
+    this._inner, {
+    HttpClientAdapter Function()? createWebViewAdapter,
+  }) : _createWebViewAdapter =
+           createWebViewAdapter ?? (() => WebViewHttpAdapter()) {
     WebViewAdapterSettingsService.instance.effectiveNotifier.addListener(
       _handleWebViewSettingChanged,
     );
   }
 
   final HttpClientAdapter _inner;
-  WebViewHttpAdapter? _webViewAdapter;
+  final HttpClientAdapter Function() _createWebViewAdapter;
+  HttpClientAdapter? _webViewAdapter;
 
-  WebViewHttpAdapter _getWebViewAdapter() =>
-      _webViewAdapter ??= WebViewHttpAdapter();
+  HttpClientAdapter _getWebViewAdapter() =>
+      _webViewAdapter ??= _createWebViewAdapter();
 
   @override
   Future<ResponseBody> fetch(
@@ -184,6 +196,28 @@ class _WebViewAware implements HttpClientAdapter {
     if (_shouldUseWebView(options)) {
       _currentAdapterType = AdapterType.webview;
       setRequestAdapterLogName(options, AdapterType.webview.name);
+      // 仅当调用方（如 CF 首次重试）声明负责后续确认/释放时，在实际派发到
+      // WebView 的瞬间绑定（或换代重绑）尚未确认的临时兼容波次代次，
+      // 避免普通后台请求泄漏计数，也避免排队期间换代导致成功请求仍绑旧代。
+      if (options.extra[WebViewAdapterSettingsService
+              .bindSessionFallbackOnDispatchExtraKey] ==
+          true) {
+        final existingGeneration =
+            options.extra[WebViewAdapterSettingsService
+                    .sessionFallbackGenerationExtraKey]
+                as int?;
+        final boundGeneration = WebViewAdapterSettingsService.instance
+            .ensureBoundToCurrentPendingSessionFallback(existingGeneration);
+        if (boundGeneration != null) {
+          options.extra[WebViewAdapterSettingsService
+                  .sessionFallbackGenerationExtraKey] =
+              boundGeneration;
+        } else {
+          options.extra.remove(
+            WebViewAdapterSettingsService.sessionFallbackGenerationExtraKey,
+          );
+        }
+      }
       CsrfSessionTrace.captureDispatch(options, browserManaged: true);
       return _getWebViewAdapter().fetch(options, requestStream, cancelFuture);
     }

@@ -1,3 +1,4 @@
+import 'dart:async';
 import 'dart:io' as io;
 
 import 'package:cookie_jar/cookie_jar.dart';
@@ -8,6 +9,7 @@ import 'package:path_provider/path_provider.dart';
 import 'package:path/path.dart' as path;
 
 import '../../../constants.dart';
+import '../../auth_session.dart';
 import '../../windows_webview_environment_service.dart';
 import 'cookie_logger.dart';
 import 'session_cookie_sentinel.dart';
@@ -986,27 +988,49 @@ class CookieJarService {
   }
 
   /// Windows：通过页面级 controller 的 CDP 将关键 cookie 直接写入 CookieJar。
+  ///
+  /// 若传入 [verifiedAuthNames]，仅在对应认证 Cookie 实际落库完成后才记入其名称，
+  /// 供调用方区分“仅同步了非认证 Cookie”与“已核实并同步认证 Cookie”。
   Future<int> syncCriticalCookiesFromController(
     InAppWebViewController controller, {
     String? currentUrl,
     Set<String>? cookieNames,
     Set<String>? excludeCookieNames,
     Map<String, String>? acceptValues,
+    int? requestGeneration,
+    bool Function()? isCancelled,
+    Future<void>? cancelFuture,
+    Duration readTimeout = const Duration(seconds: 5),
     bool trusted = false,
+    bool trustAuthCookies = false,
     bool throwOnError = false,
+    Set<String>? verifiedAuthNames,
     required Future<bool> Function(String name, String value) shouldSyncCookie,
   }) async {
     if (!io.Platform.isWindows) return 0;
     if (!_initialized) await initialize();
 
+    bool isStaleOrCancelled() =>
+        (requestGeneration != null &&
+            !AuthSession().isValid(requestGeneration)) ||
+        (isCancelled?.call() ?? false);
+
     try {
+      if (isStaleOrCancelled()) return 0;
       final uri =
           Uri.tryParse(currentUrl ?? AppConstants.baseUrl) ??
           Uri.parse(AppConstants.baseUrl);
-      final rawCookies = await _readWindowsCookiesFromController(
+      final readFuture = _readWindowsCookiesFromController(
         controller,
         currentUrl: currentUrl,
       );
+      unawaited(readFuture.then<void>((_) {}, onError: (Object _) {}));
+      final rawCookies = await _awaitCdpReadWithCancelAndTimeout(
+        readFuture,
+        cancelFuture: cancelFuture,
+        timeout: readTimeout,
+      );
+      if (rawCookies == null || isStaleOrCancelled()) return 0;
       final filtered = <Map<String, dynamic>>[];
       for (final raw in rawCookies) {
         final name = raw['name']?.toString();
@@ -1030,6 +1054,7 @@ class CookieJarService {
       }
 
       if (filtered.isEmpty) return 0;
+      if (isStaleOrCancelled()) return 0;
 
       final jar = _cookieJar;
       if (jar is EnhancedPersistCookieJar) {
@@ -1043,13 +1068,47 @@ class CookieJarService {
               .whereType<CanonicalCookie>()
               .toList();
           if (verified.isNotEmpty) {
+            if (isStaleOrCancelled()) return 0;
             // 新旧值可能属于不同 CHIPS 分区，不能仅按 storageKey 更新，
             // 否则请求选优仍可能挑中 expires 更晚的旧副本。
             await jar.replaceByNameForSite(uri, 'cf_clearance', verified);
             remaining.removeWhere((raw) => raw['name'] == 'cf_clearance');
           }
         }
-        await jar.saveFromCdpCookies(uri, remaining, trusted: trusted);
+        if (isStaleOrCancelled()) return 0;
+        if (trustAuthCookies && !trusted) {
+          final authCdp = <Map<String, dynamic>>[];
+          final otherCdp = <Map<String, dynamic>>[];
+          for (final raw in remaining) {
+            final name = raw['name']?.toString();
+            if (name != null && authCookieNames.contains(name)) {
+              authCdp.add(raw);
+            } else {
+              otherCdp.add(raw);
+            }
+          }
+          var saved = 0;
+          if (otherCdp.isNotEmpty) {
+            await jar.saveFromCdpCookies(uri, otherCdp, trusted: false);
+            saved += otherCdp.length;
+          }
+          if (authCdp.isNotEmpty) {
+            if (isStaleOrCancelled()) return saved;
+            await jar.saveFromCdpCookies(uri, authCdp, trusted: true);
+            saved += authCdp.length;
+            verifiedAuthNames?.addAll(
+              authCdp.map((raw) => raw['name']?.toString()).whereType<String>(),
+            );
+          }
+        } else if (remaining.isNotEmpty) {
+          await jar.saveFromCdpCookies(uri, remaining, trusted: trusted);
+          verifiedAuthNames?.addAll(
+            remaining
+                .map((raw) => raw['name']?.toString())
+                .whereType<String>()
+                .where(authCookieNames.contains),
+          );
+        }
         final authNames = filtered
             .map((raw) => raw['name']?.toString())
             .whereType<String>()
@@ -1099,7 +1158,13 @@ class CookieJarService {
       }
 
       if (toSave.isEmpty) return 0;
+      if (isStaleOrCancelled()) return 0;
       await _cookieJar!.saveFromResponse(uri, toSave);
+      verifiedAuthNames?.addAll(
+        toSave
+            .map((cookie) => cookie.name)
+            .where(authCookieNames.contains),
+      );
       final authNames = toSave
           .map((cookie) => cookie.name)
           .where(hostOnlyCookieNames.contains)
@@ -1116,6 +1181,39 @@ class CookieJarService {
       if (throwOnError) rethrow;
       return 0;
     }
+  }
+
+  Future<T?> _awaitCdpReadWithCancelAndTimeout<T>(
+    Future<T> pending, {
+    Future<void>? cancelFuture,
+    required Duration timeout,
+  }) {
+    final timed = pending.timeout(timeout);
+    if (cancelFuture == null) return timed;
+    Completer<T?>? active = Completer<T?>();
+    final future = active.future;
+    void finishValue(T? value) {
+      final completer = active;
+      active = null;
+      if (completer != null && !completer.isCompleted) {
+        completer.complete(value);
+      }
+    }
+
+    void finishError(Object error, StackTrace stackTrace) {
+      final completer = active;
+      active = null;
+      if (completer != null && !completer.isCompleted) {
+        completer.completeError(error, stackTrace);
+      }
+    }
+
+    timed.then(finishValue, onError: finishError);
+    cancelFuture.then<void>(
+      (_) => finishValue(null),
+      onError: (Object _) => finishValue(null),
+    );
+    return future;
   }
 
   Future<List<Map<String, dynamic>>> _readWindowsCookiesFromController(

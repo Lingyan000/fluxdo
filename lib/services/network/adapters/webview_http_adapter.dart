@@ -9,6 +9,7 @@ import 'package:flutter_inappwebview/flutter_inappwebview.dart';
 
 import '../../../constants.dart';
 import '../../auth_session.dart';
+import '../../preloaded_html_parser.dart';
 import '../cookie/app_cookie_manager.dart';
 import '../cookie/boundary_sync_service.dart';
 import '../cookie/cookie_jar_service.dart';
@@ -62,6 +63,9 @@ class WebViewHttpAdapter implements HttpClientAdapter {
   static const String fetchCacheModeExtraKey = 'webViewFetchCacheMode';
   static const String resourceKindExtraKey = 'webViewResourceKind';
   static const String cookieModeExtraKey = 'webViewCookieMode';
+  static const String decodedPreloadedExtraKey = '_decodedPreloadedData';
+  static const String authBackSyncPendingExtraKey =
+      '_webViewAuthBackSyncPending';
   static const String resourceKindImage = 'image';
   static const String resourceKindUpload = 'upload';
   static const String resourceKindHtml = 'html';
@@ -89,6 +93,13 @@ class WebViewHttpAdapter implements HttpClientAdapter {
   DateTime? _lastCriticalCookieSyncAt;
   final Map<String, Completer<String>> _pendingRequests = {};
   final _forceClosed = Completer<void>();
+  /// 清理阶段（中止 JS fetch、释放请求体缓存）的单次等待上限，
+  /// 避免平台回调永久挂起时阻塞独占/共享租约释放。
+  static const Duration defaultCleanupTimeout = Duration(seconds: 2);
+
+  @visibleForTesting
+  Duration cleanupTimeout = defaultCleanupTimeout;
+
   bool _closed = false;
 
   /// 预热也走租约，初始化由运行时合并，适配器不拥有原生实例。
@@ -109,17 +120,22 @@ class WebViewHttpAdapter implements HttpClientAdapter {
     if (_closed) throw StateError('WebView adapter closed');
     final generation = AuthSession().generation;
     options.extra.putIfAbsent('_sessionGeneration', () => generation);
-    final cancelled = Future.any<void>([
+    final cancelSignal = _RequestCancelSignal([
       _forceClosed.future,
       _runtime.interrupted,
       AuthSession().cancelToken.whenCancel.then<void>((_) {}),
+      if (options.cancelToken != null)
+        options.cancelToken!.whenCancel.then<void>((_) {}),
       ?cancelFuture,
     ]);
-    var wasCancelled = false;
-    unawaited(cancelled.then((_) => wasCancelled = true));
+    final cancelled = cancelSignal.future;
     cancelFuture = cancelled;
     BrowserResourceLease<SiteWebView>? lease;
     Future<void>? streamDone;
+    void Function()? releaseAuthBackSyncWindow;
+    var htmlFetchDispatched = false;
+    var htmlAuthStateSettled = false;
+    RequestOptions? activeCancelOptions = options;
 
     final totalWatch = Stopwatch()..start();
     Duration? cookiePrepElapsed;
@@ -128,25 +144,34 @@ class WebViewHttpAdapter implements HttpClientAdapter {
     Duration? cookieBackSyncElapsed;
     String? bodyRequestId;
 
+    final url = options.uri.toString();
+    final method = options.method.toUpperCase();
+    final requestUri = Uri.parse(url);
+    final baseUri = Uri.parse(AppConstants.baseUrl);
+    final shouldSyncAppCookies = _shouldSyncAppCookies(requestUri, baseUri);
+    final cookieMode = _resolveCookieMode(options, shouldSyncAppCookies);
+    final syncAppCookies = cookieMode == _WebViewCookieMode.sync;
+    final prepareAppCookies = cookieMode != _WebViewCookieMode.none;
+    final wantsBinaryStream =
+        options.responseType == ResponseType.stream ||
+        options.responseType == ResponseType.bytes;
+    // 首页 HTML 请求（resourceKindHtml）可能由服务端轮换 _t / _forum_session，
+    // 必须持有独占租约并在 fetch→回写 期间暂停外部正向认证 priming，
+    // 防止并发请求用 jar 中的旧值覆盖浏览器刚收到的新会话。
+    final isHtmlSyncRequest =
+        syncAppCookies &&
+        options.extra[resourceKindExtraKey] == resourceKindHtml;
+
     try {
-      lease = await _runtime.acquire(cancelled: cancelled);
+      lease = await _runtime.acquire(
+        exclusive: isHtmlSyncRequest,
+        cancelled: cancelled,
+      );
       _controller = lease.value.controller;
       _throwIfSessionExpired(options);
       if (_forceClosed.isCompleted) throw StateError('WebView adapter closed');
 
-      final url = options.uri.toString();
-      final method = options.method.toUpperCase();
       final requestId = _runtime.nextRequestId();
-      bodyRequestId = requestId;
-      final requestUri = Uri.parse(url);
-      final baseUri = Uri.parse(AppConstants.baseUrl);
-      final shouldSyncAppCookies = _shouldSyncAppCookies(requestUri, baseUri);
-      final cookieMode = _resolveCookieMode(options, shouldSyncAppCookies);
-      final syncAppCookies = cookieMode == _WebViewCookieMode.sync;
-      final prepareAppCookies = cookieMode != _WebViewCookieMode.none;
-      final wantsBinaryStream =
-          options.responseType == ResponseType.stream ||
-          options.responseType == ResponseType.bytes;
 
       if (prepareAppCookies) {
         // v0.4.0: 取代 RawSetCookieQueue.flush + _repair + _syncCookiesFromJar
@@ -155,15 +180,44 @@ class WebViewHttpAdapter implements HttpClientAdapter {
         // 3. mark as path B: 让 onResponse 走路径 B 处理 (跳过 jar 写入,
         //    sweep 反向同步)
         final cookiePrepWatch = Stopwatch()..start();
-        await WebViewCookiePriming.instance.prime(url);
+        try {
+          if (isHtmlSyncRequest) {
+            releaseAuthBackSyncWindow = await WebViewCookiePriming.instance
+                .primeAndEnterAuthBackSyncWindow(url, cancelFuture: cancelled);
+          } else {
+            await WebViewCookiePriming.instance.prime(
+              url,
+              cancelFuture: cancelled,
+            );
+          }
+        } on WebViewPrimingCancelledException {
+          throw DioException(
+            requestOptions: options,
+            type: DioExceptionType.cancel,
+            error: 'WebView request canceled',
+          );
+        }
         if (syncAppCookies) {
-          await SessionCookieSentinel.instance.sweepAll(url);
+          final sweepFuture = SessionCookieSentinel.instance.sweepAll(url);
+          unawaited(sweepFuture.then<void>((_) {}, onError: (Object _) {}));
+          await _awaitWithCancel(
+            sweepFuture,
+            cancelFuture: cancelled,
+            cancelError: () => DioException(
+              requestOptions: options,
+              type: DioExceptionType.cancel,
+              error: 'WebView request canceled',
+            ),
+          );
         }
         cookiePrepWatch.stop();
         cookiePrepElapsed = cookiePrepWatch.elapsed;
         if (syncAppCookies) {
           AppCookieManager.markAsWebViewAdapter(options);
         }
+      } else if (isHtmlSyncRequest) {
+        releaseAuthBackSyncWindow = WebViewCookiePriming.instance
+            .enterAuthBackSyncWindow();
       }
 
       // 非应用站点的备选路径：通过 CookieManager 写入 cookie
@@ -215,6 +269,7 @@ class WebViewHttpAdapter implements HttpClientAdapter {
         ),
       );
       late final _RequestBodyPlan bodyPlan;
+      bodyRequestId = requestId;
       try {
         bodyPlan = await bodyGuard.run(
           () => _buildRequestBodyPlan(
@@ -231,7 +286,7 @@ class WebViewHttpAdapter implements HttpClientAdapter {
       }
       final bodyScript = bodyPlan.script;
       _throwIfSessionExpired(options);
-      if (wasCancelled) {
+      if (cancelSignal.isCancelled) {
         throw DioException(
           requestOptions: options,
           type: DioExceptionType.cancel,
@@ -343,28 +398,21 @@ class WebViewHttpAdapter implements HttpClientAdapter {
         unawaited(
           cancelFutureForRequest.then<void>((_) async {
             final pending = _pendingRequests.remove(requestId);
-            if (pending != null && !pending.isCompleted) {
+            final cancelOptions = activeCancelOptions;
+            if (pending != null && !pending.isCompleted && cancelOptions != null) {
               pending.completeError(
                 DioException(
-                  requestOptions: options,
+                  requestOptions: cancelOptions,
                   type: DioExceptionType.cancel,
                   error: 'WebView request canceled',
                 ),
               );
             }
-            await _abortWebViewFetch(requestId);
+            if (cancelOptions != null) {
+              await _abortWebViewFetch(requestId);
+            }
           }, onError: (_) {}),
         );
-      }
-
-      try {
-        final jsEvalWatch = Stopwatch()..start();
-        await _controller!.evaluateJavascript(source: script);
-        jsEvalWatch.stop();
-        jsEvalElapsed = jsEvalWatch.elapsed;
-      } catch (_) {
-        _pendingRequests.remove(requestId);
-        rethrow;
       }
 
       // 超时从 RequestOptions 读取，默认 30 秒
@@ -372,6 +420,52 @@ class WebViewHttpAdapter implements HttpClientAdapter {
           options.receiveTimeout ??
           options.connectTimeout ??
           const Duration(seconds: 30);
+
+      try {
+        final jsEvalWatch = Stopwatch()..start();
+        if (isHtmlSyncRequest) {
+          // 若当前 CookieJar 已持有有效登录态 _t，则一旦首页 fetch 进入浏览器
+          // 网络栈，服务端响应头即可能轮换并作废 Jar 中旧 _t；提前标记回写待确认，
+          // 避免在响应正文接收期间外层总时限先到期时回退原生栈静默降级为匿名页。
+          var hasAuthTokenInJar = false;
+          try {
+            final jar = CookieJarService();
+            if (jar.isInitialized) {
+              final token = await jar.getCanonicalCookie('_t');
+              hasAuthTokenInJar =
+                  token != null &&
+                  token.value.isNotEmpty &&
+                  !token.isExpired;
+            }
+          } catch (_) {}
+          if (hasAuthTokenInJar) {
+            options.extra[authBackSyncPendingExtraKey] = true;
+          }
+          htmlFetchDispatched = true;
+        }
+        final evalFuture = _controller!.evaluateJavascript(source: script);
+        unawaited(evalFuture.then<void>((_) {}, onError: (Object _) {}));
+        await _awaitWithCancelAndTimeout(
+          evalFuture,
+          cancelFuture: cancelFutureForRequest,
+          timeout: timeout,
+          cancelError: () => DioException(
+            requestOptions: options,
+            type: DioExceptionType.cancel,
+            error: 'WebView request canceled',
+          ),
+          timeoutError: () => DioException(
+            requestOptions: options,
+            type: DioExceptionType.receiveTimeout,
+            error: 'WebView request timeout',
+          ),
+        );
+        jsEvalWatch.stop();
+        jsEvalElapsed = jsEvalWatch.elapsed;
+      } catch (_) {
+        _pendingRequests.remove(requestId);
+        rethrow;
+      }
 
       final browserWaitWatch = Stopwatch()..start();
       final resultStr = await completer.future.timeout(
@@ -411,29 +505,131 @@ class WebViewHttpAdapter implements HttpClientAdapter {
       }
 
       _throwIfSessionExpired(options);
+      if (cancelSignal.isCancelled ||
+          (options.cancelToken?.isCancelled ?? false)) {
+        throw DioException(
+          requestOptions: options,
+          type: DioExceptionType.cancel,
+        );
+      }
 
       if (syncAppCookies) {
-        final trustsWebViewSession = _trustsWebViewSessionFromResponse(
-          options,
-          statusCode,
-          responseHeaders,
-        );
+        bool trustsWebViewSession;
+        if (statusCode >= 200 &&
+            statusCode < 400 &&
+            !_hasNonEmptyResponseHeader(
+              responseHeaders,
+              'discourse-logged-out',
+            )) {
+          if (_hasRequestHeaderValue(
+            options.headers,
+            'Discourse-Logged-In',
+            'true',
+          )) {
+            trustsWebViewSession = true;
+          } else if (options.extra[resourceKindExtraKey] == resourceKindHtml) {
+            if (isHtmlSyncRequest) {
+              // 首页 2xx/3xx HTML 已到达浏览器，先标记回写待确认；
+              // 避免在 isolate 解析期间外层总时限到期而误触发原生匿名回退。
+              options.extra[authBackSyncPendingExtraKey] = true;
+            }
+            final decodedPreloaded = await PreloadedHtmlParser.parseHtmlInIsolate(
+              bodyContent,
+            );
+            _throwIfSessionExpired(options);
+            if (cancelSignal.isCancelled ||
+                (options.cancelToken?.isCancelled ?? false)) {
+              if (isHtmlSyncRequest) {
+                WebViewCookiePriming.instance
+                    .blockAuthForwardSyncUntilBackSynced(generation);
+              }
+              throw DioException(
+                requestOptions: options,
+                type: DioExceptionType.cancel,
+              );
+            }
+            if (decodedPreloaded != null) {
+              options.extra[decodedPreloadedExtraKey] = decodedPreloaded;
+            }
+            trustsWebViewSession = PreloadedHtmlParser.hasCurrentUser(
+              decodedPreloaded,
+            );
+            if (!trustsWebViewSession) {
+              options.extra.remove(authBackSyncPendingExtraKey);
+            }
+          } else {
+            trustsWebViewSession = false;
+          }
+        } else {
+          trustsWebViewSession = false;
+        }
         // 成功的 WebView 登录态请求本身就是服务端认可 session 的证明。
         // 失败/登出信号路径仍只同步非登录态 cookie，避免旧 _t 回灌。
+        final requireAuthBackSync = isHtmlSyncRequest && trustsWebViewSession;
+        if (requireAuthBackSync) {
+          // 在进入回写前即标记本请求已收到登录态首页响应：即使外层 DeadlineDio
+          // 总时限抢在 Cookie 读取超时前抛出 CallDeadlineExceeded，启动协调器也
+          // 能识别该阶段并拒绝回退原生栈，避免携带 Jar 旧凭据降级为匿名启动。
+          options.extra[authBackSyncPendingExtraKey] = true;
+        }
         final cookieBackSyncWatch = Stopwatch()..start();
-        await _syncCriticalCookiesBackToJar(
+        final backSyncFuture = _syncCriticalCookiesBackToJar(
           url,
           force: trustsWebViewSession || (method != 'GET' && method != 'HEAD'),
           requestGeneration: options.extra['_sessionGeneration'] as int?,
+          isCancelled: () =>
+              cancelSignal.isCancelled ||
+              (options.cancelToken?.isCancelled ?? false),
+          cancelFuture: cancelled,
           excludeCookieNames: trustsWebViewSession
               ? null
               : CookieJarService.authCookieNames,
+          trustAuthCookies: trustsWebViewSession,
+          throwOnError: requireAuthBackSync,
+          requireAuthCookies: requireAuthBackSync,
         );
+        unawaited(backSyncFuture.then<void>((_) {}, onError: (Object _) {}));
+        try {
+          await Future.any<void>([backSyncFuture, cancelled]);
+        } catch (syncError) {
+          if (requireAuthBackSync) {
+            WebViewCookiePriming.instance.blockAuthForwardSyncUntilBackSynced(
+              generation,
+            );
+            // 响应已到达浏览器，不能伪装成传输层 receiveTimeout 触发多次重试或原生匿名回退。
+            throw DioException(
+              requestOptions: options,
+              type: DioExceptionType.unknown,
+              error: WebViewAuthCookieBackSyncException(
+                '登录态首页响应后回写浏览器认证 Cookie 失败',
+                syncError,
+              ),
+            );
+          }
+          rethrow;
+        }
+        if (requireAuthBackSync &&
+            (cancelSignal.isCancelled ||
+                (options.cancelToken?.isCancelled ?? false))) {
+          WebViewCookiePriming.instance.blockAuthForwardSyncUntilBackSynced(
+            generation,
+          );
+        }
         cookieBackSyncWatch.stop();
         cookieBackSyncElapsed = cookieBackSyncWatch.elapsed;
       }
 
       _throwIfSessionExpired(options);
+      if (cancelSignal.isCancelled ||
+          (options.cancelToken?.isCancelled ?? false)) {
+        throw DioException(
+          requestOptions: options,
+          type: DioExceptionType.cancel,
+        );
+      }
+      if (isHtmlSyncRequest) {
+        htmlAuthStateSettled = true;
+      }
 
       totalWatch.stop();
       _recordTimings(
@@ -477,6 +673,16 @@ class WebViewHttpAdapter implements HttpClientAdapter {
       );
       rethrow;
     } finally {
+      activeCancelOptions = null;
+      // 一旦首页 JS fetch 已派发但在确认回写前因取消/超时/异常退出，服务端可能
+      // 已在响应头轮换浏览器认证 Cookie；必须在放开屏障前阻断正向回灌，防止后续
+      // prime / sweepAll 用 Jar 旧值覆盖浏览器新值。
+      if (isHtmlSyncRequest && htmlFetchDispatched && !htmlAuthStateSettled) {
+        WebViewCookiePriming.instance.blockAuthForwardSyncUntilBackSynced(
+          generation,
+        );
+      }
+      releaseAuthBackSyncWindow?.call();
       final acquired = lease;
       final id = bodyRequestId;
       Future<void> release() async {
@@ -484,11 +690,18 @@ class WebViewHttpAdapter implements HttpClientAdapter {
           if (id != null) {
             _runtime.removeResponse(id);
             _pendingRequests.remove(id);
-            // 先终止浏览器任务，再允许独占任务导航。
-            if (!await _abortWebViewFetch(id)) acquired?.invalidate();
-            await _clearRequestBody(id);
+            // 先终止浏览器任务，再允许独占任务导航；清理超时则淘汰当前无响应实例
+            // 但保留排队请求（failWaiters: false），待析构重建后在新实例上继续派发。
+            if (await _abortWebViewFetch(id)) {
+              if (!await _clearRequestBody(id)) {
+                acquired?.invalidate(failWaiters: false);
+              }
+            } else {
+              acquired?.invalidate(failWaiters: false);
+            }
           }
         } finally {
+          cancelSignal.dispose();
           acquired?.release();
         }
       }
@@ -942,23 +1155,34 @@ class WebViewHttpAdapter implements HttpClientAdapter {
         : _WebViewCookieMode.none;
   }
 
-  bool _trustsWebViewSessionFromResponse(
+  @visibleForTesting
+  static bool trustsWebViewSessionFromResponseForTesting(
     RequestOptions options,
     int statusCode,
-    Map<String, List<String>> responseHeaders,
-  ) {
+    Map<String, List<String>> responseHeaders, {
+    String? bodyContent,
+  }) {
     if (statusCode < 200 || statusCode >= 400) return false;
-    if (!_hasRequestHeaderValue(
+    if (_hasNonEmptyResponseHeader(responseHeaders, 'discourse-logged-out')) {
+      return false;
+    }
+    if (_hasRequestHeaderValue(
       options.headers,
       'Discourse-Logged-In',
       'true',
     )) {
-      return false;
+      return true;
     }
-    return !_hasNonEmptyResponseHeader(responseHeaders, 'discourse-logged-out');
+    if (options.extra[resourceKindExtraKey] == resourceKindHtml &&
+        bodyContent != null) {
+      return PreloadedHtmlParser.hasCurrentUser(
+        PreloadedHtmlParser.parseHtml(bodyContent),
+      );
+    }
+    return false;
   }
 
-  bool _hasRequestHeaderValue(
+  static bool _hasRequestHeaderValue(
     Map<String, dynamic> headers,
     String name,
     String expectedValue,
@@ -972,7 +1196,7 @@ class WebViewHttpAdapter implements HttpClientAdapter {
     return false;
   }
 
-  bool _hasNonEmptyResponseHeader(
+  static bool _hasNonEmptyResponseHeader(
     Map<String, List<String>> responseHeaders,
     String name,
   ) {
@@ -1278,15 +1502,21 @@ class WebViewHttpAdapter implements HttpClientAdapter {
     }
   }
 
-  Future<void> _clearRequestBody(String requestId) async {
+  Future<bool> _clearRequestBody(String requestId) async {
+    final controller = _controller;
+    if (controller == null) return true;
     try {
-      await _controller?.evaluateJavascript(
+      final future = controller.evaluateJavascript(
         source:
             'window.__fluxdoDiscardRequestBody && window.__fluxdoDiscardRequestBody(${jsonEncode(requestId)});'
             'if (window.__fluxdoUploadDiagnostics) delete window.__fluxdoUploadDiagnostics[${jsonEncode(requestId)}];',
       );
+      unawaited(future.then<void>((_) {}, onError: (Object _) {}));
+      await future.timeout(cleanupTimeout);
+      return true;
     } catch (_) {
-      // WebView 销毁时页面内存已释放，清理异常不能覆盖原请求错误。
+      // WebView 销毁或回调超时时返回 false，由上层失效并释放租约，不覆盖原请求错误。
+      return false;
     }
   }
 
@@ -1583,14 +1813,118 @@ class WebViewHttpAdapter implements HttpClientAdapter {
         : CookieManager.instance();
   }
 
+  Future<T> _awaitWithCancel<T>(
+    Future<T> pending, {
+    required Future<void> cancelFuture,
+    required Object Function() cancelError,
+  }) {
+    Completer<T>? active = Completer<T>();
+    Object Function()? activeCancelError = cancelError;
+    final future = active.future;
+    void finishValue(T value) {
+      final completer = active;
+      active = null;
+      activeCancelError = null;
+      if (completer != null && !completer.isCompleted) {
+        completer.complete(value);
+      }
+    }
+
+    void finishError(Object error, StackTrace stackTrace) {
+      final completer = active;
+      active = null;
+      activeCancelError = null;
+      if (completer != null && !completer.isCompleted) {
+        completer.completeError(error, stackTrace);
+      }
+    }
+
+    void finishCancelled() {
+      final completer = active;
+      final buildError = activeCancelError;
+      active = null;
+      activeCancelError = null;
+      if (completer != null && !completer.isCompleted && buildError != null) {
+        completer.completeError(buildError());
+      }
+    }
+
+    pending.then(finishValue, onError: finishError);
+    cancelFuture.then<void>(
+      (_) => finishCancelled(),
+      onError: (Object _) => finishCancelled(),
+    );
+    return future;
+  }
+
+  Future<T> _awaitWithCancelAndTimeout<T>(
+    Future<T> pending, {
+    required Future<void> cancelFuture,
+    required Duration timeout,
+    required Object Function() cancelError,
+    required Object Function() timeoutError,
+  }) {
+    Completer<T>? active = Completer<T>();
+    Object Function()? activeCancelError = cancelError;
+    Object Function()? activeTimeoutError = timeoutError;
+    final future = active.future;
+    Timer? timer;
+    void finishValue(T value) {
+      timer?.cancel();
+      timer = null;
+      final completer = active;
+      active = null;
+      activeCancelError = null;
+      activeTimeoutError = null;
+      if (completer != null && !completer.isCompleted) {
+        completer.complete(value);
+      }
+    }
+
+    void finishError(Object error, [StackTrace? stackTrace]) {
+      timer?.cancel();
+      timer = null;
+      final completer = active;
+      active = null;
+      activeCancelError = null;
+      activeTimeoutError = null;
+      if (completer != null && !completer.isCompleted) {
+        if (stackTrace != null) {
+          completer.completeError(error, stackTrace);
+        } else {
+          completer.completeError(error);
+        }
+      }
+    }
+
+    timer = Timer(timeout, () {
+      final buildError = activeTimeoutError;
+      if (buildError != null) finishError(buildError());
+    });
+    pending.then(finishValue, onError: finishError);
+    cancelFuture.then<void>(
+      (_) {
+        final buildError = activeCancelError;
+        if (buildError != null) finishError(buildError());
+      },
+      onError: (Object _) {
+        final buildError = activeCancelError;
+        if (buildError != null) finishError(buildError());
+      },
+    );
+    return future;
+  }
+
   Future<bool> _abortWebViewFetch(String requestId) async {
     final controller = _controller;
     if (controller == null) return false;
     try {
-      await controller.evaluateJavascript(
+      final future = controller.evaluateJavascript(
         source:
             'if (window.__fluxdoAbortFetch) window.__fluxdoAbortFetch(${jsonEncode(requestId)});',
       );
+      unawaited(future.then<void>((_) {}, onError: (Object _) {}));
+      await future.timeout(cleanupTimeout);
       return true;
     } catch (e) {
       debugPrint('[WebViewAdapter] Abort fetch failed: $e');
@@ -1615,10 +1949,21 @@ class WebViewHttpAdapter implements HttpClientAdapter {
     String currentUrl, {
     bool force = false,
     int? requestGeneration,
+    bool Function()? isCancelled,
+    Future<void>? cancelFuture,
     Set<String>? excludeCookieNames,
+    bool trustAuthCookies = false,
+    bool throwOnError = false,
+    bool requireAuthCookies = false,
   }) async {
     final controller = _controller;
-    if (controller == null) return;
+    if (controller == null) {
+      if (requireAuthCookies && throwOnError) {
+        throw StateError('WebView controller 不可用，无法回写认证 Cookie');
+      }
+      return;
+    }
+    if (isCancelled?.call() ?? false) return;
 
     if (!force) {
       final lastSyncAt = _lastCriticalCookieSyncAt;
@@ -1635,8 +1980,12 @@ class WebViewHttpAdapter implements HttpClientAdapter {
 
     final active = _activeCriticalCookieSync;
     if (active != null) {
-      await active;
-      if (!force) return;
+      try {
+        await active;
+      } catch (_) {
+        if (!force) rethrow;
+      }
+      if (!force || (isCancelled?.call() ?? false)) return;
     }
 
     final future = BoundarySyncService.instance.syncFromWebView(
@@ -1645,15 +1994,76 @@ class WebViewHttpAdapter implements HttpClientAdapter {
       cookieNames: CookieJarService.criticalCookieNames,
       excludeCookieNames: excludeCookieNames,
       requestGeneration: requestGeneration,
+      isCancelled: isCancelled,
+      cancelFuture: cancelFuture,
+      trustAuthCookies: trustAuthCookies,
+      throwOnError: throwOnError,
+      requireAuthCookies: requireAuthCookies,
     );
 
-    _activeCriticalCookieSync = future.whenComplete(() {
+    late final Future<void> tracked;
+    tracked = future.whenComplete(() {
       _lastCriticalCookieSyncAt = DateTime.now();
-      _activeCriticalCookieSync = null;
+      if (identical(_activeCriticalCookieSync, tracked)) {
+        _activeCriticalCookieSync = null;
+      }
     });
+    _activeCriticalCookieSync = tracked;
 
-    await _activeCriticalCookieSync!;
+    await tracked;
   }
+}
+
+/// 单次请求的轻量取消桥接器：在请求结束 [dispose] 时立即断开长生命周期取消源
+/// （适配器关闭、运行时中断、会话取消）与本请求下游回调的强引用链，
+/// 使已完成的 `RequestOptions` 与响应对象能被即时回收。
+class _RequestCancelSignal {
+  _RequestCancelSignal(List<Future<void>> sources) {
+    for (final source in sources) {
+      unawaited(
+        source.then<void>(
+          (_) => _trigger(),
+          onError: (Object _) => _trigger(),
+        ),
+      );
+    }
+  }
+
+  Completer<void>? _completer = Completer<void>();
+  bool _cancelled = false;
+
+  bool get isCancelled => _cancelled;
+  Future<void> get future => _completer?.future ?? Future<void>.value();
+
+  void _trigger() {
+    if (_cancelled) return;
+    _cancelled = true;
+    final completer = _completer;
+    _completer = null;
+    if (completer != null && !completer.isCompleted) {
+      completer.complete();
+    }
+  }
+
+  void dispose() {
+    _completer = null;
+  }
+}
+
+/// WebView 已收到登录态响应，但将浏览器认证 Cookie 回写到 CookieJar 失败。
+///
+/// 此时服务端可能已轮换会话，不能按传输层超时继续自动重试或回退原生通道，
+/// 否则原生通道携带 Jar 旧凭据会把启动流程静默降级为匿名状态。
+class WebViewAuthCookieBackSyncException implements Exception {
+  const WebViewAuthCookieBackSyncException(this.message, [this.cause]);
+
+  final String message;
+  final Object? cause;
+
+  @override
+  String toString() => cause == null
+      ? 'WebViewAuthCookieBackSyncException: $message'
+      : 'WebViewAuthCookieBackSyncException: $message ($cause)';
 }
 
 class _RequestBodyPlan {
@@ -1734,6 +2144,13 @@ class WebViewBinaryResponseBridge {
 
   int bytesReceived = 0;
   int chunksReceived = 0;
+  /// 清理阶段（中止 JS fetch、释放请求体缓存）的单次等待上限，
+  /// 避免平台回调永久挂起时阻塞独占/共享租约释放。
+  static const Duration defaultCleanupTimeout = Duration(seconds: 2);
+
+  @visibleForTesting
+  Duration cleanupTimeout = defaultCleanupTimeout;
+
   bool _closed = false;
   Timer? _idleTimer;
 

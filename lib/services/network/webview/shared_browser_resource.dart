@@ -74,16 +74,25 @@ class SharedBrowserResource<T> {
   }
 
   /// 会话变更或页面状态不再可信时弃用资源。等待在途清理完成再析构。
-  void invalidate() {
+  ///
+  /// [failWaiters] 为 true 时拒绝队列中等待的旧会话任务；为 false 时仅淘汰当前
+  /// 不健康实例并保留排队任务，待析构完成后在新实例上继续派发。
+  void invalidate({bool failWaiters = true}) {
     _generation++;
     _retired = true;
     _idleTimer?.cancel();
-    for (final waiter in _queue) {
-      if (!waiter.result.isCompleted) {
-        waiter.result.completeError(StateError('浏览器会话已失效'));
+    if (failWaiters) {
+      for (final waiter in _queue) {
+        if (!waiter.result.isCompleted) {
+          waiter.result.completeError(StateError('浏览器会话已失效'));
+        }
+      }
+      _queue.clear();
+    } else {
+      for (final waiter in _queue) {
+        waiter.generation = _generation;
       }
     }
-    _queue.clear();
     _pump();
   }
 
@@ -181,13 +190,13 @@ class BrowserResourceLease<T> {
   final T value;
   final bool Function() _isCurrent;
   final void Function() _release;
-  final void Function() _invalidate;
+  final void Function({bool failWaiters}) _invalidate;
   bool _released = false;
 
   bool get isCurrent => !_released && _isCurrent();
 
-  void invalidate() {
-    if (!_released) _invalidate();
+  void invalidate({bool failWaiters = true}) {
+    if (!_released) _invalidate(failWaiters: failWaiters);
   }
 
   void release() {
@@ -200,6 +209,6 @@ class BrowserResourceLease<T> {
 class _Waiter<T> {
   _Waiter(this.exclusive, this.generation);
   final bool exclusive;
-  final int generation;
+  int generation;
   final result = Completer<BrowserResourceLease<T>>();
 }

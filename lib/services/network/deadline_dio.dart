@@ -40,6 +40,12 @@ class DeadlineDio extends DioForNative {
     return context is _CallDeadline ? context.expiredLimit : null;
   }
 
+  /// 本次逻辑请求是否因等待 Cloudflare 验证窗口耗尽而超时（区别于网络/传输超时）。
+  static bool exceededCfWait(RequestOptions options) {
+    final context = options.extra[_contextKey];
+    return context is _CallDeadline && context.expiredDuringCfWait;
+  }
+
   /// 只有实际等待 CF 验证或 Cookie 同步的默认前台读取使用独立时限。
   static Future<T> waitForCfVerification<T>(
     RequestOptions options,
@@ -187,6 +193,7 @@ class DeadlineDio extends DioForNative {
     try {
       final inherited = requestOptions.extra[_contextKey];
       if (inherited is _CallDeadline && !inherited.finished) {
+        inherited.trackAttempt(requestOptions);
         inherited.throwIfCancelled(requestOptions);
         return await super.fetch<T>(requestOptions);
       }
@@ -228,6 +235,9 @@ class DeadlineDio extends DioForNative {
   }) async {
     final inherited = requestOptions.extra[_contextKey];
     if (inherited is _CallDeadline && !inherited.finished) {
+      // 重放/重试沿用同一逻辑预算时同步当前尝试的 options，避免总时限到期后
+      // 误带上一跳的适配器标记或额外字段。
+      inherited.trackAttempt(requestOptions);
       inherited.throwIfCancelled(requestOptions);
       return run(requestOptions);
     }
@@ -241,7 +251,7 @@ class DeadlineDio extends DioForNative {
       cancelToken: context.token,
       extra: {...requestOptions.extra, _contextKey: context},
     );
-    context.token.requestOptions = options;
+    context.trackAttempt(options);
     var streamOwnsDeadline = false;
     try {
       context.throwIfCancelled(options);
@@ -258,7 +268,9 @@ class DeadlineDio extends DioForNative {
       }
       return result;
     } catch (_) {
-      if (context.expiredLimit != null) throw context.timeoutError(options);
+      if (context.expiredLimit != null) {
+        throw context.timeoutError(context.currentAttemptOptions ?? options);
+      }
       rethrow;
     } finally {
       if (!streamOwnsDeadline) context.finish();
@@ -277,7 +289,9 @@ class DeadlineDio extends DioForNative {
       context.throwIfCancelled(options);
       complete = true;
     } on DioException {
-      if (context.expiredLimit != null) throw context.timeoutError(options);
+      if (context.expiredLimit != null) {
+        throw context.timeoutError(context.currentAttemptOptions ?? options);
+      }
       rethrow;
     } finally {
       // Dio 的包装流取消不一定传递到适配器；提前放弃响应体时显式
@@ -347,15 +361,23 @@ class _CallDeadline {
   Timer? _cfWindow;
   int _cfWaiters = 0;
   Duration? expiredLimit;
+  bool expiredDuringCfWait = false;
   bool finished = false;
+  RequestOptions? currentAttemptOptions;
+
+  void trackAttempt(RequestOptions options) {
+    currentAttemptOptions = options;
+    token.requestOptions = options;
+  }
 
   void _startNetworkTimer() {
     _networkTimer = Timer(limit, () => _expire(limit));
   }
 
-  void _expire(Duration duration) {
+  void _expire(Duration duration, {bool duringCfWait = false}) {
     if (finished || token.isCancelled) return;
     expiredLimit = duration;
+    expiredDuringCfWait = duringCfWait;
     token.cancel(CallDeadlineExceeded(duration));
   }
 
@@ -366,9 +388,9 @@ class _CallDeadline {
     // 同一逻辑请求从首次等待起共用一个窗口，页面关闭、Cookie 落库和
     // 再次进入调度器都不能续期。窗口结束时已恢复的传输仍按网络时限执行。
     final window = _cfWindow ??= Timer(_cfWaitLimit, () {
-      if (_cfWaiters > 0) _expire(_cfWaitLimit);
+      if (_cfWaiters > 0) _expire(_cfWaitLimit, duringCfWait: true);
     });
-    if (!window.isActive) _expire(_cfWaitLimit);
+    if (!window.isActive) _expire(_cfWaitLimit, duringCfWait: true);
     try {
       return await pending;
     } finally {

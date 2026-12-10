@@ -13,6 +13,8 @@ import 'package:fluxdo/services/cf_challenge_service.dart';
 import 'package:fluxdo/services/cf_clearance_refresh_service.dart';
 import 'package:fluxdo/services/local_notification_service.dart'
     show navigatorKey;
+import 'package:fluxdo/services/network/adapters/adapter_log_metadata.dart';
+import 'package:fluxdo/services/network/adapters/platform_adapter.dart';
 import 'package:fluxdo/services/network/cf_channel_trace_probe.dart';
 import 'package:fluxdo/services/network/cookie/cookie_jar_service.dart';
 import 'package:fluxdo/services/network/deadline_dio.dart';
@@ -82,7 +84,7 @@ void main() {
     ),
   );
 
-  Dio client(_ChallengeAdapter adapter) {
+  Dio client(HttpClientAdapter adapter) {
     final dio = DeadlineDio(
       BaseOptions(baseUrl: 'https://linux.do'),
       const Duration(seconds: 30),
@@ -1075,6 +1077,601 @@ void main() {
 
     await tester.pumpWidget(const SizedBox.shrink());
   });
+
+  testWidgets('已处于临时兼容模式且重试仍遇挑战时，不重复重放且不关闭临时兼容模式', (tester) async {
+    await mount(tester);
+    final webViewSettings = WebViewAdapterSettingsService.instance;
+    await webViewSettings.initialize(prefs);
+    webViewSettings.enableSessionFallback();
+
+    final adapter = _ChallengeAdapter(
+      [(403, true), (403, true)],
+      adapterName: AdapterType.webview.name,
+    );
+    final dio = client(adapter);
+    Object? failure;
+    final request = dio.get<dynamic>('/latest.json').then<void>(
+      (_) {},
+      onError: (Object error) => failure = error,
+    );
+    await openVerification(tester);
+    finishVerification();
+    await tester.pump(const Duration(seconds: 2));
+    await request;
+
+    expect(
+      failure,
+      isA<DioException>().having(
+        (e) => e.error,
+        '验证无效异常',
+        isA<CfVerificationIneffectiveException>(),
+      ),
+    );
+    // 仅初始请求 + 验证后 1 次重试，不再做第 3 次冗余兼容重放。
+    expect(adapter.requests, 2);
+    expect(webViewSettings.sessionFallbackEnabled, isTrue);
+
+    await tester.pumpWidget(const SizedBox.shrink());
+  });
+
+  testWidgets('并发请求同时触发临时兼容模式时，后失败的一方不会关闭先成功一方的临时兼容模式', (tester) async {
+    await mount(tester);
+    final webViewSettings = WebViewAdapterSettingsService.instance;
+    await webViewSettings.initialize(prefs);
+    await webViewSettings.setAutoFallbackEnabled(true);
+
+    final compatAGate = Completer<void>();
+    final compatBGate = Completer<void>();
+    final adapter = _ConcurrentCompatFallbackAdapter(
+      onCompatFetch: (path) async {
+        if (path == '/a.json') {
+          await compatAGate.future;
+          return true;
+        }
+        await compatBGate.future;
+        return false;
+      },
+    );
+    final dio = client(adapter);
+    Response<dynamic>? responseA;
+    Object? errorB;
+    final reqA = dio.get<dynamic>('/a.json').then<void>((r) => responseA = r);
+    final reqB = dio
+        .get<dynamic>('/b.json')
+        .then<void>((_) {}, onError: (Object e) => errorB = e);
+
+    await openVerification(tester);
+    finishVerification();
+    await tester.pump(const Duration(seconds: 2));
+    compatAGate.complete();
+    await tester.pump();
+    compatBGate.complete();
+    await tester.pump(const Duration(seconds: 2));
+    await Future.wait([reqA, reqB]);
+
+    expect(responseA?.statusCode, 200);
+    expect(errorB, isA<DioException>());
+    expect(webViewSettings.sessionFallbackEnabled, isTrue);
+
+    await tester.pumpWidget(const SizedBox.shrink());
+  });
+
+  testWidgets('并发请求中同伴先成功确认兼容模式后，原激活者失败也不会回滚关闭临时兼容模式', (tester) async {
+    await mount(tester);
+    final webViewSettings = WebViewAdapterSettingsService.instance;
+    await webViewSettings.initialize(prefs);
+    await webViewSettings.setAutoFallbackEnabled(true);
+
+    final activateFirst = Completer<void>();
+    final failActivatorAfterPeerSucceeds = Completer<void>();
+    final adapter = _ConcurrentCompatFallbackAdapter(
+      onCompatFetch: (path) async {
+        if (path == '/activator.json') {
+          if (!activateFirst.isCompleted) activateFirst.complete();
+          await failActivatorAfterPeerSucceeds.future;
+          return false;
+        }
+        await activateFirst.future;
+        return true;
+      },
+    );
+    final dio = client(adapter);
+    Object? activatorError;
+    Response<dynamic>? peerResponse;
+    final reqActivator = dio
+        .get<dynamic>('/activator.json')
+        .then<void>((_) {}, onError: (Object e) => activatorError = e);
+    final reqPeer = dio
+        .get<dynamic>('/peer.json')
+        .then<void>((r) => peerResponse = r);
+
+    await openVerification(tester);
+    finishVerification();
+    await tester.pump(const Duration(seconds: 2));
+    await reqPeer;
+    expect(peerResponse?.statusCode, 200);
+    expect(webViewSettings.sessionFallbackEnabled, isTrue);
+
+    failActivatorAfterPeerSucceeds.complete();
+    await tester.pump(const Duration(seconds: 2));
+    await reqActivator;
+
+    expect(activatorError, isA<DioException>());
+    expect(webViewSettings.sessionFallbackEnabled, isTrue);
+
+    await tester.pumpWidget(const SizedBox.shrink());
+  });
+
+  testWidgets('并发请求中激活者先失败、同伴后成功时，保留临时兼容模式并展示关闭操作提示', (tester) async {
+    await mount(tester);
+    final webViewSettings = WebViewAdapterSettingsService.instance;
+    await webViewSettings.initialize(prefs);
+    await webViewSettings.setAutoFallbackEnabled(true);
+
+    final activatorEntered = Completer<void>();
+    final peerEntered = Completer<void>();
+    final releasePeer = Completer<void>();
+    final adapter = _ConcurrentCompatFallbackAdapter(
+      onCompatFetch: (path) async {
+        if (path == '/activator.json') {
+          if (!activatorEntered.isCompleted) activatorEntered.complete();
+          await peerEntered.future;
+          return false;
+        }
+        await activatorEntered.future;
+        if (!peerEntered.isCompleted) peerEntered.complete();
+        await releasePeer.future;
+        return true;
+      },
+    );
+    final dio = client(adapter);
+    Object? activatorError;
+    Response<dynamic>? peerResponse;
+    final reqActivator = dio
+        .get<dynamic>('/activator.json')
+        .then<void>((_) {}, onError: (Object e) => activatorError = e);
+    final reqPeer = dio
+        .get<dynamic>('/peer.json')
+        .then<void>((r) => peerResponse = r);
+
+    await openVerification(tester);
+    finishVerification();
+    await tester.pump(const Duration(seconds: 2));
+    await reqActivator;
+    // 激活者先失败，但同代同伴仍在途，临时兼容模式不能被提前关闭。
+    expect(activatorError, isA<DioException>());
+    expect(webViewSettings.sessionFallbackEnabled, isTrue);
+
+    releasePeer.complete();
+    await tester.pump(const Duration(seconds: 2));
+    await reqPeer;
+
+    expect(peerResponse?.statusCode, 200);
+    expect(webViewSettings.sessionFallbackEnabled, isTrue);
+    expect(find.text(S.current.cf_sessionCompatCloseAction), findsOneWidget);
+
+    await tester.pumpWidget(const SizedBox.shrink());
+  });
+
+  test('旧波次迟到的确认不能锁住新一代临时兼容模式的失败回滚', () {
+    final settings = WebViewAdapterSettingsService.instance;
+    addTearDown(settings.resetForTest);
+
+    final gen1A = settings.joinOrActivateSessionFallback(autoFallback: true);
+    final gen1B = settings.joinOrActivateSessionFallback(autoFallback: true);
+    expect(gen1A, isNotNull);
+    expect(gen1B, gen1A);
+
+    // 用户手动关闭第 1 代，随后新波次开启第 2 代。
+    settings.disableSessionFallback();
+    final gen2 = settings.joinOrActivateSessionFallback(autoFallback: false);
+    expect(gen2, isNotNull);
+    expect(gen2, isNot(gen1A));
+
+    // 第 1 代迟到的同伴调用 confirm，不得确认第 2 代也不得弹提示。
+    final staleConfirm = settings.confirmSessionFallback(gen1B);
+    expect(staleConfirm.shouldPrompt, isFalse);
+
+    // 第 2 代唯一参与者失败后仍能正常回滚关闭。
+    expect(settings.releaseFailedSessionFallback(gen2), isTrue);
+    expect(settings.sessionFallbackEnabled, isFalse);
+  });
+
+  testWidgets('同伴首次重试在派发瞬间命中激活者刚开启的未确认临时兼容并成功，激活者随后失败不误关且展示关闭提示', (
+    tester,
+  ) async {
+    await mount(tester);
+    final webViewSettings = WebViewAdapterSettingsService.instance;
+    await webViewSettings.initialize(prefs);
+    await webViewSettings.setAutoFallbackEnabled(true);
+
+    final activatorInCompat = Completer<void>();
+    final releaseActivator = Completer<void>();
+    final peerSucceededFirstRetry = Completer<void>();
+    final nativeInner = _FirstRetryPeersWebViewAdapter(
+      activatorInCompat: activatorInCompat,
+      releaseActivator: releaseActivator,
+      peerSucceededFirstRetry: peerSucceededFirstRetry,
+      isWebViewLane: false,
+    );
+    final webViewLane = _FirstRetryPeersWebViewAdapter(
+      activatorInCompat: activatorInCompat,
+      releaseActivator: releaseActivator,
+      peerSucceededFirstRetry: peerSucceededFirstRetry,
+      isWebViewLane: true,
+    );
+    final adapter = createWebViewAwareAdapterForTesting(
+      inner: nativeInner,
+      createWebViewAdapter: () => webViewLane,
+    );
+    final dio = client(adapter);
+    Object? activatorError;
+    Response<dynamic>? peerResponse;
+    final reqActivator = dio
+        .get<dynamic>('/activator.json')
+        .then<void>((_) {}, onError: (Object e) => activatorError = e);
+    final reqPeer = dio
+        .get<dynamic>('/peer.json')
+        .then<void>((r) => peerResponse = r);
+
+    await openVerification(tester);
+    finishVerification();
+    await tester.pump(const Duration(seconds: 2));
+    await peerSucceededFirstRetry.future;
+
+    // 激活者随后失败，同伴首次重试在派发期已绑定并确认该代，模式保持开启且展示关闭提示。
+    releaseActivator.complete();
+    await tester.pump(const Duration(seconds: 2));
+    await Future.wait([reqActivator, reqPeer]);
+
+    expect(activatorError, isA<DioException>());
+    expect(peerResponse?.statusCode, 200);
+    expect(webViewSettings.sessionFallbackEnabled, isTrue);
+    expect(find.text(S.current.cf_sessionCompatCloseAction), findsOneWidget);
+
+    await tester.pumpWidget(const SizedBox.shrink());
+  });
+
+  testWidgets('旧代首次重试在派发期已绑定旧代，旧代关闭并开启新代后迟到返回 200 不得误确认新代', (tester) async {
+    await mount(tester);
+    final webViewSettings = WebViewAdapterSettingsService.instance;
+    await webViewSettings.initialize(prefs);
+    await webViewSettings.setAutoFallbackEnabled(true);
+
+    final activatorInCompat = Completer<void>();
+    final releasePeer = Completer<void>();
+    final peerEnteredWebView = Completer<void>();
+    final nativeInner = _FirstRetryPeersWebViewAdapter(
+      activatorInCompat: activatorInCompat,
+      releaseActivator: Completer<void>()..complete(),
+      peerSucceededFirstRetry: Completer<void>(),
+      isWebViewLane: false,
+    );
+    final webViewLane = _FirstRetryPeersWebViewAdapter(
+      activatorInCompat: activatorInCompat,
+      releaseActivator: Completer<void>()..complete(),
+      peerSucceededFirstRetry: peerEnteredWebView,
+      releasePeerResponse: releasePeer,
+      isWebViewLane: true,
+    );
+    final adapter = createWebViewAwareAdapterForTesting(
+      inner: nativeInner,
+      createWebViewAdapter: () => webViewLane,
+    );
+    final dio = client(adapter);
+    final reqActivator = dio
+        .get<dynamic>('/activator.json')
+        .then<void>((_) {}, onError: (_) {});
+    Response<dynamic>? peerResponse;
+    final reqPeer = dio
+        .get<dynamic>('/peer.json')
+        .then<void>((r) => peerResponse = r);
+
+    await openVerification(tester);
+    finishVerification();
+    await tester.pump(const Duration(seconds: 2));
+    await peerEnteredWebView.future;
+    await reqActivator;
+
+    // 模拟用户手动关闭旧代后，新一轮激活了第 2 代临时兼容。
+    webViewSettings.disableSessionFallback();
+    final gen2 = webViewSettings.joinOrActivateSessionFallback(
+      autoFallback: false,
+    );
+    expect(gen2, isNotNull);
+
+    // 放行旧代同伴的 200 响应：其派发期绑定的旧代号与 gen2 不匹配，不得确认 gen2。
+    releasePeer.complete();
+    await tester.pump(const Duration(seconds: 2));
+    await reqPeer;
+    expect(peerResponse?.statusCode, 200);
+
+    // gen2 自己的参与者失败后应正常回滚关闭。
+    expect(webViewSettings.releaseFailedSessionFallback(gen2), isTrue);
+    expect(webViewSettings.sessionFallbackEnabled, isFalse);
+
+    await tester.pumpWidget(const SizedBox.shrink());
+  });
+
+  test('试用期间开启持久兼容后失败释放，随后关闭持久开关不会残留临时兼容态', () async {
+    SharedPreferences.setMockInitialValues({});
+    final prefs = await SharedPreferences.getInstance();
+    final settings = WebViewAdapterSettingsService.instance;
+    settings.resetForTest();
+    await settings.initialize(prefs);
+    addTearDown(settings.resetForTest);
+
+    final gen = settings.joinOrActivateSessionFallback(autoFallback: true);
+    expect(gen, isNotNull);
+    expect(settings.sessionFallbackEnabled, isTrue);
+
+    // 试用期间用户打开持久化兼容开关。
+    await settings.setEnabled(true);
+    expect(settings.effectiveEnabled, isTrue);
+
+    // 试用失败释放应清理内部未确认的临时兼容标志，不影响持久开关。
+    expect(settings.releaseFailedSessionFallback(gen), isTrue);
+    expect(settings.sessionFallbackEnabled, isFalse);
+    expect(settings.effectiveEnabled, isTrue);
+
+    // 随后用户关闭持久化开关，effectiveEnabled 立即归零。
+    await settings.setEnabled(false);
+    expect(settings.effectiveEnabled, isFalse);
+  });
+
+  testWidgets('首次重试预登记 A 代后、实际派发前换代为 B，走 WebView 成功时重绑并确认 B 代', (tester) async {
+    await mount(tester);
+    final webViewSettings = WebViewAdapterSettingsService.instance;
+    await webViewSettings.initialize(prefs);
+
+    int? genA;
+    int? genB;
+    int? preDispatchGen;
+    var switchedGeneration = false;
+    var webViewRequests = 0;
+    final nativeInner = _AlwaysChallengedAdapter();
+    final webViewLane = _ClosureAdapter((options) async {
+      webViewRequests++;
+      setRequestAdapterLogName(options, AdapterType.webview.name);
+      return ResponseBody.fromString(
+        '{"ok":true}',
+        200,
+        headers: {
+          Headers.contentTypeHeader: ['application/json'],
+        },
+      );
+    });
+    final aware = createWebViewAwareAdapterForTesting(
+      inner: nativeInner,
+      createWebViewAdapter: () => webViewLane,
+    );
+    final dio = DeadlineDio(
+      BaseOptions(baseUrl: 'https://linux.do'),
+      const Duration(seconds: 30),
+    )..httpClientAdapter = aware;
+    dio.interceptors.addAll([
+      InterceptorsWrapper(
+        onRequest: (options, handler) {
+          if (!switchedGeneration &&
+              options.extra[WebViewAdapterSettingsService
+                      .bindSessionFallbackOnDispatchExtraKey] ==
+                  true) {
+            switchedGeneration = true;
+            // 记录首次重试准备阶段已预登记的 A 代，随后模拟排队期间 A 代关闭、B 代开启。
+            preDispatchGen =
+                options.extra[WebViewAdapterSettingsService
+                        .sessionFallbackGenerationExtraKey]
+                    as int?;
+            webViewSettings.disableSessionFallback();
+            genB = webViewSettings.joinOrActivateSessionFallback(
+              autoFallback: true,
+            );
+          }
+          handler.next(options);
+        },
+      ),
+      ErrorInterceptor(),
+      CfChallengeInterceptor(dio: dio, cookieJarService: jar),
+    ]);
+    addTearDown(() => dio.close(force: true));
+
+    // 首请求走原生触发 CF 403，进入验证等待。
+    final request = dio.get<dynamic>('/rebind-on-dispatch.json');
+    await openVerification(tester);
+
+    // 验证结束前，模拟并发同伴激活尚未确认的 A 代临时兼容，使本请求首次重试预登记 A 代。
+    genA = webViewSettings.joinOrActivateSessionFallback(autoFallback: true);
+    expect(genA, isNotNull);
+
+    finishVerification();
+    await tester.pump(const Duration(seconds: 2));
+
+    final response = await request;
+    expect(response.statusCode, 200);
+    expect(switchedGeneration, isTrue);
+    expect(preDispatchGen, genA);
+    expect(genB, isNotNull);
+    expect(genB, isNot(genA));
+    expect(webViewRequests, 1);
+
+    // 派发期应已重绑到 B 代并由本次成功确认 B 代；因此 B 代的另一参与者失败后，
+    // B 代不得被回滚关闭。
+    expect(webViewSettings.releaseFailedSessionFallback(genB), isFalse);
+    expect(webViewSettings.sessionFallbackEnabled, isTrue);
+
+    await tester.pumpWidget(const SizedBox.shrink());
+  });
+
+  testWidgets('二次重放进入临时兼容 A 代后、实际派发前换代为 B，走 WebView 成功时重绑并确认 B 代', (
+    tester,
+  ) async {
+    await mount(tester);
+    final webViewSettings = WebViewAdapterSettingsService.instance;
+    await webViewSettings.initialize(prefs);
+    await webViewSettings.setAutoFallbackEnabled(true);
+
+    int? preDispatchGenA;
+    int? genB;
+    var switchedOnSecondReplay = false;
+    var webViewRequests = 0;
+    final nativeInner = _AlwaysChallengedAdapter();
+    final webViewLane = _ClosureAdapter((options) async {
+      webViewRequests++;
+      setRequestAdapterLogName(options, AdapterType.webview.name);
+      return ResponseBody.fromString(
+        '{"ok":true}',
+        200,
+        headers: {
+          Headers.contentTypeHeader: ['application/json'],
+        },
+      );
+    });
+    final aware = createWebViewAwareAdapterForTesting(
+      inner: nativeInner,
+      createWebViewAdapter: () => webViewLane,
+    );
+    final dio = DeadlineDio(
+      BaseOptions(baseUrl: 'https://linux.do'),
+      const Duration(seconds: 30),
+    )..httpClientAdapter = aware;
+    dio.interceptors.addAll([
+      InterceptorsWrapper(
+        onRequest: (options, handler) {
+          // 首次原生重试仍返回 403 后，二次重放会激活 A 代并携带
+          // sessionFallbackGenerationExtraKey + bindSessionFallbackOnDispatchExtraKey。
+          final gen =
+              options.extra[WebViewAdapterSettingsService
+                      .sessionFallbackGenerationExtraKey]
+                  as int?;
+          if (!switchedOnSecondReplay &&
+              gen != null &&
+              options.extra[WebViewAdapterSettingsService
+                      .bindSessionFallbackOnDispatchExtraKey] ==
+                  true) {
+            switchedOnSecondReplay = true;
+            preDispatchGenA = gen;
+            webViewSettings.disableSessionFallback();
+            genB = webViewSettings.joinOrActivateSessionFallback(
+              autoFallback: true,
+            );
+          }
+          handler.next(options);
+        },
+      ),
+      ErrorInterceptor(),
+      CfChallengeInterceptor(dio: dio, cookieJarService: jar),
+    ]);
+    addTearDown(() => dio.close(force: true));
+
+    final request = dio.get<dynamic>('/rebind-second-replay.json');
+    await openVerification(tester);
+    finishVerification();
+    await tester.pump(const Duration(seconds: 2));
+
+    final response = await request;
+    expect(response.statusCode, 200);
+    expect(switchedOnSecondReplay, isTrue);
+    expect(preDispatchGenA, isNotNull);
+    expect(genB, isNotNull);
+    expect(genB, isNot(preDispatchGenA));
+    expect(webViewRequests, 1);
+
+    // 二次重放派发时已重绑到 B 代并由 200 响应确认 B 代；B 代另一参与者失败后不关闭 B 代。
+    expect(webViewSettings.releaseFailedSessionFallback(genB), isFalse);
+    expect(webViewSettings.sessionFallbackEnabled, isTrue);
+
+    await tester.pumpWidget(const SizedBox.shrink());
+  });
+}
+
+class _ClosureAdapter implements HttpClientAdapter {
+  _ClosureAdapter(this._onFetch);
+
+  final Future<ResponseBody> Function(RequestOptions options) _onFetch;
+
+  @override
+  Future<ResponseBody> fetch(
+    RequestOptions options,
+    Stream<Uint8List>? requestStream,
+    Future<void>? cancelFuture,
+  ) => _onFetch(options);
+
+  @override
+  void close({bool force = false}) {}
+}
+
+class _FirstRetryPeersWebViewAdapter implements HttpClientAdapter {
+  _FirstRetryPeersWebViewAdapter({
+    required this.activatorInCompat,
+    required this.releaseActivator,
+    required this.peerSucceededFirstRetry,
+    required this.isWebViewLane,
+    this.releasePeerResponse,
+  });
+
+  final Completer<void> activatorInCompat;
+  final Completer<void> releaseActivator;
+  final Completer<void> peerSucceededFirstRetry;
+  final Completer<void>? releasePeerResponse;
+  final bool isWebViewLane;
+  final Map<String, int> _counts = {};
+
+  @override
+  Future<ResponseBody> fetch(
+    RequestOptions options,
+    Stream<Uint8List>? requestStream,
+    Future<void>? cancelFuture,
+  ) async {
+    final path = options.uri.path;
+    final count = (_counts[path] ?? 0) + 1;
+    _counts[path] = count;
+
+    if (!isWebViewLane) {
+      // 原生通道：首轮和激活者首次重试均返回 CF 挑战，促使激活者切入临时兼容模式。
+      setRequestAdapterLogName(options, AdapterType.core.name);
+      return ResponseBody.fromString(
+        '<html>challenge</html>',
+        403,
+        headers: {
+          Headers.contentTypeHeader: ['text/html'],
+          'cf-mitigated': ['challenge'],
+        },
+      );
+    }
+
+    if (path == '/activator.json') {
+      // 激活者进入兼容重放，等同伴首次重试走 WebView 后自己失败。
+      if (!activatorInCompat.isCompleted) activatorInCompat.complete();
+      await releaseActivator.future;
+      return ResponseBody.fromString(
+        '<html>challenge</html>',
+        403,
+        headers: {
+          Headers.contentTypeHeader: ['text/html'],
+          'cf-mitigated': ['challenge'],
+        },
+      );
+    }
+
+    // 同伴首次重试命中 WebView 通道。
+    await activatorInCompat.future;
+    if (!peerSucceededFirstRetry.isCompleted) {
+      peerSucceededFirstRetry.complete();
+    }
+    if (releasePeerResponse != null) {
+      await releasePeerResponse!.future;
+    }
+    return ResponseBody.fromString(
+      '{"ok":true}',
+      200,
+      headers: {
+        Headers.contentTypeHeader: ['application/json'],
+      },
+    );
+  }
+
+  @override
+  void close({bool force = false}) {}
 }
 
 class _AlwaysChallengedAdapter implements HttpClientAdapter {
@@ -1142,9 +1739,10 @@ class _ConcurrentChallengeAdapter implements HttpClientAdapter {
 }
 
 class _ChallengeAdapter implements HttpClientAdapter {
-  _ChallengeAdapter(this.retries);
+  _ChallengeAdapter(this.retries, {this.adapterName});
 
   final List<(int, bool)> retries;
+  final String? adapterName;
   int requests = 0;
   String? lastCookieHeader;
 
@@ -1154,6 +1752,9 @@ class _ChallengeAdapter implements HttpClientAdapter {
     Stream<Uint8List>? requestStream,
     Future<void>? cancelFuture,
   ) async {
+    if (adapterName != null) {
+      setRequestAdapterLogName(options, adapterName!);
+    }
     lastCookieHeader = options.headers['Cookie']?.toString();
     final (status, challenge) = ++requests == 1
         ? (403, true)
@@ -1166,6 +1767,48 @@ class _ChallengeAdapter implements HttpClientAdapter {
           challenge ? 'text/html' : 'application/json',
         ],
         if (challenge) 'cf-mitigated': ['challenge'],
+      },
+    );
+  }
+
+  @override
+  void close({bool force = false}) {}
+}
+
+class _ConcurrentCompatFallbackAdapter implements HttpClientAdapter {
+  _ConcurrentCompatFallbackAdapter({required this.onCompatFetch});
+
+  final Future<bool> Function(String path) onCompatFetch;
+  final Map<String, int> _attemptsByPath = {};
+
+  @override
+  Future<ResponseBody> fetch(
+    RequestOptions options,
+    Stream<Uint8List>? requestStream,
+    Future<void>? cancelFuture,
+  ) async {
+    final attempt = (_attemptsByPath[options.path] ?? 0) + 1;
+    _attemptsByPath[options.path] = attempt;
+    // 第 1 次初始请求与第 2 次原生重试均模拟 CF 403；第 3 次为兼容重放。
+    if (attempt <= 2) {
+      setRequestAdapterLogName(options, AdapterType.core.name);
+      return ResponseBody.fromString(
+        '<html>challenge</html>',
+        403,
+        headers: {
+          Headers.contentTypeHeader: ['text/html'],
+          'cf-mitigated': ['challenge'],
+        },
+      );
+    }
+    setRequestAdapterLogName(options, AdapterType.webview.name);
+    final ok = await onCompatFetch(options.path);
+    return ResponseBody.fromString(
+      ok ? '{}' : '<html>challenge</html>',
+      ok ? 200 : 403,
+      headers: {
+        Headers.contentTypeHeader: [ok ? 'application/json' : 'text/html'],
+        if (!ok) 'cf-mitigated': ['challenge'],
       },
     );
   }

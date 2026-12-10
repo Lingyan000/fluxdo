@@ -49,6 +49,11 @@ class AppCookieManager extends Interceptor {
     options.extra[_viaExtraKey] = _viaAdapter;
   }
 
+  /// 重放前清除上一跳残留的 WebView 路径标记，避免派发前失败误继承旧适配器状态。
+  static void clearWebViewAdapterMark(Map<String, dynamic> extra) {
+    extra.remove(_viaExtraKey);
+  }
+
   /// 判定 cookie 的 sweep 意图。
   /// 服务器下发 value=del / 空值 / 已过期时按 [SweepIntent.delete] 处理。
   static SweepIntent _intentForCookie(Cookie cookie) {

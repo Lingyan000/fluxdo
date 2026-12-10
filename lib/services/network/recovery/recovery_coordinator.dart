@@ -4,6 +4,10 @@ import 'dart:io';
 import 'package:dio/dio.dart';
 import 'package:flutter/foundation.dart';
 
+import '../adapters/adapter_log_metadata.dart';
+import '../adapters/webview_http_adapter.dart';
+import '../cookie/app_cookie_manager.dart';
+import '../webview/webview_adapter_settings_service.dart';
 import '../core/net_core_transport_error.dart';
 import '../flux_request_spec.dart';
 import 'recovery_policy.dart';
@@ -299,9 +303,19 @@ class RecoveryCoordinator extends Interceptor {
     required bool preferFreshConnection,
     int? avoidConnectionId,
   }) {
+    // 注意保留 authBackSyncPendingExtraKey：只要同一次逻辑请求在任一跳已向
+    // WebView 派发登录态首页（浏览器可能已轮换 _t），后续重放失败或超时仍不得
+    // 回退原生栈携带 Jar 旧凭据降级为匿名页。
     final extra = Map<String, dynamic>.from(previous.extra)
       ..[_managedKey] = true
-      ..remove(FluxRequestKeys.attemptConnectionId);
+      ..remove(FluxRequestKeys.attemptConnectionId)
+      ..remove(networkAdapterLogExtraKey)
+      ..remove(WebViewHttpAdapter.decodedPreloadedExtraKey)
+      ..remove(
+        WebViewAdapterSettingsService.bindSessionFallbackOnDispatchExtraKey,
+      )
+      ..remove(WebViewAdapterSettingsService.sessionFallbackGenerationExtraKey);
+    AppCookieManager.clearWebViewAdapterMark(extra);
     if (preferFreshConnection) {
       extra[FluxRequestKeys.preferFreshConnection] = true;
     } else {

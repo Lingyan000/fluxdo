@@ -29,6 +29,169 @@ import 'package:common_ui/common_ui.dart';
 import '../l10n/s.dart';
 import '../utils/dialog_utils.dart';
 
+/// 在登录页文档解析早期捕获完整的 `#data-preloaded` 快照。
+///
+/// 仅在 `<script>` 正文已是合法 JSON 对象（或旧版 `[data-preloaded]` 属性非空）
+/// 时才落盘，避免流式解析刚插入 `<script>` 起始标签、正文尚为空时就提前断开。
+@visibleForTesting
+const String loginPreloadedSnapshotScript = '''
+(function() {
+  if (window.__fluxdoPreloadedSnapshotInstalled) return;
+  window.__fluxdoPreloadedSnapshotInstalled = true;
+  function parsePreloaded(el) {
+    if (!el) return null;
+    var tag = (el.tagName || '').toUpperCase();
+    var text = tag === 'SCRIPT'
+      ? (el.textContent || '').trim()
+      : ((el.getAttribute && el.getAttribute('data-preloaded')) || '').trim();
+    if (!text) return null;
+    try {
+      var parsed = JSON.parse(text);
+      if (parsed === null || typeof parsed !== 'object' || Array.isArray(parsed)) {
+        return null;
+      }
+      return parsed;
+    } catch (_) {
+      return null;
+    }
+  }
+  function parseJsonObjectField(value) {
+    if (!value) return null;
+    if (typeof value === 'string') {
+      var trimmed = value.trim();
+      if (!trimmed) return null;
+      try {
+        var obj = JSON.parse(trimmed);
+        return obj !== null && typeof obj === 'object' && !Array.isArray(obj) ? obj : null;
+      } catch (_) {
+        return null;
+      }
+    }
+    return typeof value === 'object' && !Array.isArray(value) ? value : null;
+  }
+  function scoreSnapshot(parsed, setup) {
+    var cu = parseJsonObjectField(parsed.currentUser);
+    var hasCurrentUser = cu !== null && Object.keys(cu).length > 0;
+    var hasSite = parseJsonObjectField(parsed.site) !== null;
+    var hasSiteSettings = parseJsonObjectField(parsed.siteSettings) !== null;
+    if (!hasCurrentUser && !hasSite && !hasSiteSettings) return 0;
+    var hasSetup = Boolean(setup);
+    var reusable = hasSetup && hasCurrentUser && hasSite && hasSiteSettings;
+    return (reusable ? 100 : 0) +
+      (hasCurrentUser ? 8 : 0) +
+      (hasSite ? 4 : 0) +
+      (hasSiteSettings ? 2 : 0) +
+      (hasSetup ? 1 : 0);
+  }
+  function capture() {
+    var el = document.querySelector('#data-preloaded, [data-preloaded]');
+    var parsed = parsePreloaded(el);
+    if (!parsed) return false;
+    var setup = document.getElementById('data-discourse-setup');
+    var score = scoreSnapshot(parsed, setup);
+    if (score <= 0) return false;
+    var prevScore = window.__rawPreloadedScore || 0;
+    if (score >= prevScore) {
+      var parts = [el.outerHTML];
+      document.querySelectorAll('meta[name]').forEach(function(m) {
+        parts.push(m.outerHTML);
+      });
+      if (setup) parts.push(setup.outerHTML);
+      window.__rawPreloaded = parts.join('\\n');
+      window.__rawPreloadedScore = score;
+    }
+    return (window.__rawPreloadedScore || 0) >= 100;
+  }
+  if (capture()) return;
+  var root = document.documentElement || document;
+  if (!root || typeof MutationObserver !== 'function') return;
+  var observer = new MutationObserver(function() {
+    if (capture()) observer.disconnect();
+  });
+  observer.observe(root, { childList: true, subtree: true, characterData: true });
+  document.addEventListener('DOMContentLoaded', function() {
+    capture();
+    observer.disconnect();
+  }, { once: true });
+})();
+''';
+
+/// 读取登录页预加载快照：按登录恢复实际依赖的字段（setup、currentUser、site、
+/// siteSettings）比较实时 DOM 与缓存快照的完整度，仅在实时快照不弱于缓存时更新，
+/// 避免部分节点覆盖原本可复用的完整登录快照。
+@visibleForTesting
+const String readLoginPreloadedSnapshotScript = '''
+(function() {
+  function parsePreloaded(el) {
+    if (!el) return null;
+    var tag = (el.tagName || '').toUpperCase();
+    var text = tag === 'SCRIPT'
+      ? (el.textContent || '').trim()
+      : ((el.getAttribute && el.getAttribute('data-preloaded')) || '').trim();
+    if (!text) return null;
+    try {
+      var parsed = JSON.parse(text);
+      if (parsed === null || typeof parsed !== 'object' || Array.isArray(parsed)) {
+        return null;
+      }
+      return parsed;
+    } catch (_) {
+      return null;
+    }
+  }
+  function parseJsonObjectField(value) {
+    if (!value) return null;
+    if (typeof value === 'string') {
+      var trimmed = value.trim();
+      if (!trimmed) return null;
+      try {
+        var obj = JSON.parse(trimmed);
+        return obj !== null && typeof obj === 'object' && !Array.isArray(obj) ? obj : null;
+      } catch (_) {
+        return null;
+      }
+    }
+    return typeof value === 'object' && !Array.isArray(value) ? value : null;
+  }
+  function scoreSnapshot(parsed, setup) {
+    var cu = parseJsonObjectField(parsed.currentUser);
+    var hasCurrentUser = cu !== null && Object.keys(cu).length > 0;
+    var hasSite = parseJsonObjectField(parsed.site) !== null;
+    var hasSiteSettings = parseJsonObjectField(parsed.siteSettings) !== null;
+    if (!hasCurrentUser && !hasSite && !hasSiteSettings) return 0;
+    var hasSetup = Boolean(setup);
+    var reusable = hasSetup && hasCurrentUser && hasSite && hasSiteSettings;
+    return (reusable ? 100 : 0) +
+      (hasCurrentUser ? 8 : 0) +
+      (hasSite ? 4 : 0) +
+      (hasSiteSettings ? 2 : 0) +
+      (hasSetup ? 1 : 0);
+  }
+  var el = document.querySelector('#data-preloaded, [data-preloaded]');
+  var parsed = parsePreloaded(el);
+  if (parsed) {
+    var setup = document.getElementById('data-discourse-setup');
+    var liveScore = scoreSnapshot(parsed, setup);
+    var cached = window.__rawPreloaded;
+    var cachedScore = cached ? (window.__rawPreloadedScore || 0) : 0;
+    if (liveScore >= 100 && (!cached || liveScore >= cachedScore)) {
+      var parts = [el.outerHTML];
+      document.querySelectorAll('meta[name]').forEach(function(m) {
+        parts.push(m.outerHTML);
+      });
+      if (setup) parts.push(setup.outerHTML);
+      var live = parts.join('\\n');
+      window.__rawPreloaded = live;
+      window.__rawPreloadedScore = liveScore;
+      return live;
+    }
+  }
+  return (window.__rawPreloadedScore || 0) >= 100
+    ? (window.__rawPreloaded || null)
+    : null;
+})()
+''';
+
 /// WebView 登录页面（统一使用 flutter_inappwebview）
 class WebViewLoginPage extends ConsumerStatefulWidget {
   /// 初始加载的 URL，默认为登录页面
@@ -180,22 +343,10 @@ class _WebViewLoginPageState extends ConsumerState<WebViewLoginPage> {
                       initialUserScripts: UnmodifiableListView([
                         ...WebViewSettings.compatPolyfillScripts,
                         UserScript(
-                          source: '''
-                          new MutationObserver(function(_, obs) {
-                            var el = document.querySelector('#data-preloaded, [data-preloaded]');
-                            if (!el) return;
-                            obs.disconnect();
-                            var parts = [el.outerHTML];
-                            document.querySelectorAll('meta[name]').forEach(function(m) {
-                              parts.push(m.outerHTML);
-                            });
-                            var setup = document.getElementById('data-discourse-setup');
-                            if (setup) parts.push(setup.outerHTML);
-                            window.__rawPreloaded = parts.join('\\n');
-                          }).observe(document.documentElement, {childList: true, subtree: true});
-                        ''',
+                          source: loginPreloadedSnapshotScript,
                           injectionTime:
                               UserScriptInjectionTime.AT_DOCUMENT_START,
+                          forMainFrameOnly: true,
                         ),
                       ]),
                       onReceivedServerTrustAuthRequest: (_, challenge) =>
@@ -550,7 +701,7 @@ class _WebViewLoginPageState extends ConsumerState<WebViewLoginPage> {
       try {
         pageHtml =
             await controller.evaluateJavascript(
-                  source: 'window.__rawPreloaded || null',
+                  source: readLoginPreloadedSnapshotScript,
                 )
                 as String?;
       } catch (_) {}

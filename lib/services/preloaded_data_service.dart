@@ -7,12 +7,14 @@ import 'package:material_ui/material_ui.dart';
 import '../constants.dart';
 import '../models/topic.dart';
 import '../models/category.dart';
+import 'auth_session.dart';
 import 'network/adapters/webview_http_adapter.dart';
 import 'network/discourse_dio.dart';
 import 'network/flux_request_spec.dart';
 import 'network/cookie/csrf_token_service.dart';
 import 'cf_challenge_service.dart';
 import 'cf_clearance_refresh_service.dart';
+import 'preloaded_html_parser.dart';
 
 /// 预加载数据服务
 /// 从首页 HTML 中提取 Discourse 预加载数据，避免额外 API 请求。
@@ -50,7 +52,10 @@ class PreloadedDataService {
   List<String>? _pluginCandidates; // 首页 HTML 中扫到的 plugin js url 列表
   bool _hasDiscourseSetup = false; // 是否提取到 data-discourse-setup 标签
   bool _loaded = false;
-  bool _loading = false;
+  int _resetEpoch = 0;
+  int? _activeLoadEpoch;
+  int? _activeLoadGeneration;
+  Future<void>? _activeLoadFuture;
 
   PreloadedDataService._internal()
     : _dio = DiscourseDio.create(
@@ -498,6 +503,7 @@ class PreloadedDataService {
 
   /// 强制刷新预加载数据
   Future<void> refresh() async {
+    _resetEpoch++;
     _clearCachedData();
     await _loadPreloadedData();
   }
@@ -507,22 +513,44 @@ class PreloadedDataService {
   /// 适用于登录 WebView 已经拿到完整页面的场景，避免重复请求首页。
   /// 返回是否成功解析到 data-preloaded。
   Future<bool> hydrateFromHtml(String html) async {
+    final startEpoch = ++_resetEpoch;
+    final generation = AuthSession().generation;
     _clearCachedData();
-    final parsed = await _parsePreloadedDataFromHtml(html);
-    if (!parsed) {
+    final preloaded = await PreloadedHtmlParser.parseHtmlInIsolate(html);
+    if (_resetEpoch != startEpoch || !AuthSession().isValid(generation)) {
+      return false;
+    }
+    if (preloaded == null) {
       debugPrint('[PreloadedData] HTML 快照不包含可用的 data-preloaded');
       return false;
     }
-
-    if (!_hasReusableBootstrapData()) {
+    if (!_isPreloadedComplete(
+      html,
+      preloaded,
+      requireReusableBootstrap: true,
+    )) {
+      debugPrint('[PreloadedData] HTML 快照缺少完整引导数据，跳过恢复');
+      return false;
+    }
+    // 提交前推进代次并清空缓存（含可能被并发 HTTP 先写入的会话级字段）：
+    // 既避免与在途 ensureLoaded() 混合写入，也防止旧 HTTP 响应的
+    // sharedSessionKey / longPollingBaseUrl 残留在登录快照用户缓存中。
+    final commitEpoch = ++_resetEpoch;
+    _clearCachedData(clearSessionFields: true);
+    if (!_applyParsedPreloadedHtml(
+      html,
+      preloaded,
+      epoch: commitEpoch,
+      generation: generation,
+      requireReusableBootstrap: true,
+    )) {
       debugPrint(
-        '[PreloadedData] HTML 快照缺少完整引导数据: '
+        '[PreloadedData] HTML 快照缺少完整引导数据或解析失败: '
         'hasSetup=$_hasDiscourseSetup, '
-        'hasCurrentUser=${_currentUser != null}, '
+        'hasCurrentUser=${_currentUser != null && _currentUser!.isNotEmpty}, '
         'hasSiteSettings=${_siteSettings != null}, '
         'hasSite=${_site != null}',
       );
-      _clearCachedData();
       return false;
     }
 
@@ -531,7 +559,7 @@ class PreloadedDataService {
     return true;
   }
 
-  void _clearCachedData() {
+  void _clearCachedData({bool clearSessionFields = false}) {
     _loaded = false;
     _currentUser = null;
     _siteSettings = null;
@@ -547,6 +575,11 @@ class PreloadedDataService {
     _enabledReactions = null;
     _topicTrackingStateMeta = null;
     _hasDiscourseSetup = false;
+    if (clearSessionFields) {
+      _sharedSessionKey = null;
+      _longPollingBaseUrl = null;
+      _pluginCandidates = null;
+    }
     // 以下为站点级基础设施数据，不随用户登录状态变化。
     // 下次 HTML 解析时会自然更新，refresh 窗口期内保留可避免
     // UrlHelper CDN 降级和 MessageBus 连接中断。
@@ -573,6 +606,7 @@ class PreloadedDataService {
   }
 
   void reset() {
+    _resetEpoch++;
     _clearCachedData();
     _baseUri = '';
     _cdnUrl = null;
@@ -586,87 +620,200 @@ class PreloadedDataService {
   /// 确保数据已加载
   Future<void> _ensureLoaded({bool skipWebViewAdapter = false}) async {
     if (_loaded) return;
-    if (_loading) {
-      // 等待正在进行的加载完成
-      while (_loading) {
-        await Future.delayed(const Duration(milliseconds: 50));
+    final inFlight = _activeLoadFuture;
+    if (inFlight != null &&
+        _activeLoadEpoch == _resetEpoch &&
+        _activeLoadGeneration == AuthSession().generation) {
+      try {
+        await inFlight;
+      } catch (_) {
+        // 同代在途请求失败后，由当前调用方重新发起尝试。
       }
-      if (_loaded) return; // 上次成功了才跳过
+      if (_loaded) return;
     }
     await _loadPreloadedData(skipWebViewAdapter: skipWebViewAdapter);
   }
 
   /// 加载预加载数据
   Future<void> _loadPreloadedData({bool skipWebViewAdapter = false}) async {
-    if (_loading) return;
-    _loading = true;
-
-    try {
-      // 发起 HTTP 请求获取数据
-      debugPrint('[PreloadedData] 发起 HTTP 请求');
-      final response = await _dio.get(
-        AppConstants.baseUrl,
-        options: Options(
-          extra: {
-            if (AppConstants.skipCsrfForHomeRequest) 'skipCsrf': true,
-            // 诊断标注:首页 HTML 是 CF 盾高发路径,日志里需可辨识
-            'requestTag': 'preload-home',
-            // 允许在兼容模式（永久或临时）及 CF 重试兜底时由 WebView 适配器接管。
-            WebViewHttpAdapter.resourceKindExtraKey:
-                WebViewHttpAdapter.resourceKindHtml,
-            if (skipWebViewAdapter) FluxRequestKeys.skipWebViewAdapter: true,
-          },
-        ),
-      );
-
-      final html = response.data as String;
-      final parsed = await _parsePreloadedDataFromHtml(html);
-      if (!parsed) {
-        // 保留未加载状态，让启动页展示失败并允许重新请求。
-        throw const FormatException('首页 HTML 未解析出 data-preloaded 数据');
-      }
-      debugPrint('[PreloadedData] 数据加载成功');
-      _loaded = true;
-      // 预热完成后仅更新站点基础数据和 sitekey。cf_clearance 自动续期
-      // 由 BrowserTrustCoordinator 统一判断启动，避免预加载服务绕过生命周期门禁。
-    } finally {
-      _loading = false;
+    final generation = AuthSession().generation;
+    final resetEpoch = _resetEpoch;
+    final existing = _activeLoadFuture;
+    if (existing != null &&
+        _activeLoadEpoch == resetEpoch &&
+        _activeLoadGeneration == generation) {
+      return existing;
     }
+    late final Future<void> loadFuture;
+    loadFuture = _runLoadPreloadedData(
+      generation: generation,
+      resetEpoch: resetEpoch,
+      skipWebViewAdapter: skipWebViewAdapter,
+    ).whenComplete(() {
+      if (identical(_activeLoadFuture, loadFuture)) {
+        _activeLoadFuture = null;
+        _activeLoadEpoch = null;
+        _activeLoadGeneration = null;
+      }
+    });
+    _activeLoadFuture = loadFuture;
+    _activeLoadEpoch = resetEpoch;
+    _activeLoadGeneration = generation;
+    return loadFuture;
   }
 
-  /// 从 HTML 中解析预加载数据（兼容新旧两种形态）
-  Future<bool> _parsePreloadedDataFromHtml(String html) async {
+  Future<void> _runLoadPreloadedData({
+    required int generation,
+    required int resetEpoch,
+    required bool skipWebViewAdapter,
+  }) async {
+    // 发起 HTTP 请求获取数据
+    debugPrint('[PreloadedData] 发起 HTTP 请求');
+    final response = await _dio.get(
+      AppConstants.baseUrl,
+      options: Options(
+        extra: {
+          if (AppConstants.skipCsrfForHomeRequest) 'skipCsrf': true,
+          // 诊断标注:首页 HTML 是 CF 盾高发路径,日志里需可辨识
+          'requestTag': 'preload-home',
+          // 允许在兼容模式（永久或临时）及 CF 重试兜底时由 WebView 适配器接管。
+          WebViewHttpAdapter.resourceKindExtraKey:
+              WebViewHttpAdapter.resourceKindHtml,
+          if (skipWebViewAdapter) FluxRequestKeys.skipWebViewAdapter: true,
+        },
+      ),
+    );
+
+    if (!AuthSession().isValid(generation) || _resetEpoch != resetEpoch) {
+      // 已被新会话、reset()、refresh() 或 hydrateFromHtml() 接管：过期任务直接退出，不清空新缓存。
+      return;
+    }
+
+    final rawData = response.data;
+    if (rawData is! String) {
+      throw const FormatException('首页响应不是有效的 HTML 文本');
+    }
+    final preDecoded = response.requestOptions.extra.remove(
+      WebViewHttpAdapter.decodedPreloadedExtraKey,
+    );
+    final preloaded = preDecoded is Map<String, dynamic>
+        ? preDecoded
+        : await PreloadedHtmlParser.parseHtmlInIsolate(rawData);
+    if (!AuthSession().isValid(generation) || _resetEpoch != resetEpoch) {
+      return;
+    }
+    if (preloaded == null ||
+        !_applyParsedPreloadedHtml(
+          rawData,
+          preloaded,
+          epoch: resetEpoch,
+          generation: generation,
+          requireReusableBootstrap: false,
+        )) {
+      // 保留未加载状态，让启动页展示失败并允许重新请求。
+      throw const FormatException('首页 HTML 未解析出有效的 data-preloaded 数据');
+    }
+    debugPrint('[PreloadedData] 数据加载成功');
+    _loaded = true;
+    // 预热完成后仅更新站点基础数据和 sitekey。cf_clearance 自动续期
+    // 由 BrowserTrustCoordinator 统一判断启动，避免预加载服务绕过生命周期门禁。
+  }
+
+  static final RegExp _discourseSetupTagPattern = RegExp(
+    r'''id=["']data-discourse-setup["'][^>]*>''',
+    caseSensitive: false,
+  );
+
+  /// 匿名与登录态都应至少包含站点配置或站点元信息，避免空 `{}` 被永久标成已加载。
+  bool _hasMinimumBootstrapData() {
+    return _siteSettings != null || _site != null;
+  }
+
+  /// 纯只读校验预加载映射与 HTML 是否满足引导完整性要求，
+  /// 在写入 CSRF token、`sharedSessionKey` 等任何会话/单例状态前调用。
+  bool _isPreloadedComplete(
+    String html,
+    Map<String, dynamic> preloaded, {
+    required bool requireReusableBootstrap,
+  }) {
+    final currentUser = preloaded['currentUser'];
+    final siteSettings = preloaded['siteSettings'];
+    final site = preloaded['site'];
+    if (currentUser != null && currentUser is! Map<String, dynamic>) {
+      return false;
+    }
+    if (siteSettings != null && siteSettings is! Map<String, dynamic>) {
+      return false;
+    }
+    if (site != null && site is! Map<String, dynamic>) {
+      return false;
+    }
+    if (preloaded['topicTrackingStateMeta'] != null &&
+        preloaded['topicTrackingStateMeta'] is! Map<String, dynamic>) {
+      return false;
+    }
+    if (preloaded['customEmoji'] != null &&
+        preloaded['customEmoji'] is! List) {
+      return false;
+    }
+    final hasCurrentUser = currentUser is Map && currentUser.isNotEmpty;
+    final hasSiteSettings = siteSettings is Map<String, dynamic>;
+    final hasSite = site is Map<String, dynamic>;
+    if (requireReusableBootstrap) {
+      final hasSetup = _discourseSetupTagPattern.hasMatch(html);
+      return hasSetup && hasCurrentUser && hasSiteSettings && hasSite;
+    }
+    return hasSiteSettings || hasSite;
+  }
+
+  /// 将已解码的首页预加载数据与 HTML 元信息原子写入当前缓存。
+  ///
+  /// 先做纯只读完整性校验，只有满足引导要求且核心字段解析成功后，才提交
+  /// CSRF / `sharedSessionKey` / CDN 等会话数据并启动后台 isolate 解析，
+  /// 避免被拒绝的快照污染会话或回写脏状态。
+  bool _applyParsedPreloadedHtml(
+    String html,
+    Map<String, dynamic> preloaded, {
+    required int epoch,
+    required int generation,
+    required bool requireReusableBootstrap,
+  }) {
+    if (!_isPreloadedComplete(
+      html,
+      preloaded,
+      requireReusableBootstrap: requireReusableBootstrap,
+    )) {
+      return false;
+    }
+    if (!_applyPreloadedMapSync(preloaded)) {
+      _resetEpoch++;
+      _clearCachedData();
+      return false;
+    }
+    _extractCdnUrlFromHtml(html);
+    final isComplete = requireReusableBootstrap
+        ? _hasReusableBootstrapData()
+        : _hasMinimumBootstrapData();
+    if (!isComplete) {
+      _resetEpoch++;
+      _clearCachedData();
+      return false;
+    }
     _extractCsrfTokenFromHtml(html);
     _extractSharedSessionKeyFromHtml(html);
     _extractTurnstileSitekeyFromHtml(html);
     _extractBaseUriFromHtml(html);
-    _extractCdnUrlFromHtml(html);
-    _extractPluginCandidatesInBackground(html);
-
-    // 新版形态：<script type="application/json" id="data-preloaded">{...}</script>
-    // 内容是原始 JSON，不做 HTML 实体解码（否则正文中字面的 &quot; 会被误还原）
-    final scriptTag = RegExp(
-      '''<script[^>]*id=["']data-preloaded["'][^>]*>''',
-      caseSensitive: false,
-    ).firstMatch(html);
-    if (scriptTag != null) {
-      final start = scriptTag.end;
-      final end = html.indexOf('</script>', start);
-      if (end > start) {
-        return _parsePreloadedDataString(
-          html.substring(start, end),
-          htmlEntityEncoded: false,
-        );
-      }
-    }
-
-    // 旧版形态：元素属性 data-preloaded="..."（HTML 实体转义，Isolate 中解码）
-    final match = RegExp(r'data-preloaded="([^"]*)"').firstMatch(html);
-    if (match == null) {
-      debugPrint('[PreloadedData] 未找到 data-preloaded 数据');
-      return false;
-    }
-    return _parsePreloadedDataString(match.group(1)!, htmlEntityEncoded: true);
+    _extractPluginCandidatesInBackground(
+      html,
+      epoch: epoch,
+      generation: generation,
+    );
+    _parseTopicListFromPreloaded(
+      preloaded,
+      epoch: epoch,
+      generation: generation,
+    );
+    return true;
   }
 
   void _extractCsrfTokenFromHtml(String html) {
@@ -753,7 +900,11 @@ class PreloadedDataService {
   /// 全 HTML 正则扫描可能较重，因此放到后台 isolate 异步填充，避免阻塞
   /// PreheatLogo 动画和预加载关键路径。未及时产出时 bootstrap 会降级为
   /// 自己 fetch 首页扫描，功能不受影响。
-  void _extractPluginCandidatesInBackground(String html) {
+  void _extractPluginCandidatesInBackground(
+    String html, {
+    required int epoch,
+    required int generation,
+  }) {
     final baseUrl = AppConstants.baseUrl;
     unawaited(() async {
       try {
@@ -763,6 +914,9 @@ class PreloadedDataService {
           _extractPluginCandidatesInIsolate,
           [html, baseUrl],
         );
+        if (!AuthSession().isValid(generation) || _resetEpoch != epoch) {
+          return;
+        }
         _pluginCandidates = ordered.isEmpty ? null : List.unmodifiable(ordered);
         if (ordered.isNotEmpty) {
           debugPrint(
@@ -778,6 +932,7 @@ class PreloadedDataService {
   bool _hasReusableBootstrapData() {
     return _hasDiscourseSetup &&
         _currentUser != null &&
+        _currentUser!.isNotEmpty &&
         _siteSettings != null &&
         _site != null;
   }
@@ -802,27 +957,14 @@ class PreloadedDataService {
     debugPrint('[PreloadedData] baseUri: $_baseUri');
   }
 
-  /// 解析预加载数据字符串
-  ///
-  /// [htmlEntityEncoded] 为 true 时（旧版属性形态）先做 HTML 实体解码。
-  Future<bool> _parsePreloadedDataString(
-    String dataString, {
-    required bool htmlEntityEncoded,
-  }) async {
+  /// 将外层与首屏核心 key 已解码的预加载映射同步写入单例缓存（不启动后台任务）。
+  bool _applyPreloadedMapSync(Map<String, dynamic> preloaded) {
     try {
-      // 在 Isolate 中完成（可选的）HTML entity 解码 + 外层/内层 JSON 解码
-      final preloaded = await compute(_decodePreloadedJsonInIsolate, [
-        dataString,
-        if (htmlEntityEncoded) 'entity',
-      ]);
-      if (preloaded == null) {
-        debugPrint('[PreloadedData] 预加载 JSON 解析为空');
-        return false;
-      }
 
       // 解析 currentUser（已在 Isolate 中完成 jsonDecode）
-      if (preloaded.containsKey('currentUser')) {
-        _currentUser = preloaded['currentUser'] as Map<String, dynamic>;
+      final rawCurrentUser = preloaded['currentUser'];
+      if (rawCurrentUser is Map<String, dynamic>) {
+        _currentUser = rawCurrentUser.isEmpty ? null : rawCurrentUser;
         debugPrint(
           '[PreloadedData] currentUser 解析成功: id=${_currentUser?['id']}, '
           'unread_notifications=${_currentUser?['unread_notifications']}, '
@@ -831,8 +973,9 @@ class PreloadedDataService {
       }
 
       // 解析 siteSettings
-      if (preloaded.containsKey('siteSettings')) {
-        _siteSettings = preloaded['siteSettings'] as Map<String, dynamic>;
+      final rawSiteSettings = preloaded['siteSettings'];
+      if (rawSiteSettings is Map<String, dynamic>) {
+        _siteSettings = rawSiteSettings;
         AvatarUrl.configure(_siteSettings?['avatar_sizes']);
 
         // 提取 reactions 配置
@@ -897,9 +1040,6 @@ class PreloadedDataService {
         );
       }
 
-      // 解析首页话题列表（如果存在）
-      // 注意：这个数据可能在不同的 key 下，需要检查多个位置
-      _parseTopicListFromPreloaded(preloaded);
       return true;
     } catch (e) {
       debugPrint('[PreloadedData] JSON 解析失败: $e');
@@ -908,7 +1048,11 @@ class PreloadedDataService {
   }
 
   /// 从预加载数据中解析话题列表
-  void _parseTopicListFromPreloaded(Map<String, dynamic> preloaded) {
+  void _parseTopicListFromPreloaded(
+    Map<String, dynamic> preloaded, {
+    required int epoch,
+    required int generation,
+  }) {
     // 尝试多个可能的 key
     final possibleKeys = ['topicList', 'topic_list', 'latest'];
 
@@ -917,7 +1061,7 @@ class PreloadedDataService {
         try {
           final value = preloaded[key];
           if (value is String) {
-            _decodeTopicListAsync(value);
+            _decodeTopicListAsync(value, epoch: epoch, generation: generation);
             return;
           } else if (value is Map) {
             _topicListData = value as Map<String, dynamic>;
@@ -931,7 +1075,11 @@ class PreloadedDataService {
             debugPrint(
               '[PreloadedData] topic_list 解析成功 (key=$key), topics=$topicsCount',
             );
-            _parseTopicListResponseAsync(_topicListData!);
+            _parseTopicListResponseAsync(
+              _topicListData!,
+              epoch: epoch,
+              generation: generation,
+            );
             return;
           }
         } catch (e) {
@@ -941,12 +1089,21 @@ class PreloadedDataService {
     }
   }
 
-  void _decodeTopicListAsync(String rawJson) {
-    _topicListResponseCompleter ??= Completer<TopicListResponse?>();
+  void _decodeTopicListAsync(
+    String rawJson, {
+    required int epoch,
+    required int generation,
+  }) {
+    final completer = _topicListResponseCompleter ??=
+        Completer<TopicListResponse?>();
     compute(_decodeTopicListInIsolate, rawJson)
         .then((decoded) {
+          if (_resetEpoch != epoch || !AuthSession().isValid(generation)) {
+            if (!completer.isCompleted) completer.complete(null);
+            return;
+          }
           if (decoded == null) {
-            _topicListResponseCompleter?.complete(null);
+            if (!completer.isCompleted) completer.complete(null);
             return;
           }
           _topicListData = decoded;
@@ -957,25 +1114,38 @@ class PreloadedDataService {
           debugPrint(
             '[PreloadedData] topic_list 解析成功 (async), topics=$topicsCount',
           );
-          _parseTopicListResponseAsync(decoded);
+          _parseTopicListResponseAsync(
+            decoded,
+            epoch: epoch,
+            generation: generation,
+          );
         })
         .catchError((e) {
           debugPrint('[PreloadedData] 异步解析 topic_list 失败: $e');
-          _topicListResponseCompleter?.complete(null);
+          if (!completer.isCompleted) completer.complete(null);
         });
   }
 
-  void _parseTopicListResponseAsync(Map<String, dynamic> data) {
-    _topicListResponseCompleter ??= Completer<TopicListResponse?>();
+  void _parseTopicListResponseAsync(
+    Map<String, dynamic> data, {
+    required int epoch,
+    required int generation,
+  }) {
+    final completer = _topicListResponseCompleter ??=
+        Completer<TopicListResponse?>();
     compute(_parseTopicListInIsolate, data)
         .then((result) {
+          if (_resetEpoch != epoch || !AuthSession().isValid(generation)) {
+            if (!completer.isCompleted) completer.complete(null);
+            return;
+          }
           _cachedTopicListResponse = result;
           debugPrint('[PreloadedData] TopicListResponse 异步缓存成功');
-          _topicListResponseCompleter?.complete(result);
+          if (!completer.isCompleted) completer.complete(result);
         })
         .catchError((e) {
           debugPrint('[PreloadedData] 异步解析 TopicListResponse 失败: $e');
-          _topicListResponseCompleter?.complete(null);
+          if (!completer.isCompleted) completer.complete(null);
         });
   }
 
@@ -990,10 +1160,16 @@ class PreloadedDataService {
     final rawJson = _topicTrackingStatesRawJson;
     if (rawJson == null || rawJson.isEmpty) return;
 
+    final epoch = _resetEpoch;
+    final generation = AuthSession().generation;
     final completer = Completer<List<Map<String, dynamic>>?>();
     _topicTrackingStatesCompleter = completer;
     try {
       final decoded = await compute(_decodeTopicTrackingStatesInIsolate, rawJson);
+      if (_resetEpoch != epoch || !AuthSession().isValid(generation)) {
+        completer.complete(null);
+        return;
+      }
       _topicTrackingStates = decoded;
       _topicTrackingStatesRawJson = null;
       debugPrint(
@@ -1028,55 +1204,6 @@ List<Map<String, dynamic>>? _decodeTopicTrackingStatesInIsolate(
   final decoded = jsonDecode(rawJson);
   if (decoded is! List) return null;
   return decoded.cast<Map<String, dynamic>>();
-}
-
-Map<String, dynamic>? _decodePreloadedJsonInIsolate(List<String> input) {
-  final rawJson = input[0];
-  final htmlEntityEncoded = input.length > 1 && input[1] == 'entity';
-
-  // 旧版属性形态需要 HTML entity 解码；新版 script 标签形态是原始 JSON
-  final unescaped = htmlEntityEncoded
-      ? rawJson
-            .replaceAll('&quot;', '"')
-            .replaceAll('&amp;', '&')
-            .replaceAll('&lt;', '<')
-            .replaceAll('&gt;', '>')
-            .replaceAll('&#39;', "'")
-      : rawJson;
-
-  final decoded = jsonDecode(unescaped);
-  final Map<String, dynamic> result;
-  if (decoded is Map<String, dynamic>) {
-    result = decoded;
-  } else if (decoded is Map) {
-    result = decoded.cast<String, dynamic>();
-  } else {
-    return null;
-  }
-
-  // 内层 value 也是 JSON 字符串；这里只解启动首屏必须同步可用的 key。
-  // 大体积但非首屏硬依赖的数据（topicTrackingStates / topic_list）保持 raw
-  // 字符串，后续按需异步解码，避免卡住 ensureLoaded 的关键路径。
-  const eagerKeys = {
-    'currentUser',
-    'siteSettings',
-    'site',
-    'topicTrackingStateMeta',
-    'customEmoji',
-  };
-  for (final key in result.keys.toList()) {
-    if (!eagerKeys.contains(key)) continue;
-    final value = result[key];
-    if (value is String) {
-      try {
-        result[key] = jsonDecode(value);
-      } catch (_) {
-        // 非 JSON 字符串，保持原值
-      }
-    }
-  }
-
-  return result;
 }
 
 List<String> _extractPluginCandidatesInIsolate(List<String> input) =>

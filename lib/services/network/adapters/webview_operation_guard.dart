@@ -8,22 +8,37 @@ class WebViewOperationGuard {
     Future<void>? cancel,
     required Object cancelError,
   }) {
-    _timer = Timer(timeout, () => stop(timeoutError));
+    _timeoutError = timeoutError;
+    _cancelError = cancelError;
+    _timer = Timer(timeout, () {
+      final err = _timeoutError;
+      if (err != null) stop(err);
+    });
     cancel?.then(
-      (_) => stop(cancelError),
-      onError: (Object _) => stop(cancelError),
+      (_) {
+        final err = _cancelError;
+        if (err != null) stop(err);
+      },
+      onError: (Object _) {
+        final err = _cancelError;
+        if (err != null) stop(err);
+      },
     );
   }
 
   final _stopped = Completer<Object>();
   late final Timer _timer;
+  Object? _timeoutError;
+  Object? _cancelError;
   Object? _error;
+  bool _stoppedFlag = false;
   bool _disposed = false;
 
-  bool get isStopped => _error != null;
+  bool get isStopped => _stoppedFlag;
 
   void stop(Object error) {
-    if (_disposed || _error != null) return;
+    if (_disposed || _stoppedFlag) return;
+    _stoppedFlag = true;
     _error = error;
     _stopped.complete(error);
   }
@@ -41,5 +56,8 @@ class WebViewOperationGuard {
   void dispose() {
     _disposed = true;
     _timer.cancel();
+    _timeoutError = null;
+    _cancelError = null;
+    _error = null;
   }
 }

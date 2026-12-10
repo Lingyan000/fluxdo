@@ -22,6 +22,15 @@ class WebViewAdapterSettingsService {
   static const _enabledKey = 'webview_adapter_enabled';
   static const _autoFallbackEnabledKey = 'webview_auto_fallback_enabled';
 
+  /// 请求 `extra` 键：指示分流适配器在实际派发到 WebView 时为尚未确认的
+  /// 临时兼容波次登记同代参与者（仅 CF 重试等会负责确认/释放的调用方启用）。
+  static const String bindSessionFallbackOnDispatchExtraKey =
+      '_bindSessionFallbackOnDispatch';
+
+  /// 请求 `extra` 键：记录当前请求已绑定的临时兼容波次代次编号。
+  static const String sessionFallbackGenerationExtraKey =
+      '_sessionFallbackGeneration';
+
   /// 用户持久化的兼容模式开关。
   ///
   /// 设置页只监听这个 notifier，避免把 CF 恢复流程启用的临时兼容模式
@@ -43,6 +52,11 @@ class WebViewAdapterSettingsService {
 
   SharedPreferences? _prefs;
   bool _autoFallbackSuppressedForSession = false;
+  int _sessionFallbackGeneration = 0;
+  bool _sessionFallbackConfirmed = false;
+  bool _sessionFallbackPromptShown = false;
+  bool _sessionFallbackAutoActivated = false;
+  int _sessionFallbackPendingParticipants = 0;
 
   /// 用户持久化设置是否开启。
   bool get enabled => notifier.value;
@@ -119,6 +133,119 @@ class WebViewAdapterSettingsService {
     _setSessionFallbackEnabled(true);
   }
 
+  /// 若当前存在尚未确认的临时兼容波次，将其登记为同代参与者并返回代次；
+  /// 已确认、已持久开启或未启用时返回 null。
+  int? joinPendingSessionFallbackIfActive() {
+    if (persistentEnabled || !sessionFallbackEnabled) return null;
+    if (_sessionFallbackConfirmed ||
+        _sessionFallbackPendingParticipants <= 0) {
+      return null;
+    }
+    _sessionFallbackPendingParticipants++;
+    return _sessionFallbackGeneration;
+  }
+
+  /// 在请求实际派发到 WebView 时，确保其绑定到当前激活的临时兼容波次。
+  ///
+  /// - 若 [existingGeneration] 仍是当前激活代次，直接复用不重复计数；
+  /// - 若在准备重试与实际派发之间发生了换代，释放已失效旧代次并加入新的
+  ///   未确认波次，避免请求在 B 代走 WebView 成功后仍只确认已关闭的 A 代；
+  /// - 若当前无待确认的新波次，返回 null。
+  int? ensureBoundToCurrentPendingSessionFallback(int? existingGeneration) {
+    if (persistentEnabled || !sessionFallbackEnabled) {
+      if (existingGeneration != null) {
+        releaseFailedSessionFallback(existingGeneration);
+      }
+      return null;
+    }
+    if (_sessionFallbackConfirmed ||
+        _sessionFallbackPendingParticipants <= 0) {
+      if (existingGeneration != null &&
+          existingGeneration != _sessionFallbackGeneration) {
+        releaseFailedSessionFallback(existingGeneration);
+      }
+      return existingGeneration == _sessionFallbackGeneration
+          ? existingGeneration
+          : null;
+    }
+    if (existingGeneration == _sessionFallbackGeneration) {
+      return existingGeneration;
+    }
+    if (existingGeneration != null) {
+      releaseFailedSessionFallback(existingGeneration);
+    }
+    _sessionFallbackPendingParticipants++;
+    return _sessionFallbackGeneration;
+  }
+
+  /// 为当前兼容回退波次激活或加入临时兼容模式，返回本波次的代次编号。
+  ///
+  /// - 若持久化兼容已开启，或临时兼容在进入前已稳定开启（已确认或外部显式启用），
+  ///   返回 null，调用方不重复提示也不在失败时回滚；
+  /// - 若当前已有同波次未确认的并发请求正在试探临时兼容，返回同一代次并递增
+  ///   参与者计数，确保只有当同代所有参与者全部失败且无一成功时才回滚，同时
+  ///   由同代首个成功请求统一负责确认与提示。
+  int? joinOrActivateSessionFallback({required bool autoFallback}) {
+    if (persistentEnabled) return null;
+    if (sessionFallbackEnabled) {
+      if (_sessionFallbackConfirmed ||
+          _sessionFallbackPendingParticipants <= 0) {
+        return null;
+      }
+      _sessionFallbackPendingParticipants++;
+      return _sessionFallbackGeneration;
+    }
+    enableSessionFallback();
+    _sessionFallbackAutoActivated = autoFallback;
+    _sessionFallbackPendingParticipants = 1;
+    return _sessionFallbackGeneration;
+  }
+
+  /// 确认指定代次的临时兼容模式已由真实成功请求验证。
+  ///
+  /// 仅当该代仍是当前激活代且尚无提示展示过时，返回 `shouldPrompt: true`，
+  /// 由首个成功的参与者（无论其是否为最初激活者）负责弹出提示。
+  ({bool shouldPrompt, bool autoFallback}) confirmSessionFallback(
+    int? generation,
+  ) {
+    if (generation == null ||
+        !sessionFallbackEnabled ||
+        generation != _sessionFallbackGeneration) {
+      return (shouldPrompt: false, autoFallback: false);
+    }
+    if (_sessionFallbackPendingParticipants > 0) {
+      _sessionFallbackPendingParticipants--;
+    }
+    _sessionFallbackConfirmed = true;
+    if (!persistentEnabled && !_sessionFallbackPromptShown) {
+      _sessionFallbackPromptShown = true;
+      return (
+        shouldPrompt: true,
+        autoFallback: _sessionFallbackAutoActivated,
+      );
+    }
+    return (shouldPrompt: false, autoFallback: false);
+  }
+
+  /// 释放一个失败或取消的同代参与者；仅当同代所有参与者都已结束且无一成功时
+  /// 回滚关闭临时兼容模式，避免并发先败的一方打断仍在途的同伴，也避免跨代误关。
+  ///
+  /// 注意：即使用户在试用期间开启了持久化开关，也必须完成计数递减并在全员失败时
+  /// 清理内部临时标志，避免用户随后关闭持久化开关后残留未确认的临时兼容态。
+  bool releaseFailedSessionFallback(int? generation) {
+    if (generation == null) return false;
+    if (!sessionFallbackEnabled) return false;
+    if (generation != _sessionFallbackGeneration) return false;
+    if (_sessionFallbackPendingParticipants > 0) {
+      _sessionFallbackPendingParticipants--;
+    }
+    if (_sessionFallbackConfirmed || _sessionFallbackPendingParticipants > 0) {
+      return false;
+    }
+    disableSessionFallback();
+    return true;
+  }
+
   /// 退出当前会话的临时兼容模式。
   void disableSessionFallback() {
     _setSessionFallbackEnabled(false);
@@ -151,6 +278,18 @@ class WebViewAdapterSettingsService {
   void _setSessionFallbackEnabled(bool value) {
     if (sessionFallbackNotifier.value == value) return;
     final previous = sessionFallbackNotifier.value;
+    if (value) {
+      _sessionFallbackGeneration++;
+      _sessionFallbackConfirmed = false;
+      _sessionFallbackPromptShown = false;
+      _sessionFallbackAutoActivated = false;
+      _sessionFallbackPendingParticipants = 0;
+    } else {
+      _sessionFallbackConfirmed = false;
+      _sessionFallbackPromptShown = false;
+      _sessionFallbackAutoActivated = false;
+      _sessionFallbackPendingParticipants = 0;
+    }
     sessionFallbackNotifier.value = value;
     _syncEffectiveEnabled();
     _logChange('webview_session_fallback', previous, value, persistent: false);
@@ -192,6 +331,11 @@ class WebViewAdapterSettingsService {
   void resetForTest() {
     _prefs = null;
     _autoFallbackSuppressedForSession = false;
+    _sessionFallbackGeneration = 0;
+    _sessionFallbackConfirmed = false;
+    _sessionFallbackPromptShown = false;
+    _sessionFallbackAutoActivated = false;
+    _sessionFallbackPendingParticipants = 0;
     notifier.value = false;
     autoFallbackNotifier.value = false;
     sessionFallbackNotifier.value = false;
