@@ -826,7 +826,7 @@ class _ReplySheetState extends ConsumerState<ReplySheet>
       draftKey: '${Draft.newTopicKey}_${DateTime.now().microsecondsSinceEpoch}',
     );
     final navigator = Navigator.of(context);
-    final route = ModalComposerPageRoute<int>(builder: (_) => page);
+    final route = InteractionPageRoute<int>(builder: (_) => page);
     _allowClose = true;
     _discarded = true;
     final sourceDraft = _draftController;

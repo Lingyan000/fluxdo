@@ -515,7 +515,7 @@ class _CategoryTopicsPageState extends ConsumerState<CategoryTopicsPage>
   Future<void> _createTopic() async {
     final topicId = await Navigator.push<int>(
       context,
-      ModalComposerPageRoute(
+      InteractionPageRoute(
         builder: (_) => CreateTopicPage(
           initialCategoryId: widget.category.id,
           initialTags: _selectedTags.isNotEmpty ? _selectedTags : null,

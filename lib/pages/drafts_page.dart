@@ -259,7 +259,7 @@ class _DraftsPageState extends ConsumerState<DraftsPage> {
       // 新话题草稿：直接带入草稿内容首帧恢复，不再重复弹恢复提示
       await Navigator.push(
         context,
-        ModalComposerPageRoute(
+        InteractionPageRoute(
           builder: (_) =>
               CreateTopicPage(draftKey: draft.draftKey, initialDraft: draft),
         ),

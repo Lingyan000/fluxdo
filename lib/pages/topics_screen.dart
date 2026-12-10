@@ -419,7 +419,7 @@ class _TopicsScreenState extends ConsumerState<TopicsScreen> {
     final preloadedDraftFuture = _takePrefetchedNewTopicDraft();
     final topicId = await Navigator.push<int>(
       context,
-      ModalComposerPageRoute(
+      InteractionPageRoute(
         builder: (_) => CreateTopicPage(
           initialCategoryId: categoryId,
           initialTags: tags.isNotEmpty ? tags : null,
