@@ -4,6 +4,7 @@ import 'package:timezone/timezone.dart' as tz;
 
 import '../../l10n/s.dart';
 import '../../models/forum_preferences.dart';
+import '../../utils/time_utils.dart';
 
 String preferenceSectionLabel(
   ForumPreferenceSection section,
@@ -200,6 +201,7 @@ List<ForumPreferenceField> preferenceFields(
         uploadType: 'card_background',
       );
       group = l.forumPrefs_basicProfile;
+      TimeUtils.ensureTimezoneInitialized();
       option(
         'timezone',
         l.forumPrefs_timezone,

@@ -108,10 +108,40 @@ class StickerThumbnailProxyNotifier extends StateNotifier<bool> {
 /// id、没有元信息,tab 栏先显示占位,详情到手即自愈;分组在市场侧改了名字
 /// 或图标也从这里跟上。
 final stickerGroupDetailProvider =
-    FutureProvider.family<StickerGroupDetail, String>((ref, groupId) async {
+    FutureProvider.autoDispose.family<StickerGroupDetail, String>((
+      ref,
+      groupId,
+    ) async {
+      void Function()? closeKeepAlive;
+      void syncKeepAlive(bool subscribed) {
+        if (subscribed) {
+          closeKeepAlive ??= ref.keepAlive().close;
+        } else {
+          final close = closeKeepAlive;
+          closeKeepAlive = null;
+          close?.call();
+        }
+      }
+
+      // 仅已订阅分组常驻内存（面板开关可秒开）；退订后关闭 keepAlive，
+      // 待面板移除该分组或无活跃监听时自动彻底释放，不再永久驻留。
+      ref.listen<bool>(
+        subscribedStickerGroupsProvider.select(
+          (groups) => groups.any((g) => g.id == groupId),
+        ),
+        (_, next) {
+          syncKeepAlive(next);
+        },
+        fireImmediately: true,
+      );
+      ref.onDispose(() {
+        closeKeepAlive = null;
+      });
+
       final service = ref.watch(stickerMarketServiceProvider);
       try {
         final detail = await service.getGroupDetail(groupId);
+        if (!ref.mounted) return detail;
         unawaited(
           ref
               .read(subscribedStickerGroupsProvider.notifier)

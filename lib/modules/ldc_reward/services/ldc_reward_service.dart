@@ -27,12 +27,27 @@ class LdcRewardService {
   final String _clientIdPrefix;
   final int _clientSecretLen;
   final Dio _dio;
+  bool _closed = false;
 
-  LdcRewardService({required String clientId, required String clientSecret})
-      : _authHeader = 'Basic ${base64Encode(utf8.encode('$clientId:$clientSecret'))}',
-        _clientIdPrefix = clientId.substring(0, min(4, clientId.length)),
-        _clientSecretLen = clientSecret.length,
-        _dio = DiscourseDio.create();
+  LdcRewardService({
+    required String clientId,
+    required String clientSecret,
+    @visibleForTesting Dio Function()? dioFactory,
+  }) : _authHeader =
+           'Basic ${base64Encode(utf8.encode('$clientId:$clientSecret'))}',
+       _clientIdPrefix = clientId.substring(0, min(4, clientId.length)),
+       _clientSecretLen = clientSecret.length,
+       _dio = (dioFactory ?? DiscourseDio.create)();
+
+  /// 关闭内部自建的 Dio 实例，释放适配器及全局监听（幂等）。
+  void close({bool force = false}) {
+    if (_closed) return;
+    _closed = true;
+    _dio.close(force: force);
+  }
+
+  /// 释放内部资源，语义等同 [close]。
+  void dispose({bool force = false}) => close(force: force);
 
   /// 执行打赏
   Future<LdcRewardResult> distribute(LdcRewardRequest request) async {

@@ -1,10 +1,18 @@
-import 'package:common_ui/common_ui.dart';
-import 'package:fluxdo/utils/avatar_url.dart';
-
 import 'dart:math' as math;
 
-import 'package:material_ui/material_ui.dart';
+import 'package:common_ui/common_ui.dart';
+import 'package:flutter/foundation.dart' show ValueListenable, visibleForTesting;
+import 'package:flutter/rendering.dart'
+    show
+        BoxHitTestResult,
+        LayerHandle,
+        PaintingContext,
+        PipelineOwner,
+        RenderProxyBox,
+        TransformLayer;
 import 'package:flutter/scheduler.dart';
+import 'package:fluxdo/utils/avatar_url.dart';
+import 'package:material_ui/material_ui.dart';
 import 'package:visibility_detector/visibility_detector.dart';
 
 import '../../../models/topic.dart';
@@ -65,13 +73,28 @@ class BoostDanmaku extends StatefulWidget {
     this.highlightUsername,
   });
 
+  /// 仅供测试：观测弹幕容器父级 build 次数。
+  @visibleForTesting
+  static VoidCallback? debugOnParentBuild;
+
+  /// 仅供测试：观测单条弹幕内容子树 build 次数。
+  @visibleForTesting
+  static VoidCallback? debugOnItemBuild;
+
+  /// 仅供测试：当前处于运行状态的弹幕 Ticker 计数。
+  @visibleForTesting
+  static int get debugActiveTickerCount => _BoostDanmakuState._activeTickerCount;
+
   @override
   State<BoostDanmaku> createState() => _BoostDanmakuState();
 }
 
 class _BoostDanmakuState extends State<BoostDanmaku>
     with SingleTickerProviderStateMixin, WidgetsBindingObserver {
+  static int _activeTickerCount = 0;
+
   late final Ticker _ticker;
+  bool _tickerTrackedActive = false;
   Duration _lastElapsed = Duration.zero;
 
   final List<_FlyingDanmaku> _flying = [];
@@ -122,6 +145,13 @@ class _BoostDanmakuState extends State<BoostDanmaku>
     _seenBoostIds.addAll(widget.boosts.map((b) => b.id));
   }
 
+  void _clearFlying() {
+    for (final item in _flying) {
+      item.dispose();
+    }
+    _flying.clear();
+  }
+
   @override
   void didUpdateWidget(covariant BoostDanmaku oldWidget) {
     super.didUpdateWidget(oldWidget);
@@ -131,6 +161,9 @@ class _BoostDanmakuState extends State<BoostDanmaku>
           .where((id) => !_seenBoostIds.contains(id))
           .toSet();
       _rebuildGroups();
+      if (_groups.isEmpty && _flying.isNotEmpty) {
+        _clearFlying();
+      }
       // 组已消失(boost 被删)的排队项出队
       _pendingKeys.removeWhere((key) => !_groupsByKey.containsKey(key));
       // 含新 boost 的组补进队列:全新组、和"新 boost 合入已放完的组"
@@ -141,26 +174,39 @@ class _BoostDanmakuState extends State<BoostDanmaku>
           _pendingKeys.add(group.groupingKey);
         }
       }
-      _ensureTicker(); // 新 boost 到达:停表状态下重新起飞
+      _syncTicker(); // 统一经 _syncTicker 裁决，严守 TickerMode 与前后台状态
     }
   }
 
-  /// Ticker 生命周期唯一裁决点:可见 且 还有活(飞行中/待发射)才跑。
-  void _ensureTicker() {
-    final hasWork = _flying.isNotEmpty || _pendingKeys.isNotEmpty;
-    final shouldRun = _visible && _groups.isNotEmpty && hasWork;
-    if (shouldRun && !_ticker.isActive) {
-      _lastElapsed = Duration.zero;
-      _ticker.start();
-    } else if (!shouldRun && _ticker.isActive) {
+  void _startTicker() {
+    if (_ticker.isActive) return;
+    // Ticker 每次重新启动都会从零计时，必须同步重置差值基准，
+    // 否则从后台/离屏恢复时第一帧会把暂停时长当作动画位移。
+    _lastElapsed = Duration.zero;
+    _ticker.start();
+    if (!_tickerTrackedActive) {
+      _tickerTrackedActive = true;
+      _activeTickerCount++;
+    }
+  }
+
+  void _stopTicker() {
+    if (_ticker.isActive) {
       _ticker.stop();
+    }
+    _lastElapsed = Duration.zero;
+    if (_tickerTrackedActive) {
+      _tickerTrackedActive = false;
+      _activeTickerCount--;
     }
   }
 
   @override
   void dispose() {
     WidgetsBinding.instance.removeObserver(this);
+    _stopTicker();
     _ticker.dispose();
+    _clearFlying();
     super.dispose();
   }
 
@@ -182,15 +228,9 @@ class _BoostDanmakuState extends State<BoostDanmaku>
         _groups.isNotEmpty &&
         _hasAnimationWork;
     if (shouldRun) {
-      if (!_ticker.isActive) {
-        // Ticker 每次重新启动都会从零计时，必须同步重置差值基准，
-        // 否则从后台/离屏恢复时第一帧会把暂停时长当作动画位移。
-        _lastElapsed = Duration.zero;
-        _ticker.start();
-      }
-    } else if (_ticker.isActive) {
-      _ticker.stop();
-      _lastElapsed = Duration.zero;
+      _startTicker();
+    } else {
+      _stopTicker();
     }
   }
 
@@ -204,45 +244,60 @@ class _BoostDanmakuState extends State<BoostDanmaku>
     final dt = delta.inMicroseconds / Duration.microsecondsPerSecond;
     if (dt <= 0) return;
 
-    setState(() {
-      for (final item in _flying) {
-        item.x -= widget.pixelsPerSecond * dt;
+    var slotsChanged = false;
+    final step = widget.pixelsPerSecond * dt;
+    for (final item in _flying) {
+      item.setX(item.x - step);
+    }
+    for (var i = _flying.length - 1; i >= 0; i--) {
+      final item = _flying[i];
+      if (item.x + item.width < -8) {
+        _flying.removeAt(i);
+        item.dispose();
+        slotsChanged = true;
       }
-      _flying.removeWhere((item) => item.x + item.width < -8);
+    }
 
-      for (var t = 0; t < _trackCount; t++) {
-        _trackLastRightEdge[t] = -double.infinity;
+    for (var t = 0; t < _trackCount; t++) {
+      _trackLastRightEdge[t] = -double.infinity;
+    }
+    for (final item in _flying) {
+      if (item.track >= _trackCount) continue;
+      final right = item.x + item.width;
+      if (right > _trackLastRightEdge[item.track]) {
+        _trackLastRightEdge[item.track] = right;
       }
-      for (final item in _flying) {
-        if (item.track >= _trackCount) continue;
-        final right = item.x + item.width;
-        if (right > _trackLastRightEdge[item.track]) {
-          _trackLastRightEdge[item.track] = right;
-        }
-      }
+    }
 
-      // 队列非空才安排下一次发射；发完即止，不循环。
-      if (_pendingKeys.isNotEmpty) {
-        _secondsUntilNextLaunch -= dt;
-        if (_secondsUntilNextLaunch <= 0) {
-          _tryLaunchNext();
-          final jitter =
-              (_rng.nextDouble() * 2 - 1) * widget.launchIntervalJitterSeconds;
-          _secondsUntilNextLaunch = math.max(
-            0.3,
-            widget.launchIntervalSeconds + jitter,
-          );
+    // 队列非空才安排下一次发射；发完即止，不循环。
+    if (_pendingKeys.isNotEmpty) {
+      _secondsUntilNextLaunch -= dt;
+      if (_secondsUntilNextLaunch <= 0) {
+        if (_tryLaunchNext()) {
+          slotsChanged = true;
         }
+        final jitter =
+            (_rng.nextDouble() * 2 - 1) * widget.launchIntervalJitterSeconds;
+        _secondsUntilNextLaunch = math.max(
+          0.3,
+          widget.launchIntervalSeconds + jitter,
+        );
       }
-    });
+    }
+
+    // 仅在弹幕入轨或出屏移除时增删槽位，飞行中每帧零父 setState、零 RenderStack 重排。
+    if (slotsChanged && mounted) {
+      setState(() {});
+    }
+
     // 最后一条飞出屏幕后立即停表，不再让空弹幕层永久占用 VSync
     // (_syncTicker 是唯一裁决点,比直接 _ticker.stop() 多兜可见性等
     // 其它条件)。
     _syncTicker();
   }
 
-  void _tryLaunchNext() {
-    if (_pendingKeys.isEmpty) return;
+  bool _tryLaunchNext() {
+    if (_pendingKeys.isEmpty) return false;
     var bestTrack = -1;
     var bestRight = double.infinity;
     for (var i = 0; i < _trackCount; i++) {
@@ -251,11 +306,11 @@ class _BoostDanmakuState extends State<BoostDanmaku>
         bestTrack = i;
       }
     }
-    if (bestTrack == -1) return;
-    if (bestRight > _viewportWidth - 24) return;
+    if (bestTrack == -1) return false;
+    if (bestRight > _viewportWidth - 24) return false;
 
     final group = _groupsByKey[_pendingKeys.removeAt(0)];
-    if (group == null) return;
+    if (group == null) return false;
     final isHighlighted =
         widget.highlightUsername != null &&
         group.boosts.any((b) => b.user.username == widget.highlightUsername);
@@ -264,15 +319,53 @@ class _BoostDanmakuState extends State<BoostDanmaku>
       _FlyingDanmaku(
         group: group,
         track: bestTrack,
-        x: _viewportWidth,
+        initialX: _viewportWidth,
         width: 0,
         isHighlighted: isHighlighted,
       ),
     );
+    return true;
+  }
+
+  Widget _slotFor(_FlyingDanmaku item) {
+    final trackHeight = widget.trackHeight;
+    final onBoostTap = widget.onBoostTap;
+    final cached = item.cachedSlot;
+    if (cached != null &&
+        item.cachedTrackHeight == trackHeight &&
+        identical(item.cachedOnBoostTap, onBoostTap)) {
+      return cached;
+    }
+    final slot = Positioned(
+      key: ObjectKey(item),
+      left: 0,
+      top: item.track * trackHeight,
+      // 不设固定 height —— 让弹幕条按内容自适应，避免阴影/头像被裁；
+      // 横向位移交给合成期 _DanmakuTranslate，飞行期间零父重建、零 Stack layout。
+      child: _DanmakuTranslate(
+        xListenable: item.xNotifier,
+        child: RepaintBoundary(
+          child: _DanmakuItem(
+            item: item,
+            trackHeight: trackHeight,
+            onBoostTap: onBoostTap,
+          ),
+        ),
+      ),
+    );
+    item
+      ..cachedSlot = slot
+      ..cachedTrackHeight = trackHeight
+      ..cachedOnBoostTap = onBoostTap;
+    return slot;
   }
 
   @override
   Widget build(BuildContext context) {
+    assert(() {
+      BoostDanmaku.debugOnParentBuild?.call();
+      return true;
+    }());
     if (_groups.isEmpty) {
       return const SizedBox.shrink();
     }
@@ -280,6 +373,7 @@ class _BoostDanmakuState extends State<BoostDanmaku>
     return VisibilityDetector(
       key: ValueKey('boost_danmaku_${widget.visibilityKey}'),
       onVisibilityChanged: (info) {
+        if (!mounted) return;
         final visible = info.visibleFraction > 0;
         if (visible != _visible) {
           _visible = visible;
@@ -314,36 +408,12 @@ class _BoostDanmakuState extends State<BoostDanmaku>
             child: SizedBox(
               width: _viewportWidth,
               height: height,
-              // RepaintBoundary 隔离 Ticker 每帧 setState 触发的重绘,
-              // 避免弹幕飞行连累整个 post item 重绘。
+              // RepaintBoundary 隔离弹幕层的合成重绘，避免连累整个 post item。
               child: RepaintBoundary(
                 child: ClipRect(
                   child: Stack(
                     clipBehavior: Clip.hardEdge,
-                    children: [
-                      for (final item in _flying)
-                        Positioned(
-                          key: ObjectKey(item),
-                          left: item.x,
-                          top: item.track * widget.trackHeight,
-                          // 不设固定 height —— 让弹幕条按内容自适应，避免阴影/头像被裁
-                          child: _DanmakuItem(
-                            item: item,
-                            trackHeight: widget.trackHeight,
-                            onTap: widget.onBoostTap == null
-                                ? null
-                                : (itemContext) => widget.onBoostTap!(
-                                    item.group.boosts.first,
-                                    _globalRectOf(itemContext),
-                                  ),
-                            onSize: (size) {
-                              if ((size.width - item.width).abs() > 0.5) {
-                                item.width = size.width;
-                              }
-                            },
-                          ),
-                        ),
-                    ],
+                    children: [for (final item in _flying) _slotFor(item)],
                   ),
                 ),
               ),
@@ -355,33 +425,212 @@ class _BoostDanmakuState extends State<BoostDanmaku>
   }
 }
 
+/// 合成期横向平移包装：直接监听 [xListenable] 并仅标记 `markNeedsPaint`，
+/// 在合成层更新 `TransformLayer` 偏移，零 Widget 重建、零 `RenderStack` 重排，
+/// 同时完整维护点击命中变换与 `applyPaintTransform`（保证点击锚点精准跟随）。
+class _DanmakuTranslate extends SingleChildRenderObjectWidget {
+  const _DanmakuTranslate({
+    required this.xListenable,
+    required super.child,
+  });
+
+  final ValueListenable<double> xListenable;
+
+  @override
+  _RenderDanmakuTranslate createRenderObject(BuildContext context) =>
+      _RenderDanmakuTranslate(xListenable);
+
+  @override
+  void updateRenderObject(
+    BuildContext context,
+    _RenderDanmakuTranslate renderObject,
+  ) {
+    renderObject.xListenable = xListenable;
+  }
+}
+
+class _RenderDanmakuTranslate extends RenderProxyBox {
+  _RenderDanmakuTranslate(this._xListenable);
+
+  ValueListenable<double> _xListenable;
+  final LayerHandle<TransformLayer> _transformLayer =
+      LayerHandle<TransformLayer>();
+
+  set xListenable(ValueListenable<double> value) {
+    if (identical(_xListenable, value)) return;
+    if (attached) {
+      _xListenable.removeListener(markNeedsPaint);
+    }
+    _xListenable = value;
+    if (attached) {
+      _xListenable.addListener(markNeedsPaint);
+    }
+    markNeedsPaint();
+  }
+
+  @override
+  bool get alwaysNeedsCompositing => child != null;
+
+  @override
+  void attach(PipelineOwner owner) {
+    super.attach(owner);
+    _xListenable.addListener(markNeedsPaint);
+  }
+
+  @override
+  void detach() {
+    _xListenable.removeListener(markNeedsPaint);
+    super.detach();
+  }
+
+  @override
+  bool hitTest(BoxHitTestResult result, {required Offset position}) {
+    return hitTestChildren(result, position: position);
+  }
+
+  @override
+  bool hitTestChildren(BoxHitTestResult result, {required Offset position}) {
+    final child = this.child;
+    if (child == null) return false;
+    return result.addWithPaintOffset(
+      offset: Offset(_xListenable.value, 0.0),
+      position: position,
+      hitTest: (BoxHitTestResult result, Offset transformed) =>
+          child.hitTest(result, position: transformed),
+    );
+  }
+
+  @override
+  void applyPaintTransform(RenderBox child, Matrix4 transform) {
+    transform.multiply(Matrix4.translationValues(_xListenable.value, 0.0, 0.0));
+  }
+
+  @override
+  void paint(PaintingContext context, Offset offset) {
+    final child = this.child;
+    if (child == null) {
+      _transformLayer.layer = null;
+      return;
+    }
+    _transformLayer.layer = context.pushTransform(
+      needsCompositing,
+      offset,
+      Matrix4.translationValues(_xListenable.value, 0.0, 0.0),
+      super.paint,
+      oldLayer: _transformLayer.layer,
+    );
+  }
+
+  @override
+  void dispose() {
+    _transformLayer.layer = null;
+    super.dispose();
+  }
+}
+
+/// 单条弹幕的轻量横向位移信号。
+///
+/// 相比 [ValueNotifier]，无内部数组扩容开销，也避免槽位移除/页面销毁时
+/// `State.dispose()` 早于子 `RenderObject.detach()` 导致的 dispose 顺序竞态。
+class _DanmakuXSignal implements ValueListenable<double> {
+  _DanmakuXSignal(this._value);
+
+  double _value;
+  List<VoidCallback>? _listeners;
+
+  @override
+  double get value => _value;
+
+  set value(double next) {
+    if (_value == next) return;
+    _value = next;
+    final listeners = _listeners;
+    if (listeners == null || listeners.isEmpty) return;
+    for (var i = 0; i < listeners.length; i++) {
+      listeners[i]();
+    }
+  }
+
+  @override
+  void addListener(VoidCallback listener) {
+    final listeners = _listeners ??= <VoidCallback>[];
+    if (!listeners.contains(listener)) {
+      listeners.add(listener);
+    }
+  }
+
+  @override
+  void removeListener(VoidCallback listener) {
+    _listeners?.remove(listener);
+  }
+
+  void clear() {
+    _listeners?.clear();
+    _listeners = null;
+  }
+}
+
 class _FlyingDanmaku {
   final BoostGroup group;
   final int track;
-  double x;
+  final _DanmakuXSignal xNotifier;
   double width;
   final bool isHighlighted;
+  final String displayText;
+  final List<BoostUser> uniqueUsers;
+
+  Widget? cachedSlot;
+  double? cachedTrackHeight;
+  BoostDanmakuTapCallback? cachedOnBoostTap;
 
   _FlyingDanmaku({
     required this.group,
     required this.track,
-    required this.x,
+    required double initialX,
     required this.width,
     required this.isHighlighted,
-  });
+  }) : xNotifier = _DanmakuXSignal(initialX),
+       displayText = _resolveDisplayText(group),
+       uniqueUsers = _extractUniqueUsers(group.boosts);
+
+  double get x => xNotifier.value;
+
+  void setX(double value) {
+    xNotifier.value = value;
+  }
+
+  void dispose() {
+    cachedSlot = null;
+    cachedOnBoostTap = null;
+    xNotifier.clear();
+  }
+
+  static String _resolveDisplayText(BoostGroup group) {
+    final parsed = BoostContentParser.parse(group.boosts.first.cooked);
+    final raw =
+        (group.displayText.isNotEmpty ? group.displayText : parsed.displayText)
+            .trim();
+    return raw.isEmpty ? 'Boost' : raw;
+  }
+
+  static List<BoostUser> _extractUniqueUsers(List<Boost> boosts) {
+    final byId = <int, BoostUser>{};
+    for (final b in boosts) {
+      byId.putIfAbsent(b.user.id, () => b.user);
+    }
+    return byId.values.toList(growable: false);
+  }
 }
 
 class _DanmakuItem extends StatefulWidget {
   final _FlyingDanmaku item;
   final double trackHeight;
-  final ValueChanged<BuildContext>? onTap;
-  final ValueChanged<Size> onSize;
+  final BoostDanmakuTapCallback? onBoostTap;
 
   const _DanmakuItem({
     required this.item,
     required this.trackHeight,
-    required this.onTap,
-    required this.onSize,
+    required this.onBoostTap,
   });
 
   @override
@@ -429,24 +678,29 @@ class _DanmakuItemState extends State<_DanmakuItem> {
     if (ctx == null) return;
     final box = ctx.findRenderObject() as RenderBox?;
     if (box == null || !box.hasSize) return;
-    widget.onSize(box.size);
+    final measuredWidth = box.size.width;
+    if ((measuredWidth - widget.item.width).abs() > 0.5) {
+      widget.item.width = measuredWidth;
+    }
   }
 
   void _handleTap() {
+    final onTap = widget.onBoostTap;
+    if (onTap == null) return;
     final itemContext = _key.currentContext ?? context;
-    widget.onTap?.call(itemContext);
+    onTap(widget.item.group.boosts.first, _globalRectOf(itemContext));
   }
 
   @override
   Widget build(BuildContext context) {
+    assert(() {
+      BoostDanmaku.debugOnItemBuild?.call();
+      return true;
+    }());
     final theme = Theme.of(context);
     final isDark = theme.brightness == Brightness.dark;
     final group = widget.item.group;
-    final parsed = BoostContentParser.parse(group.boosts.first.cooked);
-    final displayText =
-        (group.displayText.isNotEmpty ? group.displayText : parsed.displayText)
-            .trim();
-    final fallbackText = displayText.isEmpty ? 'Boost' : displayText;
+    final fallbackText = widget.item.displayText;
 
     // 视频弹幕风格：白字 + 深色描边 / 暗色模式 = 浅描边
     final textColor = isDark ? Colors.white : Colors.white;
@@ -478,7 +732,7 @@ class _DanmakuItemState extends State<_DanmakuItem> {
       ],
     );
 
-    final users = _uniqueUsers(group.boosts);
+    final users = widget.item.uniqueUsers;
     final showCount = group.count > 1;
 
     return SizedBox(
@@ -488,8 +742,8 @@ class _DanmakuItemState extends State<_DanmakuItem> {
         child: KeyedSubtree(
           key: _key,
           child: GestureDetector(
-            onTap: widget.onTap == null ? null : _handleTap,
-            onLongPress: widget.onTap == null ? null : _handleTap,
+            onTap: widget.onBoostTap == null ? null : _handleTap,
+            onLongPress: widget.onBoostTap == null ? null : _handleTap,
             behavior: HitTestBehavior.opaque,
             child: Container(
               padding: const EdgeInsets.symmetric(horizontal: 6, vertical: 3),
@@ -537,14 +791,6 @@ class _DanmakuItemState extends State<_DanmakuItem> {
         ),
       ),
     );
-  }
-
-  List<BoostUser> _uniqueUsers(List<Boost> boosts) {
-    final byId = <int, BoostUser>{};
-    for (final b in boosts) {
-      byId.putIfAbsent(b.user.id, () => b.user);
-    }
-    return byId.values.toList(growable: false);
   }
 }
 

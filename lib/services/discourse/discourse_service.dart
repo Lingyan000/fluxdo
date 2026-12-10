@@ -2,6 +2,7 @@ import 'package:flutter/foundation.dart' hide Category;
 import '../drafts_signal.dart';
 import 'package:material_ui/material_ui.dart' hide Badge;
 import 'dart:async';
+import 'dart:collection';
 import 'dart:convert';
 import 'dart:io';
 import 'package:dio/dio.dart';
@@ -208,8 +209,27 @@ class DiscourseService extends _DiscourseServiceBase
   final _cfChallengeController = StreamController<void>.broadcast();
   Stream<void> get cfChallengeStream => _cfChallengeController.stream;
 
+  /// upload:// 短链解析缓存 LRU 上限。
+  @visibleForTesting
+  static const int maxUrlCacheEntries = 512;
+
   @override
-  final Map<String, ResolvedUploadUrl> _urlCache = {};
+  final Map<String, ResolvedUploadUrl> _urlCache =
+      _LruMap<String, ResolvedUploadUrl>(maxUrlCacheEntries);
+
+  @visibleForTesting
+  void debugPutUrlCache(String shortUrl, ResolvedUploadUrl resolved) {
+    _urlCache[shortUrl] = resolved;
+  }
+
+  @visibleForTesting
+  ResolvedUploadUrl? debugGetUrlCache(String shortUrl) => _urlCache[shortUrl];
+
+  @visibleForTesting
+  int get debugUrlCacheLength => _urlCache.length;
+
+  @visibleForTesting
+  void debugClearUrlCache() => _urlCache.clear();
 
   static final DiscourseService _instance = DiscourseService._internal();
   factory DiscourseService() => _instance;
@@ -272,4 +292,71 @@ class DiscourseService extends _DiscourseServiceBase
     _tToken = await _cookieJar.getTToken();
     _username = await _storage.read(key: _usernameKey);
   }
+}
+
+class _LruMap<K, V> extends MapBase<K, V> {
+  _LruMap(this.maxEntries);
+
+  final int maxEntries;
+  final LinkedHashMap<K, V> _entries = LinkedHashMap<K, V>();
+
+  @override
+  V? operator [](Object? key) {
+    if (key is! K || !_entries.containsKey(key)) return null;
+    final value = _entries.remove(key) as V;
+    _entries[key] = value;
+    return value;
+  }
+
+  @override
+  void operator []=(K key, V value) {
+    _entries.remove(key);
+    _entries[key] = value;
+    while (_entries.length > maxEntries) {
+      _entries.remove(_entries.keys.first);
+    }
+  }
+
+  @override
+  V putIfAbsent(K key, V Function() ifAbsent) {
+    if (_entries.containsKey(key)) {
+      final value = _entries.remove(key) as V;
+      _entries[key] = value;
+      return value;
+    }
+    final value = ifAbsent();
+    this[key] = value;
+    return value;
+  }
+
+  @override
+  void clear() => _entries.clear();
+
+  @override
+  bool containsKey(Object? key) => _entries.containsKey(key);
+
+  @override
+  Iterable<MapEntry<K, V>> get entries => _entries.entries;
+
+  @override
+  void forEach(void Function(K key, V value) action) =>
+      _entries.forEach(action);
+
+  @override
+  bool get isEmpty => _entries.isEmpty;
+
+  @override
+  bool get isNotEmpty => _entries.isNotEmpty;
+
+  @override
+  Iterable<K> get keys => _entries.keys;
+
+  @override
+  int get length => _entries.length;
+
+  @override
+  V? remove(Object? key) => _entries.remove(key);
+
+  @override
+  Iterable<V> get values => _entries.values;
 }

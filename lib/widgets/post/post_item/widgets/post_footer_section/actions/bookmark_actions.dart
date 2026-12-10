@@ -36,6 +36,11 @@ extension _PostFooterBookmarkActions on _PostFooterSectionState {
     final prevBookmarkReminderAt = _bookmarkReminderAt;
     final prevTopicBookmarked = _activeTopicDetail()?.bookmarked ?? false;
 
+    // 在发起论坛书签请求前固定原账号上下文，避免请求期间切号误触发新账号自动同步
+    final bookmarkAccountContext = NotionBookmarkAutoSync.captureAccountContext(
+      ref,
+    );
+
     // 乐观更新：立刻点亮书签状态，接口失败再回滚
     setState(() {
       _isBookmarking = true;
@@ -48,8 +53,16 @@ extension _PostFooterBookmarkActions on _PostFooterSectionState {
     );
 
     try {
-      final bookmarkId = await _service.bookmarkPost(widget.post.id);
-      if (!mounted) return;
+      final bookmarkId = await ref
+          .read(discourseServiceProvider)
+          .bookmarkPost(widget.post.id);
+      if (!mounted ||
+          !NotionBookmarkAutoSync.isAccountContextValid(
+            ref,
+            bookmarkAccountContext,
+          )) {
+        return;
+      }
 
       setState(() {
         _isBookmarked = true;
@@ -81,6 +94,7 @@ extension _PostFooterBookmarkActions on _PostFooterSectionState {
           postId: widget.post.id,
           detail: _activeTopicDetail(),
           post: updatedPost,
+          accountContext: bookmarkAccountContext,
         ),
       );
 
@@ -95,15 +109,21 @@ extension _PostFooterBookmarkActions on _PostFooterSectionState {
         },
       );
     } on DioException catch (_) {
-      // 网络错误已由 ErrorInterceptor 处理；回滚乐观状态
-      if (mounted) {
-        setState(() {
-          _isBookmarked = prevBookmarked;
-          _bookmarkId = prevBookmarkId;
-          _bookmarkName = prevBookmarkName;
-          _bookmarkReminderAt = prevBookmarkReminderAt;
-        });
+      // 网络错误已由 ErrorInterceptor 处理；仅原账号上下文仍有效时才回滚乐观状态，
+      // 避免切号后用旧账号快照回滚新账号的话题/楼层书签状态。
+      if (!mounted ||
+          !NotionBookmarkAutoSync.isAccountContextValid(
+            ref,
+            bookmarkAccountContext,
+          )) {
+        return;
       }
+      setState(() {
+        _isBookmarked = prevBookmarked;
+        _bookmarkId = prevBookmarkId;
+        _bookmarkName = prevBookmarkName;
+        _bookmarkReminderAt = prevBookmarkReminderAt;
+      });
       _syncBookmarkToProvider(
         (notifier) => notifier.restorePostBookmarkLocally(
           widget.post,
@@ -111,14 +131,19 @@ extension _PostFooterBookmarkActions on _PostFooterSectionState {
         ),
       );
     } catch (e, s) {
-      if (mounted) {
-        setState(() {
-          _isBookmarked = prevBookmarked;
-          _bookmarkId = prevBookmarkId;
-          _bookmarkName = prevBookmarkName;
-          _bookmarkReminderAt = prevBookmarkReminderAt;
-        });
+      if (!mounted ||
+          !NotionBookmarkAutoSync.isAccountContextValid(
+            ref,
+            bookmarkAccountContext,
+          )) {
+        return;
       }
+      setState(() {
+        _isBookmarked = prevBookmarked;
+        _bookmarkId = prevBookmarkId;
+        _bookmarkName = prevBookmarkName;
+        _bookmarkReminderAt = prevBookmarkReminderAt;
+      });
       _syncBookmarkToProvider(
         (notifier) => notifier.restorePostBookmarkLocally(
           widget.post,

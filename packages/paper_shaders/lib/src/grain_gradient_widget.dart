@@ -16,14 +16,28 @@ Future<ui.Image>? _noiseTextureFuture;
 
 /// 解码噪声纹理 PNG（带缓存）
 Future<ui.Image> _getNoiseTexture() {
-  return _noiseTextureFuture ??= _decodeNoiseTexture();
+  final existing = _noiseTextureFuture;
+  if (existing != null) return existing;
+  final future = _decodeNoiseTexture().then(
+    (image) => image,
+    onError: (Object error, StackTrace stackTrace) {
+      _noiseTextureFuture = null;
+      Error.throwWithStackTrace(error, stackTrace);
+    },
+  );
+  _noiseTextureFuture = future;
+  return future;
 }
 
 Future<ui.Image> _decodeNoiseTexture() async {
   final bytes = base64Decode(_noiseTextureBase64);
   final codec = await ui.instantiateImageCodec(bytes);
-  final frame = await codec.getNextFrame();
-  return frame.image;
+  try {
+    final frame = await codec.getNextFrame();
+    return frame.image;
+  } finally {
+    codec.dispose();
+  }
 }
 
 /// GPU shader 驱动的动画颗粒渐变背景
@@ -90,6 +104,16 @@ class GrainGradient extends StatefulWidget {
   /// 子组件（可叠加在渐变上方）
   final Widget? child;
 
+  /// 测试用：读取指定 State 当前持有的独立噪声纹理 clone 句柄。
+  @visibleForTesting
+  static ui.Image? debugNoiseTextureOf(State state) =>
+      state is _GrainGradientState ? state._noiseTexture : null;
+
+  /// 测试用：读取指定 State 当前持有的 shader 实例。
+  @visibleForTesting
+  static ui.FragmentShader? debugShaderOf(State state) =>
+      state is _GrainGradientState ? state._shader : null;
+
   @override
   State<GrainGradient> createState() => _GrainGradientState();
 }
@@ -134,10 +158,14 @@ class _GrainGradientState extends State<GrainGradient>
 
       if (!mounted) return;
 
+      final sharedNoise = results[1] as ui.Image;
       setState(() {
         _program = results[0] as ui.FragmentProgram;
+        _shader?.dispose();
         _shader = _program!.fragmentShader();
-        _noiseTexture = results[1] as ui.Image;
+        // 持有全局共享噪声纹理的独立 clone 句柄，State 销毁时安全释放自身句柄
+        _noiseTexture?.dispose();
+        _noiseTexture = sharedNoise.clone();
       });
     } catch (e) {
       debugPrint('[GrainGradient] shader 加载失败: $e');
@@ -154,6 +182,9 @@ class _GrainGradientState extends State<GrainGradient>
   void dispose() {
     _ticker.dispose();
     _shader?.dispose();
+    _shader = null;
+    _noiseTexture?.dispose();
+    _noiseTexture = null;
     super.dispose();
   }
 

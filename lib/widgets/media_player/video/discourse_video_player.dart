@@ -70,9 +70,13 @@ class DiscourseVideoPlayer extends StatefulWidget {
 
 class _DiscourseVideoPlayerState extends State<DiscourseVideoPlayer>
     with RouteAware {
-  VideoPlayerSession? _session;
+  VideoSessionLease? _sessionLease;
   CancelToken? _fallbackCancel;
+  Timer? _initTimeoutTimer;
+  Completer<void>? _initWaiter;
   Object? _error;
+  int _initGeneration = 0;
+  bool _loopUpdatedDuringInit = false;
 
   /// 展示用宽高比:构建期 = 记忆值 ?? widget.aspectRatio;autoResize
   /// 时初始化完成后在静止帧更新为实测值
@@ -88,6 +92,7 @@ class _DiscourseVideoPlayerState extends State<DiscourseVideoPlayer>
   bool _pausedByRouteOverlay = false;
   bool _pausedByDynamicSuspension = false;
 
+  VideoPlayerSession? get _session => _sessionLease?.session;
   VideoPlayerController? get _controller => _session?.controller;
 
   @override
@@ -96,11 +101,60 @@ class _DiscourseVideoPlayerState extends State<DiscourseVideoPlayer>
     DynamicContentSuspensionService.instance.addListener(
       _handleDynamicContentSuspension,
     );
-    _displayAspectRatio = widget.autoResize
-        ? (VideoSessionRegistry.knownAspectRatios[widget.url] ??
+    _displayAspectRatio = _initialDisplayAspectRatio();
+    unawaited(_initSession(++_initGeneration, fromLifecycle: true));
+  }
+
+  double _initialDisplayAspectRatio() => widget.autoResize
+      ? (VideoSessionRegistry.knownAspectRatios[widget.url] ??
             widget.aspectRatio)
-        : widget.aspectRatio;
-    unawaited(_initSession());
+      : widget.aspectRatio;
+
+  @override
+  void didUpdateWidget(DiscourseVideoPlayer oldWidget) {
+    super.didUpdateWidget(oldWidget);
+    final sourceChanged =
+        oldWidget.url != widget.url || oldWidget.mimeType != widget.mimeType;
+    if (sourceChanged) {
+      final nextGen = ++_initGeneration;
+      _resetForSourceChange();
+      unawaited(_initSession(nextGen, fromLifecycle: true));
+      return;
+    }
+
+    if (oldWidget.autoResize != widget.autoResize ||
+        oldWidget.aspectRatio != widget.aspectRatio) {
+      final real = _controller?.value.isInitialized == true
+          ? _controller!.value.aspectRatio
+          : null;
+      _displayAspectRatio = widget.autoResize
+          ? (real != null && real > 0
+                ? real
+                : (VideoSessionRegistry.knownAspectRatios[widget.url] ??
+                      widget.aspectRatio))
+          : widget.aspectRatio;
+    }
+
+    if (oldWidget.loop != widget.loop) {
+      final controller = _controller;
+      if (controller != null && controller.value.isInitialized) {
+        _loopUpdatedDuringInit = false;
+        unawaited(controller.setLooping(widget.loop));
+      } else {
+        _loopUpdatedDuringInit = true;
+      }
+    }
+
+    if (!oldWidget.autoplay && widget.autoplay) {
+      final controller = _controller;
+      if (controller != null &&
+          controller.value.isInitialized &&
+          !controller.value.isPlaying &&
+          !_pausedByRouteOverlay &&
+          !_pausedByDynamicSuspension) {
+        unawaited(controller.play());
+      }
+    }
   }
 
   @override
@@ -147,115 +201,331 @@ class _DiscourseVideoPlayerState extends State<DiscourseVideoPlayer>
 
   @override
   void dispose() {
+    ++_initGeneration;
+    _cancelPendingInitWait();
     DynamicContentSuspensionService.instance.removeListener(
       _handleDynamicContentSuspension,
     );
     appRouteObserver.unsubscribe(this);
+    _clearScrollIdleListener();
+    _cancelFallback('video-player-disposed');
+    _detachSession();
+    super.dispose();
+  }
+
+  void _cancelPendingInitWait() {
+    _initTimeoutTimer?.cancel();
+    _initTimeoutTimer = null;
+    final waiter = _initWaiter;
+    _initWaiter = null;
+    if (waiter != null && !waiter.isCompleted) {
+      waiter.complete();
+    }
+  }
+
+  void _clearScrollIdleListener() {
     if (_scrollIdleListener != null) {
       _scrollIdleNotifier?.removeListener(_scrollIdleListener!);
       _scrollIdleListener = null;
       _scrollIdleNotifier = null;
     }
-    _fallbackCancel?.cancel('video-player-disposed');
-    _fallbackCancel = null;
-    _detachSession();
-    super.dispose();
   }
 
-  VideoPlayerSession _attachSession({
+  void _cancelFallback(String reason) {
+    final cancel = _fallbackCancel;
+    _fallbackCancel = null;
+    if (cancel != null && !cancel.isCancelled) {
+      cancel.cancel(reason);
+    }
+  }
+
+  void _resetForSourceChange() {
+    _cancelPendingInitWait();
+    _clearScrollIdleListener();
+    _cancelFallback('video-player-source-changed');
+    _detachSession();
+    _error = null;
+    _lastFingerprint = 0;
+    _loopUpdatedDuringInit = false;
+    _pausedByRouteOverlay = false;
+    _pausedByDynamicSuspension = false;
+    _displayAspectRatio = _initialDisplayAspectRatio();
+  }
+
+  bool _isCurrentInit(int gen, [VideoSessionLease? expectedLease]) =>
+      mounted &&
+      gen == _initGeneration &&
+      (expectedLease == null ||
+          (!expectedLease.isReleased &&
+              identical(_sessionLease, expectedLease)));
+
+  VideoSessionLease _attachSession({
+    required String url,
+    required String? mimeType,
     Uri? playableUri,
     Future<void> Function()? onRelease,
   }) {
+    _detachSession();
     final session = VideoSessionRegistry.obtain(
-      widget.url,
+      url,
       playableUri: playableUri,
-      mimeType: widget.mimeType,
+      mimeType: mimeType,
       onRelease: onRelease,
     );
-    session.retain();
-    _session = session;
+    final lease = session.acquireLease();
+    _sessionLease = lease;
+    _lastFingerprint = _buildFingerprint();
     session.controller.addListener(_onSessionTick);
     session.fullscreenNotifier.addListener(_onFullscreenChanged);
-    return session;
+    return lease;
   }
 
   void _detachSession() {
-    final session = _session;
-    if (session == null) return;
-    _session = null;
+    final lease = _sessionLease;
+    if (lease == null) return;
+    _sessionLease = null;
+    final session = lease.session;
     session.controller.removeListener(_onSessionTick);
     session.fullscreenNotifier.removeListener(_onFullscreenChanged);
-    session.release();
+    lease.release();
   }
 
-  Future<void> _prepareController(VideoPlayerSession session) async {
-    await session.controller
-        .initialize()
-        .timeout(const Duration(seconds: 15));
-    if (!mounted || !identical(_session, session)) return;
-    await session.controller.setLooping(widget.loop);
-    if (!mounted || !identical(_session, session)) return;
+  /// 仅解绑属于本次代际的租约：若仍是当前租约则走完整解绑，
+  /// 否则只幂等归还该旧租约自身，绝不误伤共享同一 session 的新代际租约。
+  void _detachSpecificLease(VideoSessionLease lease) {
+    if (identical(_sessionLease, lease)) {
+      _detachSession();
+    } else {
+      lease.release();
+    }
+  }
+
+  /// 可显式取消的初始化超时等待。
+  ///
+  /// 若直接对 `controller.initialize()` 调用 `.timeout(15s)`，在切源或组件卸载
+  /// 提前 dispose 控制器后，`initialize()` 内部的 `initializingCompleter` 永不完成，
+  /// 会残留一个 15 秒未取消的 Timer 并在长生命周期挂住当前异步栈帧。
+  Future<void> _awaitControllerInitialize(VideoPlayerSession session) async {
+    _cancelPendingInitWait();
+    final waiter = Completer<void>();
+    _initWaiter = waiter;
+    final timer = Timer(const Duration(seconds: 15), () {
+      if (identical(_initWaiter, waiter)) {
+        _initTimeoutTimer = null;
+        _initWaiter = null;
+      }
+      if (!waiter.isCompleted) {
+        waiter.completeError(
+          TimeoutException(
+            'VideoPlayerController.initialize timed out',
+            const Duration(seconds: 15),
+          ),
+        );
+      }
+    });
+    _initTimeoutTimer = timer;
+
+    final initFuture = session.ensureInitialized();
+    unawaited(
+      initFuture.then(
+        (_) {
+          if (!waiter.isCompleted) {
+            waiter.complete();
+          }
+        },
+        onError: (Object error, StackTrace stackTrace) {
+          if (!waiter.isCompleted) {
+            waiter.completeError(error, stackTrace);
+          }
+        },
+      ),
+    );
+
+    try {
+      await waiter.future;
+    } finally {
+      timer.cancel();
+      if (identical(_initTimeoutTimer, timer)) {
+        _initTimeoutTimer = null;
+      }
+      if (identical(_initWaiter, waiter)) {
+        _initWaiter = null;
+      }
+    }
+  }
+
+  Future<void> _applyLatestLoopPreference(
+    VideoSessionLease lease,
+    int gen,
+  ) async {
+    final controller = lease.session.controller;
+    final desiredLoop = widget.loop;
+    final shouldApply =
+        controller.value.isLooping != desiredLoop &&
+        (desiredLoop || _loopUpdatedDuringInit);
+    _loopUpdatedDuringInit = false;
+    if (shouldApply) {
+      await controller.setLooping(desiredLoop);
+    }
+    if (_isCurrentInit(gen, lease) &&
+        _loopUpdatedDuringInit &&
+        controller.value.isLooping != widget.loop) {
+      _loopUpdatedDuringInit = false;
+      await controller.setLooping(widget.loop);
+    }
+  }
+
+  Future<void> _prepareController(
+    VideoSessionLease lease,
+    int gen, {
+    required String url,
+  }) async {
+    final session = lease.session;
+    await _awaitControllerInitialize(session);
+    if (!_isCurrentInit(gen, lease)) {
+      _detachSpecificLease(lease);
+      return;
+    }
+    // 始终读取当前最新 widget.loop / widget.autoplay，避免初始化挂起期间
+    // 父组件更新属性被旧局部值吞掉。
+    await _applyLatestLoopPreference(lease, gen);
+    if (!_isCurrentInit(gen, lease)) {
+      _detachSpecificLease(lease);
+      return;
+    }
     // 位置记忆:初始化完成即静默 seek,封面帧直接停在续播点;
     // 「已从 xx:xx 继续播放」提示留给用户首次点播放时(控制层)
-    final resumed =
-        await PlaybackPositionStore.instance.restore(widget.url);
-    if (!mounted || !identical(_session, session)) return;
+    final resumed = await PlaybackPositionStore.instance.restore(url);
+    if (!_isCurrentInit(gen, lease)) {
+      _detachSpecificLease(lease);
+      return;
+    }
     if (resumed != null) {
       session.resumedPosition = resumed;
       await session.controller.seekTo(resumed);
     }
-    if (!mounted || !identical(_session, session)) return;
-    if (widget.autoplay) {
+    if (!_isCurrentInit(gen, lease)) {
+      _detachSpecificLease(lease);
+      return;
+    }
+    if (_loopUpdatedDuringInit) {
+      await _applyLatestLoopPreference(lease, gen);
+      if (!_isCurrentInit(gen, lease)) {
+        _detachSpecificLease(lease);
+        return;
+      }
+    }
+    if (widget.autoplay &&
+        !session.controller.value.isPlaying &&
+        !_pausedByRouteOverlay &&
+        !_pausedByDynamicSuspension) {
       unawaited(session.controller.play());
     }
   }
 
-  Future<void> _initSession() async {
+  Future<void> _initSession(int gen, {bool fromLifecycle = false}) async {
+    if (!_isCurrentInit(gen)) return;
+    final url = widget.url;
+    final mimeType = widget.mimeType;
+
     final compat = MediaCompatService.instance;
-    final cachedUri = compat.cachedFallbackFileUri(widget.url);
-    final session = _attachSession(playableUri: cachedUri);
+    final cachedUri = compat.cachedFallbackFileUri(url);
+    final lease = _attachSession(
+      url: url,
+      mimeType: mimeType,
+      playableUri: cachedUri,
+    );
+    final session = lease.session;
 
     if (session.isInitialized) {
-      // 命中现存 session(滚出滚回/全屏期间重建):直接可用
-      if (mounted) setState(() {});
-      _maybeApplyRealAspectRatio();
+      // 命中现存 session(滚出滚回/全屏期间重建/切回已缓存视频):直接可用
+      if (session.controller.value.isLooping != widget.loop) {
+        _loopUpdatedDuringInit = false;
+        unawaited(session.controller.setLooping(widget.loop));
+      }
+      if (widget.autoplay &&
+          !session.controller.value.isPlaying &&
+          !_pausedByRouteOverlay &&
+          !_pausedByDynamicSuspension) {
+        unawaited(session.controller.play());
+      }
+      if (widget.autoResize) {
+        final real = session.controller.value.aspectRatio;
+        if (real > 0) {
+          VideoSessionRegistry.knownAspectRatios[url] = real;
+          if (fromLifecycle) {
+            _displayAspectRatio = real;
+          }
+        }
+      }
+      if (!fromLifecycle && _isCurrentInit(gen, lease)) {
+        setState(() {});
+        _maybeApplyRealAspectRatio();
+      }
       return;
     }
 
     try {
-      await _prepareController(session);
+      await _prepareController(lease, gen, url: url);
     } catch (error, stackTrace) {
-      if (!mounted) return;
+      if (!_isCurrentInit(gen, lease)) {
+        _detachSpecificLease(lease);
+        return;
+      }
       // AVFoundation 平台直连失败时，按需探测服务端是否不支持 HTTP Byte-Range；
       // 确认为 200 OK 媒体流时切到本机回环流式 Range 代理重试一次。
-      if (cachedUri == null && compat.canFallbackNoRange(widget.url)) {
+      var leaseDetachedForFallback = false;
+      if (cachedUri == null && compat.canFallbackNoRange(url)) {
         VideoSessionRegistry.evict(session);
-        _detachSession();
+        _detachSpecificLease(lease);
+        leaseDetachedForFallback = true;
         final cancel = _fallbackCancel = CancelToken();
         final fallback = await compat.resolveNoRangeFallback(
-          widget.url,
+          url,
           cancelToken: cancel,
         );
-        if (!mounted) {
+        if (identical(_fallbackCancel, cancel)) {
+          _fallbackCancel = null;
+        }
+        if (!_isCurrentInit(gen)) {
           unawaited(fallback?.dispose());
           return;
         }
         if (fallback != null) {
-          final retrySession = _attachSession(
+          final retryLease = _attachSession(
+            url: url,
+            mimeType: mimeType,
             playableUri: fallback.uri,
             onRelease: fallback.dispose,
           );
+          final retrySession = retryLease.session;
           try {
             if (!retrySession.isInitialized) {
-              await _prepareController(retrySession);
+              await _prepareController(retryLease, gen, url: url);
+            } else {
+              await _applyLatestLoopPreference(retryLease, gen);
+              if (_isCurrentInit(gen, retryLease) &&
+                  widget.autoplay &&
+                  !retrySession.controller.value.isPlaying &&
+                  !_pausedByRouteOverlay &&
+                  !_pausedByDynamicSuspension) {
+                unawaited(retrySession.controller.play());
+              }
             }
-            if (!mounted) return;
+            if (!_isCurrentInit(gen, retryLease)) {
+              _detachSpecificLease(retryLease);
+              return;
+            }
             setState(() {});
             _maybeApplyRealAspectRatio();
             return;
           } catch (fallbackError, fallbackStackTrace) {
+            if (!_isCurrentInit(gen, retryLease)) {
+              _detachSpecificLease(retryLease);
+              return;
+            }
             VideoSessionRegistry.evict(retrySession);
-            _detachSession();
+            _detachSpecificLease(retryLease);
             AppLogger.error(
               '无 Range 回退初始化仍失败',
               tag: 'Video',
@@ -263,15 +533,29 @@ class _DiscourseVideoPlayerState extends State<DiscourseVideoPlayer>
               stackTrace: fallbackStackTrace,
               fields: {
                 'event': 'video_init_fallback_failed',
-                'url': widget.url,
+                'url': url,
                 'fallbackUrl': fallback.uri.toString(),
-                if (widget.mimeType != null) 'mime': widget.mimeType,
+                'mime': ?mimeType,
               },
             );
-            if (mounted) setState(() => _error = fallbackError);
+            setState(() => _error = fallbackError);
             return;
           }
         }
+      }
+
+      if (leaseDetachedForFallback) {
+        // 已主动释放旧 lease 进入无 Range 探测且返回 null（例如服务端支持 206）：
+        // 仅校验仍在当前代际，不再比对已释放的旧 lease，确保原始错误正常交由 errorBuilder 展示。
+        if (!_isCurrentInit(gen)) {
+          return;
+        }
+      } else {
+        if (!_isCurrentInit(gen, lease)) {
+          _detachSpecificLease(lease);
+          return;
+        }
+        VideoSessionRegistry.evict(session);
       }
 
       // 平台差异排查的关键线索:AVFoundation(iOS/macOS)对签名 URL、
@@ -283,15 +567,18 @@ class _DiscourseVideoPlayerState extends State<DiscourseVideoPlayer>
         stackTrace: stackTrace,
         fields: {
           'event': 'video_init_failed',
-          'url': widget.url,
-          if (widget.mimeType != null) 'mime': widget.mimeType,
+          'url': url,
+          'mime': ?mimeType,
         },
       );
-      if (mounted) setState(() => _error = error);
+      setState(() => _error = error);
       return;
     }
 
-    if (!mounted) return;
+    if (!_isCurrentInit(gen, lease)) {
+      _detachSpecificLease(lease);
+      return;
+    }
     setState(() {});
     _maybeApplyRealAspectRatio();
   }
@@ -348,13 +635,16 @@ class _DiscourseVideoPlayerState extends State<DiscourseVideoPlayer>
     }
 
     if (_scrollIdleListener != null) return; // 已在等滚停
+    final scheduledGen = _initGeneration;
     void listener() {
       if (notifier.value) return;
       notifier.removeListener(listener);
       _scrollIdleListener = null;
       _scrollIdleNotifier = null;
       WidgetsBinding.instance.addPostFrameCallback((_) {
-        if (mounted) _applyRealAspectRatio();
+        if (mounted && scheduledGen == _initGeneration) {
+          _applyRealAspectRatio();
+        }
       });
     }
 

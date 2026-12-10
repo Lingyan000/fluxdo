@@ -127,7 +127,7 @@ class _PaintedTopicCardState extends State<PaintedTopicCard> {
         ),
       ),
     );
-    if (layout.band != null) {
+    if (layout.hasBand) {
       card = ClipRSuperellipse(borderRadius: cardRadius, child: card);
     }
     card = Padding(padding: const EdgeInsets.only(bottom: 8), child: card);
@@ -202,18 +202,36 @@ class _PaintedTopicCardLeaf extends SingleChildRenderObjectWidget {
 class _RenderTopicCard extends RenderBox
     with RenderObjectWithChildMixin<RenderBox> {
   _RenderTopicCard({
-    required TopicCardLayout layout,
-    required bool paintStaticAvatar,
-  }) : _layout = layout,
-       _paintStaticAvatar = paintStaticAvatar;
+    required this._layout,
+    required this._paintStaticAvatar,
+  }) {
+    _layout.acquire();
+    _seenRevision = _layout.revision;
+  }
 
   TopicCardLayout _layout;
-  int _seenRevision = 0;
+  late int _seenRevision;
+  bool _layoutReleased = false;
   set layoutData(TopicCardLayout v) {
-    if (identical(_layout, v) && _seenRevision == v.revision) return;
+    if (identical(_layout, v) &&
+        _seenRevision == v.revision &&
+        !_layoutReleased) {
+      return;
+    }
     TopicCardImages.releaseRequester(this);
-    _layout = v;
-    _seenRevision = v.revision;
+    if (!identical(_layout, v)) {
+      final old = _layout;
+      v.acquire();
+      _layout = v;
+      if (!_layoutReleased) {
+        old.release();
+      }
+      _layoutReleased = false;
+    } else if (_layoutReleased) {
+      _layout.acquire();
+      _layoutReleased = false;
+    }
+    _seenRevision = _layout.revision;
     markNeedsLayout();
   }
 
@@ -262,6 +280,18 @@ class _RenderTopicCard extends RenderBox
     TopicCardImages.releaseRequester(this);
     RelativeTimeClock.instance.removeListener(_onClockTick);
     super.detach();
+  }
+
+  @override
+  void dispose() {
+    _deferredTimeRefresh?.cancel();
+    _deferredTimeRefresh = null;
+    TopicCardImages.releaseRequester(this);
+    if (!_layoutReleased) {
+      _layoutReleased = true;
+      _layout.release();
+    }
+    super.dispose();
   }
 
   // 命中不拦截:点按/长按/hover 全部由外层共用交互面(InkWell /

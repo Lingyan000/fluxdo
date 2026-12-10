@@ -1643,7 +1643,7 @@ mixin _AuthMixin on _DiscourseServiceBase {
 
     // ===== 第二步：主动停止后台 Service =====
     MessageBusService().stopAll();
-    unawaited(CfClearanceRefreshService().stop());
+    CfClearanceRefreshService().stopInBackground(reason: 'logout');
     WebViewAdapterSettingsService.instance.resetSessionFallback();
     CfChallengeService().resetSessionCompatibilityDecision();
     // 在位 cf_clearance 的「被撞」标记随登录会话失效，一并清空

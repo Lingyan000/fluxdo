@@ -19,10 +19,29 @@ import 'network_logger.dart';
 class ConnectivityService {
   static final ConnectivityService _instance = ConnectivityService._internal();
   factory ConnectivityService() => _instance;
-  ConnectivityService._internal();
+  ConnectivityService._internal()
+    : _netCoreService = NetCoreService.instance,
+      _serverPingEnabled = enableServerPing,
+      _pingHandler = null,
+      _vpnConnectivityHandler =
+          VpnAutoToggleService.instance.handleConnectivityChanged;
 
+  @visibleForTesting
+  ConnectivityService.forTesting({
+    required this._netCoreService,
+    bool enableServerPing = ConnectivityService.enableServerPing,
+    this._pingHandler,
+    void Function(List<ConnectivityResult>)? onConnectivityForVpn,
+  }) : _serverPingEnabled = enableServerPing,
+       _vpnConnectivityHandler = onConnectivityForVpn;
+
+  final NetCoreService _netCoreService;
+  final bool _serverPingEnabled;
+  final Future<bool> Function()? _pingHandler;
+  final void Function(List<ConnectivityResult>)? _vpnConnectivityHandler;
   final Connectivity _connectivity = Connectivity();
   StreamSubscription<List<ConnectivityResult>>? _connectivitySub;
+  Future<void> _eventQueue = Future<void>.value();
   Timer? _retryTimer;
   Timer? _disconnectDebounce;
   bool _retryInFlight = false;
@@ -94,7 +113,7 @@ class ConnectivityService {
 
     // 监听网络变化事件
     _connectivitySub = _connectivity.onConnectivityChanged.listen(
-      _onConnectivityChanged,
+      (results) => unawaited(_enqueueConnectivityChanged(results)),
       onError: (Object error, StackTrace stackTrace) {
         debugPrint(
           '[Connectivity] 监听网络状态失败，fallback to connected state: $error',
@@ -110,19 +129,31 @@ class ConnectivityService {
   Future<void> _checkInitial() async {
     try {
       final result = await safeCheckConnectivity();
-      await _onConnectivityChanged(result);
+      await _enqueueConnectivityChanged(result);
     } catch (e) {
       debugPrint('[Connectivity] 初始检查失败: $e');
     }
   }
 
+  /// 按事件到达顺序串行处理网络变化，确保切网重置与随后的 ping 严格先后完成。
+  Future<void> _enqueueConnectivityChanged(List<ConnectivityResult> results) {
+    final next = _eventQueue.then((_) => _onConnectivityChanged(results));
+    _eventQueue = next.then<void>((_) {}, onError: (Object _, StackTrace _) {});
+    return next;
+  }
+
+  @visibleForTesting
+  Future<void> handleConnectivityChangedForTesting(
+    List<ConnectivityResult> results,
+  ) => _enqueueConnectivityChanged(results);
+
   Future<void> _onConnectivityChanged(List<ConnectivityResult> results) async {
     debugPrint('[Connectivity] onConnectivityChanged: $results');
-    VpnAutoToggleService.instance.handleConnectivityChanged(results);
+    _vpnConnectivityHandler?.call(results);
     final hasNetwork =
         results.isNotEmpty &&
         !results.every((r) => r == ConnectivityResult.none);
-    _resetConnectionsOnNetworkChange(results, hasNetwork);
+    await _resetConnectionsOnNetworkChange(results, hasNetwork);
 
     if (!hasNetwork) {
       // connectivity_plus 在启动/恢复时可能先发一个瞬态 [none]，
@@ -137,7 +168,7 @@ class ConnectivityService {
     // 有网络事件到达，取消待定的断开防抖
     _disconnectDebounce?.cancel();
 
-    if (enableServerPing) {
+    if (_serverPingEnabled) {
       final reachable = await pingServer();
       _setConnected(reachable);
     } else {
@@ -155,10 +186,10 @@ class ConnectivityService {
   ///
   /// 旧连接绑在旧网络的源地址上，不主动丢弃的话，复用它们的请求要一直等到
   /// 超时才失败。首个事件只记录不清池：那是启动时的初始状态，不是切换。
-  void _resetConnectionsOnNetworkChange(
+  Future<void> _resetConnectionsOnNetworkChange(
     List<ConnectivityResult> results,
     bool hasNetwork,
-  ) {
+  ) async {
     if (!hasNetwork) {
       if (_lastNetworkSignature != null) _lostSinceLastNetwork = true;
       return;
@@ -173,7 +204,7 @@ class ConnectivityService {
         ? '网络重连 $previous → $signature'
         : '网络切换 $previous → $signature';
     NetworkLogger.log('[Connectivity] $reason');
-    NetCoreService.instance.resetConnections(
+    await _netCoreService.resetConnections(
       reason: reason,
       clearRouteHistory: true,
     );
@@ -184,6 +215,8 @@ class ConnectivityService {
   ///
   /// 参考 Discourse 实现：响应状态码为 200 且内容为 "ok" 才算可达。
   Future<bool> pingServer() async {
+    final customPing = _pingHandler;
+    if (customPing != null) return customPing();
     try {
       final response = await _pingDio.get(
         '/srv/status',
@@ -237,10 +270,11 @@ class ConnectivityService {
             result.isNotEmpty &&
             !result.every((r) => r == ConnectivityResult.none);
         if (hasNetwork) {
-          if (enableServerPing) {
+          if (_serverPingEnabled) {
             final reachable = await pingServer();
-            if (reachable)
+            if (reachable) {
               _setConnected(true); // _setConnected(true) 内部会调用 _stopRetry
+            }
           } else {
             _setConnected(true);
           }
@@ -270,7 +304,7 @@ class ConnectivityService {
 
   /// 手动触发一次检查（如 App 回到前台时）
   Future<void> check() async {
-    if (enableServerPing) {
+    if (_serverPingEnabled) {
       final reachable = await pingServer();
       _setConnected(reachable);
     } else {

@@ -1,3 +1,5 @@
+import 'dart:collection';
+
 import 'package:dio/dio.dart' as dio;
 import 'package:flutter/foundation.dart';
 
@@ -32,8 +34,34 @@ class StickerThumbnailSource {
   /// 首次 Range 读取的长度:覆盖文件头,动画 AVIF 的首帧多数也在其中。
   static const int _probeLength = 64 * 1024;
 
-  /// 本次运行内代理处理失败的地址(例如代理读不了动画 AVIF),不再重试。
-  static final Set<String> _proxyFailedUrls = {};
+  /// 本次运行内代理处理失败的地址(例如代理读不了动画 AVIF),不再重试（LRU 上限）。
+  @visibleForTesting
+  static const int maxProxyFailedUrls = 1024;
+  static final LinkedHashSet<String> _proxyFailedUrls = LinkedHashSet<String>();
+
+  static bool _isProxyFailed(String url) {
+    if (!_proxyFailedUrls.remove(url)) return false;
+    _proxyFailedUrls.add(url);
+    return true;
+  }
+
+  static void _markProxyFailed(String url) {
+    _proxyFailedUrls.remove(url);
+    _proxyFailedUrls.add(url);
+    while (_proxyFailedUrls.length > maxProxyFailedUrls) {
+      _proxyFailedUrls.remove(_proxyFailedUrls.first);
+    }
+  }
+
+  @visibleForTesting
+  static int get debugProxyFailedUrlCount => _proxyFailedUrls.length;
+
+  @visibleForTesting
+  static bool debugIsProxyFailedUrl(String url) =>
+      _proxyFailedUrls.contains(url);
+
+  @visibleForTesting
+  static void debugMarkProxyFailedUrl(String url) => _markProxyFailed(url);
 
   /// 代理整体不可用(限流、服务端错误、网络不通)时暂停到此刻。
   static DateTime? _proxyPausedUntil;
@@ -92,7 +120,7 @@ class StickerThumbnailSource {
         _proxyServiceFailures = 0;
         if (_looksLikeWebp(bytes)) return (bytes: bytes, source: 'proxy');
         // 200 但不是图片(例如错误页):按单张失败处理,继续往下取
-        _proxyFailedUrls.add(source);
+        _markProxyFailed(source);
       } catch (e) {
         _onProxyFailure(source, e);
       }
@@ -125,7 +153,7 @@ class StickerThumbnailSource {
   static bool _proxyUsable(String url) {
     if (!proxyEnabled) return false;
     if (!url.startsWith('https://') && !url.startsWith('http://')) return false;
-    if (_proxyFailedUrls.contains(url)) return false;
+    if (_isProxyFailed(url)) return false;
     final pausedUntil = _proxyPausedUntil;
     if (pausedUntil != null && DateTime.now().isBefore(pausedUntil)) {
       return false;
@@ -137,7 +165,7 @@ class StickerThumbnailSource {
     final status = error is HttpStatusException ? error.statusCode : null;
     // 4xx(429 除外)是这张图本身代理不了,其它失败说明代理整体不可用。
     if (status != null && status >= 400 && status < 500 && status != 429) {
-      _proxyFailedUrls.add(url);
+      _markProxyFailed(url);
       return;
     }
     final Duration pause;

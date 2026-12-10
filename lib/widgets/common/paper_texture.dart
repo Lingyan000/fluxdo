@@ -19,13 +19,24 @@ class PaperTexture {
   /// 已生成的纹理（未生成时为 null，调用 [obtain] 触发生成）。
   static ui.Image? cached(Brightness brightness) => _images[brightness];
 
-  static Future<ui.Image> obtain(Brightness brightness) =>
-      _pending[brightness] ??= _generate(brightness).then((image) {
-        _images[brightness] = image;
-        return image;
-      });
+  static Future<ui.Image> obtain(Brightness brightness) {
+    final hit = _images[brightness];
+    if (hit != null) return Future.value(hit);
+    final existing = _pending[brightness];
+    if (existing != null) return existing;
+    final future = _generate(brightness)
+        .then((image) {
+          _images[brightness] = image;
+          return image;
+        })
+        .whenComplete(() {
+          _pending.remove(brightness);
+        });
+    _pending[brightness] = future;
+    return future;
+  }
 
-  static Future<ui.Image> _generate(Brightness brightness) {
+  static Future<ui.Image> _generate(Brightness brightness) async {
     final dark = brightness == Brightness.dark;
     const size = tileSize;
     final recorder = ui.PictureRecorder();
@@ -118,7 +129,12 @@ class PaperTexture {
       });
     }
 
-    return recorder.endRecording().toImage(size, size);
+    final picture = recorder.endRecording();
+    try {
+      return await picture.toImage(size, size);
+    } finally {
+      picture.dispose();
+    }
   }
 }
 

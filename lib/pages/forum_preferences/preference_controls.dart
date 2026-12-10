@@ -731,11 +731,11 @@ class _PreferenceControlState extends State<PreferenceControl> {
             if (field.required && (value == null || value.trim().isEmpty)) {
               return context.l10n.forumPrefs_required;
             }
-            if (field.key == 'timezone' &&
-                value != null &&
-                value.isNotEmpty &&
-                !tz.timeZoneDatabase.locations.containsKey(value)) {
-              return context.l10n.forumPrefs_invalidValue;
+            if (field.key == 'timezone' && value != null && value.isNotEmpty) {
+              TimeUtils.ensureTimezoneInitialized();
+              if (!tz.timeZoneDatabase.locations.containsKey(value)) {
+                return context.l10n.forumPrefs_invalidValue;
+              }
             }
             return null;
           },

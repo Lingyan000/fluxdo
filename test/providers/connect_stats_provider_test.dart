@@ -1,5 +1,6 @@
 import 'dart:async';
 import 'dart:convert';
+import 'dart:typed_data';
 
 import 'package:dio/dio.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
@@ -258,4 +259,68 @@ void main() {
       expect(prefs.getString('connect_stats_cache_username'), isNull);
     });
   });
+
+  group('createConnectStatsFetcher 资源释放', () {
+    test('请求成功结束后在 finally 中调用 dio.close(force: false)', () async {
+      const validHtml = '''
+<div class="dash-body">
+  <main class="page-content">
+    <div class="card empty-state">
+      <h2 class="card-title">信任级别 3 的要求</h2>
+    </div>
+  </main>
+</div>
+''';
+      final adapter = _ConnectStatsTestAdapter(
+        (options) async => ResponseBody.fromString(validHtml, 200),
+      );
+      final fetcher = createConnectStatsFetcher(
+        dioFactory: () => Dio()..httpClientAdapter = adapter,
+      );
+
+      final stats = await fetcher(CancelToken());
+
+      expect(stats, isNotNull);
+      expect(adapter.closeCalls, 1);
+      expect(adapter.lastCloseForce, isFalse);
+    });
+
+    test('请求失败或取消时仍在 finally 中调用 dio.close(force: false)', () async {
+      final adapter = _ConnectStatsTestAdapter((options) async {
+        throw DioException.requestCancelled(
+          requestOptions: options,
+          reason: 'cancelled',
+        );
+      });
+      final fetcher = createConnectStatsFetcher(
+        dioFactory: () => Dio()..httpClientAdapter = adapter,
+      );
+
+      await expectLater(fetcher(CancelToken()), throwsA(isA<DioException>()));
+
+      expect(adapter.closeCalls, 1);
+      expect(adapter.lastCloseForce, isFalse);
+    });
+  });
+}
+
+class _ConnectStatsTestAdapter implements HttpClientAdapter {
+  _ConnectStatsTestAdapter(this._handler);
+
+  final Future<ResponseBody> Function(RequestOptions options) _handler;
+  int closeCalls = 0;
+  bool? lastCloseForce;
+
+  @override
+  Future<ResponseBody> fetch(
+    RequestOptions options,
+    Stream<Uint8List>? requestStream,
+    Future<void>? cancelFuture,
+  ) => _handler(options);
+
+  @override
+  void close({bool force = false}) {
+    closeCalls++;
+    lastCloseForce = force;
+  }
 }

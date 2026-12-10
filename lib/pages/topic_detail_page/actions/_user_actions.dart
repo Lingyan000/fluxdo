@@ -554,6 +554,10 @@ extension _UserActions on _TopicDetailPageState {
     if (_isBookmarking) return;
     _isBookmarking = true;
     HapticFeedback.lightImpact();
+    // 在发起论坛书签请求前固定原账号上下文，避免请求期间切号误触发新账号自动同步
+    final bookmarkAccountContext = NotionBookmarkAutoSync.captureAccountContext(
+      ref,
+    );
 
     final int newBookmarkId;
     try {
@@ -567,7 +571,7 @@ extension _UserActions on _TopicDetailPageState {
         traceId: resolvedTraceId,
         source: source,
         message: '详情页新建书签失败',
-        topicId: widget.topicId,
+        topicId: detail.id,
         error: e,
       );
       return;
@@ -578,17 +582,29 @@ extension _UserActions on _TopicDetailPageState {
         traceId: resolvedTraceId,
         source: source,
         message: '详情页新建书签抛出异常',
-        topicId: widget.topicId,
+        topicId: detail.id,
         error: e,
         stackTrace: s,
       );
-      AppErrorHandler.handleUnexpected(e, s);
+      if (mounted &&
+          NotionBookmarkAutoSync.isAccountContextValid(
+            ref,
+            bookmarkAccountContext,
+          )) {
+        AppErrorHandler.handleUnexpected(e, s);
+      }
       return;
     } finally {
       _isBookmarking = false;
     }
 
-    if (!mounted) return;
+    if (!mounted ||
+        !NotionBookmarkAutoSync.isAccountContextValid(
+          ref,
+          bookmarkAccountContext,
+        )) {
+      return;
+    }
 
     // 触发云端书签跟随同步（若用户开启）：复用当前内存中的 detail，避免重复拉详情
     unawaited(
@@ -596,6 +612,7 @@ extension _UserActions on _TopicDetailPageState {
         ref: ref,
         topicId: widget.topicId,
         detail: detail,
+        accountContext: bookmarkAccountContext,
       ),
     );
 
@@ -1135,13 +1152,20 @@ extension _UserActions on _TopicDetailPageState {
 
     final prevTopicBookmarked =
         ref.read(topicDetailProvider(_params)).value?.bookmarked ?? false;
+    final bookmarkAccountContext = NotionBookmarkAutoSync.captureAccountContext(
+      ref,
+    );
     notifier.updatePost(post.copyWith(bookmarked: true));
 
     final int bookmarkId;
     try {
       bookmarkId = await DiscourseService().bookmarkPost(post.id);
     } on DioException catch (_) {
-      if (mounted) {
+      if (mounted &&
+          NotionBookmarkAutoSync.isAccountContextValid(
+            ref,
+            bookmarkAccountContext,
+          )) {
         notifier.restorePostBookmarkLocally(
           post,
           previousTopicBookmarked: prevTopicBookmarked,
@@ -1149,19 +1173,29 @@ extension _UserActions on _TopicDetailPageState {
       }
       return;
     } catch (e, s) {
-      if (mounted) {
+      if (mounted &&
+          NotionBookmarkAutoSync.isAccountContextValid(
+            ref,
+            bookmarkAccountContext,
+          )) {
         notifier.restorePostBookmarkLocally(
           post,
           previousTopicBookmarked: prevTopicBookmarked,
         );
+        AppErrorHandler.handleUnexpected(e, s);
       }
-      AppErrorHandler.handleUnexpected(e, s);
       return;
     } finally {
       _isBookmarking = false;
     }
 
-    if (!mounted) return;
+    if (!mounted ||
+        !NotionBookmarkAutoSync.isAccountContextValid(
+          ref,
+          bookmarkAccountContext,
+        )) {
+      return;
+    }
 
     final createdPost = post.copyWith(
       bookmarked: true,
@@ -1179,6 +1213,7 @@ extension _UserActions on _TopicDetailPageState {
         postId: post.id,
         detail: ref.read(topicDetailProvider(_params)).value,
         post: createdPost,
+        accountContext: bookmarkAccountContext,
       ),
     );
 

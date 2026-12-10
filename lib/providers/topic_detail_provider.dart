@@ -12,6 +12,8 @@ import '../services/preloaded_data_service.dart';
 import 'bookmark_sync_controller.dart';
 import 'core_providers.dart';
 import 'message_bus/models.dart';
+import 'selected_topic_provider.dart';
+import 'topic_session_provider.dart';
 
 part 'topic_detail/_loading_methods.dart';
 part 'topic_detail/_filter_methods.dart';
@@ -47,6 +49,7 @@ class TopicDetailNotifier extends AsyncNotifier<TopicDetail> {
   final TopicDetailParams arg;
   static const postPageSize = 20;
   int _postWindowRevision = 0;
+  int _buildGeneration = 0;
 
   bool _isCurrentWindow(int revision) =>
       ref.mounted && revision == _postWindowRevision;
@@ -326,6 +329,24 @@ class TopicDetailNotifier extends AsyncNotifier<TopicDetail> {
   @override
   Future<TopicDetail> build() async {
     debugPrint('[TopicDetailNotifier] build called with topicId=${arg.topicId}, postNumber=${arg.postNumber}');
+    final generation = ++_buildGeneration;
+    var disposed = false;
+
+    // 随当前话题详情实例（含 30s 宽限期）保活对应滚动位置与会话态：
+    // 平行视界挪槽或短时退栈返回不丢状态，详情彻底销毁后自动释放。
+    if (arg.instanceId.isNotEmpty) {
+      ref.listen<int?>(
+        detailScrollPositionProvider((
+          topicId: arg.topicId,
+          instanceId: arg.instanceId,
+        )),
+        (_, _) {},
+      );
+    }
+    ref.listen<TopicSessionState>(
+      topicSessionProvider(arg.topicId),
+      (_, _) {},
+    );
 
     // 注册活跃实例(见 _activeParams);autoDispose 时反注册。
     // build 重跑(refresh)会重复进入,先去重再追加保持"最近激活在尾"。
@@ -333,6 +354,10 @@ class TopicDetailNotifier extends AsyncNotifier<TopicDetail> {
     registered.remove(arg);
     registered.add(arg);
     ref.onDispose(() {
+      disposed = true;
+      if (_buildGeneration == generation) {
+        _buildGeneration++;
+      }
       final list = _activeParams[arg.topicId];
       if (list == null) return;
       list.remove(arg);
@@ -365,6 +390,9 @@ class TopicDetailNotifier extends AsyncNotifier<TopicDetail> {
     _isLoadPreviousFailed = false;
     final service = ref.read(discourseServiceProvider);
     final detail = await service.getTopicDetail(arg.topicId, postNumber: arg.postNumber, trackVisit: true);
+    if (disposed || !ref.mounted || generation != _buildGeneration) {
+      return detail;
+    }
 
     _updateBoundaryState(detail.postStream.posts, detail.postStream.stream);
 
@@ -375,7 +403,9 @@ class TopicDetailNotifier extends AsyncNotifier<TopicDetail> {
     if (_deferredCreatedPostIds.isNotEmpty) {
       // build 返回后 state 才会切到 AsyncData，在微任务边界回放加载期暂存的新帖
       scheduleMicrotask(() {
-        if (ref.mounted) _drainDeferredCreatedPosts();
+        if (!disposed && ref.mounted && generation == _buildGeneration) {
+          _drainDeferredCreatedPosts();
+        }
       });
     }
 

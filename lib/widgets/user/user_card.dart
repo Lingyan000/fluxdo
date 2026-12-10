@@ -11,7 +11,6 @@ import '../../pages/chat/channel/chat_channel_page.dart';
 import '../../providers/discourse_providers.dart';
 import '../../providers/selected_topic_provider.dart';
 import '../../services/app_error_handler.dart';
-import '../../services/discourse_cache_manager.dart';
 import '../../services/preloaded_data_service.dart';
 import '../../services/toast_service.dart';
 import '../../utils/dialog_utils.dart';
@@ -27,6 +26,7 @@ import '../common/smart_avatar.dart';
 import '../../utils/fluxdo_render_callbacks.dart';
 import 'avatar_action_menu.dart';
 import 'ignore_duration_picker.dart';
+import 'user_profile_cover.dart';
 import '../../theme/app_colors.dart';
 
 /// 卡片与锚点之间的间隙
@@ -739,26 +739,57 @@ class _UserCardContentState extends ConsumerState<_UserCardContent> {
       // border 会让 Container 给 child 加内边距，若图放在外层 decoration 会比蒙版多出一圈露边。
       // 背景图走项目图片层以支持 DoH/CF/缓存；蒙版顶部较透出背景，向下过渡到接近不透明保证可读（对齐 .card-content 半透明）。
       child: hasBg
-          ? DecoratedBox(
-              decoration: BoxDecoration(
-                image: DecorationImage(
-                  image: discourseImageProvider(bg),
-                  fit: BoxFit.cover,
-                ),
-              ),
-              child: DecoratedBox(
-                decoration: BoxDecoration(
-                  gradient: LinearGradient(
-                    begin: Alignment.topCenter,
-                    end: Alignment.bottomCenter,
-                    colors: [
-                      surface.withValues(alpha: 0.45),
-                      surface.withValues(alpha: 0.92),
-                    ],
+          ? LayoutBuilder(
+              builder: (context, constraints) {
+                final mediaSize = MediaQuery.sizeOf(context);
+                final fallbackWidth = math.min(
+                  PlatformUtils.isDesktop ? _kFloatingWidth : _kDockedMaxWidth,
+                  math.max(0.0, mediaSize.width - _kScreenMargin * 2),
+                );
+                final logicalWidth =
+                    constraints.maxWidth.isFinite && constraints.maxWidth > 0
+                    ? constraints.maxWidth
+                    : fallbackWidth;
+                final fallbackHeight = math.max(360.0, mediaSize.height * 0.82);
+                final logicalHeight =
+                    constraints.maxHeight.isFinite && constraints.maxHeight > 0
+                    ? constraints.maxHeight
+                    : fallbackHeight;
+                final dpr = MediaQuery.devicePixelRatioOf(context);
+                final minWidth = logicalWidth > 0
+                    ? (logicalWidth * dpr).ceil()
+                    : 0;
+                final minHeight = logicalHeight > 0
+                    ? (logicalHeight * dpr).ceil()
+                    : 0;
+                final bgProvider = CoverResizeImage.resolveForUrl(
+                  bg,
+                  minWidth: minWidth,
+                  minHeight: minHeight,
+                );
+                return DecoratedBox(
+                  key: const ValueKey('user-card-bg'),
+                  decoration: BoxDecoration(
+                    image: DecorationImage(
+                      image: bgProvider,
+                      fit: BoxFit.cover,
+                    ),
                   ),
-                ),
-                child: body,
-              ),
+                  child: DecoratedBox(
+                    decoration: BoxDecoration(
+                      gradient: LinearGradient(
+                        begin: Alignment.topCenter,
+                        end: Alignment.bottomCenter,
+                        colors: [
+                          surface.withValues(alpha: 0.45),
+                          surface.withValues(alpha: 0.92),
+                        ],
+                      ),
+                    ),
+                    child: body,
+                  ),
+                );
+              },
             )
           : body,
     );

@@ -22,6 +22,8 @@ import '../../utils/error_utils.dart';
 import '../../utils/time_utils.dart';
 import '../../utils/url_helper.dart';
 import '../../widgets/common/smart_avatar.dart';
+import '../../widgets/markdown_editor/image_upload_dialog.dart'
+    show AdaptiveFileImage, AdaptiveImageDownsampleMode;
 import '../../widgets/user/ignore_duration_picker.dart';
 import '../webview_page.dart';
 import 'preference_controls.dart';
@@ -230,26 +232,7 @@ class _PreferenceActionsState extends ConsumerState<PreferenceActions> {
           if (path == null || !mounted) return;
           final confirmed = await showAppDialog<bool>(
             context: context,
-            builder: (dialogContext) => AlertDialog(
-              title: Text(context.l10n.forumPrefs_avatar),
-              content: SizedBox(
-                width: 240,
-                height: 240,
-                child: ClipOval(
-                  child: Image.file(File(path), fit: BoxFit.cover),
-                ),
-              ),
-              actions: [
-                TextButton(
-                  onPressed: () => Navigator.of(dialogContext).pop(false),
-                  child: Text(context.l10n.common_cancel),
-                ),
-                FilledButton(
-                  onPressed: () => Navigator.of(dialogContext).pop(true),
-                  child: Text(context.l10n.common_save),
-                ),
-              ],
-            ),
+            builder: (_) => AvatarPreviewDialog(imagePath: path),
           );
           if (confirmed != true || !mounted) return;
           setState(() => _avatarBusy = true);
@@ -1281,4 +1264,50 @@ class _TotpDialogState extends State<_TotpDialog> {
       ],
     ),
   );
+}
+
+/// 本地头像选图确认预览弹窗。
+@visibleForTesting
+class AvatarPreviewDialog extends StatelessWidget {
+  const AvatarPreviewDialog({super.key, required this.imagePath});
+
+  final String imagePath;
+
+  static const double _previewLogicalSize = 240;
+
+  @override
+  Widget build(BuildContext context) {
+    final targetExtent =
+        (_previewLogicalSize * MediaQuery.devicePixelRatioOf(context))
+            .round()
+            .clamp(64, 1024);
+    return AlertDialog(
+      title: Text(context.l10n.forumPrefs_avatar),
+      content: SizedBox(
+        width: _previewLogicalSize,
+        height: _previewLogicalSize,
+        child: ClipOval(
+          child: Image(
+            image: AdaptiveFileImage(
+              File(imagePath),
+              targetWidth: targetExtent,
+              targetHeight: targetExtent,
+              mode: AdaptiveImageDownsampleMode.cover,
+            ),
+            fit: BoxFit.cover,
+          ),
+        ),
+      ),
+      actions: [
+        TextButton(
+          onPressed: () => Navigator.of(context).pop(false),
+          child: Text(context.l10n.common_cancel),
+        ),
+        FilledButton(
+          onPressed: () => Navigator.of(context).pop(true),
+          child: Text(context.l10n.common_save),
+        ),
+      ],
+    );
+  }
 }

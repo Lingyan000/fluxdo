@@ -3,6 +3,7 @@ import '../utils/image_format.dart';
 import 'android_avif_decoder.dart';
 
 import 'dart:async';
+import 'dart:collection';
 import 'dart:convert' show utf8, jsonDecode, jsonEncode;
 import 'dart:io';
 import 'dart:isolate';
@@ -168,7 +169,33 @@ class BlobImageCache {
 
   /// 本会话已 touch 过的文件,每 key 只 touch 一次(给淘汰扫描供
   /// 时间戳;mtime 精度要求是"天"级,会话内重复 touch 纯浪费 IO)。
-  static final Set<String> _touched = {};
+  /// LRU 上限避免长会话无限堆积路径字符串。
+  @visibleForTesting
+  static const int maxTouchedEntries = 2048;
+  static final LinkedHashSet<String> _touched = LinkedHashSet<String>();
+
+  @visibleForTesting
+  static int get debugTouchedCount => _touched.length;
+
+  @visibleForTesting
+  static bool debugContainsTouchedPath(String path) => _touched.contains(path);
+
+  @visibleForTesting
+  static void debugRecordTouchedPath(String path) {
+    _rememberTouchedPath(path);
+  }
+
+  static bool _rememberTouchedPath(String path) {
+    if (_touched.remove(path)) {
+      _touched.add(path);
+      return false;
+    }
+    _touched.add(path);
+    while (_touched.length > maxTouchedEntries) {
+      _touched.remove(_touched.first);
+    }
+    return true;
+  }
 
   static Future<Directory> _ensureRoot() => _rootFuture ??= (() async {
     final tmp = await getTemporaryDirectory();
@@ -296,7 +323,7 @@ class BlobImageCache {
       );
     }
     final missingKey = _requestKey(bucket, url);
-    if (!_missingPrimaries.contains(missingKey)) {
+    if (!_hasMissingPrimary(missingKey)) {
       try {
         return await _fetchOne(
           bucket,
@@ -308,7 +335,7 @@ class BlobImageCache {
         );
       } on HttpStatusException catch (e) {
         if (e.statusCode != 404) rethrow;
-        _missingPrimaries.add(missingKey);
+        _rememberMissingPrimary(missingKey);
       }
     }
     return _fetchOne(
@@ -321,8 +348,36 @@ class BlobImageCache {
     );
   }
 
-  /// [fetch] 回退语义下已确认 404 的主地址(bucket + url)。
-  static final Set<String> _missingPrimaries = {};
+  /// [fetch] 回退语义下已确认 404 的主地址(bucket + url)，带 LRU 上限。
+  @visibleForTesting
+  static const int maxMissingPrimaries = 1024;
+  static final LinkedHashSet<String> _missingPrimaries =
+      LinkedHashSet<String>();
+
+  @visibleForTesting
+  static int get debugMissingPrimariesCount => _missingPrimaries.length;
+
+  @visibleForTesting
+  static bool debugHasMissingPrimary(String key) =>
+      _missingPrimaries.contains(key);
+
+  @visibleForTesting
+  static void debugRememberMissingPrimary(String key) =>
+      _rememberMissingPrimary(key);
+
+  static bool _hasMissingPrimary(String key) {
+    if (!_missingPrimaries.remove(key)) return false;
+    _missingPrimaries.add(key);
+    return true;
+  }
+
+  static void _rememberMissingPrimary(String key) {
+    _missingPrimaries.remove(key);
+    _missingPrimaries.add(key);
+    while (_missingPrimaries.length > maxMissingPrimaries) {
+      _missingPrimaries.remove(_missingPrimaries.first);
+    }
+  }
 
   static Future<Uint8List> _fetchOne(
     String bucket,
@@ -604,7 +659,7 @@ class BlobImageCache {
   /// 节流 touch:更新 mtime 供 [sweep] 判活。fire-and-forget,失败无害
   /// (最坏情况 = 常用文件被当旧文件删掉,下次重新下载)。
   static void _touch(File file) {
-    if (!_touched.add(file.path)) return;
+    if (!_rememberTouchedPath(file.path)) return;
     unawaited(file.setLastModified(DateTime.now()).catchError((Object _) {}));
   }
 
@@ -682,6 +737,7 @@ class BlobImageCache {
   /// 清空单个 bucket(数据管理页分类清理)。
   static Future<void> clearBucket(String bucket) async {
     _svgPolicies.removeWhere((key, _) => key.startsWith('$bucket|'));
+    _missingPrimaries.removeWhere((key) => key.startsWith('$bucket|'));
     _bucketGenerations.update(bucket, (n) => n + 1, ifAbsent: () => 1);
     _clearing.update(bucket, (n) => n + 1, ifAbsent: () => 1);
     try {
@@ -707,6 +763,7 @@ class BlobImageCache {
   /// 清空全部 blob 缓存(清缓存入口)。
   static Future<void> clearAll() async {
     _svgPolicies.clear();
+    _missingPrimaries.clear();
     _generation++;
     _clearingAll++;
     try {

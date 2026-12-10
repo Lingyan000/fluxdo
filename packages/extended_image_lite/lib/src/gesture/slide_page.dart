@@ -95,22 +95,67 @@ class ExtendedImageSlidePageState extends State<ExtendedImageSlidePage>
   /// 重绘 —— 手势状态在 Widget 树之外,树切换不再中断滑动。
   ImageGestureController? _gestureController;
 
+  @visibleForTesting
+  ImageGestureController? get debugGestureController => _gestureController;
+
+  void _resetControllerSlideSafely(ImageGestureController controller) {
+    if (controller.slideOffset == Offset.zero && controller.slideScale == 1.0) {
+      return;
+    }
+    try {
+      controller.updateSlide(Offset.zero, 1.0);
+    } catch (_) {
+      // 外部可能已先 dispose 控制器；静默忽略避免解绑/销毁期抛错。
+    }
+  }
+
+  /// 子手势视图更换控制器、关闭滑动退出或销毁时解绑，
+  /// 仅当仍指向同一实例时清空，避免误清已切入的新页面控制器；
+  /// 同时复位该控制器上残留的下滑偏移与缩放，避免控制器被复用重挂时卡在旧位姿。
+  void detachGestureController(ImageGestureController controller) {
+    if (!identical(_gestureController, controller)) return;
+    _gestureController = null;
+    if (_backAnimationController.isAnimating) {
+      _backAnimationController.stop();
+    }
+    _resetControllerSlideSafely(controller);
+    if (_isSliding || _offset != Offset.zero || _scale != 1.0) {
+      _isSliding = false;
+      _offset = Offset.zero;
+      _scale = 1.0;
+      if (mounted) {
+        WidgetsBinding.instance.addPostFrameCallback((_) {
+          if (mounted && !_isSliding) setState(() {});
+        });
+      }
+    }
+  }
+
   void _backAnimation() {
     // 启动时 forward(from: 0) 也会同步通知。每次都写入这一帧的
     // 插值，图片、背景和接手的新拖动便始终读到相同的位置。
+    final completed = _backAnimationController.isCompleted;
     setState(() {
       _offset = _backOffsetAnimation?.value ?? _offset;
       _scale = _backScaleAnimation?.value ?? _scale;
-      if (_backAnimationController.isCompleted) _isSliding = false;
+      if (completed) _isSliding = false;
     });
     if (widget.slideType == SlideType.onlyImage) {
       _gestureController?.updateSlide(offset, scale);
     }
     widget.onSlidingPage?.call(this);
+    if (completed) {
+      _gestureController = null;
+    }
   }
 
   @override
   void dispose() {
+    final controller = _gestureController;
+    _gestureController = null;
+    if (controller != null) {
+      _resetControllerSlideSafely(controller);
+    }
     _backAnimationController.removeListener(_backAnimation);
     _backAnimationController.dispose();
     super.dispose();
@@ -171,6 +216,9 @@ class ExtendedImageSlidePageState extends State<ExtendedImageSlidePage>
         setState(() {
           _isSliding = false;
         });
+        // 保留 _gestureController 引用以维持路由反向退场过渡视觉，
+        // 待退场动画结束、子视图真正解绑（detachGestureController）或本 State dispose 时
+        // 再安全复位控制器的 slideOffset/slideScale 并清空引用，防止复用控制器时残留旧位姿。
         // 黑底不做瞬时透明:保持松手时的透明度,随路由反向过场
         // (FadeTransition)渐隐 —— 与按钮/返回键关闭同一套视觉。
         Navigator.pop(context);
@@ -184,6 +232,7 @@ class ExtendedImageSlidePageState extends State<ExtendedImageSlidePage>
           );
           _backAnimationController.forward(from: 0);
         } else {
+          _gestureController = null;
           setState(() {
             _isSliding = false;
           });

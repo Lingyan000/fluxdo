@@ -1,3 +1,5 @@
+import 'package:flutter/foundation.dart' show visibleForTesting;
+
 import '../utils/time_utils.dart';
 
 /// 待审核内容(NewPostManager 拦截进审核队列的帖子/主题)
@@ -64,19 +66,56 @@ class PendingPost {
 class PendingReplyTargetRegistry {
   PendingReplyTargetRegistry._();
 
-  /// value 为 null = 送审时就是直接回复话题(与「未记录」语义不同)
-  static final Map<int, int?> _targets = {};
+  static const Duration _ttl = Duration(hours: 24);
+  static const int _maxEntries = 100;
+  static DateTime Function() _now = DateTime.now;
+
+  /// replyToPostNumber 为 null = 送审时就是直接回复话题(与「未记录」语义不同)
+  static final Map<int, ({int? replyToPostNumber, DateTime recordedAt})>
+  _targets = {};
+
+  static void _pruneExpired(DateTime now) {
+    _targets.removeWhere((_, entry) => now.difference(entry.recordedAt) >= _ttl);
+  }
 
   /// 送审当下记录回复目标(null 也要记,表示"确认是直接回复话题")
   static void record(int reviewableId, int? replyToPostNumber) {
-    _targets[reviewableId] = replyToPostNumber;
+    final now = _now();
+    _pruneExpired(now);
+    // 重新写入尾部，确保容量超限时淘汰最久未更新的条目
+    _targets.remove(reviewableId);
+    _targets[reviewableId] = (
+      replyToPostNumber: replyToPostNumber,
+      recordedAt: now,
+    );
+    while (_targets.length > _maxEntries) {
+      _targets.remove(_targets.keys.first);
+    }
   }
 
   /// 是否记录过该待审项的送审上下文;false = 冷场景,回复目标未知
-  static bool contains(int reviewableId) => _targets.containsKey(reviewableId);
+  static bool contains(int reviewableId) {
+    _pruneExpired(_now());
+    return _targets.containsKey(reviewableId);
+  }
 
-  static int? lookup(int reviewableId) => _targets[reviewableId];
+  static int? lookup(int reviewableId) {
+    _pruneExpired(_now());
+    return _targets[reviewableId]?.replyToPostNumber;
+  }
 
   /// 撤回成功后清理(重新提交送审会以新 reviewable id 重新记录)
   static void remove(int reviewableId) => _targets.remove(reviewableId);
+
+  /// 登出时清空会话级待审回复目标记录
+  static void clear() => _targets.clear();
+
+  @visibleForTesting
+  static int get debugLength => _targets.length;
+
+  @visibleForTesting
+  static void debugReset({DateTime Function()? clock}) {
+    _targets.clear();
+    _now = clock ?? DateTime.now;
+  }
 }

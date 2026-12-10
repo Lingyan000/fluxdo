@@ -208,7 +208,7 @@ class LoggerUtils {
       }
 
       // 网络配置信息
-      device.addAll(_getNetworkConfigMap());
+      device.addAll(await _getNetworkConfigMap());
 
       headers.add(device);
     } catch (_) {}
@@ -258,8 +258,8 @@ class LoggerUtils {
     return lines;
   }
 
-  /// 获取网络配置的 Map（用于分享日志头）
-  static Map<String, dynamic> _getNetworkConfigMap() {
+  /// 获取网络配置的 Map（用于分享日志头，经后台控制 Isolate 异步采集核心诊断）。
+  static Future<Map<String, dynamic>> _getNetworkConfigMap() async {
     final map = <String, dynamic>{};
 
     map['adapter'] = resolveEffectiveAdapter().type.name;
@@ -271,8 +271,9 @@ class LoggerUtils {
     }
 
     final proxy = ProxySettingsService.instance.current;
+    final diagnostics = await NetCoreService.instance.readDiagnosticsAsync();
     map.addAll(
-      NetCoreService.instance.readDiagnostics().toLogFields(
+      diagnostics.toLogFields(
         appProxyEnabled: proxy.isValid,
       ),
     );

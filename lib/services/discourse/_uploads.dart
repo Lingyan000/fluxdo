@@ -457,20 +457,29 @@ mixin _UploadsMixin on _DiscourseServiceBase {
     );
   }
 
-  /// 批量解析 short_url。
-  ///
-  /// 限流重试交给恢复层(RateLimitPolicy 按 Retry-After 等待后重放):这个
-  /// 请求的体是普通 Map,可以安全重放 —— 与 [uploadFile] 的 FormData 不同,
-  /// 那边必须自己循环重建请求体。
-  ///
-  /// 曾经这里也有一份手写的 maxRetries=3 循环,与恢复层职责重叠:同一个 429
-  /// 先被恢复层退避重试、失败后再进本循环等 5 秒重试,最坏叠成十几次尝试。
-  Future<List<Map<String, dynamic>>> lookupUrls(List<String> shortUrls) async {
-    final missingUrls = shortUrls
-        .where((url) => !_urlCache.containsKey(url))
-        .toList();
+  Future<
+    ({
+      List<Map<String, dynamic>> rawUploads,
+      Map<String, ResolvedUploadUrl>? resolved,
+    })
+  >
+  _lookupUrlsCore(List<String> shortUrls) async {
+    final batchResolved = <String, ResolvedUploadUrl>{};
+    final missingUrls = <String>[];
+    final seenMissing = <String>{};
 
-    if (missingUrls.isEmpty) return [];
+    for (final url in shortUrls) {
+      final cached = _urlCache[url];
+      if (cached != null) {
+        batchResolved[url] = cached;
+      } else if (seenMissing.add(url)) {
+        missingUrls.add(url);
+      }
+    }
+
+    if (missingUrls.isEmpty) {
+      return (rawUploads: <Map<String, dynamic>>[], resolved: batchResolved);
+    }
 
     try {
       final response = await _dio.post(
@@ -487,64 +496,89 @@ mixin _UploadsMixin on _DiscourseServiceBase {
           final shortUrl = item['short_url'] as String?;
           final url = item['url'] as String?;
           if (shortUrl != null && url != null) {
-            _urlCache[shortUrl] = ResolvedUploadUrl(
+            final entry = ResolvedUploadUrl(
               url: url,
               shortPath: item['short_path'] as String?,
             );
+            batchResolved[shortUrl] = entry;
+            _urlCache[shortUrl] = entry;
           }
         }
       }
       // 请求成功但未返回的短链 = 上传不存在(已删除/失效),写负缓存
       // 会话内不再重试(对齐官方 MISSING);网络失败(catch 分支)不写,
       // 临时性失败下次仍可重试。
+      // 必须以本次响应的局部结果表 batchResolved 为准，绝不回查有 LRU 上限的
+      // _urlCache，避免单批超过缓存上限时刚写入的成功短链被淘汰后误标为 missing。
       for (final url in missingUrls) {
-        _urlCache.putIfAbsent(url, () => ResolvedUploadUrl.missing);
+        if (!batchResolved.containsKey(url)) {
+          batchResolved[url] = ResolvedUploadUrl.missing;
+          _urlCache[url] = ResolvedUploadUrl.missing;
+        }
       }
-      return result;
+      return (rawUploads: result, resolved: batchResolved);
     } catch (e) {
       // 解析失败不影响正文渲染:返回空表让调用方走原始 URL 兜底。
       debugPrint('[DiscourseService] lookupUrls failed: $e');
-      return [];
+      return (
+        rawUploads: <Map<String, dynamic>>[],
+        resolved: batchResolved.isEmpty ? null : batchResolved,
+      );
     }
   }
 
-  /// 微批量合并窗口内待解析的 short_url（与 _pendingLookupCompleter 同生命周期）
-  List<String>? _pendingLookupBatch;
-  Completer<void>? _pendingLookupCompleter;
+  /// 批量解析 short_url。
+  ///
+  /// 限流重试交给恢复层(RateLimitPolicy 按 Retry-After 等待后重放):这个
+  /// 请求的体是普通 Map,可以安全重放 —— 与 [uploadFile] 的 FormData 不同,
+  /// 那边必须自己循环重建请求体。
+  ///
+  /// 曾经这里也有一份手写的 maxRetries=3 循环,与恢复层职责重叠:同一个 429
+  /// 先被恢复层退避重试、失败后再进本循环等 5 秒重试,最坏叠成十几次尝试。
+  Future<List<Map<String, dynamic>>> lookupUrls(List<String> shortUrls) async {
+    final res = await _lookupUrlsCore(shortUrls);
+    return res.rawUploads;
+  }
+
+  /// 微批量合并窗口内待解析的 short_url 及其结果 Completer
+  Map<String, Completer<ResolvedUploadUrl?>>? _pendingLookupBatch;
 
   /// 进行中的解析请求（同一 short_url 共享同一个 Future，避免重复请求）
-  final Map<String, Future<void>> _inflightLookups = {};
+  final Map<String, Future<ResolvedUploadUrl?>> _inflightLookups = {};
 
   /// 将单条解析请求合并进微批量窗口：
   /// 同一帧/短时间内多张图片各自触发的解析会合并为一次 lookup-urls 请求，
-  /// 避免上传多张图后瞬时并发多个 POST 触发速率限制
-  Future<void> _lookupBatched(String shortUrl) {
+  /// 避免上传多张图后瞬时并发多个 POST 触发速率限制，同时直接向等待者交付
+  /// 本次批量的局部解析结果，避免大批量场景受全局 LRU 淘汰影响。
+  Future<ResolvedUploadUrl?> _lookupBatched(String shortUrl) {
     final inflight = _inflightLookups[shortUrl];
     if (inflight != null) return inflight;
 
     if (_pendingLookupBatch == null) {
-      final batch = <String>[];
-      final completer = Completer<void>();
+      final batch = <String, Completer<ResolvedUploadUrl?>>{};
       _pendingLookupBatch = batch;
-      _pendingLookupCompleter = completer;
 
       Future.delayed(const Duration(milliseconds: 50), () async {
         // 关闭收集窗口，后续请求进入下一批
         _pendingLookupBatch = null;
-        _pendingLookupCompleter = null;
+        Map<String, ResolvedUploadUrl>? resolved;
         try {
-          await lookupUrls(batch);
+          final res = await _lookupUrlsCore(batch.keys.toList());
+          resolved = res.resolved;
         } finally {
-          for (final url in batch) {
-            _inflightLookups.remove(url);
+          for (final entry in batch.entries) {
+            _inflightLookups.remove(entry.key);
+            if (!entry.value.isCompleted) {
+              entry.value.complete(resolved?[entry.key]);
+            }
           }
-          completer.complete();
         }
       });
     }
 
-    _pendingLookupBatch!.add(shortUrl);
-    final future = _pendingLookupCompleter!.future;
+    final completer = Completer<ResolvedUploadUrl?>();
+    _pendingLookupBatch![shortUrl] = completer;
+    final future = completer.future;
     _inflightLookups[shortUrl] = future;
     return future;
   }
@@ -556,12 +590,12 @@ mixin _UploadsMixin on _DiscourseServiceBase {
       return ResolvedUploadUrl(url: shortUrl, shortPath: shortUrl);
     }
 
-    if (_urlCache.containsKey(shortUrl)) {
-      return _urlCache[shortUrl];
+    final cached = _urlCache[shortUrl];
+    if (cached != null) {
+      return cached;
     }
 
-    await _lookupBatched(shortUrl);
-    return _urlCache[shortUrl];
+    return _lookupBatched(shortUrl);
   }
 
   Future<String?> resolveShortUrl(String shortUrl) async {

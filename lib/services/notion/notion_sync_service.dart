@@ -350,11 +350,15 @@ class NotionSyncService {
     required List<Map<String, dynamic>> blocks,
     bool skipClearExisting = false,
     void Function(int current, int total)? onProgress,
+    bool Function()? isAccountStillValid,
   }) async {
+    if (isAccountStillValid != null && !isAccountStillValid()) return;
     if (!skipClearExisting) {
       final existingIds = await _client.listBlockChildIds(pageId);
+      if (isAccountStillValid != null && !isAccountStillValid()) return;
       for (var i = 0; i < existingIds.length; i++) {
         if (i > 0) await Future<void>.delayed(_kRequestGap);
+        if (isAccountStillValid != null && !isAccountStillValid()) return;
         try {
           await _client.deleteBlock(existingIds[i]);
         } catch (e) {
@@ -366,11 +370,13 @@ class NotionSyncService {
     final batches = (blocks.length / _kChildrenPerRequest).ceil();
     for (var i = 0; i < batches; i++) {
       if (i > 0) await Future<void>.delayed(_kRequestGap);
+      if (isAccountStillValid != null && !isAccountStillValid()) return;
       final slice = blocks
           .skip(i * _kChildrenPerRequest)
           .take(_kChildrenPerRequest)
           .toList();
       onProgress?.call(i + 1, batches);
+      if (isAccountStillValid != null && !isAccountStillValid()) return;
       await _client.appendBlockChildren(pageId, slice);
     }
   }

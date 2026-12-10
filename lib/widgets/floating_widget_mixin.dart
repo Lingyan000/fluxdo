@@ -30,6 +30,7 @@ mixin FloatingWidgetMixin<T extends StatefulWidget> on State<T>, TickerProviderS
   // ─── 状态 ─────────────────────────────────────────────────────
 
   late AnimationController floatingAnimController;
+  CurvedAnimation? _edgeCurve;
   late Animation<Offset> _floatingAnimation;
 
   Offset floatingOffset = Offset.zero;
@@ -45,6 +46,21 @@ mixin FloatingWidgetMixin<T extends StatefulWidget> on State<T>, TickerProviderS
 
   // ─── 生命周期 ──────────────────────────────────────────────────
 
+  void _onFloatingAnimTick() {
+    setState(() {
+      floatingOffset = _floatingAnimation.value;
+    });
+  }
+
+  void _onFloatingAnimStatus(AnimationStatus status) {
+    if (status == AnimationStatus.completed) {
+      _saveRelativePosition();
+      setState(() {
+        floatingIsAdsorbed = true;
+      });
+    }
+  }
+
   void initFloating() {
     _floatingRelativeY = initialRelativeY;
     floatingIsRight = initialRight;
@@ -53,22 +69,24 @@ mixin FloatingWidgetMixin<T extends StatefulWidget> on State<T>, TickerProviderS
       vsync: this,
       duration: const Duration(milliseconds: 300),
     );
-    floatingAnimController.addListener(() {
-      setState(() {
-        floatingOffset = _floatingAnimation.value;
-      });
-    });
-    floatingAnimController.addStatusListener((status) {
-      if (status == AnimationStatus.completed) {
-        _saveRelativePosition();
-        setState(() {
-          floatingIsAdsorbed = true;
-        });
-      }
-    });
+    _edgeCurve?.dispose();
+    _edgeCurve = CurvedAnimation(
+      parent: floatingAnimController,
+      curve: Curves.easeOutBack,
+    );
+    floatingAnimController
+      ..removeListener(_onFloatingAnimTick)
+      ..addListener(_onFloatingAnimTick)
+      ..removeStatusListener(_onFloatingAnimStatus)
+      ..addStatusListener(_onFloatingAnimStatus);
   }
 
   void disposeFloating() {
+    floatingAnimController
+      ..removeListener(_onFloatingAnimTick)
+      ..removeStatusListener(_onFloatingAnimStatus);
+    _edgeCurve?.dispose();
+    _edgeCurve = null;
     floatingAnimController.dispose();
   }
 
@@ -190,10 +208,14 @@ mixin FloatingWidgetMixin<T extends StatefulWidget> on State<T>, TickerProviderS
 
   void _animateToEdge(Offset velocity) {
     final target = calculateFloatingTarget();
+    final curve = _edgeCurve ??= CurvedAnimation(
+      parent: floatingAnimController,
+      curve: Curves.easeOutBack,
+    );
     _floatingAnimation = Tween<Offset>(
       begin: floatingOffset,
       end: target,
-    ).animate(CurvedAnimation(parent: floatingAnimController, curve: Curves.easeOutBack));
+    ).animate(curve);
     floatingAnimController.forward(from: 0);
   }
 

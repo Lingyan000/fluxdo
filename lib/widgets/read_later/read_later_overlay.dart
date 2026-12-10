@@ -59,6 +59,30 @@ class _ReadLaterOverlayState extends ConsumerState<ReadLaterOverlay> {
     const Duration(milliseconds: 340),
   );
 
+  /// 缓存各错峰区间的 CurvedAnimation，避免 build / 横向列表复用时重复向路由动画注册监听
+  final Map<(double, double, Curve), CurvedAnimation> _intervalCache = {};
+
+  @override
+  void didUpdateWidget(covariant ReadLaterOverlay oldWidget) {
+    super.didUpdateWidget(oldWidget);
+    if (oldWidget.animation != widget.animation) {
+      _disposeIntervals();
+    }
+  }
+
+  @override
+  void dispose() {
+    _disposeIntervals();
+    super.dispose();
+  }
+
+  void _disposeIntervals() {
+    for (final anim in _intervalCache.values) {
+      anim.dispose();
+    }
+    _intervalCache.clear();
+  }
+
   void _openTopic(ReadLaterItem item) {
     // 全局浮层(根 navigator 上下文,任何页面之上都能开),不属于任何
     // 平行视界面板——与通知同类的"全局入口",打开话题维持全屏 push,
@@ -77,9 +101,13 @@ class _ReadLaterOverlayState extends ConsumerState<ReadLaterOverlay> {
 
   /// 错峰区间动画:整体 340ms 内各区各占一段
   Animation<double> _interval(double begin, double end, [Curve? curve]) {
-    return CurvedAnimation(
-      parent: widget.animation,
-      curve: Interval(begin, end, curve: curve ?? Curves.easeOutCubic),
+    final resolvedCurve = curve ?? Curves.easeOutCubic;
+    return _intervalCache.putIfAbsent(
+      (begin, end, resolvedCurve),
+      () => CurvedAnimation(
+        parent: widget.animation,
+        curve: Interval(begin, end, curve: resolvedCurve),
+      ),
     );
   }
 

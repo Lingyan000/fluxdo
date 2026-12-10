@@ -482,7 +482,12 @@ class UserStatus {
 
   final int? messageBusLastId;
 
-  UserStatus({this.description, this.emoji, this.endsAt, this.messageBusLastId});
+  UserStatus({
+    this.description,
+    this.emoji,
+    this.endsAt,
+    this.messageBusLastId,
+  });
   
   factory UserStatus.fromJson(Map<String, dynamic> json) {
     return UserStatus(
@@ -492,6 +497,20 @@ class UserStatus {
       messageBusLastId: json['message_bus_last_id'] as int?,
     );
   }
+
+  @override
+  bool operator ==(Object other) {
+    if (identical(this, other)) return true;
+    return other is UserStatus &&
+        other.description == description &&
+        other.emoji == emoji &&
+        other.endsAt == endsAt &&
+        other.messageBusLastId == messageBusLastId;
+  }
+
+  @override
+  int get hashCode =>
+      Object.hash(description, emoji, endsAt, messageBusLastId);
 }
 
 /// 用户统计数据

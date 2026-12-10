@@ -1,6 +1,7 @@
 import 'dart:convert';
 
 import 'package:dio/dio.dart';
+import 'package:flutter/foundation.dart' show visibleForTesting;
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 
@@ -11,19 +12,35 @@ import 'core_providers.dart';
 typedef ConnectStatsFetcher =
     Future<ConnectStats?> Function(CancelToken cancelToken);
 
+/// 创建 connect.linux.do 统计请求入口。
+///
+/// 每次请求使用独立 [DiscourseDio]，在 `try/finally` 中确保调用 `dio.close(force: false)`，
+/// 防止底层适配器滞留在全局 `WebViewAdapterSettingsService.instance.effectiveNotifier` 监听列表中。
+@visibleForTesting
+ConnectStatsFetcher createConnectStatsFetcher({
+  Dio Function()? dioFactory,
+}) {
+  final createDio = dioFactory ?? DiscourseDio.create;
+  return (cancelToken) async {
+    final dio = createDio();
+    try {
+      final response = await dio.get(
+        'https://connect.linux.do/',
+        cancelToken: cancelToken,
+      );
+      if (response.statusCode == 200 && response.data is String) {
+        return ConnectStats.fromHtml(response.data as String);
+      }
+      return null;
+    } finally {
+      dio.close(force: false);
+    }
+  };
+}
+
 /// 拉取 connect.linux.do 统计数据的底层入口（测试可覆写）
 final connectStatsFetcherProvider = Provider<ConnectStatsFetcher>((ref) {
-  return (cancelToken) async {
-    final dio = DiscourseDio.create();
-    final response = await dio.get(
-      'https://connect.linux.do/',
-      cancelToken: cancelToken,
-    );
-    if (response.statusCode == 200 && response.data is String) {
-      return ConnectStats.fromHtml(response.data as String);
-    }
-    return null;
-  };
+  return createConnectStatsFetcher();
 });
 
 /// connect.linux.do 统计 Notifier

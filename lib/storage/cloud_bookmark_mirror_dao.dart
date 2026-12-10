@@ -1,5 +1,6 @@
 import 'dart:convert';
 
+import 'package:flutter/foundation.dart' show visibleForTesting;
 import 'package:hive_ce/hive.dart';
 
 import '../models/cloud_bookmark.dart';
@@ -11,11 +12,33 @@ typedef CloudBookmarkBoxFactory =
 /// 本地收藏持久化 DAO：按账号维度隔离存储（纯本地 Hive，开箱即用）。
 class CloudBookmarkMirrorDao {
   CloudBookmarkMirrorDao({CloudBookmarkBoxFactory? boxFactory})
-    : _boxFactory = boxFactory ?? AppDatabase.cloudBookmarkBox;
+    : _customBoxFactory = boxFactory;
 
-  final CloudBookmarkBoxFactory _boxFactory;
+  final CloudBookmarkBoxFactory? _customBoxFactory;
+
+  /// 测试钩子：在 `replaceAll` 执行 `box.clear()` 之后、`box.putAll()` 之前触发，
+  /// 用于验证切号/登出并发关箱时原子区间保护不被打断。
+  @visibleForTesting
+  Future<void> Function()? debugBeforeReplaceAllPutAll;
 
   static const String _kPayload = 'payload';
+
+  Future<T> _withBox<T>(
+    String accountId,
+    CloudBookmarkBackendType backendType,
+    Future<T> Function(Box<Map> box) action,
+  ) async {
+    final customFactory = _customBoxFactory;
+    if (customFactory != null) {
+      final box = await customFactory(accountId, backendType.code);
+      return action(box);
+    }
+    return AppDatabase.runWithCloudBookmarkBox(
+      accountId,
+      backendType.code,
+      action,
+    );
+  }
 
   /// 读取全部未删除收藏。
   Future<List<CloudBookmarkItem>> readAll(
@@ -30,38 +53,44 @@ class CloudBookmarkMirrorDao {
   Future<List<CloudBookmarkItem>> readAllIncludingDeleted(
     String accountId, [
     CloudBookmarkBackendType backendType = CloudBookmarkBackendType.local,
-  ]) async {
-    final box = await _boxFactory(accountId, backendType.code);
-    final items = <CloudBookmarkItem>[];
-    for (final key in box.keys) {
-      final raw = box.get(key);
-      if (raw == null) continue;
-      final payloadStr = raw[_kPayload] as String?;
-      if (payloadStr == null || payloadStr.isEmpty) continue;
-      try {
-        final decoded = jsonDecode(payloadStr) as Map<String, dynamic>;
-        items.add(CloudBookmarkItem.fromCacheJson(decoded));
-      } catch (_) {
-        // 单条损坏跳过，不拖垮整个收藏表
+  ]) {
+    return _withBox(accountId, backendType, (box) async {
+      final items = <CloudBookmarkItem>[];
+      for (final key in box.keys) {
+        final raw = box.get(key);
+        if (raw == null) continue;
+        final payloadStr = raw[_kPayload] as String?;
+        if (payloadStr == null || payloadStr.isEmpty) continue;
+        try {
+          final decoded = jsonDecode(payloadStr) as Map<String, dynamic>;
+          items.add(CloudBookmarkItem.fromCacheJson(decoded));
+        } catch (_) {
+          // 单条损坏跳过，不拖垮整个收藏表
+        }
       }
-    }
-    items.sort((a, b) => b.bookmarkedAt.compareTo(a.bookmarkedAt));
-    return List.unmodifiable(items);
+      items.sort((a, b) => b.bookmarkedAt.compareTo(a.bookmarkedAt));
+      return List.unmodifiable(items);
+    });
   }
 
   Future<void> replaceAll(
     String accountId,
     CloudBookmarkBackendType backendType,
     List<CloudBookmarkItem> items,
-  ) async {
-    final box = await _boxFactory(accountId, backendType.code);
-    await box.clear();
-    if (items.isEmpty) return;
-    final batch = <String, Map<String, dynamic>>{};
-    for (final item in items) {
-      batch[item.storageKey] = {_kPayload: jsonEncode(item.toCacheJson())};
-    }
-    await box.putAll(batch);
+  ) {
+    // 先在 clear 之前完成全部序列化，避免中途序列化异常把主库清空。
+    final batch = <String, Map<String, dynamic>>{
+      for (final item in items)
+        item.storageKey: {_kPayload: jsonEncode(item.toCacheJson())},
+    };
+    return _withBox(accountId, backendType, (box) async {
+      await box.clear();
+      if (debugBeforeReplaceAllPutAll != null) {
+        await debugBeforeReplaceAllPutAll!();
+      }
+      if (batch.isEmpty) return;
+      await box.putAll(batch);
+    });
   }
 
   Future<void> upsertAll(
@@ -70,21 +99,24 @@ class CloudBookmarkMirrorDao {
     List<CloudBookmarkItem> items,
   ) async {
     if (items.isEmpty) return;
-    final box = await _boxFactory(accountId, backendType.code);
-    final batch = <String, Map<String, dynamic>>{};
-    for (final item in items) {
-      batch[item.storageKey] = {_kPayload: jsonEncode(item.toCacheJson())};
-    }
-    await box.putAll(batch);
+    final batch = <String, Map<String, dynamic>>{
+      for (final item in items)
+        item.storageKey: {_kPayload: jsonEncode(item.toCacheJson())},
+    };
+    await _withBox(accountId, backendType, (box) => box.putAll(batch));
   }
 
   Future<void> upsertOne(
     String accountId,
     CloudBookmarkBackendType backendType,
     CloudBookmarkItem item,
-  ) async {
-    final box = await _boxFactory(accountId, backendType.code);
-    await box.put(item.storageKey, {_kPayload: jsonEncode(item.toCacheJson())});
+  ) {
+    final payload = {_kPayload: jsonEncode(item.toCacheJson())};
+    return _withBox(
+      accountId,
+      backendType,
+      (box) => box.put(item.storageKey, payload),
+    );
   }
 
   Future<void> deleteByRemoteIds(
@@ -94,15 +126,13 @@ class CloudBookmarkMirrorDao {
   ) async {
     final ids = keys.where((id) => id.isNotEmpty).toList();
     if (ids.isEmpty) return;
-    final box = await _boxFactory(accountId, backendType.code);
-    await box.deleteAll(ids);
+    await _withBox(accountId, backendType, (box) => box.deleteAll(ids));
   }
 
   Future<void> clearAccount(
     String accountId, [
     CloudBookmarkBackendType backendType = CloudBookmarkBackendType.local,
-  ]) async {
-    final box = await _boxFactory(accountId, backendType.code);
-    await box.clear();
+  ]) {
+    return _withBox(accountId, backendType, (box) => box.clear());
   }
 }

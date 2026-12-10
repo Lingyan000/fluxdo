@@ -5,6 +5,8 @@ import 'package:flutter/foundation.dart';
 import 'package:flutter_riverpod/legacy.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 
+import '../services/auth_session.dart';
+import '../storage/app_database.dart';
 import '../storage/export_history_dao.dart';
 import 'user_content_providers.dart';
 
@@ -71,12 +73,45 @@ class ExportHistoryNotifier extends StateNotifier<List<ExportHistoryEntry>> {
   }
 
   /// 添加一条记录（最新的在前）。
-  Future<void> add(ExportHistoryEntry entry) async {
-    final accountId = await _ensureAccountId();
-    if (accountId == null || accountId.isEmpty) return;
-    await _dao.upsertOne(accountId, entry);
-    if (!mounted) return;
-    state = [entry, ...state.where((e) => e.id != entry.id)];
+  ///
+  /// 异步导出或云端同步完成后，若调用方在动作入口已固定原账号 [expectedAccountId] 与
+  /// [expectedAuthGeneration]，持久化始终显式写回原账号库；若期间已切号或登出，
+  /// 则绝不更新当前账号的界面 [state]，并在非同一账号时顺手关闭旧账号导出历史箱。
+  Future<void> add(
+    ExportHistoryEntry entry, {
+    String? expectedAccountId,
+    int? expectedAuthGeneration,
+  }) async {
+    final hasExplicitAccount =
+        expectedAccountId != null && expectedAccountId.isNotEmpty;
+    final targetAccountId = hasExplicitAccount
+        ? expectedAccountId
+        : await _ensureAccountId();
+    if (targetAccountId == null || targetAccountId.isEmpty) return;
+
+    await _dao.upsertOne(targetAccountId, entry);
+
+    final sameAccountName =
+        mounted &&
+        _accountId != null &&
+        _accountId!.isNotEmpty &&
+        _accountId!.toLowerCase() == targetAccountId.toLowerCase();
+    final authValid =
+        expectedAuthGeneration == null ||
+        AuthSession().isValid(expectedAuthGeneration);
+
+    if (sameAccountName && authValid) {
+      state = [entry, ...state.where((e) => e.id != entry.id)];
+      return;
+    }
+
+    if (hasExplicitAccount && !sameAccountName) {
+      try {
+        await AppDatabase.closeExportHistoryBox(targetAccountId);
+      } catch (_) {
+        // 关闭旧账号箱失败不影响主流程
+      }
+    }
   }
 
   Future<void> remove(String id) async {

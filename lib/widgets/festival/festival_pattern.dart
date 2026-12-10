@@ -43,21 +43,115 @@ class FestivalPattern {
 
   static const int tileSize = 180;
 
-  static final Map<(FestivalPatternKind, int), ui.Image> _images = {};
-  static final Map<(FestivalPatternKind, int), Future<ui.Image>> _pending = {};
+  /// 有界 LRU 纹理缓存上限：限制主题动画逐帧插值或频繁换色时的 GPU 显存占用。
+  static const int maxCacheEntries = 16;
 
-  static ui.Image? cached(FestivalPatternKind kind, Color color) =>
+  static final Map<(FestivalPatternKind, int), ui.Image> _images = {};
+  static final Map<(FestivalPatternKind, int), List<Completer<ui.Image>>>
+  _pending = {};
+
+  /// 测试诊断：当前缓存的 master 纹理数量。
+  @visibleForTesting
+  static int get debugCacheLength => _images.length;
+
+  /// 测试诊断：当前在途生成任务数。
+  @visibleForTesting
+  static int get debugPendingCount => _pending.length;
+
+  /// 测试诊断：读取缓存内部 master 纹理引用（仅用于观察释放状态，不得手动 dispose）。
+  @visibleForTesting
+  static ui.Image? debugPeekMaster(FestivalPatternKind kind, Color color) =>
       _images[(kind, color.toARGB32())];
 
-  static Future<ui.Image> obtain(FestivalPatternKind kind, Color color) {
-    final key = (kind, color.toARGB32());
-    return _pending[key] ??= _generate(kind, color).then((image) {
-      _images[key] = image;
-      return image;
-    });
+  /// 测试钩子：替换底层异步纹理生成器，用于确定性测试竞态与迟到回调释放。
+  @visibleForTesting
+  static Future<ui.Image> Function(FestivalPatternKind kind, Color color)?
+  debugGenerator;
+
+  /// 测试钩子：观察每次 [obtain] 派发给调用方的独立 `clone()` 句柄。
+  @visibleForTesting
+  static void Function(ui.Image handle)? debugOnObtainHandle;
+
+  /// 清空缓存并释放全部 master 纹理句柄。
+  ///
+  /// 外部持有的独立 `clone()` 句柄不受影响。
+  static void clearCache() {
+    if (_images.isEmpty) return;
+    final masters = _images.values.toList();
+    _images.clear();
+    for (final image in masters) {
+      image.dispose();
+    }
   }
 
-  static Future<ui.Image> _generate(FestivalPatternKind kind, Color color) {
+  /// 读取已缓存的底纹副本（命中时移至 LRU 队尾）。
+  ///
+  /// 返回独立的 `clone()` 句柄，调用方不再使用时须自行 `dispose()`。
+  static ui.Image? cached(FestivalPatternKind kind, Color color) {
+    final key = (kind, color.toARGB32());
+    final master = _images.remove(key);
+    if (master == null) return null;
+    _images[key] = master;
+    return master.clone();
+  }
+
+  /// 获取或生成底纹纹理。
+  ///
+  /// 返回独立的 `clone()` 句柄，调用方不再使用时须自行 `dispose()`；
+  /// 即使缓存后续发生 LRU 驱逐并释放 master，也不会影响活跃绘制。
+  static Future<ui.Image> obtain(FestivalPatternKind kind, Color color) {
+    final hit = cached(kind, color);
+    if (hit != null) {
+      debugOnObtainHandle?.call(hit);
+      return Future.value(hit);
+    }
+
+    final key = (kind, color.toARGB32());
+    final completer = Completer<ui.Image>();
+    final waiters = _pending[key];
+    if (waiters != null) {
+      waiters.add(completer);
+      return completer.future;
+    }
+
+    _pending[key] = [completer];
+    final generator = debugGenerator ?? _generate;
+    unawaited(
+      generator(kind, color).then(
+        (master) {
+          final resolvedWaiters = _pending.remove(key) ?? const [];
+          _putMaster(key, master);
+          for (final waiter in resolvedWaiters) {
+            final handle = master.clone();
+            debugOnObtainHandle?.call(handle);
+            waiter.complete(handle);
+          }
+        },
+        onError: (Object error, StackTrace stackTrace) {
+          final failedWaiters = _pending.remove(key) ?? const [];
+          for (final waiter in failedWaiters) {
+            waiter.completeError(error, stackTrace);
+          }
+        },
+      ),
+    );
+    return completer.future;
+  }
+
+  static void _putMaster((FestivalPatternKind, int) key, ui.Image master) {
+    final previous = _images.remove(key);
+    previous?.dispose();
+    while (_images.length >= maxCacheEntries) {
+      final oldestKey = _images.keys.first;
+      _images.remove(oldestKey)?.dispose();
+    }
+    _images[key] = master;
+  }
+
+  static Future<ui.Image> _generate(
+    FestivalPatternKind kind,
+    Color color,
+  ) async {
     const size = tileSize;
     final recorder = ui.PictureRecorder();
     final canvas = Canvas(recorder);
@@ -138,7 +232,12 @@ class FestivalPattern {
           wrapped((shift) => canvas.drawCircle(c + shift, 1.2, fill));
         }
     }
-    return recorder.endRecording().toImage(size, size);
+    final picture = recorder.endRecording();
+    try {
+      return await picture.toImage(size, size);
+    } finally {
+      picture.dispose();
+    }
   }
 
   /// 祥云：一大一小两个回旋，尾部拖出一笔
@@ -236,18 +335,39 @@ class _FestivalPatternBackgroundState extends State<FestivalPatternBackground> {
     if (oldWidget.kind != widget.kind || oldWidget.ink != widget.ink) _load();
   }
 
+  void _replaceImage(ui.Image? next) {
+    final previous = _image;
+    _image = next;
+    previous?.dispose();
+  }
+
   void _load() {
     final kind = widget.kind;
     final ink = widget.ink;
-    _image = FestivalPattern.cached(kind, ink);
-    if (_image != null) return;
+    final hit = FestivalPattern.cached(kind, ink);
+    if (hit != null) {
+      _replaceImage(hit);
+      return;
+    }
+    _replaceImage(null);
     unawaited(
-      FestivalPattern.obtain(kind, ink).then((image) {
-        if (mounted && widget.kind == kind && widget.ink == ink) {
-          setState(() => _image = image);
-        }
-      }),
+      FestivalPattern.obtain(kind, ink).then(
+        (image) {
+          if (!mounted || widget.kind != kind || widget.ink != ink) {
+            image.dispose();
+            return;
+          }
+          setState(() => _replaceImage(image));
+        },
+        onError: (Object _, StackTrace _) {},
+      ),
     );
+  }
+
+  @override
+  void dispose() {
+    _replaceImage(null);
+    super.dispose();
   }
 
   @override

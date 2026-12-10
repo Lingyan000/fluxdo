@@ -8,6 +8,7 @@ import 'package:uuid/uuid.dart';
 import '../../models/chat/chat_channel.dart';
 import '../../models/chat/chat_message.dart';
 import '../../models/chat/chat_user.dart';
+import '../../services/auth_session.dart';
 import '../../services/discourse_cook_service.dart';
 import '../../services/message_bus_service.dart';
 import '../discourse_providers.dart';
@@ -60,13 +61,207 @@ class ChatMessagesState {
 /// [targetMessageId] 非空时首屏围绕锚点加载(通知/链接直达)
 typedef ChatStreamKey = ({int channelId, int? threadId, int? targetMessageId});
 
+class _PendingStagedEntry {
+  const _PendingStagedEntry({
+    required this.message,
+    this.confirmedMessageId,
+    this.inReplyToId,
+    this.uploadIds = const [],
+  });
+
+  final ChatMessage message;
+  final int? confirmedMessageId;
+  final int? inReplyToId;
+  final List<int> uploadIds;
+
+  _PendingStagedEntry copyWith({
+    ChatMessage? message,
+    int? confirmedMessageId,
+    int? inReplyToId,
+    List<int>? uploadIds,
+  }) {
+    return _PendingStagedEntry(
+      message: message ?? this.message,
+      confirmedMessageId: confirmedMessageId ?? this.confirmedMessageId,
+      inReplyToId: inReplyToId ?? this.inReplyToId,
+      uploadIds: uploadIds ?? this.uploadIds,
+    );
+  }
+}
+
+/// 容器级的待对账 / 发送失败消息暂存池：
+/// 跨 `ChatMessagesNotifier` 同账号刷新（invalidate / rebuild）保留已受理的
+/// staged 与 failed 消息及附件/回复元数据，避免刷新在途时覆盖丢失用户输入与重试入口；
+/// 严格绑定会话代与登录用户 ID，并主动监听会话变更/登出，退出频道后登出也立即释放。
+class _PendingChatMessagesStore {
+  int _sessionGen = AuthSession().generation;
+  int? _ownerUserId;
+  final Map<ChatStreamKey, Map<String, _PendingStagedEntry>> _byStream = {};
+
+  int get debugEntryCount =>
+      _byStream.values.fold(0, (sum, map) => sum + map.length);
+
+  List<String> get debugMessageTexts => [
+    for (final map in _byStream.values)
+      for (final entry in map.values) entry.message.message,
+  ];
+
+  void syncSession({
+    required int sessionGen,
+    required int? userId,
+    required bool isLoggedOut,
+  }) {
+    if (sessionGen != _sessionGen || isLoggedOut) {
+      clear();
+      _sessionGen = sessionGen;
+      _ownerUserId = null;
+      return;
+    }
+    if (userId != null) {
+      if (_ownerUserId != null && _ownerUserId != userId) {
+        clear();
+      }
+      _ownerUserId = userId;
+    }
+  }
+
+  void put(
+    ChatStreamKey key,
+    ChatMessage message, {
+    int? confirmedMessageId,
+    int? inReplyToId,
+    List<int>? uploadIds,
+  }) {
+    final stagedId = message.stagedId;
+    if (stagedId == null) return;
+    final map = _byStream.putIfAbsent(key, () => {});
+    final prev = map[stagedId];
+    map[stagedId] = _PendingStagedEntry(
+      message: message,
+      confirmedMessageId: confirmedMessageId ?? prev?.confirmedMessageId,
+      inReplyToId: inReplyToId ?? prev?.inReplyToId,
+      uploadIds: uploadIds != null
+          ? List<int>.unmodifiable(uploadIds)
+          : (prev?.uploadIds ?? const []),
+    );
+  }
+
+  _PendingStagedEntry? entryFor(ChatStreamKey key, String stagedId) =>
+      _byStream[key]?[stagedId];
+
+  void markConfirmedId(ChatStreamKey key, String stagedId, int messageId) {
+    final map = _byStream[key];
+    if (map == null) return;
+    final entry = map[stagedId];
+    if (entry == null) return;
+    map[stagedId] = entry.copyWith(confirmedMessageId: messageId);
+  }
+
+  void remove(ChatStreamKey key, String stagedId) {
+    final map = _byStream[key];
+    if (map == null) return;
+    map.remove(stagedId);
+    if (map.isEmpty) _byStream.remove(key);
+  }
+
+  void removeByConfirmedId(ChatStreamKey key, int messageId) {
+    final map = _byStream[key];
+    if (map == null) return;
+    map.removeWhere((_, entry) => entry.confirmedMessageId == messageId);
+    if (map.isEmpty) _byStream.remove(key);
+  }
+
+  List<_PendingStagedEntry> reconcileFor(
+    ChatStreamKey key, {
+    required List<ChatMessage> serverMessages,
+  }) {
+    final map = _byStream[key];
+    if (map == null || map.isEmpty) return const [];
+    final serverIds = <int>{for (final m in serverMessages) m.id};
+    final serverStagedIds = <String>{
+      for (final m in serverMessages)
+        if (m.stagedId != null) m.stagedId!,
+    };
+    map.removeWhere((stagedId, entry) {
+      if (serverStagedIds.contains(stagedId)) return true;
+      final confirmedId = entry.confirmedMessageId;
+      return confirmedId != null && serverIds.contains(confirmedId);
+    });
+    if (map.isEmpty) {
+      _byStream.remove(key);
+      return const [];
+    }
+    return map.values.toList(growable: false);
+  }
+
+  void clear() {
+    _byStream.clear();
+  }
+}
+
+int _debugPendingStoreGenerationListenerCount = 0;
+
+@visibleForTesting
+int get debugPendingChatStoreGenerationListenerCount =>
+    _debugPendingStoreGenerationListenerCount;
+
+@visibleForTesting
+int debugPendingChatMessageCount(ProviderContainer container) {
+  if (!container.read(_pendingChatMessagesStoreProvider.exists)) return 0;
+  return container.read(_pendingChatMessagesStoreProvider).debugEntryCount;
+}
+
+@visibleForTesting
+List<String> debugPendingChatMessageTexts(ProviderContainer container) {
+  if (!container.read(_pendingChatMessagesStoreProvider.exists)) {
+    return const [];
+  }
+  return container.read(_pendingChatMessagesStoreProvider).debugMessageTexts;
+}
+
+final _pendingChatMessagesStoreProvider = Provider<_PendingChatMessagesStore>((
+  ref,
+) {
+  final store = _PendingChatMessagesStore();
+  final authSession = AuthSession();
+
+  void onGenerationChanged() {
+    store.syncSession(
+      sessionGen: authSession.generation,
+      userId: null,
+      isLoggedOut: true,
+    );
+  }
+
+  authSession.generationChanges.addListener(onGenerationChanged);
+  _debugPendingStoreGenerationListenerCount++;
+
+  // 主动监听登录态变化：即使已退出所有聊天频道，登出或切号时也立即清空暂存失败正文
+  ref.listen(currentUserProvider, (_, next) {
+    final user = next.value;
+    store.syncSession(
+      sessionGen: authSession.generation,
+      userId: user?.id,
+      isLoggedOut: !next.isLoading && user == null,
+    );
+  });
+
+  ref.onDispose(() {
+    authSession.generationChanges.removeListener(onGenerationChanged);
+    _debugPendingStoreGenerationListenerCount--;
+    store.clear();
+  });
+  return store;
+});
+
 /// 单频道/单 thread 消息流:首屏定位未读 + 双向分页 + MessageBus 实时 + 乐观发送
 class ChatMessagesNotifier extends AsyncNotifier<ChatMessagesState> {
-  ChatMessagesNotifier(this.streamKey);
+  ChatMessagesNotifier(this.streamKey, {this._cook});
 
   static const _uuid = Uuid();
 
   final ChatStreamKey streamKey;
+  final Future<String?> Function(String raw)? _cook;
 
   int get channelId => streamKey.channelId;
   int? get threadId => streamKey.threadId;
@@ -75,6 +270,13 @@ class ChatMessagesNotifier extends AsyncNotifier<ChatMessagesState> {
   MessageBusService? _bus;
   MessageBusCallback? _onChannelMessage;
   String? _channelBusName;
+  int _buildGeneration = 0;
+
+  /// staged 消息 10s 兜底转正计时器（key = stagedId），dispose/对账时统一清理
+  final Map<String, Timer> _stagedFallbackTimers = {};
+
+  @visibleForTesting
+  int get debugStagedFallbackTimerCount => _stagedFallbackTimers.length;
 
   /// 频道详情快照(删除事件按 can_moderate 判占位/移除)
   ChatChannel? _channel;
@@ -84,11 +286,17 @@ class ChatMessagesNotifier extends AsyncNotifier<ChatMessagesState> {
 
   @override
   Future<ChatMessagesState> build() async {
+    final gen = ++_buildGeneration;
     ref.watch(messageBusInitProvider);
     final service = ref.read(discourseServiceProvider);
 
     _teardown();
-    ref.onDispose(_teardown);
+    ref.onDispose(() {
+      if (_buildGeneration == gen) {
+        _buildGeneration++;
+      }
+      _teardown();
+    });
 
     // 频道详情与消息并行:详情给 bus 起始位点 + membership 已读位
     final targetId = streamKey.targetMessageId;
@@ -107,6 +315,9 @@ class ChatMessagesNotifier extends AsyncNotifier<ChatMessagesState> {
               fetchFromLastRead: targetId == null,
             ),
     ]);
+    if (!ref.mounted || gen != _buildGeneration) {
+      return const ChatMessagesState();
+    }
     final channel = results[0] as ChatChannel;
     _channel = channel;
     final page = results[1] as ChatMessagesResponse;
@@ -114,7 +325,26 @@ class ChatMessagesNotifier extends AsyncNotifier<ChatMessagesState> {
     final messages = [...page.messages]
       ..sort((a, b) => a.id.compareTo(b.id));
 
-    _subscribe(channel);
+    // 合并同账号下仍待对账或已发送失败的本地消息，避免刷新在途时丢失输入与重试入口
+    final pendingStore = _syncPendingStoreFromRef();
+    final pendingEntries = pendingStore.reconcileFor(
+      streamKey,
+      serverMessages: messages,
+    );
+    if (pendingEntries.isNotEmpty) {
+      messages.addAll(pendingEntries.map((e) => e.message));
+    }
+
+    _subscribe(channel, gen);
+
+    for (final entry in pendingEntries) {
+      final stagedId = entry.message.stagedId;
+      if (stagedId != null &&
+          entry.message.isStaged &&
+          entry.confirmedMessageId != null) {
+        _scheduleStagedFallback(stagedId, entry.confirmedMessageId, gen);
+      }
+    }
 
     _reportedReadId = channel.currentUserMembership?.lastReadMessageId ?? 0;
 
@@ -127,7 +357,9 @@ class ChatMessagesNotifier extends AsyncNotifier<ChatMessagesState> {
     );
   }
 
-  void _subscribe(ChatChannel channel) {
+  void _subscribe(ChatChannel channel, int gen) {
+    if (!ref.mounted || gen != _buildGeneration) return;
+    _unsubscribeBus();
     final bus = ref.read(messageBusServiceProvider);
     _bus = bus;
     // thread 子流走 /chat/:id/thread/:tid 通道,与主流隔离
@@ -136,6 +368,7 @@ class ChatMessagesNotifier extends AsyncNotifier<ChatMessagesState> {
         : '/chat/$channelId';
 
     void onMessage(MessageBusMessage message) {
+      if (!ref.mounted || gen != _buildGeneration) return;
       final data = message.data;
       if (data is! Map<String, dynamic>) return;
       final type = data['type'] as String?;
@@ -183,13 +416,21 @@ class ChatMessagesNotifier extends AsyncNotifier<ChatMessagesState> {
     _handleUpsertMessage(message);
   }
 
-  void _teardown() {
+  void _unsubscribeBus() {
     if (_bus != null && _onChannelMessage != null && _channelBusName != null) {
       _bus!.unsubscribe(_channelBusName!, _onChannelMessage);
     }
     _bus = null;
     _onChannelMessage = null;
     _channelBusName = null;
+  }
+
+  void _teardown() {
+    _unsubscribeBus();
+    for (final timer in _stagedFallbackTimers.values) {
+      timer.cancel();
+    }
+    _stagedFallbackTimers.clear();
   }
 
   ChatMessage? _parseMessage(Map<String, dynamic> data) {
@@ -216,8 +457,11 @@ class ChatMessagesNotifier extends AsyncNotifier<ChatMessagesState> {
     if (current == null) return;
 
     final list = [...current.messages];
+    final pendingStore = ref.read(_pendingChatMessagesStoreProvider);
     // 乐观对账:自己发的消息广播回来带 staged_id,原地替换临时消息
     if (stagedId != null) {
+      _stagedFallbackTimers.remove(stagedId)?.cancel();
+      pendingStore.remove(streamKey, stagedId);
       final index = list.indexWhere((m) => m.stagedId == stagedId);
       if (index >= 0) {
         list[index] = message;
@@ -226,6 +470,7 @@ class ChatMessagesNotifier extends AsyncNotifier<ChatMessagesState> {
         return;
       }
     }
+    pendingStore.removeByConfirmedId(streamKey, message.id);
     // 去重(积压回放可能与首屏拉取重叠)
     if (list.any((m) => m.id == message.id)) return;
     // 窗口不在最新页(往上翻历史后来了新消息)时丢弃,回底部会重新拉
@@ -422,12 +667,14 @@ class ChatMessagesNotifier extends AsyncNotifier<ChatMessagesState> {
         .where((m) => !m.isStaged)
         .firstOrNull;
     if (anchor == null) return;
+    final gen = _buildGeneration;
     state = AsyncData(current.copyWith(loadingPast: true));
     try {
       final page = await _fetchPage(
         direction: 'past',
         targetMessageId: anchor.id,
       );
+      if (!ref.mounted || gen != _buildGeneration) return;
       final fresh = state.value;
       if (fresh == null) return;
       final existing = fresh.messages.map((m) => m.id).toSet();
@@ -442,6 +689,7 @@ class ChatMessagesNotifier extends AsyncNotifier<ChatMessagesState> {
       );
     } catch (e) {
       debugPrint('[ChatMessages#$channelId] loadPast 失败: $e');
+      if (!ref.mounted || gen != _buildGeneration) return;
       final fresh = state.value;
       if (fresh != null) {
         state = AsyncData(fresh.copyWith(loadingPast: false));
@@ -460,12 +708,14 @@ class ChatMessagesNotifier extends AsyncNotifier<ChatMessagesState> {
         .where((m) => !m.isStaged)
         .lastOrNull;
     if (anchor == null) return;
+    final gen = _buildGeneration;
     state = AsyncData(current.copyWith(loadingFuture: true));
     try {
       final page = await _fetchPage(
         direction: 'future',
         targetMessageId: anchor.id,
       );
+      if (!ref.mounted || gen != _buildGeneration) return;
       final fresh = state.value;
       if (fresh == null) return;
       final existing = fresh.messages.map((m) => m.id).toSet();
@@ -480,6 +730,7 @@ class ChatMessagesNotifier extends AsyncNotifier<ChatMessagesState> {
       );
     } catch (e) {
       debugPrint('[ChatMessages#$channelId] loadFuture 失败: $e');
+      if (!ref.mounted || gen != _buildGeneration) return;
       final fresh = state.value;
       if (fresh != null) {
         state = AsyncData(fresh.copyWith(loadingFuture: false));
@@ -499,8 +750,10 @@ class ChatMessagesNotifier extends AsyncNotifier<ChatMessagesState> {
     final current = state.value;
     if (current == null) return false;
     if (current.messages.any((m) => m.id == messageId)) return true;
+    final gen = _buildGeneration;
 
     final page = await _fetchPage(targetMessageId: messageId);
+    if (!ref.mounted || gen != _buildGeneration) return false;
     final fresh = state.value;
     if (fresh == null) return false;
     // 整体替换而非并集:锚点窗口与旧窗口之间可能隔着大段未加载消息,
@@ -523,6 +776,48 @@ class ChatMessagesNotifier extends AsyncNotifier<ChatMessagesState> {
 
   // ========== 发送(乐观) ==========
 
+  _PendingChatMessagesStore _syncPendingStoreFromRef() {
+    final store = ref.read(_pendingChatMessagesStoreProvider);
+    final userState = ref.read(currentUserProvider);
+    store.syncSession(
+      sessionGen: AuthSession().generation,
+      userId: userState.value?.id,
+      isLoggedOut: !userState.isLoading && userState.value == null,
+    );
+    return store;
+  }
+
+  void _appendStagedIfReady(ChatMessage staged) {
+    if (!ref.mounted || state.isLoading) return;
+    final current = state.value;
+    if (current == null) return;
+    if (current.messages.any((m) => m.stagedId == staged.stagedId)) return;
+    state = AsyncData(
+      current.copyWith(messages: [...current.messages, staged]),
+    );
+  }
+
+  void _markStagedOrInsertFailed(ChatMessage failed) {
+    if (!ref.mounted || state.isLoading) return;
+    final current = state.value;
+    if (current == null) return;
+    final list = [...current.messages];
+    final index = list.indexWhere((m) => m.stagedId == failed.stagedId);
+    if (index >= 0) {
+      list[index] = list[index].copyWith(
+        sendState: ChatMessageSendState.failed,
+      );
+    } else {
+      list.add(failed.copyWith(sendState: ChatMessageSendState.failed));
+    }
+    state = AsyncData(current.copyWith(messages: list));
+  }
+
+  void _scheduleStagedFallbackForCurrentGen(String stagedId, int? messageId) {
+    if (!ref.mounted) return;
+    _scheduleStagedFallback(stagedId, messageId, _buildGeneration);
+  }
+
   /// 发送消息:本地 cook 立即上屏(staged),服务端 sent 广播对账替换
   Future<void> send(
     String raw, {
@@ -534,20 +829,90 @@ class ChatMessagesNotifier extends AsyncNotifier<ChatMessagesState> {
     final current = state.value;
     if (current == null) return;
 
-    final user = ref.read(currentUserProvider).value;
+    // 入口即捕获全局会话代、账号态、容器与 service：页面调用 send() 前已清空输入框，
+    // 同账号下的列表刷新（rebuild / invalidate）不应静默吞掉已受理的消息；
+    // 但在身份未解析前绝不发 REST，会话切换/登出或容器销毁时绝不跨账号误发。
+    final sessionGen = AuthSession().generation;
+    final container = ref.container;
+    final service = ref.read(discourseServiceProvider);
+    final initialUserState = ref.read(currentUserProvider);
+    var user = initialUserState.value;
+    var lockedSenderUserId = user?.id;
+    final initialUserPending =
+        initialUserState.isLoading && !initialUserState.hasValue;
     final stagedId = _uuid.v4();
+    final capturedUploadIds = uploadIds.isEmpty
+        ? const <int>[]
+        : List<int>.unmodifiable(uploadIds);
+
+    bool isSameAccountSession() {
+      if (!AuthSession().isValid(sessionGen)) return false;
+      final expectedUserId = lockedSenderUserId;
+      if (expectedUserId == null) return false;
+      try {
+        return container.read(currentUserProvider).value?.id == expectedUserId;
+      } catch (_) {
+        return false;
+      }
+    }
+
+    _PendingChatMessagesStore? syncStoreInContainer() {
+      try {
+        final store = container.read(_pendingChatMessagesStoreProvider);
+        final userState = container.read(currentUserProvider);
+        store.syncSession(
+          sessionGen: AuthSession().generation,
+          userId: lockedSenderUserId ?? userState.value?.id,
+          isLoggedOut: !userState.isLoading && userState.value == null,
+        );
+        return store;
+      } catch (_) {
+        return null;
+      }
+    }
+
+    ChatMessagesNotifier? resolveActiveNotifier() {
+      if (ref.mounted) return this;
+      try {
+        final provider = chatMessagesProvider(streamKey);
+        if (!container.read(provider.exists)) return null;
+        final active = container.read(provider.notifier);
+        return active.ref.mounted ? active : null;
+      } catch (_) {
+        return null;
+      }
+    }
 
     String cooked;
     try {
-      final result = await DiscourseCookService()
-          .cook(text)
-          .timeout(const Duration(seconds: 2));
+      final cooker = _cook ?? DiscourseCookService().cook;
+      final result = await cooker(text).timeout(const Duration(seconds: 2));
       cooked = result ?? '<p>${const HtmlEscape().convert(text)}</p>';
     } catch (_) {
       // cook 超时/失败降级为纯文本段落,不阻塞发送
       cooked = '<p>${const HtmlEscape().convert(text)}</p>';
     }
 
+    if (!AuthSession().isValid(sessionGen)) return;
+
+    // 入口处于无值 AsyncLoading 时，必须在暂存与发 REST 前等待身份解析完成，
+    // 禁止在身份未确定前抢发 REST（防止用户查询最终解析为登出 null 或切号）。
+    if (lockedSenderUserId == null) {
+      if (!initialUserPending) return;
+      try {
+        final resolved = await container.read(currentUserProvider.future);
+        if (!AuthSession().isValid(sessionGen) || resolved == null) return;
+        user = resolved;
+        lockedSenderUserId = resolved.id;
+      } catch (_) {
+        return;
+      }
+    }
+
+    // 仅在切换账号/登出或容器已彻底销毁时中止发送，防止跨账号误发
+    if (!isSameAccountSession()) return;
+
+    final resolvedUser = user;
     final staged = ChatMessage(
       // 本地占位 id 用负 hash,不与服务端正 id 冲突,替换靠 stagedId
       id: -stagedId.hashCode.abs(),
@@ -555,58 +920,75 @@ class ChatMessagesNotifier extends AsyncNotifier<ChatMessagesState> {
       message: text,
       cooked: cooked,
       createdAt: DateTime.now(),
-      user: user == null
+      user: resolvedUser == null
           ? null
           : ChatUser(
-              id: user.id,
-              username: user.username,
-              name: user.name,
-              avatarTemplate: user.avatarTemplate,
+              id: resolvedUser.id,
+              username: resolvedUser.username,
+              name: resolvedUser.name,
+              avatarTemplate: resolvedUser.avatarTemplate,
             ),
       stagedId: stagedId,
       sendState: ChatMessageSendState.staged,
     );
 
-    final afterStage = state.value;
-    if (afterStage == null) return;
-    state = AsyncData(
-      afterStage.copyWith(messages: [...afterStage.messages, staged]),
+    syncStoreInContainer()?.put(
+      streamKey,
+      staged,
+      inReplyToId: inReplyToId,
+      uploadIds: capturedUploadIds,
     );
+    resolveActiveNotifier()?._appendStagedIfReady(staged);
+    // 发布 staged 占位会同步通知状态监听器；若监听器在此期间推进会话代或切号，
+    // 必须立即中止，绝不继续发起 REST，同时确保不向暂存池残留条目。
+    if (!isSameAccountSession()) {
+      syncStoreInContainer()?.remove(streamKey, stagedId);
+      return;
+    }
 
     try {
-      final service = ref.read(discourseServiceProvider);
       final messageId = await service.sendChatMessage(
         channelId,
         message: text,
         stagedId: stagedId,
         inReplyToId: inReplyToId,
         threadId: threadId,
-        uploadIds: uploadIds.isEmpty ? null : uploadIds,
+        uploadIds: capturedUploadIds.isEmpty ? null : capturedUploadIds,
       );
+      if (!isSameAccountSession()) return;
+      if (messageId != null) {
+        syncStoreInContainer()?.markConfirmedId(streamKey, stagedId, messageId);
+      }
       // 正常靠 MessageBus sent 广播带 staged_id 回来替换;但回复被服务端
       // 归入 thread 时广播只发子通道,主流对账不到——10s 兜底:直接用
       // REST 返回的 message_id 就地转正,避免永久转圈
-      _scheduleStagedFallback(stagedId, messageId);
+      resolveActiveNotifier()?._scheduleStagedFallbackForCurrentGen(
+        stagedId,
+        messageId,
+      );
     } catch (e) {
       debugPrint('[ChatMessages#$channelId] 发送失败: $e');
-      final fresh = state.value;
-      if (fresh == null) return;
-      final list = [...fresh.messages];
-      final index = list.indexWhere((m) => m.stagedId == stagedId);
-      if (index >= 0) {
-        list[index] = list[index].copyWith(
-          sendState: ChatMessageSendState.failed,
-        );
-        state = AsyncData(fresh.copyWith(messages: list));
-      }
+      if (!isSameAccountSession()) return;
+      final failed = staged.copyWith(sendState: ChatMessageSendState.failed);
+      syncStoreInContainer()?.put(
+        streamKey,
+        failed,
+        inReplyToId: inReplyToId,
+        uploadIds: capturedUploadIds,
+      );
+      resolveActiveNotifier()?._markStagedOrInsertFailed(failed);
     }
   }
 
   /// staged 兜底转正:10s 内没等到 sent 广播(如回复被归入 thread,
   /// 广播只发子通道),用 REST 返回的 message_id 就地把临时消息转正
-  void _scheduleStagedFallback(String stagedId, int? messageId) {
-    if (messageId == null) return;
-    Timer(const Duration(seconds: 10), () {
+  void _scheduleStagedFallback(String stagedId, int? messageId, int gen) {
+    if (messageId == null || !ref.mounted || gen != _buildGeneration) return;
+    _stagedFallbackTimers.remove(stagedId)?.cancel();
+    _stagedFallbackTimers[stagedId] = Timer(const Duration(seconds: 10), () {
+      _stagedFallbackTimers.remove(stagedId);
+      if (!ref.mounted || gen != _buildGeneration) return;
+      ref.read(_pendingChatMessagesStoreProvider).remove(streamKey, stagedId);
       final current = state.value;
       if (current == null) return;
       final index = current.messages.indexWhere(
@@ -622,7 +1004,7 @@ class ChatMessagesNotifier extends AsyncNotifier<ChatMessagesState> {
     });
   }
 
-  /// 重发失败消息
+  /// 重发失败消息（原样携带首次发送的附件 ID 与回复目标）
   Future<void> resend(String stagedId) async {
     final current = state.value;
     if (current == null) return;
@@ -630,35 +1012,109 @@ class ChatMessagesNotifier extends AsyncNotifier<ChatMessagesState> {
     if (index < 0) return;
     final message = current.messages[index];
     if (message.sendState != ChatMessageSendState.failed) return;
+    final sessionGen = AuthSession().generation;
+    final container = ref.container;
+    final senderUserId = ref.read(currentUserProvider).value?.id;
+    // 未登录或身份未就绪时不允许重发，避免以未知身份越界发送。
+    if (senderUserId == null) return;
+    final gen = _buildGeneration;
 
+    final pendingStore = _syncPendingStoreFromRef();
+    // 必须存在属于当前会话且仍为失败态的暂存条目；若会话变更已清池，绝不回退读旧界面行写回重发。
+    final pendingEntry = pendingStore.entryFor(streamKey, stagedId);
+    if (pendingEntry == null ||
+        pendingEntry.message.sendState != ChatMessageSendState.failed) {
+      return;
+    }
+    final replyToId = pendingEntry.inReplyToId;
+    final uploadIds = pendingEntry.uploadIds;
+    final messageText = pendingEntry.message.message;
+
+    bool isSameResendSession() {
+      if (!AuthSession().isValid(sessionGen)) return false;
+      try {
+        return container.read(currentUserProvider).value?.id == senderUserId;
+      } catch (_) {
+        return false;
+      }
+    }
+
+    ChatMessagesNotifier? resolveActiveNotifier() {
+      if (ref.mounted && gen == _buildGeneration) return this;
+      try {
+        final provider = chatMessagesProvider(streamKey);
+        if (!container.read(provider.exists)) return null;
+        final active = container.read(provider.notifier);
+        return active.ref.mounted ? active : null;
+      } catch (_) {
+        return null;
+      }
+    }
+
+    final stagedCopy = pendingEntry.message.copyWith(
+      sendState: ChatMessageSendState.staged,
+    );
     final list = [...current.messages];
-    list[index] = message.copyWith(sendState: ChatMessageSendState.staged);
+    list[index] = stagedCopy;
     state = AsyncData(current.copyWith(messages: list));
+    // state 赋值会同步触发监听器；若监听器在此期间推进会话代或切号，立即中止且不回写暂存池、不发 REST。
+    if (!isSameResendSession()) return;
+    pendingStore.put(
+      streamKey,
+      stagedCopy,
+      inReplyToId: replyToId,
+      uploadIds: uploadIds,
+    );
 
     try {
       final service = ref.read(discourseServiceProvider);
-      await service.sendChatMessage(
+      final messageId = await service.sendChatMessage(
         channelId,
-        message: message.message,
+        message: messageText,
         stagedId: stagedId,
+        inReplyToId: replyToId,
         threadId: threadId,
+        uploadIds: uploadIds.isEmpty ? null : uploadIds,
       );
-    } catch (e) {
-      final fresh = state.value;
-      if (fresh == null) return;
-      final freshList = [...fresh.messages];
-      final freshIndex = freshList.indexWhere((m) => m.stagedId == stagedId);
-      if (freshIndex >= 0) {
-        freshList[freshIndex] = freshList[freshIndex].copyWith(
-          sendState: ChatMessageSendState.failed,
+      if (!isSameResendSession()) return;
+      if (messageId != null) {
+        try {
+          container
+              .read(_pendingChatMessagesStoreProvider)
+              .markConfirmedId(streamKey, stagedId, messageId);
+        } catch (_) {
+          return;
+        }
+        resolveActiveNotifier()?._scheduleStagedFallbackForCurrentGen(
+          stagedId,
+          messageId,
         );
-        state = AsyncData(fresh.copyWith(messages: freshList));
       }
+    } catch (e) {
+      if (!isSameResendSession()) return;
+      final failedCopy = message.copyWith(
+        sendState: ChatMessageSendState.failed,
+      );
+      try {
+        container
+            .read(_pendingChatMessagesStoreProvider)
+            .put(
+              streamKey,
+              failedCopy,
+              inReplyToId: replyToId,
+              uploadIds: uploadIds,
+            );
+      } catch (_) {
+        return;
+      }
+      resolveActiveNotifier()?._markStagedOrInsertFailed(failedCopy);
     }
   }
 
   /// 移除失败的 staged 消息
   void removeStaged(String stagedId) {
+    _stagedFallbackTimers.remove(stagedId)?.cancel();
+    ref.read(_pendingChatMessagesStoreProvider).remove(streamKey, stagedId);
     final current = state.value;
     if (current == null) return;
     state = AsyncData(
@@ -702,6 +1158,7 @@ class ChatMessagesNotifier extends AsyncNotifier<ChatMessagesState> {
         .where((r) => r.emoji == emoji)
         .firstOrNull;
     final isRemove = existing?.reacted ?? false;
+    final gen = _buildGeneration;
 
     _applyLocalReaction(messageId, emoji, add: !isRemove);
     try {
@@ -714,6 +1171,7 @@ class ChatMessagesNotifier extends AsyncNotifier<ChatMessagesState> {
       );
     } catch (e) {
       debugPrint('[ChatMessages#$channelId] reaction 失败回滚: $e');
+      if (!ref.mounted || gen != _buildGeneration) return;
       _applyLocalReaction(messageId, emoji, add: isRemove);
     }
   }
@@ -767,8 +1225,10 @@ class ChatMessagesNotifier extends AsyncNotifier<ChatMessagesState> {
   Future<void> edit(int messageId, String newRaw) async {
     final text = newRaw.trim();
     if (text.isEmpty) return;
+    final gen = _buildGeneration;
     final service = ref.read(discourseServiceProvider);
     await service.editChatMessage(channelId, messageId, message: text);
+    if (!ref.mounted || gen != _buildGeneration) return;
     final current = state.value;
     if (current == null) return;
     final index = current.messages.indexWhere((m) => m.id == messageId);
@@ -780,8 +1240,10 @@ class ChatMessagesNotifier extends AsyncNotifier<ChatMessagesState> {
 
   /// 删除消息(软删占位由 delete 广播落地;这里先行本地标记)
   Future<void> delete(int messageId) async {
+    final gen = _buildGeneration;
     final service = ref.read(discourseServiceProvider);
     await service.deleteChatMessage(channelId, messageId);
+    if (!ref.mounted || gen != _buildGeneration) return;
     _handleDelete({'deleted_id': messageId});
   }
 
@@ -806,12 +1268,14 @@ class ChatMessagesNotifier extends AsyncNotifier<ChatMessagesState> {
 
   /// 置顶/取消置顶(广播回来 _handlePin 落地;这里先行本地乐观标记)
   Future<void> togglePin(int messageId, {required bool pin}) async {
+    final gen = _buildGeneration;
     final service = ref.read(discourseServiceProvider);
     if (pin) {
       await service.pinChatMessage(channelId, messageId);
     } else {
       await service.unpinChatMessage(channelId, messageId);
     }
+    if (!ref.mounted || gen != _buildGeneration) return;
     _handlePin({'chat_message_id': messageId}, pinned: pin);
   }
 
@@ -822,6 +1286,7 @@ class ChatMessagesNotifier extends AsyncNotifier<ChatMessagesState> {
     final index = current.messages.indexWhere((m) => m.id == messageId);
     if (index < 0) return;
     final message = current.messages[index];
+    final gen = _buildGeneration;
     final service = ref.read(discourseServiceProvider);
 
     void apply(ChatMessageBookmark? bookmark) {
@@ -837,6 +1302,7 @@ class ChatMessagesNotifier extends AsyncNotifier<ChatMessagesState> {
     final existing = message.bookmark;
     if (existing != null) {
       await service.deleteBookmark(existing.id);
+      if (!ref.mounted || gen != _buildGeneration) return;
       apply(null);
       // 写穿透:书签列表 Hive 缓存同步删除(全入口统一收口)
       await ref
@@ -844,6 +1310,7 @@ class ChatMessagesNotifier extends AsyncNotifier<ChatMessagesState> {
           .purgeLocal(existing.id);
     } else {
       final id = await service.bookmarkChatMessage(messageId);
+      if (!ref.mounted || gen != _buildGeneration) return;
       apply(ChatMessageBookmark(id: id));
       // 写穿透:静默拉书签列表第一页,新书签立刻进本地缓存
       unawaited(

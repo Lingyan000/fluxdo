@@ -46,7 +46,7 @@ class _BrowserDocumentLoaderState extends State<BrowserDocumentLoader> {
 
   Future<void> _prepare() async {
     try {
-      await WindowsWebViewEnvironmentService.instance.initialize();
+      await WebViewSettings.ensureWebViewReady();
       // 主站的 host-only 登录 Cookie 不属于目标子域，需在 SSO 跳转前单独对齐。
       await WebViewCookiePriming.instance.prime(AppConstants.baseUrl);
       await WebViewCookiePriming.instance.prime(widget.url);

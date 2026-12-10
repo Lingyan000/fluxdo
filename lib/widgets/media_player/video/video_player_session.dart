@@ -1,4 +1,5 @@
 import 'dart:async';
+import 'dart:collection';
 import 'dart:io';
 
 import 'package:flutter/foundation.dart';
@@ -33,6 +34,7 @@ class VideoPlayerSession {
 
   int _refCount = 0;
   bool _disposed = false;
+  Future<void>? _initializing;
 
   /// 全屏路由在场标志。用 ValueNotifier 而非裸 bool:inline 靠它在全屏
   /// 进/出时各重建一次(Texture ↔ 占位切换)—— 不能指望 controller tick
@@ -62,6 +64,44 @@ class VideoPlayerSession {
   /// 初始化完成(拿到 duration/尺寸)后为 true。
   bool get isInitialized => controller.value.isInitialized;
 
+  /// 共享单飞初始化：同 URL 的多个并发租户共用同一 `controller.initialize()`，
+  /// 避免重复调用平台层 `createWithOptions` 导致孤儿播放器句柄泄漏。
+  Future<void> ensureInitialized() {
+    if (_disposed) {
+      return Future<void>.error(
+        StateError('VideoPlayerSession($url) is already disposed'),
+      );
+    }
+    if (isInitialized) return Future<void>.value();
+    final inFlight = _initializing;
+    if (inFlight != null) return inFlight;
+
+    late final Future<void> task;
+    task = controller.initialize().then<void>(
+      (_) {
+        if (identical(_initializing, task)) {
+          _initializing = null;
+        }
+      },
+      onError: (Object error, StackTrace stackTrace) {
+        if (identical(_initializing, task)) {
+          _initializing = null;
+        }
+        Error.throwWithStackTrace(error, stackTrace);
+      },
+    );
+    // 防止全部等待租户超时或提前解绑时，失败的共享 Future 成为未处理 Zone 异常。
+    task.ignore();
+    _initializing = task;
+    return task;
+  }
+
+  /// 获取一份一次性幂等租约句柄（等价于配对的一次 retain/release）。
+  VideoSessionLease acquireLease() {
+    retain();
+    return VideoSessionLease._(this);
+  }
+
   void _start() {
     controller.addListener(_onControllerTick);
   }
@@ -72,7 +112,7 @@ class VideoPlayerSession {
     final playing = value.isPlaying;
     if (playing != _wakelockOn) {
       _wakelockOn = playing;
-      unawaited(WakelockPlus.toggle(enable: playing));
+      unawaited(WakelockPlus.toggle(enable: playing).catchError((Object _) {}));
     }
     if (playing) {
       _positionSaveTimer ??= Timer.periodic(
@@ -102,15 +142,24 @@ class VideoPlayerSession {
 
   void release() {
     assert(_refCount > 0);
+    if (_refCount <= 0) return;
     if (--_refCount > 0) return;
+    _disposeNow();
+  }
+
+  void _disposeNow() {
+    if (_disposed) return;
     _disposed = true;
+    _initializing = null;
     _positionSaveTimer?.cancel();
+    _positionSaveTimer = null;
     _savePosition();
     // flush 内部有 dirty 短路:没有未落盘变更时是纯空操作,不会让
     // 快速滚动中批量销毁的暂停视频各写一次磁盘
     unawaited(PlaybackPositionStore.instance.flush());
     if (_wakelockOn) {
-      unawaited(WakelockPlus.disable());
+      _wakelockOn = false;
+      unawaited(WakelockPlus.disable().catchError((Object _) {}));
     }
     controller.removeListener(_onControllerTick);
     fullscreenNotifier.dispose();
@@ -124,19 +173,55 @@ class VideoPlayerSession {
   }
 }
 
+/// 单次租用 [VideoPlayerSession] 的幂等租约句柄。
+///
+/// 每次绑定持有一份独立租约，释放时仅归还自己那一份引用计数，
+/// 避免旧初始化代际在共享同一 [VideoPlayerSession] 时误解绑新代际的租约。
+class VideoSessionLease {
+  VideoSessionLease._(this.session);
+
+  final VideoPlayerSession session;
+  bool _released = false;
+
+  bool get isReleased => _released;
+
+  /// 幂等释放本租约对应的一次 retain()。
+  void release() {
+    if (_released) return;
+    _released = true;
+    session.release();
+  }
+}
+
 /// url → session 全局表。同一视频在列表内滚出滚回、inline 与全屏并存
 /// 时共享同一控制器。
 class VideoSessionRegistry {
   VideoSessionRegistry._();
 
-  static final Map<String, VideoPlayerSession> _sessions = {};
+  /// 复用表 LRU 上限：超限时移出最久未使用的条目，避免长会话无限增长。
+  @visibleForTesting
+  static const int maxSessions = 32;
+
+  /// 宽高比记忆 LRU 上限。
+  @visibleForTesting
+  static const int maxKnownAspectRatios = 512;
+
+  static final LinkedHashMap<String, VideoPlayerSession> _sessions =
+      LinkedHashMap<String, VideoPlayerSession>();
 
   /// 视频真实宽高比记忆(url → 实测比例)。HTML 无尺寸的视频占位只能猜
   /// 16:9,初始化完成才知道真实比例;帖子滚出 cacheExtent 被销毁、滚
   /// 回来重建时若没有这份记忆,每次路过都会"占位比 → 真实比"跳一次,
   /// 布局高度突变把滚动拉断(视口上方的视频尤甚)。有记忆后重建直接
   /// 以真实比例占位,初始化完成零布局变化。
-  static final Map<String, double> knownAspectRatios = {};
+  static final Map<String, double> knownAspectRatios =
+      _LruMap<String, double>(maxKnownAspectRatios);
+
+  @visibleForTesting
+  static int get debugSessionCount => _sessions.length;
+
+  @visibleForTesting
+  static bool debugContainsSession(String url) => _sessions.containsKey(url);
 
   /// 取得(或创建)[url] 的 session。调用方必须配对 retain()/release()。
   ///
@@ -149,8 +234,9 @@ class VideoSessionRegistry {
     String? mimeType,
     Future<void> Function()? onRelease,
   }) {
-    final existing = _sessions[url];
-    if (existing != null) {
+    final existing = _sessions.remove(url);
+    if (existing != null && !existing._disposed) {
+      _sessions[url] = existing;
       if (onRelease != null) unawaited(onRelease());
       return existing;
     }
@@ -173,6 +259,15 @@ class VideoSessionRegistry {
     );
     session._start();
     _sessions[url] = session;
+    while (_sessions.length > maxSessions) {
+      final oldestKey = _sessions.keys.first;
+      final oldest = _sessions.remove(oldestKey);
+      // 正在被租户持有的 session 等租户 release 归零时再释放，
+      // 无人 retain 的孤儿 session 在移出复用表时立即释放底层资源。
+      if (oldest != null && oldest._refCount == 0 && !oldest._disposed) {
+        oldest._disposeNow();
+      }
+    }
     return session;
   }
 
@@ -183,6 +278,73 @@ class VideoSessionRegistry {
       _sessions.remove(session.url);
     }
   }
+}
+
+class _LruMap<K, V> extends MapBase<K, V> {
+  _LruMap(this.maxEntries);
+
+  final int maxEntries;
+  final LinkedHashMap<K, V> _entries = LinkedHashMap<K, V>();
+
+  @override
+  V? operator [](Object? key) {
+    if (key is! K || !_entries.containsKey(key)) return null;
+    final value = _entries.remove(key) as V;
+    _entries[key] = value;
+    return value;
+  }
+
+  @override
+  void operator []=(K key, V value) {
+    _entries.remove(key);
+    _entries[key] = value;
+    while (_entries.length > maxEntries) {
+      _entries.remove(_entries.keys.first);
+    }
+  }
+
+  @override
+  V putIfAbsent(K key, V Function() ifAbsent) {
+    if (_entries.containsKey(key)) {
+      final value = _entries.remove(key) as V;
+      _entries[key] = value;
+      return value;
+    }
+    final value = ifAbsent();
+    this[key] = value;
+    return value;
+  }
+
+  @override
+  void clear() => _entries.clear();
+
+  @override
+  bool containsKey(Object? key) => _entries.containsKey(key);
+
+  @override
+  Iterable<MapEntry<K, V>> get entries => _entries.entries;
+
+  @override
+  void forEach(void Function(K key, V value) action) =>
+      _entries.forEach(action);
+
+  @override
+  bool get isEmpty => _entries.isEmpty;
+
+  @override
+  bool get isNotEmpty => _entries.isNotEmpty;
+
+  @override
+  Iterable<K> get keys => _entries.keys;
+
+  @override
+  int get length => _entries.length;
+
+  @override
+  V? remove(Object? key) => _entries.remove(key);
+
+  @override
+  Iterable<V> get values => _entries.values;
 }
 
 /// 把 HTML 声明的 MIME 转为 video_player 可用的格式提示。

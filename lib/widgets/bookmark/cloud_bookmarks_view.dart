@@ -20,9 +20,9 @@ import '../../models/cloud_bookmark.dart';
 import '../../pages/bookmarks/bookmark_migration_page.dart';
 import '../../pages/cloud_bookmark_settings_page.dart';
 import '../../providers/cloud_bookmark_providers.dart';
+import '../../providers/core_providers.dart';
 import '../../providers/notion_config_provider.dart';
 import '../../services/bookmarks/bookmark_export_import_service.dart';
-import '../../services/discourse/discourse_service.dart';
 import '../../services/toast_service.dart';
 import '../../utils/dialog_utils.dart';
 import '../../utils/time_utils.dart';
@@ -59,6 +59,44 @@ Future<void> showLocalBookmarkFilterSheet(
   }
 }
 
+/// 收藏视图「推送到 Notion」核心编排：
+/// 在首个 `await`（拉取话题详情）前即固定原账号与认证代际；
+/// 若在详情加载期间发生切号或登出，直接中止且绝不发 Notion 请求或写本地库。
+/// 返回动作结束时原账号是否仍处于活跃态（决定是否提示成功 Toast）。
+@visibleForTesting
+Future<bool> pushBookmarkItemToNotion({
+  required ProviderContainer container,
+  required CloudBookmarkItem item,
+}) async {
+  final store = container.read(cloudBookmarksProvider.notifier);
+  final initialContext = store.captureAccountContext();
+  final accountContext = await store.resolveAccountContext(initialContext);
+
+  final detail = item.topicId > 0
+      ? await container.read(discourseServiceProvider).getTopicDetail(
+          item.topicId,
+        )
+      : null;
+  if (!store.isAccountContextValid(accountContext)) {
+    return false;
+  }
+
+  final targetPost = (detail != null && item.postId != null)
+      ? detail.postStream.posts
+            .where((p) => p.id == item.postId)
+            .firstOrNull
+      : null;
+  await store.syncToNotionSingle(
+    item: item,
+    detail: detail,
+    post: targetPost,
+    syncContent: detail != null,
+    includeAllPosts: false,
+    accountContext: accountContext,
+  );
+  return store.isAccountContextValid(accountContext);
+}
+
 /// 本地收藏主视图（0 配置开箱即用，支持分类、多标签、备注、离线正文及可选 WebDAV / Notion 同步）。
 class CloudBookmarksView extends ConsumerStatefulWidget {
   const CloudBookmarksView({
@@ -86,6 +124,8 @@ class _CloudBookmarksViewState extends ConsumerState<CloudBookmarksView>
   bool get wantKeepAlive => true;
 
   Future<void> _editItem(CloudBookmarkItem item) async {
+    final store = ref.read(cloudBookmarksProvider.notifier);
+    final accountContext = store.captureAccountContext();
     final result = await showCloudBookmarkEditSheet(
       context: context,
       ref: ref,
@@ -95,9 +135,10 @@ class _CloudBookmarksViewState extends ConsumerState<CloudBookmarksView>
       initialNote: item.note,
       allowDelete: true,
     );
-    if (result == null || !mounted) return;
+    if (result == null || !mounted || !store.isAccountContextValid(accountContext)) {
+      return;
+    }
 
-    final store = ref.read(cloudBookmarksProvider.notifier);
     try {
       if (result.deleted) {
         await deleteLocalBookmarkWithUndo(store, item);
@@ -110,36 +151,48 @@ class _CloudBookmarksViewState extends ConsumerState<CloudBookmarksView>
         note: result.note,
         updatedAt: DateTime.now(),
       );
-      await store.upsertLocal(updated);
-      if (mounted) ToastService.showSuccess(S.current.cloudBookmark_saved);
+      await store.upsertLocal(updated, accountContext: accountContext);
+      if (mounted && store.isAccountContextValid(accountContext)) {
+        ToastService.showSuccess(S.current.cloudBookmark_saved);
+      }
+    } on BookmarkAccountSwitchedException {
+      // 切号或登出后静默忽略
     } catch (e) {
-      if (mounted) ToastService.showError(formatBookmarkErrorMessage(e));
+      if (mounted && store.isAccountContextValid(accountContext)) {
+        ToastService.showError(formatBookmarkErrorMessage(e));
+      }
     }
   }
 
   Future<void> _saveOfflineContent(CloudBookmarkItem item) async {
     if (_busyKeys.contains(item.dedupeKey)) return;
+    final store = ref.read(cloudBookmarksProvider.notifier);
+    final initialContext = store.captureAccountContext();
+    final discourseService = ref.read(discourseServiceProvider);
     setState(() => _busyKeys.add(item.dedupeKey));
     try {
-      final detail = await DiscourseService().getTopicDetail(item.topicId);
+      final accountContext = await store.resolveAccountContext(initialContext);
+      final detail = await discourseService.getTopicDetail(item.topicId);
+      if (!store.isAccountContextValid(accountContext)) return;
       final targetPost = item.postId != null
           ? detail.postStream.posts
                 .where((p) => p.id == item.postId)
                 .firstOrNull
           : null;
-      await ref
-          .read(cloudBookmarksProvider.notifier)
-          .saveOfflineArticle(
-            item: item,
-            detail: detail,
-            post: targetPost,
-            includeAllPosts: false,
-          );
-      if (mounted) {
+      await store.saveOfflineArticle(
+        item: item,
+        detail: detail,
+        post: targetPost,
+        includeAllPosts: false,
+        accountContext: accountContext,
+      );
+      if (mounted && store.isAccountContextValid(accountContext)) {
         ToastService.showSuccess(S.current.bookmarkSync_offlineArticleSaved);
       }
+    } on BookmarkAccountSwitchedException {
+      // 切号或登出后静默中止
     } catch (e) {
-      if (mounted) {
+      if (mounted && store.isAccountContextValid(initialContext)) {
         ToastService.showError(
           S.current.cloudBookmark_contentBackupFailed(
             formatBookmarkErrorMessage(e),
@@ -210,30 +263,22 @@ class _CloudBookmarksViewState extends ConsumerState<CloudBookmarksView>
 
   Future<void> _pushToNotion(CloudBookmarkItem item) async {
     if (_busyKeys.contains(item.dedupeKey)) return;
+    final container = ProviderScope.containerOf(context, listen: false);
+    final store = ref.read(cloudBookmarksProvider.notifier);
+    final initialContext = store.captureAccountContext();
     setState(() => _busyKeys.add(item.dedupeKey));
     try {
-      final detail = item.topicId > 0
-          ? await DiscourseService().getTopicDetail(item.topicId)
-          : null;
-      final targetPost = (detail != null && item.postId != null)
-          ? detail.postStream.posts
-                .where((p) => p.id == item.postId)
-                .firstOrNull
-          : null;
-      await ref
-          .read(cloudBookmarksProvider.notifier)
-          .syncToNotionSingle(
-            item: item,
-            detail: detail,
-            post: targetPost,
-            syncContent: detail != null,
-            includeAllPosts: false,
-          );
-      if (mounted) {
+      final stillActive = await pushBookmarkItemToNotion(
+        container: container,
+        item: item,
+      );
+      if (mounted && stillActive) {
         ToastService.showSuccess(S.current.notion_syncSucceed);
       }
+    } on BookmarkAccountSwitchedException {
+      // 推送期间切号或登出，静默中止，不向新账号展示旧账号错误
     } catch (e) {
-      if (mounted) {
+      if (mounted && store.isAccountContextValid(initialContext)) {
         ToastService.showError(
           S.current.notion_syncFailed(formatBookmarkErrorMessage(e)),
         );
@@ -274,11 +319,14 @@ class _CloudBookmarksViewState extends ConsumerState<CloudBookmarksView>
     final webDavReady = ref.read(webDavConfigProvider).isComplete;
     final notionReady = ref.read(notionConfigProvider).isComplete;
     if (!webDavReady && !notionReady) return;
+    final notifier = ref.read(cloudBookmarksProvider.notifier);
+    final accountContext = notifier.captureAccountContext();
     try {
-      final notifier = ref.read(cloudBookmarksProvider.notifier);
       if (webDavReady) {
         final report = await notifier.syncWithWebDav();
-        if (mounted && report.hasChanges) {
+        if (mounted &&
+            report.hasChanges &&
+            notifier.isAccountContextValid(accountContext)) {
           ToastService.showSuccess(
             S.current.bookmarkSync_webdavSyncSuccess(
               report.totalActive,
@@ -289,7 +337,9 @@ class _CloudBookmarksViewState extends ConsumerState<CloudBookmarksView>
         }
       } else {
         final report = await notifier.syncAllWithNotion();
-        if (mounted && report.hasChanges) {
+        if (mounted &&
+            report.hasChanges &&
+            notifier.isAccountContextValid(accountContext)) {
           ToastService.showSuccess(
             S.current.bookmarkSync_notionSyncSuccess(
               report.pulled,
@@ -299,8 +349,10 @@ class _CloudBookmarksViewState extends ConsumerState<CloudBookmarksView>
           );
         }
       }
+    } on BookmarkAccountSwitchedException {
+      // 同步期间切号或登出，静默退出
     } catch (e) {
-      if (mounted) {
+      if (mounted && notifier.isAccountContextValid(accountContext)) {
         ToastService.showError(formatBookmarkErrorMessage(e));
       }
     }

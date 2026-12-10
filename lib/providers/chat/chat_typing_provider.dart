@@ -17,11 +17,9 @@ class ChatTypingNotifier extends Notifier<List<TypingUser>> {
 
   final int channelId;
 
-  MessageBusService? _bus;
-  MessageBusCallback? _callback;
   Timer? _debounce;
   List<TypingUser>? _pending;
-  bool _disposed = false;
+  int _generation = 0;
 
   /// 卡死兜底:leave 广播依赖 MessageBus,断连窗口漏收会永远显示
   /// "正在输入"。名单非空时周期性拉 /presence/get 全量校准,
@@ -32,12 +30,12 @@ class ChatTypingNotifier extends Notifier<List<TypingUser>> {
 
   @override
   List<TypingUser> build() {
-    _disposed = false;
+    final gen = ++_generation;
     ref.watch(messageBusInitProvider);
     final bus = ref.watch(messageBusServiceProvider);
-    _bus = bus;
 
     void onMessage(MessageBusMessage message) {
+      if (gen != _generation || !ref.mounted) return;
       final data = message.data;
       if (data is! Map<String, dynamic>) return;
       final currentUserId = ref.read(currentUserProvider).value?.id;
@@ -73,29 +71,28 @@ class ChatTypingNotifier extends Notifier<List<TypingUser>> {
         _debounce ??= Timer(const Duration(milliseconds: 200), () {
           _debounce = null;
           final pending = _pending;
-          if (_disposed || pending == null) return;
+          if (gen != _generation || !ref.mounted || pending == null) return;
           _pending = null;
           state = pending;
-          _syncRecalibration();
+          _syncRecalibration(gen);
         });
       }
     }
 
-    _callback = onMessage;
     // presence 通道用 -1 起点只收增量;初始在场名单异步拉取校准
     bus.subscribe(_presenceChannel, onMessage);
-    _loadInitial(bus, onMessage);
+    unawaited(_loadInitial(bus, gen));
 
     ref.onDispose(() {
-      _disposed = true;
+      if (_generation == gen) {
+        _generation++;
+      }
       _debounce?.cancel();
       _debounce = null;
       _recalibrate?.cancel();
       _recalibrate = null;
       _pending = null;
-      if (_bus != null && _callback != null) {
-        _bus!.unsubscribe(_presenceChannel, _callback);
-      }
+      bus.unsubscribe(_presenceChannel, onMessage);
     });
 
     return const [];
@@ -103,7 +100,7 @@ class ChatTypingNotifier extends Notifier<List<TypingUser>> {
 
   Future<void> _loadInitial(
     MessageBusService bus,
-    MessageBusCallback callback,
+    int gen,
   ) async {
     try {
       final service = ref.read(discourseServiceProvider);
@@ -111,9 +108,10 @@ class ChatTypingNotifier extends Notifier<List<TypingUser>> {
         '/presence/get',
         queryParameters: {'channels[]': _presenceChannel},
       );
+      if (gen != _generation || !ref.mounted) return;
       final data = response.data as Map<String, dynamic>;
       final channelData = data[_presenceChannel] as Map<String, dynamic>?;
-      if (channelData == null || _disposed) return;
+      if (channelData == null) return;
       final currentUserId = ref.read(currentUserProvider).value?.id;
       final users = (channelData['users'] as List<dynamic>? ?? [])
           .whereType<Map<String, dynamic>>()
@@ -126,22 +124,25 @@ class ChatTypingNotifier extends Notifier<List<TypingUser>> {
           )
           .where((u) => u.id > 0 && u.id != currentUserId)
           .toList();
-      state = users;
-      _syncRecalibration();
-      // 用服务端 message_id 重订阅,避免回放旧的进出事件
+
+      // 先单调推进已订阅频道的 messageId 再对外发布 state，
+      // 防止 listener 在 state 同步回调内 invalidate/dispose 后把已退订回调重挂回总线。
       final messageId = channelData['message_id'] as int? ?? -1;
       if (messageId >= 0) {
-        bus.unsubscribe(_presenceChannel, callback);
-        bus.subscribeWithMessageId(_presenceChannel, callback, messageId);
+        bus.advanceLastMessageId(_presenceChannel, messageId);
       }
+
+      state = users;
+      if (gen != _generation || !ref.mounted) return;
+      _syncRecalibration(gen);
     } catch (e) {
       debugPrint('[ChatTyping#$channelId] 初始 presence 拉取失败: $e');
     }
   }
 
   /// 名单非空 → 起 15s 周期全量校准;清空 → 停表
-  void _syncRecalibration() {
-    if (_disposed) return;
+  void _syncRecalibration(int gen) {
+    if (gen != _generation || !ref.mounted) return;
     if (state.isEmpty) {
       _recalibrate?.cancel();
       _recalibrate = null;
@@ -149,13 +150,13 @@ class ChatTypingNotifier extends Notifier<List<TypingUser>> {
     }
     _recalibrate ??= Timer.periodic(
       const Duration(seconds: 15),
-      (_) => _recalibrateNow(),
+      (_) => unawaited(_recalibrateNow(gen)),
     );
   }
 
-  Future<void> _recalibrateNow() async {
-    if (_disposed || state.isEmpty) {
-      _syncRecalibration();
+  Future<void> _recalibrateNow(int gen) async {
+    if (gen != _generation || !ref.mounted || state.isEmpty) {
+      _syncRecalibration(gen);
       return;
     }
     try {
@@ -164,7 +165,7 @@ class ChatTypingNotifier extends Notifier<List<TypingUser>> {
         '/presence/get',
         queryParameters: {'channels[]': _presenceChannel},
       );
-      if (_disposed) return;
+      if (gen != _generation || !ref.mounted) return;
       final data = response.data as Map<String, dynamic>;
       final channelData = data[_presenceChannel] as Map<String, dynamic>?;
       final currentUserId = ref.read(currentUserProvider).value?.id;
@@ -184,7 +185,7 @@ class ChatTypingNotifier extends Notifier<List<TypingUser>> {
       _debounce?.cancel();
       _debounce = null;
       state = users;
-      _syncRecalibration();
+      _syncRecalibration(gen);
     } catch (_) {
       // 校准失败不动现状,下个周期再试
     }
@@ -206,8 +207,8 @@ class ChatTypingReporter {
   ChatTypingReporter(
     this._readService,
     this.channelId, {
-    required bool Function() isEnabled,
-  }) : _isEnabled = isEnabled;
+    required this._isEnabled,
+  });
 
   /// 惰性取 service(避免持有 WidgetRef/Ref 类型分歧)
   final DiscourseService Function() _readService;

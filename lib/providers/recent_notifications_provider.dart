@@ -8,6 +8,27 @@ class RecentNotificationsNotifier extends AsyncNotifier<List<DiscourseNotificati
 
   @override
   Future<List<DiscourseNotification>> build() async {
+    // 响应已解析的账号身份（id + username）：
+    // - 登出态（AsyncData(null)）返回空且不发匿名请求；
+    // - 登出态开始刷新登录或切换账号时，等待新用户身份就绪后自动重建拉取新账号通知；
+    // - 同账号未读数/头像等非身份字段变化不触发多余重建。
+    ({int id, String username})? identity;
+    try {
+      identity = await ref.watch(
+        currentUserProvider.selectAsync(
+          (user) => user == null ? null : (id: user.id, username: user.username),
+        ),
+      );
+    } catch (_) {
+      final fallback = ref.read(currentUserProvider).value;
+      identity = fallback == null
+          ? null
+          : (id: fallback.id, username: fallback.username);
+    }
+    if (!ref.mounted || identity == null) {
+      return const <DiscourseNotification>[];
+    }
+
     final service = ref.read(discourseServiceProvider);
     final silent = _reloadSilently;
     _reloadSilently = false;
@@ -16,6 +37,7 @@ class RecentNotificationsNotifier extends AsyncNotifier<List<DiscourseNotificati
       // 仅首次加载允许合并，已读写入后的静默重载不搭车旧快照
       allowCoalescing: !silent,
     );
+    if (!ref.mounted) return const <DiscourseNotification>[];
     return response.notifications;
   }
 

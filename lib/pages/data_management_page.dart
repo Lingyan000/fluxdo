@@ -179,9 +179,10 @@ class _CacheManagementSectionState
 
     setState(() => _isClearing = true);
     try {
-      final prefs = ref.read(sharedPreferencesProvider);
-      await AiChatStorageService(prefs).deleteAllSessions();
-      setState(() => _aiChatDataSize = 0);
+      await ref.read(aiChatStorageServiceProvider).deleteAllSessions();
+      if (mounted) {
+        setState(() => _aiChatDataSize = 0);
+      }
       ToastService.showSuccess(S.current.dataManagement_aiChatCleared);
     } catch (e) {
       ToastService.showError(S.current.common_clearFailed(e.toString()));

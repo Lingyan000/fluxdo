@@ -5,6 +5,7 @@ import '../../models/topic.dart';
 import '../../utils/export_utils.dart';
 import '../../utils/time_utils.dart';
 import '../cloud_bookmarks/cloud_bookmark_backend.dart';
+import '../discourse/discourse_service.dart';
 import 'notion_client.dart';
 import 'notion_config.dart';
 import 'notion_sync_service.dart';
@@ -231,6 +232,8 @@ class NotionBookmarkBackend implements CloudBookmarkBackend {
     Post? post,
     required bool includeAllPosts,
     void Function(int current, int total)? onProgress,
+    bool Function()? isAccountStillValid,
+    DiscourseService? discourseService,
   }) async {
     await _ensureSchemaOnce();
 
@@ -247,36 +250,69 @@ class NotionBookmarkBackend implements CloudBookmarkBackend {
     }
     final pageId = ensured.effectiveNotionPageId ?? ensured.remoteId;
 
-    // 2. 准备需要同步的帖子列表（优先直接复用内存中的 post / 主帖，零多余详情请求）
-    final List<Post> posts;
-    if (post != null) {
-      posts = [post];
-    } else if (!includeAllPosts && detail.postStream.posts.isNotEmpty) {
-      posts = [detail.postStream.posts.first];
-    } else {
-      posts = await ExportUtils.fetchPostsForExport(
-        detail: detail,
-        scope: includeAllPosts
-            ? ExportScope.allPosts
-            : ExportScope.firstPostOnly,
-        onProgress: onProgress,
-      );
-    }
-    if (posts.isEmpty) {
-      throw NotionApiException('No posts to sync');
+    // 建页完成返回后若已切号或登出，立即中止正文同步阶段：
+    // 绝不用新账号会话调 getPosts / getPostRaw，更不向原账号 Notion 写入正文块。
+    if (isAccountStillValid != null && !isAccountStillValid()) {
+      return ensured;
     }
 
-    // 3. 转 blocks 并原地替换该 Page 的正文内容（新建页面跳过冗余的旧块拉取）
-    final blocks = await _syncService.convertPostsToBlocks(
-      detail: detail,
-      posts: posts,
-    );
+    // 2~3. 准备帖子列表并转为 Notion blocks（全链路在 Zone 内透传账号校验与 DiscourseService）
+    final List<Map<String, dynamic>> blocks;
+    try {
+      blocks = await ExportUtils.runWithAccountGuard(
+        isAccountStillValid: isAccountStillValid,
+        discourseService: discourseService,
+        action: () async {
+          final List<Post> posts;
+          if (post != null) {
+            posts = [post];
+          } else if (!includeAllPosts && detail.postStream.posts.isNotEmpty) {
+            posts = [detail.postStream.posts.first];
+          } else {
+            posts = await ExportUtils.fetchPostsForExport(
+              detail: detail,
+              scope: includeAllPosts
+                  ? ExportScope.allPosts
+                  : ExportScope.firstPostOnly,
+              onProgress: onProgress,
+              isAccountStillValid: isAccountStillValid,
+              discourseService: discourseService,
+            );
+          }
+          if (isAccountStillValid != null && !isAccountStillValid()) {
+            throw const ExportAccountSwitchedException();
+          }
+          if (posts.isEmpty) {
+            throw NotionApiException('No posts to sync');
+          }
+
+          return _syncService.convertPostsToBlocks(
+            detail: detail,
+            posts: posts,
+          );
+        },
+      );
+    } on ExportAccountSwitchedException {
+      return ensured;
+    }
+
+    // 写入 Notion 正文块之前再做一次账号有效性复核，避免并发切号将他号会话读到的内容写入
+    if (isAccountStillValid != null && !isAccountStillValid()) {
+      return ensured;
+    }
+
     await _syncService.replacePageContentBlocks(
       pageId: pageId,
       blocks: blocks,
       skipClearExisting: createdNew,
       onProgress: onProgress,
+      isAccountStillValid: isAccountStillValid,
     );
+
+    // 正文写入完成返回后再次复核账号有效性，避免切号后仍继续写回正文同步时间戳属性
+    if (isAccountStillValid != null && !isAccountStillValid()) {
+      return ensured;
+    }
 
     // 4. 更新 Content Synced At / Synced 时间戳属性
     final syncedAt = DateTime.now();

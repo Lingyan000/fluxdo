@@ -34,6 +34,59 @@ class EscFallbackObserver extends NavigatorObserver {
   /// (关掉平行视界的层,弹框却还开着)。
   static final List<EscFallbackEntry> _popupRegistry = [];
 
+  static bool _isInactive(EscFallbackEntry entry) {
+    final navigator = entry.route.navigator;
+    return navigator == null || !navigator.mounted;
+  }
+
+  /// 清理所属 Navigator 已解绑或卸载的失活路由条目。
+  ///
+  /// 嵌套 Navigator 随宿主销毁时只走 `_forcedDisposeAllRouteEntries()`，
+  /// 不会回调 `didPop`/`didRemove`，由此统一兜底清理避免死路由滞留。
+  static void pruneInactive() {
+    _registry.removeWhere(_isInactive);
+    _popupRegistry.removeWhere(_isInactive);
+  }
+
+  /// 移除指定 [navigator] 下的全部登记条目，并顺带清理失活条目。
+  static void removeAllForNavigator(NavigatorState? navigator) {
+    if (navigator != null) {
+      _registry.removeWhere((e) => identical(e.route.navigator, navigator));
+      _popupRegistry.removeWhere(
+        (e) => identical(e.route.navigator, navigator),
+      );
+    }
+    pruneInactive();
+  }
+
+  @visibleForTesting
+  static int get debugRegistryLength => _registry.length;
+
+  @visibleForTesting
+  static int get debugPopupRegistryLength => _popupRegistry.length;
+
+  @visibleForTesting
+  static void debugClearForTest() {
+    _registry.clear();
+    _popupRegistry.clear();
+  }
+
+  /// 清理经本观察者登记的全部路由条目（嵌套 Navigator 宿主销毁或卸载时调用）。
+  void detach() {
+    final nav = navigator;
+    _registry.removeWhere(
+      (e) =>
+          identical(e._observer, this) ||
+          (nav != null && identical(e.route.navigator, nav)),
+    );
+    _popupRegistry.removeWhere(
+      (e) =>
+          identical(e._observer, this) ||
+          (nav != null && identical(e.route.navigator, nav)),
+    );
+    pruneInactive();
+  }
+
   /// 取当前应被 ESC 兜底关闭的登记项:LIFO 从栈顶找第一个仍 isCurrent
   /// (自己的 Navigator 视角)的路由。被弹层盖住时 isCurrent=false,
   /// 自然让位;嵌套 Navigator(设置内栏)还要求宿主路由自身也在根栈顶,
@@ -45,6 +98,7 @@ class EscFallbackObserver extends NavigatorObserver {
   static EscFallbackEntry? resolveCurrentPopup() => _resolveIn(_popupRegistry);
 
   static EscFallbackEntry? _resolveIn(List<EscFallbackEntry> registry) {
+    pruneInactive();
     for (var i = registry.length - 1; i >= 0; i--) {
       final entry = registry[i];
       final navigator = entry.route.navigator;
@@ -64,9 +118,12 @@ class EscFallbackObserver extends NavigatorObserver {
   }
 
   void _track(Route<dynamic> route) {
-    if (_shouldTrack(route)) _registry.add(EscFallbackEntry(route: route));
+    pruneInactive();
+    if (_shouldTrack(route)) {
+      _registry.add(EscFallbackEntry(route: route, observer: this));
+    }
     if (route is PopupRoute) {
-      _popupRegistry.add(EscFallbackEntry(route: route));
+      _popupRegistry.add(EscFallbackEntry(route: route, observer: this));
     }
   }
 
@@ -77,6 +134,7 @@ class EscFallbackObserver extends NavigatorObserver {
   void _remove(Route<dynamic> route) {
     _registry.removeWhere((e) => e.route == route);
     _popupRegistry.removeWhere((e) => e.route == route);
+    pruneInactive();
   }
 
   @override
@@ -95,9 +153,13 @@ class EscFallbackObserver extends NavigatorObserver {
 }
 
 class EscFallbackEntry {
-  const EscFallbackEntry({required this.route});
+  const EscFallbackEntry({
+    required this.route,
+    this._observer,
+  });
 
   final Route<dynamic> route;
+  final EscFallbackObserver? _observer;
 
   /// 本登记路由是否处在 [hostRoute] 体内的嵌套 Navigator 里
   /// (设置页内栏子页 → 宿主是设置页路由)。

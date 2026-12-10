@@ -64,9 +64,11 @@ class SettingsPage extends ConsumerStatefulWidget {
 
 class _SettingsPageState extends ConsumerState<SettingsPage> {
   final _routeInteractionObserver = RouteInteractionObserver();
+  final _escFallbackObserver = EscFallbackObserver();
   final _searchController = TextEditingController();
   final _focusNode = FocusNode();
   final _detailNavigatorKey = GlobalKey<NavigatorState>();
+  bool _hasParallelNavigator = false;
   late final ShortcutSurfaceBinding _shortcutSurfaceBinding =
       ShortcutSurfaceBinding(
         ref: ref,
@@ -108,8 +110,14 @@ class _SettingsPageState extends ConsumerState<SettingsPage> {
     navigator.popUntil((candidate) => identical(candidate, route));
   }
 
+  void _cleanupDetailEscFallbackEntries() {
+    EscFallbackObserver.removeAllForNavigator(_detailNavigatorKey.currentState);
+    _escFallbackObserver.detach();
+  }
+
   @override
   void dispose() {
+    _cleanupDetailEscFallbackEntries();
     _shortcutSurfaceBinding.disposeDeferred();
     _searchController.dispose();
     _focusNode.dispose();
@@ -124,7 +132,14 @@ class _SettingsPageState extends ConsumerState<SettingsPage> {
 
     final master = _buildSettingsScaffold(theme, l10n, isSearching);
     final canShowParallel = SettingsPage.canShowParallelFor(context);
-    if (!canShowParallel) return master;
+    if (!canShowParallel) {
+      if (_hasParallelNavigator) {
+        _hasParallelNavigator = false;
+        _cleanupDetailEscFallbackEntries();
+      }
+      return master;
+    }
+    _hasParallelNavigator = true;
 
     return MasterDetailLayout(
       masterWidth: SettingsPage.parallelMasterWidth,
@@ -138,7 +153,7 @@ class _SettingsPageState extends ConsumerState<SettingsPage> {
         // 内栏子页登记 ESC 兜底(共享全局登记表):有子页时 ESC 先退
         // 子页;退到内栏基层(isFirst 不登记)后落回设置页自身 surface
         // 关整页——修掉"宽屏设置 ESC 直接关整页"的旧行为。
-        observers: [_routeInteractionObserver, EscFallbackObserver()],
+        observers: [_routeInteractionObserver, _escFallbackObserver],
         onGenerateRoute: (_) => InteractionPageRoute(
           settings: const RouteSettings(name: 'settings-detail-empty'),
           builder: (_) => _buildDetailEmptyState(theme),

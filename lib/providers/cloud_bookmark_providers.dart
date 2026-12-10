@@ -7,14 +7,18 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 
 import '../models/cloud_bookmark.dart';
 import '../models/topic.dart';
+import '../services/auth_session.dart';
 import '../services/notion/notion_bookmark_backend.dart';
 import '../services/notion/notion_client.dart';
 import '../services/webdav/webdav_bookmark_sync_service.dart';
+import '../services/webdav/webdav_client.dart';
 import '../services/webdav/webdav_config.dart';
+import '../storage/app_database.dart';
 import '../storage/bookmark_article_store.dart';
 import '../storage/cloud_bookmark_mirror_dao.dart';
 import '../utils/export_utils.dart';
 import '../utils/time_utils.dart';
+import 'core_providers.dart';
 import 'notion_config_provider.dart';
 import 'theme_provider.dart';
 import 'user_content_providers.dart';
@@ -33,6 +37,7 @@ class WebDavConfigNotifier extends Notifier<WebDavConfig> {
   @override
   WebDavConfig build() {
     ref.listen<AsyncValue<String?>>(currentUsernameProvider, (prev, next) {
+      if (!next.hasValue) return;
       final name = next.value;
       if (name != _loadedAccountId) {
         _loadedAccountId = name;
@@ -161,6 +166,11 @@ final cloudBookmarkMirrorDaoProvider = Provider<CloudBookmarkMirrorDao>((ref) {
 final bookmarkArticleStoreProvider = Provider<BookmarkArticleStore>((ref) {
   return BookmarkArticleStore();
 });
+
+/// 云书签瞬时同步请求使用的 Dio 工厂，抽成 Provider 便于测试注入自定义适配器校验关闭。
+@visibleForTesting
+final cloudBookmarkSyncDioFactoryProvider =
+    Provider<Dio Function(BaseOptions options)>((ref) => Dio.new);
 
 /// 被删除的本地收藏及其离线正文，供撤销时原样恢复。
 class DeletedLocalBookmark {
@@ -292,6 +302,38 @@ String formatBookmarkErrorMessage(Object error) {
   return error.toString();
 }
 
+/// 动作发起时刻捕获的账号与认证代际快照，用于跨多次 `await` 的入口全链路防串号。
+class BookmarkAccountContext {
+  const BookmarkAccountContext({
+    required this.accountId,
+    required this.username,
+    required this.accountGeneration,
+    required this.authGeneration,
+  });
+
+  /// 规范化存储账号键；若捕获时尚未完成首次用户名解析，则为 `null`（解析后固化）。
+  final String? accountId;
+
+  /// 原始登录用户名（未登录或尚未解析时为 `null`，供导出历史等仅登录写入的模块使用）。
+  final String? username;
+
+  /// [CloudBookmarkStoreNotifier] 内部账号切换代际。
+  final int accountGeneration;
+
+  /// 全局 [AuthSession.generation]。
+  final int authGeneration;
+}
+
+/// 异步书签/同步动作在发起后、真正提交前检测到账号切换或登出时抛出的中止异常。
+class BookmarkAccountSwitchedException implements Exception {
+  const BookmarkAccountSwitchedException([this.message = '账号状态已变更，已取消同步']);
+
+  final String message;
+
+  @override
+  String toString() => message;
+}
+
 /// 本地收藏核心状态管理器（本地优先，支持离线正文、WebDAV 同步、Notion 同步与导出导入）。
 class CloudBookmarkStoreNotifier extends Notifier<CloudBookmarkStoreState> {
   static const String _kLastWebDavSyncPrefix = 'local_bookmark_webdav_sync_';
@@ -299,6 +341,9 @@ class CloudBookmarkStoreNotifier extends Notifier<CloudBookmarkStoreState> {
       'local_bookmark_migrated_notion_v1_';
 
   String? _accountId;
+  bool _hasResolvedAccount = false;
+  bool _hasHydratedInitial = false;
+  int _accountGeneration = 0;
   bool _cancelSyncRequested = false;
 
   /// 请求中断正在进行的批量云端同步（已同步条目均已落盘保留）。
@@ -307,74 +352,271 @@ class CloudBookmarkStoreNotifier extends Notifier<CloudBookmarkStoreState> {
     _cancelSyncRequested = true;
   }
 
+  /// 在入口首个 `await` 之前同步捕获当前账号与认证代际快照。
+  BookmarkAccountContext captureAccountContext() {
+    final usernameAsync = ref.read(currentUsernameProvider);
+    final hasResolved = _hasResolvedAccount || usernameAsync.hasValue;
+    final rawUsername = _hasResolvedAccount ? _accountId : usernameAsync.value;
+    final nonEmptyUsername =
+        (rawUsername != null && rawUsername.isNotEmpty) ? rawUsername : null;
+    final normalizedAccountId = hasResolved
+        ? (nonEmptyUsername ?? 'default')
+        : null;
+    return BookmarkAccountContext(
+      accountId: normalizedAccountId,
+      username: nonEmptyUsername,
+      accountGeneration: _accountGeneration,
+      authGeneration: AuthSession().generation,
+    );
+  }
+
+  /// 校验 [context] 是否仍与当前活跃账号、Provider 代际及全局认证代际一致。
+  bool isAccountContextValid(BookmarkAccountContext context) {
+    if (!ref.mounted) return false;
+    if (_accountGeneration != context.accountGeneration) return false;
+    if (!AuthSession().isValid(context.authGeneration)) return false;
+    final expectedId = context.accountId;
+    if (expectedId == null) return true;
+    final usernameAsync = ref.read(currentUsernameProvider);
+    final current = _hasResolvedAccount ? _accountId : usernameAsync.value;
+    final resolvedCurrent =
+        (current != null && current.isNotEmpty) ? current : 'default';
+    return resolvedCurrent.toLowerCase() == expectedId.toLowerCase();
+  }
+
+  /// 将尚未解析完成的 [context] 固化为带确切 `accountId` 与 `username` 的快照；
+  /// 若解析前后已切号或登出，抛出 [BookmarkAccountSwitchedException]。
+  Future<BookmarkAccountContext> resolveAccountContext(
+    BookmarkAccountContext context,
+  ) async {
+    if (!isAccountContextValid(context)) {
+      throw const BookmarkAccountSwitchedException();
+    }
+    if (context.accountId != null) {
+      return context;
+    }
+    final resolvedId = await _resolveAccountId();
+    if (!ref.mounted ||
+        _accountGeneration != context.accountGeneration ||
+        !AuthSession().isValid(context.authGeneration)) {
+      throw const BookmarkAccountSwitchedException();
+    }
+    final rawUsername = _accountId;
+    final nonEmptyUsername =
+        (rawUsername != null && rawUsername.isNotEmpty) ? rawUsername : null;
+    final resolved = BookmarkAccountContext(
+      accountId: resolvedId,
+      username: nonEmptyUsername,
+      accountGeneration: context.accountGeneration,
+      authGeneration: context.authGeneration,
+    );
+    if (!isAccountContextValid(resolved)) {
+      throw const BookmarkAccountSwitchedException();
+    }
+    return resolved;
+  }
+
+  bool _isStillActiveAccount(
+    String accountId, {
+    required int accountGeneration,
+    required int authGeneration,
+  }) {
+    if (!ref.mounted) return false;
+    if (_accountGeneration != accountGeneration) return false;
+    if (!AuthSession().isValid(authGeneration)) return false;
+    final current = _accountId;
+    final resolvedCurrent =
+        (current != null && current.isNotEmpty) ? current : 'default';
+    return resolvedCurrent.toLowerCase() == accountId.toLowerCase();
+  }
+
+  Future<void> _closeStaleAccountBoxIfSwitched(
+    String accountId, {
+    required int accountGeneration,
+    required int authGeneration,
+  }) async {
+    if (_isStillActiveAccount(
+      accountId,
+      accountGeneration: accountGeneration,
+      authGeneration: authGeneration,
+    )) {
+      return;
+    }
+    // 若已重新切回同一账号（如退出后重新登录同一账号），不误关当前活跃账号的箱子
+    if (ref.mounted && _hasResolvedAccount) {
+      final current = _accountId;
+      final resolvedCurrent =
+          (current != null && current.isNotEmpty) ? current : 'default';
+      if (resolvedCurrent.toLowerCase() == accountId.toLowerCase()) {
+        return;
+      }
+    }
+    try {
+      await AppDatabase.closeCloudBookmarkBox(
+        accountId,
+        CloudBookmarkBackendType.local.code,
+      );
+    } catch (_) {
+      // 关闭旧账号箱失败不影响主流程
+    }
+  }
+
   @override
   CloudBookmarkStoreState build() {
+    _accountGeneration++;
+    _hasResolvedAccount = false;
+    _hasHydratedInitial = false;
+    _accountId = null;
     ref.listen<AsyncValue<String?>>(currentUsernameProvider, (prev, next) {
+      if (!next.hasValue) return;
       final name = next.value;
+      if (!_hasResolvedAccount) {
+        _hasResolvedAccount = true;
+        _hasHydratedInitial = true;
+        _accountId = name;
+        unawaited(_hydrateLocal(name));
+        return;
+      }
       if (name != _accountId) {
         _accountId = name;
+        _accountGeneration++;
+        _cancelSyncRequested = true;
+        _hasHydratedInitial = true;
+        // 切号或登出时立即清空旧账号内存列表与同步态，避免残留旧号数据或卡死新号同步
+        state = const CloudBookmarkStoreState();
+        unawaited(_hydrateLocal(name));
+      } else if (!_hasHydratedInitial) {
+        _hasHydratedInitial = true;
         unawaited(_hydrateLocal(name));
       }
     });
 
-    final current = ref.read(currentUsernameProvider).value;
-    _accountId = current;
-    unawaited(_hydrateLocal(current));
+    final initial = ref.read(currentUsernameProvider);
+    if (initial.hasValue) {
+      _hasResolvedAccount = true;
+      _hasHydratedInitial = true;
+      _accountId = initial.value;
+      unawaited(_hydrateLocal(initial.value));
+    }
     return const CloudBookmarkStoreState();
   }
 
   Future<String> _resolveAccountId() async {
-    final cached = _accountId;
-    if (cached != null && cached.isNotEmpty) return cached;
+    if (_hasResolvedAccount) {
+      final cached = _accountId;
+      return (cached != null && cached.isNotEmpty) ? cached : 'default';
+    }
     final name = await ref.read(currentUsernameProvider.future);
     final resolved = (name != null && name.isNotEmpty) ? name : 'default';
-    _accountId = resolved;
+    if (!_hasResolvedAccount) {
+      _hasResolvedAccount = true;
+      _accountId = name;
+    }
     return resolved;
   }
 
   Future<void> _hydrateLocal(String? maybeAccount) async {
-    final accountId = (maybeAccount != null && maybeAccount.isNotEmpty)
-        ? maybeAccount
-        : await _resolveAccountId();
-    if (!ref.mounted) return;
-    final dao = ref.read(cloudBookmarkMirrorDaoProvider);
-    var allItems = await dao.readAllIncludingDeleted(
-      accountId,
-      CloudBookmarkBackendType.local,
-    );
-
-    // 一次性无损迁移旧版 Notion 镜像数据到本地主库，避免老用户丢收藏
-    final prefs = ref.read(sharedPreferencesProvider);
-    final migratedKey = '$_kMigratedLegacyNotionPrefix$accountId';
-    if (prefs.getBool(migratedKey) != true) {
-      try {
-        final legacyNotion = await dao.readAllIncludingDeleted(
-          accountId,
-          CloudBookmarkBackendType.notion,
-        );
-        if (legacyNotion.isNotEmpty) {
-          allItems = mergeBookmarkLists(allItems, legacyNotion);
-          await dao.replaceAll(
-            accountId,
-            CloudBookmarkBackendType.local,
-            allItems,
-          );
-        }
-        await prefs.setBool(migratedKey, true);
-      } catch (e) {
-        debugPrint('[LocalBookmarkStore] legacy migrate ignored: $e');
+    final accountGeneration = _accountGeneration;
+    final authGeneration = AuthSession().generation;
+    String? accountId;
+    try {
+      accountId = (maybeAccount != null && maybeAccount.isNotEmpty)
+          ? maybeAccount
+          : await _resolveAccountId();
+      if (!_isStillActiveAccount(
+        accountId,
+        accountGeneration: accountGeneration,
+        authGeneration: authGeneration,
+      )) {
+        return;
       }
-    }
+      final dao = ref.read(cloudBookmarkMirrorDaoProvider);
+      var allItems = await dao.readAllIncludingDeleted(
+        accountId,
+        CloudBookmarkBackendType.local,
+      );
 
-    if (!ref.mounted) return;
-    final lastSynced = TimeUtils.parseUtcTime(
-      prefs.getString('$_kLastWebDavSyncPrefix$accountId'),
-    );
-    state = state.copyWith(
-      items: _activeSorted(allItems),
-      lastSyncedAt: lastSynced,
-      clearError: true,
-    );
+      if (!_isStillActiveAccount(
+        accountId,
+        accountGeneration: accountGeneration,
+        authGeneration: authGeneration,
+      )) {
+        await _closeStaleAccountBoxIfSwitched(
+          accountId,
+          accountGeneration: accountGeneration,
+          authGeneration: authGeneration,
+        );
+        return;
+      }
+
+      // 一次性无损迁移旧版 Notion 镜像数据到本地主库，避免老用户丢收藏
+      final prefs = ref.read(sharedPreferencesProvider);
+      final migratedKey = '$_kMigratedLegacyNotionPrefix$accountId';
+      if (prefs.getBool(migratedKey) != true) {
+        try {
+          final legacyNotion = await dao.readAllIncludingDeleted(
+            accountId,
+            CloudBookmarkBackendType.notion,
+          );
+          if (!_isStillActiveAccount(
+            accountId,
+            accountGeneration: accountGeneration,
+            authGeneration: authGeneration,
+          )) {
+            await _closeStaleAccountBoxIfSwitched(
+              accountId,
+              accountGeneration: accountGeneration,
+              authGeneration: authGeneration,
+            );
+            return;
+          }
+          if (legacyNotion.isNotEmpty) {
+            allItems = mergeBookmarkLists(allItems, legacyNotion);
+            await dao.replaceAll(
+              accountId,
+              CloudBookmarkBackendType.local,
+              allItems,
+            );
+          }
+          await prefs.setBool(migratedKey, true);
+        } catch (e) {
+          debugPrint('[LocalBookmarkStore] legacy migrate ignored: $e');
+        }
+      }
+
+      if (!_isStillActiveAccount(
+        accountId,
+        accountGeneration: accountGeneration,
+        authGeneration: authGeneration,
+      )) {
+        await _closeStaleAccountBoxIfSwitched(
+          accountId,
+          accountGeneration: accountGeneration,
+          authGeneration: authGeneration,
+        );
+        return;
+      }
+      final lastSynced = TimeUtils.parseUtcTime(
+        prefs.getString('$_kLastWebDavSyncPrefix$accountId'),
+      );
+      state = state.copyWith(
+        items: _activeSorted(allItems),
+        lastSyncedAt: lastSynced,
+        clearError: true,
+      );
+    } catch (e) {
+      // 切号/登出/容器销毁期间若与 AppDatabase.closeAccountBoxes() 并发关闭箱子，
+      // 后台 unawaited 加载应静默退出，避免未捕获 HiveError 逸出。
+      if (accountId != null &&
+          !_isStillActiveAccount(
+            accountId,
+            accountGeneration: accountGeneration,
+            authGeneration: authGeneration,
+          )) {
+        return;
+      }
+      debugPrint('[LocalBookmarkStore] hydrate ignored: $e');
+    }
   }
 
   List<CloudBookmarkItem> _activeSorted(Iterable<CloudBookmarkItem> all) {
@@ -387,8 +629,29 @@ class CloudBookmarkStoreNotifier extends Notifier<CloudBookmarkStoreState> {
   Future<CloudBookmarkItem> upsertLocal(
     CloudBookmarkItem draft, {
     bool preservePinAndUsage = true,
+    BookmarkAccountContext? accountContext,
   }) async {
-    final accountId = await _resolveAccountId();
+    final resolved = await resolveAccountContext(
+      accountContext ?? captureAccountContext(),
+    );
+    return _upsertForAccount(
+      accountId: resolved.accountId!,
+      accountGeneration: resolved.accountGeneration,
+      authGeneration: resolved.authGeneration,
+      draft: draft,
+      preservePinAndUsage: preservePinAndUsage,
+    );
+  }
+
+  /// 显式绑定目标账号 [accountId] 持久化单条收藏：
+  /// 绝不在回调中重新解析当前账号，且仅在原账号与代际仍有效时刷新界面 [state]。
+  Future<CloudBookmarkItem> _upsertForAccount({
+    required String accountId,
+    required int accountGeneration,
+    required int authGeneration,
+    required CloudBookmarkItem draft,
+    bool preservePinAndUsage = true,
+  }) async {
     final dao = ref.read(cloudBookmarkMirrorDaoProvider);
     final existingList = await dao.readAllIncludingDeleted(
       accountId,
@@ -408,7 +671,9 @@ class CloudBookmarkStoreNotifier extends Notifier<CloudBookmarkStoreState> {
         ? (draft.lastOpenedAt ?? existing?.lastOpenedAt)
         : draft.lastOpenedAt;
     final resolvedOpenCount =
-        preservePinAndUsage && existing != null && draft.openCount < existing.openCount
+        preservePinAndUsage &&
+            existing != null &&
+            draft.openCount < existing.openCount
         ? existing.openCount
         : draft.openCount;
 
@@ -432,10 +697,27 @@ class CloudBookmarkStoreNotifier extends Notifier<CloudBookmarkStoreState> {
     );
 
     await dao.upsertOne(accountId, CloudBookmarkBackendType.local, normalized);
-    if (!ref.mounted) return normalized;
+    if (!_isStillActiveAccount(
+      accountId,
+      accountGeneration: accountGeneration,
+      authGeneration: authGeneration,
+    )) {
+      await _closeStaleAccountBoxIfSwitched(
+        accountId,
+        accountGeneration: accountGeneration,
+        authGeneration: authGeneration,
+      );
+      return normalized;
+    }
 
     final updated = await dao.readAll(accountId, CloudBookmarkBackendType.local);
-    state = state.copyWith(items: updated, clearError: true);
+    if (_isStillActiveAccount(
+      accountId,
+      accountGeneration: accountGeneration,
+      authGeneration: authGeneration,
+    )) {
+      state = state.copyWith(items: updated, clearError: true);
+    }
     return normalized;
   }
 
@@ -457,6 +739,8 @@ class CloudBookmarkStoreNotifier extends Notifier<CloudBookmarkStoreState> {
 
   /// 记录条目被打开一次（用于「最近常看」排序；不改写 `updatedAt`，不触发额外云同步）。
   Future<void> recordOpened(CloudBookmarkItem item) async {
+    final accountGeneration = _accountGeneration;
+    final authGeneration = AuthSession().generation;
     final accountId = await _resolveAccountId();
     final dao = ref.read(cloudBookmarkMirrorDaoProvider);
     final currentItem =
@@ -468,7 +752,18 @@ class CloudBookmarkStoreNotifier extends Notifier<CloudBookmarkStoreState> {
       openCount: currentItem.openCount + 1,
     );
     await dao.upsertOne(accountId, CloudBookmarkBackendType.local, updatedItem);
-    if (!ref.mounted) return;
+    if (!_isStillActiveAccount(
+      accountId,
+      accountGeneration: accountGeneration,
+      authGeneration: authGeneration,
+    )) {
+      await _closeStaleAccountBoxIfSwitched(
+        accountId,
+        accountGeneration: accountGeneration,
+        authGeneration: authGeneration,
+      );
+      return;
+    }
 
     final nextItems = [
       for (final existing in state.items)
@@ -484,6 +779,8 @@ class CloudBookmarkStoreNotifier extends Notifier<CloudBookmarkStoreState> {
   ///
   /// 返回删除前的条目与离线正文，交给 [restoreLocal] 即可撤销。
   Future<DeletedLocalBookmark> deleteLocal(CloudBookmarkItem item) async {
+    final accountGeneration = _accountGeneration;
+    final authGeneration = AuthSession().generation;
     final accountId = await _resolveAccountId();
     final dao = ref.read(cloudBookmarkMirrorDaoProvider);
     final articleStore = ref.read(bookmarkArticleStoreProvider);
@@ -499,18 +796,36 @@ class CloudBookmarkStoreNotifier extends Notifier<CloudBookmarkStoreState> {
     await dao.upsertOne(accountId, CloudBookmarkBackendType.local, tombstone);
     await articleStore.deleteArticle(accountId, item);
 
-    if (ref.mounted) {
+    if (_isStillActiveAccount(
+      accountId,
+      accountGeneration: accountGeneration,
+      authGeneration: authGeneration,
+    )) {
       final updated = await dao.readAll(
         accountId,
         CloudBookmarkBackendType.local,
       );
-      state = state.copyWith(items: updated, clearError: true);
+      if (_isStillActiveAccount(
+        accountId,
+        accountGeneration: accountGeneration,
+        authGeneration: authGeneration,
+      )) {
+        state = state.copyWith(items: updated, clearError: true);
+      }
+    } else {
+      await _closeStaleAccountBoxIfSwitched(
+        accountId,
+        accountGeneration: accountGeneration,
+        authGeneration: authGeneration,
+      );
     }
     return DeletedLocalBookmark(item: item, article: article);
   }
 
   /// 撤销删除：恢复条目（含置顶、打开记录）与离线正文。
   Future<CloudBookmarkItem> restoreLocal(DeletedLocalBookmark deleted) async {
+    final accountGeneration = _accountGeneration;
+    final authGeneration = AuthSession().generation;
     final accountId = await _resolveAccountId();
     final article = deleted.article;
     final hasArticle = article != null && article.isNotEmpty;
@@ -519,8 +834,11 @@ class CloudBookmarkStoreNotifier extends Notifier<CloudBookmarkStoreState> {
           .read(bookmarkArticleStoreProvider)
           .writeArticle(accountId, deleted.item, article);
     }
-    return upsertLocal(
-      deleted.item.copyWith(
+    return _upsertForAccount(
+      accountId: accountId,
+      accountGeneration: accountGeneration,
+      authGeneration: authGeneration,
+      draft: deleted.item.copyWith(
         localContentSavedAt: hasArticle
             ? (deleted.item.localContentSavedAt ?? DateTime.now())
             : null,
@@ -537,34 +855,69 @@ class CloudBookmarkStoreNotifier extends Notifier<CloudBookmarkStoreState> {
     Post? post,
     required bool includeAllPosts,
     void Function(int current, int total)? onProgress,
+    BookmarkAccountContext? accountContext,
   }) async {
-    final accountId = await _resolveAccountId();
-    final ensured = await upsertLocal(item);
+    final resolved = await resolveAccountContext(
+      accountContext ?? captureAccountContext(),
+    );
+    final accountId = resolved.accountId!;
+    final accountGeneration = resolved.accountGeneration;
+    final authGeneration = resolved.authGeneration;
+    final ensured = await _upsertForAccount(
+      accountId: accountId,
+      accountGeneration: accountGeneration,
+      authGeneration: authGeneration,
+      draft: item,
+    );
+
+    final discourseService = ref.read(discourseServiceProvider);
+    bool isStillValid() => _isStillActiveAccount(
+      accountId,
+      accountGeneration: accountGeneration,
+      authGeneration: authGeneration,
+    );
 
     final List<Post> posts;
-    if (post != null) {
-      posts = [post];
-    } else if (!includeAllPosts &&
-        detail.postStream.posts.firstOrNull?.postNumber == 1) {
-      // 只存首帖且首帖已在内存中时直接复用，不再请求论坛
-      posts = [detail.postStream.posts.first];
-    } else {
-      posts = await ExportUtils.fetchPostsForExport(
-        detail: detail,
-        scope: includeAllPosts
-            ? ExportScope.allPosts
-            : ExportScope.firstPostOnly,
-        onProgress: onProgress,
-      );
-    }
-    if (posts.isEmpty) {
-      throw StateError('没有可保存的帖子内容');
-    }
+    final String rawMarkdown;
+    try {
+      if (post != null) {
+        posts = [post];
+      } else if (!includeAllPosts &&
+          detail.postStream.posts.firstOrNull?.postNumber == 1) {
+        // 只存首帖且首帖已在内存中时直接复用，不再请求论坛
+        posts = [detail.postStream.posts.first];
+      } else {
+        posts = await ExportUtils.fetchPostsForExport(
+          detail: detail,
+          scope: includeAllPosts
+              ? ExportScope.allPosts
+              : ExportScope.firstPostOnly,
+          onProgress: onProgress,
+          isAccountStillValid: isStillValid,
+          discourseService: discourseService,
+        );
+      }
+      if (!isStillValid()) {
+        throw const ExportAccountSwitchedException();
+      }
+      if (posts.isEmpty) {
+        throw StateError('没有可保存的帖子内容');
+      }
 
-    final rawMarkdown = await ExportUtils.renderMarkdown(
-      detail: detail,
-      posts: posts,
-    );
+      rawMarkdown = await ExportUtils.renderMarkdown(
+        detail: detail,
+        posts: posts,
+        isAccountStillValid: isStillValid,
+        discourseService: discourseService,
+      );
+    } on ExportAccountSwitchedException {
+      await _closeStaleAccountBoxIfSwitched(
+        accountId,
+        accountGeneration: accountGeneration,
+        authGeneration: authGeneration,
+      );
+      throw const BookmarkAccountSwitchedException();
+    }
     final resolvedMarkdown = rawMarkdown.emojis.fromShortcodes();
     await ref
         .read(bookmarkArticleStoreProvider)
@@ -575,7 +928,12 @@ class CloudBookmarkStoreNotifier extends Notifier<CloudBookmarkStoreState> {
       localContentSavedAt: now,
       updatedAt: now,
     );
-    return upsertLocal(updatedItem);
+    return _upsertForAccount(
+      accountId: accountId,
+      accountGeneration: accountGeneration,
+      authGeneration: authGeneration,
+      draft: updatedItem,
+    );
   }
 
   /// 读取某条收藏已保存的本地离线 Markdown 正文。
@@ -592,6 +950,8 @@ class CloudBookmarkStoreNotifier extends Notifier<CloudBookmarkStoreState> {
     List<String> extraTags = const [],
     void Function(int done, int total)? onProgress,
   }) async {
+    final accountGeneration = _accountGeneration;
+    final authGeneration = AuthSession().generation;
     final accountId = await _resolveAccountId();
     final dao = ref.read(cloudBookmarkMirrorDaoProvider);
     final existing = await dao.readAll(accountId, CloudBookmarkBackendType.local);
@@ -622,12 +982,28 @@ class CloudBookmarkStoreNotifier extends Notifier<CloudBookmarkStoreState> {
     if (toInsert.isNotEmpty) {
       await dao.upsertAll(accountId, CloudBookmarkBackendType.local, toInsert);
     }
-    if (ref.mounted) {
+    if (_isStillActiveAccount(
+      accountId,
+      accountGeneration: accountGeneration,
+      authGeneration: authGeneration,
+    )) {
       final refreshed = await dao.readAll(
         accountId,
         CloudBookmarkBackendType.local,
       );
-      state = state.copyWith(items: refreshed, clearError: true);
+      if (_isStillActiveAccount(
+        accountId,
+        accountGeneration: accountGeneration,
+        authGeneration: authGeneration,
+      )) {
+        state = state.copyWith(items: refreshed, clearError: true);
+      }
+    } else {
+      await _closeStaleAccountBoxIfSwitched(
+        accountId,
+        accountGeneration: accountGeneration,
+        authGeneration: authGeneration,
+      );
     }
 
     return CloudBookmarkImportSummary(
@@ -639,6 +1015,8 @@ class CloudBookmarkStoreNotifier extends Notifier<CloudBookmarkStoreState> {
 
   /// 从 JSON 备份导入并与现有本地收藏合并（返回新增或更新后的有效总数）。
   Future<int> importFromJsonItems(List<CloudBookmarkItem> imported) async {
+    final accountGeneration = _accountGeneration;
+    final authGeneration = AuthSession().generation;
     final accountId = await _resolveAccountId();
     final dao = ref.read(cloudBookmarkMirrorDaoProvider);
     final existingAll = await dao.readAllIncludingDeleted(
@@ -648,8 +1026,18 @@ class CloudBookmarkStoreNotifier extends Notifier<CloudBookmarkStoreState> {
     final merged = mergeBookmarkLists(existingAll, imported);
     await dao.replaceAll(accountId, CloudBookmarkBackendType.local, merged);
     final active = _activeSorted(merged);
-    if (ref.mounted) {
+    if (_isStillActiveAccount(
+      accountId,
+      accountGeneration: accountGeneration,
+      authGeneration: authGeneration,
+    )) {
       state = state.copyWith(items: active, clearError: true);
+    } else {
+      await _closeStaleAccountBoxIfSwitched(
+        accountId,
+        accountGeneration: accountGeneration,
+        authGeneration: authGeneration,
+      );
     }
     return active.length;
   }
@@ -663,6 +1051,33 @@ class CloudBookmarkStoreNotifier extends Notifier<CloudBookmarkStoreState> {
     return {for (final item in items) item.topicId};
   }
 
+  Dio _createWebDavDio() {
+    return ref.read(cloudBookmarkSyncDioFactoryProvider)(
+      BaseOptions(
+        connectTimeout: const Duration(seconds: 15),
+        receiveTimeout: const Duration(seconds: 30),
+        sendTimeout: const Duration(seconds: 30),
+        validateStatus: (_) => true,
+      ),
+    );
+  }
+
+  Dio _createNotionDio(String token) {
+    return ref.read(cloudBookmarkSyncDioFactoryProvider)(
+      BaseOptions(
+        baseUrl: 'https://api.notion.com/v1/',
+        headers: {
+          'Authorization': 'Bearer $token',
+          'Notion-Version': '2022-06-28',
+          'Content-Type': 'application/json',
+        },
+        connectTimeout: const Duration(seconds: 15),
+        receiveTimeout: const Duration(seconds: 30),
+        validateStatus: (_) => true,
+      ),
+    );
+  }
+
   /// 与 WebDAV 执行双向合并同步（同步 `bookmarks.json` 以及可选 `articles/*.md`）。
   Future<WebDavSyncReport> syncWithWebDav() async {
     if (state.isSyncing) {
@@ -674,29 +1089,71 @@ class CloudBookmarkStoreNotifier extends Notifier<CloudBookmarkStoreState> {
         hasChanges: false,
       );
     }
+    final accountGeneration = _accountGeneration;
+    final authGeneration = AuthSession().generation;
     await ref.read(webDavConfigProvider.notifier).ensureLoaded();
+    if (!ref.mounted ||
+        _accountGeneration != accountGeneration ||
+        !AuthSession().isValid(authGeneration)) {
+      throw StateError('账号状态已变更，已取消同步');
+    }
     final cfg = ref.read(webDavConfigProvider);
     if (!cfg.isComplete) {
       throw StateError('请先配置 WebDAV 服务器地址、用户名和密码');
     }
 
+    final accountId = await _resolveAccountId();
+    if (!_isStillActiveAccount(
+      accountId,
+      accountGeneration: accountGeneration,
+      authGeneration: authGeneration,
+    )) {
+      throw StateError('账号状态已变更，已取消同步');
+    }
+
     state = state.copyWith(isSyncing: true, clearError: true);
     try {
-      final accountId = await _resolveAccountId();
       final dao = ref.read(cloudBookmarkMirrorDaoProvider);
       final localAll = await dao.readAllIncludingDeleted(
         accountId,
         CloudBookmarkBackendType.local,
       );
-      final service = WebDavBookmarkSyncService(
-        config: cfg,
-        articleStore: ref.read(bookmarkArticleStoreProvider),
-      );
-      final report = await service.sync(
-        accountId: accountId,
-        localItemsIncludingDeleted: localAll,
-      );
+      if (!_isStillActiveAccount(
+        accountId,
+        accountGeneration: accountGeneration,
+        authGeneration: authGeneration,
+      )) {
+        await _closeStaleAccountBoxIfSwitched(
+          accountId,
+          accountGeneration: accountGeneration,
+          authGeneration: authGeneration,
+        );
+        return const WebDavSyncReport(
+          mergedItems: [],
+          totalActive: 0,
+          uploadedArticles: 0,
+          downloadedArticles: 0,
+          hasChanges: false,
+        );
+      }
 
+      final dio = _createWebDavDio();
+      final WebDavSyncReport report;
+      try {
+        final service = WebDavBookmarkSyncService(
+          config: cfg,
+          articleStore: ref.read(bookmarkArticleStoreProvider),
+          client: WebDavClient(cfg, dio: dio),
+        );
+        report = await service.sync(
+          accountId: accountId,
+          localItemsIncludingDeleted: localAll,
+        );
+      } finally {
+        dio.close();
+      }
+
+      // 显式绑定发起同步时的原账号落盘，绝不写进切换后的新账号库
       await dao.replaceAll(
         accountId,
         CloudBookmarkBackendType.local,
@@ -709,20 +1166,40 @@ class CloudBookmarkStoreNotifier extends Notifier<CloudBookmarkStoreState> {
         now.toUtc().toIso8601String(),
       );
 
-      if (ref.mounted) {
+      if (_isStillActiveAccount(
+        accountId,
+        accountGeneration: accountGeneration,
+        authGeneration: authGeneration,
+      )) {
         state = state.copyWith(
           items: _activeSorted(report.mergedItems),
           isSyncing: false,
           lastSyncedAt: now,
           clearError: true,
         );
+      } else {
+        await _closeStaleAccountBoxIfSwitched(
+          accountId,
+          accountGeneration: accountGeneration,
+          authGeneration: authGeneration,
+        );
       }
       return report;
     } catch (e) {
-      if (ref.mounted) {
+      if (_isStillActiveAccount(
+        accountId,
+        accountGeneration: accountGeneration,
+        authGeneration: authGeneration,
+      )) {
         state = state.copyWith(
           isSyncing: false,
           lastError: formatBookmarkErrorMessage(e),
+        );
+      } else {
+        await _closeStaleAccountBoxIfSwitched(
+          accountId,
+          accountGeneration: accountGeneration,
+          authGeneration: authGeneration,
         );
       }
       rethrow;
@@ -737,26 +1214,77 @@ class CloudBookmarkStoreNotifier extends Notifier<CloudBookmarkStoreState> {
     bool syncContent = false,
     bool includeAllPosts = false,
     void Function(int current, int total)? onProgress,
+    BookmarkAccountContext? accountContext,
   }) async {
+    final initialContext = accountContext ?? captureAccountContext();
+    if (!isAccountContextValid(initialContext)) {
+      throw const BookmarkAccountSwitchedException();
+    }
     await ref.read(notionConfigProvider.notifier).ensureLoaded();
+    if (!isAccountContextValid(initialContext)) {
+      throw const BookmarkAccountSwitchedException();
+    }
     final notionCfg = ref.read(notionConfigProvider);
     if (!notionCfg.isComplete) {
       throw StateError('请先在设置中配置 Notion');
     }
 
-    final ensured = await upsertLocal(item);
-    final backend = NotionBookmarkBackend(config: notionCfg);
-    final CloudBookmarkItem notionResult;
-    if (syncContent && detail != null) {
-      notionResult = await backend.syncContent(
-        item: ensured,
-        detail: detail,
-        post: post,
-        includeAllPosts: includeAllPosts,
-        onProgress: onProgress,
+    final resolved = await resolveAccountContext(initialContext);
+    final accountId = resolved.accountId!;
+    final accountGeneration = resolved.accountGeneration;
+    final authGeneration = resolved.authGeneration;
+
+    final ensured = await _upsertForAccount(
+      accountId: accountId,
+      accountGeneration: accountGeneration,
+      authGeneration: authGeneration,
+      draft: item,
+    );
+    if (!_isStillActiveAccount(
+      accountId,
+      accountGeneration: accountGeneration,
+      authGeneration: authGeneration,
+    )) {
+      await _closeStaleAccountBoxIfSwitched(
+        accountId,
+        accountGeneration: accountGeneration,
+        authGeneration: authGeneration,
       );
-    } else {
-      notionResult = await backend.upsertMetadata(ensured);
+      throw const BookmarkAccountSwitchedException();
+    }
+
+    final dio = _createNotionDio(notionCfg.integrationToken!);
+    final discourseService = ref.read(discourseServiceProvider);
+    final CloudBookmarkItem notionResult;
+    try {
+      final client = NotionClient(notionCfg.integrationToken!, dio: dio);
+      final backend = NotionBookmarkBackend(config: notionCfg, client: client);
+      if (syncContent && detail != null) {
+        notionResult = await backend.syncContent(
+          item: ensured,
+          detail: detail,
+          post: post,
+          includeAllPosts: includeAllPosts,
+          onProgress: onProgress,
+          isAccountStillValid: () => _isStillActiveAccount(
+            accountId,
+            accountGeneration: accountGeneration,
+            authGeneration: authGeneration,
+          ),
+          discourseService: discourseService,
+        );
+      } else {
+        notionResult = await backend.upsertMetadata(ensured);
+      }
+    } catch (_) {
+      await _closeStaleAccountBoxIfSwitched(
+        accountId,
+        accountGeneration: accountGeneration,
+        authGeneration: authGeneration,
+      );
+      rethrow;
+    } finally {
+      dio.close();
     }
 
     final merged = ensured.copyWith(
@@ -766,7 +1294,13 @@ class CloudBookmarkStoreNotifier extends Notifier<CloudBookmarkStoreState> {
       contentSyncedAt: notionResult.contentSyncedAt ?? ensured.contentSyncedAt,
       updatedAt: DateTime.now(),
     );
-    return upsertLocal(merged);
+    // 显式回写原账号本地库（绝不重新解析当前账号），切号后不污染新账号界面并顺手关闭旧箱
+    return _upsertForAccount(
+      accountId: accountId,
+      accountGeneration: accountGeneration,
+      authGeneration: authGeneration,
+      draft: merged,
+    );
   }
 
   /// 本地收藏与 Notion Database 双向同步（先拉取合并落盘，再节流逐条推送 + 断点续传 + 可取消）。
@@ -779,10 +1313,26 @@ class CloudBookmarkStoreNotifier extends Notifier<CloudBookmarkStoreState> {
         hasChanges: false,
       );
     }
+    final accountGeneration = _accountGeneration;
+    final authGeneration = AuthSession().generation;
     await ref.read(notionConfigProvider.notifier).ensureLoaded();
+    if (!ref.mounted ||
+        _accountGeneration != accountGeneration ||
+        !AuthSession().isValid(authGeneration)) {
+      throw StateError('账号状态已变更，已取消同步');
+    }
     final notionCfg = ref.read(notionConfigProvider);
     if (!notionCfg.isComplete) {
       throw StateError('请先在设置中配置 Notion');
+    }
+
+    final accountId = await _resolveAccountId();
+    if (!_isStillActiveAccount(
+      accountId,
+      accountGeneration: accountGeneration,
+      authGeneration: authGeneration,
+    )) {
+      throw StateError('账号状态已变更，已取消同步');
     }
 
     _cancelSyncRequested = false;
@@ -792,23 +1342,38 @@ class CloudBookmarkStoreNotifier extends Notifier<CloudBookmarkStoreState> {
       syncProgressTotal: 0,
       clearError: true,
     );
+    Dio? notionDio;
     try {
-      final accountId = await _resolveAccountId();
       final dao = ref.read(cloudBookmarkMirrorDaoProvider);
       final localAll = await dao.readAllIncludingDeleted(
         accountId,
         CloudBookmarkBackendType.local,
       );
+      if (!_isStillActiveAccount(
+        accountId,
+        accountGeneration: accountGeneration,
+        authGeneration: authGeneration,
+      )) {
+        return const NotionBookmarkSyncReport(
+          pulled: 0,
+          pushed: 0,
+          totalActive: 0,
+          hasChanges: false,
+        );
+      }
+
       final beforeKeys = {
         for (final i in localAll)
           '${i.dedupeKey}|${i.updatedAt.toUtc().millisecondsSinceEpoch}|${i.category ?? ''}|${i.tags.join(',')}|${i.note}|${i.isDeleted}',
       };
 
-      final backend = NotionBookmarkBackend(config: notionCfg);
+      notionDio = _createNotionDio(notionCfg.integrationToken!);
+      final client = NotionClient(notionCfg.integrationToken!, dio: notionDio);
+      final backend = NotionBookmarkBackend(config: notionCfg, client: client);
       final fetched = await backend.fetchAll();
       final remoteByKey = {for (final i in fetched.items) i.dedupeKey: i};
 
-      // 1. 先合并拉取结果并立即落盘（即使后续推送断网也不丢已匹配的 notionPageId）
+      // 1. 先合并拉取结果并显式绑定原账号落盘（即使后续推送断网也不丢已匹配的 notionPageId）
       final merged = mergeBookmarkLists(localAll, fetched.items);
       await dao.replaceAll(accountId, CloudBookmarkBackendType.local, merged);
       final workingByKey = {for (final i in merged) i.dedupeKey: i};
@@ -827,7 +1392,11 @@ class CloudBookmarkStoreNotifier extends Notifier<CloudBookmarkStoreState> {
         }
       }
 
-      if (ref.mounted) {
+      if (_isStillActiveAccount(
+        accountId,
+        accountGeneration: accountGeneration,
+        authGeneration: authGeneration,
+      )) {
         state = state.copyWith(
           items: _activeSorted(workingByKey.values),
           syncProgressDone: 0,
@@ -841,7 +1410,14 @@ class CloudBookmarkStoreNotifier extends Notifier<CloudBookmarkStoreState> {
       Object? lastPushError;
 
       for (var idx = 0; idx < pendingPush.length; idx++) {
-        if (!ref.mounted || _cancelSyncRequested) break;
+        if (!_isStillActiveAccount(
+              accountId,
+              accountGeneration: accountGeneration,
+              authGeneration: authGeneration,
+            ) ||
+            _cancelSyncRequested) {
+          break;
+        }
         final item = pendingPush[idx];
         final remote = remoteByKey[item.dedupeKey];
         try {
@@ -857,7 +1433,7 @@ class CloudBookmarkStoreNotifier extends Notifier<CloudBookmarkStoreState> {
             updatedAt: synced.updatedAt,
           );
           workingByKey[item.dedupeKey] = updatedItem;
-          // 单条成功立刻写盘，中途断网下次直接续传
+          // 单条成功立刻按原账号写盘，中途断网下次直接续传
           await dao.upsertOne(
             accountId,
             CloudBookmarkBackendType.local,
@@ -877,7 +1453,11 @@ class CloudBookmarkStoreNotifier extends Notifier<CloudBookmarkStoreState> {
           }
         }
 
-        if (ref.mounted) {
+        if (_isStillActiveAccount(
+          accountId,
+          accountGeneration: accountGeneration,
+          authGeneration: authGeneration,
+        )) {
           state = state.copyWith(
             items: _activeSorted(workingByKey.values),
             syncProgressDone: idx + 1,
@@ -886,7 +1466,13 @@ class CloudBookmarkStoreNotifier extends Notifier<CloudBookmarkStoreState> {
         }
 
         // Notion API 官方限流约 3 req/s，每条间隔 350ms 稳健防 429 与 DNS/连接抖动
-        if (idx < pendingPush.length - 1 && !_cancelSyncRequested) {
+        if (idx < pendingPush.length - 1 &&
+            !_cancelSyncRequested &&
+            _isStillActiveAccount(
+              accountId,
+              accountGeneration: accountGeneration,
+              authGeneration: authGeneration,
+            )) {
           await Future<void>.delayed(const Duration(milliseconds: 350));
         }
       }
@@ -906,7 +1492,11 @@ class CloudBookmarkStoreNotifier extends Notifier<CloudBookmarkStoreState> {
         final errText = pushed > 0
             ? '同步中途中断（本次已保存 $pushed 条，下次重试自动续传）：$friendly'
             : friendly;
-        if (ref.mounted) {
+        if (_isStillActiveAccount(
+          accountId,
+          accountGeneration: accountGeneration,
+          authGeneration: authGeneration,
+        )) {
           state = state.copyWith(
             items: active,
             isSyncing: false,
@@ -918,7 +1508,11 @@ class CloudBookmarkStoreNotifier extends Notifier<CloudBookmarkStoreState> {
         throw StateError(errText);
       }
 
-      if (ref.mounted) {
+      if (_isStillActiveAccount(
+        accountId,
+        accountGeneration: accountGeneration,
+        authGeneration: authGeneration,
+      )) {
         state = state.copyWith(
           items: active,
           isSyncing: false,
@@ -935,7 +1529,11 @@ class CloudBookmarkStoreNotifier extends Notifier<CloudBookmarkStoreState> {
         hasChanges: hasChanges,
       );
     } catch (e) {
-      if (ref.mounted) {
+      if (_isStillActiveAccount(
+        accountId,
+        accountGeneration: accountGeneration,
+        authGeneration: authGeneration,
+      )) {
         state = state.copyWith(
           isSyncing: false,
           syncProgressDone: 0,
@@ -945,7 +1543,15 @@ class CloudBookmarkStoreNotifier extends Notifier<CloudBookmarkStoreState> {
       }
       rethrow;
     } finally {
-      _cancelSyncRequested = false;
+      notionDio?.close();
+      if (_accountGeneration == accountGeneration) {
+        _cancelSyncRequested = false;
+      }
+      await _closeStaleAccountBoxIfSwitched(
+        accountId,
+        accountGeneration: accountGeneration,
+        authGeneration: authGeneration,
+      );
     }
   }
 }

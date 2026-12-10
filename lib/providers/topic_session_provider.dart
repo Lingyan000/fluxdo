@@ -45,7 +45,7 @@ class TopicSessionNotifier extends Notifier<TopicSessionState> {
 
   /// 标记帖子为已读（添加到已读集合）
   void markAsRead(Set<int> postNumbers) {
-    if (postNumbers.isEmpty) return;
+    if (!ref.mounted || postNumbers.isEmpty) return;
 
     final newRead = {...state.readPostNumbers, ...postNumbers};
     if (newRead.length != state.readPostNumbers.length) {
@@ -55,12 +55,15 @@ class TopicSessionNotifier extends Notifier<TopicSessionState> {
 
   /// 记录话题标题（详情加载后调用）
   void setTopicTitle(String? title) {
-    if (title == null || title.isEmpty || state.topicTitle == title) return;
+    if (!ref.mounted || title == null || title.isEmpty || state.topicTitle == title) {
+      return;
+    }
     state = state.copyWith(topicTitle: title);
   }
 
   /// 帖级临时弹幕开关(off=true 表示该帖临时关闭弹幕、回退列表展示)
   void setDanmakuOff(int postId, bool off) {
+    if (!ref.mounted) return;
     final current = state.danmakuOffPostIds;
     if (off == current.contains(postId)) return;
     final updated = {...current};
@@ -74,7 +77,9 @@ class TopicSessionNotifier extends Notifier<TopicSessionState> {
 }
 
 /// 话题会话状态 Provider
-/// family 参数为 topicId
-final topicSessionProvider = NotifierProvider.family<TopicSessionNotifier, TopicSessionState, int>(
+/// family 参数为 topicId；autoDispose 由对应 [topicDetailProvider] 监听保活（含 30s 宽限期），
+/// 话题彻底离开后自动释放，避免已读集合与弹幕开关永久累积。
+final topicSessionProvider = NotifierProvider.family
+    .autoDispose<TopicSessionNotifier, TopicSessionState, int>(
   TopicSessionNotifier.new,
 );

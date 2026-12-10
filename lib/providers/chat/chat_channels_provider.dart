@@ -17,10 +17,14 @@ class ChatChannelsState {
   final List<ChatChannel> directMessageChannels;
   final Map<int, ChatChannelTracking> tracking;
 
+  /// 本份状态归属的账号标识（`id:username`），用于切号时严防跨账号复用旧缓存。
+  final String? accountKey;
+
   const ChatChannelsState({
     this.publicChannels = const [],
     this.directMessageChannels = const [],
     this.tracking = const {},
+    this.accountKey,
   });
 
   /// 底栏/入口徽章总数(对齐官方 chat-channel-unread-indicator 口径):
@@ -44,12 +48,14 @@ class ChatChannelsState {
     List<ChatChannel>? publicChannels,
     List<ChatChannel>? directMessageChannels,
     Map<int, ChatChannelTracking>? tracking,
+    String? accountKey,
   }) {
     return ChatChannelsState(
       publicChannels: publicChannels ?? this.publicChannels,
       directMessageChannels:
           directMessageChannels ?? this.directMessageChannels,
       tracking: tracking ?? this.tracking,
+      accountKey: accountKey ?? this.accountKey,
     );
   }
 }
@@ -63,17 +69,25 @@ class ChatChannelsState {
 ///   (与官方 web 一致;MessageBus 所有订阅共享同一 poll,逐频道无额外
 ///   网络成本。未读递增只能靠它:tracking 通道只在已读位变化时推送。)
 class ChatChannelsNotifier extends AsyncNotifier<ChatChannelsState> {
+  ChatChannelsNotifier({ChatCacheDao? cacheDao}) : _customCacheDao = cacheDao;
+
+  final ChatCacheDao? _customCacheDao;
+  static final ChatCacheDao _defaultCacheDao = ChatCacheDao();
+  ChatCacheDao get _cacheDao => _customCacheDao ?? _defaultCacheDao;
+
   MessageBusService? _bus;
   MessageBusCallback? _onNewChannel;
   MessageBusCallback? _onTrackingState;
+  String? _subscribedTrackingChannel;
   MessageBusCallback? _onChannelEdits;
+  int _buildGeneration = 0;
 
   /// channelId -> new-messages 回调(动态增删:新会话进来要补订阅)
   final Map<int, MessageBusCallback> _newMessagesCallbacks = {};
-  static final ChatCacheDao _cacheDao = ChatCacheDao();
 
   @override
   Future<ChatChannelsState> build() async {
+    final gen = ++_buildGeneration;
     ref.watch(messageBusInitProvider);
     // 只认身份：整份 watch 会随每次 currentUser 刷新重拉频道列表并重订
     // 全部 /chat 频道
@@ -87,17 +101,45 @@ class ChatChannelsNotifier extends AsyncNotifier<ChatChannelsState> {
     final service = ref.read(discourseServiceProvider);
 
     _teardown();
-    ref.onDispose(_teardown);
+    ref.onDispose(() {
+      if (_buildGeneration == gen) {
+        _buildGeneration++;
+      }
+      _teardown();
+    });
 
     if (user == null) return const ChatChannelsState();
 
-    // 冷启:先出缓存快照(损坏/无缓存静默跳过),网络返回后整体覆盖
-    if (state.value == null || state.value!.directMessageChannels.isEmpty) {
+    final currentAccountKey = '${user.id}:${user.username}';
+    final previousState = state.value;
+    final hasOwnState =
+        previousState != null && previousState.accountKey == currentAccountKey;
+    if (!hasOwnState && previousState != null) {
+      // 账号切换：立即擦除上一个账号残留在 Riverpod previous 中的私信列表与未读态，
+      // 保持 AsyncLoading（不提前完成 future），避免加载中或网络失败时泄漏旧号数据。
+      // ignore: invalid_use_of_internal_member
+      state = const AsyncLoading<ChatChannelsState>().copyWithPrevious(
+        const AsyncData(ChatChannelsState()),
+        isRefresh: false,
+      );
+    }
+
+    // 冷启/切号:先出当前账号自己的缓存快照(损坏/无缓存静默跳过),网络返回后整体覆盖
+    final ownPrevious = hasOwnState ? previousState : null;
+    if (ownPrevious == null || ownPrevious.directMessageChannels.isEmpty) {
       try {
         final snapshot = await _cacheDao.readSnapshot(user.username);
-        if (snapshot != null && state.value == null) {
+        if (!ref.mounted || gen != _buildGeneration) {
+          return const ChatChannelsState();
+        }
+        // 必须校验快照的稳定归属 ownerUserId：缺失（旧版无归属快照）或与当前 user.id
+        // 不一致（同名异号）一律忽略，绝不误标当前账号 accountKey 并泄漏旧号私信。
+        if (snapshot != null &&
+            snapshot.ownerUserId == user.id &&
+            state.value?.accountKey != currentAccountKey) {
           state = AsyncData(
             ChatChannelsState(
+              accountKey: currentAccountKey,
               publicChannels: _sorted(
                 snapshot.publicChannels.map(ChatChannel.fromJson).toList(),
               ),
@@ -117,6 +159,9 @@ class ChatChannelsNotifier extends AsyncNotifier<ChatChannelsState> {
         }
       } catch (e) {
         debugPrint('[ChatChannels] 缓存读取失败: $e');
+        if (!ref.mounted || gen != _buildGeneration) {
+          return const ChatChannelsState();
+        }
       }
     }
 
@@ -124,24 +169,33 @@ class ChatChannelsNotifier extends AsyncNotifier<ChatChannelsState> {
     try {
       rawResponse = await service.getMyChatChannelsRaw();
     } catch (e) {
-      // 网络失败但缓存已上屏:保留缓存态可用,不让错误盖掉列表
+      if (!ref.mounted || gen != _buildGeneration) {
+        return const ChatChannelsState();
+      }
+      // 网络失败仅允许回退到当前账号自己的缓存，绝不复用上一账号的旧数据
       final cached = state.value;
-      if (cached != null && cached.directMessageChannels.isNotEmpty) {
-        debugPrint('[ChatChannels] 刷新失败,保留缓存: $e');
+      if (cached != null &&
+          cached.accountKey == currentAccountKey &&
+          cached.directMessageChannels.isNotEmpty) {
+        debugPrint('[ChatChannels] 刷新失败,保留当前账号缓存: $e');
         return cached;
       }
       rethrow;
+    }
+    if (!ref.mounted || gen != _buildGeneration) {
+      return const ChatChannelsState();
     }
     final response = MyChatChannelsResponse.fromJson(rawResponse);
     // 有实际消息的会话按最后消息时间倒序;空会话沉底
     final channels = _sorted(response.directMessageChannels);
     final publicChannels = _sorted(response.publicChannels);
 
-    // 落盘快照(fire-and-forget,失败不影响主流程)
+    // 落盘快照(fire-and-forget,失败不影响主流程；携带稳定归属 ownerUserId)
     unawaited(
       _cacheDao
           .writeSnapshot(
             user.username,
+            ownerUserId: user.id,
             channels: (rawResponse['direct_message_channels']
                         as List<dynamic>? ??
                     [])
@@ -162,10 +216,12 @@ class ChatChannelsNotifier extends AsyncNotifier<ChatChannelsState> {
           }),
     );
 
+    _teardown();
     final bus = ref.read(messageBusServiceProvider);
     _bus = bus;
 
     void onNewChannel(MessageBusMessage message) {
+      if (!ref.mounted || gen != _buildGeneration) return;
       final data = message.data;
       if (data is! Map<String, dynamic>) return;
       final channelData = data['channel'] as Map<String, dynamic>? ?? data;
@@ -174,13 +230,14 @@ class ChatChannelsNotifier extends AsyncNotifier<ChatChannelsState> {
         if (!channel.isDirectMessage) return;
         upsertChannel(channel);
         // 新会话补订阅 new-messages,否则它的后续消息不驱动列表
-        _subscribeNewMessages(channel);
+        _subscribeNewMessages(channel, gen);
       } catch (e) {
         debugPrint('[ChatChannels] new-channel 解析失败: $e');
       }
     }
 
     void onTrackingState(MessageBusMessage message) {
+      if (!ref.mounted || gen != _buildGeneration) return;
       final data = message.data;
       if (data is! Map<String, dynamic>) return;
       final channelId = data['channel_id'] as int?;
@@ -202,6 +259,7 @@ class ChatChannelsNotifier extends AsyncNotifier<ChatChannelsState> {
     // 频道编辑广播(改名/描述/slug;注意不含 threading_enabled,
     // threading 本地生效靠 patchChannel 乐观更新)
     void onChannelEdits(MessageBusMessage message) {
+      if (!ref.mounted || gen != _buildGeneration) return;
       final data = message.data;
       if (data is! Map<String, dynamic>) return;
       final channelId = data['chat_channel_id'] as int?;
@@ -216,8 +274,10 @@ class ChatChannelsNotifier extends AsyncNotifier<ChatChannelsState> {
       );
     }
 
+    final trackingChannel = '/chat/user-tracking-state/${user.id}';
     _onNewChannel = onNewChannel;
     _onTrackingState = onTrackingState;
+    _subscribedTrackingChannel = trackingChannel;
     _onChannelEdits = onChannelEdits;
     bus.subscribeWithMessageId(
       '/chat/channel-edits',
@@ -231,7 +291,7 @@ class ChatChannelsNotifier extends AsyncNotifier<ChatChannelsState> {
       response.globalBusLastIds['new_channel'] ?? -1,
     );
     bus.subscribeWithMessageId(
-      '/chat/user-tracking-state/${user.id}',
+      trackingChannel,
       onTrackingState,
       response.globalBusLastIds['user_tracking_state'] ?? -1,
     );
@@ -239,10 +299,11 @@ class ChatChannelsNotifier extends AsyncNotifier<ChatChannelsState> {
     // 逐频道订阅 new-messages:列表的"最后一条+未读+排序"实时化
     // (公共频道同样订阅——它们也在列表里)
     for (final channel in [...channels, ...publicChannels]) {
-      _subscribeNewMessages(channel);
+      _subscribeNewMessages(channel, gen);
     }
 
     return ChatChannelsState(
+      accountKey: currentAccountKey,
       publicChannels: publicChannels,
       directMessageChannels: channels,
       tracking: response.channelTracking,
@@ -253,12 +314,14 @@ class ChatChannelsNotifier extends AsyncNotifier<ChatChannelsState> {
   ///
   /// payload(publisher.rb publish_new!):
   /// { type: "channel"|"thread", channel_id, thread_id, message: {完整序列化} }
-  void _subscribeNewMessages(ChatChannel channel) {
+  void _subscribeNewMessages(ChatChannel channel, int gen) {
+    if (!ref.mounted || gen != _buildGeneration) return;
     final bus = _bus;
     if (bus == null) return;
     if (_newMessagesCallbacks.containsKey(channel.id)) return;
 
     void onNewMessage(MessageBusMessage message) {
+      if (!ref.mounted || gen != _buildGeneration) return;
       final data = message.data;
       if (data is! Map<String, dynamic>) return;
       // thread 内回复不动频道级"最后一条"(与官方列表语义一致)
@@ -330,27 +393,26 @@ class ChatChannelsNotifier extends AsyncNotifier<ChatChannelsState> {
 
   void _teardown() {
     final bus = _bus;
-    if (bus == null) return;
-    if (_onNewChannel != null) {
-      bus.unsubscribe('/chat/new-channel', _onNewChannel);
-    }
-    if (_onTrackingState != null) {
-      final user = ref.read(currentUserProvider).value;
-      if (user != null) {
-        bus.unsubscribe('/chat/user-tracking-state/${user.id}', _onTrackingState);
+    if (bus != null) {
+      if (_onNewChannel != null) {
+        bus.unsubscribe('/chat/new-channel', _onNewChannel);
       }
-    }
-    if (_onChannelEdits != null) {
-      bus.unsubscribe('/chat/channel-edits', _onChannelEdits);
-      _onChannelEdits = null;
-    }
-    for (final entry in _newMessagesCallbacks.entries) {
-      bus.unsubscribe('/chat/${entry.key}/new-messages', entry.value);
+      if (_onTrackingState != null && _subscribedTrackingChannel != null) {
+        bus.unsubscribe(_subscribedTrackingChannel!, _onTrackingState);
+      }
+      if (_onChannelEdits != null) {
+        bus.unsubscribe('/chat/channel-edits', _onChannelEdits);
+      }
+      for (final entry in _newMessagesCallbacks.entries) {
+        bus.unsubscribe('/chat/${entry.key}/new-messages', entry.value);
+      }
     }
     _newMessagesCallbacks.clear();
     _bus = null;
     _onNewChannel = null;
     _onTrackingState = null;
+    _subscribedTrackingChannel = null;
+    _onChannelEdits = null;
   }
 
   static List<ChatChannel> _sorted(List<ChatChannel> channels) {

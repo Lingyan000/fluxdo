@@ -1,3 +1,5 @@
+import 'dart:collection';
+
 import 'package:common_ui/common_ui.dart';
 import 'package:material_ui/material_ui.dart';
 import 'package:app_icons/app_icons.dart';
@@ -40,6 +42,26 @@ class LazyImage extends StatefulWidget {
   /// 解码高度上限(物理像素):防长截图类窄高图按宽度解出超高位图。
   /// 见 build 内注释。
   static const int _kMaxDecodeHeight = 4096;
+
+  /// 无声明尺寸图片的实测宽高比记忆上限（LRU 淘汰最久未用项）。
+  @visibleForTesting
+  static const int maxKnownAspectRatios = 512;
+
+  @visibleForTesting
+  static void debugRememberAspectRatio(String key, double ratio) =>
+      _LazyImageState._rememberAspectRatio(key, ratio);
+
+  @visibleForTesting
+  static double? debugLookupAspectRatio(String key) =>
+      _LazyImageState._lookupAspectRatio(key);
+
+  @visibleForTesting
+  static int get debugKnownAspectRatioCount =>
+      _LazyImageState._knownAspectRatios.length;
+
+  @visibleForTesting
+  static void debugClearKnownAspectRatios() =>
+      _LazyImageState._knownAspectRatios.clear();
 
   final ImageProvider imageProvider;
   final double? width;
@@ -107,7 +129,24 @@ class _LazyImageState extends State<LazyImage> {
   /// 回跳(SCROLL-PROBE 抓到的负偏移区 backward jump 的图片份额)。
   /// 有记忆后重建首帧即以真实比例占位,重访零布局变化 —— 与
   /// DiscourseVideoPlayer 的比例记忆同款策略。
-  static final Map<String, double> _knownAspectRatios = {};
+  static final LinkedHashMap<String, double> _knownAspectRatios =
+      LinkedHashMap<String, double>();
+
+  static double? _lookupAspectRatio(String key) {
+    final value = _knownAspectRatios.remove(key);
+    if (value != null) {
+      _knownAspectRatios[key] = value;
+    }
+    return value;
+  }
+
+  static void _rememberAspectRatio(String key, double ratio) {
+    _knownAspectRatios.remove(key);
+    _knownAspectRatios[key] = ratio;
+    while (_knownAspectRatios.length > LazyImage.maxKnownAspectRatios) {
+      _knownAspectRatios.remove(_knownAspectRatios.keys.first);
+    }
+  }
 
   /// 本次会话解析到的实测比例(优先于静态记忆,驱动 AspectRatio)
   double? _resolvedRatio;
@@ -191,7 +230,7 @@ class _LazyImageState extends State<LazyImage> {
       if (ratio == null) return;
       final key = widget.cacheKey;
       if (key != null && key.isNotEmpty) {
-        _knownAspectRatios[key] = ratio;
+        _rememberAspectRatio(key, ratio);
         // 持久备忘:冷启动后首次挂载也能加载前预留精确高度
         MediaGeometryMemo.remember(key, imgW, imgH);
       }
@@ -463,12 +502,12 @@ class _LazyImageState extends State<LazyImage> {
     var knownRatio = _resolvedRatio;
     final memoKey = widget.cacheKey;
     if (knownRatio == null && memoKey != null && memoKey.isNotEmpty) {
-      knownRatio = _knownAspectRatios[memoKey];
+      knownRatio = _lookupAspectRatio(memoKey);
       if (knownRatio == null) {
         final memo = MediaGeometryMemo.peek(memoKey);
         if (memo != null && memo.$2 > 0) {
           knownRatio = memo.$1 / memo.$2;
-          _knownAspectRatios[memoKey] = knownRatio;
+          _rememberAspectRatio(memoKey, knownRatio);
         }
       }
     }
