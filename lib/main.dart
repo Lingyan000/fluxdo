@@ -1012,6 +1012,9 @@ class _MainAppState extends ConsumerState<MainApp> {
     final predictiveBackMode = ref.watch(
       preferencesProvider.select((p) => p.predictiveBackMode),
     );
+    final contentDisplayStyle = ref.watch(
+      preferencesProvider.select((p) => p.contentDisplayStyle),
+    );
     PredictiveBackCoordinator.instance.enabled = predictiveBackMode.isEnabled;
     ref.listen<Locale?>(localeProvider, (_, next) {
       unawaited(_syncSlangLocale(next));
@@ -1074,6 +1077,7 @@ class _MainAppState extends ConsumerState<MainApp> {
                   predictiveBackMode: predictiveBackMode,
                   pageBackground: themeState.hasPageBackground,
                   style: themeState.effectiveStyle,
+                  contentDisplayStyle: contentDisplayStyle,
                 ),
               ),
               darkTheme: _withChineseFallback(
@@ -1087,6 +1091,7 @@ class _MainAppState extends ConsumerState<MainApp> {
                   predictiveBackMode: predictiveBackMode,
                   pageBackground: themeState.hasPageBackground,
                   style: themeState.effectiveStyle,
+                  contentDisplayStyle: contentDisplayStyle,
                 ),
               ),
               builder: (context, child) {

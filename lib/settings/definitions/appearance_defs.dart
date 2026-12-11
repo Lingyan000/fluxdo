@@ -12,6 +12,7 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:m3e_ui/m3e_ui.dart';
 
 import '../../l10n/s.dart';
+import '../../pages/content_display_style_settings_page.dart';
 import '../../pages/topic_card_style_settings_page.dart';
 import '../../providers/app_icon_provider.dart';
 import '../../providers/font_provider.dart';
@@ -401,6 +402,18 @@ List<SettingsGroup> buildAppearanceSearchGroups(BuildContext context) {
             context,
             InteractionPageRoute(
               builder: (_) => const TopicCardStyleSettingsPage(),
+            ),
+          ),
+        ),
+        ActionModel(
+          id: 'contentDisplayStyle',
+          title: l10n.contentDisplayStyle_title,
+          subtitle: l10n.contentDisplayStyle_desc,
+          icon: Symbols.article_rounded,
+          onTap: (context, ref) => Navigator.push(
+            context,
+            InteractionPageRoute(
+              builder: (_) => const ContentDisplayStyleSettingsPage(),
             ),
           ),
         ),

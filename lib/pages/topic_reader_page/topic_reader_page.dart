@@ -794,11 +794,14 @@ class _TopicReaderPageState extends ConsumerState<TopicReaderPage> {
     }
 
     if (overrideFamily != null) {
+      final baseRenderStyle = existingRenderStyle ?? FluxdoRenderStyle.standard;
       final updatedRenderStyle = FluxdoRenderStyle(
         headingFontFamily: overrideFamily,
         headingFontFamilyFallback: null,
-        quoteBackground: existingRenderStyle?.quoteBackground ?? true,
-        quoteBarWidth: existingRenderStyle?.quoteBarWidth ?? 4,
+        quoteBackground: baseRenderStyle.quoteBackground,
+        quoteBarWidth: baseRenderStyle.quoteBarWidth,
+        tableStyle: baseRenderStyle.tableStyle,
+        tableWidthMode: baseRenderStyle.tableWidthMode,
       );
       final extensions = Map<Object, ThemeExtension<dynamic>>.from(
         themed.extensions,

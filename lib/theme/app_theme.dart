@@ -5,6 +5,7 @@ import 'package:material_ui/material_ui.dart';
 import 'package:fluxdo_render/fluxdo_render.dart' show FluxdoRenderStyle;
 import 'package:m3e_ui/m3e_ui.dart';
 
+import '../models/content_display_style.dart';
 import '../providers/theme_provider.dart';
 import '../widgets/common/fullscreen_swipe_back.dart';
 import 'app_colors.dart';
@@ -318,6 +319,7 @@ ThemeData buildAppTheme(
   PageTransitionStyle pageTransitionStyle = PageTransitionStyle.slideParallax,
   PredictiveBackMode predictiveBackMode = PredictiveBackMode.nativeCard,
   ThemeStyle style = ThemeStyle.material,
+  ContentDisplayStyle contentDisplayStyle = ContentDisplayStyle.defaults,
 }) {
   final m3e = themeState.m3eEnabled;
   final fullShape = RoundedSuperellipseBorder(
@@ -365,7 +367,7 @@ ThemeData buildAppTheme(
       shapes,
       shapes.render,
       emphasis,
-      _renderStyle(style, themeState.fontFamilyName),
+      _renderStyle(style, themeState.fontFamilyName, contentDisplayStyle),
       // 风格扩展两侧必须对称（ThemeData.lerp 对单边缺失不插值）
       style,
       SegmentedCardStyle(
@@ -548,8 +550,12 @@ TextStyle? _titleFont(TextStyle? style, String? titleFont) {
   );
 }
 
-/// 帖子正文的排版风格（标题字体、引用块外观）。
-FluxdoRenderStyle _renderStyle(ThemeStyle style, String? bodyFamily) {
+/// 帖子正文的排版风格（标题字体、引用块外观、内容展示偏好）。
+FluxdoRenderStyle _renderStyle(
+  ThemeStyle style,
+  String? bodyFamily,
+  ContentDisplayStyle contentDisplayStyle,
+) {
   final chain = _titleFontChain(style.titleFont);
   final bar = style.quote == QuoteStyle.bar;
   return FluxdoRenderStyle(
@@ -559,6 +565,8 @@ FluxdoRenderStyle _renderStyle(ThemeStyle style, String? bodyFamily) {
         : [...chain.$2, ?bodyFamily, ?chain.$3],
     quoteBackground: !bar,
     quoteBarWidth: bar ? 2 : 4,
+    tableStyle: contentDisplayStyle.tableStyle,
+    tableWidthMode: contentDisplayStyle.tableWidthMode,
   );
 }
 

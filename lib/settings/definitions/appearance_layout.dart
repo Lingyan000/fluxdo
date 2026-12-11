@@ -15,7 +15,13 @@ enum AppearanceSection {
     'glassEffectLevel',
     'dialogBlur',
   }),
-  interface({'appIcon', 'emojiStyle', 'displayMode', 'topicCardStyle'}),
+  interface({
+    'appIcon',
+    'emojiStyle',
+    'displayMode',
+    'topicCardStyle',
+    'contentDisplayStyle',
+  }),
   festival({
     'festivalEnabled',
     'festivalGreeting',
@@ -213,7 +219,7 @@ List<SettingsGroup> buildAppearanceGroups(BuildContext context) {
           AppearanceSection.interface,
           Symbols.style_rounded,
           subtitle: (ref) =>
-              '${l10n.appearance_emojiStyle} · ${l10n.topicCardStyle_title}',
+              '${l10n.appearance_emojiStyle} · ${l10n.topicCardStyle_title} · ${l10n.contentDisplayStyle_title}',
         ),
       ],
     ),

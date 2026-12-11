@@ -16,6 +16,7 @@ import 'package:flutter/services.dart';
 import 'package:flutter_riverpod/legacy.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 
+import '../models/content_display_style.dart';
 import '../models/ocr_engine_preference.dart';
 import '../models/topic_card_style.dart';
 import '../models/translation_engine.dart';
@@ -370,6 +371,9 @@ class AppPreferences {
   /// 话题卡片自定义样式（元信息字段开关 / 头像布局 / 动态头像）
   final TopicCardStyle topicCardStyle;
 
+  /// 帖子正文内容展示样式（表格风格、列宽模式等可扩展项）
+  final ContentDisplayStyle contentDisplayStyle;
+
   /// 表情风格:[EmojiHandler.followSite] 或 [EmojiHandler.selectableSets] 之一
   final String emojiStyle;
 
@@ -450,6 +454,7 @@ class AppPreferences {
     this.editorToolbarTools = kDefaultSourceVisibleTools,
     this.richToolbarTools = kDefaultRichVisibleTools,
     this.topicCardStyle = TopicCardStyle.defaults,
+    this.contentDisplayStyle = ContentDisplayStyle.defaults,
     this.emojiStyle = EmojiHandler.defaultPreference,
     this.imageDirectTextSelect = true,
     this.ocrEngine = OcrEnginePreference.system,
@@ -526,6 +531,7 @@ class AppPreferences {
     List<String>? editorToolbarTools,
     List<String>? richToolbarTools,
     TopicCardStyle? topicCardStyle,
+    ContentDisplayStyle? contentDisplayStyle,
     String? emojiStyle,
     bool? imageDirectTextSelect,
     OcrEnginePreference? ocrEngine,
@@ -625,6 +631,7 @@ class AppPreferences {
       editorToolbarTools: editorToolbarTools ?? this.editorToolbarTools,
       richToolbarTools: richToolbarTools ?? this.richToolbarTools,
       topicCardStyle: topicCardStyle ?? this.topicCardStyle,
+      contentDisplayStyle: contentDisplayStyle ?? this.contentDisplayStyle,
       emojiStyle: emojiStyle ?? this.emojiStyle,
       imageDirectTextSelect:
           imageDirectTextSelect ?? this.imageDirectTextSelect,
@@ -763,6 +770,7 @@ class PreferencesNotifier extends StateNotifier<AppPreferences> {
   static const String _editorToolbarToolsKey = 'pref_editor_toolbar_tools';
   static const String _richToolbarToolsKey = 'pref_rich_toolbar_tools';
   static const String _topicCardStyleKey = 'pref_topic_card_style';
+  static const String _contentDisplayStyleKey = 'pref_content_display_style';
   static const String _emojiStyleKey = 'pref_emoji_style';
   static const String _imageDirectTextSelectKey =
       'pref_image_direct_text_select';
@@ -902,6 +910,9 @@ class PreferencesNotifier extends StateNotifier<AppPreferences> {
               kDefaultRichVisibleTools,
           topicCardStyle: TopicCardStyle.fromJsonString(
             _prefs.getString(_topicCardStyleKey),
+          ),
+          contentDisplayStyle: ContentDisplayStyle.fromJsonString(
+            _prefs.getString(_contentDisplayStyleKey),
           ),
           emojiStyle:
               _prefs.getString(_emojiStyleKey) ??
@@ -1226,6 +1237,12 @@ class PreferencesNotifier extends StateNotifier<AppPreferences> {
     TopicCardStyleScope.current = style;
     TopicCardLayout.evictAll();
     await _prefs.setString(_topicCardStyleKey, style.toJsonString());
+  }
+
+  Future<void> setContentDisplayStyle(ContentDisplayStyle style) async {
+    if (state.contentDisplayStyle == style) return;
+    state = state.copyWith(contentDisplayStyle: style);
+    await _prefs.setString(_contentDisplayStyleKey, style.toJsonString());
   }
 
   /// 切换表情风格。emoji 地址在取图时按 [EmojiHandler.displaySet] 拼接/
