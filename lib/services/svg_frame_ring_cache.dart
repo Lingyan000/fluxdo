@@ -59,10 +59,10 @@ class SvgFrameRingSpec {
   /// 允许缓存的最长公共循环周期。
   static const Duration maxPeriod = Duration(milliseconds: 4500);
 
-  /// 帧环单帧像素限制（面向小尾巴、徽章等小尺寸循环图）。
-  static const int maxPixelWidth = 640;
+  /// 帧环单帧像素限制（覆盖手机扁横幅小尾巴、徽章等短循环签名）。
+  static const int maxPixelWidth = 800;
   static const int maxPixelHeight = 240;
-  static const int maxPixelsPerFrame = 110000;
+  static const int maxPixelsPerFrame = 160000;
   static const int maxBytesPerRing = 8 << 20;
 
   /// 从动画列表与目标物理渲染尺寸自动推导是否适用共享帧环缓存。
@@ -201,6 +201,23 @@ class SvgFrameRingEntry extends ChangeNotifier {
     return true;
   }
 
+  /// 从 [startSlot] 起按环形顺序查找并认领下一个尚未烤制且未在途的槽位；
+  /// 若整环已完成、已释放或所有缺失槽位均在途，返回 `-1`。
+  int tryClaimNextMissingBake(int startSlot) {
+    if (_disposed || isComplete) return -1;
+    final count = spec.frameCount;
+    if (count <= 0) return -1;
+    final base = startSlot < 0 ? 0 : startSlot % count;
+    for (var offset = 0; offset < count; offset++) {
+      final idx = (base + offset) % count;
+      if (_frames[idx] == null && !_inFlight[idx]) {
+        _inFlight[idx] = true;
+        return idx;
+      }
+    }
+    return -1;
+  }
+
   void releaseBakeClaim(int slot) {
     if (_disposed) return;
     _inFlight[slot % spec.frameCount] = false;
@@ -283,6 +300,25 @@ abstract final class SvgFrameRingCache {
     return entry;
   }
 
+  /// 查找指定内容与物理尺寸桶的完整帧环（已全部烤制完毕且未释放，可零 DOM 解析直接绑定播放）。
+  static SvgFrameRingEntry? peekComplete(String key) {
+    final entry = peek(key);
+    if (entry == null || entry.isDisposed || !entry.isComplete) return null;
+    return entry;
+  }
+
+  /// 按内容哈希查找任意尺寸桶中最近使用的已烤制首帧（用于列表滑回 initState 尚无布局尺寸时同步直出）。
+  static ui.Image? peekFirstFrameForContent(int contentHash) {
+    final prefix = '$contentHash|';
+    SvgFrameRingEntry? matched;
+    for (final entry in _entries.values) {
+      if (!entry.isDisposed && entry.key.startsWith(prefix)) {
+        matched = entry;
+      }
+    }
+    return matched?.cloneNearestFrame(0);
+  }
+
   static SvgFrameRingEntry obtain(String key, SvgFrameRingSpec spec) {
     _ensureMemoryObserver();
     final existing = _entries.remove(key);
@@ -361,6 +397,14 @@ abstract final class SvgFrameRingCache {
 
   @visibleForTesting
   static int get debugTotalBytes => _totalBytes;
+
+  @visibleForTesting
+  static bool get debugHasCompleteEntry =>
+      _entries.values.any((e) => !e.isDisposed && e.isComplete);
+
+  @visibleForTesting
+  static List<SvgFrameRingEntry> get debugEntries =>
+      _entries.values.toList(growable: false);
 }
 
 class _FrameRingMemoryObserver extends WidgetsBindingObserver {

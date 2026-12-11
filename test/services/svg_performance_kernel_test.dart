@@ -3,11 +3,13 @@
 import 'dart:ui' as ui;
 
 import 'package:flutter_test/flutter_test.dart';
+import 'package:fluxdo/services/animated_svg_document_cache.dart';
 import 'package:fluxdo/services/svg_render_hooks.dart';
 import 'package:fluxdo/utils/svg_animation_parser.dart';
 import 'package:fluxdo/utils/svg_animation_timeline.dart';
 import 'package:fluxdo/utils/svg_utils.dart';
 import 'package:full_svg_flutter/src/animation/animated_svg_painter.dart';
+import 'package:full_svg_flutter/src/animation/css_animations.dart';
 import 'package:full_svg_flutter/src/animation/svg_dom.dart';
 import 'package:full_svg_flutter/src/animation/svg_parser.dart';
 
@@ -1005,5 +1007,604 @@ void main() {
     final luma1 = meanLuma(f1);
     expect(luma0, lessThan(254.0), reason: 't=0s 透明文字应正常绘制可见');
     expect(luma1, lessThan(luma0 - 1.5), reason: 't=3s 更高 opacity 的文字应显著更深');
+  });
+
+  test('CssRuleIndex 规则桶索引保持原声明序、对重复 class 去重且与 parseSvgAnimations 级联一致', () {
+    const svg = '''
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 120 80" width="120" height="80">
+  <style>
+    @keyframes fadeA { from { opacity: 0.2; } to { opacity: 0.8; } }
+    @keyframes fadeB { from { opacity: 0.9; } to { opacity: 0.1; } }
+    rect { animation: fadeA 2s linear infinite; }
+    .box { animation-duration: 4s; }
+    .wrap .box { animation-delay: 1s; }
+    #hero { animation-name: fadeB; }
+    .other, #combo { animation: fadeA 3s linear infinite; }
+    .dup { opacity: 0.5; }
+  </style>
+  <g class="wrap">
+    <rect id="hero" class="box box dup dup" x="0" y="0" width="20" height="20" style="animation-delay: 0.5s"/>
+    <circle id="combo" cx="40" cy="20" r="10"/>
+  </g>
+</svg>''';
+    final doc = SvgParser.parse(SvgUtils.normalizeForAnimation(svg));
+    addTearDown(doc.dispose);
+
+    final rules = doc.cssSelectorRules ?? const <CssSelectorRule>[];
+    final index = CssRuleIndex(rules);
+    final candidates = index.candidatesFor(
+      tagName: 'rect',
+      id: 'hero',
+      classes: const ['box', 'box', 'dup', 'dup'],
+    );
+    // 候选按原声明序严格递增且不因重复 class 重复产出同一条规则。
+    for (var i = 1; i < candidates.length; i++) {
+      expect(candidates[i].order, greaterThan(candidates[i - 1].order));
+    }
+
+    final anims = parseSvgAnimations(doc);
+    final heroAnims = anims.where((a) => a.targetNode.id == 'hero').toList();
+    final comboAnims = anims.where((a) => a.targetNode.id == 'combo').toList();
+    expect(heroAnims, hasLength(1));
+    expect(heroAnims.first.dur, const Duration(seconds: 4));
+    expect(heroAnims.first.begin, const Duration(milliseconds: 500));
+    expect(heroAnims.first.values, ['0.9', '0.1']);
+    expect(comboAnims, hasLength(1));
+    expect(comboAnims.first.dur, const Duration(seconds: 3));
+    expect(comboAnims.first.values, ['0.2', '0.8']);
+  });
+
+  test('静态自包含 <use> 模板命中 Picture 缓存且带不同 fill 覆盖的实例隔离不串色', () async {
+    const svg = '''
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 120 60" width="120" height="60">
+  <defs>
+    <g id="fixedStar">
+      <rect x="0" y="0" width="16" height="16" fill="#22c55e"/>
+      <circle cx="8" cy="8" r="4" fill="#ffffff"/>
+    </g>
+    <g id="tintedBadge">
+      <rect x="0" y="0" width="16" height="16"/>
+    </g>
+  </defs>
+  <use id="u1" href="#fixedStar" x="4" y="4"/>
+  <use id="u2" href="#fixedStar" x="28" y="4"/>
+  <use id="c1" href="#tintedBadge" x="56" y="4" fill="#ef4444"/>
+  <use id="c2" href="#tintedBadge" x="84" y="4" fill="#3b82f6"/>
+</svg>''';
+    final doc = SvgParser.parse(SvgUtils.normalizeForAnimation(svg));
+    addTearDown(doc.dispose);
+    FluxdoSvgRenderExtension.prepareDocument(doc, const []);
+    final prep = FluxdoSvgRenderExtension.prepOf(doc)!;
+    final fixedStar = doc.getElementById('fixedStar')!;
+    final tintedBadge = doc.getElementById('tintedBadge')!;
+
+    expect(
+      prep.staticUseTemplateNodes.contains(fixedStar),
+      isTrue,
+      reason: '自包含静态模板应命中 <use> Picture 缓存',
+    );
+    expect(
+      prep.staticUseTemplateNodes.contains(tintedBadge),
+      isFalse,
+      reason: '依赖父 <use> 可继承 fill 的模板必须拒绝合并缓存，防止串色',
+    );
+
+    Future<List<int>> render(bool withExt) async {
+      final rec = ui.PictureRecorder();
+      AnimatedSvgPainter(
+        document: doc,
+        hasAnimations: false,
+        clipToViewBox: true,
+        renderExtension: withExt ? FluxdoSvgRenderExtension.instance : null,
+      ).paint(ui.Canvas(rec), const ui.Size(120, 60));
+      final pic = rec.endRecording();
+      final img = await pic.toImage(120, 60);
+      pic.dispose();
+      final bytes = (await img.toByteData(
+        format: ui.ImageByteFormat.rawRgba,
+      ))!.buffer.asUint8List();
+      img.dispose();
+      return bytes;
+    }
+
+    final optBytes = await render(true);
+    final baseBytes = await render(false);
+
+    expect(
+      FluxdoSvgRenderExtension.debugCachedNodePicture(doc, fixedStar),
+      isNotNull,
+    );
+    expect(
+      FluxdoSvgRenderExtension.debugCachedNodePicture(doc, tintedBadge),
+      isNull,
+    );
+
+    // c1 应为红色，c2 应为蓝色，绝不能串色。
+    final c1Idx = (12 * 120 + 64) * 4;
+    final c2Idx = (12 * 120 + 92) * 4;
+    expect(optBytes[c1Idx], greaterThan(200));
+    expect(optBytes[c1Idx + 2], lessThan(80));
+    expect(optBytes[c2Idx + 2], greaterThan(200));
+    expect(optBytes[c2Idx], lessThan(80));
+
+    // 与无优化基线逐像素完全一致。
+    for (var i = 0; i < optBytes.length; i++) {
+      expect((optBytes[i] - baseBytes[i]).abs(), lessThanOrEqualTo(1));
+    }
+  });
+
+  test('静态路径 getPathMetrics 缓存复用且 stroke-dashoffset 动画与基线像素零偏差', () async {
+    const svg = '''
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 120 40" width="120" height="40">
+  <style>
+    @keyframes dash { from { stroke-dashoffset: 0; } to { stroke-dashoffset: -40; } }
+    #wave { fill: none; stroke: #38bdf8; stroke-width: 3; stroke-dasharray: 12 8; animation: dash 2s linear infinite; }
+  </style>
+  <path id="wave" d="M 8 20 Q 40 4 64 20 T 112 20"/>
+</svg>''';
+    final docOpt = SvgParser.parse(SvgUtils.normalizeForAnimation(svg));
+    final docBase = SvgParser.parse(SvgUtils.normalizeForAnimation(svg));
+    addTearDown(() {
+      docOpt.dispose();
+      docBase.dispose();
+    });
+
+    final animsOpt = parseSvgAnimations(docOpt);
+    final animsBase = parseSvgAnimations(docBase);
+    FluxdoSvgRenderExtension.prepareDocument(docOpt, animsOpt);
+    final tlOpt = SvgAnimationTimeline(
+      animations: animsOpt,
+      rootNode: docOpt.root,
+    );
+    final tlBase = SvgAnimationTimeline(
+      animations: animsBase,
+      rootNode: docBase.root,
+    );
+
+    Future<List<int>> render(
+      SvgDocument d,
+      SvgAnimationTimeline tl,
+      Duration t,
+      bool withExt,
+      int rev,
+    ) async {
+      tl.seekAndDetectChange(t);
+      final rec = ui.PictureRecorder();
+      AnimatedSvgPainter(
+        document: d,
+        hasAnimations: true,
+        animationTime: t.inMicroseconds / 1000000.0,
+        frameRevision: rev,
+        clipToViewBox: true,
+        renderExtension: withExt ? FluxdoSvgRenderExtension.instance : null,
+      ).paint(ui.Canvas(rec), const ui.Size(120, 40));
+      final pic = rec.endRecording();
+      final img = await pic.toImage(120, 40);
+      pic.dispose();
+      final bytes = (await img.toByteData(
+        format: ui.ImageByteFormat.rawRgba,
+      ))!.buffer.asUint8List();
+      img.dispose();
+      return bytes;
+    }
+
+    final opt0 = await render(docOpt, tlOpt, Duration.zero, true, 1);
+    final base0 = await render(docBase, tlBase, Duration.zero, false, 1);
+    final waveNode = docOpt.getElementById('wave')!;
+    final cachedPath = FluxdoSvgRenderExtension.debugCachedNodePath(
+      docOpt,
+      waveNode,
+    );
+    expect(cachedPath, isNotNull);
+    final metrics1 = FluxdoSvgRenderExtension.instance.getPathMetrics(
+      docOpt,
+      cachedPath!,
+    );
+    final metrics2 = FluxdoSvgRenderExtension.instance.getPathMetrics(
+      docOpt,
+      cachedPath,
+    );
+    expect(metrics1, isNotNull);
+    expect(identical(metrics1, metrics2), isTrue);
+
+    final optMid = await render(
+      docOpt,
+      tlOpt,
+      const Duration(milliseconds: 900),
+      true,
+      2,
+    );
+    final baseMid = await render(
+      docBase,
+      tlBase,
+      const Duration(milliseconds: 900),
+      false,
+      2,
+    );
+
+    for (var i = 0; i < opt0.length; i++) {
+      expect(opt0[i], base0[i]);
+      expect(optMid[i], baseMid[i]);
+    }
+  });
+
+  test('AnimatedSvgDocumentCache 跨次加载命中文档与时间轴缓存且 preview/play 独立 seek', () async {
+    AnimatedSvgDocumentCache.clear();
+    const svg = '''
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 80 40" width="80" height="40">
+  <rect id="bar" x="0" y="10" width="10" height="20" fill="#22c55e">
+    <animate attributeName="x" from="0" to="60" dur="2s" repeatCount="indefinite"/>
+  </rect>
+</svg>''';
+
+    final before = await AnimatedSvgDocumentCache.parseCount();
+    final (previewDoc, previewAnims) = await AnimatedSvgDocumentCache.load(
+      svg,
+      preview: true,
+    );
+    final afterFirst = await AnimatedSvgDocumentCache.parseCount();
+    final (playDoc, playAnims) = await AnimatedSvgDocumentCache.load(
+      svg,
+      preview: false,
+    );
+    final afterSecond = await AnimatedSvgDocumentCache.parseCount();
+    addTearDown(() {
+      previewDoc.dispose();
+      playDoc.dispose();
+    });
+
+    expect(afterFirst, before + 1);
+    expect(afterSecond, afterFirst, reason: '相同源码二次加载应命中 worker 文档缓存');
+    expect(previewAnims, hasLength(1));
+    expect(playAnims, hasLength(1));
+    expect(
+      double.parse(previewDoc.getElementById('bar')!.getAttributeValue('x').toString()),
+      greaterThan(0),
+      reason: 'preview 应已 seek 到预览代表帧',
+    );
+    expect(
+      double.parse(playDoc.getElementById('bar')!.getAttributeValue('x').toString()),
+      closeTo(0, 0.01),
+      reason: 'play 应独立从 t=0 开始且不与 preview 互相污染',
+    );
+  });
+
+  test('无 viewBox 的 <symbol> 百分比与两层嵌套 <use> 均不误共享 Picture 且零串色', () async {
+    const svg = '''
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 160 80" width="160" height="80">
+  <defs>
+    <symbol id="pctSym">
+      <rect x="0" y="0" width="50%" height="20" fill="#22c55e"/>
+    </symbol>
+    <g id="leaf">
+      <rect x="0" y="0" width="16" height="16"/>
+    </g>
+    <g id="wrapper">
+      <use href="#leaf" x="0" y="0"/>
+      <use href="#leaf" x="20" y="0"/>
+    </g>
+  </defs>
+  <use href="#pctSym" x="0" y="0" width="20" height="20"/>
+  <use href="#pctSym" x="40" y="0" width="80" height="20"/>
+  <use href="#wrapper" x="0" y="40" fill="#ef4444"/>
+  <use href="#wrapper" x="60" y="40" fill="#3b82f6"/>
+</svg>''';
+    final doc = SvgParser.parse(SvgUtils.normalizeForAnimation(svg));
+    addTearDown(doc.dispose);
+    FluxdoSvgRenderExtension.prepareDocument(doc, const []);
+    final prep = FluxdoSvgRenderExtension.prepOf(doc)!;
+    final pctSym = doc.getElementById('pctSym')!;
+    final leaf = doc.getElementById('leaf')!;
+
+    expect(
+      prep.staticUseTemplateNodes.contains(pctSym.children.first),
+      isFalse,
+      reason: '无 viewBox 的 <symbol> 百分比子节点不能跨尺寸 <use> 实例共享 Picture',
+    );
+    expect(
+      prep.staticUseTemplateNodes.contains(leaf),
+      isFalse,
+      reason: '两层嵌套 <use> 外层传不同 fill 时，内层 leaf 必须拒绝合并缓存以防串色',
+    );
+
+    Future<List<int>> render(bool withExt) async {
+      final rec = ui.PictureRecorder();
+      AnimatedSvgPainter(
+        document: doc,
+        hasAnimations: false,
+        clipToViewBox: true,
+        renderExtension: withExt ? FluxdoSvgRenderExtension.instance : null,
+      ).paint(ui.Canvas(rec), const ui.Size(160, 80));
+      final pic = rec.endRecording();
+      final img = await pic.toImage(160, 80);
+      pic.dispose();
+      final bytes = (await img.toByteData(
+        format: ui.ImageByteFormat.rawRgba,
+      ))!.buffer.asUint8List();
+      img.dispose();
+      return bytes;
+    }
+
+    final opt = await render(true);
+    final base = await render(false);
+
+    // 左侧两层嵌套实例应为红，右侧应为蓝。
+    final redIdx = (48 * 160 + 8) * 4;
+    final blueIdx = (48 * 160 + 68) * 4;
+    expect(opt[redIdx], greaterThan(200));
+    expect(opt[redIdx + 2], lessThan(80));
+    expect(opt[blueIdx + 2], greaterThan(200));
+    expect(opt[blueIdx], lessThan(80));
+
+    for (var i = 0; i < opt.length; i++) {
+      expect((opt[i] - base[i]).abs(), lessThanOrEqualTo(1));
+    }
+  });
+
+  test('带 syncbase 依赖动画的文档在 preview -> play -> preview 往返下与全新解析等价', () async {
+    AnimatedSvgDocumentCache.clear();
+    const svg = '''
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 100 40" width="100" height="40">
+  <rect id="a" x="0" y="0" width="10" height="10" fill="red">
+    <animate id="animA" attributeName="x" from="0" to="40" begin="0s" dur="2s" fill="freeze"/>
+  </rect>
+  <rect id="b" x="0" y="20" width="10" height="10" fill="blue">
+    <animate attributeName="x" from="0" to="50" begin="animA.begin+0.5s" dur="1.5s" fill="freeze"/>
+  </rect>
+</svg>''';
+
+    final (preview1, _) = await AnimatedSvgDocumentCache.load(
+      svg,
+      preview: true,
+    );
+    final (play1, _) = await AnimatedSvgDocumentCache.load(
+      svg,
+      preview: false,
+    );
+    final (preview2, _) = await AnimatedSvgDocumentCache.load(
+      svg,
+      preview: true,
+    );
+    addTearDown(() {
+      preview1.dispose();
+      play1.dispose();
+      preview2.dispose();
+    });
+
+    // 与全新解析的 t=0 对照：play 起点 b 的 x 必须仍为 0，不能受此前 preview seek 污染。
+    final freshPlay = SvgParser.parse(SvgUtils.normalizeForAnimation(svg));
+    addTearDown(freshPlay.dispose);
+    final freshAnims = parseSvgAnimations(freshPlay);
+    final freshTl = SvgAnimationTimeline(
+      animations: freshAnims,
+      rootNode: freshPlay.root,
+    );
+    freshTl.seek(Duration.zero);
+
+    expect(
+      play1.getElementById('a')!.getAttributeValue('x').toString(),
+      freshPlay.getElementById('a')!.getAttributeValue('x').toString(),
+    );
+    expect(
+      play1.getElementById('b')!.getAttributeValue('x').toString(),
+      freshPlay.getElementById('b')!.getAttributeValue('x').toString(),
+    );
+    expect(
+      preview2.getElementById('b')!.getAttributeValue('x').toString(),
+      preview1.getElementById('b')!.getAttributeValue('x').toString(),
+    );
+  });
+
+  test('resolvePolygonPath 切换 fill-rule 时释放旧 Path 弧长引用不累积', () {
+    const svg = '''
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 100 100" width="100" height="100">
+  <polygon id="poly" points="10,10 90,10 50,90" fill="red"/>
+</svg>''';
+    final doc = SvgParser.parse(SvgUtils.normalizeForAnimation(svg));
+    addTearDown(doc.dispose);
+    FluxdoSvgRenderExtension.prepareDocument(doc, const []);
+    final poly = doc.getElementById('poly')!;
+    final ext = FluxdoSvgRenderExtension.instance;
+
+    ui.Path makePath() => ui.Path()
+      ..moveTo(10, 10)
+      ..lineTo(90, 10)
+      ..lineTo(50, 90)
+      ..close();
+
+    final first = ext.resolvePolygonPath(
+      doc,
+      poly,
+      '10,10 90,10 50,90',
+      closePath: true,
+      evenOdd: false,
+      buildPath: makePath,
+    )!;
+    expect(ext.getPathMetrics(doc, first.path), isNotNull);
+
+    final second = ext.resolvePolygonPath(
+      doc,
+      poly,
+      '10,10 90,10 50,90',
+      closePath: true,
+      evenOdd: true,
+      buildPath: makePath,
+    )!;
+    expect(ext.getPathMetrics(doc, second.path), isNotNull);
+    expect(
+      ext.getPathMetrics(doc, first.path),
+      isNull,
+      reason: '旧 polygon Path 被替换后应从 staticPaths 与 pathMetrics 中移除',
+    );
+  });
+
+  test('CssRuleIndex 对 CR/LF/Tab class 分词及组合器/逗号/!important 覆盖与全扫描一致', () {
+    const svg = '''
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 100 60" width="100" height="60">
+  <style>
+    @keyframes k1 { from { opacity: 0.1; } to { opacity: 0.9; } }
+    @keyframes k1 { from { opacity: 0.5; } to { opacity: 0.5; } }
+    @keyframes k2 { from { opacity: 0.8; } to { opacity: 0.2; } }
+    rect { animation: k1 2s linear infinite; fill: #111111; }
+    .second { animation-duration: 5s !important; fill: #222222; }
+    .wrap > rect.second { animation-name: k2; }
+    .unused, [data-flag="on"] { stroke: #333333; }
+  </style>
+  <g class="wrap">
+    <rect id="crNode" class="first&#13;second&#9;third" data-flag="on" width="20" height="20"/>
+  </g>
+</svg>''';
+    final doc = SvgParser.parse(SvgUtils.normalizeForAnimation(svg));
+    addTearDown(doc.dispose);
+    final rules = doc.cssSelectorRules ?? const <CssSelectorRule>[];
+    final node = doc.getElementById('crNode')!;
+
+    // 含 CR (&#13;) 与 Tab (&#9;) 的 class 必须完整切分出 second。
+    final tokens = CssRuleIndex.splitClasses(node.className).toList();
+    expect(tokens, ['first', 'second', 'third']);
+
+    final index = CssRuleIndex(rules);
+    final candidates = index.candidatesFor(
+      tagName: node.tagName,
+      id: node.id,
+      classes: tokens,
+    );
+    expect(
+      candidates.any((e) => e.rule.selector.contains('.second')),
+      isTrue,
+      reason: '含 CR 分隔的 class 必须命中 .second 桶',
+    );
+    expect(
+      candidates.any((e) => e.rule.selector.contains('[data-flag="on"]')),
+      isTrue,
+      reason: '含逗号的属性选择器应归入 universal 桶不漏匹配',
+    );
+
+    final anims = parseSvgAnimations(doc);
+    expect(anims, hasLength(1));
+    expect(anims.first.dur, const Duration(seconds: 5));
+    expect(anims.first.values, ['0.8', '0.2']);
+
+    // NBSP (\u00A0) 不是 CSS ASCII 空白：无论后方是否追加普通空格与其他 class，token 边界保持一致。
+    expect(
+      CssRuleIndex.splitClasses('a\u00A0b').toList(),
+      ['a\u00A0b'],
+    );
+    expect(
+      CssRuleIndex.splitClasses('a\u00A0b c').toList(),
+      ['a\u00A0b', 'c'],
+    );
+  });
+
+  test('多路径 <use>（同时经带 viewBox 的 symbol 与直接按 id 覆盖 fill 引用同一子节点）绝不误共享 Picture', () async {
+    const svg = '''
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 120 40" width="120" height="40">
+  <defs>
+    <symbol id="sym" viewBox="0 0 20 20">
+      <rect id="sharedChild" x="0" y="0" width="20" height="20"/>
+    </symbol>
+  </defs>
+  <use href="#sym" x="0" y="10" width="20" height="20"/>
+  <use href="#sym" x="30" y="10" width="20" height="20"/>
+  <use href="#sharedChild" x="60" y="10" fill="#ef4444"/>
+</svg>''';
+    final doc = SvgParser.parse(SvgUtils.normalizeForAnimation(svg));
+    addTearDown(doc.dispose);
+    FluxdoSvgRenderExtension.prepareDocument(doc, const []);
+    final prep = FluxdoSvgRenderExtension.prepOf(doc)!;
+    final sharedChild = doc.getElementById('sharedChild')!;
+
+    expect(
+      prep.staticUseTemplateNodes.contains(sharedChild),
+      isFalse,
+      reason: '只要任一到达路径对 sharedChild 传入未显式声明的可继承 fill，就必须整体禁止共享 Picture',
+    );
+
+    Future<List<int>> render(bool withExt) async {
+      final rec = ui.PictureRecorder();
+      AnimatedSvgPainter(
+        document: doc,
+        hasAnimations: false,
+        clipToViewBox: true,
+        renderExtension: withExt ? FluxdoSvgRenderExtension.instance : null,
+      ).paint(ui.Canvas(rec), const ui.Size(120, 40));
+      final pic = rec.endRecording();
+      final img = await pic.toImage(120, 40);
+      pic.dispose();
+      final bytes = (await img.toByteData(
+        format: ui.ImageByteFormat.rawRgba,
+      ))!.buffer.asUint8List();
+      img.dispose();
+      return bytes;
+    }
+
+    final opt = await render(true);
+    final base = await render(false);
+
+    // 前两个实例默认黑色，第三个直接引用应为红色。
+    final firstIdx = (20 * 120 + 10) * 4;
+    final thirdIdx = (20 * 120 + 70) * 4;
+    expect(opt[firstIdx], lessThan(30));
+    expect(opt[thirdIdx], greaterThan(200));
+    expect(opt[thirdIdx + 2], lessThan(80));
+    for (var i = 0; i < opt.length; i++) {
+      expect((opt[i] - base[i]).abs(), lessThanOrEqualTo(1));
+    }
+  });
+
+  test('普通 <g> 祖先容器与直接引用共同到达同一子 <rect> 时绝不误共享 Picture 串色', () async {
+    const svg = '''
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 120 40" width="120" height="40">
+  <defs>
+    <g id="plainGroup">
+      <rect id="innerRect" x="0" y="0" width="20" height="20"/>
+    </g>
+  </defs>
+  <use href="#innerRect" x="0" y="10"/>
+  <use href="#innerRect" x="30" y="10"/>
+  <use href="#plainGroup" x="60" y="10" fill="#ef4444"/>
+</svg>''';
+    final doc = SvgParser.parse(SvgUtils.normalizeForAnimation(svg));
+    addTearDown(doc.dispose);
+    FluxdoSvgRenderExtension.prepareDocument(doc, const []);
+    final prep = FluxdoSvgRenderExtension.prepOf(doc)!;
+    final innerRect = doc.getElementById('innerRect')!;
+
+    expect(
+      prep.staticUseTemplateNodes.contains(innerRect),
+      isFalse,
+      reason: '经普通 <g> 递归到达并被外层 <use fill> 染色的后代节点必须禁止模板缓存',
+    );
+
+    Future<List<int>> render(bool withExt) async {
+      final rec = ui.PictureRecorder();
+      AnimatedSvgPainter(
+        document: doc,
+        hasAnimations: false,
+        clipToViewBox: true,
+        renderExtension: withExt ? FluxdoSvgRenderExtension.instance : null,
+      ).paint(ui.Canvas(rec), const ui.Size(120, 40));
+      final pic = rec.endRecording();
+      final img = await pic.toImage(120, 40);
+      pic.dispose();
+      final bytes = (await img.toByteData(
+        format: ui.ImageByteFormat.rawRgba,
+      ))!.buffer.asUint8List();
+      img.dispose();
+      return bytes;
+    }
+
+    final opt = await render(true);
+    final base = await render(false);
+
+    // 前两个直接引用为黑色，第三个经 #plainGroup 引用为红色。
+    final firstIdx = (20 * 120 + 10) * 4;
+    final thirdIdx = (20 * 120 + 70) * 4;
+    expect(opt[firstIdx], lessThan(30));
+    expect(opt[thirdIdx], greaterThan(200));
+    expect(opt[thirdIdx + 2], lessThan(80));
+    for (var i = 0; i < opt.length; i++) {
+      expect((opt[i] - base[i]).abs(), lessThanOrEqualTo(1));
+    }
   });
 }

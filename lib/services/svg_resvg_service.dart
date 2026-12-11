@@ -70,8 +70,8 @@ abstract final class SvgResvgService {
   /// 图元标签数超过该阈值的静态 SVG 同样走 `resvg`。
   static const int complexPrimitiveThreshold = 64;
 
-  static const int _maxCacheEntries = 32;
-  static const int _maxCacheBytes = 48 << 20;
+  static const int _maxCacheEntries = 64;
+  static const int _maxCacheBytes = 64 << 20;
   static const Duration _renderTimeout = Duration(seconds: 15);
 
   static final RegExp _foreignObjectRe = RegExp(

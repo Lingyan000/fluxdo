@@ -1,17 +1,8 @@
 # package: full_svg_flutter
 # base-version: 1.5.4
-# description: 为 AnimatedSvgPainter 开放通用渲染扩展接口 SvgRenderExtension（含全局属性存在剪枝、隐形剪枝、持久化定义与排版缓存、兄弟切片、多 pass 滤镜单次录制复用、<use> 共享 CSS 缓存与 DOM O(1) ID 索引），并修复 CSS 规则缓存按节点隔离
-diff --git a/lib/src/animation.dart b/lib/src/animation.dart
-index cb10a7b..f00dce6 100644
---- a/lib/src/animation.dart
-+++ b/lib/src/animation.dart
-@@ -29,3 +29,4 @@ export 'animation/smil/timing_parser.dart';
- export 'animation/svg_dom.dart';
- export 'animation/svg_font_registry.dart' show SvgFontLoader;
- export 'animation/svg_parser.dart';
-+export 'animation/svg_render_extension.dart';
+# description: 为 AnimatedSvgPainter 开放通用渲染扩展接口 SvgRenderExtension（含全局属性存在剪枝、隐形剪枝、持久化定义/排版/路径度量缓存、兄弟切片、多 pass 滤镜单次录制复用、<use> 共享 CSS 缓存、DOM O(1) ID 索引与 CssRuleIndex 规则桶索引），并修复 CSS 规则缓存按节点隔离
 diff --git a/lib/src/animation/animated_svg_painter.dart b/lib/src/animation/animated_svg_painter.dart
-index 2dfdc4c..1c6ab83 100644
+index 2dfdc4c2..0f5d8b25 100644
 --- a/lib/src/animation/animated_svg_painter.dart
 +++ b/lib/src/animation/animated_svg_painter.dart
 @@ -16,6 +16,7 @@ import 'switch_processing.dart';
@@ -22,7 +13,7 @@ index 2dfdc4c..1c6ab83 100644
  import 'svg_transform.dart';
  import 'svg_use_references.dart';
  import 'transform_3d.dart';
-@@ -89,13 +90,21 @@ class AnimatedSvgPainter extends CustomPainter {
+@@ -89,13 +90,34 @@ class AnimatedSvgPainter extends CustomPainter {
      this.lightingImagesByFilterKey = const <String, ui.Image>{},
      this.displacementImagesByFilterKey = const <String, ui.Image>{},
      this.animationTime,
@@ -40,12 +31,25 @@ index 2dfdc4c..1c6ab83 100644
 +  static final Expando<_RenderCache> _documentRenderCaches =
 +      Expando<_RenderCache>('SvgDocumentRenderCache');
 +
-+  static _RenderCache _obtainPersistentCache(SvgDocument document) =>
-+      _documentRenderCaches[document] ??= _RenderCache();
++  static _RenderCache _obtainPersistentCache(SvgDocument document) {
++    final existing = _documentRenderCaches[document];
++    if (existing != null) return existing;
++    final created = _RenderCache();
++    _documentRenderCaches[document] = created;
++    final prevDispose = document.onDisposeRenderExtension;
++    document.onDisposeRenderExtension = () {
++      try {
++        created.clear();
++      } finally {
++        prevDispose?.call();
++      }
++    };
++    return created;
++  }
  
    /// SVG document with current (animated) attribute values
    final SvgDocument document;
-@@ -118,6 +127,9 @@ class AnimatedSvgPainter extends CustomPainter {
+@@ -118,6 +140,9 @@ class AnimatedSvgPainter extends CustomPainter {
    /// Current animation time in seconds (for cache invalidation).
    final double? animationTime;
  
@@ -55,7 +59,7 @@ index 2dfdc4c..1c6ab83 100644
    /// Whether the document has animations.
    final bool hasAnimations;
  
-@@ -140,16 +152,22 @@ class AnimatedSvgPainter extends CustomPainter {
+@@ -140,16 +165,22 @@ class AnimatedSvgPainter extends CustomPainter {
    /// Debug-only live DOM node to outline after normal SVG painting.
    final SvgNode? debugHighlightedNode;
  
@@ -85,7 +89,7 @@ index 2dfdc4c..1c6ab83 100644
    Map<String, _SvgFontDefinition>? _svgFontsByFamilyCache;
    Map<String, _SvgFontDefinition>? _svgFontsByIdCache;
    Map<String, String>? _svgFontFamilyToFontIdCache;
-@@ -159,14 +177,32 @@ class AnimatedSvgPainter extends CustomPainter {
+@@ -159,14 +190,32 @@ class AnimatedSvgPainter extends CustomPainter {
    @override
    void paint(ui.Canvas canvas, ui.Size size) {
      SvgLengthResolutionContext.runWithRootViewport(size, () {
@@ -120,7 +124,7 @@ index 2dfdc4c..1c6ab83 100644
          _gradientCache.clear();
          _markerCache.clear();
          _patternCache.clear();
-@@ -174,10 +210,22 @@ class AnimatedSvgPainter extends CustomPainter {
+@@ -174,10 +223,22 @@ class AnimatedSvgPainter extends CustomPainter {
  
        // Set up CSS rules from document for use-referenced content resolution
        _currentDocumentCssRules = document.cssSelectorRules;
@@ -148,7 +152,7 @@ index 2dfdc4c..1c6ab83 100644
        // Compute the viewBox → size transform
        final transform = _computeViewBoxTransform(size);
 diff --git a/lib/src/animation/animated_svg_painter_cache.dart b/lib/src/animation/animated_svg_painter_cache.dart
-index 6ed45ca..edf14f8 100644
+index 6ed45ca9..36940091 100644
 --- a/lib/src/animation/animated_svg_painter_cache.dart
 +++ b/lib/src/animation/animated_svg_painter_cache.dart
 @@ -42,22 +42,58 @@ class _RenderCache {
@@ -196,7 +200,7 @@ index 6ed45ca..edf14f8 100644
 +    if (hasAnimations && timeOrRevisionChanged) {
 +      if (!preserveStaticDefinitions) {
 +        gradientShaders.clear();
-+        patternImages.clear();
++        _disposePatternImages();
 +        gradientDefinitions.clear();
 +        markerDefinitions.clear();
 +        patternDefinitions.clear();
@@ -216,7 +220,37 @@ index 6ed45ca..edf14f8 100644
  
      // Enforce cache size limits to prevent unbounded memory growth.
      // Uses simple eviction: when limit exceeded, clear oldest half of entries.
-@@ -151,7 +187,14 @@ class _RenderCache {
+@@ -81,6 +117,13 @@ class _RenderCache {
+     }
+   }
+ 
++  void _disposePatternImages() {
++    for (final img in patternImages.values) {
++      img.dispose();
++    }
++    patternImages.clear();
++  }
++
+   /// Evicts oldest pattern image entries when cache exceeds size limit.
+   void _enforcePatternCacheLimit() {
+     if (patternImages.length > _maxPatternImages) {
+@@ -88,7 +131,7 @@ class _RenderCache {
+           .take(patternImages.length - _maxPatternImages ~/ 2)
+           .toList();
+       for (final key in keysToRemove) {
+-        patternImages.remove(key);
++        patternImages.remove(key)?.dispose();
+       }
+     }
+   }
+@@ -145,13 +188,20 @@ class _RenderCache {
+   /// Clears all caches.
+   void clear() {
+     gradientShaders.clear();
+-    patternImages.clear();
++    _disposePatternImages();
+     textParagraphs.clear();
+     hitTestPaths.clear();
      maskBounds.clear();
      maskAnimationState.clear();
      animatedMaskCacheKeys.clear();
@@ -231,7 +265,7 @@ index 6ed45ca..edf14f8 100644
    }
  
    /// Generate a cache key for gradient shader.
-@@ -159,6 +202,7 @@ class _RenderCache {
+@@ -159,6 +209,7 @@ class _RenderCache {
      String gradientId,
      ui.Rect bounds,
      Map<String, Object?> attributes,
@@ -239,7 +273,7 @@ index 6ed45ca..edf14f8 100644
    ) {
      final boundsHash =
          '${bounds.left.toStringAsFixed(2)}_'
-@@ -168,7 +212,15 @@ class _RenderCache {
+@@ -168,7 +219,15 @@ class _RenderCache {
      final attrHash = attributes.entries
          .map((e) => '${e.key}:${e.value}')
          .join('|');
@@ -257,7 +291,7 @@ index 6ed45ca..edf14f8 100644
  
    /// Generate a cache key for pattern image.
 diff --git a/lib/src/animation/animated_svg_painter_geometry.dart b/lib/src/animation/animated_svg_painter_geometry.dart
-index ace8353..f1a6a92 100644
+index ace83534..f1a6a921 100644
 --- a/lib/src/animation/animated_svg_painter_geometry.dart
 +++ b/lib/src/animation/animated_svg_painter_geometry.dart
 @@ -209,10 +209,11 @@ extension AnimatedSvgPainterGeometryExtension on AnimatedSvgPainter {
@@ -277,7 +311,7 @@ index ace8353..f1a6a92 100644
          // Image geometry is a rectangle defined by x, y, width, height.
          // Per SVG spec, image in clipPath contributes its bounding rectangle.
 diff --git a/lib/src/animation/animated_svg_painter_geometry_path.dart b/lib/src/animation/animated_svg_painter_geometry_path.dart
-index 8e0fc4c..bf2890d 100644
+index 8e0fc4c4..bf2890df 100644
 --- a/lib/src/animation/animated_svg_painter_geometry_path.dart
 +++ b/lib/src/animation/animated_svg_painter_geometry_path.dart
 @@ -2,12 +2,42 @@ part of 'animated_svg_painter.dart';
@@ -327,7 +361,7 @@ index 8e0fc4c..bf2890d 100644
          : ui.PathFillType.nonZero;
    }
 diff --git a/lib/src/animation/animated_svg_painter_gradients.dart b/lib/src/animation/animated_svg_painter_gradients.dart
-index e34f503..e915679 100644
+index e34f503e..e9156797 100644
 --- a/lib/src/animation/animated_svg_painter_gradients.dart
 +++ b/lib/src/animation/animated_svg_painter_gradients.dart
 @@ -39,6 +39,7 @@ extension AnimatedSvgPainterGradientsExtension on AnimatedSvgPainter {
@@ -339,7 +373,7 @@ index e34f503..e915679 100644
  
      // Check cache first
 diff --git a/lib/src/animation/animated_svg_painter_gradients_resolver.dart b/lib/src/animation/animated_svg_painter_gradients_resolver.dart
-index be86548..d84b91f 100644
+index be865482..d84b91f1 100644
 --- a/lib/src/animation/animated_svg_painter_gradients_resolver.dart
 +++ b/lib/src/animation/animated_svg_painter_gradients_resolver.dart
 @@ -133,6 +133,21 @@ extension AnimatedSvgPainterGradientResolverExtension on AnimatedSvgPainter {
@@ -365,7 +399,7 @@ index be86548..d84b91f 100644
      node.parseAndSetCustomProperties(style);
  
 diff --git a/lib/src/animation/animated_svg_painter_paints.dart b/lib/src/animation/animated_svg_painter_paints.dart
-index f54d042..6f09461 100644
+index f54d0423..3f9406ca 100644
 --- a/lib/src/animation/animated_svg_painter_paints.dart
 +++ b/lib/src/animation/animated_svg_painter_paints.dart
 @@ -87,34 +87,57 @@ extension AnimatedSvgPainterPaintsExtension on AnimatedSvgPainter {
@@ -438,8 +472,52 @@ index f54d042..6f09461 100644
    }
  
    /// Creates a Paint for stroke (or null if there is no stroke).
+@@ -236,12 +259,13 @@ extension AnimatedSvgPainterPaintsExtension on AnimatedSvgPainter {
+     var pattern = dashes.length.isOdd ? [...dashes, ...dashes] : [...dashes];
+ 
+     // pathLength attribute support: scale dasharray and dashoffset values
++    final cachedMetrics = renderExtension?.getPathMetrics(document, path);
+     final declaredPathLength = _getNumber(node, 'pathLength');
+     double? scaleFactor;
+     if (declaredPathLength != null && declaredPathLength > 0) {
+       // Calculate actual path length once
+       var actualLength = 0.0;
+-      for (final metric in path.computeMetrics()) {
++      for (final metric in cachedMetrics ?? path.computeMetrics()) {
+         actualLength += metric.length;
+       }
+       if (actualLength > 0) {
+@@ -295,7 +319,7 @@ extension AnimatedSvgPainterPaintsExtension on AnimatedSvgPainter {
+     var drawing = patternIndex.isEven; // even indices are dash, odd are gap
+ 
+     final dashedPath = ui.Path();
+-    for (final metric in path.computeMetrics()) {
++    for (final metric in cachedMetrics ?? path.computeMetrics()) {
+       final pathLength = metric.length;
+       if (pathLength <= 0) continue;
+ 
+diff --git a/lib/src/animation/animated_svg_painter_patterns.dart b/lib/src/animation/animated_svg_painter_patterns.dart
+index dbaed9df..83fd3b4c 100644
+--- a/lib/src/animation/animated_svg_painter_patterns.dart
++++ b/lib/src/animation/animated_svg_painter_patterns.dart
+@@ -227,9 +227,12 @@ extension AnimatedSvgPainterPatternsExtension on AnimatedSvgPainter {
+       }
+ 
+       final picture = recorder.endRecording();
+-
+-      // Convert Picture to Image for shader
+-      image = picture.toImageSync(tileWidthInt, tileHeightInt);
++      try {
++        // Convert Picture to Image for shader
++        image = picture.toImageSync(tileWidthInt, tileHeightInt);
++      } finally {
++        picture.dispose();
++      }
+ 
+       // Cache the generated image
+       _renderCache.patternImages[cacheKey] = image;
 diff --git a/lib/src/animation/animated_svg_painter_shapes_paths.dart b/lib/src/animation/animated_svg_painter_shapes_paths.dart
-index 3c58c9f..b2468da 100644
+index 3c58c9f9..b2468da0 100644
 --- a/lib/src/animation/animated_svg_painter_shapes_paths.dart
 +++ b/lib/src/animation/animated_svg_painter_shapes_paths.dart
 @@ -12,16 +12,12 @@ extension AnimatedSvgPainterShapesPathExtension on AnimatedSvgPainter {
@@ -587,7 +665,7 @@ index 3c58c9f..b2468da 100644
        node,
        paintBounds: paintBounds,
 diff --git a/lib/src/animation/animated_svg_painter_text_decoration.dart b/lib/src/animation/animated_svg_painter_text_decoration.dart
-index 4644cd4..70a4ca1 100644
+index 4644cd4f..70a4ca12 100644
 --- a/lib/src/animation/animated_svg_painter_text_decoration.dart
 +++ b/lib/src/animation/animated_svg_painter_text_decoration.dart
 @@ -54,7 +54,8 @@ extension AnimatedSvgPainterTextDecorationExtension on AnimatedSvgPainter {
@@ -646,7 +724,7 @@ index 4644cd4..70a4ca1 100644
      canvas.drawParagraph(paragraph, ui.Offset(x, y));
      if (style != null && text != null && style.textEmphasisStyle != null) {
 diff --git a/lib/src/animation/animated_svg_painter_text_paint_plain.dart b/lib/src/animation/animated_svg_painter_text_paint_plain.dart
-index 986c8e0..af51c2c 100644
+index 986c8e04..af51c2c0 100644
 --- a/lib/src/animation/animated_svg_painter_text_paint_plain.dart
 +++ b/lib/src/animation/animated_svg_painter_text_paint_plain.dart
 @@ -64,7 +64,23 @@ extension AnimatedSvgPainterTextPlainExtension on AnimatedSvgPainter {
@@ -705,7 +783,7 @@ index 986c8e0..af51c2c 100644
              text: text,
            );
 diff --git a/lib/src/animation/animated_svg_painter_transform.dart b/lib/src/animation/animated_svg_painter_transform.dart
-index 7ed65c4..2dec0fb 100644
+index 7ed65c48..2dec0fb1 100644
 --- a/lib/src/animation/animated_svg_painter_transform.dart
 +++ b/lib/src/animation/animated_svg_painter_transform.dart
 @@ -21,6 +21,34 @@ extension AnimatedSvgPainterCanvasTransformExtension on AnimatedSvgPainter {
@@ -769,7 +847,7 @@ index 7ed65c4..2dec0fb 100644
        case 'polyline':
          final points = _parsePoints(node);
 diff --git a/lib/src/animation/animated_svg_painter_tree.dart b/lib/src/animation/animated_svg_painter_tree.dart
-index 42509e7..4a2599f 100644
+index 42509e7d..4a2599f0 100644
 --- a/lib/src/animation/animated_svg_painter_tree.dart
 +++ b/lib/src/animation/animated_svg_painter_tree.dart
 @@ -73,7 +73,31 @@ void _paintNodeImplWithUseContext(
@@ -1205,7 +1283,7 @@ index 42509e7..4a2599f 100644
    // before resolving paint passes. This ensures that SMIL animations
    // targeting filter primitive attributes (stdDeviation, dx, dy, etc.)
 diff --git a/lib/src/animation/animated_svg_painter_use_context.dart b/lib/src/animation/animated_svg_painter_use_context.dart
-index a893ec8..e0a748d 100644
+index a893ec83..e0a748db 100644
 --- a/lib/src/animation/animated_svg_painter_use_context.dart
 +++ b/lib/src/animation/animated_svg_painter_use_context.dart
 @@ -71,6 +71,14 @@ class _UseInheritanceContext {
@@ -1260,7 +1338,7 @@ index a893ec8..e0a748d 100644
          node,
          normalizedProperty,
 diff --git a/lib/src/animation/animated_svg_painter_values.dart b/lib/src/animation/animated_svg_painter_values.dart
-index 46672e1..f9f3bf2 100644
+index 46672e14..f9f3bf2f 100644
 --- a/lib/src/animation/animated_svg_painter_values.dart
 +++ b/lib/src/animation/animated_svg_painter_values.dart
 @@ -4,15 +4,27 @@ extension AnimatedSvgPainterValuesExtension on AnimatedSvgPainter {
@@ -1319,8 +1397,162 @@ index 46672e1..f9f3bf2 100644
      bool explicitInheritRequested = false;
  
      final nodeStyleValue = _extractStyleValue(node, normalizedName);
+diff --git a/lib/src/animation/css_animations_models.dart b/lib/src/animation/css_animations_models.dart
+index 2b2f0da9..8377c7dc 100644
+--- a/lib/src/animation/css_animations_models.dart
++++ b/lib/src/animation/css_animations_models.dart
+@@ -749,3 +749,149 @@ class CssMediaContext {
+     this.isDarkMode = false,
+   });
+ }
++
++/// Indexed CSS rule entry carrying its original stylesheet declaration order.
++class CssIndexedRule {
++  const CssIndexedRule(this.order, this.rule);
++
++  final int order;
++  final CssSelectorRule rule;
++}
++
++/// Subject-keyed CSS RuleSet index (id / class / tag / universal buckets).
++///
++/// Mirrors browser engine RuleSet bucketing so selector matching only tests
++/// candidate rules that can plausibly match a node's rightmost subject
++/// selector instead of scanning the entire stylesheet O(N * R).
++class CssRuleIndex {
++  CssRuleIndex(List<CssSelectorRule> rules) : ruleCount = rules.length {
++    for (var i = 0; i < rules.length; i++) {
++      final rule = rules[i];
++      final entry = CssIndexedRule(i, rule);
++      final raw = rule.selector;
++      if (raw.contains(',')) {
++        universal.add(entry);
++        continue;
++      }
++      final parsed = rule.parsedSelector;
++      if (parsed == null || parsed.parts.isEmpty) {
++        if (rule.isIdSelector &&
++            !raw.contains(' ') &&
++            !raw.contains('.') &&
++            !raw.contains(':')) {
++          final id = rule.targetId;
++          if (id != null && id.isNotEmpty) {
++            (byId[id] ??= <CssIndexedRule>[]).add(entry);
++            continue;
++          }
++        }
++        universal.add(entry);
++        continue;
++      }
++      final subject = parsed.subject.selector;
++      final id = subject.id;
++      if (id != null && id.isNotEmpty) {
++        (byId[id] ??= <CssIndexedRule>[]).add(entry);
++      } else if (subject.classes.isNotEmpty) {
++        (byClass[subject.classes.first] ??= <CssIndexedRule>[]).add(entry);
++      } else {
++        final tag = subject.tagName;
++        if (tag != null && tag.isNotEmpty && tag != '*') {
++          (byTag[tag.toLowerCase()] ??= <CssIndexedRule>[]).add(entry);
++        } else {
++          universal.add(entry);
++        }
++      }
++    }
++  }
++
++  final int ruleCount;
++  final Map<String, List<CssIndexedRule>> byId = {};
++  final Map<String, List<CssIndexedRule>> byClass = {};
++  final Map<String, List<CssIndexedRule>> byTag = {};
++  final List<CssIndexedRule> universal = [];
++
++  static final RegExp _kCssWhitespacePattern = RegExp(r'[ \t\n\r\f]+');
++
++  /// Splits an element's `class` attribute into class tokens using the exact
++  /// five CSS ASCII whitespace characters (space, tab, LF, CR, FF) in both fast
++  /// and slow paths so non-ASCII spaces like NBSP never split tokens inconsistently.
++  static Iterable<String> splitClasses(String? className) {
++    if (className == null || className.isEmpty) {
++      return const <String>[];
++    }
++    var hasWhitespace = false;
++    for (var i = 0; i < className.length; i++) {
++      final code = className.codeUnitAt(i);
++      if (code == 0x20 ||
++          code == 0x09 ||
++          code == 0x0A ||
++          code == 0x0D ||
++          code == 0x0C) {
++        hasWhitespace = true;
++        break;
++      }
++    }
++    if (!hasWhitespace) {
++      return <String>[className];
++    }
++    return className.split(_kCssWhitespacePattern).where((c) => c.isNotEmpty);
++  }
++
++  /// Returns candidate rules in original stylesheet declaration order.
++  List<CssIndexedRule> candidatesFor({
++    required String tagName,
++    required String? id,
++    required Iterable<String> classes,
++  }) {
++    List<CssIndexedRule>? single;
++    List<CssIndexedRule>? merged;
++
++    void collect(List<CssIndexedRule>? bucket) {
++      if (bucket == null || bucket.isEmpty) return;
++      if (merged != null) {
++        merged!.addAll(bucket);
++      } else if (single == null) {
++        single = bucket;
++      } else {
++        merged = <CssIndexedRule>[...single!, ...bucket];
++        single = null;
++      }
++    }
++
++    if (id != null && id.isNotEmpty && byId.isNotEmpty) {
++      collect(byId[id]);
++    }
++    if (byClass.isNotEmpty) {
++      for (final cls in classes) {
++        if (cls.isNotEmpty) {
++          collect(byClass[cls]);
++        }
++      }
++    }
++    if (byTag.isNotEmpty) {
++      collect(byTag[tagName.toLowerCase()]);
++    }
++    if (universal.isNotEmpty) {
++      collect(universal);
++    }
++
++    if (merged != null) {
++      merged!.sort((a, b) => a.order.compareTo(b.order));
++      var write = 0;
++      var lastOrder = -1;
++      for (var i = 0; i < merged!.length; i++) {
++        final item = merged![i];
++        if (item.order != lastOrder) {
++          merged![write++] = item;
++          lastOrder = item.order;
++        }
++      }
++      if (write < merged!.length) {
++        merged!.length = write;
++      }
++      return merged!;
++    }
++    return single ?? const <CssIndexedRule>[];
++  }
++}
 diff --git a/lib/src/animation/css_cascade_resolution.dart b/lib/src/animation/css_cascade_resolution.dart
-index 7add983..819316a 100644
+index 7add9832..819316ac 100644
 --- a/lib/src/animation/css_cascade_resolution.dart
 +++ b/lib/src/animation/css_cascade_resolution.dart
 @@ -44,6 +44,51 @@ mixin _ResolutionMixin on _SelectorMatchingMixin {
@@ -1376,10 +1608,33 @@ index 7add983..819316a 100644
    ///
    /// Resolution order (highest to lowest priority):
 diff --git a/lib/src/animation/css_cascade_selector_matching.dart b/lib/src/animation/css_cascade_selector_matching.dart
-index aeafa92..8a957e4 100644
+index aeafa920..8f711a4f 100644
 --- a/lib/src/animation/css_cascade_selector_matching.dart
 +++ b/lib/src/animation/css_cascade_selector_matching.dart
-@@ -24,9 +24,11 @@ mixin _SelectorMatchingMixin {
+@@ -15,6 +15,22 @@ mixin _SelectorMatchingMixin {
+   /// Pseudo-class state (must be provided by implementing class).
+   SvgPseudoClassState? get pseudoClassState;
+ 
++  CssRuleIndex? _ruleIndex;
++  List<CssSelectorRule>? _indexedRulesSource;
++  int _indexedRulesLength = -1;
++
++  CssRuleIndex _ensureRuleIndex() {
++    final rules = cssRules;
++    if (_ruleIndex != null &&
++        identical(_indexedRulesSource, rules) &&
++        _indexedRulesLength == rules.length) {
++      return _ruleIndex!;
++    }
++    _indexedRulesSource = rules;
++    _indexedRulesLength = rules.length;
++    return _ruleIndex = CssRuleIndex(rules);
++  }
++
+   /// Gets all matching CSS rules for a node.
+   /// For shadow DOM contexts (use/symbol), combinator selectors
+   /// should not pierce the shadow boundary.
+@@ -24,21 +40,37 @@ mixin _SelectorMatchingMixin {
      final className = node.getAttributeValue('class')?.toString();
      final tagName = node.tagName;
  
@@ -1391,10 +1646,242 @@ index aeafa92..8a957e4 100644
 +    final cacheKey =
 +        '${identityHashCode(node)}|$tagName|${id ?? ''}|${className ?? ''}|$pseudoKey';
  
-     if (_ruleCache.containsKey(cacheKey)) {
-       return _ruleCache[cacheKey]!;
+-    if (_ruleCache.containsKey(cacheKey)) {
+-      return _ruleCache[cacheKey]!;
++    final cached = _ruleCache[cacheKey];
++    if (cached != null) {
++      return cached;
+     }
+ 
++    if (cssRules.isEmpty) {
++      const empty = <_MatchedRule>[];
++      _ruleCache[cacheKey] = empty;
++      return empty;
++    }
++
++    final classTokens = CssRuleIndex.splitClasses(className);
++    final Set<String> nodeClasses = classTokens.isEmpty
++        ? const <String>{}
++        : classTokens.toSet();
++
++    final candidates = _ensureRuleIndex().candidatesFor(
++      tagName: tagName,
++      id: id,
++      classes: nodeClasses,
++    );
+     final matched = <_MatchedRule>[];
+-    final nodeClasses = (className ?? '')
+-        .split(RegExp(r'\s+'))
+-        .where((c) => c.isNotEmpty)
+-        .toSet();
+ 
+-    for (final rule in cssRules) {
++    for (final entry in candidates) {
++      final rule = entry.rule;
+       if (_selectorMatchesWithPseudo(rule, node, tagName, id, nodeClasses)) {
+         matched.add(
+           _MatchedRule(
+@@ -237,10 +269,8 @@ mixin _SelectorMatchingMixin {
+     final tagName = node.tagName;
+     final id = node.getAttributeValue('id')?.toString();
+     final className = node.getAttributeValue('class')?.toString();
+-    final classes = (className ?? '')
+-        .split(RegExp(r'\s+'))
+-        .where((c) => c.isNotEmpty)
+-        .toSet();
++    final classTokens = CssRuleIndex.splitClasses(className);
++    final classes = classTokens.isEmpty ? const <String>{} : classTokens.toSet();
+     return _matchSimpleSelector(selector, node, tagName, id, classes);
+   }
+ 
+diff --git a/lib/src/animation/smil/smil_parser.dart b/lib/src/animation/smil/smil_parser.dart
+index c1bf8c94..dc9de48a 100644
+--- a/lib/src/animation/smil/smil_parser.dart
++++ b/lib/src/animation/smil/smil_parser.dart
+@@ -24,16 +24,33 @@ class SmilParser {
+     // Parse SMIL animations (<animate>, <animateTransform>, etc.)
+     _extractAnimations(document.root, document, animations);
+ 
++    Map<String, CssKeyframes>? keyframesByName;
++    if (document.cssKeyframes != null && document.cssKeyframes!.isNotEmpty) {
++      keyframesByName = <String, CssKeyframes>{};
++      for (final kf in document.cssKeyframes!) {
++        keyframesByName.putIfAbsent(kf.name, () => kf);
++      }
++    }
++
+     // Parse CSS animations from style attributes and @keyframes
+-    _extractCssAnimations(document.root, document, animations);
++    _extractCssAnimations(
++      document.root,
++      document,
++      animations,
++      keyframesByName: keyframesByName,
++    );
+ 
+     // Parse CSS animations from <style> selectors (#id, .class, tagName)
+-    if (document.cssSelectorRules != null) {
++    if (document.cssSelectorRules != null &&
++        document.cssSelectorRules!.isNotEmpty) {
++      final ruleIndex = CssRuleIndex(document.cssSelectorRules!);
+       _extractCssSelectorAnimations(
+         document.root,
+         document,
+         document.cssSelectorRules!,
+         animations,
++        ruleIndex: ruleIndex,
++        keyframesByName: keyframesByName,
+       );
+     }
+ 
+diff --git a/lib/src/animation/smil/smil_parser_css_extraction.dart b/lib/src/animation/smil/smil_parser_css_extraction.dart
+index c1f24008..8d6dd1a6 100644
+--- a/lib/src/animation/smil/smil_parser_css_extraction.dart
++++ b/lib/src/animation/smil/smil_parser_css_extraction.dart
+@@ -4,24 +4,26 @@ part of 'smil_parser.dart';
+ void _extractCssAnimations(
+   SvgNode node,
+   SvgDocument document,
+-  List<SmilAnimation> animations,
+-) {
++  List<SmilAnimation> animations, {
++  Map<String, CssKeyframes>? keyframesByName,
++}) {
+   // Parse style attribute if present
+   final styleAttr = node.getAttributeValue('style') as String?;
+   if (styleAttr != null && styleAttr.isNotEmpty) {
+     // Parse and store custom properties from this node's style
+-    node.parseAndSetCustomProperties(styleAttr);
+-
+-    // Parse multiple animations (comma-separated)
+-    final cssAnimations = CssParser.parseMultipleAnimationsFromStyle(styleAttr);
+-    for (final cssAnimation in cssAnimations) {
+-      if (document.cssKeyframes != null) {
+-        // Find corresponding @keyframes
+-        final keyframesList = document.cssKeyframes!
+-            .where((kf) => kf.name == cssAnimation.name)
+-            .toList();
+-        if (keyframesList.isEmpty) continue;
+-        final keyframes = keyframesList.first;
++    if (styleAttr.contains('--')) {
++      node.parseAndSetCustomProperties(styleAttr);
++    }
++
++    if (keyframesByName != null &&
++        styleAttr.toLowerCase().contains('animation')) {
++      // Parse multiple animations (comma-separated)
++      final cssAnimations = CssParser.parseMultipleAnimationsFromStyle(
++        styleAttr,
++      );
++      for (final cssAnimation in cssAnimations) {
++        final keyframes = keyframesByName[cssAnimation.name];
++        if (keyframes == null) continue;
+ 
+         // Convert CSS animation to SMIL
+         final smilAnims = CssToSmilConverter.convert(
+@@ -40,7 +42,12 @@ void _extractCssAnimations(
+ 
+   // Recursively process children
+   for (final child in node.children) {
+-    _extractCssAnimations(child, document, animations);
++    _extractCssAnimations(
++      child,
++      document,
++      animations,
++      keyframesByName: keyframesByName,
++    );
+   }
+ }
+ 
+@@ -49,10 +56,22 @@ void _extractCssSelectorAnimations(
+   SvgNode node,
+   SvgDocument document,
+   List<CssSelectorRule> rules,
+-  List<SmilAnimation> animations,
+-) {
+-  // Check each rule for match with current node
+-  for (final rule in rules) {
++  List<SmilAnimation> animations, {
++  CssRuleIndex? ruleIndex,
++  Map<String, CssKeyframes>? keyframesByName,
++}) {
++  final index = ruleIndex ?? CssRuleIndex(rules);
++  final classes = CssRuleIndex.splitClasses(node.className);
++
++  final candidates = index.candidatesFor(
++    tagName: node.tagName,
++    id: node.id,
++    classes: classes,
++  );
++
++  // Check each candidate rule for match with current node
++  for (final indexed in candidates) {
++    final rule = indexed.rule;
+     final matches = _matchesCssRule(node, rule);
+ 
+     if (matches) {
+@@ -76,7 +95,7 @@ void _extractCssSelectorAnimations(
+         }
+       }
+ 
+-      if (rule.hasAnimation && document.cssKeyframes != null) {
++      if (rule.hasAnimation && keyframesByName != null) {
+         // Create fake style string for parsing animation properties
+         final styleStr = rule.declarations.entries
+             .map((e) => '${e.key}: ${e.value}')
+@@ -87,13 +106,8 @@ void _extractCssSelectorAnimations(
+           styleStr,
+         );
+         for (final cssAnimation in cssAnimations) {
+-          final keyframesList = document.cssKeyframes!
+-              .where((kf) => kf.name == cssAnimation.name)
+-              .toList();
+-
+-          if (keyframesList.isNotEmpty) {
+-            final keyframes = keyframesList.first;
+-
++          final keyframes = keyframesByName[cssAnimation.name];
++          if (keyframes != null) {
+             // Convert CSS animation to SMIL
+             final smilAnims = CssToSmilConverter.convert(
+               keyframes,
+@@ -113,7 +127,14 @@ void _extractCssSelectorAnimations(
+ 
+   // Recursively process children
+   for (final child in node.children) {
+-    _extractCssSelectorAnimations(child, document, rules, animations);
++    _extractCssSelectorAnimations(
++      child,
++      document,
++      rules,
++      animations,
++      ruleIndex: index,
++      keyframesByName: keyframesByName,
++    );
+   }
+ }
+ 
+@@ -132,8 +153,7 @@ bool _simpleMatch(SvgNode node, CssSelectorRule rule) {
+   if (rule.isIdSelector) {
+     return node.id == rule.targetId;
+   } else if (rule.isClassSelector) {
+-    return node.className != null &&
+-        node.className!.split(RegExp(r'\s+')).contains(rule.targetClass);
++    return CssRuleIndex.splitClasses(node.className).contains(rule.targetClass);
+   } else {
+     // Simple element selector
+     return node.tagName == rule.selector;
+@@ -232,7 +252,7 @@ bool _matchesSimpleSelector(SvgNode node, CssSimpleSelector selector) {
+ 
+   // Check classes
+   if (selector.classes.isNotEmpty) {
+-    final nodeClasses = node.className?.split(RegExp(r'\s+')) ?? [];
++    final nodeClasses = CssRuleIndex.splitClasses(node.className).toSet();
+     for (final cls in selector.classes) {
+       if (!nodeClasses.contains(cls)) return false;
+     }
 diff --git a/lib/src/animation/svg_dom.dart b/lib/src/animation/svg_dom.dart
-index 07ebefe..0b9c7d9 100644
+index 07ebefe6..0b9c7d93 100644
 --- a/lib/src/animation/svg_dom.dart
 +++ b/lib/src/animation/svg_dom.dart
 @@ -186,10 +186,25 @@ class SvgNode {
@@ -1471,10 +1958,10 @@ index 07ebefe..0b9c7d9 100644
  
 diff --git a/lib/src/animation/svg_render_extension.dart b/lib/src/animation/svg_render_extension.dart
 new file mode 100644
-index 0000000..fdaa9a8
+index 00000000..f46713eb
 --- /dev/null
 +++ b/lib/src/animation/svg_render_extension.dart
-@@ -0,0 +1,147 @@
+@@ -0,0 +1,152 @@
 +import 'dart:ui' as ui;
 +
 +import 'css_cascade.dart';
@@ -1575,6 +2062,11 @@ index 0000000..fdaa9a8
 +    required ui.Path? Function() buildPath,
 +  }) => null;
 +
++  /// Returns cached [ui.PathMetric] snapshots for a static [path] so animated
++  /// `stroke-dashoffset` strokes avoid recomputing curve arc lengths every frame.
++  List<ui.PathMetric>? getPathMetrics(SvgDocument document, ui.Path path) =>
++      null;
++
 +  /// Resolves a property from [node]'s inline `style` attribute with caching.
 +  ({bool handled, String? value}) resolveInlineStyle(
 +    SvgDocument document,
@@ -1622,16 +2114,12 @@ index 0000000..fdaa9a8
 +    resolveRegisteredSvgFilter,
 +  }) => null;
 +}
-diff --git a/pubspec.yaml b/pubspec.yaml
-index bd2f4d7..4ddea46 100644
---- a/pubspec.yaml
-+++ b/pubspec.yaml
-@@ -30,8 +30,6 @@ dev_dependencies:
-   flutter_test:
-     sdk: flutter
-   flutter_lints: ^5.0.0
--  flutter_svg_example:
--    path: example
-   # Test config only: lets us swap the Brotli dylib path on macOS
-   # ARM64 where es_compression ships an x86_64-only binary.
-   es_compression: ^2.0.0
+diff --git a/lib/src/animation.dart b/lib/src/animation.dart
+index cb10a7b2..f00dce6d 100644
+--- a/lib/src/animation.dart
++++ b/lib/src/animation.dart
+@@ -29,3 +29,4 @@ export 'animation/smil/timing_parser.dart';
+ export 'animation/svg_dom.dart';
+ export 'animation/svg_font_registry.dart' show SvgFontLoader;
+ export 'animation/svg_parser.dart';
++export 'animation/svg_render_extension.dart';

@@ -137,6 +137,7 @@ class FluxdoSvgPrepState {
     required this.staticGeometryNodes,
     required this.staticSubtreeCacheableNodes,
     required this.staticChildrenCacheableNodes,
+    required this.staticUseTemplateNodes,
     required this.prunableHiddenNodes,
     required this.filterBackedStaticNodes,
     required this.siblingRunsByContainer,
@@ -157,6 +158,7 @@ class FluxdoSvgPrepState {
   final Set<SvgNode> staticGeometryNodes;
   final Set<SvgNode> staticSubtreeCacheableNodes;
   final Set<SvgNode> staticChildrenCacheableNodes;
+  final Set<SvgNode> staticUseTemplateNodes;
   final Set<SvgNode> prunableHiddenNodes;
   final Set<SvgNode> filterBackedStaticNodes;
   final Map<SvgNode, List<({int start, int end})>> siblingRunsByContainer;
@@ -165,10 +167,14 @@ class FluxdoSvgPrepState {
 /// UI isolate 内按 `SvgDocument` 持有的运行时渲染缓存（含原生 `ui.Path` / `ui.Picture` / `ui.Image`）。
 class _FluxdoSvgRuntimeCache {
   static const int _maxParsedPaths = 1024;
+  static const int _maxPathMetrics = 512;
   static const int _maxCssFilterPasses = 64;
   static const int _maxRasterLayers = 3;
 
   final Map<String, ({ui.Path path, ui.Rect bounds})> parsedPaths = {};
+  final Set<ui.Path> staticPaths = Set<ui.Path>.identity();
+  final Map<ui.Path, List<ui.PathMetric>> pathMetrics =
+      Map<ui.Path, List<ui.PathMetric>>.identity();
   final Map<SvgNode, _NodePathCache> nodePaths = {};
   final Map<SvgNode, _NodePolygonCache> nodePolygons = {};
   final Map<SvgNode, _NodeStyleCache> nodeInlineStyles = {};
@@ -225,7 +231,19 @@ class _FluxdoSvgRuntimeCache {
           .take(parsedPaths.length - _maxParsedPaths ~/ 2)
           .toList();
       for (final k in toRemove) {
-        parsedPaths.remove(k);
+        final removed = parsedPaths.remove(k);
+        if (removed != null) {
+          staticPaths.remove(removed.path);
+          pathMetrics.remove(removed.path);
+        }
+      }
+    }
+    if (pathMetrics.length > _maxPathMetrics) {
+      final toRemove = pathMetrics.keys
+          .take(pathMetrics.length - _maxPathMetrics ~/ 2)
+          .toList();
+      for (final k in toRemove) {
+        pathMetrics.remove(k);
       }
     }
     if (cssFilterPasses.length > _maxCssFilterPasses) {
@@ -259,6 +277,8 @@ class _FluxdoSvgRuntimeCache {
     siblingRunPictures.clear();
     clearRasterLayers();
     parsedPaths.clear();
+    staticPaths.clear();
+    pathMetrics.clear();
     nodePaths.clear();
     nodePolygons.clear();
     nodeInlineStyles.clear();
@@ -1049,6 +1069,280 @@ class FluxdoSvgRenderExtension extends SvgRenderExtension {
 
     collectWrappers(document.root, isRoot: true);
 
+    // 收集被多个 `<use>` 复用的自包含静态模板节点，在 `inUseContext == true` 下
+    // 复用单张矢量 `ui.Picture`，避免 80+ 粒子反复遍历同一 `<defs>` 子树。
+    final staticUseTemplateNodes = <SvgNode>{};
+    bool hasContextDependentCssRules() {
+      if (rules == null || rules.isEmpty) return false;
+      for (final rule in rules) {
+        for (final rawPart in rule.selector.split(',')) {
+          final sel = rawPart.trim();
+          if (sel.isEmpty) continue;
+          if (sel.contains(' ') ||
+              sel.contains('\t') ||
+              sel.contains('\n') ||
+              sel.contains('>') ||
+              sel.contains('+') ||
+              sel.contains('~') ||
+              sel.contains('[') ||
+              sel.contains(':')) {
+            return true;
+          }
+        }
+      }
+      return false;
+    }
+
+    if (!hasAnimatedDefinitions && !hasContextDependentCssRules()) {
+      final useNodesByTargetId = <String, List<SvgNode>>{};
+      void collectUseNodes(SvgNode n) {
+        if (n.tagName.toLowerCase() == 'use') {
+          final rawHref =
+              (n.getAttributeValue('href') ??
+                      n.getAttributeValue('xlink:href'))
+                  ?.toString()
+                  .trim();
+          if (rawHref != null && rawHref.startsWith('#') && rawHref.length > 1) {
+            final targetId = rawHref.substring(1);
+            (useNodesByTargetId[targetId] ??= <SvgNode>[]).add(n);
+          }
+        }
+        for (final child in n.children) {
+          collectUseNodes(child);
+        }
+      }
+
+      collectUseNodes(document.root);
+
+      final relativeUnitPattern = RegExp(
+        r'(?:\d|\.)\s*(?:%|em|rem|ex|ch|vw|vh|vmin|vmax)\b',
+        caseSensitive: false,
+      );
+
+      bool valueHasContextDependency(String raw) {
+        final lower = raw.toLowerCase();
+        if (lower.contains('var(') ||
+            lower.contains('currentcolor') ||
+            lower.contains('%') ||
+            lower.trim() == 'inherit') {
+          return true;
+        }
+        return relativeUnitPattern.hasMatch(lower);
+      }
+
+      bool isTemplateSubtreeSafe(SvgNode rootCandidate) {
+        if (animatedNodes.contains(rootCandidate)) return false;
+        final tag = rootCandidate.tagName.toLowerCase();
+        if (tag == 'use' ||
+            tag == 'svg' ||
+            tag == 'symbol' ||
+            tag == 'foreignobject' ||
+            tag == 'image' ||
+            tag == 'mask' ||
+            tag == 'clippath' ||
+            tag == 'filter') {
+          return false;
+        }
+        if (_nodeHasStaticVisualFilter(
+              rootCandidate,
+              document,
+              inlineMap[rootCandidate],
+              cssRuleProps[rootCandidate],
+            ) ||
+            _nodeHasDynamicFilter(
+              rootCandidate,
+              document,
+              inlineMap[rootCandidate],
+              cssRuleProps[rootCandidate],
+            )) {
+          return false;
+        }
+        for (final entry in rootCandidate.attributes.entries) {
+          final k = entry.key.toLowerCase();
+          if (k == 'mask' || k == 'clip-path' || k == 'filter') return false;
+          final rawV = rootCandidate.getRawAttributeValue(entry.key);
+          if (rawV != null && valueHasContextDependency(rawV)) return false;
+          final v = rootCandidate.getAttributeValue(entry.key)?.toString();
+          if (v != null && valueHasContextDependency(v)) return false;
+        }
+        final inline = inlineMap[rootCandidate];
+        if (inline != null) {
+          for (final entry in inline.entries) {
+            if (entry.key == 'mask' ||
+                entry.key == 'clip-path' ||
+                entry.key == 'filter') {
+              return false;
+            }
+            if (valueHasContextDependency(entry.value)) return false;
+          }
+        }
+        final css = cssRuleProps[rootCandidate];
+        if (css != null) {
+          for (final entry in css.entries) {
+            if (entry.key == 'mask' ||
+                entry.key == 'clip-path' ||
+                entry.key == 'filter') {
+              return false;
+            }
+            if (valueHasContextDependency(entry.value)) return false;
+          }
+        }
+        for (final child in rootCandidate.children) {
+          if (!isTemplateSubtreeSafe(child)) return false;
+        }
+        return true;
+      }
+
+      Set<String> collectDeclaredInheritable(SvgNode n) {
+        final result = <String>{};
+        void maybeAdd(String rawKey) {
+          final k = rawKey.trim().toLowerCase();
+          if (k.startsWith('--') || cssInheritableProperties.contains(k)) {
+            result.add(k);
+          }
+        }
+
+        for (final k in n.attributes.keys) {
+          maybeAdd(k);
+        }
+        final inline = inlineMap[n];
+        if (inline != null) {
+          for (final k in inline.keys) {
+            maybeAdd(k);
+          }
+        }
+        final css = cssRuleProps[n];
+        if (css != null) {
+          for (final k in css.keys) {
+            maybeAdd(k);
+          }
+        }
+        final animAttrs = animatedAttrsByNode[n];
+        if (animAttrs != null) {
+          for (final k in animAttrs) {
+            maybeAdd(k);
+          }
+        }
+        return result;
+      }
+
+      bool nodeExplicitlyDeclares(SvgNode n, String prop) {
+        if (inlineMap[n]?.containsKey(prop) == true) return true;
+        if (cssRuleProps[n]?.containsKey(prop) == true) return true;
+        for (final k in n.attributes.keys) {
+          if (k.toLowerCase() == prop) return true;
+        }
+        return false;
+      }
+
+      // 沿 DOM 祖先（含 candidate 自身的定义祖先容器，用于覆盖普通 <g> 间接绘制路径）与
+      // 嵌套 <use> 引用图传播全部潜在继承属性（带环检测），杜绝任何路径串色。
+      Set<String> collectInheritedOverridesForTarget(
+        SvgNode candidate,
+        List<SvgNode> reachingUses,
+      ) {
+        final inheritedOverrides = <String>{};
+        final visitedNodes = Set<SvgNode>.identity();
+        final queue = <SvgNode>[
+          ...reachingUses,
+          if (candidate.parent != null) candidate.parent!,
+        ];
+        while (queue.isNotEmpty) {
+          SvgNode? cur = queue.removeLast();
+          while (cur != null) {
+            if (!visitedNodes.add(cur)) break;
+            inheritedOverrides.addAll(collectDeclaredInheritable(cur));
+            final curId = cur.id;
+            if (curId != null && curId.isNotEmpty) {
+              final outerUses = useNodesByTargetId[curId];
+              if (outerUses != null) {
+                for (final outer in outerUses) {
+                  if (!visitedNodes.contains(outer)) {
+                    queue.add(outer);
+                  }
+                }
+              }
+            }
+            cur = cur.parent;
+          }
+        }
+        return inheritedOverrides;
+      }
+
+      // 只记录直接目标节点对应的 <use> 列表（零子树复制，避免 O(N×M) 内存），
+      // 校验每个候选模板时沿其 parent 祖先链 O(depth) 按需汇总所有到达它的 <use> 路径
+      // （包含直接引用、经 <symbol> 引用，以及经任意普通 <g> 祖先容器到达该节点的全部上下文）。
+      final directTemplateCandidates = Set<SvgNode>.identity();
+      final directUsesByNode = Map<SvgNode, List<SvgNode>>.identity();
+      final unsafeSymbolRoots = Set<SvgNode>.identity();
+
+      for (final entry in useNodesByTargetId.entries) {
+        final useNodes = entry.value;
+        final referenced = document.root.findById(entry.key);
+        if (referenced == null) continue;
+
+        final refTag = referenced.tagName.toLowerCase();
+        if (refTag == 'symbol') {
+          final vb =
+              (referenced.getRawAttributeValue('viewBox') ??
+                      referenced.getAttributeValue('viewBox')?.toString())
+                  ?.trim();
+          if (vb == null || vb.isEmpty) {
+            unsafeSymbolRoots.add(referenced);
+            continue;
+          }
+          directUsesByNode[referenced] = useNodes;
+          for (final child in referenced.children) {
+            directTemplateCandidates.add(child);
+          }
+        } else {
+          directTemplateCandidates.add(referenced);
+          directUsesByNode[referenced] = useNodes;
+        }
+      }
+
+      for (final candidate in directTemplateCandidates) {
+        var unsafe = false;
+        var reachingCount = 0;
+        List<SvgNode>? singleUseList;
+        List<SvgNode>? combinedUses;
+        SvgNode? ancestor = candidate;
+        while (ancestor != null) {
+          if (unsafeSymbolRoots.contains(ancestor)) {
+            unsafe = true;
+            break;
+          }
+          final uses = directUsesByNode[ancestor];
+          if (uses != null && uses.isNotEmpty) {
+            reachingCount += uses.length;
+            if (singleUseList == null) {
+              singleUseList = uses;
+            } else {
+              combinedUses ??= <SvgNode>[...singleUseList];
+              combinedUses.addAll(uses);
+            }
+          }
+          ancestor = ancestor.parent;
+        }
+        final allUses = combinedUses ?? singleUseList;
+        if (unsafe || allUses == null || reachingCount < 2) {
+          continue;
+        }
+        if (!isTemplateSubtreeSafe(candidate)) continue;
+        final inheritedOverrides = collectInheritedOverridesForTarget(
+          candidate,
+          allUses,
+        );
+        final allOverridesIsolated = inheritedOverrides.every(
+          (prop) =>
+              !prop.startsWith('--') && nodeExplicitlyDeclares(candidate, prop),
+        );
+        if (allOverridesIsolated) {
+          staticUseTemplateNodes.add(candidate);
+        }
+      }
+    }
+
     final state = FluxdoSvgPrepState(
       hasAttributeSelectorCssRules: hasAttrSelectors,
       hasAnimatedDefinitions: hasAnimatedDefinitions,
@@ -1065,6 +1359,7 @@ class FluxdoSvgRenderExtension extends SvgRenderExtension {
       staticGeometryNodes: staticGeometryNodes,
       staticSubtreeCacheableNodes: staticSubtreeNodes,
       staticChildrenCacheableNodes: staticChildrenNodes,
+      staticUseTemplateNodes: staticUseTemplateNodes,
       prunableHiddenNodes: prunableHiddenNodes,
       filterBackedStaticNodes: filterBackedStaticNodes,
       siblingRunsByContainer: siblingRunsByContainer,
@@ -1267,16 +1562,24 @@ class FluxdoSvgRenderExtension extends SvgRenderExtension {
     required bool hasDebugHighlight,
     required void Function(ui.Canvas targetCanvas) defaultPaint,
   }) {
-    if (!enableStaticSubtreeCache || inUseContext || hasDebugHighlight) {
+    if (!enableStaticSubtreeCache || hasDebugHighlight) {
       return false;
     }
     final prep = prepOf(document);
-    if (prep == null || !prep.staticSubtreeCacheableNodes.contains(node)) {
+    if (prep == null) {
+      return false;
+    }
+    if (inUseContext) {
+      if (!prep.staticUseTemplateNodes.contains(node)) {
+        return false;
+      }
+    } else if (!prep.staticSubtreeCacheableNodes.contains(node)) {
       return false;
     }
 
     final runtime = _runtimeOf(document);
-    final wantsRaster = prep.filterBackedStaticNodes.contains(node);
+    final wantsRaster =
+        !inUseContext && prep.filterBackedStaticNodes.contains(node);
     if (wantsRaster &&
         _tryDrawCachedRasterLayer(document, canvas, node, runtime)) {
       return true;
@@ -1474,6 +1777,9 @@ class FluxdoSvgRenderExtension extends SvgRenderExtension {
     }
 
     runtime.nodePaths[node] = _NodePathCache(pathData, evenOdd, entry);
+    if (prepOf(document)?.staticGeometryNodes.contains(node) == true) {
+      runtime.staticPaths.add(entry.path);
+    }
     return entry;
   }
 
@@ -1501,13 +1807,32 @@ class FluxdoSvgRenderExtension extends SvgRenderExtension {
         ? ui.PathFillType.evenOdd
         : ui.PathFillType.nonZero;
     final entry = (path: built, bounds: built.getBounds());
+    if (existing != null && !identical(existing.entry.path, entry.path)) {
+      runtime.staticPaths.remove(existing.entry.path);
+      runtime.pathMetrics.remove(existing.entry.path);
+    }
     runtime.nodePolygons[node] = _NodePolygonCache(
       pointsRaw,
       closePath,
       evenOdd,
       entry,
     );
+    if (prepOf(document)?.staticGeometryNodes.contains(node) == true) {
+      runtime.staticPaths.add(entry.path);
+    }
     return entry;
+  }
+
+  @override
+  List<ui.PathMetric>? getPathMetrics(SvgDocument document, ui.Path path) {
+    final runtime = _runtimeOf(document);
+    if (!runtime.staticPaths.contains(path)) {
+      return null;
+    }
+    return runtime.pathMetrics.putIfAbsent(
+      path,
+      () => path.computeMetrics().toList(growable: false),
+    );
   }
 
   @override

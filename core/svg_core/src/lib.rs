@@ -8,10 +8,14 @@
 //!   由宿主自动回退到矢量管线。
 
 use std::path::Path;
-use std::sync::OnceLock;
+use std::sync::atomic::{AtomicUsize, Ordering};
+use std::sync::{Arc, OnceLock};
 
 use resvg::tiny_skia;
-use resvg::usvg::{self, FontdbResolver, ImageHrefResolver, Resolvers, fontdb};
+use resvg::usvg::{
+    self, FontData, FontFamily, FontKey, FontResolver, FontdbResolver, ImageHrefResolver,
+    Resolvers, fontdb,
+};
 
 /// 单次 SVG 输入最大字节数（16 MB）。
 const MAX_SVG_INPUT_BYTES: usize = 16 * 1024 * 1024;
@@ -19,10 +23,638 @@ const MAX_SVG_INPUT_BYTES: usize = 16 * 1024 * 1024;
 const MAX_DIMENSION: u32 = 4096;
 /// 输出最大像素总数（64 MB RGBA）。
 const MAX_TOTAL_PIXELS: u64 = 16 * 1024 * 1024;
+/// `FontKey` 最高位标记：0 表示来自一级快速核心库，1 表示来自二级全量系统字体库。
+const FULL_FONT_KEY_BIT: u64 = 1u64 << 63;
 
-/// 进程级懒初始化系统字体解析器（首次渲染含 `<text>` 的 SVG 时才触发一次扫描，
-/// memmap-fonts 避免将大字体整体拷入堆内存）。
-static FONT_RESOLVER: OnceLock<FontdbResolver> = OnceLock::new();
+struct FontTier {
+    db: Arc<fontdb::Database>,
+    /// 与 `FontdbResolver` 内部一致的 face ID 表，用于通过 `FontKey` 反查实际回退 face 属性。
+    ids: Vec<fontdb::ID>,
+    resolver: FontdbResolver,
+    /// 若本机路径未命中核心字体而退化为全库扫描，则一级库本身已等价全库，无需重复扫描二级库。
+    loaded_full_fallback: bool,
+}
+
+impl FontTier {
+    fn from_db(db: fontdb::Database, loaded_full_fallback: bool) -> Self {
+        let ids: Vec<fontdb::ID> = db.faces().map(|face| face.id).collect();
+        let db = Arc::new(db);
+        let db_for_resolver = Arc::clone(&db);
+        let resolver = FontdbResolver::new(move || db_for_resolver);
+        Self {
+            db,
+            ids,
+            resolver,
+            loaded_full_fallback,
+        }
+    }
+
+    fn face_for_key(&self, key: FontKey) -> Option<&fontdb::FaceInfo> {
+        self.ids
+            .get(key.0 as usize)
+            .and_then(|&id| self.db.face(id))
+    }
+}
+
+/// 两级完全惰性系统字体解析器（实现 `usvg::FontResolver`）：
+/// - 无 `<text>` 元素的 SVG 零次回调、零字体文件 I/O；
+/// - 常规图文在 `select_font` 仅加载各平台少量主力 CJK/拉丁/等宽/衬线字体，避免冷启动全盘扫描；
+/// - 遇到自定义/OEM 字体、未覆盖字重/斜体或 `select_fallback` 缺字（Emoji/生僻字/小语种等）
+///   时在回调内按需惰性升级到全量系统字体库，并通过 `FontKey` 高位路由 `load`。
+struct TwoTierFontResolver {
+    fast: OnceLock<FontTier>,
+    full: OnceLock<FontTier>,
+    fast_loads: AtomicUsize,
+    full_loads: AtomicUsize,
+}
+
+impl TwoTierFontResolver {
+    const fn new() -> Self {
+        Self {
+            fast: OnceLock::new(),
+            full: OnceLock::new(),
+            fast_loads: AtomicUsize::new(0),
+            full_loads: AtomicUsize::new(0),
+        }
+    }
+
+    fn fast(&self) -> &FontTier {
+        self.fast.get_or_init(|| {
+            self.fast_loads.fetch_add(1, Ordering::Relaxed);
+            let mut db = fontdb::Database::new();
+            preload_priority_cjk_fonts(&mut db);
+            preload_core_latin_fonts(&mut db);
+            let loaded_full_fallback = if db.is_empty() {
+                db.load_system_fonts();
+                load_platform_fallback_fonts(&mut db);
+                true
+            } else {
+                false
+            };
+            configure_generic_families(&mut db);
+            FontTier::from_db(db, loaded_full_fallback)
+        })
+    }
+
+    fn full(&self) -> &FontTier {
+        self.full.get_or_init(|| {
+            self.full_loads.fetch_add(1, Ordering::Relaxed);
+            let mut db = fontdb::Database::new();
+            // 先置入平台首选无衬线 CJK 系统字体，使 fontdb 在西文字体缺汉字回退时
+            // 首个遍历即 O(1) 命中高质量系统 CJK 字体，避免全库扫描上百个字体或落入冷门字体。
+            preload_priority_cjk_fonts(&mut db);
+            db.load_system_fonts();
+            load_platform_fallback_fonts(&mut db);
+            configure_generic_families(&mut db);
+            FontTier::from_db(db, true)
+        })
+    }
+
+    #[cfg(test)]
+    fn from_dbs_for_test(fast_db: fontdb::Database, full_db: fontdb::Database) -> Self {
+        let resolver = Self::new();
+        let _ = resolver.fast.set(FontTier::from_db(fast_db, false));
+        resolver.fast_loads.store(1, Ordering::Relaxed);
+        let _ = resolver.full.set(FontTier::from_db(full_db, true));
+        resolver
+    }
+
+    #[cfg(test)]
+    fn face_for_key_for_test(&self, key: FontKey) -> Option<&fontdb::FaceInfo> {
+        if (key.0 & FULL_FONT_KEY_BIT) != 0 {
+            self.full()
+                .face_for_key(FontKey(key.0 & !FULL_FONT_KEY_BIT))
+        } else {
+            self.fast().face_for_key(key)
+        }
+    }
+
+    #[cfg(test)]
+    fn fast_load_count(&self) -> usize {
+        self.fast_loads.load(Ordering::Relaxed)
+    }
+
+    #[cfg(test)]
+    fn full_load_count(&self) -> usize {
+        self.full_loads.load(Ordering::Relaxed)
+    }
+}
+
+static GLOBAL_FONT_RESOLVER: TwoTierFontResolver = TwoTierFontResolver::new();
+
+fn is_virtual_system_family_alias(name: &str) -> bool {
+    name.eq_ignore_ascii_case("system-ui")
+        || name.eq_ignore_ascii_case("-apple-system")
+        || name.eq_ignore_ascii_case("blinkmacsystemfont")
+        || name.eq_ignore_ascii_case("ui-sans-serif")
+        || name.eq_ignore_ascii_case("ui-serif")
+        || name.eq_ignore_ascii_case("ui-monospace")
+        || name.eq_ignore_ascii_case("ui-rounded")
+}
+
+fn face_matches_style_precisely(face: &fontdb::FaceInfo, font: &usvg::Font) -> bool {
+    let target_style: fontdb::Style = font.style().into();
+    let target_stretch: fontdb::Stretch = font.stretch().into();
+    // 严格要求字重精确匹配：不允许邻近字重（例如快库 700 顶替全库 600）跳过全量字体库。
+    face.style == target_style
+        && face.stretch == target_stretch
+        && face.weight.0 == font.weight()
+}
+
+fn fast_db_covers_font_precisely(db: &fontdb::Database, font: &usvg::Font) -> bool {
+    let weight = fontdb::Weight(font.weight());
+    let stretch: fontdb::Stretch = font.stretch().into();
+    let style: fontdb::Style = font.style().into();
+
+    for family in font.families() {
+        match family {
+            FontFamily::Named(name) => {
+                if is_virtual_system_family_alias(name) {
+                    continue;
+                }
+                if !has_family(db, name) {
+                    // 快速库中不存在该显式族名：可能是系统已安装的用户/OEM 字体，必须升级全库查询。
+                    return false;
+                }
+                let q = fontdb::Query {
+                    families: &[fontdb::Family::Name(name)],
+                    weight,
+                    stretch,
+                    style,
+                };
+                return db
+                    .query(&q)
+                    .and_then(|id| db.face(id))
+                    .is_some_and(|face| face_matches_style_precisely(face, font));
+            }
+            FontFamily::SansSerif => {
+                let q = fontdb::Query {
+                    families: &[fontdb::Family::SansSerif],
+                    weight,
+                    stretch,
+                    style,
+                };
+                return db
+                    .query(&q)
+                    .and_then(|id| db.face(id))
+                    .is_some_and(|face| face_matches_style_precisely(face, font));
+            }
+            FontFamily::Serif => {
+                let q = fontdb::Query {
+                    families: &[fontdb::Family::Serif],
+                    weight,
+                    stretch,
+                    style,
+                };
+                return db
+                    .query(&q)
+                    .and_then(|id| db.face(id))
+                    .is_some_and(|face| face_matches_style_precisely(face, font));
+            }
+            FontFamily::Monospace => {
+                let q = fontdb::Query {
+                    families: &[fontdb::Family::Monospace],
+                    weight,
+                    stretch,
+                    style,
+                };
+                return db
+                    .query(&q)
+                    .and_then(|id| db.face(id))
+                    .is_some_and(|face| face_matches_style_precisely(face, font));
+            }
+            FontFamily::Cursive | FontFamily::Fantasy => {
+                return false;
+            }
+        }
+    }
+
+    // 列表为空或全为虚拟别名（如仅指定 `system-ui`）时，检查默认兜底族字面是否精确覆盖。
+    let q = fontdb::Query {
+        families: &[fontdb::Family::Serif],
+        weight,
+        stretch,
+        style,
+    };
+    db.query(&q)
+        .and_then(|id| db.face(id))
+        .is_some_and(|face| face_matches_style_precisely(face, font))
+}
+
+fn face_shares_any_style_axis(face: &fontdb::FaceInfo, font: &usvg::Font) -> bool {
+    let target_style: fontdb::Style = font.style().into();
+    let target_stretch: fontdb::Stretch = font.stretch().into();
+    face.style == target_style
+        || face.stretch == target_stretch
+        || face.weight.0 == font.weight()
+}
+
+/// 构造最简合法内存 TrueType 字体（用于无宿主依赖的样式探针与单元测试夹具）。
+/// - `codepoint = None` 时 `cmap` 不映射任何字符（仅用作 `FontdbResolver` 同样式探针基底）；
+/// - `codepoint = Some(cp)` 时将 `cp` 映射到 glyph 1 的最简 3 点三角形轮廓。
+fn build_minimal_ttf(
+    family: &str,
+    weight: u16,
+    style: fontdb::Style,
+    stretch: fontdb::Stretch,
+    codepoint: Option<u32>,
+) -> Vec<u8> {
+    fn checksum(data: &[u8]) -> u32 {
+        let mut sum = 0u32;
+        let mut chunks = data.chunks_exact(4);
+        for c in chunks.by_ref() {
+            sum = sum.wrapping_add(u32::from_be_bytes([c[0], c[1], c[2], c[3]]));
+        }
+        let rem = chunks.remainder();
+        if !rem.is_empty() {
+            let mut buf = [0u8; 4];
+            buf[..rem.len()].copy_from_slice(rem);
+            sum = sum.wrapping_add(u32::from_be_bytes(buf));
+        }
+        sum
+    }
+
+    // OS/2 (96 bytes, version 4，完整支持 Regular / Italic / Oblique 与 usWidthClass)
+    let mut os2 = vec![0u8; 96];
+    os2[0..2].copy_from_slice(&4u16.to_be_bytes()); // version = 4
+    os2[2..4].copy_from_slice(&500i16.to_be_bytes());
+    os2[4..6].copy_from_slice(&weight.to_be_bytes());
+    os2[6..8].copy_from_slice(&stretch.to_number().to_be_bytes());
+    let mut fs_sel: u16 = match style {
+        fontdb::Style::Normal => 0x0040,
+        fontdb::Style::Italic => 0x0001,
+        fontdb::Style::Oblique => 0x0200,
+    };
+    if weight >= 700 {
+        fs_sel |= 0x0020;
+    }
+    os2[62..64].copy_from_slice(&fs_sel.to_be_bytes());
+    os2[64..66].copy_from_slice(&0x0020u16.to_be_bytes());
+    os2[66..68].copy_from_slice(&0xFFFFu16.to_be_bytes());
+    os2[68..70].copy_from_slice(&800i16.to_be_bytes());
+    os2[70..72].copy_from_slice(&(-200i16).to_be_bytes());
+    os2[74..76].copy_from_slice(&800u16.to_be_bytes());
+    os2[76..78].copy_from_slice(&200u16.to_be_bytes());
+    os2[86..88].copy_from_slice(&500i16.to_be_bytes()); // sxHeight
+    os2[88..90].copy_from_slice(&700i16.to_be_bytes()); // sCapHeight
+
+    // cmap (format 12, Windows Unicode full)
+    let mut cmap = Vec::with_capacity(40);
+    cmap.extend_from_slice(&0u16.to_be_bytes()); // version
+    cmap.extend_from_slice(&1u16.to_be_bytes()); // numTables
+    cmap.extend_from_slice(&3u16.to_be_bytes()); // platformID = Windows
+    cmap.extend_from_slice(&10u16.to_be_bytes()); // encodingID = Unicode full
+    cmap.extend_from_slice(&12u32.to_be_bytes()); // offset
+    cmap.extend_from_slice(&12u16.to_be_bytes()); // format = 12
+    cmap.extend_from_slice(&0u16.to_be_bytes()); // reserved
+    if let Some(cp) = codepoint {
+        cmap.extend_from_slice(&28u32.to_be_bytes()); // length = 16 + 12
+        cmap.extend_from_slice(&0u32.to_be_bytes()); // language
+        cmap.extend_from_slice(&1u32.to_be_bytes()); // numGroups
+        cmap.extend_from_slice(&cp.to_be_bytes());
+        cmap.extend_from_slice(&cp.to_be_bytes());
+        cmap.extend_from_slice(&1u32.to_be_bytes());
+    } else {
+        cmap.extend_from_slice(&16u32.to_be_bytes()); // length = 16
+        cmap.extend_from_slice(&0u32.to_be_bytes()); // language
+        cmap.extend_from_slice(&0u32.to_be_bytes()); // numGroups = 0
+    }
+
+    // glyf: glyph 0 为空，glyph 1 为最简 3 点三角形轮廓（32 bytes，4 字节对齐）
+    let mut glyf = Vec::with_capacity(32);
+    glyf.extend_from_slice(&1i16.to_be_bytes());
+    glyf.extend_from_slice(&0i16.to_be_bytes());
+    glyf.extend_from_slice(&0i16.to_be_bytes());
+    glyf.extend_from_slice(&500i16.to_be_bytes());
+    glyf.extend_from_slice(&500i16.to_be_bytes());
+    glyf.extend_from_slice(&2u16.to_be_bytes());
+    glyf.extend_from_slice(&0u16.to_be_bytes());
+    glyf.extend_from_slice(&[0x01, 0x01, 0x01]);
+    glyf.extend_from_slice(&0i16.to_be_bytes());
+    glyf.extend_from_slice(&500i16.to_be_bytes());
+    glyf.extend_from_slice(&(-250i16).to_be_bytes());
+    glyf.extend_from_slice(&0i16.to_be_bytes());
+    glyf.extend_from_slice(&0i16.to_be_bytes());
+    glyf.extend_from_slice(&500i16.to_be_bytes());
+    while glyf.len() % 4 != 0 {
+        glyf.push(0);
+    }
+
+    // head (54 bytes, indexToLocFormat = 0 -> short loca)
+    let mut head = vec![0u8; 54];
+    head[0..4].copy_from_slice(&0x00010000u32.to_be_bytes());
+    head[12..16].copy_from_slice(&0x5F0F3CF5u32.to_be_bytes());
+    head[18..20].copy_from_slice(&1000u16.to_be_bytes());
+    head[40..42].copy_from_slice(&500i16.to_be_bytes());
+    head[42..44].copy_from_slice(&800i16.to_be_bytes());
+
+    // hhea (36 bytes)
+    let mut hhea = vec![0u8; 36];
+    hhea[0..4].copy_from_slice(&0x00010000u32.to_be_bytes());
+    hhea[4..6].copy_from_slice(&800i16.to_be_bytes());
+    hhea[6..8].copy_from_slice(&(-200i16).to_be_bytes());
+    hhea[10..12].copy_from_slice(&500u16.to_be_bytes());
+    hhea[34..36].copy_from_slice(&2u16.to_be_bytes());
+
+    // hmtx (8 bytes)
+    let mut hmtx = Vec::with_capacity(8);
+    for _ in 0..2 {
+        hmtx.extend_from_slice(&500u16.to_be_bytes());
+        hmtx.extend_from_slice(&0i16.to_be_bytes());
+    }
+
+    // loca (6 bytes)
+    let mut loca = Vec::with_capacity(6);
+    loca.extend_from_slice(&0u16.to_be_bytes());
+    loca.extend_from_slice(&0u16.to_be_bytes());
+    loca.extend_from_slice(&((glyf.len() / 2) as u16).to_be_bytes());
+
+    // maxp (32 bytes)
+    let mut maxp = vec![0u8; 32];
+    maxp[0..4].copy_from_slice(&0x00010000u32.to_be_bytes());
+    maxp[4..6].copy_from_slice(&2u16.to_be_bytes());
+
+    // name (Windows UTF-16BE, nameID 1=Family, 2=Subfamily, 4=Full, 6=PostScriptName)
+    let subfamily = if weight >= 700 { "Bold" } else { "Regular" };
+    let fam_u16: Vec<u8> = family
+        .encode_utf16()
+        .flat_map(|u| u.to_be_bytes())
+        .collect();
+    let sub_u16: Vec<u8> = subfamily
+        .encode_utf16()
+        .flat_map(|u| u.to_be_bytes())
+        .collect();
+    let mut name = Vec::new();
+    name.extend_from_slice(&0u16.to_be_bytes());
+    name.extend_from_slice(&4u16.to_be_bytes());
+    name.extend_from_slice(&54u16.to_be_bytes());
+    let records: [(u16, usize, usize); 4] = [
+        (1, fam_u16.len(), 0),
+        (2, sub_u16.len(), fam_u16.len()),
+        (4, fam_u16.len(), 0),
+        (6, fam_u16.len(), 0),
+    ];
+    for (name_id, len, off) in records {
+        name.extend_from_slice(&3u16.to_be_bytes());
+        name.extend_from_slice(&1u16.to_be_bytes());
+        name.extend_from_slice(&0x0409u16.to_be_bytes());
+        name.extend_from_slice(&name_id.to_be_bytes());
+        name.extend_from_slice(&(len as u16).to_be_bytes());
+        name.extend_from_slice(&(off as u16).to_be_bytes());
+    }
+    name.extend_from_slice(&fam_u16);
+    name.extend_from_slice(&sub_u16);
+
+    // post (32 bytes, version 3.0)
+    let mut post = vec![0u8; 32];
+    post[0..4].copy_from_slice(&0x00030000u32.to_be_bytes());
+
+    let tables: [([u8; 4], Vec<u8>); 10] = [
+        (*b"OS/2", os2),
+        (*b"cmap", cmap),
+        (*b"glyf", glyf),
+        (*b"head", head),
+        (*b"hhea", hhea),
+        (*b"hmtx", hmtx),
+        (*b"loca", loca),
+        (*b"maxp", maxp),
+        (*b"name", name),
+        (*b"post", post),
+    ];
+    let num_tables = tables.len() as u16;
+    let mut out = Vec::new();
+    out.extend_from_slice(&0x00010000u32.to_be_bytes());
+    out.extend_from_slice(&num_tables.to_be_bytes());
+    out.extend_from_slice(&128u16.to_be_bytes());
+    out.extend_from_slice(&3u16.to_be_bytes());
+    out.extend_from_slice(&32u16.to_be_bytes());
+
+    let mut offset = 12 + tables.len() * 16;
+    for (tag, data) in &tables {
+        out.extend_from_slice(tag);
+        out.extend_from_slice(&checksum(data).to_be_bytes());
+        out.extend_from_slice(&(offset as u32).to_be_bytes());
+        out.extend_from_slice(&(data.len() as u32).to_be_bytes());
+        offset += (data.len() + 3) & !3;
+    }
+    for (_, data) in &tables {
+        out.extend_from_slice(data);
+        while out.len() % 4 != 0 {
+            out.push(0);
+        }
+    }
+    out
+}
+
+/// 当全库恰有唯一精确候选且不存在任何与目标共享任一样式轴的基底字面时，
+/// 构造同样式空字符探针基底驱动 `FontdbResolver::select_fallback` 直接复用 `skrifa`
+/// 精确检查该单一候选是否覆盖字符 `c`（完整支持所有 OpenType / CFF / TTC 格式）。
+fn single_face_covers_char(
+    tier: &FontTier,
+    candidate_key: FontKey,
+    c: char,
+    font: &usvg::Font,
+) -> bool {
+    let Some(&face_id) = tier.ids.get(candidate_key.0 as usize) else {
+        return false;
+    };
+    let Some(face_info) = tier.db.face(face_id) else {
+        return false;
+    };
+    let target_index = face_info.index;
+    let probe_ttf = build_minimal_ttf(
+        "__FluxdoProbe",
+        face_info.weight.0,
+        face_info.style,
+        face_info.stretch,
+        None,
+    );
+    tier.db
+        .with_face_data(face_id, |data, _| {
+            let mut tmp_db = fontdb::Database::new();
+            tmp_db.load_font_data(probe_ttf);
+            tmp_db.load_font_data(data.to_vec());
+            let mut target_tmp_key: Option<FontKey> = None;
+            let mut tmp_used = vec![FontKey(0)];
+            for (i, f) in tmp_db.faces().enumerate().skip(1) {
+                let k = FontKey(i as u64);
+                if f.index == target_index && target_tmp_key.is_none() {
+                    target_tmp_key = Some(k);
+                } else {
+                    tmp_used.push(k);
+                }
+            }
+            let target_k = target_tmp_key?;
+            let tmp_resolver = FontdbResolver::new(move || tmp_db);
+            let found = tmp_resolver.select_fallback(c, font, &tmp_used);
+            Some(found == Some(target_k))
+        })
+        .flatten()
+        .unwrap_or(false)
+}
+
+/// 在指定字体层内优先查找同时覆盖字符 `c` 且三项样式（style / stretch / weight）
+/// 与 `font` 全部精确匹配的回退字面，规避 `usvg::FontdbResolver::select_fallback`
+/// 因忽略 `font` 而选中排在前面的近似字重（如 400 顶替 700）。
+fn select_exact_fallback(
+    tier: &FontTier,
+    c: char,
+    font: &usvg::Font,
+    used: &[FontKey],
+) -> Option<FontKey> {
+    let mut excluded = Vec::new();
+    let mut exact_candidates = Vec::new();
+    let mut compatible_excluded_base: Option<FontKey> = None;
+
+    for (idx, face) in tier.db.faces().enumerate() {
+        let key = FontKey(idx as u64);
+        if used.contains(&key) || !face_matches_style_precisely(face, font) {
+            if compatible_excluded_base.is_none() && face_shares_any_style_axis(face, font) {
+                compatible_excluded_base = Some(key);
+            }
+            excluded.push(key);
+        } else {
+            exact_candidates.push(key);
+        }
+    }
+
+    if exact_candidates.is_empty() {
+        return None;
+    }
+
+    // `FontdbResolver::select_fallback` 要求 `probe_used[0]` 对应字面与目标候选至少共享
+    // style/weight/stretch 之一；优先取已在 excluded 中的兼容字面作探针基底，避免漏掉任一候选。
+    let probe_base = used
+        .first()
+        .copied()
+        .filter(|&k| {
+            tier.face_for_key(k)
+                .is_some_and(|f| face_shares_any_style_axis(f, font))
+        })
+        .or(compatible_excluded_base);
+
+    if let Some(base) = probe_base {
+        let mut probe_used = Vec::with_capacity(excluded.len() + 1);
+        probe_used.push(base);
+        for key in excluded {
+            if key != base {
+                probe_used.push(key);
+            }
+        }
+        return tier.resolver.select_fallback(c, font, &probe_used);
+    }
+
+    // 极端兜底：全库所有非精确字面均与目标三项全异且精确候选 >= 2 时，互为基底探测。
+    if exact_candidates.len() >= 2 {
+        let first = exact_candidates[0];
+        let mut probe_rest = Vec::with_capacity(excluded.len() + 1);
+        probe_rest.push(first);
+        probe_rest.extend_from_slice(&excluded);
+        if let Some(found) = tier.resolver.select_fallback(c, font, &probe_rest) {
+            return Some(found);
+        }
+        let second = exact_candidates[1];
+        let mut probe_first = Vec::with_capacity(excluded.len() + exact_candidates.len());
+        probe_first.push(second);
+        probe_first.extend_from_slice(&excluded);
+        for &cand in &exact_candidates[2..] {
+            probe_first.push(cand);
+        }
+        return tier.resolver.select_fallback(c, font, &probe_first);
+    }
+
+    // 极端兜底：全库恰有 1 个精确候选且其他所有字面与目标三项全异时，直接检测该单一候选的字符覆盖。
+    if exact_candidates.len() == 1 {
+        let only = exact_candidates[0];
+        if single_face_covers_char(tier, only, c, font) {
+            return Some(only);
+        }
+    }
+
+    None
+}
+
+fn select_fallback_in_tier(
+    tier: &FontTier,
+    c: char,
+    font: &usvg::Font,
+    used: &[FontKey],
+) -> Option<FontKey> {
+    if let Some(exact) = select_exact_fallback(tier, c, font, used) {
+        return Some(exact);
+    }
+    tier.resolver.select_fallback(c, font, used)
+}
+
+impl FontResolver for TwoTierFontResolver {
+    fn select_font(&self, font: &usvg::Font) -> Option<FontKey> {
+        let fast = self.fast();
+        if fast.loaded_full_fallback || fast_db_covers_font_precisely(&fast.db, font) {
+            if let Some(key) = fast.resolver.select_font(font) {
+                debug_assert_eq!(key.0 & FULL_FONT_KEY_BIT, 0);
+                return Some(key);
+            }
+        }
+        self.full()
+            .resolver
+            .select_font(font)
+            .map(|key| FontKey(key.0 | FULL_FONT_KEY_BIT))
+    }
+
+    fn select_fallback(&self, c: char, font: &usvg::Font, used: &[FontKey]) -> Option<FontKey> {
+        let mut fast_used = Vec::new();
+        let mut full_used = Vec::new();
+        for &key in used {
+            if (key.0 & FULL_FONT_KEY_BIT) != 0 {
+                full_used.push(FontKey(key.0 & !FULL_FONT_KEY_BIT));
+            } else {
+                fast_used.push(key);
+            }
+        }
+
+        // 尚未进入全库回退阶段时，优先在快速核心库内查找精确三项样式匹配的回退字面；
+        // 避免主字体字重正确但缺字时被快库近似字重（如 400 顶替 700）截胡。
+        if !fast_used.is_empty() && full_used.is_empty() {
+            let fast = self.fast();
+            if let Some(key) = select_exact_fallback(fast, c, font, &fast_used) {
+                debug_assert_eq!(key.0 & FULL_FONT_KEY_BIT, 0);
+                return Some(key);
+            }
+            if fast.loaded_full_fallback {
+                return fast.resolver.select_fallback(c, font, &fast_used);
+            }
+            // 快速库无精确回退：按需惰性升级到全量系统字体库，先求精确三项样式匹配，再近似回退。
+            let full = self.full();
+            let full_base = full.resolver.select_font(font);
+            let full_base_slice = full_base.as_slice();
+            if let Some(key) = select_exact_fallback(full, c, font, full_base_slice) {
+                return Some(FontKey(key.0 | FULL_FONT_KEY_BIT));
+            }
+            if !full_base_slice.is_empty() {
+                if let Some(key) = full.resolver.select_fallback(c, font, full_base_slice) {
+                    return Some(FontKey(key.0 | FULL_FONT_KEY_BIT));
+                }
+            }
+            return fast.resolver.select_fallback(c, font, &fast_used);
+        }
+
+        if full_used.is_empty() {
+            return None;
+        }
+        select_fallback_in_tier(self.full(), c, font, &full_used)
+            .map(|key| FontKey(key.0 | FULL_FONT_KEY_BIT))
+    }
+
+    fn load(&self, key: FontKey) -> Option<FontData> {
+        if (key.0 & FULL_FONT_KEY_BIT) != 0 {
+            self.full()
+                .resolver
+                .load(FontKey(key.0 & !FULL_FONT_KEY_BIT))
+        } else {
+            self.fast().resolver.load(key)
+        }
+    }
+}
 
 /// 光栅化输出。
 #[derive(Debug)]
@@ -43,19 +675,67 @@ pub enum SvgRenderError {
     ParseOrRender,
 }
 
-fn system_font_resolver() -> &'static FontdbResolver {
-    FONT_RESOLVER.get_or_init(|| {
-        FontdbResolver::new(|| {
-            let mut db = fontdb::Database::new();
-            // 先置入平台首选无衬线 CJK 系统字体，使 fontdb 在西文字体缺汉字回退时
-            // 首个遍历即 O(1) 命中高质量系统 CJK 字体，避免全库扫描上百个字体或落入冷门字体。
-            preload_priority_cjk_fonts(&mut db);
-            db.load_system_fonts();
-            load_platform_fallback_fonts(&mut db);
-            configure_generic_families(&mut db);
-            db
-        })
-    })
+fn preload_core_latin_fonts(db: &mut fontdb::Database) {
+    #[cfg(target_os = "windows")]
+    let candidates = [
+        r"C:\Windows\Fonts\segoeui.ttf",
+        r"C:\Windows\Fonts\segoeuib.ttf",
+        r"C:\Windows\Fonts\arial.ttf",
+        r"C:\Windows\Fonts\arialbd.ttf",
+        r"C:\Windows\Fonts\consola.ttf",
+        r"C:\Windows\Fonts\consolab.ttf",
+        r"C:\Windows\Fonts\simsun.ttc",
+        r"C:\Windows\Fonts\times.ttf",
+    ];
+
+    #[cfg(target_os = "macos")]
+    let candidates = [
+        "/System/Library/Fonts/Helvetica.ttc",
+        "/System/Library/Fonts/HelveticaNeue.ttc",
+        "/System/Library/Fonts/SFNS.ttf",
+        "/System/Library/Fonts/Menlo.ttc",
+        "/System/Library/Fonts/Times.ttc",
+        "/System/Library/Fonts/Supplemental/Songti.ttc",
+    ];
+
+    #[cfg(target_os = "ios")]
+    let candidates = [
+        "/System/Library/Fonts/Core/Helvetica.ttc",
+        "/System/Library/Fonts/Core/HelveticaNeue.ttc",
+        "/System/Library/Fonts/CoreUI/SFUI.ttf",
+        "/System/Library/Fonts/Core/Menlo.ttc",
+    ];
+
+    #[cfg(target_os = "android")]
+    let candidates = [
+        "/system/fonts/Roboto-Regular.ttf",
+        "/system/fonts/Roboto-Bold.ttf",
+        "/system/fonts/DroidSansMono.ttf",
+        "/system/fonts/NotoSerif-Regular.ttf",
+    ];
+
+    #[cfg(target_os = "linux")]
+    let candidates = [
+        "/usr/share/fonts/truetype/dejavu/DejaVuSans.ttf",
+        "/usr/share/fonts/truetype/dejavu/DejaVuSans-Bold.ttf",
+        "/usr/share/fonts/truetype/dejavu/DejaVuSansMono.ttf",
+        "/usr/share/fonts/truetype/dejavu/DejaVuSerif.ttf",
+        "/usr/share/fonts/truetype/liberation/LiberationSans-Regular.ttf",
+        "/usr/share/fonts/truetype/noto/NotoSans-Regular.ttf",
+    ];
+
+    #[cfg(not(any(
+        target_os = "windows",
+        target_os = "macos",
+        target_os = "ios",
+        target_os = "android",
+        target_os = "linux"
+    )))]
+    let candidates: [&str; 0] = [];
+
+    for path in candidates {
+        load_file_if_exists(db, path);
+    }
 }
 
 fn load_file_if_exists(db: &mut fontdb::Database, path: &str) {
@@ -410,6 +1090,15 @@ pub fn render_svg_to_rgba(
     max_width: u32,
     max_height: u32,
 ) -> Result<RenderedSvgRgba, SvgRenderError> {
+    render_svg_to_rgba_with_resolver(svg_bytes, max_width, max_height, &GLOBAL_FONT_RESOLVER)
+}
+
+fn render_svg_to_rgba_with_resolver(
+    svg_bytes: &[u8],
+    max_width: u32,
+    max_height: u32,
+    font_resolver: &dyn FontResolver,
+) -> Result<RenderedSvgRgba, SvgRenderError> {
     if svg_bytes.is_empty() || svg_bytes.len() > MAX_SVG_INPUT_BYTES {
         return Err(SvgRenderError::InvalidArgs);
     }
@@ -430,7 +1119,7 @@ pub fn render_svg_to_rgba(
             resolve_data: ImageHrefResolver::default_data_resolver(),
             resolve_string: Box::new(|_, _, _| None),
         },
-        font: system_font_resolver(),
+        font: font_resolver,
     };
 
     let tree = usvg::Tree::from_data(svg_bytes, &options, &resolvers)
@@ -594,5 +1283,311 @@ mod tests {
         </svg>"##;
         let out = render_svg_to_rgba(svg, 40, 40).expect("render should succeed without reading local files");
         assert_eq!(&out.pixels[0..4], &[0x10, 0x20, 0x30, 0xff]);
+    }
+
+    #[test]
+    fn two_tier_font_resolver_is_lazy_for_textless_svg_and_upgrades_on_demand() {
+        let resolver = TwoTierFontResolver::new();
+
+        // 1. 首张无文本 SVG：零次字体文件打开（快库、全库均不初始化）。
+        let textless = br##"<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 40 40" width="40" height="40">
+            <rect width="40" height="40" fill="#22c55e"/>
+        </svg>"##;
+        let out_textless =
+            render_svg_to_rgba_with_resolver(textless, 40, 40, &resolver).expect("textless ok");
+        assert_eq!(out_textless.width, 40);
+        assert_eq!(resolver.fast_load_count(), 0);
+        assert_eq!(resolver.full_load_count(), 0);
+
+        // 2. 常规中英文无衬线 SVG：只触发快速核心库，不扫描全盘系统字体。
+        let common_text = r##"<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 220 50" width="220" height="50">
+            <text x="8" y="34" font-size="22" font-family="sans-serif" fill="#000000">FluxDO 常规中文</text>
+        </svg>"##;
+        let before_full =
+            render_svg_to_rgba_with_resolver(common_text.as_bytes(), 220, 50, &resolver)
+                .expect("common text ok");
+        assert!(
+            before_full.pixels.chunks_exact(4).filter(|p| p[3] > 16).count() > 120
+        );
+        assert_eq!(resolver.fast_load_count(), 1);
+        assert_eq!(resolver.full_load_count(), 0);
+
+        // 3. 斜体或显式未收录字体：按需惰性升级全量字体库，且不破坏常规图渲染确定性。
+        let italic_or_custom = r##"<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 220 50" width="220" height="50">
+            <text x="8" y="34" font-size="22" font-style="italic" font-family="Georgia, serif" fill="#000000">Italic Check</text>
+        </svg>"##;
+        let italic_out =
+            render_svg_to_rgba_with_resolver(italic_or_custom.as_bytes(), 220, 50, &resolver)
+                .expect("italic text ok");
+        assert!(
+            italic_out.pixels.chunks_exact(4).filter(|p| p[3] > 16).count() > 80
+        );
+        assert_eq!(resolver.full_load_count(), 1);
+
+        // 4. 全库加载后重新渲染同一张常规图文，像素字节与触发全库前必须完全一致。
+        let after_full =
+            render_svg_to_rgba_with_resolver(common_text.as_bytes(), 220, 50, &resolver)
+                .expect("common text deterministic ok");
+        assert_eq!(before_full.pixels, after_full.pixels);
+    }
+
+    #[test]
+    fn two_tier_font_resolver_upgrades_on_fallback_missing_glyph() {
+        // 构造固定字体集：快库仅载入西文字体（不含中文），全库载入系统字体（含中文）。
+        let mut latin_only_db = fontdb::Database::new();
+        preload_core_latin_fonts(&mut latin_only_db);
+        // 移除可能带 CJK 字形的衬线文件，确保快库纯粹不含汉字。
+        let cjk_ids: Vec<fontdb::ID> = latin_only_db
+            .faces()
+            .filter(|f| {
+                f.families.iter().any(|(n, _)| {
+                    n.eq_ignore_ascii_case("SimSun")
+                        || n.eq_ignore_ascii_case("NSimSun")
+                        || n.eq_ignore_ascii_case("Songti SC")
+                })
+            })
+            .map(|f| f.id)
+            .collect();
+        for id in cjk_ids {
+            latin_only_db.remove_face(id);
+        }
+        configure_generic_families(&mut latin_only_db);
+
+        let mut full_db = fontdb::Database::new();
+        preload_priority_cjk_fonts(&mut full_db);
+        full_db.load_system_fonts();
+        load_platform_fallback_fonts(&mut full_db);
+        configure_generic_families(&mut full_db);
+
+        let resolver = TwoTierFontResolver::from_dbs_for_test(latin_only_db, full_db);
+
+        // 1. 仅含单个汉字（不含 ASCII）：若回退未触发全库，则整幅图非透明像素必为 0。
+        let cjk_only = r##"<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 80 60" width="80" height="60">
+            <text x="12" y="44" font-size="32" font-family="sans-serif" fill="#000000">汉</text>
+        </svg>"##;
+        let out = render_svg_to_rgba_with_resolver(cjk_only.as_bytes(), 80, 60, &resolver)
+            .expect("cjk fallback render ok");
+        let inked = out.pixels.chunks_exact(4).filter(|p| p[3] > 16).count();
+        assert!(inked > 50, "expected fallback CJK glyph pixels, got {inked}");
+
+        // 2. 主字体精确字重校验（无条件执行）：从快库显式剔除任何 weight=600 face，
+        // 断言请求 font-weight="600" 时绝不用邻近 700 顶替，必须路由至全量字体库。
+        let mut fast_weight_db = fontdb::Database::new();
+        preload_core_latin_fonts(&mut fast_weight_db);
+        let weight_600_ids: Vec<fontdb::ID> = fast_weight_db
+            .faces()
+            .filter(|f| f.weight == fontdb::Weight(600))
+            .map(|f| f.id)
+            .collect();
+        for id in weight_600_ids {
+            fast_weight_db.remove_face(id);
+        }
+        configure_generic_families(&mut fast_weight_db);
+        let mut full_weight_db = fontdb::Database::new();
+        preload_priority_cjk_fonts(&mut full_weight_db);
+        full_weight_db.load_system_fonts();
+        load_platform_fallback_fonts(&mut full_weight_db);
+        configure_generic_families(&mut full_weight_db);
+
+        let weight_resolver =
+            TwoTierFontResolver::from_dbs_for_test(fast_weight_db, full_weight_db);
+        let mut opts = usvg::Options::default();
+        opts.font_family = "sans-serif".to_owned();
+        let weight_svg = r##"<svg xmlns="http://www.w3.org/2000/svg" width="80" height="40">
+            <text x="4" y="24" font-size="16" font-weight="600" font-family="sans-serif">Hi</text>
+        </svg>"##;
+        let tree = usvg::Tree::from_str(
+            weight_svg,
+            &opts,
+            &Resolvers {
+                image_href: ImageHrefResolver::default(),
+                font: &weight_resolver,
+            },
+        )
+        .expect("parse weight svg");
+        let mut checked_primary = false;
+        for node in tree.root().children() {
+            if let usvg::Node::Text(text) = node {
+                for chunk in text.chunks() {
+                    for span in chunk.spans() {
+                        let key = weight_resolver
+                            .select_font(span.font())
+                            .expect("font key");
+                        assert_ne!(
+                            key.0 & FULL_FONT_KEY_BIT,
+                            0,
+                            "快库缺失精确字重 600 时必须路由至全量字体库"
+                        );
+                        checked_primary = true;
+                    }
+                }
+            }
+        }
+        assert!(checked_primary, "should inspect at least one text span");
+    }
+
+    #[test]
+    fn two_tier_font_resolver_exact_fallback_with_memory_fixtures() {
+        // 纯内存 TTF 夹具独立验证（零宿主系统字体依赖，适用于任意精简 CI 容器）：
+        // 1. 全库中 400 排在 700 之前时，请求 700 回退必须精确命中 FixtureCjkBold(700)；
+        // 2. 全库恰有 1 个精确候选且与已用主字体三项样式（style/stretch/weight）全异时仍可命中不漏字；
+        // 3. 全库无精确字重（600）时安全降级近似回退不返回 None。
+        let latin_bold = build_minimal_ttf(
+            "FixtureLatin",
+            700,
+            fontdb::Style::Normal,
+            fontdb::Stretch::Normal,
+            Some('A' as u32),
+        );
+        let cjk_regular = build_minimal_ttf(
+            "FixtureCjkReg",
+            400,
+            fontdb::Style::Normal,
+            fontdb::Stretch::Normal,
+            Some('汉' as u32),
+        );
+        let cjk_bold = build_minimal_ttf(
+            "FixtureCjkBold",
+            700,
+            fontdb::Style::Normal,
+            fontdb::Stretch::Normal,
+            Some('汉' as u32),
+        );
+
+        let mut fast_fb_db = fontdb::Database::new();
+        fast_fb_db.load_font_data(latin_bold.clone());
+        fast_fb_db.load_font_data(cjk_regular.clone());
+        assert_eq!(fast_fb_db.len(), 2, "fast fixture db should load 2 TTF faces");
+        fast_fb_db.set_sans_serif_family("FixtureLatin");
+        fast_fb_db.set_serif_family("FixtureLatin");
+
+        let mut full_fb_db = fontdb::Database::new();
+        // 刻意将 400 字面排在 700 字面之前，验证全库回退必须优先精确命中 700 而非首个 400。
+        full_fb_db.load_font_data(cjk_regular);
+        full_fb_db.load_font_data(cjk_bold.clone());
+        full_fb_db.load_font_data(latin_bold);
+        assert_eq!(full_fb_db.len(), 3, "full fixture db should load 3 TTF faces");
+        full_fb_db.set_sans_serif_family("FixtureLatin");
+        full_fb_db.set_serif_family("FixtureLatin");
+
+        let fb_resolver = TwoTierFontResolver::from_dbs_for_test(fast_fb_db, full_fb_db);
+        let mut opts = usvg::Options::default();
+        opts.font_family = "FixtureLatin".to_owned();
+        let fb_svg = r##"<svg xmlns="http://www.w3.org/2000/svg" width="80" height="40">
+            <text x="4" y="24" font-size="16" font-weight="700" font-family="FixtureLatin">A</text>
+            <text x="4" y="36" font-size="16" font-weight="600" font-family="FixtureLatin">A</text>
+        </svg>"##;
+        let fb_tree = usvg::Tree::from_str(
+            fb_svg,
+            &opts,
+            &Resolvers {
+                image_href: ImageHrefResolver::default(),
+                font: &fb_resolver,
+            },
+        )
+        .expect("parse fallback fixture svg");
+        let mut checked_exact_700 = false;
+        let mut checked_approx_600 = false;
+        for node in fb_tree.root().children() {
+            if let usvg::Node::Text(text) = node {
+                for chunk in text.chunks() {
+                    for span in chunk.spans() {
+                        if span.font().weight() == 700 {
+                            let base_key = fb_resolver
+                                .select_font(span.font())
+                                .expect("primary 700 key");
+                            assert_eq!(
+                                base_key.0 & FULL_FONT_KEY_BIT,
+                                0,
+                                "快库已含 FixtureLatin 700，主字体应命中快库"
+                            );
+                            let fb_key = fb_resolver
+                                .select_fallback('汉', span.font(), &[base_key])
+                                .expect("fallback key for CJK bold");
+                            assert_ne!(
+                                fb_key.0 & FULL_FONT_KEY_BIT,
+                                0,
+                                "快库仅含 CJK 400 时必须升级全量字体库"
+                            );
+                            let chosen = fb_resolver
+                                .face_for_key_for_test(fb_key)
+                                .expect("chosen fallback face info");
+                            assert_eq!(chosen.weight, fontdb::Weight(700));
+                            assert_eq!(chosen.style, fontdb::Style::Normal);
+                            assert_eq!(chosen.stretch, fontdb::Stretch::Normal);
+                            assert!(
+                                chosen
+                                    .families
+                                    .iter()
+                                    .any(|(name, _)| name == "FixtureCjkBold"),
+                                "全库中 400 排在 700 之前时仍必须选中精确匹配 700 的 FixtureCjkBold，实际: {:?}",
+                                chosen.families
+                            );
+                            checked_exact_700 = true;
+
+                            // 2. 全库恰有 1 个精确候选且与已用主字体三项全异（Italic/Condensed/400 vs Normal/Normal/700）：
+                            let disjoint_base = build_minimal_ttf(
+                                "DisjointPrimary",
+                                400,
+                                fontdb::Style::Italic,
+                                fontdb::Stretch::Condensed,
+                                Some('A' as u32),
+                            );
+                            let mut fast_single_db = fontdb::Database::new();
+                            fast_single_db.load_font_data(disjoint_base.clone());
+                            fast_single_db.set_sans_serif_family("DisjointPrimary");
+                            fast_single_db.set_serif_family("DisjointPrimary");
+
+                            let mut full_single_db = fontdb::Database::new();
+                            full_single_db.load_font_data(disjoint_base);
+                            full_single_db.load_font_data(cjk_bold.clone());
+                            full_single_db.set_sans_serif_family("DisjointPrimary");
+                            full_single_db.set_serif_family("DisjointPrimary");
+                            assert_eq!(full_single_db.len(), 2);
+
+                            let single_resolver = TwoTierFontResolver::from_dbs_for_test(
+                                fast_single_db,
+                                full_single_db,
+                            );
+                            let full_disjoint_key = FontKey(0 | FULL_FONT_KEY_BIT);
+                            let only_fb = single_resolver
+                                .select_fallback('汉', span.font(), &[full_disjoint_key])
+                                .expect("唯一与主字体三项全异的精确候选必须命中而非漏字");
+                            let only_face = single_resolver
+                                .face_for_key_for_test(only_fb)
+                                .expect("single exact fallback face");
+                            assert_eq!(only_face.weight, fontdb::Weight(700));
+                            assert_eq!(only_face.style, fontdb::Style::Normal);
+                            assert_eq!(only_face.stretch, fontdb::Stretch::Normal);
+                            assert!(
+                                only_face
+                                    .families
+                                    .iter()
+                                    .any(|(name, _)| name == "FixtureCjkBold")
+                            );
+                            // 确实不覆盖的字符应返回 None，避免假阳性。
+                            assert!(
+                                single_resolver
+                                    .select_fallback('字', span.font(), &[full_disjoint_key])
+                                    .is_none()
+                            );
+                        } else if span.font().weight() == 600 {
+                            // 3. 全库无 600 字面时，应路由全库并安全降级到近似字面，不返回 None。
+                            let base_key = fb_resolver
+                                .select_font(span.font())
+                                .expect("primary 600 fallback key");
+                            assert_ne!(base_key.0 & FULL_FONT_KEY_BIT, 0);
+                            let fb_key = fb_resolver
+                                .select_fallback('汉', span.font(), &[base_key])
+                                .expect("approx fallback key for 600");
+                            assert_ne!(fb_key.0 & FULL_FONT_KEY_BIT, 0);
+                            checked_approx_600 = true;
+                        }
+                    }
+                }
+            }
+        }
+        assert!(checked_exact_700, "should verify exact 700 & single disjoint fallback face");
+        assert!(checked_approx_600, "should verify approx 600 fallback");
     }
 }

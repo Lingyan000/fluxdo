@@ -1,5 +1,7 @@
 import 'dart:math' as math;
+import 'dart:ui' as ui;
 
+import 'package:flutter/foundation.dart' show visibleForTesting;
 import 'package:flutter/scheduler.dart';
 
 import '../utils/scroll_busy_signal.dart';
@@ -41,9 +43,16 @@ class SignatureFrameScheduler {
   static const int _baseFrameMicros = 16667;
   static const int _vsyncSlackMicros = 3500;
 
-  /// 真实掉帧（>= 20ms）连续 3 次降一档；健康帧（<= 14ms）连续 30 帧快速回血。
+  /// 单图重型矢量阈值（微秒）：估算单帧 seek + paint >= 2.2ms 的非帧环图，
+  /// 同帧最多只推进 1 个，避免多张重型矢量签名在单帧叠加把 build/raster 顶爆。
+  static const double _heavyItemCostMicros = 2200.0;
+
+  /// 真实掉帧连续 3 次降一档；健康帧连续 30 帧快速回血。
   static const _pressureThreshold = 3;
   static const _healthyThreshold = 30;
+
+  @visibleForTesting
+  double? debugRefreshRateOverride;
 
   final Map<Object, _FrameSubscription> _subscribers = {};
   final Stopwatch _wallClock = Stopwatch()..start();
@@ -62,13 +71,75 @@ class SignatureFrameScheduler {
   int _roundRobinCursor = 0;
   int _nextSubscriptionId = 0;
 
+  /// 解析当前活跃播放器所在视图的刷新率（Hz）：
+  /// 1. 优先读取活跃订阅者通过 [refreshRateProvider] 上报的 `FlutterView.display.refreshRate`
+  ///    （多视图并发活跃时取最高者，确保高刷窗口不掉帧；单窗口在 60Hz 屏时不受无关 120Hz 副屏干扰）；
+  /// 2. 若无订阅者提供视图回调，仅回退到主隐式视图 `implicitView?.display.refreshRate`（不遍历全部外接屏）。
+  double get _displayRefreshHz {
+    final override = debugRefreshRateOverride;
+    if (override != null && override.isFinite && override >= 60.0) {
+      return override.clamp(60.0, 240.0);
+    }
+    var activeBest = 0.0;
+    final frozen = ScrollBusySignal.isAnimationFrozen;
+    for (final sub in _subscribers.values) {
+      if (frozen && sub.freezeOnScroll) continue;
+      final provider = sub.refreshRateProvider;
+      if (provider == null) continue;
+      try {
+        final hz = provider();
+        if (hz != null && hz.isFinite && hz > activeBest) {
+          activeBest = hz;
+        }
+      } catch (_) {}
+    }
+    if (activeBest >= 55.0) {
+      return activeBest.clamp(60.0, 240.0);
+    }
+    try {
+      final viewHz =
+          ui.PlatformDispatcher.instance.implicitView?.display.refreshRate;
+      if (viewHz != null && viewHz.isFinite && viewHz >= 55.0) {
+        return viewHz.clamp(60.0, 240.0);
+      }
+    } catch (_) {}
+    return 60.0;
+  }
+
+  @visibleForTesting
+  double get debugActiveRefreshRateHz => _displayRefreshHz;
+
+  /// 当前设备单帧周期（微秒）：60Hz≈16667、90Hz≈11111、120Hz≈8333。
+  int get _displayFramePeriodMicros =>
+      (Duration.microsecondsPerSecond / _displayRefreshHz).round();
+
+  /// 真实掉帧判定门槛（微秒）：60Hz 维持 20ms，120Hz 自动收紧至 11ms 以便及时反压。
+  int get _expensiveFrameThresholdMicros {
+    final hz = _displayRefreshHz;
+    if (hz <= 65.0) return 20000;
+    return math.max(11000, (_displayFramePeriodMicros * 1.32).round());
+  }
+
+  /// 健康帧回血判定门槛（微秒）：60Hz 维持 14ms，120Hz 自动收紧至 ~7.9ms。
+  int get _healthyFrameThresholdMicros {
+    final hz = _displayRefreshHz;
+    if (hz <= 65.0) return 14000;
+    return math.min(14000, (_displayFramePeriodMicros * 0.95).round());
+  }
+
   int get targetFps => _fpsTiers[_tierIndex];
 
   /// 滚动时固定使用最低档；滚动结束后恢复到负载学习得到的档位。
   int get effectiveFps => ScrollBusySignal.isBusy ? _fpsTiers.last : targetFps;
 
-  /// 当前负载档位下的单帧时间预算（微秒）。
-  int get frameBudgetMicros => _frameBudgetByTierMicros[_tierIndex];
+  /// 当前负载档位与刷新率下的单帧时间预算（微秒）：
+  /// 60Hz 沿用原预算，120Hz 自动收紧至 <= 4.5ms 以给系统合成与 GPU 留足余量。
+  int get frameBudgetMicros {
+    final base = _frameBudgetByTierMicros[_tierIndex];
+    if (_displayRefreshHz <= 65.0) return base;
+    final scaledCap = math.max(2500, (_displayFramePeriodMicros * 0.54).round());
+    return math.min(base, scaledCap);
+  }
 
   int get debugSubscriberCount => _subscribers.length;
 
@@ -87,6 +158,7 @@ class SignatureFrameScheduler {
     required void Function(int nowMicros) onFrame,
     double Function()? priorityProvider,
     int Function()? maxFpsProvider,
+    double? Function()? refreshRateProvider,
     bool freezeOnScroll = false,
     bool budgetManaged = false,
     bool respectAdaptiveTier = true,
@@ -101,6 +173,7 @@ class SignatureFrameScheduler {
       onFrame: onFrame,
       priorityProvider: priorityProvider,
       maxFpsProvider: maxFpsProvider,
+      refreshRateProvider: refreshRateProvider,
       freezeOnScroll: freezeOnScroll,
       budgetManaged: budgetManaged,
       respectAdaptiveTier: respectAdaptiveTier,
@@ -109,10 +182,13 @@ class SignatureFrameScheduler {
           existing?.emaCostMicros ?? (initialCostMicros ?? 600).toDouble(),
       emaPaintMicros: existing?.emaPaintMicros ?? 0.0,
       hasPaintSample: existing?.hasPaintSample ?? false,
-      // 多图挂载时交错 1 帧以内相位，避免首轮全部挤在同一帧共振。
-      lastTickMicros: budgetManaged && _subscribers.isNotEmpty
-          ? _logicalMicros - ((_subscribers.length % 2) * _baseFrameMicros)
-          : null,
+      // 为 budgetManaged 赋予初始时间戳（并按奇偶交错 1 帧相位防首帧共振）：
+      // 避免首次被预算/限流跳过后 lastTickMicros 长期为 null 导致 overdueRatio 锁死在 1.0 被饿死。
+      lastTickMicros: budgetManaged
+          ? (existing?.lastTickMicros ??
+                (_logicalMicros -
+                    ((_subscribers.length % 2 == 0) ? _baseFrameMicros : 0)))
+          : existing?.lastTickMicros,
     );
     _subscribers[owner] = sub;
     _attachObservers();
@@ -392,12 +468,15 @@ class SignatureFrameScheduler {
             : dueManaged.length;
 
         var executedManaged = 0;
+        var executedHeavy = 0;
         for (final (sub, _, _) in dueManaged) {
           if (!_subscribers.containsKey(sub.owner)) continue;
           final spentSoFar = dispatchWatch.elapsedMicroseconds;
           final estTotalCost = sub.emaCostMicros + sub.emaPaintMicros;
+          final isHeavy = estTotalCost >= _heavyItemCostMicros;
           if (executedManaged > 0 &&
               (executedManaged >= staggerCap ||
+                  (isHeavy && executedHeavy >= 1) ||
                   spentSoFar >= budget ||
                   spentSoFar + estTotalCost > budget * 1.25)) {
             break;
@@ -410,6 +489,9 @@ class SignatureFrameScheduler {
               .clamp(50, 50000);
           sub.emaCostMicros = sub.emaCostMicros * 0.7 + itemCost * 0.3;
           executedManaged++;
+          if (isHeavy || itemCost >= _heavyItemCostMicros) {
+            executedHeavy++;
+          }
           ranAny = true;
         }
       }
@@ -450,8 +532,8 @@ class SignatureFrameScheduler {
       }
     }
 
-    // 真实超帧（>= 20ms，超出 60Hz 一帧 16.67ms 且留余量）才计入降档压力。
-    final expensive = workMicros >= 20000;
+    // 按当前设备刷新率推导真实掉帧与健康回血门槛（60Hz: 20ms/14ms，120Hz: 11ms/7.9ms）。
+    final expensive = workMicros >= _expensiveFrameThresholdMicros;
     if (expensive) {
       _healthyStreak = 0;
       _pressureStreak++;
@@ -464,8 +546,7 @@ class SignatureFrameScheduler {
     }
 
     _pressureStreak = 0;
-    // 60Hz 健康帧（<= 14ms）持续 30 帧（约 0.5 秒）即快速升档回满帧。
-    if (workMicros <= 14000 &&
+    if (workMicros <= _healthyFrameThresholdMicros &&
         (wakeLagMicros == null || wakeLagMicros < 4000) &&
         _tierIndex > 0) {
       _healthyStreak++;
@@ -504,6 +585,7 @@ class SignatureFrameScheduler {
 
   /// 单元测试使用：清理单例状态。
   void debugReset() {
+    debugRefreshRateOverride = null;
     _ticker?.dispose();
     _ticker = null;
     _subscribers.clear();
@@ -528,6 +610,7 @@ class _FrameSubscription {
     required this.onFrame,
     required this.priorityProvider,
     required this.maxFpsProvider,
+    required this.refreshRateProvider,
     required this.freezeOnScroll,
     required this.budgetManaged,
     required this.respectAdaptiveTier,
@@ -543,6 +626,7 @@ class _FrameSubscription {
   final void Function(int nowMicros) onFrame;
   final double Function()? priorityProvider;
   final int Function()? maxFpsProvider;
+  final double? Function()? refreshRateProvider;
   final bool freezeOnScroll;
   final bool budgetManaged;
   final bool respectAdaptiveTier;

@@ -79,11 +79,19 @@ abstract final class AnimatedSvgDocumentCache {
   static void _run(SendPort ready) {
     final requests = ReceivePort();
     ready.send(requests.sendPort);
-    final entries = <String, SvgPlaybackDocument>{};
+    final entries = <(String, bool?), _CachedSvgDoc>{};
     var bytes = 0;
     var parses = 0;
     final queue = Queue<(String, bool, SendPort)>();
     var scheduled = false;
+    void evictIfNeeded() {
+      while (entries.length > 32 || bytes > 24 << 20) {
+        final key = entries.keys.first;
+        final removed = entries.remove(key);
+        if (removed != null) bytes -= removed.estimatedBytes;
+      }
+    }
+
     void drain() {
       if (queue.isEmpty) {
         scheduled = false;
@@ -91,8 +99,16 @@ abstract final class AnimatedSvgDocumentCache {
       }
       final (source, preview, reply) = queue.removeFirst();
       try {
-        var entry = entries.remove(source);
+        // 先查找无条件依赖的共享槽 `(source, null)`，再查找有时间依赖的独立槽 `(source, preview)`。
+        (String, bool?) cacheKey = (source, null);
+        var entry = entries.remove(cacheKey);
         if (entry == null) {
+          cacheKey = (source, preview);
+          entry = entries.remove(cacheKey);
+        }
+        if (entry != null) {
+          bytes -= entry.estimatedBytes;
+        } else {
           parses++;
           final document = SvgParser.parse(
             SvgUtils.normalizeForAnimation(source),
@@ -102,22 +118,36 @@ abstract final class AnimatedSvgDocumentCache {
           // 在后台 isolate 预先完成静态 CSS 预求值与任意深度递归静态子树分析，
           // 产物均为纯 Dart 结构，经 SendPort 复制到 UI isolate 零首帧分析开销。
           FluxdoSvgRenderExtension.prepareDocument(document, animations);
-          entry = (document, animations);
-          bytes += source.length * 12;
+          final hasTimingDependencies = animations.any(
+            (a) => a.beginConditions.isNotEmpty || a.endConditions.isNotEmpty,
+          );
+          final timeline = SvgAnimationTimeline(
+            animations: animations,
+            rootNode: document.root,
+          );
+          // 存在 syncbase / event 依赖的时间轴是有状态的，倒退 seek 可能残留旧触发态，
+          // 按 `(source, preview)` 从干净基线分别缓存；无依赖文档则共享同一份时间轴。
+          cacheKey = hasTimingDependencies ? (source, preview) : (source, null);
+          entry = _CachedSvgDoc(
+            document: document,
+            animations: animations,
+            timeline: timeline,
+            previewTime: svgPreviewTime(animations),
+            estimatedBytes: source.length * 12,
+          );
         }
-        entries[source] = entry;
-        while (entries.length > 16 || bytes > 16 << 20) {
-          final key = entries.keys.first;
-          entries.remove(key);
-          bytes -= key.length * 12;
+
+        final targetTime = preview ? entry.previewTime : Duration.zero;
+        if (entry.lastSeekTime != targetTime) {
+          entry.timeline.seek(targetTime);
+          entry.lastSeekTime = targetTime;
         }
-        final (document, animations) = entry;
-        SvgAnimationTimeline(
-          animations: animations,
-          rootNode: document.root,
-        ).seek(preview ? svgPreviewTime(animations) : Duration.zero);
-        // send 同步复制纯 Dart 图；后台缓存从未参与绘制，不含 ui.Picture。
-        reply.send(entry);
+        // 仅在 seek 成功后才写回缓存；若 seek 抛出异常，半修改条目直接丢弃不污染后续请求。
+        entries[cacheKey] = entry;
+        bytes += entry.estimatedBytes;
+        evictIfNeeded();
+        // send 同步复制纯 Dart 图；仅传输 (document, animations)，不带 timeline 与 ui.Picture。
+        reply.send((entry.document, entry.animations));
       } catch (error) {
         reply.send(error.toString());
       }
@@ -147,6 +177,23 @@ abstract final class AnimatedSvgDocumentCache {
       }
     });
   }
+}
+
+class _CachedSvgDoc {
+  _CachedSvgDoc({
+    required this.document,
+    required this.animations,
+    required this.timeline,
+    required this.previewTime,
+    required this.estimatedBytes,
+  });
+
+  final SvgDocument document;
+  final List<SmilAnimation> animations;
+  final SvgAnimationTimeline timeline;
+  final Duration previewTime;
+  final int estimatedBytes;
+  Duration? lastSeekTime;
 }
 
 class _SvgParserMemoryObserver extends WidgetsBindingObserver {

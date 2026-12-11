@@ -373,4 +373,107 @@ void main() {
 
     scheduler.unsubscribe(owner);
   });
+
+  test('120Hz 高刷屏自动收紧单帧派发预算并在 12ms 连续超帧触发降档', () {
+    scheduler.debugRefreshRateOverride = 120.0;
+    expect(scheduler.frameBudgetMicros, lessThanOrEqualTo(4600));
+    expect(scheduler.targetFps, 60);
+
+    // 120Hz 下 12ms 已超过 11ms 掉帧门槛，连续 3 帧立即降档反压（60Hz 下 12ms 不会降档）。
+    for (var i = 0; i < 3; i++) {
+      scheduler.debugRecordLoad(workMicros: 12000);
+    }
+    expect(scheduler.targetFps, 30);
+
+    // 120Hz 健康帧回血线 <= 7.9ms：9ms 帧不得误回血。
+    for (var i = 0; i < 35; i++) {
+      scheduler.debugRecordLoad(workMicros: 9000);
+    }
+    expect(scheduler.targetFps, 30);
+
+    for (var i = 0; i < 30; i++) {
+      scheduler.debugRecordLoad(workMicros: 6000);
+    }
+    expect(scheduler.targetFps, 60);
+  });
+
+  testWidgets('高耗时非帧环重型矢量图同屏同帧最多只推进 1 个，防止单帧 paint 叠加', (tester) async {
+    scheduler.debugRefreshRateOverride = 120.0;
+    final heavyA = Object();
+    final heavyB = Object();
+    final logA = <int>[];
+    final logB = <int>[];
+    var frameIdx = 0;
+
+    scheduler.subscribe(
+      owner: heavyA,
+      onFrame: (_) => logA.add(frameIdx),
+      priorityProvider: () => 0.9,
+      budgetManaged: true,
+      initialCostMicros: 600,
+    );
+    scheduler.subscribe(
+      owner: heavyB,
+      onFrame: (_) => logB.add(frameIdx),
+      priorityProvider: () => 0.9,
+      budgetManaged: true,
+      initialCostMicros: 600,
+    );
+    // 均上报为重型矢量图（单图 paint 3.2ms >= 2.2ms）。
+    scheduler.reportPaintCost(heavyA, 3200);
+    scheduler.reportPaintCost(heavyB, 3200);
+
+    for (var i = 0; i < 20; i++) {
+      frameIdx = i;
+      await tester.pump(const Duration(milliseconds: 17));
+    }
+
+    expect(logA, isNotEmpty);
+    expect(logB, isNotEmpty);
+    // 两者绝不能在同一帧号内同时触发重绘。
+    final overlap = logA.toSet().intersection(logB.toSet());
+    expect(overlap, isEmpty, reason: '两张重型矢量签名必须在相邻帧错峰推进，禁止同帧叠加');
+
+    scheduler.unsubscribe(heavyA);
+    scheduler.unsubscribe(heavyB);
+  });
+
+  test('按活跃订阅者承载视图的刷新率选择预算与阈值，不受无关高刷副屏影响', () {
+    final owner60 = Object();
+    final owner120 = Object();
+
+    // 仅 60Hz 视图有活跃订阅者：严格保持 60Hz 预算与 20ms 掉帧门槛。
+    scheduler.subscribe(
+      owner: owner60,
+      onFrame: (_) {},
+      refreshRateProvider: () => 60.0,
+      budgetManaged: true,
+    );
+    expect(scheduler.debugActiveRefreshRateHz, 60.0);
+    expect(scheduler.frameBudgetMicros, 8500);
+    for (var i = 0; i < 3; i++) {
+      scheduler.debugRecordLoad(workMicros: 12000);
+    }
+    expect(scheduler.targetFps, 60, reason: '60Hz 窗口下 12ms 不应触发降档');
+
+    // 接入 120Hz 视图的活跃订阅者：自动收紧预算与 11ms 掉帧门槛。
+    scheduler.subscribe(
+      owner: owner120,
+      onFrame: (_) {},
+      refreshRateProvider: () => 120.0,
+      budgetManaged: true,
+    );
+    expect(scheduler.debugActiveRefreshRateHz, 120.0);
+    expect(scheduler.frameBudgetMicros, lessThanOrEqualTo(4600));
+    for (var i = 0; i < 3; i++) {
+      scheduler.debugRecordLoad(workMicros: 12000);
+    }
+    expect(scheduler.targetFps, 30, reason: '120Hz 活跃视图下 12ms 应触发降档');
+
+    // 120Hz 视图退订后自动回落为剩余活跃视图的 60Hz。
+    scheduler.unsubscribe(owner120);
+    expect(scheduler.debugActiveRefreshRateHz, 60.0);
+
+    scheduler.unsubscribe(owner60);
+  });
 }
