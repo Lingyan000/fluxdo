@@ -72,9 +72,25 @@ class _MiniAppGalleryPageState extends ConsumerState<MiniAppGalleryPage> {
   @override
   void initState() {
     super.initState();
-    _directory = MiniAppDirectoryController(
-      ref.read(miniAppServiceProvider).directory,
-    );
+    _directory = MiniAppDirectoryController(({
+      required sort,
+      required query,
+      required favorites,
+      required page,
+    }) async {
+      final result = await ref
+          .read(miniAppServiceProvider)
+          .directory(
+            sort: sort,
+            query: query,
+            favorites: favorites,
+            page: page,
+          );
+      if (mounted) {
+        ref.read(miniAppMetadataCacheProvider).rememberAll(result.apps);
+      }
+      return result;
+    });
     _wasActive = _active;
     widget.activity?.addListener(_activityChanged);
     if (_active) _directory.refresh();
