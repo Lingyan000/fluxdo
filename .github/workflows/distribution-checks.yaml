@@ -73,6 +73,7 @@ jobs:
         timeout-minutes: 10
         run: |
           dart tool/sync_ide_sdk.dart
+          dart tool/package_patch.dart
           flutter build macos --release --config-only --verbose
           test -d build/macos/SourcePackages/artifacts/sparkle/Sparkle/Sparkle.xcframework
           test -f build/macos/SourcePackages/artifacts/sparkle/Sparkle/bin/sign_update

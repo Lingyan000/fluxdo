@@ -61,6 +61,15 @@ jobs:
           ref: ${{ steps.toolchain.outputs.commit }}
           path: tools
           persist-credentials: false
+      # Git for Windows 2.56+ 移除了自带的 unzip.exe，未命中 Flutter 缓存时解压会失败。
+      - name: Ensure unzip on Windows
+        shell: pwsh
+        run: |
+          if (-not (Get-Command unzip -ErrorAction SilentlyContinue)) {
+            choco install unzip -y --no-progress
+            if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+            "C:\ProgramData\chocolatey\bin" | Out-File -FilePath $env:GITHUB_PATH -Encoding utf8 -Append
+          }
       - uses: subosito/flutter-action@v2
         with:
           flutter-version: ${{ needs.changes.outputs.flutter }}
@@ -175,6 +184,15 @@ jobs:
         with:
           submodules: recursive
           persist-credentials: false
+      # Git for Windows 2.56+ 移除了自带的 unzip.exe，未命中 Flutter 缓存时解压会失败。
+      - name: Ensure unzip on Windows
+        shell: pwsh
+        run: |
+          if (-not (Get-Command unzip -ErrorAction SilentlyContinue)) {
+            choco install unzip -y --no-progress
+            if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+            "C:\ProgramData\chocolatey\bin" | Out-File -FilePath $env:GITHUB_PATH -Encoding utf8 -Append
+          }
       - uses: subosito/flutter-action@v2
         with:
           flutter-version: ${{ needs.changes.outputs.flutter }}

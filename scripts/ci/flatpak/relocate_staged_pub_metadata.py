@@ -78,6 +78,12 @@ def _relocate_normalized_path(
         suffix = normalized.split(marker, 1)[1].lstrip("/")
         return source_tree_root / ".pub-cache" / PurePosixPath(suffix)
 
+    if "/.tooling/patched_packages/" in normalized:
+        suffix = normalized.split("/.tooling/patched_packages/", 1)[1].lstrip("/")
+        candidate = source_tree_root / ".tooling" / "patched_packages" / PurePosixPath(suffix)
+        if candidate.exists():
+            return candidate
+
     if "/packages/" in normalized:
         suffix = normalized.split("/packages/", 1)[1].lstrip("/")
         candidate = source_tree_root / "packages" / PurePosixPath(suffix)

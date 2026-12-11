@@ -42,6 +42,7 @@ cd "${PROJECT_ROOT}"
 echo "==> Preparing Flutter dependencies"
 flutter config --enable-linux-desktop
 flutter precache --linux
+"${DART_BIN}" tool/package_patch.dart
 flutter pub get
 
 echo "==> Generating l10n"
