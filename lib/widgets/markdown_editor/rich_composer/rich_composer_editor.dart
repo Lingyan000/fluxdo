@@ -4525,7 +4525,7 @@ class RichComposerEditorState extends State<RichComposerEditor> {
   Widget _buildImportingShell(BuildContext context) => ComposerEditorLayout(
     customPanelVisible: false,
     heldKeyboardHeight: _heldSwitchKeyboardHeight,
-    extraToolbarHeight: !_isDesktop && widget.toolbarBanner != null
+    extraToolbarHeight: widget.toolbarBanner != null
         ? ComposerWorkbench.bannerOccupiedHeight
         : 0,
     bodyBuilder: (context, bottomInset, viewportHeight) => Stack(
@@ -4602,7 +4602,7 @@ class RichComposerEditorState extends State<RichComposerEditor> {
       onInteractiveKeyboardChanged: _onInteractiveKeyboardChanged,
       customPanelVisible: _showEmojiPanel,
       heldKeyboardHeight: _effectiveHeldKeyboardHeight,
-      extraToolbarHeight: !_isDesktop && widget.toolbarBanner != null
+      extraToolbarHeight: widget.toolbarBanner != null
           ? ComposerWorkbench.bannerOccupiedHeight
           : 0,
       bodyBuilder: (context, bottomInset, viewportHeight) {
@@ -4932,7 +4932,7 @@ class RichComposerEditorState extends State<RichComposerEditor> {
         onReturnToEditor: () => _editorFocus.requestFocus(),
         objectToolbarKey: _objectToolbarKey,
         onResumeEditing: resumeEditing,
-        topBanner: _isDesktop ? null : widget.toolbarBanner,
+        topBanner: widget.toolbarBanner,
         metaBar: _isDesktop ? null : widget.metaBar,
         isEmojiPanelVisible: _showEmojiPanel,
         onToggleEmoji: _toggleEmojiPanel,
@@ -5367,6 +5367,7 @@ class _RichToolbarState extends State<_RichToolbar> {
           final canRedo =
               inTable || (widget.contentActions?.canRedo ?? widget.state.canRedo);
           return ComposerDesktopWorkbench(
+            topBanner: widget.topBanner,
             anchor: widget.toolsAnchor,
             onExpandTools: widget.onToggleTools,
             onResetPinned: widget.onResetPinned,

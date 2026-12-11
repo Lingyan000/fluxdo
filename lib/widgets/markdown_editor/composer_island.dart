@@ -21,6 +21,7 @@ class ComposerIsland extends StatelessWidget {
     this.expansion = 0,
     this.docked = false,
     this.bottomSafeInset = 0,
+    this.surfaceKey = const ValueKey('composer-island-surface'),
   });
   final Widget child;
   final ComposerToolsAnchor? toolsAnchor;
@@ -35,6 +36,9 @@ class ComposerIsland extends StatelessWidget {
 
   /// 贴底抽屉态下包进玻璃表面内部的底部安全区高度（承接 Home 指示条，消除下方空白条）。
   final double bottomSafeInset;
+
+  /// 玻璃表面的标识 Key；工具栏保持默认，其他复用同款材质的浮岛可自定义避免冲突。
+  final Key? surfaceKey;
 
   @override
   Widget build(BuildContext context) {
@@ -85,7 +89,7 @@ class ComposerIsland extends StatelessWidget {
                 ? const BoxDecoration()
                 : ShapeDecoration(shape: outlineShape),
             child: GlassSurfaceFrame(
-              key: const ValueKey('composer-island-surface'),
+              key: surfaceKey,
               radius: radius,
               bottomFlat: docked,
               recipe: GlassRecipe.lerp(

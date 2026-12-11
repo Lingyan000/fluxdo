@@ -6,6 +6,7 @@ import 'package:fluxdo/widgets/markdown_editor/composer_submission_snapshot.dart
 
 import '../markdown_editor/uploads/upload_task_labels.dart';
 
+import 'package:fluxdo/widgets/markdown_editor/composer_draft_restore_banner.dart';
 import 'package:fluxdo/widgets/markdown_editor/composer_draft_status.dart';
 
 import '../../utils/platform_utils.dart';
@@ -1668,281 +1669,21 @@ class _ReplySheetState extends ConsumerState<ReplySheet>
     }
   }
 
-  String _draftPreviewText(Draft draft) {
-    final title = draft.data.title?.trim() ?? '';
-    if (title.isNotEmpty) return title;
-    final reply = draft.data.reply ?? '';
-    return reply.replaceAll(RegExp(r'\s+'), ' ').trim();
-  }
+  Widget _buildDraftRestoreBanner(Draft draft, {required bool desktop}) =>
+      ComposerDraftRestoreBanner(
+        draft: draft,
+        desktop: desktop,
+        bannerKey: const ValueKey('reply-draft-banner'),
+        restoreKey: const ValueKey('reply-draft-restore'),
+        discardKey: const ValueKey('reply-draft-discard'),
+        onRestore: _acceptPendingDraft,
+        onDiscard: _discardPendingDraft,
+      );
 
-  /// 移动端草稿恢复卡：与 CreateTopicPage 同款，保留用户抢先输入的同时允许恢复旧草稿。
-  Widget _buildIslandDraftBanner(ThemeData theme, Draft draft) {
-    final colorScheme = theme.colorScheme;
-    final isDark = theme.brightness == Brightness.dark;
-    final shadows = context.themeStyle.shadows;
-    final preview = _draftPreviewText(draft);
-    final cardShape = RoundedSuperellipseBorder(
-      borderRadius: context.shapes.borderRadius(18),
-      side: shadows
-          ? BorderSide.none
-          : BorderSide(
-              color: colorScheme.outlineVariant.withValues(alpha: 0.45),
-              width: 0.6,
-            ),
-    );
-    final buttonShape = RoundedSuperellipseBorder(
-      borderRadius: context.shapes.borderRadius(9999),
-    );
-
-    return Material(
-      key: const ValueKey('reply-draft-banner'),
-      color: colorScheme.surfaceContainerHigh,
-      shape: cardShape,
-      elevation: shadows ? 2 : 0,
-      shadowColor: Colors.black.withValues(alpha: isDark ? 0.3 : 0.12),
-      clipBehavior: Clip.antiAlias,
-      child: ConstrainedBox(
-        constraints: const BoxConstraints(
-          minHeight: ComposerWorkbench.bannerRowHeight,
-        ),
-        child: Padding(
-          padding: const EdgeInsets.fromLTRB(12, 10, 10, 10),
-          child: Row(
-            children: [
-              DecoratedBox(
-                decoration: ShapeDecoration(
-                  color: colorScheme.secondaryContainer.withValues(
-                    alpha: isDark ? 0.55 : 0.85,
-                  ),
-                  shape: RoundedSuperellipseBorder(
-                    borderRadius: context.shapes.borderRadius(10),
-                  ),
-                ),
-                child: SizedBox.square(
-                  dimension: 34,
-                  child: Icon(
-                    Symbols.history_rounded,
-                    size: 18,
-                    color: context.emphasis.accent,
-                  ),
-                ),
-              ),
-              const SizedBox(width: 10),
-              Expanded(
-                child: preview.isNotEmpty
-                    ? Column(
-                        mainAxisSize: MainAxisSize.min,
-                        crossAxisAlignment: CrossAxisAlignment.start,
-                        children: [
-                          Text(
-                            context.l10n.createTopic_draftBannerTitle,
-                            maxLines: 1,
-                            overflow: TextOverflow.ellipsis,
-                            style: theme.textTheme.labelSmall?.copyWith(
-                              color: colorScheme.onSurfaceVariant,
-                              height: 1.2,
-                            ),
-                          ),
-                          const SizedBox(height: 1),
-                          Text(
-                            preview,
-                            maxLines: 1,
-                            overflow: TextOverflow.ellipsis,
-                            style: theme.textTheme.bodyMedium?.copyWith(
-                              color: colorScheme.onSurface,
-                              fontWeight: FontWeight.w600,
-                              height: 1.25,
-                            ),
-                          ),
-                        ],
-                      )
-                    : Text(
-                        context.l10n.createTopic_draftBannerTitle,
-                        maxLines: 1,
-                        overflow: TextOverflow.ellipsis,
-                        style: theme.textTheme.bodyMedium?.copyWith(
-                          color: colorScheme.onSurface,
-                          fontWeight: FontWeight.w600,
-                        ),
-                      ),
-              ),
-              const SizedBox(width: 8),
-              TextButton(
-                key: const ValueKey('reply-draft-discard'),
-                style: TextButton.styleFrom(
-                  foregroundColor: colorScheme.onSurfaceVariant,
-                  tapTargetSize: MaterialTapTargetSize.shrinkWrap,
-                  minimumSize: const Size(0, 36),
-                  padding: const EdgeInsets.symmetric(
-                    horizontal: 12,
-                    vertical: 0,
-                  ),
-                  shape: buttonShape,
-                  textStyle: theme.textTheme.labelLarge?.copyWith(
-                    fontWeight: FontWeight.w500,
-                    fontSize: 13.5,
-                  ),
-                ),
-                onPressed: _discardPendingDraft,
-                child: Text(context.l10n.common_discard),
-              ),
-              const SizedBox(width: 4),
-              FilledButton.tonal(
-                key: const ValueKey('reply-draft-restore'),
-                style: FilledButton.styleFrom(
-                  tapTargetSize: MaterialTapTargetSize.shrinkWrap,
-                  minimumSize: const Size(0, 36),
-                  padding: const EdgeInsets.symmetric(
-                    horizontal: 16,
-                    vertical: 0,
-                  ),
-                  shape: buttonShape,
-                  textStyle: theme.textTheme.labelLarge?.copyWith(
-                    fontWeight: FontWeight.w600,
-                    fontSize: 13.5,
-                  ),
-                ),
-                onPressed: _acceptPendingDraft,
-                child: Text(context.l10n.common_restore),
-              ),
-            ],
-          ),
-        ),
-      ),
-    );
-  }
-
-  /// 桌面端轻悬浮草稿恢复胶囊（与 CreateTopicPage 同款）。
-  Widget _buildDesktopDraftPill(ThemeData theme, Draft draft) {
-    final colorScheme = theme.colorScheme;
-    final isDark = theme.brightness == Brightness.dark;
-    final shadows = context.themeStyle.shadows;
-    final preview = _draftPreviewText(draft);
-    final label = preview.isNotEmpty
-        ? preview
-        : context.l10n.createTopic_draftBannerTitle;
-    final pillShape = RoundedSuperellipseBorder(
-      borderRadius: context.shapes.borderRadius(9999),
-      side: shadows
-          ? BorderSide.none
-          : BorderSide(color: colorScheme.outlineVariant, width: 0.5),
-    );
-    final buttonShape = RoundedSuperellipseBorder(
-      borderRadius: context.shapes.borderRadius(9999),
-    );
-
-    return TextFieldTapRegion(
-      child: Material(
-        key: const ValueKey('reply-draft-banner'),
-        color: colorScheme.surfaceContainerHigh,
-        shape: pillShape,
-        elevation: shadows ? 2 : 0,
-        shadowColor: Colors.black.withValues(alpha: isDark ? 0.32 : 0.14),
-        clipBehavior: Clip.antiAlias,
-        child: SizedBox(
-          height: 36,
-          child: Padding(
-            padding: const EdgeInsets.fromLTRB(12, 0, 4, 0),
-            child: Row(
-              mainAxisSize: MainAxisSize.min,
-              children: [
-                Icon(
-                  Symbols.history_rounded,
-                  size: 16,
-                  color: context.emphasis.accent,
-                ),
-                const SizedBox(width: 6),
-                Flexible(
-                  child: Text(
-                    label,
-                    maxLines: 1,
-                    overflow: TextOverflow.ellipsis,
-                    style: theme.textTheme.bodySmall?.copyWith(
-                      color: colorScheme.onSurface,
-                      fontWeight: FontWeight.w500,
-                      fontSize: 13,
-                    ),
-                  ),
-                ),
-                const SizedBox(width: 8),
-                FilledButton.tonal(
-                  key: const ValueKey('reply-draft-restore'),
-                  style: FilledButton.styleFrom(
-                    visualDensity: VisualDensity.compact,
-                    tapTargetSize: MaterialTapTargetSize.shrinkWrap,
-                    minimumSize: const Size(0, 26),
-                    padding: const EdgeInsets.symmetric(
-                      horizontal: 10,
-                      vertical: 0,
-                    ),
-                    shape: buttonShape,
-                    textStyle: theme.textTheme.labelMedium?.copyWith(
-                      fontWeight: FontWeight.w600,
-                      fontSize: 12,
-                    ),
-                  ),
-                  onPressed: _acceptPendingDraft,
-                  child: Text(context.l10n.common_restore),
-                ),
-                const SizedBox(width: 2),
-                IconButton(
-                  key: const ValueKey('reply-draft-discard'),
-                  tooltip: context.l10n.common_discard,
-                  onPressed: _discardPendingDraft,
-                  padding: EdgeInsets.zero,
-                  constraints: const BoxConstraints.tightFor(
-                    width: 28,
-                    height: 28,
-                  ),
-                  style: IconButton.styleFrom(
-                    foregroundColor: colorScheme.onSurfaceVariant,
-                    tapTargetSize: MaterialTapTargetSize.shrinkWrap,
-                    shape: buttonShape,
-                  ),
-                  icon: const Icon(Symbols.close_rounded, size: 15),
-                ),
-              ],
-            ),
-          ),
-        ),
-      ),
-    );
-  }
-
-  Widget _buildBodyOverlay(ThemeData theme) {
-    final charCount = CharacterCountsOverlay(
-      length: _contentLength,
-      minimumLength: _minPostLength,
-    );
-    if (!PlatformUtils.isDesktop) return charCount;
-
-    final pendingDraft = _pendingRestoreDraft;
-    return Row(
-      mainAxisAlignment: MainAxisAlignment.spaceBetween,
-      crossAxisAlignment: CrossAxisAlignment.center,
-      children: [
-        Flexible(
-          child: AnimatedSwitcher(
-            duration: const Duration(milliseconds: 200),
-            reverseDuration: const Duration(milliseconds: 140),
-            switchInCurve: Curves.easeOutCubic,
-            switchOutCurve: Curves.easeInCubic,
-            child: pendingDraft == null
-                ? const SizedBox.shrink()
-                : Padding(
-                    key: const ValueKey('reply-draft-banner-slot'),
-                    padding: const EdgeInsets.only(right: 12),
-                    child: ConstrainedBox(
-                      constraints: const BoxConstraints(maxWidth: 340),
-                      child: _buildDesktopDraftPill(theme, pendingDraft),
-                    ),
-                  ),
-          ),
-        ),
-        charCount,
-      ],
-    );
-  }
+  Widget _buildBodyOverlay() => CharacterCountsOverlay(
+    length: _contentLength,
+    minimumLength: _minPostLength,
+  );
 
   @override
   Widget build(BuildContext context) {
@@ -2118,11 +1859,11 @@ class _ReplySheetState extends ConsumerState<ReplySheet>
                                               ? null
                                               : _buildReplyContext(),
                                           toolbarBanner:
-                                              !PlatformUtils.isDesktop &&
-                                                  _pendingRestoreDraft != null
-                                              ? _buildIslandDraftBanner(
-                                                  theme,
+                                              _pendingRestoreDraft != null
+                                              ? _buildDraftRestoreBanner(
                                                   _pendingRestoreDraft!,
+                                                  desktop:
+                                                      PlatformUtils.isDesktop,
                                                 )
                                               : null,
                                           onSwitchToSource: () => _setViewMode(
@@ -2132,7 +1873,7 @@ class _ReplySheetState extends ConsumerState<ReplySheet>
                                           focusNode: _richFocusNode,
                                           hintText:
                                               context.l10n.editor_hintText,
-                                          bodyOverlay: _buildBodyOverlay(theme),
+                                          bodyOverlay: _buildBodyOverlay(),
                                           emojiPanelHeight: _emojiPanelHeight,
                                           onEmojiPanelChanged: (show) {
                                             setState(
@@ -2189,12 +1930,10 @@ class _ReplySheetState extends ConsumerState<ReplySheet>
                                     metaBar: PlatformUtils.isDesktop
                                         ? null
                                         : _buildReplyContext(),
-                                    toolbarBanner:
-                                        !PlatformUtils.isDesktop &&
-                                            _pendingRestoreDraft != null
-                                        ? _buildIslandDraftBanner(
-                                            theme,
+                                    toolbarBanner: _pendingRestoreDraft != null
+                                        ? _buildDraftRestoreBanner(
                                             _pendingRestoreDraft!,
+                                            desktop: PlatformUtils.isDesktop,
                                           )
                                         : null,
                                     onSwitchToRich:
@@ -2211,7 +1950,7 @@ class _ReplySheetState extends ConsumerState<ReplySheet>
                                     expands: true,
                                     // 预览已由头部切换器统一承载(对富文本也生效)
                                     showPreviewButton: false,
-                                    bodyOverlay: _buildBodyOverlay(theme),
+                                    bodyOverlay: _buildBodyOverlay(),
                                     emojiPanelHeight: _emojiPanelHeight,
                                     onEmojiPanelChanged: (show) {
                                       setState(() => _showEmojiPanel = show);

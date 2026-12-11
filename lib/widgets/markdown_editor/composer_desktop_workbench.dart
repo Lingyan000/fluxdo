@@ -25,6 +25,7 @@ class ComposerDesktopWorkbench extends StatefulWidget {
     required this.controls,
     required this.history,
     this.contentActions,
+    this.topBanner,
     this.anchor,
     this.onExpandTools,
     this.onResetPinned,
@@ -36,6 +37,7 @@ class ComposerDesktopWorkbench extends StatefulWidget {
   final List<Widget> controls;
   final List<Widget> history;
   final Widget? contentActions;
+  final Widget? topBanner;
   final ComposerToolsAnchor? anchor;
   final VoidCallback? onExpandTools;
   final VoidCallback? onResetPinned;
@@ -501,6 +503,9 @@ class _ComposerDesktopWorkbenchState extends State<ComposerDesktopWorkbench>
     final fadeSurface = PageBackgroundScope.isActive(context)
         ? null
         : theme.colorScheme.surface;
+    final reduceMotion =
+        MediaQuery.disableAnimationsOf(context) ||
+        MediaQuery.reduceMotionOf(context);
 
     final normalHeight = math.min(
       height - 48,
@@ -545,6 +550,56 @@ class _ComposerDesktopWorkbenchState extends State<ComposerDesktopWorkbench>
                 ),
               ),
             ),
+          Positioned(
+            left: rail ? ComposerDesktopViewport.documentSideInset : 16,
+            right: rail ? ComposerDesktopViewport.documentSideInset : 16,
+            bottom: viewport.bannerBottomMargin,
+            child: AnimatedBuilder(
+              animation: _panelAnimation,
+              builder: (context, child) {
+                final p = _panelAnimation.value;
+                if (p <= 0) return child!;
+                return IgnorePointer(
+                  ignoring: p > 0.2,
+                  child: Opacity(
+                    opacity: (1 - p * 1.4).clamp(0.0, 1.0),
+                    child: child,
+                  ),
+                );
+              },
+              child: Align(
+                alignment: Alignment.bottomCenter,
+                child: ConstrainedBox(
+                  constraints: const BoxConstraints(
+                    maxWidth: ComposerDesktopViewport.bannerMaxWidth,
+                  ),
+                  child: AnimatedSwitcher(
+                    duration: reduceMotion
+                        ? Duration.zero
+                        : const Duration(milliseconds: 220),
+                    reverseDuration: reduceMotion
+                        ? Duration.zero
+                        : const Duration(milliseconds: 160),
+                    switchInCurve: Curves.easeOutCubic,
+                    switchOutCurve: Curves.easeInCubic,
+                    transitionBuilder: (child, animation) => reduceMotion
+                        ? child
+                        : FadeTransition(
+                            opacity: animation,
+                            child: SlideTransition(
+                              position: Tween<Offset>(
+                                begin: const Offset(0, 0.16),
+                                end: Offset.zero,
+                              ).animate(animation),
+                              child: child,
+                            ),
+                          ),
+                    child: widget.topBanner ?? const SizedBox.shrink(),
+                  ),
+                ),
+              ),
+            ),
+          ),
           if (rail && history.isNotEmpty)
             Positioned(
               left: 24,
@@ -607,7 +662,7 @@ class _ComposerDesktopWorkbenchState extends State<ComposerDesktopWorkbench>
             Positioned(
               left: 16,
               right: 16,
-              bottom: 14,
+              bottom: ComposerDesktopViewport.narrowBottomBarOffset,
               height: _barExtent,
               child: Center(
                 child: SizedBox(

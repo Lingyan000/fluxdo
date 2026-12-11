@@ -3,6 +3,7 @@ import 'package:fluxdo/widgets/markdown_editor/composer_submission_snapshot.dart
 
 import '../widgets/markdown_editor/uploads/upload_task_labels.dart';
 
+import 'package:fluxdo/widgets/markdown_editor/composer_draft_restore_banner.dart';
 import 'package:fluxdo/widgets/markdown_editor/composer_draft_status.dart';
 
 import '../widgets/markdown_editor/composer_chrome.dart';
@@ -10,7 +11,6 @@ import '../utils/platform_utils.dart';
 
 import 'dart:async';
 
-import 'package:app_icons/app_icons.dart';
 import 'package:material_ui/material_ui.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 
@@ -52,7 +52,6 @@ import 'package:fluxdo/services/local_notification_service.dart'
 
 import '../constants.dart';
 import '../l10n/s.dart';
-import '../theme/theme_style.dart';
 import '../utils/dialog_utils.dart';
 import '../utils/discourse_url_parser.dart';
 import 'pending_posts_page.dart';
@@ -1435,246 +1434,16 @@ class _CreateTopicPageState extends ConsumerState<CreateTopicPage> {
     }
   }
 
-  /// 提取草稿单行预览：优先显示标题，无标题时取正文首句。
-  String _draftPreviewText(Draft draft) {
-    final title = draft.data.title?.trim() ?? '';
-    if (title.isNotEmpty) return title;
-    final reply = draft.data.reply ?? '';
-    return reply.replaceAll(RegExp(r'\s+'), ' ').trim();
-  }
-
-  /// 独立悬浮在移动端底部工具岛上方的草稿恢复卡：与工具岛同宽（8dp 边距）并隔开 8dp，
-  /// 采用与顶栏胶囊同源的无描边实色表面，按钮按标准 36dp 触控尺寸排布。
-  Widget _buildIslandDraftBanner(ThemeData theme, Draft draft) {
-    final colorScheme = theme.colorScheme;
-    final isDark = theme.brightness == Brightness.dark;
-    final shadows = context.themeStyle.shadows;
-    final preview = _draftPreviewText(draft);
-    final cardShape = RoundedSuperellipseBorder(
-      borderRadius: context.shapes.borderRadius(18),
-      side: shadows
-          ? BorderSide.none
-          : BorderSide(
-              color: colorScheme.outlineVariant.withValues(alpha: 0.45),
-              width: 0.6,
-            ),
-    );
-    final buttonShape = RoundedSuperellipseBorder(
-      borderRadius: context.shapes.borderRadius(9999),
-    );
-
-    return Material(
-      key: const ValueKey('create-topic-draft-banner'),
-      color: colorScheme.surfaceContainerHigh,
-      shape: cardShape,
-      elevation: shadows ? 2 : 0,
-      shadowColor: Colors.black.withValues(alpha: isDark ? 0.3 : 0.12),
-      clipBehavior: Clip.antiAlias,
-      child: ConstrainedBox(
-        constraints: const BoxConstraints(
-          minHeight: ComposerWorkbench.bannerRowHeight,
-        ),
-        child: Padding(
-          padding: const EdgeInsets.fromLTRB(12, 10, 10, 10),
-          child: Row(
-            children: [
-              DecoratedBox(
-                decoration: ShapeDecoration(
-                  color: colorScheme.secondaryContainer.withValues(
-                    alpha: isDark ? 0.55 : 0.85,
-                  ),
-                  shape: RoundedSuperellipseBorder(
-                    borderRadius: context.shapes.borderRadius(10),
-                  ),
-                ),
-                child: SizedBox.square(
-                  dimension: 34,
-                  child: Icon(
-                    Symbols.history_rounded,
-                    size: 18,
-                    color: context.emphasis.accent,
-                  ),
-                ),
-              ),
-              const SizedBox(width: 10),
-              Expanded(
-                child: preview.isNotEmpty
-                    ? Column(
-                        mainAxisSize: MainAxisSize.min,
-                        crossAxisAlignment: CrossAxisAlignment.start,
-                        children: [
-                          Text(
-                            context.l10n.createTopic_draftBannerTitle,
-                            maxLines: 1,
-                            overflow: TextOverflow.ellipsis,
-                            style: theme.textTheme.labelSmall?.copyWith(
-                              color: colorScheme.onSurfaceVariant,
-                              height: 1.2,
-                            ),
-                          ),
-                          const SizedBox(height: 1),
-                          Text(
-                            preview,
-                            maxLines: 1,
-                            overflow: TextOverflow.ellipsis,
-                            style: theme.textTheme.bodyMedium?.copyWith(
-                              color: colorScheme.onSurface,
-                              fontWeight: FontWeight.w600,
-                              height: 1.25,
-                            ),
-                          ),
-                        ],
-                      )
-                    : Text(
-                        context.l10n.createTopic_draftBannerTitle,
-                        maxLines: 1,
-                        overflow: TextOverflow.ellipsis,
-                        style: theme.textTheme.bodyMedium?.copyWith(
-                          color: colorScheme.onSurface,
-                          fontWeight: FontWeight.w600,
-                        ),
-                      ),
-              ),
-              const SizedBox(width: 8),
-              TextButton(
-                key: const ValueKey('create-topic-draft-discard'),
-                style: TextButton.styleFrom(
-                  foregroundColor: colorScheme.onSurfaceVariant,
-                  tapTargetSize: MaterialTapTargetSize.shrinkWrap,
-                  minimumSize: const Size(0, 36),
-                  padding: const EdgeInsets.symmetric(
-                    horizontal: 12,
-                    vertical: 0,
-                  ),
-                  shape: buttonShape,
-                  textStyle: theme.textTheme.labelLarge?.copyWith(
-                    fontWeight: FontWeight.w500,
-                    fontSize: 13.5,
-                  ),
-                ),
-                onPressed: _discardPendingDraft,
-                child: Text(context.l10n.common_discard),
-              ),
-              const SizedBox(width: 4),
-              FilledButton.tonal(
-                style: FilledButton.styleFrom(
-                  tapTargetSize: MaterialTapTargetSize.shrinkWrap,
-                  minimumSize: const Size(0, 36),
-                  padding: const EdgeInsets.symmetric(
-                    horizontal: 16,
-                    vertical: 0,
-                  ),
-                  shape: buttonShape,
-                  textStyle: theme.textTheme.labelLarge?.copyWith(
-                    fontWeight: FontWeight.w600,
-                    fontSize: 13.5,
-                  ),
-                ),
-                onPressed: _acceptPendingDraft,
-                child: Text(context.l10n.common_restore),
-              ),
-            ],
-          ),
-        ),
-      ),
-    );
-  }
-
-  /// 桌面端底部轻悬浮草稿胶囊（桌面无移动端底部大工具岛，沿用顶栏同款无描边胶囊）。
-  Widget _buildDesktopDraftPill(ThemeData theme, Draft draft) {
-    final colorScheme = theme.colorScheme;
-    final isDark = theme.brightness == Brightness.dark;
-    final shadows = context.themeStyle.shadows;
-    final preview = _draftPreviewText(draft);
-    final label = preview.isNotEmpty
-        ? preview
-        : context.l10n.createTopic_draftBannerTitle;
-    final pillShape = RoundedSuperellipseBorder(
-      borderRadius: context.shapes.borderRadius(9999),
-      side: shadows
-          ? BorderSide.none
-          : BorderSide(color: colorScheme.outlineVariant, width: 0.5),
-    );
-    final buttonShape = RoundedSuperellipseBorder(
-      borderRadius: context.shapes.borderRadius(9999),
-    );
-
-    return TextFieldTapRegion(
-      child: Material(
-        key: const ValueKey('create-topic-draft-banner'),
-        color: colorScheme.surfaceContainerHigh,
-        shape: pillShape,
-        elevation: shadows ? 2 : 0,
-        shadowColor: Colors.black.withValues(alpha: isDark ? 0.32 : 0.14),
-        clipBehavior: Clip.antiAlias,
-        child: SizedBox(
-          height: 36,
-          child: Padding(
-            padding: const EdgeInsets.fromLTRB(12, 0, 4, 0),
-            child: Row(
-              mainAxisSize: MainAxisSize.min,
-              children: [
-                Icon(
-                  Symbols.history_rounded,
-                  size: 16,
-                  color: context.emphasis.accent,
-                ),
-                const SizedBox(width: 6),
-                Flexible(
-                  child: Text(
-                    label,
-                    maxLines: 1,
-                    overflow: TextOverflow.ellipsis,
-                    style: theme.textTheme.bodySmall?.copyWith(
-                      color: colorScheme.onSurface,
-                      fontWeight: FontWeight.w500,
-                      fontSize: 13,
-                    ),
-                  ),
-                ),
-                const SizedBox(width: 8),
-                FilledButton.tonal(
-                  style: FilledButton.styleFrom(
-                    visualDensity: VisualDensity.compact,
-                    tapTargetSize: MaterialTapTargetSize.shrinkWrap,
-                    minimumSize: const Size(0, 26),
-                    padding: const EdgeInsets.symmetric(
-                      horizontal: 10,
-                      vertical: 0,
-                    ),
-                    shape: buttonShape,
-                    textStyle: theme.textTheme.labelMedium?.copyWith(
-                      fontWeight: FontWeight.w600,
-                      fontSize: 12,
-                    ),
-                  ),
-                  onPressed: _acceptPendingDraft,
-                  child: Text(context.l10n.common_restore),
-                ),
-                const SizedBox(width: 2),
-                IconButton(
-                  key: const ValueKey('create-topic-draft-discard'),
-                  tooltip: context.l10n.common_discard,
-                  onPressed: _discardPendingDraft,
-                  padding: EdgeInsets.zero,
-                  constraints: const BoxConstraints.tightFor(
-                    width: 28,
-                    height: 28,
-                  ),
-                  style: IconButton.styleFrom(
-                    foregroundColor: colorScheme.onSurfaceVariant,
-                    tapTargetSize: MaterialTapTargetSize.shrinkWrap,
-                    shape: buttonShape,
-                  ),
-                  icon: const Icon(Symbols.close_rounded, size: 15),
-                ),
-              ],
-            ),
-          ),
-        ),
-      ),
-    );
-  }
+  Widget _buildDraftRestoreBanner(Draft draft, {required bool desktop}) =>
+      ComposerDraftRestoreBanner(
+        draft: draft,
+        desktop: desktop,
+        bannerKey: const ValueKey('create-topic-draft-banner'),
+        restoreKey: const ValueKey('create-topic-draft-restore'),
+        discardKey: const ValueKey('create-topic-draft-discard'),
+        onRestore: _acceptPendingDraft,
+        onDiscard: _discardPendingDraft,
+      );
 
   /// 滚动头部:顶部透明 AppBar 避让 + 标题输入。写作流只留标题+正文
   /// 分类/标签在顶栏或底部浮岛常驻；标题与正文同滚,
@@ -1786,51 +1555,11 @@ class _CreateTopicPageState extends ConsumerState<CreateTopicPage> {
     );
   }
 
-  /// 正文区右下角字数提示（移动端草稿条融进底部工具岛，此处保持纯粹；桌面端同时承载轻胶囊）。
-  Widget _buildBodyOverlay(ThemeData theme, {required bool desktop}) {
-    final charCount = CharacterCountsOverlay(
-      length: _contentLength,
-      minimumLength: _minContentLength,
-    );
-    if (!desktop) return charCount;
-
-    final pendingDraft = _pendingRestoreDraft;
-    return Row(
-      mainAxisAlignment: MainAxisAlignment.spaceBetween,
-      crossAxisAlignment: CrossAxisAlignment.center,
-      children: [
-        Flexible(
-          child: AnimatedSwitcher(
-            duration: const Duration(milliseconds: 200),
-            reverseDuration: const Duration(milliseconds: 140),
-            switchInCurve: Curves.easeOutCubic,
-            switchOutCurve: Curves.easeInCubic,
-            transitionBuilder: (child, animation) => FadeTransition(
-              opacity: animation,
-              child: SlideTransition(
-                position: Tween<Offset>(
-                  begin: const Offset(0, 0.2),
-                  end: Offset.zero,
-                ).animate(animation),
-                child: child,
-              ),
-            ),
-            child: pendingDraft == null
-                ? const SizedBox.shrink()
-                : Padding(
-                    key: const ValueKey('create-topic-draft-banner-slot'),
-                    padding: const EdgeInsets.only(right: 12),
-                    child: ConstrainedBox(
-                      constraints: const BoxConstraints(maxWidth: 340),
-                      child: _buildDesktopDraftPill(theme, pendingDraft),
-                    ),
-                  ),
-          ),
-        ),
-        charCount,
-      ],
-    );
-  }
+  /// 正文区右下角字数提示（草稿恢复提示统一由底部浮岛槽承载，并自动联动抬升此处）。
+  Widget _buildBodyOverlay() => CharacterCountsOverlay(
+    length: _contentLength,
+    minimumLength: _minContentLength,
+  );
 
   /// 底部属性条:分类/标签/字数(编辑区与工具栏之间,常驻可改)
   Widget _buildMetaBar(
@@ -2068,17 +1797,13 @@ class _CreateTopicPageState extends ConsumerState<CreateTopicPage> {
                                               tagsAsync,
                                             ),
                                       toolbarBanner:
-                                          !desktop &&
-                                              _pendingRestoreDraft != null
-                                          ? _buildIslandDraftBanner(
-                                              theme,
+                                          _pendingRestoreDraft != null
+                                          ? _buildDraftRestoreBanner(
                                               _pendingRestoreDraft!,
+                                              desktop: desktop,
                                             )
                                           : null,
-                                      bodyOverlay: _buildBodyOverlay(
-                                        theme,
-                                        desktop: desktop,
-                                      ),
+                                      bodyOverlay: _buildBodyOverlay(),
                                       controller: _contentController,
                                       focusNode: _richFocusNode,
                                       hintText:
@@ -2160,17 +1885,13 @@ class _CreateTopicPageState extends ConsumerState<CreateTopicPage> {
                                               tagsAsync,
                                             ),
                                       toolbarBanner:
-                                          !desktop &&
-                                              _pendingRestoreDraft != null
-                                          ? _buildIslandDraftBanner(
-                                              theme,
+                                          _pendingRestoreDraft != null
+                                          ? _buildDraftRestoreBanner(
                                               _pendingRestoreDraft!,
+                                              desktop: desktop,
                                             )
                                           : null,
-                                      bodyOverlay: _buildBodyOverlay(
-                                        theme,
-                                        desktop: desktop,
-                                      ),
+                                      bodyOverlay: _buildBodyOverlay(),
                                       controller: _contentController,
                                       focusNode: _sourceFocusNode,
                                       hintText:

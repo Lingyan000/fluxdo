@@ -1716,6 +1716,7 @@ class MarkdownToolbarState extends State<MarkdownToolbar> {
         ComposerDesktopViewport.maybeOf(context) != null) {
       final undo = widget.undoController;
       return ComposerDesktopWorkbench(
+        topBanner: widget.topBanner,
         anchor: widget.toolsAnchor,
         onExpandTools: widget.onToggleTools,
         onResetPinned: widget.onResetPinned,

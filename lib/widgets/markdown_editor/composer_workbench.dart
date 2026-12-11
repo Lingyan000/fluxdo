@@ -1092,35 +1092,52 @@ class _ComposerEditorLayoutState extends State<ComposerEditorLayout>
       final side = layout.useRail
           ? ComposerDesktopViewport.documentSideInset
           : 0.0;
-      return ComposerDesktopViewport(
-        size: bounds.biggest,
-        topInset: topInset,
-        child: Stack(
-          key: const ValueKey('composer-writing-canvas'),
-          fit: StackFit.expand,
-          children: [
-            Positioned.fill(
-              left: side,
-              right: side,
-              child: MediaQuery(
-                data: MediaQuery.of(context).copyWith(
-                  size: Size(
-                    bounds.maxWidth - side * 2,
-                    MediaQuery.sizeOf(context).height,
+      final targetExtraBottom = widget.extraToolbarHeight > 0
+          ? math.max(
+              0.0,
+              layout.bannerBottomMargin +
+                  widget.extraToolbarHeight -
+                  layout.documentBottomInset,
+            )
+          : 0.0;
+      return TweenAnimationBuilder<double>(
+        tween: Tween(end: targetExtraBottom),
+        duration: _disableAnimations
+            ? Duration.zero
+            : const Duration(milliseconds: 220),
+        curve: Curves.easeOutCubic,
+        child: Positioned.fill(child: widget.toolbar),
+        builder: (context, animatedExtraBottom, toolbarChild) =>
+            ComposerDesktopViewport(
+              size: bounds.biggest,
+              topInset: topInset,
+              child: Stack(
+                key: const ValueKey('composer-writing-canvas'),
+                fit: StackFit.expand,
+                children: [
+                  Positioned.fill(
+                    left: side,
+                    right: side,
+                    child: MediaQuery(
+                      data: MediaQuery.of(context).copyWith(
+                        size: Size(
+                          bounds.maxWidth - side * 2,
+                          MediaQuery.sizeOf(context).height,
+                        ),
+                      ),
+                      child: Builder(
+                        builder: (context) => widget.bodyBuilder(
+                          context,
+                          layout.documentBottomInset + animatedExtraBottom,
+                          bounds.maxHeight,
+                        ),
+                      ),
+                    ),
                   ),
-                ),
-                child: Builder(
-                  builder: (context) => widget.bodyBuilder(
-                    context,
-                    layout.documentBottomInset,
-                    bounds.maxHeight,
-                  ),
-                ),
+                  toolbarChild!,
+                ],
               ),
             ),
-            Positioned.fill(child: widget.toolbar),
-          ],
-        ),
       );
     },
   );

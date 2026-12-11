@@ -1552,7 +1552,7 @@ class MarkdownEditorState extends ConsumerState<MarkdownEditor> {
       onInteractiveKeyboardChanged: _onInteractiveKeyboardChanged,
       customPanelVisible: showEmojiPanel,
       heldKeyboardHeight: _effectiveHeldKeyboardHeight,
-      extraToolbarHeight: !_isDesktop && widget.toolbarBanner != null
+      extraToolbarHeight: widget.toolbarBanner != null
           ? ComposerWorkbench.bannerOccupiedHeight
           : 0,
       bodyBuilder: (context, bottomInset, viewportHeight) {
@@ -1681,7 +1681,7 @@ class MarkdownEditorState extends ConsumerState<MarkdownEditor> {
       toolbar: TextFieldTapRegion(
         child: MarkdownToolbar(
           key: _toolbarKey,
-          topBanner: _isDesktop ? null : widget.toolbarBanner,
+          topBanner: widget.toolbarBanner,
           metaBar: _isDesktop ? null : widget.metaBar,
           controller: widget.controller,
           focusNode: _focusNode,
