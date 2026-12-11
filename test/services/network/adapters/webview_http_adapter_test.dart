@@ -2,6 +2,8 @@ import 'dart:async';
 import 'dart:convert';
 
 import 'package:dio/dio.dart';
+import 'package:enhanced_cookie_jar/enhanced_cookie_jar.dart';
+import 'package:flutter/services.dart';
 import 'package:flutter_inappwebview/flutter_inappwebview.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:fluxdo/constants.dart';
@@ -560,8 +562,9 @@ void main() {
         sentinel: sentinel,
       );
       sentinel.replaceDependenciesForTest(writer: memWriter, jar: memJar);
-      addTearDown(() {
+      addTearDown(() async {
         if (!holdWrite.isCompleted) holdWrite.complete();
+        await sentinel.drain();
         priming.resetForTest();
         sentinel.resetForTest();
         priming.replaceDependenciesForTest(
@@ -656,8 +659,9 @@ void main() {
         sentinel: sentinel,
       );
       sentinel.replaceDependenciesForTest(writer: memWriter, jar: memJar);
-      addTearDown(() {
+      addTearDown(() async {
         if (!holdWrite.isCompleted) holdWrite.complete();
+        await sentinel.drain();
         priming.resetForTest();
         sentinel.resetForTest();
         priming.replaceDependenciesForTest(
@@ -755,8 +759,9 @@ void main() {
         sentinel: sentinel,
       );
       sentinel.replaceDependenciesForTest(writer: memWriter, jar: memJar);
-      addTearDown(() {
+      addTearDown(() async {
         if (!holdDelete.isCompleted) holdDelete.complete();
+        await sentinel.drain();
         priming.resetForTest();
         sentinel.resetForTest();
         priming.replaceDependenciesForTest(
@@ -834,6 +839,8 @@ void main() {
         ..cookies = [];
       final priming = WebViewCookiePriming.instance;
       final sentinel = SessionCookieSentinel.instance;
+      priming.resetForTest();
+      sentinel.resetForTest();
       sentinel.drainTimeout = const Duration(milliseconds: 50);
       priming.replaceDependenciesForTest(
         writer: memWriter,
@@ -841,8 +848,9 @@ void main() {
         sentinel: sentinel,
       );
       sentinel.replaceDependenciesForTest(writer: memWriter, jar: memJar);
-      addTearDown(() {
+      addTearDown(() async {
         if (!holdClearShared.isCompleted) holdClearShared.complete();
+        await sentinel.drain();
         priming.resetForTest();
         sentinel.resetForTest();
         priming.replaceDependenciesForTest(
@@ -922,6 +930,1254 @@ void main() {
       await Future<void>.delayed(const Duration(milliseconds: 30));
       await sentinel.drain();
       expect(memWriter.cookies.where((c) => c.name == '_t'), isEmpty);
+    });
+
+    test('后台写回调在 drain 超时后、写超时前迟到落地仍触发自愈清理旧 _t', () async {
+      final jar = MemoryJar();
+      final writer = MemoryWriter();
+      final priming = WebViewCookiePriming.instance;
+      final sentinel = SessionCookieSentinel.instance;
+      priming.resetForTest();
+      sentinel.resetForTest();
+      sentinel.drainTimeout = const Duration(milliseconds: 60);
+      sentinel.writeTimeout = const Duration(seconds: 5);
+      sentinel.replaceDependenciesForTest(jar: jar, writer: writer);
+      priming.replaceDependenciesForTest(
+        jar: jar,
+        writer: writer,
+        sentinel: sentinel,
+      );
+      addTearDown(() async {
+        priming.resetForTest();
+        sentinel.resetForTest();
+        sentinel.replaceDependenciesForTest(
+          jar: CookieJarService(),
+          writer: RawCookieWriter.instance,
+        );
+        priming.replaceDependenciesForTest(
+          jar: CookieJarService(),
+          writer: RawCookieWriter.instance,
+          sentinel: SessionCookieSentinel.instance,
+        );
+      });
+
+      final finish = writer.holdWrite = Completer<void>();
+      sentinel.scheduleSyncFromJar(origin, ['_t']);
+      await writer.writeStarted.future;
+
+      AuthSession().advance();
+      await sentinel.cancelAllSweeps();
+      jar.cookies.clear();
+      await sentinel.drain();
+      writer.cookies.clear();
+
+      // 迟到写在 writeTimeout(5s) 之前完成，应立即触发当前空会话的补偿清理。
+      finish.complete();
+      await sentinel.drain();
+      expect(writer.cookies, isEmpty);
+    });
+
+    test('旧会话被放弃的删除回调在新会话同步成功后迟到落地，自动恢复新会话 _t', () async {
+      final jar = MemoryJar();
+      final writer = MemoryWriter()
+        ..cookies = [info(token('a')), info(token('b'))];
+      final priming = WebViewCookiePriming.instance;
+      final sentinel = SessionCookieSentinel.instance;
+      priming.resetForTest();
+      sentinel.resetForTest();
+      sentinel.drainTimeout = const Duration(milliseconds: 60);
+      sentinel.replaceDependenciesForTest(jar: jar, writer: writer);
+      priming.replaceDependenciesForTest(
+        jar: jar,
+        writer: writer,
+        sentinel: sentinel,
+      );
+      addTearDown(() async {
+        priming.resetForTest();
+        sentinel.resetForTest();
+        sentinel.replaceDependenciesForTest(
+          jar: CookieJarService(),
+          writer: RawCookieWriter.instance,
+        );
+        priming.replaceDependenciesForTest(
+          jar: CookieJarService(),
+          writer: RawCookieWriter.instance,
+          sentinel: SessionCookieSentinel.instance,
+        );
+      });
+
+      final finish = writer.holdDelete = Completer<void>();
+      final cancel = Completer<void>();
+      final initial = sentinel.syncFromJar(
+        origin,
+        '_t',
+        cancelFuture: cancel.future,
+      );
+      await writer.deleteStarted.future;
+      cancel.complete();
+      expect((await initial).status, SweepStatus.cancelled);
+
+      AuthSession().advance();
+      await sentinel.cancelAllSweeps();
+      jar.cookies.clear();
+      await sentinel.drain();
+      writer.cookies.clear();
+
+      AuthSession().advance();
+      jar.cookies = [token('current', version: 2)];
+      expect(
+        (await sentinel.syncFromJar(origin, '_t')).status,
+        SweepStatus.swept,
+      );
+      expect(writer.cookies.single.value, 'current');
+
+      finish.complete();
+      await sentinel.drain();
+      expect(writer.cookies.length, 1);
+      expect(writer.cookies.single.value, 'current');
+    });
+
+    test('无取消信号的普通 prime 在共享存储清理挂起时按 writeTimeout 超时释放且被追踪', () async {
+      final holdClearShared = Completer<void>();
+      final jar = MemoryJar();
+      final writer = _HoldClearSharedWriter(holdClearShared: holdClearShared);
+      final priming = WebViewCookiePriming.instance;
+      final sentinel = SessionCookieSentinel.instance;
+      priming.resetForTest();
+      sentinel.resetForTest();
+      sentinel.writeTimeout = const Duration(milliseconds: 80);
+      sentinel.replaceDependenciesForTest(jar: jar, writer: writer);
+      priming.replaceDependenciesForTest(
+        jar: jar,
+        writer: writer,
+        sentinel: sentinel,
+      );
+      addTearDown(() {
+        if (!holdClearShared.isCompleted) holdClearShared.complete();
+        priming.resetForTest();
+        sentinel.resetForTest();
+        sentinel.replaceDependenciesForTest(
+          jar: CookieJarService(),
+          writer: RawCookieWriter.instance,
+        );
+        priming.replaceDependenciesForTest(
+          jar: CookieJarService(),
+          writer: RawCookieWriter.instance,
+          sentinel: SessionCookieSentinel.instance,
+        );
+      });
+
+      var settled = 0;
+      Future<void> observe(Future<void> task) async {
+        try {
+          await task;
+        } catch (_) {
+        } finally {
+          settled++;
+        }
+      }
+
+      final first = observe(priming.prime(origin));
+      await writer.clearSharedStarted.future;
+      final second = observe(priming.prime(origin));
+
+      expect(sentinel.inFlightAuthWriteFutures.length, 1);
+      await Future<void>.delayed(const Duration(milliseconds: 180));
+      expect(settled, 2);
+      expect(sentinel.inFlightAuthWriteFutures.length, 1);
+
+      // 释放后续普通 prime 不再被挂起的旧任务阻塞。
+      await priming.prime(origin);
+      expect(writer.cookies.single.value, jar.cookies.single.value);
+
+      holdClearShared.complete();
+      await Future.wait([first, second]);
+      await sentinel.drain();
+      expect(sentinel.inFlightAuthWriteFutures, isEmpty);
+    });
+
+    test('首页进入回写窗口前若有已排队的后台认证同步，退出窗口重预热后返回最新 _t', () async {
+      final jar = _DeferredFinalReadJar();
+      final writer = MemoryWriter()..cookies = [info(jar.cookies.single)];
+      final priming = WebViewCookiePriming.instance;
+      final sentinel = SessionCookieSentinel.instance;
+      priming.resetForTest();
+      sentinel.resetForTest();
+      sentinel.replaceDependenciesForTest(jar: jar, writer: writer);
+      priming.replaceDependenciesForTest(
+        jar: jar,
+        writer: writer,
+        sentinel: sentinel,
+      );
+      addTearDown(() async {
+        if (!jar.release.isCompleted) jar.release.complete();
+        priming.resetForTest();
+        sentinel.resetForTest();
+        sentinel.replaceDependenciesForTest(
+          jar: CookieJarService(),
+          writer: RawCookieWriter.instance,
+        );
+        priming.replaceDependenciesForTest(
+          jar: CookieJarService(),
+          writer: RawCookieWriter.instance,
+          sentinel: SessionCookieSentinel.instance,
+        );
+      });
+
+      final window = priming.primeAndEnterAuthBackSyncWindow(origin);
+      await jar.sampled.future;
+      jar.cookies = [token('next', version: 2)];
+      sentinel.scheduleSyncFromJar(origin, ['_t']);
+      jar.release.complete();
+
+      final release = await window;
+      try {
+        expect(writer.cookies.single.value, 'next');
+      } finally {
+        release();
+      }
+    });
+
+    test('首页复用共享 prime 结束瞬间有新 Jar 更新排队同步时，进入窗口后仍与最新 Jar 一致', () async {
+      final jar = MemoryJar();
+      final writer = MemoryWriter()..cookies = [info(jar.cookies.single)];
+      final priming = WebViewCookiePriming.instance;
+      final sentinel = SessionCookieSentinel.instance;
+      priming.resetForTest();
+      sentinel.resetForTest();
+      sentinel.replaceDependenciesForTest(jar: jar, writer: writer);
+      priming.replaceDependenciesForTest(
+        jar: jar,
+        writer: writer,
+        sentinel: sentinel,
+      );
+      addTearDown(() async {
+        priming.resetForTest();
+        sentinel.resetForTest();
+        sentinel.replaceDependenciesForTest(
+          jar: CookieJarService(),
+          writer: RawCookieWriter.instance,
+        );
+        priming.replaceDependenciesForTest(
+          jar: CookieJarService(),
+          writer: RawCookieWriter.instance,
+          sentinel: SessionCookieSentinel.instance,
+        );
+      });
+
+      final unblock = writer.holdRead = Completer<void>();
+      final ordinary = priming.prime(origin).then((_) {
+        jar.cookies = [token('next', version: 2)];
+        sentinel.scheduleSyncFromJar(origin, ['_t']);
+      });
+      await writer.readStarted.future;
+      final home = priming.primeAndEnterAuthBackSyncWindow(origin);
+      unblock.complete();
+      await ordinary;
+
+      final release = await home;
+      try {
+        expect(writer.cookies.single.value, 'next');
+      } finally {
+        release();
+      }
+    });
+
+    test('首页进入回写窗口前有已排队的显式删除时，退出窗口重放删除并使 WebView 与空 Jar 一致', () async {
+      final jar = _DeferredFinalReadJar();
+      final writer = MemoryWriter()..cookies = [info(jar.cookies.single)];
+      final priming = WebViewCookiePriming.instance;
+      final sentinel = SessionCookieSentinel.instance;
+      priming.resetForTest();
+      sentinel.resetForTest();
+      sentinel.replaceDependenciesForTest(jar: jar, writer: writer);
+      priming.replaceDependenciesForTest(
+        jar: jar,
+        writer: writer,
+        sentinel: sentinel,
+      );
+      addTearDown(() async {
+        if (!jar.release.isCompleted) jar.release.complete();
+        priming.resetForTest();
+        sentinel.resetForTest();
+        sentinel.replaceDependenciesForTest(
+          jar: CookieJarService(),
+          writer: RawCookieWriter.instance,
+        );
+        priming.replaceDependenciesForTest(
+          jar: CookieJarService(),
+          writer: RawCookieWriter.instance,
+          sentinel: SessionCookieSentinel.instance,
+        );
+      });
+
+      final window = priming.primeAndEnterAuthBackSyncWindow(origin);
+      await jar.sampled.future;
+      // 模拟原生响应显式清空 _t 并排队同步删除。
+      jar.cookies = [];
+      sentinel.scheduleSyncFromJar(origin, ['_t']);
+      jar.release.complete();
+
+      final release = await window;
+      try {
+        expect(writer.cookies, isEmpty);
+        expect(writer.deletes, greaterThanOrEqualTo(1));
+      } finally {
+        release();
+      }
+    });
+
+    test('旧 sweep(delete) 与 sweepAll 去重分支的迟到删除在新会话同步后落地，均自动恢复新会话 _forum_session', () async {
+      CanonicalCookie forumSession(String value) => CanonicalCookie(
+        name: '_forum_session',
+        value: value,
+        domain: 'linux.do',
+        path: '/',
+        hostOnly: true,
+        secure: true,
+        httpOnly: true,
+      );
+
+      for (final mode in ['explicit-delete', 'sweep-all-dedup']) {
+        final jar = MemoryJar()..cookies = [];
+        final writer = MemoryWriter()
+          ..cookies = mode == 'explicit-delete'
+              ? [info(forumSession('old_session'))]
+              : [
+                  info(forumSession('old_a')),
+                  CookieFullInfo(
+                    name: '_forum_session',
+                    value: 'old_b',
+                    domain: '.linux.do',
+                    path: '/',
+                  ),
+                ];
+        final priming = WebViewCookiePriming.instance;
+        final sentinel = SessionCookieSentinel.instance;
+        priming.resetForTest();
+        sentinel.resetForTest();
+        sentinel.drainTimeout = const Duration(milliseconds: 60);
+        sentinel.replaceDependenciesForTest(jar: jar, writer: writer);
+        priming.replaceDependenciesForTest(
+          jar: jar,
+          writer: writer,
+          sentinel: sentinel,
+        );
+        addTearDown(() async {
+          priming.resetForTest();
+          sentinel.resetForTest();
+          sentinel.replaceDependenciesForTest(
+            jar: CookieJarService(),
+            writer: RawCookieWriter.instance,
+          );
+          priming.replaceDependenciesForTest(
+            jar: CookieJarService(),
+            writer: RawCookieWriter.instance,
+            sentinel: SessionCookieSentinel.instance,
+          );
+        });
+
+        final finish = writer.holdDelete = Completer<void>();
+        final oldOp = mode == 'explicit-delete'
+            ? sentinel.sweep(
+                origin,
+                '_forum_session',
+                intent: SweepIntent.delete,
+                force: true,
+              )
+            : sentinel.sweepAll(origin);
+        await writer.deleteStarted.future;
+
+        AuthSession().advance();
+        await sentinel.cancelAllSweeps();
+        jar.cookies.clear();
+        await sentinel.drain();
+        writer.cookies.clear();
+
+        AuthSession().advance();
+        jar.cookies = [forumSession('new_session_$mode')];
+        expect(
+          (await sentinel.syncFromJar(origin, '_forum_session')).status,
+          SweepStatus.swept,
+        );
+        expect(writer.cookies.single.value, 'new_session_$mode');
+
+        finish.complete();
+        await oldOp;
+        await sentinel.drain();
+        expect(
+          writer.cookies.map((c) => c.value).toList(),
+          ['new_session_$mode'],
+          reason: 'mode=$mode should restore current _forum_session',
+        );
+      }
+    });
+
+    test('已完成的同步不累积会话取消监听器', () async {
+      final jar = MemoryJar();
+      final writer = MemoryWriter()..cookies = [info(jar.cookies.single)];
+      final priming = WebViewCookiePriming.instance;
+      final sentinel = SessionCookieSentinel.instance;
+      priming.resetForTest();
+      sentinel.resetForTest();
+      sentinel.replaceDependenciesForTest(jar: jar, writer: writer);
+      priming.replaceDependenciesForTest(
+        jar: jar,
+        writer: writer,
+        sentinel: sentinel,
+      );
+      addTearDown(() {
+        priming.resetForTest();
+        sentinel.resetForTest();
+        sentinel.replaceDependenciesForTest(
+          jar: CookieJarService(),
+          writer: RawCookieWriter.instance,
+        );
+        priming.replaceDependenciesForTest(
+          jar: CookieJarService(),
+          writer: RawCookieWriter.instance,
+          sentinel: SessionCookieSentinel.instance,
+        );
+      });
+
+      for (var i = 0; i < 100; i++) {
+        final result = await sentinel.syncFromJar(origin, '_t');
+        expect(result.status, SweepStatus.noop);
+      }
+      await sentinel.drain();
+      expect(sentinel.activeCancelListenerCountForTest, 0);
+    });
+
+    test('首页请求在重放已排队显式删除期间被取消时，显式删除仍独立完成且下一次首页看到空 WebView', () async {
+      final jar = _DeferredFinalReadJar();
+      final writer = MemoryWriter()..cookies = [info(jar.cookies.single)];
+      final priming = WebViewCookiePriming.instance;
+      final sentinel = SessionCookieSentinel.instance;
+      priming.resetForTest();
+      sentinel.resetForTest();
+      sentinel.replaceDependenciesForTest(jar: jar, writer: writer);
+      priming.replaceDependenciesForTest(
+        jar: jar,
+        writer: writer,
+        sentinel: sentinel,
+      );
+      addTearDown(() async {
+        if (!jar.release.isCompleted) jar.release.complete();
+        priming.resetForTest();
+        sentinel.resetForTest();
+        sentinel.replaceDependenciesForTest(
+          jar: CookieJarService(),
+          writer: RawCookieWriter.instance,
+        );
+        priming.replaceDependenciesForTest(
+          jar: CookieJarService(),
+          writer: RawCookieWriter.instance,
+          sentinel: SessionCookieSentinel.instance,
+        );
+      });
+
+      final cancelHome1 = Completer<void>();
+      final home1 = priming.primeAndEnterAuthBackSyncWindow(
+        origin,
+        cancelFuture: cancelHome1.future,
+      );
+      final home1Err = expectLater(
+        home1,
+        throwsA(isA<WebViewPrimingCancelledException>()),
+      );
+      await jar.sampled.future;
+
+      // 显式清空 _t 并排队删除，随后挂住删除操作并在重放期间取消第一次首页请求。
+      jar.cookies = [];
+      sentinel.scheduleSyncFromJar(origin, ['_t']);
+      final holdDelete = writer.holdDelete = Completer<void>();
+      jar.release.complete();
+
+      await writer.deleteStarted.future;
+      cancelHome1.complete();
+      await home1Err;
+
+      // 放行后台独立删除后，第二次首页进入窗口时应看到已清空的 WebView。
+      holdDelete.complete();
+      final releaseHome2 = await priming.primeAndEnterAuthBackSyncWindow(
+        origin,
+      );
+      try {
+        expect(writer.cookies, isEmpty);
+        expect(writer.deletes, greaterThanOrEqualTo(1));
+      } finally {
+        releaseHome2();
+      }
+    });
+
+    test('同会话内慢速 sweep(delete) 与 sweepAll 去重写入超过 writeTimeout 仍保持正确语义不反悔', () async {
+      CanonicalCookie forumSession(String value) => CanonicalCookie(
+        name: '_forum_session',
+        value: value,
+        domain: 'linux.do',
+        path: '/',
+        hostOnly: true,
+        secure: true,
+        httpOnly: true,
+      );
+
+      final priming = WebViewCookiePriming.instance;
+      final sentinel = SessionCookieSentinel.instance;
+      addTearDown(() async {
+        priming.resetForTest();
+        sentinel.resetForTest();
+        sentinel.replaceDependenciesForTest(
+          jar: CookieJarService(),
+          writer: RawCookieWriter.instance,
+        );
+        priming.replaceDependenciesForTest(
+          jar: CookieJarService(),
+          writer: RawCookieWriter.instance,
+          sentinel: SessionCookieSentinel.instance,
+        );
+      });
+
+      // 1. 显式删除：Jar 仍有旧值，但删除超过 writeTimeout 后成功返回，不得被补偿写回。
+      {
+        final jar = MemoryJar()..cookies = [forumSession('jar_old')];
+        final writer = MemoryWriter()..cookies = [info(forumSession('jar_old'))];
+        priming.resetForTest();
+        sentinel.resetForTest();
+        sentinel.writeTimeout = const Duration(milliseconds: 60);
+        sentinel.replaceDependenciesForTest(jar: jar, writer: writer);
+        priming.replaceDependenciesForTest(
+          jar: jar,
+          writer: writer,
+          sentinel: sentinel,
+        );
+
+        final holdDelete = writer.holdDelete = Completer<void>();
+        final deleting = sentinel.sweep(
+          origin,
+          '_forum_session',
+          intent: SweepIntent.delete,
+          force: true,
+        );
+        await writer.deleteStarted.future;
+        await Future<void>.delayed(const Duration(milliseconds: 100));
+        holdDelete.complete();
+
+        expect((await deleting).status, SweepStatus.swept);
+        await sentinel.drain();
+        expect(writer.cookies, isEmpty);
+        expect(writer.writes, 0);
+      }
+
+      // 2. 去重写入：Jar 为空、WebView 选出 winner，写入超过 writeTimeout 后成功返回，两端均保留 winner。
+      {
+        final jar = _WritableMemoryJar()..cookies = [];
+        final writer = MemoryWriter()
+          ..cookies = [
+            info(forumSession('winner_long_value')),
+            CookieFullInfo(
+              name: '_forum_session',
+              value: 'short',
+              domain: '.linux.do',
+              path: '/',
+            ),
+          ];
+        priming.resetForTest();
+        sentinel.resetForTest();
+        sentinel.writeTimeout = const Duration(milliseconds: 60);
+        sentinel.replaceDependenciesForTest(jar: jar, writer: writer);
+        priming.replaceDependenciesForTest(
+          jar: jar,
+          writer: writer,
+          sentinel: sentinel,
+        );
+
+        final holdWrite = writer.holdWrite = Completer<void>();
+        final sweeping = sentinel.sweepAll(origin);
+        await writer.writeStarted.future;
+        await Future<void>.delayed(const Duration(milliseconds: 100));
+        holdWrite.complete();
+
+        final results = await sweeping;
+        expect(results.single.status, SweepStatus.swept);
+        await sentinel.drain();
+        expect(writer.cookies.single.value, 'winner_long_value');
+        expect(
+          (await jar.getCanonicalCookie('_forum_session'))?.value,
+          'winner_long_value',
+        );
+      }
+    });
+
+    test('去重写入后的最终 countCookiesByName 等待期间切换会话，旧任务不覆写新 Jar', () async {
+      CanonicalCookie themeCookie(String value) => CanonicalCookie(
+        name: 'theme',
+        value: value,
+        domain: 'linux.do',
+        path: '/',
+        hostOnly: true,
+        secure: true,
+        httpOnly: false,
+      );
+
+      final jar = _WritableMemoryJar()..cookies = [];
+      final writer = _SecondCountHoldWriter()
+        ..cookies = [
+          info(themeCookie('earlier-theme-longer')),
+          CookieFullInfo(
+            name: 'theme',
+            value: 'old',
+            domain: '.linux.do',
+            path: '/',
+          ),
+        ];
+      final priming = WebViewCookiePriming.instance;
+      final sentinel = SessionCookieSentinel.instance;
+      priming.resetForTest();
+      sentinel.resetForTest();
+      sentinel.replaceDependenciesForTest(jar: jar, writer: writer);
+      priming.replaceDependenciesForTest(
+        jar: jar,
+        writer: writer,
+        sentinel: sentinel,
+      );
+      addTearDown(() async {
+        if (!writer.releaseSecondCount.isCompleted) {
+          writer.releaseSecondCount.complete();
+        }
+        priming.resetForTest();
+        sentinel.resetForTest();
+        sentinel.replaceDependenciesForTest(
+          jar: CookieJarService(),
+          writer: RawCookieWriter.instance,
+        );
+        priming.replaceDependenciesForTest(
+          jar: CookieJarService(),
+          writer: RawCookieWriter.instance,
+          sentinel: SessionCookieSentinel.instance,
+        );
+      });
+
+      final sweeping = sentinel.sweep(origin, 'theme', force: true);
+      await writer.secondCountStarted.future;
+
+      // 切换会话并更新两端的 theme，随后放行旧计数读回。
+      AuthSession().advance();
+      await sentinel.cancelAllSweeps();
+      jar.cookies = [themeCookie('current-theme')];
+      writer.cookies = [info(themeCookie('current-theme'))];
+      writer.releaseSecondCount.complete();
+
+      expect((await sweeping).status, SweepStatus.cancelled);
+      expect(jar.setCookieCalls, 0);
+      expect((await jar.getCanonicalCookie('theme'))?.value, 'current-theme');
+      expect(writer.cookies.single.value, 'current-theme');
+    });
+
+    test('首页重放被窗口拦截的显式删除失败时拒绝继续，不放行仍携带旧 _t 的 WebView', () async {
+      final jar = _DeferredFinalReadJar();
+      final writer = MemoryWriter()
+        ..cookies = [info(jar.cookies.single)]
+        ..acceptDeletes = false;
+      final priming = WebViewCookiePriming.instance;
+      final sentinel = SessionCookieSentinel.instance;
+      priming.resetForTest();
+      sentinel.resetForTest();
+      sentinel.replaceDependenciesForTest(jar: jar, writer: writer);
+      priming.replaceDependenciesForTest(
+        jar: jar,
+        writer: writer,
+        sentinel: sentinel,
+      );
+      addTearDown(() async {
+        if (!jar.release.isCompleted) jar.release.complete();
+        priming.resetForTest();
+        sentinel.resetForTest();
+        sentinel.replaceDependenciesForTest(
+          jar: CookieJarService(),
+          writer: RawCookieWriter.instance,
+        );
+        priming.replaceDependenciesForTest(
+          jar: CookieJarService(),
+          writer: RawCookieWriter.instance,
+          sentinel: SessionCookieSentinel.instance,
+        );
+      });
+
+      final window = priming.primeAndEnterAuthBackSyncWindow(origin);
+      await jar.sampled.future;
+      jar.cookies = [];
+      sentinel.scheduleSyncFromJar(origin, ['_t']);
+      jar.release.complete();
+
+      await expectLater(window, throwsA(isA<WebViewPrimingException>()));
+      expect(writer.cookies.length, 1);
+      expect(writer.deletes, greaterThanOrEqualTo(1));
+
+      // 并发排队其他认证 Cookie（如 _forum_session）不得掩盖 _t 的删除失败。
+      sentinel.scheduleSyncFromJar(origin, ['_forum_session']);
+      await expectLater(
+        priming.primeAndEnterAuthBackSyncWindow(origin),
+        throwsA(isA<WebViewPrimingException>()),
+      );
+      expect(writer.cookies.length, 1);
+
+      // 存储恢复接受删除后，再次重试首页会继续补删先前失败的 _t 并成功进入窗口。
+      writer.acceptDeletes = true;
+      final deletesBeforeRetry = writer.deletes;
+      final releaseAfterRetry = await priming.primeAndEnterAuthBackSyncWindow(
+        origin,
+      );
+      try {
+        expect(writer.deletes, greaterThan(deletesBeforeRetry));
+        expect(writer.cookies, isEmpty);
+      } finally {
+        releaseAfterRetry();
+      }
+    });
+
+    test('最终 Jar 读取挂起时取消首页立即响应取消，不被 Jar Future 阻塞', () async {
+      final jar = _DeferredFinalReadJar();
+      final writer = MemoryWriter()..cookies = [info(jar.cookies.single)];
+      final priming = WebViewCookiePriming.instance;
+      final sentinel = SessionCookieSentinel.instance;
+      priming.resetForTest();
+      sentinel.resetForTest();
+      sentinel.replaceDependenciesForTest(jar: jar, writer: writer);
+      priming.replaceDependenciesForTest(
+        jar: jar,
+        writer: writer,
+        sentinel: sentinel,
+      );
+      addTearDown(() async {
+        if (!jar.release.isCompleted) jar.release.complete();
+        priming.resetForTest();
+        sentinel.resetForTest();
+        sentinel.replaceDependenciesForTest(
+          jar: CookieJarService(),
+          writer: RawCookieWriter.instance,
+        );
+        priming.replaceDependenciesForTest(
+          jar: CookieJarService(),
+          writer: RawCookieWriter.instance,
+          sentinel: SessionCookieSentinel.instance,
+        );
+      });
+
+      final cancelHome = Completer<void>();
+      final home = priming.primeAndEnterAuthBackSyncWindow(
+        origin,
+        cancelFuture: cancelHome.future,
+      );
+      final homeErr = expectLater(
+        home,
+        throwsA(isA<WebViewPrimingCancelledException>()),
+      );
+      await jar.sampled.future;
+
+      cancelHome.complete();
+      await homeErr.timeout(const Duration(milliseconds: 100));
+    });
+
+    test('同名认证 Cookie 合并排队两个路径且首路径读取期间进入首页窗口时，两路径删除均不遗漏', () async {
+      final jar = MemoryJar()..cookies = [];
+      final writer = _HoldFirstPathReadWriter(targetUrl: '$origin/one')
+        ..cookies = [
+          CookieFullInfo(
+            name: '_t',
+            value: 'scoped_two_old',
+            domain: 'linux.do',
+            path: '/two',
+            isSecure: true,
+            isHttpOnly: true,
+          ),
+        ];
+      final priming = WebViewCookiePriming.instance;
+      final sentinel = SessionCookieSentinel.instance;
+      priming.resetForTest();
+      sentinel.resetForTest();
+      sentinel.replaceDependenciesForTest(jar: jar, writer: writer);
+      priming.replaceDependenciesForTest(
+        jar: jar,
+        writer: writer,
+        sentinel: sentinel,
+      );
+      addTearDown(() async {
+        if (!writer.releaseTargetRead.isCompleted) {
+          writer.releaseTargetRead.complete();
+        }
+        priming.resetForTest();
+        sentinel.resetForTest();
+        sentinel.replaceDependenciesForTest(
+          jar: CookieJarService(),
+          writer: RawCookieWriter.instance,
+        );
+        priming.replaceDependenciesForTest(
+          jar: CookieJarService(),
+          writer: RawCookieWriter.instance,
+          sentinel: SessionCookieSentinel.instance,
+        );
+      });
+
+      sentinel.scheduleSyncFromJar('$origin/one', ['_t']);
+      sentinel.scheduleSyncFromJar('$origin/two', ['_t']);
+      await writer.targetReadStarted.future;
+
+      final homeWindow = priming.primeAndEnterAuthBackSyncWindow(origin);
+      await Future<void>.delayed(const Duration(milliseconds: 10));
+      writer.releaseTargetRead.complete();
+
+      final release = await homeWindow;
+      try {
+        expect(writer.cookies, isEmpty);
+        expect(writer.deletes, greaterThanOrEqualTo(1));
+        expect(writer.readUrls, contains('$origin/two'));
+      } finally {
+        release();
+      }
+    });
+
+    test('已有未决认证同步目标时，正向阻断与登录页挂起下首页仅预热一次即返回，不死循环', () async {
+      for (final mode in ['forward-block', 'login-suspend']) {
+        final jar = MemoryJar()..cookies = [];
+        final writer = MemoryWriter()
+          ..cookies = [info(token('stale_token'))]
+          ..acceptDeletes = false;
+        final priming = WebViewCookiePriming.instance;
+        final sentinel = SessionCookieSentinel.instance;
+        priming.resetForTest();
+        sentinel.resetForTest();
+        sentinel.replaceDependenciesForTest(jar: jar, writer: writer);
+        priming.replaceDependenciesForTest(
+          jar: jar,
+          writer: writer,
+          sentinel: sentinel,
+        );
+        addTearDown(() async {
+          await sentinel.drain();
+          priming.resetForTest();
+          sentinel.resetForTest();
+          sentinel.replaceDependenciesForTest(
+            jar: CookieJarService(),
+            writer: RawCookieWriter.instance,
+          );
+          priming.replaceDependenciesForTest(
+            jar: CookieJarService(),
+            writer: RawCookieWriter.instance,
+            sentinel: SessionCookieSentinel.instance,
+          );
+        });
+
+        // 先制造一条未决的 _t 删除目标。
+        sentinel.scheduleSyncFromJar(origin, ['_t']);
+        await sentinel.drain();
+        expect(sentinel.hasUnresolvedAuthSyncTarget(origin, '_t'), isTrue);
+
+        VoidCallback? resumeLogin;
+        if (mode == 'forward-block') {
+          priming.blockAuthForwardSyncUntilBackSynced(AuthSession().generation);
+        } else {
+          resumeLogin = sentinel.suspendAuthBackSync();
+        }
+        try {
+          final readsBefore = writer.reads;
+          final release = await priming
+              .primeAndEnterAuthBackSyncWindow(origin)
+              .timeout(const Duration(seconds: 2));
+          try {
+            // 仅执行 1 次预热（未发生写入时跳过冗余二次读取，仅 1 次原生读）。
+            expect(writer.reads - readsBefore, 1, reason: 'mode=$mode');
+          } finally {
+            release();
+          }
+        } finally {
+          resumeLogin?.call();
+        }
+      }
+    });
+
+    test('首页已进入屏障排空其他认证 Cookie 期间新到显式删除时，退出重放并清空旧 _t', () async {
+      final jar = MemoryJar()..cookies = [token('stale_token')];
+      final writer = _HoldFirstPathReadWriter(targetUrl: '$origin/forum-hold')
+        ..cookies = [info(token('stale_token'))];
+      final priming = WebViewCookiePriming.instance;
+      final sentinel = SessionCookieSentinel.instance;
+      priming.resetForTest();
+      sentinel.resetForTest();
+      sentinel.replaceDependenciesForTest(jar: jar, writer: writer);
+      priming.replaceDependenciesForTest(
+        jar: jar,
+        writer: writer,
+        sentinel: sentinel,
+      );
+      addTearDown(() async {
+        if (!writer.releaseTargetRead.isCompleted) {
+          writer.releaseTargetRead.complete();
+        }
+        await sentinel.drain();
+        priming.resetForTest();
+        sentinel.resetForTest();
+        sentinel.replaceDependenciesForTest(
+          jar: CookieJarService(),
+          writer: RawCookieWriter.instance,
+        );
+        priming.replaceDependenciesForTest(
+          jar: CookieJarService(),
+          writer: RawCookieWriter.instance,
+          sentinel: SessionCookieSentinel.instance,
+        );
+      });
+
+      // 先启动一条挂起在读取阶段的 _forum_session 同步，让首页停在 Step 3 屏障排空处。
+      sentinel.scheduleSyncFromJar('$origin/forum-hold', ['_forum_session']);
+      await writer.targetReadStarted.future;
+
+      final homeWindow = priming.primeAndEnterAuthBackSyncWindow(origin);
+      await Future<void>.delayed(const Duration(milliseconds: 20));
+
+      // 首页已在屏障内等待 _forum_session 时，新到显式删除 _t。
+      jar.cookies = [];
+      sentinel.scheduleSyncFromJar(origin, ['_t']);
+      writer.releaseTargetRead.complete();
+
+      final release = await homeWindow;
+      try {
+        expect(writer.cookies, isEmpty);
+        expect(writer.deletes, greaterThanOrEqualTo(1));
+      } finally {
+        release();
+      }
+    });
+
+    group('认证同步意图与首页屏障交错', () {
+      final sentinel = SessionCookieSentinel.instance;
+      final priming = WebViewCookiePriming.instance;
+
+      void configure(MemoryJar jar, MemoryWriter writer, Completer<void> gate) {
+        priming.resetForTest();
+        sentinel.resetForTest();
+        sentinel.replaceDependenciesForTest(jar: jar, writer: writer);
+        priming.replaceDependenciesForTest(
+          jar: jar,
+          writer: writer,
+          sentinel: sentinel,
+        );
+        addTearDown(() async {
+          if (!gate.isCompleted) gate.complete();
+          await sentinel.drain();
+          priming.resetForTest();
+          sentinel.resetForTest();
+          sentinel.replaceDependenciesForTest(
+            jar: CookieJarService(),
+            writer: RawCookieWriter.instance,
+          );
+          priming.replaceDependenciesForTest(
+            jar: CookieJarService(),
+            writer: RawCookieWriter.instance,
+            sentinel: sentinel,
+          );
+        });
+      }
+
+      test('写后核对的旧快照不能清除屏障中新到的同 URL 删除', () async {
+        final jar = _HoldSyncSnapshotJar(3);
+        final writer = MemoryWriter();
+        configure(jar, writer, jar.release);
+
+        final syncing = sentinel.syncFromJar(origin, '_t');
+        await jar.sampled.future;
+        final home = priming.primeAndEnterAuthBackSyncWindow(origin);
+        await Future<void>.delayed(Duration.zero);
+        expect(sentinel.isInAuthBackSyncWindow, isTrue);
+        jar.cookies.clear();
+        sentinel.scheduleSyncFromJar(origin, ['_t']);
+        jar.release.complete();
+        await syncing;
+
+        final release = await home;
+        addTearDown(release);
+        expect(writer.cookies, isEmpty);
+        expect(sentinel.hasUnresolvedAuthSyncTarget(origin, '_t'), isFalse);
+      });
+
+      test('无需写入的旧快照不能清除刚退出窗口的同 URL 删除', () async {
+        final jar = _HoldSyncSnapshotJar(1);
+        final writer = MemoryWriter()..cookies = [info(jar.cookies.single)];
+        configure(jar, writer, jar.release);
+
+        final syncing = sentinel.syncFromJar(origin, '_t');
+        await jar.sampled.future;
+        final leave = priming.enterAuthBackSyncWindow();
+        jar.cookies.clear();
+        sentinel.scheduleSyncFromJar(origin, ['_t']);
+        leave();
+        jar.release.complete();
+        await syncing;
+        expect(sentinel.hasUnresolvedAuthSyncTarget(origin, '_t'), isTrue);
+
+        final release = await priming.primeAndEnterAuthBackSyncWindow(origin);
+        addTearDown(release);
+        expect(writer.cookies, isEmpty);
+      });
+
+      test('写超时的原生回调在首页屏障内落地后仍按空 Jar 补删', () async {
+        final jar = _DeferredFinalReadJar()..cookies = [];
+        final writer = MemoryWriter();
+        final writeGate = writer.holdWrite = Completer<void>();
+        configure(jar, writer, writeGate);
+        addTearDown(() {
+          if (!jar.release.isCompleted) jar.release.complete();
+        });
+        sentinel.writeTimeout = const Duration(milliseconds: 100);
+
+        final home = priming.primeAndEnterAuthBackSyncWindow(origin);
+        await jar.sampled.future;
+        jar.cookies = [token('late')];
+        final result = await sentinel.syncFromJar(origin, '_t');
+        expect(result.reason, 'write_timeout');
+        jar.cookies.clear();
+        await sentinel.syncFromJar(origin, '_t');
+        expect(sentinel.hasUnresolvedAuthSyncTarget(origin, '_t'), isFalse);
+
+        jar.release.complete();
+        await Future<void>.delayed(Duration.zero);
+        expect(sentinel.isInAuthBackSyncWindow, isTrue);
+        writeGate.complete();
+        final release = await home;
+        addTearDown(release);
+        expect(writer.cookies, isEmpty);
+        expect(writer.deletes, 1);
+      });
+
+      test('屏障排空期间其他请求取消其预热，首页继续核对并放行', () async {
+        final jar = MemoryJar()..cookies = [];
+        final writer = MemoryWriter();
+        final readGate = writer.holdRead = Completer<void>();
+        configure(jar, writer, readGate);
+        final cancelOther = Completer<void>();
+        final other = expectLater(
+          priming.prime(
+            'https://linux.do:8443/other',
+            cancelFuture: cancelOther.future,
+          ),
+          throwsA(isA<WebViewPrimingCancelledException>()),
+        );
+        await writer.readStarted.future;
+
+        final home = priming.primeAndEnterAuthBackSyncWindow(origin);
+        await Future<void>.delayed(Duration.zero);
+        expect(sentinel.isInAuthBackSyncWindow, isTrue);
+        cancelOther.complete();
+        final release = await home;
+        addTearDown(release);
+        await other;
+        expect(priming.isPrimed, isTrue);
+      });
+
+      test('同批重放结束前已解除登录挂起，首页重新核实被跳过的目标', () async {
+        final jar = MemoryJar()..cookies = [];
+        final writer = MemoryWriter()..cookies = [info(token('browser'))];
+        final readGate = writer.holdRead = Completer<void>();
+        configure(jar, writer, readGate);
+
+        final leave = priming.enterAuthBackSyncWindow();
+        sentinel.scheduleSyncFromJar(origin, ['_t']);
+        leave();
+        sentinel.scheduleSyncFromJar(origin, ['_t']);
+        await writer.readStarted.future;
+        late final VoidCallback resume;
+        // 将解除挂起的回调排在首页的等待者之前。
+        final resumed = sentinel
+            .pendingSyncFutureFor(origin, '_t')!
+            .then((_) => resume());
+        final home = priming.primeAndEnterAuthBackSyncWindow(origin);
+        resume = sentinel.suspendAuthBackSync();
+        addTearDown(resume);
+        readGate.complete();
+        await resumed;
+        final release = await home;
+        addTearDown(release);
+        expect(writer.cookies, isEmpty);
+        expect(sentinel.hasUnresolvedAuthSyncTarget(origin, '_t'), isFalse);
+      });
+
+      test('重放已选定删除但仍在查路径时挂起，保留浏览器认证值', () async {
+        final jar = _DeferredFinalReadJar(holdRead: 1)..cookies = [];
+        final writer = MemoryWriter()..cookies = [info(token('browser'))];
+        configure(jar, writer, jar.release);
+        final leave = priming.enterAuthBackSyncWindow();
+        sentinel.scheduleSyncFromJar(origin, ['_t']);
+        leave();
+
+        final home = priming.primeAndEnterAuthBackSyncWindow(origin);
+        await jar.sampled.future;
+        final resume = sentinel.suspendAuthBackSync();
+        addTearDown(resume);
+        jar.release.complete();
+        (await home)();
+        expect(writer.deletes, 0);
+        expect(writer.cookies.single.value, 'browser');
+        resume();
+        final release = await priming.primeAndEnterAuthBackSyncWindow(origin);
+        addTearDown(release);
+        expect(writer.cookies, isEmpty);
+      });
+
+      test('写入首个路径期间进入正向阻断，同名后续路径延至下次首页核实', () async {
+        final jar = MemoryJar()
+          ..cookies = [token('root'), token('scoped', path: '/apps')];
+        final writer = MemoryWriter();
+        final writeGate = writer.holdWrite = Completer<void>();
+        configure(jar, writer, writeGate);
+        const target = '$origin/apps';
+        final syncing = sentinel.syncFromJar(target, '_t');
+        await writer.writeStarted.future;
+        final generation = AuthSession().generation;
+        priming.blockAuthForwardSyncUntilBackSynced(generation);
+        addTearDown(() => priming.clearAuthForwardSyncBlock(generation));
+        writeGate.complete();
+        await syncing;
+        expect(writer.writes, 1);
+        expect(sentinel.hasUnresolvedAuthSyncTarget(target, '_t'), isTrue);
+
+        priming.clearAuthForwardSyncBlock(generation);
+        final release = await priming.primeAndEnterAuthBackSyncWindow(origin);
+        addTearDown(release);
+        expect(
+          writer.cookies.map((c) => c.value),
+          unorderedEquals(['root', 'scoped']),
+        );
+        expect(sentinel.hasUnresolvedAuthSyncTarget(target, '_t'), isFalse);
+      });
+
+      test('删除超时的原生回调在窗口内落地，保留补写目标直到核实', () async {
+        final current = token('current');
+        final jar = MemoryJar()..cookies = [];
+        final writer = MemoryWriter()..cookies = [info(current)];
+        final deleteGate = writer.holdDelete = Completer<void>();
+        configure(jar, writer, deleteGate);
+        sentinel.writeTimeout = const Duration(milliseconds: 100);
+        expect(
+          (await sentinel.syncFromJar(origin, '_t')).reason,
+          'delete_timeout',
+        );
+
+        jar.cookies = [current];
+        await sentinel.syncFromJar(origin, '_t');
+        expect(sentinel.hasUnresolvedAuthSyncTarget(origin, '_t'), isFalse);
+        final leave = priming.enterAuthBackSyncWindow();
+        addTearDown(leave);
+        deleteGate.complete();
+        await sentinel.drain();
+        expect(writer.cookies, isEmpty);
+        expect(sentinel.hasUnresolvedAuthSyncTarget(origin, '_t'), isTrue);
+        leave();
+        final release = await priming.primeAndEnterAuthBackSyncWindow(origin);
+        addTearDown(release);
+        expect(writer.cookies.single.value, current.value);
+        expect(sentinel.hasUnresolvedAuthSyncTarget(origin, '_t'), isFalse);
+      });
+
+      for (final suspendLogin in [true, false]) {
+        final mode = suspendLogin ? '登录挂起' : '正向阻断';
+        test('重放期间进入$mode，当前首页放行，解除后再次请求完成删除', () async {
+          final jar = MemoryJar()..cookies = [];
+          final writer = MemoryWriter()..cookies = [info(token('browser'))];
+          final readGate = writer.holdRead = Completer<void>();
+          configure(jar, writer, readGate);
+
+          final leave = priming.enterAuthBackSyncWindow();
+          sentinel.scheduleSyncFromJar(origin, ['_t']);
+          leave();
+          final home = priming.primeAndEnterAuthBackSyncWindow(origin);
+          await writer.readStarted.future;
+          final generation = AuthSession().generation;
+          final VoidCallback resume;
+          if (suspendLogin) {
+            resume = sentinel.suspendAuthBackSync();
+          } else {
+            priming.blockAuthForwardSyncUntilBackSynced(generation);
+            resume = () => priming.clearAuthForwardSyncBlock(generation);
+          }
+          addTearDown(resume);
+          readGate.complete();
+          final release = await home;
+          release();
+          expect(writer.cookies.single.value, 'browser');
+          expect(writer.deletes, 0);
+          expect(sentinel.hasUnresolvedAuthSyncTarget(origin, '_t'), isTrue);
+
+          resume();
+          final releaseNext = await priming.primeAndEnterAuthBackSyncWindow(
+            origin,
+          );
+          addTearDown(releaseNext);
+          expect(writer.cookies, isEmpty);
+          expect(sentinel.hasUnresolvedAuthSyncTarget(origin, '_t'), isFalse);
+        });
+      }
+    });
+
+    test('同名多路径批次中首个路径抛出 PlatformException 时，不中断后续路径删除且保留首个未决目标', () async {
+      final jar = MemoryJar()..cookies = [];
+      final writer = _ThrowFirstPathClearWriter(throwUrl: '$origin/one')
+        ..cookies = [
+          CookieFullInfo(
+            name: '_t',
+            value: 'scoped_two_old',
+            domain: 'linux.do',
+            path: '/two',
+            isSecure: true,
+            isHttpOnly: true,
+          ),
+        ];
+      final priming = WebViewCookiePriming.instance;
+      final sentinel = SessionCookieSentinel.instance;
+      priming.resetForTest();
+      sentinel.resetForTest();
+      sentinel.replaceDependenciesForTest(jar: jar, writer: writer);
+      priming.replaceDependenciesForTest(
+        jar: jar,
+        writer: writer,
+        sentinel: sentinel,
+      );
+      addTearDown(() async {
+        await sentinel.drain();
+        priming.resetForTest();
+        sentinel.resetForTest();
+        sentinel.replaceDependenciesForTest(
+          jar: CookieJarService(),
+          writer: RawCookieWriter.instance,
+        );
+        priming.replaceDependenciesForTest(
+          jar: CookieJarService(),
+          writer: RawCookieWriter.instance,
+          sentinel: SessionCookieSentinel.instance,
+        );
+      });
+
+      sentinel.scheduleSyncFromJar('$origin/one', ['_t']);
+      sentinel.scheduleSyncFromJar('$origin/two', ['_t']);
+      await sentinel.drain();
+
+      // /one 抛错后仍记为未决，/two 不被丢弃并已完成删除。
+      expect(sentinel.hasUnresolvedAuthSyncTarget('$origin/one', '_t'), isTrue);
+      expect(
+        sentinel.hasUnresolvedAuthSyncTarget('$origin/two', '_t'),
+        isFalse,
+      );
+      expect(writer.cookies, isEmpty);
+      expect(writer.deletes, greaterThanOrEqualTo(1));
+
+      // 存储恢复后进入首页会自动清除先前失败的 /one 未决目标。
+      final release = await priming.primeAndEnterAuthBackSyncWindow(origin);
+      try {
+        expect(
+          sentinel.hasUnresolvedAuthSyncTarget('$origin/one', '_t'),
+          isFalse,
+        );
+      } finally {
+        release();
+      }
     });
   });
 }
@@ -1036,5 +2292,129 @@ class _HoldClearSharedWriter extends MemoryWriter {
     final wait = holdClearShared;
     holdClearShared = null;
     await wait?.future;
+  }
+}
+
+class _DeferredFinalReadJar extends MemoryJar {
+  _DeferredFinalReadJar({this.holdRead = 2});
+
+  final int holdRead;
+  int reads = 0;
+  final sampled = Completer<void>();
+  final release = Completer<void>();
+
+  @override
+  Future<List<CanonicalCookie>> loadCanonicalCookiesForRequest(Uri uri) async {
+    final snapshot = await super.loadCanonicalCookiesForRequest(uri);
+    if (++reads == holdRead && !sampled.isCompleted) {
+      sampled.complete();
+      await release.future;
+    }
+    return snapshot;
+  }
+}
+
+class _HoldSyncSnapshotJar extends MemoryJar {
+  _HoldSyncSnapshotJar(this.holdRead);
+  final int holdRead;
+  int reads = 0;
+  final sampled = Completer<void>();
+  final release = Completer<void>();
+
+  @override
+  Future<List<CanonicalCookie>> loadAllCanonicalCookies() async {
+    final snapshot = await super.loadAllCanonicalCookies();
+    if (++reads == holdRead) {
+      sampled.complete();
+      await release.future;
+    }
+    return snapshot;
+  }
+}
+
+class _SecondCountHoldWriter extends MemoryWriter {
+  int _counts = 0;
+  final secondCountStarted = Completer<void>();
+  final releaseSecondCount = Completer<void>();
+
+  @override
+  Future<int> countCookiesByName(String url, String name) async {
+    if (++_counts == 2) {
+      if (!secondCountStarted.isCompleted) secondCountStarted.complete();
+      await releaseSecondCount.future;
+    }
+    return super.countCookiesByName(url, name);
+  }
+}
+
+class _WritableMemoryJar extends MemoryJar {
+  int setCookieCalls = 0;
+
+  @override
+  Future<void> setCookie(
+    String name,
+    String value, {
+    String? url,
+    String? domain,
+    String? path,
+    DateTime? expires,
+    bool secure = true,
+    bool httpOnly = false,
+    bool trusted = false,
+  }) async {
+    setCookieCalls++;
+    final effectiveDomain = domain ?? Uri.parse(url ?? origin).host;
+    cookies.removeWhere((cookie) => cookie.name == name);
+    cookies.add(
+      CanonicalCookie(
+        name: name,
+        value: value,
+        domain: effectiveDomain,
+        path: path ?? '/',
+        hostOnly: domain == null,
+        secure: secure,
+        httpOnly: httpOnly,
+      ),
+    );
+  }
+}
+
+class _HoldFirstPathReadWriter extends MemoryWriter {
+  _HoldFirstPathReadWriter({required this.targetUrl});
+
+  final String targetUrl;
+  final targetReadStarted = Completer<void>();
+  final releaseTargetRead = Completer<void>();
+  final readUrls = <String>[];
+  var _held = false;
+
+  @override
+  Future<List<CookieFullInfo>> getAllCookieInfos(String url) async {
+    readUrls.add(url);
+    if (!_held && url == targetUrl) {
+      _held = true;
+      if (!targetReadStarted.isCompleted) targetReadStarted.complete();
+      await releaseTargetRead.future;
+    }
+    return super.getAllCookieInfos(url);
+  }
+}
+
+class _ThrowFirstPathClearWriter extends MemoryWriter {
+  _ThrowFirstPathClearWriter({required this.throwUrl});
+
+  final String throwUrl;
+  var _threw = false;
+
+  @override
+  Future<void> clearSharedAuthCookieCopies(
+    String url,
+    Iterable<String> names,
+  ) async {
+    if (!_threw && url == throwUrl) {
+      _threw = true;
+      throw PlatformException(code: 'CLEAR_FAILED', message: 'transient');
+    }
+    return super.clearSharedAuthCookieCopies(url, names);
   }
 }
