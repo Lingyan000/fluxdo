@@ -3,6 +3,7 @@ import 'dart:async';
 import 'package:dio/dio.dart';
 
 import '../../log/log_policy.dart';
+import '../../svg_image_cookies.dart';
 import '../core/net_core_http_adapter.dart';
 import '../flux_request_spec.dart';
 
@@ -12,6 +13,7 @@ class RedirectInterceptor extends Interceptor {
 
   final Dio _dio;
   static const hopsKey = 'redirectHops';
+  static const sawSetCookieKey = '_redirectSawSetCookie';
   static const _startKey = '_redirectStart';
   static const _countKey = '_redirectCount';
   static const _maxRedirects = 10;
@@ -30,6 +32,16 @@ class RedirectInterceptor extends Interceptor {
     ResponseInterceptorHandler handler,
   ) async {
     final original = response.requestOptions;
+    // 在排空正文、校验目标及判断状态码之前，一旦在图片请求的任意响应头观测到 Set-Cookie，
+    // 立刻按原始图片 URL 幂等推进撤销代次并写入 original.extra 沿请求链透传。
+    if (response.headers['set-cookie'] != null) {
+      original.extra[sawSetCookieKey] = true;
+      final revokeOrigin =
+          original.extra[SvgImageCookies.originUrlExtraKey] as String?;
+      if (revokeOrigin != null) {
+        SvgImageCookies.recordHeadRevocation(original.extra, revokeOrigin);
+      }
+    }
     final status = response.statusCode;
     if (original.spec.skipRedirect ||
         !const [301, 302, 303, 307, 308].contains(status)) {
@@ -71,6 +83,9 @@ class RedirectInterceptor extends Interceptor {
           final name = key.toLowerCase();
           return name == 'cookie' ||
               name == 'host' ||
+              // RFC 9110：条件校验头绑定原目标 URI 的表征，重定向后绝不可转发给新目标
+              // （防止目标资源碰巧同 ETag 返回 304 误确认入口旧正文）。
+              _conditionalHeaders.contains(name) ||
               (switchToGet && _bodyHeaders.contains(name)) ||
               (crossOrigin && _originHeaders.contains(name));
         });
@@ -135,6 +150,14 @@ class RedirectInterceptor extends Interceptor {
     }
   }
 
+  // If-Range 与 Range 成对生效（用于分段续传校验目标版本，不会触发 304），
+  // 不可单独剥离 If-Range 而保留 Range，否则目标更新且未返回校验器时可能拼坏分段文件。
+  static const _conditionalHeaders = {
+    'if-none-match',
+    'if-modified-since',
+    'if-match',
+    'if-unmodified-since',
+  };
   static const _bodyHeaders = {
     'content-length',
     'content-type',

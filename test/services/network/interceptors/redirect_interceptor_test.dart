@@ -254,6 +254,38 @@ void main() {
     expect(requestExtras.last['_redirectCount'], 1);
     expect(requestExtras.last['_schedulerCounted'], isTrue);
   });
+
+  test('重定向移除条件校验头并成对保留 Range 与 If-Range', () async {
+    for (final target in ['/other', 'https://cdn.example.test/other']) {
+      final adapter = _RecordingAdapter(302, target);
+      await build(adapter).get(
+        '/first',
+        options: Options(
+          headers: {
+            'If-None-Match': '"same-etag"',
+            'If-Modified-Since': 'Wed, 21 Oct 2015 07:28:00 GMT',
+            'If-Match': '"same-etag"',
+            'If-Unmodified-Since': 'Wed, 21 Oct 2015 07:28:00 GMT',
+            'Range': 'bytes=1024-2047',
+            'If-Range': '"clip-v1"',
+            'Accept': 'image/svg+xml',
+          },
+        ),
+      );
+      final nextHeaders = {
+        for (final entry in adapter.requests.last.headers.entries)
+          entry.key.toLowerCase(): entry.value,
+      };
+      expect(nextHeaders, isNot(contains('if-none-match')));
+      expect(nextHeaders, isNot(contains('if-modified-since')));
+      expect(nextHeaders, isNot(contains('if-match')));
+      expect(nextHeaders, isNot(contains('if-unmodified-since')));
+      // Range 与 If-Range 成对保留，防止分段下载丢失版本守卫把两版短片拼成一个文件。
+      expect(nextHeaders['range'], 'bytes=1024-2047');
+      expect(nextHeaders['if-range'], '"clip-v1"');
+      expect(nextHeaders['accept'], 'image/svg+xml');
+    }
+  });
 }
 
 class _RedirectOnceAdapter implements HttpClientAdapter {

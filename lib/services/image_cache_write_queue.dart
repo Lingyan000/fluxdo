@@ -12,26 +12,63 @@ class ImageCacheWriteQueue {
   final int maxBytes;
   final _active = <String, PendingImageWrite>{};
   final _waiting = <Object>[];
+  final _waitingKeys = <String, int>{};
+  final _cleaning = <String, Completer<void>>{};
   int _bytes = 0;
   Completer<void> _changed = Completer<void>();
 
   PendingImageWrite? operator [](String key) => _active[key];
 
+  /// 只要 [key] 已申请写盘（无论仍在等待写盘名额，还是已进入后台写盘），均返回 true。
+  bool isPending(String key) =>
+      _active.containsKey(key) || (_waitingKeys[key] ?? 0) > 0;
+
+  /// 等待调用时已排队或正在执行的同 [key] 写盘任务全部结束。
+  Future<void> waitPendingKey(String key) async {
+    while (isPending(key) || _cleaning.containsKey(key)) {
+      final active = _active[key];
+      if (active != null) {
+        await active.completed;
+      } else {
+        await _changed.future;
+      }
+    }
+  }
+
+  /// 与同键写盘互斥。清理不占全局写入槽，等待清理的写入也不挡住其他键。
+  Future<void> cleanWhenIdle(String key, Future<void> Function() clean) async {
+    while (isPending(key) || _cleaning.containsKey(key)) {
+      await _changed.future;
+    }
+    final done = _cleaning[key] = Completer<void>();
+    try {
+      await clean();
+    } finally {
+      _cleaning.remove(key);
+      done.complete();
+      _notify();
+    }
+  }
+
   /// 小文件返回时已开始写入；超预算先等待，单个超大文件独占且等写完。
-  /// 字节直接共享原 Uint8List，不额外复制。错误由 [write] 的调用方处理。
-  Future<void> schedule(
+  /// 字节直接共享原 Uint8List，不额外复制。返回本次调度（或超预算同步写入）是否成功。
+  Future<bool> schedule(
     String key,
     Uint8List bytes,
     Future<void> Function() write, {
     bool Function()? isCurrent,
   }) async {
     final ticket = Object();
-    _waiting.add(ticket);
+    _waitingKeys[key] = (_waitingKeys[key] ?? 0) + 1;
     try {
+      while (_cleaning.containsKey(key)) {
+        await _changed.future;
+      }
+      _waiting.add(ticket);
       while (true) {
-        if (isCurrent != null && !isCurrent()) return;
+        if (isCurrent != null && !isCurrent()) return false;
         final existing = _active[key];
-        if (existing != null) return;
+        if (existing != null) return true;
         final oversized = bytes.lengthInBytes > maxBytes;
         final fits =
             identical(_waiting.first, ticket) &&
@@ -44,13 +81,19 @@ class ImageCacheWriteQueue {
           _active[key] = pending;
           _bytes += bytes.lengthInBytes;
           unawaited(_run(key, pending, write));
-          if (oversized) await pending.completed;
-          return;
+          if (oversized) return await pending.completed;
+          return true;
         }
         await _changed.future;
       }
     } finally {
       _waiting.remove(ticket);
+      final remaining = (_waitingKeys[key] ?? 1) - 1;
+      if (remaining <= 0) {
+        _waitingKeys.remove(key);
+      } else {
+        _waitingKeys[key] = remaining;
+      }
       _notify();
     }
   }
@@ -85,6 +128,8 @@ class ImageCacheWriteQueue {
     await Future.wait([
       for (final entry in _active.entries)
         if (predicate(entry.key)) entry.value.completed,
+      for (final entry in _cleaning.entries)
+        if (predicate(entry.key)) entry.value.future,
     ]);
   }
 }

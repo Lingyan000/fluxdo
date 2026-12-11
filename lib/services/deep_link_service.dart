@@ -19,6 +19,7 @@ import '../modules/metaverse/plugin/metaverse_plugin_file_service.dart';
 import '../utils/discourse_url_parser.dart';
 import '../providers/core_providers.dart';
 import '../widgets/common/loading_dialog.dart';
+import 'navigation/app_route_observer.dart';
 import 'user_api_key_login_flow.dart';
 import 'user_api_key_service.dart';
 
@@ -272,7 +273,10 @@ class DeepLinkService {
   Future<void> _handleEmailLogin(BuildContext context, String url) async {
     debugPrint('DeepLinkService: 处理邮箱链接登录: $url');
     final result = await Navigator.of(context).push<bool>(
-      InteractionPageRoute(builder: (_) => WebViewLoginPage(initialUrl: url)),
+      InteractionPageRoute(
+        settings: const RouteSettings(arguments: ExternalStateRoute()),
+        builder: (_) => WebViewLoginPage(initialUrl: url),
+      ),
     );
     if (result == true) {
       onEmailLoginSuccess?.call();

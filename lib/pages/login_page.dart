@@ -7,6 +7,7 @@ import '../l10n/s.dart';
 import '../services/browser_trust_coordinator.dart';
 import '../services/credential_store_service.dart';
 import '../services/discourse/discourse_service.dart';
+import '../services/navigation/app_route_observer.dart';
 import '../services/toast_service.dart';
 import '../services/user_api_key_login_flow.dart';
 import '../utils/blur_config.dart';
@@ -263,6 +264,7 @@ class _LoginPageState extends State<LoginPage> with TickerProviderStateMixin {
   Future<void> _loginWithWebView([String? initialUrl]) async {
     final result = await Navigator.of(context).push<bool>(
       InteractionPageRoute(
+        settings: const RouteSettings(arguments: ExternalStateRoute()),
         builder: (_) => WebViewLoginPage(initialUrl: initialUrl),
       ),
     );

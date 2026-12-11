@@ -4,12 +4,14 @@ import 'package:material_ui/material_ui.dart';
 import 'package:common_ui/common_ui.dart';
 import 'package:m3e_ui/m3e_ui.dart';
 
+import '../../services/navigation/app_route_observer.dart';
 import '../../services/navigation/browser_dock_observer.dart';
 import '../../services/browser_tabs.dart';
 import 'browser_dock_motion.dart';
 
 /// 浏览器和小程序页面共用跟手恢复与收起转场。
-class BrowserPageRoute<T> extends InteractionPageRoute<T> {
+class BrowserPageRoute<T> extends InteractionPageRoute<T>
+    implements ExternalStatePageRoute {
   BrowserPageRoute({
     required super.builder,
     this.fromDock = false,

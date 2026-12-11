@@ -124,4 +124,54 @@ void main() {
     expect(wrote, isFalse);
     expect(queue['b'], isNull);
   });
+
+  test('同键清理等旧写入完成，清理期间只有同键新写入需要等待', () async {
+    final queue = ImageCacheWriteQueue(maxCount: 1);
+    final oldWrite = Completer<void>();
+    final cleanStarted = Completer<void>();
+    final release = Completer<void>();
+    final order = <String>[];
+    await queue.schedule('a', Uint8List(1), () => oldWrite.future);
+    final cleaning = queue.cleanWhenIdle('a', () async {
+      order.add('clean');
+      cleanStarted.complete();
+      await release.future;
+    });
+    await Future<void>.delayed(Duration.zero);
+    expect(order, isEmpty);
+    oldWrite.complete();
+    await cleanStarted.future;
+    final next = queue.schedule('a', Uint8List(1), () async => order.add('a'));
+    await queue.schedule('b', Uint8List(1), () async => order.add('b'));
+    expect(order, ['clean', 'b']);
+    release.complete();
+    await cleaning;
+    await next;
+    await queue.waitPendingKey('a');
+    expect(order, ['clean', 'b', 'a']);
+  });
+
+  test('isPending 覆盖等待写盘名额阶段，超预算写入失败返回 false', () async {
+    final queue = ImageCacheWriteQueue(maxCount: 1, maxBytes: 8);
+    final gate = Completer<void>();
+    await queue.schedule('a', Uint8List(2), () => gate.future);
+    expect(queue.isPending('a'), isTrue);
+
+    final waiting = queue.schedule('b', Uint8List(2), () async {});
+    await Future<void>.delayed(Duration.zero);
+    // b 尚未拿到写盘槽位，queue['b'] 为 null，但 isPending('b') 必须已为 true。
+    expect(queue['b'], isNull);
+    expect(queue.isPending('b'), isTrue);
+
+    gate.complete();
+    expect(await waiting, isTrue);
+    await queue.waitPendingKey('b');
+    expect(queue.isPending('b'), isFalse);
+
+    final oversizedOk = await queue.schedule('big', Uint8List(9), () async {
+      throw StateError('disk full');
+    });
+    expect(oversizedOk, isFalse);
+    expect(queue.isPending('big'), isFalse);
+  });
 }

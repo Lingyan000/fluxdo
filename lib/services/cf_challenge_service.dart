@@ -19,6 +19,7 @@ import 'network/core/net_core_service.dart';
 import 'network/webview/webview_adapter_settings_service.dart';
 import 'log/log_writer.dart';
 import 'local_notification_service.dart'; // 用于获取全局 navigatorKey
+import 'navigation/app_route_observer.dart';
 import 'cf_challenge_logger.dart';
 import 'cf_clearance_authority.dart';
 import 'cf_verification_page_palette.dart';
@@ -963,6 +964,7 @@ class CfChallengeService {
       // Push 透明 Route 用于拦截返回键
       final allowPop = ValueNotifier(false);
       final route = InteractionPageRouteBuilder<void>(
+        settings: const RouteSettings(arguments: ExternalStateRoute()),
         opaque: false,
         barrierColor: Colors.transparent,
         predictiveBack: false,
@@ -1035,6 +1037,7 @@ class CfChallengeService {
     if (result.reachedOrigin) {
       resetCooldown();
       noteVerificationResolved(round: openingRound);
+      notifyExternalStateChanged();
       // 广播验证入口已经无盾。是否签发新 Cookie、原生请求是否恢复是独立状态。
       clearanceResolvedAt.value = DateTime.now();
       // 刚过完验证的 cf_clearance 本身较新鲜，延后再错峰启动后台续期 WebView，

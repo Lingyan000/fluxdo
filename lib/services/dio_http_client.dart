@@ -7,12 +7,16 @@ export 'download_request_queue.dart' show DownloadPriority;
 import 'dart:async';
 import 'dart:typed_data';
 
+import 'package:crypto/crypto.dart' show md5;
 import 'package:dio/dio.dart' as dio;
 import 'package:flutter/foundation.dart' show visibleForTesting;
 import 'package:http/http.dart' as http;
 
 import '../constants.dart';
+import '../utils/svg_utils.dart';
 import 'app_logger.dart';
+import 'auth_session.dart';
+import 'image_http_cache_policy.dart';
 import 'network/core/net_core_http_adapter.dart';
 import 'network/interceptors/redirect_interceptor.dart';
 import 'network/discourse_dio.dart';
@@ -47,6 +51,7 @@ class HttpStatusException extends http.ClientException {
 ///   不扩展普通图片的 Cookie 查询范围。
 class DioHttpClient extends http.BaseClient {
   static DioHttpClient? _instance;
+  static int _nextResponseSeq = 0;
 
   final dio.Dio _mainDomainDio;
   final dio.Dio _cdnDio;
@@ -154,12 +159,15 @@ class DioHttpClient extends http.BaseClient {
   /// 也算主域,会走带 cookie 的 dio。
   static final String _mainHost = Uri.parse(AppConstants.baseUrl).host;
 
-  bool _isMainDomain(Uri url) {
+  /// 判断目标 URI 是否属于主域或其子域（默认会走携带 CookieJar 的主域客户端）。
+  static bool isMainDomainUri(Uri url) {
     final host = url.host;
     if (host.isEmpty) return false;
     // 主域精确匹配 或 是主域的子域(*.linux.do)
     return host == _mainHost || host.endsWith('.$_mainHost');
   }
+
+  bool _isMainDomain(Uri url) => isMainDomainUri(url);
 
   dio.Dio _selectDio(Uri url) => _isMainDomain(url) ? _mainDomainDio : _cdnDio;
 
@@ -324,16 +332,22 @@ class DioHttpClient extends http.BaseClient {
     };
     final cancelToken = cancellation ?? dio.CancelToken();
     cancelToken.throwIfCancellationRequested();
+    // 在进入下载槽排队前同步捕获生成条件校验头时的身份、Cookie、撤销代次与进程会话标识，
+    // 防止排队等待或网络在途期间发生跨桶撤销后，仍携带旧 ETag 拿到 304 复活或导出已撤销旧图。
+    final urlString = url.toString();
+    final enqueueGeneration = AuthSession().generation;
+    final enqueueCookieRevision = SvgImageCookies.revision;
+    final enqueueUrlRevocation = SvgImageCookies.urlRevocationOf(urlString);
+    final enqueueSessionId = SvgImageCookies.processSessionId;
     await semaphore.acquire(
-      url.toString(),
+      urlString,
       priority,
       cancelled: cancelToken.whenCancel.then((_) {}),
       group: group,
     );
     final queueMs = elapsed.elapsedMilliseconds;
     final foregroundAtStart =
-        priority == DownloadPriority.high ||
-        semaphore.isForeground(url.toString());
+        priority == DownloadPriority.high || semaphore.isForeground(urlString);
     var completed = false;
     int? headMs;
     int? bodyMs;
@@ -347,30 +361,160 @@ class DioHttpClient extends http.BaseClient {
     };
     try {
       cancelToken.throwIfCancellationRequested();
+      var requestGeneration = AuthSession().generation;
+      var requestCookieRevision = SvgImageCookies.revision;
+      var requestUrlRevocation = SvgImageCookies.urlRevocationOf(urlString);
+      var requestSessionId = SvgImageCookies.processSessionId;
+      final validationStale =
+          requestGeneration != enqueueGeneration ||
+          requestCookieRevision != enqueueCookieRevision ||
+          requestUrlRevocation != enqueueUrlRevocation ||
+          requestSessionId != enqueueSessionId;
+
+      Map<String, dynamic>? stripConditionalHeaders(Map<String, dynamic>? src) {
+        if (src == null) return null;
+        return <String, dynamic>{
+          for (final entry in src.entries)
+            if (entry.key.toLowerCase() != 'if-none-match' &&
+                entry.key.toLowerCase() != 'if-modified-since')
+              entry.key: entry.value,
+        };
+      }
+
+      var hasConditionalHeader = false;
+      if (headers != null) {
+        for (final key in headers.keys) {
+          final lower = key.toLowerCase();
+          if (lower == 'if-none-match' || lower == 'if-modified-since') {
+            hasConditionalHeader = true;
+            break;
+          }
+        }
+      }
+      Map<String, dynamic>? effectiveHeaders =
+          (validationStale && hasConditionalHeader)
+          ? stripConditionalHeaders(headers)
+          : headers;
+      var effectiveAcceptNotModified =
+          acceptNotModified && !validationStale && hasConditionalHeader;
       final isMainDomain = _isMainDomain(url);
-      final extra = diagnosticExtra;
-      if (svgCookies != null) {
-        extra[SvgImageCookies.requestExtraKey] = true;
-        extra[SvgImageCookies.snapshotExtraKey] = svgCookies;
+
+      Map<String, dynamic> buildRequestExtra() {
+        final extra = <String, dynamic>{
+          ...requestExtra,
+          'traceId': diagnosticExtra['traceId'],
+          SvgImageCookies.originUrlExtraKey: urlString,
+        };
+        if (svgCookies != null) {
+          extra[SvgImageCookies.requestExtraKey] = true;
+          extra[SvgImageCookies.snapshotExtraKey] = svgCookies;
+        }
+        if (svgCookies == null && isMainDomain) {
+          extra[WebViewHttpAdapter.resourceKindExtraKey] =
+              WebViewHttpAdapter.resourceKindImage;
+          extra[WebViewHttpAdapter.cookieModeExtraKey] =
+              WebViewHttpAdapter.cookieModeReadOnly;
+        }
+        return extra;
       }
-      if (svgCookies == null && isMainDomain) {
-        extra[WebViewHttpAdapter.resourceKindExtraKey] =
-            WebViewHttpAdapter.resourceKindImage;
-        extra[WebViewHttpAdapter.cookieModeExtraKey] =
-            WebViewHttpAdapter.cookieModeReadOnly;
+
+      Future<dio.Response<dio.ResponseBody>> sendOnce(
+        Map<String, dynamic>? reqHeaders,
+      ) => (svgCookies == null ? _selectDio(url) : _svgDio)
+          .get<dio.ResponseBody>(
+            urlString,
+            cancelToken: cancelToken,
+            options: dio.Options(
+              responseType: dio.ResponseType.stream,
+              extra: buildRequestExtra(),
+              headers: reqHeaders,
+              validateStatus: (status) => true,
+            ),
+          );
+
+      bool is304ExternallyInvalidated({
+        required int? headRevocation,
+        required int? headPrevRevocation,
+      }) {
+        final currentRev = SvgImageCookies.urlRevocationOf(urlString);
+        // 精准区分「在途/等待写盘回调期间被他桶外部撤销」与「仅本次 304 自身触发撤销」：
+        // 若本响应自己触发了 headRevocation，则 headPrevRevocation 须等于 requestUrlRevocation
+        // 且此后无额外推进；否则说明存在外部撤销。
+        final externallyRevoked = headRevocation == null
+            ? currentRev != requestUrlRevocation
+            : (headPrevRevocation != requestUrlRevocation ||
+                  currentRev != headRevocation);
+        return externallyRevoked ||
+            SvgImageCookies.processSessionId != requestSessionId ||
+            AuthSession().generation != requestGeneration ||
+            SvgImageCookies.revision != requestCookieRevision;
       }
-      final response =
-          await (svgCookies == null ? _selectDio(url) : _svgDio)
-              .get<dio.ResponseBody>(
-                url.toString(),
-                cancelToken: cancelToken,
-                options: dio.Options(
-                  responseType: dio.ResponseType.stream,
-                  extra: extra,
-                  headers: headers,
-                  validateStatus: (status) => true,
-                ),
-              );
+
+      var retriedUnconditionalAfter304 = false;
+      while (true) {
+        completed = false;
+        final response = await sendOnce(effectiveHeaders);
+        final sawSetCookie =
+            response.headers['set-cookie'] != null ||
+            response.requestOptions.extra[RedirectInterceptor
+                    .sawSetCookieKey] ==
+                true;
+        int? headRevocation =
+            response.requestOptions.extra[SvgImageCookies
+                    .headRevocationExtraKey]
+                as int?;
+        if (sawSetCookie && headRevocation == null) {
+          headRevocation = SvgImageCookies.recordHeadRevocation(
+            response.requestOptions.extra,
+            urlString,
+          );
+        }
+
+        // 304 响应不携带消息体：在调用 onHead(304) 之前先排空响应流并复核发请求后的代次/身份/会话。
+        // 若请求经过重定向（已离开产生校验器的入口 URI），绝不接受目标的 304 复用入口旧正文；
+        // 若条件请求在途期间已被其他请求撤销、切号或切会话，严禁把 304 交给 BlobImageCache
+        // （避免其直接 return cached! 导出已撤销旧图），而是立刻在同一下载槽剥离旧条件头无条件重取。
+        final rawRedirectHops =
+            response.requestOptions.extra[RedirectInterceptor.hopsKey];
+        final wasRedirected =
+            rawRedirectHops is List && rawRedirectHops.isNotEmpty;
+        Uint8List? preDrained304Bytes;
+        if (response.statusCode == 304 &&
+            effectiveAcceptNotModified &&
+            !wasRedirected) {
+          final drainBuilder = BytesBuilder(copy: false);
+          final body304 = response.data;
+          if (body304 != null) {
+            await for (final chunk in body304.stream) {
+              drainBuilder.add(chunk);
+              receivedBytes += chunk.length;
+            }
+          }
+          final headPrevRevocation =
+              response.requestOptions.extra[SvgImageCookies
+                      .headPrevRevocationExtraKey]
+                  as int?;
+          if (AuthSession().generation != requestGeneration) {
+            throw StateError('图片请求期间登录身份已变更');
+          }
+          if (!retriedUnconditionalAfter304 &&
+              is304ExternallyInvalidated(
+                headRevocation: headRevocation,
+                headPrevRevocation: headPrevRevocation,
+              )) {
+            cancelToken.throwIfCancellationRequested();
+            retriedUnconditionalAfter304 = true;
+            effectiveHeaders = stripConditionalHeaders(headers);
+            effectiveAcceptNotModified = false;
+            requestGeneration = AuthSession().generation;
+            requestCookieRevision = SvgImageCookies.revision;
+            requestUrlRevocation = SvgImageCookies.urlRevocationOf(urlString);
+            requestSessionId = SvgImageCookies.processSessionId;
+            continue;
+          }
+          preDrained304Bytes = drainBuilder.takeBytes();
+        }
+
       diagnosticExtra.addAll(response.requestOptions.extra);
       headMs = elapsed.elapsedMilliseconds - queueMs;
       status = response.statusCode;
@@ -393,9 +537,54 @@ class DioHttpClient extends http.BaseClient {
       }
       if (response.statusCode != 200 &&
           !(isRange && response.statusCode == 206) &&
-          !(acceptNotModified && response.statusCode == 304)) {
+          !(effectiveAcceptNotModified &&
+              !wasRedirected &&
+              response.statusCode == 304)) {
         throw HttpStatusException(response.statusCode, url);
       }
+      final rawTrace =
+          response.extra[SvgImageCookieInterceptor.traceExtraKey];
+      final isSvgMime = SvgUtils.isSvgMime(
+        response.headers.value('content-type'),
+      );
+      final redirectHops =
+          response.requestOptions.extra[RedirectInterceptor.hopsKey];
+      final hopCount = redirectHops is List ? redirectHops.length : 0;
+      if (rawTrace is SvgImageCredentialTrace || isSvgMime) {
+        SvgImageCookies.markKnownSvgUrl(urlString);
+      }
+      final isKnownSvgAtHead =
+          rawTrace is SvgImageCredentialTrace ||
+          isSvgMime ||
+          SvgImageCookies.isKnownSvgUrl(urlString);
+      // 已知 SVG / 304 响应头若已足以判定必须撤销共享资格，在读正文前即推进撤销代次。
+      if (response.statusCode == 304) {
+        final safeSingleHopAnonymous304 =
+            rawTrace is SvgImageCredentialTrace &&
+            !rawTrace.isIncomplete &&
+            !rawTrace.hasSetCookie &&
+            !sawSetCookie &&
+            !rawTrace.anyHopSentCookie &&
+            rawTrace.hops.length == 1;
+        if (!safeSingleHopAnonymous304) {
+          headRevocation ??= SvgImageCookies.recordHeadRevocation(
+            response.requestOptions.extra,
+            urlString,
+          );
+          response.headers.set('cache-control', 'no-store');
+        }
+      } else if (isKnownSvgAtHead) {
+        final mustRevokeAtHead = rawTrace is SvgImageCredentialTrace
+            ? (rawTrace.hasSetCookie || sawSetCookie || rawTrace.isIncomplete)
+            : (svgCookies == null && !isMainDomain)
+            ? (sawSetCookie || hopCount > 1)
+            : true;
+        if (mustRevokeAtHead) {
+          headRevocation ??= SvgImageCookies.revokeSharedUrl(urlString);
+          response.headers.set('cache-control', 'no-store');
+        }
+      }
+
       onHead?.call(response.statusCode!, response.headers);
       final contentLength = int.tryParse(
         response.headers.value('content-length') ?? '',
@@ -404,21 +593,343 @@ class DioHttpClient extends http.BaseClient {
           ? contentLength
           : null;
 
-      final builder = BytesBuilder(copy: false);
-      final body = response.data;
-      if (body != null) {
-        await for (final chunk in body.stream) {
-          builder.add(chunk);
-          receivedBytes += chunk.length;
-          onProgress?.call(builder.length, total);
+      final Uint8List bytes;
+      if (preDrained304Bytes != null) {
+        bytes = preDrained304Bytes;
+      } else {
+        final builder = BytesBuilder(copy: false);
+        final body = response.data;
+        if (body != null) {
+          await for (final chunk in body.stream) {
+            builder.add(chunk);
+            receivedBytes += chunk.length;
+            onProgress?.call(builder.length, total);
+          }
         }
+        bytes = builder.takeBytes();
       }
-      final bytes = builder.takeBytes();
       bodyMs = elapsed.elapsedMilliseconds - queueMs - headMs;
       completed = true;
+      final responseSeq = ++_nextResponseSeq;
+      if (response.statusCode == 304) {
+        // 304 空体续期无法把新 trace 附着到旧磁盘字节上：
+        // 若缺少完整单跳匿名 trace、出现 Set-Cookie、发送过 Cookie 或发生重定向，
+        // 必须在写盘回调（及可能阻塞的 pending.completed）之前立刻撤销该 URL 的内存共享资格、
+        // 收紧为 no-store 并写入本次 responseSeq，阻断写盘等待窗口内跨帖命中旧 200 共享条目；
+        // 若请求在途期间其他桶已推进撤销代次，则沿用发请求时的旧代次并禁止续期落盘。
+        final safeSingleHopAnonymous304 =
+            rawTrace is SvgImageCredentialTrace &&
+            !rawTrace.isIncomplete &&
+            !rawTrace.hasSetCookie &&
+            !sawSetCookie &&
+            !rawTrace.anyHopSentCookie &&
+            rawTrace.hops.length == 1;
+        if (!safeSingleHopAnonymous304) {
+          headRevocation ??= SvgImageCookies.recordHeadRevocation(
+            response.requestOptions.extra,
+            urlString,
+          );
+          response.headers.set('cache-control', 'no-store');
+        }
+        final currentUrlRevocation = SvgImageCookies.urlRevocationOf(
+          urlString,
+        );
+        final canPersistSingleHopAnonymous304 =
+            safeSingleHopAnonymous304 &&
+            requestUrlRevocation == currentUrlRevocation &&
+            SvgImageCookies.processSessionId == requestSessionId;
+        if (!canPersistSingleHopAnonymous304) {
+          response.headers.set('cache-control', 'no-store');
+        }
+        final urlRevocation304 = !safeSingleHopAnonymous304
+            ? (headRevocation ?? SvgImageCookies.revokeSharedUrl(urlString))
+            : requestUrlRevocation;
+        // 将本次 304 完整的逐跳凭据链挂在响应头上，由 BlobImageCache 附着到独立的 304 字节副本：
+        // 非安全单跳匿名 304 仍保持 isIncomplete=true（防展示层跨帖共享），但完整保留全部重定向跳
+        // 的 uri / cacheKey / validUntil，供导出层准确核验目标跳短期 Cookie 到期。
+        final SvgImageCredentialTrace trace304 =
+            rawTrace is SvgImageCredentialTrace
+            ? SvgImageCredentialTrace(
+                originUrl: rawTrace.originUrl,
+                hops: rawTrace.hops,
+                hasSetCookie: rawTrace.hasSetCookie || sawSetCookie,
+                generation: rawTrace.generation,
+                cookieRevision: rawTrace.cookieRevision,
+                isIncomplete: !safeSingleHopAnonymous304,
+                responseSeq: responseSeq,
+                urlRevocation: urlRevocation304,
+              )
+            : SvgImageCredentialTrace.incomplete(
+                originUrl: urlString,
+                hasSetCookie: sawSetCookie,
+                generation: requestGeneration,
+                cookieRevision: requestCookieRevision,
+                responseSeq: responseSeq,
+                urlRevocation: urlRevocation304,
+              );
+        ImageHttpCachePolicy.attachResponseMeta(
+          response.headers,
+          responseSeq: responseSeq,
+          verifiedSingleHopAnonymous: canPersistSingleHopAnonymous304,
+          verifiedUrlRevocation: canPersistSingleHopAnonymous304
+              ? requestUrlRevocation
+              : null,
+          verifiedUrl: canPersistSingleHopAnonymous304 ? urlString : null,
+          verifiedSessionId: canPersistSingleHopAnonymous304
+              ? requestSessionId
+              : null,
+          responseTrace: trace304,
+        );
+      } else if (bytes.isNotEmpty) {
+        // 严格按正文内容判断是否合法 SVG 文档，不混入 HTTP MIME 标记。
+        final hasValidSvgBody = SvgUtils.isSvgContentBytes(bytes);
+        if (hasValidSvgBody) {
+          SvgImageCookies.markKnownSvgUrl(urlString);
+        }
+        if (rawTrace is SvgImageCredentialTrace) {
+          if (isSvgMime && !hasValidSvgBody) {
+            SvgUtils.markSvgMimeResponse(bytes);
+          }
+          final hash = md5.convert(bytes).toString();
+          final mergedSetCookie = rawTrace.hasSetCookie || sawSetCookie;
+          final incomplete = rawTrace.isIncomplete || !hasValidSvgBody;
+          // 磁盘元数据 .http.json 只记录入口单跳 cookieKey，无法持久化重定向目标跳；
+          // 发生重定向、发送过 Cookie、含 Set-Cookie 或链路/正文不完整的 SVG 一律在写盘前收紧为 no-store。
+          // 普通 200 沿用发起请求时的撤销代次；若在途期间已被并发撤销，同样禁落盘并由展示层判死重验。
+          final isSingleHopAnonymous =
+              hasValidSvgBody &&
+              !mergedSetCookie &&
+              !rawTrace.anyHopSentCookie &&
+              !incomplete &&
+              rawTrace.hops.length == 1;
+          final currentUrlRevocation = SvgImageCookies.urlRevocationOf(
+            urlString,
+          );
+          final urlRevocation = (mergedSetCookie || incomplete)
+              ? (headRevocation ?? SvgImageCookies.revokeSharedUrl(urlString))
+              : requestUrlRevocation;
+          final canPersistSingleHopAnonymous =
+              isSingleHopAnonymous &&
+              urlRevocation == currentUrlRevocation &&
+              SvgImageCookies.processSessionId == requestSessionId;
+          if (!canPersistSingleHopAnonymous) {
+            response.headers.set('cache-control', 'no-store');
+          }
+          ImageHttpCachePolicy.attachResponseMeta(
+            response.headers,
+            responseSeq: responseSeq,
+            verifiedSingleHopAnonymous: canPersistSingleHopAnonymous,
+            verifiedUrlRevocation: canPersistSingleHopAnonymous
+                ? urlRevocation
+                : null,
+            verifiedUrl: canPersistSingleHopAnonymous ? urlString : null,
+            verifiedSessionId: canPersistSingleHopAnonymous
+                ? requestSessionId
+                : null,
+          );
+          SvgImageCookies.attachTraceToBytes(
+            bytes,
+            SvgImageCredentialTrace(
+              originUrl: rawTrace.originUrl,
+              hops: rawTrace.hops,
+              hasSetCookie: mergedSetCookie,
+              generation: rawTrace.generation,
+              cookieRevision: rawTrace.cookieRevision,
+              contentHash: hash,
+              isIncomplete: incomplete,
+              responseSeq: responseSeq,
+              urlRevocation: urlRevocation,
+            ),
+          );
+        } else if (hasValidSvgBody || isSvgMime) {
+          final hash = md5.convert(bytes).toString();
+          if (isSvgMime && !hasValidSvgBody) {
+            // 响应声明 image/svg+xml 但正文非合法 SVG（如异常页/畸形文档）：
+            // 对非位图魔数同步打标给 Blob 层走 SVG no-store 策略，禁止当普通位图落盘。
+            SvgUtils.markSvgMimeResponse(bytes);
+            response.headers.set('cache-control', 'no-store');
+            final urlRevocation =
+                headRevocation ?? SvgImageCookies.revokeSharedUrl(urlString);
+            ImageHttpCachePolicy.attachResponseMeta(
+              response.headers,
+              responseSeq: responseSeq,
+              verifiedSingleHopAnonymous: false,
+            );
+            SvgImageCookies.attachTraceToBytes(
+              bytes,
+              SvgImageCredentialTrace.incomplete(
+                originUrl: urlString,
+                hasSetCookie: sawSetCookie,
+                generation: requestGeneration,
+                cookieRevision: requestCookieRevision,
+                contentHash: hash,
+                responseSeq: responseSeq,
+                urlRevocation: urlRevocation,
+              ),
+            );
+          } else if (svgCookies == null && !isMainDomain) {
+            // 外部域名首次无后缀走无 Cookie CDN 客户端：不可能发送任何 Cookie；
+            // 逐跳累计 Set-Cookie；凡发生重定向或含 Set-Cookie 一律在写盘前收紧为 no-store；
+            // 多跳不可还原中间站标记为不完整；普通响应沿用发起请求时的撤销代次。
+            final finalUri = response.requestOptions.uri;
+            final redirected = hopCount > 0 || finalUri != url;
+            final isSingleHopAnonymous = !sawSetCookie && !redirected;
+            final currentUrlRevocation = SvgImageCookies.urlRevocationOf(
+              urlString,
+            );
+            final urlRevocation = (sawSetCookie || hopCount > 1)
+                ? (headRevocation ?? SvgImageCookies.revokeSharedUrl(urlString))
+                : requestUrlRevocation;
+            final canPersistSingleHopAnonymous =
+                isSingleHopAnonymous &&
+                urlRevocation == currentUrlRevocation &&
+                SvgImageCookies.processSessionId == requestSessionId;
+            if (!canPersistSingleHopAnonymous) {
+              response.headers.set('cache-control', 'no-store');
+            }
+            ImageHttpCachePolicy.attachResponseMeta(
+              response.headers,
+              responseSeq: responseSeq,
+              verifiedSingleHopAnonymous: canPersistSingleHopAnonymous,
+              verifiedUrlRevocation: canPersistSingleHopAnonymous
+                  ? urlRevocation
+                  : null,
+              verifiedUrl: canPersistSingleHopAnonymous ? urlString : null,
+              verifiedSessionId: canPersistSingleHopAnonymous
+                  ? requestSessionId
+                  : null,
+            );
+            if (hopCount <= 1) {
+              final validUntil = DateTime.now().add(
+                const Duration(seconds: 30),
+              );
+              final hops = <SvgImageCredentialHop>[
+                SvgImageCredentialHop(
+                  uri: url,
+                  isRedirectHop: false,
+                  cacheKey: SvgImageCookieSnapshot.anonymousCacheKey,
+                  validUntil: validUntil,
+                ),
+                if (finalUri != url)
+                  SvgImageCredentialHop(
+                    uri: finalUri,
+                    isRedirectHop: true,
+                    cacheKey: SvgImageCookieSnapshot.anonymousCacheKey,
+                    validUntil: validUntil,
+                  ),
+              ];
+              SvgImageCookies.attachTraceToBytes(
+                bytes,
+                SvgImageCredentialTrace(
+                  originUrl: urlString,
+                  hops: List<SvgImageCredentialHop>.unmodifiable(hops),
+                  hasSetCookie: sawSetCookie,
+                  generation: requestGeneration,
+                  cookieRevision: requestCookieRevision,
+                  contentHash: hash,
+                  responseSeq: responseSeq,
+                  urlRevocation: urlRevocation,
+                ),
+              );
+            } else {
+              SvgImageCookies.attachTraceToBytes(
+                bytes,
+                SvgImageCredentialTrace.incomplete(
+                  originUrl: urlString,
+                  hasSetCookie: sawSetCookie,
+                  generation: requestGeneration,
+                  cookieRevision: requestCookieRevision,
+                  contentHash: hash,
+                  responseSeq: responseSeq,
+                  urlRevocation: urlRevocation,
+                ),
+              );
+            }
+          } else {
+            // 主域无后缀或未走 SvgImageCookieInterceptor 的网络 SVG：写盘前收紧为 no-store，
+            // 并显式标记为不完整网络响应，防止上层误判为磁盘缓存匿名图。
+            response.headers.set('cache-control', 'no-store');
+            final urlRevocation =
+                headRevocation ?? SvgImageCookies.revokeSharedUrl(urlString);
+            ImageHttpCachePolicy.attachResponseMeta(
+              response.headers,
+              responseSeq: responseSeq,
+              verifiedSingleHopAnonymous: false,
+            );
+            SvgImageCookies.attachTraceToBytes(
+              bytes,
+              SvgImageCredentialTrace.incomplete(
+                originUrl: url.toString(),
+                hasSetCookie: sawSetCookie,
+                generation: requestGeneration,
+                cookieRevision: requestCookieRevision,
+                contentHash: hash,
+                responseSeq: responseSeq,
+                urlRevocation: urlRevocation,
+              ),
+            );
+          }
+        } else {
+          // 正文读完时重新实时核对已知 SVG 状态，覆盖“PNG 响应头先到、另一桶 SVG 后到、PNG 正文最后读完”的并发交错窗口。
+          final isKnownSvgAtBody =
+              isKnownSvgAtHead || SvgImageCookies.isKnownSvgUrl(urlString);
+          if (isKnownSvgAtBody &&
+              (isMainDomain || sawSetCookie || hopCount > 1)) {
+            final urlRevocation =
+                headRevocation ?? SvgImageCookies.revokeSharedUrl(urlString);
+            final hash = md5.convert(bytes).toString();
+            response.headers.set('cache-control', 'no-store');
+            ImageHttpCachePolicy.attachResponseMeta(
+              response.headers,
+              responseSeq: responseSeq,
+              verifiedSingleHopAnonymous: false,
+            );
+            SvgImageCookies.attachTraceToBytes(
+              bytes,
+              SvgImageCredentialTrace.incomplete(
+                originUrl: urlString,
+                hasSetCookie: sawSetCookie,
+                generation: requestGeneration,
+                cookieRevision: requestCookieRevision,
+                contentHash: hash,
+                responseSeq: responseSeq,
+                urlRevocation: urlRevocation,
+              ),
+            );
+          }
+        }
+      }
       // 落盘预算不足时保留下载槽进行背压；预算充足时回调只提交后台任务。
       await onBytesReady?.call(bytes);
+      // 304 在 onBytesReady 等待前次后台写盘（pending.completed）期间若发生外部撤销、
+      // 切号或切会话，绝不放任上游返回已撤销的旧缓存字节（如 getFile 导出），
+      // 而是立刻在同一槽位剥离旧条件头无条件重取，并用新 200 的 onHead 覆盖 notModified 状态。
+      final postCallbackHeadPrev =
+          response.requestOptions.extra[SvgImageCookies
+                  .headPrevRevocationExtraKey]
+              as int?;
+      if (response.statusCode == 304 &&
+          AuthSession().generation != requestGeneration) {
+        throw StateError('图片请求期间登录身份已变更');
+      }
+      if (response.statusCode == 304 &&
+          !retriedUnconditionalAfter304 &&
+          is304ExternallyInvalidated(
+            headRevocation: headRevocation,
+            headPrevRevocation: postCallbackHeadPrev,
+          )) {
+        cancelToken.throwIfCancellationRequested();
+        retriedUnconditionalAfter304 = true;
+        effectiveHeaders = stripConditionalHeaders(headers);
+        effectiveAcceptNotModified = false;
+        requestGeneration = AuthSession().generation;
+        requestCookieRevision = SvgImageCookies.revision;
+        requestUrlRevocation = SvgImageCookies.urlRevocationOf(urlString);
+        requestSessionId = SvgImageCookies.processSessionId;
+        continue;
+      }
       return bytes;
+      }
     } on dio.DioException catch (e) {
       diagnosticExtra.addAll(e.requestOptions.extra);
       throw http.ClientException('Dio error: ${e.message}', url);

@@ -3,14 +3,17 @@ import 'dart:convert';
 import 'dart:io';
 import 'dart:typed_data';
 
+import 'package:crypto/crypto.dart' show md5;
 import 'package:dio/dio.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:fluxdo/services/blob_image_cache.dart';
 import 'package:fluxdo/services/dio_http_client.dart';
 import 'package:fluxdo/services/image_http_cache_policy.dart';
 import 'package:fluxdo/services/log/log_writer.dart';
+import 'package:fluxdo/services/network/interceptors/redirect_interceptor.dart';
 import 'package:fluxdo/services/svg_image_cookies.dart';
 import 'package:fluxdo/services/network/cookie/cookie_full_info.dart';
+import 'package:fluxdo/utils/svg_utils.dart';
 
 class _SvgServer implements HttpClientAdapter {
   final requests = <RequestOptions>[];
@@ -48,6 +51,7 @@ void main() {
 
   setUpAll(() => LogWriter.resetForTesting());
   setUp(() async {
+    SvgImageCookies.debugResetRevocationsForTesting();
     SvgImageCookies.configureForTesting((_) async => []);
     directory = await Directory.systemTemp.createTemp('fluxdo-svg-http-');
     server = _SvgServer();
@@ -57,6 +61,7 @@ void main() {
   });
   tearDown(() async {
     if (server.gate case final gate? when !gate.isCompleted) gate.complete();
+    SvgImageCookies.debugResetRevocationsForTesting();
     await BlobImageCache.configureForTesting();
     await directory.delete(recursive: true);
   });
@@ -330,4 +335,422 @@ void main() {
     );
     expect(policy({}).isFresh(now), isFalse);
   });
+
+  test('同 URL 跨 bucket 乱序并发下载各自绑定独立 trace，且多跳 CDN / 302 Set-Cookie 禁落盘', () async {
+    final firstInFlight = Completer<void>();
+    final contentGate = Completer<void>();
+    var callIdx = 0;
+    final dio = Dio();
+    dio.interceptors.add(RedirectInterceptor(dio));
+    dio.httpClientAdapter = _CallbackAdapter((options) async {
+      final host = options.uri.host;
+      if (host == 'concurrent.test') {
+        final idx = ++callIdx;
+        if (idx == 1) {
+          if (!firstInFlight.isCompleted) firstInFlight.complete();
+          await contentGate.future;
+          return ResponseBody.fromBytes(
+            utf8.encode(
+              '<svg xmlns="http://www.w3.org/2000/svg" width="81" height="40"><rect width="81" height="40" fill="red"/></svg>',
+            ),
+            200,
+            headers: {
+              'cache-control': ['no-store'],
+            },
+          );
+        }
+        return ResponseBody.fromBytes(
+          utf8.encode(
+            '<svg xmlns="http://www.w3.org/2000/svg" width="95" height="40"><rect width="95" height="40" fill="blue"/></svg>',
+          ),
+          200,
+          headers: {
+            'cache-control': ['no-store'],
+          },
+        );
+      }
+      if (host == 'hop1.test') {
+        return ResponseBody.fromString(
+          '',
+          302,
+          headers: {
+            'location': ['https://hop2.test/mid'],
+          },
+        );
+      }
+      if (host == 'hop2.test') {
+        return ResponseBody.fromString(
+          '',
+          302,
+          headers: {
+            'location': ['https://hop3.test/final'],
+          },
+        );
+      }
+      if (host == 'hop3.test') {
+        return ResponseBody.fromBytes(
+          utf8.encode(
+            '<svg xmlns="http://www.w3.org/2000/svg" width="88" height="40"><rect width="88" height="40" fill="green"/></svg>',
+          ),
+          200,
+          headers: {
+            'cache-control': ['public, max-age=3600'],
+          },
+        );
+      }
+      if (host == 'setcookie-302.test') {
+        return ResponseBody.fromString(
+          '',
+          302,
+          headers: {
+            'location': ['https://setcookie-200.test/img'],
+            'set-cookie': ['sid=secret; Path=/; Secure'],
+          },
+        );
+      }
+      if (host == 'redirect-anon.test') {
+        return ResponseBody.fromString(
+          '',
+          302,
+          headers: {
+            'location': ['https://redirect-target.test/badge.svg'],
+          },
+        );
+      }
+      if (host == 'notmod-sc.test') {
+        if (options.headers['If-None-Match'] == '"etag-1"') {
+          return ResponseBody.fromString(
+            '',
+            304,
+            headers: {
+              'cache-control': ['public, max-age=3600'],
+              'set-cookie': ['sid=rotated; Path=/; Secure'],
+            },
+          );
+        }
+        return ResponseBody.fromBytes(
+          utf8.encode(
+            '<svg xmlns="http://www.w3.org/2000/svg" width="84" height="40"><rect width="84" height="40" fill="purple"/></svg>',
+          ),
+          200,
+          headers: {
+            'cache-control': ['public, max-age=3600'],
+            'etag': ['"etag-1"'],
+          },
+        );
+      }
+      return ResponseBody.fromBytes(
+        utf8.encode(
+          '<svg xmlns="http://www.w3.org/2000/svg" width="86" height="40"><rect width="86" height="40" fill="orange"/></svg>',
+        ),
+        200,
+        headers: {
+          'cache-control': ['public, max-age=3600'],
+        },
+      );
+    });
+    await BlobImageCache.configureForTesting(
+      root: directory,
+      client: DioHttpClient.withClients(dio, dio),
+    );
+
+    // 1. 同 URL 跨 bucket 乱序并发下载：各自字节上的 Expando trace 严格匹配各自 contentHash。
+    const concurrentUrl = 'https://concurrent.test/item.svg';
+    final fContent = BlobImageCache.fetch(
+      BlobImageCache.contentBucket,
+      concurrentUrl,
+    );
+    await firstInFlight.future;
+    final originalBytes = await BlobImageCache.fetch(
+      BlobImageCache.originalBucket,
+      concurrentUrl,
+    );
+    contentGate.complete();
+    final contentBytes = await fContent;
+
+    final traceOriginal = SvgImageCookies.traceForBytes(originalBytes);
+    final traceContent = SvgImageCookies.traceForBytes(contentBytes);
+    expect(traceOriginal, isNotNull);
+    expect(traceContent, isNotNull);
+    expect(traceOriginal!.contentHash, md5.convert(originalBytes).toString());
+    expect(traceContent!.contentHash, md5.convert(contentBytes).toString());
+    expect(traceOriginal.contentHash, isNot(traceContent.contentHash));
+
+    // 2. 无后缀多跳 CDN（hop1 -> hop2 -> hop3）：写盘前收紧为 no-store 且标记 isIncomplete，绝不落盘。
+    const multiHopUrl = 'https://hop1.test/badge';
+    final multiBytes = await BlobImageCache.fetch(
+      BlobImageCache.contentBucket,
+      multiHopUrl,
+    );
+    final multiTrace = SvgImageCookies.traceForBytes(multiBytes);
+    expect(multiTrace, isNotNull);
+    expect(multiTrace!.isIncomplete, isTrue);
+    expect(
+      BlobImageCache.svgPolicy(BlobImageCache.contentBucket, multiHopUrl)?.noStore,
+      isTrue,
+    );
+    expect(
+      await BlobImageCache.read(BlobImageCache.contentBucket, multiHopUrl),
+      isNull,
+    );
+
+    // 3. 无后缀单跳 302 带 Set-Cookie、200 不带 Set-Cookie：累计 hasSetCookie=true，强制 no-store 绝不落盘。
+    const setCookieUrl = 'https://setcookie-302.test/badge';
+    final scBytes = await BlobImageCache.fetch(
+      BlobImageCache.contentBucket,
+      setCookieUrl,
+    );
+    final scTrace = SvgImageCookies.traceForBytes(scBytes);
+    expect(scTrace, isNotNull);
+    expect(scTrace!.hasSetCookie, isTrue);
+    expect(
+      BlobImageCache.svgPolicy(BlobImageCache.contentBucket, setCookieUrl)?.noStore,
+      isTrue,
+    );
+    expect(
+      await BlobImageCache.read(BlobImageCache.contentBucket, setCookieUrl),
+      isNull,
+    );
+
+    // 4. 匿名公开 SVG 发生单跳重定向也不落盘，防止磁盘元数据丢失目标站凭据链。
+    const redirectAnonUrl = 'https://redirect-anon.test/badge.svg';
+    final redirBytes = await BlobImageCache.fetch(
+      BlobImageCache.contentBucket,
+      redirectAnonUrl,
+    );
+    final redirTrace = SvgImageCookies.traceForBytes(redirBytes);
+    expect(redirTrace, isNotNull);
+    expect(redirTrace!.hops.length, 2);
+    expect(
+      BlobImageCache.svgPolicy(
+        BlobImageCache.contentBucket,
+        redirectAnonUrl,
+      )?.noStore,
+      isTrue,
+    );
+    expect(
+      await BlobImageCache.read(
+        BlobImageCache.contentBucket,
+        redirectAnonUrl,
+      ),
+      isNull,
+    );
+
+    // 5. 磁盘已缓存的公开 SVG 续期遇到 304 + Set-Cookie 时必须收紧为 no-store 并清除磁盘缓存。
+    const notModScUrl = 'https://notmod-sc.test/card.svg';
+    final initialNotModFile = await BlobImageCache.getFile(
+      BlobImageCache.contentBucket,
+      notModScUrl,
+    );
+    final initialNotModBytes = await initialNotModFile.readAsBytes();
+    expect(
+      await BlobImageCache.contains(BlobImageCache.contentBucket, notModScUrl),
+      isTrue,
+    );
+    final revalidatedBytes = await BlobImageCache.fetch(
+      BlobImageCache.contentBucket,
+      notModScUrl,
+      revalidate: true,
+    );
+    expect(revalidatedBytes, initialNotModBytes);
+    expect(
+      BlobImageCache.svgPolicy(BlobImageCache.contentBucket, notModScUrl)?.noStore,
+      isTrue,
+    );
+    expect(
+      await BlobImageCache.read(BlobImageCache.contentBucket, notModScUrl),
+      isNull,
+    );
+    expect(
+      await BlobImageCache.contains(BlobImageCache.contentBucket, notModScUrl),
+      isFalse,
+    );
+  });
+
+  test('升级前缺少 verifiedSingleHopAnonymous 的旧磁盘条目（含无后缀 DTD 处理指令）无条件重拉且落盘新标记', () async {
+    // 1. 标准 .svg 旧条目升级
+    const legacyUrl = 'https://legacy-disk.test/badge.svg';
+    final legacyBytes = Uint8List.fromList(
+      utf8.encode('<svg xmlns="http://www.w3.org/2000/svg" width="70" height="30"/>'),
+    );
+    await BlobImageCache.write(bucket, legacyUrl, legacyBytes);
+    final hash = md5.convert(legacyBytes).toString();
+    final cacheDir = Directory('${directory.path}/$bucket');
+    final fileName = '${md5.convert(utf8.encode(legacyUrl))}.svg';
+    final legacyMeta = File('${cacheDir.path}/$fileName.http.json');
+    await legacyMeta.writeAsString(
+      jsonEncode({
+        'freshUntil': DateTime.now()
+            .add(const Duration(hours: 1))
+            .millisecondsSinceEpoch,
+        'cacheControl': 'public, max-age=3600',
+        'etag': '"legacy-etag"',
+        'contentHash': hash,
+        'cookieKey': SvgImageCookieSnapshot.anonymousCacheKey,
+      }),
+      flush: true,
+    );
+
+    final freshBytes = Uint8List.fromList(
+      utf8.encode('<svg xmlns="http://www.w3.org/2000/svg" width="90" height="30"/>'),
+    );
+    server.bytes = freshBytes;
+    server.headers = {
+      'cache-control': ['public, max-age=3600'],
+      'etag': ['"new-etag"'],
+    };
+
+    final fetchedFile = await BlobImageCache.getFile(bucket, legacyUrl);
+    expect(await fetchedFile.readAsBytes(), freshBytes);
+    expect(server.requests, hasLength(1));
+    expect(server.requests.single.headers['If-None-Match'], isNull);
+    final newPolicy = BlobImageCache.svgPolicy(bucket, legacyUrl);
+    expect(newPolicy, isNotNull);
+    expect(newPolicy!.verifiedSingleHopAnonymous, isTrue);
+    final persistedJson =
+        jsonDecode(await File('${fetchedFile.path}.http.json').readAsString())
+            as Map<String, dynamic>;
+    expect(persistedJson['verifiedSingleHopAnonymous'], isTrue);
+
+    // 2. 无后缀且带 DOCTYPE 内部子集处理指令的旧磁盘条目：
+    // 必须被 SvgUtils 准确识别进入 _readSvgPolicy（不可当作位图直接返回），
+    // 触发旧策略失效重拉，并在落盘的 .http.json 中持久化 verifiedSingleHopAnonymous=true。
+    const legacyExtlessUrl = 'https://legacy-disk.test/badge';
+    final legacyPiBytes = Uint8List.fromList(
+      utf8.encode(
+        '<!DOCTYPE svg [<?pi ]> "quote" ?>]>'
+        '<svg xmlns="http://www.w3.org/2000/svg" width="70" height="30"/>',
+      ),
+    );
+    await BlobImageCache.write(bucket, legacyExtlessUrl, legacyPiBytes);
+    final extlessFileName = '${md5.convert(utf8.encode(legacyExtlessUrl))}.jpg';
+    final legacyExtlessMeta = File('${cacheDir.path}/$extlessFileName.http.json');
+    await legacyExtlessMeta.writeAsString(
+      jsonEncode({
+        'freshUntil': DateTime.now()
+            .add(const Duration(hours: 1))
+            .millisecondsSinceEpoch,
+        'cacheControl': 'public, max-age=3600',
+        'etag': '"legacy-pi-etag"',
+        'contentHash': md5.convert(legacyPiBytes).toString(),
+        'cookieKey': SvgImageCookieSnapshot.anonymousCacheKey,
+      }),
+      flush: true,
+    );
+
+    final freshPiBytes = Uint8List.fromList(
+      utf8.encode(
+        '<!DOCTYPE svg [<?pi ]> "fresh" ?>]>'
+        '<svg xmlns="http://www.w3.org/2000/svg" width="95" height="30"/>',
+      ),
+    );
+    server.bytes = freshPiBytes;
+    server.headers = {
+      'content-type': ['application/octet-stream'],
+      'cache-control': ['public, max-age=3600'],
+      'etag': ['"new-pi-etag"'],
+    };
+
+    final fetchedExtlessFile = await BlobImageCache.getFile(
+      bucket,
+      legacyExtlessUrl,
+    );
+    expect(await fetchedExtlessFile.readAsBytes(), freshPiBytes);
+    expect(server.requests, hasLength(2));
+    expect(server.requests.last.headers['If-None-Match'], isNull);
+    final persistedExtlessJson =
+        jsonDecode(
+              await File('${fetchedExtlessFile.path}.http.json').readAsString(),
+            )
+            as Map<String, dynamic>;
+    expect(persistedExtlessJson['verifiedSingleHopAnonymous'], isTrue);
+  });
+
+  test('无后缀 SVG（含通用 MIME + DTD 处理指令）或 image/svg+xml 异常正文（含 rawTrace 分支）均不绕过写盘门禁', () async {
+    final dio = Dio();
+    dio.interceptors.add(SvgImageCookieInterceptor());
+    dio.interceptors.add(RedirectInterceptor(dio));
+    dio.httpClientAdapter = _CallbackAdapter((options) async {
+      if (options.uri.host == 'prolog-svg.test') {
+        return ResponseBody.fromBytes(
+          utf8.encode(
+            '<!-- generated by badge -->\n'
+            '<!DOCTYPE svg PUBLIC "-//W3C//DTD SVG 1.1//EN" '
+            '"http://www.w3.org/Graphics/SVG/1.1/DTD/svg11.dtd" '
+            '[<!ENTITY x "1"><?pi ]> "quote" ?>]>\n'
+            '<svg xmlns="http://www.w3.org/2000/svg" width="80" height="20"/>',
+          ),
+          200,
+          headers: {
+            'content-type': ['application/octet-stream'],
+            'cache-control': ['no-store'],
+          },
+        );
+      }
+      return ResponseBody.fromBytes(
+        utf8.encode('<html>502 Bad Gateway</html>'),
+        200,
+        headers: {
+          'content-type': ['image/svg+xml'],
+          'cache-control': ['public, max-age=3600'],
+        },
+      );
+    });
+    await BlobImageCache.configureForTesting(
+      root: directory,
+      client: DioHttpClient.withClients(dio, dio),
+    );
+
+    // 1. 无后缀 + 通用 MIME + DOCTYPE 内部子集处理指令的 no-store SVG：首次下载必须识别并禁止落盘。
+    const prologUrl = 'https://prolog-svg.test/card';
+    final prologBytes = await BlobImageCache.fetch(bucket, prologUrl);
+    expect(SvgUtils.isSvgContentBytes(prologBytes), isTrue);
+    final prologTrace = SvgImageCookies.traceForBytes(prologBytes);
+    expect(prologTrace, isNotNull);
+    expect(prologTrace!.isIncomplete, isFalse);
+    expect(BlobImageCache.svgPolicy(bucket, prologUrl)?.noStore, isTrue);
+    expect(await BlobImageCache.read(bucket, prologUrl), isNull);
+
+    // 2. 无后缀 + image/svg+xml + HTML 错页（无 rawTrace 分支）：禁落盘且显示层不误判为 SVG。
+    const mimeErrUrl = 'https://mime-err.test/card';
+    final errBytes = await BlobImageCache.fetch(bucket, mimeErrUrl);
+    expect(SvgUtils.isSvgBytes(errBytes), isTrue);
+    expect(SvgUtils.isSvgContentBytes(errBytes), isFalse);
+    final errTrace = SvgImageCookies.traceForBytes(errBytes);
+    expect(errTrace, isNotNull);
+    expect(errTrace!.isIncomplete, isTrue);
+    expect(BlobImageCache.svgPolicy(bucket, mimeErrUrl)?.noStore, isTrue);
+    expect(await BlobImageCache.read(bucket, mimeErrUrl), isNull);
+
+    // 3. 带 .svg 后缀（走 SvgImageCookieInterceptor 生成 rawTrace）+ image/svg+xml + HTML 错页：
+    // 同样标记 isIncomplete=true、强制 no-store 禁落盘，且不污染显示层正文嗅探。
+    const rawTraceMimeErrUrl = 'https://mime-err.test/card.svg';
+    final rawErrBytes = await BlobImageCache.fetch(bucket, rawTraceMimeErrUrl);
+    expect(SvgUtils.isSvgBytes(rawErrBytes), isTrue);
+    expect(SvgUtils.isSvgContentBytes(rawErrBytes), isFalse);
+    final rawErrTrace = SvgImageCookies.traceForBytes(rawErrBytes);
+    expect(rawErrTrace, isNotNull);
+    expect(rawErrTrace!.isIncomplete, isTrue);
+    expect(
+      BlobImageCache.svgPolicy(bucket, rawTraceMimeErrUrl)?.noStore,
+      isTrue,
+    );
+    expect(await BlobImageCache.read(bucket, rawTraceMimeErrUrl), isNull);
+  });
+}
+
+class _CallbackAdapter implements HttpClientAdapter {
+  _CallbackAdapter(this._handler);
+
+  final Future<ResponseBody> Function(RequestOptions options) _handler;
+
+  @override
+  Future<ResponseBody> fetch(
+    RequestOptions options,
+    Stream<Uint8List>? requestStream,
+    Future<void>? cancelFuture,
+  ) => _handler(options);
+
+  @override
+  void close({bool force = false}) {}
 }
