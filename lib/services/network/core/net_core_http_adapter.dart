@@ -429,6 +429,13 @@ class _PendingRequest {
     if (connectionId is int && connectionId > 0) {
       options.extra[FluxRequestKeys.attemptConnectionId] = connectionId;
     }
+    final remoteAddr = decoded['remote_addr'] is String
+        ? decoded['remote_addr'] as String
+        : null;
+    final viaProxy = decoded['via_proxy'] == true;
+    final proxyAddr = decoded['proxy_addr'] is String
+        ? decoded['proxy_addr'] as String
+        : null;
     healthMonitor.headers(
       observation,
       statusCode: decoded['status'] as int,
@@ -437,6 +444,9 @@ class _PendingRequest {
       ttfbMs: decoded['ttfb_ms'] as int?,
       connectionId: connectionId as int?,
       reused: decoded['reused'] as bool?,
+      remoteAddr: remoteAddr,
+      viaProxy: viaProxy,
+      proxyAddr: proxyAddr,
     );
     if ((decoded['status'] as int) >= 400) stopUpload();
     final trace = options.extra[CsrfSessionTrace.extraKey];
@@ -469,6 +479,9 @@ class _PendingRequest {
       'echAccepted': decoded['ech_accepted'],
       'connectMs': decoded['connect_ms'],
       'ttfbMs': decoded['ttfb_ms'],
+      'remoteAddr': ?remoteAddr,
+      if (viaProxy) 'viaProxy': true,
+      'proxyAddr': ?proxyAddr,
     };
     _head.complete(body);
   }

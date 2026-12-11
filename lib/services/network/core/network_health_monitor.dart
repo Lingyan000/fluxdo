@@ -90,6 +90,9 @@ class NetworkHealthMonitor extends ChangeNotifier {
     int? ttfbMs,
     int? connectionId,
     bool? reused,
+    String? remoteAddr,
+    bool viaProxy = false,
+    String? proxyAddr,
   }) {
     if (observation._settled) return;
     observation
@@ -99,6 +102,9 @@ class NetworkHealthMonitor extends ChangeNotifier {
       ..ttfbMs = ttfbMs
       ..connectionId = connectionId
       ..reused = reused
+      ..remoteAddr = remoteAddr
+      ..viaProxy = viaProxy
+      ..proxyAddr = proxyAddr
       ..headersAtMs = observation.elapsed.elapsedMilliseconds;
     if (_inFlight.containsKey(observation.sequence)) {
       recentRequestsVersion.value++;
@@ -170,6 +176,19 @@ class NetworkHealthMonitor extends ChangeNotifier {
       recentRequestsVersion.value++;
       return;
     }
+    final transport = observation.transportError;
+    if (transport != null) {
+      observation.remoteAddr ??= transport.remoteAddr;
+      if (!observation.viaProxy && transport.viaProxy) {
+        observation.viaProxy = true;
+      }
+      observation.proxyAddr ??= transport.proxyAddr;
+      observation.connectionId ??= transport.connectionId;
+      observation.protocol ??= transport.httpVersion;
+      if (observation.reused == null && transport.connectionId != null) {
+        observation.reused = transport.reused;
+      }
+    }
     observation
       ..coreErrorKind = coreErrorKind
       ..error = error == null ? null : LogPolicy.cleanText(error);
@@ -208,6 +227,9 @@ class NetworkHealthMonitor extends ChangeNotifier {
       receivedBytes: observation.receivedBytes,
       connectionId: observation.connectionId,
       reused: observation.reused,
+      remoteAddr: observation.remoteAddr,
+      viaProxy: observation.viaProxy,
+      proxyAddr: observation.proxyAddr,
       inFlight: true,
       failed: false,
       requestTag: observation.requestTag,
@@ -239,6 +261,9 @@ class NetworkHealthMonitor extends ChangeNotifier {
         receivedBytes: observation.receivedBytes,
         connectionId: observation.connectionId,
         reused: observation.reused,
+        remoteAddr: observation.remoteAddr,
+        viaProxy: observation.viaProxy,
+        proxyAddr: observation.proxyAddr,
         inFlight: false,
         failed: failed,
         errorKind: errorKind,
@@ -312,6 +337,8 @@ class NetworkHealthMonitor extends ChangeNotifier {
         'ttfbMs': observation.ttfbMs,
         'connectionId': ?observation.connectionId,
         'connReused': ?observation.reused,
+        'remoteAddr': ?observation.remoteAddr,
+        if (observation.viaProxy) 'viaProxy': true,
         'receivedBytes': observation.receivedBytes,
         'receivedChunks': observation.receivedChunks,
         // 宿主侧观测的间隔包含后台挂起和消费暂停，不等同于网络接收超时。
@@ -358,7 +385,8 @@ class CoreRequestObservation {
   int? connectionId, headersAtMs, lastDataAtMs;
   int receivedBytes = 0, receivedChunks = 0;
   bool? reused;
-  String? protocol, coreErrorKind, error;
+  bool viaProxy = false;
+  String? protocol, coreErrorKind, error, remoteAddr, proxyAddr;
   NetCoreTransportError? transportError;
   bool _settled = false;
 }
@@ -383,6 +411,9 @@ class NetworkRequestRecord {
     this.ttfbMs,
     this.connectionId,
     this.reused,
+    this.remoteAddr,
+    this.viaProxy = false,
+    this.proxyAddr,
     this.errorKind,
     this.error,
     this.requestTag,
@@ -401,6 +432,9 @@ class NetworkRequestRecord {
   final int receivedBytes;
   final int? connectionId;
   final bool? reused;
+  final String? remoteAddr;
+  final bool viaProxy;
+  final String? proxyAddr;
   final bool inFlight;
   final bool failed;
   final String? errorKind;
@@ -408,6 +442,42 @@ class NetworkRequestRecord {
   final String? requestTag;
   final DateTime startedAt;
   final DateTime recordedAt;
+
+  /// 判断形如 `IP:Port` 或 `[IPv6]:Port` 的地址所属协议族。
+  static String ipFamilyOf(String address) {
+    if (address.startsWith('[')) return 'IPv6';
+    final firstColon = address.indexOf(':');
+    final lastColon = address.lastIndexOf(':');
+    return firstColon != lastColon ? 'IPv6' : 'IPv4';
+  }
+
+  /// 列表行使用的轻量协议族/出口标识（`IPv6` / `IPv4` / `代理`）。
+  String? get addressFamilyLabel {
+    if (viaProxy) return '代理';
+    final addr = remoteAddr;
+    if (addr == null || addr.isEmpty) return null;
+    return ipFamilyOf(addr);
+  }
+
+  /// 详情弹窗展示的完整远端/代理地址。
+  String? get remoteDisplay {
+    final addr = remoteAddr;
+    final proxy = proxyAddr;
+    if (viaProxy) {
+      if (proxy != null && proxy.isNotEmpty && addr != null && addr.isNotEmpty) {
+        return '经代理 $proxy → $addr (${ipFamilyOf(addr)})';
+      }
+      if (proxy != null && proxy.isNotEmpty) {
+        return '经代理 $proxy';
+      }
+      if (addr != null && addr.isNotEmpty) {
+        return '经代理 → $addr (${ipFamilyOf(addr)})';
+      }
+      return '经代理';
+    }
+    if (addr == null || addr.isEmpty) return null;
+    return '$addr (${ipFamilyOf(addr)})';
+  }
 }
 
 @immutable

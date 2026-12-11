@@ -349,6 +349,8 @@ struct ResponseHead {
     connect_ms: u64,
     /// 请求开始到收到响应头的耗时
     ttfb_ms: u64,
+    #[serde(flatten)]
+    peer: crate::error::PeerEndpoint,
 }
 
 fn c_str(ptr: *const c_char) -> Option<String> {
@@ -1201,6 +1203,10 @@ async fn run_request(
             .as_ref()
             .map_or(0, |info| info.connect.as_millis() as u64),
         ttfb_ms: ttfb.as_millis() as u64,
+        peer: info
+            .as_ref()
+            .map(|info| info.peer.clone())
+            .unwrap_or_default(),
         status: response.status().as_u16(),
         headers: response
             .headers()
@@ -1241,6 +1247,7 @@ async fn run_request(
                 },
                 reused: info.reused,
                 connection_evicted: false,
+                peer: info.peer.clone(),
                 http2: None,
             },
             "receive_timeout",
@@ -1754,6 +1761,7 @@ mod tests {
                 http_version: "2.0",
                 reused: true,
                 connection_evicted: true,
+                peer: crate::error::PeerEndpoint::direct("192.0.2.17:443".parse().unwrap()),
                 http2: Some(Http2Failure {
                     kind: Http2FailureKind::Goaway,
                     reason_code: Some(rama_http_core::h2::Reason::ENHANCE_YOUR_CALM.into()),

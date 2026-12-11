@@ -9,6 +9,9 @@ class NetCoreTransportError {
     this.httpVersion,
     this.reused,
     this.connectionEvicted,
+    this.remoteAddr,
+    this.viaProxy = false,
+    this.proxyAddr,
     this.http2Kind,
     this.http2ReasonCode,
     this.http2Reason,
@@ -22,18 +25,27 @@ class NetCoreTransportError {
     final details = transport is Map ? transport : const {};
     final h2 = details['http2'];
     final http2 = h2 is Map ? h2 : const {};
+    final rawConnId = details['connection_id'];
+    final rawHttpVersion = details['http_version'];
+    final rawRemoteAddr = details['remote_addr'];
+    final rawProxyAddr = details['proxy_addr'];
     return NetCoreTransportError(
       kind: json['kind'] is String ? json['kind'] as String : 'unknown',
       message: json['message'] is String ? json['message'] as String : '',
-      connectionId: details['connection_id'] is int
-          ? details['connection_id'] as int
-          : null,
-      httpVersion: details['http_version'] is String
-          ? details['http_version'] as String
+      connectionId: rawConnId is int && rawConnId > 0 ? rawConnId : null,
+      httpVersion: rawHttpVersion is String && rawHttpVersion.isNotEmpty
+          ? rawHttpVersion
           : null,
       reused: details['reused'] is bool ? details['reused'] as bool : null,
       connectionEvicted: details['connection_evicted'] is bool
           ? details['connection_evicted'] as bool
+          : null,
+      remoteAddr: rawRemoteAddr is String && rawRemoteAddr.isNotEmpty
+          ? rawRemoteAddr
+          : null,
+      viaProxy: details['via_proxy'] == true,
+      proxyAddr: rawProxyAddr is String && rawProxyAddr.isNotEmpty
+          ? rawProxyAddr
           : null,
       http2Kind: http2['kind'] is String ? http2['kind'] as String : null,
       http2ReasonCode: http2['reason_code'] is int
@@ -56,6 +68,8 @@ class NetCoreTransportError {
   final int? connectionId;
   final String? httpVersion;
   final bool? reused, connectionEvicted;
+  final String? remoteAddr, proxyAddr;
+  final bool viaProxy;
   final String? http2Kind, http2Reason, http2Initiator;
   final int? http2ReasonCode;
   final int? http2StreamId, http2LastStreamId;
@@ -101,6 +115,8 @@ class NetCoreTransportError {
     'httpVersion': ?httpVersion,
     'connReused': ?reused,
     'connectionEvicted': ?connectionEvicted,
+    'remoteAddr': ?remoteAddr,
+    if (viaProxy) 'viaProxy': true,
     'h2ErrorKind': ?http2Kind,
     'h2ReasonCode': ?http2ReasonCode,
     'h2Reason': ?http2Reason,

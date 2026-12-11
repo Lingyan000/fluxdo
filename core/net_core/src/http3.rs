@@ -707,6 +707,7 @@ impl Http3Upgrade {
             resumed,
             ech_applied,
             ech_accepted,
+            peer: crate::error::PeerEndpoint::direct(address),
             _capacity: None,
         }))
     }

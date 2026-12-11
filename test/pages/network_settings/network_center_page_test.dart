@@ -17,6 +17,7 @@ import 'package:fluxdo/services/local_notification_service.dart'
     show navigatorKey;
 import 'package:fluxdo/services/network/cf_channel_trace_probe.dart';
 import 'package:fluxdo/services/network/core/net_core_service.dart';
+import 'package:fluxdo/services/network/core/net_core_transport_error.dart';
 import 'package:fluxdo/services/network/core/network_health_monitor.dart';
 import 'package:fluxdo/services/network/doh/network_settings_service.dart';
 import 'package:fluxdo/settings/definitions/network_defs.dart';
@@ -298,6 +299,7 @@ void main() {
       ttfbMs: 65,
       connectionId: 7,
       reused: true,
+      remoteAddr: '[2606:4700::1]:443',
     );
     monitor.received(doneObs, 12800);
     monitor.completed(doneObs);
@@ -306,8 +308,35 @@ void main() {
       Uri.parse('https://linux.do/topics/timings'),
       method: 'POST',
     );
-    monitor.headers(errObs, statusCode: 403, protocol: 'h2');
-    monitor.failed(errObs, kind: 'http', coreErrorKind: 'cf_challenge');
+    errObs.transportError = NetCoreTransportError.fromJson({
+      'kind': 'timeout',
+      'message': 'Connect linux.do:443: Timeout',
+      'transport': {
+        'reused': false,
+        'connection_evicted': false,
+        'remote_addr': '104.18.32.7:443',
+      },
+    });
+    monitor.failed(
+      errObs,
+      kind: 'connectionTimeout',
+      coreErrorKind: 'timeout',
+      error: 'Connect linux.do:443: Timeout',
+    );
+
+    final proxyObs = monitor.begin(
+      Uri.parse('https://cdn.ldstatic.com/avatar.png'),
+      method: 'GET',
+    );
+    monitor.headers(
+      proxyObs,
+      statusCode: 200,
+      protocol: 'h2',
+      reused: false,
+      viaProxy: true,
+      proxyAddr: '127.0.0.1:7890',
+    );
+    monitor.completed(proxyObs);
 
     SharedPreferences.setMockInitialValues({});
     final prefs = await SharedPreferences.getInstance();
@@ -330,17 +359,38 @@ void main() {
     expect(find.text('/message-bus/poll'), findsOneWidget);
     expect(find.text('/latest.json'), findsOneWidget);
     expect(find.text('/topics/timings'), findsOneWidget);
+    expect(find.text('/avatar.png'), findsOneWidget);
+    // 列表行展示轻量协议族/代理标识，不塞入完整长 IPv6
+    expect(find.textContaining('IPv6'), findsOneWidget);
+    expect(find.textContaining('IPv4'), findsOneWidget);
+    expect(find.textContaining('代理'), findsOneWidget);
+    expect(find.textContaining('2606:4700::1'), findsNothing);
 
-    // 点击条目弹出完整连接详情（含连接 ID、建连耗时、TTFB）
+    // 点击条目弹出完整连接详情（含远端地址、连接 ID、建连耗时、TTFB）
     await tester.tap(find.text('/latest.json'));
     await tester.pumpAndSettle();
+    expect(find.text('[2606:4700::1]:443 (IPv6)'), findsOneWidget);
     expect(find.text('#7'), findsOneWidget);
     expect(find.text('18 ms'), findsOneWidget);
     expect(find.text('65 ms'), findsOneWidget);
     await tester.tap(find.text(S.current.common_close));
     await tester.pumpAndSettle();
 
-    // 按异常筛选仅保留 403 请求
+    // 点击失败请求同样展示尝试连接的远端地址
+    await tester.tap(find.text('/topics/timings'));
+    await tester.pumpAndSettle();
+    expect(find.text('104.18.32.7:443 (IPv4)'), findsOneWidget);
+    await tester.tap(find.text(S.current.common_close));
+    await tester.pumpAndSettle();
+
+    // 点击经代理请求展示代理端点
+    await tester.tap(find.text('/avatar.png'));
+    await tester.pumpAndSettle();
+    expect(find.text('经代理 127.0.0.1:7890'), findsOneWidget);
+    await tester.tap(find.text(S.current.common_close));
+    await tester.pumpAndSettle();
+
+    // 按异常筛选仅保留失败请求
     final context = tester.element(find.byType(NetworkConnectionsPage));
     await tester.tap(find.text(context.l10n.networkLogs_filterError));
     await tester.pumpAndSettle();
@@ -348,15 +398,16 @@ void main() {
     expect(find.text('/latest.json'), findsNothing);
     expect(find.text('/message-bus/poll'), findsNothing);
 
-    // 恢复全部并通过 AppBar 原生搜索框筛选
+    // 恢复全部并通过 AppBar 原生搜索框按 IP 筛选
     await tester.tap(find.text(context.l10n.networkLogs_filterAll));
     await tester.pumpAndSettle();
     await tester.tap(find.byTooltip(context.l10n.networkCenter_connSearchHint));
     await tester.pumpAndSettle();
-    await tester.enterText(find.byType(TextField), 'latest');
+    await tester.enterText(find.byType(TextField), '2606:4700');
     await tester.pumpAndSettle();
     expect(find.text('/latest.json'), findsOneWidget);
     expect(find.text('/topics/timings'), findsNothing);
+    expect(find.text('/avatar.png'), findsNothing);
 
     // 切换到 DNS 缓存标签页（无异常且显示空态）
     await tester.tap(find.text('${context.l10n.networkService_dnsCache} (0)'));

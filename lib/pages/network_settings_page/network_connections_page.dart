@@ -166,6 +166,7 @@ class _NetworkConnectionsPageState extends State<NetworkConnectionsPage>
             : (record.statusCode?.toString() ?? record.errorKind ?? 'ERR'),
       ),
       if (record.protocol != null) ('协议', record.protocol!),
+      if (record.remoteDisplay != null) ('远端地址', record.remoteDisplay!),
       if (record.connectionId != null) ('连接 ID', '#${record.connectionId}'),
       ('连接复用', reuseText),
       if (record.connectMs != null) ('建连耗时', '${record.connectMs} ms'),
@@ -400,7 +401,14 @@ class _NetworkConnectionsPageState extends State<NetworkConnectionsPage>
             if (!isErr) return false;
           }
           if (query.isEmpty) return true;
-          return '${r.method} ${r.host}${r.path}'.toLowerCase().contains(query);
+          final searchable = [
+            '${r.method} ${r.host}${r.path}',
+            ?r.remoteAddr,
+            ?r.proxyAddr,
+            ?r.addressFamilyLabel,
+            if (r.viaProxy) 'proxy',
+          ].join(' ').toLowerCase();
+          return searchable.contains(query);
         }).toList();
 
         final filteredDns = _dnsRecords.where((r) {
@@ -679,6 +687,7 @@ class _NetworkConnectionsPageState extends State<NetworkConnectionsPage>
     final leftMeta = <String>[
       r.host,
       if (r.protocol != null) r.protocol!,
+      if (r.addressFamilyLabel != null) r.addressFamilyLabel!,
       if (r.reused == true) '复用' else if (r.reused == false) '新建',
       if (r.receivedBytes > 0) _formatBytes(r.receivedBytes),
     ];

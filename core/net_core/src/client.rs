@@ -53,7 +53,8 @@ use crate::BoxStream;
 use crate::browser_tls::{self, ClientSessions};
 use crate::egress::{EGRESS_TLS_TIMEOUT, EgressConnector, HandshakeFailure};
 use crate::error::{
-    Http2Failure, Http2FailureKind, NetError, TransportError, TransportFailure, breaks_connection,
+    Http2Failure, Http2FailureKind, NetError, PeerEndpoint, TransportError, TransportFailure,
+    breaks_connection,
 };
 use crate::mirror::{FingerprintTemplate, FingerprintTemplates, PreparedTemplate};
 
@@ -104,6 +105,7 @@ struct Conn {
     ech_applied: bool,
     ech_accepted: bool,
     tls_backend: &'static str,
+    peer: PeerEndpoint,
     _capacity: Option<OwnedSemaphorePermit>,
 }
 
@@ -525,6 +527,8 @@ pub struct ExchangeInfo {
     pub ech_accepted: bool,
     /// 取得连接的耗时（复用时近乎为零）
     pub connect: Duration,
+    /// 本次连接命中的远端/代理端点信息
+    pub peer: PeerEndpoint,
 }
 
 /// 冷建连合并：同一连接身份的并发冷请求排队等第一条连接，谈成 HTTP/2 就共享它。
@@ -860,6 +864,7 @@ impl HttpEgressClient {
             ech_applied: checkout.conn.ech_applied,
             ech_accepted: checkout.conn.ech_accepted,
             connect: started.elapsed(),
+            peer: checkout.conn.peer.clone(),
         };
         let mut request = build_request(
             target.template.map(|t| &t.template),
@@ -1203,15 +1208,16 @@ impl HttpEgressClient {
         let started = Instant::now();
         let extensions = Extensions::new();
         extensions.insert(TargetHttpVersion(Version::HTTP_11));
-        let stream = PlainHttpStream(
-            self.egress
-                .connect_raw(host, port)
-                .await
-                .map_err(|e| e.with_context(&format!("Connect {host}:{port}")))?,
-            extensions,
-        );
+        let (raw_stream, peer) = self
+            .egress
+            .connect_raw_with_peer(host, port)
+            .await
+            .map_err(|e| e.with_context(&format!("Connect {host}:{port}")))?;
+        let stream = PlainHttpStream(raw_stream, extensions);
         let input = ConnectRequest::new(HostWithPort::new(host.parse::<Host>()?, port));
-        let established = http_connect(stream, input, self.exec.clone()).await?;
+        let established = http_connect(stream, input, self.exec.clone())
+            .await
+            .map_err(|e| NetError::Proxy(format!("HTTP handshake: {e}")).with_peer(peer.clone()))?;
         info!(
             "Connection established for {host}:{port} (HTTP/1.1, plaintext) in {}ms",
             started.elapsed().as_millis()
@@ -1227,6 +1233,7 @@ impl HttpEgressClient {
             ech_applied: false,
             ech_accepted: false,
             tls_backend: "plaintext",
+            peer,
             _capacity: None,
         }))
     }
@@ -1311,14 +1318,15 @@ impl HttpEgressClient {
                         http_connect(stream, input, exec)))
                         .await.map_err(|e| HandshakeFailure::abort(NetError::Proxy(format!("Handshake task: {e}"))))?
                         .map_err(|e| HandshakeFailure::retry(NetError::Proxy(format!("HTTP handshake: {e}"))))?;
-                    return Ok((Arc::new(Conn {
+                    return Ok((Conn {
                         _h3_endpoint: None,
                         id: NEXT_CONNECTION_ID.fetch_add(1, Ordering::Relaxed),
                         retired: AtomicBool::new(false),
                         consecutive_head_timeouts: AtomicU32::new(0),
                         service: established.conn, version, resumed, ech_applied: false,
-                        ech_accepted: false, tls_backend: "GnuTLS", _capacity: None,
-                    }), version, false, resumed));
+                        ech_accepted: false, tls_backend: "GnuTLS", peer: PeerEndpoint::default(),
+                        _capacity: None,
+                    }, version, false, resumed));
                 }
                 let sessions = sessions.for_peer(
                     &server_host.to_string(),
@@ -1403,15 +1411,16 @@ impl HttpEgressClient {
                     ech_applied,
                     ech_accepted,
                     tls_backend: "BoringSSL",
+                    peer: PeerEndpoint::default(),
                     _capacity: None,
                 };
-                Ok((Arc::new(conn), version, ech_applied, resumed))
+                Ok((conn, version, ech_applied, resumed))
             }) as Pin<Box<dyn Future<Output = _> + Send>>
         };
 
-        let (sender, version, ech_applied, resumed): (Sender, Version, bool, bool) = self
+        let ((mut conn, version, ech_applied, resumed), peer): ((Conn, Version, bool, bool), PeerEndpoint) = self
             .egress
-            .connect_client(host, port, attempt)
+            .connect_client_with_peer(host, port, attempt)
             .await
             .map_err(|e| {
                 warn!(
@@ -1420,6 +1429,8 @@ impl HttpEgressClient {
                 );
                 e.with_context(&format!("Connect {host}:{port}"))
             })?;
+        conn.peer = peer;
+        let sender = Arc::new(conn);
         info!(
             "Connection established for {host}:{port} ({version:?}, ECH: {ech_applied}, ECH accepted: {}, resumed: {resumed}, fingerprint: {}, h2_template: {}, tls_permute_extensions: {:?}, tls_backend: {}) in {}ms",
             sender.ech_accepted,
@@ -1652,6 +1663,7 @@ fn head_timeout_error(checkout: &Checkout, evicted: bool) -> BoxError {
         },
         reused: checkout.reused,
         connection_evicted: evicted,
+        peer: checkout.conn.peer.clone(),
         http2: None,
     };
     NetError::from(TransportError::new(
@@ -1739,6 +1751,7 @@ impl ConnectionContext {
             },
             reused: self.reused,
             connection_evicted: evicted,
+            peer: self.conn.peer.clone(),
             http2,
         };
         NetError::from(TransportError::new(error, details, fallback_kind)).into()

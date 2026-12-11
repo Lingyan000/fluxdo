@@ -118,4 +118,66 @@ void main() {
       expect(details.toDioException(options).type, entry.value);
     }
   });
+
+  test('建连前失败与代理失败保留远端地址到监控记录，且代理主机不进入导出日志', () {
+    final events = <Map<String, dynamic>>[];
+    final monitor = NetworkHealthMonitor(write: events.add);
+    addTearDown(monitor.dispose);
+
+    final directErr = NetCoreTransportError.fromJson({
+      'kind': 'timeout',
+      'message': 'Connect linux.do:443: Timeout',
+      'transport': {
+        'reused': false,
+        'connection_evicted': false,
+        'remote_addr': '[2606:4700::1]:443',
+      },
+    });
+    expect(directErr.connectionId, isNull);
+    expect(directErr.httpVersion, isNull);
+    expect(directErr.remoteAddr, '[2606:4700::1]:443');
+    expect(directErr.viaProxy, isFalse);
+
+    final directObs = monitor.begin(options.uri)..transportError = directErr;
+    monitor.failed(
+      directObs,
+      kind: 'connectionTimeout',
+      coreErrorKind: directErr.kind,
+      error: directErr.message,
+    );
+    final directRecord = monitor.recentRequests.first;
+    expect(directRecord.remoteAddr, '[2606:4700::1]:443');
+    expect(directRecord.addressFamilyLabel, 'IPv6');
+    expect(directRecord.remoteDisplay, '[2606:4700::1]:443 (IPv6)');
+    expect(directRecord.connectionId, isNull);
+    expect(directRecord.reused, isNull);
+    expect(events.single, containsPair('remoteAddr', '[2606:4700::1]:443'));
+
+    final proxyErr = NetCoreTransportError.fromJson({
+      'kind': 'proxy',
+      'message': 'proxy failed',
+      'transport': {
+        'reused': false,
+        'connection_evicted': false,
+        'via_proxy': true,
+        'proxy_addr': '127.0.0.1:7890',
+      },
+    });
+    expect(proxyErr.viaProxy, isTrue);
+    expect(proxyErr.proxyAddr, '127.0.0.1:7890');
+    expect(proxyErr.logFields.containsKey('proxyAddr'), isFalse);
+    expect(proxyErr.logFields, containsPair('viaProxy', true));
+
+    final proxyObs = monitor.begin(Uri.parse('https://cdn.example/a.png'))
+      ..transportError = proxyErr;
+    monitor.failed(
+      proxyObs,
+      kind: 'connectionError',
+      coreErrorKind: proxyErr.kind,
+      error: proxyErr.message,
+    );
+    final proxyRecord = monitor.recentRequests.first;
+    expect(proxyRecord.addressFamilyLabel, '代理');
+    expect(proxyRecord.remoteDisplay, '经代理 127.0.0.1:7890');
+  });
 }

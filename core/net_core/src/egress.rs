@@ -32,8 +32,8 @@ use tokio::sync::watch;
 use tracing::{info, warn};
 
 use crate::dns::DnsResolver;
+use crate::error::{NetError, PeerEndpoint, Result};
 use crate::ipv6_probe::requires_ipv6_route;
-use crate::error::{NetError, Result};
 use crate::system_proxy::{self, ProxyChoice};
 use crate::upstream::establish_tunnel;
 use crate::{BoxStream, IpPreference, UpstreamProxyConfig, ipv6_probe::Ipv6Route};
@@ -98,6 +98,26 @@ impl EgressTarget {
     fn should_warn_tcp_failure(&self, error: &NetError) -> bool {
         !(self.direct_ip().is_some_and(requires_ipv6_route)
             && crate::error::is_route_unreachable(error))
+    }
+
+    fn peer(&self, port: u16) -> PeerEndpoint {
+        match self {
+            Self::Addr { addr, .. } => PeerEndpoint::direct(*addr),
+            Self::Proxy(proxy) => PeerEndpoint::proxy(format_proxy_host_port(proxy), None),
+            Self::PinnedProxy(proxy, ip) => PeerEndpoint::proxy(
+                format_proxy_host_port(proxy),
+                Some(SocketAddr::new(*ip, port)),
+            ),
+        }
+    }
+}
+
+fn format_proxy_host_port(proxy: &UpstreamProxyConfig) -> String {
+    let host = proxy.host.trim();
+    if host.contains(':') && !host.starts_with('[') {
+        format!("[{host}]:{}", proxy.port)
+    } else {
+        format!("{host}:{}", proxy.port)
     }
 }
 
@@ -569,9 +589,23 @@ impl EgressConnector {
     /// 裸 TCP 在 TUN/Fake-IP 代理下会 1ms 本地建连成功，不能据此覆盖经过真实 TLS
     /// 验证的路由偏好，只消费已有偏好并在 TCP 失败时记录降权。
     pub async fn connect_raw(&self, host: &str, port: u16) -> Result<BoxStream> {
+        self.connect_raw_with_peer(host, port)
+            .await
+            .map(|(stream, _)| stream)
+    }
+
+    pub(crate) async fn connect_raw_with_peer(
+        &self,
+        host: &str,
+        port: u16,
+    ) -> Result<(BoxStream, PeerEndpoint)> {
+        let last_peer = Arc::new(Mutex::new(None::<PeerEndpoint>));
+        let tracked = last_peer.clone();
         self.with_budget(host, port, async move {
             let route_epoch = self.route_epoch();
-            let (_, ech, connected, first) = self.prepare_egress(host, port, route_epoch).await?;
+            let (_, ech, connected, first) = self
+                .prepare_egress(host, port, route_epoch, Some(tracked.clone()))
+                .await?;
             self.connect_ready_inner(
                 host,
                 port,
@@ -582,11 +616,13 @@ impl EgressConnector {
                 false,
                 false,
                 None,
+                Some(tracked),
                 |stream, _, _| async move { Ok(stream) },
             )
             .await
         })
         .await
+        .map_err(|error| attach_last_peer(error, &last_peer))
     }
 
     /// 建立到 `host:port` 的出站连接，握手由 `handshake` 完成。
@@ -628,14 +664,55 @@ impl EgressConnector {
         F: FnMut(BoxStream, Option<Vec<u8>>, bool) -> Fut + Clone + Send + 'a,
         Fut: Future<Output = std::result::Result<T, HandshakeFailure>> + Send + 'a,
     {
+        Box::pin(async move {
+            self.connect_client_inner(host, port, handshake, None)
+                .await
+                .map(|(value, _)| value)
+        })
+    }
+
+    pub(crate) fn connect_client_with_peer<'a, T, F, Fut>(
+        &'a self,
+        host: &'a str,
+        port: u16,
+        handshake: F,
+    ) -> Pin<Box<dyn Future<Output = Result<(T, PeerEndpoint)>> + Send + 'a>>
+    where
+        T: Send + 'a,
+        F: FnMut(BoxStream, Option<Vec<u8>>, bool) -> Fut + Clone + Send + 'a,
+        Fut: Future<Output = std::result::Result<T, HandshakeFailure>> + Send + 'a,
+    {
+        Box::pin(async move {
+            let last_peer = Arc::new(Mutex::new(None::<PeerEndpoint>));
+            self.connect_client_inner(host, port, handshake, Some(last_peer.clone()))
+                .await
+                .map_err(|error| attach_last_peer(error, &last_peer))
+        })
+    }
+
+    fn connect_client_inner<'a, T, F, Fut>(
+        &'a self,
+        host: &'a str,
+        port: u16,
+        handshake: F,
+        last_peer: Option<Arc<Mutex<Option<PeerEndpoint>>>>,
+    ) -> Pin<Box<dyn Future<Output = Result<(T, PeerEndpoint)>> + Send + 'a>>
+    where
+        T: Send + 'a,
+        F: FnMut(BoxStream, Option<Vec<u8>>, bool) -> Fut + Clone + Send + 'a,
+        Fut: Future<Output = std::result::Result<T, HandshakeFailure>> + Send + 'a,
+    {
         Box::pin(self.with_budget(host, port, async move {
             let route_epoch = self.route_epoch();
-            let (targets, ech, connected, first) = self.prepare_egress(host, port, route_epoch).await?;
+            let (targets, ech, connected, first) = self
+                .prepare_egress(host, port, route_epoch, last_peer.clone())
+                .await?;
             let (handshaking_tx, mut handshaking) = watch::channel(false);
             let primary_ip = Arc::new(Mutex::new(None::<IpAddr>));
             let primary = {
                 let mut handshake = handshake.clone();
                 let primary_ip = primary_ip.clone();
+                let last_peer = last_peer.clone();
                 self.connect_ready_inner(
                     host,
                     port,
@@ -646,6 +723,7 @@ impl EgressConnector {
                     true,
                     true,
                     Some(primary_ip),
+                    last_peer,
                     move |stream, ech, resume_session| {
                         handshaking_tx.send_replace(true);
                         handshake(stream, ech, resume_session)
@@ -675,6 +753,7 @@ impl EgressConnector {
                     true,
                     false,
                     None,
+                    last_peer.clone(),
                     handshake,
                 )
                 .await
@@ -733,7 +812,7 @@ impl EgressConnector {
         Fut: Future<Output = std::result::Result<T, HandshakeFailure>>,
     {
         let route_epoch = self.route_epoch();
-        let (_, ech, connected, first) = self.prepare_egress(host, port, route_epoch).await?;
+        let (_, ech, connected, first) = self.prepare_egress(host, port, route_epoch, None).await?;
         self.connect_ready(host, port, connected, first, ech, route_epoch, handshake)
             .await
     }
@@ -745,30 +824,41 @@ impl EgressConnector {
         host: &str,
         port: u16,
         route_epoch: RouteEpoch,
+        last_peer: Option<Arc<Mutex<Option<PeerEndpoint>>>>,
     ) -> Result<(
         Vec<EgressTarget>,
         Option<Vec<u8>>,
         ConnectRace,
-        Option<(EgressTarget, Result<BoxStream>)>,
+        Option<(EgressTarget, Result<(BoxStream, PeerEndpoint)>)>,
     )> {
-        self.prepare_egress_with_ech(host, port, route_epoch, self.ech_config_list(host))
-            .await
+        self.prepare_egress_with_ech(
+            host,
+            port,
+            route_epoch,
+            last_peer,
+            self.ech_config_list(host),
+        )
+        .await
     }
     async fn prepare_egress_with_ech<F: Future<Output = Option<Vec<u8>>>>(
         &self,
         host: &str,
         port: u16,
         route_epoch: RouteEpoch,
+        last_peer: Option<Arc<Mutex<Option<PeerEndpoint>>>>,
         lookup: F,
     ) -> Result<(
         Vec<EgressTarget>,
         Option<Vec<u8>>,
         ConnectRace,
-        Option<(EgressTarget, Result<BoxStream>)>,
+        Option<(EgressTarget, Result<(BoxStream, PeerEndpoint)>)>,
     )> {
         let started = Instant::now();
         let transport = async {
             let targets = self.egress_targets(host, port).await?;
+            if let (Some(slot), Some(first_target)) = (&last_peer, targets.first()) {
+                *slot.lock() = Some(first_target.peer(port));
+            }
             let address_ms = started.elapsed().as_millis();
             let mut connected = self.race_connect(host, port, targets.clone());
             let first = connected.next(self, route_epoch).await;
@@ -842,7 +932,7 @@ impl EgressConnector {
         host: &str,
         port: u16,
         connected: ConnectRace,
-        first: Option<(EgressTarget, Result<BoxStream>)>,
+        first: Option<(EgressTarget, Result<(BoxStream, PeerEndpoint)>)>,
         ech: Option<Vec<u8>>,
         route_epoch: RouteEpoch,
         mut handshake: F,
@@ -861,9 +951,11 @@ impl EgressConnector {
             true,
             true,
             None,
+            None,
             move |stream, ech, _| handshake(stream, ech),
         )
         .await
+        .map(|(value, _)| value)
     }
 
     #[allow(clippy::too_many_arguments)]
@@ -872,14 +964,15 @@ impl EgressConnector {
         host: &str,
         port: u16,
         mut connected: ConnectRace,
-        mut first: Option<(EgressTarget, Result<BoxStream>)>,
+        mut first: Option<(EgressTarget, Result<(BoxStream, PeerEndpoint)>)>,
         ech: Option<Vec<u8>>,
         route_epoch: RouteEpoch,
         record_route_success: bool,
         allow_initial_resumption: bool,
         active_ip: Option<Arc<Mutex<Option<IpAddr>>>>,
+        last_peer: Option<Arc<Mutex<Option<PeerEndpoint>>>>,
         mut handshake: F,
-    ) -> Result<T>
+    ) -> Result<(T, PeerEndpoint)>
     where
         F: FnMut(BoxStream, Option<Vec<u8>>, bool) -> Fut,
         Fut: Future<Output = std::result::Result<T, HandshakeFailure>>,
@@ -896,14 +989,17 @@ impl EgressConnector {
         } {
             let target = &target;
             match stream {
-                Ok(stream) => {
-                    let mut stream = Some(stream);
+                Ok((stream, peer)) => {
+                    let mut stream = Some((stream, peer));
                     let mut attempt_ech = ech.clone();
                     if let (Some(slot), EgressTarget::Addr { addr, .. }) = (&active_ip, target) {
                         *slot.lock() = Some(addr.ip());
                     }
                     // 整次建连只接受一次经过认证的 ECH 配置更新。
-                    while let Some(ready) = stream.take() {
+                    while let Some((ready, peer)) = stream.take() {
+                        if let Some(slot) = &last_peer {
+                            *slot.lock() = Some(peer.clone());
+                        }
                         let attempt_started = Instant::now();
                         let used_ech = attempt_ech.is_some();
                         let resume_session =
@@ -924,7 +1020,7 @@ impl EgressConnector {
                                         route_epoch,
                                     );
                                 }
-                                return Ok(value);
+                                return Ok((value, peer));
                             }
                             Err(failure) if !failure.retryable => {
                                 if matches!(&failure.error, NetError::Certificate(_)) {
@@ -975,6 +1071,9 @@ impl EgressConnector {
                     self.record_failure(host, target, route_epoch);
                 }
                 Err(e) => {
+                    if let Some(slot) = &last_peer {
+                        *slot.lock() = Some(target.peer(port));
+                    }
                     last_error = Some(e);
                 }
             }
@@ -1156,27 +1255,36 @@ impl EgressConnector {
         host: &str,
         port: u16,
         epoch: RouteEpoch,
-    ) -> Result<BoxStream> {
-        let (proxy, target_host) = match target {
+    ) -> Result<(BoxStream, PeerEndpoint)> {
+        let (proxy, target_host, pinned_target) = match target {
             EgressTarget::Addr { addr, .. } => {
                 return self
                     .open_tcp(*addr, epoch)
                     .await
-                    .map(|s| Box::new(s) as BoxStream);
+                    .map(|s| (Box::new(s) as BoxStream, PeerEndpoint::direct(*addr)));
             }
-            EgressTarget::Proxy(proxy) => (proxy, host.to_owned()),
-            EgressTarget::PinnedProxy(proxy, ip) => (proxy, ip.to_string()),
+            EgressTarget::Proxy(proxy) => (proxy, host.to_owned(), None),
+            EgressTarget::PinnedProxy(proxy, ip) => {
+                (proxy, ip.to_string(), Some(SocketAddr::new(*ip, port)))
+            }
         };
         // 只在本地选择代理服务器的 IP，CONNECT 的目标域名原样交给代理。
         tokio::time::timeout(self.timeout, async {
-            let stream = match proxy.host.parse::<IpAddr>() {
-                Ok(ip) => self.open_tcp(SocketAddr::new(ip, proxy.port), epoch).await?,
+            let (stream, proxy_addr) = match proxy.host.parse::<IpAddr>() {
+                Ok(ip) => {
+                    let addr = SocketAddr::new(ip, proxy.port);
+                    (self.open_tcp(addr, epoch).await?, addr)
+                }
                 Err(_) => {
                     let ips = self.system_dns(&proxy.host, proxy.port).await?;
                     self.open_proxy_tcp(proxy, ips, epoch).await?
                 }
             };
-            establish_tunnel(proxy, &target_host, port, Some(stream)).await
+            let tunnel = establish_tunnel(proxy, &target_host, port, Some(stream)).await?;
+            Ok((
+                tunnel,
+                PeerEndpoint::proxy(proxy_addr.to_string(), pinned_target),
+            ))
         })
         .await
         .map_err(|_| NetError::Timeout)?
@@ -1187,12 +1295,12 @@ impl EgressConnector {
         proxy: &UpstreamProxyConfig,
         ips: Vec<IpAddr>,
         epoch: RouteEpoch,
-    ) -> Result<TcpStream> {
+    ) -> Result<(TcpStream, SocketAddr)> {
         // 代理监听地址按端口独立记忆，与目标站点的 TLS 路由记录隔离。
         let key = format!("{}:{}", RouteHistory::normalize(&proxy.host), proxy.port);
         let (ips, _) = self.route_history.order_system_ips(&key, ips);
         let has_alternative = ips.iter().any(|ip| !requires_ipv6_route(*ip));
-        let (_, result) = crate::address_race::race(
+        let (ip, result) = crate::address_race::race(
             &mut ips.into(),
             |ip| self.permits_address(*ip, has_alternative),
             |ip| {
@@ -1218,7 +1326,7 @@ impl EgressConnector {
         )
         .await
         .ok_or_else(|| NetError::Dns("No proxy server address".into()))?;
-        result
+        Ok((result?, SocketAddr::new(ip, proxy.port)))
     }
 
     async fn open_tcp(&self, addr: SocketAddr, epoch: RouteEpoch) -> Result<TcpStream> {
@@ -1309,6 +1417,13 @@ fn has_route_alternative(targets: &[EgressTarget]) -> bool {
         .any(|ip| !requires_ipv6_route(ip))
 }
 
+fn attach_last_peer(error: NetError, last_peer: &Mutex<Option<PeerEndpoint>>) -> NetError {
+    match last_peer.lock().clone() {
+        Some(peer) => error.with_peer(peer),
+        None => error,
+    }
+}
+
 /// 每次成功交付时只保留待选地址，TLS 重试再启动下一轮。
 struct ConnectRace {
     host: String,
@@ -1322,7 +1437,7 @@ impl ConnectRace {
         &mut self,
         connector: &EgressConnector,
         epoch: RouteEpoch,
-    ) -> Option<(EgressTarget, Result<BoxStream>)> {
+    ) -> Option<(EgressTarget, Result<(BoxStream, PeerEndpoint)>)> {
         let host = self.host.as_str();
         let port = self.port;
         let has_alternative = self.has_alternative;
@@ -1368,7 +1483,7 @@ mod tests {
         });
         let egress = connector();
         let result = egress
-            .prepare_egress_with_ech("127.0.0.1", port, egress.route_epoch(), async {
+            .prepare_egress_with_ech("127.0.0.1", port, egress.route_epoch(), None, async {
                 wait.await.unwrap();
                 Some(vec![1, 2, 3])
             })
@@ -1595,6 +1710,7 @@ mod tests {
                     "127.0.0.1",
                     port,
                     connector.route_epoch(),
+                    None,
                     std::future::pending(),
                 ),
             )
@@ -2243,6 +2359,7 @@ mod tests {
                 true,
                 true,
                 None,
+                None,
                 move |stream, _, resume_session| {
                     seen_clone.lock().push(resume_session);
                     read_marker(stream)
@@ -2255,6 +2372,38 @@ mod tests {
             vec![true, false],
             "首个候选失败切换到下一地址时，必须跳过 PSK 走完整握手"
         );
+    }
+
+    #[tokio::test]
+    async fn connect_client_with_peer_reports_endpoint_on_success_and_failure() {
+        let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let addr = listener.local_addr().unwrap();
+        let server = tokio::spawn(async move {
+            let _ = listener.accept().await;
+            let _ = listener.accept().await;
+        });
+        let egress = connector();
+        let (_, peer) = egress
+            .connect_client_with_peer("127.0.0.1", addr.port(), |_, _, _| async {
+                Ok::<_, HandshakeFailure>(())
+            })
+            .await
+            .unwrap();
+        assert_eq!(peer, PeerEndpoint::direct(addr));
+
+        let err = egress
+            .connect_client_with_peer("127.0.0.1", addr.port(), |_, _, _| async {
+                Err::<(), _>(HandshakeFailure::abort(NetError::Certificate(
+                    "bad cert".into(),
+                )))
+            })
+            .await
+            .unwrap_err();
+        assert_eq!(err.kind(), "certificate");
+        let details = err.transport().expect("失败应保留尝试的远端端点");
+        assert_eq!(details.connection_id, 0);
+        assert_eq!(details.peer, PeerEndpoint::direct(addr));
+        let _ = server.await;
     }
 
     #[tokio::test]
@@ -2454,6 +2603,7 @@ mod tests {
                         epoch,
                         true,
                         true,
+                        None,
                         None,
                         move |_, _, _| {
                             let started = started_fail_tx.clone();
