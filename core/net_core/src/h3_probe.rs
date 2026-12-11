@@ -76,6 +76,33 @@ async fn bind(
     bind_identity(templates, shutdown, std::net::Ipv4Addr::LOCALHOST, identity).await
 }
 
+async fn bind_probe_ports<F: Future<Output = std::io::Result<TcpListener>>>(
+    address: std::net::Ipv4Addr,
+    config: &rama::quic::ServerConfig,
+    mut bind_tcp: impl FnMut((std::net::Ipv4Addr, u16)) -> F,
+) -> Result<(Endpoint, TcpListener, u16), BoxError> {
+    let mut retries = 7;
+    loop {
+        let endpoint = Endpoint::bind_server(
+            Executor::new(),
+            config.clone(),
+            std::net::SocketAddr::new(address.into(), 0),
+        )
+        .await?;
+        let port = endpoint.local_addr()?.port();
+        match bind_tcp((address, port)).await {
+            Ok(tcp) => return Ok((endpoint, tcp, port)),
+            Err(error) => {
+                endpoint.close(0u32, b"TCP bind failed");
+                if error.kind() != std::io::ErrorKind::AddrInUse || retries == 0 {
+                    return Err(error.into());
+                }
+                retries -= 1;
+            }
+        }
+    }
+}
+
 // 生产与诊断共用采样状态机；诊断仅替换监听地址和服务器身份。
 async fn bind_identity(
     templates: Arc<FingerprintTemplates>,
@@ -102,17 +129,10 @@ async fn bind_identity(
             TlsOptions::default().with_server_session_tickets(false),
         )?
         .with_capture(rama_quic_proto::capture::CaptureLimits::default());
-    let endpoint = Endpoint::bind_server(
-        Executor::new(),
-        config.clone(),
-        std::net::SocketAddr::new(address.into(), 0),
-    )
-    .await?;
-    let port = endpoint.local_addr()?.port();
+    let (endpoint, tcp, port) = bind_probe_ports(address, &config, TcpListener::bind).await?;
     templates.h3.probe_certificate(port, spki);
     #[cfg(debug_assertions)]
     templates.h3.probe_ca(port, probe_ca);
-    let tcp = TcpListener::bind((address, port)).await?;
     // localhost 可能优先解析到 ::1；两个地址使用同一证书和同一 origin。
     let endpoint6 = if address.is_loopback() { Endpoint::bind_server(
         Executor::new(),
@@ -251,6 +271,37 @@ async fn bind_identity(
 #[cfg(all(test, debug_assertions))]
 mod tests {
     use super::*;
+
+    #[tokio::test]
+    async fn udp_port_already_owned_by_tcp_is_retried() {
+        let tls = TlsServerConfig::new()
+            .with_server_auth(
+                ServerAuthData::new_generated(GeneratedServerAuthConfig::default()).unwrap(),
+            )
+            .with_alpn([ApplicationProtocol::HTTP_3].into_iter().collect());
+        let config = BoringTlsProvider
+            .server_config(&tls, TlsOptions::default())
+            .unwrap();
+        let mut attempts = 0;
+        let (endpoint, tcp, port) =
+            bind_probe_ports(std::net::Ipv4Addr::LOCALHOST, &config, |addr| {
+                attempts += 1;
+                let collide = attempts == 1;
+                async move {
+                    let _occupied = if collide {
+                        Some(TcpListener::bind(addr).await?)
+                    } else {
+                        None
+                    };
+                    TcpListener::bind(addr).await
+                }
+            })
+            .await
+            .unwrap();
+        assert!(attempts >= 2);
+        assert_eq!(port, tcp.local_addr().unwrap().port());
+        endpoint.close(0u32, b"done");
+    }
 
     #[tokio::test]
     async fn diagnostic_identity_uses_two_origins_and_releases_tcp_udp() {
