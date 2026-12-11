@@ -17,6 +17,7 @@ import '../../common/perf_span_box.dart';
 import '../post_boost/boost_actions.dart';
 import '../post_boost/boost_danmaku.dart';
 import '../post_signature_block.dart';
+import '../post_typography.dart';
 import '../image_reply_scope.dart';
 import '../small_action_item.dart';
 import '../../crypto/crypto_decrypt_sheet.dart';
@@ -29,7 +30,6 @@ import 'widgets/post_header_section.dart';
 import 'widgets/post_notice_widget.dart';
 import 'widgets/post_segment_frame.dart';
 import 'widgets/post_voting_control.dart';
-import '../../../theme/theme_style.dart';
 
 class PostItem extends ConsumerStatefulWidget {
   final Post post;
@@ -188,6 +188,13 @@ class _PostItemState extends ConsumerState<PostItem> {
     );
   }
 
+  /// 问答投票栏或版务卡片会额外挤占水平宽度，在真实正文列内按实际剩余宽选档；
+  /// 普通帖子直接沿用列表级作用域，不引入额外 LayoutBuilder。
+  Widget _wrapNarrowBodyScope({
+    required bool narrowed,
+    required Widget child,
+  }) => narrowed ? PostTypographyScope(child: child) : child;
+
   @override
   Widget build(BuildContext context) {
     final post = widget.post;
@@ -262,7 +269,10 @@ class _PostItemState extends ConsumerState<PostItem> {
         bottomDateSeparatorLabel: widget.bottomDateSeparatorLabel,
         showBottomBorder: true,
         child: Padding(
-          padding: const EdgeInsets.all(16),
+          padding: const EdgeInsets.symmetric(
+            horizontal: PostTypography.horizontalPadding,
+            vertical: 16,
+          ),
           child: Column(
             crossAxisAlignment: CrossAxisAlignment.start,
             children: [
@@ -307,9 +317,11 @@ class _PostItemState extends ConsumerState<PostItem> {
                     : EdgeInsets.zero,
                 child: _withVotingColumn(
                   post,
-                  Stack(
-                    clipBehavior: Clip.none,
-                    children: [
+                  _wrapNarrowBodyScope(
+                    narrowed: widget.isPostVotingTopic || isModeratorAction,
+                    child: Stack(
+                      clipBehavior: Clip.none,
+                      children: [
                       ConstrainedBox(
                         // 弹幕模式下正文至少预留 1 行弹幕高度，避免短帖第一行弹幕被截
                         constraints: BoxConstraints(
@@ -319,8 +331,8 @@ class _PostItemState extends ConsumerState<PostItem> {
                           behavior: HitTestBehavior.translucent,
                           onPointerDown: (_) =>
                               CodeSelectionContextTracker.instance.clear(),
-                          child: Builder(
-                            builder: (_) {
+                          child: Consumer(
+                            builder: (context, ref, _) {
                               final data = _newEngineDataFor(post);
                               // 新引擎自带自研逻辑选区(SelectionScope + 手势层 +
                               // toolbar)。引用:toolbar 点「引用」→ onQuoteRequest
@@ -331,25 +343,14 @@ class _PostItemState extends ConsumerState<PostItem> {
                                 child: data.callbacks.render(
                                   cookedHtml: data.preprocessedCooked,
                                   parsedNodes: data.parsedNodes,
-                                  // 正文字号经 baseTextStyle 注入 contentFontScale
-                                  // (此前新引擎分支未接入,顺带修复)。
-                                  baseTextStyle: theme.textTheme.bodyMedium
-                                      ?.copyWith(
-                                        // 主题可放宽行高（如纸质的书页排版）
-                                        height:
-                                            context.themeStyle.bodyLineHeight ??
-                                            1.5,
-                                        fontSize:
-                                            (theme
-                                                    .textTheme
-                                                    .bodyMedium
-                                                    ?.fontSize ??
-                                                14) *
-                                            ref.watch(
-                                              preferencesProvider.select(
-                                                (p) => p.contentFontScale,
-                                              ),
-                                            ),
+                                  baseTextStyle:
+                                      PostTypography.resolveBodyStyle(
+                                        context,
+                                        contentFontScale: ref.watch(
+                                          preferencesProvider.select(
+                                            (p) => p.contentFontScale,
+                                          ),
+                                        ),
                                       ),
                                   // 自研选区恒开(外层系统 SelectionArea 已拆):
                                   // 未登录时 onQuoteRequest 为 null,toolbar 自动
@@ -416,6 +417,7 @@ class _PostItemState extends ConsumerState<PostItem> {
                         ),
                     ],
                   ),
+                ),
                 ),
               ),
               // 帖子级指定标签("已指定给 X"):正文下方、签名上方,

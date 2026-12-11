@@ -1,5 +1,6 @@
 import 'package:common_ui/common_ui.dart';
 import 'package:fluxdo/providers/theme_provider.dart';
+import 'package:fluxdo/services/fonts/font_catalog.dart';
 import 'package:fluxdo/theme/app_colors.dart';
 import 'package:fluxdo/theme/app_theme.dart';
 import 'package:fluxdo/theme/theme_registry.dart';
@@ -12,7 +13,11 @@ import 'package:m3e_ui/m3e_ui.dart';
 
 import '../helpers/input_field_shell.dart';
 
-ThemeData _build(ThemeStyle style, {Brightness brightness = Brightness.light}) {
+ThemeData _build(
+  ThemeStyle style, {
+  Brightness brightness = Brightness.light,
+  String bodyFont = FontChoice.system,
+}) {
   final scheme = ColorScheme.fromSeed(
     seedColor: const Color(0xFF3366CC),
     brightness: brightness,
@@ -21,7 +26,12 @@ ThemeData _build(ThemeStyle style, {Brightness brightness = Brightness.light}) {
     scheme,
     AppColors.material(brightness),
     UiShapes.standard,
-    const ThemeState(mode: ThemeMode.light, seedColor: Color(0xFF3366CC)),
+    ThemeState(
+      mode: ThemeMode.light,
+      seedColor: const Color(0xFF3366CC),
+      bodyFont: bodyFont,
+      loadedFonts: {bodyFont},
+    ),
     fullscreenSwipeBack: false,
     pageBackground: false,
     style: style,
@@ -355,19 +365,52 @@ void main() {
   });
 
   group('正文排版风格', () {
+    setUpAll(FontCatalog.load);
+    tearDownAll(() => FontCatalog.setAll(const []));
+
     test('Material 不改正文', () {
       final style = _build(ThemeStyle.material).extension<FluxdoRenderStyle>();
       expect(style, FluxdoRenderStyle.standard);
+      expect(style!.quoteBarWidth, 3.0);
+      expect(style.fontWeightAxisMap, isNull);
+    });
+
+    test('正文字体沿用标准字重，不额外注入 fontVariations 或轴映射', () {
+      final staticFont = _build(ThemeStyle.material, bodyFont: 'lxgw-wenkai');
+      expect(staticFont.textTheme.bodyMedium!.fontFamily, 'LXGW WenKai');
+      expect(
+        staticFont.extension<FluxdoRenderStyle>()!.fontWeightAxisMap,
+        isNull,
+      );
+
+      final variableFont = _build(ThemeStyle.material, bodyFont: 'oppo-sans');
+      expect(variableFont.textTheme.bodyMedium!.fontFamily, 'OPPO Sans');
+      expect(
+        variableFont.extension<FluxdoRenderStyle>()!.fontWeightAxisMap,
+        isNull,
+      );
+      expect(variableFont.textTheme.bodyMedium!.fontVariations, isNull);
     });
 
     test('宋体标题与细竖条引用', () {
       final style = _build(
         const ThemeStyle(titleFont: 'serif', quote: QuoteStyle.bar),
+        bodyFont: 'misans',
       ).extension<FluxdoRenderStyle>()!;
       expect(style.headingFontFamily, isNotNull);
       expect(style.headingFontFamilyFallback!.last, 'serif');
       expect(style.quoteBackground, isFalse);
-      expect(style.quoteBarWidth, lessThan(4));
+      expect(style.quoteBarWidth, 2.0);
+      expect(style.fontWeightAxisMap, isNull);
+      expect(style.headingFontWeightAxisMap, isNull);
+
+      final staticHeading = _build(
+        const ThemeStyle(titleFont: 'lxgw-wenkai'),
+        bodyFont: 'misans',
+      ).extension<FluxdoRenderStyle>()!;
+      expect(staticHeading.headingFontFamily, 'LXGW WenKai');
+      expect(staticHeading.fontWeightAxisMap, isNull);
+      expect(staticHeading.headingFontWeightAxisMap, isNull);
     });
   });
 

@@ -105,6 +105,13 @@ class FontCatalog {
     return null;
   }
 
+  static FontEntry? byFamily(String? family) {
+    for (final font in _fonts) {
+      if (font.family == family) return font;
+    }
+    return null;
+  }
+
   static Future<void> load([AssetBundle? bundle]) async {
     try {
       final raw = await (bundle ?? rootBundle).loadString(assetPath);

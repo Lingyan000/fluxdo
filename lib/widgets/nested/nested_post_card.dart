@@ -28,6 +28,7 @@ import '../../services/crypto/crypto_cipher_format.dart';
 import '../post/post_item/widgets/post_footer_section/post_footer_section.dart';
 import '../post/post_item/widgets/post_stamp_painter.dart';
 import '../post/post_signature_block.dart';
+import '../post/post_typography.dart';
 import '../post/small_action_item.dart';
 import '../common/radial_long_press_menu.dart';
 import '../common/smart_avatar.dart';
@@ -590,7 +591,7 @@ class _NestedPostCardState extends ConsumerState<NestedPostCard> {
         !isDeletedPlaceholder &&
         !_collapsed;
 
-    // 帖子内容列
+    // 文章列在 Expanded 内取得扣除根卡片内边距与头像栏后的宽度。
     final Widget contentColumn = isDeletedPlaceholder
         ? _buildDeletedLabel(theme)
         : _collapsed
@@ -607,12 +608,20 @@ class _NestedPostCardState extends ConsumerState<NestedPostCard> {
                 ? () => widget.onEdit(post)
                 : null,
           )
-        : _buildArticle(
-            theme,
-            post,
-            style: style,
-            metrics: metrics,
-            showInlineFloorNumber: !useStickyRootBadge,
+        : PostTypographyScope(
+            child: Consumer(
+              builder: (context, ref, _) => _buildArticle(
+                context,
+                theme,
+                post,
+                style: style,
+                metrics: metrics,
+                contentFontScale: ref.watch(
+                  preferencesProvider.select((p) => p.contentFontScale),
+                ),
+                showInlineFloorNumber: !useStickyRootBadge,
+              ),
+            ),
           );
 
     // 主体行
@@ -961,19 +970,17 @@ class _NestedPostCardState extends ConsumerState<NestedPostCard> {
 
   /// 帖子文章区
   Widget _buildArticle(
+    BuildContext context,
     ThemeData theme,
     Post post, {
     required _ResolvedNestedStyle style,
     required _NestedLayoutMetrics metrics,
+    required double contentFontScale,
     required bool showInlineFloorNumber,
   }) {
     final isOp = widget.detail.createdBy?.username == post.username;
     final showStamp = _acceptedAnswer || post.canAcceptAnswer;
     final renderData = _renderDataFor(post);
-    final contentFontScale = ref.watch(
-      preferencesProvider.select((p) => p.contentFontScale),
-    );
-
     return Stack(
       clipBehavior: Clip.none,
       children: [
@@ -1003,11 +1010,9 @@ class _NestedPostCardState extends ConsumerState<NestedPostCard> {
               child: renderData.callbacks.render(
                 cookedHtml: renderData.preprocessed,
                 parsedNodes: renderData.nodes,
-                baseTextStyle: theme.textTheme.bodyMedium?.copyWith(
-                  height: 1.5,
-                  fontSize:
-                      (theme.textTheme.bodyMedium?.fontSize ?? 14) *
-                      contentFontScale,
+                baseTextStyle: PostTypography.resolveBodyStyle(
+                  context,
+                  contentFontScale: contentFontScale,
                 ),
                 selectionEnabled: true,
                 selectionScopeId: post.id,

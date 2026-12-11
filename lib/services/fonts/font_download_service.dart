@@ -10,6 +10,7 @@ import 'package:shared_preferences/shared_preferences.dart';
 import '../network/discourse_dio.dart';
 import 'font_archive.dart';
 import 'font_catalog.dart';
+import 'font_metrics_normalizer.dart';
 import 'font_sources.dart';
 
 /// 字体安装状态。
@@ -209,6 +210,7 @@ class FontDownloadService extends ChangeNotifier {
     if (state is! FontInstalled) return false;
     try {
       final bytes = await File(state.path).readAsBytes();
+      FontMetricsNormalizer.normalizeIfNeeded(bytes);
       final loader = FontLoader(entry.family)
         ..addFont(Future.value(ByteData.sublistView(bytes)));
       await loader.load();

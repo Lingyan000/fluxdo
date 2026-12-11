@@ -52,6 +52,7 @@ import '../widgets/common/image_context_menu.dart';
 import '../widgets/common/image_lift_menu.dart';
 import '../widgets/common/smart_avatar.dart';
 import '../widgets/post/quote_image_scope.dart';
+import '../widgets/post/post_typography.dart';
 import '../widgets/post/interactive_quote_card.dart';
 import '../widgets/content/animated_svg_view.dart';
 import '../widgets/content/audio/discourse_audio_player.dart';
@@ -164,6 +165,7 @@ class FluxdoRenderCallbacks {
     required String cookedHtml,
     Key? key,
     TextStyle? baseTextStyle,
+    FluxdoTypographySpec? typographySpec,
     bool selectionEnabled = true,
     bool compact = false,
     bool screenshotMode = false,
@@ -172,6 +174,9 @@ class FluxdoRenderCallbacks {
     int imageIndexOffset = 0,
     Object? selectionScopeId,
     int chunkIndex = 0,
+    int? chunkCount,
+    BlockNode? previousBlock,
+    BlockNode? nextBlock,
     bool trimTopMargin = false,
     bool trimBottomMargin = false,
     bool shrinkWrapWidth = false,
@@ -186,6 +191,7 @@ class FluxdoRenderCallbacks {
       cookedHtml: cookedHtml,
       parsedNodes: parsedNodes,
       baseTextStyle: baseTextStyle,
+      typographySpec: typographySpec,
       selectionEnabled: selectionEnabled,
       compact: compact,
       screenshotMode: screenshotMode,
@@ -193,6 +199,9 @@ class FluxdoRenderCallbacks {
       imageIndexOffset: imageIndexOffset,
       selectionScopeId: selectionScopeId,
       chunkIndex: chunkIndex,
+      chunkCount: chunkCount,
+      previousBlock: previousBlock,
+      nextBlock: nextBlock,
       trimTopMargin: trimTopMargin,
       trimBottomMargin: trimBottomMargin,
       shrinkWrapWidth: shrinkWrapWidth,
@@ -683,7 +692,9 @@ class FluxdoRenderCallbacks {
       context: ctx,
       theme: Theme.of(ctx),
       element: el,
-      baseFontSize: Theme.of(ctx).textTheme.bodyMedium?.fontSize ?? 14,
+      baseFontSize:
+          DefaultTextStyle.of(ctx).style.fontSize ??
+          PostTypography.specOf(ctx).baseFontSize,
     );
   };
 
@@ -770,9 +781,9 @@ class FluxdoRenderCallbacks {
               padding: const EdgeInsets.all(12),
               child: nested.render(
                 cookedHtml: contentHtml,
-                baseTextStyle: theme.textTheme.bodyMedium?.copyWith(
-                  height: 1.5,
-                ),
+                typographySpec: FluxdoTypographySpec.compact,
+                baseTextStyle: FluxdoTypographySpec.compact
+                    .resolveThemedBodyStyle(theme),
                 selectionEnabled: false,
               ),
             ),

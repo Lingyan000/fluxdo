@@ -212,6 +212,8 @@ class ReaderPreferences {
       fontSize: fontSize,
       height: lineSpacing.height,
       fontWeight: fontWeight.weight,
+      letterSpacing: 0.0,
+      leadingDistribution: TextLeadingDistribution.even,
       color: inkColor,
     );
     if (overrideFamily == null) return style;

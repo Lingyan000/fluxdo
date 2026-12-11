@@ -22,6 +22,7 @@ import '../../../utils/blocked_user_filter.dart';
 import '../../../utils/responsive.dart';
 import '../../../widgets/nested/nested_post_card.dart';
 import '../../../widgets/post/post_item/post_item.dart';
+import '../../../widgets/post/post_typography.dart';
 import 'topic_detail_header.dart';
 import 'shared_issue_button.dart';
 import 'topic_more_topics.dart';
@@ -877,15 +878,18 @@ class _NestedPostListState extends ConsumerState<NestedPostList> {
         },
         child: Stack(
           children: [
-            PositionedStreamList(
-              key: _viewport.viewportKey,
-              scrollController: widget.scrollController,
-              listController: _listController,
-              positionKey: (widget.topicId, contextMode, ns.sort),
-              initialIndex: null,
-              cacheExtent: Responsive.isMobile(context) ? 300 : 500,
-              itemKeys: rows.map((row) => row.key).toList(),
-              itemBuilder: (context, index) => rows[index].builder(context),
+            PostTypographyScope(
+              horizontalInsets: PostTypography.horizontalPadding * 2,
+              child: PositionedStreamList(
+                key: _viewport.viewportKey,
+                scrollController: widget.scrollController,
+                listController: _listController,
+                positionKey: (widget.topicId, contextMode, ns.sort),
+                initialIndex: null,
+                cacheExtent: Responsive.isMobile(context) ? 300 : 500,
+                itemKeys: rows.map((row) => row.key).toList(),
+                itemBuilder: (context, index) => rows[index].builder(context),
+              ),
             ),
             if (_restoring)
               const Positioned(

@@ -15,6 +15,7 @@ import '../../../utils/fluxdo_render_callbacks.dart';
 import '../post_boost/boost_actions.dart';
 import '../post_boost/boost_danmaku.dart';
 import '../post_signature_block.dart';
+import '../post_typography.dart';
 import '../image_reply_scope.dart';
 import 'quote_selection_helper.dart';
 import 'render_parse_cache.dart';
@@ -156,6 +157,8 @@ class NewEngineLongPostData {
                       '${sub[i].html}</blockquote>',
             type: HtmlChunkType.blockquote,
             index: i,
+            joinsPrevious: sub[i].joinsPrevious,
+            joinsNext: sub[i].joinsNext,
           ),
       ];
     }
@@ -169,6 +172,8 @@ class NewEngineLongPostData {
               '${sub[i].html}</blockquote>',
           type: HtmlChunkType.blockquote,
           index: i,
+          joinsPrevious: sub[i].joinsPrevious,
+          joinsNext: sub[i].joinsNext,
         ),
     ];
   }
@@ -223,6 +228,8 @@ class NewEngineChunkSegment extends ConsumerWidget {
   final int chunkCount;
   final int imageIndexOffset;
   final List<BlockNode> parsedNodes;
+  final BlockNode? previousBlock;
+  final BlockNode? nextBlock;
   final String? footnotesHtml;
   final FluxdoRenderCallbacks callbacks;
   final void Function(String plainText, Post post)? onQuoteSelection;
@@ -244,6 +251,8 @@ class NewEngineChunkSegment extends ConsumerWidget {
     required this.chunkCount,
     required this.imageIndexOffset,
     required this.parsedNodes,
+    this.previousBlock,
+    this.nextBlock,
     required this.footnotesHtml,
     required this.callbacks,
     required this.onQuoteSelection,
@@ -253,73 +262,41 @@ class NewEngineChunkSegment extends ConsumerWidget {
 
   @override
   Widget build(BuildContext context, WidgetRef ref) {
-    final theme = Theme.of(context);
     FrameJankMonitor.noteBuild(
       'chk#${post.postNumber}:$chunkIndex/'
       '${(chunk.html.length / 1000).toStringAsFixed(1)}k',
     );
-    Widget content = FluxdoRender(
-          cookedHtml: chunk.html,
-          parsedNodes: parsedNodes,
-          // 正文字号注入 contentFontScale(与 PostItem 短帖路径一致):
-          // 不传时 NodeFactory 回退 theme.bodyMedium,长帖 chunk 的字号设置失效。
-          baseTextStyle: theme.textTheme.bodyMedium?.copyWith(
-            height: 1.5,
-            fontSize:
-                (theme.textTheme.bodyMedium?.fontSize ?? 14) *
-                ref.watch(
-                  preferencesProvider.select((p) => p.contentFontScale),
-                ),
+    Widget content = callbacks.render(
+      cookedHtml: chunk.html,
+      parsedNodes: parsedNodes,
+      baseTextStyle: PostTypography.resolveBodyStyle(
+        context,
+        contentFontScale: ref.watch(
+          preferencesProvider.select((p) => p.contentFontScale),
+        ),
+      ),
+      previousBlock: previousBlock,
+      nextBlock: nextBlock,
+      imageIndexOffset: imageIndexOffset,
+      footnotesHtml: footnotesHtml,
+      // 同一帖的分块共享选区，并按分块序号排序。
+      selectionScopeId: post.id,
+      chunkIndex: chunkIndex,
+      chunkCount: chunkCount,
+      trimTopMargin: chunk.joinsPrevious,
+      trimBottomMargin: chunk.joinsNext,
+      onQuoteRequest: onQuoteSelection == null
+          ? null
+          : (plainText) => onQuoteSelection!(plainText, post),
+      onCopyQuoteRequest: (plainText) =>
+          QuoteSelectionHelper.copyQuoteToClipboard(
+            selectedText: plainText,
+            post: post,
+            topicId: topicId,
           ),
-          imageIndexOffset: imageIndexOffset,
-          footnotesHtml: footnotesHtml,
-          // 同 post 各 chunk 共享一个选区作用域 → 选区可跨 chunk。
-          selectionScopeId: post.id,
-          // chunk 文档序号 → 跨 chunk 选区按 (chunkIndex, docOrder) 逻辑序排序。
-          chunkIndex: chunkIndex,
-          chunkCount: chunkCount,
-          // 被分块切断的单段落接缝:裁掉接缝侧外边距 → 与连续渲染无缝拼接。
-          trimTopMargin: chunk.joinsPrevious,
-          trimBottomMargin: chunk.joinsNext,
-          linkHandler: callbacks.linkHandler,
-          emojiImageBuilder: callbacks.emojiImageBuilder,
-          mentionTapHandler: callbacks.mentionTapHandler,
-          imageContentBuilder: callbacks.imageContentBuilder,
-          codeBlockHighlighter: callbacks.codeBlockHighlighter,
-          codeBlockBuilder: callbacks.codeBlockBuilder,
-          codeBlockCardBuilder: callbacks.codeBlockCardBuilder,
-          quoteAvatarBuilder: callbacks.quoteAvatarBuilder,
-          quoteCardBuilder: callbacks.quoteCardBuilder,
-          footnoteTapHandler: callbacks.footnoteTapHandler,
-          lazyVideoBuilder: callbacks.lazyVideoBuilder,
-          iframeBuilder: callbacks.iframeBuilder,
-          localDateBuilder: callbacks.localDateBuilder,
-          mathBlockBuilder: callbacks.mathBlockBuilder,
-          mathInlineBuilder: callbacks.mathInlineBuilder,
-          oneboxBuilder: callbacks.oneboxBuilder,
-          imageGridBuilder: callbacks.imageGridBuilder,
-          policyBuilder: callbacks.policyBuilder,
-          pollBuilder: callbacks.pollBuilder,
-          chatTranscriptBuilder: callbacks.chatTranscriptBuilder,
-          svgBuilder: callbacks.svgBuilder,
-          videoBuilder: callbacks.videoBuilder,
-          audioBuilder: callbacks.audioBuilder,
-          onDownloadAttachment: callbacks.onDownloadAttachment,
-          // 自研选区恒开(外层系统 SelectionArea 已拆):未登录时
-          // onQuoteRequest 为 null,toolbar 自动降级只留「复制/复制引用」。
-          selectionEnabled: true,
-          onQuoteRequest: onQuoteSelection == null
-              ? null
-              : (plainText) => onQuoteSelection!(plainText, post),
-          onCopyQuoteRequest: (plainText) =>
-              QuoteSelectionHelper.copyQuoteToClipboard(
-                selectedText: plainText,
-                post: post,
-                topicId: topicId,
-              ),
-          onCopyToast: () =>
-              ToastService.showSuccess(context.l10n.common_copiedToClipboard),
-        );
+      onCopyToast: () =>
+          ToastService.showSuccess(context.l10n.common_copiedToClipboard),
+    );
 
     // 首 chunk 弹幕层(与 PostItem 的短帖路径同一套开关判定)
     if (chunkIndex == 0) {
@@ -367,7 +344,9 @@ class NewEngineChunkSegment extends ConsumerWidget {
         highlight: highlight,
         showBottomBorder: false,
         child: Padding(
-          padding: const EdgeInsets.symmetric(horizontal: 16),
+          padding: const EdgeInsets.symmetric(
+            horizontal: PostTypography.horizontalPadding,
+          ),
           child: ImageReplyScope(post: post, child: content),
         ),
       ),

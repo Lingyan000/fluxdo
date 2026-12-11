@@ -196,6 +196,7 @@ class LongPostParseData {
   final ParagraphParser _parser;
   final List<List<BlockNode>?> _parsed;
   final List<int?> _offsets;
+  int _parsedCount = 0;
 
   /// 第 [index] 块的解析结果(未解析时顺序补齐前缀并缓存)。
   List<BlockNode> parsedChunkAt(int index) {
@@ -211,13 +212,12 @@ class LongPostParseData {
 
   /// 是否还有未解析的 chunk(空闲预热用)。chunks 为空视为已完成,
   /// 否则空条目会被预热循环永远选中却无事可做,零延时自转锁死 UI 线程。
-  bool get fullyParsed => _parsed.isEmpty || _parsed.last != null;
+  bool get fullyParsed => _parsedCount == chunks.length;
 
-  /// 顺序解析 0..[index](offset 有前缀依赖)。已解析的块直接跳过,
-  /// 单块只解析一次。
+  /// 从已缓存的前缀继续解析至 [index]，已解析的块直接命中。
   void ensureParsedThrough(int index) {
-    for (var i = 0; i <= index; i++) {
-      if (_parsed[i] != null) continue;
+    while (_parsedCount <= index) {
+      final i = _parsedCount;
       final prevOffset = i == 0 ? 0 : _offsets[i - 1]!;
       final prevCount = i == 0 ? 0 : countImageRuns(_parsed[i - 1]!);
       final offset = prevOffset + prevCount;
@@ -239,19 +239,16 @@ class LongPostParseData {
       );
       _parsed[i] = List.unmodifiable(nodes);
       _offsets[i] = offset;
+      _parsedCount++;
     }
   }
 
   /// 预热一步:解析下一个未解析的 chunk,返回是否还有剩余。
   /// 空闲时逐块调用,把 parse 挪出滚动关键帧。
   bool warmUpOneChunk() {
-    for (var i = 0; i < _parsed.length; i++) {
-      if (_parsed[i] == null) {
-        ensureParsedThrough(i);
-        return i < _parsed.length - 1;
-      }
-    }
-    return false;
+    if (fullyParsed) return false;
+    ensureParsedThrough(_parsedCount);
+    return !fullyParsed;
   }
 
   /// 全帖 lightbox 画廊项(触发全 chunk 解析)。首次点图时被

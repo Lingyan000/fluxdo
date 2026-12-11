@@ -2,6 +2,9 @@ import 'dart:convert';
 import 'dart:io';
 
 const flutterSdkPatchPath = 'tool/flutter_patches/horizontal_drag.patch';
+const flutterSdkPatchPaths = [
+  'tool/flutter_patches/horizontal_drag.patch',
+];
 
 /// 返回本次调用是否修改了 SDK，只读检查时返回是否需要应用补丁。
 Future<bool> ensureFlutterSdkPatch(
@@ -39,7 +42,7 @@ Future<bool> ensureFlutterSdkPatch(
   }
   if (revision != base) {
     throw StateError(
-      'Flutter SDK 提交为 $revision，分页补丁基于 $base。请使用 mise.toml 固定的 SDK，升级时同步适配 $flutterSdkPatchPath。',
+      'Flutter SDK 提交为 $revision，补丁 ${patch.path} 基于 $base。请使用 mise.toml 固定的 SDK，升级时同步适配补丁。',
     );
   }
 
@@ -50,7 +53,7 @@ Future<bool> ensureFlutterSdkPatch(
 
   // 不同工作区可能共用同一套 SDK。首次应用时串行写入源文件。
   final lockFile = File.fromUri(
-    sdkRoot.uri.resolve('bin/cache/fluxdo-horizontal-drag.lock'),
+    sdkRoot.uri.resolve('bin/cache/fluxdo-sdk-patch.lock'),
   );
   final lock = await lockFile.open(mode: FileMode.append);
   try {
@@ -59,7 +62,7 @@ Future<bool> ensureFlutterSdkPatch(
     final result = await git(['apply', patchPath]);
     if (result.exitCode != 0) {
       throw StateError(
-        '分页补丁与 Flutter SDK 工作树冲突，请检查 ${sdkRoot.path} 的本地改动。\n${result.stderr}',
+        '补丁 ${patch.path} 与 Flutter SDK 工作树冲突，请检查 ${sdkRoot.path} 的本地改动。\n${result.stderr}',
       );
     }
     return true;
@@ -68,15 +71,30 @@ Future<bool> ensureFlutterSdkPatch(
   }
 }
 
-/// 为发行构建指定的 SDK 应用同一份补丁，支持离线执行。
+/// 顺序检查并应用全部 Flutter SDK 补丁；任一补丁修改（或需要修改）时返回 true。
+Future<bool> ensureFlutterSdkPatches(
+  Directory sdk,
+  Iterable<File> patches, {
+  bool checkOnly = false,
+}) async {
+  var changed = false;
+  for (final patch in patches) {
+    if (await ensureFlutterSdkPatch(sdk, patch, checkOnly: checkOnly)) {
+      changed = true;
+    }
+  }
+  return changed;
+}
+
+/// 为发行构建指定的 SDK 应用全部补丁，支持离线执行。
 Future<void> main(List<String> args) async {
   if (args.length != 1) {
     stderr.writeln('用法：dart tool/flutter_sdk_patch.dart <Flutter SDK 路径>');
     exitCode = 64;
     return;
   }
-  await ensureFlutterSdkPatch(
+  await ensureFlutterSdkPatches(
     Directory(args.single),
-    File(flutterSdkPatchPath),
+    flutterSdkPatchPaths.map(File.new),
   );
 }

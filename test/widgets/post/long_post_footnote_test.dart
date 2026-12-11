@@ -6,6 +6,39 @@ import 'package:fluxdo_render/fluxdo_render.dart';
 void main() {
   TestWidgetsFlutterBinding.ensureInitialized();
 
+  for (final marker in ['', '<p>[!note]</p>']) {
+    final container = marker.isEmpty ? '引用' : 'Callout';
+    test('长$container 分片保留同段接缝标记', () {
+      final inlineFlow = List.generate(
+        28,
+        (i) => '<span>$i ${'长段落行内文字' * 20}</span>',
+      ).join();
+      final post = Post.fromJson({
+        'id': marker.isEmpty ? 8111 : 8112,
+        'post_number': 1,
+        'username': 'tester',
+        'cooked': '<blockquote>$marker$inlineFlow</blockquote>',
+      });
+
+      final data = NewEngineLongPostData.tryBuild(post)!;
+      final chunks = data.chunks;
+      expect(chunks.length, greaterThan(2));
+      expect(chunks.first.joinsPrevious, isFalse);
+      expect(chunks.last.joinsNext, isFalse);
+      for (var i = 1; i < chunks.length; i++) {
+        expect(chunks[i - 1].joinsNext, isTrue);
+        expect(chunks[i].joinsPrevious, isTrue);
+      }
+
+      final first = data.parsedChunkAt(0);
+      data.parsedChunkAt(1);
+      expect(data.parseData.fullyParsed, isFalse);
+      expect(data.parsedChunkAt(0), same(first));
+      data.parsedChunkAt(chunks.length - 1);
+      expect(data.parseData.fullyParsed, isTrue);
+    });
+  }
+
   for (final wrapped in [false, true]) {
     test('长帖分段上标能取得文末脚注（section=$wrapped）', () {
       const list =

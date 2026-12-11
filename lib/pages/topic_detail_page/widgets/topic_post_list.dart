@@ -41,6 +41,7 @@ import 'package:fluxdo_render/fluxdo_render.dart'
 import '../../../widgets/post/post_item/post_item.dart';
 import '../../../widgets/post/post_item/render_parse_cache.dart';
 import '../../../widgets/post/post_item/segmented_long_post.dart';
+import '../../../widgets/post/post_typography.dart';
 import '../../../widgets/post/small_action_item.dart' show PostTypes;
 import '../../../widgets/post/quote_image_scope.dart';
 import 'topic_detail_header.dart';
@@ -1086,7 +1087,7 @@ class _TopicPostListState extends State<TopicPostList> {
       'bottom-padding',
     ];
 
-    return ParagraphWarmupScope(
+    final list = ParagraphWarmupScope(
       tracker: _warmupTracker,
       child: QuoteImageScope(
         handler: widget.onQuoteImage,
@@ -1156,6 +1157,13 @@ class _TopicPostListState extends State<TopicPostList> {
         ),
       ),
     ),
+    );
+    return PostTypographyScope(
+      maxWidth: Responsive.isMobile(context)
+          ? double.infinity
+          : Breakpoints.maxContentWidth,
+      horizontalInsets: PostTypography.horizontalPadding * 2,
+      child: list,
     );
   }
 
@@ -1456,6 +1464,10 @@ class _TopicPostListState extends State<TopicPostList> {
           // 避免进话题/分页落地帧一次性解析长帖所有 chunk
           imageIndexOffset: data.imageOffsetAt(ci),
           parsedNodes: data.parsedChunkAt(ci),
+          previousBlock: ci > 0 ? data.parsedChunkAt(ci - 1).lastOrNull : null,
+          nextBlock: ci + 1 < data.chunks.length
+              ? data.parsedChunkAt(ci + 1).firstOrNull
+              : null,
           footnotesHtml: data.footnotesHtml,
           callbacks: data.callbacks,
           onQuoteSelection: onQuoteSelection,

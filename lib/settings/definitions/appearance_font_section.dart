@@ -173,21 +173,9 @@ class _FontEntryTile extends StatelessWidget {
             ? TextStyle(fontFamily: entry.family)
             : null,
       ),
-      subtitle: Column(
-        crossAxisAlignment: CrossAxisAlignment.start,
-        children: [
-          Text(
-            _fontStatusText(context, entry, state),
-            style: failed ? TextStyle(color: cs.error) : null,
-          ),
-          if (service.isRegistered(entry))
-            Text(
-              entry.slot == FontSlot.mono
-                  ? 'Aa 0123 != => {}'
-                  : context.l10n.appearance_previewText,
-              style: TextStyle(fontFamily: entry.family),
-            ),
-        ],
+      subtitle: Text(
+        _fontStatusText(context, entry, state),
+        style: failed ? TextStyle(color: cs.error) : null,
       ),
       secondary: action,
       controlAffinity: ListTileControlAffinity.leading,

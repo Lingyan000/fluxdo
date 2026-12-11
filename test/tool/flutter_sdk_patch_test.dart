@@ -54,4 +54,28 @@ diff --git a/framework.dart b/framework.dart
     await expectLater(ensureFlutterSdkPatch(sdk, patch), throwsStateError);
     expect(await source.readAsString(), 'original\n');
   });
+
+  test('顺序应用多个补丁，重复执行保持幂等', () async {
+    final secondSource = File.fromUri(sdk.uri.resolve('second.dart'));
+    await secondSource.writeAsString('before\n');
+    final secondPatch = File.fromUri(patch.parent.uri.resolve('second.patch'));
+    await secondPatch.writeAsString('''base-commit: $revision
+
+diff --git a/second.dart b/second.dart
+--- a/second.dart
++++ b/second.dart
+@@ -1 +1 @@
+-before
++after
+''');
+
+    expect(
+      await ensureFlutterSdkPatches(sdk, [patch, secondPatch], checkOnly: true),
+      isTrue,
+    );
+    expect(await ensureFlutterSdkPatches(sdk, [patch, secondPatch]), isTrue);
+    expect(await source.readAsLines(), ['patched']);
+    expect(await secondSource.readAsLines(), ['after']);
+    expect(await ensureFlutterSdkPatches(sdk, [patch, secondPatch]), isFalse);
+  });
 }

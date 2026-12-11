@@ -29,6 +29,7 @@ import '../../widgets/common/paper_texture.dart';
 import '../../widgets/common/positioned_stream_list.dart';
 import '../../widgets/common/relative_time_text.dart';
 import '../../widgets/post/post_item/quote_selection_helper.dart';
+import '../../widgets/post/post_typography.dart';
 import 'reader_document.dart';
 import 'reader_preferences.dart';
 import 'widgets/reader_chrome.dart';
@@ -873,6 +874,9 @@ class _TopicReaderPageState extends ConsumerState<TopicReaderPage> {
         MediaQuery.sizeOf(context).width >= TopicReaderPage.wideBreakpoint;
     final sidebarOpen = isWide && _isWideSidebarOpen(doc);
     final topPadding = MediaQuery.paddingOf(context).top;
+    final horizontalPadding = MediaQuery.sizeOf(context).width >= 600
+        ? 32.0
+        : 20.0;
 
     final readingSurface = NotificationListener<ScrollNotification>(
       onNotification: (notification) {
@@ -920,21 +924,26 @@ class _TopicReaderPageState extends ConsumerState<TopicReaderPage> {
                       onPointerMove: _handleReadingPointerMove,
                       onPointerUp: _handleReadingPointerUp,
                       onPointerCancel: _handleReadingPointerCancel,
-                      child: PositionedStreamList(
-                        scrollController: _scrollController,
-                        listController: _listController,
-                        itemKeys: _documentItemKeys,
-                        initialIndex: _initialRestoreIndex,
-                        positionKey: widget.initialDetail.id,
-                        cacheExtent: 900,
-                        itemBuilder: (context, index) => _buildListItem(
-                          context: context,
-                          item: doc.items[index],
-                          palette: palette,
-                          prefs: prefs,
-                          loadedFonts: loadedFonts,
-                          platform: baseTheme.platform,
-                          bodyStyle: bodyStyle,
+                      child: PostTypographyScope(
+                        maxWidth: TopicReaderPage.maxReadingWidth,
+                        horizontalInsets: horizontalPadding * 2,
+                        child: PositionedStreamList(
+                          scrollController: _scrollController,
+                          listController: _listController,
+                          itemKeys: _documentItemKeys,
+                          initialIndex: _initialRestoreIndex,
+                          positionKey: widget.initialDetail.id,
+                          cacheExtent: 900,
+                          itemBuilder: (context, index) => _buildListItem(
+                            context: context,
+                            item: doc.items[index],
+                            palette: palette,
+                            prefs: prefs,
+                            loadedFonts: loadedFonts,
+                            platform: baseTheme.platform,
+                            bodyStyle: bodyStyle,
+                            horizontalPadding: horizontalPadding,
+                          ),
                         ),
                       ),
                     ),
@@ -1078,11 +1087,8 @@ class _TopicReaderPageState extends ConsumerState<TopicReaderPage> {
     required Set<String> loadedFonts,
     required TargetPlatform platform,
     required TextStyle bodyStyle,
+    required double horizontalPadding,
   }) {
-    final horizontalPadding = MediaQuery.sizeOf(context).width >= 600
-        ? 32.0
-        : 20.0;
-
     return Center(
       child: ConstrainedBox(
         constraints: const BoxConstraints(
@@ -1127,8 +1133,8 @@ class _TopicReaderPageState extends ConsumerState<TopicReaderPage> {
     final theme = Theme.of(context);
     final l10n = context.l10n;
     final titleStyle = prefs.resolveHeadingStyle(
-      theme.textTheme.headlineSmall?.copyWith(
-        fontWeight: FontWeight.w700,
+      (theme.textTheme.headlineSmall ?? const TextStyle()).copyWith(
+        fontWeight: FluxdoTypographySpec.emphasisWeight,
         height: 1.38,
         letterSpacing: 0.2,
       ),
@@ -1253,9 +1259,10 @@ class _TopicReaderPageState extends ConsumerState<TopicReaderPage> {
   ) {
     final post = item.post;
     final longData = item.longData;
-    final chunk = longData.chunks[item.chunkIndex];
+    final index = item.chunkIndex;
+    final chunk = longData.chunks[index];
     final callbacks = longData.callbacks;
-    final isLastChunk = item.chunkIndex == longData.chunks.length - 1;
+    final isLastChunk = index == longData.chunks.length - 1;
     _ensureStableHandlers(post, callbacks);
 
     return Padding(
@@ -1264,12 +1271,18 @@ class _TopicReaderPageState extends ConsumerState<TopicReaderPage> {
         registry: _headingRegistry,
         child: FluxdoRender(
           cookedHtml: chunk.html,
-          parsedNodes: longData.parsedChunkAt(item.chunkIndex),
+          parsedNodes: longData.parsedChunkAt(index),
+          previousBlock: index > 0
+              ? longData.parsedChunkAt(index - 1).lastOrNull
+              : null,
+          nextBlock: isLastChunk
+              ? null
+              : longData.parsedChunkAt(index + 1).firstOrNull,
           baseTextStyle: bodyStyle,
-          imageIndexOffset: longData.imageOffsetAt(item.chunkIndex),
+          imageIndexOffset: longData.imageOffsetAt(index),
           footnotesHtml: longData.footnotesHtml,
           selectionScopeId: post.id,
-          chunkIndex: item.chunkIndex,
+          chunkIndex: index,
           chunkCount: longData.chunks.length,
           trimTopMargin: chunk.joinsPrevious,
           trimBottomMargin: chunk.joinsNext,

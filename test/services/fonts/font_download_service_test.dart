@@ -334,7 +334,17 @@ void main() {
     final fonts = FontCatalog.parse(
       File(FontCatalog.assetPath).readAsStringSync(),
     );
-    expect(fonts.map((f) => f.id), containsAll(['misans', 'firacode']));
+    expect(
+      fonts.map((f) => f.id),
+      containsAll([
+        'misans',
+        'oppo-sans',
+        'vivo-sans',
+        'source-han-sans',
+        'alimama-fangyuanti',
+        'firacode',
+      ]),
+    );
     expect(fonts.where((f) => f.slot == FontSlot.mono), isNotEmpty);
     for (final f in fonts) {
       expect(f.sha256, matches(RegExp(r'^[0-9a-f]{64}$')), reason: f.id);

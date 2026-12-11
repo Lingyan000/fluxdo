@@ -374,11 +374,7 @@ class _CodeBlockCardState extends State<CodeBlockCard> {
     final cardRadius = context.shapes.borderRadius(10);
     final langLabel = _resolveLanguageLabel(context);
 
-    final lineNumberStyle = TextStyle(
-      fontFamily: 'FiraCode',
-      fontFamilyFallback: const ['monospace', 'Menlo', 'Courier'],
-      fontSize: _kFontSize,
-      height: _kLineHeight,
+    final lineNumberStyle = baseStyle.copyWith(
       color: scheme.onSurfaceVariant.withValues(alpha: 0.5),
     );
 
@@ -591,7 +587,6 @@ class _CodeBlockCardState extends State<CodeBlockCard> {
         );
 
         return Container(
-          margin: const EdgeInsets.symmetric(vertical: 8),
           decoration: ShapeDecoration(
             color: bgColor,
             shape: RoundedSuperellipseBorder(

@@ -20,9 +20,12 @@ import 'package:fluxdo/widgets/common/positioned_stream_list.dart';
 import 'package:fluxdo/widgets/common/relative_time_text.dart';
 import 'package:fluxdo/widgets/common/topic_badges.dart';
 import 'package:fluxdo/utils/time_utils.dart';
+import 'package:fluxdo/utils/scroll_busy_signal.dart';
 import 'package:fluxdo/providers/theme_provider.dart';
 import 'package:fluxdo/services/discourse/discourse_service.dart';
 import 'package:fluxdo/services/screen_track.dart';
+import 'package:fluxdo/theme/theme_style.dart';
+import 'package:fluxdo_render/fluxdo_render.dart' show FluxdoRender;
 import 'package:fluxdo/services/local_notification_service.dart'
     show navigatorKey;
 import 'package:scroll_to_index/scroll_to_index.dart';
@@ -142,7 +145,11 @@ void main() {
     failed.dispose();
   });
 
-  Widget app({VoidCallback? onShowMembers, Widget? body}) => ProviderScope(
+  Widget app({
+    VoidCallback? onShowMembers,
+    Widget? body,
+    ThemeData? theme,
+  }) => ProviderScope(
     overrides: [
       sharedPreferencesProvider.overrideWithValue(prefs),
       categoryMapProvider.overrideWith(
@@ -153,6 +160,7 @@ void main() {
     ],
     child: TranslationProvider(
       child: MaterialApp(
+        theme: theme,
         navigatorKey: navigatorKey,
         locale: const Locale('zh'),
         supportedLocales: AppLocaleUtils.supportedLocales,
@@ -221,6 +229,7 @@ void main() {
   Future<void> disposeList(WidgetTester tester) async {
     await tester.pumpWidget(const SizedBox.shrink());
     await tester.pump(const Duration(milliseconds: 20));
+    ScrollBusySignal.reset();
   }
 
   Future<void> jumpToFloor(WidgetTester tester, int number) async {
@@ -414,8 +423,7 @@ void main() {
     expect(tester.getTopLeft(floor(85)).dy, closeTo(0, 0.5));
     expect(reported, isNotEmpty);
     expect(layoutChanges, greaterThan(changesBeforeJump));
-    await tester.pumpWidget(const SizedBox.shrink());
-    await tester.pump(const Duration(milliseconds: 20));
+    await disposeList(tester);
   });
 
   testWidgets('拖动中分页下一帧显示，并保持位置和后续拖动', (tester) async {
@@ -458,8 +466,7 @@ void main() {
       contains('post-20'),
     );
     expect(tester.getTopLeft(floor(60)).dy, closeTo(before - 40, 0.5));
-    await tester.pumpWidget(const SizedBox.shrink());
-    await tester.pump(const Duration(milliseconds: 20));
+    await disposeList(tester);
   });
 
   testWidgets('上方短帖更新成长帖分块后仍保留阅读楼层', (tester) async {
@@ -479,8 +486,7 @@ void main() {
     expect(tester.getTopLeft(floor(60)).dy, closeTo(before, 0.5));
     await tester.pumpAndSettle();
     expect(tester.getTopLeft(floor(60)).dy, closeTo(before, 0.5));
-    await tester.pumpWidget(const SizedBox.shrink());
-    await tester.pump(const Duration(milliseconds: 20));
+    await disposeList(tester);
   });
 
   testWidgets('拖动到底部时分页结果下一帧进入视口', (tester) async {
@@ -503,8 +509,7 @@ void main() {
     );
     await gesture.up();
     await tester.pumpAndSettle();
-    await tester.pumpWidget(const SizedBox.shrink());
-    await tester.pump(const Duration(milliseconds: 20));
+    await disposeList(tester);
   });
 
   testWidgets('长帖内按分块索引精确定位', (tester) async {
@@ -517,7 +522,11 @@ void main() {
       for (final item in details.value.postStream.posts)
         item.postNumber == 60 ? post(60, cooked: longHtml) : item,
     ]);
-    await tester.pumpWidget(app());
+    await tester.pumpWidget(
+      app(
+        theme: ThemeData(extensions: const [ThemeStyle(bodyLineHeight: 1.9)]),
+      ),
+    );
     await tester.pumpAndSettle();
     final done = controller.scrollToPostChunk(
       60,
@@ -532,6 +541,13 @@ void main() {
           widget.key == const ValueKey('long-chunk-60-1'),
     );
     expect(tester.getTopLeft(chunk).dy, closeTo(0, 0.5));
+    final render = tester.widget<FluxdoRender>(
+      find.descendant(of: chunk, matching: find.byType(FluxdoRender)),
+    );
+    expect(render.previousBlock, isNotNull);
+    expect(render.nextBlock, isNotNull);
+    expect(render.baseTextStyle!.height, 1.9);
+    expect(render.baseTextStyle!.letterSpacing, 0.0);
     controller.markPositioned();
     final boundary = controller.scrollController.offset - kToolbarHeight;
     final readings = <double>[];
@@ -544,8 +560,7 @@ void main() {
     for (var i = 1; i < readings.length; i++) {
       expect(readings[i] - readings[i - 1], inExclusiveRange(0.0, .05));
     }
-    await tester.pumpWidget(const SizedBox.shrink());
-    await tester.pump(const Duration(milliseconds: 20));
+    await disposeList(tester);
   });
 
   testWidgets('空窗口收到首批帖子后按目标楼层定位', (tester) async {
@@ -555,8 +570,7 @@ void main() {
     details.value = topic([for (var i = 40; i < 100; i++) post(i)]);
     await tester.pump();
     expect(tester.getTopLeft(floor(60)).dy, closeTo(0, 0.5));
-    await tester.pumpWidget(const SizedBox.shrink());
-    await tester.pump(const Duration(milliseconds: 20));
+    await disposeList(tester);
   });
 
   testWidgets('目录跨远距离跳转到长帖内部标题', (tester) async {
@@ -580,8 +594,7 @@ void main() {
     final target = toc.registry.contextOf(entry.anchorKey)!;
     final box = target.findRenderObject()! as RenderBox;
     expect(box.localToGlobal(Offset.zero).dy, closeTo(12, 0.5));
-    await tester.pumpWidget(const SizedBox.shrink());
-    await tester.pump(const Duration(milliseconds: 20));
+    await disposeList(tester);
   });
 
   testWidgets('私信标识独占标签行，回复数和时间对齐，成员入口随首帖滚动', (tester) async {

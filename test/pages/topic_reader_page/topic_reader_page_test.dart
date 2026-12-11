@@ -6,11 +6,22 @@ import 'package:fluxdo/models/topic.dart';
 import 'package:fluxdo/pages/topic_reader_page/reader_preferences.dart';
 import 'package:fluxdo/pages/topic_reader_page/topic_reader_page.dart';
 import 'package:fluxdo/providers/theme_provider.dart';
+import 'package:fluxdo/services/fonts/font_catalog.dart';
 import 'package:fluxdo/services/local_notification_service.dart';
 import 'package:fluxdo/widgets/common/paper_texture.dart';
 import 'package:fluxdo/widgets/post/small_action_item.dart' show PostTypes;
+import 'package:fluxdo_render/fluxdo_render.dart';
 import 'package:material_ui/material_ui.dart';
 import 'package:shared_preferences/shared_preferences.dart';
+
+class _ReaderTestThemeNotifier extends ThemeNotifier {
+  _ReaderTestThemeNotifier(super.prefs, Set<String> loadedFonts) {
+    state = state.copyWith(loadedFonts: loadedFonts);
+  }
+
+  @override
+  Future<void> syncFonts() async {}
+}
 
 Post _makePost({
   required int id,
@@ -58,6 +69,7 @@ TopicDetail _makeDetail(List<Post> posts, {int? postsCount}) {
 }
 
 void main() {
+  TestWidgetsFlutterBinding.ensureInitialized();
   late SharedPreferences prefs;
 
   setUp(() async {
@@ -71,15 +83,23 @@ void main() {
     Future<Post?> Function(int topicId)? firstPostLoader,
     Size size = const Size(420, 840),
     ThemeMode themeMode = ThemeMode.light,
+    ThemeData? theme,
+    Set<String>? loadedFonts,
   }) {
     return ProviderScope(
-      overrides: [sharedPreferencesProvider.overrideWithValue(prefs)],
+      overrides: [
+        sharedPreferencesProvider.overrideWithValue(prefs),
+        if (loadedFonts != null)
+          themeProvider.overrideWith(
+            (ref) => _ReaderTestThemeNotifier(prefs, loadedFonts),
+          ),
+      ],
       child: TranslationProvider(
         child: MaterialApp(
           navigatorKey: navigatorKey,
           locale: const Locale('zh'),
           themeMode: themeMode,
-          theme: ThemeData(brightness: Brightness.light),
+          theme: theme ?? ThemeData(brightness: Brightness.light),
           darkTheme: ThemeData(brightness: Brightness.dark),
           supportedLocales: AppLocaleUtils.supportedLocales,
           localizationsDelegates: GlobalMaterialLocalizations.delegates,
@@ -94,6 +114,100 @@ void main() {
       ),
     );
   }
+
+  testWidgets('阅读字体切换同步正文和标题字体并保留引用、表格设置', (tester) async {
+    await tester.runAsync(FontCatalog.load);
+    addTearDown(() => FontCatalog.setAll(const []));
+    final miSans = FontCatalog.byId('misans')!;
+    final serif = FontCatalog.byId('source-han-serif')!;
+    const original = FluxdoRenderStyle(
+      quoteBackground: false,
+      quoteBarWidth: 2.0,
+      tableStyle: FluxdoTableStyle.card,
+      tableWidthMode: FluxdoTableWidthMode.fixed,
+    );
+    final theme = ThemeData(fontFamily: miSans.family, extensions: [original]);
+    final detail = _makeDetail([
+      _makePost(id: 1, postNumber: 1, cooked: '<p>阅读模式正文</p>'),
+    ]);
+    await tester.pumpWidget(
+      buildApp(
+        detail: detail,
+        theme: theme,
+        loadedFonts: {miSans.id, serif.id},
+      ),
+    );
+    await tester.pumpAndSettle();
+
+    final render = find.byType(FluxdoRender);
+    FluxdoRenderStyle readerStyle() =>
+        FluxdoRenderStyle.of(Theme.of(tester.element(render)));
+    final articleTitle = find.byWidgetPredicate(
+      (widget) =>
+          widget is SelectableText &&
+          widget.textSpan?.toPlainText() == detail.title,
+    );
+    TextStyle titleStyle() =>
+        tester.widget<SelectableText>(articleTitle).textSpan!.style!;
+    final initialBody = tester.widget<FluxdoRender>(render).baseTextStyle!;
+    expect(initialBody.letterSpacing, 0.0);
+    expect(initialBody.leadingDistribution, TextLeadingDistribution.even);
+    expect(readerStyle(), original);
+    expect(titleStyle().fontWeight, FontWeight.w600);
+    expect(titleStyle().fontVariations, isNull);
+
+    final container = ProviderScope.containerOf(
+      tester.element(find.byType(TopicReaderPage)),
+    );
+    final reader = container.read(readerPreferencesProvider.notifier);
+    for (final font in [serif, miSans]) {
+      reader.setFontChoice(font.id);
+      await tester.pumpAndSettle();
+      expect(readerStyle().headingFontFamily, font.family);
+      expect(
+        tester.widget<FluxdoRender>(render).baseTextStyle!.fontFamily,
+        font.family,
+      );
+    }
+
+    reader.setFontChoice(FontChoice.system);
+    await tester.pumpAndSettle();
+    final systemStyle = readerStyle();
+    expect(titleStyle().fontVariations, isNull);
+    expect(systemStyle.quoteBackground, original.quoteBackground);
+    expect(systemStyle.quoteBarWidth, original.quoteBarWidth);
+    expect(systemStyle.tableStyle, original.tableStyle);
+    expect(systemStyle.tableWidthMode, original.tableWidthMode);
+  });
+
+  testWidgets('阅读栏按实际宽度分档，长帖分块传入两侧相邻块', (tester) async {
+    final html = List.generate(
+      36,
+      (i) => '<h2>第 $i 节</h2><p>${'用于校验接缝的阅读内容' * 5}</p>',
+    ).join();
+    final detail = _makeDetail([_makePost(id: 3, postNumber: 1, cooked: html)]);
+    await tester.pumpWidget(
+      buildApp(detail: detail, size: const Size(800, 600)),
+    );
+    await tester.pumpAndSettle();
+
+    final interior = find
+        .byWidgetPredicate(
+          (widget) =>
+              widget is FluxdoRender &&
+              widget.chunkIndex > 0 &&
+              widget.chunkIndex + 1 < (widget.chunkCount ?? 1),
+        )
+        .first;
+    final render = tester.widget<FluxdoRender>(interior);
+    expect(render.previousBlock, isNotNull);
+    expect(render.nextBlock, isNotNull);
+    expect(render.baseTextStyle!.fontSize, 17.0);
+    expect(
+      FluxdoTypographyScope.maybeOf(tester.element(interior)),
+      FluxdoTypographySpec.regular,
+    );
+  });
 
   testWidgets('窄屏：首贴沉浸阅读，轻触呼出自适应返回栏与玻璃胶囊，支持目录与排版调节', (tester) async {
     tester.view.physicalSize = const Size(420, 840);

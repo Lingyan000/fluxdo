@@ -10,6 +10,7 @@ import 'package:fluxdo/models/nested_topic.dart';
 import 'package:fluxdo/models/nested_reading_position.dart';
 import 'package:fluxdo/models/topic.dart';
 import 'package:fluxdo/models/pending_post.dart';
+import 'package:fluxdo/models/user.dart';
 import 'package:fluxdo/pages/topic_detail_page/widgets/pending_posts_section.dart';
 import 'package:fluxdo/pages/topic_detail_page/widgets/nested_post_list.dart';
 import 'package:fluxdo/providers/nested_reading_provider.dart';
@@ -18,6 +19,7 @@ import 'package:fluxdo/providers/message_bus_providers.dart';
 import 'package:fluxdo/providers/preferences_provider.dart';
 import 'package:fluxdo/providers/theme_provider.dart';
 import 'package:fluxdo/providers/category_provider.dart';
+import 'package:fluxdo/providers/core_providers.dart';
 import 'package:fluxdo/widgets/nested/nested_collapsed_bar.dart';
 import 'package:fluxdo/widgets/nested/nested_post_card.dart';
 import 'package:fluxdo/widgets/nested/nested_post_gutter.dart';
@@ -29,6 +31,7 @@ import 'package:fluxdo/models/category.dart';
 import 'package:fluxdo/services/local_notification_service.dart';
 import 'package:fluxdo/services/preloaded_data_service.dart';
 import 'package:fluxdo/services/discourse_cook_service.dart';
+import 'package:fluxdo_render/fluxdo_render.dart' show FluxdoRender;
 
 Post _post(int number, {bool long = false, String username = 'tester'}) => Post(
   id: number,
@@ -54,6 +57,11 @@ final _detail = TopicDetail.fromJson({
 class _MessageBusInit extends MessageBusInitNotifier {
   @override
   void build() {}
+}
+
+class _AnonymousUser extends CurrentUserNotifier {
+  @override
+  User? build() => null;
 }
 
 class _Nested extends NestedTopicNotifier {
@@ -109,6 +117,7 @@ Future<void> _pump(
   final container = ProviderContainer(
     overrides: [
       sharedPreferencesProvider.overrideWithValue(prefs),
+      currentUserProvider.overrideWith(_AnonymousUser.new),
       messageBusInitProvider.overrideWith(_MessageBusInit.new),
       categoryMapProvider.overrideWith(
         (_) => const AsyncData(<int, Category>{}),
@@ -215,12 +224,39 @@ void main() {
       onWithdraw: (pending) => withdrawn = pending.id,
       onWithdrawAndEdit: (pending) => edited = pending.id,
     );
+    // 等待工作线程完成前面提交的预览解析。
+    await tester.runAsync(() => DiscourseCookService().cook('待审核内容'));
+    await tester.pump();
     expect(find.byType(PendingPostsSection), findsOneWidget);
     await tester.ensureVisible(find.text('撤回'));
     await tester.tap(find.text('撤回'));
     await tester.tap(find.text('撤回并重新编辑'));
     expect(withdrawn, 9);
     expect(edited, 9);
+  });
+
+  testWidgets('嵌套回复按扣除头像栏和内边距后的正文宽度分档', (tester) async {
+    await _pump(
+      tester,
+      size: const Size(620, 812),
+      lineStyle: NestedLineStyle.timeline,
+      state: NestedTopicState(
+        opPost: _post(1),
+        roots: [NestedNode(post: _post(2))],
+      ),
+    );
+    TextStyle bodyStyle(Type parentType) => tester.widget<FluxdoRender>(
+      find.descendant(
+        of: find.byType(parentType),
+        matching: find.byType(FluxdoRender),
+      ),
+    ).baseTextStyle!;
+
+    expect(bodyStyle(PostItem).fontSize, 15.5);
+    final reply = bodyStyle(NestedPostCard);
+    expect(reply.fontSize, 15.0);
+    expect(reply.height, 1.6);
+    expect(reply.letterSpacing, 0.0);
   });
 
   testWidgets('嵌套私信的成员行在页头和首帖分隔线之上', (tester) async {

@@ -121,16 +121,16 @@ Future<bool> syncIdeFlutterSdkLink({
     throw StateError('未解析到 Flutter SDK，请先执行 mise install 或设置 FLUXDO_FLUTTER_HOME。');
   }
 
-  final patchChanged = await ensureFlutterSdkPatch(
+  final patchChanged = await ensureFlutterSdkPatches(
     Directory(sdkHome),
-    File('$workspaceRootPath/$flutterSdkPatchPath'),
+    flutterSdkPatchPaths.map((p) => File('$workspaceRootPath/$p')),
     checkOnly: checkOnly,
   );
   if (patchChanged) {
     if (checkOnly) {
-      stderr.writeln('[STALE] Flutter SDK 缺少当前分页补丁，请执行 mise r sdk:link');
+      stderr.writeln('[STALE] Flutter SDK 缺少当前补丁，请执行 mise r sdk:link');
     } else if (!quiet) {
-      stdout.writeln('==> 已应用 Flutter 分页补丁：$sdkHome');
+      stdout.writeln('==> 已应用 Flutter SDK 补丁：$sdkHome');
     }
   }
   final linkFullPath =

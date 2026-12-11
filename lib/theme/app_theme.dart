@@ -551,6 +551,7 @@ TextStyle? _titleFont(TextStyle? style, String? titleFont) {
 }
 
 /// 帖子正文的排版风格（标题字体、引用块外观、内容展示偏好）。
+/// 设计依据: docs/post-typography.md
 FluxdoRenderStyle _renderStyle(
   ThemeStyle style,
   String? bodyFamily,
@@ -564,7 +565,7 @@ FluxdoRenderStyle _renderStyle(
         ? null
         : [...chain.$2, ?bodyFamily, ?chain.$3],
     quoteBackground: !bar,
-    quoteBarWidth: bar ? 2 : 4,
+    quoteBarWidth: bar ? 2 : 3,
     tableStyle: contentDisplayStyle.tableStyle,
     tableWidthMode: contentDisplayStyle.tableWidthMode,
   );

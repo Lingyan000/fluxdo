@@ -21,6 +21,86 @@
       }
     },
     {
+      "id": "oppo-sans",
+      "family": "OPPO Sans",
+      "slot": "body",
+      "name": {
+        "zh": "OPPO Sans 4.0",
+        "en": "OPPO Sans 4.0"
+      },
+      "license": "OPPO Sans 字体许可协议",
+      "package": "@fontpkg/oppo-sans-4-0",
+      "version": "1.700.0",
+      "file": "OPPO Sans 4.0.ttf",
+      "size": 22741096,
+      "sha256": "6c7d5864c661516e1f400d9f21e4297f2e2a0719909691e29607cc4ef484a9f4",
+      "tarball": {
+        "size": 16318278,
+        "integrity": "sha512-nADiEiSJ/YcddkZuh9rJUDZzPctbAH9vYV144++exs3wuA53kuVifJx9kcRVU8AtMbXX5AhDoI3EVs5yf1tFYg=="
+      }
+    },
+    {
+      "id": "vivo-sans",
+      "family": "vivo Sans",
+      "slot": "body",
+      "name": {
+        "zh": "vivo Sans",
+        "en": "vivo Sans"
+      },
+      "license": "vivo Sans 字体许可协议",
+      "package": "@fontpkg/vivo-sans-sc-vf",
+      "version": "1.5.0",
+      "file": "vivoSansSCVF.ttf",
+      "size": 44430172,
+      "sha256": "abffd2d811975e0ac0ded020be5ecb8d82e11985044ed71267f68ddb7ce9ca6e",
+      "tarball": {
+        "size": 27792927,
+        "integrity": "sha512-AG9F58R7aCI6SDA3/PT45h5UF4hk3IMFEuCy3I+QuoYXihuUb2KXpOVAjjSyXbKZhAyK/wdURqdCwQ1ZPQ4RhQ=="
+      }
+    },
+    {
+      "id": "source-han-sans",
+      "family": "Source Han Sans SC",
+      "slot": "body",
+      "name": {
+        "zh": "思源黑体",
+        "zh_HK": "思源黑體",
+        "zh_TW": "思源黑體",
+        "en": "Source Han Sans"
+      },
+      "license": "OFL-1.1",
+      "package": "@fontpkg/source-han-sans-sc-vf",
+      "version": "2.5.3",
+      "file": "SourceHanSansSC-VF.otf",
+      "size": 38802788,
+      "sha256": "a1a11a4acca51e69905be12fee999646b206ba7fbf8c52b4724b8ddcadc432e0",
+      "tarball": {
+        "size": 39055765,
+        "integrity": "sha512-h1NjCbj0OGbWSFIT5mJSxZqlycrg6nZ0yLtMS5AsSE5C/QePxcSVPm0hcE2Xa9CPmbDNiY3mQ6Ka+jBsLOx1SA=="
+      }
+    },
+    {
+      "id": "alimama-fangyuanti",
+      "family": "Alimama FangYuanTi",
+      "slot": "body",
+      "name": {
+        "zh": "阿里妈妈方圆体",
+        "zh_HK": "阿里媽媽方圓體",
+        "zh_TW": "阿里媽媽方圓體",
+        "en": "Alimama FangYuanTi"
+      },
+      "license": "阿里妈妈字体许可协议",
+      "package": "@fontpkg/alimama-fang-yuan-ti-vf",
+      "version": "1.0.5",
+      "file": "AlimamaFangYuanTiVF-Thin.ttf",
+      "size": 7402152,
+      "sha256": "b0b8c4c057af7dbc6ccb52a3ad00138fed41d1ad37d4f4a666b6cd431c913d94",
+      "tarball": {
+        "size": 7000662,
+        "integrity": "sha512-lwNA/hF0tlJuqEvCZc7Y6sXLtO5IKYOmvEQkJlvRBMlTLO9jVojnkqDbLiTXCnrHQRUUgYOJTjbX1DKnbhudSg=="
+      }
+    },
+    {
       "id": "lxgw-wenkai",
       "family": "LXGW WenKai",
       "slot": "body",
