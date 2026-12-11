@@ -7,6 +7,7 @@ import '../../services/discourse/discourse_service.dart';
 import '../../services/blob_image_cache.dart';
 import '../../services/discourse_cache_manager.dart';
 import '../../services/image_decode_spec_memo.dart';
+import '../../services/media_geometry_memo.dart';
 import '../../pages/image_viewer_page.dart';
 import 'svg_view.dart';
 import '../common/hero_image.dart';
@@ -179,7 +180,7 @@ class _DiscourseImageState extends State<DiscourseImage> {
       gaplessPlayback: true,
       frameBuilder: (context, displayChild, frame, wasSynchronouslyLoaded) {
         if (wasSynchronouslyLoaded || frame != null) return displayChild;
-        return _buildPlaceholder(theme);
+        return _wrapMemoPlaceholder(_buildPlaceholder(theme));
       },
       errorBuilder: (context, error, stack) => _buildErrorWidget(theme),
     );
@@ -222,7 +223,7 @@ class _DiscourseImageState extends State<DiscourseImage> {
           child: frame == null
               ? KeyedSubtree(
                   key: const ValueKey('placeholder'),
-                  child: _buildPlaceholder(theme),
+                  child: _wrapMemoPlaceholder(_buildPlaceholder(theme)),
                 )
               : KeyedSubtree(key: const ValueKey('image'), child: child),
         );
@@ -249,8 +250,28 @@ class _DiscourseImageState extends State<DiscourseImage> {
       width: widget.width,
       height: widget.height,
       fit: widget.fit,
-      placeholderBuilder: (_) => _buildPlaceholder(theme),
+      placeholderBuilder: widget.placeholderBuilder != null
+          ? (_) => widget.placeholderBuilder!(context)
+          : null,
       errorBuilder: (_) => _buildErrorWidget(theme),
+    );
+  }
+
+  /// 无声明尺寸时若 [MediaGeometryMemo] 已有历史实测几何，加载阶段预留精确终态高度
+  /// （内部仍渲染原占位，如签名场景的 SizedBox.shrink，避免列表滑回/重进时从 0px 跳变）。
+  Widget _wrapMemoPlaceholder(Widget child) {
+    if (widget.width != null || widget.height != null) return child;
+    final url = _resolvedUrl;
+    if (url == null) return child;
+    final memo = MediaGeometryMemo.peek(url);
+    if (memo == null || memo.$1 <= 0 || memo.$2 <= 0) return child;
+    return Align(
+      alignment: Alignment.centerLeft,
+      heightFactor: 1.0,
+      child: ConstrainedBox(
+        constraints: BoxConstraints(maxWidth: memo.$1, maxHeight: memo.$2),
+        child: AspectRatio(aspectRatio: memo.$1 / memo.$2, child: child),
+      ),
     );
   }
 
