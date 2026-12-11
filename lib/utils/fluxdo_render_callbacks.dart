@@ -26,6 +26,7 @@ import '../modules/mini_apps/mini_app_url.dart';
 import '../modules/mini_apps/mini_app_embed_card.dart';
 import '../pages/image_viewer_page.dart';
 import '../pages/mermaid_viewer_page.dart';
+import '../pages/table_viewer_page.dart';
 import '../pages/topic_detail_page/topic_detail_page.dart';
 import '../models/topic.dart' show Post, MentionedUser, LinkCount;
 import '../providers/core_providers.dart';
@@ -129,6 +130,7 @@ class FluxdoRenderCallbacks {
     required this.videoBuilder,
     required this.audioBuilder,
     required this.onDownloadAttachment,
+    this.onOpenTableFullscreen,
   });
 
   final LinkActionHandler linkHandler;
@@ -155,6 +157,7 @@ class FluxdoRenderCallbacks {
   final VideoBuilder videoBuilder;
   final AudioBuilder audioBuilder;
   final AttachmentDownloadHandler onDownloadAttachment;
+  final TableFullscreenHandler? onOpenTableFullscreen;
 
   /// 把本组 callback 应用到一个 [FluxdoRender]。
   ///
@@ -234,6 +237,7 @@ class FluxdoRenderCallbacks {
       mathInlineBuilder: mathInlineBuilder,
       svgBuilder: svgBuilder,
       onDownloadAttachment: onDownloadAttachment,
+      onOpenTableFullscreen: onOpenTableFullscreen,
     );
   }
 
@@ -657,6 +661,12 @@ class FluxdoRenderCallbacks {
                 );
           },
         );
+      };
+
+  /// 表格点击右上角按钮进入全屏表格查看页。
+  static TableFullscreenHandler get _onOpenTableFullscreen =>
+      (ctx, node, cellFactory) {
+        TableViewerPage.open(ctx, node: node, cellFactory: cellFactory);
       };
 
   /// 嵌入 iframe:用 IframeNode 结构化字段直接构造 IframeWidget(webview),
@@ -1171,6 +1181,7 @@ class FluxdoRenderCallbacks {
       videoBuilder: _videoBuilder,
       audioBuilder: _audioBuilder,
       onDownloadAttachment: _onDownloadAttachment,
+      onOpenTableFullscreen: _onOpenTableFullscreen,
     );
   }
 
@@ -1251,6 +1262,7 @@ class FluxdoRenderCallbacks {
       videoBuilder: _videoBuilder,
       audioBuilder: _audioBuilder,
       onDownloadAttachment: _onDownloadAttachment,
+      onOpenTableFullscreen: _onOpenTableFullscreen,
     );
   }
 

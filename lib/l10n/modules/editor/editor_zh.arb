@@ -252,5 +252,102 @@
         "type": "int"
       }
     }
+  },
+  "tableViewer_title": "表格",
+  "tableViewer_dimensions": "{rows} 行 · {columns} 列",
+  "@tableViewer_dimensions": {
+    "placeholders": {
+      "rows": {
+        "type": "int"
+      },
+      "columns": {
+        "type": "int"
+      }
+    }
+  },
+  "tableViewer_matchedCount": "匹配 {matched} / {total} 行",
+  "@tableViewer_matchedCount": {
+    "placeholders": {
+      "matched": {
+        "type": "int"
+      },
+      "total": {
+        "type": "int"
+      }
+    }
+  },
+  "tableViewer_search": "表内搜索",
+  "tableViewer_searchHint": "搜索单元格内容…",
+  "tableViewer_clearSearch": "清除搜索",
+  "tableViewer_noMatches": "没有找到匹配的行",
+  "tableViewer_freezeFirstColumn": "冻结首列",
+  "tableViewer_zebraStripes": "斑马纹",
+  "tableViewer_displayOptions": "显示选项",
+  "tableViewer_fontSize": "字号缩放",
+  "tableViewer_clearSort": "恢复原序",
+  "tableViewer_landscape": "横屏查看",
+  "tableViewer_exitLandscape": "退出横屏",
+  "tableViewer_export": "复制 / 导出",
+  "tableViewer_copyMarkdown": "复制为 Markdown",
+  "tableViewer_copyCsv": "复制为 CSV",
+  "tableViewer_copyTsv": "复制为制表符 (Excel)",
+  "tableViewer_copiedMarkdown": "已复制为 Markdown 表格",
+  "tableViewer_copiedCsv": "已复制为 CSV",
+  "tableViewer_copiedTsv": "已复制为制表符文本",
+  "tableViewer_cellCopied": "已复制单元格内容",
+  "tableViewer_rowCopied": "已复制整行内容",
+  "tableViewer_copyCell": "复制单元格",
+  "tableViewer_copyRow": "复制整行",
+  "tableViewer_clearSelection": "取消选中",
+  "tableViewer_cellCoord": "第 {row} 行 · {column}",
+  "@tableViewer_cellCoord": {
+    "placeholders": {
+      "row": {
+        "type": "int"
+      },
+      "column": {
+        "type": "String"
+      }
+    }
+  },
+  "tableViewer_filteredColumnsDimensions": "{rows} 行 · {visible}/{total} 列",
+  "@tableViewer_filteredColumnsDimensions": {
+    "placeholders": {
+      "rows": {
+        "type": "int"
+      },
+      "visible": {
+        "type": "int"
+      },
+      "total": {
+        "type": "int"
+      }
+    }
+  },
+  "tableViewer_viewGrid": "表格视图",
+  "tableViewer_viewCards": "卡片视图",
+  "tableViewer_columns": "显示列",
+  "tableViewer_columnsHint": "勾选需要对比的列",
+  "tableViewer_showAllColumns": "全选",
+  "tableViewer_keepOneColumn": "至少保留一列",
+  "tableViewer_numericSummary": "共 {count} 项 · 合计 {sum} · 均值 {avg} · 范围 {min}~{max}",
+  "@tableViewer_numericSummary": {
+    "placeholders": {
+      "count": {
+        "type": "int"
+      },
+      "sum": {
+        "type": "String"
+      },
+      "avg": {
+        "type": "String"
+      },
+      "min": {
+        "type": "String"
+      },
+      "max": {
+        "type": "String"
+      }
+    }
   }
 }

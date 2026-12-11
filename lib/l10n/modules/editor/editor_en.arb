@@ -217,5 +217,102 @@
         "type": "int"
       }
     }
+  },
+  "tableViewer_title": "Table",
+  "tableViewer_dimensions": "{rows} rows · {columns} cols",
+  "@tableViewer_dimensions": {
+    "placeholders": {
+      "rows": {
+        "type": "int"
+      },
+      "columns": {
+        "type": "int"
+      }
+    }
+  },
+  "tableViewer_matchedCount": "{matched} / {total} matched",
+  "@tableViewer_matchedCount": {
+    "placeholders": {
+      "matched": {
+        "type": "int"
+      },
+      "total": {
+        "type": "int"
+      }
+    }
+  },
+  "tableViewer_search": "Search table",
+  "tableViewer_searchHint": "Filter cells…",
+  "tableViewer_clearSearch": "Clear search",
+  "tableViewer_noMatches": "No matching rows",
+  "tableViewer_freezeFirstColumn": "Freeze first col",
+  "tableViewer_zebraStripes": "Stripes",
+  "tableViewer_displayOptions": "Display options",
+  "tableViewer_fontSize": "Font scale",
+  "tableViewer_clearSort": "Reset sort",
+  "tableViewer_landscape": "Landscape",
+  "tableViewer_exitLandscape": "Exit landscape",
+  "tableViewer_export": "Copy / Export",
+  "tableViewer_copyMarkdown": "Copy as Markdown",
+  "tableViewer_copyCsv": "Copy as CSV",
+  "tableViewer_copyTsv": "Copy as TSV (Excel)",
+  "tableViewer_copiedMarkdown": "Copied as Markdown table",
+  "tableViewer_copiedCsv": "Copied as CSV",
+  "tableViewer_copiedTsv": "Copied as TSV",
+  "tableViewer_cellCopied": "Cell copied",
+  "tableViewer_rowCopied": "Row copied",
+  "tableViewer_copyCell": "Copy cell",
+  "tableViewer_copyRow": "Copy row",
+  "tableViewer_clearSelection": "Clear selection",
+  "tableViewer_cellCoord": "Row {row} · {column}",
+  "@tableViewer_cellCoord": {
+    "placeholders": {
+      "row": {
+        "type": "int"
+      },
+      "column": {
+        "type": "String"
+      }
+    }
+  },
+  "tableViewer_filteredColumnsDimensions": "{rows} rows · {visible}/{total} cols",
+  "@tableViewer_filteredColumnsDimensions": {
+    "placeholders": {
+      "rows": {
+        "type": "int"
+      },
+      "visible": {
+        "type": "int"
+      },
+      "total": {
+        "type": "int"
+      }
+    }
+  },
+  "tableViewer_viewGrid": "Table view",
+  "tableViewer_viewCards": "Card view",
+  "tableViewer_columns": "Columns",
+  "tableViewer_columnsHint": "Choose columns to compare",
+  "tableViewer_showAllColumns": "Select all",
+  "tableViewer_keepOneColumn": "Keep at least one column",
+  "tableViewer_numericSummary": "{count} nums · Sum {sum} · Avg {avg} · {min}~{max}",
+  "@tableViewer_numericSummary": {
+    "placeholders": {
+      "count": {
+        "type": "int"
+      },
+      "sum": {
+        "type": "String"
+      },
+      "avg": {
+        "type": "String"
+      },
+      "min": {
+        "type": "String"
+      },
+      "max": {
+        "type": "String"
+      }
+    }
   }
 }

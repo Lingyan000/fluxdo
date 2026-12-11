@@ -245,5 +245,102 @@
         "type": "int"
       }
     }
+  },
+  "tableViewer_title": "表格",
+  "tableViewer_dimensions": "{rows} 列 · {columns} 欄",
+  "@tableViewer_dimensions": {
+    "placeholders": {
+      "rows": {
+        "type": "int"
+      },
+      "columns": {
+        "type": "int"
+      }
+    }
+  },
+  "tableViewer_matchedCount": "符合 {matched} / {total} 列",
+  "@tableViewer_matchedCount": {
+    "placeholders": {
+      "matched": {
+        "type": "int"
+      },
+      "total": {
+        "type": "int"
+      }
+    }
+  },
+  "tableViewer_search": "表內搜尋",
+  "tableViewer_searchHint": "搜尋儲存格內容…",
+  "tableViewer_clearSearch": "清除搜尋",
+  "tableViewer_noMatches": "找不到符合的資料列",
+  "tableViewer_freezeFirstColumn": "凍結首欄",
+  "tableViewer_zebraStripes": "斑馬紋",
+  "tableViewer_displayOptions": "顯示選項",
+  "tableViewer_fontSize": "字級縮放",
+  "tableViewer_clearSort": "恢復原序",
+  "tableViewer_landscape": "橫向檢視",
+  "tableViewer_exitLandscape": "退出橫向",
+  "tableViewer_export": "複製 / 匯出",
+  "tableViewer_copyMarkdown": "複製為 Markdown",
+  "tableViewer_copyCsv": "複製為 CSV",
+  "tableViewer_copyTsv": "複製為定位字元 (Excel)",
+  "tableViewer_copiedMarkdown": "已複製為 Markdown 表格",
+  "tableViewer_copiedCsv": "已複製為 CSV",
+  "tableViewer_copiedTsv": "已複製為定位字元文字",
+  "tableViewer_cellCopied": "已複製儲存格內容",
+  "tableViewer_rowCopied": "已複製整列內容",
+  "tableViewer_copyCell": "複製儲存格",
+  "tableViewer_copyRow": "複製整列",
+  "tableViewer_clearSelection": "取消選取",
+  "tableViewer_cellCoord": "第 {row} 列 · {column}",
+  "@tableViewer_cellCoord": {
+    "placeholders": {
+      "row": {
+        "type": "int"
+      },
+      "column": {
+        "type": "String"
+      }
+    }
+  },
+  "tableViewer_filteredColumnsDimensions": "{rows} 列 · {visible}/{total} 欄",
+  "@tableViewer_filteredColumnsDimensions": {
+    "placeholders": {
+      "rows": {
+        "type": "int"
+      },
+      "visible": {
+        "type": "int"
+      },
+      "total": {
+        "type": "int"
+      }
+    }
+  },
+  "tableViewer_viewGrid": "表格檢視",
+  "tableViewer_viewCards": "卡片檢視",
+  "tableViewer_columns": "顯示欄",
+  "tableViewer_columnsHint": "勾選需要對照的欄",
+  "tableViewer_showAllColumns": "全選",
+  "tableViewer_keepOneColumn": "至少保留一欄",
+  "tableViewer_numericSummary": "共 {count} 項 · 合計 {sum} · 平均 {avg} · 範圍 {min}~{max}",
+  "@tableViewer_numericSummary": {
+    "placeholders": {
+      "count": {
+        "type": "int"
+      },
+      "sum": {
+        "type": "String"
+      },
+      "avg": {
+        "type": "String"
+      },
+      "min": {
+        "type": "String"
+      },
+      "max": {
+        "type": "String"
+      }
+    }
   }
 }
