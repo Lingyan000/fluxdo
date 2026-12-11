@@ -103,6 +103,13 @@ List<SettingsGroup> buildNetworkGroups(
           builder: (context, ref) => const RateLimitCard(),
         ),
         CustomModel(
+          id: 'ipPreference',
+          title: l10n.networkSettings_ipProtocol,
+          subtitle:
+              '${l10n.networkSettings_ipAuto} · ${l10n.networkSettings_ipV4} · ${l10n.networkSettings_ipV6}',
+          builder: (context, ref) => const IpPreferenceCard(),
+        ),
+        CustomModel(
           id: 'forceHttp3',
           title: l10n.networkCore_forceHttp3Title,
           subtitle: l10n.networkCore_forceHttp3Desc,

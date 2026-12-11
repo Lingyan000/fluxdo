@@ -240,12 +240,14 @@ class LoggerUtils {
     // DOH 配置
     final doh = NetworkSettingsService.instance.current;
     if (doh.dohEnabled) {
-      final parts = <String>[S.current.common_enable];
-      if (doh.preferIPv6) parts.add('IPv6');
-      lines.add('DOH: ${parts.join(', ')}');
+      lines.add('DOH: ${S.current.common_enable}');
     } else {
       lines.add(S.current.deviceInfo_dohOff);
     }
+
+    lines.add(
+      '${S.current.networkSettings_ipProtocol}: ${doh.ipPreference.storageValue}',
+    );
 
     // HTTP 代理
     final proxy = ProxySettingsService.instance.current;
@@ -266,9 +268,7 @@ class LoggerUtils {
 
     final doh = NetworkSettingsService.instance.current;
     map['dohEnabled'] = doh.dohEnabled;
-    if (doh.dohEnabled) {
-      map['preferIPv6'] = doh.preferIPv6;
-    }
+    map['ipPreference'] = doh.ipPreference.storageValue;
 
     final proxy = ProxySettingsService.instance.current;
     final diagnostics = await NetCoreService.instance.readDiagnosticsAsync();

@@ -54,7 +54,7 @@ async fn main() -> Result<(), rama::error::BoxError> {
     );
     let started = Instant::now();
     let mut tls = connector
-        .connect_client(host, port, move |stream, _| {
+        .connect_client(host, port, move |stream, _, _| {
             let data = TlsConnectorData::try_from(&config).unwrap();
             async move {
                 tls_connect(ServiceInput::new(stream), Some(data))

@@ -6,6 +6,7 @@ import 'dart:typed_data';
 
 import '../../../l10n/s.dart';
 import '../../network_logger.dart';
+import 'ip_preference.dart';
 
 /// DNS 记录类型
 enum DnsRecordType {
@@ -33,7 +34,7 @@ class BootstrapDohClient {
     required this.serverUrl,
     this.bootstrapIps = const [],
     this.timeout = const Duration(seconds: 5),
-    this.preferIPv6 = false,
+    this.ipPreference = IpPreference.auto,
   }) {
     _parseServerUrl();
   }
@@ -42,8 +43,7 @@ class BootstrapDohClient {
   final List<String> bootstrapIps;
   final Duration timeout;
 
-  /// 是否优先使用 IPv6 连接 DOH 服务
-  bool preferIPv6;
+  final IpPreference ipPreference;
 
   late String _host;
   late int _port;
@@ -80,21 +80,29 @@ class BootstrapDohClient {
   /// 查询所有地址并返回 TTL
   Future<DnsResult> lookupAllWithTtl(String host) async {
     // 串行查询 A 和 AAAA 记录（共享单个 socket 连接，不能并行）
-    final results = [
-      await _lookupByType(host, DnsRecordType.a),
-      await _lookupByType(host, DnsRecordType.aaaa),
-    ];
-
-    final addresses = <InternetAddress>[
-      ...results[0].addresses,
-      ...results[1].addresses,
-    ];
-
-    // 取两个查询结果中较小的 TTL
-    final minTtl = [results[0].minTtl, results[1].minTtl]
-        .where((t) => t > 0)
-        .fold<int>(300, min); // 默认 300 秒
-
+    final results = <DnsResult>[];
+    Object? lastError;
+    for (final type in DnsRecordType.values) {
+      try {
+        final result = await _lookupByType(host, type);
+        results.add(result);
+        if (type == DnsRecordType.a &&
+            result.addresses.isNotEmpty &&
+            ipPreference.suppressIpv6) {
+          break;
+        }
+      } catch (error) {
+        lastError = error;
+      }
+    }
+    final addresses = ipPreference.order(
+      results.expand((result) => result.addresses),
+    );
+    if (addresses.isEmpty && lastError != null) throw lastError;
+    final minTtl = results
+        .map((result) => result.minTtl)
+        .where((ttl) => ttl > 0)
+        .fold<int>(300, min);
     return DnsResult(addresses: addresses, minTtl: minTtl);
   }
 
@@ -114,43 +122,24 @@ class BootstrapDohClient {
     SecureSocket? socket;
     Object? lastError;
 
-    if (bootstrapIps.isNotEmpty) {
-      final ipv4 = bootstrapIps.where((ip) => !ip.contains(':')).toList();
-      final ipv6 = bootstrapIps.where((ip) => ip.contains(':')).toList();
-      final sortedIps = preferIPv6 ? [...ipv6, ...ipv4] : [...ipv4, ...ipv6];
-
-      NetworkLogger.log(
-          '[DOH] 使用 Bootstrap IP 连接 $_host (IPv6优先: $preferIPv6): $sortedIps');
-
-      for (final ip in sortedIps) {
-        try {
-          final address = InternetAddress(ip);
-          final rawSocket = await Socket.connect(
-            address,
-            _port,
-            timeout: timeout,
-          );
-          socket = await SecureSocket.secure(
-            rawSocket,
-            host: _host,
-          );
-          NetworkLogger.log('[DOH] Bootstrap IP 连接成功: $ip');
-          break;
-        } catch (e) {
-          lastError = e;
-          NetworkLogger.log('[DOH] Bootstrap IP 连接失败: $ip | $e');
-          continue;
-        }
-      }
-    } else {
+    final ips = bootstrapIps.isEmpty
+        ? await InternetAddress.lookup(_host).timeout(timeout)
+        : bootstrapIps.map(InternetAddress.new);
+    final addresses = ipPreference.order(ips);
+    NetworkLogger.log('[DOH] 连接 $_host（${ipPreference.storageValue}）');
+    for (final address in addresses) {
+      Socket? rawSocket;
       try {
-        socket = await SecureSocket.connect(
-          _host,
-          _port,
-          timeout: timeout,
-        );
-      } catch (e) {
-        lastError = e;
+        rawSocket = await Socket.connect(address, _port, timeout: timeout);
+        socket = await SecureSocket.secure(
+          rawSocket,
+          host: _host,
+        ).timeout(timeout);
+        break;
+      } catch (error) {
+        rawSocket?.destroy();
+        lastError = error;
+        NetworkLogger.log('[DOH] 连接失败: ${address.address} | $error');
       }
     }
 

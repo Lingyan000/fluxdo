@@ -148,6 +148,13 @@
     }
   },
   "networkCore_forceHttp3Section": "Transport protocol",
+  "networkSettings_ipProtocol": "IP protocol",
+  "networkSettings_ipAuto": "Automatic",
+  "networkSettings_ipV4": "Prefer IPv4",
+  "networkSettings_ipV6": "Prefer IPv6",
+  "networkSettings_ipAutoDesc": "Try IPv6 first when available. Otherwise, use IPv4.",
+  "networkSettings_ipV4Desc": "Try IPv4 addresses before IPv6 addresses.",
+  "networkSettings_ipV6Desc": "Try IPv6 first, with IPv4 as a fallback.",
   "networkCore_forceHttp3Title": "Force HTTP/3 (experimental)",
   "networkCore_forceHttp3Desc": "Force HTTP/3 with default parameters when not automatically enabled. May trigger more challenges on some proxy nodes, and cannot be used together with \"WebView shared main-site exit\"",
   "networkCore_forceHttp3MutualExclusiveTip": "Forced HTTP/3 enabled; \"WebView shared main-site exit\" turned off automatically",

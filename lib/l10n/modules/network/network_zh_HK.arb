@@ -169,6 +169,13 @@
     }
   },
   "networkCore_forceHttp3Section": "傳輸協議",
+  "networkSettings_ipProtocol": "IP 協定",
+  "networkSettings_ipAuto": "自動",
+  "networkSettings_ipV4": "IPv4 優先",
+  "networkSettings_ipV6": "IPv6 優先",
+  "networkSettings_ipAutoDesc": "IPv6 可用時優先嘗試 IPv6，否則使用 IPv4。",
+  "networkSettings_ipV4Desc": "先嘗試 IPv4 位址，再嘗試 IPv6。",
+  "networkSettings_ipV6Desc": "先嘗試 IPv6，並保留 IPv4 作為後備。",
   "networkCore_forceHttp3Title": "強制嘗試 HTTP/3（實驗性）",
   "networkCore_forceHttp3Desc": "未自動啟用 HTTP/3 時，強制使用預設參數嘗試連線。部分代理節點可能更易觸發驗證，且不能與「WebView 主站共用出口」同時開啟",
   "networkCore_forceHttp3MutualExclusiveTip": "已開啟強制嘗試 HTTP/3，並自動關閉「WebView 主站共用出口」",

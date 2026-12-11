@@ -51,8 +51,6 @@
   "dohDetail_exampleDns": "e.g. My DNS",
   "dohDetail_forceRefresh": "Force Refresh",
   "dohDetail_ipAddress": "IP Address",
-  "dohDetail_ipv6Prefer": "Prefer IPv6",
-  "dohDetail_ipv6PreferDesc": "Try IPv6 first, fallback to IPv4 on failure",
   "dohDetail_localDnsCache": "Shared Local DNS Cache",
   "dohDetail_noServers": "No servers",
   "dohDetail_noDnsRecords": "No DNS cache records",

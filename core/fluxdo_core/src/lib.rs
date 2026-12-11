@@ -34,6 +34,7 @@ static _FLUXDO_NET_FFI_KEEP: &[SymbolPtr] = &[
     #[cfg(debug_assertions)]
     SymbolPtr(fluxdo_net::ffi::fluxdo_net_diagnostic_h3_profile_json as *const ()),
     SymbolPtr(fluxdo_net::ffi::fluxdo_net_reset_connections as *const ()),
+    SymbolPtr(fluxdo_net::ffi::fluxdo_net_ipv6_available as *const ()),
     SymbolPtr(fluxdo_net::ffi::fluxdo_net_reset_network_state as *const ()),
     SymbolPtr(fluxdo_net::ffi::fluxdo_net_reset_host_connections as *const ()),
     SymbolPtr(fluxdo_net::ffi::fluxdo_net_dns_cache_json as *const ()),

@@ -102,6 +102,24 @@ void main() {
     }
   });
 
+  test('Dart 网络绑定引用的 C 符号在统一打包壳内显式保留', () {
+    final bindings = File('lib/services/network/core/net_core_bindings.dart')
+        .readAsStringSync();
+    final shell = File('core/fluxdo_core/src/lib.rs').readAsStringSync();
+    final symbols = RegExp(r"'(fluxdo_net_\w+)'")
+        .allMatches(bindings)
+        .map((match) => match[1]!)
+        .toSet();
+    expect(symbols, isNotEmpty);
+    for (final symbol in symbols) {
+      expect(
+        shell,
+        contains('fluxdo_net::ffi::$symbol as *const ()'),
+        reason: symbol,
+      );
+    }
+  });
+
   test('lib/ 不再硬编码旧产物名 libfluxdo_net / fluxdo_net.dll', () {
     final legacyArtifactRe = RegExp(r'libfluxdo_net\.(so|dylib|a)|fluxdo_net\.dll');
     final violations = <String>[];

@@ -51,8 +51,6 @@
   "dohDetail_exampleDns": "例如：My DNS",
   "dohDetail_forceRefresh": "强制刷新",
   "dohDetail_ipAddress": "IP 地址",
-  "dohDetail_ipv6Prefer": "IPv6 优先",
-  "dohDetail_ipv6PreferDesc": "优先尝试 IPv6，失败自动回落 IPv4",
   "dohDetail_localDnsCache": "共享本地 DNS 缓存",
   "dohDetail_noServers": "暂无服务器",
   "dohDetail_noDnsRecords": "暂无 DNS 缓存记录",

@@ -7,11 +7,17 @@ import 'dart:ui' show IsolateNameServer;
 import 'package:connectivity_plus/connectivity_plus.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:fluxdo/services/connectivity_service.dart';
+import 'package:fluxdo/services/network/core/net_core_bindings.dart';
 import 'package:fluxdo/services/network/core/net_core_diagnostics.dart';
 import 'package:fluxdo/services/network/core/net_core_service.dart';
 import 'package:fluxdo/services/network/doh/network_settings_service.dart';
 import 'package:fluxdo/services/network/doh_proxy/per_device_cert_service.dart';
 import 'package:shared_preferences/shared_preferences.dart';
+
+class _SettingsBindings extends Fake implements NetCoreBindings {
+  @override
+  int setEchDnsPolicy(String policyJson) => 0;
+}
 
 class _ControlledExecutor implements NetCoreControlExecutor {
   final List<String> events = [];
@@ -392,6 +398,32 @@ Future<void> main(List<String> args) async {
 
 void main() {
   TestWidgetsFlutterBinding.ensureInitialized();
+
+  test('关闭 DoH 时切换 IP 协议会重配核心并持久化', () async {
+    SharedPreferences.setMockInitialValues({
+      'doh_enabled': false,
+      'doh_prefer_ipv6': true,
+      'network_fingerprint_preset': 'android-chrome149',
+    });
+    final prefs = await SharedPreferences.getInstance();
+    final executor = _ControlledExecutor();
+    final core = NetCoreService.forTesting(
+      controlExecutor: executor,
+      bindings: _SettingsBindings(),
+    );
+    final service = NetworkSettingsService.forTesting(coreService: core);
+    addTearDown(service.disposeForTesting);
+    await service.initialize(prefs, deferWebViewEnvironmentStart: true);
+    expect(executor.startedConfigs.last['ip_preference'], 'prefer_ipv6');
+    await service.setIpPreference(IpPreference.preferIpv4);
+    await service.flushPendingProxySync(deferWebViewEnvironment: true);
+    final config = executor.startedConfigs.last;
+    expect(config['enable_doh'], false);
+    expect(config['ip_preference'], 'prefer_ipv4');
+    expect(config['prefer_ipv6'], false);
+    expect(service.current.ipPreference, IpPreference.preferIpv4);
+    expect(prefs.getString('network_ip_preference'), 'prefer_ipv4');
+  });
 
   setUp(() {
     SharedPreferences.setMockInitialValues({});

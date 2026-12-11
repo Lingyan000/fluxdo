@@ -14,6 +14,7 @@ import '../../network_logger.dart';
 import '../../storage/secret_store.dart';
 import '../../storage/system_secret_store.dart';
 import '../doh/ech_dns_policy.dart';
+import '../doh/ip_preference.dart';
 import '../proxy/proxy_settings_service.dart';
 import 'net_core_bindings.dart';
 import 'net_core_diagnostics.dart';
@@ -1098,7 +1099,7 @@ class NetCoreConfig {
     this.dohServer,
     this.dohServerEch,
     this.echDnsPolicy,
-    this.preferIpv6 = false,
+    this.ipPreference = IpPreference.auto,
     this.upstreamProxy,
     this.systemProxy,
     this.serverIp,
@@ -1117,7 +1118,7 @@ class NetCoreConfig {
   final String? dohServer;
   final String? dohServerEch;
   final EchDnsPolicy? echDnsPolicy;
-  final bool preferIpv6;
+  final IpPreference ipPreference;
 
   /// 用户在设置页配置的应用内代理。
   final ProxySettings? upstreamProxy;
@@ -1152,7 +1153,7 @@ class NetCoreConfig {
     dohServer: dohServer,
     dohServerEch: dohServerEch,
     echDnsPolicy: echDnsPolicy,
-    preferIpv6: preferIpv6,
+    ipPreference: ipPreference,
     upstreamProxy: upstreamProxy,
     systemProxy: systemProxy ?? this.systemProxy,
     serverIp: serverIp,
@@ -1173,7 +1174,8 @@ class NetCoreConfig {
     if (dohServer != null) 'doh_server': dohServer,
     if (dohServerEch != null) 'doh_server_ech': dohServerEch,
     if (echDnsPolicy != null) 'ech_dns_policy': echDnsPolicy!.toJson(),
-    'prefer_ipv6': preferIpv6,
+    'ip_preference': ipPreference.storageValue,
+    'prefer_ipv6': ipPreference == IpPreference.preferIpv6,
     'timeout_secs': 30,
     if (upstreamProxy != null && upstreamProxy!.isValid)
       'upstream_proxy': _proxyJson(upstreamProxy!),
@@ -1206,7 +1208,7 @@ class NetCoreConfig {
         '应用代理 ${upstreamProxy!.protocol.storageValue}',
       if (systemProxy != null) '系统代理 开',
       if (serverIp != null && serverIp!.isNotEmpty) '指定 IP $serverIp',
-      if (preferIpv6) '优先 IPv6',
+      'IP 协议 ${ipPreference.storageValue}',
       if (allowUncalibratedHttp3) '无模板强制 HTTP/3',
       webViewMitm ? 'WebView 经核心' : 'WebView 直连',
       if (caCertPem != null) '设备证书',

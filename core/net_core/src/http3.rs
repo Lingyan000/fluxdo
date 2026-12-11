@@ -503,6 +503,7 @@ impl Http3Upgrade {
         fallback_tls: Option<&(rama::tls::client::ClientHello, bool)>,
     ) -> Result<Sender, BoxError> {
         // Resolve using origin policy first. A proxy route never becomes direct QUIC.
+        let generation = egress.ipv6_route().generation();
         let (targets, ech) = egress.resolve_egress(host, origin_port).await?;
         if targets
             .iter()
@@ -520,7 +521,7 @@ impl Http3Upgrade {
             })
             .collect::<Vec<_>>();
         let addresses = select_addresses(&addresses);
-        race_addresses(addresses, |address| {
+        let connect = |address: std::net::SocketAddr| {
             let ech = ech.clone();
             let exec = exec.clone();
             async move {
@@ -564,7 +565,7 @@ impl Http3Upgrade {
                 tls.set_session_profile_scope(rama::tls::client::TlsSessionProfileScope(
                     format!("{origin_port}:{alt_port}:{fingerprint}:{ech_digest:?}").into(),
                 ));
-                self.connect_tls_profile(
+                let result = self.connect_tls_profile(
                     host,
                     origin_port,
                     address,
@@ -573,10 +574,14 @@ impl Http3Upgrade {
                     exec,
                     profile,
                 )
-                .await
+                .await;
+                if let Err(error) = &result {
+                    egress.ipv6_route().record_error(address.ip(), error.as_ref(), generation);
+                }
+                result
             }
-        })
-        .await
+        };
+        race_addresses(addresses, egress, connect).await
     }
     #[cfg(test)]
     async fn connect_tls(
@@ -601,6 +606,7 @@ impl Http3Upgrade {
         exec: Executor,
         profile: Option<&crate::h3_template::Profile>,
     ) -> Result<Sender, BoxError> {
+        crate::ipv6_probe::check_quic_route(address)?;
         let mut transport = TransportConfig::default();
         transport.set_max_concurrent_bidi_streams(64u32);
         transport.set_max_concurrent_uni_streams(8u32);
@@ -762,46 +768,36 @@ async fn race_protocols<T>(
     }
 }
 
-/// 最多两个不同目的地址，优先选择另一地址族。
+/// 保留出口按网络状态、协议偏好与粘性排序后的候选，只去掉重复地址。
 fn select_addresses(addresses: &[std::net::SocketAddr]) -> Vec<std::net::SocketAddr> {
-    let Some(first) = addresses.first().copied() else {
-        return Vec::new();
-    };
-    let second = addresses
+    let mut seen = std::collections::HashSet::new();
+    addresses
         .iter()
         .copied()
-        .find(|a| a.is_ipv6() != first.is_ipv6())
-        .or_else(|| addresses.iter().copied().find(|a| *a != first));
-    std::iter::once(first).chain(second).collect()
+        .filter(|addr| seen.insert(*addr))
+        .collect()
 }
 
 async fn race_addresses<T, F, Fut>(
     addresses: Vec<std::net::SocketAddr>,
-    mut connect: F,
+    egress: &EgressConnector,
+    connect: F,
 ) -> Result<T, BoxError>
 where
     F: FnMut(std::net::SocketAddr) -> Fut,
     Fut: std::future::Future<Output = Result<T, BoxError>>,
 {
-    use rama::futures::{StreamExt, stream::FuturesUnordered};
-    let mut attempts = FuturesUnordered::new();
-    for (index, address) in addresses.into_iter().take(2).enumerate() {
-        let future = connect(address);
-        attempts.push(async move {
-            if index > 0 {
-                tokio::time::sleep(Duration::from_millis(250)).await;
-            }
-            future.await
-        });
-    }
-    let mut last_error: BoxError = "no H3 address".into();
-    while let Some(result) = attempts.next().await {
-        match result {
-            Ok(value) => return Ok(value),
-            Err(error) => last_error = error,
-        }
-    }
-    Err(last_error)
+    let has_alternative = addresses
+        .iter()
+        .any(|addr| !crate::ipv6_probe::requires_ipv6_route(addr.ip()));
+    crate::address_race::race(
+        &mut addresses.into(),
+        |addr| egress.permits_address(addr.ip(), has_alternative),
+        connect,
+    )
+    .await
+    .ok_or("no H3 address")?
+    .1
 }
 
 #[cfg(test)]
@@ -1277,7 +1273,28 @@ mod tests {
     }
 
     #[tokio::test]
+    async fn h3_race_keeps_loopback_without_public_ipv6() {
+        let egress = EgressConnector::new(None, None, None, None, Duration::from_secs(2));
+        egress.ipv6_route().set_test_result(false);
+        let local = "[::1]:443".parse().unwrap();
+        let global = "[2001:db8::1]:443".parse().unwrap();
+        let v4 = "127.0.0.1:443".parse().unwrap();
+        let result = race_addresses(vec![global, v4, local], &egress, |ip| async move {
+            assert_ne!(ip, global);
+            if ip == v4 {
+                Err("refused".into())
+            } else {
+                Ok(ip)
+            }
+        })
+        .await
+        .unwrap();
+        assert_eq!(result, local);
+    }
+
+    #[tokio::test]
     async fn bounded_h3_race_bypasses_stalled_first_address() {
+        let egress = EgressConnector::new(None, None, None, None, Duration::from_secs(2));
         let first = "[::1]:443".parse().unwrap();
         let second = "127.0.0.1:443".parse().unwrap();
         assert_eq!(
@@ -1286,7 +1303,7 @@ mod tests {
         );
         let value = tokio::time::timeout(
             Duration::from_secs(1),
-            race_addresses(vec![first, second], |address| async move {
+            race_addresses(vec![first, second], &egress, |address| async move {
                 if address == first {
                     std::future::pending::<()>().await;
                 }
@@ -1297,7 +1314,7 @@ mod tests {
         .unwrap()
         .unwrap();
         assert_eq!(value, second);
-        let error = race_addresses(vec![first, second], |_| async {
+        let error = race_addresses(vec![first, second], &egress, |_| async {
             Err::<(), BoxError>("unreachable".into())
         })
         .await;

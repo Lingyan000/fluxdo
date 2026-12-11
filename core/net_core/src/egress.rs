@@ -14,7 +14,7 @@
 //! 没有平台校验器的 Linux 由 rama 自动退回系统信任库。
 
 use std::{
-    collections::{HashMap, HashSet},
+    collections::{HashMap, HashSet, VecDeque},
     fmt,
     future::Future,
     net::{IpAddr, SocketAddr},
@@ -28,14 +28,15 @@ use std::{
 
 use parking_lot::{Mutex, RwLock};
 use tokio::net::TcpStream;
-use tokio::sync::{mpsc, watch};
+use tokio::sync::watch;
 use tracing::{info, warn};
 
 use crate::dns::DnsResolver;
+use crate::ipv6_probe::requires_ipv6_route;
 use crate::error::{NetError, Result};
 use crate::system_proxy::{self, ProxyChoice};
-use crate::upstream::connect_tunnel;
-use crate::{BoxStream, UpstreamProxyConfig};
+use crate::upstream::establish_tunnel;
+use crate::{BoxStream, IpPreference, UpstreamProxyConfig, ipv6_probe::Ipv6Route};
 
 /// 单个地址的 TCP 连接超时。
 const TCP_TIMEOUT: Duration = Duration::from_secs(5);
@@ -43,8 +44,6 @@ const TCP_TIMEOUT: Duration = Duration::from_secs(5);
 pub const EGRESS_TLS_TIMEOUT: Duration = Duration::from_secs(10);
 /// 一次出站（含解析、全部候选与备用握手）的总时限，到期取消在途工作。
 const EGRESS_BUDGET: Duration = Duration::from_secs(25);
-/// Happy Eyeballs：候选地址之间错开发起的间隔。
-const ATTEMPT_STAGGER: Duration = Duration::from_millis(250);
 /// 客户端 TLS 握手卡住多久后起备用握手，见 [`EgressConnector::connect_client`]。
 const CLIENT_TLS_BACKUP_DELAY: Duration = Duration::from_millis(1500);
 /// 不依赖 DoH 的路由记忆容量与有效期，与 DoH 粘性地址周期保持一致。
@@ -86,6 +85,20 @@ pub enum EgressTarget {
     PinnedProxy(Arc<UpstreamProxyConfig>, IpAddr),
     /// 直连已解析的地址；`sticky` 表示来自最近一次成功记录
     Addr { addr: SocketAddr, sticky: bool },
+}
+
+impl EgressTarget {
+    fn direct_ip(&self) -> Option<IpAddr> {
+        match self {
+            Self::Addr { addr, .. } => Some(addr.ip()),
+            _ => None,
+        }
+    }
+
+    fn should_warn_tcp_failure(&self, error: &NetError) -> bool {
+        !(self.direct_ip().is_some_and(requires_ipv6_route)
+            && crate::error::is_route_unreachable(error))
+    }
 }
 
 impl fmt::Display for EgressTarget {
@@ -168,11 +181,14 @@ struct RouteHistoryState {
 struct RouteEpoch {
     local: u64,
     dns: Option<u64>,
+    ipv6: u64,
 }
 
 #[derive(Default)]
 struct RouteHistory {
     state: RwLock<RouteHistoryState>,
+    preference: IpPreference,
+    ipv6: Arc<Ipv6Route>,
 }
 
 impl RouteHistory {
@@ -284,12 +300,18 @@ impl RouteHistory {
         Self::prune(&mut state, now);
     }
 
-    fn order_system_targets(
-        &self,
-        host: &str,
-        port: u16,
-        ips: Vec<IpAddr>,
-    ) -> Vec<EgressTarget> {
+    fn order_system_targets(&self, host: &str, port: u16, ips: Vec<IpAddr>) -> Vec<EgressTarget> {
+        let (ordered, sticky) = self.order_system_ips(host, ips);
+        ordered
+            .into_iter()
+            .map(|ip| EgressTarget::Addr {
+                addr: SocketAddr::new(ip, port),
+                sticky: Some(ip) == sticky,
+            })
+            .collect()
+    }
+
+    fn order_system_ips(&self, host: &str, ips: Vec<IpAddr>) -> (Vec<IpAddr>, Option<IpAddr>) {
         let now = Instant::now();
         let key = Self::normalize(host);
         let mut unique = Vec::with_capacity(ips.len());
@@ -300,6 +322,7 @@ impl RouteHistory {
             }
         }
 
+        self.ipv6.filter_ips(&mut unique, self.preference);
         let mut state = self.state.write();
         let sticky = match state.preferred.get(&key).copied() {
             Some((ip, expires)) if expires > now => {
@@ -355,23 +378,9 @@ impl RouteHistory {
         });
         drop(state);
 
-        let healthy_prefer_v6 = sticky.map_or_else(
-            || healthy.first().is_some_and(IpAddr::is_ipv6),
-            |ip| ip.is_ipv4(),
-        );
-        let ordered_healthy = interleave_families(healthy, healthy_prefer_v6);
-        let demoted_prefer_v6 = demoted.first().is_some_and(IpAddr::is_ipv6);
-        let ordered_demoted = interleave_families(demoted, demoted_prefer_v6);
-
-        sticky
-            .into_iter()
-            .chain(ordered_healthy)
-            .chain(ordered_demoted)
-            .map(|ip| EgressTarget::Addr {
-                addr: SocketAddr::new(ip, port),
-                sticky: Some(ip) == sticky,
-            })
-            .collect()
+        let mut ordered = order_families(healthy, sticky, self.preference);
+        ordered.extend(order_families(demoted, None, self.preference));
+        (ordered, sticky)
     }
 
     fn demote_failed(&self, host: &str, targets: Vec<EgressTarget>) -> Vec<EgressTarget> {
@@ -473,6 +482,11 @@ impl EgressConnector {
                 })
             });
         Self {
+            route_history: RouteHistory {
+                ipv6: dns.as_ref().map(|r| r.ipv6.clone()).unwrap_or_default(),
+                preference: dns.as_ref().map(|r| r.ip_preference).unwrap_or_default(),
+                ..Default::default()
+            },
             pinned: None,
             proxy_resolves_host: false,
             dns,
@@ -480,8 +494,22 @@ impl EgressConnector {
             system_proxy: system_proxy.filter(UpstreamProxyConfig::is_valid),
             server_ip,
             timeout,
-            route_history: RouteHistory::default(),
         }
+    }
+
+    pub(crate) fn with_ip_policy(mut self, preference: IpPreference, ipv6: Arc<Ipv6Route>) -> Self {
+        self.route_history.preference = preference;
+        self.route_history.ipv6 = ipv6;
+        self
+    }
+
+    pub(crate) fn permits_address(&self, ip: IpAddr, has_alternative: bool) -> bool {
+        self.ipv6_route()
+            .permits(ip, has_alternative, self.route_history.preference)
+    }
+
+    pub(crate) fn ipv6_route(&self) -> &Ipv6Route {
+        &self.route_history.ipv6
     }
 
     /// 固定 TCP 代理无需发起 QUIC 探测；PAC 仍保留逐目标出口检查。
@@ -512,11 +540,13 @@ impl EgressConnector {
     /// 仅在确认切网、断网重连或用户手动重置时调用；同一网络内前后台恢复保留已学路由。
     pub fn clear_route_history(&self) {
         self.route_history.clear();
+        self.ipv6_route().reset();
     }
 
     fn route_epoch(&self) -> RouteEpoch {
         RouteEpoch {
             local: self.route_history.generation(),
+            ipv6: self.ipv6_route().generation(),
             dns: self.dns.as_ref().map(|resolver| resolver.route_generation()),
         }
     }
@@ -541,7 +571,7 @@ impl EgressConnector {
     pub async fn connect_raw(&self, host: &str, port: u16) -> Result<BoxStream> {
         self.with_budget(host, port, async move {
             let route_epoch = self.route_epoch();
-            let (_, ech, connected, first) = self.prepare_egress(host, port).await?;
+            let (_, ech, connected, first) = self.prepare_egress(host, port, route_epoch).await?;
             self.connect_ready_inner(
                 host,
                 port,
@@ -600,13 +630,7 @@ impl EgressConnector {
     {
         Box::pin(self.with_budget(host, port, async move {
             let route_epoch = self.route_epoch();
-            let (targets, ech, connected, first) = self.prepare_egress(host, port).await?;
-            // 备用从下一个候选开始；单候选时重连同一地址（握手丢包多半只是这条连接倒霉）
-            let mut backup_targets = targets.clone();
-            if backup_targets.len() > 1 {
-                backup_targets.rotate_left(1);
-            }
-
+            let (targets, ech, connected, first) = self.prepare_egress(host, port, route_epoch).await?;
             let (handshaking_tx, mut handshaking) = watch::channel(false);
             let primary_ip = Arc::new(Mutex::new(None::<IpAddr>));
             let primary = {
@@ -639,6 +663,7 @@ impl EgressConnector {
                 info!(
                     "TLS to {host}:{port} still pending after {CLIENT_TLS_BACKUP_DELAY:?}, starting backup handshake"
                 );
+                let backup_targets = self.backup_targets(targets, *primary_ip.lock());
                 let backup_race = self.race_connect(host, port, backup_targets);
                 self.connect_ready_inner(
                     host,
@@ -708,7 +733,7 @@ impl EgressConnector {
         Fut: Future<Output = std::result::Result<T, HandshakeFailure>>,
     {
         let route_epoch = self.route_epoch();
-        let (_, ech, connected, first) = self.prepare_egress(host, port).await?;
+        let (_, ech, connected, first) = self.prepare_egress(host, port, route_epoch).await?;
         self.connect_ready(host, port, connected, first, ech, route_epoch, handshake)
             .await
     }
@@ -719,19 +744,21 @@ impl EgressConnector {
         &self,
         host: &str,
         port: u16,
+        route_epoch: RouteEpoch,
     ) -> Result<(
         Vec<EgressTarget>,
         Option<Vec<u8>>,
         ConnectRace,
         Option<(EgressTarget, Result<BoxStream>)>,
     )> {
-        self.prepare_egress_with_ech(host, port, self.ech_config_list(host))
+        self.prepare_egress_with_ech(host, port, route_epoch, self.ech_config_list(host))
             .await
     }
     async fn prepare_egress_with_ech<F: Future<Output = Option<Vec<u8>>>>(
         &self,
         host: &str,
         port: u16,
+        route_epoch: RouteEpoch,
         lookup: F,
     ) -> Result<(
         Vec<EgressTarget>,
@@ -744,7 +771,7 @@ impl EgressConnector {
             let targets = self.egress_targets(host, port).await?;
             let address_ms = started.elapsed().as_millis();
             let mut connected = self.race_connect(host, port, targets.clone());
-            let first = connected.next().await;
+            let first = connected.next(self, route_epoch).await;
             info!(
                 "Egress TCP for {host}:{port}: address_ms={address_ms}, ready_ms={}",
                 started.elapsed().as_millis()
@@ -865,7 +892,7 @@ impl EgressConnector {
         // TCP 并发竞速、TLS 串行：镜像的入站句柄同一时刻只能交给一次握手
         while let Some((target, stream)) = match first.take() {
             Some(first) => Some(first),
-            None => connected.next().await,
+            None => connected.next(self, route_epoch).await,
         } {
             let target = &target;
             match stream {
@@ -937,7 +964,7 @@ impl EgressConnector {
                                         "Authenticated ECH retry for {host}:{port} (ECH requested: {})",
                                         attempt_ech.is_some()
                                     );
-                                    match open_target(target, host, port, self.timeout).await {
+                                    match self.open_target(target, host, port, route_epoch).await {
                                         Ok(retry) => stream = Some(retry),
                                         Err(e) => last_error = Some(e),
                                     }
@@ -948,9 +975,7 @@ impl EgressConnector {
                     self.record_failure(host, target, route_epoch);
                 }
                 Err(e) => {
-                    warn!("Egress TCP to {host}:{port} via {target} failed: {e}");
                     last_error = Some(e);
-                    self.record_failure(host, target, route_epoch);
                 }
             }
         }
@@ -959,34 +984,40 @@ impl EgressConnector {
             .unwrap_or_else(|| NetError::Dns(format!("No reachable upstream for {host}:{port}"))))
     }
 
-    /// Happy Eyeballs：候选地址按 [`ATTEMPT_STAGGER`] 错开并发建连，按连上的先后交付。
-    /// 单个候选（代理、IP 字面量）时退化为直接连接，不额外开任务。
+    fn backup_targets(
+        &self,
+        mut targets: Vec<EgressTarget>,
+        primary: Option<IpAddr>,
+    ) -> Vec<EgressTarget> {
+        // 先按当前网络过滤，再排除正在握手的地址，保留仅存的可用候选。
+        let has_alternative = has_route_alternative(&targets);
+        targets.retain(|t| {
+            t.direct_ip()
+                .is_none_or(|ip| self.permits_address(ip, has_alternative))
+        });
+        if let Some(primary) = primary
+            && targets
+                .iter()
+                .any(|t| matches!(t, EgressTarget::Addr { addr, .. } if addr.ip() != primary))
+        {
+            targets
+                .retain(|t| !matches!(t, EgressTarget::Addr { addr, .. } if addr.ip() == primary));
+            return arrange_families(
+                targets,
+                self.route_history.preference,
+                !primary.is_ipv6(),
+                |t| matches!(t, EgressTarget::Addr { addr, .. } if addr.is_ipv6()),
+            );
+        }
+        targets
+    }
+
     fn race_connect(&self, host: &str, port: u16, targets: Vec<EgressTarget>) -> ConnectRace {
-        if targets.len() <= 1 {
-            return ConnectRace::Single {
-                host: host.to_owned(),
-                port,
-                timeout: self.timeout,
-                target: targets.into_iter().next(),
-            };
-        }
-        let (tx, rx) = mpsc::channel(targets.len());
-        let mut tasks = Vec::with_capacity(targets.len());
-        for (index, target) in targets.into_iter().enumerate() {
-            let tx = tx.clone();
-            let host = host.to_owned();
-            let timeout = self.timeout;
-            tasks.push(tokio::spawn(async move {
-                if index > 0 {
-                    tokio::time::sleep(ATTEMPT_STAGGER * index as u32).await;
-                }
-                let result = open_target(&target, &host, port, timeout).await;
-                let _ = tx.send((target, result)).await;
-            }));
-        }
-        ConnectRace::Racing {
-            rx,
-            tasks: Some(tasks),
+        ConnectRace {
+            host: host.to_owned(),
+            port,
+            has_alternative: has_route_alternative(&targets),
+            pending: targets.into(),
         }
     }
 
@@ -1010,8 +1041,17 @@ impl EgressConnector {
                     "No approved direct address for {host}"
                 )));
             }
-            let ordered =
-                interleave_families(ips.clone(), ips.first().is_some_and(IpAddr::is_ipv6));
+            let mut ips = ips.clone();
+            if proxy.is_none() {
+                self.ipv6_route().filter_ips(&mut ips, self.route_history.preference);
+            }
+            let ordered = if proxy.is_some() && self.route_history.preference == IpPreference::Auto
+            {
+                let start_v6 = ips.first().is_some_and(IpAddr::is_ipv6);
+                interleave_families(ips, start_v6)
+            } else {
+                order_families(ips, None, self.route_history.preference)
+            };
             return Ok(ordered
                 .into_iter()
                 .map(|ip| match &proxy {
@@ -1109,30 +1149,92 @@ impl EgressConnector {
     }
 }
 
-async fn open_target(
-    target: &EgressTarget,
-    host: &str,
-    port: u16,
-    timeout: Duration,
-) -> Result<BoxStream> {
-    match target {
-        EgressTarget::Proxy(proxy) => {
-            tokio::time::timeout(timeout, connect_tunnel(proxy, host, port))
-                .await
-                .map_err(|_| NetError::Timeout)?
-        }
-        EgressTarget::PinnedProxy(proxy, ip) => {
-            tokio::time::timeout(timeout, connect_tunnel(proxy, &ip.to_string(), port))
-                .await
-                .map_err(|_| NetError::Timeout)?
-        }
-        EgressTarget::Addr { addr, .. } => {
-            let stream = tokio::time::timeout(TCP_TIMEOUT, TcpStream::connect(*addr))
-                .await
-                .map_err(|_| NetError::Timeout)?
-                .map_err(NetError::Io)?;
-            configure_client_socket(&stream);
-            Ok(Box::new(stream))
+impl EgressConnector {
+    async fn open_target(
+        &self,
+        target: &EgressTarget,
+        host: &str,
+        port: u16,
+        epoch: RouteEpoch,
+    ) -> Result<BoxStream> {
+        let (proxy, target_host) = match target {
+            EgressTarget::Addr { addr, .. } => {
+                return self
+                    .open_tcp(*addr, epoch)
+                    .await
+                    .map(|s| Box::new(s) as BoxStream);
+            }
+            EgressTarget::Proxy(proxy) => (proxy, host.to_owned()),
+            EgressTarget::PinnedProxy(proxy, ip) => (proxy, ip.to_string()),
+        };
+        // 只在本地选择代理服务器的 IP，CONNECT 的目标域名原样交给代理。
+        tokio::time::timeout(self.timeout, async {
+            let stream = match proxy.host.parse::<IpAddr>() {
+                Ok(ip) => self.open_tcp(SocketAddr::new(ip, proxy.port), epoch).await?,
+                Err(_) => {
+                    let ips = self.system_dns(&proxy.host, proxy.port).await?;
+                    self.open_proxy_tcp(proxy, ips, epoch).await?
+                }
+            };
+            establish_tunnel(proxy, &target_host, port, Some(stream)).await
+        })
+        .await
+        .map_err(|_| NetError::Timeout)?
+    }
+
+    async fn open_proxy_tcp(
+        &self,
+        proxy: &UpstreamProxyConfig,
+        ips: Vec<IpAddr>,
+        epoch: RouteEpoch,
+    ) -> Result<TcpStream> {
+        // 代理监听地址按端口独立记忆，与目标站点的 TLS 路由记录隔离。
+        let key = format!("{}:{}", RouteHistory::normalize(&proxy.host), proxy.port);
+        let (ips, _) = self.route_history.order_system_ips(&key, ips);
+        let has_alternative = ips.iter().any(|ip| !requires_ipv6_route(*ip));
+        let (_, result) = crate::address_race::race(
+            &mut ips.into(),
+            |ip| self.permits_address(*ip, has_alternative),
+            |ip| {
+                let key = &key;
+                async move {
+                    let started = Instant::now();
+                    let result = self.open_tcp(SocketAddr::new(ip, proxy.port), epoch).await;
+                    match &result {
+                        Ok(_) => self.route_history.record_success_for_generation(
+                            key,
+                            ip,
+                            started.elapsed(),
+                            epoch.local,
+                        ),
+                        Err(_) => {
+                            self.route_history
+                                .record_failure_for_generation(key, ip, epoch.local)
+                        }
+                    }
+                    result
+                }
+            },
+        )
+        .await
+        .ok_or_else(|| NetError::Dns("No proxy server address".into()))?;
+        result
+    }
+
+    async fn open_tcp(&self, addr: SocketAddr, epoch: RouteEpoch) -> Result<TcpStream> {
+        let result = tokio::time::timeout(TCP_TIMEOUT, TcpStream::connect(addr))
+            .await
+            .map_err(|_| NetError::Timeout)?;
+        match result {
+            Ok(stream) => {
+                configure_client_socket(&stream);
+                Ok(stream)
+            }
+            Err(error) => {
+                self.ipv6_route()
+                    .record_error(addr.ip(), &error, epoch.ipv6);
+                Err(error.into())
+            }
         }
     }
 }
@@ -1147,17 +1249,13 @@ fn dns_targets(
 ) -> Vec<EgressTarget> {
     // DNS 答案已改变时不再优先尝试旧地址；粘性地址之后先试另一协议族。
     let sticky = resolver.preferred_host_ip_for_addrs(host, &ips);
-    let ordered = resolver.order_addrs_by_rtt(ips);
-    let remaining = interleave_families(
-        ordered
-            .into_iter()
-            .filter(|ip| Some(*ip) != sticky)
-            .collect(),
-        sticky.map_or(resolver.prefer_ipv6(), |ip| ip.is_ipv4()),
-    );
-    sticky
+    let mut ordered = resolver.order_addrs_by_rtt(ips);
+    resolver
+        .ipv6
+        .filter_ips(&mut ordered, resolver.ip_preference);
+    let sticky = sticky.filter(|ip| ordered.contains(ip));
+    order_families(ordered, sticky, resolver.ip_preference)
         .into_iter()
-        .chain(remaining)
         .map(|ip| EgressTarget::Addr {
             addr: SocketAddr::new(ip, port),
             sticky: Some(ip) == sticky,
@@ -1165,12 +1263,36 @@ fn dns_targets(
         .collect()
 }
 
+pub(crate) fn order_families(
+    mut ips: Vec<IpAddr>,
+    sticky: Option<IpAddr>,
+    preference: IpPreference,
+) -> Vec<IpAddr> {
+    let start_v6 = sticky.is_none_or(|ip| ip.is_ipv6());
+    if let Some(ip) = sticky {
+        ips.retain(|addr| *addr != ip);
+        ips.insert(0, ip);
+    }
+    arrange_families(ips, preference, start_v6, IpAddr::is_ipv6)
+}
+
 fn interleave_families(addrs: Vec<IpAddr>, prefer_ipv6: bool) -> Vec<IpAddr> {
-    let (mut preferred, mut other): (Vec<_>, Vec<_>) = addrs
-        .into_iter()
-        .partition(|addr| addr.is_ipv6() == prefer_ipv6);
+    arrange_families(addrs, IpPreference::Auto, prefer_ipv6, IpAddr::is_ipv6)
+}
+
+fn arrange_families<T>(
+    items: Vec<T>,
+    preference: IpPreference,
+    start_v6: bool,
+    is_v6: impl Fn(&T) -> bool,
+) -> Vec<T> {
+    let (v6, v4): (Vec<_>, Vec<_>) = items.into_iter().partition(is_v6);
+    if preference == IpPreference::PreferIpv4 {
+        return v4.into_iter().chain(v6).collect();
+    }
+    let (preferred, other) = if start_v6 { (v6, v4) } else { (v4, v6) };
     let mut interleaved = Vec::with_capacity(preferred.len() + other.len());
-    let (mut preferred, mut other) = (preferred.drain(..), other.drain(..));
+    let (mut preferred, mut other) = (preferred.into_iter(), other.into_iter());
     loop {
         match (preferred.next(), other.next()) {
             (None, None) => break,
@@ -1180,48 +1302,48 @@ fn interleave_families(addrs: Vec<IpAddr>, prefer_ipv6: bool) -> Vec<IpAddr> {
     interleaved
 }
 
-/// 建连竞速的结果流：按连上的先后交付，调用方只取到够用为止。
-enum ConnectRace {
-    Single {
-        host: String,
-        port: u16,
-        timeout: Duration,
-        target: Option<EgressTarget>,
-    },
-    Racing {
-        rx: mpsc::Receiver<(EgressTarget, Result<BoxStream>)>,
-        tasks: Option<Vec<tokio::task::JoinHandle<()>>>,
-    },
+fn has_route_alternative(targets: &[EgressTarget]) -> bool {
+    targets
+        .iter()
+        .filter_map(EgressTarget::direct_ip)
+        .any(|ip| !requires_ipv6_route(ip))
+}
+
+/// 每次成功交付时只保留待选地址，TLS 重试再启动下一轮。
+struct ConnectRace {
+    host: String,
+    port: u16,
+    has_alternative: bool,
+    pending: VecDeque<EgressTarget>,
 }
 
 impl ConnectRace {
-    async fn next(&mut self) -> Option<(EgressTarget, Result<BoxStream>)> {
-        match self {
-            Self::Single {
-                host,
-                port,
-                timeout,
-                target,
-            } => {
-                let target = target.take()?;
-                let stream = open_target(&target, host, *port, *timeout).await;
-                Some((target, stream))
-            }
-            Self::Racing { rx, .. } => rx.recv().await,
-        }
-    }
-}
-
-impl Drop for ConnectRace {
-    fn drop(&mut self) {
-        // 已经拿到可用连接：剩下的竞速任务连同它们的半开连接一起取消
-        if let Self::Racing { tasks, .. } = self
-            && let Some(tasks) = tasks.take()
-        {
-            for task in tasks {
-                task.abort();
-            }
-        }
+    async fn next(
+        &mut self,
+        connector: &EgressConnector,
+        epoch: RouteEpoch,
+    ) -> Option<(EgressTarget, Result<BoxStream>)> {
+        let host = self.host.as_str();
+        let port = self.port;
+        let has_alternative = self.has_alternative;
+        crate::address_race::race(
+            &mut self.pending,
+            |t| {
+                t.direct_ip()
+                    .is_none_or(|ip| connector.permits_address(ip, has_alternative))
+            },
+            |target| async move {
+                let result = connector.open_target(&target, host, port, epoch).await;
+                if let Err(error) = &result {
+                    if target.should_warn_tcp_failure(error) {
+                        warn!("Egress TCP to {host}:{port} via {target} failed: {error}");
+                    }
+                    connector.record_failure(host, &target, epoch);
+                }
+                result
+            },
+        )
+        .await
     }
 }
 
@@ -1246,7 +1368,7 @@ mod tests {
         });
         let egress = connector();
         let result = egress
-            .prepare_egress_with_ech("127.0.0.1", port, async {
+            .prepare_egress_with_ech("127.0.0.1", port, egress.route_epoch(), async {
                 wait.await.unwrap();
                 Some(vec![1, 2, 3])
             })
@@ -1259,9 +1381,15 @@ mod tests {
 
     #[tokio::test]
     async fn sticky_addresses_must_still_be_in_dns_and_alternate_families() {
-        let resolver = DnsResolver::new("https://127.0.0.1/dns-query", None, false, None, None)
-            .await
-            .unwrap();
+        let resolver = DnsResolver::new(
+            "https://127.0.0.1/dns-query",
+            None,
+            IpPreference::PreferIpv6,
+            None,
+            None,
+        )
+        .await
+        .unwrap();
         let v4a: IpAddr = "192.0.2.1".parse().unwrap();
         let v4b: IpAddr = "192.0.2.2".parse().unwrap();
         let v6: IpAddr = "2001:db8::1".parse().unwrap();
@@ -1286,7 +1414,7 @@ mod tests {
         );
         assert_eq!(
             addresses(dns_targets(&resolver, "example.com", 443, vec![v4b, v6])),
-            vec![v4b, v6]
+            vec![v6, v4b]
         );
         assert!(resolver.preferred_host_ip("example.com").is_none());
     }
@@ -1463,7 +1591,12 @@ mod tests {
             .with_budget(
                 "127.0.0.1",
                 port,
-                connector.prepare_egress_with_ech("127.0.0.1", port, std::future::pending()),
+                connector.prepare_egress_with_ech(
+                    "127.0.0.1",
+                    port,
+                    connector.route_epoch(),
+                    std::future::pending(),
+                ),
             )
             .await;
         assert!(matches!(result, Err(NetError::Timeout)));
@@ -1713,12 +1846,13 @@ mod tests {
             let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
             let proxy = UpstreamProxyConfig {
                 protocol: "http".into(),
-                host: "127.0.0.1".into(),
+                host: "localhost".into(),
                 port: listener.local_addr().unwrap().port(),
                 username: None,
                 password: None,
                 cipher: None,
             };
+            let listener_port = proxy.port;
             let server = tokio::spawn(async move {
                 let (mut stream, _) = listener.accept().await.unwrap();
                 let mut header = Vec::new();
@@ -1746,9 +1880,16 @@ mod tests {
                 .unwrap();
             assert_eq!(targets.len(), 1);
             assert!(matches!(targets[0], EgressTarget::Proxy(_)));
-            open_target(&targets[0], "service.example", 443, TCP_TIMEOUT)
+            connector
+                .open_target(&targets[0], "service.example", 443, connector.route_epoch())
                 .await
                 .unwrap();
+            assert_eq!(
+                connector
+                    .route_history
+                    .preferred_ip(&format!("localhost:{}", listener_port)),
+                Some("127.0.0.1".parse().unwrap()),
+            );
             server.await.unwrap();
         }
     }
@@ -1813,6 +1954,216 @@ mod tests {
         assert_eq!(ordered, vec![v6[0], v4[0], v4[1]]);
     }
 
+    fn target_ips(targets: &[EgressTarget]) -> Vec<IpAddr> {
+        targets.iter().map(|t| t.direct_ip().unwrap()).collect()
+    }
+
+    #[tokio::test]
+    async fn unavailable_public_route_allows_ipv6_only_listener_on_loopback() {
+        let listener = TcpListener::bind("[::1]:0").await.unwrap();
+        let port = listener.local_addr().unwrap().port();
+        let [v4, local, global] = ["127.0.0.1", "::1", "2001:db8::1"].map(|s| s.parse().unwrap());
+        let egress = connector();
+        egress.ipv6_route().set_test_result(false);
+        let targets =
+            egress
+                .route_history
+                .order_system_targets("localhost", port, vec![v4, global, local]);
+        assert_eq!(target_ips(&targets), [local, v4]);
+        let backups = egress.backup_targets(targets.clone(), Some(v4));
+        assert_eq!(target_ips(&backups), [local]);
+
+        let mut race = egress.race_connect("localhost", port, targets);
+        let (winner, result) = race.next(&egress, egress.route_epoch()).await.unwrap();
+        result.unwrap();
+        assert_eq!(winner.direct_ip(), Some(local));
+    }
+
+    #[test]
+    fn only_direct_non_loopback_ipv6_route_errors_skip_tcp_warning() {
+        let proxy = Arc::new(UpstreamProxyConfig {
+            protocol: "http".into(),
+            host: "127.0.0.1".into(),
+            port: 7890,
+            username: None,
+            password: None,
+            cipher: None,
+        });
+        let unreachable = NetError::Io(std::io::ErrorKind::NetworkUnreachable.into());
+        let refused = NetError::Io(std::io::ErrorKind::ConnectionRefused.into());
+        for (target, should_warn) in [
+            (EgressTarget::Proxy(proxy.clone()), true),
+            (
+                EgressTarget::PinnedProxy(proxy, "::1".parse().unwrap()),
+                true,
+            ),
+            (direct("127.0.0.1:443"), true),
+            (direct("[::1]:443"), true),
+            (direct("[2001:db8::1]:443"), false),
+        ] {
+            assert_eq!(target.should_warn_tcp_failure(&unreachable), should_warn);
+            assert!(target.should_warn_tcp_failure(&refused));
+        }
+    }
+
+    fn direct(address: &str) -> EgressTarget {
+        EgressTarget::Addr {
+            addr: address.parse().unwrap(),
+            sticky: false,
+        }
+    }
+
+    #[test]
+    fn backup_tries_other_family_unless_ipv4_explicitly_preferred() {
+        let [a, b, x, y] =
+            ["192.0.2.1", "192.0.2.2", "2001:db8::1", "2001:db8::2"].map(|s| s.parse().unwrap());
+        for preference in [
+            IpPreference::Auto,
+            IpPreference::PreferIpv6,
+            IpPreference::PreferIpv4,
+        ] {
+            let egress = connector().with_ip_policy(preference, Arc::default());
+            let targets = egress
+                .route_history
+                .order_system_targets("host", 443, vec![a, b, x, y]);
+            let backup =
+                |primary| target_ips(&egress.backup_targets(targets.clone(), Some(primary)));
+            if preference == IpPreference::PreferIpv4 {
+                assert_eq!(backup(a), [b, x, y]);
+                assert_eq!(backup(x), [a, b, y]);
+            } else {
+                assert_eq!(backup(a), [x, b, y]);
+                assert_eq!(backup(x), [a, y, b]);
+            }
+        }
+    }
+
+    #[tokio::test]
+    async fn healthy_routes_precede_failed_routes_in_system_and_doh_order() {
+        let [failed, healthy, v6] =
+            ["192.0.2.1", "192.0.2.2", "2001:db8::1"].map(|s| s.parse().unwrap());
+        let resolver = DnsResolver::new(
+            "https://127.0.0.1/query",
+            None,
+            IpPreference::PreferIpv4,
+            None,
+            None,
+        )
+        .await
+        .unwrap();
+        let history = &connector()
+            .with_ip_policy(IpPreference::PreferIpv4, Arc::default())
+            .route_history;
+        history.record_failure("host", failed);
+        history.record_success("host", v6, Duration::from_millis(1));
+        resolver.record_host_success("host", v6);
+        let ips = vec![failed, v6, healthy];
+        for targets in [
+            history.order_system_targets("host", 443, ips.clone()),
+            history.demote_failed("host", dns_targets(&resolver, "host", 443, ips)),
+        ] {
+            assert_eq!(target_ips(&targets), [healthy, v6, failed]);
+        }
+    }
+
+    #[tokio::test]
+    async fn proxy_tcp_remembers_listener_and_ignores_old_network_generation() {
+        let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let proxy = UpstreamProxyConfig {
+            protocol: "http".into(),
+            host: "localhost".into(),
+            port: listener.local_addr().unwrap().port(),
+            username: None,
+            password: None,
+            cipher: None,
+        };
+        let ips = ["::1", "127.0.0.1"].map(|s| s.parse().unwrap());
+        let egress = connector();
+        let epoch = egress.route_epoch();
+        let key = format!("localhost:{}", proxy.port);
+        egress
+            .open_proxy_tcp(&proxy, ips.to_vec(), epoch)
+            .await
+            .unwrap();
+        let (ordered, sticky) = egress.route_history.order_system_ips(&key, ips.to_vec());
+        assert_eq!(ordered, [ips[1], ips[0]]);
+        assert_eq!(sticky, Some(ips[1]));
+        // 慢拒绝可能被胜出的 IPv4 取消，单独等待一次完整的失败。
+        assert!(
+            egress
+                .open_proxy_tcp(&proxy, vec![ips[0]], epoch)
+                .await
+                .is_err()
+        );
+        assert!(
+            egress
+                .route_history
+                .state
+                .read()
+                .failed
+                .contains_key(&(key.clone(), ips[0]))
+        );
+        assert_eq!(egress.route_history.preferred_ip("localhost"), None);
+
+        egress.clear_route_history();
+        egress
+            .open_proxy_tcp(&proxy, ips.to_vec(), epoch)
+            .await
+            .unwrap();
+        assert_eq!(egress.route_history.preferred_ip(&key), None);
+        assert!(egress.route_history.state.read().failed.is_empty());
+    }
+
+    #[test]
+    fn policies_share_ipv6_cooldown_across_hosts_and_backup_selection() {
+        let ips: Vec<IpAddr> = ["192.0.2.1", "192.0.2.2", "2001:db8::1", "2001:db8::2"]
+            .map(|ip| ip.parse().unwrap())
+            .into();
+        let [a, b, x, y] = ips[..] else {
+            unreachable!()
+        };
+        for (policy, healthy, cooled) in [
+            (IpPreference::Auto, vec![x, a, y, b], vec![a, b]),
+            (IpPreference::PreferIpv4, vec![a, b, x, y], vec![a, b]),
+            (IpPreference::PreferIpv6, vec![x, a, y, b], vec![x, a, y, b]),
+        ] {
+            let connector = connector().with_ip_policy(policy, Arc::default());
+            let order = |host: &str, ips: Vec<IpAddr>| {
+                connector.route_history.order_system_targets(host, 443, ips)
+            };
+            let addresses = |targets: Vec<EgressTarget>| {
+                targets
+                    .into_iter()
+                    .map(|t| match t {
+                        EgressTarget::Addr { addr, .. } => addr.ip(),
+                        _ => unreachable!(),
+                    })
+                    .collect::<Vec<_>>()
+            };
+            let before = order("one.test", ips.clone());
+            assert_eq!(addresses(before.clone()), healthy);
+            let epoch = connector.route_epoch().ipv6;
+            connector.ipv6_route().record_error(
+                x,
+                &std::io::Error::from_raw_os_error(10051),
+                epoch,
+            );
+            assert_eq!(addresses(order("two.test", ips.clone())), cooled);
+            assert_eq!(addresses(order("v6.test", vec![x])), [x]);
+            let backup = addresses(connector.backup_targets(before, Some(a)));
+            assert_eq!(
+                backup,
+                if policy == IpPreference::PreferIpv6 {
+                    vec![x, b, y]
+                } else {
+                    vec![b]
+                }
+            );
+            connector.clear_route_history();
+            assert_eq!(addresses(order("two.test", ips.clone())), healthy);
+        }
+    }
+
     #[test]
     fn system_dns_route_history_remembers_winner_and_demotes_failures() {
         let history = RouteHistory::default();
@@ -1828,10 +2179,10 @@ mod tests {
                 .collect::<Vec<_>>()
         };
 
-        // 尚无记录时遵循系统 DNS 返回的首地址族并交错
+        // 双栈健康且尚无记录时先试 IPv6
         assert_eq!(
             ips(history.order_system_targets("linux.do", 443, vec![v4, v6])),
-            vec![v4, v6]
+            vec![v6, v4]
         );
 
         // IPv4 失败、IPv6 成功后，后续选址直接优先 IPv6 并将 IPv4 降权
@@ -1967,7 +2318,7 @@ mod tests {
         if unique.len() < 2 || !unique.contains(&v4) || !unique.contains(&v6) {
             return;
         }
-        let initial_ip = unique[0];
+        let initial_ip = v6;
         let alternate_ip = if initial_ip == v6 { v4 } else { v6 };
 
         // 在 IPv4 与 IPv6 回环地址上绑定同一端口

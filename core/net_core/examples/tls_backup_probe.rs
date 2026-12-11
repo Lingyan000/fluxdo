@@ -106,7 +106,9 @@ async fn main() -> Result<(), rama::error::BoxError> {
         };
         let started = Instant::now();
         let result = if backup {
-            connector.connect_client("127.0.0.1", port, handshake).await
+            connector
+                .connect_client("127.0.0.1", port, |socket, ech, _| handshake(socket, ech))
+                .await
         } else {
             connector
                 .connect_with_handshake("127.0.0.1", port, handshake)

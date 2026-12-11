@@ -3303,9 +3303,10 @@ mod tests {
 
         // 4. 仅请求头变化时连接身份不变，持续复用同一连接。
         client.reset_connections().await;
-        let accepted_before = accepted.load(Ordering::Relaxed);
         let first = get_ok(&client, port).await;
         assert!(!first.reused);
+        // 首个响应已返回，监听任务已接收此前排队的全部连接。
+        let accepted_after_first = accepted.load(Ordering::Relaxed);
         let header_only_req = Request::builder()
             .uri("https://linux.do/latest.json")
             .header("accept-language", "ja-JP,ja;q=0.9")
@@ -3321,7 +3322,7 @@ mod tests {
         let second = get_ok(&client, port).await;
         assert!(second.reused, "仅请求头变化应继续复用已有连接");
         assert_eq!(second.connection_id, first.connection_id);
-        assert_eq!(accepted.load(Ordering::Relaxed), accepted_before + 1);
+        assert_eq!(accepted.load(Ordering::Relaxed), accepted_after_first);
         client.reset_connections().await;
     }
 

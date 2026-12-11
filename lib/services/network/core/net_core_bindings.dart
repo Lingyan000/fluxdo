@@ -73,6 +73,15 @@ class NetCoreBindings {
   late final Pointer<Utf8> Function() _statusJson;
   late final void Function() _resetConnections;
   void Function()? _resetNetworkState;
+  int Function()? _ipv6Available;
+
+  bool? get ipv6Available =>
+      switch (isAvailable ? _ipv6Available?.call() : null) {
+        0 => false,
+        1 => true,
+        _ => null,
+      };
+
   void Function(Pointer<Utf8>)? _resetHostConnections;
   late final Pointer<Utf8> Function() _generateCa;
   late final void Function(Pointer<Utf8>) _freeString;
@@ -170,6 +179,11 @@ class NetCoreBindings {
       _resetConnections = lib.lookupFunction<Void Function(), void Function()>(
         'fluxdo_net_reset_connections',
       );
+      if (lib.providesSymbol('fluxdo_net_ipv6_available')) {
+        _ipv6Available = lib.lookupFunction<Int32 Function(), int Function()>(
+          'fluxdo_net_ipv6_available',
+        );
+      }
       if (lib.providesSymbol('fluxdo_net_reset_network_state')) {
         _resetNetworkState = lib
             .lookupFunction<Void Function(), void Function()>(

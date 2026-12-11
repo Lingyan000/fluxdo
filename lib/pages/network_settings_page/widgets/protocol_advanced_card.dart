@@ -58,3 +58,54 @@ class ProtocolAdvancedCard extends StatelessWidget {
     );
   }
 }
+
+/// 全局 IP 协议偏好在系统 DNS 和 DoH 模式下均可调整。
+class IpPreferenceCard extends StatelessWidget {
+  const IpPreferenceCard({super.key});
+
+  @override
+  Widget build(BuildContext context) {
+    final service = NetworkSettingsService.instance;
+    final l10n = context.l10n;
+    return ValueListenableBuilder(
+      valueListenable: service.notifier,
+      builder: (context, settings, _) => SegmentedCardGroup(
+        children: [
+          Column(
+            crossAxisAlignment: CrossAxisAlignment.start,
+            children: [
+              ListTile(
+                leading: const Icon(Symbols.language_rounded),
+                title: Text(l10n.networkSettings_ipProtocol),
+                subtitle: Text(switch (settings.ipPreference) {
+                  IpPreference.auto => l10n.networkSettings_ipAutoDesc,
+                  IpPreference.preferIpv4 => l10n.networkSettings_ipV4Desc,
+                  IpPreference.preferIpv6 => l10n.networkSettings_ipV6Desc,
+                }),
+              ),
+              Padding(
+                padding: const EdgeInsets.fromLTRB(16, 0, 16, 12),
+                child: M3eButtonGroup<IpPreference>(
+                  scrollable: true,
+                  selected: settings.ipPreference,
+                  onSelected: service.setIpPreference,
+                  items: [
+                    for (final value in IpPreference.values)
+                      M3eButtonGroupItem(
+                        value: value,
+                        label: Text(switch (value) {
+                          IpPreference.auto => l10n.networkSettings_ipAuto,
+                          IpPreference.preferIpv4 => l10n.networkSettings_ipV4,
+                          IpPreference.preferIpv6 => l10n.networkSettings_ipV6,
+                        }),
+                      ),
+                  ],
+                ),
+              ),
+            ],
+          ),
+        ],
+      ),
+    );
+  }
+}

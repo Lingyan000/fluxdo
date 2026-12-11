@@ -762,11 +762,29 @@ pub extern "C" fn fluxdo_net_reset_connections() {
     }));
 }
 
+// 核心启动前的 Dart DoH 请求也共享两秒探测缓存。
+static BOOTSTRAP_IPV6_ROUTE: std::sync::LazyLock<crate::ipv6_probe::Ipv6Route> =
+    std::sync::LazyLock::new(Default::default);
+
+/// Dart 备用 DoH 客户端也按当前核心的路由状态选址。
+#[unsafe(no_mangle)]
+pub extern "C" fn fluxdo_net_ipv6_available() -> i32 {
+    catch_unwind(AssertUnwindSafe(|| {
+        let core = CORE.lock().clone();
+        core.map_or_else(
+            || BOOTSTRAP_IPV6_ROUTE.available(),
+            |core| core.ipv6_available(),
+        ) as i32
+    }))
+    .unwrap_or(-1)
+}
+
 /// 网络切换、断网重连或手动重置时调用：丢弃池化连接与 TLS 票据的同时，
 /// 失效旧网络的系统 DNS 路由偏好与失败降权记录；返回前同步完成全部逻辑失效。
 #[unsafe(no_mangle)]
 pub extern "C" fn fluxdo_net_reset_network_state() {
     let _ = catch_unwind(AssertUnwindSafe(|| {
+        BOOTSTRAP_IPV6_ROUTE.reset();
         let core = CORE.lock().clone();
         if let Some(core) = core {
             core.reset_connections_sync(true);

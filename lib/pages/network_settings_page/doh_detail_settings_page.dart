@@ -19,7 +19,7 @@ import 'package:m3e_ui/m3e_ui.dart';
 import 'widgets/ech_settings_card.dart';
 import '../../theme/app_colors.dart';
 
-/// DOH 详细设置页面（服务器列表、IPv6、服务端 IP、ECH）
+/// DOH 详细设置页面（服务器列表、服务端 IP、ECH）
 class DohDetailSettingsPage extends StatefulWidget {
   const DohDetailSettingsPage({super.key});
 
@@ -57,22 +57,8 @@ class _DohDetailSettingsPageState extends State<DohDetailSettingsPage> {
           body: ListView(
             padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 12),
             children: [
-              // IPv6 开关
               SegmentedCardGroup(
                 children: [
-                  M3eSwitchListTile(
-                    title: Text(context.l10n.dohDetail_ipv6Prefer),
-                    subtitle: Text(context.l10n.dohDetail_ipv6PreferDesc),
-                    secondary: Icon(
-                      Symbols.language_rounded,
-                      color: settings.preferIPv6
-                          ? context.emphasis.selected
-                          : theme.colorScheme.onSurfaceVariant,
-                    ),
-                    value: settings.preferIPv6,
-                    onChanged: (value) => _service.setPreferIPv6(value),
-                  ),
-                  // Server IP
                   ListTile(
                     leading: const Icon(Symbols.dns_rounded),
                     title: Text(context.l10n.dohDetail_serverIp),
@@ -354,6 +340,7 @@ class _DohDetailSettingsPageState extends State<DohDetailSettingsPage> {
       serverUrl: server.url,
       bootstrapIps: server.bootstrapIps,
       enableFallback: false,
+      ipPreference: _service.current.ipPreference,
     );
     try {
       final ms = await resolver.testLatency(_service.testHost);

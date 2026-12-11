@@ -24,6 +24,18 @@ fn causes<'a>(
     })
 }
 
+pub(crate) fn is_route_unreachable(error: &(dyn StdError + 'static)) -> bool {
+    use std::io::ErrorKind::{AddrNotAvailable, HostUnreachable, NetworkUnreachable};
+    causes(error).any(|cause| {
+        cause.downcast_ref::<std::io::Error>().is_some_and(|error| {
+            matches!(
+                error.kind(),
+                NetworkUnreachable | HostUnreachable | AddrNotAvailable
+            ) || matches!(error.raw_os_error(), Some(10049 | 10051 | 10065))
+        })
+    })
+}
+
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
 #[serde(rename_all = "snake_case")]
 pub enum Http2FailureKind {

@@ -65,12 +65,22 @@ pub async fn connect_tunnel(
     target_host: &str,
     target_port: u16,
 ) -> Result<BoxStream> {
+    establish_tunnel(proxy, target_host, target_port, None).await
+}
+
+/// 核心已按 IP 策略建好到代理的 TCP，隧道握手只发起一次。
+pub(crate) async fn establish_tunnel(
+    proxy: &UpstreamProxyConfig,
+    host: &str,
+    port: u16,
+    stream: Option<TcpStream>,
+) -> Result<BoxStream> {
     if proxy.is_http() {
-        connect_http_tunnel(proxy, target_host, target_port).await
+        http_tunnel(proxy, host, port, stream).await
     } else if proxy.is_socks5() {
-        connect_socks5_tunnel(proxy, target_host, target_port).await
+        socks5_tunnel(proxy, host, port, stream).await
     } else if proxy.is_shadowsocks() {
-        connect_shadowsocks_tunnel(proxy, target_host, target_port).await
+        shadowsocks_tunnel(proxy, host, port, stream).await
     } else {
         Err(NetError::Proxy(format!(
             "Unsupported upstream proxy protocol: {}",
@@ -79,10 +89,28 @@ pub async fn connect_tunnel(
     }
 }
 
+async fn proxy_stream(proxy: &UpstreamProxyConfig, stream: Option<TcpStream>) -> Result<TcpStream> {
+    if let Some(stream) = stream {
+        return Ok(stream);
+    }
+    let stream = TcpStream::connect((proxy.host.as_str(), proxy.port)).await?;
+    configure_client_socket(&stream);
+    Ok(stream)
+}
+
 pub async fn connect_http_tunnel(
     proxy: &UpstreamProxyConfig,
     target_host: &str,
     target_port: u16,
+) -> Result<BoxStream> {
+    http_tunnel(proxy, target_host, target_port, None).await
+}
+
+async fn http_tunnel(
+    proxy: &UpstreamProxyConfig,
+    target_host: &str,
+    target_port: u16,
+    stream: Option<TcpStream>,
 ) -> Result<BoxStream> {
     if !proxy.is_http() {
         return Err(NetError::Proxy(format!(
@@ -106,8 +134,7 @@ pub async fn connect_http_tunnel(
         authority
     );
 
-    let mut stream = TcpStream::connect((proxy.host.as_str(), proxy.port)).await?;
-    configure_client_socket(&stream);
+    let mut stream = proxy_stream(proxy, stream).await?;
     let mut request = format!(
         "CONNECT {} HTTP/1.1\r\nHost: {}\r\nProxy-Connection: Keep-Alive\r\n",
         authority, authority
@@ -184,6 +211,15 @@ pub async fn connect_socks5_tunnel(
     target_host: &str,
     target_port: u16,
 ) -> Result<BoxStream> {
+    socks5_tunnel(proxy, target_host, target_port, None).await
+}
+
+async fn socks5_tunnel(
+    proxy: &UpstreamProxyConfig,
+    target_host: &str,
+    target_port: u16,
+    stream: Option<TcpStream>,
+) -> Result<BoxStream> {
     if !proxy.is_socks5() {
         return Err(NetError::Proxy(format!(
             "Unsupported upstream SOCKS5 proxy protocol: {}",
@@ -203,8 +239,7 @@ pub async fn connect_socks5_tunnel(
         target_port
     );
 
-    let mut stream = TcpStream::connect((proxy.host.as_str(), proxy.port)).await?;
-    configure_client_socket(&stream);
+    let mut stream = proxy_stream(proxy, stream).await?;
     let has_auth = proxy.auth_pair().is_some();
     let methods = if has_auth {
         vec![0x00, 0x02]
@@ -350,6 +385,15 @@ pub async fn connect_shadowsocks_tunnel(
     target_host: &str,
     target_port: u16,
 ) -> Result<BoxStream> {
+    shadowsocks_tunnel(proxy, target_host, target_port, None).await
+}
+
+async fn shadowsocks_tunnel(
+    proxy: &UpstreamProxyConfig,
+    target_host: &str,
+    target_port: u16,
+    stream: Option<TcpStream>,
+) -> Result<BoxStream> {
     if !proxy.is_shadowsocks() {
         return Err(NetError::Proxy(format!(
             "Unsupported upstream Shadowsocks protocol: {}",
@@ -386,6 +430,14 @@ pub async fn connect_shadowsocks_tunnel(
         cipher_name
     );
 
+    if let Some(stream) = stream {
+        return Ok(Box::new(ProxyClientStream::from_stream(
+            context,
+            stream,
+            &server_config,
+            target,
+        )));
+    }
     let opts = ConnectOpts {
         tcp: TcpSocketOpts {
             nodelay: true,

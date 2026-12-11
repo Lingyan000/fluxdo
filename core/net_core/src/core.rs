@@ -27,6 +27,7 @@ pub struct Core {
     serve_task: parking_lot::Mutex<Option<tokio::task::JoinHandle<()>>>,
     templates: Arc<FingerprintTemplates>,
     config: NetConfig,
+    ipv6_route: Arc<crate::ipv6_probe::Ipv6Route>,
 }
 
 impl Core {
@@ -63,7 +64,7 @@ impl Core {
                 DnsResolver::shared_with_policy(
                     server,
                     config.doh_server_ech.as_deref(),
-                    config.prefer_ipv6,
+                    config.effective_ip_preference(),
                     config.upstream_proxy.clone(),
                     config.system_proxy.clone(),
                     config.ech_dns_policy.clone(),
@@ -73,13 +74,17 @@ impl Core {
             _ => None,
         };
 
-        let connector = Arc::new(EgressConnector::new(
-            dns,
-            config.upstream_proxy.clone(),
-            config.system_proxy.clone(),
-            config.server_ip.as_deref(),
-            Duration::from_secs(config.timeout_secs),
-        ));
+        let ipv6_route = dns.as_ref().map(|r| r.ipv6.clone()).unwrap_or_default();
+        let connector = Arc::new(
+            EgressConnector::new(
+                dns,
+                config.upstream_proxy.clone(),
+                config.system_proxy.clone(),
+                config.server_ip.as_deref(),
+                Duration::from_secs(config.timeout_secs),
+            )
+            .with_ip_policy(config.effective_ip_preference(), ipv6_route.clone()),
+        );
         let namespace = serde_json::to_string(&(
             config.enable_doh,
             &config.doh_server,
@@ -142,7 +147,12 @@ impl Core {
             serve_task: parking_lot::Mutex::new(Some(serve_task)),
             templates,
             config,
+            ipv6_route,
         }))
+    }
+
+    pub(crate) fn ipv6_available(&self) -> bool {
+        self.ipv6_route.available()
     }
 
     pub fn client(&self) -> Arc<HttpEgressClient> {
@@ -161,6 +171,10 @@ impl Core {
             self.config.system_proxy.clone(),
             None,
             Duration::from_secs(self.config.timeout_secs),
+        )
+        .with_ip_policy(
+            self.config.effective_ip_preference(),
+            self.ipv6_route.clone(),
         )
         .with_pins(ips)
         .with_proxy_resolution(proxy_resolves_host);

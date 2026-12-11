@@ -27,6 +27,8 @@ pub mod egress;
 pub mod error;
 pub mod ffi;
 mod host_callback;
+mod ipv6_probe;
+mod address_race;
 pub mod listener;
 pub mod log;
 pub mod mirror;
@@ -142,6 +144,25 @@ impl UpstreamProxyConfig {
     }
 }
 
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum IpPreference {
+    #[default]
+    Auto,
+    PreferIpv4,
+    PreferIpv6,
+}
+
+impl From<bool> for IpPreference {
+    fn from(prefer_ipv6: bool) -> Self {
+        if prefer_ipv6 {
+            Self::PreferIpv6
+        } else {
+            Self::Auto
+        }
+    }
+}
+
 /// 核心配置。宿主每次配置变化都下发完整一份。
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct NetConfig {
@@ -166,6 +187,8 @@ pub struct NetConfig {
     /// 是否优先 IPv6
     #[serde(default)]
     pub prefer_ipv6: bool,
+    #[serde(default)]
+    pub ip_preference: Option<IpPreference>,
     /// 连接与解析超时（秒）
     #[serde(default = "default_timeout_secs")]
     pub timeout_secs: u64,
@@ -214,6 +237,13 @@ pub struct NetConfig {
     pub ca_key_pem: Option<String>,
 }
 
+impl NetConfig {
+    pub fn effective_ip_preference(&self) -> IpPreference {
+        self.ip_preference
+            .unwrap_or_else(|| self.prefer_ipv6.into())
+    }
+}
+
 impl Default for NetConfig {
     fn default() -> Self {
         Self {
@@ -224,6 +254,7 @@ impl Default for NetConfig {
             doh_server_ech: None,
             ech_dns_policy: Default::default(),
             prefer_ipv6: false,
+            ip_preference: None,
             timeout_secs: default_timeout_secs(),
             upstream_proxy: None,
             system_proxy: None,
@@ -275,3 +306,36 @@ pub trait AsyncReadWrite: AsyncRead + AsyncWrite + Unpin + Send {}
 impl<T: AsyncRead + AsyncWrite + Unpin + Send> AsyncReadWrite for T {}
 
 pub type BoxStream = Box<dyn AsyncReadWrite>;
+
+#[cfg(test)]
+mod ip_config_tests {
+    use super::*;
+
+    #[test]
+    fn explicit_policy_overrides_legacy_flag() {
+        for (json, expected) in [
+            ("{}", IpPreference::Auto),
+            (r#"{"prefer_ipv6":false}"#, IpPreference::Auto),
+            (r#"{"prefer_ipv6":true}"#, IpPreference::PreferIpv6),
+            (
+                r#"{"prefer_ipv6":true,"ip_preference":"auto"}"#,
+                IpPreference::Auto,
+            ),
+            (
+                r#"{"prefer_ipv6":true,"ip_preference":"prefer_ipv4"}"#,
+                IpPreference::PreferIpv4,
+            ),
+            (
+                r#"{"ip_preference":"prefer_ipv6"}"#,
+                IpPreference::PreferIpv6,
+            ),
+        ] {
+            assert_eq!(
+                serde_json::from_str::<NetConfig>(json)
+                    .unwrap()
+                    .effective_ip_preference(),
+                expected
+            );
+        }
+    }
+}

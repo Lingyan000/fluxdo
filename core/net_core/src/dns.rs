@@ -1,10 +1,10 @@
 //! DNS resolver with DOH and HTTPS record support for ECH config retrieval
 
-use crate::UpstreamProxyConfig;
 use crate::client::HttpEgressClient;
 use crate::ech_dns_policy::EchDnsPolicy;
 use crate::egress::EgressConnector;
 use crate::error::{NetError, Result};
+use crate::{IpPreference, UpstreamProxyConfig, ipv6_probe::Ipv6Route};
 use base64::Engine;
 use base64::engine::general_purpose::{STANDARD, URL_SAFE_NO_PAD};
 use bytes::Bytes;
@@ -49,20 +49,16 @@ impl Drop for FlightGuard {
     }
 }
 
-const FAMILY_GRACE: Duration = Duration::from_millis(100);
-
-fn has_address(result: &Result<Option<hickory_proto::op::Message>>) -> bool {
+fn has_ipv4_answer(result: &Result<Option<hickory_proto::op::Message>>) -> bool {
     result
         .as_ref()
         .ok()
         .and_then(Option::as_ref)
         .is_some_and(|message| {
-            message.answers().iter().any(|record| {
-                matches!(
-                    record.data(),
-                    Some(hickory_proto::rr::RData::A(_) | hickory_proto::rr::RData::AAAA(_))
-                )
-            })
+            message
+                .answers()
+                .iter()
+                .any(|record| matches!(record.data(), Some(hickory_proto::rr::RData::A(_))))
         })
 }
 
@@ -241,6 +237,7 @@ mod ech_query_tests {
     struct FakeDoh {
         queries: Arc<Mutex<Vec<(String, RecordType)>>>,
         delay: Duration,
+        empty_a: bool,
     }
 
     impl DohTransport for FakeDoh {
@@ -282,8 +279,10 @@ mod ech_query_tests {
                 response
                     .set_id(query.id())
                     .set_message_type(MessageType::Response)
-                    .add_query(question.clone())
-                    .add_answer(Record::from_rdata(question.name().clone(), 120, data));
+                    .add_query(question.clone());
+                if record_type != RecordType::A || !self.empty_a {
+                    response.add_answer(Record::from_rdata(question.name().clone(), 120, data));
+                }
                 Ok(DohResponse {
                     status: 200,
                     content_type: Some("application/dns-message".to_owned()),
@@ -382,7 +381,7 @@ mod ech_query_tests {
                 let encoded = url.split("?dns=").nth(1).unwrap();
                 let query = Message::from_vec(&URL_SAFE_NO_PAD.decode(encoded).unwrap()).unwrap();
                 if query.queries()[0].query_type() == self.slow {
-                    tokio::time::sleep(Duration::from_secs(30)).await;
+                    tokio::time::sleep(Duration::from_millis(180)).await;
                 }
                 self.inner.get(url).await
             })
@@ -398,18 +397,142 @@ mod ech_query_tests {
         Arc::new(r)
     }
     #[tokio::test]
-    async fn usable_family_does_not_wait_for_stalled_other_family() {
+    async fn late_family_is_included_in_cached_answer() {
         for slow in [RecordType::A, RecordType::AAAA] {
             let r = delayed_resolver(slow);
             let addresses =
                 tokio::time::timeout(Duration::from_secs(1), r.lookup_ip("example.com"))
                     .await
-                    .expect("不应等待慢族 30 秒")
+                    .expect("两族应在单次查询期限内完成")
                     .unwrap();
-            assert!(!addresses.is_empty());
+            assert!(addresses.iter().any(IpAddr::is_ipv4));
+            assert!(addresses.iter().any(IpAddr::is_ipv6));
+            assert_eq!(addresses, r.lookup_ip("example.com").await.unwrap());
             assert!(r.ip_inflight.lock().is_empty());
         }
     }
+    #[tokio::test]
+    async fn unavailable_ipv6_queries_a_first_and_recovers_after_reset() {
+        for (preference, proxied, empty_a, expect_aaaa) in [
+            (IpPreference::Auto, false, false, false),
+            (IpPreference::PreferIpv4, false, false, false),
+            (IpPreference::Auto, false, true, true),
+            (IpPreference::PreferIpv6, false, false, true),
+            (IpPreference::Auto, true, false, true),
+        ] {
+            let mut resolver = DnsResolver::empty(preference);
+            resolver.proxied = proxied;
+            resolver.ipv6.set_test_result(false);
+            let upstream = Arc::new(FakeDoh {
+                empty_a,
+                ..Default::default()
+            });
+            resolver.doh_uri_ip = Some("https://doh.test/query".parse().unwrap());
+            resolver.transport = Some(upstream.clone());
+            let ips = resolver.lookup_ip("example.com").await.unwrap();
+            assert_eq!(ips.iter().any(IpAddr::is_ipv4), !empty_a);
+            assert_eq!(ips.iter().any(IpAddr::is_ipv6), expect_aaaa);
+            assert_eq!(
+                upstream.queries.lock().await.len(),
+                if expect_aaaa { 2 } else { 1 }
+            );
+            resolver.ipv6.set_test_result(true);
+            resolver.clear_route_state();
+            let ips = resolver.lookup_ip("example.com").await.unwrap();
+            assert!(ips.iter().any(IpAddr::is_ipv6));
+        }
+    }
+
+    #[tokio::test]
+    async fn prefer_ipv6_returns_verified_ipv4_from_lookup_host() {
+        let mut resolver = DnsResolver::empty(IpPreference::PreferIpv6);
+        resolver.doh_uri_ip = Some("https://doh.test/query".parse().unwrap());
+        resolver.transport = Some(Arc::new(FakeDoh::default()));
+        let cold = resolver.lookup_host("linux.do", false).await.unwrap();
+        assert!(cold.addrs[0].is_ipv6());
+        let v4 = cold.addrs[1];
+        assert!(v4.is_ipv4());
+        resolver.record_host_success("linux.do", v4);
+        let warm = resolver.lookup_host("linux.do", false).await.unwrap();
+        assert_eq!(warm.preferred_ip, Some(v4));
+        assert_eq!(warm.addrs[0], v4);
+        assert!(warm.addrs[1].is_ipv6());
+    }
+
+    #[test]
+    fn cached_loopback_survives_unavailable_ipv6_route() {
+        let resolver = DnsResolver::empty(IpPreference::Auto);
+        resolver.ipv6.set_test_result(false);
+        let [v4, local, global] = ["127.0.0.1", "::1", "2001:db8::1"].map(|s| s.parse().unwrap());
+        let generation = resolver.queries.lock().generation;
+        for (answer, expected) in [
+            (vec![v4, global, local], vec![v4, local]),
+            (vec![global, local], vec![local]),
+            (vec![global], vec![global]),
+        ] {
+            resolver.put_ip_cache("host", answer, Duration::from_secs(60), generation, false);
+            assert_eq!(resolver.cached_ips("host"), Some(expected));
+        }
+    }
+
+    #[tokio::test]
+    async fn waiter_refreshes_a_only_answer_when_route_recovers_during_query() {
+        let resolver = delayed_resolver(RecordType::AAAA);
+        let host = "example.com";
+        let signal = Arc::new(tokio::sync::watch::channel(false).0);
+        resolver
+            .ip_inflight
+            .lock()
+            .insert(host.to_owned(), signal.clone());
+        let leader = FlightGuard {
+            table: resolver.ip_inflight.clone(),
+            key: host.to_owned(),
+            signal,
+        };
+        let mut waiter = Box::pin(resolver.lookup_ip(host));
+        assert!(matches!(
+            rama::futures::poll!(&mut waiter),
+            std::task::Poll::Pending
+        ));
+        let generation = resolver.queries.lock().generation;
+        resolver.put_ip_cache(
+            host,
+            vec!["192.0.2.10".parse().unwrap()],
+            Duration::from_secs(60),
+            generation,
+            true,
+        );
+        drop(leader);
+        let ips = waiter.await.unwrap();
+        assert!(ips.iter().any(IpAddr::is_ipv6));
+        assert!(ips.iter().any(IpAddr::is_ipv4));
+    }
+
+    #[test]
+    fn resolver_cache_separates_all_ip_preferences() {
+        let keys = [
+            IpPreference::Auto,
+            IpPreference::PreferIpv4,
+            IpPreference::PreferIpv6,
+        ]
+        .map(|p| {
+            DnsResolver::shared_cache_key(
+                "https://doh.test/query",
+                None,
+                p,
+                None,
+                None,
+                &Default::default(),
+            )
+        });
+        assert_eq!(
+            keys.into_iter()
+                .collect::<std::collections::HashSet<_>>()
+                .len(),
+            3
+        );
+    }
+
     #[tokio::test]
     async fn cancelling_leader_releases_waiters_and_flight_slot() {
         let r = delayed_resolver(RecordType::AAAA);
@@ -1356,7 +1479,13 @@ mod ech_query_tests {
         );
         let r_a = Arc::new(r_a);
         let query_gen_a = r_a.queries.lock().generation;
-        r_a.put_ip_cache("cached-a.test", vec![old_ip], Duration::from_secs(300), query_gen_a);
+        r_a.put_ip_cache(
+            "cached-a.test",
+            vec![old_ip],
+            Duration::from_secs(300),
+            query_gen_a,
+            false,
+        );
         r_a.record_host_success("cached-a.test", old_ip);
         let route_gen_a_before = r_a.route_generation();
         let policy_gen = switch_registry.lock().policy_generation;
@@ -1569,7 +1698,9 @@ pub struct DnsResolver {
     ech_inflight: Flights,
     ip_inflight: Flights,
     route_state: Arc<RwLock<DnsRouteState>>,
-    prefer_ipv6: bool,
+    pub(crate) ip_preference: IpPreference,
+    pub(crate) ipv6: Arc<Ipv6Route>,
+    proxied: bool,
     resolve_timeout: Duration,
     /// 查询计数器，用于定期清理缓存
     query_count: AtomicU64,
@@ -1616,6 +1747,7 @@ struct CachedEchConfig {
 }
 
 struct CachedIpAddrs {
+    skipped_aaaa: bool,
     addrs: Vec<IpAddr>,
     expires_at: std::time::Instant,
 }
@@ -1704,7 +1836,7 @@ impl DnsResolver {
     fn shared_cache_key(
         doh_url: &str,
         doh_url_ech: Option<&str>,
-        prefer_ipv6: bool,
+        ip_preference: impl Into<IpPreference>,
         upstream_proxy: Option<&UpstreamProxyConfig>,
         system_proxy: Option<&UpstreamProxyConfig>,
         ech_dns_policy: &EchDnsPolicy,
@@ -1719,7 +1851,7 @@ impl DnsResolver {
             "{}|{}|{}|{}|{}|{}",
             doh_url,
             doh_url_ech.unwrap_or(""),
-            if prefer_ipv6 { "v6" } else { "v4" },
+            serde_json::to_string(&ip_preference.into()).unwrap(),
             proxy_key(upstream_proxy),
             proxy_key(system_proxy),
             serde_json::to_string(ech_dns_policy).unwrap(),
@@ -1729,7 +1861,7 @@ impl DnsResolver {
     pub async fn shared(
         doh_url: &str,
         doh_url_ech: Option<&str>,
-        prefer_ipv6: bool,
+        ip_preference: impl Into<IpPreference>,
         upstream_proxy: Option<UpstreamProxyConfig>,
         system_proxy: Option<UpstreamProxyConfig>,
     ) -> Result<Arc<Self>> {
@@ -1737,7 +1869,7 @@ impl DnsResolver {
             Self::shared_registry(),
             doh_url,
             doh_url_ech,
-            prefer_ipv6,
+            ip_preference,
             upstream_proxy,
             system_proxy,
             None,
@@ -1748,7 +1880,7 @@ impl DnsResolver {
     pub async fn shared_with_policy(
         doh_url: &str,
         doh_url_ech: Option<&str>,
-        prefer_ipv6: bool,
+        ip_preference: impl Into<IpPreference>,
         upstream_proxy: Option<UpstreamProxyConfig>,
         system_proxy: Option<UpstreamProxyConfig>,
         ech_dns_policy: EchDnsPolicy,
@@ -1757,7 +1889,7 @@ impl DnsResolver {
             Self::shared_registry(),
             doh_url,
             doh_url_ech,
-            prefer_ipv6,
+            ip_preference,
             upstream_proxy,
             system_proxy,
             Some(ech_dns_policy),
@@ -1770,7 +1902,7 @@ impl DnsResolver {
         registry: &FlightMutex<SharedResolverRegistry>,
         doh_url: &str,
         doh_url_ech: Option<&str>,
-        prefer_ipv6: bool,
+        ip_preference: impl Into<IpPreference>,
         upstream_proxy: Option<UpstreamProxyConfig>,
         system_proxy: Option<UpstreamProxyConfig>,
         ech_dns_policy: EchDnsPolicy,
@@ -1779,7 +1911,7 @@ impl DnsResolver {
             registry,
             doh_url,
             doh_url_ech,
-            prefer_ipv6,
+            ip_preference,
             upstream_proxy,
             system_proxy,
             Some(ech_dns_policy),
@@ -1791,11 +1923,12 @@ impl DnsResolver {
         registry: &FlightMutex<SharedResolverRegistry>,
         doh_url: &str,
         doh_url_ech: Option<&str>,
-        prefer_ipv6: bool,
+        ip_preference: impl Into<IpPreference>,
         upstream_proxy: Option<UpstreamProxyConfig>,
         system_proxy: Option<UpstreamProxyConfig>,
         explicit_policy: Option<EchDnsPolicy>,
     ) -> Result<Arc<Self>> {
+        let ip_preference = ip_preference.into();
         let normalized_doh_url_ech = doh_url_ech.filter(|value| *value != doh_url);
 
         // 默认策略与 policy_generation 在同一把注册表短锁内原子取样，
@@ -1808,7 +1941,7 @@ impl DnsResolver {
             let cache_key = Self::shared_cache_key(
                 doh_url,
                 normalized_doh_url_ech,
-                prefer_ipv6,
+                ip_preference,
                 upstream_proxy.as_ref(),
                 system_proxy.as_ref(),
                 &ech_dns_policy,
@@ -1825,7 +1958,7 @@ impl DnsResolver {
         let mut resolver = Self::new(
             doh_url,
             normalized_doh_url_ech,
-            prefer_ipv6,
+            ip_preference,
             upstream_proxy.clone(),
             system_proxy.clone(),
         )
@@ -1963,6 +2096,7 @@ impl DnsResolver {
 
     /// 失效本解析器中与旧网络相关的首选 IP 和 RTT，并推进代次拦截在途握手回写。
     pub fn clear_route_state(&self) {
+        self.ipv6.reset();
         let mut state = self.route_state.write();
         state.generation = state.generation.wrapping_add(1);
         state.ip_rtt.clear();
@@ -1988,8 +2122,8 @@ impl DnsResolver {
     }
 
     /// Create a new DNS resolver using Cloudflare DOH
-    pub async fn new_cloudflare(prefer_ipv6: bool) -> Result<Self> {
-        Self::new("cloudflare", None, prefer_ipv6, None, None).await
+    pub async fn new_cloudflare(ip_preference: impl Into<IpPreference>) -> Result<Self> {
+        Self::new("cloudflare", None, ip_preference, None, None).await
     }
 
     /// Create a new DNS resolver with custom DOH server URL
@@ -2005,11 +2139,11 @@ impl DnsResolver {
     pub async fn new(
         doh_url: &str,
         doh_url_ech: Option<&str>,
-        prefer_ipv6: bool,
+        ip_preference: impl Into<IpPreference>,
         upstream_proxy: Option<UpstreamProxyConfig>,
         system_proxy: Option<UpstreamProxyConfig>,
     ) -> Result<Self> {
-        let mut resolver = Self::empty(prefer_ipv6);
+        let mut resolver = Self::empty(ip_preference);
         let uri = Self::parse_doh_url(doh_url)?;
         resolver.doh_uri_ip = Some(uri.clone());
         resolver.doh_uri_ech = match doh_url_ech {
@@ -2018,14 +2152,23 @@ impl DnsResolver {
         };
         // DoH 服务器自身的地址用系统 DNS 解析（dns=None），否则会递归回自己；
         // 代理照常跟随，两台 DoH 服务器共用一个客户端（按站点分连接池）。
+        resolver.proxied = upstream_proxy
+            .as_ref()
+            .is_some_and(UpstreamProxyConfig::is_valid)
+            || system_proxy
+                .as_ref()
+                .is_some_and(UpstreamProxyConfig::is_valid);
         resolver.transport = Some(Arc::new(HttpEgressClient::new(
-            Arc::new(EgressConnector::new(
-                None,
-                upstream_proxy,
-                system_proxy,
-                None,
-                resolver.resolve_timeout,
-            )),
+            Arc::new(
+                EgressConnector::new(
+                    None,
+                    upstream_proxy,
+                    system_proxy,
+                    None,
+                    resolver.resolve_timeout,
+                )
+                .with_ip_policy(resolver.ip_preference, resolver.ipv6.clone()),
+            ),
             None,
         )));
         Ok(resolver)
@@ -2090,7 +2233,7 @@ impl DnsResolver {
     }
 
     /// 尚未配置 DoH 客户端的空解析器（由 [`Self::new`] 补齐）
-    fn empty(prefer_ipv6: bool) -> Self {
+    fn empty(ip_preference: impl Into<IpPreference>) -> Self {
         Self {
             ech_dns_policy: EchDnsPolicy::default(),
             doh_uri_ip: None,
@@ -2103,7 +2246,9 @@ impl DnsResolver {
             ech_inflight: Arc::new(FlightMutex::new(HashMap::new())),
             ip_inflight: Arc::new(FlightMutex::new(HashMap::new())),
             route_state: Arc::new(RwLock::new(DnsRouteState::default())),
-            prefer_ipv6,
+            ip_preference: ip_preference.into(),
+            ipv6: Arc::default(),
+            proxied: false,
             resolve_timeout: Duration::from_secs(5),
             query_count: AtomicU64::new(0),
         }
@@ -2231,47 +2376,67 @@ impl DnsResolver {
         prefixed
     }
 
+    fn suppress_ipv6(&self) -> bool {
+        !self.proxied && self.ip_preference != IpPreference::PreferIpv6 && !self.ipv6.available()
+    }
+
+    fn cached_ips(&self, domain: &str) -> Option<Vec<IpAddr>> {
+        let cache = self.ip_cache.read();
+        let entry = cache.get(domain)?;
+        if entry.expires_at <= std::time::Instant::now() {
+            return None;
+        }
+        let suppress = self.suppress_ipv6();
+        if entry.skipped_aaaa && !suppress {
+            // 恢复双栈时可复用底层 A 应答，需要补齐之前没有查询的 AAAA。
+            return None;
+        }
+        let mut ips = entry.addrs.clone();
+        if suppress {
+            crate::ipv6_probe::filter_unavailable_ips(&mut ips);
+        }
+        Some(ips)
+    }
+
     /// Lookup IP addresses for a domain
     pub async fn lookup_ip(&self, domain: &str) -> Result<Vec<IpAddr>> {
-        // 定期清理过期缓存
         self.maybe_cleanup_caches();
-
-        // Check cache first
-        {
-            let cache = self.ip_cache.read();
-            if let Some(cached) = cache.get(domain) {
-                if cached.expires_at > std::time::Instant::now() {
-                    debug!("IP cache hit for {}", domain);
-                    return Ok(cached.addrs.clone());
-                }
-            }
+        if let Some(ips) = self.cached_ips(domain) {
+            return Ok(ips);
         }
 
         let query_name = self.ech_dns_policy.query_name(domain);
         debug!("Looking up IP for {} (query: {})", domain, query_name);
 
-        let (notify, is_leader) = {
-            let mut inflight = self.ip_inflight.lock();
-            if let Some(existing) = inflight.get(domain) {
-                (existing.clone(), false)
-            } else {
-                let notify = Arc::new(tokio::sync::watch::channel(false).0);
-                inflight.insert(domain.to_string(), notify.clone());
-                (notify, true)
-            }
-        };
-
-        if !is_leader {
-            let _ = notify.subscribe().wait_for(|done| *done).await;
-            let cache = self.ip_cache.read();
-            if let Some(cached) = cache.get(domain) {
-                if cached.expires_at > std::time::Instant::now() {
-                    debug!("IP cache hit for {}", domain);
-                    return Ok(cached.addrs.clone());
+        let mut retried_partial = false;
+        let notify = loop {
+            let notify = {
+                let mut inflight = self.ip_inflight.lock();
+                if let Some(existing) = inflight.get(domain) {
+                    existing.clone()
+                } else {
+                    let notify = Arc::new(tokio::sync::watch::channel(false).0);
+                    inflight.insert(domain.to_owned(), notify.clone());
+                    break notify;
                 }
+            };
+            let _ = notify.subscribe().wait_for(|done| *done).await;
+            if let Some(ips) = self.cached_ips(domain) {
+                return Ok(ips);
+            }
+            // 等候 A 应答期间 IPv6 已恢复，重新参与去重并补齐 AAAA。
+            if !retried_partial
+                && self
+                    .ip_cache
+                    .read()
+                    .get(domain)
+                    .is_some_and(|e| e.skipped_aaaa)
+            {
+                retried_partial = true;
+                continue;
             }
             return Err(NetError::Dns(format!("No IP found for {}", domain)));
-        }
+        };
 
         let _flight = FlightGuard {
             table: self.ip_inflight.clone(),
@@ -2327,7 +2492,9 @@ impl DnsResolver {
         // 冷启动时不要把排序后的首个地址直接提升为 preferred_ip，
         // 否则 query 模式会把一个未验证的单 IP 提前钉死给 rhttp，
         // 一旦这个边缘节点不稳定，就会持续触发连接重置/超时。
-        let preferred_ip = self.preferred_host_ip_for_addrs(domain, &addrs);
+        let sticky = self.preferred_host_ip_for_addrs(domain, &addrs);
+        let addrs = crate::egress::order_families(addrs, sticky, self.ip_preference);
+        let preferred_ip = sticky.filter(|ip| addrs.first() == Some(ip));
         let ttl = self
             .remaining_ttl_for_host(domain)
             .unwrap_or_else(|| Duration::from_secs(DEFAULT_TTL_SECS));
@@ -2338,17 +2505,6 @@ impl DnsResolver {
             preferred_ip,
             ttl,
         })
-    }
-
-    /// Set IPv6 preference
-    pub fn set_prefer_ipv6(&mut self, prefer: bool) {
-        self.prefer_ipv6 = prefer;
-        // Clear IP cache when preference changes
-        self.ip_cache.write().clear();
-    }
-
-    pub fn prefer_ipv6(&self) -> bool {
-        self.prefer_ipv6
     }
 
     pub fn clear_host_cache(&self, domain: &str) {
@@ -2660,7 +2816,7 @@ impl DnsResolver {
                 .filter(|entry| entry.expires_at > now)
                 .map(|entry| entry.rtt_ms)
                 .unwrap_or(u128::MAX);
-            let family_bias = if self.prefer_ipv6 {
+            let family_bias = if self.ip_preference != IpPreference::PreferIpv4 {
                 if addr.is_ipv6() { 0 } else { 1 }
             } else {
                 if addr.is_ipv4() { 0 } else { 1 }
@@ -2673,11 +2829,18 @@ impl DnsResolver {
     #[cfg(test)]
     pub(crate) fn test_seed_ip_answer(&self, domain: &str, addrs: Vec<IpAddr>, ttl: Duration) {
         let generation = self.queries.lock().generation;
-        self.put_ip_cache(domain, addrs, ttl, generation);
+        self.put_ip_cache(domain, addrs, ttl, generation, false);
     }
 
     /// 写入 IP 缓存，超过上限时淘汰过期条目
-    fn put_ip_cache(&self, domain: &str, addrs: Vec<IpAddr>, ttl: Duration, generation: u64) {
+    fn put_ip_cache(
+        &self,
+        domain: &str,
+        addrs: Vec<IpAddr>,
+        ttl: Duration,
+        generation: u64,
+        skipped_aaaa: bool,
+    ) {
         let queries = self.queries.lock();
         if queries.generation != generation {
             return;
@@ -2686,6 +2849,7 @@ impl DnsResolver {
         cache.insert(
             domain.to_string(),
             CachedIpAddrs {
+                skipped_aaaa,
                 addrs,
                 expires_at: std::time::Instant::now() + ttl,
             },
@@ -2887,23 +3051,20 @@ impl DnsResolver {
             domain,
             hickory_proto::rr::RecordType::AAAA,
         );
-        tokio::pin!(a, aaaa);
-        // 有可用地址后仅短暂等待另一族；空答案/失败不能抢先中止有效地址查询。
-        let (a_result, aaaa_result) = tokio::select! {
-            first = &mut a => {
-                let other = if has_address(&first) {
-                    tokio::time::timeout(FAMILY_GRACE, &mut aaaa).await.unwrap_or(Ok(None))
-                } else { aaaa.await };
-                (first, other)
-            },
-            first = &mut aaaa => {
-                let other = if has_address(&first) {
-                    tokio::time::timeout(FAMILY_GRACE, &mut a).await.unwrap_or(Ok(None))
-                } else { a.await };
-                (other, first)
-            },
+        let a_first = self.suppress_ipv6();
+        let (a_result, aaaa_result) = if a_first {
+            let result = a.await;
+            let fallback = if has_ipv4_answer(&result) {
+                Ok(None)
+            } else {
+                aaaa.await
+            };
+            (result, fallback)
+        } else {
+            tokio::join!(a, aaaa)
         };
 
+        let skipped_aaaa = a_first && has_ipv4_answer(&a_result);
         if let Ok(Some(message)) = a_result {
             for record in message.answers() {
                 if let Some(hickory_proto::rr::RData::A(a)) = record.data() {
@@ -2926,14 +3087,9 @@ impl DnsResolver {
             return Err(NetError::Dns(format!("No IP found for {}", domain)));
         }
 
-        if self.prefer_ipv6 {
-            addrs.sort_by_key(|a| if a.is_ipv6() { 0 } else { 1 });
-        } else {
-            addrs.sort_by_key(|a| if a.is_ipv4() { 0 } else { 1 });
-        }
-
+        let addrs = crate::egress::order_families(addrs, None, self.ip_preference);
         let ttl = Self::clamp_ttl(min_ttl);
-        self.put_ip_cache(domain, addrs.clone(), ttl, generation);
+        self.put_ip_cache(domain, addrs.clone(), ttl, generation, skipped_aaaa);
 
         debug!(
             "IP DoH GET lookup succeeded for {} in {} ms (TTL: {}s)",

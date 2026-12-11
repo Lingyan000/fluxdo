@@ -4,18 +4,16 @@ import 'dart:io';
 import '../../network_logger.dart';
 import 'bootstrap_doh_client.dart';
 import 'ech_dns_policy.dart';
+import 'ip_preference.dart';
 
 class DohResolver {
   DohResolver({
-    required String serverUrl,
-    List<String> bootstrapIps = const [],
+    required this._serverUrl,
+    this._bootstrapIps = const [],
     this.enableFallback = true,
-    bool preferIPv6 = false,
-    EchDnsPolicy echDnsPolicy = const EchDnsPolicy(),
-  }) : _serverUrl = serverUrl,
-       _bootstrapIps = bootstrapIps,
-       _preferIPv6 = preferIPv6,
-       _echDnsPolicy = echDnsPolicy {
+    this._ipPreference = IpPreference.auto,
+    this._echDnsPolicy = const EchDnsPolicy(),
+  }) {
     _initClient();
   }
 
@@ -34,8 +32,8 @@ class DohResolver {
   /// 是否启用系统 DNS 回退
   final bool enableFallback;
 
-  /// 是否优先使用 IPv6（用于绕过 SNI 阻断）
-  bool _preferIPv6;
+  /// 直连地址族策略
+  IpPreference _ipPreference;
 
   /// TTL 感知缓存
   final Map<String, _DohCacheEntryAll> _cacheAll = {};
@@ -55,7 +53,7 @@ class DohResolver {
       serverUrl: _serverUrl,
       bootstrapIps: _bootstrapIps,
       timeout: const Duration(seconds: 5),
-      preferIPv6: _preferIPv6,
+      ipPreference: _ipPreference,
     );
   }
 
@@ -71,16 +69,16 @@ class DohResolver {
     _initClient();
   }
 
-  /// 设置是否优先使用 IPv6
-  set preferIPv6(bool value) {
-    if (_preferIPv6 != value) {
-      _preferIPv6 = value;
-      _client.preferIPv6 = value;
+  /// 更新直连地址族策略
+  set ipPreference(IpPreference value) {
+    if (_ipPreference != value) {
+      _ipPreference = value;
+      _client.close();
+      _initClient();
+      _inflight.clear();
       _cacheAll.clear();
     }
   }
-
-  bool get preferIPv6 => _preferIPv6;
 
   bool _listEquals(List<String> a, List<String> b) {
     if (a.length != b.length) return false;
@@ -106,7 +104,9 @@ class DohResolver {
 
     // 检查缓存
     final cached = _cacheAll[host];
-    if (cached != null && !cached.isExpired) {
+    if (cached != null &&
+        !cached.isExpired &&
+        cached.suppressedIpv6 == _ipPreference.suppressIpv6) {
       return cached.addresses;
     }
 
@@ -131,10 +131,14 @@ class DohResolver {
   /// 实际执行解析
   Future<List<InternetAddress>> _doResolveAll(String host) async {
     final policy = _echDnsPolicy;
+    final client = _client;
+    final suppressIpv6 = _ipPreference.suppressIpv6;
     final stopwatch = Stopwatch()..start();
     try {
       final result = await _client.lookupAllWithTtl(policy.queryName(host));
-      if (!identical(policy, _echDnsPolicy)) return await resolveAll(host);
+      if (!identical(client, _client) || !identical(policy, _echDnsPolicy)) {
+        return await resolveAll(host);
+      }
       stopwatch.stop();
 
       if (result.addresses.isEmpty) {
@@ -147,7 +151,7 @@ class DohResolver {
       }
 
       // 根据设置排序地址（IPv6 优先 / IPv4 优先）
-      final sorted = _sortAddresses(result.addresses);
+      final sorted = _ipPreference.order(result.addresses);
 
       NetworkLogger.logDoh(
         host: host,
@@ -160,6 +164,7 @@ class DohResolver {
         host,
         _DohCacheEntryAll(
           addresses: sorted,
+          suppressedIpv6: suppressIpv6,
           expiresAt: DateTime.now().add(Duration(seconds: result.minTtl)),
         ),
       );
@@ -167,7 +172,9 @@ class DohResolver {
       return sorted;
     } catch (e) {
       stopwatch.stop();
-      if (!identical(policy, _echDnsPolicy)) return await resolveAll(host);
+      if (!identical(client, _client) || !identical(policy, _echDnsPolicy)) {
+        return await resolveAll(host);
+      }
       NetworkLogger.logDoh(
         host: host,
         durationMs: stopwatch.elapsedMilliseconds,
@@ -181,13 +188,17 @@ class DohResolver {
   Future<List<InternetAddress>> _fallbackResolveAll(String host) async {
     if (!enableFallback) return [];
     final policy = _echDnsPolicy;
+    final client = _client;
+    final suppressIpv6 = _ipPreference.suppressIpv6;
 
     try {
       final addresses = await InternetAddress.lookup(policy.queryName(host));
-      if (!identical(policy, _echDnsPolicy)) return await resolveAll(host);
+      if (!identical(client, _client) || !identical(policy, _echDnsPolicy)) {
+        return await resolveAll(host);
+      }
       if (addresses.isEmpty) return [];
 
-      final sorted = _sortAddresses(addresses);
+      final sorted = _ipPreference.order(addresses);
 
       NetworkLogger.log(
         '[DOH] 系统 DNS 回退成功: $host -> ${sorted.map((a) => a.address).join(', ')}',
@@ -198,6 +209,7 @@ class DohResolver {
         host,
         _DohCacheEntryAll(
           addresses: sorted,
+          suppressedIpv6: suppressIpv6,
           expiresAt: DateTime.now().add(const Duration(minutes: 2)),
         ),
       );
@@ -238,7 +250,7 @@ class DohResolver {
     if (targets.isEmpty) return null;
 
     // 逐个尝试，返回第一个成功的延迟
-    for (final addr in targets) {
+    for (final addr in _ipPreference.order(targets)) {
       try {
         final stopwatch = Stopwatch()..start();
 
@@ -268,21 +280,6 @@ class DohResolver {
     }
 
     return null;
-  }
-
-  /// 根据 preferIPv6 设置排序地址
-  List<InternetAddress> _sortAddresses(List<InternetAddress> addresses) {
-    if (_preferIPv6) {
-      return <InternetAddress>[
-        ...addresses.where((a) => a.type == InternetAddressType.IPv6),
-        ...addresses.where((a) => a.type != InternetAddressType.IPv6),
-      ];
-    } else {
-      return <InternetAddress>[
-        ...addresses.where((a) => a.type == InternetAddressType.IPv4),
-        ...addresses.where((a) => a.type != InternetAddressType.IPv4),
-      ];
-    }
   }
 
   /// 写入缓存，超过上限时淘汰最旧的条目
@@ -325,7 +322,13 @@ class DohResolver {
 }
 
 class _DohCacheEntryAll {
-  _DohCacheEntryAll({required this.addresses, required this.expiresAt});
+  _DohCacheEntryAll({
+    required this.addresses,
+    required this.expiresAt,
+    required this.suppressedIpv6,
+  });
+
+  final bool suppressedIpv6;
 
   final List<InternetAddress> addresses;
   final DateTime expiresAt;

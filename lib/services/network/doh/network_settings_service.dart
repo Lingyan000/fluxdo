@@ -24,6 +24,9 @@ import '../webview/webview_adapter_settings_service.dart';
 import '../../windows_webview_environment_service.dart';
 import 'doh_resolver.dart';
 import 'ech_dns_policy.dart';
+import 'ip_preference.dart';
+
+export 'ip_preference.dart' show IpPreference;
 
 enum _WebViewProxyMode { none, mitm, siteTunnel }
 
@@ -34,7 +37,7 @@ class NetworkSettings {
     this.echServerUrl,
     required this.customServers,
     required this.proxyPort,
-    this.preferIPv6 = false,
+    this.ipPreference = IpPreference.auto,
     this.fingerprintPreset = FingerprintPreset.automatic,
     this.serverIp,
     this.echDnsPolicy = const EchDnsPolicy(),
@@ -55,8 +58,8 @@ class NetworkSettings {
   /// 代理端口（Rust 代理统一处理 DOH + ECH）
   final int? proxyPort;
 
-  /// 优先使用 IPv6
-  final bool preferIPv6;
+  /// 所有核心出站连接的地址族策略
+  final IpPreference ipPreference;
 
   /// 全局 server IP（指定后跳过 DNS 解析直接连接）
   final String? serverIp;
@@ -77,7 +80,7 @@ class NetworkSettings {
     String? Function()? echServerUrl,
     List<DohServer>? customServers,
     int? proxyPort,
-    bool? preferIPv6,
+    IpPreference? ipPreference,
     String? Function()? serverIp,
     EchDnsPolicy? echDnsPolicy,
     bool? webViewSiteTunnelEnabled,
@@ -90,7 +93,7 @@ class NetworkSettings {
       echServerUrl: echServerUrl != null ? echServerUrl() : this.echServerUrl,
       customServers: customServers ?? this.customServers,
       proxyPort: proxyPort ?? this.proxyPort,
-      preferIPv6: preferIPv6 ?? this.preferIPv6,
+      ipPreference: ipPreference ?? this.ipPreference,
       serverIp: serverIp != null ? serverIp() : this.serverIp,
       echDnsPolicy: echDnsPolicy ?? this.echDnsPolicy,
       webViewSiteTunnelEnabled:
@@ -229,7 +232,17 @@ class NetworkSettingsService {
   static const _dohSelectedKey = 'doh_selected';
   static const _dohCustomKey = 'doh_custom';
   static const _proxyPortKey = 'doh_proxy_port';
-  static const _preferIPv6Key = 'doh_prefer_ipv6';
+  static const _ipPreferenceKey = 'network_ip_preference';
+
+  static Future<IpPreference> readIpPreference(SharedPreferences prefs) async {
+    final stored = prefs.getString(_ipPreferenceKey);
+    if (stored != null) return IpPreference.decode(stored);
+    final migrated = prefs.getBool('doh_prefer_ipv6') == true
+        ? IpPreference.preferIpv6
+        : IpPreference.auto;
+    await prefs.setString(_ipPreferenceKey, migrated.storageValue);
+    return migrated;
+  }
   static const _serverIpKey = 'doh_server_ip';
   static const _echServerKey = 'doh_ech_server';
   static const _echDnsPolicyKey = 'doh_ech_dns_policy';
@@ -334,7 +347,7 @@ class NetworkSettingsService {
     final custom = _decodeServers(customRaw);
     final proxyPort = prefs.getInt(_proxyPortKey);
     await prefs.remove('doh_multi_ip');
-    final preferIPv6 = prefs.getBool(_preferIPv6Key) ?? false;
+    final ipPreference = await readIpPreference(prefs);
     final serverIp = prefs.getString(_serverIpKey);
     final echServer = prefs.getString(_echServerKey);
     var echDnsPolicy = const EchDnsPolicy();
@@ -370,7 +383,7 @@ class NetworkSettingsService {
       echServerUrl: echServer,
       customServers: custom,
       proxyPort: proxyPort,
-      preferIPv6: preferIPv6,
+      ipPreference: ipPreference,
       serverIp: serverIp,
       echDnsPolicy: echDnsPolicy,
       webViewSiteTunnelEnabled: resolvedProtocol.siteTunnel,
@@ -379,7 +392,7 @@ class NetworkSettingsService {
     _resolver = DohResolver(
       serverUrl: notifier.value.selectedServerUrl,
       bootstrapIps: _getBootstrapIps(notifier.value.selectedServerUrl),
-      preferIPv6: preferIPv6,
+      ipPreference: ipPreference,
       echDnsPolicy: echDnsPolicy,
     );
     _coreService.configureEchDnsPolicy(echDnsPolicy);
@@ -670,12 +683,12 @@ class NetworkSettingsService {
     _touch();
   }
 
-  Future<void> setPreferIPv6(bool enabled) async {
+  Future<void> setIpPreference(IpPreference preference) async {
     final prefs = _prefs;
     if (prefs == null) return;
-    notifier.value = notifier.value.copyWith(preferIPv6: enabled);
-    _resolver.preferIPv6 = enabled;
-    await prefs.setBool(_preferIPv6Key, enabled);
+    notifier.value = notifier.value.copyWith(ipPreference: preference);
+    _resolver.ipPreference = preference;
+    await prefs.setString(_ipPreferenceKey, preference.storageValue);
     _scheduleApplyProxyState();
     _touch();
   }
@@ -788,7 +801,7 @@ class NetworkSettingsService {
           dohServer: current.dohEnabled ? current.selectedServerUrl : null,
           dohServerEch: current.dohEnabled ? current.echServerUrl : null,
           echDnsPolicy: current.echDnsPolicy,
-          preferIpv6: current.preferIPv6,
+          ipPreference: current.ipPreference,
           upstreamProxy: _proxyService.current,
           // Windows 的系统代理由宿主读注册表；苹果与 Linux 由核心自行读取
           systemProxy: Platform.isWindows ? _windowsSystemProxy() : null,

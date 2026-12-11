@@ -16,6 +16,7 @@ import 'package:fluxdo/providers/theme_provider.dart';
 import 'package:fluxdo/services/local_notification_service.dart'
     show navigatorKey;
 import 'package:fluxdo/services/network/cf_channel_trace_probe.dart';
+import 'package:fluxdo/services/network/core/net_core_service.dart';
 import 'package:fluxdo/services/network/core/network_health_monitor.dart';
 import 'package:fluxdo/services/network/doh/network_settings_service.dart';
 import 'package:fluxdo/settings/definitions/network_defs.dart';
@@ -24,6 +25,12 @@ import 'package:fluxdo/widgets/settings/settings_group_page.dart';
 import 'ech_settings_card_test.dart' show host;
 
 void main() {
+  TestWidgetsFlutterBinding.ensureInitialized();
+  // 监控页读取真实控制 isolate 的 DNS 缓存，先在真实事件循环启动它。
+  setUpAll(() async {
+    await NetCoreService.instance.dnsCache();
+  });
+
   testWidgets('NetworkSettingsPage 回归 SettingsGroupPage，状态唯一且支持搜索定位', (
     tester,
   ) async {
@@ -66,6 +73,7 @@ void main() {
         'cfVerify',
         'forceDisableMultipartUpload',
         'rateLimit',
+        'ipPreference',
         'forceHttp3',
         'networkDiagnostics',
         'networkConnections',
@@ -73,6 +81,49 @@ void main() {
         'erudaConsole',
       ]),
     );
+  });
+
+  testWidgets('关闭 DoH 时搜索 IPv4 或 IPv6 均定位到高级 IP 协议选项', (tester) async {
+    SharedPreferences.setMockInitialValues({});
+    final prefs = await SharedPreferences.getInstance();
+    final service = NetworkSettingsService.instance;
+    final original = service.current;
+    addTearDown(() => service.notifier.value = original);
+    service.notifier.value = original.copyWith(dohEnabled: false);
+    await tester.pumpWidget(
+      ProviderScope(
+        overrides: [sharedPreferencesProvider.overrideWithValue(prefs)],
+        child: TranslationProvider(
+          child: MaterialApp(
+            navigatorKey: navigatorKey,
+            locale: const Locale('zh'),
+            supportedLocales: AppLocaleUtils.supportedLocales,
+            localizationsDelegates: GlobalMaterialLocalizations.delegates,
+            home: const NetworkSettingsPage(highlightId: 'ipPreference'),
+          ),
+        ),
+      ),
+    );
+    await tester.pumpAndSettle();
+    final context = tester.element(find.byType(IpPreferenceCard));
+    final item = buildNetworkSearchGroups(context)
+        .expand((g) => g.items)
+        .singleWhere((i) => i.id == 'ipPreference');
+    expect(item.matchesQuery('IPv4'), isTrue);
+    expect(item.matchesQuery('IPv6'), isTrue);
+    expect(
+      find.text(context.l10n.networkSettings_ipProtocol).hitTestable(),
+      findsOneWidget,
+    );
+    for (final (value, description) in [
+      (IpPreference.auto, context.l10n.networkSettings_ipAutoDesc),
+      (IpPreference.preferIpv4, context.l10n.networkSettings_ipV4Desc),
+      (IpPreference.preferIpv6, context.l10n.networkSettings_ipV6Desc),
+    ]) {
+      service.notifier.value = service.current.copyWith(ipPreference: value);
+      await tester.pumpAndSettle();
+      expect(find.text(description), findsOneWidget);
+    }
   });
 
   testWidgets('全局搜索命中 DoH 时自动高亮拓扑图内 DNS 节点块', (tester) async {
@@ -309,8 +360,15 @@ void main() {
 
     // 切换到 DNS 缓存标签页（无异常且显示空态）
     await tester.tap(find.text('${context.l10n.networkService_dnsCache} (0)'));
-    await tester.pumpAndSettle();
-    expect(find.text('没有匹配的 DNS 缓存'), findsOneWidget);
+    final emptyDns = find.text('没有匹配的 DNS 缓存');
+    // 缓存统计与明细各有一次 isolate 往返，推进帧时也让真实端口交付回复。
+    for (var i = 0; i < 20 && emptyDns.evaluate().isEmpty; i++) {
+      await tester.runAsync(
+        () => Future<void>.delayed(const Duration(milliseconds: 10)),
+      );
+      await tester.pump(const Duration(milliseconds: 50));
+    }
+    expect(emptyDns, findsOneWidget);
   });
 
   testWidgets('FingerprintPresetDialog 不再混入强制尝试 HTTP/3 开关', (tester) async {
