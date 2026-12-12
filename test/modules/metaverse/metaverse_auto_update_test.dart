@@ -190,6 +190,7 @@ void main() {
   });
   tearDown(() async {
     container.dispose();
+    await updates.close();
     await root.delete(recursive: true);
   });
   Future<void> apply({bool idle = true, bool available = true}) =>
