@@ -19,10 +19,28 @@ enum ReplyTargetSwitch {
   saveAndStartNew,
 }
 
+/// 原稿到达前已经显示的内容。普通预填保留原始空白，引用和抢先输入与原稿隔一行。
+enum _PendingPrefix {
+  verbatim,
+  paragraph;
+
+  String format(String body) {
+    if (this == verbatim || body.endsWith('\n\n')) return body;
+    return body.endsWith('\n') ? '$body\n' : '$body\n\n';
+  }
+}
+
+/// 完整编辑器接手的回复。正文未齐时仍需合并已存草稿。
+typedef ReplyEditorHandoff = ({
+  Post? target,
+  String? content,
+  bool complete,
+  Future<void> released,
+});
+
 /// 话题页唯一的回复会话：回复对象、正在写的内容与草稿、引用插入。
 ///
-/// 底栏快捷回复（以及将来的宽屏停靠编辑器）是它的呈现；展开到完整编辑器
-/// 时内容随草稿交接过去，会话自身退回空闲。
+/// 快捷回复和完整编辑器交接时带上正文与回复对象，草稿保存可以在后台完成。
 ///
 /// 切换回复对象的规则：编辑器为空直接切换；有内容时由 [confirmSwitch]
 /// 让用户选择保留内容改回复对象，或存草稿另开新回复。
@@ -55,6 +73,12 @@ class TopicReplySession extends ChangeNotifier {
   bool _restoring = false;
   bool _disposed = false;
   DraftController? _draft;
+  Future<void>? _loadingDraft;
+  _PendingPrefix? _pendingPrefix;
+  String? _verbatimPrefill;
+  bool _awaitingLocal = false;
+  // 关闭编辑器后保存或删除可能还在路上。按草稿键等待，切换楼层不丢掉旧任务。
+  final _pendingWrites = <String, Future<void>>{};
   PresenceService? _presence;
   AppLifecycleListener? _lifecycle;
 
@@ -65,45 +89,65 @@ class TopicReplySession extends ChangeNotifier {
   bool get submitting => _submitting;
   bool get hasContent => text.text.trim().isNotEmpty;
 
+  /// 底栏有未发内容时继续原回复，否则新开一条话题回复。
+  Post? get resumeTarget => hasContent ? _target : null;
+
   /// 当前回复对象的草稿 key（底栏草稿预览按它读本地快照）
   String get draftKey =>
       Draft.replyKey(topicId, replyToPostNumber: _target?.postNumber);
 
+  Future<void>? pendingWrite(String key) => _pendingWrites[key];
+
   /// 展开快捷回复（可指定回复对象）。已有内容且对象不同时按规则确认。
-  Future<void> open({Post? target}) async {
-    final sameTarget = target?.id == _target?.id;
-    if (_draft != null && !sameTarget) {
-      if (hasContent) {
-        final choice = await confirmSwitch(_target, target);
-        if (choice == null || _disposed) return;
-        switch (choice) {
-          case ReplyTargetSwitch.keepContent:
-            _retargetKeepingContent(target);
-          case ReplyTargetSwitch.saveAndStartNew:
-            await _releaseDraft();
-            _target = target;
-            _replaceText('');
-            _bindDraft(load: true);
-        }
-      } else {
-        await _releaseDraft();
-        _target = target;
-        _bindDraft(load: true);
-      }
-    } else if (_draft == null) {
-      _target = target;
-      _bindDraft(load: true);
-    }
+  Future<void> open({Post? target, String? initialContent}) async {
+    if (!await _selectTarget(target) || _disposed) return;
+    if (_draft == null) _bindDraft(load: true);
     _activate();
+    if (initialContent != null && initialContent.isNotEmpty) {
+      if (!hasContent && _loadingDraft != null && !_clearedByUser) {
+        _pendingPrefix = _PendingPrefix.verbatim;
+      }
+      insertText(initialContent);
+    }
   }
 
-  /// 插入引用：不切换回复对象（未展开时以 [target] 为对象展开）
+  Future<bool> _selectTarget(Post? target) async {
+    if (target?.id == _target?.id) return true;
+    if (hasContent) {
+      final choice = await confirmSwitch(_target, target);
+      if (choice == null || _disposed) return false;
+      if (choice == ReplyTargetSwitch.keepContent) {
+        if (_draft == null) _bindDraft(load: true);
+        // 若正文还缺原稿，先合并再迁移，不能只带走引用。
+        if (_pendingPrefix != null) await _loadingDraft;
+        if (_disposed) return false;
+        _retargetKeepingContent(target);
+        return true;
+      }
+    }
+    if (_draft != null) unawaited(_releaseDraftInBackground());
+    _target = target;
+    _replaceText('');
+    return true;
+  }
+
+  /// 只有新回复才以被引用楼层为回复对象，续写时保留原对象（包括回复话题）。
+  Post? _targetForQuote(Post? source) {
+    if (active || hasContent) return _target;
+    return source?.postNumber == 1 ? null : source;
+  }
+
   Future<void> insertQuote(String quote, {Post? target}) async {
     if (!active) {
-      await open(target: _draft == null ? target : _target);
+      await open(target: _targetForQuote(target));
       if (_disposed || !active) return;
     }
-    text.value = withQuoteInserted(text.value, quote);
+    final value = withQuoteInserted(text.value, quote);
+    if (_loadingDraft != null && !hasContent && !_clearedByUser) {
+      // 立即显示引用，但先不写草稿。等原稿返回后再把两者一起保存。
+      _pendingPrefix = _PendingPrefix.paragraph;
+    }
+    text.value = value;
     focusNode.requestFocus();
   }
 
@@ -158,42 +202,114 @@ class TopicReplySession extends ChangeNotifier {
   bool get handingOff => _handingOff;
   bool _handingOff = false;
 
-  /// 交接第一步：返回回复对象与正文（草稿控制器另由
-  /// [releaseDraftInBackground] 交出）。输入框保持焦点，让完整编辑器直接
-  /// 接过焦点，键盘不会先收起再弹出。
-  Future<({Post? target, String content})> prepareHandOff() async {
-    final result = (target: _target, content: text.text);
+  /// 展开时保持输入框焦点，让完整编辑器接过键盘。正文与草稿控制器同时交出，
+  /// 以免两步之间恰好恢复了草稿，完整编辑器又把引用拼一次。
+  ReplyEditorHandoff prepareHandOff() {
     _handingOff = true;
     _leavePresence();
-    return result;
+    return _takeDraft();
   }
 
-  /// 交出草稿控制器，让完整编辑器以同一 key 接手。不等保存完成（要等
-  /// 服务端往返，会拖慢编辑器展开）：返回的 Future 在旧控制器保存落定后
-  /// 完成，完整编辑器的草稿核对应先等它，草稿序号才接得上
-  Future<void> releaseDraftInBackground() {
-    final draft = _draft;
-    if (draft == null) return Future<void>.value();
-    _draft = null;
-    final persisted = _persistNow(draft).catchError((Object e) {
-      debugPrint('[TopicReplySession] 交接前保存草稿失败: $e');
-    });
-    return persisted.whenComplete(draft.dispose);
-  }
-
-  /// 直接打开完整编辑器（不经快捷回复）前调用：交出草稿控制器（见
-  /// [releaseDraftInBackground]），返回保存落定的 Future
-  Future<void> releaseForFullEditor() {
-    if (active) return Future<void>.value();
-    final released = releaseDraftInBackground();
+  /// 直接打开完整编辑器也交接当前正文，避免引用只带着新片段另开一份草稿。
+  Future<ReplyEditorHandoff?> releaseForFullEditor({
+    required Post? target,
+    String? quote,
+    String? initialContent,
+  }) async {
+    assert(quote == null || initialContent == null);
+    if (quote != null) target = _targetForQuote(target);
+    if (!await _selectTarget(target) || _disposed) return null;
+    final handed = _takeDraft(quote: quote, initialContent: initialContent);
+    if (active) {
+      activeNotifier.value = false;
+      focusNode.unfocus();
+      _leavePresence();
+    }
     _replaceText('');
-    _target = null;
     notifyListeners();
-    return released;
+    return handed;
+  }
+
+  ReplyEditorHandoff _takeDraft({String? quote, String? initialContent}) {
+    var content = quote ?? initialContent;
+    if (hasContent) {
+      content = quote == null
+          ? '${initialContent ?? ''}${text.text}'
+          : withQuoteInserted(text.value, quote).text;
+    }
+    if (content != null) content = _pendingPrefix?.format(content) ?? content;
+    _verbatimPrefill =
+        initialContent != null || _pendingPrefix == _PendingPrefix.verbatim
+        ? content
+        : null;
+    final complete =
+        _pendingPrefix == null &&
+        (hasContent ||
+            (_draft != null && (_clearedByUser || _loadingDraft == null)));
+    return (
+      target: _target,
+      content: content,
+      complete: complete,
+      released: _releaseDraftInBackground(handingOverPrefix: true),
+    );
+  }
+
+  void _trackWrite(String key, Future<void> write) {
+    _pendingWrites[key] = write;
+    write.whenComplete(() {
+      if (identical(_pendingWrites[key], write)) _pendingWrites.remove(key);
+    });
+  }
+
+  /// 先交出可见正文，再让接手的控制器等前一份快照落定后读取本地和云端。
+  Future<void> _releaseDraftInBackground({bool handingOverPrefix = false}) {
+    final draft = _draft;
+    if (draft == null) return _pendingWrites[draftKey] ?? Future.value();
+    final loading = _loadingDraft;
+    final prefix = _pendingPrefix;
+    _draft = null;
+    _loadingDraft = null;
+    _pendingPrefix = null;
+    if ((handingOverPrefix && prefix != null) ||
+        (!hasContent && !_clearedByUser)) {
+      // 尚未合并的前缀由完整编辑器接手，不写回半份正文。
+      draft.dispose();
+      return _pendingWrites[draftKey] ?? Future.value();
+    }
+    final saved = _persistNow(
+      draft,
+      loading: loading,
+      prefix: prefix,
+    ).whenComplete(draft.dispose);
+    _trackWrite(draft.draftKey, saved);
+    return saved;
+  }
+
+  /// 弹层关闭时接回最终正文。下一次打开可直接续写，云端核对等上次保存落定。
+  void resumeFromFullEditor(String content, Future<void>? saved) {
+    if (_disposed) return;
+    if (handingOff) finishHandOff();
+    if (active || _draft != null) return;
+    _replaceText(content);
+    if (saved == null) {
+      // 弹层在加载期间被关闭，原稿仍由会话负责恢复。
+      _bindDraft(
+        load: true,
+        prefix: content == _verbatimPrefill
+            ? _PendingPrefix.verbatim
+            : _PendingPrefix.paragraph,
+      );
+    } else {
+      _trackWrite(draftKey, saved);
+      if (!hasContent) _target = null;
+    }
+    _verbatimPrefill = null;
+    notifyListeners();
   }
 
   /// 交接第二步：完整编辑器已接手，快捷回复退回空闲
   void finishHandOff() {
+    if (!_handingOff) return;
     _replaceText('');
     activeNotifier.value = false;
     _handingOff = false;
@@ -210,6 +326,10 @@ class TopicReplySession extends ChangeNotifier {
     _submitting = true;
     notifyListeners();
     try {
+      // 等前一位编辑器的写入落定。等待时若合入了原稿，先让用户确认新的正文。
+      final draft = _draft;
+      if (_loadingDraft != null) await _loadingDraft;
+      if (_disposed || draft != _draft || content != text.text.trim()) return;
       final ok = await send(content, _target, _draft);
       if (_disposed) return;
       if (ok) {
@@ -231,8 +351,13 @@ class TopicReplySession extends ChangeNotifier {
   }
 
   /// 清除回复对象，改为回复话题（内容保留，不需要确认）
-  void clearTarget() {
+  Future<void> clearTarget() async {
     if (_target == null) return;
+    if (_pendingPrefix != null) {
+      final draft = _draft;
+      await _loadingDraft;
+      if (_disposed || draft != _draft) return;
+    }
     _retargetKeepingContent(null);
     notifyListeners();
   }
@@ -241,8 +366,13 @@ class TopicReplySession extends ChangeNotifier {
   void _retargetKeepingContent(Post? target) {
     final old = _draft;
     if (old != null) {
-      old.disable();
-      unawaited(old.deleteDraft().whenComplete(old.dispose));
+      final loading = _loadingDraft;
+      final deleted = () async {
+        if (loading != null) await loading;
+        old.disable();
+        await old.deleteDraft();
+      }();
+      _trackWrite(old.draftKey, deleted.whenComplete(old.dispose));
     }
     _draft = null;
     _target = target;
@@ -266,36 +396,65 @@ class TopicReplySession extends ChangeNotifier {
     focusNode.requestFocus();
   }
 
-  void _bindDraft({required bool load}) {
+  void _bindDraft({required bool load, _PendingPrefix? prefix}) {
     final key = draftKey;
     final controller = DraftController(draftKey: key, localStore: localStore);
     _draft = controller;
     _clearedByUser = false;
+    _pendingPrefix = prefix;
     _lastText = text.text;
     text.removeListener(_onTextChanged);
     text.addListener(_onTextChanged);
-    if (!load) return;
-    unawaited(() async {
+    final saved = _pendingWrites[key];
+    _loadingDraft = null;
+    _awaitingLocal = load || saved != null;
+    if (!_awaitingLocal) return;
+    final initialText = text.text;
+    final previousAttempt = load && prefix == null && hasContent
+        ? _draftData()
+        : null;
+    _loadingDraft = () async {
       try {
-        final draft = await controller.loadDraft();
+        if (saved != null) await saved;
+        final draft = await controller.loadDraft(
+          previousAttempt: previousAttempt,
+          onLocalReady: () {
+            if (_disposed || _draft != controller) return;
+            _awaitingLocal = false;
+            if (!load || text.text != initialText || _clearedByUser) {
+              _scheduleSave();
+            }
+          },
+        );
         if (_disposed || _draft != controller) return;
-        // 加载期间用户已开始输入则不覆盖
         final reply = draft?.data.reply;
-        if (reply != null && reply.trim().isNotEmpty && !hasContent) {
+        final prefix = _pendingPrefix;
+        if (prefix != null) {
+          _pendingPrefix = null;
+          if (reply != null && reply.trim().isNotEmpty) {
+            _replaceText('${prefix.format(text.text)}$reply');
+            notifyListeners();
+          }
+          _scheduleSave();
+        } else if (load &&
+            reply != null &&
+            reply.trim().isNotEmpty &&
+            !hasContent &&
+            !_clearedByUser) {
+          // 加载期间用户已开始输入或主动清空则不覆盖
           _replaceText(reply);
+          notifyListeners();
         }
       } catch (e) {
         debugPrint('[TopicReplySession] 加载草稿失败: $e');
+      } finally {
+        if (!_disposed && _draft == controller) {
+          _loadingDraft = null;
+          _awaitingLocal = false;
+          if (!active) _flushDraft();
+        }
       }
-    }());
-  }
-
-  Future<void> _releaseDraft() async {
-    final draft = _draft;
-    if (draft == null) return;
-    _draft = null;
-    await _persistNow(draft);
-    draft.dispose();
+    }();
   }
 
   /// 用户在本次编辑中把已有内容删光了：草稿应随之删除。只认「有内容 →
@@ -315,6 +474,7 @@ class TopicReplySession extends ChangeNotifier {
     if (hasContent) {
       _clearedByUser = false;
     } else if (hadContent) {
+      _pendingPrefix = null;
       _clearedByUser = true;
     }
     _scheduleSave();
@@ -324,19 +484,33 @@ class TopicReplySession extends ChangeNotifier {
   /// 内容变化（含清空）一律交给草稿控制器：清空时它会把草稿记为待删除，
   /// 本地快照随之变空，底栏不会留着清空前的旧内容
   void _scheduleSave() {
+    if (_awaitingLocal || _pendingPrefix != null) return;
     _draft?.scheduleSave(_draftData());
   }
 
   /// 收起 / 切到后台时立即落盘：有内容保存，被用户清空则删除
   void _flushDraft() {
     final draft = _draft;
-    if (draft != null) unawaited(_persistNow(draft));
+    if (draft != null && _loadingDraft == null) unawaited(_persistNow(draft));
   }
 
-  Future<void> _persistNow(DraftController draft) async {
-    if (hasContent) {
-      await draft.saveNow(_draftData());
-    } else if (_clearedByUser) {
+  Future<void> _persistNow(
+    DraftController draft, {
+    Future<void>? loading,
+    _PendingPrefix? prefix,
+  }) async {
+    var data = _draftData();
+    final cleared = _clearedByUser;
+    if (loading != null) await loading;
+    if (prefix != null) {
+      final reply = draft.currentDraft?.data.reply;
+      if (reply != null && reply.trim().isNotEmpty) {
+        data = data.copyWith(reply: '${prefix.format(data.reply!)}$reply');
+      }
+    }
+    if (data.hasContent) {
+      await draft.saveNow(data);
+    } else if (cleared) {
       await draft.deleteDraft();
     }
   }
@@ -368,8 +542,7 @@ class TopicReplySession extends ChangeNotifier {
   @override
   void dispose() {
     _disposed = true;
-    _flushDraft();
-    _draft?.dispose();
+    if (_draft != null) unawaited(_releaseDraftInBackground());
     _leavePresence();
     _lifecycle?.dispose();
     text.dispose();

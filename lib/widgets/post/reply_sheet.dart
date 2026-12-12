@@ -100,6 +100,7 @@ Future<Post?> showReplySheet({
   bool composePrivateMessage = false,
   String? draftKey,
   Future<Draft?>? preloadedDraftFuture,
+  Future<void>? draftReleased,
   String? initialContent,
 
   /// [initialContent] 是从快捷回复带来的完整正文：以它为准，不与已存草稿
@@ -111,6 +112,7 @@ Future<Post?> showReplySheet({
   bool isPmWithNonHumanUser = false,
   ShortcutSurfaceConfig? shortcutSurface,
   ValueChanged<PendingPost>? onEnqueued,
+  void Function(String content, Future<void>? saved)? onDraftClosed,
 
   /// 非空时编辑器从这个全局矩形（如快捷回复面板）连续变形展开，
   /// 而不是从屏幕底部滑入
@@ -138,6 +140,7 @@ Future<Post?> showReplySheet({
       composePrivateMessage: composePrivateMessage,
       draftKey: draftKey,
       preloadedDraftFuture: preloadedDraftFuture,
+      draftReleased: draftReleased,
       initialContent: initialContent,
       initialContentIsComplete: initialContentIsComplete,
       initialTitle: initialTitle,
@@ -145,6 +148,7 @@ Future<Post?> showReplySheet({
       isPrivateMessageTopic: isPrivateMessageTopic,
       isPmWithNonHumanUser: isPmWithNonHumanUser,
       onEnqueued: onEnqueued,
+      onDraftClosed: onDraftClosed,
     );
     if (morphFrom != null) {
       return await showAppMorphSheet<Post?>(
@@ -229,6 +233,8 @@ class ReplySheet extends ConsumerStatefulWidget {
   final String? draftKey; // 恢复已有草稿时传入的原草稿 key
   final Post? editPost; // 编辑模式：要编辑的帖子
   final Future<Draft?>? preloadedDraftFuture; // 预加载的草稿
+  /// 前一位编辑器的保存或删除完成后，才能读取同一份本地和远端草稿。
+  final Future<void>? draftReleased;
   final String? initialContent; // 预填内容（划词引用时使用）
 
   /// [initialContent] 为完整正文（从快捷回复展开），不与已存草稿拼接
@@ -238,6 +244,10 @@ class ReplySheet extends ConsumerStatefulWidget {
   final bool? isPrivateMessageTopic; // null 表示入口没有提供原话题类型
   final bool isPmWithNonHumanUser; // 当前私信话题是否包含非真人用户
   final ValueChanged<PendingPost>? onEnqueued; // 帖子被送审时回调
+
+  /// 关闭时把最终正文和后台保存任务交回话题页。已发送、舍弃或清空时正文为空。
+  /// 保存任务为 null 表示预填内容还没有与原草稿合并，需由接手方完成。
+  final void Function(String content, Future<void>? saved)? onDraftClosed;
 
   /// 停靠形态（宽屏帖子列底部的非模态编辑器）：非 null 时编辑器不是路由，
   /// 关闭 / 发送完成通过它交还宿主（参数为发出的帖子，未发出为 null）
@@ -253,6 +263,7 @@ class ReplySheet extends ConsumerStatefulWidget {
     this.draftKey,
     this.editPost,
     this.preloadedDraftFuture,
+    this.draftReleased,
     this.initialContent,
     this.initialContentIsComplete = false,
     this.initialTitle,
@@ -260,6 +271,7 @@ class ReplySheet extends ConsumerStatefulWidget {
     this.isPrivateMessageTopic,
     this.isPmWithNonHumanUser = false,
     this.onEnqueued,
+    this.onDraftClosed,
     this.onDockedClose,
   });
 
@@ -373,7 +385,7 @@ class _ReplySheetState extends ConsumerState<ReplySheet>
       }
       if (!mounted) return;
       setState(() => _allowClose = true);
-      // 等待 PopScope 更新许可；dispose 随后保存刚刚同步的草稿。
+      // 等待 PopScope 更新许可，成功退出后交回刚刚同步的正文。
       WidgetsBinding.instance.addPostFrameCallback((_) {
         if (mounted) _finish(result);
       });
@@ -833,8 +845,8 @@ class _ReplySheetState extends ConsumerState<ReplySheet>
     final sourceDraft = _draftController;
     sourceDraft?.disable();
     // 新编辑器首帧已接手正文并调度草稿保存，再清理原回复草稿。
-    WidgetsBinding.instance.addPostFrameCallback((_) {
-      unawaited(sourceDraft?.deleteDraft());
+    _closingWrite = WidgetsBinding.instance.endOfFrame.then((_) async {
+      await sourceDraft?.deleteDraft();
     });
     final Future<int?> created;
     if (_docked) {
@@ -978,6 +990,9 @@ class _ReplySheetState extends ConsumerState<ReplySheet>
   bool _isLoadingRaw = false; // 编辑模式：加载原始内容中
   String? _originalContent;
   bool _isLoadingDraft = false; // 加载草稿中
+  bool _draftSettled = false;
+  Future<void>? _draftLoading;
+  Future<void>? _closingWrite;
   Draft? _pendingRestoreDraft;
   bool _userModifiedBeforeDraftReady = false;
   late final String _initialBodySnapshot = widget.initialContent ?? '';
@@ -1120,7 +1135,13 @@ class _ReplySheetState extends ConsumerState<ReplySheet>
       draftKey: draftKey,
       localStore: ref.read(localDraftStoreProvider),
       onRemoteDraftChanged: (data) {
-        if (!mounted || _allowClose || _submitted || _discarded) return;
+        if (!mounted ||
+            _draftSettled ||
+            _allowClose ||
+            _submitted ||
+            _discarded) {
+          return;
+        }
         if (_pendingRestoreDraft != null && !_reloadingDraft) {
           setState(
             () => _pendingRestoreDraft = Draft(draftKey: draftKey, data: data),
@@ -1136,6 +1157,7 @@ class _ReplySheetState extends ConsumerState<ReplySheet>
       },
       currentEditorData: () {
         if (!mounted ||
+            _draftSettled ||
             (_isLoadingDraft && !_reloadingDraft) ||
             _pendingRestoreDraft != null) {
           return null;
@@ -1149,7 +1171,7 @@ class _ReplySheetState extends ConsumerState<ReplySheet>
           !(_richKey.currentState?.isMirrorSyncBlocked ?? false),
     );
     if (shouldLoadDraft) {
-      _loadExistingDraft();
+      _draftLoading = _loadExistingDraft();
     }
   }
 
@@ -1165,7 +1187,7 @@ class _ReplySheetState extends ConsumerState<ReplySheet>
     // 从快捷回复展开时正文已确定，不需要加载遮罩
     if (!widget.initialContentIsComplete) {
       _loadingOverlayTimer = Timer(_loadingOverlayDelay, () {
-        if (mounted && _isLoadingDraft) {
+        if (mounted && !_draftSettled && _isLoadingDraft) {
           setState(() => _loadingOverlayVisible = true);
         }
       });
@@ -1173,10 +1195,13 @@ class _ReplySheetState extends ConsumerState<ReplySheet>
     var restoredDraft = false;
     var modifiedEarly = false;
     try {
+      final preload = widget.preloadedDraftFuture;
+      final released = widget.draftReleased;
+      if (released != null) await released;
       final draft = await _draftController?.loadDraft(
-        preloadedDraftFuture: widget.preloadedDraftFuture,
+        preloadedDraftFuture: preload,
       );
-      if (!mounted || _allowClose) return;
+      if (!mounted || _draftSettled || _discarded || _allowClose) return;
       _richKey.currentState?.flushToController(commitInlineEdits: false);
       modifiedEarly = _hasEarlyUserEdits();
 
@@ -1198,7 +1223,7 @@ class _ReplySheetState extends ConsumerState<ReplySheet>
       }
     } finally {
       _loadingOverlayTimer?.cancel();
-      if (mounted && !_allowClose) {
+      if (mounted && !_draftSettled && !_discarded && !_allowClose) {
         if (!restoredDraft) {
           _richKey.currentState?.flushToController(commitInlineEdits: false);
           modifiedEarly = modifiedEarly || _hasEarlyUserEdits();
@@ -1267,10 +1292,16 @@ class _ReplySheetState extends ConsumerState<ReplySheet>
 
     if (confirm == true && mounted) {
       _discarded = true;
-      _draftController?.disable();
-      await _draftController?.deleteDraft();
+      _closingWrite = _deleteAfterLoading();
+      await _closingWrite;
       if (mounted) _finish();
     }
+  }
+
+  Future<void> _deleteAfterLoading() async {
+    if (_isLoadingDraft) await _draftLoading;
+    _draftController?.disable();
+    await _draftController?.deleteDraft();
   }
 
   /// 恢复草稿内容
@@ -1320,7 +1351,10 @@ class _ReplySheetState extends ConsumerState<ReplySheet>
   }
 
   void _onContentChanged() {
-    if (_isEditMode || _draftController == null || _restoringDraft) {
+    if (_draftSettled ||
+        _isEditMode ||
+        _draftController == null ||
+        _restoringDraft) {
       return;
     }
     if (_isLoadingDraft || _pendingRestoreDraft != null) {
@@ -1347,6 +1381,7 @@ class _ReplySheetState extends ConsumerState<ReplySheet>
   AppLifecycleListener? _draftLifecycle;
   void _flushDraftForLifecycle({bool refresh = false}) {
     if (!mounted ||
+        _draftSettled ||
         _isSubmitting ||
         _isLoadingDraft ||
         _pendingRestoreDraft != null ||
@@ -1441,59 +1476,71 @@ class _ReplySheetState extends ConsumerState<ReplySheet>
     }
   }
 
-  @override
-  void dispose() {
+  /// 路由一旦退出，底栏就可能再次接收输入。退场动画结束后的卸载不能再次覆盖它。
+  void _settleDraft() {
+    if (_draftSettled) return;
+    _draftSettled = true;
     _loadingOverlayTimer?.cancel();
-    _switchTransition.dispose();
-    _routeAnimation?.removeStatusListener(_onRouteAnimationStatus);
     final rich = _richKey.currentState;
     final currentContentSafe = rich != null
         ? rich.flushToController()
-        : (_allowClose || _showPreview || _richFallback || !_richModeEnabled);
+        : (_isLoadingDraft ||
+              _allowClose ||
+              _showPreview ||
+              _richFallback ||
+              !_richModeEnabled);
+
+    // 富文本的最后一次序列化已经完成，交回的正文与保存的快照必须一致。
+    final draft = _draftController;
+    final onClosed = widget.onDraftClosed;
+    if (_submitted || _discarded) {
+      onClosed?.call(
+        '',
+        _closingWrite ?? widget.draftReleased ?? Future<void>.value(),
+      );
+    } else if (currentContentSafe && draft != null && !_reloadingDraft) {
+      final data = _currentDraftData();
+      if (_isLoadingDraft &&
+          (onClosed == null || !widget.initialContentIsComplete)) {
+        // 接手方将重新核对原稿，退场中的控制器不再自动上传本地快照。
+        if (onClosed != null) draft.disable();
+        // 包括普通回复抢先输入的正文，交由会话合并晚到的原稿。
+        if (data.hasContent) {
+          onClosed?.call(_contentController.text, null);
+        } else {
+          // 未读到原稿时空白不代表删除，仍沿用之前的写入任务。
+          onClosed?.call('', widget.draftReleased ?? Future<void>.value());
+        }
+      } else if (data.hasContent || _pendingRestoreDraft == null) {
+        Future<void> persist() =>
+            data.hasContent ? draft.saveNow(data) : draft.deleteDraft();
+        // 已交接完整正文时无需再次拼接，但仍要等到草稿序号就绪才能写入。
+        _closingWrite = _isLoadingDraft
+            ? _draftLoading!.then((_) => persist())
+            : persist();
+        onClosed?.call(
+          data.hasContent ? _contentController.text : '',
+          _closingWrite,
+        );
+      }
+    }
+  }
+
+  @override
+  void dispose() {
+    _switchTransition.dispose();
+    _routeAnimation?.removeStatusListener(_onRouteAnimationStatus);
     _draftLifecycle?.dispose();
-    // 移除监听器
     _contentController.removeListener(_onContentChanged);
     _titleController.removeListener(_onContentChanged);
     _contentController.removeListener(_onContentLengthChanged);
-
-    // 关闭时处理草稿：已提交则跳过，有内容则保存，无内容则删除
-    if (currentContentSafe &&
-        _draftController != null &&
-        !_submitted &&
-        !_discarded &&
-        !_isLoadingDraft) {
-      final hasContent =
-          _contentController.text.trim().isNotEmpty ||
-          (_isPrivateMessage && _titleController.text.trim().isNotEmpty);
-      if (_pendingRestoreDraft != null) {
-        if (hasContent) {
-          final data = DraftData(
-            reply: _contentController.text,
-            title: _isPrivateMessage ? _titleController.text : null,
-            action: _isPrivateMessage ? 'privateMessage' : 'reply',
-            replyToPostNumber: widget.replyToPost?.postNumber,
-            recipients: _isPrivateMessage ? _recipients : null,
-            archetypeId: _isPrivateMessage ? 'private_message' : 'regular',
-          );
-          _draftController!.saveNow(data);
-        }
-      } else if (hasContent) {
-        final data = DraftData(
-          reply: _contentController.text,
-          title: _isPrivateMessage ? _titleController.text : null,
-          action: _isPrivateMessage ? 'privateMessage' : 'reply',
-          replyToPostNumber: widget.replyToPost?.postNumber,
-          recipients: _isPrivateMessage ? _recipients : null,
-          archetypeId: _isPrivateMessage ? 'private_message' : 'regular',
-        );
-        // 异步保存，不阻塞 dispose
-        _draftController!.saveNow(data);
-      } else {
-        // 内容为空，删除草稿
-        _draftController!.deleteDraft();
-      }
+    _settleDraft();
+    final draft = _draftController;
+    if (_isLoadingDraft && _closingWrite != null && draft != null) {
+      unawaited(_closingWrite!.whenComplete(draft.dispose));
+    } else {
+      draft?.dispose();
     }
-    _draftController?.dispose();
 
     // 释放 Presence 服务（会自动离开频道）
     _presenceService?.dispose();
@@ -1552,6 +1599,16 @@ class _ReplySheetState extends ConsumerState<ReplySheet>
   }
 
   Future<void> _submitChecked() async {
+    if (widget.draftReleased != null && _isLoadingDraft) {
+      final body = _contentController.text;
+      await _draftLoading;
+      if (!mounted ||
+          _draftSettled ||
+          _allowClose ||
+          body != _contentController.text) {
+        return;
+      }
+    }
     if (_warnAboutPendingUploads()) return;
 
     // 富文本模式:镜像 debounce 窗口内提交也不丢内容,先强制序列化
@@ -1594,7 +1651,7 @@ class _ReplySheetState extends ConsumerState<ReplySheet>
     )) {
       return;
     }
-    if (!mounted || _closePending || _allowClose) return;
+    if (!mounted || _draftSettled || _closePending || _allowClose) return;
     if (!approved.verify(
       synchronize: _flushRichContent,
       read: _submissionValues,
@@ -1706,7 +1763,7 @@ class _ReplySheetState extends ConsumerState<ReplySheet>
           resizeToAvoidBottomInset: false,
           // ReactivePopScope 用于处理表情面板开启与未保存内容时的返回逻辑。
           // 非活跃富文本且无未保存编辑时同步放行，支持 Android 预测式返回；
-          // 正文一旦修改同帧同步翻回拦截，新回复草稿则在 dispose 中自动保存或清理。
+          // 正文一旦修改同帧同步翻回拦截，新回复草稿则在关闭时自动保存或清理。
           body: ReactivePopScope<dynamic>(
             listenable: _contentController,
             canPop: () {
@@ -1721,7 +1778,10 @@ class _ReplySheetState extends ConsumerState<ReplySheet>
                         !_showEmojiPanel;
             },
             onPopInvokedWithResult: (bool didPop, dynamic result) async {
-              if (didPop) return;
+              if (didPop) {
+                if (widget.onDraftClosed != null) _settleDraft();
+                return;
+              }
               if (!_showEmojiPanel) {
                 _closeWithCurrentContent(result);
                 return;

@@ -2374,10 +2374,14 @@ class _TopicDetailPageState extends ConsumerState<TopicDetailPage>
       return;
     }
     final draftKey = _replySession.draftKey;
+    final pending = _replySession.pendingWrite(draftKey);
+    if (pending != null) _replyDraftPreview.value = null;
     final store = ref.read(localDraftStoreProvider);
     unawaited(() async {
       String? preview;
       try {
+        if (pending != null) await pending;
+        if (!mounted || seq != _replyDraftReadSeq) return;
         final account = await DiscourseService().getUsername();
         if (account != null) {
           final entry = await store.read(account, draftKey);
@@ -2419,6 +2423,15 @@ class _TopicDetailPageState extends ConsumerState<TopicDetailPage>
     _refreshReplyDraftPreview();
   }
 
+  void _onReplyDraftClosed(String content, Future<void>? saved) {
+    // 通常在路由退出时交接，直接卸载时也要避开当前帧的组件销毁过程。
+    scheduleMicrotask(() {
+      if (!mounted) return;
+      _replySession.resumeFromFullEditor(content, saved);
+      _refreshReplyDraftPreview();
+    });
+  }
+
   void _onBottomMenuActiveChanged() {
     if (_bottomMenuSession.active && _replySession.active) {
       _replySession.close();
@@ -2447,7 +2460,8 @@ class _TopicDetailPageState extends ConsumerState<TopicDetailPage>
       case ReplyComposerMode.auto:
         if (!prefs.useRichComposer) return false;
         if (quote != null) return true;
-        final draft = _replySession.hasContent
+        final draft =
+            _replySession.hasContent && target?.id == _replySession.target?.id
             ? _replySession.text.text
             : await _readLocalDraftText(
                 Draft.replyKey(
@@ -2460,6 +2474,8 @@ class _TopicDetailPageState extends ConsumerState<TopicDetailPage>
   }
 
   Future<String?> _readLocalDraftText(String draftKey) async {
+    // 正文仍在会话中时已直接读取，空白状态不要用删除前的快照判断编辑器类型。
+    if (_replySession.pendingWrite(draftKey) != null) return null;
     try {
       final account = await DiscourseService().getUsername();
       if (account == null) return null;
@@ -2669,18 +2685,11 @@ class _TopicDetailPageState extends ConsumerState<TopicDetailPage>
       from.snapshot?.dispose();
       return;
     }
-    final handed = await _replySession.prepareHandOff();
-    if (!mounted) {
-      from.snapshot?.dispose();
-      return;
-    }
     // 草稿在后台交接:不等保存往返,编辑器立即展开
-    final released = _replySession.releaseDraftInBackground();
+    final handed = _replySession.prepareHandOff();
     await _handleReply(
       handed.target,
-      initialContent: handed.content.trim().isEmpty ? null : handed.content,
-      forceFullEditor: true,
-      initialContentIsComplete: true,
+      handoff: handed,
       morphFrom: from.rect,
       morphFromRadius: from.radius,
       morphFromColor: from.color,
@@ -2689,7 +2698,6 @@ class _TopicDetailPageState extends ConsumerState<TopicDetailPage>
       onHandoffComplete: () {
         if (mounted) _replySession.finishHandOff();
       },
-      draftReleased: released,
     );
   }
 
@@ -2708,7 +2716,7 @@ class _TopicDetailPageState extends ConsumerState<TopicDetailPage>
   void _handleReplyEntryTap() {
     final isLoggedIn = ref.read(currentUserProvider).value != null;
     if (isLoggedIn) {
-      unawaited(_handleReply(null));
+      unawaited(_handleReply(_replySession.resumeTarget));
     } else {
       unawaited(_goToLoginFromBottomBar());
     }
@@ -3546,17 +3554,7 @@ class _TopicDetailPageState extends ConsumerState<TopicDetailPage>
                                     duration: const Duration(milliseconds: 300),
                                     curve: Curves.easeOutCubic,
                                   );
-                                  showReplySheet(
-                                    context: context,
-                                    topicId: widget.topicId,
-                                    categoryId: detail.categoryId,
-                                    initialContent: '$imageMarkdown\n',
-                                    topicTitle: detail.title,
-                                    isPrivateMessageTopic:
-                                        detail.isPrivateMessage,
-                                    isPmWithNonHumanUser:
-                                        detail.pmWithNonHumanUser,
-                                  );
+                                  _replyWithAiImage(imageMarkdown);
                                 },
                         );
                       },
@@ -3585,6 +3583,23 @@ class _TopicDetailPageState extends ConsumerState<TopicDetailPage>
   /// 分栏本身没问题，但链接点击时 stackProvider 始终为 null——根因就是
   /// 这个分支漏包）。
   Widget _wrapEmbeddedStack(Widget child) {
+    child = TopicReplyScope(
+      topicId: widget.topicId,
+      onReply: (sheetContext, target, {initialContent, quote}) {
+        if (!mounted) return;
+        // 窄屏仍在楼层详情上方打开完整编辑器，宽屏先让出被遮挡的停靠区。
+        if (_dockedComposerEnabled) Navigator.of(sheetContext).pop();
+        unawaited(
+          _handleReply(
+            target,
+            quote: quote,
+            initialContent: initialContent,
+            forceFullEditor: true,
+          ),
+        );
+      },
+      child: child,
+    );
     child = QuoteNavigationScope(
       topicId: widget.topicId,
       onJump: _jumpToPostInTopic,
@@ -3608,6 +3623,17 @@ class _TopicDetailPageState extends ConsumerState<TopicDetailPage>
     return child;
   }
 
+  void _replyWithAiImage(String imageMarkdown) {
+    if (!mounted) return;
+    unawaited(
+      _handleReply(
+        null,
+        initialContent: '$imageMarkdown\n',
+        forceFullEditor: true,
+      ),
+    );
+  }
+
   void _showAiAssistantSheet(TopicDetail detail) {
     _isAiSheetOpen = true;
     // 在 modal 外部获取状态栏高度，因为 showModalBottomSheet 会清零 padding.top
@@ -3628,16 +3654,7 @@ class _TopicDetailPageState extends ConsumerState<TopicDetailPage>
         onReplyToTopic: (imageMarkdown) {
           // 关闭 AI Sheet（预览页已在内部自行关闭）
           Navigator.pop(sheetContext);
-          // 打开回复框，预填上传后的图片 markdown
-          showReplySheet(
-            context: context,
-            topicId: widget.topicId,
-            categoryId: detail.categoryId,
-            initialContent: '$imageMarkdown\n',
-            topicTitle: detail.title,
-            isPrivateMessageTopic: detail.isPrivateMessage,
-            isPmWithNonHumanUser: detail.pmWithNonHumanUser,
-          );
+          _replyWithAiImage(imageMarkdown);
         },
       ),
     ).then((_) => _isAiSheetOpen = false);

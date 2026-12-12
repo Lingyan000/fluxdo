@@ -42,71 +42,79 @@ extension _UserActions on _TopicDetailPageState {
     }
   }
 
-  /// 回复入口汇合点(带 [initialContent] 时作为引用插入):手机 / 中屏走
-  /// 底栏快捷回复,宽屏阅读栏形态走停靠编辑器;[forceFullEditor] 时打开
-  /// 完整编辑器弹层。
+  /// 引用插入正在写的回复，普通预填（提及、Boost、待审原文等）尊重指定的回复对象。
   Future<void> _handleReply(
     Post? replyToPost, {
     String? initialContent,
+    String? quote,
     bool forceFullEditor = false,
-    bool initialContentIsComplete = false,
+    ReplyEditorHandoff? handoff,
     Rect? morphFrom,
     double morphFromRadius = 0,
     Color? morphFromColor,
     VoidCallback? onHandoffComplete,
     ui.Image? morphFromSnapshot,
     VoidCallback? onHandoffStart,
-
-    /// 快捷回复交出的草稿保存落定后完成：编辑器的草稿核对先等它
-    Future<void>? draftReleased,
   }) async {
-    if (!forceFullEditor && _quickReplyEnabled) {
-      // 快捷回复已打开时一律在其中继续(引用插入其中,需要时手动展开)
-      if (_replySession.active ||
-          !await _prefersFullEditor(
-            target: replyToPost,
-            quote: initialContent,
-          )) {
-        if (initialContent != null) {
-          await _replySession.insertQuote(initialContent, target: replyToPost);
+    assert(quote == null || initialContent == null);
+    if (quote != null && replyToPost?.postNumber == 1) replyToPost = null;
+    if (handoff == null && _dockedComposerEnabled) {
+      await _dockedComposer.open(
+        target: replyToPost,
+        quote: quote,
+        initialContent: initialContent,
+      );
+      return;
+    }
+    if (handoff == null && _quickReplyEnabled) {
+      // 页面重开后可能只有本地草稿摘要，引用应接着底栏显示的那一份写。
+      if (quote != null && _replyDraftPreview.value != null) {
+        replyToPost = _replySession.target;
+      }
+      final full =
+          forceFullEditor ||
+          (!_replySession.active &&
+              await _prefersFullEditor(target: replyToPost, quote: quote));
+      if (!mounted) return;
+      if (!full || (!forceFullEditor && _replySession.active)) {
+        if (quote != null) {
+          await _replySession.insertQuote(quote, target: replyToPost);
         } else {
-          await _replySession.open(target: replyToPost);
+          await _replySession.open(
+            target: replyToPost,
+            initialContent: initialContent,
+          );
         }
         return;
       }
-      if (!mounted) return;
       // 直接打开完整编辑器:从底栏回复胶囊长出;草稿在后台交接,不等保存
-      draftReleased ??= _replySession.releaseForFullEditor();
-      final source = _replyEntryMorphSource();
+      handoff = await _replySession.releaseForFullEditor(
+        target: replyToPost,
+        quote: quote,
+        initialContent: initialContent,
+      );
+      if (!mounted || handoff == null) return;
+      final source = forceFullEditor ? null : _replyEntryMorphSource();
       morphFrom ??= source?.rect;
       if (source != null) {
         morphFromRadius = source.radius;
         morphFromColor ??= source.color;
       }
     }
-    if (!forceFullEditor && _dockedComposerEnabled) {
-      await _dockedComposer.open(target: replyToPost, quote: initialContent);
-      return;
-    }
     final params = _params;
     final notifier = ref.read(topicDetailProvider(params).notifier);
     final detail = ref.read(topicDetailProvider(params)).value;
     final wasAtBottom = !notifier.hasMoreAfter;
 
-    // 预加载草稿：在点击回复时就发起请求，利用 BottomSheet 动画时间并行加载
-    final draftKey = Draft.replyKey(
-      widget.topicId,
-      replyToPostNumber: replyToPost?.postNumber,
-    );
-    final preloadedDraftFuture = _preloadDraftAfter(draftReleased, draftKey);
-
     final newPost = await showReplySheet(
       context: context,
       topicId: widget.topicId,
       categoryId: detail?.categoryId,
-      replyToPost: replyToPost,
-      initialContent: initialContent,
-      initialContentIsComplete: initialContentIsComplete,
+      replyToPost: handoff == null ? replyToPost : handoff.target,
+      initialContent: handoff == null
+          ? quote ?? initialContent
+          : handoff.content,
+      initialContentIsComplete: handoff?.complete ?? false,
       morphFrom: morphFrom,
       morphFromRadius: morphFromRadius,
       morphFromColor: morphFromColor,
@@ -115,44 +123,24 @@ extension _UserActions on _TopicDetailPageState {
       morphFromSnapshot: morphFromSnapshot,
       onHandoffStart: onHandoffStart,
       topicTitle: detail?.title,
-      preloadedDraftFuture: preloadedDraftFuture,
+      draftReleased: handoff?.released,
+      onDraftClosed: handoff == null ? null : _onReplyDraftClosed,
       isPrivateMessageTopic: detail?.isPrivateMessage ?? false,
       isPmWithNonHumanUser: detail?.pmWithNonHumanUser ?? false,
       // 回复被送审:即时挂进帖子流底部的待审块(官方同款行为)
       onEnqueued: (pending) => ref
           .read(topicDetailProvider(params).notifier)
           .addPendingPost(pending),
-      shortcutSurface: const ShortcutSurfaceConfig(
+      shortcutSurface: ShortcutSurfaceConfig(
         id: ShortcutSurfaceIds.replyComposer,
-        triggerAction: ShortcutAction.replyTopic,
+        triggerAction: quote != null
+            ? ShortcutAction.quotePost
+            : ShortcutAction.replyTopic,
         repeatActions: ShortcutSurfaceActionSets.replyComposerTriggers,
       ),
     );
 
-    if (newPost != null && mounted) {
-      _updateNestedViewAfterReply(newPost);
-
-      final addedToView = ref
-          .read(topicDetailProvider(params).notifier)
-          .addPost(newPost, wasAtBottom: wasAtBottom);
-
-      if (addedToView) {
-        // 回复面板关闭后键盘收起动画约 700ms，期间 viewport 高度持续增大、
-        // maxScrollExtent 持续减小。若此时滚动，位置很快会超出 maxScrollExtent，
-        // BouncingScrollPhysics 触发弹回，表现为底部弹跳。
-        // 等待键盘完全收起（viewInsets.bottom == 0）后再滚动。
-        _scrollAfterKeyboardDismiss(newPost.postNumber);
-      } else {
-        if (mounted) {
-          ToastService.show(
-            S.current.post_replySent,
-            type: ToastType.success,
-            actionLabel: S.current.post_replySentAction,
-            onAction: () => _scrollToPost(newPost.postNumber),
-          );
-        }
-      }
-    }
+    if (newPost != null && mounted) _afterReplyPosted(newPost, wasAtBottom);
   }
 
   /// 等待键盘完全收起后再滚动到指定帖子
@@ -947,13 +935,6 @@ extension _UserActions on _TopicDetailPageState {
     return post;
   }
 
-  /// 预取草稿(利用弹层动画时间并行加载);[released] 非空时先等快捷回复
-  /// 交出的草稿保存落定,取到的才是最新序号
-  Future<Draft?> _preloadDraftAfter(Future<void>? released, String draftKey) {
-    if (released == null) return DiscourseService().getDraft(draftKey);
-    return released.then((_) => DiscourseService().getDraft(draftKey));
-  }
-
   /// 回复发出后:并入帖子流并滚到新帖,不在当前窗口时给可跳转的提示
   void _afterReplyPosted(Post newPost, bool wasAtBottom) {
     _updateNestedViewAfterReply(newPost);
@@ -973,11 +954,6 @@ extension _UserActions on _TopicDetailPageState {
   }
 
   Future<void> _handleQuotePost(Post post) async {
-    final params = _params;
-    final notifier = ref.read(topicDetailProvider(params).notifier);
-    final detail = ref.read(topicDetailProvider(params)).value;
-    final wasAtBottom = !notifier.hasMoreAfter;
-
     String markdown = '';
     final raw = await DiscourseService().getPostRaw(post.id);
     if (raw != null && raw.trim().isNotEmpty) {
@@ -997,69 +973,7 @@ extension _UserActions on _TopicDetailPageState {
       topicId: widget.topicId,
     );
 
-    ({Rect rect, double radius, Color color})? morph;
-    Future<void>? draftReleased;
-    if (_quickReplyEnabled) {
-      if (_replySession.active ||
-          !await _prefersFullEditor(target: post, quote: quote)) {
-        await _replySession.insertQuote(quote, target: post);
-        return;
-      }
-      if (!mounted) return;
-      // 直接打开完整编辑器:从底栏回复胶囊长出;草稿在后台交接,不等保存
-      draftReleased = _replySession.releaseForFullEditor();
-      morph = _replyEntryMorphSource();
-    }
-    if (_dockedComposerEnabled) {
-      await _dockedComposer.open(target: post, quote: quote);
-      return;
-    }
-
-    final draftKey = Draft.replyKey(
-      widget.topicId,
-      replyToPostNumber: post.postNumber,
-    );
-    final preloadedDraftFuture = _preloadDraftAfter(draftReleased, draftKey);
-
-    final newPost = await showReplySheet(
-      context: context,
-      topicId: widget.topicId,
-      categoryId: detail?.categoryId,
-      replyToPost: post,
-      initialContent: quote,
-      morphFrom: morph?.rect,
-      morphFromRadius: morph?.radius ?? 0,
-      morphFromColor: morph?.color,
-      returnAnchor: _replyEntryMorphSource,
-      topicTitle: detail?.title,
-      preloadedDraftFuture: preloadedDraftFuture,
-      isPrivateMessageTopic: detail?.isPrivateMessage ?? false,
-      isPmWithNonHumanUser: detail?.pmWithNonHumanUser ?? false,
-      shortcutSurface: const ShortcutSurfaceConfig(
-        id: ShortcutSurfaceIds.replyComposer,
-        triggerAction: ShortcutAction.quotePost,
-        repeatActions: ShortcutSurfaceActionSets.replyComposerTriggers,
-      ),
-    );
-
-    if (newPost != null && mounted) {
-      _updateNestedViewAfterReply(newPost);
-
-      final addedToView = ref
-          .read(topicDetailProvider(params).notifier)
-          .addPost(newPost, wasAtBottom: wasAtBottom);
-
-      if (addedToView) {
-        _scrollAfterKeyboardDismiss(newPost.postNumber);
-      } else {
-        ToastService.show(
-          S.current.post_replySent,
-          type: ToastType.success,
-          actionLabel: S.current.post_replySentAction,
-          onAction: () => _scrollToPost(newPost.postNumber),
-        );
-      }
-    }
+    await _handleReply(post, quote: quote);
   }
 
   Future<void> _togglePostLike(Post post) async {
@@ -1512,10 +1426,6 @@ extension _UserActions on _TopicDetailPageState {
 
   /// 处理划词引用
   Future<void> _handleQuoteSelection(String selectedText, Post post) async {
-    final params = _params;
-    final notifier = ref.read(topicDetailProvider(params).notifier);
-    final detail = ref.read(topicDetailProvider(params)).value;
-    final wasAtBottom = !notifier.hasMoreAfter;
     final codePayload = CodeSelectionContextTracker.instance.decodePayload(
       selectedText,
     );
@@ -1557,148 +1467,12 @@ extension _UserActions on _TopicDetailPageState {
       topicId: widget.topicId,
     );
 
-    // 预加载草稿
-    ({Rect rect, double radius, Color color})? morph;
-    Future<void>? draftReleased;
-    if (_quickReplyEnabled) {
-      if (_replySession.active ||
-          !await _prefersFullEditor(target: post, quote: quote)) {
-        await _replySession.insertQuote(quote, target: post);
-        return;
-      }
-      if (!mounted) return;
-      // 直接打开完整编辑器:从底栏回复胶囊长出;草稿在后台交接,不等保存
-      draftReleased = _replySession.releaseForFullEditor();
-      morph = _replyEntryMorphSource();
-    }
-    if (_dockedComposerEnabled) {
-      await _dockedComposer.open(target: post, quote: quote);
-      return;
-    }
-
-    final draftKey = Draft.replyKey(
-      widget.topicId,
-      replyToPostNumber: post.postNumber,
-    );
-    final preloadedDraftFuture = _preloadDraftAfter(draftReleased, draftKey);
-
-    // 打开回复框，预填引用内容（回复给被引用的帖子）
-    final newPost = await showReplySheet(
-      context: context,
-      topicId: widget.topicId,
-      categoryId: detail?.categoryId,
-      replyToPost: post,
-      initialContent: quote,
-      morphFrom: morph?.rect,
-      morphFromRadius: morph?.radius ?? 0,
-      morphFromColor: morph?.color,
-      returnAnchor: _replyEntryMorphSource,
-      topicTitle: detail?.title,
-      preloadedDraftFuture: preloadedDraftFuture,
-      isPrivateMessageTopic: detail?.isPrivateMessage ?? false,
-      isPmWithNonHumanUser: detail?.pmWithNonHumanUser ?? false,
-      shortcutSurface: const ShortcutSurfaceConfig(
-        id: ShortcutSurfaceIds.replyComposer,
-        triggerAction: ShortcutAction.quotePost,
-        repeatActions: ShortcutSurfaceActionSets.replyComposerTriggers,
-      ),
-    );
-
-    if (newPost != null && mounted) {
-      _updateNestedViewAfterReply(newPost);
-
-      final addedToView = ref
-          .read(topicDetailProvider(params).notifier)
-          .addPost(newPost, wasAtBottom: wasAtBottom);
-      if (addedToView) {
-        _scrollAfterKeyboardDismiss(newPost.postNumber);
-      } else {
-        if (mounted) {
-          ToastService.show(
-            S.current.post_replySent,
-            type: ToastType.success,
-            actionLabel: S.current.post_replySentAction,
-            onAction: () => _scrollToPost(newPost.postNumber),
-          );
-        }
-      }
-    }
+    await _handleReply(post, quote: quote);
   }
 
   /// 处理图片引用（quote 已在 ImageContextMenu 中构建好）
-  Future<void> _handleImageQuote(String quote, Post post) async {
-    final params = _params;
-    final notifier = ref.read(topicDetailProvider(params).notifier);
-    final detail = ref.read(topicDetailProvider(params)).value;
-    final wasAtBottom = !notifier.hasMoreAfter;
-
-    // 预加载草稿
-    ({Rect rect, double radius, Color color})? morph;
-    Future<void>? draftReleased;
-    if (_quickReplyEnabled) {
-      if (_replySession.active ||
-          !await _prefersFullEditor(target: post, quote: quote)) {
-        await _replySession.insertQuote(quote, target: post);
-        return;
-      }
-      if (!mounted) return;
-      // 直接打开完整编辑器:从底栏回复胶囊长出;草稿在后台交接,不等保存
-      draftReleased = _replySession.releaseForFullEditor();
-      morph = _replyEntryMorphSource();
-    }
-    if (_dockedComposerEnabled) {
-      await _dockedComposer.open(target: post, quote: quote);
-      return;
-    }
-
-    final draftKey = Draft.replyKey(
-      widget.topicId,
-      replyToPostNumber: post.postNumber,
-    );
-    final preloadedDraftFuture = _preloadDraftAfter(draftReleased, draftKey);
-
-    // 打开回复框，预填引用内容
-    final newPost = await showReplySheet(
-      context: context,
-      topicId: widget.topicId,
-      categoryId: detail?.categoryId,
-      replyToPost: post,
-      initialContent: quote,
-      morphFrom: morph?.rect,
-      morphFromRadius: morph?.radius ?? 0,
-      morphFromColor: morph?.color,
-      returnAnchor: _replyEntryMorphSource,
-      topicTitle: detail?.title,
-      preloadedDraftFuture: preloadedDraftFuture,
-      isPrivateMessageTopic: detail?.isPrivateMessage ?? false,
-      isPmWithNonHumanUser: detail?.pmWithNonHumanUser ?? false,
-      shortcutSurface: const ShortcutSurfaceConfig(
-        id: ShortcutSurfaceIds.replyComposer,
-        triggerAction: ShortcutAction.quotePost,
-        repeatActions: ShortcutSurfaceActionSets.replyComposerTriggers,
-      ),
-    );
-
-    if (newPost != null && mounted) {
-      _updateNestedViewAfterReply(newPost);
-
-      final addedToView = ref
-          .read(topicDetailProvider(params).notifier)
-          .addPost(newPost, wasAtBottom: wasAtBottom);
-      if (addedToView) {
-        _scrollAfterKeyboardDismiss(newPost.postNumber);
-      } else {
-        if (mounted) {
-          ToastService.show(
-            S.current.post_replySent,
-            type: ToastType.success,
-            actionLabel: S.current.post_replySentAction,
-            onAction: () => unawaited(_jumpToPostInTopic(newPost.postNumber)),
-          );
-        }
-      }
-    }
-  }
+  Future<void> _handleImageQuote(String quote, Post post) =>
+      _handleReply(post, quote: quote);
 
   /// 当前活跃的嵌套视图 family 参数(context 定位模式带目标楼层)
   NestedTopicParams get _activeNestedParams => NestedTopicParams(

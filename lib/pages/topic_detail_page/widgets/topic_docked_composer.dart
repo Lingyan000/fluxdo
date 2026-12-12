@@ -47,11 +47,16 @@ class TopicDockedComposerController extends ChangeNotifier {
       _editorKey.currentState as ReplyComposerHandle?;
 
   /// 打开（或切换到）回复 [target]；[quote] 非空时作为引用插入
-  Future<void> open({Post? target, String? quote}) async {
+  Future<void> open({
+    Post? target,
+    String? quote,
+    String? initialContent,
+  }) async {
+    assert(quote == null || initialContent == null);
     if (!_open) {
       _target = target;
       // 引用走编辑器原有语义：引用前缀 + 该回复对象的已存草稿
-      _rebuild(initialContent: quote, complete: false);
+      _rebuild(initialContent: quote ?? initialContent, complete: false);
       _open = true;
       _minimized = false;
       notifyListeners();
@@ -60,27 +65,27 @@ class TopicDockedComposerController extends ChangeNotifier {
 
     _minimized = false;
     final handle = _handle;
-    if (quote != null) {
-      // 引用不切换回复对象：取出正文追加引用后重建
+    final sameTarget = target?.id == _target?.id;
+    if (quote != null || (sameTarget && initialContent != null)) {
+      // 只有引用可跨楼层插入，其他预填内容先确认回复对象。
       if (handle == null) return;
       final content = await handle.detachContent(deleteDraft: false);
       if (content == null || !_open || !identical(_handle, handle)) {
         if (_open) notifyListeners();
         return;
       }
-      final value = TopicReplySession.withQuoteInserted(
-        TextEditingValue(
-          text: content,
-          selection: TextSelection.collapsed(offset: content.length),
-        ),
-        quote,
-      );
-      _rebuild(initialContent: value.text, complete: true);
+      final body = quote == null
+          ? '$initialContent$content'
+          : TopicReplySession.withQuoteInserted(
+              TextEditingValue(text: content),
+              quote,
+            ).text;
+      _rebuild(initialContent: body, complete: true);
       notifyListeners();
       return;
     }
 
-    if (target?.id == _target?.id) {
+    if (sameTarget) {
       notifyListeners();
       return;
     }
@@ -98,7 +103,10 @@ class TopicDockedComposerController extends ChangeNotifier {
           final content = await handle.detachContent(deleteDraft: true);
           if (content == null || !_open || !identical(_handle, handle)) return;
           _target = target;
-          _rebuild(initialContent: content, complete: true);
+          _rebuild(
+            initialContent: '${initialContent ?? ''}$content',
+            complete: true,
+          );
         case ReplyTargetSwitch.saveAndStartNew:
           if (handle.hasPendingUploads) {
             ToastService.showInfo(S.current.editorUploads_pendingSwitchMode);
@@ -107,11 +115,11 @@ class TopicDockedComposerController extends ChangeNotifier {
           }
           // 旧编辑器卸载时自动存草稿；新对象加载自己的草稿
           _target = target;
-          _rebuild(initialContent: null, complete: false);
+          _rebuild(initialContent: initialContent, complete: false);
       }
     } else {
       _target = target;
-      _rebuild(initialContent: null, complete: false);
+      _rebuild(initialContent: initialContent, complete: false);
     }
     notifyListeners();
   }

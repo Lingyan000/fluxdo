@@ -1,3 +1,4 @@
+import 'dart:async';
 import 'dart:convert';
 
 import 'package:dio/dio.dart';
@@ -11,6 +12,7 @@ import 'package:flutter_test/flutter_test.dart';
 import 'package:fluxdo/l10n/s.dart';
 import 'package:fluxdo/models/draft.dart';
 import 'package:fluxdo/pages/create_topic_page.dart';
+import 'package:fluxdo/pages/topic_detail_page/controllers/topic_reply_session.dart';
 import 'package:fluxdo/providers/theme_provider.dart';
 import 'package:fluxdo/services/local_notification_service.dart';
 import 'package:fluxdo/services/preloaded_data_service.dart';
@@ -48,6 +50,9 @@ Future<void> _pumpReply(
   bool desktop = false,
   bool canCreateTopic = false,
   Post? modalReplyToPost,
+  Future<Draft?>? loadingDraft,
+  void Function(String, Future<void>?)? onDraftClosed,
+  Future<void> Function(Map)? onSaving,
   Draft? Function()? remoteDraft,
   MemoryDraftStore? draftStore,
   List<Map>? draftWrites,
@@ -69,7 +74,7 @@ Future<void> _pumpReply(
   final prefs = await SharedPreferences.getInstance();
   FlutterSecureStorage.setMockInitialValues({'linux_do_username': 'tester'});
   final mock = InterceptorsWrapper(
-    onRequest: (options, handler) {
+    onRequest: (options, handler) async {
       requests?.add('${options.method} ${options.path}');
       final draft = remoteDraft?.call();
       if (options.method == 'POST' && options.path == '/drafts.json') {
@@ -91,6 +96,7 @@ Future<void> _pumpReply(
           );
           return;
         }
+        if (onSaving != null) await onSaving(options.data as Map);
       }
       handler.resolve(
         Response(
@@ -157,11 +163,13 @@ Future<void> _pumpReply(
                         isPrivateMessageTopic: false,
                         categoryId: 7,
                         replyToPost: modalReplyToPost,
-                        initialContentIsComplete: true,
+                        initialContentIsComplete: loadingDraft == null,
+                        onDraftClosed: onDraftClosed,
                         morphFrom: entry == _ReplyEntry.quickReply
                             ? const Rect.fromLTWH(12, 280, 360, 160)
                             : null,
-                        preloadedDraftFuture: Future.value(null),
+                        preloadedDraftFuture:
+                            loadingDraft ?? Future.value(null),
                       ),
                       child: const Text('展开回复'),
                     ),
@@ -174,6 +182,10 @@ Future<void> _pumpReply(
   );
   if (entry != _ReplyEntry.embedded) await tester.tap(find.text('展开回复'));
   await tester.pump();
+  if (loadingDraft != null) {
+    await tester.pump(const Duration(milliseconds: 380));
+    return;
+  }
   await tester.pump(const Duration(milliseconds: 600));
   // 草稿的本地存储读取需要让平台异步回调完成，再操作被遮罩覆盖的页头。
   for (
@@ -207,6 +219,227 @@ Future<void> _waitForRichDraft(WidgetTester tester, String text) async {
 }
 
 void main() {
+  for (final entry in [_ReplyEntry.modal, _ReplyEntry.quickReply]) {
+    testWidgets('全屏退场期间底栏可点时已经交回正文，卸载不会重复交回 $entry', (tester) async {
+      final returned = <String>[];
+      await _pumpReply(
+        tester,
+        width: 390,
+        entry: entry,
+        onDraftClosed: (content, _) => returned.add(content),
+      );
+      tester
+              .widget<MarkdownEditor>(find.byType(MarkdownEditor))
+              .controller
+              .text =
+          '正文';
+      await tester.tap(find.byType(CloseButton));
+      await tester.pump();
+      await tester.pump(const Duration(milliseconds: 70));
+      expect(find.text('展开回复').hitTestable(), findsOneWidget);
+      expect(returned, ['正文']);
+      await tester.pumpAndSettle();
+      expect(returned, ['正文']);
+    });
+  }
+
+  testWidgets('普通全屏加载中输入后立即返回，快捷回复仍保留新输入和原稿', (tester) async {
+    final store = MemoryDraftStore();
+    final session = TopicReplySession(
+      topicId: 1,
+      localStore: store,
+      confirmSwitch: (_, _) async => fail('不应切换回复对象'),
+    );
+    addTearDown(session.dispose);
+    await session.releaseForFullEditor(target: null);
+    final gate = Completer<Draft?>();
+    const remote = Draft(
+      draftKey: 'topic_1',
+      data: DraftData(reply: '原稿'),
+    );
+    await _pumpReply(
+      tester,
+      width: 390,
+      entry: _ReplyEntry.modal,
+      draftStore: store,
+      loadingDraft: gate.future,
+      remoteDraft: () => remote,
+      onDraftClosed: session.resumeFromFullEditor,
+    );
+    await tester.enterText(
+      find
+          .descendant(
+            of: find.byType(MarkdownEditor),
+            matching: find.byType(TextField),
+          )
+          .first,
+      '抢先输入',
+    );
+    await tester.binding.handlePopRoute();
+    await tester.pumpAndSettle();
+    expect(session.text.text, startsWith('抢先输入'));
+    gate.complete(remote);
+    await session.open();
+    await tester.pump(const Duration(milliseconds: 50));
+    expect(session.text.text, '抢先输入\n\n原稿');
+    session.close();
+    await tester.pump(const Duration(seconds: 3));
+  });
+
+  testWidgets('全屏保存未完成时快捷回复继续输入，不误报冲突并按新序号保存', (tester) async {
+    final store = MemoryDraftStore();
+    final session = TopicReplySession(
+      topicId: 1,
+      localStore: store,
+      confirmSwitch: (_, _) async => fail('不应切换回复对象'),
+    );
+    addTearDown(session.dispose);
+    final handed = (await session.releaseForFullEditor(target: null))!;
+    final gate = Completer<void>();
+    final writes = <Map>[];
+    Draft? remote;
+    await _pumpReply(
+      tester,
+      draftStore: store,
+      sheet: ReplySheet(
+        topicId: 1,
+        draftReleased: handed.released,
+        onDraftClosed: session.resumeFromFullEditor,
+      ),
+      draftWrites: writes,
+      remoteDraft: () => remote,
+      onSaving: (body) async {
+        await gate.future;
+        remote = Draft(
+          draftKey: 'topic_1',
+          data: DraftData.fromJson(jsonDecode(body['data'] as String)),
+          sequence: (body['sequence'] as int) + 1,
+        );
+      },
+    );
+    tester.widget<MarkdownEditor>(find.byType(MarkdownEditor)).controller.text =
+        'A';
+    await tester.pumpWidget(const SizedBox.shrink());
+    await tester.pump(const Duration(milliseconds: 30));
+    expect(writes, hasLength(1));
+    await session.open();
+    await tester.pump(const Duration(milliseconds: 30));
+    session.insertText('B');
+    await tester.pump(const Duration(milliseconds: 30));
+    expect(session.text.text, 'AB');
+    gate.complete();
+    await tester.pump(const Duration(milliseconds: 50));
+    await tester.pump(const Duration(seconds: 3));
+    await session.submit((content, target, controller) async {
+      expect(content, 'AB');
+      expect(controller?.hasConflict, isFalse);
+      return false;
+    });
+    expect(writes.map((write) => write['sequence']), [0, 1]);
+    expect(remote?.data.reply, 'AB');
+    session.close();
+    await tester.pump(const Duration(milliseconds: 50));
+  });
+
+  testWidgets('连续切换全屏和快捷回复时，上一份写入完成之前只交接正文', (tester) async {
+    final store = MemoryDraftStore();
+    final session = TopicReplySession(
+      topicId: 1,
+      localStore: store,
+      confirmSwitch: (_, _) async => fail('不应切换回复对象'),
+    );
+    addTearDown(session.dispose);
+    final gate = Completer<void>();
+    final writes = <Map>[];
+    Draft? remote;
+    await _pumpReply(
+      tester,
+      draftStore: store,
+      sheet: ReplySheet(
+        topicId: 1,
+        initialContent: 'A',
+        initialContentIsComplete: true,
+        draftReleased: gate.future,
+        onDraftClosed: session.resumeFromFullEditor,
+      ),
+      draftWrites: writes,
+      remoteDraft: () => remote,
+      onSaving: (body) async {
+        remote = Draft(
+          draftKey: 'topic_1',
+          data: DraftData.fromJson(jsonDecode(body['data'] as String)),
+          sequence: (body['sequence'] as int) + 1,
+        );
+      },
+    );
+    tester.widget<MarkdownEditor>(find.byType(MarkdownEditor)).controller.text =
+        'AB';
+    await tester.pumpWidget(const SizedBox.shrink());
+    expect(session.text.text, 'AB');
+    await session.open();
+    session.insertText('C');
+    await tester.pump(const Duration(milliseconds: 50));
+    expect(writes, isEmpty);
+    expect(store.writes, 0);
+    remote = const Draft(
+      draftKey: 'topic_1',
+      data: DraftData(reply: 'A'),
+      sequence: 1,
+    );
+    gate.complete();
+    await tester.pump(const Duration(milliseconds: 50));
+    await tester.pump(const Duration(seconds: 3));
+    expect(writes.map((write) => write['sequence']), [1, 2]);
+    expect(remote?.data.reply, 'ABC');
+    expect(session.text.text, 'ABC');
+    session.close();
+    await tester.pump(const Duration(milliseconds: 50));
+  });
+
+  testWidgets('直接引用打开完整编辑器，关闭后快捷回复接回同一楼层的最新正文', (tester) async {
+    final store = MemoryDraftStore();
+    final session = TopicReplySession(
+      topicId: 1,
+      localStore: store,
+      confirmSwitch: (_, _) async => fail('续写不应切换回复对象'),
+    );
+    addTearDown(session.dispose);
+    final post = Post.fromJson({'id': 11, 'post_number': 2, 'username': 'a'});
+    const quote = '[quote="a, post:2, topic:1"]\n原文\n[/quote]\n\n';
+    final handed = (await session.releaseForFullEditor(
+      target: post,
+      quote: quote,
+    ))!;
+    await _pumpReply(
+      tester,
+      draftStore: store,
+      sheet: ReplySheet(
+        topicId: 1,
+        replyToPost: post,
+        initialContent: handed.content,
+        initialContentIsComplete: handed.complete,
+        onDraftClosed: session.resumeFromFullEditor,
+      ),
+    );
+    final editor = tester.widget<MarkdownEditor>(find.byType(MarkdownEditor));
+    expect(editor.controller.text, quote);
+    editor.controller.text += '全屏补充';
+    await tester.pumpWidget(const SizedBox.shrink());
+    expect(session.resumeTarget, post);
+    expect(session.draftKey, Draft.postReplyKey(1, 2));
+    await session.open(target: session.resumeTarget);
+    expect(session.text.text, '$quote全屏补充');
+    session.insertText('和快捷补充');
+    final expanded = session.prepareHandOff();
+    expect(expanded.target, post);
+    expect(expanded.content, '$quote全屏补充和快捷补充');
+    session.finishHandOff();
+    await tester.pump(const Duration(seconds: 1));
+    await expanded.released;
+    expect(store.entry?.data.reply, expanded.content);
+    expect(store.entry?.data.replyToPostNumber, 2);
+  });
+
   for (final (canCreate, isPrivate) in [(false, false), (true, true)]) {
     testWidgets('私信或没有发帖权限时隐藏链接话题入口 $canCreate/$isPrivate', (tester) async {
       await _pumpReply(
@@ -787,11 +1020,15 @@ void main() {
 
   testWidgets('富文本关闭前同步 debounce 窗口中的最新草稿', (tester) async {
     final writes = <Map>[];
+    String? returned;
     await _pumpReply(
       tester,
       rich: true,
       draftWrites: writes,
-      sheet: const ReplySheet(topicId: 1),
+      sheet: ReplySheet(
+        topicId: 1,
+        onDraftClosed: (content, _) => returned = content,
+      ),
     );
     await _waitForRichDraft(tester, '');
     final editor = tester.widget<FluxdoEditor>(find.byType(FluxdoEditor)).state;
@@ -810,6 +1047,7 @@ void main() {
       await Future<void>.delayed(const Duration(milliseconds: 100));
     });
     expect(writes, isNotEmpty);
+    expect(returned, contains('关闭前尚未 debounce 的最新正文'));
     expect(
       writes.map((write) => jsonDecode(write['data'] as String)['reply']),
       contains(contains('关闭前尚未 debounce 的最新正文')),

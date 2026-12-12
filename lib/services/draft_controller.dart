@@ -107,7 +107,13 @@ class DraftController {
   }
 
   /// 在线时先核对云端；离线或请求失败时恢复本地未上传内容及缓存。
-  Future<Draft?> loadDraft({Future<Draft?>? preloadedDraftFuture}) async {
+  Future<Draft?> loadDraft({
+    Future<Draft?>? preloadedDraftFuture,
+    // 交接前最后一次尝试保存的正文。本地快照不可用时也能认出自己的云端回写。
+    DraftData? previousAttempt,
+    // 本地序号和指纹就绪后可接收交接期间的输入，云端核对仍能识别其他设备的修改。
+    VoidCallback? onLocalReady,
+  }) async {
     // 尽早接住预加载请求的异常，避免读取本地期间形成未处理 Future。
     var preloadFailed = false;
     final remote = preloadedDraftFuture?.then<Draft?>(
@@ -118,6 +124,9 @@ class DraftController {
       },
     );
     _loading = true;
+    if (previousAttempt != null) {
+      _lastAttemptFingerprint = previousAttempt.contentFingerprint;
+    }
     final revision = _revision;
     try {
       final local = await _readLocalDraft();
@@ -134,6 +143,7 @@ class DraftController {
           local.synced ? DraftSaveStatus.saved : DraftSaveStatus.local,
         );
       }
+      onLocalReady?.call();
       if (_isConnected()) {
         _remoteCheck = _checkRemote(
           preloaded: remote,
