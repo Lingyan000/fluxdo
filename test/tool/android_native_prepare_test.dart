@@ -3,8 +3,9 @@ import 'dart:io';
 
 import 'package:flutter_test/flutter_test.dart';
 
+import 'tool_workspace.dart';
+
 void main() {
-  final projectRoot = Directory.current;
   final flutterPackage =
       ((jsonDecode(File('.dart_tool/package_config.json').readAsStringSync())
                   as Map)['packages']
@@ -104,8 +105,8 @@ pub extern "C" fn clang_parseTranslationUnit2() {}
     workspace = await Directory.systemTemp.createTemp(
       'fluxdo_android_prep_test_',
     );
+    copyToolScripts(workspace);
     for (final path in [
-      'tool',
       'android',
       'core',
       'bin',
@@ -115,15 +116,6 @@ pub extern "C" fn clang_parseTranslationUnit2() {}
     }
     ndk = Directory('${workspace.path}/sdk/ndk/28.2.13676358')
       ..createSync(recursive: true);
-    for (final name in [
-      'project_tasks.dart',
-      '_semver.dart',
-      '_workspace_cli.dart',
-      'flutter_sdk_patch.dart',
-    ]) {
-      File('${projectRoot.path}/tool/$name')
-          .copySync('${workspace.path}/tool/$name');
-    }
     File('${workspace.path}/tool/project_prep.dart')
         .writeAsStringSync('void main() {}');
     File('${workspace.path}/android/local.properties').writeAsStringSync(

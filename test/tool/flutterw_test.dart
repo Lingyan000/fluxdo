@@ -3,8 +3,9 @@ import 'dart:io';
 
 import 'package:flutter_test/flutter_test.dart';
 
+import 'tool_workspace.dart';
+
 void main() {
-  final projectRoot = Directory.current;
   final packageConfig = File('.dart_tool/package_config.json').absolute;
   final packages = jsonDecode(packageConfig.readAsStringSync()) as Map;
   final flutterPackage = (packages['packages'] as List).cast<Map>().firstWhere(
@@ -52,17 +53,9 @@ void main() {
     workspace = await Directory.systemTemp.createTemp('fluxdo_flutterw_test_');
     File('${workspace.path}/pubspec.yaml')
         .writeAsStringSync('name: fixture\nversion: 1.2.3-beta.4+5\n');
-    for (final directory in ['tool', 'android', 'windows', 'web']) {
+    copyToolScripts(workspace);
+    for (final directory in ['android', 'windows', 'web']) {
       Directory('${workspace.path}/$directory').createSync();
-    }
-    for (final name in [
-      'flutterw.dart',
-      '_workspace_cli.dart',
-      'flutter_sdk_patch.dart',
-      '_cli_ui.dart',
-    ]) {
-      File('${projectRoot.path}/tool/$name')
-          .copySync('${workspace.path}/tool/$name');
     }
     const recordCall = '''
 import 'dart:convert';
