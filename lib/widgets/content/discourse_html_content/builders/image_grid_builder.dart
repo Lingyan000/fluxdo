@@ -301,11 +301,10 @@ class _GridImageTileState extends State<_GridImageTile> {
     // 登记解码参数:查看器缩略图占位同参重建 → 同 key 命中缓存
     final provider = ImageDecodeSpecMemo.remember(
       displayUrl,
-      ResizeImage(
+      resizeContentImage(
         discourseImageProvider(displayUrl),
-        width: cachePx,
-        height: cachePx,
-        policy: ResizeImagePolicy.fit,
+        width: cachePx.clamp(1, 1 << 16),
+        height: cachePx.clamp(1, 1 << 16),
       ),
     );
     return SizedBox(

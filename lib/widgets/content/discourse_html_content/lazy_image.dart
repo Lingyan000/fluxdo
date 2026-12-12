@@ -7,7 +7,8 @@ import 'package:m3e_ui/m3e_ui.dart';
 import 'package:fluxdo_render/fluxdo_render.dart'
     show ContentTapTarget, ImageLinkScope;
 
-import '../../../services/blob_image_cache.dart';
+import '../../../services/blob_image_cache.dart' show SvgImageResponse;
+import '../../../services/discourse_cache_manager.dart';
 import '../../../services/image_decode_spec_memo.dart';
 import '../../../services/media_geometry_memo.dart';
 import '../../../utils/frame_jank_monitor.dart';
@@ -293,11 +294,10 @@ class _LazyImageState extends State<LazyImage> {
       screenW,
     );
     final cacheWidth = (logicalWidth * dpr).round().clamp(1, 1 << 16);
-    final provider = ResizeImage(
+    final provider = resizeContentImage(
       widget.imageProvider,
       width: cacheWidth,
       height: LazyImage._kMaxDecodeHeight,
-      policy: ResizeImagePolicy.fit,
     );
     final key = widget.cacheKey;
     if (key != null) ImageDecodeSpecMemo.remember(key, provider);

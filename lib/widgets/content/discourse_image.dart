@@ -172,10 +172,7 @@ class _DiscourseImageState extends State<DiscourseImage> {
   /// multi_frame_codec 的 #85831 / #94205 bug。
   Widget _buildNativeAnimatedImage(ThemeData theme) {
     return Image(
-      image: ImageDecodeSpecMemo.remember(
-        _resolvedUrl!,
-        discourseImageProvider(_resolvedUrl!),
-      ),
+      image: ImageDecodeSpecMemo.remember(_resolvedUrl!, _contentProvider()),
       width: widget.width,
       height: widget.height,
       fit: widget.fit,
@@ -188,7 +185,7 @@ class _DiscourseImageState extends State<DiscourseImage> {
     );
   }
 
-  Widget _buildCachedImage(ThemeData theme) {
+  ImageProvider _contentProvider() {
     final dpr = MediaQuery.devicePixelRatioOf(context);
 
     // 优化内存占用:始终限制解码尺寸,避免原始分辨率图片占满内存缓存。
@@ -200,17 +197,16 @@ class _DiscourseImageState extends State<DiscourseImage> {
     final cacheHeight = widget.height != null
         ? (widget.height! * dpr).round().clamp(1, _kMaxDecodeHeight)
         : _kMaxDecodeHeight;
+    return resizeContentImage(
+      discourseImageProvider(_resolvedUrl!),
+      width: cacheWidth,
+      height: cacheHeight,
+    );
+  }
 
+  Widget _buildCachedImage(ThemeData theme) {
     return Image(
-      image: ImageDecodeSpecMemo.remember(
-        _resolvedUrl!,
-        ResizeImage(
-          discourseImageProvider(_resolvedUrl!),
-          width: cacheWidth,
-          height: cacheHeight,
-          policy: ResizeImagePolicy.fit,
-        ),
-      ),
+      image: ImageDecodeSpecMemo.remember(_resolvedUrl!, _contentProvider()),
       width: widget.width,
       height: widget.height,
       fit: widget.fit,

@@ -84,6 +84,129 @@ void main() {
     return (image.imageProvider as BlobImageProvider).decodeAfter;
   }
 
+  testWidgets('长网格只挂载视口附近的图片，翻到远端时按空格子定位返回目标', (tester) async {
+    const count = 60;
+    final controller = ScrollController();
+    addTearDown(controller.dispose);
+    final render = FluxdoRenderCallbacks.generic(heroTagNamespace: 'grid');
+    final images = StringBuffer();
+    final keys = <Object>[];
+    for (var i = 0; i < count; i++) {
+      final url = 'https://example.test/grid-$i.png';
+      images.write('<img src="$url" width="690" height="690">');
+      final provider = resizeContentImage(
+        discourseImageProvider(url),
+        width: 183,
+        height: 4096,
+      );
+      keys.add(await provider.obtainKey(ImageConfiguration.empty));
+      await cache(tester, provider);
+    }
+    await pumpSource(
+      tester,
+      (_) => SizedBox(
+        width: 372,
+        height: 480,
+        child: SingleChildScrollView(
+          controller: controller,
+          child: render.render(
+            cookedHtml: '<div class="d-image-grid">$images</div>',
+          ),
+        ),
+      ),
+    );
+    final extent = controller.position.maxScrollExtent;
+    final heroes = find.byType(HeroImage, skipOffstage: false);
+    List<String> tags() => tester
+        .widgetList<HeroImage>(heroes)
+        .map((hero) => hero.heroTag)
+        .toList();
+    final first = tags().first;
+    final last = 'grid_img_${count - 1}';
+    final active = keys.where(
+      (key) => tester.binding.imageCache.statusForKey(key).live,
+    );
+    // 两列、每格 183，视口 480 高，前三行可见，再提前加载一行。
+    expect(active, orderedEquals(keys.take(8)));
+    expect(tags().length, 8);
+    expect(tags(), isNot(contains(last)));
+    for (final tag in [last, first]) {
+      await HeroVisibilityController.instance.ensureSourceVisible(tag);
+      await tester.pumpAndSettle();
+      expect(tags(), contains(tag));
+      expect(tags().length, lessThan(14));
+      expect(active.length, tags().length);
+      expect(controller.position.maxScrollExtent, extent);
+      final hero = find.byWidgetPredicate(
+        (w) => w is HeroImage && w.heroTag == tag,
+      );
+      expect(tester.getCenter(hero).dy, inInclusiveRange(0, 480));
+    }
+    expect(controller.offset, 0);
+  });
+
+  testWidgets('轮播翻页释放远端图片流，查看器跨页关闭前恢复对应的轮播页', (tester) async {
+    final urls = List.generate(12, (i) => 'https://example.test/slide-$i.png');
+    final keys = <Object>[];
+    for (final url in urls) {
+      final provider = resizeContentImage(
+        discourseImageProvider(url),
+        width: 400,
+        height: 300,
+      );
+      keys.add(await provider.obtainKey(ImageConfiguration.empty));
+      await cache(tester, provider);
+    }
+    final images = urls
+        .map((url) => '<img src="$url" width="400" height="300">')
+        .join();
+    final render = FluxdoRenderCallbacks.generic(heroTagNamespace: 'slides');
+    await pumpSource(
+      tester,
+      (_) => render.render(
+        cookedHtml:
+            '<div class="d-image-grid" data-mode="carousel">$images</div>',
+      ),
+    );
+    final controller = tester
+        .widget<PageView>(find.byType(PageView))
+        .controller!;
+    for (var i = 1; i < urls.length; i++) {
+      controller.jumpToPage(i);
+      await tester.pumpAndSettle();
+      final active = keys.where(
+        (key) => tester.binding.imageCache.statusForKey(key).live,
+      );
+      expect(active, contains(keys[i]));
+      expect(active, everyElement(isIn(keys.skip(i - 1).take(3))));
+      expect(active.length, lessThanOrEqualTo(3));
+    }
+    for (final url in [urls.first, urls.last]) {
+      await cache(
+        tester,
+        ResizeImage(
+          discourseImageProvider(url, bucket: BlobImageCache.originalBucket),
+          width: 2400,
+          height: 2400,
+          policy: ResizeImagePolicy.fit,
+        ),
+      );
+    }
+    await tester.tap(find.byType(HeroImage).hitTestable());
+    await tester.pumpAndSettle();
+    final gallery = tester.widget<ExtendedImageGesturePageView>(
+      find.byType(ExtendedImageGesturePageView),
+    );
+    expect(gallery.controller.page, urls.length - 1);
+    gallery.controller.jumpToPage(0);
+    await tester.pumpAndSettle();
+    expect(controller.page, 0);
+    expect(tester.binding.imageCache.statusForKey(keys.first).live, isTrue);
+    navigatorKey.currentState!.pop();
+    await tester.pumpAndSettle();
+    expect(find.byType(ImageViewerPage), findsNothing);
+  });
+
   testWidgets('打开和翻页只重建显隐有变化的缩略图', (tester) async {
     final visibility = HeroVisibilityController.instance;
     addTearDown(visibility.clear);

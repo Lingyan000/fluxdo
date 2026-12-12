@@ -44,6 +44,7 @@ import '../services/svg_resvg_service.dart';
 import '../theme/app_colors.dart';
 import '../services/media_compat_service.dart';
 import '../utils/discourse_url_parser.dart';
+import '../utils/hero_visibility_controller.dart';
 import '../utils/html_to_markdown.dart';
 import '../utils/image_zoom_cursor.dart';
 import '../utils/link_launcher.dart';
@@ -877,6 +878,11 @@ class FluxdoRenderCallbacks {
   }) {
     return (ctx, image, totalImagesInPost) {
       final heroTag = '${heroNamespace}_img_${image.indexInPost}';
+      if (ctx.getInheritedWidgetOfExactType<GridTileScope>()?.deferLoading ==
+          true) {
+        // 保留空格子的定位能力，避免提前解析短链、下载图片或挂载 Hero。
+        return _DeferredGridImage(key: ValueKey(heroTag), heroTag: heroTag);
+      }
       // Discourse cooked 里图片 src 有两种形态:
       //   1. 普通 http(s) URL —— 直接走 CDN 重写
       //   2. upload:// 短链 —— 需要 ImageBuildAddon 异步解析为真实 URL
@@ -1701,6 +1707,33 @@ class FluxdoRenderCallbacks {
     if (uri == null) return false;
     return uri.path.toLowerCase().endsWith('.svg');
   }
+}
+
+/// 查看器翻页时可先定位到空格子。滚入预加载范围后由真实 Hero 接管注册。
+class _DeferredGridImage extends StatefulWidget {
+  const _DeferredGridImage({required super.key, required this.heroTag});
+
+  final String heroTag;
+
+  @override
+  State<_DeferredGridImage> createState() => _DeferredGridImageState();
+}
+
+class _DeferredGridImageState extends State<_DeferredGridImage> {
+  @override
+  void initState() {
+    super.initState();
+    HeroVisibilityController.instance.registerSource(widget.heroTag, context);
+  }
+
+  @override
+  void dispose() {
+    HeroVisibilityController.instance.unregisterSource(widget.heroTag, context);
+    super.dispose();
+  }
+
+  @override
+  Widget build(BuildContext context) => const SizedBox.expand();
 }
 
 /// 全帖 lightbox 画廊数据(原图 URL / 缩略图 / heroTag 按 lightbox 出现顺序;

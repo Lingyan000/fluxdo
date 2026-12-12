@@ -1,0 +1,79 @@
+# package: native_animated_image
+# base-version: 0.3.4
+# description: 允许已确认静态的图片按目标尺寸等比缩小，保留动图解码和安全上限
+diff --git a/lib/src/native_animated_image_provider.dart b/lib/src/native_animated_image_provider.dart
+--- a/lib/src/native_animated_image_provider.dart
++++ b/lib/src/native_animated_image_provider.dart
+@@ -128,7 +128,17 @@
+
+ /// Flutter [ImageProvider] implementation backed by the native Rust decoder.
+ class NativeAnimatedImageProvider extends ImageProvider<NativeAnimatedImageProvider> {
+-  NativeAnimatedImageProvider._(this._source, {this.scale = 1.0});
++  NativeAnimatedImageProvider._(this._source, {this.scale = 1.0, this.staticBounds});
++
++  /// 仅对已确认的静态图片生效，动图仍使用原有的解码策略。
++  final ({int width, int height})? staticBounds;
++
++  NativeAnimatedImageProvider fitStaticImage({required int width, required int height}) =>
++      NativeAnimatedImageProvider._(
++        _source,
++        scale: scale,
++        staticBounds: (width: width, height: height),
++      );
+
+   /// 从已有的字节数据创建 provider。
+   ///
+@@ -220,10 +230,11 @@
+       // 无 ANIM 位 / 无 acTL 的 PNG),直接走内置 codec —— Rust 端本就
+       // 不支持静态格式,省一趟 isolate 启动 + Rust 试解 + kErrUnsupported
+       // 回程。拿不准的一律不分流,保持原路径。
+       if (_isDefinitelyStaticImage(bytes, sniffed?.frames)) {
+         return _decodeViaFlutterCodec(
+           bytes,
+           clampDimension: _clampFor(totalBytes),
++          bounds: key.staticBounds,
+         );
+       }
+
+@@ -300,7 +311,8 @@
+   /// 只发生在多帧 disposal 路径);超大动图为了不卡 UI 接受这个权衡。
+   static Future<_FrameSequence> _decodeViaFlutterCodec(
+     Uint8List bytes, {
+     required int clampDimension,
++    ({int width, int height})? bounds,
+   }) async {
+     final buffer = await ui.ImmutableBuffer.fromUint8List(bytes);
+     // 经由 PaintingBinding 而非裸 ui.instantiateImageCodecWithSize:
+@@ -310,7 +322,17 @@
+     final codec = await PaintingBinding.instance.instantiateImageCodecWithSize(
+       buffer,
+       getTargetSize: (int intrinsicWidth, int intrinsicHeight) {
++        if (bounds != null) {
++          final ratio = math.min(
++            math.min(1.0, math.min(bounds.width, clampDimension) / intrinsicWidth),
++            math.min(bounds.height, clampDimension) / intrinsicHeight,
++          );
++          return ui.TargetImageSize(
++            width: math.max(1, (intrinsicWidth * ratio).round()),
++            height: math.max(1, (intrinsicHeight * ratio).round()),
++          );
++        }
+         final longest = math.max(intrinsicWidth, intrinsicHeight);
+         if (longest <= clampDimension) {
+           return ui.TargetImageSize(
+             width: intrinsicWidth,
+@@ -350,11 +372,12 @@
+     if (identical(this, other)) return true;
+     return other is NativeAnimatedImageProvider &&
+         other._source.cacheKey == _source.cacheKey &&
+-        other.scale == scale;
++        other.scale == scale &&
++        other.staticBounds == staticBounds;
+   }
+
+   @override
+-  int get hashCode => Object.hash(_source.cacheKey, scale);
++  int get hashCode => Object.hash(_source.cacheKey, scale, staticBounds);
+
+   @override
+   String toString() => 'NativeAnimatedImageProvider(${_source.cacheKey}, scale: $scale)';

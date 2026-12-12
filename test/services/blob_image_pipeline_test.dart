@@ -7,6 +7,8 @@ import 'package:dio/dio.dart';
 import 'package:flutter/painting.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:fluxdo/services/blob_image_cache.dart';
+import 'package:fluxdo/services/discourse_cache_manager.dart'
+    show discourseImageProvider, resizeContentImage;
 import 'package:fluxdo/services/dio_http_client.dart';
 
 class _Images implements HttpClientAdapter {
@@ -74,6 +76,62 @@ void main() {
     gates.clear();
     await BlobImageCache.configureForTesting();
     await root.delete(recursive: true);
+  });
+
+  Future<List<(int, int)>> frameSizes(ImageProvider image, int count) async {
+    final frames = <(int, int)>[];
+    final loaded = Completer<void>();
+    final stream = image.resolve(ImageConfiguration.empty);
+    final listener = ImageStreamListener((info, _) {
+      frames.add((info.image.width, info.image.height));
+      info.dispose();
+      if (frames.length == count) loaded.complete();
+    }, onError: loaded.completeError);
+    stream.addListener(listener);
+    try {
+      await loaded.future.timeout(const Duration(seconds: 5));
+      return frames;
+    } finally {
+      stream.removeListener(listener);
+      await image.evict();
+    }
+  }
+
+  test('静态 WebP 按正文物理尺寸等比缩小，原图限幅和缓存键独立', () async {
+    // 1380×1380 的纯色无损 WebP。
+    adapter.bytes = base64Decode(
+      'UklGRnQAAABXRUJQVlA4TGgAAAAvY8VYAQdQv/rVr/8BAUnS//2BEf3P+M9//vOf//znP//5'
+      'z3/+85///Oc///nPf/7zn//85z//+c9//vOf//znP//5z3/+85///Oc///nPf/7zn//85z//'
+      '+c9//vOf//znP//5z/+ZAQ==',
+    );
+    const url = 'https://cdn.example.com/static.webp';
+    final original = discourseImageProvider(url);
+    ImageProvider sized(int width, int height) =>
+        resizeContentImage(original, width: width, height: height);
+    expect(sized(549, 4096), equals(sized(549, 4096)));
+    expect(sized(549, 4096), isNot(sized(300, 4096)));
+    expect(sized(549, 4096), isNot(original));
+    expect(await frameSizes(sized(549, 4096), 1), [(549, 549)]);
+    expect(await frameSizes(sized(900, 300), 1), [(300, 300)]);
+    expect(await frameSizes(original, 1), [(1280, 1280)]);
+    expect(adapter.requests, 1);
+  });
+
+  test('同扩展名的多帧 WebP 仍按动图尺寸连续播放', () async {
+    // 两帧 1100×1000 动图，触发流式播放分支，无需测试机加载原生库。
+    adapter.bytes = base64Decode(
+      'UklGRuwAAABXRUJQVlA4WAoAAAACAAAASwQA5wMAQU5JTQYAAAD/////AABBTk1GXAAAAAAA'
+      'AAAAAEsEAOcDAFAAAAJWUDhMQwAAAC9LxPkABxD9j/4HBCRJ//+TEf3P+M9//vOf//znP//5'
+      'z3/+85///Oc///nPf/7zn//85z//+c9//vOf//znP//5/8sAQU5NRlwAAAAAAAAAAABLBADn'
+      'AwBQAAAAVlA4TEMAAAAvS8T5AAcQ0f/+BwQkSf//kxH9z/jPf/7zn//85z//+c9//vOf//zn'
+      'P//5z3/+85///Oc///nPf/7zn//85z//+f/LAA==',
+    );
+    final image = resizeContentImage(
+      discourseImageProvider('https://cdn.example.com/animated.webp'),
+      width: 120,
+      height: 120,
+    );
+    expect(await frameSizes(image, 2), [(1100, 1000), (1100, 1000)]);
   });
 
   test('查看器等候转场期间仍下载原图，同一缓存键的消费者在放行后共用首帧', () async {

@@ -10,6 +10,7 @@ import 'package:m3e_ui/m3e_ui.dart';
 
 import '../../../../services/discourse_cache_manager.dart';
 import '../../../../services/image_decode_spec_memo.dart';
+import '../../../../utils/hero_visibility_controller.dart';
 import '../../../../utils/image_zoom_cursor.dart';
 import '../../../common/hero_image.dart';
 import '../image_utils.dart';
@@ -19,6 +20,9 @@ import 'image_grid_builder.dart';
 /// 轮播单页的展示方式:contain 完整展示(圆角属于轨道 ClipRSuperellipse,不是单图)。
 /// 一处给出,同时约束源端与 openViewer 两侧参数(见 ViewerSourceStyle)。
 const _slideStyle = ViewerSourceStyle.contain();
+
+int? _galleryIndex(GalleryInfo gallery, GridImageData image) =>
+    gallery.findIndex(image.src) ?? gallery.findIndex(image.fullSrc);
 
 /// 构建 Discourse 图片轮播 (d-image-grid mode=carousel)
 Widget buildImageCarousel({
@@ -164,19 +168,16 @@ class _ImageCarouselState extends State<_ImageCarousel> {
     _preloadAdjacent(index);
   }
 
-  void _openViewer(
+  Future<void> _openViewer(
     BuildContext context,
     int imageIndex,
     String resolvedFullUrl,
     ImageProvider provider,
-  ) {
+  ) async {
     final imageData = widget.images[imageIndex];
     final galleryImages = widget.galleryInfo.images;
     final heroTags = widget.galleryInfo.heroTags;
-    final globalIndex =
-        widget.galleryInfo.findIndex(imageData.src) ??
-        widget.galleryInfo.findIndex(imageData.fullSrc) ??
-        -1;
+    final globalIndex = _galleryIndex(widget.galleryInfo, imageData) ?? -1;
 
     final heroTag = globalIndex >= 0 && globalIndex < heroTags.length
         ? heroTags[globalIndex]
@@ -191,23 +192,48 @@ class _ImageCarouselState extends State<_ImageCarousel> {
       );
     }
 
-    DiscourseImageUtils.openViewer(
-      context: context,
-      imageUrl: DiscourseImageUtils.getOriginalUrl(resolvedFullUrl),
-      heroTag: heroTag,
-      thumbnailUrl: resolvedFullUrl,
-      thumbnailProvider: provider,
-      galleryImages: resolvedGalleryImages,
-      thumbnailUrls: galleryImages,
-      heroTags: heroTags,
-      initialIndex: globalIndex >= 0 ? globalIndex : 0,
-      filenames: widget.galleryInfo.filenames,
-      // 与源端同源:contain 源的 fit 为 null(传了会让飞行体做多余的
-      // cover→contain 窗口插值),圆角/圆形也一并由 style 给出
-      heroSourceFit: _slideStyle.openViewerArgs.fit,
-      heroSourceRadius: _slideStyle.openViewerArgs.radius,
-      heroSourceCircular: _slideStyle.openViewerArgs.circular,
-    );
+    // 未挂载的远端页没有 Hero 可供 ensureVisible 定位。只在本轮查看期间
+    // 跟随画廊页码，确保关闭时目标页已经恢复，平时无需保留整条轮播。
+    final visibility = HeroVisibilityController.instance;
+    void syncPage() {
+      final tag = visibility.hiddenHeroTag;
+      if (tag == null ||
+          visibility.isPopping ||
+          !mounted ||
+          !_pageController.hasClients) {
+        return;
+      }
+      final galleryIndex = heroTags.indexOf(tag);
+      if (galleryIndex < 0) return;
+      final target = widget.images.indexWhere(
+        (image) => _galleryIndex(widget.galleryInfo, image) == galleryIndex,
+      );
+      if (target < 0 || target == _currentIndex) return;
+      _pageController.jumpToPage(target);
+    }
+
+    visibility.addListener(syncPage);
+    try {
+      await DiscourseImageUtils.openViewer(
+        context: context,
+        imageUrl: DiscourseImageUtils.getOriginalUrl(resolvedFullUrl),
+        heroTag: heroTag,
+        thumbnailUrl: resolvedFullUrl,
+        thumbnailProvider: provider,
+        galleryImages: resolvedGalleryImages,
+        thumbnailUrls: galleryImages,
+        heroTags: heroTags,
+        initialIndex: globalIndex >= 0 ? globalIndex : 0,
+        filenames: widget.galleryInfo.filenames,
+        // 与源端同源:contain 源的 fit 为 null(传了会让飞行体做多余的
+        // cover→contain 窗口插值),圆角/圆形也一并由 style 给出
+        heroSourceFit: _slideStyle.openViewerArgs.fit,
+        heroSourceRadius: _slideStyle.openViewerArgs.radius,
+        heroSourceCircular: _slideStyle.openViewerArgs.circular,
+      );
+    } finally {
+      visibility.removeListener(syncPage);
+    }
   }
 
   @override
@@ -247,6 +273,8 @@ class _ImageCarouselState extends State<_ImageCarousel> {
                     itemBuilder: (context, index) {
                       return _CarouselSlide(
                         index: index,
+                        keepAlive:
+                            (index - _currentIndex).abs() <= _preloadRange,
                         resolvedUrl: _resolvedUrls[index],
                         imageData: widget.images[index],
                         galleryInfo: widget.galleryInfo,
@@ -315,9 +343,10 @@ class _ImageCarouselState extends State<_ImageCarousel> {
   }
 }
 
-/// 单张轮播幻灯片（带 KeepAlive，避免滑回时重新加载）
+/// 只在当前页附近保留轮播页，远端图片流随页面释放。
 class _CarouselSlide extends StatefulWidget {
   final int index;
+  final bool keepAlive;
   final String? resolvedUrl;
   final GridImageData imageData;
   final GalleryInfo galleryInfo;
@@ -334,6 +363,7 @@ class _CarouselSlide extends StatefulWidget {
 
   const _CarouselSlide({
     required this.index,
+    required this.keepAlive,
     required this.resolvedUrl,
     required this.imageData,
     required this.galleryInfo,
@@ -350,7 +380,13 @@ class _CarouselSlide extends StatefulWidget {
 class _CarouselSlideState extends State<_CarouselSlide>
     with AutomaticKeepAliveClientMixin {
   @override
-  bool get wantKeepAlive => true;
+  bool get wantKeepAlive => widget.keepAlive;
+
+  @override
+  void didUpdateWidget(_CarouselSlide oldWidget) {
+    super.didUpdateWidget(oldWidget);
+    if (oldWidget.keepAlive != widget.keepAlive) updateKeepAlive();
+  }
 
   @override
   Widget build(BuildContext context) {
@@ -372,12 +408,10 @@ class _CarouselSlideState extends State<_CarouselSlide>
     }
 
     final globalIndex =
-        widget.galleryInfo.findIndex(widget.imageData.src) ??
-        widget.galleryInfo.findIndex(widget.imageData.fullSrc) ??
-        -1;
-    final heroTags = widget.galleryInfo.heroTags;
-    final heroTag = globalIndex >= 0 && globalIndex < heroTags.length
-        ? heroTags[globalIndex]
+        _galleryIndex(widget.galleryInfo, widget.imageData) ?? -1;
+    final images = widget.galleryInfo.images;
+    final heroTag = globalIndex >= 0 && globalIndex < images.length
+        ? DiscourseImageUtils.generateGalleryHeroTag(images, globalIndex)
         : 'carousel_${widget.imageData.src.hashCode}';
 
     // 解码尺寸双向 cap(decode-time ResizeImage,engine 下采样，支持 Flutter 解码的静态格式)。不要走 CachedNetworkImageProvider 的 maxWidth/maxHeight ——
@@ -390,11 +424,10 @@ class _CarouselSlideState extends State<_CarouselSlide>
     // 登记解码参数:查看器缩略图占位同参重建 → 同 key 命中缓存
     final provider = ImageDecodeSpecMemo.remember(
       url,
-      ResizeImage(
+      resizeContentImage(
         discourseImageProvider(url),
         width: cacheWidth,
         height: cacheHeight,
-        policy: ResizeImagePolicy.fit,
       ),
     );
 

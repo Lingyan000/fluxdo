@@ -251,6 +251,9 @@ dependency_overrides:
   # 具体性能优化与滤镜逻辑由本仓 lib/services/svg_render_hooks.dart 维护。
   full_svg_flutter:
     path: .tooling/patched_packages/full_svg_flutter
+  # 静态 WebP 复用动图包的内容识别结果，按正文布局限制解码尺寸。
+  native_animated_image:
+    path: .tooling/patched_packages/native_animated_image
 dev_dependencies:
   flutter_test:
     sdk: flutter

@@ -1564,10 +1564,9 @@ packages:
   native_animated_image:
     dependency: "direct main"
     description:
-      name: native_animated_image
-      sha256: d9c806cee4c157bb000fdad7d46a9929cdec1949532f084fa8d2da92670b3923
-      url: "https://pub.dev"
-    source: hosted
+      path: ".tooling/patched_packages/native_animated_image"
+      relative: true
+    source: path
     version: "0.3.4"
   native_animated_image_android:
     dependency: transitive
