@@ -474,10 +474,8 @@ class _TopicBottomMenuLayerState extends State<TopicBottomMenuLayer>
     final actionTiles = <_MenuTileSpec>[
       _MenuTileSpec(
         key: const ValueKey('bottom_menu_tile_read_later'),
-        icon: Symbols.layers_rounded,
-        label: data.isInReadLater
-            ? l10n.topicDetail_removeFromReadLater
-            : l10n.topicDetail_addToReadLater,
+        icon: Symbols.book_ribbon_rounded,
+        label: l10n.readLater_title,
         checked: data.isInReadLater,
         isToggle: true,
         onTap: data.onToggleReadLater,

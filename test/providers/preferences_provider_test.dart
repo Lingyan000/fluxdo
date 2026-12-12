@@ -17,6 +17,19 @@ Future<ProviderContainer> _createContainer({
 }
 
 void main() {
+  test('稍后阅读入口默认使用悬浮球，切换后重新加载仍保留选择', () async {
+    final container = await _createContainer();
+    addTearDown(container.dispose);
+    expect(container.read(preferencesProvider).readLaterInFeed, isFalse);
+    for (final inFeed in [true, false]) {
+      await container
+          .read(preferencesProvider.notifier)
+          .setReadLaterInFeed(inFeed);
+      container.invalidate(preferencesProvider);
+      expect(container.read(preferencesProvider).readLaterInFeed, inFeed);
+    }
+  });
+
   test('全局玻璃默认自动开启，不继承旧底栏关闭值', () async {
     final container = await _createContainer(
       initialValues: {

@@ -52,6 +52,8 @@ import '../widgets/common/paged_list_footer.dart';
 import '../navigation/nav_action_bus.dart';
 import '../providers/app_state_refresher.dart';
 import '../providers/preferences_provider.dart';
+import '../providers/read_later_provider.dart';
+import '../widgets/read_later/read_later_feed_entry.dart';
 import '../utils/load_more_coordinator.dart';
 import '../utils/async_presentation_cache.dart';
 import '../utils/motion_springs.dart';
@@ -2799,14 +2801,16 @@ class _TopicListState extends ConsumerState<_TopicList>
   final Map<int, ({Object signature, Widget widget})> _topicItemCache = {};
   static const _topicItemCacheCapacity = 64;
 
-  /// keyed reconcile 的行 key 常量(pill/提示条/footer 三个固定行)
+  /// 续读条单独占一行，增删时依赖稳定的话题 key 保留滚动位置。
   static const _pillKeyValue = 'topics-pill';
   static const _filterHintKeyValue = 'topics-filter-hint';
   static const _footerKeyValue = 'topics-footer';
   static const _topInsetKeyValue = 'topics-top-inset';
   static const _bottomInsetKeyValue = 'topics-bottom-inset';
   static const _pinnedHeaderKeyValue = 'topics-pinned-header';
-  static const _topicRowOffset = 4;
+  static const _readLaterKeyValue = 'topics-read-later';
+  static const _readLaterIndex = 3;
+  int _topicRowOffset = _readLaterIndex + 1;
   final _pinnedTopics = PinnedTopicsController();
   bool _markingPinnedRead = false;
   final _listController = ListController();
@@ -2816,8 +2820,11 @@ class _TopicListState extends ConsumerState<_TopicList>
   List<Topic>? _visibleIndexSource;
   Map<int, int> _topicIdToVisibleIndex = const {};
 
-  void _syncVisibleTopics(List<Topic> topics) {
-    if (identical(_visibleIndexSource, topics)) return;
+  void _syncVisibleTopics(List<Topic> topics, int rowOffset) {
+    if (identical(_visibleIndexSource, topics) && _topicRowOffset == rowOffset) {
+      return;
+    }
+    _topicRowOffset = rowOffset;
     _visibleIndexSource = topics;
     _topicIdToVisibleIndex = {
       for (var i = 0; i < topics.length; i++) topics[i].id: i,
@@ -3333,6 +3340,9 @@ class _TopicListState extends ConsumerState<_TopicList>
       });
     }
 
+    final showReadLater =
+        widget.categoryId == null && ref.watch(showReadLaterInFeedProvider);
+    final topicRowOffset = _readLaterIndex + (showReadLater ? 2 : 1);
     final content = visibleTopicsAsync.when(
       skipLoadingOnRefresh: true,
       skipLoadingOnReload: true,
@@ -3340,7 +3350,7 @@ class _TopicListState extends ConsumerState<_TopicList>
         final newTopicCount = presentation.incomingCount;
         final hasNewTopics = newTopicCount > 0 || presentation.loadingUpdates;
         final hasFilterHint = showFilterHint && hiddenCount > 0;
-        _syncVisibleTopics(topics);
+        _syncVisibleTopics(topics, topicRowOffset);
 
         return TopicCardPrewarmScope(
           topics: topics,
@@ -3398,6 +3408,7 @@ class _TopicListState extends ConsumerState<_TopicList>
                         _topInsetKeyValue,
                         _pillKeyValue,
                         _filterHintKeyValue,
+                        if (showReadLater) _readLaterKeyValue,
                         _pinnedHeaderKeyValue,
                         for (final topic in topics) 'topic-${topic.id}',
                         _footerKeyValue,
@@ -3442,7 +3453,10 @@ class _TopicListState extends ConsumerState<_TopicList>
                                 )
                               : const SizedBox.shrink();
                         }
-                        if (index == 3) {
+                        if (showReadLater && index == _readLaterIndex) {
+                          return const ReadLaterFeedEntry();
+                        }
+                        if (index == topicRowOffset - 1) {
                           if (_pinnedTopics.pinned.isEmpty) {
                             return const SizedBox.shrink();
                           }
@@ -3459,12 +3473,12 @@ class _TopicListState extends ConsumerState<_TopicList>
                                 : null,
                           );
                         }
-                        if (index == topics.length + _topicRowOffset + 1) {
+                        if (index == topics.length + topicRowOffset + 1) {
                           return SizedBox(
                             height: 12 + MediaQuery.paddingOf(context).bottom,
                           );
                         }
-                        final topicIndex = index - _topicRowOffset;
+                        final topicIndex = index - topicRowOffset;
                         if (topicIndex >= topics.length) {
                           final notifier = ref.watch(
                             topicListProvider(providerKey).notifier,

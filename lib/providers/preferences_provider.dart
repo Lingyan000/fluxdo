@@ -132,6 +132,9 @@ class AppPreferences {
   final bool displayPanguSpacing;
   final bool anonymousShare;
   final bool longPressPreview;
+
+  /// 首页内嵌与全局悬浮球共用同一份稍后阅读清单。
+  final bool readLaterInFeed;
   final bool openExternalLinksInAppBrowser;
 
   /// 内容字体缩放比例，范围 0.8 ~ 1.4，默认 1.0
@@ -388,6 +391,7 @@ class AppPreferences {
     required this.displayPanguSpacing,
     required this.anonymousShare,
     required this.longPressPreview,
+    this.readLaterInFeed = false,
     required this.openExternalLinksInAppBrowser,
     required this.contentFontScale,
     required this.shareImageThemeIndex,
@@ -465,6 +469,7 @@ class AppPreferences {
     bool? displayPanguSpacing,
     bool? anonymousShare,
     bool? longPressPreview,
+    bool? readLaterInFeed,
     bool? openExternalLinksInAppBrowser,
     double? contentFontScale,
     int? shareImageThemeIndex,
@@ -541,6 +546,7 @@ class AppPreferences {
       displayPanguSpacing: displayPanguSpacing ?? this.displayPanguSpacing,
       anonymousShare: anonymousShare ?? this.anonymousShare,
       longPressPreview: longPressPreview ?? this.longPressPreview,
+      readLaterInFeed: readLaterInFeed ?? this.readLaterInFeed,
       openExternalLinksInAppBrowser:
           openExternalLinksInAppBrowser ?? this.openExternalLinksInAppBrowser,
       contentFontScale: contentFontScale ?? this.contentFontScale,
@@ -685,6 +691,7 @@ class PreferencesNotifier extends StateNotifier<AppPreferences> {
   static const String _displayPanguSpacingKey = 'pref_display_pangu_spacing';
   static const String _anonymousShareKey = 'pref_anonymous_share';
   static const String _longPressPreviewKey = 'pref_long_press_preview';
+  static const String _readLaterInFeedKey = 'pref_read_later_in_feed';
   static const String _openExternalLinksInAppBrowserKey =
       'pref_open_external_links_in_app_browser';
   static const String _contentFontScaleKey = 'pref_content_font_scale';
@@ -787,6 +794,7 @@ class PreferencesNotifier extends StateNotifier<AppPreferences> {
           displayPanguSpacing: _prefs.getBool(_displayPanguSpacingKey) ?? false,
           anonymousShare: _prefs.getBool(_anonymousShareKey) ?? false,
           longPressPreview: _prefs.getBool(_longPressPreviewKey) ?? true,
+          readLaterInFeed: _prefs.getBool(_readLaterInFeedKey) ?? false,
           openExternalLinksInAppBrowser:
               _prefs.getBool(_openExternalLinksInAppBrowserKey) ?? false,
           contentFontScale: _prefs.getDouble(_contentFontScaleKey) ?? 1.0,
@@ -959,6 +967,12 @@ class PreferencesNotifier extends StateNotifier<AppPreferences> {
   Future<void> setLongPressPreview(bool enabled) async {
     state = state.copyWith(longPressPreview: enabled);
     await _prefs.setBool(_longPressPreviewKey, enabled);
+  }
+
+  Future<void> setReadLaterInFeed(bool enabled) async {
+    if (state.readLaterInFeed == enabled) return;
+    state = state.copyWith(readLaterInFeed: enabled);
+    await _prefs.setBool(_readLaterInFeedKey, enabled);
   }
 
   Future<void> setOpenExternalLinksInAppBrowser(bool enabled) async {

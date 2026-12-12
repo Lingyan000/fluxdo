@@ -4,12 +4,14 @@ import 'dart:ui' show GestureSettings;
 import 'package:ai_model_manager/ai_model_manager.dart';
 import 'package:common_ui/common_ui.dart';
 import 'package:flutter/gestures.dart';
+import 'package:flutter/services.dart';
 import 'package:material_ui/material_ui.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:fluxdo/l10n/s.dart';
 import 'package:fluxdo/models/category.dart';
 import 'package:fluxdo/models/nested_topic.dart';
+import 'package:fluxdo/models/read_later_item.dart';
 import 'package:fluxdo/models/topic.dart';
 import 'package:fluxdo/models/user.dart';
 import 'package:fluxdo/pages/topic_detail_page/topic_detail_page.dart';
@@ -29,6 +31,7 @@ import 'package:fluxdo/providers/core_providers.dart';
 import 'package:fluxdo/providers/message_bus_providers.dart';
 import 'package:fluxdo/providers/nested_topic_provider.dart';
 import 'package:fluxdo/providers/preferences_provider.dart';
+import 'package:fluxdo/providers/read_later_provider.dart';
 import 'package:fluxdo/providers/theme_provider.dart';
 import 'package:fluxdo/providers/topic_detail_provider.dart';
 import 'package:fluxdo/services/local_notification_service.dart';
@@ -39,6 +42,11 @@ import 'package:fluxdo/widgets/post/inline_posts_scope.dart';
 import 'package:fluxdo/widgets/post/post_item/widgets/embedded_posts.dart';
 import 'package:fluxdo/widgets/post/post_item/widgets/post_action_bar.dart';
 import 'package:fluxdo/widgets/post/post_item_skeleton.dart';
+import 'package:fluxdo/widgets/read_later/read_later_bubble.dart';
+import 'package:fluxdo/widgets/read_later/read_later_overlay.dart';
+import 'package:fluxdo/widgets/topic/painted_topic_card.dart';
+import 'package:fluxdo/widgets/topic/topic_item_builder.dart';
+import 'package:fluxdo/widgets/topic/topic_preview_dialog.dart';
 import 'package:m3e_ui/m3e_ui.dart';
 import 'package:scroll_to_index/scroll_to_index.dart';
 import 'package:shared_preferences/shared_preferences.dart';
@@ -99,6 +107,10 @@ class _PagingService extends Fake implements DiscourseService {
   late Completer<TopicDetail> refresh;
   late Completer<NestedContextResponse> nestedContext;
   int detailCalls = 0;
+  final firstPost = Completer<String?>();
+
+  @override
+  Future<String?> getTopicFirstPostCooked(int topicId) => firstPost.future;
 
   @override
   Future<NestedContextResponse> getNestedContext(
@@ -270,18 +282,31 @@ void main() {
     int initialFloor = 60,
     bool embedded = true,
     bool withFullscreenBack = false,
+    bool parentActive = true,
+    bool nestedNavigator = false,
+    bool withBubble = false,
   }) {
     final detail = TopicDetailPage(
       topicId: 42,
       scrollToPostNumber: initialFloor,
       embeddedMode: embedded,
+      parentActive: parentActive,
       instanceId: 'navigation-test',
     );
+    final home = nestedNavigator
+        ? Navigator(
+            onGenerateRoute: (_) =>
+                InteractionPageRoute(builder: (_) => detail),
+          )
+        : detail;
     return UncontrolledProviderScope(
       container: container,
       child: TranslationProvider(
         child: MaterialApp(
           navigatorKey: navigatorKey,
+          builder: withBubble
+              ? (_, child) => Stack(children: [child!, const ReadLaterBubble()])
+              : null,
           locale: const Locale('zh'),
           supportedLocales: AppLocaleUtils.supportedLocales,
           localizationsDelegates: GlobalMaterialLocalizations.delegates,
@@ -298,7 +323,7 @@ void main() {
                   ),
                 )
               : null,
-          home: withFullscreenBack ? const SizedBox.shrink() : detail,
+          home: withFullscreenBack ? const SizedBox.shrink() : home,
           initialRoute: withFullscreenBack ? '/topic' : null,
           routes: {if (withFullscreenBack) '/topic': (_) => detail},
         ),
@@ -324,6 +349,347 @@ void main() {
     // 详情页销毁后，内联帖子缓存还有 30 秒的保活期。
     await tester.pump(const Duration(seconds: 31));
   }
+
+  Future<void> toggleReadLater(WidgetTester tester) async {
+    tester.view.devicePixelRatio = 1;
+    tester.view.physicalSize = const Size(390, 812);
+    addTearDown(tester.view.reset);
+    addTearDown(() => disposePage(tester));
+    await tester.pumpWidget(app());
+    await tester.pumpAndSettle();
+    await tester.tap(find.byType(TopicFilterButton));
+    await tester.pumpAndSettle();
+    await tester.tap(find.byKey(const ValueKey('bottom_menu_tile_read_later')));
+    await tester.pumpAndSettle();
+  }
+
+  List<Object?> recordFeedback(WidgetTester tester) {
+    final feedback = <Object?>[];
+    final messenger = tester.binding.defaultBinaryMessenger;
+    messenger.setMockMethodCallHandler(SystemChannels.platform, (call) async {
+      if (call.method == 'HapticFeedback.vibrate') feedback.add(call.arguments);
+      return null;
+    });
+    addTearDown(
+      () => messenger.setMockMethodCallHandler(SystemChannels.platform, null),
+    );
+    return feedback;
+  }
+
+  testWidgets('长按话题在主楼加载前保存，滑进最新卡片后松手续读已读楼层', (tester) async {
+    tester.view.devicePixelRatio = 1;
+    tester.view.physicalSize = const Size(390, 812);
+    addTearDown(tester.view.reset);
+    addTearDown(() => disposePage(tester));
+    container.read(appReadyProvider.notifier).state = true;
+    final topic = Topic(
+      id: 42,
+      title: '话题列表里的长文',
+      slug: 'preview',
+      postsCount: 90,
+      replyCount: 89,
+      views: 300,
+      likeCount: 20,
+      categoryId: '1',
+      lastReadPostNumber: 60,
+      excerpt: '主楼摘要不能充当第 60 楼的摘录',
+    );
+    await tester.pumpWidget(
+      UncontrolledProviderScope(
+        container: container,
+        child: TranslationProvider(
+          child: MaterialApp(
+            navigatorKey: navigatorKey,
+            builder: (context, child) =>
+                Stack(children: [child!, const ReadLaterBubble()]),
+            home: Scaffold(
+              body: Center(
+                child: Builder(
+                  builder: (context) => buildTopicItem(
+                    context: context,
+                    topic: topic,
+                    isSelected: false,
+                    onTap: () => fail('保存预览不应打开话题'),
+                    enableLongPress: true,
+                  ),
+                ),
+              ),
+            ),
+          ),
+        ),
+      ),
+    );
+    final card = find.byType(PaintedTopicCard);
+    final sourceRect = tester.getRect(card);
+    await tester.longPress(card);
+    await tester.pump();
+    await tester.pump(const Duration(milliseconds: 500));
+    await tester.tap(find.byTooltip('加入稍后阅读'));
+    await tester.pumpAndSettle();
+    expect(find.byType(TopicPreviewDialog), findsNothing);
+    expect(tester.getRect(card), sourceRect);
+    expect(service.detailCalls, 0);
+    expect(find.text(S.current.readLater_addedWithHint), findsOneWidget);
+    final saved = container.read(readLaterProvider).single;
+    expect(saved.scrollToPostNumber, 60);
+    expect(saved.excerpt, isNull);
+    service.firstPost.complete('<p>迟到的主楼</p>');
+    await tester.pump();
+
+    // 数量未变时也要根据当前清单读取目标。
+    final store = container.read(readLaterProvider.notifier);
+    store.add(
+      ReadLaterItem(topicId: 7, title: '其他话题', addedAt: DateTime.now()),
+    );
+    await tester.pumpAndSettle();
+    store.add(saved);
+    await tester.pumpAndSettle();
+    final feedback = recordFeedback(tester);
+    final press = await tester.startGesture(
+      tester.getCenter(find.byType(ReadLaterBubble)),
+    );
+    await tester.pump(const Duration(milliseconds: 360));
+    await tester.pumpAndSettle();
+    expect(find.text('松手取消'), findsOneWidget);
+    final latest = find.byKey(const ValueKey('read-later-quick-42'));
+    await press.moveTo(tester.getCenter(latest));
+    await tester.pump();
+    expect(find.text('松手打开'), findsOneWidget);
+    await press.up();
+    await tester.pump();
+    await tester.pump(const Duration(milliseconds: 400));
+    expect(feedback, [
+      'HapticFeedbackType.lightImpact',
+      'HapticFeedbackType.selectionClick',
+    ]);
+    expect(find.byType(ReadLaterOverlay), findsNothing);
+    final opened = tester.widget<TopicDetailPage>(find.byType(TopicDetailPage));
+    expect(opened.topicId, 42);
+    expect(opened.initialTitle, topic.title);
+    expect(opened.scrollToPostNumber, 60);
+    expect(container.read(readLaterProvider).map((e) => e.topicId), [42, 7]);
+
+    // 首次请求尚未返回，连续续读也不能再次压入同一个话题。
+    final calls = service.detailCalls;
+    ReadLaterOverlay.openTopic(saved);
+    await tester.pump();
+    await tester.pump(const Duration(milliseconds: 400));
+    expect(tester.widget(find.byType(TopicDetailPage)), same(opened));
+    expect(service.detailCalls, calls);
+    navigatorKey.currentState!.pop();
+    await tester.pumpAndSettle();
+    expect(card, findsOneWidget);
+  });
+
+  testWidgets('滑进后排卡片、滑出和重新进入有不同反馈，松手才在当前话题定位', (tester) async {
+    tester.view.devicePixelRatio = 1;
+    tester.view.physicalSize = const Size(390, 812);
+    addTearDown(tester.view.reset);
+    addTearDown(() => disposePage(tester));
+    container.read(appReadyProvider.notifier).state = true;
+    final store = container.read(readLaterProvider.notifier);
+    store.add(
+      ReadLaterItem(
+        topicId: 42,
+        title: '当前话题',
+        scrollToPostNumber: 80,
+        addedAt: DateTime.now(),
+      ),
+    );
+    store.add(
+      ReadLaterItem(topicId: 7, title: '最新加入', addedAt: DateTime.now()),
+    );
+    await tester.pumpWidget(app(withBubble: true));
+    await tester.pumpAndSettle();
+    final page = tester.state(find.byType(TopicDetailPage));
+    final feedback = recordFeedback(tester);
+    final origin = tester.getCenter(find.byType(ReadLaterBubble));
+    final press = await tester.startGesture(origin);
+    await tester.pump(const Duration(milliseconds: 360));
+    await tester.pumpAndSettle();
+    expect(feedback, ['HapticFeedbackType.lightImpact']);
+    final second = find.byKey(const ValueKey('read-later-quick-42'));
+    final exposedTitle = tester.getTopLeft(second) + const Offset(80, 24);
+    await press.moveTo(exposedTitle);
+    await tester.pump();
+    expect(find.text('松手打开'), findsOneWidget);
+    await press.moveBy(const Offset(2, 1));
+    await tester.pump();
+    await press.moveTo(origin);
+    await tester.pump();
+    expect(find.text('松手取消'), findsOneWidget);
+    await press.moveTo(exposedTitle);
+    await tester.pump();
+    expect(find.text('松手打开'), findsOneWidget);
+    expect(feedback, [
+      'HapticFeedbackType.lightImpact',
+      'HapticFeedbackType.selectionClick',
+      'HapticFeedbackType.mediumImpact',
+      'HapticFeedbackType.selectionClick',
+    ]);
+    expectFloorAtTop(tester, 60);
+    await press.up();
+    await tester.pumpAndSettle();
+    expect(tester.state(find.byType(TopicDetailPage)), same(page));
+    expectFloorAtTop(tester, 80);
+    expect(navigatorKey.currentState!.canPop(), isFalse);
+    expect(service.detailCalls, 0);
+  });
+
+  testWidgets('稍后阅读从提示打开清单，移除最后一条后可在详情页撤销', (tester) async {
+    await toggleReadLater(tester);
+    final saved = container.read(readLaterProvider).single;
+    expect(saved.topicId, 42);
+    expect(saved.scrollToPostNumber, 60);
+    expect(saved.excerpt, 'Content for floor 60.');
+    await tester.tap(find.text('查看'));
+    await tester.pumpAndSettle();
+    expect(find.byType(ReadLaterOverlay), findsOneWidget);
+    expect(find.text('读到 #60'), findsOneWidget);
+
+    await tester.tap(find.byTooltip('移除'));
+    await tester.pumpAndSettle();
+    expect(find.byType(ReadLaterOverlay), findsNothing);
+    expect(container.read(readLaterProvider), isEmpty);
+    expect(find.byType(TopicDetailPage), findsOneWidget);
+    await tester.tap(find.text('撤销'));
+    await tester.pumpAndSettle();
+    expect(container.read(readLaterProvider).single, same(saved));
+
+    await tester.tap(find.byKey(const ValueKey('bottom_menu_tile_read_later')));
+    await tester.pumpAndSettle();
+    expect(container.read(readLaterProvider), isEmpty);
+    await tester.tap(find.text('撤销'));
+    await tester.pumpAndSettle();
+    expect(container.read(readLaterProvider).single, same(saved));
+  });
+
+  testWidgets('点击当前话题的稍后阅读卡片只收起清单，不重复打开详情或重置位置', (tester) async {
+    await toggleReadLater(tester);
+    final saved = container.read(readLaterProvider).single;
+    final page = tester.state(find.byType(TopicDetailPage));
+    final list = tester.widget<TopicPostList>(find.byType(TopicPostList));
+    list.scrollController.jumpTo(list.scrollController.offset + 25);
+    await tester.pumpAndSettle();
+    final offset = list.scrollController.offset;
+    await tester.tap(find.text('查看'));
+    await tester.pumpAndSettle();
+    await tester.tap(
+      find.descendant(
+        of: find.byType(ReadLaterOverlay),
+        matching: find.text(saved.title),
+      ),
+    );
+    await tester.pumpAndSettle();
+    expect(find.byType(ReadLaterOverlay), findsNothing);
+    expect(navigatorKey.currentState!.canPop(), isFalse);
+    expect(tester.state(find.byType(TopicDetailPage)), same(page));
+    expect(list.scrollController.offset, closeTo(offset, 0.5));
+    expect(service.detailCalls, 0);
+    expect(container.read(readLaterProvider).single, same(saved));
+  });
+
+  testWidgets('全屏话题页续读另一个楼层时原地定位，可回到原阅读位置', (tester) async {
+    tester.view.devicePixelRatio = 1;
+    tester.view.physicalSize = const Size(390, 812);
+    addTearDown(tester.view.reset);
+    addTearDown(() => disposePage(tester));
+    await tester.pumpWidget(app(embedded: false));
+    await tester.pumpAndSettle();
+    final page = tester.state(find.byType(TopicDetailPage));
+    final saved = ReadLaterItem(
+      topicId: 42,
+      title: '话题',
+      scrollToPostNumber: 80,
+      addedAt: DateTime.now(),
+    );
+    ReadLaterOverlay.openTopic(saved);
+    await tester.pumpAndSettle();
+    expect(tester.state(find.byType(TopicDetailPage)), same(page));
+    expectFloorAtTop(tester, 80);
+    expect(find.text('回到 #60'), findsOneWidget);
+    expect(service.detailCalls, 0);
+
+    ReadLaterOverlay.openTopic(
+      ReadLaterItem(topicId: 42, title: saved.title, addedAt: DateTime.now()),
+    );
+    await tester.pumpAndSettle();
+    expectFloorAtTop(tester, 80);
+    expect(navigatorKey.currentState!.canPop(), isFalse);
+  });
+
+  testWidgets('内层话题可原地续读，根导航打开其他页面后不改变后台阅读位置', (tester) async {
+    addTearDown(() => disposePage(tester));
+    await tester.pumpWidget(app(nestedNavigator: true));
+    await tester.pumpAndSettle();
+    final root = navigatorKey.currentState!;
+    expect(TopicDetailPage.resumeIfCurrent(root, topicId: 42), isTrue);
+    expect(TopicDetailPage.resumeIfCurrent(root, topicId: 7), isFalse);
+    unawaited(
+      root.push<void>(
+        InteractionPageRoute(
+          builder: (_) => const Scaffold(body: Text('其他页面')),
+        ),
+      ),
+    );
+    await tester.pumpAndSettle();
+    ReadLaterOverlay.openTopic(
+      ReadLaterItem(
+        topicId: 42,
+        title: '话题',
+        scrollToPostNumber: 80,
+        addedAt: DateTime.now(),
+      ),
+    );
+    await tester.pump();
+    await tester.pump(const Duration(milliseconds: 400));
+    final opened = tester.widget<TopicDetailPage>(find.byType(TopicDetailPage));
+    expect(opened.embeddedMode, isFalse);
+    expect(opened.scrollToPostNumber, 80);
+    navigatorKey.currentState!.pop();
+    await tester.pumpAndSettle();
+    expect(find.text('其他页面'), findsOneWidget);
+    root.pop();
+    await tester.pumpAndSettle();
+    expectFloorAtTop(tester, 60);
+  });
+
+  testWidgets('后台标签不接管续读，切回前台后才复用原实例', (tester) async {
+    addTearDown(() => disposePage(tester));
+    await tester.pumpWidget(app(parentActive: false));
+    await tester.pumpAndSettle();
+    final page = tester.state(find.byType(TopicDetailPage));
+    final root = navigatorKey.currentState!;
+    expect(TopicDetailPage.resumeIfCurrent(root, topicId: 42), isFalse);
+    await tester.pumpWidget(app());
+    await tester.pumpAndSettle();
+    expect(tester.state(find.byType(TopicDetailPage)), same(page));
+    expect(TopicDetailPage.resumeIfCurrent(root, topicId: 42), isTrue);
+  });
+
+  testWidgets('稍后阅读已满时可直接查看，连续打开只展示一层且不丢失条目', (tester) async {
+    final store = container.read(readLaterProvider.notifier);
+    for (var i = 1; i <= maxReadLaterItems; i++) {
+      store.add(
+        ReadLaterItem(topicId: i, title: '话题 $i', addedAt: DateTime.now()),
+      );
+    }
+    final original = container.read(readLaterProvider);
+    await toggleReadLater(tester);
+    expect(
+      find.text(S.current.topicDetail_readLaterFull(maxReadLaterItems)),
+      findsOneWidget,
+    );
+    await tester.tap(find.text('查看'));
+    unawaited(ReadLaterOverlay.show());
+    await tester.pumpAndSettle();
+    expect(find.byType(ReadLaterOverlay), findsOneWidget);
+    navigatorKey.currentState!.pop();
+    await tester.pumpAndSettle();
+    expect(find.byType(ReadLaterOverlay), findsNothing);
+    expect(container.read(readLaterOverlayOpenProvider), isFalse);
+    expect(container.read(readLaterProvider), same(original));
+  });
 
   for (final aiPaging in [true, false]) {
     testWidgets('底栏缓慢横拖可定位楼层，${aiPaging ? '左拖时 AI 分页保持原位' : '右拖时详情页保持打开'}', (

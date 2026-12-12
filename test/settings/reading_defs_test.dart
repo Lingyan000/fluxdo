@@ -1,9 +1,13 @@
 import 'package:material_ui/material_ui.dart';
+import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:fluxdo/l10n/s.dart';
+import 'package:fluxdo/providers/preferences_provider.dart';
+import 'package:fluxdo/providers/theme_provider.dart';
 import 'package:fluxdo/settings/definitions/reading_defs.dart';
 import 'package:fluxdo/settings/settings_model.dart';
 import 'package:fluxdo/utils/platform_utils.dart';
+import 'package:shared_preferences/shared_preferences.dart';
 
 Future<List<SettingsModel>> _pumpAndCollectBasicItems(
   WidgetTester tester, {
@@ -49,6 +53,49 @@ Future<List<SettingsModel>> _pumpAndCollectBasicItems(
 }
 
 void main() {
+  testWidgets('手机上可以在阅读设置里直接切换稍后阅读入口', (tester) async {
+    tester.view.devicePixelRatio = 1;
+    tester.view.physicalSize = const Size(320, 568);
+    addTearDown(tester.view.reset);
+    LocaleSettings.setLocale(AppLocale.zh);
+    final items = await _pumpAndCollectBasicItems(
+      tester,
+      size: tester.view.physicalSize,
+      desktopOverride: false,
+    );
+    final entry = items.singleWhere(
+      (item) => item.id == 'readLaterInFeed',
+    ) as CustomModel;
+    expect(entry.matchesQuery('悬浮球'), isTrue);
+    expect(entry.matchesQuery('首页内嵌'), isTrue);
+    SharedPreferences.setMockInitialValues({});
+    final prefs = await SharedPreferences.getInstance();
+    final container = ProviderContainer(
+      overrides: [sharedPreferencesProvider.overrideWithValue(prefs)],
+    );
+    addTearDown(container.dispose);
+    await tester.pumpWidget(
+      UncontrolledProviderScope(
+        container: container,
+        child: TranslationProvider(
+          child: MaterialApp(
+            home: Scaffold(
+              body: Consumer(
+                builder: (context, ref, _) => entry.builder(context, ref),
+              ),
+            ),
+          ),
+        ),
+      ),
+    );
+    await tester.tap(find.text('首页内嵌'));
+    await tester.pumpAndSettle();
+    expect(container.read(preferencesProvider).readLaterInFeed, isTrue);
+    await tester.tap(find.text('悬浮球'));
+    await tester.pumpAndSettle();
+    expect(container.read(preferencesProvider).readLaterInFeed, isFalse);
+  });
+
   testWidgets('桌面宽屏显示默认打开标签页方式设置', (tester) async {
     final items = await _pumpAndCollectBasicItems(
       tester,

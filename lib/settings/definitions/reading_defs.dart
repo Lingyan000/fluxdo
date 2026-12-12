@@ -5,6 +5,7 @@ import 'package:material_ui/material_ui.dart';
 import 'package:common_ui/common_ui.dart';
 import 'package:app_icons/app_icons.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
+import 'package:m3e_ui/m3e_ui.dart';
 
 import '../../l10n/s.dart';
 import '../../pages/topic_detail_page/widgets/progress_gesture_action_meta.dart';
@@ -76,6 +77,41 @@ List<SettingsGroup> buildReadingGroups(BuildContext context) {
           getValue: (ref) => ref.watch(preferencesProvider).longPressPreview,
           onChanged: (ref, v) =>
               ref.read(preferencesProvider.notifier).setLongPressPreview(v),
+        ),
+        CustomModel(
+          id: 'readLaterInFeed',
+          title: l10n.readLater_entry,
+          subtitle:
+              '${l10n.readLater_floatingButton} ${l10n.readLater_homeFeed}',
+          builder: (context, ref) => ListTile(
+            leading: Icon(
+              Symbols.book_ribbon_rounded,
+              color: context.emphasis.accent,
+            ),
+            title: Text(l10n.readLater_entry),
+            subtitle: Padding(
+              padding: const EdgeInsets.only(top: 8),
+              child: M3eButtonGroup<bool>(
+                scrollable: true,
+                selected: ref.watch(
+                  preferencesProvider.select((p) => p.readLaterInFeed),
+                ),
+                onSelected: ref
+                    .read(preferencesProvider.notifier)
+                    .setReadLaterInFeed,
+                items: [
+                  M3eButtonGroupItem(
+                    value: false,
+                    label: Text(l10n.readLater_floatingButton),
+                  ),
+                  M3eButtonGroupItem(
+                    value: true,
+                    label: Text(l10n.readLater_homeFeed),
+                  ),
+                ],
+              ),
+            ),
+          ),
         ),
         SwitchModel(
           id: 'hideBarOnScroll',

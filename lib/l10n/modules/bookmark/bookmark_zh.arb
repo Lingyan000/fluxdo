@@ -177,7 +177,28 @@
   },
   "cloudBookmark_chooseBackend": "选择云端书签库",
   "readLater_title": "稍后阅读",
+  "readLater_entry": "稍后阅读入口",
+  "readLater_floatingButton": "悬浮球",
+  "readLater_entryHint": "点双箭头切换入口",
+  "readLater_entryChanged": "已切换到{mode}",
+  "@readLater_entryChanged": {
+    "placeholders": {
+      "mode": {
+        "type": "String"
+      }
+    }
+  },
+  "readLater_homeFeed": "首页内嵌",
+  "readLater_switchToFeed": "切换到首页内嵌",
+  "readLater_switchToBubble": "切换到悬浮球",
+  "readLater_addedInFeed": "已加入稍后阅读，可在首页续读",
   "readLater_continueReading": "继续阅读",
+  "readLater_preview": "预览稍后阅读",
+  "readLater_addedWithHint": "已加入稍后阅读，长按浮球预览",
+  "readLater_slideOntoCard": "滑入卡片打开",
+  "readLater_slideOffCard": "滑出卡片取消",
+  "readLater_releaseToOpen": "松手打开",
+  "readLater_releaseToCancel": "松手取消",
   "readLater_readAt": "读到 #{postNumber}",
   "@readLater_readAt": {
     "placeholders": {

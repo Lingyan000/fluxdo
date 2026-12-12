@@ -5,11 +5,13 @@ import 'package:flutter/services.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:share_plus/share_plus.dart';
 
+import '../../models/read_later_item.dart';
 import '../../models/topic.dart';
 import '../../services/topic_preview_preloader.dart';
 import '../../models/category.dart';
 import '../../providers/discourse_providers.dart';
 import '../../providers/preferences_provider.dart';
+import '../../providers/read_later_provider.dart';
 import '../../providers/selected_topic_provider.dart';
 import '../../utils/color_utils.dart';
 import '../../utils/share_utils.dart';
@@ -21,10 +23,11 @@ import '../../utils/number_utils.dart';
 import '../common/emoji_text.dart';
 import '../../utils/emoji_shortcodes.dart';
 import '../common/smart_avatar.dart';
+import '../read_later/read_later_actions.dart';
 import '../../utils/fluxdo_render_callbacks.dart';
 import '../../pages/category_topics_page.dart';
 import '../../pages/tag_topics_page.dart';
-import '../../../../../l10n/s.dart';
+import '../../l10n/s.dart';
 import '../../theme/app_colors.dart';
 
 /// 预览弹窗中的操作项
@@ -84,25 +87,34 @@ class TopicPreviewDialog extends ConsumerStatefulWidget {
     Rect? anchorRect,
     Color? anchorColor,
     double anchorRadius = 10,
-  }) {
+  }) async {
     HapticFeedback.mediumImpact();
     final paneStack = EmbeddedStackScope.maybeOf(context);
-    return showMorphingPreviewDialog(
+    final previews = ProviderScope.containerOf(
       context,
-      sourceContext: sourceContext,
-      anchorRect: anchorRect,
-      anchorColor: anchorColor,
-      anchorRadius: anchorRadius,
-      builder: (context) => TopicPreviewDialog(
-        topic: topic,
-        onOpen: onOpen,
-        actions: actions,
-        customActionPanelBuilder: customActionPanelBuilder,
-        firstPostLoader: firstPostLoader,
-        paneStack: paneStack,
-        embedded: true,
-      ),
-    );
+      listen: false,
+    ).read(topicPreviewCountProvider.notifier);
+    previews.state++;
+    try {
+      await showMorphingPreviewDialog(
+        context,
+        sourceContext: sourceContext,
+        anchorRect: anchorRect,
+        anchorColor: anchorColor,
+        anchorRadius: anchorRadius,
+        builder: (context) => TopicPreviewDialog(
+          topic: topic,
+          onOpen: onOpen,
+          actions: actions,
+          customActionPanelBuilder: customActionPanelBuilder,
+          firstPostLoader: firstPostLoader,
+          paneStack: paneStack,
+          embedded: true,
+        ),
+      );
+    } finally {
+      if (previews.mounted) previews.state--;
+    }
   }
 }
 
@@ -112,6 +124,42 @@ class _TopicPreviewDialogState extends ConsumerState<TopicPreviewDialog> {
   bool _loadFailed = false;
 
   Topic get topic => widget.topic;
+
+  // 聊天书签复用了话题预览，id 是书签编号，不能用来打开话题。
+  bool get _canReadLater => topic.id > 0 && !topic.isChatMessageBookmark;
+
+  void _toggleReadLater() {
+    if (ModalRoute.isCurrentOf(context) != true) return;
+    // 已满时保留预览，整理清单后可直接重试。
+    if (toggleReadLater(ref, topic.id, _buildReadLaterItem)) {
+      Navigator.of(context).pop();
+    }
+  }
+
+  ReadLaterItem _buildReadLaterItem() {
+    final target = topic.bookmarkedPostNumber ?? topic.lastReadPostNumber;
+    final postNumber = target != null && target > 0 ? target : null;
+    // 预览只加载主楼。续读其他楼层时只有对应的帖子书签能提供摘录。
+    String? cooked;
+    if (postNumber == null || postNumber == 1) {
+      cooked = _firstPostCooked?.isNotEmpty == true
+          ? _firstPostCooked
+          : topic.excerpt;
+    } else if (topic.bookmarkedPostNumber == postNumber) {
+      cooked = topic.excerpt;
+    }
+    return ReadLaterItem(
+      topicId: topic.id,
+      title: topic.title,
+      scrollToPostNumber: postNumber,
+      excerpt: cooked == null
+          ? null
+          : ReadLaterItem.excerptFromCooked(
+              emojiImagesToShortcodes(cooked).replaceAll('&hellip;', '…'),
+            ),
+      addedAt: DateTime.now(),
+    );
+  }
 
   @override
   void initState() {
@@ -192,6 +240,10 @@ class _TopicPreviewDialogState extends ConsumerState<TopicPreviewDialog> {
                 ],
                 const SizedBox(height: 12),
                 _buildPostContent(context, theme),
+                if (_canReadLater) ...[
+                  const SizedBox(height: 12),
+                  _buildStats(theme),
+                ],
               ],
             ),
           ),
@@ -568,9 +620,7 @@ class _TopicPreviewDialogState extends ConsumerState<TopicPreviewDialog> {
     );
   }
 
-  /// 底栏:统计(💬回复 ❤点赞 👁浏览,内联小字)与操作(分享/查看详情)
-  /// 合一。无关闭按钮 —— 点遮罩/返回手势即关,与现代预览一致
-  Widget _buildBottomBar(BuildContext context, ThemeData theme) {
+  Widget _buildStats(ThemeData theme) {
     final metaColor = theme.colorScheme.onSurfaceVariant;
     final statStyle = theme.textTheme.labelSmall?.copyWith(
       color: metaColor,
@@ -587,8 +637,51 @@ class _TopicPreviewDialogState extends ConsumerState<TopicPreviewDialog> {
       ],
     );
 
+    return Wrap(
+      spacing: 14,
+      runSpacing: 4,
+      children: [
+        stat(Symbols.chat_bubble_rounded, replies),
+        stat(Symbols.favorite_border_rounded, topic.likeCount),
+        stat(Symbols.visibility_rounded, topic.views),
+      ],
+    );
+  }
+
+  Widget _buildReadLaterButton(BuildContext context) {
+    final saved = ref.watch(
+      readLaterProvider.select(
+        (items) => items.any((e) => e.topicId == topic.id),
+      ),
+    );
+    return IconButton(
+      onPressed: _toggleReadLater,
+      icon: Icon(Symbols.book_ribbon_rounded, size: 20, fill: saved ? 1 : 0),
+      tooltip: saved
+          ? context.l10n.topicDetail_removeFromReadLater
+          : context.l10n.topicDetail_addToReadLater,
+      visualDensity: VisualDensity.compact,
+    );
+  }
+
+  /// 操作固定在预览底部，主楼未加载或加载失败时也能直接加入。
+  Widget _buildBottomBar(BuildContext context, ThemeData theme) {
+    final details = FilledButton.icon(
+      style: _canReadLater
+          ? FilledButton.styleFrom(
+              padding: const EdgeInsets.symmetric(horizontal: 12),
+            )
+          : null,
+      onPressed: () {
+        Navigator.of(context).pop();
+        widget.onOpen?.call();
+      },
+      icon: const Icon(Symbols.open_in_new_rounded, size: 18),
+      label: Text(context.l10n.common_viewDetails),
+    );
+
     return Container(
-      padding: const EdgeInsets.fromLTRB(20, 8, 12, 8),
+      padding: EdgeInsets.fromLTRB(_canReadLater ? 12 : 20, 8, 12, 8),
       decoration: BoxDecoration(
         color: theme.colorScheme.surfaceContainerLow,
         border: Border(
@@ -599,13 +692,7 @@ class _TopicPreviewDialogState extends ConsumerState<TopicPreviewDialog> {
       ),
       child: Row(
         children: [
-          // 统计簇(左):三项恒显,窄屏自然压缩(字号小、间距紧)
-          stat(Symbols.chat_bubble_rounded, replies),
-          const SizedBox(width: 14),
-          stat(Symbols.favorite_border_rounded, topic.likeCount),
-          const SizedBox(width: 14),
-          stat(Symbols.visibility_rounded, topic.views),
-          const Spacer(),
+          if (!_canReadLater) Expanded(child: _buildStats(theme)),
           // 分享
           IconButton(
             onPressed: () {
@@ -619,19 +706,22 @@ class _TopicPreviewDialogState extends ConsumerState<TopicPreviewDialog> {
               SharePlus.instance.share(ShareParams(text: url));
             },
             icon: const Icon(Symbols.share_rounded, size: 20),
-            tooltip: S.current.common_share,
+            tooltip: context.l10n.common_share,
             visualDensity: VisualDensity.compact,
           ),
-          const SizedBox(width: 4),
-          // 查看详情(主操作)
-          FilledButton.icon(
-            onPressed: () {
-              Navigator.of(context).pop();
-              widget.onOpen?.call();
-            },
-            icon: const Icon(Symbols.open_in_new_rounded, size: 18),
-            label: Text(S.current.common_viewDetails),
-          ),
+          if (_canReadLater) ...[
+            _buildReadLaterButton(context),
+            Expanded(
+              child: Align(
+                alignment: AlignmentDirectional.centerEnd,
+                heightFactor: 1,
+                child: details,
+              ),
+            ),
+          ] else ...[
+            const SizedBox(width: 4),
+            details,
+          ],
         ],
       ),
     );

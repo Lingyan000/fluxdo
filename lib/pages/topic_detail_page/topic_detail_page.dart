@@ -109,6 +109,7 @@ import '../../widgets/bookmark/mobile_topic_workspace_app_bar.dart';
 import '../../widgets/search/topic_search_view.dart';
 import '../../providers/read_later_provider.dart';
 import '../../models/read_later_item.dart';
+import '../../widgets/read_later/read_later_actions.dart';
 import '../../providers/topic_search_provider.dart';
 import '../../providers/topic_toc_provider.dart';
 import '../edit_topic_page.dart';
@@ -133,6 +134,24 @@ part 'actions/_filter_actions.dart';
 
 /// 话题详情页面
 class TopicDetailPage extends ConsumerStatefulWidget {
+  // 按窗口登记实例。详情可能嵌在标签或双栏中，单看根路由或缓存无法判断可见性。
+  static final _mountedPages = Provider((ref) => <_TopicDetailPageState>{});
+
+  /// 仅让前台话题接管续读，保留当前实例的滚动位置和跳转历史。
+  static bool resumeIfCurrent(
+    NavigatorState root, {
+    required int topicId,
+    int? postNumber,
+  }) {
+    final container = ProviderScope.containerOf(root.context, listen: false);
+    for (final page in container.read(_mountedPages)) {
+      if (!page._isCurrentDetail(root, topicId)) continue;
+      page._resumeReading(postNumber);
+      return true;
+    }
+    return false;
+  }
+
   final int topicId;
   final String? initialTitle;
   final int? scrollToPostNumber; // 外部控制的跳转位置（如从通知跳转到指定楼层）
@@ -217,6 +236,7 @@ class TopicDetailPage extends ConsumerStatefulWidget {
 
 class _TopicDetailPageState extends ConsumerState<TopicDetailPage>
     with WidgetsBindingObserver, SingleTickerProviderStateMixin, RouteAware {
+  late final _mountedPages = ref.read(TopicDetailPage._mountedPages);
   late ProviderContainer _providerContainer;
   final _imageRefreshRevision = ValueNotifier<int>(0);
 
@@ -430,9 +450,46 @@ class _TopicDetailPageState extends ConsumerState<TopicDetailPage>
   int? get _resolvedShortcutPostNumber =>
       _controller.effectivePostNumberForActions ?? _resolvedViewportPostNumber;
 
+  bool _isCurrentDetail(NavigatorState root, int topicId) {
+    if (!mounted ||
+        widget.topicId != topicId ||
+        !_isParentActive ||
+        widget.truncateOnPush ||
+        _isRoutePopped) {
+      return false;
+    }
+    // 内层导航的栈顶仍可能被根导航上的其他页面覆盖。
+    var route = _route;
+    while (route != null && route.isCurrent) {
+      final navigator = route.navigator;
+      if (navigator == root) return true;
+      if (navigator == null || !navigator.mounted) return false;
+      route = ModalRoute.of(navigator.context);
+    }
+    return false;
+  }
+
+  void _resumeReading(int? postNumber) {
+    _bottomMenuSession.close();
+    if (_currentPageNotifier.value != 0 && _pageController.hasClients) {
+      _returnFromAiPage();
+    }
+    if (postNumber == null || postNumber <= 0) return;
+    final current = _isNestedView
+        ? _nestedReadingSession.position?.postNumber ?? _nestedTargetPostNumber
+        : _resolvedViewportPostNumber;
+    if (current == postNumber ||
+        (!_isNestedView &&
+            _controller.visiblePostNumbers.contains(postNumber))) {
+      return;
+    }
+    unawaited(_handleExternalScrollTargetUpdate(postNumber));
+  }
+
   @override
   void initState() {
     super.initState();
+    _mountedPages.add(this);
     _inlinePostsStore = InlinePostsStore.acquire(_instanceId);
     WidgetsBinding.instance.addObserver(this);
     _isParentActive = widget.parentActive;
@@ -1042,6 +1099,7 @@ class _TopicDetailPageState extends ConsumerState<TopicDetailPage>
 
   @override
   void dispose() {
+    _mountedPages.remove(this);
     InlinePostsStore.release(_instanceId);
     _idleFlushPosition?.isScrollingNotifier.removeListener(_onScrollIdle);
     _idleFlushPosition = null;
@@ -1852,9 +1910,11 @@ class _TopicDetailPageState extends ConsumerState<TopicDetailPage>
   }) {
     final bookmarkTarget = _bookmarkEditTarget(detail);
     final hasEditableBookmark = bookmarkTarget != null || detail.bookmarked;
-    final isInReadLater = ref
-        .read(readLaterProvider.notifier)
-        .contains(widget.topicId);
+    final isInReadLater = ref.watch(
+      readLaterProvider.select(
+        (items) => items.any((item) => item.topicId == widget.topicId),
+      ),
+    );
     // 指定入口双闸:assign_enabled 是插件总开关(未装插件时该键不存在),
     // can_assign 是当前用户权限——只看后者的话,没权限的人点了直接吃
     // 服务端 403;只看前者的话,普通用户会看到自己用不了的入口。
@@ -1927,7 +1987,7 @@ class _TopicDetailPageState extends ConsumerState<TopicDetailPage>
           onTap: doBookmark,
         ),
         MenuQuickAction(
-          icon: Symbols.layers_rounded,
+          icon: Symbols.book_ribbon_rounded,
           tooltip: isInReadLater
               ? context.l10n.topicDetail_removeFromReadLater
               : context.l10n.topicDetail_addToReadLater,
