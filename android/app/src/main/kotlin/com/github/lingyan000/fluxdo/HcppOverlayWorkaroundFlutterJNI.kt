@@ -94,6 +94,7 @@ class HcppOverlayWorkaroundFlutterJNI : FlutterJNI() {
     private var containerControl: SurfaceControl? = null
     private var contentControl: SurfaceControl? = null
     private var overlaySurface: Surface? = null
+    private var overlayOcclusion: HcppOverlayOcclusion? = null
 
     // 跟踪通过 publishTransaction 交给 PlatformViewsController2 的显隐事务：
     // 只在 super.swapTransactions() / super.endFrame2() 消费完对应批次或引擎销毁后
@@ -107,7 +108,13 @@ class HcppOverlayWorkaroundFlutterJNI : FlutterJNI() {
     }
 
     private fun unbindActivity() {
+        stopObservingOcclusion()
         hostActivityRef = null
+    }
+
+    private fun stopObservingOcclusion() {
+        overlayOcclusion?.dispose()
+        overlayOcclusion = null
     }
 
     @Keep
@@ -191,7 +198,18 @@ class HcppOverlayWorkaroundFlutterJNI : FlutterJNI() {
                 return null
             }
             try {
+                // 引擎仅在叠加层有无内容切换时调用 show/hide。原生遮挡单独控制
+                // 父层透明度，退出全屏时保留引擎在此期间设置的显隐状态。
+                overlayOcclusion = HcppOverlayOcclusion.observe(flutterView) { alpha ->
+                    if (container.isValid) {
+                        SurfaceControl.Transaction().use { tx ->
+                            tx.setAlpha(container, alpha)
+                            rootSurfaceControl.applyTransactionOnDraw(tx)
+                        }
+                    }
+                }
                 reparentTx.setLayer(container, OVERLAY_LAYER)
+                reparentTx.setAlpha(container, overlayOcclusion?.alpha ?: 1f)
                 reparentTx.apply()
             } finally {
                 reparentTx.close()
@@ -204,6 +222,7 @@ class HcppOverlayWorkaroundFlutterJNI : FlutterJNI() {
             return FlutterOverlaySurface(0, surface)
         } catch (e: Throwable) {
             Log.w(TAG, "创建双层 HCPP overlay 失败，回退默认实现: ${e.message}", e)
+            stopObservingOcclusion()
             try {
                 surface?.release()
             } catch (_: Throwable) {
@@ -336,6 +355,7 @@ class HcppOverlayWorkaroundFlutterJNI : FlutterJNI() {
 
     @RequiresApi(Build.VERSION_CODES.UPSIDE_DOWN_CAKE)
     private fun releaseOverlaySurfaces() {
+        stopObservingOcclusion()
         overlaySurface?.let { surface ->
             try {
                 surface.release()

@@ -28,7 +28,11 @@ class BrowserWindowInsetsTest {
     private fun insets(ime: Int = 0): WindowInsetsCompat {
         // 从未 consumed 的窗口通知构造；API 28 的空 Builder 默认复制 CONSUMED，
         // 后续 replaceSystemWindowInsets 不会清掉其中的消费标志。
-        val raw = WindowInsets(Rect(0, 44, 0, maxOf(24, ime)))
+        // SDK 编译桩不公开 WindowInsets(Rect)，通过 Robolectric 调用系统构造器。
+        val raw = ReflectionHelpers.callConstructor(
+            WindowInsets::class.java,
+            ReflectionHelpers.ClassParameter.from(Rect::class.java, Rect(0, 44, 0, maxOf(24, ime))),
+        )
         if (Build.VERSION.SDK_INT < 29) {
             // 旧版公开构造器没有 stable Insets 参数；模拟系统实际下发的原生值。
             // 仅设置 compat 缓存会在 dispatchApplyWindowInsets 转回原生对象时丢失。
