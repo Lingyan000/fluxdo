@@ -31,6 +31,12 @@ class _ControllableStreamCompleter extends ImageStreamCompleter {
     setImage(ImageInfo(image: image, scale: scale));
   }
 
+  void emitProgress(int received) {
+    reportImageChunkEvent(
+      ImageChunkEvent(cumulativeBytesLoaded: received, expectedTotalBytes: 100),
+    );
+  }
+
   @override
   void addListener(ImageStreamListener listener) {
     activeListenerCount++;
@@ -76,6 +82,45 @@ class _ControllableImageProvider
 }
 
 void main() {
+  testWidgets('下载进度只更新进度层，延迟期间和显示后都不重建 Hero', (tester) async {
+    final stream = _ControllableStreamCompleter();
+    final controller = ImageGestureController();
+    addTearDown(controller.dispose);
+    var heroBuilds = 0;
+    await tester.pumpWidget(
+      MaterialApp(
+        home: GestureImageView(
+          controller: controller,
+          image: _ControllableImageProvider(stream),
+          placeholder: _ControllableImageProvider(
+            _ControllableStreamCompleter(),
+          ),
+          heroBuilder: (child) {
+            heroBuilds++;
+            return child;
+          },
+          progressBuilder:
+              (_, event) => Text('${event?.cumulativeBytesLoaded}'),
+        ),
+      ),
+    );
+    final initialBuilds = heroBuilds;
+    for (var i = 1; i <= 10; i++) {
+      stream.emitProgress(i);
+      await tester.pump(const Duration(milliseconds: 16));
+    }
+    expect(find.text('10'), findsNothing);
+    expect(heroBuilds, initialBuilds);
+    await tester.pump(const Duration(milliseconds: 70));
+    expect(find.text('10'), findsOneWidget);
+    final visibleBuilds = heroBuilds;
+    stream.emitProgress(80);
+    await tester.pump();
+    expect(find.text('80'), findsOneWidget);
+    expect(heroBuilds, visibleBuilds);
+    await tester.pumpWidget(const SizedBox.shrink());
+  });
+
   testWidgets('切至 contentBuilder != null 时退订缩略图流并释放缩略图 ui.Image', (
     tester,
   ) async {

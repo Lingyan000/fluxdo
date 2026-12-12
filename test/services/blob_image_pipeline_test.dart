@@ -1,8 +1,10 @@
 import 'dart:async';
+import 'dart:convert';
 import 'dart:io';
 import 'dart:typed_data';
 
 import 'package:dio/dio.dart';
+import 'package:flutter/painting.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:fluxdo/services/blob_image_cache.dart';
 import 'package:fluxdo/services/dio_http_client.dart';
@@ -10,6 +12,7 @@ import 'package:fluxdo/services/dio_http_client.dart';
 class _Images implements HttpClientAdapter {
   int requests = 0;
   int cancelled = 0;
+  List<int> bytes = [1, 2, 3];
   final responseGates = <String, Completer<void>>{};
 
   @override
@@ -33,7 +36,7 @@ class _Images implements HttpClientAdapter {
           }),
       ]);
     }
-    return ResponseBody.fromBytes([1, 2, 3], 200);
+    return ResponseBody.fromBytes(bytes, 200);
   }
 
   @override
@@ -71,6 +74,42 @@ void main() {
     gates.clear();
     await BlobImageCache.configureForTesting();
     await root.delete(recursive: true);
+  });
+
+  test('查看器等候转场期间仍下载原图，同一缓存键的消费者在放行后共用首帧', () async {
+    adapter.bytes = base64Decode(
+      'iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAAC0lEQVR4nGNgAAIAAAUAAXpeqz8AAAAASUVORK5CYII=',
+    );
+    final downloaded = Completer<void>();
+    await configure(() async => downloaded.complete());
+    final opening = Completer<void>();
+    gates.add(opening);
+    final source = BlobImageProvider(
+      url,
+      bucket: BlobImageCache.originalBucket,
+      priority: DownloadPriority.high,
+      decodeAfter: opening.future,
+    );
+    const other = BlobImageProvider(url, bucket: BlobImageCache.originalBucket);
+    final stream = source.resolve(ImageConfiguration.empty);
+    final loaded = Completer<void>();
+    final listener = ImageStreamListener((info, _) {
+      info.dispose();
+      loaded.complete();
+    }, onError: loaded.completeError);
+    stream.addListener(listener);
+    addTearDown(() {
+      stream.removeListener(listener);
+      PaintingBinding.instance.imageCache.evict(source);
+    });
+
+    await downloaded.future.timeout(const Duration(seconds: 5));
+    expect(other.resolve(ImageConfiguration.empty).key, same(stream.key));
+    expect(await BlobImageCache.read(source.bucket, url), adapter.bytes);
+    expect(loaded.isCompleted, isFalse);
+    opening.complete();
+    await loaded.future.timeout(const Duration(seconds: 5));
+    expect(adapter.requests, 1);
   });
 
   test('一个消费者取消不影响另一个，最后一个退出才取消传输', () async {

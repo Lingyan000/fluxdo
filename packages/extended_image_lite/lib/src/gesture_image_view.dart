@@ -32,6 +32,8 @@ typedef GestureImageProgressBuilder =
 /// 2. 原图层(image,首帧就绪 → 150ms easeOut 淡入)
 /// 3. 失败层(failedBuilder)或加载指示(loadingBuilder,无缩略图时)
 class GestureImageView extends StatefulWidget {
+  static const defaultProgressDelay = Duration(milliseconds: 220);
+
   const GestureImageView({
     super.key,
     required this.image,
@@ -48,7 +50,7 @@ class GestureImageView extends StatefulWidget {
     this.decodeFallbackBuilder,
     this.loadingBuilder,
     this.progressBuilder,
-    this.progressDelay = const Duration(milliseconds: 220),
+    this.progressDelay = defaultProgressDelay,
     this.onImageLoaded,
   });
 
@@ -102,7 +104,8 @@ class _GestureImageViewState extends State<GestureImageView>
   ImageStream? _mainStream;
   ImageStreamListener? _mainListener;
   ImageInfo? _mainInfo;
-  ImageChunkEvent? _mainChunkEvent;
+  // 下载可能每帧上报多次。进度环出现前只记录最新值，出现后只更新进度层。
+  final _mainChunkEvent = ValueNotifier<ImageChunkEvent?>(null);
   bool _mainFailed = false;
   Object? _mainError;
   bool _mainFirstFrameNotified = false;
@@ -207,7 +210,7 @@ class _GestureImageViewState extends State<GestureImageView>
         _mainFailed = false;
         _mainError = null;
         _mainFirstFrameNotified = false;
-        _mainChunkEvent = null;
+        _mainChunkEvent.value = null;
         _cancelProgressReveal();
         _fadeController.value = 0.0;
         _replaceMainInfo(null);
@@ -351,13 +354,12 @@ class _GestureImageViewState extends State<GestureImageView>
 
   void _handleMainFrame(ImageInfo info, bool synchronousCall) {
     final wasMainNull = _mainInfo == null;
-    final hadChunkEvent = _mainChunkEvent != null;
     final wasFailed = _mainFailed;
     final wasProgressRevealed = _progressRevealed;
 
     _cancelProgressReveal();
     _replaceMainInfo(info);
-    _mainChunkEvent = null;
+    _mainChunkEvent.value = null;
     _mainFailed = false;
     if (!_mainFirstFrameNotified) {
       _mainFirstFrameNotified = true;
@@ -386,8 +388,7 @@ class _GestureImageViewState extends State<GestureImageView>
       _pauseMainStream();
     }
 
-    final needsOuterRebuild =
-        wasMainNull || hadChunkEvent || wasFailed || wasProgressRevealed;
+    final needsOuterRebuild = wasMainNull || wasFailed || wasProgressRevealed;
     if (mounted &&
         !synchronousCall &&
         !_inLifecycleResolve &&
@@ -397,16 +398,13 @@ class _GestureImageViewState extends State<GestureImageView>
   }
 
   void _handleMainChunk(ImageChunkEvent event) {
-    _mainChunkEvent = event;
-    if (mounted) {
-      setState(() {});
-    }
+    if (_mainInfo == null && !_mainFailed) _mainChunkEvent.value = event;
   }
 
   void _handleMainError(Object exception, StackTrace? stackTrace) {
     _mainError = exception;
     _cancelProgressReveal();
-    _mainChunkEvent = null;
+    _mainChunkEvent.value = null;
     _mainFailed = true;
     if (mounted && !_inLifecycleResolve) {
       setState(() {});
@@ -568,6 +566,7 @@ class _GestureImageViewState extends State<GestureImageView>
     _retiredInfos.clear();
     _mainInfoNotifier.dispose();
     _placeholderInfoNotifier.dispose();
+    _mainChunkEvent.dispose();
     _slideTransform.dispose();
     _fadeController.dispose();
     super.dispose();
@@ -638,7 +637,11 @@ class _GestureImageViewState extends State<GestureImageView>
             curve: Curves.easeOut,
             builder: (context, opacity, child) =>
                 Opacity(opacity: opacity, child: child),
-            child: widget.progressBuilder!(context, _mainChunkEvent),
+            child: ValueListenableBuilder<ImageChunkEvent?>(
+              valueListenable: _mainChunkEvent,
+              builder: (context, event, _) =>
+                  widget.progressBuilder!(context, event),
+            ),
           )
         else if (showLoading)
           widget.loadingBuilder!(context),

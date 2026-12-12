@@ -159,12 +159,14 @@ class HeroVisibilityController extends ChangeNotifier {
 
   /// 统一延迟到帧结束后通知，避免在 build/dispose/动画期间触发 rebuild
   void _safeNotify() {
-    if (_notifyScheduled) return;
+    if (_notifyScheduled || !hasListeners) return;
     _notifyScheduled = true;
     SchedulerBinding.instance.addPostFrameCallback((_) {
       _notifyScheduled = false;
       notifyListeners();
     });
+    // 已停稳或在帧末交接时，单独注册回调不会请求下一帧，源图可能一直隐藏。
+    SchedulerBinding.instance.ensureVisualUpdate();
   }
 }
 

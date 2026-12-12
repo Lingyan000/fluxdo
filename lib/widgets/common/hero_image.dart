@@ -863,29 +863,43 @@ class HeroImage extends StatefulWidget {
 }
 
 class _HeroImageState extends State<HeroImage> {
+  final _visibility = HeroVisibilityController.instance;
+  late bool _hidden;
+
+  bool get _shouldHide =>
+      !_visibility.isPopping && _visibility.hiddenHeroTag == widget.heroTag;
+
+  // 同一帖子可能挂载很多图片。只让隐藏状态变化的源图更新占位和透明度。
+  void _syncVisibility() {
+    final hidden = _shouldHide;
+    if (hidden != _hidden) setState(() => _hidden = hidden);
+  }
+
   @override
   void initState() {
     super.initState();
-    // 注册自身位置:查看器翻页时按 tag 反查并把本缩略图滚进可视区,
-    // 保证 pop 时 Hero 有目的地(否则图片只能原地渐隐)
-    HeroVisibilityController.instance.registerSource(widget.heroTag, context);
+    _hidden = _shouldHide;
+    _visibility
+      ..registerSource(widget.heroTag, context)
+      ..addListener(_syncVisibility);
   }
 
   @override
   void didUpdateWidget(HeroImage oldWidget) {
     super.didUpdateWidget(oldWidget);
     if (oldWidget.heroTag != widget.heroTag) {
-      HeroVisibilityController.instance.unregisterSource(
-        oldWidget.heroTag,
-        context,
-      );
-      HeroVisibilityController.instance.registerSource(widget.heroTag, context);
+      _visibility
+        ..unregisterSource(oldWidget.heroTag, context)
+        ..registerSource(widget.heroTag, context);
     }
+    _hidden = _shouldHide;
   }
 
   @override
   void dispose() {
-    HeroVisibilityController.instance.unregisterSource(widget.heroTag, context);
+    _visibility
+      ..removeListener(_syncVisibility)
+      ..unregisterSource(widget.heroTag, context);
     super.dispose();
   }
 
@@ -893,113 +907,99 @@ class _HeroImageState extends State<HeroImage> {
   Widget build(BuildContext context) {
     final String heroTag = widget.heroTag;
     final Widget child = widget.child;
-    // Opacity 在 Hero 外层控制可见性
-    // Hero 飞行在 Overlay 中，不受外层 Opacity 影响
-    return ListenableBuilder(
-      listenable: HeroVisibilityController.instance,
-      builder: (context, _) {
-        final controller = HeroVisibilityController.instance;
-        final hiddenTag = controller.hiddenHeroTag;
-        final isPopping = controller.isPopping;
+    final Widget hero = Hero(
+      tag: heroTag,
+      // Android 预测返回是 user gesture 转场,须显式开启才有飞行
+      transitionOnUserGestures: true,
+      // 放大态返回的飞行起点(共享口径,见 viewerHeroRectTween)
+      createRectTween: viewerHeroRectTween,
+      // 网格瓦片来源(coverFlight)换裁切插值飞行体,否则返回纯图片。
+      //
+      // 这里**不再**挂 startPopping 的动画监听:push 飞行未跑完就被
+      // pop 打断时,框架走 _HeroFlight.divert 且不重建 shuttle
+      // (heroes.dart:`shuttle ??= manifest.shuttleBuilder(...)`),
+      // 本 builder 全程只以 push 方向调用一次,pop 分支永不执行 ⇒
+      // 源端 Opacity 锁死在 0 ⇒ 空洞黑闪。宣告退场已改由查看器在
+      // 路由转 reverse / 手势置位时直接做,与 shuttle 无关。
+      flightShuttleBuilder: ViewerHeroForeground.wrapFlight((
+        flightContext,
+        animation,
+        direction,
+        fromContext,
+        toContext,
+      ) {
+        // 自绘飞行体需要位图源;有它就用,以便 cover 窗口/圆角随飞行
+        // 插值。判据走 effective* —— style 给了就以它为准。
+        if (widget.flightImage != null &&
+            (widget.effectiveCover || widget.effectiveCircular)) {
+          // 源端缩略图盒子的固定宽高比:push 时源在 from,pop 时源在 to。
+          // 飞行起止两端的盒子布局在 flight 启动时已测好,此处读到的是
+          // 稳定值。push 被 pop 打断(divert)不重建 shuttle,仍持 push
+          // 时算得的 from=源端,与 pop 的 to 是同一缩略图,口径一致。
+          final BuildContext srcContext =
+              direction == HeroFlightDirection.pop
+              ? toContext
+              : fromContext;
+          double? sourceAspect;
+          final ro = srcContext.findRenderObject();
+          if (ro is RenderBox && ro.hasSize && ro.size.height > 0) {
+            sourceAspect = ro.size.width / ro.size.height;
+          }
+          return CoverContainFlightImage(
+            image: widget.flightImage!,
+            animation: animation,
+            radius: widget.effectiveRadius,
+            circular: widget.effectiveCircular,
+            // 贴源端窗口要与源端 Image(fit:cover) 的可见区域对齐,
+            // 否则落地瞬间「裁切一块」突变成完整图
+            coverSource: true,
+            sourceAspect: sourceAspect,
+            fallback: child,
+          );
+        }
+        return child;
+      }),
+      // 飞行期间源端占位 - 直接读取最新状态
+      placeholderBuilder: (context, heroSize, _) {
+        final ctrl = HeroVisibilityController.instance;
+        final currentIsPopping = ctrl.isPopping;
+        final currentHiddenTag = ctrl.hiddenHeroTag;
 
-        // pop 期间不隐藏任何图片（让 child 可见），其他时候根据 hiddenTag 判断
-        final shouldHide = !isPopping && hiddenTag == heroTag;
-
-        final Widget hero = Hero(
-          tag: heroTag,
-          // Android 预测返回是 user gesture 转场,须显式开启才有飞行
-          transitionOnUserGestures: true,
-          // 放大态返回的飞行起点(共享口径,见 viewerHeroRectTween)
-          createRectTween: viewerHeroRectTween,
-          // 网格瓦片来源(coverFlight)换裁切插值飞行体,否则返回纯图片。
-          //
-          // 这里**不再**挂 startPopping 的动画监听:push 飞行未跑完就被
-          // pop 打断时,框架走 _HeroFlight.divert 且不重建 shuttle
-          // (heroes.dart:`shuttle ??= manifest.shuttleBuilder(...)`),
-          // 本 builder 全程只以 push 方向调用一次,pop 分支永不执行 ⇒
-          // 源端 Opacity 锁死在 0 ⇒ 空洞黑闪。宣告退场已改由查看器在
-          // 路由转 reverse / 手势置位时直接做,与 shuttle 无关。
-          flightShuttleBuilder: ViewerHeroForeground.wrapFlight((
-            flightContext,
-            animation,
-            direction,
-            fromContext,
-            toContext,
-          ) {
-            // 自绘飞行体需要位图源;有它就用,以便 cover 窗口/圆角随飞行
-            // 插值。判据走 effective* —— style 给了就以它为准。
-            if (widget.flightImage != null &&
-                (widget.effectiveCover || widget.effectiveCircular)) {
-              // 源端缩略图盒子的固定宽高比:push 时源在 from,pop 时源在 to。
-              // 飞行起止两端的盒子布局在 flight 启动时已测好,此处读到的是
-              // 稳定值。push 被 pop 打断(divert)不重建 shuttle,仍持 push
-              // 时算得的 from=源端,与 pop 的 to 是同一缩略图,口径一致。
-              final BuildContext srcContext =
-                  direction == HeroFlightDirection.pop
-                  ? toContext
-                  : fromContext;
-              double? sourceAspect;
-              final ro = srcContext.findRenderObject();
-              if (ro is RenderBox && ro.hasSize && ro.size.height > 0) {
-                sourceAspect = ro.size.width / ro.size.height;
-              }
-              return CoverContainFlightImage(
-                image: widget.flightImage!,
-                animation: animation,
-                radius: widget.effectiveRadius,
-                circular: widget.effectiveCircular,
-                // 贴源端窗口要与源端 Image(fit:cover) 的可见区域对齐,
-                // 否则落地瞬间「裁切一块」突变成完整图
-                coverSource: true,
-                sourceAspect: sourceAspect,
-                fallback: child,
-              );
-            }
-            return child;
-          }),
-          // 飞行期间源端占位 - 直接读取最新状态
-          placeholderBuilder: (context, heroSize, _) {
-            final ctrl = HeroVisibilityController.instance;
-            final currentIsPopping = ctrl.isPopping;
-            final currentHiddenTag = ctrl.hiddenHeroTag;
-
-            // pop 飞行中 或 当前正在查看的图片：空占位
-            if (currentIsPopping || currentHiddenTag == heroTag) {
-              return SizedBox(width: heroSize.width, height: heroSize.height);
-            }
-            // 其他图片：显示图片
-            return GestureDetector(
-              onTap: widget.onTap,
-              onLongPress: widget.onLongPress,
-              onSecondaryTapUp: widget.onSecondaryTapUp,
-              child: SizedBox(
-                width: heroSize.width,
-                height: heroSize.height,
-                child: child,
-              ),
-            );
-          },
-          child: GestureDetector(
-            onTap: widget.onTap,
-            onLongPress: widget.onLongPress,
-            onSecondaryTapUp: widget.onSecondaryTapUp,
+        // pop 飞行中 或 当前正在查看的图片：空占位
+        if (currentIsPopping || currentHiddenTag == heroTag) {
+          return SizedBox(width: heroSize.width, height: heroSize.height);
+        }
+        // 其他图片：显示图片
+        return GestureDetector(
+          onTap: widget.onTap,
+          onLongPress: widget.onLongPress,
+          onSecondaryTapUp: widget.onSecondaryTapUp,
+          child: SizedBox(
+            width: heroSize.width,
+            height: heroSize.height,
             child: child,
           ),
         );
-
-        // aspectRatio 套在 Hero **外面**:它约束的是 Hero 的盒子,让盒子 ≡
-        // 画面。contain 展示的源端(轮播/正文)若盒子大于画面,Hero 飞行几何
-        // 取的是盒子,尾帧就会铺满盒子而非贴合画面。
-        final double? ratio = widget.aspectRatio;
-        return Opacity(
-          opacity: shouldHide ? 0.0 : 1.0,
-          child: ratio == null
-              ? hero
-              : Center(
-                  child: AspectRatio(aspectRatio: ratio, child: hero),
-                ),
-        );
       },
+      child: GestureDetector(
+        onTap: widget.onTap,
+        onLongPress: widget.onLongPress,
+        onSecondaryTapUp: widget.onSecondaryTapUp,
+        child: child,
+      ),
+    );
+
+    // aspectRatio 套在 Hero **外面**:它约束的是 Hero 的盒子,让盒子 ≡
+    // 画面。contain 展示的源端(轮播/正文)若盒子大于画面,Hero 飞行几何
+    // 取的是盒子,尾帧就会铺满盒子而非贴合画面。
+    final double? ratio = widget.aspectRatio;
+    return Opacity(
+      opacity: _hidden ? 0.0 : 1.0,
+      child: ratio == null
+          ? hero
+          : Center(
+              child: AspectRatio(aspectRatio: ratio, child: hero),
+            ),
     );
   }
 }

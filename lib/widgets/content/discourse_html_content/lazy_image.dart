@@ -68,7 +68,9 @@ class LazyImage extends StatefulWidget {
   final double? height;
   final BoxFit fit;
   final String heroTag;
-  final VoidCallback? onTap;
+
+  /// 同一地址可能在帖子里按多种尺寸解码，点击时直接交出这张图的 provider。
+  final ValueChanged<ImageProvider>? onTap;
 
   /// 打开菜单时传入屏幕上正在使用的解码规格，预览可直接接续同一条图片流。
   final void Function(
@@ -457,7 +459,7 @@ class _LazyImageState extends State<LazyImage> {
     // 使用 HeroImage 封装 Hero 动画及可见性控制
     Widget imageWidget = HeroImage(
       heroTag: widget.heroTag,
-      onTap: widget.onTap,
+      onTap: widget.onTap == null ? null : () => widget.onTap?.call(provider),
       coverFlight: widget.coverFlight,
       flightImage: widget.coverFlight && !knownSvg ? provider : null,
       flightRadius: widget.flightRadius,

@@ -142,16 +142,15 @@ class _DiscourseImageState extends State<DiscourseImage> {
       imageWidget = _buildCachedImage(theme);
     }
 
+    final thumbnail = imageWidget is Image ? imageWidget.image : null;
     // Hero 动画:走 HeroImage 统一件 —— 源端隐藏/占位/飞行起点/裁切插值
     // 都由它保证,style 同时约束 openViewer 侧参数(见 ViewerSourceStyle)。
     if (widget.heroTag != null) {
       imageWidget = HeroImage(
         heroTag: widget.heroTag!,
         style: _viewerStyle,
-        flightImage: _resolvedUrl != null && !_isSvg
-            ? ImageDecodeSpecMemo.peek(_resolvedUrl!)
-            : null,
-        onTap: widget.enableLightbox ? _openLightbox : null,
+        flightImage: thumbnail,
+        onTap: widget.enableLightbox ? () => _openLightbox(thumbnail) : null,
         child: imageWidget,
       );
       // HeroImage 已带 onTap,不必再套一层 GestureDetector
@@ -160,7 +159,10 @@ class _DiscourseImageState extends State<DiscourseImage> {
 
     // Lightbox(无 heroTag:纯点击打开,无飞行)
     if (widget.enableLightbox) {
-      return GestureDetector(onTap: _openLightbox, child: imageWidget);
+      return GestureDetector(
+        onTap: () => _openLightbox(thumbnail),
+        child: imageWidget,
+      );
     }
 
     return imageWidget;
@@ -324,13 +326,14 @@ class _DiscourseImageState extends State<DiscourseImage> {
       ? const ViewerSourceStyle.cover(radius: 0)
       : const ViewerSourceStyle.contain();
 
-  void _openLightbox() {
+  void _openLightbox(ImageProvider? thumbnail) {
     final args = _viewerStyle.openViewerArgs;
     ImageViewerPage.open(
       context,
       _resolvedUrl!,
       heroTag: widget.heroTag,
       thumbnailUrl: _resolvedUrl,
+      thumbnailProvider: thumbnail,
       galleryImages: widget.galleryImages.isNotEmpty
           ? widget.galleryImages
           : null,

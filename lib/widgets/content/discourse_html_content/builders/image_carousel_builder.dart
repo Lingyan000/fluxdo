@@ -168,6 +168,7 @@ class _ImageCarouselState extends State<_ImageCarousel> {
     BuildContext context,
     int imageIndex,
     String resolvedFullUrl,
+    ImageProvider provider,
   ) {
     final imageData = widget.images[imageIndex];
     final galleryImages = widget.galleryInfo.images;
@@ -195,6 +196,7 @@ class _ImageCarouselState extends State<_ImageCarousel> {
       imageUrl: DiscourseImageUtils.getOriginalUrl(resolvedFullUrl),
       heroTag: heroTag,
       thumbnailUrl: resolvedFullUrl,
+      thumbnailProvider: provider,
       galleryImages: resolvedGalleryImages,
       thumbnailUrls: galleryImages,
       heroTags: heroTags,
@@ -326,6 +328,7 @@ class _CarouselSlide extends StatefulWidget {
     BuildContext context,
     int imageIndex,
     String resolvedFullUrl,
+    ImageProvider provider,
   )
   onTap;
 
@@ -409,7 +412,7 @@ class _CarouselSlideState extends State<_CarouselSlide>
       style: _slideStyle,
       aspectRatio: aspect,
       flightImage: provider,
-      onTap: () => widget.onTap(context, widget.index, url),
+      onTap: () => widget.onTap(context, widget.index, url, provider),
       child: MouseRegion(
         cursor: imageZoomCursor,
         child: _buildImage(provider, fillSlot: aspect == null),

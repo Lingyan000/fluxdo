@@ -8,6 +8,7 @@ import '../utils/scroll_busy_signal.dart';
 import 'android_avif_decoder.dart';
 import 'avif_fast_bridge.dart';
 import 'blob_image_cache.dart';
+import 'download_request_queue.dart' show DownloadPriority;
 
 /// 限制并发 AVIF 解码数(thumbnail batch 场景)。
 ///
@@ -160,6 +161,10 @@ class AvifImageProvider extends ImageProvider<AvifImageProvider> {
   /// 需要原图的场景显式传更大值或 null(不限制)。
   final int? maxDimension;
 
+  /// 仅影响完整图片的解码调度，不参与缓存键。
+  final Future<void>? decodeAfter;
+  final DownloadPriority priority;
+
   const AvifImageProvider(
     this.url, {
     this.scale = 1.0,
@@ -167,6 +172,8 @@ class AvifImageProvider extends ImageProvider<AvifImageProvider> {
     this.singleFrame = false,
     this.targetSize,
     this.maxDimension = 2048,
+    this.decodeAfter,
+    this.priority = DownloadPriority.normal,
   });
 
   static bool isAvifUrl(String url) {
@@ -255,7 +262,12 @@ class AvifImageProvider extends ImageProvider<AvifImageProvider> {
   /// protobuf 解析 + 双重拷贝,且带 decode-time 降采样),桥不可用
   /// (理论上只有 web)才落官方 `MultiFrameAvifCodec`。
   static Future<fa.AvifCodec> _createCodec(AvifImageProvider key) async {
-    final bytes = await BlobImageCache.fetch(key.bucket, key.url);
+    final bytes = await BlobImageCache.fetch(
+      key.bucket,
+      key.url,
+      priority: key.priority,
+    );
+    if (key.decodeAfter != null) await key.decodeAfter;
     if (!_avifPlatformCodecUnavailable && !_looksAnimatedAvif(bytes)) {
       final platformCodec =
           await _tryPlatformAvifCodec(bytes, maxDim: key.maxDimension);

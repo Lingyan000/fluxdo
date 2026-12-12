@@ -1375,6 +1375,7 @@ class FluxdoRenderCallbacks {
         void openImageViewer(
           BuildContext ctx, {
           required String displayUrl,
+          ImageProvider? thumbnailProvider,
           bool hasHeroSource = true,
         }) {
           // 打开大图前清掉自研选区:图片 tap 被手势赢走,
@@ -1414,6 +1415,7 @@ class FluxdoRenderCallbacks {
             // 源页面未包裹 Hero（如正文 SVG）时不传悬空 heroTag，避免查看器误走配对 Hero 分支。
             heroTag: hasHeroSource ? heroTag : null,
             thumbnailUrl: displayUrl,
+            thumbnailProvider: thumbnailProvider,
             galleryImages: hasGallery ? gallery.urls : null,
             thumbnailUrls: hasGallery ? gallery.thumbs : null,
             heroTags: hasGallery && hasHeroSource ? gallery.heroTags : null,
@@ -1477,9 +1479,8 @@ class FluxdoRenderCallbacks {
           child: Builder(
             builder: (ctx) {
               // srcset 按 dpr 选档(仅 http(s) src;upload:// 短链解析后的
-              // resolvedUrl 与 srcset 候选不同源,不混用)。cacheKey 保持
-              // resolvedUrl:查看器 thumbnailUrl / Hero 同 key 复用不受
-              // 档位影响。
+              // resolvedUrl 与 srcset 候选不同源,不混用)。查看器沿用选中的
+              // displayUrl 和屏上图片的实际解码规格。
               final srcsetUrl = DiscourseImageUtils.isUploadUrl(image.src)
                   ? null
                   : _pickSrcsetUrl(image, MediaQuery.devicePixelRatioOf(ctx));
@@ -1510,7 +1511,11 @@ class FluxdoRenderCallbacks {
                 decodeWidth: image.origWidth ?? dispW,
                 heroTag: heroTag,
                 cacheKey: displayUrl,
-                onTap: () => openImageViewer(ctx, displayUrl: displayUrl),
+                onTap: (provider) => openImageViewer(
+                  ctx,
+                  displayUrl: displayUrl,
+                  thumbnailProvider: provider,
+                ),
                 onShowMenu: (source, provider, press) => showMenu(
                   source,
                   press,

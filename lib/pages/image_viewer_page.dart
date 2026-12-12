@@ -1,4 +1,4 @@
-import 'dart:async' show Timer, unawaited;
+import 'dart:async' show Completer, Timer, unawaited;
 import 'dart:io';
 import 'dart:ui' as ui;
 
@@ -83,6 +83,9 @@ class ImageViewerPage extends ConsumerStatefulWidget {
   /// 缩略图 URL，加载原图时先显示缩略图避免闪烁
   final String? thumbnailUrl;
 
+  /// 点击时源图的实际解码规格，仅用于初始页。相同 URL 可同时有多个尺寸。
+  final ImageProvider? thumbnailProvider;
+
   /// 画廊中每张图片的缩略图 URL 列表
   final List<String>? thumbnailUrls;
 
@@ -113,6 +116,7 @@ class ImageViewerPage extends ConsumerStatefulWidget {
     this.enableShare = false,
     this.onReply,
     this.thumbnailUrl,
+    this.thumbnailProvider,
     this.thumbnailUrls,
     this.filenames,
     this.heroSourceFit,
@@ -218,6 +222,7 @@ class ImageViewerPage extends ConsumerStatefulWidget {
     int initialIndex = 0,
     bool enableShare = false,
     String? thumbnailUrl,
+    ImageProvider? thumbnailProvider,
     List<String>? thumbnailUrls,
     List<String?>? filenames,
     BoxFit? heroSourceFit,
@@ -266,6 +271,7 @@ class ImageViewerPage extends ConsumerStatefulWidget {
                     }
                   },
             thumbnailUrl: thumbnailUrl,
+            thumbnailProvider: thumbnailProvider,
             thumbnailUrls: thumbnailUrls,
             filenames: filenames,
             heroSourceFit: heroSourceFit,
@@ -552,6 +558,8 @@ class _ImageViewerPageState extends ConsumerState<ImageViewerPage>
   );
 
   late int currentIndex;
+  final _opening = Completer<void>();
+  Future<void>? _initialDecodeDelay;
   final _predecoder = ImagePredecodeController();
   final _dismissOffset = ValueNotifier(Offset.zero);
   // 工具栏在页面与飞行层间交接时延续点按显隐动画和按钮焦点。
@@ -572,7 +580,9 @@ class _ImageViewerPageState extends ConsumerState<ImageViewerPage>
   final _liveOverlayMode = ValueNotifier<ImageLiveOverlayMode?>(null);
   final _liveOverlayKey = GlobalKey<ImageLiveOverlayState>();
   final _desktopCanvasKey = GlobalKey();
-  final _thumbScrollController = ScrollController();
+  static const _thumbExtent = 56.0; // 48px 图片和两侧各 4px 的留白
+  static const _thumbInset = 2.0;
+  ScrollController? _thumbScrollController;
   final Map<int, int> _pageRotations = {};
   final Map<int, Size> _pageNaturalSizes = {};
   final _naturalSizeNotifier = ValueNotifier<Size?>(null);
@@ -702,23 +712,23 @@ class _ImageViewerPageState extends ConsumerState<ImageViewerPage>
   /// HeroImage 的 shuttle 生效(带同款裁切插值),双向一致。
   Widget _buildViewerHero({
     required String tag,
-    required String? thumbUrl,
+    required ImageProvider? thumbnail,
     required Widget child,
   }) {
     final bool coverSource =
         widget.heroSourceFit == BoxFit.cover || widget.heroSourceCircular;
-    // 自绘飞行体需要一个位图源;没有缩略图只能退回 child
-    final bool useFlightImage = thumbUrl != null &&
-        !DiscourseSvgView.isKnownSvg(thumbUrl);
     return Hero(
       tag: tag,
+      // Flutter 使用目标端的矩形插值器。打开和返回都要指定直线轨迹，
+      // 否则打开时两个对角会沿不同的圆弧移动，图像中心和尺寸一起漂移。
+      createRectTween: viewerHeroRectTween,
       // 预测返回是 user gesture 转场,不开这个标记 Hero 不飞
       // (与所有源端 Hero 配对开启,见 hero_image/discourse_image 等)
       transitionOnUserGestures: true,
       // 飞行层接管工具栏，页面端只占位，避免两层半透明渐变叠加。
       placeholderBuilder: (_, size, _) => SizedBox.fromSize(size: size),
       flightShuttleBuilder: ViewerHeroForeground.wrapFlight(
-        !useFlightImage
+        thumbnail == null
             ? (_, _, _, _, _) => child
             : (flightContext, animation, direction, fromContext, toContext) {
                 // animation 为路由原始动画,值语义恒为「0=贴源,1=在查看器」。
@@ -760,7 +770,7 @@ class _ImageViewerPageState extends ConsumerState<ImageViewerPage>
                     ? (fromContext.widget as Hero).child
                     : child;
                 return CoverContainFlightImage(
-                  image: _thumbnailProvider(thumbUrl),
+                  image: thumbnail,
                   animation: needsProgress
                       ? animation
                       : kAlwaysCompleteAnimation,
@@ -792,6 +802,7 @@ class _ImageViewerPageState extends ConsumerState<ImageViewerPage>
   ResizeImage _clampedViewerProvider(
     String url, {
     DownloadPriority priority = DownloadPriority.high,
+    Future<void>? decodeAfter,
   }) {
     final view = View.of(context);
     final longestPx = (view.physicalSize.longestSide * 3)
@@ -803,6 +814,7 @@ class _ImageViewerPageState extends ConsumerState<ImageViewerPage>
         bucket: BlobImageCache.originalBucket,
         // 用户主动点开的大图,插到所有预建/预取前面
         priority: priority,
+        decodeAfter: decodeAfter,
       ),
       width: longestPx,
       height: longestPx,
@@ -811,6 +823,9 @@ class _ImageViewerPageState extends ConsumerState<ImageViewerPage>
   }
 
   /// 复用源图的实际 provider，包含头像 bucket、解码尺寸和自定义解码器。
+  ImageProvider? _sourceThumbnail(int index) =>
+      index == widget.initialIndex ? widget.thumbnailProvider : null;
+
   ImageProvider _thumbnailProvider(String url) {
     final source = ImageDecodeSpecMemo.peek(url);
     if (source != null) return source;
@@ -820,16 +835,88 @@ class _ImageViewerPageState extends ConsumerState<ImageViewerPage>
     return discourseImageProvider(url);
   }
 
-  /// 为主图解析首帧零闪烁占位 provider：优先用显式传入的缩略图 URL，
-  /// 未传入时也尝试从 [ImageDecodeSpecMemo] 同步复用源图已解码缓存。
-  ImageProvider? _resolvePlaceholderProvider(String mainUrl, String? thumbUrl) {
-    if (thumbUrl != null) return _thumbnailProvider(thumbUrl);
-    return ImageDecodeSpecMemo.peek(mainUrl);
+  /// 正文单图和画廊、手机和桌面共用一次缩略图解析。飞行体与占位层
+  /// 使用同一 provider，避免相同地址的其他尺寸覆盖 URL 备忘后重新解码。
+  Widget _buildNetworkImage({
+    required String url,
+    required int index,
+    required String? heroTag,
+    required bool inPageView,
+  }) {
+    final desktop = PlatformUtils.isDesktop;
+    final thumbUrl = _getThumbnailForIndex(index);
+    // 即使缩略图与原图同 URL，缓存分区和解码尺寸也可能不同。
+    final thumbnail =
+        _sourceThumbnail(index) ??
+        (thumbUrl == null
+            ? ImageDecodeSpecMemo.peek(url)
+            : _thumbnailProvider(thumbUrl));
+    final isSvg = DiscourseSvgView.isKnownSvg(url);
+    final flightImage =
+        heroTag == null || DiscourseSvgView.isKnownSvg(thumbUrl ?? url)
+        ? null
+        : thumbnail;
+    final delayDecode =
+        index == widget.initialIndex &&
+        !_opening.isCompleted &&
+        !isSvg &&
+        flightImage != null;
+    // 原图立即高优下载。缩略图已解码时，等飞行结束再让原图解码和上传纹理。
+    // 命中原图内存缓存时不会调用解码器，仍可同步接管。
+    if (delayDecode) {
+      _initialDecodeDelay ??= _waitForFlight(flightImage);
+    }
+    return GestureImageView(
+      image: _clampedViewerProvider(
+        url,
+        decodeAfter: delayDecode ? _initialDecodeDelay : null,
+      ),
+      contentBuilder: isSvg ? (context, _) => _buildSvgFallback(url) : null,
+      placeholder: thumbnail,
+      controller: _obtainGestureController(index, inPageView: inPageView),
+      fit: BoxFit.contain,
+      enableSlideOutPage: !desktop,
+      inPageView: inPageView,
+      heroBuilder: heroTag == null
+          ? null
+          : (child) => _buildViewerHero(
+              tag: heroTag,
+              thumbnail: flightImage,
+              child: child,
+            ),
+      onDoubleTap: (state) {
+        if (!desktop) _hideUI();
+        handleDoubleTapZoom(state, imageUrl: url);
+      },
+      onImageLoaded: (info) {
+        final size = Size(
+          info.image.width.toDouble(),
+          info.image.height.toDouble(),
+        );
+        cacheImageSize(url, size);
+        if (desktop) _recordNaturalSize(index, size);
+      },
+      decodeFallbackBuilder: (context, _, error) =>
+          _buildSvgFallback(url, error),
+      progressBuilder: _buildImageLoadingProgress,
+      // 避免飞行期间耗尽本地解码的宽限期，落位时闪出进度环。
+      progressDelay:
+          GestureImageView.defaultProgressDelay +
+          (delayDecode
+              ? _route?.transitionDuration ?? Duration.zero
+              : Duration.zero),
+    );
   }
 
-  String? _resolveFlightThumbUrl(String mainUrl, String? thumbUrl) {
-    if (thumbUrl != null) return thumbUrl;
-    return ImageDecodeSpecMemo.peek(mainUrl) != null ? mainUrl : null;
+  Future<void> _waitForFlight(ImageProvider thumbnail) async {
+    final status = await thumbnail.obtainCacheStatus(
+      configuration: createLocalImageConfiguration(context),
+      handleError: (_, _) {},
+    );
+    // 源图还在下载或缓存已丢失时不等待，避免延迟首张可显示的图片。
+    if (status != null && status.tracked && !status.pending) {
+      await _opening.future;
+    }
   }
 
   /// 下滑关闭判定:惯性投影终点法。
@@ -947,8 +1034,6 @@ class _ImageViewerPageState extends ConsumerState<ImageViewerPage>
     }
     // 初始化双击缩放
     initDoubleTapZoom();
-    // 预加载相邻图片
-    _preloadAdjacentImages();
     // 必须推迟到首帧 post-frame 再隐藏源端 Hero：
     // Flutter 的 HeroController 在首帧 post-frame 才把飞行体挂进 Overlay；
     // 若在 initState 同步写入 hiddenHeroTag，首帧 fromRoute 因 isCurrent 变化
@@ -956,6 +1041,7 @@ class _ImageViewerPageState extends ConsumerState<ImageViewerPage>
     // 表现为点开瞬间源图位置闪出一帧黑洞。
     WidgetsBinding.instance.addPostFrameCallback((_) {
       if (!mounted) return;
+      _finishOpening();
       final status = _route?.animation?.status;
       if (status == AnimationStatus.reverse ||
           status == AnimationStatus.dismissed) {
@@ -999,7 +1085,13 @@ class _ImageViewerPageState extends ConsumerState<ImageViewerPage>
   /// [HeroVisibilityController.startPopping]。
   void _onRouteAnimationStatus(AnimationStatus status) {
     _syncStatusBarBrightness();
-    if (status == AnimationStatus.completed) _scheduleAdjacentPredecode();
+    if (status == AnimationStatus.completed) {
+      if (_opening.isCompleted) {
+        _scheduleAdjacentPredecode();
+      } else {
+        WidgetsBinding.instance.addPostFrameCallback((_) => _finishOpening());
+      }
+    }
     if (status != AnimationStatus.reverse) return;
     _cancelPredecode();
     _restoreSystemUIForExit();
@@ -1128,6 +1220,8 @@ class _ImageViewerPageState extends ConsumerState<ImageViewerPage>
   @override
   void dispose() {
     WidgetsBinding.instance.removeObserver(this);
+    // 打开途中关闭、替换路由也必须放行共享图片流的其他消费者。
+    if (!_opening.isCompleted) _opening.complete();
     _desktopIdleTimer?.cancel();
     _passiveOcrTimer?.cancel();
     _observedGestureController?.removeListener(_onActiveGestureChanged);
@@ -1137,7 +1231,7 @@ class _ImageViewerPageState extends ConsumerState<ImageViewerPage>
     _useLightStatusBar.dispose();
     _zoomScale.dispose();
     _liveOverlayMode.dispose();
-    _thumbScrollController.dispose();
+    _thumbScrollController?.dispose();
     _naturalSizeNotifier.dispose();
     _isSaving.dispose();
     _isSharing.dispose();
@@ -1343,15 +1437,20 @@ class _ImageViewerPageState extends ConsumerState<ImageViewerPage>
     }
   }
 
+  double _thumbnailOffset(int index, double viewport, double maxExtent) =>
+      (_thumbInset + (index + 0.5) * _thumbExtent - viewport / 2)
+          .clamp(0.0, maxExtent);
+
   void _scrollThumbnailTo(int index) {
-    if (!PlatformUtils.isDesktop || !_thumbScrollController.hasClients) return;
-    const itemExtent = 56.0; // 48px 缩略图 + 8px 间距
-    final viewport = _thumbScrollController.position.viewportDimension;
-    final target = (index * itemExtent - (viewport - itemExtent) / 2).clamp(
-      0.0,
-      _thumbScrollController.position.maxScrollExtent,
+    final controller = _thumbScrollController;
+    if (controller == null || !controller.hasClients) return;
+    final position = controller.position;
+    final target = _thumbnailOffset(
+      index,
+      position.viewportDimension,
+      position.maxScrollExtent,
     );
-    _thumbScrollController.animateTo(
+    controller.animateTo(
       target,
       duration: const Duration(milliseconds: 220),
       curve: Curves.easeOutCubic,
@@ -1556,9 +1655,18 @@ class _ImageViewerPageState extends ConsumerState<ImageViewerPage>
     await SystemChrome.setEnabledSystemUIMode(SystemUiMode.edgeToEdge);
   }
 
+  /// Hero 首帧在 offstage 下测量，动画值会暂时为 1，不能据此提前解码。
+  void _finishOpening() {
+    if (!mounted || _opening.isCompleted || _route?.offstage == true) return;
+    final animation = _route?.animation;
+    if (animation != null && !animation.isCompleted) return;
+    _opening.complete();
+    if (_route?.isCurrent == true) _preloadAdjacentImages();
+  }
+
   /// 预加载相邻图片
   void _preloadAdjacentImages() {
-    if (_usesMemory) return;
+    if (_usesMemory || !_opening.isCompleted) return;
     _scheduleAdjacentPredecode();
     final images = widget.galleryImages;
     if (images == null || images.length <= 1) return;
@@ -1590,7 +1698,7 @@ class _ImageViewerPageState extends ConsumerState<ImageViewerPage>
 
   void _scheduleAdjacentPredecode() {
     _cancelPredecode();
-    if (_usesMemory) return;
+    if (_usesMemory || !_opening.isCompleted) return;
     final images = widget.galleryImages;
     if (_predecodePaused ||
         images == null ||
@@ -2368,53 +2476,11 @@ class _ImageViewerPageState extends ConsumerState<ImageViewerPage>
                       context,
                       position: details.globalPosition,
                     ),
-                    child: GestureImageView(
-                      image: _clampedViewerProvider(widget.imageUrl!),
-                      contentBuilder:
-                          DiscourseSvgView.isKnownSvg(widget.imageUrl!)
-                          ? (context, _) => _buildSvgFallback(widget.imageUrl!)
-                          : null,
-                      // 即使缩略图 URL 与原图 URL 相同也要传：两者分别走
-                      // content/original bucket，且源页面已经把 content 版本
-                      // 解码进缓存。旧代码按 URL 相等直接丢掉占位，弱网下只剩
-                      // 空黑画布等待 original bucket 下载。
-                      placeholder: _resolvePlaceholderProvider(
-                        widget.imageUrl!,
-                        widget.thumbnailUrl,
-                      ),
-                      controller: _obtainGestureController(
-                        0,
-                        inPageView: false,
-                      ),
-                      fit: BoxFit.contain,
-                      enableSlideOutPage: true,
-                      heroBuilder: widget.heroTag != null
-                          ? (child) => _buildViewerHero(
-                              tag: widget.heroTag!,
-                              thumbUrl: _resolveFlightThumbUrl(
-                                widget.imageUrl!,
-                                widget.thumbnailUrl,
-                              ),
-                              child: child,
-                            )
-                          : null,
-                      onDoubleTap: (state) {
-                        _hideUI();
-                        handleDoubleTapZoom(state, imageUrl: widget.imageUrl);
-                      },
-                      onImageLoaded: (imageInfo) {
-                        // 缓存图片尺寸用于智能缩放
-                        cacheImageSize(
-                          widget.imageUrl!,
-                          Size(
-                            imageInfo.image.width.toDouble(),
-                            imageInfo.image.height.toDouble(),
-                          ),
-                        );
-                      },
-                      decodeFallbackBuilder: (context, _, error) =>
-                          _buildSvgFallback(widget.imageUrl!, error),
-                      progressBuilder: _buildImageLoadingProgress,
+                    child: _buildNetworkImage(
+                      url: widget.imageUrl!,
+                      index: 0,
+                      heroTag: widget.heroTag,
+                      inPageView: false,
                     ),
                   )
                 else
@@ -2476,7 +2542,6 @@ class _ImageViewerPageState extends ConsumerState<ImageViewerPage>
                       },
                       itemBuilder: (context, index) {
                         final url = images[index];
-                        final thumbUrl = _getThumbnailForIndex(index);
 
                         // 用 ValueListenableBuilder 监听页码变化
                         // 确保 PageView 缓存的页面在切换时也会重建，移除旧 Hero
@@ -2487,49 +2552,11 @@ class _ImageViewerPageState extends ConsumerState<ImageViewerPage>
                                 ? _getHeroTagForIndex(index)
                                 : null;
 
-                            return GestureImageView(
-                              image: _clampedViewerProvider(url),
-                              contentBuilder: DiscourseSvgView.isKnownSvg(url)
-                                  ? (context, _) => _buildSvgFallback(url)
-                                  : null,
-                              placeholder: _resolvePlaceholderProvider(
-                                url,
-                                thumbUrl,
-                              ),
-                              controller: _obtainGestureController(
-                                index,
-                                inPageView: true, // 必须为 true
-                              ),
-                              fit: BoxFit.contain,
-                              enableSlideOutPage: true,
+                            return _buildNetworkImage(
+                              url: url,
+                              index: index,
+                              heroTag: heroTag,
                               inPageView: true,
-                              heroBuilder: heroTag != null
-                                  ? (child) => _buildViewerHero(
-                                      tag: heroTag,
-                                      thumbUrl: _resolveFlightThumbUrl(
-                                        url,
-                                        thumbUrl,
-                                      ),
-                                      child: child,
-                                    )
-                                  : null,
-                              onDoubleTap: (state) {
-                                _hideUI();
-                                handleDoubleTapZoom(state, imageUrl: url);
-                              },
-                              onImageLoaded: (imageInfo) {
-                                // 缓存图片尺寸用于智能缩放
-                                cacheImageSize(
-                                  url,
-                                  Size(
-                                    imageInfo.image.width.toDouble(),
-                                    imageInfo.image.height.toDouble(),
-                                  ),
-                                );
-                              },
-                              decodeFallbackBuilder: (context, _, error) =>
-                                  _buildSvgFallback(url, error),
-                              progressBuilder: _buildImageLoadingProgress,
                             );
                           },
                         );
@@ -2786,34 +2813,11 @@ class _ImageViewerPageState extends ConsumerState<ImageViewerPage>
             _showContextMenu(context, position: details.globalPosition),
         child: RotatedBox(
           quarterTurns: turns,
-          child: GestureImageView(
-            image: _clampedViewerProvider(url),
-            contentBuilder: DiscourseSvgView.isKnownSvg(url)
-                ? (context, _) => _buildSvgFallback(url)
-                : null,
-            placeholder: _resolvePlaceholderProvider(url, widget.thumbnailUrl),
-            controller: _obtainGestureController(0, inPageView: false),
-            fit: BoxFit.contain,
-            enableSlideOutPage: false,
-            heroBuilder: widget.heroTag != null && turns == 0
-                ? (child) => _buildViewerHero(
-                    tag: widget.heroTag!,
-                    thumbUrl: _resolveFlightThumbUrl(url, widget.thumbnailUrl),
-                    child: child,
-                  )
-                : null,
-            onDoubleTap: (state) => handleDoubleTapZoom(state, imageUrl: url),
-            onImageLoaded: (imageInfo) {
-              final size = Size(
-                imageInfo.image.width.toDouble(),
-                imageInfo.image.height.toDouble(),
-              );
-              cacheImageSize(url, size);
-              _recordNaturalSize(0, size);
-            },
-            decodeFallbackBuilder: (context, _, error) =>
-                _buildSvgFallback(url, error),
-            progressBuilder: _buildImageLoadingProgress,
+          child: _buildNetworkImage(
+            url: url,
+            index: 0,
+            heroTag: turns == 0 ? widget.heroTag : null,
+            inPageView: false,
           ),
         ),
       );
@@ -2857,7 +2861,6 @@ class _ImageViewerPageState extends ConsumerState<ImageViewerPage>
           },
           itemBuilder: (context, index) {
             final url = images[index];
-            final thumbUrl = _getThumbnailForIndex(index);
             return ValueListenableBuilder<int>(
               valueListenable: _activeHeroPage,
               builder: (context, activePage, _) {
@@ -2867,39 +2870,11 @@ class _ImageViewerPageState extends ConsumerState<ImageViewerPage>
                     : null;
                 return RotatedBox(
                   quarterTurns: turns,
-                  child: GestureImageView(
-                    image: _clampedViewerProvider(url),
-                    contentBuilder: DiscourseSvgView.isKnownSvg(url)
-                        ? (context, _) => _buildSvgFallback(url)
-                        : null,
-                    placeholder: _resolvePlaceholderProvider(url, thumbUrl),
-                    controller: _obtainGestureController(
-                      index,
-                      inPageView: true,
-                    ),
-                    fit: BoxFit.contain,
-                    enableSlideOutPage: false,
+                  child: _buildNetworkImage(
+                    url: url,
+                    index: index,
+                    heroTag: heroTag,
                     inPageView: true,
-                    heroBuilder: heroTag != null
-                        ? (child) => _buildViewerHero(
-                            tag: heroTag,
-                            thumbUrl: _resolveFlightThumbUrl(url, thumbUrl),
-                            child: child,
-                          )
-                        : null,
-                    onDoubleTap: (state) =>
-                        handleDoubleTapZoom(state, imageUrl: url),
-                    onImageLoaded: (imageInfo) {
-                      final size = Size(
-                        imageInfo.image.width.toDouble(),
-                        imageInfo.image.height.toDouble(),
-                      );
-                      cacheImageSize(url, size);
-                      _recordNaturalSize(index, size);
-                    },
-                    decodeFallbackBuilder: (context, _, error) =>
-                        _buildSvgFallback(url, error),
-                    progressBuilder: _buildImageLoadingProgress,
                   ),
                 );
               },
@@ -3097,6 +3072,7 @@ class _ImageViewerPageState extends ConsumerState<ImageViewerPage>
     final materialL10n = MaterialLocalizations.of(context);
     final hasPrev = currentIndex > 0;
     final hasNext = currentIndex < images.length - 1;
+    final stripWidth = images.length * _thumbExtent + 2 * _thumbInset;
     return Container(
       height: 60,
       width: double.infinity,
@@ -3119,31 +3095,47 @@ class _ImageViewerPageState extends ConsumerState<ImageViewerPage>
             ),
             const SizedBox(width: 4),
             Flexible(
-              child: SingleChildScrollView(
-                controller: _thumbScrollController,
-                scrollDirection: Axis.horizontal,
-                padding: const EdgeInsets.symmetric(horizontal: 6, vertical: 6),
-                child: Row(
-                  mainAxisSize: MainAxisSize.min,
-                  children: [
-                    for (var i = 0; i < images.length; i++)
-                      Padding(
-                        padding: EdgeInsets.only(
-                          right: i == images.length - 1 ? 0 : 8,
-                        ),
+              // 小画廊仍居中，大画廊只构建视口附近的图片。首次布局直接定位
+              // 到点击项，避免先加载开头一批缩略图再滚到当前页。
+              child: SizedBox(
+                width: stripWidth,
+                child: LayoutBuilder(
+                  builder: (context, constraints) {
+                    final width = constraints.maxWidth;
+                    _thumbScrollController ??= ScrollController(
+                      initialScrollOffset: _thumbnailOffset(
+                        currentIndex,
+                        width,
+                        stripWidth - width,
+                      ),
+                    );
+                    return ListView.builder(
+                      controller: _thumbScrollController,
+                      scrollDirection: Axis.horizontal,
+                      padding: const EdgeInsets.symmetric(
+                        horizontal: _thumbInset,
+                        vertical: 6,
+                      ),
+                      itemExtent: _thumbExtent,
+                      itemCount: images.length,
+                      itemBuilder: (context, i) => Padding(
+                        padding: const EdgeInsets.symmetric(horizontal: 4),
                         child: _DesktopThumbTile(
                           svgUrl: DiscourseSvgView.isKnownSvg(images[i])
                               ? images[i]
                               : null,
-                          provider: _thumbnailProvider(
-                            _getThumbnailForIndex(i) ?? images[i],
-                          ),
+                          provider:
+                              _sourceThumbnail(i) ??
+                              _thumbnailProvider(
+                                _getThumbnailForIndex(i) ?? images[i],
+                              ),
                           selected: i == currentIndex,
                           borderRadius: radius,
                           onTap: () => _goToPage(i),
                         ),
                       ),
-                  ],
+                    );
+                  },
                 ),
               ),
             ),

@@ -4,6 +4,33 @@ import 'package:fluxdo/services/discourse_cache_manager.dart';
 import 'package:fluxdo/services/image_decode_spec_memo.dart';
 
 void main() {
+  test('原图解码时机和下载优先级不改变各图片管线的缓存键', () async {
+    for (final format in ['png', 'avif', 'webp']) {
+      final url = 'https://test.invalid/photo.$format';
+      ResizeImage provider({Future<void>? after}) => ResizeImage(
+        discourseImageProvider(
+          url,
+          bucket: BlobImageCache.originalBucket,
+          priority: after == null
+              ? DownloadPriority.normal
+              : DownloadPriority.high,
+          decodeAfter: after,
+        ),
+        width: 2048,
+        height: 2048,
+        policy: ResizeImagePolicy.fit,
+      );
+      final immediate = provider();
+      final deferred = provider(after: Future<void>.value());
+      expect(
+        await deferred.obtainKey(ImageConfiguration.empty),
+        await immediate.obtainKey(ImageConfiguration.empty),
+        reason: format,
+      );
+      expect(deferred.hashCode, immediate.hashCode);
+    }
+  });
+
   test('源图复用保留头像 bucket、倍率、缩放策略和物理尺寸', () async {
     const url = 'https://test.invalid/avatar.png';
     final source = ResizeImage(

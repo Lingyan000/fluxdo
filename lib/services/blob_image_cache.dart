@@ -1507,6 +1507,7 @@ class BlobImageProvider extends ImageProvider<BlobImageProvider> {
     required this.bucket,
     this.scale = 1.0,
     this.priority = DownloadPriority.normal,
+    this.decodeAfter,
     this.fallbackUrl,
   });
 
@@ -1523,6 +1524,9 @@ class BlobImageProvider extends ImageProvider<BlobImageProvider> {
   /// **刻意不参与 == / hashCode**:优先级是调度提示,不是图片身份,
   /// 参与相等性会让同 URL 的 high/normal 各解码一份。
   final DownloadPriority priority;
+
+  /// 只影响新请求的解码时机，与下载优先级一样不参与缓存键。
+  final Future<void>? decodeAfter;
 
   @override
   Future<BlobImageProvider> obtainKey(ImageConfiguration configuration) {
@@ -1654,6 +1658,11 @@ class BlobImageProvider extends ImageProvider<BlobImageProvider> {
           // 避免后续重新挂载命中 ImageCache；同时在交付前核验在途期间凭据是否已到期/变更，
           // 防止 pending 期间新加入的消费者收到旧登录态帧。
           evict();
+        }
+        // 等待期间继续沿用原请求的取消和凭据校验，放行后再验证字节是否仍可用。
+        if (key.decodeAfter != null) {
+          await key.decodeAfter;
+          checkActive();
         }
         final validBeforeDecode = await guard.verifyAsync();
         cancellation.throwIfCancellationRequested();
