@@ -174,16 +174,16 @@ class _ContentDisplayStyleSettingsPageState
               child: Column(
                 children: [
                   RadioListTile<FluxdoTableStyle>(
+                    title: Text(l10n.contentDisplayStyle_tableStyleCard),
+                    subtitle: Text(l10n.contentDisplayStyle_tableStyleCardDesc),
+                    value: FluxdoTableStyle.card,
+                  ),
+                  RadioListTile<FluxdoTableStyle>(
                     title: Text(l10n.contentDisplayStyle_tableStyleMinimal),
                     subtitle: Text(
                       l10n.contentDisplayStyle_tableStyleMinimalDesc,
                     ),
                     value: FluxdoTableStyle.minimal,
-                  ),
-                  RadioListTile<FluxdoTableStyle>(
-                    title: Text(l10n.contentDisplayStyle_tableStyleCard),
-                    subtitle: Text(l10n.contentDisplayStyle_tableStyleCardDesc),
-                    value: FluxdoTableStyle.card,
                   ),
                 ],
               ),
@@ -203,16 +203,16 @@ class _ContentDisplayStyleSettingsPageState
               child: Column(
                 children: [
                   RadioListTile<FluxdoTableWidthMode>(
-                    title: Text(l10n.contentDisplayStyle_tableWidthAuto),
-                    subtitle: Text(l10n.contentDisplayStyle_tableWidthAutoDesc),
-                    value: FluxdoTableWidthMode.auto,
-                  ),
-                  RadioListTile<FluxdoTableWidthMode>(
                     title: Text(l10n.contentDisplayStyle_tableWidthFixed),
                     subtitle: Text(
                       l10n.contentDisplayStyle_tableWidthFixedDesc,
                     ),
                     value: FluxdoTableWidthMode.fixed,
+                  ),
+                  RadioListTile<FluxdoTableWidthMode>(
+                    title: Text(l10n.contentDisplayStyle_tableWidthAuto),
+                    subtitle: Text(l10n.contentDisplayStyle_tableWidthAutoDesc),
+                    value: FluxdoTableWidthMode.auto,
                   ),
                 ],
               ),

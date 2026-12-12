@@ -5,22 +5,28 @@ import 'package:fluxdo_render/fluxdo_render.dart'
 
 void main() {
   group('ContentDisplayStyle', () {
-    test('默认值为极简横线与自适应列宽', () {
-      expect(ContentDisplayStyle.defaults.tableStyle, FluxdoTableStyle.minimal);
+    test('默认值为卡片网格与固定限宽', () {
+      expect(ContentDisplayStyle.defaults.tableStyle, FluxdoTableStyle.card);
       expect(
         ContentDisplayStyle.defaults.tableWidthMode,
-        FluxdoTableWidthMode.auto,
+        FluxdoTableWidthMode.fixed,
       );
       expect(ContentDisplayStyle.defaults.isDefault, isTrue);
     });
 
-    test('JSON 往返序列化保持字段一致', () {
+    test('已保存的极简横线与自适应列宽在默认值变更后仍保留', () {
       const style = ContentDisplayStyle(
-        tableStyle: FluxdoTableStyle.card,
-        tableWidthMode: FluxdoTableWidthMode.fixed,
+        tableStyle: FluxdoTableStyle.minimal,
+        tableWidthMode: FluxdoTableWidthMode.auto,
       );
-      final restored = ContentDisplayStyle.fromJsonString(style.toJsonString());
+      final restored = ContentDisplayStyle.fromJsonString(
+        '{"tableStyle":"minimal","tableWidthMode":"auto"}',
+      );
       expect(restored, style);
+      expect(
+        ContentDisplayStyle.fromJsonString(restored.toJsonString()),
+        style,
+      );
       expect(restored.isDefault, isFalse);
     });
 
@@ -43,12 +49,13 @@ void main() {
       );
       expect(
         ContentDisplayStyle.fromJsonString(
-          '{"tableStyle":"future_style","tableWidthMode":"fixed"}',
+          '{"tableStyle":"future_style","tableWidthMode":"auto"}',
         ),
-        const ContentDisplayStyle(
-          tableStyle: FluxdoTableStyle.minimal,
-          tableWidthMode: FluxdoTableWidthMode.fixed,
-        ),
+        const ContentDisplayStyle(tableWidthMode: FluxdoTableWidthMode.auto),
+      );
+      expect(
+        ContentDisplayStyle.fromJsonString('{"tableStyle":"minimal"}'),
+        const ContentDisplayStyle(tableStyle: FluxdoTableStyle.minimal),
       );
     });
   });

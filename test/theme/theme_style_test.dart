@@ -1,4 +1,5 @@
 import 'package:common_ui/common_ui.dart';
+import 'package:fluxdo/models/content_display_style.dart';
 import 'package:fluxdo/providers/theme_provider.dart';
 import 'package:fluxdo/services/fonts/font_catalog.dart';
 import 'package:fluxdo/theme/app_colors.dart';
@@ -368,9 +369,16 @@ void main() {
     setUpAll(FontCatalog.load);
     tearDownAll(() => FontCatalog.setAll(const []));
 
-    test('Material 不改正文', () {
+    test('Material 沿用标准正文排版并应用默认表格偏好', () {
       final style = _build(ThemeStyle.material).extension<FluxdoRenderStyle>();
-      expect(style, FluxdoRenderStyle.standard);
+      const defaults = ContentDisplayStyle.defaults;
+      expect(
+        style,
+        FluxdoRenderStyle.standard.copyWith(
+          tableStyle: defaults.tableStyle,
+          tableWidthMode: defaults.tableWidthMode,
+        ),
+      );
       expect(style!.quoteBarWidth, 3.0);
       expect(style.fontWeightAxisMap, isNull);
     });

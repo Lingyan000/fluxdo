@@ -11,15 +11,15 @@ import 'package:fluxdo_render/fluxdo_render.dart'
 /// 图片网格等展示选项时只需新增字段并提供默认值，向后兼容。
 @immutable
 class ContentDisplayStyle {
-  /// 表格视觉风格（极简横线 / 卡片网格）。
+  /// 表格视觉风格（卡片网格 / 极简横线）。
   final FluxdoTableStyle tableStyle;
 
-  /// 表格列宽分配方式（自适应 / 固定限宽）。
+  /// 表格列宽分配方式（固定限宽 / 自适应）。
   final FluxdoTableWidthMode tableWidthMode;
 
   const ContentDisplayStyle({
-    this.tableStyle = FluxdoTableStyle.minimal,
-    this.tableWidthMode = FluxdoTableWidthMode.auto,
+    this.tableStyle = FluxdoTableStyle.card,
+    this.tableWidthMode = FluxdoTableWidthMode.fixed,
   });
 
   static const ContentDisplayStyle defaults = ContentDisplayStyle();
