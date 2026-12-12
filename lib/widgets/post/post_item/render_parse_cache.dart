@@ -221,6 +221,19 @@ class LongPostParseData {
       final prevOffset = i == 0 ? 0 : _offsets[i - 1]!;
       final prevCount = i == 0 ? 0 : countImageRuns(_parsed[i - 1]!);
       final offset = prevOffset + prevCount;
+      final range = chunks[i].tableRows;
+      if (range != null && range.start > 0) {
+        // 一张表只解析一次。后续分段从前段取得原表，图片偏移仍按实际行递增。
+        final previous = _parsed[i - 1]!.singleOrNull;
+        _parsed[i] = previous is TableSliceNode
+            ? List.unmodifiable([
+                TableSliceNode(previous.wholeTable, range.start, range.end),
+              ])
+            : const [];
+        _offsets[i] = offset;
+        _parsedCount++;
+        continue;
+      }
       // Stopwatch + noteSpan:release 下单块解析成本进 JANK 账单
       // (类无 post 引用,标签用 块序号+大小;监控关闭时空操作)
       final watch = Stopwatch()..start();
@@ -237,7 +250,15 @@ class LongPostParseData {
         'parse:chunk$i(${(chunks[i].html.length / 1000).toStringAsFixed(1)}k)',
         watch.elapsedMicroseconds,
       );
-      _parsed[i] = List.unmodifiable(nodes);
+      // 若宿主预处理改变了结构，保留原解析结果，后段不重复显示。
+      final table = nodes.singleOrNull;
+      if (range != null &&
+          table is TableNode &&
+          table.rows.length == range.total) {
+        _parsed[i] = List.unmodifiable([TableSliceNode(table, 0, range.end)]);
+      } else {
+        _parsed[i] = List.unmodifiable(nodes);
+      }
       _offsets[i] = offset;
       _parsedCount++;
     }

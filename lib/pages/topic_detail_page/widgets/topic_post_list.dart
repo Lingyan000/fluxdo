@@ -36,7 +36,8 @@ import 'package:fluxdo_render/fluxdo_render.dart'
         HtmlChunk,
         ParagraphWarmup,
         ParagraphWarmupScope,
-        ParagraphWarmupTracker;
+        ParagraphWarmupTracker,
+        TableWarmupCursor;
 
 import '../../../widgets/post/post_item/post_item.dart';
 import '../../../widgets/post/post_item/render_parse_cache.dart';
@@ -51,6 +52,7 @@ import 'topic_status_notices.dart';
 import 'typing_indicator.dart';
 import 'pending_posts_section.dart';
 import 'topic_bottom_bar.dart';
+import 'table_slice_keep_alive.dart';
 
 /// 话题帖子列表
 /// 负责构建 CustomScrollView 及其 Slivers
@@ -493,6 +495,7 @@ class _TopicPostListState extends State<TopicPostList> {
       }
 
       final topY = renderBox.localToGlobal(Offset.zero).dy;
+      if (!topY.isFinite) continue; // 离屏保活的行组可能没有有效的视口坐标。
       final bottomY = topY + renderBox.size.height;
 
       // 收集可见帖子（帖子与视口有交集）
@@ -603,9 +606,8 @@ class _TopicPostListState extends State<TopicPostList> {
   ///
   /// 1. **chunk 预解析**(原有):把已进列表的长帖中尚未解析的 chunk
   ///    逐块解析(1-3ms/块),再滚到时 parse 命中 RenderParseCache;
-  /// 2. **段落预 flatten + 预排版**(笔2 新增):对滚动方向前方的楼层,
-  ///    把顶层段落 flatten 进 FlattenCache、纯文字段落排版进
-  ///    ParagraphLayoutCache —— 首次滚到也全程查表(直绘零排版)。
+  /// 2. **段落与表格预排版**：对视口前方的段落和表格分批测列宽、
+  ///    展平和排版，交互对象留给实际挂载的组件。
   ///    缓存 key 经本列表专属 [ParagraphWarmupTracker] 取自当前页真实挂载
   ///    (theme/baseStyle/env/宽度全同源,不与上一页互相污染)。
   int _warmUpGeneration = 0;
@@ -620,9 +622,13 @@ class _TopicPostListState extends State<TopicPostList> {
   /// (已热的段落是缓存命中,重扫只付查表成本)。
   int? _warmPostCursor;
   int _warmNodeCursor = 0;
+  TableWarmupCursor? _tableCursor;
+  bool _hasTableSlices = false;
+  int _warmFromSegment = 0;
 
   void _cancelWarmUp() {
     _warmUpGeneration++;
+    _tableCursor = null;
     _pendingWarmUpHandle?.cancel();
     _pendingWarmUpHandle = null;
     _glyphBaker.clear();
@@ -632,6 +638,16 @@ class _TopicPostListState extends State<TopicPostList> {
     _pendingWarmUpHandle?.cancel();
     _pendingWarmUpHandle = null;
     final generation = ++_warmUpGeneration;
+    final visible = widget.listController.itemPositions.value;
+    final start = !_hasTableSlices || visible.isEmpty
+        ? 0
+        : visible.last.index + 1 - topicPostListLeadingItemCount;
+    if (_warmFromSegment != start) {
+      _warmFromSegment = start;
+      _warmPostCursor = null;
+      _warmNodeCursor = 0;
+    }
+    _tableCursor = TableWarmupCursor();
     void step() {
       if (!mounted || generation != _warmUpGeneration) return;
       // ---- 级 1:未解析 chunk ----
@@ -729,6 +745,7 @@ class _TopicPostListState extends State<TopicPostList> {
         context: context,
         totalImagesInPost: 0,
         glyphBaker: _glyphBaker,
+        tableCursor: _tableCursor,
         devicePixelRatio: MediaQuery.devicePixelRatioOf(context),
         startIndex: _warmNodeCursor,
         budgetMicros: 4000,
@@ -752,14 +769,19 @@ class _TopicPostListState extends State<TopicPostList> {
   /// 楼层的现成 AST(只取已解析的,不触发解析):
   /// - 短帖:RenderParseCache.shortPost(命中即回;未解析过的短帖
   ///   解析本身 1-3ms,顺带做了也无妨 —— shortPost 内部会解析并缓存);
-  /// - 长帖:各 chunk 均已由级 1 热过,拼接全部 chunk 节点。
+  /// - 长帖：跳过已经看过的分段，避免后半篇停滚仍在反复预热开头的表格。
   List<BlockNode>? _warmNodesFor(Post post) {
     final longEntry = _longPostRenderCache[post.id];
     final parseData = longEntry?.newEngineData?.parseData;
     if (parseData != null) {
       if (!parseData.fullyParsed) return null; // 级 1 尚未完成,先跳过
       final all = <BlockNode>[];
-      for (var i = 0; i < parseData.chunks.length; i++) {
+      final postIndex = _postNumberToIndex[post.postNumber];
+      final header = _postIndexToScrollIndex[postIndex];
+      final start = header == null
+          ? 0
+          : (_warmFromSegment - header - 1).clamp(0, parseData.chunks.length);
+      for (var i = start; i < parseData.chunks.length; i++) {
         all.addAll(parseData.parsedChunkAt(i));
       }
       return all;
@@ -938,6 +960,19 @@ class _TopicPostListState extends State<TopicPostList> {
     _scrollIndexToPostNumber = scrollIndexToPostNumber;
     _segmentRanges = postSegmentRanges;
     _postNumberToIndex = postNumberToIndex;
+    _hasTableSlices = segments.any((s) => s.chunkData?.tableRows != null);
+    if (_hasTableSlices) {
+      // 首次进入长帖也利用阅读时的空闲时间，不必等用户先滑一次。
+      WidgetsBinding.instance.addPostFrameCallback((_) {
+        if (!mounted ||
+            !identical(_renderSegments, segments) ||
+            !scrollController.hasClients ||
+            scrollController.position.isScrollingNotifier.value) {
+          return;
+        }
+        _scheduleChunkWarmUp();
+      });
+    }
     segmentsStopwatch.stop();
     if (segmentsStopwatch.elapsedMilliseconds >= 4) {
       FrameJankMonitor.logEvent(
@@ -1571,6 +1606,13 @@ class _TopicPostListState extends State<TopicPostList> {
       ),
     );
 
+    if (segment.chunkData?.tableRows != null) {
+      return TableSliceKeepAlive(
+        positions: widget.listController.itemPositions,
+        index: segment.scrollIndex + topicPostListLeadingItemCount,
+        child: wrapped,
+      );
+    }
     return wrapped;
   }
 }

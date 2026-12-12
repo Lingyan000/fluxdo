@@ -334,6 +334,7 @@ extension _ScrollActions on _TopicDetailPageState {
       }
 
       final top = renderBox.localToGlobal(Offset.zero).dy;
+      if (!top.isFinite) continue;
       final bottom = top + renderBox.size.height;
 
       renderedTop = renderedTop == null ? top : math.min(renderedTop, top);

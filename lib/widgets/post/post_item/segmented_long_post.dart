@@ -62,7 +62,11 @@ class NewEngineLongPostData {
       // 分块与脚注提取复用同一份 DOM，避免为长帖重复解析全文。
       final document = html_parser.parseFragment(preprocessed);
       final chunks = _splitLargeBlockquotes(
-        HtmlChunker.chunkDocument(html: preprocessed, document: document),
+        HtmlChunker.chunkDocument(
+          html: preprocessed,
+          document: document,
+          splitTables: true,
+        ),
       );
       if (chunks.length <= 1) return null;
       return LongPostParseData(
@@ -101,13 +105,7 @@ class NewEngineLongPostData {
     }
     return [
       for (var i = 0; i < expanded.length; i++)
-        HtmlChunk(
-          html: expanded[i].html,
-          type: expanded[i].type,
-          index: i,
-          joinsPrevious: expanded[i].joinsPrevious,
-          joinsNext: expanded[i].joinsNext,
-        ),
+        expanded[i].copyWith(index: i),
     ];
   }
 
