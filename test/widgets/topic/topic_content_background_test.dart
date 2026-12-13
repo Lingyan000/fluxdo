@@ -13,6 +13,10 @@ import 'package:fluxdo/providers/category_provider.dart';
 import 'package:fluxdo/providers/theme_provider.dart';
 import 'package:fluxdo/services/local_notification_service.dart'
     show navigatorKey;
+import 'package:fluxdo/theme/app_colors.dart';
+import 'package:fluxdo/widgets/common/sliver_item_background.dart';
+import 'package:fluxdo/widgets/content/code_block_card.dart';
+import 'package:fluxdo/widgets/post/post_item/segmented_long_post.dart';
 import 'package:fluxdo/widgets/post/post_item/widgets/post_segment_frame.dart';
 import 'package:fluxdo/widgets/post/post_item_skeleton.dart';
 import 'package:fluxdo/widgets/topic/painted_topic_card.dart';
@@ -240,6 +244,52 @@ void main() {
         );
       }
       expect(tester.takeException(), isNull);
+    });
+
+    testWidgets('长帖首段保留代码块底色，切换页面背景时更新留白 $brightness', (tester) async {
+      final post = _post().copyWith(
+        primaryGroupName: 'g-merchant',
+        cooked:
+            '<pre><code class="lang-text">1</code></pre>${'<p>后续正文</p>' * 220}',
+      );
+      final data = NewEngineLongPostData.tryBuild(post)!;
+      final segment = NewEngineChunkSegment(
+        post: post,
+        topicId: _topic.id,
+        selected: false,
+        highlight: false,
+        chunk: data.chunks.first,
+        chunkIndex: 0,
+        chunkCount: data.chunks.length,
+        imageIndexOffset: 0,
+        parsedNodes: data.parsedChunkAt(0),
+        footnotesHtml: null,
+        callbacks: data.callbacks,
+        onQuoteSelection: null,
+      );
+      await mount(
+        tester,
+        theme,
+        (_) => CustomScrollView(
+          slivers: [
+            SliverItemBackgrounds(sliver: SliverList.list(children: [segment])),
+          ],
+        ),
+      );
+      final card = tester.getRect(find.byType(CodeBlockCard));
+      final y = card.bottom - 10;
+      final margin = Offset(card.left - 8, y);
+      expect(
+        await _pixel(tester, pixels, Offset(card.center.dx, y)),
+        theme.appColors.codeBackground,
+      );
+      expect(await _pixel(tester, pixels, margin), theme.colorScheme.surface);
+      background.value = true;
+      await tester.pump();
+      expect(await _pixel(tester, pixels, margin), _wallpaper);
+      background.value = false;
+      await tester.pump();
+      expect(await _pixel(tester, pixels, margin), theme.colorScheme.surface);
     });
 
     testWidgets('帖子背景与高亮叠层各自生效 $brightness', (tester) async {

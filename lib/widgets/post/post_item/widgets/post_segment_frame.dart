@@ -5,11 +5,15 @@ import 'package:material_ui/material_ui.dart';
 
 import '../../../../l10n/s.dart';
 import '../../../../models/topic.dart';
+import '../../../common/sliver_item_background.dart';
 
 class PostSegmentFrame extends StatelessWidget {
   final Post post;
   final bool selected;
   final bool highlight;
+
+  /// 长帖的各段先铺底，再依次绘制帖头和正文，避免正文遮住头像光晕。
+  final bool paintBackgroundInSliver;
   final TableNode? table;
   final Widget child;
   final bool showTopDateSeparator;
@@ -25,6 +29,7 @@ class PostSegmentFrame extends StatelessWidget {
     required this.post,
     required this.selected,
     required this.highlight,
+    this.paintBackgroundInSliver = false,
     this.table,
     required this.child,
     this.showTopDateSeparator = false,
@@ -57,13 +62,15 @@ class PostSegmentFrame extends StatelessWidget {
     // 删除/隐藏帖才降透明,常规帖不挂 Opacity 节点(1.0 也要占一个
     // RenderObject 位)
     final dimmed = post.isDeleted || post.hidden;
+    // 淡化时底色和内容需在同一个 Opacity 中合成。
+    final paintInList = paintBackgroundInSliver && !dimmed;
     Widget body = Stack(
       clipBehavior: Clip.none,
       children: [
         Container(
           constraints: constraints,
           decoration: BoxDecoration(
-            color: targetColor,
+            color: paintInList ? null : targetColor,
             border: Border(
               bottom: showBottomBorder
                   ? BorderSide(color: borderColor, width: 0.5)
@@ -166,6 +173,9 @@ class PostSegmentFrame extends StatelessWidget {
           ),
       ],
     );
+    if (paintInList) {
+      body = SliverItemBackground(color: targetColor, child: body);
+    }
     return RepaintBoundary(
       child: dimmed ? Opacity(opacity: 0.6, child: body) : body,
     );

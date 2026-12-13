@@ -1,3 +1,5 @@
+import 'dart:ui' as ui;
+
 import 'package:app_icons/app_icons.dart';
 import 'package:flutter/gestures.dart';
 import 'package:flutter/rendering.dart';
@@ -16,8 +18,10 @@ import 'package:fluxdo/pages/topic_detail_page/widgets/topic_detail_header.dart'
 import 'package:fluxdo/pages/topic_detail_page/widgets/topic_more_topics.dart';
 import 'package:fluxdo/pages/topic_detail_page/widgets/topic_post_list.dart';
 import 'package:fluxdo/pages/topic_detail_page/widgets/topic_status_notices.dart';
+import 'package:fluxdo/widgets/common/avatar_glow.dart';
 import 'package:fluxdo/widgets/common/positioned_stream_list.dart';
 import 'package:fluxdo/widgets/common/relative_time_text.dart';
+import 'package:fluxdo/widgets/common/sliver_item_background.dart';
 import 'package:fluxdo/widgets/common/topic_badges.dart';
 import 'package:fluxdo/utils/app_scroll_behavior.dart';
 import 'package:fluxdo/utils/time_utils.dart';
@@ -151,6 +155,7 @@ void main() {
     VoidCallback? onShowMembers,
     Widget? body,
     ThemeData? theme,
+    int? highlightPostNumber,
   }) => ProviderScope(
     overrides: [
       sharedPreferencesProvider.overrideWithValue(prefs),
@@ -185,7 +190,7 @@ void main() {
               headingAnchorRegistry: toc.registry,
               headerKey: headerKey,
               selectedPostNumber: null,
-              highlightPostNumber: null,
+              highlightPostNumber: highlightPostNumber,
               isLoggedIn: false,
               hasMoreBefore: hasMoreBefore,
               hasMoreAfter: hasMoreAfter,
@@ -272,6 +277,113 @@ void main() {
     expect(before, inExclusiveRange(59.97, 60.0));
     expect(progress.value, inExclusiveRange(60.0, 60.03));
     await disposeList(tester);
+  });
+
+  for (final highlight in [false, true]) {
+    testWidgets('页面和帖子底色不同时长帖光晕延伸到首段，楼层高亮 $highlight', (tester) async {
+      tester.view.devicePixelRatio = 1;
+      tester.view.physicalSize = Size(highlight ? 1040 : 390, 800);
+      addTearDown(tester.view.reset);
+      final originalShadows = debugDisableShadows;
+      debugDisableShadows = false;
+      final pixels = GlobalKey();
+      final theme = ThemeData.dark();
+      final longPost = post(
+        60,
+        cooked: '<p>1</p><hr>${'<p>后续正文</p>' * 220}',
+      ).copyWith(primaryGroupName: 'g-merchant');
+      details.value = topic([longPost]);
+      try {
+        await tester.pumpWidget(
+          RepaintBoundary(
+            key: pixels,
+            child: app(
+              theme: theme.copyWith(
+                scaffoldBackgroundColor: theme.colorScheme.secondaryContainer,
+              ),
+              highlightPostNumber: highlight ? longPost.postNumber : null,
+            ),
+          ),
+        );
+        await tester.pump();
+        if (highlight) {
+          final scroll = controller.scrollController;
+          scroll.jumpTo(scroll.offset + 8.5);
+        }
+        await tester.pump(const Duration(seconds: 5));
+        final avatar = tester.getRect(find.byType(AvatarGlow));
+        final body = tester.getRect(
+          find.byKey(ValueKey('long-chunk-${longPost.id}-0')).first,
+        );
+        final boundary = tester.renderObject<RenderRepaintBoundary>(
+          find.byKey(pixels),
+        );
+        await tester.runAsync(() async {
+          final image = await boundary.toImage();
+          try {
+            final bytes = (await image.toByteData(
+              format: ui.ImageByteFormat.rawRgba,
+            ))!;
+            int red(int x, int y) => bytes.getUint8((y * image.width + x) * 4);
+            // 金色光晕在暗底上抬高红色分量，跨过接缝后应逐渐回落到底色。
+            final x = avatar.center.dx.round();
+            final y = body.top.round();
+            final center = body.center.dx.round();
+            final background = red(center, y);
+            final expected = highlight
+                ? Color.alphaBlend(
+                    theme.colorScheme.primaryContainer.withValues(alpha: 0.3),
+                    theme.colorScheme.surface,
+                  )
+                : theme.colorScheme.surface;
+            expect(background, closeTo(expected.r * 255, 1));
+            expect(background, closeTo(red(center, y - 1), 1));
+            expect(red(x, y + 1), inExclusiveRange(background, red(x, y - 1)));
+            if (highlight) {
+              // 宽屏两侧仍露出页面底色，滚动时楼层高亮只跟随内容。
+              final page = theme.colorScheme.secondaryContainer.r * 255;
+              expect(red(4, y - 1), closeTo(page, 1));
+              expect(red(4, y + 1), closeTo(page, 1));
+            }
+          } finally {
+            image.dispose();
+          }
+        });
+      } finally {
+        debugDisableShadows = originalShadows;
+        await disposeList(tester);
+      }
+    });
+  }
+
+  testWidgets('长帖光晕动画不重绘列表底色和正文', (tester) async {
+    details.value = topic([
+      post(
+        60,
+        cooked: '<p>后续正文</p>' * 220,
+      ).copyWith(primaryGroupName: 'g-merchant'),
+    ]);
+    await tester.pumpWidget(app());
+    await tester.pump(const Duration(seconds: 1));
+    final glow = tester.renderObject<RenderRepaintBoundary>(
+      find.byType(AvatarGlow),
+    );
+    final background = tester.renderObject(find.byType(SliverItemBackgrounds));
+    final painted = <RenderObject>{};
+    final original = debugOnProfilePaint;
+    glow.debugResetMetrics();
+    try {
+      debugOnProfilePaint = painted.add;
+      for (var i = 0; i < 5; i++) {
+        await tester.pump(const Duration(milliseconds: 100));
+      }
+      expect(glow.debugAsymmetricPaintCount, greaterThan(0));
+      expect(painted, isNot(contains(background)));
+      expect(painted.whereType<RenderItemBackground>(), isEmpty);
+    } finally {
+      debugOnProfilePaint = original;
+      await disposeList(tester);
+    }
   });
 
   testWidgets('只有一楼的长正文也能从零连续读到满进度', (tester) async {
