@@ -12,6 +12,7 @@ import 'package:positioned_sliver_list/src/render_object.dart'
     show RenderSuperSliverList;
 
 import '../../utils/idle_task.dart';
+import 'sliver_item_background.dart';
 
 /// 按稳定标识保留阅读位置，由列表引擎维护高度和索引定位。
 class PositionedStreamList extends StatefulWidget {
@@ -30,6 +31,7 @@ class PositionedStreamList extends StatefulWidget {
       parent: BouncingScrollPhysics(),
     ),
     this.addAutomaticKeepAlives = true,
+    this.paintItemBackgrounds = false,
     this.reverse = false,
     this.firstAnchorIndex = 0,
   });
@@ -47,6 +49,9 @@ class PositionedStreamList extends StatefulWidget {
   final Map<String, String> fallbackAnchorKeys;
   final ScrollPhysics physics;
   final bool addAutomaticKeepAlives;
+
+  /// 将 [SliverItemBackground] 的底色统一画在所有列表项下方。
+  final bool paintItemBackgrounds;
   final bool reverse;
 
   /// 结构更新时从内容行保位，跳过加载提示等临时前缀。
@@ -194,6 +199,23 @@ class _PositionedStreamListState extends State<PositionedStreamList> {
     } else {
       (_warmup ??= _ViewportWarmup(this)).schedule();
     }
+    final sliver = SuperSliverList.builder(
+      key: _sliverKey,
+      listController: widget.listController,
+      initialIndex: widget.initialIndex,
+      itemCount: widget.itemKeys.length,
+      addAutomaticKeepAlives: widget.addAutomaticKeepAlives,
+      findChildIndexCallback: (key) =>
+          _indices[(key as ValueKey<String>).value],
+      itemBuilder: (context, index) => KeyedSubtree(
+        key: ValueKey(widget.itemKeys[index]),
+        child: _PositionedStreamItem(
+          list: this,
+          itemKey: widget.itemKeys[index],
+          child: widget.itemBuilder(context, index),
+        ),
+      ),
+    );
     return CustomScrollView(
       controller: widget.scrollController,
       reverse: widget.reverse,
@@ -202,23 +224,10 @@ class _PositionedStreamListState extends State<PositionedStreamList> {
       ),
       physics: widget.physics,
       slivers: [
-        SuperSliverList.builder(
-          key: _sliverKey,
-          listController: widget.listController,
-          initialIndex: widget.initialIndex,
-          itemCount: widget.itemKeys.length,
-          addAutomaticKeepAlives: widget.addAutomaticKeepAlives,
-          findChildIndexCallback: (key) =>
-              _indices[(key as ValueKey<String>).value],
-          itemBuilder: (context, index) => KeyedSubtree(
-            key: ValueKey(widget.itemKeys[index]),
-            child: _PositionedStreamItem(
-              list: this,
-              itemKey: widget.itemKeys[index],
-              child: widget.itemBuilder(context, index),
-            ),
-          ),
-        ),
+        if (widget.paintItemBackgrounds)
+          SliverItemBackgrounds(sliver: sliver)
+        else
+          sliver,
       ],
     );
   }

@@ -1158,6 +1158,7 @@ class _TopicPostListState extends State<TopicPostList> {
               child: PositionedStreamList(
                 scrollController: scrollController,
                 listController: widget.listController,
+                paintItemBackgrounds: true,
                 positionKey: (
                   detail.id,
                   widget.positionRevision,

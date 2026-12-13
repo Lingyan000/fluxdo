@@ -347,6 +347,7 @@ class NewEngineChunkSegment extends ConsumerWidget {
         post: post,
         selected: selected,
         highlight: highlight,
+        paintBackgroundInSliver: true,
         table: switch (parsedNodes) {
           [final TableNode table] => table,
           _ => null,
@@ -445,6 +446,7 @@ class LongPostHeaderSegment extends ConsumerWidget {
       post: post,
       selected: selected,
       highlight: highlight,
+      paintBackgroundInSliver: true,
       showTopDateSeparator: dateSeparatorLabel != null,
       topDateSeparatorLabel: dateSeparatorLabel,
       showDivider: showDivider,
@@ -553,6 +555,7 @@ class LongPostFooterSegment extends ConsumerWidget {
       post: post,
       selected: selected,
       highlight: highlight,
+      paintBackgroundInSliver: true,
       showBottomDateSeparator: bottomDateSeparatorLabel != null,
       bottomDateSeparatorLabel: bottomDateSeparatorLabel,
       child: Column(
