@@ -123,7 +123,7 @@ void main() {
 
     // 4. 4 列表默认冻结首列，横向滚动后首列与其余列无异常
     final hScroll = find.byType(SingleChildScrollView).last;
-    await tester.drag(hScroll, const Offset(-180, 0));
+    await tester.drag(hScroll, const Offset(-180, 0), touchSlopX: 30);
     await tester.pumpAndSettle();
     expect(tester.takeException(), isNull);
 
@@ -164,7 +164,8 @@ void main() {
 
     // 先横向滚动，让冻结首列处于吸附状态（复现真机录屏场景）
     final hScrollFinder = find.byType(SingleChildScrollView).last;
-    await tester.drag(hScrollFinder, const Offset(-100, 0));
+    // 第一步越过横滑起手门槛，接下来的位移才由横向视口消费。
+    await tester.drag(hScrollFinder, const Offset(-100, 0), touchSlopX: 30);
     await tester.pumpAndSettle();
 
     final hScrollWidget = tester.widget<SingleChildScrollView>(hScrollFinder);

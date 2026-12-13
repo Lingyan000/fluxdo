@@ -25,7 +25,8 @@ import 'package:fluxdo/providers/theme_provider.dart';
 import 'package:fluxdo/services/discourse/discourse_service.dart';
 import 'package:fluxdo/services/screen_track.dart';
 import 'package:fluxdo/theme/theme_style.dart';
-import 'package:fluxdo_render/fluxdo_render.dart' show FluxdoRender;
+import 'package:fluxdo_render/fluxdo_render.dart'
+    show FluxdoRender, InlineSpanText, TableSliceNode;
 import 'package:fluxdo/services/local_notification_service.dart'
     show navigatorKey;
 import 'package:scroll_to_index/scroll_to_index.dart';
@@ -854,6 +855,71 @@ void main() {
     expect(tester.getTopLeft(floor(105)).dy, closeTo(0, 0.5));
     await disposeList(tester);
   });
+
+  testWidgets('连续表格的回滑会复用图层，滚动停止时恢复真实单元格', (tester) async {
+    await tester.binding.setSurfaceSize(const Size(400, 690));
+    addTearDown(() => tester.binding.setSurfaceSize(null));
+    initialFloor = 1;
+    hasMoreBefore = hasMoreAfter = false;
+    final html = StringBuffer();
+    for (var n = 0; n < 6; n++) {
+      html.write('<p>测试数据 $n</p><table><thead>');
+      for (var r = 0; r < 12; r++) {
+        if (r == 1) html.write('</thead><tbody>');
+        final tag = r == 0 ? 'th' : 'td';
+        html.write('<tr>');
+        for (var c = 0; c < 9; c++) {
+          html.write('<$tag><strong>133.6</strong> $r / $c</$tag>');
+        }
+        html.write('</tr>');
+      }
+      html.write('</tbody></table>');
+    }
+    final only = post(1, cooked: html.toString());
+    details.value = topic([only]).copyWith(
+      postStream: PostStream(posts: [only], stream: [only.id]),
+    );
+    await tester.pumpWidget(app());
+    await tester.pumpAndSettle();
+    controller.markPositioned();
+    final scroll = controller.scrollController;
+    final start = scroll.offset;
+    // 逐段经过前几张表，让真实单元格离开保活窗口。
+    final progress = controller.readingPositionNotifier;
+    var previous = progress.value;
+    for (var i = 1; i <= 35; i++) {
+      scroll.jumpTo(start + i * 110);
+      await tester.pump(const Duration(milliseconds: 16));
+      expect(visiblePosts, {1});
+      expect(progress.value, greaterThanOrEqualTo(previous));
+      previous = progress.value;
+    }
+    final blocks = find.byWidgetPredicate(
+      (w) => w is FluxdoRender && w.parsedNodes?.firstOrNull is TableSliceNode,
+    );
+    bool replaying() => blocks.evaluate().any(
+      (e) => find
+          .descendant(
+            of: find.byWidget(e.widget),
+            matching: find.byType(InlineSpanText),
+          )
+          .evaluate()
+          .isEmpty,
+    );
+    expect(blocks, findsWidgets);
+    expect(replaying(), isFalse);
+    await tester.flingFrom(const Offset(100, 200), const Offset(0, 300), 7800);
+    for (var i = 0; i < 45 && !replaying(); i++) {
+      await tester.pump(const Duration(milliseconds: 16));
+    }
+    expect(replaying(), isTrue);
+    expect(progress.value, lessThan(previous));
+    expect(visiblePosts, {1});
+    await tester.pumpAndSettle();
+    expect(blocks, findsWidgets);
+    expect(replaying(), isFalse);
+    await disposeList(tester);
+  }, semanticsEnabled: false);
 
   testWidgets('真实折叠块展开和收起的每帧标题保持原位', (tester) async {
     details.value = topic([

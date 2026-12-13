@@ -29,9 +29,8 @@ class _PagingFlingPhysics extends ScrollPhysics {
 }
 
 ScrollPhysics _pagingPhysics(ScrollPhysics? parent) =>
-    HorizontalDragScrollPhysics<DirectionalHorizontalDragGestureRecognizer>(
-      DirectionalHorizontalDragGestureRecognizer.new,
-      parent: _PagingFlingPhysics(parent: parent),
+    directionalHorizontalScrollPhysics.applyTo(
+      _PagingFlingPhysics(parent: parent),
     );
 
 /// 使用方向判定的横向分页，分页布局、吸附与语义仍由 [PageView] 处理。

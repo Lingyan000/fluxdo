@@ -347,6 +347,10 @@ class NewEngineChunkSegment extends ConsumerWidget {
         post: post,
         selected: selected,
         highlight: highlight,
+        table: switch (parsedNodes) {
+          [final TableNode table] => table,
+          _ => null,
+        },
         showBottomBorder: false,
         child: Padding(
           padding: const EdgeInsets.symmetric(
