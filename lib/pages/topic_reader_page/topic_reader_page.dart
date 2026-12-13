@@ -803,6 +803,7 @@ class _TopicReaderPageState extends ConsumerState<TopicReaderPage> {
         quoteBarWidth: baseRenderStyle.quoteBarWidth,
         tableStyle: baseRenderStyle.tableStyle,
         tableWidthMode: baseRenderStyle.tableWidthMode,
+        tableScrollPhysics: baseRenderStyle.tableScrollPhysics,
       );
       final extensions = Map<Object, ThemeExtension<dynamic>>.from(
         themed.extensions,

@@ -260,10 +260,17 @@ class NewEngineChunkSegment extends ConsumerWidget {
 
   @override
   Widget build(BuildContext context, WidgetRef ref) {
-    FrameJankMonitor.noteBuild(
-      'chk#${post.postNumber}:$chunkIndex/'
-      '${(chunk.html.length / 1000).toStringAsFixed(1)}k',
-    );
+    final label = 'chk#${post.postNumber}:$chunkIndex/${chunk.type.name}';
+    if (FrameJankMonitor.isRunning) {
+      // 分段共享整张表的 HTML，按实际行范围标记本次挂载量。
+      final rows = chunk.tableRows;
+      FrameJankMonitor.noteBuild(
+        rows == null
+            ? '$label/${(chunk.html.length / 1000).toStringAsFixed(1)}k'
+            : '$label[${rows.start + 1}-${rows.end}/${rows.total}]',
+        chunkType: chunk.type.name,
+      );
+    }
     Widget content = callbacks.render(
       cookedHtml: chunk.html,
       parsedNodes: parsedNodes,
@@ -335,11 +342,15 @@ class NewEngineChunkSegment extends ConsumerWidget {
 
     // PerfSpanBox:单 chunk 子树的 layout/paint 账单(监控关闭零开销)
     return PerfSpanBox(
-      label: 'chk#${post.postNumber}:$chunkIndex',
+      label: label,
       child: PostSegmentFrame(
         post: post,
         selected: selected,
         highlight: highlight,
+        table: switch (parsedNodes) {
+          [final TableNode table] => table,
+          _ => null,
+        },
         showBottomBorder: false,
         child: Padding(
           padding: const EdgeInsets.symmetric(
@@ -402,7 +413,7 @@ class LongPostHeaderSegment extends ConsumerWidget {
 
   @override
   Widget build(BuildContext context, WidgetRef ref) {
-    FrameJankMonitor.noteBuild('hdr#${post.postNumber}');
+    FrameJankMonitor.noteBuild('hdr#${post.postNumber}', chunkType: 'postHeader');
     // 弹幕开关(与 PostItem 短帖路径同判定):全局偏好开 且 有可见 boost
     // 才显示 header 上的帖级 toggle;开关状态在会话层,三段共享。
     final danmakuPref = ref.watch(
@@ -515,7 +526,7 @@ class LongPostFooterSegment extends ConsumerWidget {
 
   @override
   Widget build(BuildContext context, WidgetRef ref) {
-    FrameJankMonitor.noteBuild('ftr#${post.postNumber}');
+    FrameJankMonitor.noteBuild('ftr#${post.postNumber}', chunkType: 'postFooter');
     // 与首 chunk 弹幕层同判定:弹幕实际在显示时才隐藏 footer 的 boost
     // 气泡列表(danmakuActive 传给 PostFooterSection/_buildBoostArea)。
     final danmakuPref = ref.watch(

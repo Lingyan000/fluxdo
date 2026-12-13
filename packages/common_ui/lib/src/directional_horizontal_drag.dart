@@ -1,7 +1,14 @@
 import 'dart:math' as math;
 
 import 'package:flutter/gestures.dart';
-import 'package:flutter/painting.dart' show AxisDirection;
+import 'package:flutter/widgets.dart'
+    show AxisDirection, HorizontalDragScrollPhysics;
+
+/// 连续横滚和分页共用起手判定。表格等连续视口保留平台的惯性、回弹和甩速。
+const directionalHorizontalScrollPhysics =
+    HorizontalDragScrollPhysics<DirectionalHorizontalDragGestureRecognizer>(
+      DirectionalHorizontalDragGestureRecognizer.new,
+    );
 
 /// 横向位移超过纵向 2.5 倍且达到触摸水平门槛才接管；起手已明确竖滑时退出本轮竞争。
 ///

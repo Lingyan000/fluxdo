@@ -13,6 +13,7 @@ import 'package:fluxdo/theme/app_theme.dart';
 import 'package:fluxdo/theme/theme_registry.dart';
 import 'package:fluxdo/theme/theme_resolver.dart';
 import 'package:fluxdo/widgets/user/user_profile_header.dart';
+import 'package:fluxdo/utils/app_scroll_behavior.dart';
 import 'package:fluxdo/utils/responsive.dart';
 import 'package:fluxdo/widgets/user/activity_card_layout.dart';
 import 'package:fluxdo/widgets/user/activity_post_card.dart';
@@ -464,6 +465,7 @@ void main() {
           ],
           child: TranslationProvider(
             child: MaterialApp(
+              scrollBehavior: appScrollBehavior,
               navigatorKey: navigatorKey,
               navigatorObservers: [observer],
               debugShowCheckedModeBanner: false,
@@ -941,6 +943,8 @@ void main() {
         if (checkNavigation) {
           final context = tester.element(find.text('开发调优'));
           await tester.tap(find.text('开发调优'));
+          // 未缓存的分类在加载弹窗构建后才开始解析。
+          await tester.pump();
           await tester.idle();
           final route = observer.latest! as InteractionPageRoute;
           expect((route.builder(context) as CategoryTopicsPage).category.id, 1);
@@ -1250,14 +1254,14 @@ void main() {
             const ValueKey('refresh-pull-progress'),
           );
           expect(
-            tester.widget<M3eCircularProgress>(pullProgress).value,
+            tester.widget<LoadingSpinner>(pullProgress).progress,
             inExclusiveRange(0, 1),
           );
           expect(service.votesCalls, initialCalls);
           await _capture(tester, captureDir, '${variant.name}-refresh-pulling');
           await drag.moveBy(const Offset(0, 65));
           await tester.pump(const Duration(milliseconds: 80));
-          expect(tester.widget<M3eCircularProgress>(pullProgress).value, 1);
+          expect(tester.widget<LoadingSpinner>(pullProgress).progress, 1);
           expect(service.votesCalls, initialCalls);
           await tester.pump(const Duration(milliseconds: 200));
           await _capture(tester, captureDir, '${variant.name}-refresh-armed');
@@ -1409,12 +1413,12 @@ void main() {
             const ValueKey('refresh-pull-progress'),
           );
           expect(
-            tester.widget<M3eCircularProgress>(pullProgress).value,
+            tester.widget<LoadingSpinner>(pullProgress).progress,
             inExclusiveRange(0, 1),
           );
           await drag.moveBy(const Offset(0, 65));
           await tester.pump();
-          expect(tester.widget<M3eCircularProgress>(pullProgress).value, 1);
+          expect(tester.widget<LoadingSpinner>(pullProgress).progress, 1);
           await drag.up();
           await tester.pump();
           await tester.pump(const Duration(milliseconds: 250));

@@ -15,6 +15,7 @@ import io.flutter.embedding.android.FlutterView
 import io.flutter.embedding.engine.FlutterEngine
 import io.flutter.embedding.engine.FlutterJNI
 import io.flutter.embedding.engine.FlutterOverlaySurface
+import io.flutter.embedding.engine.mutatorsstack.FlutterMutatorsStack
 import io.flutter.plugin.platform.PlatformViewsController2
 import java.lang.ref.WeakReference
 import java.util.WeakHashMap
@@ -49,6 +50,10 @@ class HcppOverlayWorkaroundFlutterJNI : FlutterJNI() {
         private val instances =
             WeakHashMap<PlatformViewsController2, WeakReference<HcppOverlayWorkaroundFlutterJNI>>()
         private var installed = false
+        // 新版引擎会在光栅线程封帧，不能把其事务留到平台线程才 publish。
+        private val canPaceFrames by lazy {
+            FlutterJNI::class.java.methods.none { it.name == "sealFrameTransactions" }
+        }
 
         /**
          * 在 Application.onCreate（任何 FlutterEngine 创建之前）注册自定义 FlutterJNI 工厂。
@@ -103,13 +108,30 @@ class HcppOverlayWorkaroundFlutterJNI : FlutterJNI() {
     private val pendingVisibilityTxs = ArrayList<SurfaceControl.Transaction>()
     private val activeVisibilityTxs = ArrayList<SurfaceControl.Transaction>()
 
+    private val framePacer =
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.UPSIDE_DOWN_CAKE && canPaceFrames) {
+            HcppFramePacer { super.publishTransaction(it) }
+        } else null
+    private var needsWindow = true
+    private var pacedFrame = false
+    private var overlayCreated = false
+
     private fun bindActivity(activity: Activity) {
+        needsWindow = true
         hostActivityRef = WeakReference(activity)
     }
 
     private fun unbindActivity() {
+        resetFramePacing()
         stopObservingOcclusion()
         hostActivityRef = null
+    }
+
+    private fun resetFramePacing() {
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.UPSIDE_DOWN_CAKE) {
+            framePacer?.reset()
+            needsWindow = true
+        }
     }
 
     private fun stopObservingOcclusion() {
@@ -120,6 +142,7 @@ class HcppOverlayWorkaroundFlutterJNI : FlutterJNI() {
     @Keep
     override fun setPlatformViewsController2(platformViewsController: PlatformViewsController2) {
         controller2?.let { old ->
+            resetFramePacing()
             if (instances[old]?.get() === this) {
                 instances.remove(old)
             }
@@ -131,6 +154,9 @@ class HcppOverlayWorkaroundFlutterJNI : FlutterJNI() {
 
     @Keep
     override fun createOverlaySurface2(): FlutterOverlaySurface {
+        // 引擎创建浮层后可同时发布两张缓冲，包括下方退回原生浮层的情况。
+        overlayCreated = true
+        needsWindow = true
         if (Build.VERSION.SDK_INT < Build.VERSION_CODES.UPSIDE_DOWN_CAKE) {
             return super.createOverlaySurface2()
         }
@@ -234,6 +260,7 @@ class HcppOverlayWorkaroundFlutterJNI : FlutterJNI() {
 
     @Keep
     override fun showOverlaySurface2() {
+        needsWindow = true
         if (Build.VERSION.SDK_INT < Build.VERSION_CODES.UPSIDE_DOWN_CAKE) {
             super.showOverlaySurface2()
             return
@@ -245,6 +272,7 @@ class HcppOverlayWorkaroundFlutterJNI : FlutterJNI() {
 
     @Keep
     override fun hideOverlaySurface2() {
+        needsWindow = true
         if (Build.VERSION.SDK_INT < Build.VERSION_CODES.UPSIDE_DOWN_CAKE) {
             super.hideOverlaySurface2()
             return
@@ -274,7 +302,41 @@ class HcppOverlayWorkaroundFlutterJNI : FlutterJNI() {
     }
 
     @Keep
+    override fun publishTransaction(tx: SurfaceControl.Transaction) {
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.UPSIDE_DOWN_CAKE && framePacer != null) {
+            framePacer.publish(tx)
+        } else {
+            super.publishTransaction(tx)
+        }
+    }
+
+    // 平台视图即使没有 Flutter 浮层，也必须与本帧的位移、裁剪、显隐同步。
+    @Keep
+    override fun onDisplayPlatformView2(
+        viewId: Int, x: Int, y: Int, width: Int, height: Int,
+        viewWidth: Int, viewHeight: Int, mutatorsStack: FlutterMutatorsStack,
+    ) {
+        needsWindow = true
+        super.onDisplayPlatformView2(viewId, x, y, width, height, viewWidth, viewHeight, mutatorsStack)
+    }
+
+    @Keep
+    override fun hidePlatformView2(viewId: Int) {
+        needsWindow = true
+        super.hidePlatformView2(viewId)
+    }
+
+    @Keep
     override fun swapTransactions() {
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.UPSIDE_DOWN_CAKE && framePacer != null) {
+            val decor = hostActivityRef?.get()?.window?.peekDecorView()
+            val independent = !needsWindow && decor?.isShown == true &&
+                decor.windowVisibility == View.VISIBLE
+            needsWindow = false
+            pacedFrame = framePacer.swap(independent, singleLayer = !overlayCreated)
+            if (pacedFrame) return
+        }
+
         // 先让 PlatformViewsController2 把上一批 activeRasterTransactions 切换掉，
         // 再安全关闭其中未被 endFrame2 消费的旧显隐事务。
         super.swapTransactions()
@@ -289,6 +351,10 @@ class HcppOverlayWorkaroundFlutterJNI : FlutterJNI() {
 
     @Keep
     override fun endFrame2() {
+        if (pacedFrame) {
+            pacedFrame = false
+            return
+        }
         super.endFrame2()
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.UPSIDE_DOWN_CAKE) {
             closeTransactions(activeVisibilityTxs)
@@ -304,7 +370,20 @@ class HcppOverlayWorkaroundFlutterJNI : FlutterJNI() {
     }
 
     @Keep
+    override fun onSurfaceWindowChanged(surface: Surface) {
+        resetFramePacing()
+        super.onSurfaceWindowChanged(surface)
+    }
+
+    @Keep
+    override fun onSurfaceChanged(width: Int, height: Int) {
+        resetFramePacing()
+        super.onSurfaceChanged(width, height)
+    }
+
+    @Keep
     override fun onSurfaceDestroyed() {
+        resetFramePacing()
         // 先走 super，让 C++ 侧 NotifyDestroyed -> DestroySurfaces 同步停止对 overlay Surface 的写入
         super.onSurfaceDestroyed()
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.UPSIDE_DOWN_CAKE) {
@@ -314,6 +393,7 @@ class HcppOverlayWorkaroundFlutterJNI : FlutterJNI() {
 
     @Keep
     override fun detachFromNativeAndReleaseResources() {
+        resetFramePacing()
         super.detachFromNativeAndReleaseResources()
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.UPSIDE_DOWN_CAKE) {
             releaseOverlaySurfaces()

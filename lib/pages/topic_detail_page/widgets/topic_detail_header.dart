@@ -11,6 +11,7 @@ import '../../../l10n/s.dart';
 import '../../../models/topic.dart';
 import '../../../providers/discourse_providers.dart';
 import '../../../utils/font_awesome_helper.dart';
+import '../../../utils/frame_jank_monitor.dart';
 import '../../../widgets/topic/topic_summary_widget.dart';
 import '../../../widgets/common/emoji_text.dart';
 import '../../../widgets/common/inline_icon_span.dart';
@@ -57,6 +58,7 @@ class TopicDetailHeader extends ConsumerWidget {
 
   @override
   Widget build(BuildContext context, WidgetRef ref) {
+    FrameJankMonitor.noteBuild('topicHeader', chunkType: 'topicHeader');
     final theme = Theme.of(context);
     final showTopicStatistics = !detail.isPrivateMessage || expanded;
 

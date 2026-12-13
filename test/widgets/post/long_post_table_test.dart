@@ -44,6 +44,49 @@ NewEngineLongPostData? _post(int id, String html) =>
 void main() {
   TestWidgetsFlutterBinding.ensureInitialized();
 
+  test('连续滚动优先保留来路，反向不清空，跳转重新居中', () {
+    final window = TableSliceWindow();
+    addTearDown(window.dispose);
+    var changes = 0;
+    window.addListener(() => changes++);
+    void move(int first, {bool scrolling = true}) {
+      window.update([
+        for (var i = 0; i < 3; i++)
+          ItemPosition(
+            index: first + i,
+            itemLeadingEdge: i / 3,
+            itemTrailingEdge: (i + 1) / 3,
+          ),
+      ], scrolling: scrolling);
+      expect([
+        for (var i = 0; i < 100; i++)
+          if (window.contains(i)) i,
+      ], hasLength(15));
+    }
+
+    move(20, scrolling: false);
+    for (var i = 21; i <= 30; i++) {
+      move(i);
+    }
+    expect(window.contains(20), isTrue);
+    expect(window.contains(19), isFalse);
+    final before = changes;
+    move(30);
+    move(29);
+    move(28);
+    expect(changes, before);
+    for (var i = 27; i >= 20; i--) {
+      move(i);
+    }
+    expect(window.contains(32), isTrue);
+    move(70, scrolling: false);
+    expect(window.contains(32), isFalse);
+    expect(window.contains(64), isTrue);
+    expect(window.contains(78), isTrue);
+    window.update(const [], scrolling: false);
+    expect(window.contains(70), isFalse);
+  });
+
   test('表格复用原表并保留前后正文和各行图片的全帖序号', () {
     final data = _post(
       8120,
@@ -88,8 +131,22 @@ void main() {
     final data = _post(8125, _table(21, 9))!;
     final scroll = ScrollController();
     final list = ListController();
+    final window = TableSliceWindow();
+    void syncWindow() {
+      window.update(
+        list.itemPositions.value,
+        scrolling:
+            scroll.hasClients && scroll.position.isScrollingNotifier.value,
+      );
+    }
+
+    list.itemPositions.addListener(syncWindow);
     addTearDown(scroll.dispose);
     addTearDown(list.dispose);
+    addTearDown(() {
+      list.itemPositions.removeListener(syncWindow);
+      window.dispose();
+    });
     final keys = [
       'before',
       for (final chunk in data.chunks) 'row-${chunk.index}',
@@ -115,7 +172,7 @@ void main() {
                 final i = index - 1;
                 final chunk = data.chunks[i];
                 return TableSliceKeepAlive(
-                  positions: list.itemPositions,
+                  window: window,
                   index: index,
                   child: FluxdoRender(
                     key: ValueKey(i),
@@ -153,6 +210,7 @@ void main() {
 
     await jump(1);
     await jump(3);
+    await jump(6);
     expect(first.mounted, isTrue);
     await jump(1);
     expect(tester.state(find.byKey(const ValueKey(0))), same(first));

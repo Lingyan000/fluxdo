@@ -55,9 +55,34 @@ dart tool/cli.dart dev macos
 - VS Code 通过 `.vscode/settings.json` 直接指向 `.tooling/flutter_sdk`，无需个人配置；推荐安装 `.vscode/extensions.json` 中的 `mise-vscode` 扩展获得任务面板与 `mise.toml` 补全。
 - Android Studio / IntelliJ 只需在 `Settings -> Languages & Frameworks -> Flutter` 中将 Flutter SDK path 指向 `<repo>/.tooling/flutter_sdk` 一次，后续版本升级与切分支都会自动跟随。
 
-页面级横向分页通过一份补丁向 Flutter 的 `Scrollable` 提供方向识别器。首次使用已有 SDK 时执行 `mise r sdk:link`。安装、同步和构建流程也会自动应用补丁。脚本会修改当前 SDK 的框架源码，共用该安装的项目也会读到这些文件。需要隔离时，将 `FLUXDO_FLUTTER_HOME` 指向项目专用的同版本 SDK，再执行 `mise r sdk:link`。
+### Flutter 框架补丁
 
-升级 Flutter 时，在新版本上重做补丁并更新补丁首行的 `base-commit`。准备脚本会检查这个提交，发现版本不符或补丁冲突时会报告错误。用 `dart tool/sync_ide_sdk.dart --check` 校验后，运行分页、话题进度条与全屏返回测试。[分页补丁](../tool/flutter_patches/horizontal_drag.patch)
+首次使用已有 SDK 时执行 `mise r sdk:link`。安装、同步和构建流程也会自动应用[已登记的 Flutter 补丁](../tool/flutter_sdk_patch.dart)。脚本会修改当前 SDK 的框架源码，共用该安装的项目也会读到这些文件。需要隔离时，将 `FLUXDO_FLUTTER_HOME` 指向项目专用的同版本 SDK，再执行 `mise r sdk:link`。
+
+- [横滑识别](../tool/flutter_patches/horizontal_drag.patch)让分页和表格能把[方向识别器](../packages/common_ui/lib/src/directional_horizontal_drag.dart)交给原生 `Scrollable`，避免外层再抢一次手势。升级时检查 `RawGestureDetector` 的无障碍横滑操作能否找到同一个识别器。表格只复用方向判定，保留连续滚动的惯性和回弹。
+- [无障碍语义更新](../tool/flutter_patches/semantics_action_blocking.patch)只在 Android 论坛书签和话题正文[标记的子树](../lib/utils/scroll_semantics.dart)内生效。滚动开始或结束时，框架可能暂时禁用或恢复点击等操作。仅当平台收到的内容和可用操作都不变时才省去重复通知，内部状态和回调照常更新。升级时核对 `SemanticsNode.updateWith`、合并节点和新传给平台的字段，确保读屏服务能收到所有实际变化。
+- [列表拖动](../tool/flutter_patches/scroll_view_drag.patch)在手势胜出后调用[应用滚动策略](../lib/utils/app_scroll_behavior.dart)。普通 `ScrollView` 和 `SingleChildScrollView` 保留自己的控制器和滚动物理。升级时检查松手速度经方向和动量修正后只判定一次，嵌套列表的内外层仍各自驱动惯性动画。局部需要调整滚动条或物理时，使用 `ScrollConfiguration.of(context).copyWith(...)` 继承应用策略。分页、编辑器、滚轮和自带拖动位置的可拖拽弹层保留原交互。
+
+Android 列表纵向触摸默认启用慢拖平滑、中速衔接和快甩衔接。慢拖最多把已收到的 1 个逻辑像素留到下一帧，松手前结清。惯性衔接只在最后一次位移已画出且松手时满足速度、方向和边界条件时生效。构建时传入 `--dart-define=FLUXDO_ANDROID_DRAG_PACING=false` 可关闭慢拖平滑和中速衔接，快甩衔接仍然生效。框架已经开启触摸重采样时跳过这些处理。
+
+### 升级 Flutter
+
+1. 在独立、干净的目标 SDK 上对照上游改动。若上游已提供等价能力，先迁移应用和公共包中的调用，再移除对应补丁和登记项。关闭慢拖开关仍需框架接口。
+2. 在目标 SDK 根目录按[登记顺序](../tool/flutter_sdk_patch.dart)逐份执行 `git apply --check <补丁路径>`，每份检查通过后用 `git apply <补丁路径>` 应用。横滑和列表拖动都修改 `scrollable.dart`，解决冲突时每份只保留自己的差异。确认接入点后，同步更新 `mise.toml` 和各补丁首行的 `base-commit`。脚本按完整提交号校验，即使只更新 Flutter 的修订号也要同步。
+3. 执行 `mise r sdk:link`，再用 `dart tool/sync_ide_sdk.dart --check` 只读检查 SDK 链接、基准提交和补丁能否反向应用。行为兼容性还需验证横滑、无障碍操作和两种构建下的纵向拖动。
+
+```bash
+mise test test/tool/flutter_sdk_patch_test.dart test/tool/semantics_action_blocking_test.dart
+mise test test/widgets/common/directional_paging_test.dart test/widgets/post/table_directional_scroll_test.dart test/pages/topic_detail_page/topic_timeline_track_test.dart test/widgets/common/fullscreen_swipe_back_test.dart
+mise test test/widgets/common/app_scroll_behavior_test.dart test/utils/paced_scroll_drag_test.dart test/utils/fling_handoff_test.dart
+mise test -- --dart-define=FLUXDO_ANDROID_DRAG_PACING=false test/widgets/common/app_scroll_behavior_test.dart test/utils/paced_scroll_drag_test.dart test/utils/fling_handoff_test.dart
+```
+
+Android 还需单独检查应用侧的 [HCPP 帧调度](../android/app/src/main/kotlin/com/github/lingyan000/fluxdo/HcppFramePacer.kt)，它不经过 SDK 补丁脚本。纯 Flutter 帧可随屏幕刷新独立提交，涉及平台视图的帧要和窗口同步。[FlutterJNI 适配层](../android/app/src/main/kotlin/com/github/lingyan000/fluxdo/HcppOverlayWorkaroundFlutterJNI.kt)检测到上游引入的 [`sealFrameTransactions`](https://github.com/flutter/flutter/commit/6597889f57b4922b95b3917967f8530fcbdd9515) 时会停用自定义调度。
+
+浮层显隐仍由适配层处理。新引擎在光栅线程先封存本帧事务，平台线程还可能延后消费，因此不能根据 `endFrame2` 返回就推断事务已用完。升级时核对浮层显隐事务归属哪一帧、何时可以释放，并在 Android 14 及以上验证纯列表快甩、WebView 进出屏幕和页面销毁。
+
+### 第三方包与平台构建
 
 需要给少量第三方 pub 包补充最小修复或扩展钩子时，仓库维护标准补丁文件在 `tool/package_patches/*.patch`，而不是整包复制进仓库。`mise init`、`mise r sync`、`mise dev`、`mise build`、`mise test` 会在 `pub get` 前自动运行 `dart tool/package_patch.dart`，从本地 `PUB_CACHE` 拷贝对应版本的原包到 `.tooling/patched_packages/<包名>`（已被 `.gitignore` 忽略，不修改全局 `PUB_CACHE`）并应用补丁；若直接运行 `flutter pub get` 报路径不存在，先执行一次 `mise r patches` 或 `dart tool/package_patch.dart` 即可。完整原理、新增补丁与升级上游版本步骤见 [第三方包补丁说明](../tool/package_patches/README.md)。
 
@@ -81,7 +106,7 @@ Apple 继续使用 CocoaPods；未启用 HCPP。
 - `mise init`：首次克隆或新建 git worktree 一键初始化（子模块 + SDK 链接 + bootstrap + sync）
 - `mise bootstrap`：初始化 workspace 依赖和包链接（`melos bootstrap`）
 - `mise r sync`：显式同步第三方包补丁、依赖、增量 l10n 生成物、代理证书资源与 IDE SDK 链接
-- `mise sdk:link` 同步分页补丁，并把当前激活的 Flutter SDK 链接到 `.tooling/flutter_sdk`
+- `mise sdk:link` 同步 Flutter SDK 补丁，并把当前激活的 Flutter SDK 链接到 `.tooling/flutter_sdk`
 - `mise r patches` / `mise r patches:check`：准备或校验 `tool/package_patches/*.patch` 对应的本地补丁包
 - `mise l10n`：生成国际化代码（带增量指纹缓存；加 `-- --force` 强制重跑）
 - `mise l10n:check`：严格检查国际化生成物是否最新

@@ -819,6 +819,7 @@ class _TableViewerPageState extends State<TableViewerPage> {
           child: SingleChildScrollView(
             controller: _hController,
             scrollDirection: Axis.horizontal,
+            physics: directionalHorizontalScrollPhysics,
             child: SizedBox(
               width: totalWidth,
               height: constraints.maxHeight,

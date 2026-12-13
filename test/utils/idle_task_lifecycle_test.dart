@@ -59,6 +59,37 @@ void main() {
     await tester.pumpWidget(const SizedBox());
   });
 
+  testWidgets('窗口尺寸为空时取消预热，恢复尺寸后相同签名也会重新预热', (tester) async {
+    final warmed = <Size>[];
+    Future<void> show(Size size) => tester.pumpWidget(
+      MediaQuery(
+        data: MediaQueryData(size: size),
+        child: CardPrewarmScope<int>(
+          items: const [1],
+          signature: 1,
+          warmItem: (context, _) {
+            warmed.add(MediaQuery.sizeOf(context));
+            return null;
+          },
+          child: const SizedBox(),
+        ),
+      ),
+    );
+
+    const viewport = Size(360, 800);
+    await show(Size.zero);
+    await tester.pump(const Duration(milliseconds: 16));
+    expect(warmed, isEmpty);
+    await show(viewport);
+    await show(Size.zero);
+    await tester.pump(const Duration(milliseconds: 16));
+    expect(warmed, isEmpty);
+    await show(viewport);
+    await tester.pump(const Duration(milliseconds: 16));
+    expect(warmed, [viewport]);
+    await tester.pumpWidget(const SizedBox());
+  });
+
   testWidgets('手指按住拖动列表期间暂停空闲任务和卡片预热，松手停稳后恢复', (tester) async {
     addTearDown(resetIdleTaskInteractionState);
     final warmed = <int>[];

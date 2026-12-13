@@ -20,6 +20,7 @@ import '../../../services/toast_service.dart';
 import '../../../utils/frame_jank_monitor.dart';
 import '../../../utils/responsive.dart';
 import '../../../utils/scroll_busy_signal.dart';
+import '../../../utils/scroll_semantics.dart';
 import '../../../utils/time_utils.dart';
 import '../controllers/topic_detail_controller.dart'
     show PostSegmentRange, topicPostListLeadingItemCount;
@@ -37,6 +38,7 @@ import 'package:fluxdo_render/fluxdo_render.dart'
         ParagraphWarmup,
         ParagraphWarmupScope,
         ParagraphWarmupTracker,
+        ScrollReplayScope,
         TableWarmupCursor;
 
 import '../../../widgets/post/post_item/post_item.dart';
@@ -213,8 +215,18 @@ class TopicPostList extends StatefulWidget {
 }
 
 class _TopicPostListState extends State<TopicPostList> {
+  final _tableWindow = TableSliceWindow();
+
   void _onItemPositionsChanged() {
     if (!mounted) return;
+    if (_hasTableSlices) {
+      _tableWindow.update(
+        widget.listController.itemPositions.value,
+        scrolling:
+            scrollController.hasClients &&
+            scrollController.position.isScrollingNotifier.value,
+      );
+    }
     _updateFirstVisiblePost();
     // 精确跳转和高度修正发生在布局期，不发 ScrollController 通知。
     // 同步通知宿主检查分页边界、标题可见性和阅读进度。
@@ -229,7 +241,6 @@ class _TopicPostListState extends State<TopicPostList> {
   int? _lastLoggedTypingCount;
   List<_PostRenderSegment> _renderSegments = const [];
   Map<int, int> _postIndexToScrollIndex = const {};
-  Map<int, int> _scrollIndexToPostNumber = const {};
 
   /// segments 记忆化依据：posts / gaps 均为不可变数据(riverpod 状态更新
   /// 总是换新实例)，身份不变即内容不变，build 时可跳过整个重建
@@ -259,12 +270,19 @@ class _TopicPostListState extends State<TopicPostList> {
     super.initState();
     widget.listController.itemPositions.addListener(_onItemPositionsChanged);
     _listenToPreviousLoading();
-    // 首帧渲染后触发一次可见性检测，确保进入页面时即上报阅读状态
-    WidgetsBinding.instance.addPostFrameCallback((_) {
-      if (mounted) {
-        _updateFirstVisiblePost();
-      }
-    });
+    // 新列表首帧会发布位置。复用控制器且位置不变时不会重复发布，补报一次。
+    if (widget.listController.itemPositions.value.isNotEmpty) {
+      _tableWindow.update(
+        widget.listController.itemPositions.value,
+        scrolling: false,
+      );
+      WidgetsBinding.instance.addPostFrameCallback((_) {
+        if (mounted) {
+          final items = widget.listController.computeItemPositions();
+          if (items != null) _updateFirstVisiblePost(items);
+        }
+      });
+    }
     // 滚动回跳探针:捕捉"滚动中内容被反向拉回"。单帧内 offset 反向
     // 跳变通常来自布局高度记账不一致触发的 scroll offset correction
     // (如重挂载的媒体尺寸与缓存中的高度不同)。
@@ -294,6 +312,16 @@ class _TopicPostListState extends State<TopicPostList> {
   @override
   void didUpdateWidget(covariant TopicPostList oldWidget) {
     super.didUpdateWidget(oldWidget);
+    if (widget.listController != oldWidget.listController) {
+      oldWidget.listController.itemPositions.removeListener(
+        _onItemPositionsChanged,
+      );
+      widget.listController.itemPositions.addListener(_onItemPositionsChanged);
+      _tableWindow.update(
+        widget.listController.itemPositions.value,
+        scrolling: false,
+      );
+    }
     if (widget.loadingPreviousListenable !=
             oldWidget.loadingPreviousListenable ||
         widget.loadPreviousFailedListenable !=
@@ -369,6 +397,7 @@ class _TopicPostListState extends State<TopicPostList> {
   void dispose() {
     _previousLoadingChanges.removeListener(_onPreviousLoadingChanged);
     widget.listController.itemPositions.removeListener(_onItemPositionsChanged);
+    _tableWindow.dispose();
     widget.scrollController.removeListener(_scrollJumpProbe);
     _cancelWarmUp();
     _glyphBaker.dispose();
@@ -425,7 +454,7 @@ class _TopicPostListState extends State<TopicPostList> {
   /// - 接近底部的最后一个视口距离内，eyeline 逐渐从顶部移向底部
   /// - 滚到最底时，eyeline 在视口底部，确保能显示最后一个帖子
   /// 这使得进度指示器在整个滚动过程中平滑过渡，无需硬编码特殊情况。
-  void _updateFirstVisiblePost() {
+  void _updateFirstVisiblePost([List<ItemPosition>? initialItems]) {
     final posts = detail.postStream.posts;
     if (posts.isEmpty) return;
 
@@ -439,6 +468,16 @@ class _TopicPostListState extends State<TopicPostList> {
     // 服务端 lastRead。回界后滚动通知会再次触发本方法,无需补偿。
     if (!position.hasContentDimensions || position.outOfRange) return;
     final viewportHeight = position.viewportDimension;
+    final items = initialItems ?? widget.listController.itemPositions.value;
+    if (items.isEmpty) return;
+    // 列表已在布局后给出可见项相对于视口的位置。全局工具栏只需换算一次，
+    // 不再逐个向根节点查询挂载项的变换矩阵，也不计入预热或保活的离屏分段。
+    final viewport = context.findRenderObject();
+    if (viewport is! RenderBox || !viewport.attached || !viewport.hasSize) {
+      return;
+    }
+    final viewportTop = viewport.localToGlobal(Offset.zero).dy;
+    if (!viewportTop.isFinite) return;
 
     // 视口可见区域的上下边界（在回调中仅瞬时读取顶部安全区，避免给整棵列表 State
     // 注册全量 MediaQuery/padding 依赖导致软键盘动画每帧触发列表重建）
@@ -472,35 +511,16 @@ class _TopicPostListState extends State<TopicPostList> {
     final visiblePostNumbers = <int>{};
     double closestDistance = double.infinity;
 
-    for (final entry in scrollController.tagMap.entries) {
-      final postNumber = _scrollIndexToPostNumber[entry.key];
-      if (postNumber == null) continue;
+    for (final item in items) {
+      final index = item.index - topicPostListLeadingItemCount;
+      if (index < 0 || index >= _renderSegments.length) continue;
 
-      final ctx = entry.value.context;
-      if (!ctx.mounted) continue;
-
-      // ctx.mounted 仅意味着 element 不为 null,但 inactive 状态下
-      // (element 已从树中拆除,等待 unmount) findRenderObject 仍会抛
-      // "Cannot get renderObject of inactive element"。
-      // 唯一可靠的做法是 try-catch + 跳过,避免一条死 tag 中断整个循环
-      // 让进度卡在最后一次成功的 post。
-      final RenderBox? renderBox;
-      try {
-        renderBox = ctx.findRenderObject() as RenderBox?;
-      } catch (_) {
-        continue;
-      }
-      if (renderBox == null || !renderBox.hasSize || !renderBox.attached) {
-        continue;
-      }
-
-      final topY = renderBox.localToGlobal(Offset.zero).dy;
-      if (!topY.isFinite) continue; // 离屏保活的行组可能没有有效的视口坐标。
-      final bottomY = topY + renderBox.size.height;
+      final topY = viewportTop + item.itemLeadingEdge * viewportHeight;
+      final bottomY = viewportTop + item.itemTrailingEdge * viewportHeight;
 
       // 收集可见帖子（帖子与视口有交集）
       if (topY < viewportHeight && bottomY > topBoundary) {
-        visiblePostNumbers.add(postNumber);
+        visiblePostNumbers.add(_renderSegments[index].post.postNumber);
       }
 
       // 优先取包含视线的段，帖子间隙与底部留白取最近的一段。
@@ -510,8 +530,8 @@ class _TopicPostListState extends State<TopicPostList> {
       if (distance < closestDistance ||
           (topY <= eyeline && eyeline < bottomY)) {
         closestDistance = distance;
-        readingSegment = entry.key;
-        final height = renderBox.size.height;
+        readingSegment = index;
+        final height = bottomY - topY;
         withinSegment = height > 0
             ? ((eyeline - topY) / height).clamp(0.0, 1.0)
             : 0;
@@ -957,7 +977,6 @@ class _TopicPostListState extends State<TopicPostList> {
     _chunkWidgetCache.removeWhere((key, _) => !activePostIds.contains(key.$1));
     _renderSegments = segments;
     _postIndexToScrollIndex = postIndexToScrollIndex;
-    _scrollIndexToPostNumber = scrollIndexToPostNumber;
     _segmentRanges = postSegmentRanges;
     _postNumberToIndex = postNumberToIndex;
     _hasTableSlices = segments.any((s) => s.chunkData?.tableRows != null);
@@ -1127,79 +1146,91 @@ class _TopicPostListState extends State<TopicPostList> {
       child: QuoteImageScope(
         handler: widget.onQuoteImage,
         child: NotificationListener<ScrollNotification>(
-        onNotification: _handleScrollNotification,
-        child: Listener(
-          behavior: HitTestBehavior.translucent,
-          onPointerSignal: (event) {
-            if (event is PointerScrollEvent) {
-              widget.onPointerScroll?.call(event.scrollDelta.dy);
-            }
-          },
-          child: PositionedStreamList(
-            scrollController: scrollController,
-            listController: widget.listController,
-            positionKey: (
-              detail.id,
-              widget.positionRevision,
-              _renderSegments.isEmpty,
+          onNotification: _handleScrollNotification,
+          child: Listener(
+            behavior: HitTestBehavior.translucent,
+            onPointerSignal: (event) {
+              if (event is PointerScrollEvent) {
+                widget.onPointerScroll?.call(event.scrollDelta.dy);
+              }
+            },
+            child: ScrollReplayScope(
+              child: PositionedStreamList(
+                scrollController: scrollController,
+                listController: widget.listController,
+                positionKey: (
+                  detail.id,
+                  widget.positionRevision,
+                  _renderSegments.isEmpty,
+                ),
+                itemKeys: itemKeys,
+                firstAnchorIndex: hasMoreBefore
+                    ? topicPostListLeadingItemCount
+                    : 0,
+                fallbackAnchorKeys: {
+                  for (final segment in previousSegments)
+                    _segmentKey(segment): 'post-${segment.post.id}',
+                },
+                initialIndex: initialPostIndex == 0 && hasFirstPost
+                    ? 0
+                    : initialSegment + topicPostListLeadingItemCount,
+                cacheExtent: Responsive.isMobile(context) ? 300 : 500,
+                warmItem: _hasTableSlices ? _isTableSlice : null,
+                itemBuilder: (context, index) {
+                  if (index == 0) {
+                    return hasMoreBefore
+                        ? _buildLoadingRow(context, previous: true)
+                        : const SizedBox.shrink();
+                  }
+                  if (index == 1) {
+                    return hasFirstPost
+                        ? _wrapContent(
+                            context,
+                            TopicDetailHeader(
+                              detail: detail,
+                              onShowMembers: widget.onShowMembers,
+                              headerKey: headerKey,
+                              showTitle: !widget.hideHeaderTitle,
+                              onVoteChanged: onVoteChanged,
+                              onNotificationLevelChanged:
+                                  onNotificationLevelChanged,
+                              onJumpToPost: onJumpToPost,
+                            ),
+                          )
+                        : const SizedBox.shrink();
+                  }
+                  final segmentIndex = index - topicPostListLeadingItemCount;
+                  if (segmentIndex < _renderSegments.length) {
+                    return _buildSegmentItem(
+                      context,
+                      _renderSegments[segmentIndex],
+                    );
+                  }
+                  return _buildTrailingRow(
+                    context,
+                    segmentIndex - _renderSegments.length,
+                  );
+                },
+              ),
             ),
-            itemKeys: itemKeys,
-            firstAnchorIndex: hasMoreBefore ? topicPostListLeadingItemCount : 0,
-            fallbackAnchorKeys: {
-              for (final segment in previousSegments)
-                _segmentKey(segment): 'post-${segment.post.id}',
-            },
-            initialIndex: initialPostIndex == 0 && hasFirstPost
-                ? 0
-                : initialSegment + topicPostListLeadingItemCount,
-            cacheExtent: Responsive.isMobile(context) ? 300 : 500,
-            itemBuilder: (context, index) {
-              if (index == 0) {
-                return hasMoreBefore
-                    ? _buildLoadingRow(context, previous: true)
-                    : const SizedBox.shrink();
-              }
-              if (index == 1) {
-                return hasFirstPost
-                    ? _wrapContent(
-                        context,
-                        TopicDetailHeader(
-                          detail: detail,
-                          onShowMembers: widget.onShowMembers,
-                          headerKey: headerKey,
-                          showTitle: !widget.hideHeaderTitle,
-                          onVoteChanged: onVoteChanged,
-                          onNotificationLevelChanged:
-                              onNotificationLevelChanged,
-                          onJumpToPost: onJumpToPost,
-                        ),
-                      )
-                    : const SizedBox.shrink();
-              }
-              final segmentIndex = index - topicPostListLeadingItemCount;
-              if (segmentIndex < _renderSegments.length) {
-                return _buildSegmentItem(
-                  context,
-                  _renderSegments[segmentIndex],
-                );
-              }
-              return _buildTrailingRow(
-                context,
-                segmentIndex - _renderSegments.length,
-              );
-            },
           ),
         ),
       ),
-    ),
     );
     return PostTypographyScope(
       maxWidth: Responsive.isMobile(context)
           ? double.infinity
           : Breakpoints.maxContentWidth,
       horizontalInsets: PostTypography.horizontalPadding * 2,
-      child: list,
+      child: scopeScrollSemantics(list),
     );
+  }
+
+  bool _isTableSlice(int index) {
+    final i = index - topicPostListLeadingItemCount;
+    return i >= 0 &&
+        i < _renderSegments.length &&
+        _renderSegments[i].chunkData?.tableRows != null;
   }
 
   Widget _buildLoadingRow(BuildContext context, {required bool previous}) {
@@ -1608,7 +1639,7 @@ class _TopicPostListState extends State<TopicPostList> {
 
     if (segment.chunkData?.tableRows != null) {
       return TableSliceKeepAlive(
-        positions: widget.listController.itemPositions,
+        window: _tableWindow,
         index: segment.scrollIndex + topicPostListLeadingItemCount,
         child: wrapped,
       );

@@ -81,6 +81,53 @@ void main() {
     return color;
   }
 
+  testWidgets('普通列表滚动不扫描玻璃，嵌套宿主的玻璃移出再返回仍能截取', (tester) async {
+    final scroll = ScrollController();
+    addTearDown(scroll.dispose);
+    await tester.pumpWidget(
+      MaterialApp(
+        home: GlassCaptureHost(
+          enabled: true,
+          child: ListView.builder(
+            controller: scroll,
+            itemExtent: 100,
+            itemCount: 100,
+            itemBuilder: (_, i) => i == 30
+                ? const GlassCaptureHost(
+                    enabled: true,
+                    child: GlassBackdrop(blurSigma: 6),
+                  )
+                : const SizedBox.expand(),
+          ),
+        ),
+      ),
+    );
+
+    Future<void> moveTo(double offset) async {
+      scroll.jumpTo(offset);
+      await tester.pump();
+      expect(scroll.offset, offset);
+    }
+
+    final before = GlassCaptureHost.debugCaptures;
+    for (var i = 1; i <= 20; i++) {
+      await moveTo(i * 60.0);
+    }
+    expect(GlassCaptureHost.debugCaptures, before);
+    await moveTo(2800);
+    expect(GlassCaptureHost.debugCaptures, before + 1);
+    expect(GlassCaptureHost.debugLastCapture, (snapshots: 1, panes: 1));
+
+    await moveTo(4200);
+    expect(GlassCaptureHost.debugLastCapture, (snapshots: 0, panes: 0));
+    final after = GlassCaptureHost.debugCaptures;
+    await moveTo(4300);
+    expect(GlassCaptureHost.debugCaptures, after);
+    await moveTo(2800);
+    expect(GlassCaptureHost.debugCaptures, after + 1);
+    expect(GlassCaptureHost.debugLastCapture, (snapshots: 1, panes: 1));
+  });
+
   for (final level in [GlassEffectLevel.basic, GlassEffectLevel.full]) {
     testWidgets('${level.name} 档：玻璃从宿主的截取里取到背后的内容', (tester) async {
       await pumpScene(tester, level: level);

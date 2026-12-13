@@ -206,12 +206,21 @@ class _GlassHostLayer extends ContainerLayer {
 
   final _atlases = <({ui.Image image, List<_Band> bands})>[];
 
+  // 宿主包住整个应用。滚动时即使没有玻璃也会合成场景，不能每帧
+  // 为了找玻璃而遍历列表的所有图层、计算它们的变换矩阵。
+  int _attachedPanes = 0;
+
   // 离开图层树但还活着的玻璃面（如被新路由盖住）会一直握着上次取样的图
   var _panes = <_GlassPaneLayer>{};
 
   @override
   void addToScene(ui.SceneBuilder builder) {
-    if (!_hasHostAbove) _capture();
+    // 最后一块玻璃移出时仍结算一次，释放旧图。离屏构建的未挂载
+    // 图层树没有 attach 通知，保留原来的收集路径。
+    if ((_attachedPanes > 0 || _panes.isNotEmpty || !attached) &&
+        !_hasHostAbove) {
+      _capture();
+    }
     super.addToScene(builder);
   }
 
@@ -1061,6 +1070,26 @@ class RenderGlassBackdrop extends RenderBox {
 }
 
 class _GlassPaneLayer extends Layer {
+  _GlassHostLayer? _host;
+
+  // 以实际参与合成的图层为准。列表缓存、路由遮挡时组件可能依旧
+  // mounted，但对应图层已经移出场景。嵌套宿主只由最外层统一截取。
+  @override
+  void attach(Object owner) {
+    super.attach(owner);
+    for (var layer = parent; layer != null; layer = layer.parent) {
+      if (layer is _GlassHostLayer) _host = layer;
+    }
+    _host?._attachedPanes++;
+  }
+
+  @override
+  void detach() {
+    _host?._attachedPanes--;
+    _host = null;
+    super.detach();
+  }
+
   ui.FragmentProgram? program;
   Rect rect = Rect.zero;
   double blur = 0;

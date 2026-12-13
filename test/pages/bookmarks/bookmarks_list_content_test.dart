@@ -7,8 +7,10 @@ import 'package:fluxdo/models/topic.dart';
 import 'package:fluxdo/pages/bookmarks/bookmarks_models.dart';
 import 'package:fluxdo/providers/category_provider.dart';
 import 'package:fluxdo/providers/theme_provider.dart';
+import 'package:fluxdo/utils/app_scroll_behavior.dart';
 import 'package:fluxdo/utils/platform_utils.dart';
 import 'package:fluxdo/widgets/bookmark/bookmarks_list_content.dart';
+import 'package:fluxdo/widgets/common/recent_items_list_view.dart';
 import 'package:fluxdo/widgets/topic/painted_topic_card.dart';
 import 'package:fluxdo/widgets/topic/topic_card.dart';
 import 'package:shared_preferences/shared_preferences.dart';
@@ -17,6 +19,8 @@ Topic _topic({
   required int id,
   required String title,
   String? bookmarkName,
+  DateTime? reminderAt,
+  List<TopicPoster> posters = const [],
   bool pinned = false,
 }) {
   return Topic(
@@ -29,6 +33,8 @@ Topic _topic({
     likeCount: 0,
     categoryId: '1',
     bookmarkName: bookmarkName,
+    bookmarkReminderAt: reminderAt,
+    posters: posters,
     pinned: pinned,
   );
 }
@@ -59,6 +65,89 @@ void main() {
   setUpAll(() async {
     SharedPreferences.setMockInitialValues({});
     prefs = await SharedPreferences.getInstance();
+  });
+
+  testWidgets('反向快滑复用书签，离屏缓存有上限，内存紧张时释放', (tester) async {
+    final key = GlobalKey<_BookmarksListTestHostState>();
+    await _pumpList(
+      tester,
+      ProviderScope(
+        overrides: [
+          sharedPreferencesProvider.overrideWithValue(prefs),
+          categoryMapProvider.overrideWith(
+            (ref) => const AsyncValue.data(<int, Category>{}),
+          ),
+        ],
+        child: _BookmarksListTestHost(
+          key: key,
+          topics: [
+            for (var i = 1; i < 200; i++)
+              _BookmarkSeed(
+                id: i,
+                title: 'Bookmark $i',
+                reminderAt: i == 2 ? DateTime.utc(2030) : null,
+              ),
+            _BookmarkSeed(
+              id: 200,
+              title: '动图头像',
+              posters: [
+                TopicPoster(
+                  userId: 1,
+                  description: '',
+                  extras: '',
+                  user: TopicUser(
+                    id: 1,
+                    username: 'tester',
+                    avatarTemplate: '',
+                    animatedAvatar: '/avatar.gif',
+                  ),
+                ),
+              ],
+            ),
+          ],
+        ),
+      ),
+    );
+    final scroll = key.currentState!._scrollController;
+    final list = tester.widget<RecentItemsListView>(
+      find.byType(RecentItemsListView),
+    );
+    expect(list.canRetain(199), isFalse, reason: '离屏动图需及时回收');
+    expect(list.canRetain(200), isFalse, reason: '页尾不进缓存');
+    final first = tester.state(_findBookmarkInList(1));
+    final reminder = tester.state(_findBookmarkInList(2));
+    final initialCount = find
+        .byType(PaintedTopicCard, skipOffstage: false)
+        .evaluate()
+        .length;
+    expect(initialCount, lessThan(25), reason: '冷启动不扩大列表预加载范围');
+    Future<void> moveTo(double target) async {
+      scroll.jumpTo(target);
+      await tester.pump();
+    }
+
+    await moveTo(1800);
+    expect(_findBookmarkInList(1), findsNothing);
+    expect(first.mounted, isTrue);
+    expect(reminder.mounted, isFalse, reason: '提醒状态依赖当前时间');
+    await moveTo(0);
+    expect(tester.state(_findBookmarkInList(1)), same(first));
+    await moveTo(1800);
+    tester.binding.handleMemoryPressure();
+    await tester.pump();
+    expect(first.mounted, isFalse);
+    await moveTo(0);
+    final again = tester.state(_findBookmarkInList(1));
+    for (var i = 1; i <= 10; i++) {
+      await moveTo(i * 1000.0);
+    }
+    expect(again.mounted, isFalse);
+    final alive = find
+        .byType(PaintedTopicCard, skipOffstage: false)
+        .evaluate()
+        .length;
+    expect(alive, lessThanOrEqualTo(initialCount + 48 + 5));
+    await tester.pump(const Duration(milliseconds: 200));
   });
 
   testWidgets('置顶话题的书签使用普通卡片，并保留书签元信息', (tester) async {
@@ -280,17 +369,21 @@ class _BookmarkSeed {
     required this.id,
     required this.title,
     this.bookmarkName,
+    this.reminderAt,
+    this.posters = const [],
     this.pinned = false,
   });
 
   final int id;
   final String title;
   final String? bookmarkName;
+  final DateTime? reminderAt;
+  final List<TopicPoster> posters;
   final bool pinned;
 }
 
 class _BookmarksListTestHost extends StatefulWidget {
-  const _BookmarksListTestHost({required this.topics});
+  const _BookmarksListTestHost({super.key, required this.topics});
 
   final List<_BookmarkSeed> topics;
 
@@ -325,6 +418,8 @@ class _BookmarksListTestHostState extends State<_BookmarksListTestHost> {
             id: item.id,
             title: item.title,
             bookmarkName: item.bookmarkName,
+            reminderAt: item.reminderAt,
+            posters: item.posters,
             pinned: item.pinned,
           ),
         )
@@ -332,6 +427,7 @@ class _BookmarksListTestHostState extends State<_BookmarksListTestHost> {
 
     return TranslationProvider(
       child: MaterialApp(
+        scrollBehavior: appScrollBehavior,
         locale: const Locale('zh'),
         localizationsDelegates: GlobalMaterialLocalizations.delegates,
         supportedLocales: AppLocaleUtils.supportedLocales,

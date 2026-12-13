@@ -6,6 +6,7 @@ import 'modules/mini_apps/mini_app_window_app.dart';
 import 'package:catcher_2/catcher_2.dart';
 import 'package:chinese_font_library/chinese_font_library.dart';
 import 'package:flutter/foundation.dart';
+import 'package:flutter/semantics.dart' show SemanticsNode, SemanticsTag;
 import 'package:material_ui/material_ui.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
@@ -97,6 +98,7 @@ import 'services/user_presence_service.dart';
 import 'models/user.dart';
 import 'constants.dart';
 import 'providers/connectivity_provider.dart';
+import 'utils/app_scroll_behavior.dart';
 import 'utils/dialog_utils.dart';
 import 'utils/frame_jank_monitor.dart';
 import 'utils/hashtag_handlers.dart';
@@ -401,6 +403,10 @@ Future<void> main(List<String> arguments) async {
   // Impeller 纹理上传并发,图密话题快滚 raster 尖峰的对症闸门,
   // 见 image_decode_gate.dart)。
   FluxdoWidgetsBinding.ensureInitialized();
+  // 仅对显式标记的滚动区域去除切换 IgnorePointer 时的重复语义更新。
+  if (Platform.isAndroid) {
+    SemanticsNode.actionBlockingUpdateScope = const SemanticsTag('FluxDO.scroll');
+  }
   // 子引擎只启动完整的微应用运行页，不重复启动消息总线、通知和网络核心。
   if (await startMiniAppWindow()) return;
   MetaversePluginFileService.instance.initialize(arguments);
@@ -1055,7 +1061,7 @@ class _MainAppState extends ConsumerState<MainApp> {
         return TranslationProvider(
           child: Builder(
             builder: (context) => MaterialApp(
-              scrollBehavior: const DesktopScrollInteractionBehavior(),
+              scrollBehavior: appScrollBehavior,
               navigatorKey: navigatorKey,
               navigatorObservers: _navigatorObservers,
               title: widget.windowTitle,
@@ -1245,6 +1251,7 @@ class _MainAppState extends ConsumerState<MainApp> {
                 result = NotificationListener<ScrollNotification>(
                   onNotification: (notification) {
                     ScrollBusySignal.onScrollNotification(notification);
+                    FrameJankMonitor.noteScroll(notification);
                     return false;
                   },
                   child: result,

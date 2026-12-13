@@ -9,6 +9,7 @@ import 'package:fluxdo/pages/topic_detail_page/widgets/ai_chat_page.dart';
 import 'package:fluxdo/providers/theme_provider.dart';
 import 'package:fluxdo/services/discourse_cook_service.dart';
 import 'package:fluxdo/services/preloaded_data_service.dart';
+import 'package:fluxdo/utils/app_scroll_behavior.dart';
 import 'package:fluxdo/services/local_notification_service.dart';
 import 'package:fluxdo/widgets/common/positioned_stream_list.dart';
 import 'package:shared_preferences/shared_preferences.dart';
@@ -62,6 +63,11 @@ Future<_Chat> _pump(WidgetTester tester, List<AiChatMessage> messages) async {
   final chat = _Chat(prefs, messages);
   await tester.binding.setSurfaceSize(const Size(390, 844));
   addTearDown(() => tester.binding.setSurfaceSize(null));
+  addTearDown(() async {
+    await tester.pumpWidget(const SizedBox.shrink());
+    // 真实的 JS 工作线程串行解析消息。等队尾完成，避免遗留解析超时计时器。
+    await tester.runAsync(() => DiscourseCookService().cook('结束会话'));
+  });
   await tester.pumpWidget(
     ProviderScope(
       overrides: [
@@ -71,6 +77,7 @@ Future<_Chat> _pump(WidgetTester tester, List<AiChatMessage> messages) async {
       ],
       child: TranslationProvider(
         child: MaterialApp(
+          scrollBehavior: appScrollBehavior,
           navigatorKey: navigatorKey,
           localizationsDelegates: GlobalMaterialLocalizations.delegates,
           supportedLocales: AppLocaleUtils.supportedLocales,

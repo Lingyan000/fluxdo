@@ -568,6 +568,7 @@ FluxdoRenderStyle _renderStyle(
     quoteBarWidth: bar ? 2 : 3,
     tableStyle: contentDisplayStyle.tableStyle,
     tableWidthMode: contentDisplayStyle.tableWidthMode,
+    tableScrollPhysics: directionalHorizontalScrollPhysics,
   );
 }
 
