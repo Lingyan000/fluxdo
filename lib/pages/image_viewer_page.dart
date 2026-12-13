@@ -3287,21 +3287,24 @@ class _ImageViewerPageState extends ConsumerState<ImageViewerPage>
       );
 
   Widget _buildHeroControls(bool inFlight) {
-    // 页面内的 Overlay 已经随路由淡入淡出。飞行时前景挂到 Navigator 的
-    // Overlay，使用跨帧持有的独立工具栏曲线：打开后半程淡入、关闭前期先退场，
-    // 既避免与底页顶/底栏叠影，又保持首帧渐变连续与中途换向无跳变。
+    // 页面内的工具栏随路由淡入淡出。飞行时前景挂到 Navigator 的 Overlay，
+    // 继续用路由持有的工具栏曲线，保证中途换向时透明度连续。
     final controls = Material(
       type: MaterialType.transparency,
       child: _buildControls(),
     );
     final route = _route;
     if (!inFlight || route == null) return controls;
-    final fade = context.findAncestorStateOfType<_RouteFadeState>();
+    final opacity =
+        context.findAncestorStateOfType<_RouteFadeState>()?._chromeOpacity ??
+        kAlwaysCompleteAnimation;
     return RouteInputGate(
       route: route,
       child: FadeTransition(
-        opacity: fade?._chromeOpacity ?? kAlwaysCompleteAnimation,
-        child: controls,
+        opacity: opacity,
+        child: isBlurTransitionEnabled(context)
+            ? _ViewerGlassScope.duringFade(opacity, controls)
+            : controls,
       ),
     );
   }
@@ -3946,6 +3949,32 @@ class _BytesMenuRow extends StatelessWidget {
   }
 }
 
+class _ViewerGlassScope extends InheritedWidget {
+  _ViewerGlassScope({required this.isolated, required Widget child})
+    : super(
+        child: GlassCaptureHost(enabled: isolated, isolated: true, child: child),
+      );
+
+  final bool isolated;
+
+  // 整组淡入时，背景滤镜只能读到组内的阴影和渐变。复用这块采样，
+  // 不追随正在缩放的图片重放底页。与 FadeTransition 按相同方式取整，
+  // 在组恢复不透明的同一帧切回照片上的实时背景滤镜。
+  static Widget duringFade(Animation<double> opacity, Widget controls) {
+    final local = _ViewerGlassScope(isolated: true, child: controls);
+    final live = _ViewerGlassScope(isolated: false, child: controls);
+    return AnimatedBuilder(
+      animation: opacity,
+      builder: (_, _) =>
+          Color.getAlphaFromOpacity(opacity.value) < 255 ? local : live,
+    );
+  }
+
+  @override
+  bool updateShouldNotify(_ViewerGlassScope oldWidget) =>
+      isolated != oldWidget.isolated;
+}
+
 /// 查看器专用的深色通透毛玻璃胶囊：在纯白底和纯黑边上都具备柔和边缘光与层次感。
 class _ViewerGlassPill extends StatelessWidget {
   const _ViewerGlassPill({required this.child, this.radius = 24});
@@ -3953,9 +3982,14 @@ class _ViewerGlassPill extends StatelessWidget {
   final Widget child;
   final double radius;
 
+  static const _sigma = 18.0;
+  static final _blur = ui.ImageFilter.blur(sigmaX: _sigma, sigmaY: _sigma);
+
   @override
   Widget build(BuildContext context) {
     final borderRadius = context.shapes.borderRadius(radius);
+    final scope = context.dependOnInheritedWidgetOfExactType<_ViewerGlassScope>();
+    final isolated = scope?.isolated ?? false;
     return DecoratedBox(
       decoration: ShapeDecoration(
         shape: RoundedSuperellipseBorder(borderRadius: borderRadius),
@@ -3970,16 +4004,26 @@ class _ViewerGlassPill extends StatelessWidget {
       child: ClipRSuperellipse(
         borderRadius: borderRadius,
         child: BackdropFilter(
-          filter: ui.ImageFilter.blur(sigmaX: 18, sigmaY: 18),
-          child: DecoratedBox(
-            decoration: ShapeDecoration(
-              color: const Color(0xFF26282E).withValues(alpha: 0.72),
-              shape: RoundedSuperellipseBorder(
-                borderRadius: borderRadius,
-                side: BorderSide(color: Colors.white.withValues(alpha: 0.16)),
+          enabled: !isolated,
+          filter: _blur,
+          child: Stack(
+            fit: StackFit.passthrough,
+            children: [
+              if (isolated)
+                const Positioned.fill(child: GlassBackdrop(blurSigma: _sigma)),
+              DecoratedBox(
+                decoration: ShapeDecoration(
+                  color: const Color(0xFF26282E).withValues(alpha: 0.72),
+                  shape: RoundedSuperellipseBorder(
+                    borderRadius: borderRadius,
+                    side: BorderSide(
+                      color: Colors.white.withValues(alpha: 0.16),
+                    ),
+                  ),
+                ),
+                child: Material(type: MaterialType.transparency, child: child),
               ),
-            ),
-            child: Material(type: MaterialType.transparency, child: child),
+            ],
           ),
         ),
       ),

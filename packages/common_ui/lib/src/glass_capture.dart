@@ -48,10 +48,15 @@ class GlassCaptureHost extends StatelessWidget {
   const GlassCaptureHost({
     super.key,
     required this.enabled,
+    this.isolated = false,
     required this.child,
   });
 
   final bool enabled;
+
+  /// 已经独立合成的子树（例如整组淡入的工具栏）只取本层内的背景。
+  /// 仍由最外层宿主统一安排截取，不重放本层之外的页面。
+  final bool isolated;
   final Widget child;
 
   /// 测试用：累计截取次数与最近一次的统计
@@ -87,6 +92,7 @@ class GlassCaptureHost extends StatelessWidget {
   Widget build(BuildContext context) {
     return _GlassCaptureHostBox(
       enabled: enabled,
+      isolated: isolated,
       devicePixelRatio: MediaQuery.devicePixelRatioOf(context),
       child: child,
     );
@@ -96,17 +102,20 @@ class GlassCaptureHost extends StatelessWidget {
 class _GlassCaptureHostBox extends SingleChildRenderObjectWidget {
   const _GlassCaptureHostBox({
     required this.enabled,
+    required this.isolated,
     required this.devicePixelRatio,
     super.child,
   });
 
   final bool enabled;
+  final bool isolated;
   final double devicePixelRatio;
 
   @override
   _RenderGlassCaptureHost createRenderObject(BuildContext context) =>
       _RenderGlassCaptureHost(
         enabled: enabled,
+        isolated: isolated,
         devicePixelRatio: devicePixelRatio,
       );
 
@@ -117,6 +126,7 @@ class _GlassCaptureHostBox extends SingleChildRenderObjectWidget {
   ) {
     renderObject
       ..enabled = enabled
+      ..isolated = isolated
       ..devicePixelRatio = devicePixelRatio;
   }
 }
@@ -124,11 +134,20 @@ class _GlassCaptureHostBox extends SingleChildRenderObjectWidget {
 class _RenderGlassCaptureHost extends RenderProxyBox {
   _RenderGlassCaptureHost({
     required bool enabled,
+    required bool isolated,
     required double devicePixelRatio,
   }) : _enabled = enabled,
+       _isolated = isolated,
        _devicePixelRatio = devicePixelRatio;
 
   final _layer = LayerHandle<_GlassHostLayer>();
+
+  bool _isolated;
+  set isolated(bool value) {
+    if (_isolated == value) return;
+    _isolated = value;
+    markNeedsPaint();
+  }
 
   bool _enabled;
   set enabled(bool value) {
@@ -157,6 +176,7 @@ class _RenderGlassCaptureHost extends RenderProxyBox {
     }
     final layer = _layer.layer ??= _GlassHostLayer();
     layer
+      ..isolated = _isolated
       ..devicePixelRatio = _devicePixelRatio
       ..bounds = offset & size;
     context.pushLayer(layer, super.paint, offset);
@@ -180,6 +200,7 @@ class _RenderGlassCaptureHost extends RenderProxyBox {
 class _GlassHostLayer extends ContainerLayer {
   static int _pass = 0;
 
+  bool isolated = false;
   double devicePixelRatio = 1;
   Rect bounds = Rect.zero;
 
@@ -502,7 +523,7 @@ class _GlassHostLayer extends ContainerLayer {
       _pass,
       atlas,
       _sampling(entry),
-      identical(entry.root, this) ? BlendMode.srcOver : BlendMode.src,
+      entry.root is _GlassHostLayer ? BlendMode.srcOver : BlendMode.src,
     );
   }
 
@@ -586,10 +607,11 @@ Matrix4 _within(ContainerLayer layer, Matrix4 toHost) {
   return geometry == null ? toHost : (toHost.clone()..multiply(geometry));
 }
 
-/// 会离屏绘制、让其中的背景滤镜只读到本层内容的图层。半透明图层不算：
-/// 淡入淡出中的玻璃仍读页面，并随图层一起淡化
+/// 背景滤镜只读本层内容的边界。普通淡入淡出仍然采样底页，
+/// 已独立合成的区域可用 [GlassCaptureHost.isolated] 显式限定采样范围。
 bool _drawsOffscreen(Layer layer) {
   return switch (layer) {
+    _GlassHostLayer(:final isolated) => isolated,
     ClipRectLayer(:final clipBehavior) ||
     ClipRRectLayer(:final clipBehavior) ||
     ClipRSuperellipseLayer(:final clipBehavior) ||

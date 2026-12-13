@@ -1,6 +1,7 @@
 import 'dart:ui' as ui;
 
 import 'package:app_icons/app_icons.dart';
+import 'package:common_ui/common_ui.dart' show GlassBackdrop, GlassCaptureHost;
 import 'package:flutter/foundation.dart';
 import 'package:flutter/rendering.dart';
 import 'package:flutter/services.dart';
@@ -11,7 +12,8 @@ import 'package:fluxdo/l10n/s.dart';
 import 'package:fluxdo/pages/image_viewer_page.dart';
 import 'package:fluxdo/providers/theme_provider.dart';
 import 'package:fluxdo/services/discourse_cache_manager.dart';
-import 'package:fluxdo/services/local_notification_service.dart' show navigatorKey;
+import 'package:fluxdo/services/local_notification_service.dart'
+    show navigatorKey;
 import 'package:fluxdo/utils/platform_utils.dart';
 import 'package:fluxdo/widgets/common/hero_image.dart';
 import 'package:fluxdo/widgets/layout/immersive_insets_hold.dart';
@@ -27,19 +29,23 @@ void main() {
     WidgetTester tester, {
     bool cover = false,
     bool filename = true,
+    bool gallery = false,
   }) async {
     tester.view.devicePixelRatio = 1;
-    tester.view.physicalSize = size;
+    tester.view.physicalSize = gallery ? const Size(390, 844) : size;
     addTearDown(tester.view.reset);
     PlatformUtils.debugDesktopOverride = false;
     addTearDown(() => PlatformUtils.debugDesktopOverride = null);
 
     // 同一张纯白竖图同时填入缩略图与原图缓存，排除解码时序和图片内容的影响。
     final thumb = discourseImageProvider(url);
+    final side = (tester.view.physicalSize.longestSide * 3)
+        .clamp(2048, 8192)
+        .round();
     final original = ResizeImage(
       discourseImageProvider(url, bucket: BlobImageCache.originalBucket),
-      width: 2048,
-      height: 2048,
+      width: side,
+      height: side,
       policy: ResizeImagePolicy.fit,
     );
     final recorder = ui.PictureRecorder();
@@ -69,7 +75,10 @@ void main() {
             key: boundary,
             child: MaterialApp(
               navigatorKey: navigatorKey,
-              builder: (_, child) => ImmersiveInsetsHoldScope(child: child!),
+              builder: (_, child) => GlassCaptureHost(
+                enabled: true,
+                child: ImmersiveInsetsHoldScope(child: child!),
+              ),
               home: Builder(
                 builder: (context) => Scaffold(
                   body: Center(
@@ -82,6 +91,9 @@ void main() {
                         url,
                         heroTag: tag,
                         thumbnailUrl: url,
+                        galleryImages: gallery ? const [url, url] : null,
+                        heroTags: gallery ? const [tag, 'other'] : null,
+                        thumbnailUrls: gallery ? const [url, url] : null,
                         filenames: filename ? const ['portrait.png'] : null,
                         heroSourceFit: cover ? BoxFit.cover : null,
                       ),
@@ -130,11 +142,71 @@ void main() {
     }
   }
 
+  testWidgets('工具栏淡入时三块玻璃共用一次采样，完全显示后立即恢复实时背景', (tester) async {
+    await open(tester, gallery: true);
+    await tester.pump();
+    final before = GlassCaptureHost.debugPictureRecordings;
+    await tester.pump(const Duration(milliseconds: 16));
+    final flight = find.byType(CoverContainFlightImage);
+    final start = tester.getRect(flight);
+    expect(GlassCaptureHost.debugLastCapture, (snapshots: 1, panes: 3));
+    expect(find.byType(GlassBackdrop), findsNWidgets(3));
+    expect(tester.layers.whereType<BackdropFilterLayer>(), isEmpty);
+    final close = tester.element(find.byIcon(Symbols.close_rounded));
+    for (var i = 0; i < 8; i++) {
+      await tester.pump(const Duration(milliseconds: 16));
+    }
+    expect(tester.getRect(flight), isNot(start));
+    expect(GlassCaptureHost.debugPictureRecordings, before + 1);
+    expect(GlassCaptureHost.debugLastCapture, (snapshots: 0, panes: 3));
+
+    // 按住关闭按钮跨过采样切换点，切换时不能丢失当前手势。
+    final press = await tester.startGesture(
+      tester.getCenter(find.byIcon(Symbols.close_rounded)),
+    );
+    // 工具栏比图片先落位。不能等 Hero 结束才让玻璃读到下面的图片。
+    await tester.pump(const Duration(milliseconds: 40));
+    expect(flight, findsOneWidget);
+    expect(find.byType(GlassBackdrop), findsNothing);
+    expect(tester.layers.whereType<BackdropFilterLayer>(), hasLength(3));
+    expect(tester.element(find.byIcon(Symbols.close_rounded)), same(close));
+    await press.up();
+    await tester.pumpAndSettle();
+    expect(find.byType(ImageViewerPage), findsNothing);
+  });
+
+  testWidgets('工具栏还在淡入时就能点关闭，返回后释放采样', (tester) async {
+    await open(tester);
+    await tester.pump();
+    await tester.pump(const Duration(milliseconds: 64));
+    expect(find.byType(GlassBackdrop), findsNWidgets(2));
+    await tester.tap(find.byIcon(Symbols.close_rounded));
+    await tester.pumpAndSettle();
+    expect(find.byType(ImageViewerPage), findsNothing);
+    expect(find.byType(GlassBackdrop), findsNothing);
+    expect(GlassCaptureHost.debugLastCapture?.panes, 0);
+  });
+
+  testWidgets('高对比度下保持原有绘制路径，不启动局部玻璃采样', (tester) async {
+    tester.platformDispatcher.accessibilityFeaturesTestValue =
+        const FakeAccessibilityFeatures(highContrast: true);
+    addTearDown(tester.platformDispatcher.clearAccessibilityFeaturesTestValue);
+    await open(tester);
+    await tester.pump();
+    await tester.pump(const Duration(milliseconds: 64));
+    expect(find.byType(CoverContainFlightImage), findsOneWidget);
+    expect(find.byType(GlassBackdrop), findsNothing);
+    expect(tester.layers.whereType<BackdropFilterLayer>(), hasLength(2));
+    await tester.pumpAndSettle();
+  });
+
   testWidgets('点开时，飞行末帧和落位后的画面边缘亮度连续', (tester) async {
     await open(tester);
     await tester.pump();
     final route = ModalRoute.of(tester.element(find.byType(ImageViewerPage)))!;
-    await tester.pump(route.transitionDuration - const Duration(milliseconds: 16));
+    await tester.pump(
+      route.transitionDuration - const Duration(milliseconds: 16),
+    );
     expect(find.byType(CoverContainFlightImage), findsOneWidget);
     final before = await edgeBrightness(tester);
     await tester.pumpAndSettle();
@@ -160,7 +232,9 @@ void main() {
     await open(tester);
     await tester.pump();
     final route = ModalRoute.of(tester.element(find.byType(ImageViewerPage)))!;
-    await tester.pump(route.transitionDuration - const Duration(milliseconds: 46));
+    await tester.pump(
+      route.transitionDuration - const Duration(milliseconds: 46),
+    );
     expect(find.byType(CoverContainFlightImage), findsOneWidget);
     final before = await edgeBrightness(tester);
     await tester.tap(find.byIcon(Symbols.close_rounded));
