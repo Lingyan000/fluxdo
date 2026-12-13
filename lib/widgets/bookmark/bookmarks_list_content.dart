@@ -22,6 +22,7 @@ import '../common/error_view.dart';
 import '../common/morphing_dialog_anchor.dart';
 import '../common/icon_glyph_span.dart';
 import '../common/paged_list_footer.dart';
+import '../common/recent_items_list_view.dart';
 import '../desktop_refresh_indicator.dart';
 import '../../utils/responsive.dart';
 import '../topic/topic_list_skeleton.dart';
@@ -268,11 +269,19 @@ class BookmarksListContent extends ConsumerWidget {
     final double? statsAvailableWidth = Responsive.isMobile(context)
         ? MediaQuery.sizeOf(context).width - 88
         : null;
-    final listView = ListView.builder(
+    final listView = RecentItemsListView(
       controller: scrollController,
-      // 书签卡无 keepalive 使用者,默认的 AutomaticKeepAlive 两层 State
-      // 对滚动单卡首建是纯税(与首页话题列表同款处理)
-      addAutomaticKeepAlives: false,
+      // 仅复用轻量自绘卡。排除页尾、动图及依赖当前时间的提醒色带。
+      capacity: 48,
+      canRetain: (index) {
+        if (!kUsePaintedTopicCard || index >= filteredTopics.length) {
+          return false;
+        }
+        final topic = filteredTopics[index];
+        final avatar = topic.posters.firstOrNull?.user?.animatedAvatar;
+        return topic.bookmarkReminderAt == null &&
+            (avatar == null || avatar.isEmpty);
+      },
       // 顶部间距随筛选栏调整，底部让出 extendBody 注入的底栏高度。
       padding: EdgeInsets.fromLTRB(
         12,
