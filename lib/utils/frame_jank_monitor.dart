@@ -14,6 +14,7 @@ import '../widgets/common/perf_overlay.dart';
 import 'frame_scheduler_probe.dart';
 import 'jank_profiler.dart';
 import 'perf_layer_inventory.dart';
+import 'scroll_frame_probe.dart';
 
 /// 一条掉帧记录(供诊断页展示与导出)
 class JankRecord {
@@ -63,6 +64,8 @@ class DiagEvent {
 /// build/layout/paint 全混在里面(semantics 还在其外);这里把相位拆开,
 /// "build 大帧"才能区分是 widget 构建贵还是排版贵——两者修法完全不同。
 class PhaseSample {
+  ScrollMotion? scroll;
+  String? chunkType;
   int animateUs = 0; // handleBeginFrame:ticker/动画回调
   int drawFrameUs = 0; // WidgetsBinding.drawFrame 整体(build+相位+finalize)
   int layoutUs = 0;
@@ -141,6 +144,22 @@ class FrameJankMonitor {
 
   static bool _started = false;
   static bool get isRunning => _started;
+
+  static ScrollFrameProbe _scrollProbe = ScrollFrameProbe(onSummary: _logScroll);
+
+  static void _logScroll(String message, int frame, {String tag = 'SCROLL'}) {
+    final phase = _phases[frame];
+    logEvent(tag, [
+      message,
+      if (phase != null && phase.hasData) phase.summaryLine(),
+      ?_buildNotesFor(frame),
+      ?_spanLineFor(frame, phase),
+    ].join('\n'));
+  }
+
+  static void noteScroll(ScrollNotification event) {
+    if (_started) _scrollProbe.observe(event);
+  }
 
   /// 掉帧记录(环形,最新在末尾)
   static final List<JankRecord> jankRecords = [];
@@ -261,6 +280,7 @@ class FrameJankMonitor {
   static void stop() {
     if (!_started) return;
     _started = false;
+    _scrollProbe = ScrollFrameProbe(onSummary: _logScroll);
     SchedulerBinding.instance.removeTimingsCallback(_onTimings);
     _stopStallProbes();
     debugPrint('[JANK] monitor stopped');
@@ -452,7 +472,8 @@ class FrameJankMonitor {
   /// 监控关闭时返回 null(调用方直通,不计时)。
   static PhaseSample? phaseSlot(int frameNumber) {
     if (!_started) return null;
-    final slot = _phases[frameNumber] ??= PhaseSample();
+    final slot = _phases[frameNumber] ??= (PhaseSample()
+      ..scroll = _scrollProbe.takeMotion(frameNumber));
     if (_phases.length > _maxFrameSamples) {
       int? oldest;
       for (final k in _phases.keys) {
@@ -464,10 +485,18 @@ class FrameJankMonitor {
   }
 
   /// 重组件 build 时上报(监控关闭时零开销)
-  static void noteBuild(String key) {
+  static void noteBuild(String key, {String? chunkType}) {
     if (!_started) return;
     final frame =
         WidgetsBinding.instance.platformDispatcher.frameData.frameNumber;
+    final phase = _phases[frame];
+    if (chunkType != null && phase != null && phase.scroll != null) {
+      // 同帧可能构建多个分段。整帧耗时只统计一次，不重复算给各个类型。
+      final previous = phase.chunkType;
+      phase.chunkType = previous == null || previous == chunkType
+          ? chunkType
+          : '混合';
+    }
     (_buildNotes[frame] ??= []).add(key);
     if (_buildNotes.length > _maxFrameSamples) {
       int? oldest;
@@ -504,6 +533,7 @@ class FrameJankMonitor {
   }
 
   static void clear() {
+    _scrollProbe = ScrollFrameProbe(onSummary: _logScroll);
     jankRecords.clear();
     events.clear();
     _spans.clear();
@@ -528,6 +558,15 @@ class FrameJankMonitor {
       _frames++;
       sessionFrames++;
       _spinDetect(t);
+      final phase = _phases[t.frameNumber];
+      final gap = _scrollProbe.check(
+        t,
+        phase?.scroll,
+        budgetUs - _budgetSlackUs,
+        chunkType: phase?.chunkType,
+        semanticsUs: phase?.semanticsUs,
+      );
+      if (gap != null) _logScroll(gap, t.frameNumber, tag: 'SCROLL-GAP');
       if (t.buildDuration > _worstBuild) _worstBuild = t.buildDuration;
       if (t.rasterDuration > _worstRaster) _worstRaster = t.rasterDuration;
       if (t.buildDuration > sessionWorstBuild) {
@@ -569,7 +608,6 @@ class FrameJankMonitor {
         // 行3: 队列等待 / build 名单 / imageCache 等短条目(| 分隔)
         // JankProfiler 异步解剖经 appendDetail 追加,不覆盖以上同步账单。
         final lines = <String>[];
-        final phase = _phases[t.frameNumber];
         if (phase != null && phase.hasData) {
           lines.add(phase.summaryLine());
         }

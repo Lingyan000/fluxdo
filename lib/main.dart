@@ -1245,6 +1245,7 @@ class _MainAppState extends ConsumerState<MainApp> {
                 result = NotificationListener<ScrollNotification>(
                   onNotification: (notification) {
                     ScrollBusySignal.onScrollNotification(notification);
+                    FrameJankMonitor.noteScroll(notification);
                     return false;
                   },
                   child: result,
