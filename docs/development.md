@@ -63,7 +63,7 @@ dart tool/cli.dart dev macos
 - [无障碍语义更新](../tool/flutter_patches/semantics_action_blocking.patch)只在 Android 论坛书签和话题正文[标记的子树](../lib/utils/scroll_semantics.dart)内生效。滚动开始或结束时，框架可能暂时禁用或恢复点击等操作。仅当平台收到的内容和可用操作都不变时才省去重复通知，内部状态和回调照常更新。升级时核对 `SemanticsNode.updateWith`、合并节点和新传给平台的字段，确保读屏服务能收到所有实际变化。
 - [列表拖动](../tool/flutter_patches/scroll_view_drag.patch)在手势胜出后调用[应用滚动策略](../lib/utils/app_scroll_behavior.dart)。普通 `ScrollView` 和 `SingleChildScrollView` 保留自己的控制器和滚动物理。升级时检查松手速度经方向和动量修正后只判定一次，嵌套列表的内外层仍各自驱动惯性动画。局部需要调整滚动条或物理时，使用 `ScrollConfiguration.of(context).copyWith(...)` 继承应用策略。分页、编辑器、滚轮和自带拖动位置的可拖拽弹层保留原交互。
 
-Android 列表纵向触摸默认启用快甩衔接，只有最后一次位移已画出且松手时满足速度、方向和边界条件才会生效。慢拖平滑和中速衔接默认关闭，构建时传入 `--dart-define=FLUXDO_ANDROID_DRAG_PACING=true` 开启。慢拖最多把已收到的 1 个逻辑像素留到下一帧，松手前结清。框架已经开启触摸重采样时跳过这两类处理。
+Android 列表纵向触摸默认启用慢拖平滑、中速衔接和快甩衔接。慢拖最多把已收到的 1 个逻辑像素留到下一帧，松手前结清。惯性衔接只在最后一次位移已画出且松手时满足速度、方向和边界条件时生效。构建时传入 `--dart-define=FLUXDO_ANDROID_DRAG_PACING=false` 可关闭慢拖平滑和中速衔接，快甩衔接仍然生效。框架已经开启触摸重采样时跳过这些处理。
 
 ### 升级 Flutter
 
@@ -75,7 +75,7 @@ Android 列表纵向触摸默认启用快甩衔接，只有最后一次位移已
 mise test test/tool/flutter_sdk_patch_test.dart test/tool/semantics_action_blocking_test.dart
 mise test test/widgets/common/directional_paging_test.dart test/widgets/post/table_directional_scroll_test.dart test/pages/topic_detail_page/topic_timeline_track_test.dart test/widgets/common/fullscreen_swipe_back_test.dart
 mise test test/widgets/common/app_scroll_behavior_test.dart test/utils/paced_scroll_drag_test.dart test/utils/fling_handoff_test.dart
-mise test -- --dart-define=FLUXDO_ANDROID_DRAG_PACING=true test/widgets/common/app_scroll_behavior_test.dart test/utils/paced_scroll_drag_test.dart test/utils/fling_handoff_test.dart
+mise test -- --dart-define=FLUXDO_ANDROID_DRAG_PACING=false test/widgets/common/app_scroll_behavior_test.dart test/utils/paced_scroll_drag_test.dart test/utils/fling_handoff_test.dart
 ```
 
 Android 还需单独检查应用侧的 [HCPP 帧调度](../android/app/src/main/kotlin/com/github/lingyan000/fluxdo/HcppFramePacer.kt)，它不经过 SDK 补丁脚本。纯 Flutter 帧可随屏幕刷新独立提交，涉及平台视图的帧要和窗口同步。[FlutterJNI 适配层](../android/app/src/main/kotlin/com/github/lingyan000/fluxdo/HcppOverlayWorkaroundFlutterJNI.kt)检测到上游引入的 [`sealFrameTransactions`](https://github.com/flutter/flutter/commit/6597889f57b4922b95b3917967f8530fcbdd9515) 时会停用自定义调度。

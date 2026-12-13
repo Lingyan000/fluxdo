@@ -6,6 +6,8 @@ import 'package:fluxdo/utils/app_scroll_behavior.dart';
 import 'package:fluxdo/utils/paced_scroll_drag.dart';
 import 'package:scroll_to_index/scroll_to_index.dart';
 
+import '../support/scroll_drag_config.dart';
+
 const _tick = Duration(microseconds: 8333);
 
 // 手动给出输入时钟和绘制时钟，避免宿主机负载影响断言。
@@ -49,7 +51,7 @@ class _ListDrag {
       kind: kind,
       sourceTimeStamp: Duration.zero,
     );
-    // 默认构建也覆盖算法。传入业务控制器时只走应用本身的入口。
+    // 显式关闭平滑时仍可单测算法。传入业务控制器时只走应用本身的入口。
     if (controller != null) {
       final drag = appScrollBehavior.scrollViewDragFactory!(
         list.position,
@@ -103,7 +105,6 @@ class _ListDrag {
 
 void main() {
   testWidgets('编译开关只控制 Android 列表的纵向触摸，保留原控制器', (tester) async {
-    const enabled = bool.fromEnvironment('FLUXDO_ANDROID_DRAG_PACING');
     for (final platform in TargetPlatform.values) {
       debugDefaultTargetPlatformOverride = platform;
       try {
@@ -125,7 +126,7 @@ void main() {
               axis: axis,
             );
             final paced =
-                enabled &&
+                expectAndroidDragPacing &&
                 platform == TargetPlatform.android &&
                 kind == PointerDeviceKind.touch &&
                 axis == Axis.vertical;
@@ -242,7 +243,6 @@ void main() {
   }, semanticsEnabled: false);
 
   testWidgets('多种刷新率下持续合帧再反向，位移不累积也不空转', (tester) async {
-    const enabled = bool.fromEnvironment('FLUXDO_ANDROID_DRAG_PACING');
     addTearDown(tester.view.display.resetRefreshRate);
     for (final hz in [60, 90, 120, 144]) {
       tester.view.display.refreshRate = hz.toDouble();
@@ -262,7 +262,10 @@ void main() {
             await tester.pump(tick);
             final progress = (s.pixels - before) * direction;
             final lag = (3000 + s.moved - s.pixels) * direction;
-            expect(progress, enabled ? greaterThan(0) : equals(samples));
+            expect(
+              progress,
+              expectAndroidDragPacing ? greaterThan(0) : equals(samples),
+            );
             expect(lag, inInclusiveRange(-.0001, 1.0001));
           }
         }

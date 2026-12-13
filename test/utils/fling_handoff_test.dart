@@ -5,6 +5,8 @@ import 'package:flutter_test/flutter_test.dart';
 import 'package:fluxdo/utils/app_scroll_behavior.dart';
 import 'package:scroll_to_index/scroll_to_index.dart';
 
+import '../support/scroll_drag_config.dart';
+
 enum _Mode { framework, normal, indexed }
 
 const _tick = Duration(microseconds: 8333);
@@ -132,8 +134,7 @@ void main() {
     }
   });
 
-  testWidgets('只有开启慢拖实验时中速松手才衔接，保留曲线和终点', (tester) async {
-    const enabled = bool.fromEnvironment('FLUXDO_ANDROID_DRAG_PACING');
+  testWidgets('中速松手衔接跟随慢拖开关，保留曲线和终点', (tester) async {
     for (final speed in [1500.0, -1500.0]) {
       Future<List<double>> run(_Mode c) =>
           fling(tester, c, move: speed / 120, velocity: speed);
@@ -141,7 +142,7 @@ void main() {
       for (final mode in [_Mode.normal, _Mode.indexed]) {
         final actual = await run(mode);
         expect(actual.first, original.first);
-        final start = enabled ? 2 : 1;
+        final start = expectAndroidDragPacing ? 2 : 1;
         expect(actual.sublist(1, 4), original.sublist(start, start + 3));
         expect(actual.last, closeTo(original.last, .1));
       }
@@ -163,7 +164,6 @@ void main() {
   });
 
   testWidgets('中速松手时还有余量，先走完拖动再沿用原惯性', (tester) async {
-    const enabled = bool.fromEnvironment('FLUXDO_ANDROID_DRAG_PACING');
     Future<List<double>> run(_Mode c) => fling(
       tester,
       c,
@@ -174,7 +174,8 @@ void main() {
     );
     final original = await run(_Mode.framework);
     final actual = await run(_Mode.indexed);
-    expect(original.first - actual.first, closeTo(enabled ? .5 : 0, .001));
+    final expectedLag = expectAndroidDragPacing ? .5 : 0;
+    expect(original.first - actual.first, closeTo(expectedLag, .001));
     expect(actual.skip(1), original.skip(1));
   });
 

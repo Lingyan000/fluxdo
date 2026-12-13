@@ -12,8 +12,11 @@ const appScrollBehavior = DesktopScrollInteractionBehavior(
   scrollViewDragFactory: _startListDrag,
 );
 
-// 慢拖和中速衔接默认关闭，快甩衔接不依赖此开关。
-const _enableDragPacing = bool.fromEnvironment('FLUXDO_ANDROID_DRAG_PACING');
+// Android 慢拖平滑和中速衔接默认开启，快甩衔接不依赖此开关。
+const _enableDragPacing = bool.fromEnvironment(
+  'FLUXDO_ANDROID_DRAG_PACING',
+  defaultValue: true,
+);
 
 Drag _startListDrag(
   ScrollPosition position,

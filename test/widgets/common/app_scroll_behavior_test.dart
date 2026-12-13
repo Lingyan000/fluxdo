@@ -4,8 +4,9 @@ import 'package:flutter_test/flutter_test.dart';
 import 'package:fluxdo/utils/app_scroll_behavior.dart';
 import 'package:material_ui/material_ui.dart';
 
+import '../../support/scroll_drag_config.dart';
+
 const _frame = Duration(microseconds: 8333);
-const _paced = bool.fromEnvironment('FLUXDO_ANDROID_DRAG_PACING');
 
 Widget _app(Widget child, {ScrollBehavior behavior = appScrollBehavior}) {
   return MaterialApp(
@@ -51,7 +52,7 @@ Future<TestGesture> _start(WidgetTester tester) async {
 Future<void> _checkDrag(
   WidgetTester tester,
   ScrollPosition position, {
-  bool paced = _paced,
+  bool paced = expectAndroidDragPacing,
 }) async {
   final gesture = await _start(tester);
   final sign = position.axisDirection == AxisDirection.up ? -1 : 1;
