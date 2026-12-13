@@ -1,0 +1,164 @@
+base-commit: 7ba05ddf9b7af365a5d690bd7c42718d74a17a75
+
+diff --git a/packages/flutter/lib/src/widgets/scroll_activity.dart b/packages/flutter/lib/src/widgets/scroll_activity.dart
+--- a/packages/flutter/lib/src/widgets/scroll_activity.dart
++++ b/packages/flutter/lib/src/widgets/scroll_activity.dart
+@@ -23,6 +23,15 @@ import 'framework.dart';
+ import 'scroll_metrics.dart';
+ import 'scroll_notification.dart';
+ 
++/// 允许一次拖动定制松手时的惯性时钟。各位置仍使用自己的 [TickerProvider]。
++typedef ScrollBallisticVsync = TickerProvider Function(TickerProvider vsync);
++
++/// 参与拖动的代理可选实现此接口，其他滚动活动保持原有时钟。
++abstract interface class ScrollBallisticVsyncProvider {
++  /// 当前拖动为本次松手准备的时钟转换。
++  ScrollBallisticVsync? get ballisticVsync;
++}
++
+ /// A backend for a [ScrollActivity].
+ ///
+ /// Used by subclasses of [ScrollActivity] to manipulate the scroll view that
+@@ -281,6 +290,10 @@ class ScrollDragController implements Drag {
+   /// Called when [dispose] is called.
+   final VoidCallback? onDragCanceled;
+ 
++  /// 方向和动量修正后只调用一次，关联的内外位置共享同一结果。
++  ScrollBallisticVsync? Function(double velocity)? onBallisticStart;
++  ScrollBallisticVsync? _ballisticVsync;
++
+   /// Velocity that was present from a previous [ScrollActivity] when this drag
+   /// began.
+   final double? carriedVelocity;
+@@ -437,6 +450,7 @@ class ScrollDragController implements Drag {
+         velocity += carriedVelocity!;
+       }
+     }
++    _ballisticVsync = onBallisticStart?.call(velocity);
+     delegate.goBallistic(velocity);
+   }
+ 
+@@ -479,6 +493,9 @@ class DragScrollActivity extends ScrollActivity {
+ 
+   ScrollDragController? _controller;
+ 
++  /// 没有显式安装时钟或尚未松手时为空。
++  ScrollBallisticVsync? get ballisticVsync => _controller?._ballisticVsync;
++
+   @override
+   void dispatchScrollStartNotification(ScrollMetrics metrics, BuildContext? context) {
+     final dynamic lastDetails = _controller!.lastDetails;
+@@ -592,6 +609,9 @@ class BallisticScrollActivity extends ScrollActivity {
+     TickerProvider vsync,
+     this.shouldIgnorePointer,
+   ) {
++    if (delegate case final ScrollBallisticVsyncProvider target) {
++      vsync = target.ballisticVsync?.call(vsync) ?? vsync;
++    }
+     _controller =
+         AnimationController.unbounded(
+             debugLabel: kDebugMode ? objectRuntimeType(this, 'BallisticScrollActivity') : null,
+diff --git a/packages/flutter/lib/src/widgets/scroll_position.dart b/packages/flutter/lib/src/widgets/scroll_position.dart
+--- a/packages/flutter/lib/src/widgets/scroll_position.dart
++++ b/packages/flutter/lib/src/widgets/scroll_position.dart
+@@ -186,7 +186,9 @@ enum ScrollPositionAlignmentPolicy {
+ ///    concrete subclass of [ScrollPosition].
+ ///  * [ScrollNotification] and [NotificationListener], which can be used to watch
+ ///    the scroll position without using a [ScrollController].
+-abstract class ScrollPosition extends ViewportOffset with ScrollMetrics {
++abstract class ScrollPosition extends ViewportOffset
++    with ScrollMetrics
++    implements ScrollBallisticVsyncProvider {
+   /// Creates an object that determines which portion of the content is visible
+   /// in a scroll view.
+   ScrollPosition({
+@@ -1002,6 +1004,13 @@ abstract class ScrollPosition extends ViewportOffset with ScrollMetrics {
+   ScrollActivity? get activity => _activity;
+   ScrollActivity? _activity;
+ 
++  /// 关联位置可共享同一拖动。只在其拖动活动仍然有效时提供惯性时钟。
++  @override
++  ScrollBallisticVsync? get ballisticVsync {
++    final ScrollActivity? current = _activity;
++    return current is DragScrollActivity ? current.ballisticVsync : null;
++  }
++
+   /// Change the current [activity], disposing of the old one and
+   /// sending scroll notifications as necessary.
+   ///
+diff --git a/packages/flutter/lib/src/widgets/scroll_view.dart b/packages/flutter/lib/src/widgets/scroll_view.dart
+--- a/packages/flutter/lib/src/widgets/scroll_view.dart
++++ b/packages/flutter/lib/src/widgets/scroll_view.dart
+@@ -524,6 +524,7 @@ abstract class ScrollView extends StatelessWidget {
+ 
+     final scrollable = Scrollable(
+       dragStartBehavior: dragStartBehavior,
++      useScrollViewDragBehavior: true,
+       axisDirection: axisDirection,
+       controller: scrollController,
+       physics: physics,
+diff --git a/packages/flutter/lib/src/widgets/scrollable.dart b/packages/flutter/lib/src/widgets/scrollable.dart
+--- a/packages/flutter/lib/src/widgets/scrollable.dart
++++ b/packages/flutter/lib/src/widgets/scrollable.dart
+@@ -67,6 +67,19 @@ typedef TwoDimensionalViewportBuilder = Widget Function(
+ // next potential ancestor Scrollable.
+ typedef _EnsureVisibleResults = (List<Future<void>>, ScrollableState);
+ 
++/// 由列表在拖动胜出后调用。保留原位置的手势、物理和取消协议。
++typedef ScrollViewDragFactory = Drag Function(
++  ScrollPosition position,
++  DragStartDetails details,
++  VoidCallback onCanceled,
++);
++
++/// [ScrollBehavior] 可选实现，专供普通滚动视图使用。
++abstract interface class ScrollViewDragBehavior implements ScrollBehavior {
++  /// 返回空值时使用原位置的 [ScrollPosition.drag]。
++  ScrollViewDragFactory? get scrollViewDragFactory;
++}
++
+ /// A widget that manages scrolling in one dimension and informs the [Viewport]
+ /// through which the content is viewed.
+ ///
+@@ -131,10 +144,14 @@ class Scrollable extends StatefulWidget {
+     this.dragStartBehavior = DragStartBehavior.start,
+     this.restorationId,
+     this.scrollBehavior,
++    this.useScrollViewDragBehavior = false,
+     this.clipBehavior = Clip.hardEdge,
+     this.hitTestBehavior = HitTestBehavior.opaque,
+   }) : assert(semanticChildCount == null || semanticChildCount >= 0);
+ 
++  /// 仅 [ScrollView] 和 [SingleChildScrollView] 默认参与。编辑器、分页等沿用各自的交互。
++  final bool useScrollViewDragBehavior;
++
+   /// {@template flutter.widgets.Scrollable.axisDirection}
+   /// The direction in which this widget scrolls.
+   ///
+@@ -872,7 +889,14 @@ class ScrollableState extends State<Scrollable>
+     // _handleDragStart, for example if some user code calls jumpTo or otherwise
+     // triggers a new activity to begin.
+     assert(_drag == null);
+-    _drag = position.drag(details, _disposeDrag);
++    final ScrollBehavior behavior = _configuration;
++    final ScrollViewDragFactory? factory =
++        widget.useScrollViewDragBehavior && behavior is ScrollViewDragBehavior
++        ? behavior.scrollViewDragFactory
++        : null;
++    _drag = factory == null
++        ? position.drag(details, _disposeDrag)
++        : factory(position, details, _disposeDrag);
+     assert(_drag != null);
+     // _hold might be non-null if the scroll position is currently animating.
+     if (_hold != null) {
+diff --git a/packages/flutter/lib/src/widgets/single_child_scroll_view.dart b/packages/flutter/lib/src/widgets/single_child_scroll_view.dart
+--- a/packages/flutter/lib/src/widgets/single_child_scroll_view.dart
++++ b/packages/flutter/lib/src/widgets/single_child_scroll_view.dart
+@@ -260,6 +260,7 @@ class SingleChildScrollView extends StatelessWidget {
+ 
+     Widget scrollable = Scrollable(
+       dragStartBehavior: dragStartBehavior,
++      useScrollViewDragBehavior: true,
+       axisDirection: axisDirection,
+       controller: scrollController,
+       physics: physics,

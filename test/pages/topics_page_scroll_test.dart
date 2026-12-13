@@ -22,6 +22,7 @@ import 'package:fluxdo/providers/theme_provider.dart';
 import 'package:fluxdo/providers/topic_list/topic_list_provider.dart';
 import 'package:fluxdo/providers/topic_list/tab_state_provider.dart';
 import 'package:fluxdo/services/local_notification_service.dart';
+import 'package:fluxdo/utils/app_scroll_behavior.dart';
 import 'package:fluxdo/utils/paged_async_notifier.dart';
 import 'package:fluxdo/utils/platform_utils.dart';
 import 'package:fluxdo/widgets/common/positioned_stream_list.dart';
@@ -159,6 +160,7 @@ void main() {
         container: container,
         child: TranslationProvider(
           child: MaterialApp(
+            scrollBehavior: appScrollBehavior,
             navigatorKey: navigatorKey,
             locale: const Locale('zh'),
             supportedLocales: AppLocaleUtils.supportedLocales,

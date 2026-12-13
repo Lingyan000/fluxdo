@@ -20,6 +20,7 @@ import '../../../services/toast_service.dart';
 import '../../../utils/frame_jank_monitor.dart';
 import '../../../utils/responsive.dart';
 import '../../../utils/scroll_busy_signal.dart';
+import '../../../utils/scroll_semantics.dart';
 import '../../../utils/time_utils.dart';
 import '../controllers/topic_detail_controller.dart'
     show PostSegmentRange, topicPostListLeadingItemCount;
@@ -1221,7 +1222,7 @@ class _TopicPostListState extends State<TopicPostList> {
           ? double.infinity
           : Breakpoints.maxContentWidth,
       horizontalInsets: PostTypography.horizontalPadding * 2,
-      child: list,
+      child: scopeScrollSemantics(list),
     );
   }
 

@@ -2,8 +2,12 @@ import 'dart:convert';
 import 'dart:io';
 
 const flutterSdkPatchPath = 'tool/flutter_patches/horizontal_drag.patch';
+
+/// 各补丁的作用、共用源码的迁移顺序与回归检查见 docs/development.md「升级 Flutter」。
 const flutterSdkPatchPaths = [
-  'tool/flutter_patches/horizontal_drag.patch',
+  flutterSdkPatchPath,
+  'tool/flutter_patches/semantics_action_blocking.patch',
+  'tool/flutter_patches/scroll_view_drag.patch',
 ];
 
 /// 返回本次调用是否修改了 SDK，只读检查时返回是否需要应用补丁。

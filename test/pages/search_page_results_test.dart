@@ -17,6 +17,8 @@ import 'package:fluxdo/providers/theme_provider.dart';
 import 'package:fluxdo/services/discourse/discourse_service.dart';
 import 'package:fluxdo/services/local_notification_service.dart';
 import 'package:fluxdo/services/preloaded_data_service.dart';
+import 'package:fluxdo/utils/app_scroll_behavior.dart';
+import 'package:fluxdo/utils/scroll_busy_signal.dart';
 import 'package:fluxdo/widgets/common/search_capsule.dart';
 import 'package:fluxdo/widgets/search/search_list_skeleton.dart';
 import 'package:fluxdo/widgets/search/search_post_card.dart';
@@ -129,12 +131,14 @@ Future<ProviderContainer> _pumpSearch(
   addTearDown(() async {
     await tester.pumpWidget(const SizedBox.shrink());
     container.dispose();
+    ScrollBusySignal.reset();
   });
   await tester.pumpWidget(
     UncontrolledProviderScope(
       container: container,
       child: TranslationProvider(
         child: MaterialApp(
+          scrollBehavior: appScrollBehavior,
           navigatorKey: navigatorKey,
           locale: const Locale('zh'),
           supportedLocales: AppLocaleUtils.supportedLocales,

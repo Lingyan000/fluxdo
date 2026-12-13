@@ -1,0 +1,53 @@
+base-commit: 7ba05ddf9b7af365a5d690bd7c42718d74a17a75
+
+diff --git a/packages/flutter/lib/src/semantics/semantics.dart b/packages/flutter/lib/src/semantics/semantics.dart
+--- a/packages/flutter/lib/src/semantics/semantics.dart
++++ b/packages/flutter/lib/src/semantics/semantics.dart
+@@ -3418,6 +3418,38 @@
+     return isDirty;
+   }
+ 
++  /// 仅在指定标签的子树中省略阻止用户操作时平台语义不变的更新。
++  /// 默认关闭。应用可在构建语义树前指定标签，通过 tagForChildren 标记范围。
++  static SemanticsTag? actionBlockingUpdateScope;
++
++  bool _actionBlockingChangesSemantics(SemanticsConfiguration config) {
++    if (_areUserActionsBlocked == config.isBlockingUserActions) {
++      return false;
++    }
++    // 合并节点的有效操作还取决于后代。其余节点仍需比较下方常规检查
++    // 没有覆盖的平台字段。updateWith 会照常保存阻止状态和最新回调。
++    final scope = actionBlockingUpdateScope;
++    if (scope == null ||
++        isPartOfNodeMerging ||
++        _effectiveActionsAsBits != config._effectiveActionsAsBits ||
++        _identifier != config.identifier ||
++        _hintOverrides != config.hintOverrides ||
++        _scrollChildCount != config.scrollChildCount ||
++        _scrollIndex != config.scrollIndex ||
++        _controlsNodes != config._controlsNodes ||
++        _inputType != config._inputType ||
++        _locale != config.locale) {
++      return true;
++    }
++    // tagForChildren 只传到下一个语义边界，需要沿节点树查找。
++    for (SemanticsNode? node = this; node != null; node = node.parent) {
++      if (node.isTagged(scope)) {
++        return false;
++      }
++    }
++    return true;
++  }
++
+   bool _isDifferentFromCurrentSemanticAnnotation(SemanticsConfiguration config) {
+     return _attributedLabel != config.attributedLabel ||
+         _attributedHint != config.attributedHint ||
+@@ -3438,7 +3470,7 @@
+         _maxValueLength != config._maxValueLength ||
+         _currentValueLength != config._currentValueLength ||
+         _mergeAllDescendantsIntoThisNode != config.isMergingSemanticsOfDescendants ||
+-        _areUserActionsBlocked != config.isBlockingUserActions ||
++        _actionBlockingChangesSemantics(config) ||
+         _headingLevel != config._headingLevel ||
+         _linkUrl != config._linkUrl ||
+         _role != config.role ||

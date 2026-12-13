@@ -31,6 +31,7 @@ import '../utils/dialog_utils.dart';
 import '../utils/link_launcher.dart';
 import '../utils/load_more_coordinator.dart';
 import '../utils/platform_utils.dart';
+import '../utils/scroll_semantics.dart';
 import '../widgets/bookmark/bookmark_edit_sheet_launcher.dart';
 import '../widgets/bookmark/bookmark_undo_delete.dart';
 import '../widgets/bookmark/bookmarks_list_content.dart';
@@ -1089,7 +1090,7 @@ class _BookmarksPageState extends ConsumerState<BookmarksPage>
                 ? const NeverScrollableScrollPhysics()
                 : null,
             children: [
-              officialList,
+              scopeScrollSemantics(officialList),
               CloudBookmarksView(
                 key: const PageStorageKey('local-bookmarks'),
                 onOpenTopic: ({

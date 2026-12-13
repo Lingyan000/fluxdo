@@ -7,6 +7,7 @@ import 'package:fluxdo/models/topic.dart';
 import 'package:fluxdo/pages/bookmarks/bookmarks_models.dart';
 import 'package:fluxdo/providers/category_provider.dart';
 import 'package:fluxdo/providers/theme_provider.dart';
+import 'package:fluxdo/utils/app_scroll_behavior.dart';
 import 'package:fluxdo/utils/platform_utils.dart';
 import 'package:fluxdo/widgets/bookmark/bookmarks_list_content.dart';
 import 'package:fluxdo/widgets/common/recent_items_list_view.dart';
@@ -426,6 +427,7 @@ class _BookmarksListTestHostState extends State<_BookmarksListTestHost> {
 
     return TranslationProvider(
       child: MaterialApp(
+        scrollBehavior: appScrollBehavior,
         locale: const Locale('zh'),
         localizationsDelegates: GlobalMaterialLocalizations.delegates,
         supportedLocales: AppLocaleUtils.supportedLocales,

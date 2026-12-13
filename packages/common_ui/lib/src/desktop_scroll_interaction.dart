@@ -88,12 +88,18 @@ mixin DesktopScrollInteractionBinding on GestureBinding {
 /// Application scroll policy. Preserves physics, drag devices and decorations,
 /// including local copyWith overrides used by PageView and nested lists.
 /// Touch retains "tap to stop momentum", and can interrupt with a nested drag.
-class DesktopScrollInteractionBehavior extends ScrollBehavior {
+class DesktopScrollInteractionBehavior extends ScrollBehavior
+    implements ScrollViewDragBehavior {
   const DesktopScrollInteractionBehavior({
     this.delegate = const MaterialScrollBehavior(),
+    this.scrollViewDragFactory,
   });
 
   final ScrollBehavior delegate;
+
+  /// 由宿主提供，列表局部调整滚动条或物理时保留同一拖动策略。
+  @override
+  final ScrollViewDragFactory? scrollViewDragFactory;
 
   @override
   ScrollBehavior copyWith({
@@ -106,6 +112,7 @@ class DesktopScrollInteractionBehavior extends ScrollBehavior {
     TargetPlatform? platform,
     ScrollViewKeyboardDismissBehavior? keyboardDismissBehavior,
   }) => DesktopScrollInteractionBehavior(
+    scrollViewDragFactory: scrollViewDragFactory,
     delegate: delegate.copyWith(
       scrollbars: scrollbars,
       overscroll: overscroll,
@@ -169,6 +176,7 @@ class DesktopScrollInteractionBehavior extends ScrollBehavior {
   ) => delegate.getKeyboardDismissBehavior(context);
   @override
   bool shouldNotify(covariant DesktopScrollInteractionBehavior oldDelegate) =>
+      scrollViewDragFactory != oldDelegate.scrollViewDragFactory ||
       delegate.runtimeType != oldDelegate.delegate.runtimeType ||
       delegate.shouldNotify(oldDelegate.delegate);
 }

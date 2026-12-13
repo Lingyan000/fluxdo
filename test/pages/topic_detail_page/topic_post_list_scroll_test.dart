@@ -19,6 +19,7 @@ import 'package:fluxdo/pages/topic_detail_page/widgets/topic_status_notices.dart
 import 'package:fluxdo/widgets/common/positioned_stream_list.dart';
 import 'package:fluxdo/widgets/common/relative_time_text.dart';
 import 'package:fluxdo/widgets/common/topic_badges.dart';
+import 'package:fluxdo/utils/app_scroll_behavior.dart';
 import 'package:fluxdo/utils/time_utils.dart';
 import 'package:fluxdo/utils/scroll_busy_signal.dart';
 import 'package:fluxdo/providers/theme_provider.dart';
@@ -161,6 +162,7 @@ void main() {
     ],
     child: TranslationProvider(
       child: MaterialApp(
+        scrollBehavior: appScrollBehavior,
         theme: theme,
         navigatorKey: navigatorKey,
         locale: const Locale('zh'),
