@@ -139,8 +139,13 @@ class _CardPrewarmScopeState<T> extends State<CardPrewarmScope<T>> {
 
   @override
   Widget build(BuildContext context) {
-    if (kUsePaintedTopicCard && widget.signature != _lastSignature) {
-      _lastSignature = widget.signature;
+    // 首个窗口尺寸到达前，扣除卡片边距会得到负宽度。尺寸恢复后，
+    // 即使列表数据没变也要重新开始预热。
+    final signature = MediaQuery.maybeSizeOf(context)?.isEmpty == true
+        ? null
+        : widget.signature;
+    if (kUsePaintedTopicCard && signature != _lastSignature) {
+      _lastSignature = signature;
       _restart();
     }
     return NotificationListener<ScrollNotification>(
@@ -175,6 +180,7 @@ class _CardPrewarmScopeState<T> extends State<CardPrewarmScope<T>> {
   }
 
   void _scheduleStep(int generation) {
+    if (_lastSignature == null) return;
     bool canceled() => !mounted || generation != _generation || _isScrolling;
 
     void step() {

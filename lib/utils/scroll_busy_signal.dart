@@ -52,6 +52,15 @@ class ScrollBusySignal {
       _freezeAnimations(fallbackOnly: false);
     } else if (notification is ScrollUpdateNotification) {
       touch();
+      // 列表和根节点都可能收到同一通知。已跟踪的容器继续滚动时，
+      // 只更新时间，避免每帧遍历所有容器、重置动画计时。
+      if (ctx != null &&
+          ctx.mounted &&
+          _activeScrollContexts.contains(ctx) &&
+          isAnimationFrozen &&
+          _activeScrollWatchdog != null) {
+        return;
+      }
       if (notification.dragDetails != null && ctx != null) {
         _activeScrollContexts.add(ctx);
       }
@@ -83,16 +92,15 @@ class ScrollBusySignal {
   }
 
   static void _scheduleActiveScrollWatchdog() {
-    _activeScrollWatchdog?.cancel();
-    _activeScrollWatchdog = Timer(_activeScrollWatchdogInterval, () {
+    // 所有滚动容器共享一次巡检。最后一个正常结束时立即取消，
+    // 容器中途卸载、没有 ScrollEnd 时由巡检解冻。
+    _activeScrollWatchdog ??= Timer.periodic(_activeScrollWatchdogInterval, (
+      timer,
+    ) {
+      if (isAnimationFrozen && isScrolling) return;
+      timer.cancel();
       _activeScrollWatchdog = null;
-      if (!animationFrozenNotifier.value) return;
-      if (!isScrolling) {
-        // 活跃滚动容器已全部卸载（例如惯性滚动中途返回/切换页面），不会再收到 ScrollEnd。
-        animationFrozenNotifier.value = false;
-        return;
-      }
-      _scheduleActiveScrollWatchdog();
+      animationFrozenNotifier.value = false;
     });
   }
 

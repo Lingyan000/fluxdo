@@ -8,6 +8,7 @@ void main() {
     addTearDown(controller.dispose);
     await tester.pumpWidget(_host(controller, (_) {}));
     await tester.pumpAndSettle();
+    expect(find.byType(ShaderMask), findsNothing);
     final initialWidth = tester.getSize(find.byTooltip('概览')).width;
     double? labelWidth;
     Offset? labelPosition;
@@ -52,6 +53,7 @@ void main() {
     controller.offset = 0;
     await tester.pumpAndSettle();
     expect(find.text('概览'), findsNothing);
+    expect(find.byType(ShaderMask), findsNothing);
     expect(tester.getSize(find.byTooltip('概览')).width, initialWidth);
     await tester.pumpWidget(const SizedBox.shrink());
   });
@@ -61,6 +63,7 @@ void main() {
     addTearDown(controller.dispose);
     await tester.pumpWidget(_host(controller, (_) {}, showAllLabels: true));
     await tester.pumpAndSettle();
+    expect(find.byType(ShaderMask), findsNothing);
     expect(find.text('动态'), findsOneWidget);
     expect(find.text('概览'), findsOneWidget);
     expect(find.text('关于'), findsOneWidget);
@@ -142,6 +145,7 @@ void main() {
     expect(find.text('3'), findsOneWidget);
     expect(find.byIcon(Icons.reply), findsNothing);
     expect(find.byIcon(Icons.notifications), findsOneWidget);
+    expect(find.byType(ShaderMask), findsNothing);
     final width = tester.getSize(find.byTooltip('回复')).width;
     final otherTab = tester.getCenter(find.byTooltip('私信'));
     var labelX = tester.getTopLeft(find.text('回复')).dx;
@@ -152,6 +156,10 @@ void main() {
       await tester.pump();
       final icon = find.byIcon(Icons.reply);
       expect(icon, findsOneWidget);
+      expect(
+        find.ancestor(of: icon, matching: find.byType(ShaderMask)),
+        findsOneWidget,
+      );
       final opacity = tester.widget<Opacity>(
         find.ancestor(of: icon, matching: find.byType(Opacity)).first,
       );
@@ -170,6 +178,7 @@ void main() {
     // 选中后保持原有线框图标并在文字前，间隔固定，激活前景跟随主题选中强调色
     controller.index = 1;
     await tester.pumpAndSettle();
+    expect(find.byType(ShaderMask), findsNothing);
     final replyIcon = tester.widget<Icon>(find.byIcon(Icons.reply));
     expect(replyIcon.fill, isNull);
     final tabBar = tester.widget<TabBar>(find.byType(TabBar));

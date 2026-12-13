@@ -312,6 +312,8 @@ class _MenuTabBarState<T> extends State<MenuTabBar<T>> {
     );
     // 常驻部分随选中程度让位，显现部分停在最终位置，由软边遮罩从
     // 相邻一侧逐渐露出，避免切断字形或图标。
+    // 完全展开后遮罩已全白，直接显示内容，避免列表滚动时仍逐帧离屏合成。
+    final revealing = progress < 1;
     final revealWidth = labelMode ? 22.0 : labelWidth;
     final revealEdge = (1 - progress) * (revealWidth + 6) / 2 - 6;
     Widget reveal(Widget child) => Opacity(
@@ -350,7 +352,7 @@ class _MenuTabBarState<T> extends State<MenuTabBar<T>> {
                 if (progress > 0)
                   PositionedDirectional(
                     start: (width - 28 - labelWidth) / 2,
-                    child: reveal(icon),
+                    child: revealing ? reveal(icon) : icon,
                   ),
                 PositionedDirectional(
                   start: (width - labelWidth + 28 * progress) / 2,
@@ -367,7 +369,7 @@ class _MenuTabBarState<T> extends State<MenuTabBar<T>> {
                   PositionedDirectional(
                     start: (width + 28 - labelWidth) / 2,
                     width: labelWidth,
-                    child: reveal(label),
+                    child: revealing ? reveal(label) : label,
                   ),
               ],
       ),

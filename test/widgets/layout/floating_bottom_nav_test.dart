@@ -1,6 +1,9 @@
+import 'dart:ui' as ui;
+
 import 'package:material_ui/material_ui.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:flutter_test/flutter_test.dart';
+import 'package:fluxdo/navigation/nav_action_bus.dart';
 import 'package:fluxdo/providers/theme_provider.dart';
 import 'package:fluxdo/widgets/layout/adaptive_navigation.dart';
 import 'package:shared_preferences/shared_preferences.dart';
@@ -69,6 +72,21 @@ void main() {
   RenderBox capsuleOf(WidgetTester tester) =>
       tester.renderObject<RenderBox>(find.byType(ClipRSuperellipse).first);
 
+  // 外壳也有同样的圆角装饰。只在导航条目的语义子树内找选中指示器。
+  Finder selectedPill() => find.descendant(
+    of: find.byWidgetPredicate(
+      (w) => w is Semantics && w.properties.role == ui.SemanticsRole.tabBar,
+    ),
+    matching: find.byWidgetPredicate((w) {
+      if (w is! DecoratedBox) return false;
+      final d = w.decoration;
+      return d is ShapeDecoration &&
+          d.shape is RoundedSuperellipseBorder &&
+          (d.shape as RoundedSuperellipseBorder).borderRadius ==
+              const BorderRadius.all(Radius.circular(9999));
+    }),
+  );
+
   /// 只重建、不 settle：用于需要观察动画中间帧的用例。
   Future<void> rebuildWithIndex(
     WidgetTester tester, {
@@ -108,6 +126,38 @@ void main() {
     );
     await tester.pump();
   }
+
+  testWidgets('滚动进度只在跨过图标切换阈值时重建选中图标', (tester) async {
+    await pumpBar(tester, labelless: false);
+    final container = ProviderScope.containerOf(
+      tester.element(find.byType(AdaptiveBottomNavigation)),
+      listen: false,
+    );
+    final progress = container.read(navScrollProgressProvider('id0').notifier);
+    final normal = find.byKey(const ValueKey('nav-default'));
+    final action = find.byKey(const ValueKey('nav-action-scrollToTop'));
+    Widget switcherFor(Finder child) => tester.widget(
+      find.ancestor(of: child, matching: find.byType(AnimatedSwitcher)).first,
+    );
+
+    final initial = switcherFor(normal);
+    progress.state = navScrollIconThreshold - 1;
+    await tester.pump();
+    expect(switcherFor(normal), same(initial));
+
+    progress.state = navScrollIconThreshold;
+    await tester.pumpAndSettle();
+    expect(normal, findsNothing);
+    final switched = switcherFor(action);
+    progress.state = navScrollIconThreshold + 500;
+    await tester.pump();
+    expect(switcherFor(action), same(switched));
+
+    progress.state = 0;
+    await tester.pumpAndSettle();
+    expect(normal, findsOneWidget);
+    expect(action, findsNothing);
+  });
 
   testWidgets('带字态胶囊高 56，贴屏底 8 / 距左右 12', (tester) async {
     await pumpBar(tester, labelless: false);
@@ -191,22 +241,13 @@ void main() {
     await pumpBar(tester, labelless: false, count: count);
 
     final capsule = capsuleOf(tester);
-    // pill 是 RoundedSuperellipseBorder 的 DecoratedBox；条目的墨水层也用 RoundedSuperellipseBorder，
-    // 这里按尺寸筛出 pill（宽 = 槽宽、高 = item 高）
     final itemHeight = capsule.size.height - 4 * 2;
     final slot = (capsule.size.width - 4 * 2) / count;
 
-    final pill = find.byWidgetPredicate((w) {
-      if (w is! DecoratedBox) return false;
-      final d = w.decoration;
-      return d is ShapeDecoration &&
-          d.shape is RoundedSuperellipseBorder &&
-          (d.shape as RoundedSuperellipseBorder).borderRadius ==
-              const BorderRadius.all(Radius.circular(9999));
-    });
-    expect(pill, findsWidgets);
+    final pill = selectedPill();
+    expect(pill, findsOneWidget);
 
-    final pillBox = tester.renderObject<RenderBox>(pill.first);
+    final pillBox = tester.renderObject<RenderBox>(pill);
     expect(pillBox.size.width, closeTo(slot, 0.5), reason: 'pill 宽 = 槽宽');
     expect(
       pillBox.size.height,
@@ -216,18 +257,11 @@ void main() {
   });
 
   testWidgets('槽宽随 item 高等比缩放：pill 比例恒定 1.6', (tester) async {
-    final pill = find.byWidgetPredicate((w) {
-      if (w is! DecoratedBox) return false;
-      final d = w.decoration;
-      return d is ShapeDecoration &&
-          d.shape is RoundedSuperellipseBorder &&
-          (d.shape as RoundedSuperellipseBorder).borderRadius ==
-              const BorderRadius.all(Radius.circular(9999));
-    });
+    final pill = selectedPill();
 
     // 入口数少到不触发宽度压缩（5 项在 390 宽下会被 maxWidth 压窄）
     await pumpBar(tester, labelless: false, count: 3);
-    final labeled = tester.renderObject<RenderBox>(pill.first).size;
+    final labeled = tester.renderObject<RenderBox>(pill).size;
     expect(
       labeled.width / labeled.height,
       closeTo(1.6, 0.02),
@@ -235,7 +269,7 @@ void main() {
     );
 
     await pumpBar(tester, labelless: true, count: 3);
-    final bare = tester.renderObject<RenderBox>(pill.first).size;
+    final bare = tester.renderObject<RenderBox>(pill).size;
     expect(
       bare.width / bare.height,
       closeTo(1.6, 0.02),
@@ -246,22 +280,15 @@ void main() {
 
   testWidgets('切换选中项时 pill 滑动到新槽位', (tester) async {
     await pumpBar(tester, labelless: false, selectedIndex: 0);
-    final pill = find.byWidgetPredicate((w) {
-      if (w is! DecoratedBox) return false;
-      final d = w.decoration;
-      return d is ShapeDecoration &&
-          d.shape is RoundedSuperellipseBorder &&
-          (d.shape as RoundedSuperellipseBorder).borderRadius ==
-              const BorderRadius.all(Radius.circular(9999));
-    });
+    final pill = selectedPill();
     final startX = tester
-        .renderObject<RenderBox>(pill.first)
+        .renderObject<RenderBox>(pill)
         .localToGlobal(Offset.zero)
         .dx;
 
     await pumpBar(tester, labelless: false, selectedIndex: 3);
     final endX = tester
-        .renderObject<RenderBox>(pill.first)
+        .renderObject<RenderBox>(pill)
         .localToGlobal(Offset.zero)
         .dx;
 
@@ -271,16 +298,9 @@ void main() {
   testWidgets('pill 飞行中横向拉伸，停下后恢复原宽', (tester) async {
     // 拉伸是 Transform 的 scaleX，不改布局宽，所以看渲染后的
     // 包围盒（localToGlobal 两角之差）而不是 RenderBox.size。
-    final pill = find.byWidgetPredicate((w) {
-      if (w is! DecoratedBox) return false;
-      final d = w.decoration;
-      return d is ShapeDecoration &&
-          d.shape is RoundedSuperellipseBorder &&
-          (d.shape as RoundedSuperellipseBorder).borderRadius ==
-              const BorderRadius.all(Radius.circular(9999));
-    });
+    final pill = selectedPill();
     double paintedWidth() {
-      final box = tester.renderObject<RenderBox>(pill.first);
+      final box = tester.renderObject<RenderBox>(pill);
       final left = box.localToGlobal(Offset.zero).dx;
       final right = box.localToGlobal(Offset(box.size.width, 0)).dx;
       return right - left;
