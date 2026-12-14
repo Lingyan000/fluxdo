@@ -6,7 +6,9 @@ import 'package:flutter/foundation.dart';
 import 'package:video_player/video_player.dart';
 import 'package:wakelock_plus/wakelock_plus.dart';
 
+import '../../../constants.dart';
 import '../../../services/media/playback_position_store.dart';
+import '../../../utils/url_helper.dart';
 
 /// 视频控制器的唯一 owner。inline 播放器与全屏页都只是「租户」:
 /// retain()/release() 引用计数,归零才 dispose。
@@ -249,6 +251,7 @@ class VideoSessionRegistry {
           )
         : VideoPlayerController.networkUrl(
             targetUri,
+            httpHeaders: _videoHeaders(targetUri),
             formatHint: videoFormatHintFromMime(mimeType),
             viewType: viewType,
           );
@@ -269,6 +272,17 @@ class VideoSessionRegistry {
       }
     }
     return session;
+  }
+
+  // 部分外站在缺少来源时会返回 HTML 预览页。仅向外部 HTTPS 视频
+  // 发送论坛根地址，不携带话题路径或查询参数，也不传给回环代理。
+  static Map<String, String> _videoHeaders(Uri uri) {
+    if (!uri.isScheme('https') ||
+        uri.host.isEmpty ||
+        UrlHelper.isTrustedImageHost(uri)) {
+      return const {};
+    }
+    return const {'Referer': '${AppConstants.baseUrl}/'};
   }
 
   /// 将初始化失败的 session 移出复用表，避免后续重建拿到损坏的控制器。
