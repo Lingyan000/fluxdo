@@ -253,7 +253,7 @@ class _WebViewLoginDialogState extends State<_WebViewLoginDialog> {
   bool _windowsInlineHtmlInjected = false;
   bool _cfRetryUsed = false; // CF 拦截自动重验证只做一次, 避免死循环
   bool _badCsrfRetryUsed = false; // BAD CSRF 同 WebView 重取 CSRF 重试只做一次
-  bool _webViewReady = WebViewSettings.isWebViewReady;
+  bool _webViewReady = WebViewSettings.isWebViewReady();
   VoidCallback? _releaseAuthBackSyncGuard;
   final int _flowGeneration = AuthSession().generation;
   // 最近一次 _runLogin 的参数, 重试时按阶段决定是否复用 hcaptchaToken。
@@ -316,7 +316,7 @@ class _WebViewLoginDialogState extends State<_WebViewLoginDialog> {
 
   void _retryVerification() {
     if (_finished || _phase != CaptchaPanelPhase.failed) return;
-    final ready = WebViewSettings.isWebViewReady;
+    final ready = WebViewSettings.isWebViewReady();
     setState(() {
       _attempt++;
       _checkboxHeight = null;
@@ -1247,7 +1247,7 @@ document.close();
         '^${RegExp.escape(AppConstants.baseUrl)}\$',
       },
     ),
-    initialUserScripts: WebViewSettings.compatPolyfillScripts,
+    initialUserScripts: WebViewSettings.initialScripts(),
     onReceivedServerTrustAuthRequest: (_, challenge) =>
         WebViewSettings.handleServerTrustAuthRequest(challenge),
     onWebViewCreated: (controller) {

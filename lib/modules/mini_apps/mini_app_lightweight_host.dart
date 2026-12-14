@@ -234,21 +234,49 @@ $script
     }
     return url.href;
   }
+  // 只处理当前宿主的请求。旧内核没有组合信号时，将超时和取消保持到响应体读取完毕。
+  async function withDeadline(signal, ms, run) {
+    const inputs = signal && signal !== lifetime.signal ? [signal, lifetime.signal] : [lifetime.signal];
+    if (typeof AbortSignal !== 'undefined' && typeof AbortSignal.any === 'function' &&
+        typeof AbortSignal.timeout === 'function') {
+      return run(AbortSignal.any([...inputs, AbortSignal.timeout(ms)]));
+    }
+    const controller = new AbortController();
+    const forward = event => controller.abort(event.target.reason);
+    let timer;
+    try {
+      for (const input of inputs) {
+        if (input.aborted) {
+          controller.abort(input.reason);
+          break;
+        }
+        input.addEventListener('abort', forward, {once:true});
+      }
+      if (!controller.signal.aborted) {
+        timer = setTimeout(() => controller.abort(new DOMException('Timeout', 'TimeoutError')), ms);
+      }
+      return await run(controller.signal);
+    } finally {
+      clearTimeout(timer);
+      for (const input of inputs) input.removeEventListener('abort', forward);
+    }
+  }
   async function json(path, signal = lifetime.signal) {
     const requestPhase = path === '/mini-app-api/runtime-assets.json' ? 'runtime_assets' :
       path === '/session/current.json' ? 'session' : path === '/session/csrf' ? 'csrf' : 'user';
     try {
       active();
-      const response = await fetch(boot.prefix + path, {
-        credentials:'same-origin', cache:'no-store', redirect:'error',
-        headers:{'X-Requested-With':'XMLHttpRequest'},
-        signal:AbortSignal.any([signal, lifetime.signal, AbortSignal.timeout(20000)]),
+      return await withDeadline(signal, 20000, async combined => {
+        const response = await fetch(boot.prefix + path, {
+          credentials:'same-origin', cache:'no-store', redirect:'error',
+          headers:{'X-Requested-With':'XMLHttpRequest'}, signal:combined,
+        });
+        active();
+        if (!response.ok) throw Object.assign(invalid(
+          response.status === 401 || response.status === 403 ? 'ACCESS_DENIED' : 'REQUEST_FAILED'),
+          {status:response.status});
+        return response.json();
       });
-      active();
-      if (!response.ok) throw Object.assign(invalid(
-        response.status === 401 || response.status === 403 ? 'ACCESS_DENIED' : 'REQUEST_FAILED'),
-        {status:response.status});
-      return await response.json();
     } catch (error) {
       // 不记录请求地址、响应正文或异常 message；它们可能含启动参数与凭据。
       throw {code:error?.code, name:error?.name, status:error?.status, phase:requestPhase};
@@ -297,24 +325,25 @@ $script
       active();
       const cached = typeof source === 'string';
       if (typeof source !== 'string') {
-        const response = await fetch(url, {credentials:'same-origin', redirect:'error',
-          signal:AbortSignal.any([lifetime.signal, AbortSignal.timeout(20000)])});
-        if (!response.ok || !response.body) throw invalid('INVALID_RUNTIME_ASSET');
-        const reader = response.body.getReader(), chunks = [];
-        let size = 0;
-        try {
-          for (;;) {
-            const {done, value} = await reader.read();
-            if (done) break;
-            size += value.byteLength;
-            if (size > 4 * 1024 * 1024) throw invalid('INVALID_RUNTIME_ASSET');
-            chunks.push(value);
-          }
-        } finally { await reader.cancel().catch(() => {}); }
-        const bytes = new Uint8Array(size);
-        let offset = 0;
-        for (const chunk of chunks) { bytes.set(chunk, offset); offset += chunk.byteLength; }
-        source = new TextDecoder('utf-8', {fatal:true}).decode(bytes);
+        source = await withDeadline(lifetime.signal, 20000, async signal => {
+          const response = await fetch(url, {credentials:'same-origin', redirect:'error', signal});
+          if (!response.ok || !response.body) throw invalid('INVALID_RUNTIME_ASSET');
+          const reader = response.body.getReader(), chunks = [];
+          let size = 0;
+          try {
+            for (;;) {
+              const {done, value} = await reader.read();
+              if (done) break;
+              size += value.byteLength;
+              if (size > 4 * 1024 * 1024) throw invalid('INVALID_RUNTIME_ASSET');
+              chunks.push(value);
+            }
+          } finally { await reader.cancel().catch(() => {}); }
+          const bytes = new Uint8Array(size);
+          let offset = 0;
+          for (const chunk of chunks) { bytes.set(chunk, offset); offset += chunk.byteLength; }
+          return new TextDecoder('utf-8', {fatal:true}).decode(bytes);
+        });
       }
       active();
       const bytes = new TextEncoder().encode(source);
@@ -340,7 +369,7 @@ $script
     active();
     try {
       for (const key of ['runtimeAssets','sdkUrl','sdkSha256','sdkFallbackUrl','sdkByteLength']) {
-        if (Object.hasOwn(assets, key)) config[key] = assets[key];
+        if (Object.prototype.hasOwnProperty.call(assets, key)) config[key] = assets[key];
       }
       const runtimeAssets = config.runtimeAssets;
       const loaderUrl = asset(runtimeAssets?.loader, 'loader');
@@ -407,17 +436,16 @@ $script
       },
       getAvatarUrl: user => {
         if (typeof user?.avatar_template !== 'string') return null;
-        const url = new URL(user.avatar_template.replaceAll('{size}','288'), location.origin);
+        const url = new URL(user.avatar_template.split('{size}').join('288'), location.origin);
         return url.protocol === 'https:' && !url.username && !url.password ? url.href : null;
       },
     });
     // 官方 SDK 在沙箱内只接收有限用户字段和已读取的头像，不传入论坛凭据。
     const userProvider = {
       ...provider,
-      loadAvatar: async (url, signal) => {
+      loadAvatar: (url, signal) => withDeadline(signal, 10000, async combined => {
         const parsed = new URL(url);
         if (parsed.protocol !== 'https:' || parsed.username || parsed.password) return null;
-        const combined = AbortSignal.any([signal, lifetime.signal, AbortSignal.timeout(10000)]);
         const response = await fetch(parsed.href, {credentials:'omit', mode:'cors',
           cache:'force-cache', redirect:'error', referrerPolicy:'no-referrer', signal:combined});
         const mime = response.headers.get('content-type')?.split(';')[0].trim().toLowerCase();
@@ -445,7 +473,7 @@ $script
           if (combined.aborted) abort();
           else reader.readAsDataURL(new Blob(chunks, {type:mime}));
         });
-      },
+      }),
     };
     runtime = loader.mountLoader(root, {
       ...config, userProvider, fullscreenElement:document.querySelector('.mini-app-page'),

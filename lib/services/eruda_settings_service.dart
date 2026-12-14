@@ -3,14 +3,8 @@ import 'package:shared_preferences/shared_preferences.dart';
 
 /// Eruda 设备内 DevTools 开关。
 ///
-/// Eruda 打包在 compat polyfill bundle (`assets/polyfill/compat-polyfill.js`)
-/// 里, 注入主站 WebView 后默认会初始化 (页面右下角 ⚙ 悬浮按钮)。本服务把它
-/// 做成运行时开关、**默认关闭**:
-///
-/// 关闭时 [WebViewSettings.compatPolyfillScripts] 会在 polyfill 之前抢先注入
-/// `window.__fluxdoErudaInited = true`, 利用 bundle 内 eruda-init 的
-/// `if (window.__fluxdoErudaInited) return` guard 让其跳过 init —— 纯 dart
-/// 控制, 不需要改 / 重打包 bundle。
+/// 默认关闭。启用后由 WebViewSettings 加载独立的 Eruda 脚本，
+/// 在新创建的页面中注入，不改变已打开的页面。
 ///
 /// 主要用途: 在页面内直接查看网络 / 控制台 / 元素 / 资源等, 无需外部调试器。
 ///

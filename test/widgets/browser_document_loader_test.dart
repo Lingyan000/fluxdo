@@ -4,10 +4,12 @@ import 'dart:convert';
 import 'package:material_ui/material_ui.dart';
 import 'package:flutter_inappwebview/flutter_inappwebview.dart';
 import 'package:flutter_test/flutter_test.dart';
+import 'package:fluxdo/services/app_logger.dart';
 import 'package:fluxdo/services/network/cookie/cookie_store_observer.dart';
 import 'package:fluxdo/widgets/browser/browser_document_loader.dart';
 
 import '../support/cf_test_platform.dart';
+import '../support/webview_test_resources.dart';
 
 void main() {
   TestWidgetsFlutterBinding.ensureInitialized();
@@ -15,6 +17,12 @@ void main() {
   const target = 'https://connect.linux.do/';
   setUpAll(platform.initialize);
   setUp(platform.reset);
+  setUp(() async {
+    final previous = AppLogger.verboseNotifier.value;
+    addTearDown(() => AppLogger.setVerbose(previous));
+    AppLogger.setVerbose(true);
+    await prepareTestWebViewResources();
+  });
   tearDown(() {
     CookieStoreObserver.instance.resetForTest();
   });
@@ -39,6 +47,8 @@ void main() {
       await tester.pump(const Duration(milliseconds: 10));
     }
     expect(platform.webView, isNotNull);
+    // 读取文档的 WebView 没有错误接收器，开发者模式下也不注入回传脚本。
+    expect(platform.webView!.params.initialUserScripts, isEmpty);
     platform.webView!.params.onWebViewCreated!(platform.controller.wrapped);
     expect(platform.webView!.params.initialUrlRequest!.url.toString(), target);
   }

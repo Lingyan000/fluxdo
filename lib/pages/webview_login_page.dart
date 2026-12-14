@@ -224,7 +224,7 @@ class _WebViewLoginPageState extends ConsumerState<WebViewLoginPage> {
   Future<void>? _initialCookieFlushFuture;
   Completer<void>? _fingerprintCompleter;
   bool _fingerprintDone = false;
-  bool _webViewReady = WebViewSettings.isWebViewReady;
+  bool _webViewReady = WebViewSettings.isWebViewReady(discourse: true);
   bool _webViewInitFailed = false;
 
   /// 对话框期间用静态截图盖住 WebView，避免 BackdropFilter 对
@@ -246,7 +246,7 @@ class _WebViewLoginPageState extends ConsumerState<WebViewLoginPage> {
   }
 
   Future<void> _prepareWebViewAndCookies() async {
-    final ready = await WebViewSettings.ensureWebViewReady();
+    final ready = await WebViewSettings.ensureWebViewReady(discourse: true);
     if (!mounted) return;
     if (!ready) {
       setState(() {
@@ -393,7 +393,7 @@ class _WebViewLoginPageState extends ConsumerState<WebViewLoginPage> {
                       webViewEnvironment: windowsWebViewEnvironment,
                       initialSettings: WebViewSettings.visible,
                       initialUserScripts: UnmodifiableListView([
-                        ...WebViewSettings.compatPolyfillScripts,
+                        ...WebViewSettings.initialScripts(discourse: true),
                         UserScript(
                           source: loginPreloadedSnapshotScript,
                           injectionTime:

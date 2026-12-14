@@ -36,10 +36,12 @@ import 'package:fluxdo/providers/core_providers.dart';
 import 'package:fluxdo/providers/theme_provider.dart';
 import 'package:fluxdo/services/navigation/app_route_observer.dart';
 import 'package:fluxdo/services/network/cookie/webview_cookie_priming.dart';
+import 'package:fluxdo/services/webview_settings.dart';
 import 'package:fluxdo/utils/platform_utils.dart';
 
 import '../support/cf_test_platform.dart';
 import '../support/url_launcher_test_platform.dart';
+import '../support/webview_test_resources.dart';
 
 const details = MiniAppDetails(
   MiniApp(
@@ -83,7 +85,8 @@ class _Platform extends CfTestPlatform {
 }
 
 class _View extends CfTestWebView {
-  _View(super.params, this.controller);
+  _View(PlatformInAppWebViewWidgetCreationParams params, this.controller)
+    : super(params, controller.pointers.add);
   final _Controller controller;
   bool created = false;
   bool disposed = false;
@@ -327,7 +330,9 @@ class _Controller extends CfTestController {
 }
 
 void main() {
-  setUp(() {
+  setUp(() async {
+    await prepareTestWebViewResources();
+    WebViewSettings.debugWebViewVersionReader = () async => '109.0.5414.123';
     // Cookie 预热也会读取原生存储，与 WebView 测试平台保持空存储一致。
     // 显式响应平台调用，避免 FakeAsync 中等待未注册的原生通道。
     TestDefaultBinaryMessengerBinding.instance.defaultBinaryMessenger
@@ -410,6 +415,12 @@ void main() {
       final controller = platform.current;
       controller.ready = true;
       final callbacks = controller.viewParams;
+      expect(
+        callbacks.initialUserScripts!.any(
+          (script) => script.source.contains('assets/polyfill/compat-polyfill.js'),
+        ),
+        engine == MiniAppEngine.web,
+      );
       final navigationScript = callbacks.initialUserScripts!.singleWhere(
         (script) =>
             script.source ==
@@ -1486,6 +1497,11 @@ void main() {
     await tester.pump(const Duration(milliseconds: 260));
     await tester.pumpAndSettle();
     final first = platform.current;
+    bool hasForumScript(_Controller controller) =>
+        controller.viewParams.initialUserScripts!.any(
+          (script) => script.source.contains('assets/polyfill/compat-polyfill.js'),
+        );
+    expect(hasForumScript(first), isFalse);
     // 保持旧快照等待，验证新文档不被旧轮询阻塞。
     first.snapshotGate = Completer<Map<String, dynamic>>();
     await tester.pump(const Duration(milliseconds: 260));
@@ -1518,6 +1534,7 @@ void main() {
     expect(platform.views.first.disposed, isTrue);
     expect(platform.loads, 2);
     expect(platform.current.html, isNull);
+    expect(hasForumScript(platform.current), isTrue);
     platform.current.ready = true;
     await tester.pump(const Duration(milliseconds: 260));
     expect(

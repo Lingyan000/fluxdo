@@ -281,7 +281,7 @@ const vm = require('node:vm');
 const settle = async () => { for(let i=0;i<12;i++) await new Promise(setImmediate); };
 async function scenario({badOrigin=false,badAsset=false,wrongUser=false,delay=false,anonymous=false,
   requestFailure=null,importFailure=false,mountFailure=false,insecure=false,runtimeFailure=null,
-  delayIdentity=false,nativeCache=null}={}) {
+  delayIdentity=false,nativeCache=null,legacy=false}={}) {
   const calls=[], imports=[], lifecycle={}, listeners={}, links=[];
   let documentLoad;
   const stage={textContent:''},detail={textContent:''},progress={},retry={hidden:true};
@@ -321,13 +321,28 @@ async function scenario({badOrigin=false,badAsset=false,wrongUser=false,delay=fa
     assert.equal(request.hash,hash);assert.equal(request.source,moduleSource);return true;
   }};
   const location=new URL(badOrigin?'https://evil.example/':entry);
+  const timers=new Set();
   const context=vm.createContext({
     boot:{configuration:{...configuration,anonymous},entry,prefix:'',expectedUserId:2,failureMessage:'失败'},
-    document,window,location,isSecureContext:!insecure,URL,AbortController,AbortSignal,
-    setTimeout,clearTimeout,TextEncoder,TextDecoder,Blob,crypto:require('node:crypto').webcrypto,
+    document,window,location,isSecureContext:!insecure,URL,AbortController,DOMException,
+    AbortSignal:legacy ? Object.freeze({}) : AbortSignal,
+    setTimeout(fn,ms){
+      if(!legacy || ms<10000) return setTimeout(fn,ms);
+      const timer={fn,ms};timers.add(timer);return timer;
+    },
+    clearTimeout(timer){if(!timers.delete(timer)) clearTimeout(timer);},
+    TextEncoder,TextDecoder,Blob,crypto:require('node:crypto').webcrypto,
     history:{replaceState(_state,_title,value){ location.href=value; }},
     fetch:async(path,request)=>{
       calls.push({path,request});
+      if(legacy && (path.includes('user_ids=4') || path.endsWith('/avatar.png'))) {
+        const cancel=(_,reject)=>{
+          if(request.signal.aborted) reject(request.signal.reason);
+          else request.signal.addEventListener('abort',()=>reject(request.signal.reason),{once:true});
+        };
+        if(path.endsWith('/avatar.png')) return new Promise(cancel);
+        return {ok:true,json:()=>new Promise(cancel)};
+      }
       if(path.includes('/loader-')) {
         let sent=false;
         return {ok:true,body:{getReader:()=>({
@@ -348,6 +363,7 @@ async function scenario({badOrigin=false,badAsset=false,wrongUser=false,delay=fa
       return {ok:true,json:async()=>data};
     },
   });
+  if(legacy) vm.runInContext('delete Object.hasOwn; delete String.prototype.replaceAll;',context);
   const module=new vm.SyntheticModule(['mountLoader','createUserDataProvider'],function(){
     this.setExport('createUserDataProvider',opts=>{
       providerOptions=opts;
@@ -381,6 +397,8 @@ async function scenario({badOrigin=false,badAsset=false,wrongUser=false,delay=fa
     await settle();
   }
   if(delay){window.fluxdoMiniAppHost.destroy();resolveFetch();await settle();
+    assert.equal(calls.every(call=>call.request.signal.aborted),true);
+    assert.equal(timers.size,0);
     assert.equal(imports.length,0);assert.equal(disposed,0);return;}
   if(nativeCache==='pending') {
     assert.equal(nativeCalls.length,1);
@@ -470,11 +488,40 @@ async function scenario({badOrigin=false,badAsset=false,wrongUser=false,delay=fa
   assert.equal(audio['aria-pressed'],'true');
   assert.equal(calls.some(c=>c.path.includes('/apps/')),false);
   assert.equal(calls.filter(c=>!c.path.includes('/loader-')).every(c=>c.request.cache==='no-store'),true);
+  if(legacy) {
+    assert.equal(timers.size,0);
+    assert.equal(context.AbortSignal.any,undefined);
+    assert.equal(context.AbortSignal.timeout,undefined);
+    assert.equal(providerOptions.getAvatarUrl({avatar_template:'/a/{size}/{size}'}),'https://linux.do/a/288/288');
+    const client = new AbortController();
+    const request = providerOptions.findById(4,client.signal);
+    await settle();
+    assert.equal(timers.size,1);
+    client.abort();
+    await assert.rejects(request,{name:'AbortError'});
+    assert.equal(timers.size,0);
+    await assert.rejects(providerOptions.findById(4,client.signal),{name:'AbortError'});
+    assert.equal(timers.size,0);
+    const timed=providerOptions.findById(4);
+    await settle();
+    assert.equal([...timers][0].ms,20000);
+    [...timers][0].fn();
+    await assert.rejects(timed,{name:'TimeoutError'});
+    const avatar=options.userProvider.loadAvatar('https://example.org/avatar.png');
+    assert.equal([...timers][0].ms,10000);
+    lifecycle.pagehide();
+    await assert.rejects(avatar,{name:'AbortError'});
+    assert.equal(timers.size,0);
+    assert.equal(disposed,1);
+    return;
+  }
   lifecycle.pagehide();window.fluxdoMiniAppHost.destroy();
   assert.equal(disposed,1);assert.equal(providerDisposed,1);
   assert.equal(calls.every(c=>c.request.signal.aborted),true);
 }
 (async()=>{
+  await scenario({legacy:true,nativeCache:'miss'});
+  await scenario({legacy:true,delay:true});
   await scenario();await scenario({anonymous:true});await scenario({badOrigin:true});
   await scenario({badAsset:true});await scenario({wrongUser:true});await scenario({delay:true});
   await scenario({delayIdentity:true});

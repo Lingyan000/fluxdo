@@ -402,7 +402,7 @@ class CfClearanceRefreshService {
           ? WindowsWebViewEnvironmentService.instance.environment
           : null,
       initialSettings: WebViewSettings.headlessCf,
-      initialUserScripts: WebViewSettings.compatPolyfillScripts,
+      initialUserScripts: WebViewSettings.initialScripts(),
       onReceivedServerTrustAuthRequest: (_, challenge) =>
           WebViewSettings.handleServerTrustAuthRequest(challenge),
       onWebViewCreated: (controller) {

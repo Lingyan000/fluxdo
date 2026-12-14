@@ -3161,7 +3161,7 @@ void main() {
       },
     );
 
-    test('#4/#5(d) polyfill 加载失败保持未就绪可重试，后台 SiteWebViewRuntime.acquire 拒绝空 Environment 且恢复后可干净重试', () async {
+    test('#4/#5(d) 旧论坛脚本失败不阻塞后台请求，Windows 独立环境失败时允许重试', () async {
       SharedPreferences.setMockInitialValues({});
       final fakePlatform = _FakeInAppWebViewPlatform();
       final previousPlatform = InAppWebViewPlatform.instance;
@@ -3192,6 +3192,7 @@ void main() {
       const markerScript = 'window.__batch7RetryPolyfillReady = true;';
       var polyfillAttempt = 0;
       var shouldFailPolyfill = true;
+      WebViewSettings.debugWebViewVersionReader = () async => '109.0.5414.123';
       WebViewSettings.debugPolyfillAssetLoader = (_) async {
         polyfillAttempt++;
         if (shouldFailPolyfill) {
@@ -3213,31 +3214,23 @@ void main() {
         autoStartEnvironment: false,
       );
 
-      expect(await WebViewSettings.ensureWebViewReady(), isFalse);
+      expect(await WebViewSettings.ensureWebViewReady(discourse: true), isFalse);
       expect(polyfillAttempt, 1);
-      expect(WebViewSettings.isPolyfillReady, isFalse);
-      expect(WebViewSettings.isWebViewReady, isFalse);
-      await expectLater(
-        SiteWebViewRuntime.instance.acquire(),
-        throwsA(isA<StateError>()),
-      );
-      expect(polyfillAttempt, 2);
-      expect(fakePlatform.createdHeadlessParams, isEmpty);
+      expect(WebViewSettings.isWebViewReady(discourse: true), isFalse);
+      expect(WebViewSettings.isWebViewReady(), isTrue);
+      final background = await SiteWebViewRuntime.instance.prepareCreateResourcesForTesting();
+      expect(background.userScripts, isEmpty);
+      expect(background.environment, same(fakeEnv));
+      expect(polyfillAttempt, 1);
 
-      // 恢复 polyfill 加载器后重试成功（单飞槽已在失败时释放），且包含目标脚本。
       shouldFailPolyfill = false;
-      expect(await WebViewSettings.ensureWebViewReady(), isTrue);
-      expect(polyfillAttempt, 3);
-      expect(WebViewSettings.isWebViewReady, isTrue);
-      expect(
-        WebViewSettings.compatPolyfillScripts.any(
-          (s) => s.source == markerScript,
-        ),
-        isTrue,
-      );
+      expect(await WebViewSettings.ensureWebViewReady(discourse: true), isTrue);
+      expect(polyfillAttempt, 2);
+      expect(WebViewSettings.isWebViewReady(discourse: true), isTrue);
+      expect(WebViewSettings.initialScripts(discourse: true).single.source, contains(markerScript));
+      expect(WebViewSettings.initialScripts(), isEmpty);
 
-      // (b) 后台 SiteWebViewRuntime.acquire() 首次因 Windows Environment 创建抛错失败（原生视图数 0），
-      // 恢复后再次 acquire() 成功且包含完整脚本与预期非空 profile！
+      // 后台同源请求不依赖论坛脚本，Windows 环境初始化失败仍须阻止创建并允许重试。
       envService.resetForTesting();
       envAttempt = 0;
       envService.debugForceSupportedForTesting = true;
@@ -3271,12 +3264,7 @@ void main() {
           identical(headlessParams.webViewEnvironment, fakeEnv.platform),
           isTrue,
         );
-        expect(
-          headlessParams.initialUserScripts?.any(
-            (s) => s.source == markerScript,
-          ),
-          isTrue,
-        );
+        expect(headlessParams.initialUserScripts, isEmpty);
       } finally {
         lease.release();
       }
@@ -3344,6 +3332,7 @@ void main() {
       final firstEnvGate = Completer<WebViewEnvironment?>();
       final fakeEnv = _FakeWebViewEnvironment();
       const markerScript = 'window.__batch7LoginPolyfillReady = true;';
+      WebViewSettings.debugWebViewVersionReader = () async => '109.0.5414.123';
       WebViewSettings.debugPolyfillAssetLoader = (_) => polyfillGate.future;
 
       final envService = WindowsWebViewEnvironmentService.instance;
@@ -3407,7 +3396,15 @@ void main() {
         isTrue,
       );
       expect(
-        createdParams.initialUserScripts?.any((s) => s.source == markerScript),
+        createdParams.initialUserScripts?.any(
+          (s) => s.source.contains(markerScript),
+        ),
+        isTrue,
+      );
+      expect(
+        createdParams.initialUserScripts?.any(
+          (s) => s.source == loginPreloadedSnapshotScript,
+        ),
         isTrue,
       );
       // 直接观察登录页自身 Cookie 预热所使用的 CookieManager 与读写环境，
@@ -3463,7 +3460,8 @@ void main() {
       }
     });
 
-    testWidgets('#4/#5(c) 帖子 IframeWidget 与 CDK CdkClaimContent 在资源未就绪时不创建空脚本 WebView，就绪后首次创建即含完整脚本与环境', (tester) async {
+    testWidgets('#4/#5(c) 帖子 IframeWidget 与 CDK CdkClaimContent 只等待 Windows 独立环境并保留各自的功能脚本', (tester) async {
+      SharedPreferences.setMockInitialValues({});
       const pathProviderChannel = MethodChannel(
         'plugins.flutter.io/path_provider',
       );
@@ -3502,13 +3500,13 @@ void main() {
         }
       });
 
-      // 1) IframeWidget：展开后资源未就绪时不创建 InAppWebView；释放后首创含完整 polyfill 与 environment。
-      final iframePolyfillGate = Completer<String>();
       final iframeEnvGate = Completer<WebViewEnvironment?>();
       final fakeEnv1 = _FakeWebViewEnvironment();
-      const iframeScript = 'window.__batch7IframePolyfill = true;';
-      WebViewSettings.debugPolyfillAssetLoader = (_) =>
-          iframePolyfillGate.future;
+      var reads = 0;
+      WebViewSettings.debugPolyfillAssetLoader = (path) async {
+        reads++;
+        return path;
+      };
       envService.debugForceSupportedForTesting = true;
       envService.debugUserDataFolderOverride = () async => 'C:/fake/webview2';
       envService.debugCreateEnvironmentOverride = (_) => iframeEnvGate.future;
@@ -3535,16 +3533,13 @@ void main() {
       await tester.pump();
       expect(find.byType(InAppWebView), findsNothing);
 
-      // 用户点击展开 iframe：此时资源仍未就绪，绝不提前创建空脚本/空环境 InAppWebView。
+      // 用户点击展开后仍需等待 Windows 独立环境。
       await tester.tap(find.byType(InkWell));
       await tester.pump();
       expect(find.byType(InAppWebView), findsNothing);
       expect(fakePlatform.createdParams, isEmpty);
 
-      iframePolyfillGate.complete(iframeScript);
-      await tester.pump();
-      expect(find.byType(InAppWebView), findsNothing);
-
+      expect(reads, 0);
       iframeEnvGate.complete(fakeEnv1);
       await tester.pump();
       await tester.pump();
@@ -3557,26 +3552,22 @@ void main() {
         ),
         isTrue,
       );
-      expect(
-        fakePlatform.createdParams.single.initialUserScripts?.any(
-          (s) => s.source == iframeScript,
-        ),
-        isTrue,
-      );
+      expect(fakePlatform.createdParams.single.initialUserScripts ?? [], isEmpty);
+      expect(reads, 0);
 
-      // 2) CdkClaimContent：确认进入验证后若资源未就绪不调 CookieManager 也不建空脚本 WebView；
-      // 就绪后首次创建即含完整 compatPolyfillScripts 与 webViewEnvironment。
+      // 验证页保留交互脚本，环境就绪前不访问 CookieManager。
       fakePlatform.createdParams.clear();
       fakePlatform.createdCookieManagerParams.clear();
       envService.resetForTesting();
       WebViewSettings.resetPolyfillForTesting();
       WebViewCookiePriming.instance.invalidate();
 
-      final cdkPolyfillGate = Completer<String>();
       final cdkEnvGate = Completer<WebViewEnvironment?>();
       final fakeEnv2 = _FakeWebViewEnvironment();
-      const cdkScript = 'window.__batch7CdkPolyfill = true;';
-      WebViewSettings.debugPolyfillAssetLoader = (_) => cdkPolyfillGate.future;
+      WebViewSettings.debugPolyfillAssetLoader = (path) async {
+        reads++;
+        return path;
+      };
       envService.debugForceSupportedForTesting = true;
       envService.debugUserDataFolderOverride = () async => 'C:/fake/webview2';
       envService.debugCreateEnvironmentOverride = (_) => cdkEnvGate.future;
@@ -3620,11 +3611,7 @@ void main() {
       expect(fakePlatform.createdParams, isEmpty);
       expect(fakePlatform.createdCookieManagerParams, isEmpty);
 
-      cdkPolyfillGate.complete(cdkScript);
-      await tester.pump();
-      expect(find.byType(InAppWebView), findsNothing);
-      expect(fakePlatform.createdCookieManagerParams, isEmpty);
-
+      expect(reads, 0);
       cdkEnvGate.complete(fakeEnv2);
       await tester.runAsync(
         () => Future<void>.delayed(const Duration(milliseconds: 30)),
@@ -3640,11 +3627,10 @@ void main() {
         ),
         isTrue,
       );
+      expect(reads, 0);
       expect(
-        fakePlatform.createdParams.single.initialUserScripts?.any(
-          (s) => s.source == cdkScript,
-        ),
-        isTrue,
+        fakePlatform.createdParams.single.initialUserScripts!.single.source,
+        contains('cdkCaptcha'),
       );
       expect(fakePlatform.createdCookieManagerParams, isNotEmpty);
       for (final cmParams in fakePlatform.createdCookieManagerParams) {
@@ -3655,43 +3641,21 @@ void main() {
       }
     });
 
-    test('#5 兼容模式首个 WebView 等待 polyfill；CsrfTokenService 内存优先与挂起读取均不被旧值覆写', () async {
-      // (a) 兼容模式首个 WebView 创建前未预热：自动等待单飞加载拿到完整 polyfill 脚本。
+    test('#5 后台 WebView 不等待论坛补丁，CsrfTokenService 内存优先与挂起读取均不被旧值覆写', () async {
       WebViewSettings.resetPolyfillForTesting();
       addTearDown(WebViewSettings.resetPolyfillForTesting);
-
-      final loaderStarted = Completer<void>();
-      final loaderRelease = Completer<String>();
-      var loadCalls = 0;
-      WebViewSettings.debugPolyfillAssetLoader = (_) {
-        loadCalls++;
-        if (!loaderStarted.isCompleted) loaderStarted.complete();
-        return loaderRelease.future;
-      };
-
-      var prepareDone = false;
-      final prepareFuture = SiteWebViewRuntime.instance
+      final version = Completer<String?>();
+      WebViewSettings.debugWebViewVersionReader = () => version.future;
+      WebViewSettings.debugPolyfillAssetLoader = (path) async => path;
+      final loading = WebViewSettings.preloadScripts(discourse: true);
+      final prepared = await SiteWebViewRuntime.instance
           .prepareCreateResourcesForTesting(isWindowsOverride: false)
-          .then((res) {
-            prepareDone = true;
-            return res;
-          });
-      // 同时并发触发 preloadPolyfill()，二者必须共享同一 Future。
-      final concurrentPreload = WebViewSettings.preloadPolyfill();
-      await loaderStarted.future.timeout(const Duration(seconds: 2));
-      await Future<void>.delayed(const Duration(milliseconds: 20));
-      expect(prepareDone, isFalse);
-      expect(loadCalls, 1);
-
-      const markerScript = 'window.__batch7CompatPolyfillLoaded = true;';
-      loaderRelease.complete(markerScript);
-      final prepared = await prepareFuture.timeout(const Duration(seconds: 2));
-      await concurrentPreload;
-      expect(loadCalls, 1);
-      expect(
-        prepared.userScripts.any((s) => s.source == markerScript),
-        isTrue,
-      );
+          .timeout(const Duration(seconds: 2));
+      expect(prepared.userScripts, isEmpty);
+      version.complete(null);
+      await loading;
+      expect(WebViewSettings.initialScripts(discourse: true), hasLength(2));
+      expect(WebViewSettings.initialScripts(), isEmpty);
 
       // (b) CsrfTokenService 内存优先：先 setCsrfToken / clearCsrfToken 再调 init() 均不读旧盘覆写。
       final csrf = CsrfTokenService();

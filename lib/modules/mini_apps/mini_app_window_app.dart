@@ -14,7 +14,6 @@ import '../../models/user.dart';
 import '../../providers/core_providers.dart';
 import '../../providers/theme_provider.dart';
 import '../../services/auth_session.dart';
-import '../../services/webview_settings.dart';
 import '../../services/windows_webview_environment_service.dart';
 import '../../utils/time_utils.dart';
 import '../../utils/image_decode_gate.dart' show FluxdoWidgetsBinding;
@@ -118,8 +117,8 @@ Future<Widget> _initializeWindow(
   } else {
     await LocaleSettings.setLocaleRaw(locale).timeout(_startupTimeout);
   }
-  await Future.wait([TimeUtils.initialize(), WebViewSettings.preloadPolyfill()])
-      .timeout(_startupTimeout);
+  // 运行页确定引擎后再准备所需脚本，独立窗口不预热论坛资源。
+  await TimeUtils.initialize().timeout(_startupTimeout);
   await SystemChrome.setEnabledSystemUIMode(SystemUiMode.edgeToEdge)
       .timeout(_startupTimeout);
 

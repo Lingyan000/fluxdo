@@ -115,6 +115,7 @@ class HcppOverlayWorkaroundFlutterJNI : FlutterJNI() {
     private var needsWindow = true
     private var pacedFrame = false
     private var overlayCreated = false
+    private val webViewOrder = HcppWebViewOrder()
 
     private fun bindActivity(activity: Activity) {
         needsWindow = true
@@ -317,6 +318,15 @@ class HcppOverlayWorkaroundFlutterJNI : FlutterJNI() {
         viewWidth: Int, viewHeight: Int, mutatorsStack: FlutterMutatorsStack,
     ) {
         needsWindow = true
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.UPSIDE_DOWN_CAKE &&
+            updateWebViewPosition(
+                controller2?.getPlatformViewById(viewId), x, y, width, height,
+                viewWidth, viewHeight, mutatorsStack,
+                webViewOrder,
+            )
+        ) return
+        // 其他平台视图仍由引擎立即置顶，先完成它之前的 WebView 排序。
+        webViewOrder.flush()
         super.onDisplayPlatformView2(viewId, x, y, width, height, viewWidth, viewHeight, mutatorsStack)
     }
 
@@ -328,6 +338,7 @@ class HcppOverlayWorkaroundFlutterJNI : FlutterJNI() {
 
     @Keep
     override fun swapTransactions() {
+        webViewOrder.flush()
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.UPSIDE_DOWN_CAKE && framePacer != null) {
             val decor = hostActivityRef?.get()?.window?.peekDecorView()
             val independent = !needsWindow && decor?.isShown == true &&

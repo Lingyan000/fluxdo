@@ -602,6 +602,10 @@ class AppConstants {
     return sanitized;
   }
 
+  /// 直接读取 Safari 产品版本，不使用持久化的 UA 或默认版本。
+  static Future<String?> readSafariProductVersion() =>
+      _systemInfoChannel.invokeMethod<String>('getSafariVersion');
+
   /// 从原生层读取本机 Safari 的版本号 (CFBundleShortVersionString)。
   /// 用于补齐 Apple WKWebView 默认 UA 缺失的 Version/x.y 段。
   /// 读不到时返回 null，由 sanitize / fallback 处使用保守默认值。
@@ -617,9 +621,7 @@ class AppConstants {
           _nativeBrowserIdentity = {'native_metadata_status': 'channel_error'};
         }
       }
-      final version = await _systemInfoChannel.invokeMethod<String>(
-        'getSafariVersion',
-      );
+      final version = await readSafariProductVersion();
       final verified = iosSafariUserAgentVersion(version);
       if (verified == null) {
         _safariReadStatus = version == null || version.isEmpty

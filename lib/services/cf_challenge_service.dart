@@ -1690,7 +1690,7 @@ class _CfChallengePageState extends State<CfChallengePage> {
         injectionTime: UserScriptInjectionTime.AT_DOCUMENT_START,
         forMainFrameOnly: true,
       ),
-      ...WebViewSettings.compatPolyfillScripts,
+      ...WebViewSettings.initialScripts(),
     ]);
   }
 

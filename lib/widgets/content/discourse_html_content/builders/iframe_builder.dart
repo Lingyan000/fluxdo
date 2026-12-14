@@ -1,4 +1,5 @@
 import 'dart:async';
+import 'dart:collection' show UnmodifiableListView;
 import 'dart:io';
 
 import 'package:common_ui/common_ui.dart';
@@ -23,6 +24,9 @@ import '../../../../services/auth_session.dart';
 import '../../../../services/network/cookie/cookie_jar_service.dart';
 import '../../../../services/network/cookie/webview_cookie_priming.dart';
 import '../../../../services/windows_webview_environment_service.dart';
+import '../../../common/positioned_stream_list.dart';
+import 'android_iframe_mount.dart';
+import 'reddit_embed.dart';
 
 /// 是否需要交互遮罩（macOS 上 WebView 会捕获滚动事件）
 bool get _needsInteractionMask => !kIsWeb && Platform.isMacOS;
@@ -142,6 +146,28 @@ class IframeAttributes {
 
   /// 获取完整 URL
   String get fullUrl => UrlHelper.resolveUrl(src);
+
+  bool get isRedditEmbed =>
+      classes.contains('reddit-onebox') &&
+      RedditEmbed.isEmbed(Uri.tryParse(fullUrl));
+}
+
+/// 嵌入文档只使用自身的尺寸协议和可选诊断。来源仅决定 Cookie 准备流程。
+class IframeWebViewConfig {
+  IframeWebViewConfig(IframeAttributes attrs)
+    : isAppHost = CookieJarService.matchesAppHost(
+        Uri.tryParse(attrs.fullUrl)?.host,
+      ),
+      isRedditEmbed = attrs.isRedditEmbed;
+
+  final bool isAppHost;
+  final bool isRedditEmbed;
+
+  UnmodifiableListView<UserScript>? get initialUserScripts {
+    final scripts = WebViewSettings.initialScripts();
+    if (!isRedditEmbed) return scripts.isEmpty ? null : scripts;
+    return UnmodifiableListView([...scripts, RedditEmbed.resizeScript]);
+  }
 }
 
 /// iframe Widget
@@ -159,9 +185,17 @@ class _IframeWidgetState extends State<IframeWidget> with RouteAware {
   bool _hasError = false;
   bool _didLockLayout = false;
   bool _webViewActivated = false;
-  bool _webViewReady = WebViewSettings.isWebViewReady;
+  late IframeWebViewConfig _config;
+  late bool _webViewReady;
   bool _webViewInitFailed = false;
   int _webViewEpoch = 0;
+  // 仅在本次挂载内复用，加载遮罩变化时无需让插件重新构造平台视图参数。
+  InAppWebView? _webView;
+  double _embedWidth = 0;
+  double? _embedHeight;
+  double? _pendingHeight;
+  Timer? _heightTimer;
+  ValueNotifier<bool>? _waitingForScroll;
   EmbeddedBrowserLease? _browserLease;
   DeviceGestureSettings? _gestureSettings;
   HorizontalDragGestureRecognizer? _webViewDrag;
@@ -183,9 +217,78 @@ class _IframeWidgetState extends State<IframeWidget> with RouteAware {
     DynamicContentSuspensionService.instance.addListener(
       _handleDynamicContentSuspension,
     );
-    if (!_deferWindowsWebView && !_webViewReady) {
+    _configureWebView();
+  }
+
+  void _configureWebView() {
+    _discardPendingHeight();
+    _config = IframeWebViewConfig(widget.attributes);
+    _webViewReady = WebViewSettings.isWebViewReady();
+    _webViewInitFailed = false;
+    if ((!_deferWindowsWebView || _webViewActivated) && !_webViewReady) {
       unawaited(_prepareWebViewReady());
     }
+  }
+
+  void _discardPendingHeight() {
+    _heightTimer?.cancel();
+    _heightTimer = null;
+    _waitingForScroll?.removeListener(_onScrollActivity);
+    _waitingForScroll = null;
+    _pendingHeight = null;
+  }
+
+  void _queueHeight(double height) {
+    if (height == _pendingHeight) return;
+    // 回到当前高度也要撤销中间值，不能让之前的缩小请求延迟生效。
+    _discardPendingHeight();
+    if (height == _embedHeight) return;
+    _pendingHeight = height;
+    if (_isLoaded) _scheduleHeightUpdate();
+  }
+
+  void _scheduleHeightUpdate() {
+    // 字体、视频和底栏会在相邻几帧先后完成布局。只有最后一个稳定值
+    // 可以改变平台视图尺寸。加载期间只记录最新值，加载结束时再给
+    // viewport 调整触发的重排留出同样的稳定时间。
+    _heightTimer = Timer(const Duration(milliseconds: 120), () {
+      _heightTimer = null;
+      _applyPendingHeight();
+    });
+  }
+
+  void _onScrollActivity() {
+    if (_waitingForScroll?.value != false) return;
+    // 滚动结束通知也可能来自列表布局，等当前同步操作结束再保位。
+    scheduleMicrotask(_applyPendingHeight);
+  }
+
+  void _applyPendingHeight() {
+    final height = _pendingHeight;
+    if (!mounted ||
+        !_isLoaded ||
+        _hasError ||
+        height == null ||
+        _heightTimer != null) {
+      return;
+    }
+    final scrolling = Scrollable.maybeOf(
+      context,
+      axis: Axis.vertical,
+    )?.position.isScrollingNotifier;
+    if (scrolling != null && scrolling.value) {
+      if (scrolling != _waitingForScroll) {
+        _waitingForScroll?.removeListener(_onScrollActivity);
+        _waitingForScroll = scrolling;
+        scrolling.addListener(_onScrollActivity);
+      }
+      return;
+    }
+    _discardPendingHeight();
+    if (_embedHeight == height) return;
+    PositionedStreamList.keepPositionOnResizeAboveViewport(context);
+    RedditEmbed.rememberHeight(widget.attributes.fullUrl, _embedWidth, height);
+    setState(() => _embedHeight = height);
   }
 
   Future<void> _prepareWebViewReady() async {
@@ -236,6 +339,7 @@ class _IframeWidgetState extends State<IframeWidget> with RouteAware {
 
   @override
   void dispose() {
+    _discardPendingHeight();
     DynamicContentSuspensionService.instance.removeListener(
       _handleDynamicContentSuspension,
     );
@@ -261,7 +365,7 @@ class _IframeWidgetState extends State<IframeWidget> with RouteAware {
       return;
     }
     _browserLease = lease;
-    final ready = WebViewSettings.isWebViewReady;
+    final ready = WebViewSettings.isWebViewReady();
     setState(() {
       _webViewActivated = true;
       _webViewReady = ready;
@@ -274,7 +378,10 @@ class _IframeWidgetState extends State<IframeWidget> with RouteAware {
 
   void _deactivateWindowsWebView() {
     if (!mounted || !_webViewActivated) return;
+    _discardPendingHeight();
     _webViewEpoch++;
+    _webView = null;
+    _embedHeight = null;
     _webViewDrag = null;
     // release() 幂等:onRevoked 路径 pool 已释放,重复调用无害;
     // 挂起路径(_handleDynamicContentSuspension)必须在此归还,否则槽位泄漏。
@@ -351,16 +458,39 @@ class _IframeWidgetState extends State<IframeWidget> with RouteAware {
   }
 
   @override
+  void didUpdateWidget(IframeWidget oldWidget) {
+    super.didUpdateWidget(oldWidget);
+    final old = oldWidget.attributes;
+    final next = widget.attributes;
+    if (old.fullUrl != next.fullUrl ||
+        _config.isRedditEmbed != next.isRedditEmbed) {
+      _webViewEpoch++;
+      _isLoaded = false;
+      _hasError = false;
+      _configureWebView();
+    }
+    if (old.allowScripts != next.allowScripts ||
+        old.allowAutoplay != next.allowAutoplay ||
+        old.allowFullscreen != next.allowFullscreen) {
+      _webView = null;
+    }
+  }
+
+  @override
   Widget build(BuildContext context) {
     final attrs = widget.attributes;
-    final requiresCookieSync = CookieJarService.matchesAppHost(
-      Uri.tryParse(attrs.fullUrl)?.host,
-    );
+    final url = attrs.fullUrl;
+    final config = _config;
+    final reddit = config.isRedditEmbed;
+    final viewKey = ValueKey((url, reddit));
+    if (_webView?.key != viewKey) {
+      _webView = null;
+      _embedHeight = null;
+    }
     final theme = Theme.of(context);
     final deferWindowsWebView = _deferWindowsWebView;
     final showWebView = !deferWindowsWebView || _webViewActivated;
-    final canMountWebView =
-        showWebView && _webViewReady && !_webViewInitFailed;
+    final canMountWebView = showWebView && _webViewReady && !_webViewInitFailed;
 
     // 构建内容 Widget
     Widget content = ClipRSuperellipse(
@@ -370,78 +500,99 @@ class _IframeWidgetState extends State<IframeWidget> with RouteAware {
           // Windows 快速滚动时禁止自动创建 WebView2 Controller。用户明确
           // 点击后才加载，避免列表构建/回收堵住 Win32 平台消息线程。
           if (canMountWebView)
-            Offstage(
-              offstage: _routeOverlayed,
-              child: InAppWebView(
-                key: ValueKey(attrs.fullUrl),
-                webViewEnvironment: deferWindowsWebView
-                    ? WindowsWebViewEnvironmentService.instance.environment
-                    : null,
-                initialUrlRequest: requiresCookieSync
-                    ? null
-                    : URLRequest(
-                        url: WebUri(attrs.fullUrl),
-                        headers: {'Referer': AppConstants.baseUrl},
-                      ),
-                initialSettings: _buildSettings(attrs),
-                initialUserScripts: WebViewSettings.compatPolyfillScripts,
-                onWebViewCreated: (controller) async {
-                  final epoch = ++_webViewEpoch;
-                  WebViewSettings.registerJsErrorReporter(controller);
-                  if (!requiresCookieSync) return;
-                  final generation = AuthSession().generation;
-                  try {
-                    await WebViewCookiePriming.instance.prime(attrs.fullUrl);
-                    if (!mounted ||
-                        epoch != _webViewEpoch ||
-                        widget.attributes.fullUrl != attrs.fullUrl ||
-                        !AuthSession().isValid(generation)) {
-                      return;
+            _mountWebView(
+              viewKey,
+              (_) => Offstage(
+                offstage: _routeOverlayed,
+                child: _webView ??= InAppWebView(
+                  key: viewKey,
+                  webViewEnvironment: deferWindowsWebView
+                      ? WindowsWebViewEnvironmentService.instance.environment
+                      : null,
+                  initialUrlRequest: config.isAppHost
+                      ? null
+                      : URLRequest(
+                          url: WebUri(url),
+                          headers: {'Referer': AppConstants.baseUrl},
+                        ),
+                  initialSettings: _buildSettings(attrs),
+                  initialUserScripts: config.initialUserScripts,
+                  onWebViewCreated: (controller) async {
+                    final epoch = ++_webViewEpoch;
+                    WebViewSettings.registerJsErrorReporter(controller);
+                    if (reddit) {
+                      final source = Uri.parse(url);
+                      controller.addJavaScriptHandler(
+                        handlerName: RedditEmbed.handler,
+                        callback: (JavaScriptHandlerFunctionData data) {
+                          if (!mounted ||
+                              epoch != _webViewEpoch ||
+                              _webView?.key != viewKey) {
+                            return;
+                          }
+                          final height = RedditEmbed.readHeight(data, source);
+                          if (height != null) _queueHeight(height);
+                        },
+                      );
                     }
-                    await controller.loadUrl(
-                      urlRequest: URLRequest(
-                        url: WebUri(attrs.fullUrl),
-                        headers: {'Referer': AppConstants.baseUrl},
-                      ),
-                    );
-                  } catch (error) {
-                    debugPrint('[Iframe] Cookie 准备或页面导航失败: $error');
-                    if (mounted && epoch == _webViewEpoch) {
-                      setState(() => _hasError = true);
+                    if (!config.isAppHost) return;
+                    final generation = AuthSession().generation;
+                    try {
+                      await WebViewCookiePriming.instance.prime(url);
+                      if (!mounted ||
+                          epoch != _webViewEpoch ||
+                          widget.attributes.fullUrl != url ||
+                          !AuthSession().isValid(generation)) {
+                        return;
+                      }
+                      await controller.loadUrl(
+                        urlRequest: URLRequest(
+                          url: WebUri(url),
+                          headers: {'Referer': AppConstants.baseUrl},
+                        ),
+                      );
+                    } catch (error) {
+                      debugPrint('[Iframe] Cookie 准备或页面导航失败: $error');
+                      if (mounted && epoch == _webViewEpoch) {
+                        setState(() => _hasError = true);
+                      }
                     }
-                  }
-                },
-                onReceivedServerTrustAuthRequest: (_, challenge) =>
-                    WebViewSettings.handleServerTrustAuthRequest(challenge),
-                // 允许 WebView 接收水平滑动手势
-                gestureRecognizers: {
-                  Factory<HorizontalDragGestureRecognizer>(
-                    () =>
-                        _webViewDrag = HorizontalDragGestureRecognizer()
-                          ..gestureSettings = _gestureSettings,
-                  ),
-                },
-                onEnterFullscreen: (controller) {
-                  _lockLayout();
-                },
-                onExitFullscreen: (controller) {
-                  _unlockLayoutIfNeeded();
-                },
-                onLoadStart: (controller, url) {
-                  if (mounted) {
-                    setState(() {
-                      _isLoaded = false;
-                      _hasError = false;
-                    });
-                  }
-                },
-                onLoadStop: (controller, url) async {
-                  if (mounted) {
-                    setState(() => _isLoaded = true);
-                  }
-                  // 注入 viewport meta 标签，确保内容正确缩放
-                  await controller.evaluateJavascript(
-                    source: '''
+                  },
+                  onReceivedServerTrustAuthRequest: (_, challenge) =>
+                      WebViewSettings.handleServerTrustAuthRequest(challenge),
+                  // 允许 WebView 接收水平滑动手势
+                  gestureRecognizers: {
+                    Factory<HorizontalDragGestureRecognizer>(
+                      () =>
+                          _webViewDrag = HorizontalDragGestureRecognizer()
+                            ..gestureSettings = _gestureSettings,
+                    ),
+                  },
+                  onEnterFullscreen: (controller) {
+                    _lockLayout();
+                  },
+                  onExitFullscreen: (controller) {
+                    _unlockLayoutIfNeeded();
+                  },
+                  onLoadStart: (controller, url) {
+                    if (!mounted || _webView?.key != viewKey) return;
+                    _discardPendingHeight();
+                    if (_isLoaded || _hasError) {
+                      setState(() {
+                        _isLoaded = false;
+                        _hasError = false;
+                      });
+                    }
+                  },
+                  onLoadStop: (controller, url) async {
+                    if (!mounted || _webView?.key != viewKey) return;
+                    if (!_isLoaded) {
+                      setState(() => _isLoaded = true);
+                      if (_pendingHeight != null) _scheduleHeightUpdate();
+                    }
+                    // 注入 viewport meta 标签，确保内容正确缩放
+                    await controller.evaluateJavascript(
+                      source: '''
                     (function() {
                       var meta = document.querySelector('meta[name="viewport"]');
                       if (!meta) {
@@ -449,37 +600,44 @@ class _IframeWidgetState extends State<IframeWidget> with RouteAware {
                         meta.name = 'viewport';
                         document.head.appendChild(meta);
                       }
-                      meta.content = 'width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no';
+                      var content = 'width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no';
+                      if (meta.content !== content) meta.content = content;
                     })();
                   ''',
-                  );
-                },
-                onReceivedError: (controller, request, error) {
-                  // 只有主框架加载失败才显示错误
-                  // 忽略子资源（JS、图片、视频海报等）的加载错误
-                  if (mounted && request.isForMainFrame == true) {
-                    setState(() => _hasError = true);
-                  }
-                },
-                // 拦截用户点击的链接，使用 WebViewPage 打开
-                shouldOverrideUrlLoading: (controller, navigationAction) async {
-                  // 只拦截用户主动点击的链接
-                  if (navigationAction.navigationType !=
-                      NavigationType.LINK_ACTIVATED) {
-                    return NavigationActionPolicy.ALLOW;
-                  }
+                    );
+                  },
+                  onReceivedError: (controller, request, error) {
+                    // 只有主框架加载失败才显示错误
+                    // 忽略子资源（JS、图片、视频海报等）的加载错误
+                    if (mounted &&
+                        _webView?.key == viewKey &&
+                        !_hasError &&
+                        request.isForMainFrame == true) {
+                      _discardPendingHeight();
+                      setState(() => _hasError = true);
+                    }
+                  },
+                  // 拦截用户点击的链接，使用 WebViewPage 打开
+                  shouldOverrideUrlLoading:
+                      (controller, navigationAction) async {
+                        // 只拦截用户主动点击的链接
+                        if (navigationAction.navigationType !=
+                            NavigationType.LINK_ACTIVATED) {
+                          return NavigationActionPolicy.ALLOW;
+                        }
 
-                  final url = navigationAction.request.url?.toString();
-                  if (url == null) {
-                    return NavigationActionPolicy.ALLOW;
-                  }
+                        final url = navigationAction.request.url?.toString();
+                        if (url == null) {
+                          return NavigationActionPolicy.ALLOW;
+                        }
 
-                  // 使用 WebViewPage 打开
-                  if (mounted) {
-                    WebViewPage.open(context, url);
-                  }
-                  return NavigationActionPolicy.CANCEL;
-                },
+                        // 使用 WebViewPage 打开
+                        if (mounted) {
+                          WebViewPage.open(context, url);
+                        }
+                        return NavigationActionPolicy.CANCEL;
+                      },
+                ),
               ),
             ),
           if (!showWebView)
@@ -595,13 +753,32 @@ class _IframeWidgetState extends State<IframeWidget> with RouteAware {
       ),
     );
 
-    // 始终使用响应式宽高比布局，忽略固定像素尺寸
-    // 这样可以适配不同屏幕尺寸，避免在小屏幕上溢出或在大屏幕上显得太小
     Widget sizedContent;
 
-    // 特殊情况：如果只有固定高度（没有宽度或宽度是百分比），使用固定高度
-    // 例如：width="100%" height="111"
-    if (attrs.height != null && attrs.height! > 0 && attrs.width == null) {
+    if (reddit && showWebView) {
+      // Discourse 的宽度是上限，高度是首次收到卡片尺寸前的占位值。
+      sizedContent = LayoutBuilder(
+        builder: (context, constraints) {
+          final width = constraints.loosen().constrainWidth(
+            RedditEmbed.maxWidth,
+          );
+          if (_embedWidth != width || _embedHeight == null) {
+            if (_embedWidth != width) _discardPendingHeight();
+            _embedWidth = width;
+            _embedHeight = RedditEmbed.cachedHeight(url, width) ?? _embedHeight;
+          }
+          final height = _embedHeight ??= RedditEmbed.initialHeight(
+            attrs.height,
+          );
+          return Center(
+            heightFactor: 1,
+            child: SizedBox(width: width, height: height, child: content),
+          );
+        },
+      );
+    } else if (attrs.height != null &&
+        attrs.height! > 0 &&
+        attrs.width == null) {
       sizedContent = SizedBox(
         width: double.infinity,
         height: attrs.height,
@@ -620,6 +797,10 @@ class _IframeWidgetState extends State<IframeWidget> with RouteAware {
       child: sizedContent,
     );
   }
+
+  Widget _mountWebView(Key key, WidgetBuilder builder) => Platform.isAndroid
+      ? AndroidIframeMount(key: key, builder: builder)
+      : builder(context);
 
   InAppWebViewSettings _buildSettings(IframeAttributes attrs) {
     return InAppWebViewSettings(
