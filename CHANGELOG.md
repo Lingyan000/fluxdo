@@ -2,6 +2,284 @@
 
 所有版本的变更记录。beta / rc 版本提交在 stable 发版时会折叠并入对应 stable 版本。
 
+## [0.2.33] - 2026-12-14
+
+
+### 🌟 新功能
+
+- 为网络请求与建连日志补充地址族诊断字段 by @Lingyan000
+
+- 优化稍后阅读卡片与长按选帖，支持首页内嵌入口 by @Lingyan000
+
+- 新增帖子表格全屏查看页及排序筛选、卡片视图与多格式导出 by @Lingyan000
+
+- 接入响应式帖子正文排版规范并扩展可选正文字体与垂直度量归一化 by @Lingyan000
+
+- 连接监控页展示请求远端 IP 与协议族标识，并覆盖失败与代理连接 by @Lingyan000
+
+- 新增内容展示样式设置，支持自定义表格外观与列宽方式 by @Lingyan000
+
+- 优化 IPv6 路由自动治理与事件驱动竞速，升级全局 IP 协议三态设置 by @Lingyan000
+
+- 实现动态 SVG 跨帖运行期内存复用并修复签名滚动闪烁与高度跳动 by @Lingyan000
+
+- 完善动态 SVG 与受控位图缓存策略、逐跳凭据校验及图像流生命周期 by @Lingyan000
+
+- 为复杂静态 SVG 接入 Rust resvg 原生光栅化核心 by @Lingyan000
+
+- 为苹果端音视频新增无 Range 服务端回环流式 206 兼容代理 by @Lingyan000
+
+- 升级代码块卡片界面、虚拟化直绘渲染并修复自动换行行号 by @Lingyan000
+
+- 抽离公共光学模糊过渡原语、接入首批原位切换场景并补充组件规范 by @Lingyan000
+
+- 优化编辑器源码与富文本切换动画及软键盘保活体验 by @Lingyan000
+
+- 完善富文本编辑器宿主拆分、交互手感与多端界面体验 by @Lingyan000
+
+- 补齐网络核心隧道断开、请求监控数据与双通道出口检测能力 by @Lingyan000
+
+- 优化富文本撰写器快捷补全、双端上下文工具栏、选区气泡条与原地源码接线 by @Lingyan000
+
+- 补齐 Android 视频 HDR 色调映射与全屏真 HDR 表面无缝升级 by @Lingyan000
+
+- 升级预测式返回、全跟手页面转场并新增转场与手势设置 by @Lingyan000
+
+- 书签删除支持撤销 by @Lingyan000
+
+- 支持在回复编辑器切换为链接话题回复并优化顶栏交互 by @Lingyan000
+
+- 增强 OCR 段落选区、译图精准擦除、模型并行拉取与标点转换 by @Lingyan000
+
+- 全面优化移动端富文本输入、模板往返、@ 提及与预览渲染体验 by @Lingyan000
+
+
+### 🐛 修复
+
+- 修复加分与问答评论弹层表情键盘切换塌底和抖动 by @Lingyan000
+
+- 修复同一帖内滚动时折叠等交互状态丢失的问题 by @Lingyan000
+
+- 修复旧版 WebView 无法启动微应用的问题 by @Lingyan000
+
+- 修复外链视频缺少来源信息导致播放失败的问题 by @Lingyan000
+
+- 修复长帖正文截断头像光晕的问题 by @Lingyan000
+
+- 默认启用 Android 列表慢拖平滑和中速衔接 by @Lingyan000
+
+- 修复插件自动更新测试在 Windows 清理临时目录时的文件占用 by @Lingyan000
+
+- 修复命令行工具测试临时项目缺少补丁脚本的问题 by @Lingyan000
+
+- 修复 Android WebView 全屏时 Flutter 浮层局部露出 by @Lingyan000
+
+- 修复快捷回复与全屏回复切换时正文和草稿不同步 by @Lingyan000
+
+- 修复 Flatpak 包补丁缺失、Windows unzip 缺失与插件工具前导脚本同步 by @Lingyan000
+
+- 修复 H3 探针随机 UDP 端口与同端口 TCP 绑定冲突 by @Lingyan000
+
+- 修复认证 Cookie 回写窗口、迟到写删自愈与未决重放边界 by @Lingyan000
+
+- 更新 fluxdo_render 子模块以修复段尾换行引发的图后大块空白 by @Lingyan000
+
+- 修复移动端编辑器键盘、表情面板与工具抽屉三态互斥及面板缩矮问题 by @Lingyan000
+
+- 修复跨账号状态、MessageBus、媒体缓存与 Skia 原生资源内存泄漏 by @Lingyan000
+
+- 修复 Android/Apple 原生通道、QJS 运行时与媒体转码内存泄漏及任务隔离 by @Lingyan000
+
+- 修复 Windows 与 Linux WebView 原生层资源、纹理及桥接内存泄漏 by @Lingyan000
+
+- 修复复用 HTTP/2 连接劣化卡死与超时重试按失败连接 ID 精准换连 by @Lingyan000
+
+- 修复帖子选区松手消失、图片托柄卡死与边缘滚动越界 by @Lingyan000
+
+- 修复话题详情页在 MessageBus 实时推送场景下漏楼问题 by @Lingyan000
+
+- 修复 Android 视频插件无 Binding 注册崩溃并补齐初始化错误落盘日志 by @Lingyan000
+
+- 优化网络核心路由记忆、TLS 票据清理与可重试读取超时恢复 by @Lingyan000
+
+- 修复 refreshPost 尾部重试丢失 updatedAt 导致重复拉取单帖 by @Lingyan000
+
+- 修复 CF 手动验证期间续期竞态并补齐短窗口复发兼容模式兜底 by @Lingyan000
+
+- 修复创建话题入场缩放转场导致富文本块把手错位 by @Lingyan000
+
+- 修复富文本编辑器上传草稿、表格浮层、快捷键与 Onebox 预览链路缺陷 by @Lingyan000
+
+- 修复 Android 14+ HCPP 浮层与 WebView 160+ 同事务合并触发原生崩溃 by @Lingyan000
+
+- 消除图片流无消费者主动取消的全局误报并保护同键新流缓存归属 by @Lingyan000
+
+- 为 HTTP/2 连接启用 PING 探活并修复半开死连接长期滞留连接池 by @Lingyan000
+
+- 修复话题底栏单手横滑选楼抬手时容易跳楼 by @Lingyan000
+
+- 修复安全验证后复用旧出口连接导致的反复 403 并补齐出口不一致提示 by @Lingyan000
+
+- 修复 CDK 领取前实时账号核验、提交前失败状态与客户端失效边界 by @Lingyan000
+
+- 收紧 Connect OAuth 回调校验与内置余额服务启用及重新授权确认 by @Lingyan000
+
+- 修复 Max-Age Cookie 重签与续期过期计算并兼容旧版记录升级 by @Lingyan000
+
+- 抽离纯 Dart SemVer 工具以修复引导脚本冷启动守卫与 CI 失败 by @Lingyan000
+
+- 修复 Android 视频穿透模糊弹框并补齐纹理裁切与旋转过桥 by @Lingyan000
+
+- 强化横滑防误触并迁移存量分页与侧滑组件 by @Lingyan000
+
+- 修复 CDK 冷启动误报授权过期并移除冗余会话校验 by @Lingyan000
+
+- 修复 Android 安全存储异常导致插件无法移除与启动失败 by @Lingyan000
+
+- 本地收藏补齐离线正文同步 by @Lingyan000
+
+- 修复 Android 升级重复下载与安装会话失败无法完成安装 (#441) by @Lingyan000
+
+- 修复发版基线与增量检查误选同主版本预发布标签 by @Lingyan000
+
+- 修复同话题楼层链接重复打开详情页 by @Lingyan000
+
+- 修复 Windows WebView2 写入非 Secure Cookie 导致同步失败 by @Lingyan000
+
+- 更新渲染子模块以修复选区拖动与滚动冲突 by @Lingyan000
+
+- 修复慢拖控件时误触分页与返回 by @Lingyan000
+
+- 修复手动打码画框触发全屏返回 by @Lingyan000
+
+- 修复浏览器地址栏输入与搜索面板动效 by @Lingyan000
+
+- 修复 connect 统计卡片冷启动并发请求触发连续 CF 挑战 by @Lingyan000
+
+- 修复话题编辑器和回复弹框的安全区布局 by @Lingyan000
+
+- 修复屏幕帧率设置重复显示 0 Hz by @Lingyan000
+
+
+### ⚡ 性能
+
+- ️ 按显示尺寸解码视频封面并分帧绘制缩略图 by @Lingyan000
+
+- ️ 分帧挂载帖子内嵌 WebView 并稳定动态卡片高度 by @Lingyan000
+
+- ️ 按文档用途和内核能力加载 WebView 兼容脚本 by @Lingyan000
+
+- ️ 减少 Android 滚动时嵌入 WebView 的重复布局和置顶 by @Lingyan000
+
+- ️ 统一 Android 列表拖动与惯性衔接，减少重复语义更新 by @Lingyan000
+
+- ️ 书签列表快速回滑时复用近期卡片 by @Lingyan000
+
+- ️ 优化长帖分段回滑和表格预热并统一横滑判定 by @Lingyan000
+
+- ️ 在性能监控中关联滚动位移、输入间隔和正文分段 by @Lingyan000
+
+- ️ 减少列表滚动时的图层遍历和导航栏重建 by @Lingyan000
+
+- ️ 按屏幕刷新节奏提交 Android HCPP 独立内容帧 by @Lingyan000
+
+- ️ 复用图片查看器转场期间的工具栏毛玻璃采样 by @Lingyan000
+
+- ️ 按显示尺寸解码静态 WebP，限制长网格与轮播的常驻图片 by @Lingyan000
+
+- ️ 复用正文缩略图并减少图片查看器转场时的解码和重建 by @Lingyan000
+
+- ️ 按需加载长帖表格行组，减少首次滚入和回滑时的布局开销 by @Lingyan000
+
+- ️ 优化贴内小程序卡片固定高度布局与详情缓存预取 by @Lingyan000
+
+- ️ 优化 SVG 渲染内核、XML/CSS 预处理与全签名 120Hz 调度底座 by @Lingyan000
+
+- ️ 优化 Cookie 持久化、WebView 适配、冷启动预加载与 Metaverse 持久化性能 by @Lingyan000
+
+- ️ 优化 Rust net_core 连接池与生命周期治理及 Dart 网络控制面 by @Lingyan000
+
+- ️ 优化 AI 多模态聊天流生命周期、图片孤儿清理与批量选图防 OOM by @Lingyan000
+
+- ️ 优化富文本渲染子模块、列表滚动、毛玻璃捕获与软键盘共振性能 by @Lingyan000
+
+- ️ 兼容模式启动预加载改为走 WebView 适配器并补齐认证 Cookie 并发与回退边界 by @Lingyan000
+
+- ️ 优化 SVG 渲染内核、自适应帧调度与原位播放体验 by @Lingyan000
+
+- ️ 优化创建话题页首帧秒开与草稿恢复体验 by @Lingyan000
+
+- ️ 优化 CDK 领取验证 Cookie 预热与脚本加载时机 by @Lingyan000
+
+
+### ♻️ 重构
+
+- 新增第三方 pub 包本地补丁机制并接入 full_svg_flutter 渲染扩展钩子 by @Lingyan000
+
+- 统一原生核心为 libfluxdo_core 并接入 Rust 高性能语法高亮 by @Lingyan000
+
+- 用自研纯函数 HTML 转换器替换 html2md 并补齐粘贴清洗 by @Lingyan000
+
+- 使用原生 Scrollable 处理页面横向分页手势 by @Lingyan000
+
+
+### 📝 文档
+
+- 添加 v0.2.33 版本亮点 by @Lingyan000
+
+
+### 🎨 样式
+
+- 创建与编辑话题页恢复使用统一的页面转场动画 by @Lingyan000
+
+- 优化搜索页键盘弹出时机、历史记录缓存与加载体验 by @Lingyan000
+
+
+### 🔧 其他
+
+- 发布 0.2.33 by @Lingyan000
+
+- 合并远端 dev 的微应用兼容修复和版本更新，同步稍后阅读与图片查看器优化 by @Lingyan000
+
+- 发布 0.2.33-beta.5 by @Lingyan000
+
+- 合并已推送的 WebView 滚动和脚本优化，保留本地稍后阅读和图片查看器提交 by @Lingyan000
+
+- 合并已推送的外链视频播放修复，保留本地稍后阅读和图片查看器提交 by @Lingyan000
+
+- 合并已推送的头像光晕修复，保留本地稍后阅读和图片查看器提交 by @Lingyan000
+
+- 合并已推送的滚动优化，保留本地稍后阅读和图片查看器提交 by @Lingyan000
+
+- 发布 0.2.33-beta.4 by @Lingyan000
+
+- 💄 表格默认使用卡片网格和固定限宽，设置页优先展示默认选项 by @Lingyan000
+
+- 发布 0.2.33-beta.3 by @Lingyan000
+
+- 💄 优化桌面端编辑器草稿恢复提示为底部居中玻璃浮岛 by @Lingyan000
+
+- 💄 更新 fluxdo_render：优化表格横线样式与弹性列宽并修复横滑选区托柄偏移 by @Lingyan000
+
+- 💄 优化帖内音频播放条界面并切换倍速至公共弹出菜单 by @Lingyan000
+
+- 💄 重构网络设置拓扑、搜索定位与诊断/连接监控页面 by @Lingyan000
+
+- 发布 0.2.33-beta.2 by @Lingyan000
+
+- 发布 0.2.33-beta.1 by @Lingyan000
+
+- ⬆️ 升级 Flutter 至 3.50.2 以修复 Windows AMD 显卡并发崩溃 by @Lingyan000
+
+- 发布 0.2.33-beta.0 by @Lingyan000
+
+- 💄 将我的页面入口更名为网页浏览和下载管理 by @Lingyan000
+
+
+
+
+**Full Changelog**: https://github.com/lingyan000/fluxdo/compare/v0.2.32...v0.2.33
+
 ## [0.2.32] - 2026-12-02
 
 
