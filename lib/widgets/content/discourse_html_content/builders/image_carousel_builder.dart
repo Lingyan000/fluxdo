@@ -1,5 +1,4 @@
 import 'dart:async' show unawaited;
-import 'dart:math' as math;
 import 'dart:ui' show PointerDeviceKind;
 
 import 'package:common_ui/common_ui.dart';
@@ -11,9 +10,13 @@ import 'package:m3e_ui/m3e_ui.dart';
 
 import '../../../../services/discourse_cache_manager.dart';
 import '../../../../services/image_decode_spec_memo.dart';
+import '../../../../services/request_cancellation.dart';
 import '../../../../utils/hero_visibility_controller.dart';
+import '../../../../utils/idle_task.dart';
 import '../../../../utils/image_zoom_cursor.dart';
+import '../../../common/first_paint_probe.dart';
 import '../../../common/hero_image.dart';
+import '../../../common/scroll_image_loader.dart';
 import '../image_utils.dart';
 import '../../svg_view.dart';
 import 'image_grid_builder.dart';
@@ -80,6 +83,12 @@ class _ImageCarouselState extends State<_ImageCarousel> {
   static final _page = RenderStateSlot<int>();
   late final PageController _pageController;
   int _currentIndex = 0;
+  int _direction = 1;
+  bool _painted = false;
+  final _neighbors = <String>{};
+  IdleTaskHandle? _idle;
+  CancelToken? _prefetch;
+  String? _loadingUrl;
 
   /// 已解析的 URL 缓存 (index -> resolvedUrl)
   final Map<int, String> _resolvedUrls = {};
@@ -104,6 +113,8 @@ class _ImageCarouselState extends State<_ImageCarousel> {
 
   @override
   void dispose() {
+    _idle?.cancel();
+    _prefetch?.cancel();
     _pageController.dispose();
     super.dispose();
   }
@@ -130,11 +141,7 @@ class _ImageCarouselState extends State<_ImageCarousel> {
         pending.add(i);
       }
     }
-    if (pending.isEmpty) {
-      // 所有 URL 已就绪，预加载相邻图片
-      _preloadAdjacent(_currentIndex);
-      return;
-    }
+    if (pending.isEmpty) return;
 
     // 按距当前页的距离排序，优先解析近的
     pending.sort(
@@ -149,22 +156,54 @@ class _ImageCarouselState extends State<_ImageCarousel> {
         setState(() => _resolvedUrls[i] = resolved);
         // 当前页或相邻页解析完成后，触发预加载
         if ((i - _currentIndex).abs() <= _preloadRange) {
-          _preloadAdjacent(_currentIndex);
+          _preloadAdjacent();
         }
       }
     }
   }
 
-  /// 预加载当前页 ± _preloadRange 的图片到磁盘缓存
-  void _preloadAdjacent(int centerIndex) {
-    final start = math.max(0, centerIndex - _preloadRange);
-    final end = math.min(widget.images.length - 1, centerIndex + _preloadRange);
-    for (int i = start; i <= end; i++) {
-      final url = _resolvedUrls[i];
-      if (url != null && !DiscourseSvgView.isKnownSvg(url)) {
-        unawaited(BlobImageCache.precache(BlobImageCache.contentBucket, url));
+  // 当前页由 Image 自己加载。轮播首次入屏后才按翻页方向串行预取邻页，
+  // 切到正在下载的那页时保留原请求，避免接手前取消导致重下。
+  void _preloadAdjacent() {
+    if (!_painted || _isSingle) return;
+    final current = _resolvedUrls[_currentIndex];
+    _neighbors.clear();
+    for (int step = 1; step <= _preloadRange; step++) {
+      for (final d in [_direction, -_direction]) {
+        final url = _resolvedUrls[_currentIndex + d * step];
+        if (url != null &&
+            url != current &&
+            !DiscourseSvgView.isKnownSvg(url)) {
+          _neighbors.add(url);
+        }
       }
     }
+    if (!_neighbors.remove(_loadingUrl) && _loadingUrl != current) {
+      _prefetch?.cancel();
+    }
+    _scheduleNeighbor();
+  }
+
+  void _scheduleNeighbor() {
+    if (_neighbors.isEmpty || _prefetch != null || _idle != null) return;
+    _idle = scheduleIdleTask(() {
+      _idle = null;
+      if (_neighbors.isEmpty) return;
+      final url = _loadingUrl = _neighbors.first;
+      _neighbors.remove(url);
+      final token = _prefetch = CancelToken();
+      unawaited(
+        BlobImageCache.precache(
+          BlobImageCache.contentBucket,
+          url,
+          cancellation: token,
+        ).whenComplete(() {
+          _loadingUrl = null;
+          _prefetch = null;
+          if (mounted) _scheduleNeighbor();
+        }),
+      );
+    });
   }
 
   bool get _isSingle => widget.images.length < 2;
@@ -180,10 +219,11 @@ class _ImageCarouselState extends State<_ImageCarousel> {
   }
 
   void _onPageChanged(int index) {
+    if (index != _currentIndex) _direction = (index - _currentIndex).sign;
     setState(() => _currentIndex = index);
     final id = widget.nodeId;
     if (id != null) _page.write(context, id, index);
-    _preloadAdjacent(index);
+    _preloadAdjacent();
   }
 
   Future<void> _openViewer(
@@ -284,24 +324,30 @@ class _ImageCarouselState extends State<_ImageCarousel> {
                       PointerDeviceKind.stylus,
                     },
                   ),
-                  child: DirectionalPageView.builder(
-                    controller: _pageController,
-                    itemCount: widget.images.length,
-                    onPageChanged: _onPageChanged,
-                    itemBuilder: (context, index) {
-                      return _CarouselSlide(
-                        index: index,
-                        keepAlive:
-                            (index - _currentIndex).abs() <= _preloadRange,
-                        resolvedUrl: _resolvedUrls[index],
-                        imageData: widget.images[index],
-                        galleryInfo: widget.galleryInfo,
-                        carouselHeight: _carouselHeight,
-                        theme: widget.theme,
-                        onTap: _openViewer,
-                        linkedImageBuilder: widget.linkedImageBuilder,
-                      );
+                  child: FirstPaintProbe(
+                    onFirstPaint: () {
+                      _painted = true;
+                      _preloadAdjacent();
                     },
+                    child: DirectionalPageView.builder(
+                      controller: _pageController,
+                      itemCount: widget.images.length,
+                      onPageChanged: _onPageChanged,
+                      itemBuilder: (context, index) {
+                        return _CarouselSlide(
+                          index: index,
+                          keepAlive:
+                              (index - _currentIndex).abs() <= _preloadRange,
+                          resolvedUrl: _resolvedUrls[index],
+                          imageData: widget.images[index],
+                          galleryInfo: widget.galleryInfo,
+                          carouselHeight: _carouselHeight,
+                          theme: widget.theme,
+                          onTap: _openViewer,
+                          linkedImageBuilder: widget.linkedImageBuilder,
+                        );
+                      },
+                    ),
                   ),
                 ),
                 // 导航按钮（仅多张图片时显示）
@@ -482,6 +528,7 @@ class _CarouselSlideState extends State<_CarouselSlide>
   Widget _buildImage(ImageProvider provider, {required bool fillSlot}) {
     return Image(
       image: provider,
+      frameBuilder: ScrollImageLoader.frame,
       // 盒子已由 AspectRatio 收成图片比例,此时 contain 与 fill 等效。
       // 但**必须用 contain**:AspectRatio 用的是 <img> 声明的宽高,而
       // Discourse 那个值偶尔与实际文件不符 —— 用 fill 会拉伸变形,

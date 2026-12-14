@@ -1406,7 +1406,11 @@ class BlobImageCache {
   }
 
   /// 预取:已缓存/在途则跳过,否则下载落盘。错误静默(预取尽力而为)。
-  static Future<void> precache(String bucket, String url) async {
+  static Future<void> precache(
+    String bucket,
+    String url, {
+    CancelToken? cancellation,
+  }) async {
     try {
       final key = _requestKey(bucket, url);
       if (_inflight.keys.any((flightKey) => flightKey.startsWith('$key|')) ||
@@ -1414,8 +1418,9 @@ class BlobImageCache {
         return;
       }
       if (await contains(bucket, url)) return;
-      await fetch(bucket, url);
+      await fetch(bucket, url, cancellation: cancellation);
     } catch (e) {
+      if (cancellation?.isCancelled == true) return;
       debugPrint('[BlobImageCache] precache 失败 $url: $e');
     }
   }

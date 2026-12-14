@@ -181,7 +181,12 @@ class _ReactionChip extends StatelessWidget {
               if (url.isEmpty)
                 Text(reaction.emoji, style: const TextStyle(fontSize: 15))
               else
-                Image(image: emojiImageProvider(url), width: 17, height: 17),
+                Image(
+                  image: emojiImageProvider(url),
+                  frameBuilder: ScrollImageLoader.frame,
+                  width: 17,
+                  height: 17,
+                ),
               const SizedBox(width: 5),
               Text(
                 '${reaction.count}',

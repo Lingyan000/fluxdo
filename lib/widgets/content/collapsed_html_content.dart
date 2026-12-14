@@ -5,6 +5,7 @@ import 'package:html/parser.dart' as html_parser;
 import '../../services/discourse_cache_manager.dart';
 import '../../utils/url_helper.dart';
 import '../common/emoji_text.dart';
+import '../common/scroll_image_loader.dart';
 
 /// 简介与帖子摘要的轻量预览，保留表情及显式分段，并按行数截断。
 class CollapsedHtmlContent extends StatelessWidget {
@@ -70,6 +71,7 @@ class CollapsedHtmlContent extends StatelessWidget {
                 alignment: PlaceholderAlignment.middle,
                 child: Image(
                   image: emojiImageProvider(UrlHelper.resolveUrlWithCdn(src!)),
+                  frameBuilder: ScrollImageLoader.frame,
                   width: size,
                   height: size,
                   fit: BoxFit.contain,

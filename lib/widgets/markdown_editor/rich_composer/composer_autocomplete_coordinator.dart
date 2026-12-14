@@ -27,6 +27,7 @@ import '../../../services/discourse_cache_manager.dart';
 import '../../../services/emoji_alias_service.dart';
 import '../../../services/emoji_handler.dart';
 import '../../common/smart_avatar.dart';
+import '../../common/scroll_image_loader.dart';
 import '../../mention/mention_autocomplete.dart';
 import '../../mention/mention_candidate_list.dart';
 import '../ai_content_block.dart';
@@ -1498,6 +1499,7 @@ class _EmojiCandidateRow extends StatelessWidget {
                   image: emojiImageProvider(
                     EmojiHandler().getEmojiUrl(hit.name),
                   ),
+                  frameBuilder: ScrollImageLoader.frame,
                   width: 20,
                   height: 20,
                   errorBuilder: (_, _, _) => const SizedBox(width: 20),

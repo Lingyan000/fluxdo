@@ -1,7 +1,6 @@
 import 'package:common_ui/common_ui.dart';
 import 'package:material_ui/material_ui.dart';
 import 'package:app_icons/app_icons.dart';
-import 'package:flutter/rendering.dart' show ScrollCacheExtent;
 import 'package:flutter/scheduler.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:shared_preferences/shared_preferences.dart';
@@ -11,7 +10,7 @@ import '../../providers/discourse_providers.dart';
 import '../../services/emoji_handler.dart';
 import '../../services/discourse_cache_manager.dart';
 import '../../utils/dialog_utils.dart';
-import '../common/app_bottom_sheet.dart';
+import '../common/scroll_image_loader.dart';
 import 'picker_search_header.dart';
 
 import 'package:m3e_ui/m3e_ui.dart';
@@ -319,8 +318,9 @@ class _EmojiPickerState extends ConsumerState<EmojiPicker>
   }
 
   Widget _buildContent(Map<String, List<Emoji>> emojiGroups) {
-    if (emojiGroups.isEmpty)
+    if (emojiGroups.isEmpty) {
       return Center(child: Text(S.current.emoji_notFound));
+    }
 
     // 内联搜索态:整个内容区切换为搜索视图(桌面悬浮弹层场景)
     if (_searching) {
@@ -660,6 +660,7 @@ class _EmojiCell extends StatelessWidget {
       gaplessPlayback: true,
       frameBuilder: (context, child, frame, wasSynchronouslyLoaded) {
         if (wasSynchronouslyLoaded || frame != null) return child;
+        ScrollImageLoader.pending(context);
         return DecoratedBox(
           decoration: ShapeDecoration(
             color: Theme.of(context).colorScheme.onSurfaceVariant

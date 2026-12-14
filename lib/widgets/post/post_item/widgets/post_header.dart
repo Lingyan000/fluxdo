@@ -16,6 +16,7 @@ import '../../../../services/discourse_cache_manager.dart';
 import '../../../../services/emoji_handler.dart';
 import '../../../../utils/url_helper.dart';
 import '../../../common/flair_badge.dart';
+import '../../../common/scroll_image_loader.dart';
 import '../../../common/smart_avatar.dart';
 import '../../../common/avatar_glow.dart';
 import '../../../common/radial_long_press_menu.dart';
@@ -47,6 +48,7 @@ class _PostAnniversaryIcon extends StatelessWidget {
       message: tooltip,
       child: Image(
         image: emojiImageProvider(url),
+        frameBuilder: ScrollImageLoader.frame,
         width: 14,
         height: 14,
         errorBuilder: (_, _, _) => const SizedBox.shrink(),

@@ -49,6 +49,7 @@ import '../../../widgets/common/positioned_stream_list.dart';
 import '../../../widgets/common/relative_time_text.dart';
 import '../../../widgets/common/radial_long_press_menu.dart';
 import '../../../widgets/common/smart_avatar.dart';
+import '../../../widgets/common/scroll_image_loader.dart';
 import '../../../widgets/user/avatar_action_menu.dart';
 import '../../../widgets/user/user_card.dart';
 import '../../../widgets/markdown_editor/emoji_popover.dart';
@@ -753,7 +754,7 @@ class _ChatChannelPageState extends ConsumerState<ChatChannelPage>
     final end = sel.isValid ? sel.end : value.text.length;
     // 前一字符非空白时补个空格,避免粘连成无效提及
     final needLeadingSpace =
-        start > 0 && !value.text.substring(start - 1, start).trim().isEmpty;
+        start > 0 && value.text.substring(start - 1, start).trim().isNotEmpty;
     final insert = '${needLeadingSpace ? ' ' : ''}@$username ';
     controller.value = TextEditingValue(
       text: value.text.replaceRange(start, end, insert),

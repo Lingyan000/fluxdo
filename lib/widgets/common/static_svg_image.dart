@@ -7,6 +7,7 @@ import '../../services/prepared_svg.dart';
 import '../../services/static_svg_cache.dart';
 import '../../services/svg_image_cache.dart';
 import '../content/svg_view.dart';
+import 'scroll_image_loader.dart';
 
 /// 只展示静态图。沿用外层的占位、失败、尺寸和裁切，不创建播放器或发起网络请求。
 class StaticSvgImage extends StatefulWidget {
@@ -56,7 +57,10 @@ class StaticSvgImage extends StatefulWidget {
       height: size,
       fit: fit,
       gaplessPlayback: gaplessPlayback,
-      frameBuilder: frameBuilder,
+      frameBuilder: (context, child, frame, sync) {
+        if (frame == null) ScrollImageLoader.pending(context);
+        return frameBuilder?.call(context, child, frame, sync) ?? child;
+      },
       errorBuilder: (_, error, _) =>
           error is SvgImageResponse ? svg(error.bytes) : fallback(),
     );

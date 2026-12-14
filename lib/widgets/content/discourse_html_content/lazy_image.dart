@@ -16,6 +16,7 @@ import '../../../utils/image_paint_gate.dart';
 import '../../common/first_paint_probe.dart';
 import '../../common/hero_image.dart';
 import '../../common/image_lift_menu.dart';
+import '../../common/scroll_image_loader.dart';
 import '../svg_view.dart';
 
 /// 帖子正文内容图组件:固定占位尺寸 + 解码分辨率约束 + 重绘隔离 + Hero。
@@ -378,7 +379,10 @@ class _LazyImageState extends State<LazyImage> {
             // provider 变化(如窗口宽变化导致解码宽变)时保留旧帧,避免闪白
             gaplessPlayback: true,
             frameBuilder: (context, child, frame, wasSynchronouslyLoaded) {
-              if (frame == null) return placeholderBox();
+              if (frame == null) {
+                ScrollImageLoader.pending(context);
+                return placeholderBox();
+              }
               // 首绘闸门:缓存同步命中(纹理早已上传)与已获准的直接显示;
               // 新解码完成的图申请本帧名额,拿不到先继续占位,获准回调里
               // setState 放行 —— 多图同帧集中上传由此摊成逐帧一张

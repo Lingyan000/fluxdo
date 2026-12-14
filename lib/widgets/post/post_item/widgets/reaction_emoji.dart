@@ -5,6 +5,7 @@ import '../../../../services/avif_image_provider.dart';
 import '../../../../services/discourse_cache_manager.dart';
 import '../../../../services/dio_http_client.dart' show HttpStatusException;
 import '../../../../services/emoji_handler.dart';
+import '../../../common/scroll_image_loader.dart';
 
 /// 本次运行内确认没有动态版(动态表情集 404)的表情,不再请求。
 final Set<String> _staticOnlyReactions = {};
@@ -383,6 +384,7 @@ class _StaticReactionEmoji extends StatelessWidget {
   Widget build(BuildContext context) {
     return Image(
       image: emojiImageProvider(EmojiHandler().getEmojiUrl(reactionId)),
+      frameBuilder: ScrollImageLoader.frame,
       width: size,
       height: size,
       gaplessPlayback: true,

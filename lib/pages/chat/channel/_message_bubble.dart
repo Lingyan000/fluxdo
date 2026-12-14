@@ -280,7 +280,12 @@ class _MessageBubbleState extends State<_MessageBubble> {
           mainAxisSize: MainAxisSize.min,
           children: [
             if (url.isNotEmpty)
-              Image(image: emojiImageProvider(url), width: 22, height: 22)
+              Image(
+                image: emojiImageProvider(url),
+                frameBuilder: ScrollImageLoader.frame,
+                width: 22,
+                height: 22,
+              )
             else
               Text(reaction.emoji),
             const SizedBox(width: 8),
@@ -726,7 +731,12 @@ class _MessageBubbleState extends State<_MessageBubble> {
           runSpacing: 2,
           children: [
             for (final url in jumbo)
-              Image(image: emojiImageProvider(url), width: size, height: size),
+              Image(
+                image: emojiImageProvider(url),
+                frameBuilder: ScrollImageLoader.frame,
+                width: size,
+                height: size,
+              ),
           ],
         ),
       );
@@ -872,6 +882,7 @@ class _HoverActionBar extends StatelessWidget {
                                 )
                               : Image(
                                   image: emojiImageProvider(url),
+                                  frameBuilder: ScrollImageLoader.frame,
                                   width: 20,
                                   height: 20,
                                 );
