@@ -394,13 +394,17 @@ class _MiniAppRunnerPageState extends ConsumerState<MiniAppRunnerPage>
         _details.app.id,
         AppConstants.baseUrl,
       );
+      final site = Uri.parse(AppConstants.baseUrl);
       _hostScripts = [
         UserScript(
           forMainFrameOnly: false,
           injectionTime: UserScriptInjectionTime.AT_DOCUMENT_START,
-          source: MiniAppHostAdapter.frameViewportScript(
-            Uri.parse(AppConstants.baseUrl),
-          ),
+          source: MiniAppHostAdapter.abortSignalScript(site, _details.app.id),
+        ),
+        UserScript(
+          forMainFrameOnly: false,
+          injectionTime: UserScriptInjectionTime.AT_DOCUMENT_START,
+          source: MiniAppHostAdapter.frameViewportScript(site),
         ),
         UserScript(
           forMainFrameOnly: true,

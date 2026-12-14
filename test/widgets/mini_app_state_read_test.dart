@@ -22,6 +22,7 @@ import 'package:m3e_ui/m3e_ui.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 
 import '../support/cf_test_platform.dart';
+import '../support/webview_test_resources.dart';
 
 const _id = '01a1b3ac-b68b-7d49-883d-51d49c784168';
 final _entry = Uri.parse('https://linux.do/apps/$_id?embed_mode=true');
@@ -143,7 +144,7 @@ class _RefreshPlatform extends _Platform {
     PlatformInAppWebViewWidgetCreationParams params,
   ) {
     _current = _RefreshController(cookies)..viewParams = params;
-    final view = webView = CfTestWebView(params);
+    final view = webView = CfTestWebView(params, _current.pointers.add);
     views.add(view);
     return view;
   }
@@ -216,6 +217,8 @@ class _RefreshController extends _Controller {
 }
 
 void main() {
+  setUp(prepareTestWebViewResources);
+
   for (final engine in MiniAppEngine.values) {
     for (final desktop in [false, true]) {
       testWidgets('菜单刷新重新进入当前引擎并保留启动参数 (${engine.name}, $desktop)', (
@@ -303,6 +306,20 @@ void main() {
           await tester.pump(const Duration(milliseconds: 100));
         }
         expect(platform.views, hasLength(2));
+        final compat = MiniAppHostAdapter.abortSignalScript(
+          Uri.parse(_entry.origin),
+          _id,
+        );
+        for (final view in platform.views) {
+          final script = view.params.initialUserScripts!.singleWhere(
+            (script) => script.source == compat,
+          );
+          expect(script.forMainFrameOnly, isFalse);
+          expect(
+            script.injectionTime,
+            UserScriptInjectionTime.AT_DOCUMENT_START,
+          );
+        }
         expect(previous.stopped, true);
         expect(previous.released, [firstView.params.keepAlive]);
         expect(previous.sendState(_ready), false, reason: '重启后的旧文档回调失效');

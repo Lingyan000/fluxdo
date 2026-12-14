@@ -4,6 +4,41 @@ import 'dart:convert';
 /// content. It only uses observed host markup; no Ember private state, RPC
 /// dispatch or application-frame code is accessed.
 abstract final class MiniAppHostAdapter {
+  /// 官方加载器与应用 SDK 在各自的文档里直接调用 AbortSignal.any。
+  /// 只为当前入口和隔离运行页补齐缺失的方法，不向子帧注入论坛脚本或原生桥。
+  static String abortSignalScript(Uri site, String appId) {
+    final prefix = site.path.replaceFirst(RegExp(r'/$'), '');
+    return '''(() => {
+      if (typeof AbortSignal !== 'function' || typeof AbortSignal.any === 'function' ||
+          typeof AbortController !== 'function' || location.origin !== ${jsonEncode(site.origin)}) return;
+      if (window === window.top) {
+        if (location.pathname !== ${jsonEncode('$prefix/apps/$appId')}) return;
+      } else if (window.parent === window.top || window.origin !== 'null' ||
+          location.pathname !== ${jsonEncode('$prefix/mini-app-api/production/$appId/runtime')}) return;
+
+      AbortSignal.any = function any(signals) {
+        const sources = [...signals];
+        if (sources.some(source => !(source instanceof AbortSignal))) {
+          throw new TypeError('Expected AbortSignal');
+        }
+        const controller = new AbortController();
+        const first = sources.find(source => source.aborted);
+        if (first) {
+          controller.abort(first.reason);
+          return controller.signal;
+        }
+        // fetch 可能只持有原生信号。保持转发直到首次取消，并立即移除其他监听。
+        function forward({target}) {
+          if (!target.aborted) return;
+          for (const source of sources) source.removeEventListener('abort', forward);
+          controller.abort(target.reason);
+        }
+        for (const source of sources) source.addEventListener('abort', forward);
+        return controller.signal;
+      };
+    })()''';
+  }
+
   /// 官方加载器按文档内容同时更新两层 iframe 的 height 属性。
   /// 原生外壳使用固定视口，必须连同隔离宿主里的应用 iframe 一起适配，
   /// 否则内层按完整文档撑高、外层裁切，应用自己没有可滚动的溢出区域。

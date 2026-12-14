@@ -6,6 +6,56 @@ import 'package:fluxdo/modules/mini_apps/mini_app_host_adapter.dart';
 import 'package:fluxdo/modules/mini_apps/mini_app_runtime_surface.dart';
 
 void main() {
+  test('仅在当前应用的入口和隔离运行页补齐 AbortSignal.any，保留原生方法', () async {
+    final script = MiniAppHostAdapter.abortSignalScript(
+      Uri.parse('https://linux.do/forum/'),
+      'app',
+    );
+    final result = await Process.run('node', [
+      '-e',
+      '''
+      const assert = require('node:assert/strict');
+      const {getEventListeners} = require('node:events');
+      const install = new Function('window', 'location', ${jsonEncode(script)});
+      const top = {}; top.top = top;
+      const frame = {top, parent:top};
+      const sandbox = {top, parent:frame, origin:'null'};
+      const host = {origin:'https://linux.do', pathname:'/forum/apps/app'};
+      const runtime = {...host, pathname:'/forum/mini-app-api/production/app/runtime'};
+      const native = AbortSignal.any = () => {};
+      install(top, host);
+      install(sandbox, runtime);
+      assert.equal(AbortSignal.any, native);
+      delete AbortSignal.any;
+      install(top, runtime);
+      install(top, {...host, pathname:'/forum/apps/other'});
+      install(frame, {...host, pathname:'/forum/mini-app-api/frame-host'});
+      install({...frame, origin:'null'}, runtime);
+      install({...sandbox, origin:host.origin}, runtime);
+      install(sandbox, {...runtime, origin:'https://other.test'});
+      install(sandbox, {...runtime, pathname:'/forum/mini-app-api/production/other/runtime'});
+      assert.equal(AbortSignal.any, undefined);
+
+      for (const args of [[top, host], [sandbox, runtime]]) {
+        install(...args);
+        const a = new AbortController(), b = new AbortController();
+        const combined = AbortSignal.any(new Set([a.signal, b.signal]));
+        assert.equal(combined.aborted, false);
+        const reason = new Error('cancel');
+        b.abort(reason);
+        assert.equal(getEventListeners(a.signal, 'abort').length, 0);
+        a.abort('first');
+        assert.equal(combined.reason, reason);
+        assert.equal(AbortSignal.any([a.signal, b.signal]).reason, 'first');
+        assert.equal(AbortSignal.any([]).aborted, false);
+        assert.throws(() => AbortSignal.any([a.signal, {}]), TypeError);
+        delete AbortSignal.any;
+      }
+      ''',
+    ]);
+    expect(result.exitCode, 0, reason: '${result.stdout}\n${result.stderr}');
+  });
+
   test('固定视口只适配官方隔离宿主，等待内层框架创建后停止观察', () async {
     final script = MiniAppHostAdapter.frameViewportScript(
       Uri.parse('https://linux.do/'),
