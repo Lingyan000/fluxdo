@@ -1218,13 +1218,15 @@ impl HttpEgressClient {
         let established = http_connect(stream, input, self.exec.clone())
             .await
             .map_err(|e| NetError::Proxy(format!("HTTP handshake: {e}")).with_peer(peer.clone()))?;
+        let conn_id = NEXT_CONNECTION_ID.fetch_add(1, Ordering::Relaxed);
         info!(
-            "Connection established for {host}:{port} (HTTP/1.1, plaintext) in {}ms",
+            "Connection established for {host}:{port} (HTTP/1.1, plaintext, conn_id: {conn_id}, family: {}) in {}ms",
+            peer.address_family(),
             started.elapsed().as_millis()
         );
         Ok(Arc::new(Conn {
             _h3_endpoint: None,
-            id: NEXT_CONNECTION_ID.fetch_add(1, Ordering::Relaxed),
+            id: conn_id,
             retired: AtomicBool::new(false),
             consecutive_head_timeouts: AtomicU32::new(0),
             service: established.conn,
@@ -1432,7 +1434,9 @@ impl HttpEgressClient {
         conn.peer = peer;
         let sender = Arc::new(conn);
         info!(
-            "Connection established for {host}:{port} ({version:?}, ECH: {ech_applied}, ECH accepted: {}, resumed: {resumed}, fingerprint: {}, h2_template: {}, tls_permute_extensions: {:?}, tls_backend: {}) in {}ms",
+            "Connection established for {host}:{port} ({version:?}, conn_id: {}, family: {}, ECH: {ech_applied}, ECH accepted: {}, resumed: {resumed}, fingerprint: {}, h2_template: {}, tls_permute_extensions: {:?}, tls_backend: {}) in {}ms",
+            sender.id,
+            sender.peer.address_family(),
             sender.ech_accepted,
             template.map_or("standard", |template| template
                 .source

@@ -9,6 +9,8 @@ import '../../log/log_writer.dart';
 import '../cookie/cookie_logger.dart';
 import '../adapters/adapter_log_metadata.dart';
 import '../core/net_core_http_adapter.dart';
+import '../core/net_core_transport_error.dart';
+import '../core/network_health_monitor.dart';
 import '../flux_request_spec.dart';
 import '../deadline_dio.dart';
 import '../cookie/csrf_session_trace.dart';
@@ -187,6 +189,17 @@ class NetworkLogInterceptor extends Interceptor {
       entry['tlsResumed'] = connection['tlsResumed'];
       entry['connectMs'] = connection['connectMs'];
       entry['ttfbMs'] = connection['ttfbMs'];
+      final viaProxy = connection['viaProxy'] == true;
+      final addressFamily = _addressFamily(
+        remoteAddr: connection['remoteAddr'],
+        viaProxy: viaProxy,
+      );
+      if (addressFamily != null) {
+        entry['addressFamily'] = addressFamily;
+      }
+      if (viaProxy) {
+        entry['viaProxy'] = true;
+      }
     }
     if (error != null && error.type != DioExceptionType.badResponse) {
       final limit = error.error is CallDeadlineExceeded
@@ -194,12 +207,39 @@ class NetworkLogInterceptor extends Interceptor {
           : DeadlineDio.exceededDeadline(options);
       entry['errorType'] = limit != null ? 'call_deadline' : error.type.name;
       if (limit != null) entry['callTimeoutMs'] = limit.inMilliseconds;
+      if (error.error case final NetCoreTransportError transport) {
+        if (entry['connectionId'] == null && transport.connectionId != null) {
+          entry['connectionId'] = transport.connectionId;
+        }
+        if (!entry.containsKey('addressFamily')) {
+          final addressFamily = _addressFamily(
+            remoteAddr: transport.remoteAddr,
+            viaProxy: transport.viaProxy,
+          );
+          if (addressFamily != null) {
+            entry['addressFamily'] = addressFamily;
+          }
+        }
+        if (transport.viaProxy) {
+          entry['viaProxy'] = true;
+        }
+      }
       final reason = error.error?.toString() ?? error.message;
       if (reason != null && reason.isNotEmpty) {
         entry['error'] = reason;
       }
     }
     LogWriter.instance.write(entry);
+  }
+
+  static String? _addressFamily({
+    required Object? remoteAddr,
+    required bool viaProxy,
+  }) {
+    if (remoteAddr is String && remoteAddr.isNotEmpty) {
+      return NetworkRequestRecord.ipFamilyOf(remoteAddr).toLowerCase();
+    }
+    return viaProxy ? 'proxy' : null;
   }
 
   static Map<String, dynamic> _rejectedRequestDiagnostics(

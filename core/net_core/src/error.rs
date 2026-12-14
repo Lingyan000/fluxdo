@@ -224,6 +224,19 @@ impl PeerEndpoint {
     pub fn is_empty(&self) -> bool {
         self.remote_addr.is_none() && !self.via_proxy && self.proxy_addr.is_none()
     }
+
+    pub fn address_family(&self) -> &'static str {
+        if let Some(addr) = self.remote_addr.as_deref().filter(|s| !s.is_empty()) {
+            if let Ok(socket) = addr.parse::<std::net::SocketAddr>() {
+                return if socket.is_ipv6() { "ipv6" } else { "ipv4" };
+            }
+            if addr.starts_with('[') || addr.find(':') != addr.rfind(':') {
+                return "ipv6";
+            }
+            return "ipv4";
+        }
+        if self.via_proxy { "proxy" } else { "unknown" }
+    }
 }
 
 #[derive(Debug, Clone, Serialize)]
@@ -588,5 +601,30 @@ mod tests {
         }
         let error = NetError::response_body(Box::new(Cycle));
         assert_eq!(error.diagnostic_message(), "IO error: cycle");
+    }
+
+    #[test]
+    fn peer_endpoint_reports_address_family() {
+        assert_eq!(
+            PeerEndpoint::direct("198.18.0.31:443".parse().unwrap()).address_family(),
+            "ipv4"
+        );
+        assert_eq!(
+            PeerEndpoint::direct("[2001:2::31]:443".parse().unwrap()).address_family(),
+            "ipv6"
+        );
+        assert_eq!(
+            PeerEndpoint::proxy("127.0.0.1:7890".into(), None).address_family(),
+            "proxy"
+        );
+        assert_eq!(
+            PeerEndpoint::proxy(
+                "127.0.0.1:7890".into(),
+                Some("[2606:4700::1]:443".parse().unwrap())
+            )
+            .address_family(),
+            "ipv6"
+        );
+        assert_eq!(PeerEndpoint::default().address_family(), "unknown");
     }
 }
