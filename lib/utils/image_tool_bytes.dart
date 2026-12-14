@@ -5,7 +5,7 @@ import 'dart:ui' as ui;
 import 'package:flutter/foundation.dart' show visibleForTesting;
 
 import '../services/avif_image_provider.dart';
-import '../services/svg_image_cache.dart';
+import '../services/prepared_svg.dart';
 import 'image_format.dart';
 import 'svg_utils.dart';
 
@@ -37,31 +37,10 @@ abstract final class ImageToolBytes {
   static Future<Uint8List> png(Uint8List bytes) async {
     final ui.Image image;
     if (SvgUtils.isSvgBytes(bytes)) {
-      final svg = await SvgImageCache.load(
-        SvgUtils.sanitize(
-          SvgUtils.stripActiveContent(SvgUtils.decodeSvgBytes(bytes)),
-        ),
+      final svg = await PreparedSvg.fromBytes(bytes);
+      image = await svg.rasterize(
+        outputSize: (size) => size * _ratio(size.width, size.height),
       );
-      final size = svg.viewport.size;
-      if (size.isEmpty) throw const FormatException('图片尺寸为空');
-      final ratio = _ratio(size.width, size.height);
-      await svg.prepareImages();
-      try {
-        final recorder = ui.PictureRecorder();
-        final canvas = ui.Canvas(recorder)..scale(ratio);
-        svg.paint(canvas);
-        final picture = recorder.endRecording();
-        try {
-          image = await picture.toImage(
-            math.max(1, (size.width * ratio).round()),
-            math.max(1, (size.height * ratio).round()),
-          );
-        } finally {
-          picture.dispose();
-        }
-      } finally {
-        svg.unprepareImages();
-      }
     } else if (bytesLookLikeAvif(bytes)) {
       image = await AvifImageProvider.decodeFirstFrame(bytes, maxDim: 4096);
     } else {

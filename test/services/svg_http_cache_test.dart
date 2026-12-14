@@ -9,63 +9,28 @@ import 'package:flutter_test/flutter_test.dart';
 import 'package:fluxdo/services/blob_image_cache.dart';
 import 'package:fluxdo/services/dio_http_client.dart';
 import 'package:fluxdo/services/image_http_cache_policy.dart';
-import 'package:fluxdo/services/log/log_writer.dart';
 import 'package:fluxdo/services/network/interceptors/redirect_interceptor.dart';
 import 'package:fluxdo/services/svg_image_cookies.dart';
 import 'package:fluxdo/services/network/cookie/cookie_full_info.dart';
 import 'package:fluxdo/utils/svg_utils.dart';
 
-class _SvgServer implements HttpClientAdapter {
-  final requests = <RequestOptions>[];
-  int status = 200;
-  Map<String, List<String>> headers = {};
-  Uint8List bytes = Uint8List.fromList(utf8.encode('<svg>旧数据</svg>'));
-  Completer<void>? gate;
-
-  @override
-  Future<ResponseBody> fetch(
-    RequestOptions options,
-    Stream<Uint8List>? requestStream,
-    Future<void>? cancelFuture,
-  ) async {
-    requests.add(options);
-    await gate?.future;
-    return ResponseBody.fromBytes(
-      status == 304 ? [] : bytes,
-      status,
-      headers: headers,
-    );
-  }
-
-  @override
-  void close({bool force = false}) {}
-}
+import '../support/svg_test_server.dart';
 
 void main() {
   TestWidgetsFlutterBinding.ensureInitialized();
   const bucket = BlobImageCache.contentBucket;
   const url = 'https://cards.test/live';
   late Directory directory;
-  late _SvgServer server;
-  late DioHttpClient client;
-
-  setUpAll(() => LogWriter.resetForTesting());
+  late SvgTestServer server;
   setUp(() async {
-    SvgImageCookies.debugResetRevocationsForTesting();
-    SvgImageCookies.configureForTesting((_) async => []);
     directory = await Directory.systemTemp.createTemp('fluxdo-svg-http-');
-    server = _SvgServer();
-    final dio = Dio()..httpClientAdapter = server;
-    client = DioHttpClient.withClients(dio, dio);
-    await BlobImageCache.configureForTesting(root: directory, client: client);
+    server = SvgTestServer();
+    await server.install(directory);
   });
   tearDown(() async {
-    if (server.gate case final gate? when !gate.isCompleted) gate.complete();
-    SvgImageCookies.debugResetRevocationsForTesting();
-    await BlobImageCache.configureForTesting();
+    await server.uninstall();
     await directory.delete(recursive: true);
   });
-  tearDownAll(() => LogWriter.resetForTesting());
 
   Future<Uint8List> fetch({bool revalidate = false}) =>
       BlobImageCache.fetch(bucket, url, revalidate: revalidate);
@@ -95,7 +60,10 @@ void main() {
     };
     final first = await fetch();
     expect(await fetch(), first);
-    await BlobImageCache.configureForTesting(root: directory, client: client);
+    await BlobImageCache.configureForTesting(
+      root: directory,
+      client: server.client,
+    );
     expect(await fetch(), first);
     expect(server.requests, hasLength(1));
     server.status = 304;
@@ -141,7 +109,10 @@ void main() {
     };
     expect(await fetch(), server.bytes);
     expect(server.requests.last.headers['If-None-Match'], '"v1"');
-    await BlobImageCache.configureForTesting(root: directory, client: client);
+    await BlobImageCache.configureForTesting(
+      root: directory,
+      client: server.client,
+    );
     expect(await fetch(), server.bytes);
     expect(server.requests, hasLength(2));
   });
@@ -167,7 +138,10 @@ void main() {
       'etag': ['"v1"'],
     };
     await fetch();
-    await BlobImageCache.configureForTesting(root: directory, client: client);
+    await BlobImageCache.configureForTesting(
+      root: directory,
+      client: server.client,
+    );
     await BlobImageCache.write(
       bucket,
       url,

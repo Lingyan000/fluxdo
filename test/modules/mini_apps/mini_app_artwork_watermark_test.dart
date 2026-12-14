@@ -10,16 +10,20 @@ import 'package:fluxdo/services/blob_image_cache.dart';
 import 'package:fluxdo/widgets/content/discourse_image.dart';
 import 'package:material_ui/material_ui.dart';
 
+import '../../support/svg_test_server.dart';
+
 void main() {
+  late SvgTestServer server;
   late Directory cache;
 
   setUp(() async {
     cache = await Directory.systemTemp.createTemp('mini-app-watermark-');
-    await BlobImageCache.configureForTesting(root: cache);
+    server = SvgTestServer();
+    await server.install(cache);
   });
 
   tearDown(() async {
-    await BlobImageCache.configureForTesting();
+    await server.uninstall();
     await cache.delete(recursive: true);
   });
 
@@ -32,8 +36,7 @@ void main() {
       final dark = brightness == Brightness.dark;
       final urls = await tester.runAsync(() async {
         const svgUrl = 'https://mini-app.test/watermark.svg';
-        await BlobImageCache.write(
-          BlobImageCache.contentBucket,
+        await server.seed(
           svgUrl,
           Uint8List.fromList(
             utf8.encode('''

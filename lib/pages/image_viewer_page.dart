@@ -22,7 +22,7 @@ import '../services/blob_image_cache.dart' show SvgImageResponse;
 import '../services/dynamic_content_suspension_service.dart';
 import '../services/image_decode_spec_memo.dart';
 import '../services/image_predecode_controller.dart';
-import '../services/svg_image_cache.dart';
+import '../services/prepared_svg.dart';
 import '../utils/double_tap_zoom_controller.dart';
 import '../utils/hero_visibility_controller.dart';
 import '../utils/image_save_utils.dart';

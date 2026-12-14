@@ -13,40 +13,16 @@ class _ViewerMemoryImage {
     if (bytes.isEmpty) throw const FormatException('图片为空');
     if (!SvgUtils.isSvgBytes(bytes)) return _ViewerMemoryImage(bytes);
 
-    final svg = await SvgImageCache.load(SvgUtils.decodeSvgBytes(bytes));
-    final viewport = svg.viewport;
-    if (viewport.isEmpty ||
-        !viewport.width.isFinite ||
-        !viewport.height.isFinite) {
-      throw const FormatException('图片尺寸不可用');
-    }
-    final scale = maxDimension / viewport.size.longestSide;
-    if (!scale.isFinite) throw const FormatException('图片尺寸不可用');
+    final svg = await PreparedSvg.fromBytes(bytes);
+    final image = await svg.rasterize(
+      outputSize: (size) => size * (maxDimension / size.longestSide),
+    );
     try {
-      await svg.prepareImages();
-      final recorder = ui.PictureRecorder();
-      final canvas = ui.Canvas(recorder)
-        ..scale(scale)
-        ..translate(-viewport.left, -viewport.top);
-      svg.paint(canvas);
-      final picture = recorder.endRecording();
-      try {
-        final image = await picture.toImage(
-          (viewport.width * scale).round().clamp(1, maxDimension),
-          (viewport.height * scale).round().clamp(1, maxDimension),
-        );
-        try {
-          final data = await image.toByteData(format: ui.ImageByteFormat.png);
-          if (data == null) throw const FormatException('图片转换失败');
-          return _ViewerMemoryImage(data.buffer.asUint8List());
-        } finally {
-          image.dispose();
-        }
-      } finally {
-        picture.dispose();
-      }
+      final data = await image.toByteData(format: ui.ImageByteFormat.png);
+      if (data == null) throw const FormatException('图片转换失败');
+      return _ViewerMemoryImage(data.buffer.asUint8List());
     } finally {
-      svg.unprepareImages();
+      image.dispose();
     }
   }
 

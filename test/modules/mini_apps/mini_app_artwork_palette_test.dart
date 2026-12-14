@@ -9,7 +9,10 @@ import 'package:fluxdo/modules/mini_apps/mini_app_artwork_palette.dart';
 import 'package:fluxdo/modules/mini_apps/mini_app_task_icon.dart';
 import 'package:fluxdo/services/blob_image_cache.dart';
 
+import '../../support/svg_test_server.dart';
+
 void main() {
+  late SvgTestServer server;
   TestWidgetsFlutterBinding.ensureInitialized();
 
   test('取主体色时忽略透明像素和黑白底，小面积亮点不会覆盖主体', () {
@@ -35,9 +38,10 @@ void main() {
 
   test('缓存中的 PNG 和非零 viewBox SVG 均可取色，损坏图标安全兜底', () async {
     final cache = await Directory.systemTemp.createTemp('mini-app-artwork-');
-    await BlobImageCache.configureForTesting(root: cache);
+    server = SvgTestServer();
+    await server.install(cache);
     addTearDown(() async {
-      await BlobImageCache.configureForTesting();
+      await server.uninstall();
       final tempRoot = await Directory.systemTemp.resolveSymbolicLinks();
       final cachePath = await cache.resolveSymbolicLinks();
       expect(
@@ -51,8 +55,7 @@ void main() {
       await cache.delete(recursive: true);
     });
     final svgUrl = 'https://mini-app.test/palette.svg';
-    await BlobImageCache.write(
-      BlobImageCache.contentBucket,
+    await server.seed(
       svgUrl,
       Uint8List.fromList(
         utf8.encode('''
@@ -99,8 +102,7 @@ void main() {
 
     // 横向图标按居中裁切，不应被压扁；非零 viewBox 仍应定位到中心。
     const wideUrl = 'https://mini-app.test/task-wide.svg';
-    await BlobImageCache.write(
-      BlobImageCache.contentBucket,
+    await server.seed(
       wideUrl,
       Uint8List.fromList(
         utf8.encode('''

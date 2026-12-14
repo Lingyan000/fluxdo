@@ -56,6 +56,9 @@ typedef _SvgBufferFreeNative =
     ffi.Void Function(ffi.Pointer<ffi.Uint8> ptr, ffi.Size len);
 typedef _SvgBufferFreeDart = void Function(ffi.Pointer<ffi.Uint8> ptr, int len);
 
+// 以完整源码校验相等性。Dart 字符串缓存哈希，重复查询同一源码无需逐字符重算。
+typedef _RasterKey = (String, int, int);
+
 /// 复杂静态 SVG 的 Rust `resvg` 后台线程光栅化服务。
 ///
 /// - 在长驻后台 isolate 经 [FluxdoCoreLibrary] 调用 `libfluxdo_core`（`fluxdo_svg`）
@@ -69,6 +72,9 @@ abstract final class SvgResvgService {
 
   /// 图元标签数超过该阈值的静态 SVG 同样走 `resvg`。
   static const int complexPrimitiveThreshold = 64;
+
+  /// 与 svg_core 的 MAX_DIMENSION 一致。
+  static const int maxDimension = 4096;
 
   static const int _maxCacheEntries = 64;
   static const int _maxCacheBytes = 64 << 20;
@@ -90,9 +96,9 @@ abstract final class SvgResvgService {
     caseSensitive: false,
   );
 
-  static final _cache = <String, _ResvgCacheEntry>{};
+  static final _cache = <_RasterKey, _ResvgCacheEntry>{};
   static final _pendingWaiters =
-      <String, List<Completer<ResvgRenderResult?>>>{};
+      <_RasterKey, List<Completer<ResvgRenderResult?>>>{};
   static final _inflightReplies = <ReceivePort, Completer<Object?>>{};
   static int _cacheBytes = 0;
 
@@ -107,6 +113,10 @@ abstract final class SvgResvgService {
 
   @visibleForTesting
   static bool debugForceFallback = false;
+
+  /// 后台预处理使用调用端的可用性，避免读取另一个 isolate 的运行状态。
+  static bool get available =>
+      !kIsWeb && !debugForceFallback && !_nativeUnavailable;
 
   /// 检测源码是否包含 `<foreignObject>`（`resvg` 不渲染 HTML foreignObject）。
   static bool hasForeignObject(String svgSource) {
@@ -126,7 +136,7 @@ abstract final class SvgResvgService {
   /// 复杂插画（大源码、高图元数）或含 `<filter>` / `mix-blend-mode` / `<mask>`
   /// 的静态 SVG 交由 `resvg` 后台光栅化；含 `<foreignObject>` 则直接返回 `false` 回退。
   static bool shouldUseResvg(String svgSource) {
-    if (kIsWeb || debugForceFallback || _nativeUnavailable) return false;
+    if (!available) return false;
     if (svgSource.isEmpty || hasForeignObject(svgSource)) return false;
     if (svgSource.length >= complexSourceThreshold) return true;
     if (_resvgPreferredFeatureRe.hasMatch(svgSource)) return true;
@@ -144,7 +154,7 @@ abstract final class SvgResvgService {
   /// [highResolution]（大图查看器缩放场景）上限 4096；常规场景上限 3072
   /// （兼顾超长竖图信息图清晰度，Rust 侧另以 16M 总像素兜底保护内存）。
   static int bucketDimension(int pixels, {bool highResolution = false}) {
-    final cap = highResolution ? 4096 : 3072;
+    final cap = highResolution ? maxDimension : 3072;
     final clamped = pixels.clamp(64, cap);
     const buckets = <int>[256, 512, 768, 1024, 1536, 2048, 2560, 3072, 4096];
     for (final b in buckets) {
@@ -160,10 +170,10 @@ abstract final class SvgResvgService {
     required int maxHeight,
     bool highResolution = false,
   }) {
-    if (kIsWeb || debugForceFallback || _nativeUnavailable) return null;
+    if (!available) return null;
     final bw = bucketDimension(maxWidth, highResolution: highResolution);
     final bh = bucketDimension(maxHeight, highResolution: highResolution);
-    final key = _cacheKey(svgSource, bw, bh);
+    final key = (svgSource, bw, bh);
     final entry = _touch(key);
     return entry?.tryCloneResult();
   }
@@ -175,14 +185,14 @@ abstract final class SvgResvgService {
     required int maxHeight,
     bool highResolution = false,
   }) async {
-    if (kIsWeb || debugForceFallback || _nativeUnavailable) return null;
-    if (svgSource.isEmpty || hasForeignObject(svgSource)) return null;
+    if (!available) return null;
+    if (svgSource.isEmpty) return null;
 
     _ensureMemoryObserver();
 
     final bw = bucketDimension(maxWidth, highResolution: highResolution);
     final bh = bucketDimension(maxHeight, highResolution: highResolution);
-    final key = _cacheKey(svgSource, bw, bh);
+    final key = (svgSource, bw, bh);
 
     final cached = _touch(key)?.tryCloneResult();
     if (cached != null) {
@@ -205,7 +215,7 @@ abstract final class SvgResvgService {
   }
 
   static Future<void> _renderAndDispatch(
-    String key,
+    _RasterKey key,
     String svgSource,
     int maxWidth,
     int maxHeight,
@@ -247,15 +257,14 @@ abstract final class SvgResvgService {
       final port = _workerPort ?? await (_workerFuture ??= _startWorker());
       if (port == null) return null;
 
-      final bytes = Uint8List.fromList(utf8.encode(svgSource));
-      final payload = TransferableTypedData.fromList([bytes]);
+      // 同组 isolate 可共享不可变字符串，UTF-8 编码和 FFI 入参复制均留在后台。
       final reply = ReceivePort();
       final replyCompleter = Completer<Object?>();
       _inflightReplies[reply] = replyCompleter;
       reply.listen((msg) {
         if (!replyCompleter.isCompleted) replyCompleter.complete(msg);
       });
-      port.send((payload, maxWidth, maxHeight, reply.sendPort));
+      port.send((svgSource, maxWidth, maxHeight, reply.sendPort));
 
       final Object? response;
       try {
@@ -283,7 +292,8 @@ abstract final class SvgResvgService {
         image: image,
         intrinsicWidth: intrinsicW,
         intrinsicHeight: intrinsicH,
-        bytes: width * height * 4,
+        // 键也持有源码，按 UTF-16 上界计入预算。
+        bytes: width * height * 4 + svgSource.length * 2,
       );
     } catch (_) {
       return null;
@@ -412,7 +422,7 @@ abstract final class SvgResvgService {
     final requests = ReceivePort();
     ready.send(requests.sendPort);
 
-    final queue = Queue<(TransferableTypedData, int, int, SendPort)>();
+    final queue = Queue<(String, int, int, SendPort)>();
     var scheduled = false;
 
     void drain() {
@@ -422,7 +432,12 @@ abstract final class SvgResvgService {
       }
       final (payload, maxW, maxH, reply) = queue.removeFirst();
       try {
-        final bytes = payload.materialize().asUint8List();
+        if (hasForeignObject(payload)) {
+          reply.send(null);
+          Timer.run(drain);
+          return;
+        }
+        final bytes = utf8.encode(payload);
         final inPtr = calloc<ffi.Uint8>(bytes.length);
         final outBufPtr = calloc<ffi.Pointer<ffi.Uint8>>();
         final outLenPtr = calloc<ffi.Size>();
@@ -486,7 +501,7 @@ abstract final class SvgResvgService {
     }
 
     requests.listen((message) {
-      if (message is (TransferableTypedData, int, int, SendPort)) {
+      if (message is (String, int, int, SendPort)) {
         queue.addLast(message);
         if (!scheduled) {
           scheduled = true;
@@ -502,25 +517,17 @@ abstract final class SvgResvgService {
     WidgetsBinding.instance.addObserver(_memoryObserver);
   }
 
-  static String _cacheKey(String source, int bw, int bh) {
-    // 独立双乘数 32 位哈希 + 长度，避免碰撞且无需把大 SVG 原文常驻 Map key。
-    var h1 = 0x811c9dc5;
-    var h2 = 0x01935c1f;
-    for (var i = 0; i < source.length; i++) {
-      final c = source.codeUnitAt(i);
-      h1 = ((h1 ^ c) * 0x01000193) & 0xFFFFFFFF;
-      h2 = ((h2 ^ (c + i)) * 0x9e3779b1) & 0xFFFFFFFF;
-    }
-    return '${h1.toRadixString(16)}_${h2.toRadixString(16)}_${source.length}|${bw}x$bh';
-  }
-
-  static _ResvgCacheEntry? _touch(String key) {
+  static _ResvgCacheEntry? _touch(_RasterKey key) {
     final entry = _cache.remove(key);
     if (entry != null) _cache[key] = entry;
     return entry;
   }
 
-  static void _put(String key, _ResvgCacheEntry entry) {
+  static void _put(_RasterKey key, _ResvgCacheEntry entry) {
+    if (entry.bytes > _maxCacheBytes) {
+      entry.dispose();
+      return;
+    }
     final previous = _cache.remove(key);
     if (previous != null) {
       _cacheBytes -= previous.bytes;

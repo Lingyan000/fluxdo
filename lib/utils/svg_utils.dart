@@ -13,6 +13,57 @@ import 'dart:typed_data';
 class SvgUtils {
   SvgUtils._();
 
+  // 根标签几何提取只看根 <svg>，不受内部嵌套 viewBox 影响。
+  static final RegExp _rootSvgTagRe = RegExp(r'<svg\b[^>]*>');
+  static final RegExp _attrViewBoxRe = RegExp(
+    r'viewBox\s*=\s*"[\d.eE+-]+[\s,]+[\d.eE+-]+[\s,]+([\d.eE+-]+)[\s,]+([\d.eE+-]+)"',
+  );
+  static final RegExp _attrWidthRe = RegExp(
+    r'\swidth\s*=\s*"([\d.]+)(?:px)?\s*"',
+  );
+  static final RegExp _attrHeightRe = RegExp(
+    r'\sheight\s*=\s*"([\d.]+)(?:px)?\s*"',
+  );
+  static final RegExp _parNoneRe = RegExp(
+    r'preserveAspectRatio\s*=\s*"\s*none\s*"',
+  );
+
+  /// 布局只认显式尺寸。离屏输出没有父布局，可用 viewBox 估计光栅化所需分辨率。
+  static ({double aspect, double? naturalW, double? naturalH, bool stretch})
+  rootGeometryOf(String src, {bool useViewBoxSize = false}) {
+    final tag = _rootSvgTagRe.firstMatch(src)?.group(0);
+    if (tag == null) {
+      return (aspect: 16 / 9, naturalW: null, naturalH: null, stretch: false);
+    }
+
+    final w = double.tryParse(_attrWidthRe.firstMatch(tag)?.group(1) ?? '');
+    final h = double.tryParse(_attrHeightRe.firstMatch(tag)?.group(1) ?? '');
+    var naturalW = (w != null && w > 0) ? w : null;
+    var naturalH = (h != null && h > 0) ? h : null;
+
+    double aspect = 16 / 9;
+    final vb = _attrViewBoxRe.firstMatch(tag);
+    if (vb != null) {
+      final vw = double.tryParse(vb.group(1)!);
+      final vh = double.tryParse(vb.group(2)!);
+      if (vw != null && vh != null && vw > 0 && vh > 0) {
+        aspect = vw / vh;
+        if (useViewBoxSize && naturalW == null && naturalH == null) {
+          naturalW = vw;
+          naturalH = vh;
+        }
+      }
+    } else if (naturalW != null && naturalH != null) {
+      aspect = naturalW / naturalH;
+    }
+    return (
+      aspect: aspect,
+      naturalW: naturalW,
+      naturalH: naturalH,
+      stretch: _parNoneRe.hasMatch(tag),
+    );
+  }
+
   /// 由下载层为携带 `Content-Type: image/svg+xml` 的响应字节实例打标，
   /// 使下载层与 Blob 缓存层共用同一 SVG 响应判定而不污染位图魔数。
   static final Expando<bool> _svgMimeResponses = Expando<bool>(

@@ -1,14 +1,16 @@
 import 'dart:async';
-import 'dart:math' as math;
 import 'dart:ui' as ui;
 
 import 'package:common_ui/common_ui.dart';
 import 'package:material_ui/material_ui.dart';
 import 'package:flutter/rendering.dart';
 
+import '../../services/auth_session.dart';
 import '../../services/discourse_cache_manager.dart';
 import '../../services/emoji_handler.dart';
-import '../../services/svg_image_cache.dart';
+import '../../services/image_http_cache_policy.dart';
+import '../../services/static_svg_cache.dart';
+import '../../services/svg_image_cookies.dart';
 import '../../utils/idle_task.dart';
 import '../../utils/relative_time_clock.dart';
 import '../../utils/svg_utils.dart';
@@ -478,7 +480,10 @@ class _RenderTopicCard extends RenderBox
   }
 }
 
-/// 自绘卡的图片解码缓存(头像 / 标题 emoji):URL → ui.Image。
+typedef _CardImageKey = ({String bucket, String url});
+typedef _CardImage = ({ui.Image image, ImageHttpCachePolicy? policy});
+
+/// 自绘卡的图片解码缓存，区分头像和标题 emoji 的下载桶。
 ///
 /// 命中同步返回;miss 记下发起方 RenderObject,经 cache_manager 取
 /// 文件 → instantiateImageCodec(走 FluxdoWidgetsBinding 的解码闸门,
@@ -486,24 +491,39 @@ class _RenderTopicCard extends RenderBox
 class TopicCardImages {
   TopicCardImages._();
 
-  static final Map<String, ui.Image> _images = {};
-  static final Map<String, Set<RenderObject>> _waiters = {};
+  static final _images = <_CardImageKey, _CardImage>{};
+  static final _waiters = <_CardImageKey, Set<RenderObject>>{};
+  // 不可跨挂载复用的响应只交给本轮请求方，离屏或卡片复用时释放。
+  static final _local =
+      <RenderObject, Map<_CardImageKey, (ui.Image, int, int)>>{};
   static const int _cap = 400;
 
   // 只有真正 paint 的卡片保留前台优先权。预热不提权；卡片离开、
   // 复用或下载结束时释放，多视图共享同一头像时分别计数。
-  static final _foreground = <RenderObject, Map<String, VoidCallback>>{};
+  static final _foreground = <RenderObject, Map<_CardImageKey, VoidCallback>>{};
 
-  static void _retainForeground(
-    String url,
-    String bucket,
-    RenderObject requester,
-  ) {
-    final leases = _foreground.putIfAbsent(requester, () => {});
-    leases.putIfAbsent(url, () => BlobImageCache.retainForeground(bucket, url));
+  static ui.Image? _cached(_CardImageKey key) {
+    final hit = _images[key];
+    if (hit == null) return null;
+    if (hit.policy != null &&
+        !identical(
+          hit.policy,
+          BlobImageCache.reusableSvgPolicy(key.bucket, key.url),
+        )) {
+      _images.remove(key);
+      hit.image.dispose();
+      return null;
+    }
+    return hit.image;
   }
 
   static void releaseRequester(RenderObject requester) {
+    final local = _local.remove(requester);
+    if (local != null) {
+      for (final entry in local.values) {
+        entry.$1.dispose();
+      }
+    }
     final leases = _foreground.remove(requester);
     if (leases == null) return;
     for (final entry in leases.entries) {
@@ -517,16 +537,28 @@ class TopicCardImages {
     RenderObject requester, {
     String bucket = BlobImageCache.avatarBucket,
   }) {
-    final hit = _images[url];
+    final key = (url: url, bucket: bucket);
+    final hit = _cached(key);
     if (hit != null) return hit;
-    _retainForeground(url, bucket, requester);
-    final waiters = _waiters[url];
+    final local = _local[requester]?[key];
+    if (local != null) {
+      final (image, generation, revision) = local;
+      if (AuthSession().isValid(generation) &&
+          revision == SvgImageCookies.revision) {
+        return image;
+      }
+      _local[requester]!.remove(key);
+      image.dispose();
+    }
+    final leases = _foreground.putIfAbsent(requester, () => {});
+    leases.putIfAbsent(key, () => BlobImageCache.retainForeground(bucket, url));
+    final waiters = _waiters[key];
     if (waiters != null) {
       waiters.add(requester);
       return null;
     }
-    _waiters[url] = {requester};
-    unawaited(_load(url, bucket));
+    _waiters[key] = {requester};
+    unawaited(_load(key));
     return null;
   }
 
@@ -537,29 +569,60 @@ class TopicCardImages {
     String url, {
     String bucket = BlobImageCache.avatarBucket,
   }) {
-    if (_images.containsKey(url) || _waiters.containsKey(url)) return;
-    _waiters[url] = {};
-    unawaited(_load(url, bucket));
+    final key = (url: url, bucket: bucket);
+    if (_cached(key) != null || _waiters.containsKey(key)) return;
+    _waiters[key] = {};
+    unawaited(_load(key));
   }
 
-  static Future<void> _load(String url, String bucket) async {
+  static Future<void> _load(_CardImageKey key) async {
+    final (:url, :bucket) = key;
+    final generation = AuthSession().generation;
+    final revision = SvgImageCookies.revision;
+    bool isCurrent() =>
+        AuthSession().isValid(generation) &&
+        revision == SvgImageCookies.revision;
     try {
-      final bytes = await BlobImageCache.fetch(
-        bucket,
-        url,
-        // 与 emojiImageProvider 同一回退:展示表情集缺图取站点表情集
-        fallbackUrl: bucket == BlobImageCache.emojiBucket
-            ? EmojiHandler.fallbackUrl(url)
-            : null,
-      );
-      if (bytes.isEmpty) return;
-      // SVG 头像(含伪装成 PNG 的)位图解码器解不了,按内容嗅探后光栅化,
-      // 与 SmartAvatar 同一判断
-      if (SvgUtils.isSvgBytes(bytes)) {
-        final image = await _rasterizeSvg(bytes);
-        if (image != null) _store(url, image);
+      final known = StaticSvgCache.peek(bucket, url);
+      final bytes = known == null
+          ? await BlobImageCache.fetch(
+              bucket,
+              url,
+              // 与 emojiImageProvider 同一回退:展示表情集缺图取站点表情集
+              fallbackUrl: bucket == BlobImageCache.emojiBucket
+                  ? EmojiHandler.fallbackUrl(url)
+                  : null,
+            )
+          : null;
+      if (known != null || bytes != null && SvgUtils.isSvgBytes(bytes)) {
+        final policy = BlobImageCache.reusableSvgPolicy(
+          bucket,
+          url,
+          bytes: bytes,
+        );
+        final svg =
+            known ??
+            await StaticSvgCache.load(bytes!, bucket: bucket, url: url);
+        final image = await svg.rasterize(
+          outputSize: (_) => const Size.square(96),
+          fit: BoxFit.cover,
+        );
+        if (!isCurrent()) {
+          image.dispose();
+          return;
+        }
+        if (policy != null) {
+          _store(key, image, policy: policy);
+        } else {
+          for (final requester in _waiters[key]!) {
+            final entries = _local.putIfAbsent(requester, () => {});
+            entries[key] = (image.clone(), generation, revision);
+          }
+          image.dispose();
+        }
         return;
       }
+      if (bytes == null || bytes.isEmpty) return;
       final buffer = await ui.ImmutableBuffer.fromUint8List(bytes);
       // 头像显示 32dp、emoji ~19dp;96px 解码对两者都双倍富余
       final codec = await PaintingBinding.instance
@@ -578,60 +641,38 @@ class TopicCardImages {
           );
       final frame = await codec.getNextFrame();
       codec.dispose();
-      _store(url, frame.image);
+      _store(key, frame.image);
     } catch (_) {
       // 失败不重试本会话(fallback 占位继续显示);滚动重访会因 waiters
       // 已清除而重新尝试
     } finally {
-      final waiters = _waiters.remove(url);
+      final waiters = _waiters.remove(key);
       if (waiters != null) {
         for (final r in waiters) {
           final leases = _foreground[r];
-          leases?.remove(url)?.call();
+          leases?.remove(key)?.call();
           if (leases != null && leases.isEmpty) _foreground.remove(r);
-          if (_images.containsKey(url) && r.attached) r.markNeedsPaint();
+          if (r.attached &&
+              (!isCurrent() ||
+                  _images.containsKey(key) ||
+                  _local[r]?.containsKey(key) == true)) {
+            r.markNeedsPaint();
+          }
         }
       }
     }
   }
 
-  static void _store(String url, ui.Image image) {
+  static void _store(
+    _CardImageKey key,
+    ui.Image image, {
+    ImageHttpCachePolicy? policy,
+  }) {
     if (_images.length >= _cap) {
       for (final k in _images.keys.take(_cap ~/ 4).toList()) {
-        _images.remove(k)?.dispose();
+        _images.remove(k)?.image.dispose();
       }
     }
-    _images[url] = image;
-  }
-
-  /// SVG 按 cover 裁切光栅化成 96px 方图(与位图路径同一解码上限),
-  /// 裁切方式与 SmartAvatar 的 BoxFit.cover 一致
-  static Future<ui.Image?> _rasterizeSvg(List<int> bytes) async {
-    final si = await SvgImageCache.load(
-      SvgUtils.sanitize(SvgUtils.decodeSvgBytes(bytes)),
-    );
-    await si.prepareImages();
-    try {
-      final vp = si.viewport;
-      if (vp.isEmpty) return null;
-      const side = 96;
-      final scale = side / math.min(vp.width, vp.height);
-      final recorder = ui.PictureRecorder();
-      final canvas = Canvas(recorder);
-      canvas.translate(
-        (side - vp.width * scale) / 2,
-        (side - vp.height * scale) / 2,
-      );
-      canvas.scale(scale);
-      si.paint(canvas);
-      final picture = recorder.endRecording();
-      try {
-        return await picture.toImage(side, side);
-      } finally {
-        picture.dispose();
-      }
-    } finally {
-      si.unprepareImages();
-    }
+    _images[key] = (image: image, policy: policy);
   }
 }

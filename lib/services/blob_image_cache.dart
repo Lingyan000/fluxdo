@@ -192,6 +192,44 @@ class BlobImageCache {
     return (policy != null && policy.isSvgContent) ? policy : null;
   }
 
+  // 只在校验过的响应字节上绑定策略。URL 本身不足以证明内容、账号或缓存期限。
+  static final _svgPolicyByBytes = Expando<ImageHttpCachePolicy>();
+  static final _svgCookiesByPolicy = Expando<SvgImageCookieSnapshot>();
+
+  static void _bindSvgResponse(
+    Uint8List bytes,
+    ImageHttpCachePolicy? policy,
+    SvgImageCookieSnapshot? cookies,
+  ) {
+    if (policy == null ||
+        !policy.isSvgContent ||
+        !policy.verifiedSingleHopAnonymous ||
+        cookies == null ||
+        cookies.header.isNotEmpty ||
+        !SvgImageCookieSnapshot.isAnonymousKey(policy.cookieKey)) {
+      return;
+    }
+    _svgPolicyByBytes[bytes] = policy;
+    _svgCookiesByPolicy[policy] = cookies;
+  }
+
+  /// 仅允许仍在有效期内的公开响应复用静态渲染结果。传入字节时还须属于同一响应。
+  static ImageHttpCachePolicy? reusableSvgPolicy(
+    String bucket,
+    String url, {
+    Uint8List? bytes,
+  }) {
+    final policy = svgPolicy(bucket, url);
+    if (policy == null ||
+        (bytes != null && !identical(_svgPolicyByBytes[bytes], policy)) ||
+        !policy.verifiedSingleHopAnonymous ||
+        !policy.isFresh(DateTime.now()) ||
+        _svgCookiesByPolicy[policy]?.isValidFor(Uri.parse(url)) != true) {
+      return null;
+    }
+    return policy;
+  }
+
   static ImageHttpCachePolicy? _httpPolicy(String bucket, String url) =>
       _svgPolicies[_requestKey(bucket, url)];
 
@@ -551,14 +589,23 @@ class BlobImageCache {
         cancellation?.throwIfCancellationRequested();
         // 图片与响应头分别原子落盘，崩溃或并发更新时可能读到不同版本。
         // 元数据必须与字节匹配，才可复用有效期或发起条件请求。
-        if (policy?.contentHash != md5.convert(cached).toString()) {
+        if (policy != null && policy.contentHash != null && !policy.noStore) {
+          final hash = await ImageHttpCachePolicy.contentDigest(cached);
+          cancellation?.throwIfCancellationRequested();
+          if (policy.contentHash != hash ||
+              !identical(policy, _httpPolicy(bucket, url))) {
+            policy = null;
+          }
+        } else {
           policy = null;
         }
         // 登录、退出或会话轮换后不能沿用另一个身份的 ETag 和正文。
         if (policy?.cookieKey != cookies?.cacheKey) policy = null;
         // 已被并发撤销、跨进程失效或标记 no-store 的策略不得复用，也不得作为条件请求依据。
         if (policy?.noStore == true) policy = null;
+        if (cookies?.isValidFor(Uri.parse(url)) != true) policy = null;
         if (!revalidate && policy?.isFresh(DateTime.now()) == true) {
+          _bindSvgResponse(cached, policy, cookies);
           return cached;
         }
       }
@@ -694,6 +741,8 @@ class BlobImageCache {
           );
         }
         final isSvg = _isSvg(url, bytes);
+        // 304 复用本次读盘已核对过的内容摘要。200 使用下载层绑定在本次字节上的摘要。
+        final validatedHash = notModified ? previousPolicy?.contentHash : null;
         if (isSvg && notModified && responseHeaders != null) {
           final trace304 = ImageHttpCachePolicy.responseTraceForHeaders(
             responseHeaders!,
@@ -701,7 +750,7 @@ class BlobImageCache {
           if (trace304 != null) {
             SvgImageCookies.attachTraceToBytes(
               bytes,
-              trace304.withContentHash(md5.convert(bytes).toString()),
+              trace304.withContentHash(validatedHash!),
             );
           }
         }
@@ -764,7 +813,10 @@ class BlobImageCache {
                 responseHeaders!,
                 receivedAt: receivedAt!,
                 previous: notModified ? previousPolicy : null,
-                contentHash: md5.convert(bytes).toString(),
+                contentHash:
+                    validatedHash ??
+                    attachedTrace?.contentHash ??
+                    await ImageHttpCachePolicy.contentDigest(bytes),
                 cookieKey: effectiveCookieKey,
                 isSvgContent: isSvg,
               )
@@ -790,7 +842,10 @@ class BlobImageCache {
           _noStoreBytes[bytes] = true;
           return;
         }
-        if (policy != null) _rememberSvgPolicy(requestKey, policy);
+        if (policy != null) {
+          _rememberSvgPolicy(requestKey, policy);
+          _bindSvgResponse(bytes, policy, cookies);
+        }
         if (policy?.noStore == true) {
           final file = await _fileFor(bucket, url);
           // 删除旧版曾落盘的动态快照；当前响应只交给请求者显示。
@@ -1110,7 +1165,9 @@ class BlobImageCache {
       // 涵盖 SVG 及带凭据链路/no-store 返回非 SVG（如无后缀 URL 登录态返回个性化 PNG）的响应。
       final hasPolicyContext =
           isSvg || trace != null || policy != null || _isNoStoreBytes(bytes);
-      final bytesHash = hasPolicyContext ? md5.convert(bytes).toString() : null;
+      final bytesHash = hasPolicyContext
+          ? await ImageHttpCachePolicy.contentDigest(bytes)
+          : null;
       final postFetchRevocation = SvgImageCookies.urlRevocationOf(url);
       // 若字节携带属于本次响应的凭据链（包括 304 在途触发 Cookie 变更后由下载层自动重取的
       // 全新 200），以本次实际响应的 cookieRevision 为准，避免外层重复重取；

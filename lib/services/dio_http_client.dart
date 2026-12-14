@@ -7,7 +7,6 @@ export 'download_request_queue.dart' show DownloadPriority;
 import 'dart:async';
 import 'dart:typed_data';
 
-import 'package:crypto/crypto.dart' show md5;
 import 'package:dio/dio.dart' as dio;
 import 'package:flutter/foundation.dart' show visibleForTesting;
 import 'package:http/http.dart' as http;
@@ -690,7 +689,7 @@ class DioHttpClient extends http.BaseClient {
           if (isSvgMime && !hasValidSvgBody) {
             SvgUtils.markSvgMimeResponse(bytes);
           }
-          final hash = md5.convert(bytes).toString();
+          final hash = ImageHttpCachePolicy.contentDigest(bytes);
           final mergedSetCookie = rawTrace.hasSetCookie || sawSetCookie;
           final incomplete = rawTrace.isIncomplete || !hasValidSvgBody;
           // 磁盘元数据 .http.json 只记录入口单跳 cookieKey，无法持久化重定向目标跳；
@@ -735,14 +734,14 @@ class DioHttpClient extends http.BaseClient {
               hasSetCookie: mergedSetCookie,
               generation: rawTrace.generation,
               cookieRevision: rawTrace.cookieRevision,
-              contentHash: hash,
+              contentHash: await hash,
               isIncomplete: incomplete,
               responseSeq: responseSeq,
               urlRevocation: urlRevocation,
             ),
           );
         } else if (hasValidSvgBody || isSvgMime) {
-          final hash = md5.convert(bytes).toString();
+          final hash = ImageHttpCachePolicy.contentDigest(bytes);
           if (isSvgMime && !hasValidSvgBody) {
             // 响应声明 image/svg+xml 但正文非合法 SVG（如异常页/畸形文档）：
             // 对非位图魔数同步打标给 Blob 层走 SVG no-store 策略，禁止当普通位图落盘。
@@ -762,7 +761,7 @@ class DioHttpClient extends http.BaseClient {
                 hasSetCookie: sawSetCookie,
                 generation: requestGeneration,
                 cookieRevision: requestCookieRevision,
-                contentHash: hash,
+                contentHash: await hash,
                 responseSeq: responseSeq,
                 urlRevocation: urlRevocation,
               ),
@@ -826,7 +825,7 @@ class DioHttpClient extends http.BaseClient {
                   hasSetCookie: sawSetCookie,
                   generation: requestGeneration,
                   cookieRevision: requestCookieRevision,
-                  contentHash: hash,
+                  contentHash: await hash,
                   responseSeq: responseSeq,
                   urlRevocation: urlRevocation,
                 ),
@@ -839,7 +838,7 @@ class DioHttpClient extends http.BaseClient {
                   hasSetCookie: sawSetCookie,
                   generation: requestGeneration,
                   cookieRevision: requestCookieRevision,
-                  contentHash: hash,
+                  contentHash: await hash,
                   responseSeq: responseSeq,
                   urlRevocation: urlRevocation,
                 ),
@@ -863,7 +862,7 @@ class DioHttpClient extends http.BaseClient {
                 hasSetCookie: sawSetCookie,
                 generation: requestGeneration,
                 cookieRevision: requestCookieRevision,
-                contentHash: hash,
+                contentHash: await hash,
                 responseSeq: responseSeq,
                 urlRevocation: urlRevocation,
               ),
@@ -877,7 +876,7 @@ class DioHttpClient extends http.BaseClient {
               (isMainDomain || sawSetCookie || hopCount > 1)) {
             final urlRevocation =
                 headRevocation ?? SvgImageCookies.revokeSharedUrl(urlString);
-            final hash = md5.convert(bytes).toString();
+            final hash = ImageHttpCachePolicy.contentDigest(bytes);
             response.headers.set('cache-control', 'no-store');
             ImageHttpCachePolicy.attachResponseMeta(
               response.headers,
@@ -891,7 +890,7 @@ class DioHttpClient extends http.BaseClient {
                 hasSetCookie: sawSetCookie,
                 generation: requestGeneration,
                 cookieRevision: requestCookieRevision,
-                contentHash: hash,
+                contentHash: await hash,
                 responseSeq: responseSeq,
                 urlRevocation: urlRevocation,
               ),

@@ -15,7 +15,6 @@ import 'package:fluxdo_render/fluxdo_render.dart';
 import 'package:fluxdo_render/editor.dart' show EditorImageScaleBar;
 import 'package:html/dom.dart' as dom;
 import 'package:html/parser.dart' as html_parser;
-import 'package:jovial_svg/jovial_svg.dart';
 import 'package:popover/popover.dart';
 import 'package:visibility_detector/visibility_detector.dart';
 import 'package:m3e_ui/m3e_ui.dart';
@@ -39,8 +38,6 @@ import '../services/discourse_cache_manager.dart';
 import '../services/emoji_handler.dart';
 import '../services/highlighter_service.dart';
 import '../services/image_decode_spec_memo.dart';
-import '../services/svg_image_cache.dart';
-import '../services/svg_resvg_service.dart';
 import '../theme/app_colors.dart';
 import '../services/media_compat_service.dart';
 import '../utils/discourse_url_parser.dart';
@@ -48,7 +45,6 @@ import '../utils/hero_visibility_controller.dart';
 import '../utils/html_to_markdown.dart';
 import '../utils/image_zoom_cursor.dart';
 import '../utils/link_launcher.dart';
-import '../utils/svg_utils.dart';
 import '../utils/url_helper.dart';
 import '../widgets/common/image_context_menu.dart';
 import '../widgets/common/image_lift_menu.dart';
@@ -56,7 +52,6 @@ import '../widgets/common/smart_avatar.dart';
 import '../widgets/post/quote_image_scope.dart';
 import '../widgets/post/post_typography.dart';
 import '../widgets/post/interactive_quote_card.dart';
-import '../widgets/content/animated_svg_view.dart';
 import '../widgets/content/audio/discourse_audio_player.dart';
 import '../widgets/content/svg_view.dart';
 import '../widgets/content/discourse_html_content/builders/iframe_builder.dart'
@@ -483,9 +478,9 @@ class FluxdoRenderCallbacks {
     );
   };
 
-  /// 内容型 SVG:jovial_svg 等比铺满列宽。
+  /// 内联 SVG 保留正文的动画和交互策略。
   static SvgBuilder get _svgBuilder => (ctx, node) {
-    return _buildInlineSvgFromSource(node.svgSource);
+    return InlineSvgView(svgSource: node.svgSource);
   };
 
   /// 原生上传视频:DiscourseVideoPlayer(自绘控制层,六端统一)。
@@ -1319,7 +1314,7 @@ class FluxdoRenderCallbacks {
   }
 
   /// 把已解析好的图片 URL 包装成 LazyImage + Hero + tap → openViewer。
-  /// SVG 走 jovial_svg(ScalableImageWidget),非 SVG 走 LazyImage。
+  /// SVG 按内容分流，其他格式走 LazyImage。
   ///
   /// [galleryResolver] 返回 Discourse lightbox 口径的全帖画廊数据,
   /// 非空画廊时点击走 gallery viewer 支持左右切。惰性:只在 onTap 里调用。
@@ -1642,67 +1637,6 @@ class FluxdoRenderCallbacks {
       alt: image.alt.isNotEmpty ? image.alt : 'image',
       width: image.width?.round().toString(),
       height: image.height?.round().toString(),
-    );
-  }
-
-  /// 用 jovial_svg 把内容 svg 源串渲染成等比铺满列宽的 widget。
-  ///
-  /// 逐字对齐 legacy `_buildInlineSvg`(discourse_html_content_widget.dart):
-  /// 解析失败 / viewport 非法 → SizedBox.shrink();否则 LayoutBuilder 取可用宽,
-  /// 按 viewport 宽高比算高,SizedBox + ScalableImageWidget(fit: contain)。
-  ///
-  /// 含动画的 SVG(CSS @keyframes/SMIL,jovial 渲染会所有帧叠加糊成一团)
-  /// 路由到 AnimatedSvgView(full_svg_flutter,首帧快照 + 点击播放,
-  /// 组件自持 viewBox 宽高比)。
-  ///
-  /// prefers-color-scheme 媒询按当前主题预求值(引擎不认媒询,
-  /// 不求值则暗色规则整块丢失,永远渲染亮色)。
-  static Widget _buildInlineSvgFromSource(String svgSource) {
-    if (svgSource.trim().isEmpty) return const SizedBox.shrink();
-
-    return Builder(
-      builder: (context) {
-        final dark = Theme.of(context).brightness == Brightness.dark;
-        final resolved = SvgUtils.resolveColorSchemeMedia(
-          svgSource,
-          dark: dark,
-        );
-
-        if (AnimatedSvgView.hasAnimations(resolved)) {
-          return AnimatedSvgView(svgSource: resolved, enableContextMenu: true);
-        }
-
-        if (SvgResvgService.shouldUseResvg(resolved)) {
-          return StaticSvgView(svgSource: resolved, fit: BoxFit.contain);
-        }
-
-        final ScalableImage si;
-        try {
-          // 内联 SVG 需要立即按 viewport 布局，同源重建时直接命中解析缓存。
-          si = SvgImageCache.sync(resolved);
-        } catch (_) {
-          return const SizedBox.shrink();
-        }
-        final viewport = si.viewport;
-        if (viewport.width <= 0 || viewport.height <= 0) {
-          return const SizedBox.shrink();
-        }
-        final aspectRatio = viewport.width / viewport.height;
-        return LayoutBuilder(
-          builder: (context, constraints) {
-            final availableWidth = constraints.maxWidth.isFinite
-                ? constraints.maxWidth
-                : MediaQuery.of(context).size.width - 32;
-            final displayWidth = availableWidth;
-            final displayHeight = displayWidth / aspectRatio;
-            return SizedBox(
-              width: displayWidth,
-              height: displayHeight,
-              child: ScalableImageWidget(si: si, fit: BoxFit.contain),
-            );
-          },
-        );
-      },
     );
   }
 

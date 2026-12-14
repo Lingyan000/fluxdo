@@ -1,12 +1,10 @@
 import 'package:material_ui/material_ui.dart';
 import 'package:app_icons/app_icons.dart';
-import 'package:jovial_svg/jovial_svg.dart';
 
 import '../../services/discourse_cache_manager.dart';
 import '../../services/image_decode_spec_memo.dart';
-import '../../services/svg_image_cache.dart';
-import '../../utils/svg_utils.dart';
 import 'first_paint_probe.dart';
+import 'static_svg_image.dart';
 
 /// 智能头像组件
 ///
@@ -77,92 +75,22 @@ class _SmartAvatarState extends State<SmartAvatar> {
     super.dispose();
   }
 
-  /// SVG 探测结果的全局记忆(URL → svg 内容,null = 已确认非 SVG)。
-  ///
-  /// 绝大多数头像不是 SVG,却在**每次挂载**付一次缓存探测(文件读)
-  /// + FutureBuilder 两阶段 rebuild(loading → Image)—— 列表快滚一屏
-  /// 十几个头像张张交税,是单卡首建成本的组成部分。记忆后重访头像
-  /// 同步单阶段直达;URL 版本化(带 hash),换头像即新条目。
-  /// "未下载时记为非 SVG"不破坏语义:下载后若真是 SVG,仍由
-  /// errorBuilder → _SvgFallbackBuilder 内容嗅探兜底。
-  static final Map<String, String?> _svgProbeMemo = {};
-  static const int _svgProbeMemoCap = 1500;
-
-  static void _memoizeSvgProbe(String url, String? content) {
-    _svgProbeMemo.remove(url);
-    _svgProbeMemo[url] = content;
-    if (_svgProbeMemo.length > _svgProbeMemoCap) {
-      _svgProbeMemo.remove(_svgProbeMemo.keys.first);
-    }
-  }
-
-  Future<String?>? _svgProbeFuture;
-
-  /// memo 命中(或无需探测)时为 true:build 走同步单阶段,零 FutureBuilder
-  bool _svgProbeResolved = false;
-  String? _svgProbeSync;
-
-  @override
-  void initState() {
-    super.initState();
-    _setupSvgProbe(widget.imageUrl);
-  }
-
   @override
   void didUpdateWidget(SmartAvatar oldWidget) {
     super.didUpdateWidget(oldWidget);
     if (oldWidget.imageUrl != widget.imageUrl) {
       _releaseForeground?.call();
       _releaseForeground = null;
-      _setupSvgProbe(widget.imageUrl);
     }
   }
 
-  void _setupSvgProbe(String? imageUrl) {
-    if (imageUrl == null || imageUrl.isEmpty || isNativeAnimatedUrl(imageUrl)) {
-      _svgProbeResolved = true;
-      _svgProbeSync = null;
-      _svgProbeFuture = null;
-      return;
-    }
-    if (_svgProbeMemo.containsKey(imageUrl)) {
-      _svgProbeResolved = true;
-      _svgProbeSync = _svgProbeMemo[imageUrl];
-      _svgProbeFuture = null;
-      return;
-    }
-    _svgProbeResolved = false;
-    _svgProbeSync = null;
-    _svgProbeFuture = _loadSvgContentIfPresent(imageUrl).then((content) {
-      _memoizeSvgProbe(imageUrl, content);
-      return content;
-    });
-  }
-
-  Future<String?> _loadSvgContentIfPresent(String imageUrl) async {
-    try {
-      // 只读 blob 缓存,不主动触发下载(下载由后面的 Image 负责,避免
-      // 重复请求)。blob 文件无扩展名,靠字节嗅探判断 SVG。
-      final bytes = await BlobImageCache.read(
-        BlobImageCache.avatarBucket,
-        imageUrl,
-      );
-      if (bytes == null || bytes.isEmpty) return null;
-      if (!SvgUtils.isSvgBytes(bytes)) return null;
-      final content = SvgUtils.sanitize(SvgUtils.decodeSvgBytes(bytes));
-      await _preparse(content);
-      return content;
-    } catch (_) {
-      return null;
-    }
-  }
-
-  /// 静态图路径:BlobImageProvider,解码失败时再次嗅探 SVG 兜底。
   Widget _buildStaticImage(
     Color fgColor,
     double innerRadius,
     double innerSize,
   ) {
+    final url = widget.imageUrl!;
+    const bucket = BlobImageCache.avatarBucket;
     // 解码尺寸约束:头像显示直径 innerSize(常见 32~72dp),但服务端
     // 返回的头像位图可能远大于显示尺寸,不约束就按原图解码上传 —— 快滚
     // 多头像同帧首绘时纹理上传叠加成 raster 尖峰(书签/话题列表 raster
@@ -170,22 +98,22 @@ class _SmartAvatarState extends State<SmartAvatar> {
     // 数量级;× 2 留一档清晰度余量,cover 裁切不糊。
     final dpr = MediaQuery.devicePixelRatioOf(context);
     final decodeSide = (innerSize * dpr * 2).round().clamp(1, 512);
-    return Image(
-      image: ImageDecodeSpecMemo.remember(
-        widget.imageUrl!,
-        ResizeImage(
-          BlobImageProvider(
-            widget.imageUrl!,
-            bucket: BlobImageCache.avatarBucket,
-          ),
-          width: decodeSide,
-          height: decodeSide,
-          policy: ResizeImagePolicy.fit,
-        ),
+    late final provider = ImageDecodeSpecMemo.remember(
+      url,
+      ResizeImage(
+        BlobImageProvider(url, bucket: bucket),
+        width: decodeSide,
+        height: decodeSide,
+        policy: ResizeImagePolicy.fit,
       ),
-      width: innerSize,
-      height: innerSize,
+    );
+    return StaticSvgImage.network(
+      url: url,
+      bucket: bucket,
+      size: innerSize,
       fit: BoxFit.cover,
+      fallback: () => _buildFallback(fgColor, innerRadius),
+      provider: () => provider,
       gaplessPlayback: true,
       // 复刻 CachedNetworkImage 时代的 150ms 淡入(视觉不变);
       // AnimatedOpacity 比 OctoImage 的 2 FadeWidget + 2 controller 轻得多。
@@ -204,11 +132,6 @@ class _SmartAvatarState extends State<SmartAvatar> {
           ],
         );
       },
-      errorBuilder: (context, error, stack) => _SvgFallbackBuilder(
-        imageUrl: widget.imageUrl!,
-        size: innerSize,
-        fallback: _buildFallback(fgColor, innerRadius),
-      ),
     );
   }
 
@@ -259,31 +182,8 @@ class _SmartAvatarState extends State<SmartAvatar> {
           },
         ),
       );
-    } else if (_svgProbeResolved) {
-      // 探测结果已知(memo 命中 / 无需探测):同步单阶段,零 FutureBuilder。
-      // 快滚重访头像走这里 —— 不再付 sqlite 查询与两阶段 rebuild。
-      child = _svgProbeSync != null
-          ? (_buildSvg(_svgProbeSync!, innerSize) ??
-                _buildFallback(fgColor, innerRadius))
-          : _buildStaticImage(fgColor, innerRadius, innerSize);
     } else {
-      child = FutureBuilder<String?>(
-        future: _svgProbeFuture,
-        builder: (context, snapshot) {
-          final svgContent = snapshot.data;
-          if (svgContent != null) {
-            return _buildSvg(svgContent, innerSize) ??
-                _buildFallback(fgColor, innerRadius);
-          }
-
-          if (snapshot.connectionState != ConnectionState.done) {
-            return _buildLoading(fgColor, innerRadius);
-          }
-
-          // 静态图使用 CachedNetworkImage，解码失败时再次嗅探 SVG 兜底。
-          return _buildStaticImage(fgColor, innerRadius, innerSize);
-        },
-      );
+      child = _buildStaticImage(fgColor, innerRadius, innerSize);
     }
 
     final isSquare = isSquareAvatarUrl(widget.imageUrl);
@@ -332,19 +232,6 @@ class _SmartAvatarState extends State<SmartAvatar> {
     );
   }
 
-  Widget? _buildSvg(String svgContent, double size) {
-    try {
-      final si = SvgImageCache.sync(svgContent);
-      return SizedBox(
-        width: size,
-        height: size,
-        child: ScalableImageWidget(si: si, fit: BoxFit.cover),
-      );
-    } catch (_) {
-      return null;
-    }
-  }
-
   Widget _buildLoading(Color fgColor, double radius) {
     // 静态灰底占位 — 头像 loading 时间极短,
     // 用 CircularProgressIndicator 会带来 60fps 自转 + InheritedTheme 查询,
@@ -371,93 +258,4 @@ class _SmartAvatarState extends State<SmartAvatar> {
       child: Icon(Symbols.person_rounded, size: radius, color: fgColor),
     );
   }
-}
-
-/// SVG 检测和渲染组件
-///
-/// 当位图解码失败时，拉取字节检测是否为 SVG
-class _SvgFallbackBuilder extends StatefulWidget {
-  final String imageUrl;
-  final double size;
-  final Widget fallback;
-
-  const _SvgFallbackBuilder({
-    required this.imageUrl,
-    required this.size,
-    required this.fallback,
-  });
-
-  @override
-  State<_SvgFallbackBuilder> createState() => _SvgFallbackBuilderState();
-}
-
-class _SvgFallbackBuilderState extends State<_SvgFallbackBuilder> {
-  String? _svgContent;
-  bool _checked = false;
-
-  @override
-  void initState() {
-    super.initState();
-    _checkForSvg();
-  }
-
-  Future<void> _checkForSvg() async {
-    try {
-      final bytes = await BlobImageCache.fetch(
-        BlobImageCache.avatarBucket,
-        widget.imageUrl,
-      );
-
-      if (bytes.isEmpty || !mounted) return;
-
-      if (SvgUtils.isSvgBytes(bytes)) {
-        final svgString = SvgUtils.sanitize(SvgUtils.decodeSvgBytes(bytes));
-        await _preparse(svgString);
-        if (mounted) {
-          setState(() {
-            _svgContent = svgString;
-            _checked = true;
-          });
-        }
-      } else {
-        if (mounted) {
-          setState(() => _checked = true);
-        }
-      }
-    } catch (e) {
-      if (mounted) {
-        setState(() => _checked = true);
-      }
-    }
-  }
-
-  @override
-  Widget build(BuildContext context) {
-    if (_svgContent != null) {
-      try {
-        final si = SvgImageCache.sync(_svgContent!);
-        return SizedBox(
-          width: widget.size,
-          height: widget.size,
-          child: ScalableImageWidget(si: si, fit: BoxFit.cover),
-        );
-      } catch (_) {
-        return widget.fallback;
-      }
-    }
-
-    if (!_checked) {
-      // 检测中，显示空白避免闪烁
-      return const SizedBox.shrink();
-    }
-
-    return widget.fallback;
-  }
-}
-
-/// 在异步探测阶段预先解析，构建时只做缓存命中；解析失败留给构建期兜底处理。
-Future<void> _preparse(String content) async {
-  try {
-    await SvgImageCache.load(content);
-  } catch (_) {}
 }

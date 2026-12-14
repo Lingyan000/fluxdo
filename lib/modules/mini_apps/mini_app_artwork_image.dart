@@ -4,7 +4,7 @@ import 'dart:ui' as ui;
 import 'package:flutter/painting.dart';
 
 import '../../services/discourse_cache_manager.dart';
-import '../../services/svg_image_cache.dart';
+import '../../services/prepared_svg.dart';
 import '../../utils/svg_utils.dart';
 
 /// 卡片取色与系统任务图标共享的首帧栅格化，复用公共下载和图片缓存。
@@ -25,45 +25,14 @@ abstract final class MiniAppArtworkImage {
     if (bytes.length > 256 * 1024) {
       throw const FormatException('Mini app artwork too large');
     }
-    final source = SvgUtils.sanitize(
-      SvgUtils.stripActiveContent(
-        SvgUtils.resolveColorSchemeMedia(
-          SvgUtils.decodeSvgBytes(bytes),
-          dark: brightness == ui.Brightness.dark,
-        ),
-      ),
+    final svg = await PreparedSvg.fromBytes(
+      bytes,
+      dark: brightness == ui.Brightness.dark,
     );
-    // 取色与水印共用同一份解析产物，较大的图标在后台解析。
-    final svg = await SvgImageCache.load(source);
-    final viewport = svg.viewport;
-    if (viewport.isEmpty) throw const FormatException('Empty mini app artwork');
-    await svg.prepareImages();
-    try {
-      final recorder = ui.PictureRecorder();
-      final canvas = Canvas(recorder);
-      final target = Rect.fromLTWH(0, 0, size.toDouble(), size.toDouble());
-      final fitted = applyBoxFit(fit, viewport.size, target.size);
-      final src = Alignment.center.inscribe(
-        fitted.source,
-        Offset.zero & viewport.size,
-      );
-      final dst = Alignment.center.inscribe(fitted.destination, target);
-      canvas
-        ..clipRect(target)
-        ..translate(dst.left, dst.top)
-        ..scale(dst.width / src.width, dst.height / src.height)
-        ..translate(-src.left, -src.top);
-      // ScalableImage.paint 自身处理 viewport 的非零原点。
-      svg.paint(canvas);
-      final picture = recorder.endRecording();
-      try {
-        return await picture.toImage(size, size);
-      } finally {
-        picture.dispose();
-      }
-    } finally {
-      svg.unprepareImages();
-    }
+    return svg.rasterize(
+      outputSize: (_) => Size.square(size.toDouble()),
+      fit: fit,
+    );
   }
 
   static Future<ui.Image> _raster(String url, int size, BoxFit fit) async {

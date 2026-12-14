@@ -8,7 +8,6 @@ import 'package:common_ui/common_ui.dart';
 import 'package:material_ui/material_ui.dart';
 import 'package:flutter/rendering.dart';
 import 'package:flutter_staggered_grid_view/flutter_staggered_grid_view.dart';
-import 'package:jovial_svg/jovial_svg.dart';
 import 'package:m3e_ui/m3e_ui.dart';
 import 'package:fluxdo_render/fluxdo_render.dart' as content;
 import 'package:markdown/markdown.dart' as md;
@@ -23,6 +22,7 @@ import '../../../../widgets/common/image_placeholder.dart';
 import '../../../../widgets/common/fading_edge_scroll_view.dart';
 import '../../../../widgets/common/paged_list_footer.dart';
 import '../../../../widgets/common/skeleton.dart';
+import '../../../../widgets/common/static_svg_image.dart';
 import '../../../../utils/time_utils.dart';
 import '../../../../widgets/common/relative_time_text.dart';
 import '../../../../widgets/layout/master_detail_layout.dart';
@@ -883,7 +883,6 @@ class _PluginImage extends StatefulWidget {
 
 class _PluginImageState extends State<_PluginImage> {
   Future<Uint8List>? _request;
-  ScalableImage? _svg;
   bool _previewOpen = false;
 
   Future<void> _openPreview() async {
@@ -909,7 +908,6 @@ class _PluginImageState extends State<_PluginImage> {
   }
 
   void _update({bool retry = false}) {
-    _svg = null;
     final uri = Uri.tryParse(widget.url);
     _request = uri != null && (uri.scheme == 'https' || uri.scheme == 'http')
         ? (retry ? widget.reload ?? widget.load : widget.load)(uri)
@@ -947,16 +945,14 @@ class _PluginImageState extends State<_PluginImage> {
             final bytes = snapshot.data;
             if (bytes == null) return placeholder;
             if (SvgUtils.isSvgBytes(bytes)) {
-              try {
-                // 复用应用的静态 SVG 渲染器，外链子资源不会自行发起网络请求。
-                _svg ??= ScalableImage.fromSvgString(
-                  SvgUtils.decodeSvgBytes(bytes),
-                  warnF: (_) {},
-                );
-                return ScalableImageWidget(si: _svg!, fit: widget.fit);
-              } catch (_) {
-                return retry;
-              }
+              return StaticSvgImage(
+                bytes: bytes,
+                width: widget.width,
+                height: widget.height,
+                fit: widget.fit,
+                placeholder: placeholder,
+                fallback: retry,
+              );
             }
             return Image(
               image: ResizeImage(

@@ -1,16 +1,12 @@
-import 'dart:convert' show utf8;
-
 import 'package:material_ui/material_ui.dart';
 import 'package:app_icons/app_icons.dart';
-import 'package:jovial_svg/jovial_svg.dart';
 import 'package:font_awesome_flutter/font_awesome_flutter.dart';
 import '../../services/discourse_cache_manager.dart';
 import '../../services/emoji_handler.dart';
-import '../../services/svg_image_cache.dart';
-import '../../utils/svg_utils.dart';
 import '../../utils/font_awesome_helper.dart';
 import '../../utils/url_helper.dart';
 import '../../theme/app_colors.dart';
+import 'static_svg_image.dart';
 
 /// Flair 徽章组件
 /// 用于在头像右下角显示用户的群组/身份标识
@@ -137,19 +133,27 @@ class FlairBadge extends StatelessWidget {
     final imageSize = hasBgColor ? size * 0.7 : size;
     final fullUrl = _getFullFlairUrl();
 
-    // SVG 图片使用 DiscourseCacheManager 下载后用 jovial_svg 渲染
-    if (_isSvg) {
-      return _SvgFlairBadge(
-        url: fullUrl,
-        size: size,
-        imageSize: imageSize,
-        bgColor: bgColor,
-        hasBgColor: hasBgColor,
-        flairName: flairName,
+    final bucket = _isSvg
+        ? BlobImageCache.avatarBucket
+        : BlobImageCache.contentBucket;
+    Widget fallback() {
+      if (_isSvg) {
+        return Icon(
+          Symbols.broken_image_rounded,
+          size: imageSize * 0.8,
+          color: Theme.of(context).colorScheme.outline,
+        );
+      }
+      return Text(
+        (flairName ?? '').isNotEmpty ? flairName![0].toUpperCase() : '?',
+        style: TextStyle(
+          fontSize: size * 0.6,
+          fontWeight: FontWeight.w600,
+          color: context.appColors.grey,
+        ),
       );
     }
 
-    // 普通图片使用 Image 渲染
     return Tooltip(
       message: flairName ?? '',
       child: Container(
@@ -162,25 +166,13 @@ class FlairBadge extends StatelessWidget {
               )
             : null,
         child: Center(
-          child: Image(
-            image: discourseImageProvider(fullUrl),
-            width: imageSize,
-            height: imageSize,
+          child: StaticSvgImage.network(
+            url: fullUrl,
+            bucket: bucket,
+            size: imageSize,
             fit: BoxFit.contain,
-            errorBuilder: (_, _, _) {
-              // 如果图片加载失败，显示首字母
-              final initial = (flairName ?? '').isNotEmpty
-                  ? flairName![0].toUpperCase()
-                  : '?';
-              return Text(
-                initial,
-                style: TextStyle(
-                  fontSize: size * 0.6,
-                  fontWeight: FontWeight.w600,
-                  color: context.appColors.grey,
-                ),
-              );
-            },
+            provider: () => discourseImageProvider(fullUrl, bucket: bucket),
+            fallback: () => Center(child: fallback()),
           ),
         ),
       ),
@@ -237,117 +229,6 @@ class AvatarWithFlair extends StatelessWidget {
           ),
         ),
       ],
-    );
-  }
-}
-
-/// SVG Flair 徽章组件（使用 DiscourseCacheManager 加载）
-class _SvgFlairBadge extends StatefulWidget {
-  final String url;
-  final double size;
-  final double imageSize;
-  final Color? bgColor;
-  final bool hasBgColor;
-  final String? flairName;
-
-  const _SvgFlairBadge({
-    required this.url,
-    required this.size,
-    required this.imageSize,
-    this.bgColor,
-    required this.hasBgColor,
-    this.flairName,
-  });
-
-  @override
-  State<_SvgFlairBadge> createState() => _SvgFlairBadgeState();
-}
-
-class _SvgFlairBadgeState extends State<_SvgFlairBadge> {
-  ScalableImage? _si;
-  bool _loading = true;
-  bool _hasError = false;
-
-  @override
-  void initState() {
-    super.initState();
-    _loadSvg();
-  }
-
-  @override
-  void didUpdateWidget(_SvgFlairBadge oldWidget) {
-    super.didUpdateWidget(oldWidget);
-    if (oldWidget.url != widget.url) {
-      _loadSvg();
-    }
-  }
-
-  Future<void> _loadSvg() async {
-    setState(() {
-      _loading = true;
-      _hasError = false;
-    });
-
-    try {
-      final bytes = await BlobImageCache.fetch(
-        BlobImageCache.avatarBucket,
-        widget.url,
-      );
-      // 读取 SVG 内容并清理动画/不支持的元素
-      String content = utf8.decode(bytes, allowMalformed: true);
-      content = SvgUtils.sanitize(content);
-      // 同一徽章在列表里反复出现，解析一次后各处共享，构建时不再解析。
-      final si = await SvgImageCache.load(content);
-
-      if (mounted) {
-        setState(() {
-          _si = si;
-          _loading = false;
-        });
-      }
-    } catch (e) {
-      if (mounted) {
-        setState(() {
-          _hasError = true;
-          _loading = false;
-        });
-      }
-    }
-  }
-
-  @override
-  Widget build(BuildContext context) {
-    Widget content;
-
-    if (_loading) {
-      content = SizedBox(width: widget.imageSize, height: widget.imageSize);
-    } else if (_hasError || _si == null) {
-      content = Icon(
-        Symbols.broken_image_rounded,
-        size: widget.imageSize * 0.8,
-        color: Theme.of(context).colorScheme.outline,
-      );
-    } else {
-      content = SizedBox(
-        width: widget.imageSize,
-        height: widget.imageSize,
-        child: ScalableImageWidget(si: _si!, fit: BoxFit.contain),
-      );
-    }
-
-    return Tooltip(
-      message: widget.flairName ?? '',
-      child: Container(
-        width: widget.size,
-        height: widget.size,
-        decoration: widget.hasBgColor
-            ? BoxDecoration(
-                color: widget.bgColor,
-                shape: BoxShape.circle,
-              )
-            : null,
-        child: Center(child: content),
-      ),
     );
   }
 }

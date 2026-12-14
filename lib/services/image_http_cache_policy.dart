@@ -1,12 +1,22 @@
 import 'dart:math' as math;
 
+import 'package:crypto/crypto.dart' show md5;
 import 'package:dio/dio.dart';
+import 'package:flutter/foundation.dart';
 
 import '../utils/time_utils.dart';
 import 'svg_image_cookies.dart';
 
 /// SVG 可以由服务端按实时数据生成；文件保留期不能充当 HTTP 有效期。
 class ImageHttpCachePolicy {
+  /// 保持磁盘协议使用的 MD5 不变。大图校验不占用滚动帧的 UI 线程。
+  static Future<String> contentDigest(Uint8List bytes) =>
+      bytes.length < 64 << 10
+      ? SynchronousFuture(_digest(bytes))
+      : compute(_digest, bytes, debugLabel: 'image.contentDigest');
+
+  static String _digest(Uint8List bytes) => md5.convert(bytes).toString();
+
   const ImageHttpCachePolicy({
     required this.freshUntil,
     this.cacheControl,

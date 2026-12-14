@@ -4,7 +4,6 @@ import 'dart:ui' as ui;
 
 import 'package:app_icons/app_icons.dart';
 import 'package:common_ui/common_ui.dart';
-import 'package:crypto/crypto.dart' show md5;
 import 'package:flutter/foundation.dart';
 import 'package:jovial_svg/jovial_svg.dart';
 import 'package:m3e_ui/m3e_ui.dart';
@@ -16,6 +15,7 @@ import '../../services/blob_image_cache.dart';
 import '../../services/image_http_cache_policy.dart';
 import '../../services/media_geometry_memo.dart';
 import '../../services/navigation/app_route_observer.dart';
+import '../../services/prepared_svg.dart';
 import '../../services/svg_image_cache.dart';
 import '../../services/svg_image_cookies.dart';
 import '../../services/svg_resvg_service.dart';
@@ -269,12 +269,6 @@ class _SvgEntry {
        cost = rasterBytes.lengthInBytes;
 }
 
-/// utf8 解码 + 动画嗅探;顶层函数以便大文件走 compute() 不阻塞 UI isolate。
-(bool, String) _sniffSvgTask(Uint8List bytes) {
-  final content = SvgUtils.decodeSvgBytes(bytes);
-  return (AnimatedSvgView.hasAnimations(content), content);
-}
-
 /// 已知自然尺寸且无显式宽高的展示/占位盒：与 [AnimatedSvgView] / [StaticSvgView]
 /// 保持完全同构的 `Align + ConstrainedBox + AspectRatio` 几何约束，确保从占位到终态
 /// 高度变化为 0px，同时在无边界父容器（如 Row）下也拥有有限上限不触发布局断言。
@@ -294,6 +288,107 @@ Widget _wrapKnownGeometryBox(
   );
 }
 
+/// 内联 SVG 的主题、动画检测和静态分流与网络图共享预处理。
+/// 解析大图时先按根标签预留空间，普通小图继续同步布局。
+class InlineSvgView extends StatefulWidget {
+  const InlineSvgView({super.key, required this.svgSource});
+
+  final String svgSource;
+
+  @override
+  State<InlineSvgView> createState() => _InlineSvgViewState();
+}
+
+class _InlineSvgViewState extends State<InlineSvgView> {
+  Future<PreparedSvg>? _document;
+  bool? _dark;
+
+  @override
+  void didUpdateWidget(InlineSvgView oldWidget) {
+    super.didUpdateWidget(oldWidget);
+    if (oldWidget.svgSource != widget.svgSource) _document = null;
+  }
+
+  Widget _placeholder() {
+    final geo = SvgUtils.rootGeometryOf(widget.svgSource);
+    final width =
+        geo.naturalW ??
+        (geo.naturalH == null ? null : geo.naturalH! * geo.aspect);
+    if (width == null) return AspectRatio(aspectRatio: geo.aspect);
+    return _wrapKnownGeometryBox(
+      const SizedBox.expand(),
+      naturalW: width,
+      naturalH: geo.naturalH ?? width / geo.aspect,
+      alignment: Alignment.centerLeft,
+    );
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final source = widget.svgSource;
+    if (source.trim().isEmpty) return const SizedBox.shrink();
+    final dark = Theme.of(context).brightness == Brightness.dark;
+    if (_document == null || _dark != dark) {
+      _dark = dark;
+      _document = PreparedSvg.fromSource(
+        source,
+        usage: SvgUsage.inline,
+        dark: dark,
+      );
+    }
+    return FutureBuilder<PreparedSvg>(
+      future: _document,
+      builder: (context, snapshot) {
+        if (snapshot.connectionState != ConnectionState.done) {
+          return _placeholder();
+        }
+        final doc = snapshot.data;
+        if (doc == null) return const SizedBox.shrink();
+        if (doc.animated) {
+          return AnimatedSvgView(
+            svgSource: doc.source,
+            enableContextMenu: true,
+          );
+        }
+        if (doc.useResvg) return StaticSvgView(svgSource: doc.source);
+
+        // 大文件含 foreignObject 或原生库不可用时也不在构建期解析整棵矢量树。
+        if (doc.source.length >= SvgResvgService.complexSourceThreshold) {
+          return FutureBuilder<ScalableImage>(
+            future: SvgImageCache.load(doc.source),
+            builder: (context, vector) =>
+                vector.connectionState == ConnectionState.done
+                ? _vector(vector.data)
+                : _placeholder(),
+          );
+        }
+        try {
+          return _vector(SvgImageCache.sync(doc.source));
+        } catch (_) {
+          return const SizedBox.shrink();
+        }
+      },
+    );
+  }
+
+  Widget _vector(ScalableImage? image) {
+    if (image == null || image.viewport.isEmpty) return const SizedBox.shrink();
+    final aspect = image.viewport.width / image.viewport.height;
+    return LayoutBuilder(
+      builder: (context, constraints) {
+        final width = constraints.hasBoundedWidth
+            ? constraints.maxWidth
+            : MediaQuery.sizeOf(context).width - 32;
+        return SizedBox(
+          width: width,
+          height: width / aspect,
+          child: ScalableImageWidget(si: image, fit: BoxFit.contain),
+        );
+      },
+    );
+  }
+}
+
 /// 复杂静态 SVG 渲染视图：优先通过 Rust `resvg` 在后台线程光栅化为 GPU 纹理，
 /// 不支持的特性（如 `<foreignObject>`）或原生库不可用时自动无缝回退到 `jovial_svg`。
 class StaticSvgView extends StatefulWidget {
@@ -303,6 +398,7 @@ class StaticSvgView extends StatefulWidget {
   final double? height;
   final BoxFit fit;
   final Alignment alignment;
+  final bool allowStretch;
   final bool highResolution;
   final WidgetBuilder? placeholderBuilder;
   final WidgetBuilder? errorBuilder;
@@ -315,6 +411,7 @@ class StaticSvgView extends StatefulWidget {
     this.height,
     this.fit = BoxFit.contain,
     this.alignment = Alignment.centerLeft,
+    this.allowStretch = true,
     this.highResolution = false,
     this.placeholderBuilder,
     this.errorBuilder,
@@ -345,7 +442,7 @@ class _StaticSvgViewState extends State<StaticSvgView> {
   @override
   void initState() {
     super.initState();
-    _geo = AnimatedSvgView.rootGeometryOf(widget.svgSource);
+    _geo = SvgUtils.rootGeometryOf(widget.svgSource);
     _intrinsicW =
         _geo.naturalW ??
         (_geo.naturalH != null ? _geo.naturalH! * _geo.aspect : null);
@@ -361,7 +458,7 @@ class _StaticSvgViewState extends State<StaticSvgView> {
     if (keyChanged ||
         oldWidget.svgSource != widget.svgSource ||
         oldWidget.highResolution != widget.highResolution) {
-      _geo = AnimatedSvgView.rootGeometryOf(widget.svgSource);
+      _geo = SvgUtils.rootGeometryOf(widget.svgSource);
       _intrinsicW =
           _geo.naturalW ??
           (_geo.naturalH != null ? _geo.naturalH! * _geo.aspect : null);
@@ -420,6 +517,10 @@ class _StaticSvgViewState extends State<StaticSvgView> {
     if (widget.width != null && widget.height != null) {
       logicalW = widget.width!;
       logicalH = widget.height!;
+      if (widget.fit == BoxFit.cover) {
+        logicalW = math.max(logicalW, logicalH * aspect);
+        logicalH = math.max(logicalH, logicalW / aspect);
+      }
     } else if (widget.width != null) {
       logicalW = widget.width!;
       logicalH = logicalW / aspect;
@@ -449,8 +550,10 @@ class _StaticSvgViewState extends State<StaticSvgView> {
       }
     }
 
-    final rawW = (logicalW * dpr).round().clamp(64, 4096);
-    final rawH = (logicalH * dpr).round().clamp(64, 4096);
+    int pixels(double logical) =>
+        (logical * dpr).clamp(64, SvgResvgService.maxDimension).round();
+    final rawW = pixels(logicalW);
+    final rawH = pixels(logicalH);
     return (
       SvgResvgService.bucketDimension(
         rawW,
@@ -515,7 +618,8 @@ class _StaticSvgViewState extends State<StaticSvgView> {
     _lastBucketW = bucketW;
     _lastBucketH = bucketH;
 
-    // 同步命中内存缓存，避免二次挂载闪烁占位。
+    // 同步命中也作废之前尺寸的异步请求，避免旧结果覆盖新纹理。
+    final reqId = ++_requestId;
     final hit = SvgResvgService.peek(
       widget.svgSource,
       maxWidth: bucketW,
@@ -533,7 +637,6 @@ class _StaticSvgViewState extends State<StaticSvgView> {
       return;
     }
 
-    final reqId = ++_requestId;
     unawaited(_loadAsync(reqId, bucketW, bucketH));
   }
 
@@ -564,7 +667,7 @@ class _StaticSvgViewState extends State<StaticSvgView> {
 
     // resvg 不支持或不可用：自动回退到 jovial_svg。
     try {
-      final si = await SvgImageCache.load(SvgUtils.sanitize(widget.svgSource));
+      final si = await PreparedSvg.fallbackVector(widget.svgSource);
       if (!mounted || reqId != _requestId) return;
       final oldImage = _rasterImage;
       setState(() {
@@ -598,7 +701,7 @@ class _StaticSvgViewState extends State<StaticSvgView> {
         if (_rasterImage != null) {
           final raw = RawImage(
             image: _rasterImage,
-            fit: _geo.stretch ? BoxFit.fill : widget.fit,
+            fit: widget.allowStretch && _geo.stretch ? BoxFit.fill : widget.fit,
             filterQuality: FilterQuality.medium,
           );
           return _wrapFittedContent(
@@ -782,9 +885,6 @@ class DiscourseSvgView extends StatefulWidget {
 enum _RestoreOutcome { restored, stale, cancelled }
 
 class _DiscourseSvgViewState extends State<DiscourseSvgView> with RouteAware {
-  /// 大文件门槛:utf8 解码+动画嗅探全量扫描挪 isolate（覆盖内嵌位图的高体积动态签名）。
-  static const int _bigFileBytes = 32 << 10;
-
   /// 与 [DiscourseImage] 保持一致的位图降级解码高度上限（物理像素），避免超长图按原尺寸解码爆显存。
   static const int _kMaxRasterDecodeHeight = 4096;
 
@@ -1029,11 +1129,9 @@ class _DiscourseSvgViewState extends State<DiscourseSvgView> with RouteAware {
 
   static ({String bucket, ImageHttpCachePolicy policy})? _matchingBlobPolicy(
     String url,
-    Uint8List bytes, {
+    String hash, {
     String? preferredBucket,
-    String? contentHash,
   }) {
-    final hash = contentHash ?? md5.convert(bytes).toString();
     final buckets = preferredBucket != null
         ? <String>[preferredBucket]
         : const [BlobImageCache.contentBucket, BlobImageCache.originalBucket];
@@ -1954,11 +2052,14 @@ class _DiscourseSvgViewState extends State<DiscourseSvgView> with RouteAware {
     required int refreshRevision,
   }) async {
     if (sourceEntry != null) {
-      return _parseEntry(
-        url,
+      final document = await PreparedSvg.fromSource(
         sourceEntry.rawSource,
-        sourceEntry.policy,
+        usage: SvgUsage.content,
         dark: dark,
+      );
+      return _parseEntry(
+        document,
+        sourceEntry.policy,
         sourceBucket: sourceEntry.sourceBucket,
         shareableGlobally: sourceEntry.shareableGlobally,
         rememberInSession: sourceEntry.rememberInSession,
@@ -2014,12 +2115,11 @@ class _DiscourseSvgViewState extends State<DiscourseSvgView> with RouteAware {
     }
     final postFetchUrlRevocation = SvgImageCookies.urlRevocationOf(url);
 
-    final bytesHash = md5.convert(bytes).toString();
+    final bytesHash = await ImageHttpCachePolicy.contentDigest(bytes);
     final matched = _matchingBlobPolicy(
       url,
-      bytes,
+      bytesHash,
       preferredBucket: preferredBucket,
-      contentHash: bytesHash,
     );
     // 从响应字节实例本身取出原子绑定的逐跳凭据链（并发同 URL/跨桶绝不串扰）。
     // 所有经网络下载的 SVG 字节均必带 trace（要么完整，要么显式标记 isIncomplete）；
@@ -2178,15 +2278,14 @@ class _DiscourseSvgViewState extends State<DiscourseSvgView> with RouteAware {
       );
     }
 
-    final (animated, rawContent) = bytes.length > _bigFileBytes
-        ? await compute(_sniffSvgTask, bytes)
-        : _sniffSvgTask(bytes);
-    return _parseEntry(
-      url,
-      rawContent,
-      policy,
+    final document = await PreparedSvg.fromBytes(
+      bytes,
+      usage: SvgUsage.content,
       dark: dark,
-      animated: animated,
+    );
+    return _parseEntry(
+      document,
+      policy,
       sourceBucket: sourceBucket,
       shareableGlobally: shareableGlobally,
       rememberInSession: rememberInSession,
@@ -2201,11 +2300,8 @@ class _DiscourseSvgViewState extends State<DiscourseSvgView> with RouteAware {
   }
 
   static Future<_SvgEntry> _parseEntry(
-    String url,
-    String rawContent,
+    PreparedSvg document,
     ImageHttpCachePolicy policy, {
-    required bool dark,
-    bool? animated,
     required String? sourceBucket,
     required bool shareableGlobally,
     required bool rememberInSession,
@@ -2218,10 +2314,10 @@ class _DiscourseSvgViewState extends State<DiscourseSvgView> with RouteAware {
     required int urlRevocation,
   }) async {
     DiscourseSvgView.debugParsedEntriesCount++;
-    animated ??= AnimatedSvgView.hasAnimations(rawContent);
-    final content = SvgUtils.resolveColorSchemeMedia(rawContent, dark: dark);
-    if (animated) {
-      final geo = AnimatedSvgView.rootGeometryOf(content);
+    final rawContent = document.raw;
+    final content = document.source;
+    if (document.animated) {
+      final geo = SvgUtils.rootGeometryOf(content);
       final width = geo.naturalW;
       final height =
           geo.naturalH ?? (width == null ? null : width / geo.aspect);
@@ -2249,8 +2345,8 @@ class _DiscourseSvgViewState extends State<DiscourseSvgView> with RouteAware {
     }
 
     // 高复杂度静态 SVG 交由 Rust resvg 后台光栅化（不经 jovial_svg 矢量树全量解析）。
-    if (SvgResvgService.shouldUseResvg(content)) {
-      final geo = AnimatedSvgView.rootGeometryOf(content);
+    if (document.useResvg) {
+      final geo = SvgUtils.rootGeometryOf(content);
       final width = geo.naturalW;
       final height =
           geo.naturalH ?? (width == null ? null : width / geo.aspect);
@@ -2277,7 +2373,7 @@ class _DiscourseSvgViewState extends State<DiscourseSvgView> with RouteAware {
       );
     }
 
-    final si = await SvgImageCache.load(SvgUtils.sanitize(content));
+    final si = await SvgImageCache.load(content);
     final viewport = si.viewport;
     return _SvgEntry.static_(
       si,
