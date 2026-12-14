@@ -71,6 +71,14 @@ class PositionedStreamList extends StatefulWidget {
     item.list._keepTrailingEdge(item.itemKey, element.findRenderObject());
   }
 
+  /// 异步内容已滚出上沿，但所在楼层的尾部仍可见时，让尾部跟随原来的滚动轨迹。
+  /// 在子项变更尺寸之前调用。整楼已滚出时列表本身会保住下一楼。
+  static void keepPositionOnResizeAboveViewport(BuildContext context) {
+    final item = context.getInheritedWidgetOfExactType<_PositionedStreamItem>();
+    if (item == null) return;
+    item.list._keepPositionOnResize(item.itemKey, context.findRenderObject());
+  }
+
   @override
   State<PositionedStreamList> createState() => _PositionedStreamListState();
 }
@@ -173,6 +181,39 @@ class _PositionedStreamListState extends State<PositionedStreamList> {
         offset: top + box.size.height,
         targetRectResolver: (_, child) =>
             Rect.fromLTWH(0, child.size.height, child.size.width, 0),
+      ),
+    );
+  }
+
+  void _keepPositionOnResize(String itemKey, RenderObject? box) {
+    if (widget.reverse || box is! RenderBox || !box.attached || !box.hasSize) {
+      return;
+    }
+    final sliver = _sliverKey.currentContext?.findRenderObject();
+    if (sliver is! RenderSuperSliverList || sliver.hasPendingTarget) return;
+    final anchor = sliver.currentAnchor;
+    if (anchor == null || anchor.index != _indices[itemKey]) return;
+    final viewport = RenderAbstractViewport.maybeOf(box);
+    if (viewport is! RenderViewport ||
+        viewport != RenderAbstractViewport.maybeOf(sliver)) {
+      return;
+    }
+    final bottom = box
+        .localToGlobal(Offset(0, box.size.height), ancestor: viewport)
+        .dy;
+    if (!bottom.isFinite || bottom > 0) return;
+
+    // 直接请求布局修正，保留手势和惯性。首次解析目标时才计入本帧滚动量，
+    // 后续布局重试不能再把修正量当成用户滚动。
+    final previousPixels = sliver.constraints.scrollOffset;
+    late final delta = viewport.offset.pixels - previousPixels;
+    unawaited(
+      sliver.jumpToIndex(
+        anchor.index,
+        0,
+        anchor.itemExtent - anchor.offsetInItem,
+        targetRectResolver: (_, child) =>
+            Rect.fromLTWH(0, child.size.height + delta, child.size.width, 0),
       ),
     );
   }
