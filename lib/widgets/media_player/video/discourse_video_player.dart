@@ -476,12 +476,14 @@ class _DiscourseVideoPlayerState extends State<DiscourseVideoPlayer>
       // 确认为 200 OK 媒体流时切到本机回环流式 Range 代理重试一次。
       var leaseDetachedForFallback = false;
       if (cachedUri == null && compat.canFallbackNoRange(url)) {
+        final httpHeaders = session.controller.httpHeaders;
         VideoSessionRegistry.evict(session);
         _detachSpecificLease(lease);
         leaseDetachedForFallback = true;
         final cancel = _fallbackCancel = CancelToken();
         final fallback = await compat.resolveNoRangeFallback(
           url,
+          httpHeaders: httpHeaders,
           cancelToken: cancel,
         );
         if (identical(_fallbackCancel, cancel)) {

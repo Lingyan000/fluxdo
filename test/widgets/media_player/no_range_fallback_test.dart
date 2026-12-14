@@ -13,17 +13,21 @@ import 'package:shared_preferences/shared_preferences.dart';
 // ignore: depend_on_referenced_packages
 import 'package:video_player_platform_interface/video_player_platform_interface.dart';
 
+import 'package:fluxdo/constants.dart';
 import 'package:fluxdo/l10n/s.dart';
 import 'package:fluxdo/services/local_notification_service.dart';
 import 'package:fluxdo/services/media_compat_service.dart';
 import 'package:fluxdo/theme/theme_style.dart';
+import 'package:fluxdo/utils/url_helper.dart';
 import 'package:fluxdo/widgets/content/audio/discourse_audio_player.dart';
 import 'package:fluxdo/widgets/media_player/video/discourse_video_player.dart';
+import 'package:fluxdo/widgets/media_player/video/video_player_session.dart';
 
 /// 模拟 AVFoundation：拒收远程直连 URL（返回 200 无 Range），接受 127.0.0.1 代理或 file://。
 class _AvFoundationSimVideoPlatform extends VideoPlayerPlatform {
   final events = <int, StreamController<VideoEvent>>{};
   final requestedUris = <String>[];
+  final requestedHeaders = <Map<String, String>>[];
   int _nextId = 1;
 
   @override
@@ -33,6 +37,7 @@ class _AvFoundationSimVideoPlatform extends VideoPlayerPlatform {
   Future<int?> createWithOptions(VideoCreationOptions options) async {
     final uri = options.dataSource.uri ?? '';
     requestedUris.add(uri);
+    requestedHeaders.add(options.dataSource.httpHeaders);
     final id = _nextId++;
     final controller = StreamController<VideoEvent>();
     events[id] = controller;
@@ -260,6 +265,7 @@ void main() {
   TestWidgetsFlutterBinding.ensureInitialized();
 
   late HttpServer upstream;
+  late List<String?> upstreamReferers;
   late Directory cacheDir;
   late Dio mockDio;
   late VideoPlayerPlatform originalVideoPlatform;
@@ -276,7 +282,9 @@ void main() {
 
     cacheDir = await Directory.systemTemp.createTemp('player_no_range_test_');
     upstream = await HttpServer.bind(InternetAddress.loopbackIPv4, 0);
+    upstreamReferers = [];
     upstream.listen((req) async {
+      upstreamReferers.add(req.headers.value(HttpHeaders.refererHeader));
       final isAudio = req.uri.path.endsWith('.mp3');
       final data = isAudio ? _mp3Payload(24 * 1024) : _mp4Payload(24 * 1024);
       req.response.statusCode = HttpStatus.ok;
@@ -340,11 +348,26 @@ void main() {
     }
   });
 
+  test('站内视频、站点 CDN、本地文件和 HTTP 视频不附加来源', () {
+    UrlHelper.debugSetOverrides(cdnUrl: '//cdn.example.test');
+    addTearDown(UrlHelper.debugClearOverrides);
+    for (final url in [
+      '${AppConstants.baseUrl}/uploads/video.mp4',
+      'https://cdn.example.test/video.mp4',
+      'file:///cache/video.mp4',
+      'http://external.example.test/video.mp4',
+    ]) {
+      final lease = VideoSessionRegistry.obtain(url).acquireLease();
+      addTearDown(lease.release);
+      expect(lease.session.controller.httpHeaders, isEmpty, reason: url);
+    }
+  });
+
   testWidgets('DiscourseVideoPlayer falls back to local 206 proxy and cleans up on dispose', (tester) async {
     final fakeVideo = _AvFoundationSimVideoPlatform();
     VideoPlayerPlatform.instance = fakeVideo;
 
-    const url = 'https://no-range.example.test/media/afterglow.mp4';
+    const url = 'https://no-range.example.test/media/afterglow.mp4?token=test';
     await tester.runAsync(() async {
       await tester.pumpWidget(
         _wrapApp(
@@ -369,6 +392,10 @@ void main() {
     expect(find.byKey(const ValueKey('fake-video-surface')), findsOneWidget);
     expect(fakeVideo.requestedUris, hasLength(2));
     expect(fakeVideo.requestedUris[0], url);
+    const referer = '${AppConstants.baseUrl}/';
+    expect(fakeVideo.requestedHeaders.first, {'Referer': referer});
+    expect(upstreamReferers, [referer]);
+    expect(fakeVideo.requestedHeaders.last, isEmpty);
     final proxyUri = Uri.parse(fakeVideo.requestedUris[1]);
     expect(proxyUri.host, '127.0.0.1');
 
@@ -410,6 +437,7 @@ void main() {
     expect(find.byIcon(Icons.error_outline_rounded), findsNothing);
     expect(fakeAudio.loadedUris, hasLength(2));
     expect(fakeAudio.loadedUris[0], url);
+    expect(upstreamReferers, [isNull]);
     final proxyUri = Uri.parse(fakeAudio.loadedUris[1]);
     expect(proxyUri.host, '127.0.0.1');
 

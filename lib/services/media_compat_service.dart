@@ -285,6 +285,7 @@ class MediaCompatService {
   /// 失败或判定不适用一律返回 `null`，不向外抛异常。
   Future<MediaCompatFallback?> resolveNoRangeFallback(
     String url, {
+    Map<String, String> httpHeaders = const {},
     CancelToken? cancelToken,
   }) async {
     if (!canFallbackNoRange(url)) return null;
@@ -325,7 +326,8 @@ class MediaCompatService {
         cancelToken: requestCancel,
         options: Options(
           responseType: ResponseType.stream,
-          headers: const {
+          headers: {
+            ...httpHeaders,
             'Range': 'bytes=0-1',
             'Accept-Encoding': 'identity',
           },
@@ -482,6 +484,7 @@ class MediaCompatService {
         },
         reconnect: () => _openReconnectStream(
           url,
+          httpHeaders: httpHeaders,
           expectedLength: totalBytes,
           strongEtag: strongEtag,
         ),
@@ -512,6 +515,7 @@ class MediaCompatService {
 
   Future<MediaUpstreamStream> _openReconnectStream(
     String url, {
+    required Map<String, String> httpHeaders,
     required int expectedLength,
     required String? strongEtag,
   }) async {
@@ -522,7 +526,7 @@ class MediaCompatService {
         cancelToken: cancel,
         options: Options(
           responseType: ResponseType.stream,
-          headers: const {'Accept-Encoding': 'identity'},
+          headers: {...httpHeaders, 'Accept-Encoding': 'identity'},
         ),
       );
       if (resp.statusCode != HttpStatus.ok || resp.data?.stream == null) {
