@@ -1,5 +1,6 @@
 import 'package:common_ui/common_ui.dart';
-import 'package:fluxdo_render/fluxdo_render.dart' show ContentTapTarget;
+import 'package:fluxdo_render/fluxdo_render.dart'
+    show ContentTapTarget, RenderStateSlot;
 import 'package:material_ui/material_ui.dart';
 import 'package:app_icons/app_icons.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
@@ -32,6 +33,7 @@ import '../current_post_scope.dart';
 /// widget.post 传参——那条路径会被 HtmlWidget 的子树复用冻住。
 Widget buildPolicy({
   required BuildContext context,
+  String? nodeId,
   required ThemeData theme,
   required dom.Element element,
   required Post post,
@@ -53,6 +55,7 @@ Widget buildPolicy({
   final revokeLabel = element.attributes['data-revoke'];
 
   return _PolicyWidget(
+    nodeId: nodeId,
     initialPost: post,
     topicId: topicId,
     bodyHtml: bodyHtml,
@@ -67,6 +70,8 @@ Widget buildPolicy({
 }
 
 class _PolicyWidget extends ConsumerStatefulWidget {
+  final String? nodeId;
+
   /// 首次 mount 时的 Post；后续以 [CurrentPostScope.of] 为准
   final Post initialPost;
 
@@ -79,6 +84,7 @@ class _PolicyWidget extends ConsumerStatefulWidget {
   final Widget Function(String html, TextStyle? textStyle) htmlBuilder;
 
   const _PolicyWidget({
+    required this.nodeId,
     required this.initialPost,
     required this.topicId,
     required this.bodyHtml,
@@ -92,6 +98,8 @@ class _PolicyWidget extends ConsumerStatefulWidget {
 }
 
 class _PolicyWidgetState extends ConsumerState<_PolicyWidget> {
+  static final _notAcceptedTab = RenderStateSlot<bool>();
+
   // 本地乐观状态（初值跟随 post；操作后实时 flip）
   late bool _accepted;
   late bool _revoked;
@@ -124,6 +132,16 @@ class _PolicyWidgetState extends ConsumerState<_PolicyWidget> {
     super.initState();
     _trackedPost = widget.initialPost;
     _syncFromPost(_trackedPost);
+    final id = widget.nodeId;
+    if (id != null && _notAcceptedCount > 0) {
+      _showNotAccepted = _notAcceptedTab.read(context, id) ?? false;
+    }
+  }
+
+  void _selectTab(bool notAccepted) {
+    setState(() => _showNotAccepted = notAccepted);
+    final id = widget.nodeId;
+    if (id != null) _notAcceptedTab.write(context, id, notAccepted);
   }
 
   @override
@@ -422,7 +440,7 @@ class _PolicyWidgetState extends ConsumerState<_PolicyWidget> {
             icon: Symbols.account_circle_rounded,
             count: _acceptedCount,
             active: !_showNotAccepted,
-            onTap: () => setState(() => _showNotAccepted = false),
+            onTap: () => _selectTab(false),
             color: theme.colorScheme.primary,
           ),
         if (_acceptedCount > 0 && _notAcceptedCount > 0)
@@ -438,7 +456,7 @@ class _PolicyWidgetState extends ConsumerState<_PolicyWidget> {
             icon: Symbols.cancel_rounded,
             count: _notAcceptedCount,
             active: _showNotAccepted,
-            onTap: () => setState(() => _showNotAccepted = true),
+            onTap: () => _selectTab(true),
             color: theme.colorScheme.error,
           ),
         const SizedBox(width: 12),

@@ -1035,6 +1035,84 @@ void main() {
     await disposeList(tester);
   }, semanticsEnabled: false);
 
+  testWidgets('同一楼内滚过多段再返回，已展开的正文保持原高度', (tester) async {
+    final html =
+        '<details><summary>分段开关</summary><p>第一段正文</p></details>'
+        '${'<p>同一楼的后续正文，足够滚出列表缓存区。</p>' * 160}';
+    details.value = topic([post(60, cooked: html)]);
+    await tester.pumpWidget(app());
+    await tester.pumpAndSettle();
+    final summary = find.text('分段开关');
+    final firstChunk = find.byKey(const ValueKey('long-chunk-60-0'));
+    final scroll = controller.scrollController;
+    final start = scroll.offset;
+    final closedHeight = tester.getSize(firstChunk.first).height;
+    await tester.tap(summary);
+    await tester.pumpAndSettle();
+    final openedHeight = tester.getSize(firstChunk.first).height;
+    expect(openedHeight, greaterThan(closedHeight));
+
+    Future<void> scrollBack() async {
+      scroll.jumpTo(start + 1600);
+      await tester.pumpAndSettle();
+      expect(summary, findsNothing, reason: '首段应已被回收');
+      expect(visiblePosts, contains(60));
+      scroll.jumpTo(start);
+      await tester.pumpAndSettle();
+    }
+
+    await scrollBack();
+    expect(tester.getSize(firstChunk.first).height, closeTo(openedHeight, .5));
+    await tester.tap(summary);
+    await tester.pumpAndSettle();
+    await scrollBack();
+    expect(tester.getSize(firstChunk.first).height, closeTo(closedHeight, .5));
+    await disposeList(tester);
+  });
+
+  testWidgets('同一个列表里整帖销毁后，重新挂载相同楼层不恢复旧交互', (tester) async {
+    final html =
+        '<details><summary>本帖开关</summary>'
+        '<details><summary>原先可见的内层</summary></details></details>'
+        '${'<p>同一楼的后续正文，足够滚出列表缓存区。</p>' * 160}';
+    final original = post(60, cooked: html);
+    final others = [for (var i = 61; i < 100; i++) post(i)];
+    details.value = topic([original, ...others]);
+    await tester.pumpWidget(app());
+    await tester.pumpAndSettle();
+    final list = tester.state(find.byType(TopicPostList));
+    final open = find.text('本帖开关');
+    final inner = find.text('原先可见的内层');
+    expect(inner, findsNothing);
+    await tester.tap(open);
+    await tester.pumpAndSettle();
+    expect(inner, findsOneWidget);
+
+    await jumpToFloor(tester, 85);
+    expect(floor(60), findsNothing);
+    expect(find.byKey(const ValueKey('long-footer-60')), findsNothing);
+    expect(open, findsNothing);
+    await jumpToFloor(tester, 60);
+    expect(tester.state(find.byType(TopicPostList)), same(list));
+    expect(open, findsOneWidget);
+    expect(inner, findsNothing, reason: '整帖已销毁，旧组件缓存仍在也不能带回展开状态');
+
+    await tester.tap(open);
+    await tester.pumpAndSettle();
+    expect(inner, findsOneWidget);
+    initialFloor = 61;
+    details.value = topic(others);
+    await tester.pumpAndSettle();
+    expect(open, findsNothing);
+    details.value = topic([original, ...others]);
+    await tester.pumpAndSettle();
+    await jumpToFloor(tester, 60);
+    expect(tester.state(find.byType(TopicPostList)), same(list));
+    expect(open, findsOneWidget);
+    expect(inner, findsNothing, reason: '相同 ID 和正文重新插入也属于新帖实例');
+    await disposeList(tester);
+  });
+
   testWidgets('真实折叠块展开和收起的每帧标题保持原位', (tester) async {
     details.value = topic([
       for (final item in details.value.postStream.posts)

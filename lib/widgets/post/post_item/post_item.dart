@@ -16,6 +16,7 @@ import '../../../utils/frame_jank_monitor.dart';
 import '../../common/perf_span_box.dart';
 import '../post_boost/boost_actions.dart';
 import '../post_boost/boost_danmaku.dart';
+import '../post_interaction_scope.dart';
 import '../post_signature_block.dart';
 import '../post_typography.dart';
 import '../image_reply_scope.dart';
@@ -196,7 +197,12 @@ class _PostItemState extends ConsumerState<PostItem> {
   }) => narrowed ? PostTypographyScope(child: child) : child;
 
   @override
-  Widget build(BuildContext context) {
+  Widget build(BuildContext context) => PostInteractionScope(
+    post: widget.post,
+    child: _buildPost(context),
+  );
+
+  Widget _buildPost(BuildContext context) {
     final post = widget.post;
     final theme = Theme.of(context);
     // 帧内构建归因:JANK 大帧 detail 会列出本帧构建的帖子与正文大小,
@@ -342,6 +348,8 @@ class _PostItemState extends ConsumerState<PostItem> {
                                 fallbackHandler: widget.onQuoteImage,
                                 child: data.callbacks.render(
                                   cookedHtml: data.preprocessedCooked,
+                                  interactionState:
+                                      PostInteractionScope.forPost(context, post),
                                   parsedNodes: data.parsedNodes,
                                   baseTextStyle:
                                       PostTypography.resolveBodyStyle(

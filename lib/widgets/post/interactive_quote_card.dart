@@ -11,6 +11,7 @@ import '../../utils/blocked_user_filter.dart';
 import '../../utils/color_utils.dart';
 import '../../utils/fluxdo_render_callbacks.dart';
 import '../../utils/quote_excerpt_highlight.dart';
+import 'post_interaction_scope.dart';
 import 'quote_navigation_scope.dart';
 
 class InteractiveQuoteCard extends StatefulWidget {
@@ -41,8 +42,43 @@ class InteractiveQuoteCard extends StatefulWidget {
 }
 
 class _InteractiveQuoteCardState extends State<InteractiveQuoteCard> {
+  static final _open = RenderStateSlot<bool>();
+  static final _body = RenderStateSlot<RenderInteractionState>();
   bool _expanded = false;
   Future<Post>? _request;
+  RenderInteractionState? _bodyState;
+
+  @override
+  void initState() {
+    super.initState();
+    final quote = widget.quote;
+    if (!quote.full &&
+        !quote.sourceMissing &&
+        (widget.topicId ?? 0) > 0 &&
+        (quote.postNumber ?? 0) > 0 &&
+        !BlockedUserFilter.isBlockedUsername(
+          quote.username,
+          widget.blockedUsernames,
+        ) &&
+        _open.read(context, quote.id) == true) {
+      _expanded = true;
+      _request = _load();
+    }
+  }
+
+  Future<Post> _load() {
+    final topicId = widget.topicId!;
+    final number = widget.quote.postNumber!;
+    final id = widget.quote.id;
+    _bodyState = _body.read(context, id) ?? RenderInteractionState();
+    _body.write(context, id, _bodyState);
+    return PostInteractionScope.loadQuote(
+      context,
+      topicId,
+      number,
+      () => widget.loadPost(topicId, number),
+    );
+  }
 
   @override
   Widget build(BuildContext context) {
@@ -102,10 +138,8 @@ class _InteractiveQuoteCardState extends State<InteractiveQuoteCard> {
             status == 410;
         final forbidden = status == 401 || status == 403;
         final canOpen = !missing && !forbidden;
-        Future<Post> load() =>
-            Future.sync(() => widget.loadPost(topicId!, number!));
         void retry() {
-          final next = load();
+          final next = _load();
           setState(() {
             _request = next;
           });
@@ -113,7 +147,8 @@ class _InteractiveQuoteCardState extends State<InteractiveQuoteCard> {
 
         void toggle() => setState(() {
           _expanded = !_expanded;
-          if (_expanded) _request ??= load();
+          _open.write(context, quote.id, _expanded);
+          if (_expanded) _request ??= _load();
         });
         final loading =
             _expanded && snapshot.connectionState == ConnectionState.waiting;
@@ -171,6 +206,7 @@ class _InteractiveQuoteCardState extends State<InteractiveQuoteCard> {
             );
           } else if (loaded != null) {
             body = _QuoteSourceBody(
+              interactionState: _bodyState,
               post: loaded,
               topicId: topicId!,
               excerpt: quote.excerptText,
@@ -237,11 +273,13 @@ class _InteractiveQuoteCardState extends State<InteractiveQuoteCard> {
 
 class _QuoteSourceBody extends StatefulWidget {
   const _QuoteSourceBody({
+    required this.interactionState,
     required this.post,
     required this.topicId,
     required this.excerpt,
     this.bodyStyle,
   });
+  final RenderInteractionState? interactionState;
   final Post post;
   final int topicId;
   final String excerpt;
@@ -285,6 +323,7 @@ class _QuoteSourceBodyState extends State<_QuoteSourceBody> {
     }
     return _callbacks.render(
       cookedHtml: _cooked,
+      interactionState: widget.interactionState,
       compact: true,
       baseTextStyle: widget.bodyStyle,
     );

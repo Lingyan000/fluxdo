@@ -16,6 +16,7 @@ import '../../widgets/topic/assign_sheet.dart';
 import '../common/relative_time_text.dart';
 import '../common/smart_avatar.dart';
 import 'post_item/render_parse_cache.dart';
+import 'post_interaction_scope.dart';
 import 'post_item/widgets/post_segment_frame.dart';
 
 /// 还有"活的"指定可编辑(受理人/备注/状态)的 code——unassign 类的 code
@@ -319,6 +320,7 @@ class SmallActionItem extends ConsumerWidget {
     );
     return callbacks.render(
       cookedHtml: parsed.preprocessed,
+      interactionState: PostInteractionScope.forPost(context, post),
       parsedNodes: parsed.nodes,
       baseTextStyle: Theme.of(context).textTheme.bodySmall
           ?.copyWith(color: Theme.of(context).colorScheme.onSurface),

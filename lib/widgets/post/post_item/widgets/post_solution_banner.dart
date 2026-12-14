@@ -1,6 +1,7 @@
 import 'package:common_ui/common_ui.dart';
 import 'package:fluxdo/utils/avatar_url.dart';
-import 'package:fluxdo_render/fluxdo_render.dart' show HtmlChunker;
+import 'package:fluxdo_render/fluxdo_render.dart'
+    show HtmlChunker, RenderStateSlot;
 import 'package:material_ui/material_ui.dart';
 import 'package:app_icons/app_icons.dart';
 
@@ -35,16 +36,31 @@ class PostSolutionBanner extends StatefulWidget {
 }
 
 class _PostSolutionBannerState extends State<PostSolutionBanner> {
-  /// 当前展开行的索引,-1 表示全部折叠
-  int _expandedIndex = 0;
+  /// 按答案楼层恢复，排序变化后仍展开同一条。-1 表示手动全部收起。
+  static final _selection = RenderStateSlot<int>();
+  late int _expandedPost;
+
+  @override
+  void initState() {
+    super.initState();
+    _expandedPost = _resolveSelection(
+      _selection.read(context, PostSolutionBanner),
+    );
+  }
+
+  int _resolveSelection(int? number) {
+    if (number == -1) return -1;
+    if (number != null &&
+        widget.acceptedAnswers.any((a) => a.postNumber == number)) {
+      return number;
+    }
+    return widget.acceptedAnswers.firstOrNull?.postNumber ?? -1;
+  }
 
   @override
   void didUpdateWidget(PostSolutionBanner oldWidget) {
     super.didUpdateWidget(oldWidget);
-    // 列表长度变化时,如展开项超出新列表范围,回退到默认展开第一项
-    if (_expandedIndex >= widget.acceptedAnswers.length) {
-      _expandedIndex = widget.acceptedAnswers.isEmpty ? -1 : 0;
-    }
+    _expandedPost = _resolveSelection(_expandedPost);
   }
 
   @override
@@ -80,11 +96,17 @@ class _PostSolutionBannerState extends State<PostSolutionBanner> {
                 _AnswerRow(
                   key: ValueKey('accepted-answer-${answers[i].postNumber}'),
                   answer: answers[i],
-                  expanded: _expandedIndex == i,
+                  expanded: _expandedPost == answers[i].postNumber,
                   isLast: i == answers.length - 1,
                   onToggle: () {
                     setState(() {
-                      _expandedIndex = _expandedIndex == i ? -1 : i;
+                      final number = answers[i].postNumber;
+                      _expandedPost = _expandedPost == number ? -1 : number;
+                      _selection.write(
+                        context,
+                        PostSolutionBanner,
+                        _expandedPost,
+                      );
                     });
                   },
                   onJumpToPost: widget.onJumpToPost,

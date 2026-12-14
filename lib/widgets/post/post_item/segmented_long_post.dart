@@ -14,6 +14,7 @@ import '../../../services/toast_service.dart';
 import '../../../utils/fluxdo_render_callbacks.dart';
 import '../post_boost/boost_actions.dart';
 import '../post_boost/boost_danmaku.dart';
+import '../post_interaction_scope.dart';
 import '../post_signature_block.dart';
 import '../post_typography.dart';
 import '../image_reply_scope.dart';
@@ -273,6 +274,7 @@ class NewEngineChunkSegment extends ConsumerWidget {
     }
     Widget content = callbacks.render(
       cookedHtml: chunk.html,
+      interactionState: PostInteractionScope.forPost(context, post),
       parsedNodes: parsedNodes,
       baseTextStyle: PostTypography.resolveBodyStyle(
         context,

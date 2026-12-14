@@ -44,6 +44,7 @@ import 'package:fluxdo_render/fluxdo_render.dart'
 import '../../../widgets/post/post_item/post_item.dart';
 import '../../../widgets/post/post_item/render_parse_cache.dart';
 import '../../../widgets/post/post_item/segmented_long_post.dart';
+import '../../../widgets/post/post_interaction_scope.dart';
 import '../../../widgets/post/post_typography.dart';
 import '../../../widgets/post/small_action_item.dart' show PostTypes;
 import '../../../widgets/post/quote_image_scope.dart';
@@ -264,6 +265,7 @@ class _TopicPostListState extends State<TopicPostList> {
   /// 长帖正文 chunk 的 widget 实例缓存(key: (post.id, chunkIndex)),
   /// 语义同上;data 实例由 [_longPostDataFor] 的内容签名保证稳定。
   final Map<(int, int), _ChunkWidgetCacheEntry> _chunkWidgetCache = {};
+  final _interactionSegments = PostInteractionSegments();
 
   @override
   void initState() {
@@ -1511,6 +1513,7 @@ class _TopicPostListState extends State<TopicPostList> {
         final cachedChunk = _chunkWidgetCache[chunkKey];
         if (cachedChunk != null &&
             identical(cachedChunk.data, data) &&
+            cachedChunk.post.version == post.version &&
             cachedChunk.selected == isSelectedPost &&
             cachedChunk.highlight == highlight &&
             (ci != 0 ||
@@ -1638,14 +1641,24 @@ class _TopicPostListState extends State<TopicPostList> {
       ),
     );
 
+    // 短帖由 PostItem 自己持有，分页缺口不属于帖子的挂载部分。
+    if (segment.type == _PostRenderSegmentType.shortPost ||
+        segment.gapCount > 0) {
+      return wrapped;
+    }
+    final part = PostInteractionScope(
+      post: post,
+      segments: _interactionSegments,
+      child: wrapped,
+    );
     if (segment.chunkData?.tableRows != null) {
       return TableSliceKeepAlive(
         window: _tableWindow,
         index: segment.scrollIndex + topicPostListLeadingItemCount,
-        child: wrapped,
+        child: part,
       );
     }
-    return wrapped;
+    return part;
   }
 }
 

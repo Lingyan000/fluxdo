@@ -12,6 +12,7 @@ import 'package:fluxdo/services/auth_session.dart';
 import 'package:fluxdo/services/discourse/discourse_service.dart';
 import 'package:fluxdo/utils/fluxdo_render_callbacks.dart';
 import 'package:fluxdo/utils/quote_excerpt_highlight.dart';
+import 'package:fluxdo/widgets/post/post_interaction_scope.dart';
 import 'package:fluxdo/widgets/post/quote_navigation_scope.dart';
 import 'package:fluxdo_render/fluxdo_render.dart';
 import 'package:html/parser.dart' as html;
@@ -50,9 +51,12 @@ Future<ProviderContainer> _show(
   ValueChanged<int>? jump,
   List<String> blocked = const [],
   bool screenshot = false,
+  ValueNotifier<bool>? visible,
 }) async {
   SharedPreferences.setMockInitialValues({'pref_blocked_usernames': blocked});
   final prefs = await SharedPreferences.getInstance();
+  final post = _post(cooked);
+  final callbacks = FluxdoRenderCallbacks.forPost(post: post, topicId: 100);
   await tester.pumpWidget(
     ProviderScope(
       overrides: [
@@ -67,10 +71,27 @@ Future<ProviderContainer> _show(
               child: QuoteNavigationScope(
                 topicId: 100,
                 onJump: jump ?? (_) => fail('不应跳转'),
-                child: FluxdoRenderCallbacks.forPost(
-                  post: _post(cooked),
-                  topicId: 100,
-                ).render(cookedHtml: cooked, screenshotMode: screenshot),
+                child: visible == null
+                    ? callbacks.render(
+                        cookedHtml: cooked,
+                        screenshotMode: screenshot,
+                      )
+                    : PostInteractionScope(
+                        post: post,
+                        child: ValueListenableBuilder<bool>(
+                          valueListenable: visible,
+                          builder: (context, show, _) => show
+                              ? callbacks.render(
+                                  cookedHtml: cooked,
+                                  interactionState:
+                                      PostInteractionScope.forPost(
+                                        context,
+                                        post,
+                                      ),
+                                )
+                              : const SizedBox.shrink(),
+                        ),
+                      ),
               ),
             ),
           ),
@@ -85,6 +106,34 @@ Future<ProviderContainer> _show(
 }
 
 void main() {
+  testWidgets('同帖引用回收复挂复用未完成和已完成的请求，换账号清空', (tester) async {
+    final posts = _Posts();
+    final visible = ValueNotifier(true);
+    addTearDown(visible.dispose);
+    await _show(tester, posts, _quote(), visible: visible);
+    await tester.tap(find.byTooltip(t.post_quoteExpand));
+    await tester.pump();
+    Future<void> remount() async {
+      visible.value = false;
+      await tester.pump();
+      expect(find.byType(FluxdoRender), findsNothing);
+      visible.value = true;
+      await tester.pump();
+    }
+
+    await remount();
+    expect(posts.calls, hasLength(1));
+    posts.pending.single.complete(_post('<p>原文</p>', number: 7));
+    await tester.pumpAndSettle();
+    await remount();
+    expect(find.byType(FluxdoRender), findsNWidgets(2));
+    expect(posts.calls, hasLength(1));
+    AuthSession().advance();
+    await tester.pumpAndSettle();
+    expect(find.byType(FluxdoRender), findsOneWidget);
+    expect(find.byTooltip(t.post_quoteExpand), findsOneWidget);
+  });
+
   testWidgets('展开在卡内等待，收起不丢请求；重开高亮原句，只有楼层会跳转', (tester) async {
     final posts = _Posts();
     final jumps = <int>[];

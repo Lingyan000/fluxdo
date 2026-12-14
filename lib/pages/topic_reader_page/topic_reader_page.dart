@@ -29,6 +29,7 @@ import '../../widgets/common/paper_texture.dart';
 import '../../widgets/common/positioned_stream_list.dart';
 import '../../widgets/common/relative_time_text.dart';
 import '../../widgets/post/post_item/quote_selection_helper.dart';
+import '../../widgets/post/post_interaction_scope.dart';
 import '../../widgets/post/post_typography.dart';
 import 'reader_document.dart';
 import 'reader_preferences.dart';
@@ -820,8 +821,15 @@ class _TopicReaderPageState extends ConsumerState<TopicReaderPage> {
   }
 
   @override
-  Widget build(BuildContext context) =>
-      BrowserEntryScope.topic(child: _buildReader(context));
+  Widget build(BuildContext context) {
+    final post = _firstPost;
+    final reader = _buildReader(context);
+    return BrowserEntryScope.topic(
+      child: post == null
+          ? reader
+          : PostInteractionScope(post: post, child: reader),
+    );
+  }
 
   Widget _buildReader(BuildContext context) {
     final prefs = ref.watch(readerPreferencesProvider);
@@ -1217,6 +1225,7 @@ class _TopicReaderPageState extends ConsumerState<TopicReaderPage> {
         registry: _headingRegistry,
         child: FluxdoRender(
           cookedHtml: item.preprocessedHtml,
+          interactionState: PostInteractionScope.forPost(context, post),
           parsedNodes: item.parsedNodes,
           baseTextStyle: bodyStyle,
           selectionScopeId: post.id,
@@ -1273,6 +1282,7 @@ class _TopicReaderPageState extends ConsumerState<TopicReaderPage> {
         registry: _headingRegistry,
         child: FluxdoRender(
           cookedHtml: chunk.html,
+          interactionState: PostInteractionScope.forPost(context, post),
           parsedNodes: longData.parsedChunkAt(index),
           previousBlock: index > 0
               ? longData.parsedChunkAt(index - 1).lastOrNull

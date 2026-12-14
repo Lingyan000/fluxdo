@@ -3,7 +3,8 @@ import 'dart:math' as math;
 import 'dart:ui' show PointerDeviceKind;
 
 import 'package:common_ui/common_ui.dart';
-import 'package:fluxdo_render/fluxdo_render.dart' show ContentTapTarget;
+import 'package:fluxdo_render/fluxdo_render.dart'
+    show ContentTapTarget, RenderStateSlot;
 import 'package:material_ui/material_ui.dart';
 import 'package:app_icons/app_icons.dart';
 import 'package:m3e_ui/m3e_ui.dart';
@@ -27,6 +28,7 @@ int? _galleryIndex(GalleryInfo gallery, GridImageData image) =>
 /// 构建 Discourse 图片轮播 (d-image-grid mode=carousel)
 Widget buildImageCarousel({
   required BuildContext context,
+  String? nodeId,
   required ThemeData theme,
   required List<GridImageData> images,
   required GalleryInfo galleryInfo,
@@ -35,6 +37,7 @@ Widget buildImageCarousel({
   return Padding(
     padding: const EdgeInsets.symmetric(vertical: 8),
     child: _ImageCarousel(
+      nodeId: nodeId,
       theme: theme,
       images: images,
       galleryInfo: galleryInfo,
@@ -46,12 +49,14 @@ Widget buildImageCarousel({
 /// 图片轮播组件
 /// 参考 Discourse image-carousel.gjs 实现
 class _ImageCarousel extends StatefulWidget {
+  final String? nodeId;
   final ThemeData theme;
   final List<GridImageData> images;
   final GalleryInfo galleryInfo;
   final Widget? Function(BuildContext context, int index)? linkedImageBuilder;
 
   const _ImageCarousel({
+    required this.nodeId,
     required this.theme,
     required this.images,
     required this.galleryInfo,
@@ -72,6 +77,7 @@ class _ImageCarouselState extends State<_ImageCarousel> {
   /// 预加载范围：当前页 ± _preloadRange
   static const int _preloadRange = 1;
 
+  static final _page = RenderStateSlot<int>();
   late final PageController _pageController;
   int _currentIndex = 0;
 
@@ -81,7 +87,17 @@ class _ImageCarouselState extends State<_ImageCarousel> {
   @override
   void initState() {
     super.initState();
-    _pageController = PageController();
+    final id = widget.nodeId;
+    if (id != null && widget.images.isNotEmpty) {
+      _currentIndex = (_page.read(context, id) ?? 0).clamp(
+        0,
+        widget.images.length - 1,
+      );
+    }
+    _pageController = PageController(
+      initialPage: _currentIndex,
+      keepPage: id == null,
+    );
     _initResolvedUrls();
     _resolveUploadUrls();
   }
@@ -165,6 +181,8 @@ class _ImageCarouselState extends State<_ImageCarousel> {
 
   void _onPageChanged(int index) {
     setState(() => _currentIndex = index);
+    final id = widget.nodeId;
+    if (id != null) _page.write(context, id, index);
     _preloadAdjacent(index);
   }
 

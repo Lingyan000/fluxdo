@@ -176,6 +176,7 @@ class FluxdoRenderCallbacks {
     List<BlockNode>? parsedNodes,
     String? footnotesHtml,
     int imageIndexOffset = 0,
+    RenderInteractionState? interactionState,
     Object? selectionScopeId,
     int chunkIndex = 0,
     int? chunkCount,
@@ -201,6 +202,7 @@ class FluxdoRenderCallbacks {
       screenshotMode: screenshotMode,
       footnotesHtml: footnotesHtml,
       imageIndexOffset: imageIndexOffset,
+      interactionState: interactionState,
       selectionScopeId: selectionScopeId,
       chunkIndex: chunkIndex,
       chunkCount: chunkCount,
@@ -411,7 +413,7 @@ class FluxdoRenderCallbacks {
   /// 'mermaid'),直接全等比较即可。
   static CodeBlockBuilder get _codeBlockBuilder => (ctx, node) {
     if (node.language == 'mermaid') {
-      return _MermaidBlock(code: node.code);
+      return _MermaidBlock(nodeId: node.id, code: node.code);
     }
     return null;
   };
@@ -740,6 +742,7 @@ class FluxdoRenderCallbacks {
     ];
     return legacy_carousel.buildImageCarousel(
       context: ctx,
+      nodeId: node.id,
       theme: Theme.of(ctx),
       images: gridImages,
       galleryInfo: GalleryInfo.fromImages(galleryUrls),
@@ -1157,6 +1160,7 @@ class FluxdoRenderCallbacks {
             : _policyElementFrom(node);
         return legacy_policy.buildPolicy(
           context: ctx,
+          nodeId: node.id,
           theme: Theme.of(ctx),
           element: el,
           post: post,
@@ -1177,6 +1181,7 @@ class FluxdoRenderCallbacks {
         final el = _elementFromHtml(node.rawHtml);
         return legacy_poll.buildPoll(
           context: ctx,
+          nodeId: node.id,
           theme: Theme.of(ctx),
           element: el,
           post: post,
@@ -1862,7 +1867,9 @@ class _AsyncHighlightedCodeState extends State<_AsyncHighlightedCode> {
 ///    16:9 框内(图 contain 缩放进框,代码框内滚动),加载完成或切换视图
 ///    都不改块高,页面不抖。
 class _MermaidBlock extends StatefulWidget {
-  const _MermaidBlock({required this.code});
+  const _MermaidBlock({required this.nodeId, required this.code});
+
+  final String nodeId;
 
   /// 原始 mermaid 源码(子包已剥掉 ```mermaid 包裹,等于 legacy 的 text)。
   final String code;
@@ -1872,7 +1879,10 @@ class _MermaidBlock extends StatefulWidget {
 }
 
 class _MermaidBlockState extends State<_MermaidBlock> {
-  bool _showCode = false;
+  static final _codeView = RenderStateSlot<bool>();
+  static final _vertical = RenderStateSlot<double>();
+  static final _horizontal = RenderStateSlot<double>();
+  late bool _showCode;
   bool _shouldLoad = false;
   bool _initialized = false;
   int _retryCount = 0;
@@ -1880,8 +1890,16 @@ class _MermaidBlockState extends State<_MermaidBlock> {
   /// 出图源:0 = kroki.io(主),1 = mermaid.ink(备)。
   /// 主源加载失败自动 +1 降级;手动重试归零从主源重来。
   int _sourceIndex = 0;
-  final _vController = ScrollController();
-  final _hController = ScrollController();
+  late final ScrollController _vController;
+  late final ScrollController _hController;
+
+  @override
+  void initState() {
+    super.initState();
+    _showCode = _codeView.read(context, widget.nodeId) ?? false;
+    _vController = _vertical.controller(context, widget.nodeId);
+    _hController = _horizontal.controller(context, widget.nodeId);
+  }
 
   // 缓存 key:对齐 legacy 'mermaid-${text.hashCode}',用于 LazyLoadScope。
   String get _cacheKey => 'mermaid-${widget.code.hashCode}';
@@ -2139,7 +2157,10 @@ class _MermaidBlockState extends State<_MermaidBlock> {
             child: Row(
               children: [
                 InkWell(
-                  onTap: () => setState(() => _showCode = !_showCode),
+                  onTap: () => setState(() {
+                    _showCode = !_showCode;
+                    _codeView.write(context, widget.nodeId, _showCode);
+                  }),
                   customBorder: RoundedSuperellipseBorder(
                     borderRadius: context.shapes.borderRadius(4),
                   ),

@@ -147,8 +147,11 @@ class _CodeBlockCardState extends State<CodeBlockCard> {
   /// 行数不超过该阈值时展开/收起启用平滑高度动画；超长代码直接切态，避免外层列表连续重排。
   static const int _kAnimatedExpandMaxLines = 120;
 
-  final _vController = ScrollController();
-  final _hController = ScrollController();
+  static final _view = RenderStateSlot<({bool wrap, bool expanded})>();
+  static final _vertical = RenderStateSlot<double>();
+  static final _horizontal = RenderStateSlot<double>();
+  late final ScrollController _vController;
+  late final ScrollController _hController;
   final _viewportKey = GlobalKey();
 
   HighlightResult? _result;
@@ -171,9 +174,29 @@ class _CodeBlockCardState extends State<CodeBlockCard> {
   @override
   void initState() {
     super.initState();
+    final id = widget.node.id;
+    final view = _view.read(context, id);
+    _wrap = view?.wrap ?? false;
+    _expanded = view?.expanded ?? false;
+    _vController = _vertical.controller(context, id);
+    _hController = _horizontal.controller(context, id);
     _recomputeMetrics();
     _vController.addListener(_onVerticalScroll);
+    if (_vController.initialScrollOffset > 0) {
+      WidgetsBinding.instance.addPostFrameCallback((_) {
+        if (mounted) _onVerticalScroll();
+      });
+    }
     _initOrLoadHighlight();
+  }
+
+  void _setView({bool? expanded, bool? wrap}) {
+    setState(() {
+      _wrap = wrap ?? _wrap;
+      _expanded = expanded ?? _expanded;
+      if (expanded == false) _atBottom = false;
+      _view.write(context, widget.node.id, (wrap: _wrap, expanded: _expanded));
+    });
   }
 
   @override
@@ -551,7 +574,7 @@ class _CodeBlockCardState extends State<CodeBlockCard> {
                       ),
                       clipBehavior: Clip.antiAlias,
                       child: InkWell(
-                        onTap: () => setState(() => _expanded = true),
+                        onTap: () => _setView(expanded: true),
                         child: Padding(
                           padding: const EdgeInsets.symmetric(
                             horizontal: 10,
@@ -643,7 +666,7 @@ class _CodeBlockCardState extends State<CodeBlockCard> {
                                 ? context.l10n.codeBlock_wrapOff
                                 : context.l10n.codeBlock_wrapOn,
                             active: _wrap,
-                            onTap: () => setState(() => _wrap = !_wrap),
+                            onTap: () => _setView(wrap: !_wrap),
                             child: BlurReplaceSwitcher(
                               preset: BlurTransitionPreset.micro,
                               child: Icon(
@@ -663,10 +686,7 @@ class _CodeBlockCardState extends State<CodeBlockCard> {
                                   ? context.l10n.codeBlock_collapse
                                   : context.l10n.codeBlock_expand,
                               active: _expanded,
-                              onTap: () => setState(() {
-                                _expanded = !_expanded;
-                                if (!_expanded) _atBottom = false;
-                              }),
+                              onTap: () => _setView(expanded: !_expanded),
                               child: BlurReplaceSwitcher(
                                 preset: BlurTransitionPreset.micro,
                                 child: Icon(

@@ -1,6 +1,7 @@
 import 'package:common_ui/common_ui.dart';
 import 'package:material_ui/material_ui.dart';
 import 'package:app_icons/app_icons.dart';
+import 'package:fluxdo_render/fluxdo_render.dart' show RenderStateSlot;
 
 import '../../l10n/s.dart';
 import '../../models/topic.dart';
@@ -29,8 +30,25 @@ class PostLinks extends StatefulWidget {
 
 class _PostLinksState extends State<PostLinks>
     with SingleTickerProviderStateMixin {
-  late bool _expanded = widget.defaultExpanded;
-  bool _showAll = false; // 链接列表内部的"查看更多"
+  static final _view = RenderStateSlot<({bool expanded, bool showAll})>();
+  late bool _expanded;
+  late bool _showAll;
+
+  @override
+  void initState() {
+    super.initState();
+    final view = _view.read(context, PostLinks);
+    _expanded = view?.expanded ?? widget.defaultExpanded;
+    _showAll = view?.showAll ?? false;
+  }
+
+  void _setView({bool? expanded, bool? showAll}) {
+    setState(() {
+      _expanded = expanded ?? _expanded;
+      _showAll = showAll ?? _showAll;
+      _view.write(context, PostLinks, (expanded: _expanded, showAll: _showAll));
+    });
+  }
 
   /// 获取内部入站链接（reflection links）
   List<LinkCount> get _internalLinks {
@@ -131,7 +149,7 @@ class _PostLinksState extends State<PostLinks>
         children: [
           // 可点击的标题栏
           InkWell(
-            onTap: () => setState(() => _expanded = !_expanded),
+            onTap: () => _setView(expanded: !_expanded),
             customBorder: RoundedSuperellipseBorder(
               borderRadius: _expanded
                   ? BorderRadius.only(
@@ -217,7 +235,7 @@ class _PostLinksState extends State<PostLinks>
                       ),
                       if (_canShowMore)
                         InkWell(
-                          onTap: () => setState(() => _showAll = true),
+                          onTap: () => _setView(showAll: true),
                           customBorder: RoundedSuperellipseBorder(
                             borderRadius: BorderRadius.only(
                               bottomLeft: context.shapes.radius(12),

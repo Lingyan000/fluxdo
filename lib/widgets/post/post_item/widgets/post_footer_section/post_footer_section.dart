@@ -4,6 +4,7 @@ import 'package:app_icons/app_icons.dart';
 import 'package:flutter/foundation.dart' show kDebugMode;
 import 'package:flutter/services.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
+import 'package:fluxdo_render/fluxdo_render.dart' show RenderInteractionScope;
 import 'package:share_plus/share_plus.dart';
 import 'dart:async';
 import '../../../../../l10n/s.dart';
@@ -22,6 +23,7 @@ import '../../../../../services/log/bookmark_edit_trace.dart';
 import '../../../../../services/notion/notion_bookmark_auto_sync.dart';
 import '../../../../../services/toast_service.dart';
 import '../../../post_links.dart';
+import '../../../post_interaction_scope.dart';
 import '../post_action_bar.dart';
 import '../post_device_source.dart';
 import '../post_voting_control.dart';
@@ -361,7 +363,7 @@ class _PostFooterSectionState extends ConsumerState<PostFooterSection> {
         currentUser != null && currentUser.username == widget.post.username;
     final isGuest = currentUser == null;
 
-    return Padding(
+    final footer = Padding(
       padding: widget.padding,
       child: Column(
         crossAxisAlignment: CrossAxisAlignment.start,
@@ -461,5 +463,8 @@ class _PostFooterSectionState extends ConsumerState<PostFooterSection> {
         ],
       ),
     );
+    final state = PostInteractionScope.forPost(context, widget.post);
+    if (state == null) return footer;
+    return RenderInteractionScope(state: state, child: footer);
   }
 }

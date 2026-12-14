@@ -23,6 +23,7 @@ import '../../utils/responsive.dart';
 import '../../utils/time_utils.dart';
 import '../post/post_item/quote_selection_helper.dart';
 import '../post/post_item/render_parse_cache.dart';
+import '../post/post_interaction_scope.dart';
 import '../crypto/crypto_decrypt_sheet.dart';
 import '../../services/crypto/crypto_cipher_format.dart';
 import '../post/post_item/widgets/post_footer_section/post_footer_section.dart';
@@ -965,7 +966,7 @@ class _NestedPostCardState extends ConsumerState<NestedPostCard> {
       );
     }
 
-    return card;
+    return PostInteractionScope(post: post, child: card);
   }
 
   /// 帖子文章区
@@ -1009,6 +1010,7 @@ class _NestedPostCardState extends ConsumerState<NestedPostCard> {
                   CodeSelectionContextTracker.instance.clear(),
               child: renderData.callbacks.render(
                 cookedHtml: renderData.preprocessed,
+                interactionState: PostInteractionScope.forPost(context, post),
                 parsedNodes: renderData.nodes,
                 baseTextStyle: PostTypography.resolveBodyStyle(
                   context,
