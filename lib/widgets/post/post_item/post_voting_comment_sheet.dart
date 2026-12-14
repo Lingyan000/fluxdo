@@ -6,6 +6,9 @@
 /// 缺省 600)。提交在弹层内完成,失败不关闭不丢稿;成功返回新评论。
 library;
 
+import 'dart:async';
+import 'dart:math' as math;
+
 import 'package:common_ui/common_ui.dart';
 import 'package:dio/dio.dart';
 import 'package:material_ui/material_ui.dart';
@@ -21,6 +24,7 @@ import '../../../utils/dialog_utils.dart';
 import '../../../utils/emoji_shortcodes.dart';
 import '../../../utils/platform_utils.dart';
 import '../../common/emoji_text.dart';
+import '../../markdown_editor/composer_panel_height.dart';
 import '../../markdown_editor/emoji_picker.dart';
 
 /// 弹出评论输入弹层。成功创建返回新评论;取消返回 null。
@@ -29,11 +33,14 @@ Future<PostVotingComment?> showPostVotingCommentSheet(
   required int postId,
   required String replyToUsername,
 }) {
+  final sheet = _CommentInputSheet(
+    postId: postId,
+    replyToUsername: replyToUsername,
+  );
   return showAppBottomSheet<PostVotingComment>(
     context: context,
     isScrollControlled: true,
-    builder: (ctx) =>
-        _CommentInputSheet(postId: postId, replyToUsername: replyToUsername),
+    builder: (ctx) => sheet,
   );
 }
 
@@ -89,6 +96,9 @@ class _CommentInputSheetState extends State<_CommentInputSheet> {
   final _controller = _CommentTextEditingController();
   final _focusNode = FocusNode();
   bool _showEmojiPanel = false;
+  bool _returningToKeyboard = false;
+  double? _lastKeyboardHeight;
+  Timer? _keyboardReturnTimer;
   bool _isSubmitting = false;
   bool _normalizingSelection = false;
 
@@ -108,6 +118,7 @@ class _CommentInputSheetState extends State<_CommentInputSheet> {
 
   @override
   void dispose() {
+    _keyboardReturnTimer?.cancel();
     _controller.removeListener(_normalizeSelectionIfNeeded);
     _controller.dispose();
     _focusNode.dispose();
@@ -160,13 +171,63 @@ class _CommentInputSheetState extends State<_CommentInputSheet> {
     }
   }
 
-  void _toggleEmojiPanel() {
+  double _emojiPanelHeight(double safeBottom) => resolveComposerPanelHeight(
+    keyboardHeight: _lastKeyboardHeight ?? 0,
+    fallbackHeight: 280 + safeBottom,
+    safeBottom: safeBottom,
+  );
+
+  void _finishKeyboardReturn() {
+    _keyboardReturnTimer?.cancel();
+    _keyboardReturnTimer = null;
+    if (mounted && _returningToKeyboard) {
+      setState(() => _returningToKeyboard = false);
+    }
+  }
+
+  void _switchToKeyboard() {
+    if (!_showEmojiPanel) return;
+    _keyboardReturnTimer?.cancel();
+    final view = View.of(context);
+    final safeBottom = view.viewPadding.bottom / view.devicePixelRatio;
+    final currentInset = view.viewInsets.bottom / view.devicePixelRatio;
+    final panelHeight = _emojiPanelHeight(safeBottom);
+    final shouldHold =
+        PlatformUtils.isMobile &&
+        currentInset < panelHeight - 1 &&
+        (_lastKeyboardHeight == null ||
+            _lastKeyboardHeight == 0 ||
+            isComposerDockedKeyboardHeight(_lastKeyboardHeight!));
     setState(() {
-      _showEmojiPanel = !_showEmojiPanel;
-      if (_showEmojiPanel) {
-        _focusNode.unfocus();
-      } else {
+      _showEmojiPanel = false;
+      _returningToKeyboard = shouldHold;
+    });
+    _focusNode.requestFocus();
+    if (shouldHold) {
+      _keyboardReturnTimer = Timer(
+        const Duration(milliseconds: 900),
+        _finishKeyboardReturn,
+      );
+    }
+  }
+
+  void _toggleEmojiPanel() {
+    if (_showEmojiPanel) {
+      _switchToKeyboard();
+      return;
+    }
+    _keyboardReturnTimer?.cancel();
+    _keyboardReturnTimer = null;
+    setState(() {
+      _showEmojiPanel = true;
+      _returningToKeyboard = false;
+      if (PlatformUtils.isMobile) {
+        final view = View.of(context);
+        final inset = view.viewInsets.bottom / view.devicePixelRatio;
+        if (inset > 0) _lastKeyboardHeight = inset;
         _focusNode.requestFocus();
+      } else {
+        _focusNode.unfocus();
       }
     });
   }
@@ -194,11 +255,14 @@ class _CommentInputSheetState extends State<_CommentInputSheet> {
   @override
   Widget build(BuildContext context) {
     final theme = Theme.of(context);
-    final bottomInset = MediaQuery.of(context).viewInsets.bottom;
+    final safeBottom = MediaQuery.viewPaddingOf(context).bottom;
+    final panelHeight = _emojiPanelHeight(safeBottom);
     final length = _controller.text.length;
 
-    return Padding(
-      padding: EdgeInsets.only(bottom: _showEmojiPanel ? 0 : bottomInset),
+    return _CommentKeyboardPadding(
+      showEmojiPanel: _showEmojiPanel,
+      heldHeight: _returningToKeyboard ? panelHeight : null,
+      onHandoffComplete: _returningToKeyboard ? _finishKeyboardReturn : null,
       child: Column(
         mainAxisSize: MainAxisSize.min,
         children: [
@@ -277,6 +341,8 @@ class _CommentInputSheetState extends State<_CommentInputSheet> {
                       controller: _controller,
                       focusNode: _focusNode,
                       autofocus: true,
+                      readOnly: _showEmojiPanel && PlatformUtils.isMobile,
+                      showCursor: true,
                       inputFormatters: const [EmojiShortcodeDeleteFormatter()],
                       style: theme.textTheme.bodyMedium,
                       minLines: 1,
@@ -301,9 +367,9 @@ class _CommentInputSheetState extends State<_CommentInputSheet> {
                       onChanged: (_) => setState(() {}),
                       onSubmitted: (_) => _handleSubmit(),
                       onTap: () {
-                        // 移动端点输入框收起表情面板,让虚拟键盘接管
+                        // 移动端点输入框收起表情面板，让虚拟键盘无缝接管
                         if (_showEmojiPanel && PlatformUtils.isMobile) {
-                          setState(() => _showEmojiPanel = false);
+                          _switchToKeyboard();
                         }
                       },
                     ),
@@ -336,19 +402,18 @@ class _CommentInputSheetState extends State<_CommentInputSheet> {
           // Emoji 面板(boost 输入同款:悬浮退格仅移动端)
           if (_showEmojiPanel)
             SizedBox(
-              height: 280 + MediaQuery.of(context).padding.bottom,
+              height: panelHeight,
               child: Stack(
                 children: [
                   EmojiPicker(
                     onEmojiSelected: _insertEmoji,
                     bottomPadding:
-                        MediaQuery.of(context).padding.bottom +
-                        (PlatformUtils.isMobile ? 48 : 0),
+                        safeBottom + (PlatformUtils.isMobile ? 48 : 0),
                   ),
                   if (PlatformUtils.isMobile)
                     Positioned(
                       right: 12,
-                      bottom: MediaQuery.of(context).padding.bottom + 8,
+                      bottom: safeBottom + 8,
                       child: Material(
                         color: theme.colorScheme.surfaceContainerHighest,
                         shape: RoundedSuperellipseBorder(
@@ -385,10 +450,49 @@ class _CommentInputSheetState extends State<_CommentInputSheet> {
                 ],
               ),
             ),
-          if (!_showEmojiPanel)
-            SizedBox(height: MediaQuery.of(context).padding.bottom),
         ],
       ),
+    );
+  }
+}
+
+/// 键盘高度只驱动弹层外侧留白，收键盘时不触发内部表情网格重建；
+/// 表情切回键盘期间按 [heldHeight] 托住弹层高度，直到系统软键盘到达或超时释放。
+class _CommentKeyboardPadding extends StatelessWidget {
+  const _CommentKeyboardPadding({
+    required this.showEmojiPanel,
+    required this.child,
+    this.heldHeight,
+    this.onHandoffComplete,
+  });
+
+  final bool showEmojiPanel;
+  final double? heldHeight;
+  final VoidCallback? onHandoffComplete;
+  final Widget child;
+
+  @override
+  Widget build(BuildContext context) {
+    if (showEmojiPanel) {
+      // 保持 Padding 树结构恒定，避免切回键盘时 reparent 销毁 EditableTextState 丢失输入连接。
+      return Padding(padding: EdgeInsets.zero, child: child);
+    }
+    final inset = MediaQuery.viewInsetsOf(context).bottom;
+    final actualBottom = inset + MediaQuery.paddingOf(context).bottom;
+    if (heldHeight != null &&
+        inset >= heldHeight! - 1 &&
+        onHandoffComplete != null) {
+      WidgetsBinding.instance.addPostFrameCallback(
+        (_) => onHandoffComplete?.call(),
+      );
+    }
+    return Padding(
+      padding: EdgeInsets.only(
+        bottom: heldHeight != null
+            ? math.max(heldHeight!, actualBottom)
+            : actualBottom,
+      ),
+      child: child,
     );
   }
 }

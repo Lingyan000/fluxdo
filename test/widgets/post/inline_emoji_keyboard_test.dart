@@ -12,6 +12,7 @@ import 'package:fluxdo/services/local_notification_service.dart';
 import 'package:fluxdo/utils/platform_utils.dart';
 import 'package:fluxdo/widgets/markdown_editor/emoji_picker.dart';
 import 'package:fluxdo/widgets/post/post_boost/boost_input.dart';
+import 'package:fluxdo/widgets/post/post_item/post_voting_comment_sheet.dart';
 import 'package:material_ui/material_ui.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 
@@ -112,7 +113,7 @@ Future<TopicReplySession> _openQuickReply(
             sourceKey: source,
             hint: '回复',
             onSend: () {},
-            onExpand: (_, _, _) {},
+            onExpand: (_) {},
           ),
         ),
       ],
@@ -187,7 +188,7 @@ void main() {
     await tester.pumpWidget(const SizedBox());
   });
 
-  testWidgets('Boost 点输入框可切换键盘，收键盘时不重建表情网格', (tester) async {
+  testWidgets('Boost 点输入框可切换键盘，收键盘时不重建表情网格且切回键盘不塌底', (tester) async {
     await _pumpHost(
       tester,
       Scaffold(
@@ -206,9 +207,56 @@ void main() {
     await _keyboardFrame(tester, 320);
     expect(tester.testTextInput.isVisible, isTrue);
     expect(find.byType(EmojiPicker), findsNothing);
+    final inputRect = tester.getRect(find.byType(TextField));
     await tester.tap(find.byIcon(Symbols.emoji_emotions_rounded));
     await tester.pumpAndSettle();
     expect(tester.testTextInput.isVisible, isFalse);
     await _checkKeyboardDismiss(tester);
+
+    // 表情 → 键盘：键盘未升起前及升起中途输入栏稳稳停在 320 位不塌底。
+    await tester.tap(find.byIcon(Symbols.keyboard_rounded));
+    await tester.pump();
+    expect(find.byType(EmojiPicker), findsNothing);
+    for (final height in [0.0, 80.0, 200.0, 320.0]) {
+      await _keyboardFrame(tester, height);
+      expect(tester.getRect(find.byType(TextField)), inputRect);
+    }
+    await tester.pumpWidget(const SizedBox());
+  });
+
+  testWidgets('问答评论弹层表情与键盘互切对齐键盘高度、收键盘不重建网格且切回不塌底', (tester) async {
+    await _pumpHost(
+      tester,
+      Scaffold(
+        body: Builder(
+          builder: (context) => TextButton(
+            onPressed: () => showPostVotingCommentSheet(
+              context,
+              postId: 1,
+              replyToUsername: 'alice',
+            ),
+            child: const Text('Comment'),
+          ),
+        ),
+      ),
+    );
+    await tester.tap(find.text('Comment'));
+    await tester.pumpAndSettle();
+    await _keyboardFrame(tester, 320);
+    final inputRect = tester.getRect(find.byType(TextField));
+
+    await tester.tap(find.byIcon(Symbols.emoji_emotions_rounded));
+    await tester.pumpAndSettle();
+    expect(tester.testTextInput.isVisible, isFalse);
+    await _checkKeyboardDismiss(tester);
+
+    await tester.tap(find.byIcon(Symbols.keyboard_rounded));
+    await tester.pump();
+    expect(find.byType(EmojiPicker), findsNothing);
+    for (final height in [0.0, 80.0, 200.0, 320.0]) {
+      await _keyboardFrame(tester, height);
+      expect(tester.getRect(find.byType(TextField)), inputRect);
+    }
+    await tester.pumpWidget(const SizedBox());
   });
 }

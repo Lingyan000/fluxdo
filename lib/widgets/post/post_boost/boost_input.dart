@@ -1,3 +1,6 @@
+import 'dart:async';
+import 'dart:math' as math;
+
 import 'package:common_ui/common_ui.dart';
 import 'package:material_ui/material_ui.dart';
 import 'package:app_icons/app_icons.dart';
@@ -51,7 +54,9 @@ class _BoostInputSheetState extends ConsumerState<_BoostInputSheet> {
   final _focusNode = FocusNode();
   // 默认展开表情面板，避免浮层过小
   bool _showEmojiPanel = true;
+  bool _returningToKeyboard = false;
   double? _lastKeyboardHeight;
+  Timer? _keyboardReturnTimer;
   bool _normalizingSelection = false;
 
   static const int _maxVisibleLength = 16;
@@ -64,6 +69,7 @@ class _BoostInputSheetState extends ConsumerState<_BoostInputSheet> {
 
   @override
   void dispose() {
+    _keyboardReturnTimer?.cancel();
     _controller.removeListener(_normalizeSelectionIfNeeded);
     _controller.dispose();
     _focusNode.dispose();
@@ -140,17 +146,63 @@ class _BoostInputSheetState extends ConsumerState<_BoostInputSheet> {
     }
   }
 
-  void _toggleEmojiPanel() {
+  double _emojiPanelHeight(double safeBottom) => resolveComposerPanelHeight(
+    keyboardHeight: _lastKeyboardHeight ?? 0,
+    fallbackHeight: 280 + safeBottom,
+    safeBottom: safeBottom,
+  );
+
+  void _finishKeyboardReturn() {
+    _keyboardReturnTimer?.cancel();
+    _keyboardReturnTimer = null;
+    if (mounted && _returningToKeyboard) {
+      setState(() => _returningToKeyboard = false);
+    }
+  }
+
+  void _switchToKeyboard() {
+    if (!_showEmojiPanel) return;
+    _keyboardReturnTimer?.cancel();
+    final view = View.of(context);
+    final safeBottom = view.viewPadding.bottom / view.devicePixelRatio;
+    final currentInset = view.viewInsets.bottom / view.devicePixelRatio;
+    final panelHeight = _emojiPanelHeight(safeBottom);
+    final shouldHold =
+        PlatformUtils.isMobile &&
+        currentInset < panelHeight - 1 &&
+        (_lastKeyboardHeight == null ||
+            _lastKeyboardHeight == 0 ||
+            isComposerDockedKeyboardHeight(_lastKeyboardHeight!));
     setState(() {
-      _showEmojiPanel = !_showEmojiPanel;
-      if (_showEmojiPanel && PlatformUtils.isMobile) {
+      _showEmojiPanel = false;
+      _returningToKeyboard = shouldHold;
+    });
+    _focusNode.requestFocus();
+    if (shouldHold) {
+      _keyboardReturnTimer = Timer(
+        const Duration(milliseconds: 900),
+        _finishKeyboardReturn,
+      );
+    }
+  }
+
+  void _toggleEmojiPanel() {
+    if (_showEmojiPanel) {
+      _switchToKeyboard();
+      return;
+    }
+    _keyboardReturnTimer?.cancel();
+    _keyboardReturnTimer = null;
+    setState(() {
+      _showEmojiPanel = true;
+      _returningToKeyboard = false;
+      if (PlatformUtils.isMobile) {
         final view = View.of(context);
-        _lastKeyboardHeight = view.viewInsets.bottom / view.devicePixelRatio;
+        final inset = view.viewInsets.bottom / view.devicePixelRatio;
+        if (inset > 0) _lastKeyboardHeight = inset;
         _focusNode.requestFocus();
-      } else if (_showEmojiPanel) {
-        _focusNode.unfocus();
       } else {
-        _focusNode.requestFocus();
+        _focusNode.unfocus();
       }
     });
   }
@@ -159,11 +211,14 @@ class _BoostInputSheetState extends ConsumerState<_BoostInputSheet> {
   Widget build(BuildContext context) {
     final theme = Theme.of(context);
     final safeBottom = MediaQuery.viewPaddingOf(context).bottom;
+    final panelHeight = _emojiPanelHeight(safeBottom);
     final visibleLength = _visibleLength;
     final isReplyIntent = visibleLength > _maxVisibleLength;
 
     return _BoostKeyboardPadding(
       showEmojiPanel: _showEmojiPanel,
+      heldHeight: _returningToKeyboard ? panelHeight : null,
+      onHandoffComplete: _returningToKeyboard ? _finishKeyboardReturn : null,
       child: Column(
         mainAxisSize: MainAxisSize.min,
         children: [
@@ -237,10 +292,10 @@ class _BoostInputSheetState extends ConsumerState<_BoostInputSheet> {
                       onChanged: (_) => setState(() {}),
                       onSubmitted: (_) => _handleSubmit(),
                       onTap: () {
-                        // 移动端：点击输入框时收起表情面板（让虚拟键盘接管）
+                        // 移动端：点击输入框时收起表情面板（让虚拟键盘无缝接管）
                         // 桌面端：保持表情面板，因为没有虚拟键盘来填充空间
                         if (_showEmojiPanel && PlatformUtils.isMobile) {
-                          setState(() => _showEmojiPanel = false);
+                          _switchToKeyboard();
                         }
                       },
                     ),
@@ -274,11 +329,7 @@ class _BoostInputSheetState extends ConsumerState<_BoostInputSheet> {
           // Emoji 面板(bottomPadding 给底部安全区 + 悬浮退格键留空)
           if (_showEmojiPanel)
             SizedBox(
-              height: resolveComposerPanelHeight(
-                keyboardHeight: _lastKeyboardHeight ?? 0,
-                fallbackHeight: 280 + safeBottom,
-                safeBottom: safeBottom,
-              ),
+              height: panelHeight,
               child: Stack(
                 children: [
                   EmojiPicker(
@@ -336,24 +387,43 @@ class _BoostInputSheetState extends ConsumerState<_BoostInputSheet> {
   }
 }
 
-/// 键盘高度只驱动浮层外侧的留白，输入框与表情网格无需逐帧重建。
+/// 键盘高度只驱动浮层外侧的留白，输入框与表情网格无需逐帧重建；
+/// 表情切回键盘期间按 [heldHeight] 托住高度，直到系统软键盘到达或超时释放。
 class _BoostKeyboardPadding extends StatelessWidget {
   const _BoostKeyboardPadding({
     required this.showEmojiPanel,
     required this.child,
+    this.heldHeight,
+    this.onHandoffComplete,
   });
 
   final bool showEmojiPanel;
+  final double? heldHeight;
+  final VoidCallback? onHandoffComplete;
   final Widget child;
 
   @override
-  Widget build(BuildContext context) => Padding(
-    padding: EdgeInsets.only(
-      bottom: showEmojiPanel
-          ? 0
-          : MediaQuery.viewInsetsOf(context).bottom +
-                MediaQuery.paddingOf(context).bottom,
-    ),
-    child: child,
-  );
+  Widget build(BuildContext context) {
+    if (showEmojiPanel) {
+      // 保持 Padding 树结构恒定，避免切回键盘时 reparent 销毁 EditableTextState 丢失输入连接。
+      return Padding(padding: EdgeInsets.zero, child: child);
+    }
+    final inset = MediaQuery.viewInsetsOf(context).bottom;
+    final actualBottom = inset + MediaQuery.paddingOf(context).bottom;
+    if (heldHeight != null &&
+        inset >= heldHeight! - 1 &&
+        onHandoffComplete != null) {
+      WidgetsBinding.instance.addPostFrameCallback(
+        (_) => onHandoffComplete?.call(),
+      );
+    }
+    return Padding(
+      padding: EdgeInsets.only(
+        bottom: heldHeight != null
+            ? math.max(heldHeight!, actualBottom)
+            : actualBottom,
+      ),
+      child: child,
+    );
+  }
 }
