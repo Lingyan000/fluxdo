@@ -265,7 +265,8 @@ class _MiniAppRunnerPageState extends ConsumerState<MiniAppRunnerPage>
   late MiniAppDetails _details;
   Uri? _entry;
   late final int _generation;
-  late final UnmodifiableListView<UserScript> _userScripts;
+  late final List<UserScript> _hostScripts;
+  late UnmodifiableListView<UserScript> _userScripts;
   bool _active = false, _loading = true, _covered = false;
   bool _backgrounded = false;
   bool _routeSuspended = false;
@@ -393,8 +394,7 @@ class _MiniAppRunnerPageState extends ConsumerState<MiniAppRunnerPage>
         _details.app.id,
         AppConstants.baseUrl,
       );
-      _userScripts = UnmodifiableListView([
-        ...WebViewSettings.compatPolyfillScripts,
+      _hostScripts = [
         UserScript(
           forMainFrameOnly: false,
           injectionTime: UserScriptInjectionTime.AT_DOCUMENT_START,
@@ -429,7 +429,7 @@ class _MiniAppRunnerPageState extends ConsumerState<MiniAppRunnerPage>
             }
           })()''',
         ),
-      ]);
+      ];
       scheduleMicrotask(_activate);
     } catch (e) {
       _error = e;
@@ -549,10 +549,41 @@ class _MiniAppRunnerPageState extends ConsumerState<MiniAppRunnerPage>
     _keyboardVisible = keyboardVisible;
   }
 
-  void _activate() {
+  Future<void> _activate() async {
     if (!mounted || _entry == null || !AuthSession().isValid(_generation)) {
       return;
     }
+    // 切换引擎会重新创建 WebView，按新文档选择脚本，不把论坛补丁带进轻量宿主。
+    final discourse = _engine == MiniAppEngine.web;
+    if (!WebViewSettings.isWebViewReady(
+      discourse: discourse,
+      reportErrors: false,
+    )) {
+      final epoch = _viewEpoch;
+      final ready = await WebViewSettings.ensureWebViewReady(
+        discourse: discourse,
+        reportErrors: false,
+      );
+      if (!mounted ||
+          epoch != _viewEpoch ||
+          _active ||
+          !AuthSession().isValid(_generation)) {
+        return;
+      }
+      if (!ready) {
+        setState(
+          () => _error = StateError(context.l10n.miniApp_engineBootFailed),
+        );
+        return;
+      }
+    }
+    _userScripts = UnmodifiableListView([
+      ...WebViewSettings.initialScripts(
+        discourse: discourse,
+        reportErrors: false,
+      ),
+      ..._hostScripts,
+    ]);
     if (Platform.isWindows) {
       _lease = _tab == null
           ? EmbeddedBrowserControllerPool.instance.tryAcquire(
@@ -1370,7 +1401,7 @@ class _MiniAppRunnerPageState extends ConsumerState<MiniAppRunnerPage>
       });
       await WidgetsBinding.instance.endOfFrame;
       await _tab?.discardWebView();
-      if (mounted && AuthSession().isValid(_generation)) _activate();
+      if (mounted && AuthSession().isValid(_generation)) await _activate();
     } finally {
       _switchingEngine = false;
     }

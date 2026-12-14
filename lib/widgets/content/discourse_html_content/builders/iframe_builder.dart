@@ -159,7 +159,7 @@ class _IframeWidgetState extends State<IframeWidget> with RouteAware {
   bool _hasError = false;
   bool _didLockLayout = false;
   bool _webViewActivated = false;
-  bool _webViewReady = WebViewSettings.isWebViewReady;
+  bool _webViewReady = WebViewSettings.isWebViewReady();
   bool _webViewInitFailed = false;
   int _webViewEpoch = 0;
   EmbeddedBrowserLease? _browserLease;
@@ -261,7 +261,7 @@ class _IframeWidgetState extends State<IframeWidget> with RouteAware {
       return;
     }
     _browserLease = lease;
-    final ready = WebViewSettings.isWebViewReady;
+    final ready = WebViewSettings.isWebViewReady();
     setState(() {
       _webViewActivated = true;
       _webViewReady = ready;
@@ -384,7 +384,7 @@ class _IframeWidgetState extends State<IframeWidget> with RouteAware {
                         headers: {'Referer': AppConstants.baseUrl},
                       ),
                 initialSettings: _buildSettings(attrs),
-                initialUserScripts: WebViewSettings.compatPolyfillScripts,
+                initialUserScripts: WebViewSettings.initialScripts(),
                 onWebViewCreated: (controller) async {
                   final epoch = ++_webViewEpoch;
                   WebViewSettings.registerJsErrorReporter(controller);

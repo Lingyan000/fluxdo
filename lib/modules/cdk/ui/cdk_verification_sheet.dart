@@ -380,7 +380,7 @@ class _CdkChallengeState extends State<_CdkChallenge> {
       CdkClient.projectPath(widget.projectId);
       await widget.client.check();
       if (!mounted) return;
-      final ready = await WebViewSettings.ensureWebViewReady();
+      final ready = await WebViewSettings.ensureWebViewReady(reportErrors: false);
       if (!mounted) return;
       if (!ready) {
         _send(const CdkVerificationEvent('error', 'unavailable'));
@@ -448,7 +448,7 @@ class _CdkChallengeState extends State<_CdkChallenge> {
         initialUrlRequest: URLRequest(url: WebUri(url)),
         initialSettings: settings,
         initialUserScripts: UnmodifiableListView<UserScript>([
-          ...WebViewSettings.compatPolyfillScripts,
+          ...WebViewSettings.initialScripts(reportErrors: false),
           UserScript(
             source: cdkVerificationScript(
               background: '#$background',

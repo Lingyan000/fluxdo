@@ -1,10 +1,8 @@
-// WebView 内 JS 错误回传 + polyfill 自检上报。
+// WebView 内 JS 错误回传和原生能力自检。
 // 通过 `flutter_inappwebview.callHandler('onWebViewJsError', ...)` 落到 Dart LogWriter。
 //
 // 三类信号：
-// 1) lifecycle 'compat_bundle_loaded' — 启动期自检：polyfill bundle 是否完整执行 +
-//    一组已知 ES2022~2024 / stage 3 API 当前可用性。这条信号能突破跨域 sanitization
-//    告诉我们「polyfill 跑没跑、Discourse 实际能用哪些 API」。
+// 1) lifecycle 'webview_capabilities' 在业务补丁之前记录内核原生能力。
 // 2) 'console.error' 拦截 — 突破跨域 sanitization 的关键。Discourse 自家
 //    try/catch 输出的错误对象在 catch 块里是完整的（JS 层语义不受 sanitization
 //    限制），通过包裹 console.error 拿到 stack。
@@ -120,7 +118,7 @@
   }
   send({
     source: 'lifecycle',
-    message: 'compat_bundle_loaded',
+    message: 'webview_capabilities',
     probes: probes,
     missing: missing,
     url: location.href,

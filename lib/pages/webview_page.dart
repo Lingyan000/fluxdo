@@ -309,7 +309,7 @@ class _BrowserPageState extends ConsumerState<_BrowserPage>
   bool _tabGesture = false;
   bool _tabSettling = false;
   bool _detachWebView = false;
-  bool _webViewReady = WebViewSettings.isWebViewReady;
+  bool _webViewReady = WebViewSettings.isWebViewReady();
   bool _webViewInitFailed = false;
   BrowserTabSession? _handoffTarget;
   final _pageStackKey = GlobalKey();
@@ -1936,7 +1936,7 @@ class _BrowserPageState extends ConsumerState<_BrowserPage>
           ..useShouldOverrideUrlLoading = true
           ..supportMultipleWindows = true,
         initialUserScripts: UnmodifiableListView([
-          ...WebViewSettings.compatPolyfillScripts,
+          ...WebViewSettings.initialScripts(),
           BrowserSafeAreaProbe.userScript,
           if (_desktop) _session.desktopLinks.script,
         ]),

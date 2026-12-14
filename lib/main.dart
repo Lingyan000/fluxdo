@@ -504,7 +504,7 @@ Future<void> main(List<String> arguments) async {
 
   // 阶段 1：仅并行执行首帧必需且无 prefs 依赖的初始化。
   // 非首帧必需项（TZDB、WebView UA 校验、LogWriter、安全存储 CSRF、
-  // Workmanager、WebView Polyfill、Windows 协议注册）统一移至首帧后，
+  // Workmanager、WebView 调试工具、Windows 协议注册）统一移至首帧后，
   // 彻底消除冷启动 runApp() 前阻塞链。
   final stage1Futures = <Future<dynamic>>[
     SharedPreferences.getInstance(),
@@ -683,8 +683,8 @@ Future<void> main(List<String> arguments) async {
       () => CsrfTokenService().init(),
       // 后台通知与 Workmanager 仅在退后台时使用
       () => BackgroundNotificationService().initialize(),
-      // 把 compat polyfill asset 读到内存，供后续 WebView 使用
-      () => WebViewSettings.preloadPolyfill(),
+      // 仅预热已启用的 WebView 调试工具
+      () => WebViewSettings.preloadScripts(),
       // 语法高亮与本地通知权限预热（分别 await，由编排器统一隔离异常）
       () => HighlighterService.instance.initialize(),
       () => LocalNotificationService().initialize(),

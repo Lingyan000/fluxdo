@@ -46,7 +46,9 @@ class _BrowserDocumentLoaderState extends State<BrowserDocumentLoader> {
 
   Future<void> _prepare() async {
     try {
-      await WebViewSettings.ensureWebViewReady();
+      if (!await WebViewSettings.ensureWebViewReady(reportErrors: false)) {
+        throw StateError('WebView 环境未就绪');
+      }
       // 主站的 host-only 登录 Cookie 不属于目标子域，需在 SSO 跳转前单独对齐。
       await WebViewCookiePriming.instance.prime(AppConstants.baseUrl);
       await WebViewCookiePriming.instance.prime(widget.url);
@@ -112,7 +114,7 @@ JSON.stringify({url: location.href,
         webViewEnvironment:
             WindowsWebViewEnvironmentService.instance.environment,
         initialSettings: WebViewSettings.visible,
-        initialUserScripts: WebViewSettings.compatPolyfillScripts,
+        initialUserScripts: WebViewSettings.initialScripts(reportErrors: false),
         initialUrlRequest: URLRequest(url: WebUri(widget.url)),
         onWebViewCreated: (controller) => _controller = controller,
         onLoadStart: (_, url) {

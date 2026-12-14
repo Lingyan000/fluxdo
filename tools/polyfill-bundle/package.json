@@ -2,21 +2,15 @@
   "name": "@fluxdo/polyfill-bundle",
   "private": true,
   "version": "1.0.0",
-  "description": "给老 WKWebView (主要 iOS 15+) 打包 ES2022+ polyfill，由 Babel preset-env + core-js 按 browserslist 自动缩减，esbuild 打成 IIFE。产物输出到 ../../assets/polyfill/compat-polyfill.js。",
+  "description": "为旧版 WebView 打包论坛兼容补丁、模块加载器与独立调试工具。",
   "type": "module",
   "scripts": {
     "build": "node build.mjs"
   },
   "devDependencies": {
-    "@babel/core": "^8.1.2",
-    "@babel/preset-env": "^8.0.7",
-    "babel-plugin-polyfill-corejs3": "^1.0.0",
     "core-js": "^3.51.0",
     "esbuild": "^0.28.2"
   },
-  "browserslist": [
-    "iOS >= 15.0"
-  ],
   "dependencies": {
     "eruda": "^3.4.3",
     "es-module-shims": "^2.8.4"
