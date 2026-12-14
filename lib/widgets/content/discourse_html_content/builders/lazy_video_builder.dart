@@ -3,7 +3,8 @@ import 'package:material_ui/material_ui.dart';
 import 'package:fluxdo_render/fluxdo_render.dart' show ContentTapTarget;
 import 'package:app_icons/app_icons.dart';
 
-import '../../../../services/discourse_cache_manager.dart';
+import '../../../../services/cover_resize_image.dart';
+import '../../../../utils/image_paint_gate.dart';
 import '../../../../utils/link_launcher.dart';
 import 'iframe_builder.dart';
 import 'onebox/onebox_base.dart';
@@ -171,20 +172,21 @@ class _LazyVideoWidgetState extends State<_LazyVideoWidget> {
                     AspectRatio(
                       aspectRatio: 16 / 9,
                       child: attrs.thumbnailUrl.isNotEmpty
-                          ? Image(
-                              image: discourseImageProvider(attrs.thumbnailUrl),
-                              fit: BoxFit.cover,
-                              errorBuilder: (context, error, stackTrace) =>
-                                  Container(
-                                    color: Colors.black,
-                                    child: const Center(
-                                      child: Icon(
-                                        Symbols.video_library_rounded,
-                                        size: 48,
-                                        color: Colors.white54,
-                                      ),
-                                    ),
-                                  ),
+                          ? LayoutBuilder(
+                              builder: (context, box) {
+                                final dpr = MediaQuery.devicePixelRatioOf(
+                                  context,
+                                );
+                                final image = CoverResizeImage.resolveForUrl(
+                                  attrs.thumbnailUrl,
+                                  minWidth: (box.maxWidth * dpr).ceil(),
+                                  minHeight: (box.maxHeight * dpr).ceil(),
+                                );
+                                return _VideoThumbnail(
+                                  key: ValueKey(image),
+                                  image: image,
+                                );
+                              },
                             )
                           : const Center(
                               child: Icon(
@@ -287,4 +289,58 @@ class _LazyVideoWidgetState extends State<_LazyVideoWidget> {
       ),
     );
   }
+}
+
+/// 封面与正文图片共享首绘配额，防止快速翻楼时多张新纹理集中上传。
+class _VideoThumbnail extends StatefulWidget {
+  const _VideoThumbnail({super.key, required this.image});
+
+  final ImageProvider image;
+
+  @override
+  State<_VideoThumbnail> createState() => _VideoThumbnailState();
+}
+
+class _VideoThumbnailState extends State<_VideoThumbnail> {
+  bool _admitted = false;
+  VoidCallback? _waiter;
+
+  @override
+  void dispose() {
+    final waiter = _waiter;
+    if (waiter != null) ImagePaintGate.cancel(waiter);
+    super.dispose();
+  }
+
+  @override
+  Widget build(BuildContext context) => Image(
+    image: widget.image,
+    fit: BoxFit.cover,
+    frameBuilder: (_, child, frame, synchronous) {
+      if (frame == null || synchronous || _admitted) return child;
+      if (_waiter == null) {
+        void admit() {
+          _waiter = null;
+          if (mounted) setState(() => _admitted = true);
+        }
+
+        if (ImagePaintGate.admit(admit)) {
+          _admitted = true;
+          return child;
+        }
+        _waiter = admit;
+      }
+      return const SizedBox.expand();
+    },
+    errorBuilder: (context, error, stackTrace) => Container(
+      color: Colors.black,
+      child: const Center(
+        child: Icon(
+          Symbols.video_library_rounded,
+          size: 48,
+          color: Colors.white54,
+        ),
+      ),
+    ),
+  );
 }
