@@ -1,0 +1,10 @@
+[package]
+name = "fluxdo_image_region"
+version = "0.1.0"
+edition = "2024"
+rust-version = "1.96"
+description = "FluxDO 查看器静态长图可见区域解码"
+
+[dependencies]
+png = "0.18.1"
+jpeg = { package = "libjpeg-turbo-rs", version = "0.10.2" }

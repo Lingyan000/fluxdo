@@ -23,6 +23,7 @@ import '../services/blob_image_cache.dart' show SvgImageResponse;
 import '../services/dynamic_content_suspension_service.dart';
 import '../services/image_decode_spec_memo.dart';
 import '../services/image_predecode_controller.dart';
+import '../services/image_region_decoder.dart';
 import '../services/prepared_svg.dart';
 import '../utils/double_tap_zoom_controller.dart';
 import '../utils/hero_visibility_controller.dart';
@@ -62,6 +63,7 @@ import '../l10n/s.dart';
 
 part 'image_viewer_memory_source.dart';
 part 'image_viewer_gallery_counter.dart';
+part 'image_viewer_region.dart';
 
 class ImageViewerPage extends ConsumerStatefulWidget {
   final String? imageUrl;
@@ -635,6 +637,8 @@ class _ImageViewerPageState extends ConsumerState<ImageViewerPage>
   ModalRoute<dynamic>? _route;
   ValueListenable<bool>? _navUserGesture;
 
+  final Map<int, _ViewerRegion> _regions = {};
+
   double get _defaultMaxScale =>
       PlatformUtils.isDesktop ? 8 : (_usesMemory ? 5 : 4);
 
@@ -798,20 +802,13 @@ class _ImageViewerPageState extends ConsumerState<ImageViewerPage>
     );
   }
 
-  /// 查看器主图解码上限:等比 clamp 到屏幕长边×3(且 ≤8192,常见 GPU
-  /// 纹理上限)。只有病态大图(8K 级手机直出原图)会被降采样 —— 全尺寸
-  /// 解码这类图会产生 100ms+ 的同步纹理上传,独占 raster 线程期间全 app
-  /// 掉帧(诊断实测单帧 raster 148ms、后续帧排队 300ms)。maxScale 4.0
-  /// 的放大浏览下该上限内清晰度无感知差异。
+  /// 预览仍限制在屏幕长边的三倍以内。大图放大后单独解码可见区域。
   ResizeImage _clampedViewerProvider(
     String url, {
     DownloadPriority priority = DownloadPriority.high,
     Future<void>? decodeAfter,
   }) {
-    final view = View.of(context);
-    final longestPx = (view.physicalSize.longestSide * 3)
-        .clamp(2048.0, 8192.0)
-        .round();
+    final longestPx = _viewerMaxDimension;
     return ResizeImage(
       discourseImageProvider(
         url,
@@ -888,15 +885,8 @@ class _ImageViewerPageState extends ConsumerState<ImageViewerPage>
               thumbnail: flightImage,
               child: child,
             ),
-      onDoubleTap: (state) => handleDoubleTapZoom(state, imageUrl: url),
-      onImageLoaded: (info) {
-        final size = Size(
-          info.image.width.toDouble(),
-          info.image.height.toDouble(),
-        );
-        cacheImageSize(url, size);
-        if (desktop) _recordNaturalSize(index, size);
-      },
+      onDoubleTap: (state) => _zoomImage(state, index, url: url),
+      onImageLoaded: (info) => _imageReady(index, info, url: url),
       decodeFallbackBuilder: (context, _, error) =>
           _buildSvgFallback(url, error),
       progressBuilder: _buildImageLoadingProgress,
@@ -1248,6 +1238,9 @@ class _ImageViewerPageState extends ConsumerState<ImageViewerPage>
     HeroVisibilityController.instance.clear();
     _activeHeroPage.dispose();
     _galleryPageController?.dispose();
+    for (final region in _regions.values) {
+      region.dispose();
+    }
     for (final controller in _gestureControllers.values) {
       controller.dispose();
     }
@@ -1332,6 +1325,47 @@ class _ImageViewerPageState extends ConsumerState<ImageViewerPage>
     } else {
       _naturalSizeNotifier.value = size;
     }
+  }
+
+  void _imageReady(int index, ImageInfo info, {String? url}) {
+    final size = Size(info.image.width.toDouble(), info.image.height.toDouble());
+    if (url != null) cacheImageSize(url, size);
+    _recordNaturalSize(index, size);
+    if (widget.livePhotos.containsKey(url)) return;
+
+    // 超长截图即使没有被降采样，也要能双击放大到屏幕宽度。
+    final controller = _gestureControllers[index]!;
+    final view = View.of(context);
+    final screen = view.physicalSize;
+    final fit = applyBoxFit(BoxFit.contain, size, screen).destination;
+    final fill = (screen.width / fit.width).clamp(1.0, 32.0);
+    if (fill > controller.config.maxScale) {
+      controller.config = _viewerConfig(controller.config.inPageView, fill);
+    }
+    if (size.longestSide < _viewerMaxDimension - 1) return;
+    final bytes = _memoryImage?.bytes;
+    _regions.putIfAbsent(
+      index,
+      () => _ViewerRegion(
+        controller,
+        size,
+        view.devicePixelRatio,
+        url == null
+            ? () async => bytes
+            : () => BlobImageCache.read(BlobImageCache.originalBucket, url),
+      ),
+    );
+  }
+
+  void _zoomImage(DoubleTapTarget state, int index, {String? url}) {
+    final maxScale = _gestureControllers[index]!.config.maxScale;
+    final large = _regions.containsKey(index) || maxScale > _defaultMaxScale;
+    handleDoubleTapZoom(
+      state,
+      imageUrl: url,
+      imageSize: large ? _pageNaturalSizes[index] : null,
+      maxZoomScale: large ? maxScale : 4,
+    );
   }
 
   void _recordNaturalSize(int pageIndex, Size size) {
@@ -2443,7 +2477,8 @@ class _ImageViewerPageState extends ConsumerState<ImageViewerPage>
                             ),
                             fit: BoxFit.contain,
                             enableSlideOutPage: true,
-                            onDoubleTap: (state) => handleDoubleTapZoom(state),
+                            onDoubleTap: (state) => _zoomImage(state, 0),
+                            onImageLoaded: (info) => _imageReady(0, info),
                             failedBuilder: (_, _) => _buildMemoryError(),
                             progressBuilder: _buildImageLoadingProgress,
                           ),
@@ -2816,18 +2851,10 @@ class _ImageViewerPageState extends ConsumerState<ImageViewerPage>
             controller: _obtainGestureController(0, inPageView: false),
             fit: BoxFit.contain,
             enableSlideOutPage: false,
-            onDoubleTap: (state) => handleDoubleTapZoom(state),
+            onDoubleTap: (state) => _zoomImage(state, 0),
             failedBuilder: (_, _) => _buildMemoryError(),
             progressBuilder: _buildImageLoadingProgress,
-            onImageLoaded: (imageInfo) {
-              _recordNaturalSize(
-                0,
-                Size(
-                  imageInfo.image.width.toDouble(),
-                  imageInfo.image.height.toDouble(),
-                ),
-              );
-            },
+            onImageLoaded: (info) => _imageReady(0, info),
           ),
         ),
       );

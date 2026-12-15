@@ -1,0 +1,90 @@
+import 'dart:ui' as ui;
+
+import 'package:flutter_test/flutter_test.dart';
+import 'package:fluxdo/services/image_region_decoder.dart';
+import 'package:fluxdo/services/native/fluxdo_core_library.dart';
+import 'package:image/image.dart' as img;
+
+void main() {
+  TestWidgetsFlutterBinding.ensureInitialized();
+  test('长截图只取可见区域和相邻缓冲，按图像实际位置计算', () {
+    final visible = ImageRegionRequest.visible(
+      const ui.Rect.fromLTWH(60, -3600, 400, 8000),
+      const ui.Rect.fromLTWH(60, 0, 400, 800),
+    )!;
+    expect(visible, const ui.Rect.fromLTRB(0, 0.45, 1, 0.55));
+    final request = ImageRegionRequest.plan(
+      visible,
+      const ui.Size(1000, 20000),
+    )!;
+    expect(request.height, inInclusiveRange(3000, 3002));
+    expect(request.width, 1000);
+    expect(request.step, 1);
+    expect(request.fraction.center.dy, closeTo(0.5, 0.0001));
+    expect(ImageRegionRequest.visible(ui.Rect.zero, visible), isNull);
+  });
+
+  test('额外缓冲会导致降采样时，优先保证屏内原始清晰度', () {
+    final request = ImageRegionRequest.plan(
+      const ui.Rect.fromLTRB(0, 0.375, 1, 0.625),
+      const ui.Size(1080, 12000),
+    )!;
+    expect(request.step, 1);
+    expect(request.width, 1080);
+    expect(request.height, 3000);
+  });
+
+  test('高像素区域限制纹理大小并保留图像边界', () {
+    final request = ImageRegionRequest.plan(
+      const ui.Rect.fromLTRB(0, 0, 0.8, 0.7),
+      const ui.Size(9000, 12000),
+    )!;
+    expect(request.width * request.height * 4, lessThanOrEqualTo(16 << 20));
+    expect(request.width, lessThanOrEqualTo(4096));
+    expect(request.height, lessThanOrEqualTo(4096));
+    expect(request.fraction.topLeft, ui.Offset.zero);
+    expect(request.fraction.right, lessThanOrEqualTo(1));
+    expect(request.fraction.bottom, lessThanOrEqualTo(1));
+  });
+
+  final native = FluxdoCoreLibrary.open(
+    requiredSymbol: 'fluxdo_image_decode_region',
+  );
+  for (final format in ['png', 'jpeg']) {
+    test('原生 $format 局部解码按像素裁切，非整块边界不会错位', () async {
+      final image = img.Image(width: 120, height: 400);
+      for (final px in image) {
+        final value = (px.x + px.y) % 200;
+        px.setRgb(value, value, value);
+      }
+      final bytes = format == 'png'
+          ? img.encodePng(image)
+          : img.encodeJpg(image, quality: 100);
+      final size = await imageRegionSourceSize(bytes);
+      expect(size, const ui.Size(120, 400));
+      final request = ImageRegionRequest.plan(
+        const ui.Rect.fromLTRB(0.23, 0.42, 0.65, 0.52),
+        size!,
+      )!;
+      final detail = (await decodeImageRegion(bytes, request))!;
+      addTearDown(detail.dispose);
+      expect(detail.width, request.width);
+      expect(detail.height, request.height);
+      final pixels = (await detail.toByteData())!;
+      for (final i in [
+        0,
+        1,
+        request.width,
+        request.width * request.height - 1,
+      ]) {
+        final x = request.pixels.left + i % request.width;
+        final y = request.pixels.top + i ~/ request.width;
+        expect(
+          pixels.getUint8(i * 4),
+          closeTo((x + y) % 200, format == 'png' ? 0 : 2),
+        );
+        expect(pixels.getUint8(i * 4 + 3), 255);
+      }
+    }, skip: native == null ? '本地未构建包含局部解码的原生核心' : false);
+  }
+}

@@ -1,8 +1,9 @@
-import 'dart:ui' as ui show Image;
+import 'dart:ui' as ui show ClipOp, Image;
 import 'package:material_ui/material_ui.dart';
 import '../typedef.dart';
 import '../utils.dart';
 import '../gesture/utils.dart';
+import '../gesture/gesture_controller.dart';
 
 /// Paints an image into the given rectangle on the canvas.
 /// Simplified version without editor support.
@@ -25,6 +26,7 @@ void paintExtendedImage({
   BeforePaintImage? beforePaintImage,
   AfterPaintImage? afterPaintImage,
   GestureDetails? gestureDetails,
+  GestureImageDetail? detail,
   bool isAntiAlias = false,
   EdgeInsets layoutInsets = EdgeInsets.zero,
 }) {
@@ -141,7 +143,29 @@ void paintExtendedImage({
         customSourceRect ??
         alignment.inscribe(sourceSize, Offset.zero & inputSize);
     if (repeat == ImageRepeat.noRepeat) {
-      canvas.drawImageRect(image, sourceRect, destinationRect, paint);
+      if (detail == null || fit != BoxFit.contain) {
+        canvas.drawImageRect(image, sourceRect, destinationRect, paint);
+      } else {
+        // 共用主图的最终绘制矩形。裁掉预览中的对应区域，半透明像素只合成一次。
+        final f = detail.fraction;
+        final target = Rect.fromLTWH(
+          destinationRect.left + f.left * destinationRect.width,
+          destinationRect.top + f.top * destinationRect.height,
+          f.width * destinationRect.width,
+          f.height * destinationRect.height,
+        );
+        canvas.save();
+        canvas.clipRect(target, clipOp: ui.ClipOp.difference, doAntiAlias: false);
+        canvas.drawImageRect(image, sourceRect, destinationRect, paint);
+        canvas.restore();
+        final patch = detail.image;
+        canvas.drawImageRect(
+          patch,
+          Rect.fromLTWH(0, 0, patch.width.toDouble(), patch.height.toDouble()),
+          target,
+          paint,
+        );
+      }
     } else {
       for (final Rect tileRect in _generateImageTileRects(
         rect,

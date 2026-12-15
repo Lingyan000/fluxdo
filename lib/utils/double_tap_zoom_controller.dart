@@ -168,7 +168,12 @@ mixin DoubleTapZoomMixin<T extends StatefulWidget> on State<T>, TickerProviderSt
   /// 处理双击事件:弹簧动画驱动缩放收敛(快起慢收,可无缝打断)。
   ///
   /// [state] 为包内 DoubleTapTarget 接口(由 GestureSurfaceState 实现)。
-  void handleDoubleTapZoom(DoubleTapTarget state, {String? imageUrl}) {
+  void handleDoubleTapZoom(
+    DoubleTapTarget state, {
+    String? imageUrl,
+    Size? imageSize,
+    double maxZoomScale = 4.0,
+  }) {
     final pointerDownPosition = state.pointerDownPosition;
     if (pointerDownPosition == null) return;
 
@@ -177,13 +182,14 @@ mixin DoubleTapZoomMixin<T extends StatefulWidget> on State<T>, TickerProviderSt
 
     final currentScale = gestureDetails.totalScale ?? 1.0;
     final screenSize = MediaQuery.of(context).size;
-    final imageSize = imageUrl != null ? getCachedImageSize(imageUrl) : null;
+    imageSize ??= imageUrl != null ? getCachedImageSize(imageUrl) : null;
 
     // 计算目标缩放比例
     final targetScale = DoubleTapZoomController.calculateTargetScale(
       currentScale: currentScale,
       screenSize: screenSize,
       imageSize: imageSize,
+      maxZoomScale: maxZoomScale,
     );
 
     state.animateDoubleTapZoom(

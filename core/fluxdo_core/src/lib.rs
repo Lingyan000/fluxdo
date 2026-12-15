@@ -5,6 +5,7 @@
 //! `libfluxdo_core`，共享 Rust 标准库与公共依赖以控制包体并支持跨 crate LTO。
 
 pub mod highlight_ffi;
+pub mod image_region_ffi;
 pub mod svg_ffi;
 
 // 显式重导出并锚定 `fluxdo_net::ffi` 的全部 C / JNI 符号，防止 LTO / cdylib 链接期裁剪。
@@ -52,7 +53,8 @@ static _FLUXDO_NET_FFI_KEEP: &[SymbolPtr] = &[
     SymbolPtr(fluxdo_net::ffi::fluxdo_net_request_write as *const ()),
     SymbolPtr(fluxdo_net::ffi::fluxdo_net_request_finish as *const ()),
     SymbolPtr(fluxdo_net::ffi::fluxdo_net_request_cancel as *const ()),
-    // 显式锚定语法高亮与静态 SVG 光栅化 FFI 符号，防止五端 LTO / cdylib 链接期裁剪。
+    // 显式锚定渲染相关的 FFI 符号，防止五端 LTO / cdylib 链接期裁剪。
+    SymbolPtr(image_region_ffi::fluxdo_image_decode_region as *const ()),
     SymbolPtr(highlight_ffi::fluxdo_highlight_warmup as *const ()),
     SymbolPtr(highlight_ffi::fluxdo_highlight_code_ex as *const ()),
     SymbolPtr(highlight_ffi::fluxdo_highlight_code as *const ()),

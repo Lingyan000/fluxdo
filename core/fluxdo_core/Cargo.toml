@@ -13,4 +13,5 @@ name = "fluxdo_core"
 [dependencies]
 fluxdo_net = { path = "../net_core" }
 fluxdo_highlight = { path = "../highlight_core" }
+fluxdo_image_region = { path = "../image_region_core" }
 fluxdo_svg = { path = "../svg_core" }

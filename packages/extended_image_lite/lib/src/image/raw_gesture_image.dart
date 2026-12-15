@@ -286,6 +286,7 @@ class RenderRawGestureImage extends RenderBox {
       flipHorizontally: false,
       filterQuality: _filterQuality,
       gestureDetails: gestureDetails,
+      detail: _controller.detail,
     );
   }
 

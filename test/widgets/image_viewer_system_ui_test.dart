@@ -11,10 +11,13 @@ import 'package:fluxdo/l10n/s.dart';
 import 'package:fluxdo/pages/image_viewer_page.dart';
 import 'package:fluxdo/providers/theme_provider.dart';
 import 'package:fluxdo/services/discourse_cache_manager.dart';
-import 'package:fluxdo/services/local_notification_service.dart' show navigatorKey;
+import 'package:fluxdo/services/local_notification_service.dart'
+    show navigatorKey;
+import 'package:fluxdo/services/native/fluxdo_core_library.dart';
 import 'package:fluxdo/utils/platform_utils.dart';
 import 'package:fluxdo/widgets/common/hero_image.dart';
 import 'package:fluxdo/widgets/layout/immersive_insets_hold.dart';
+import 'package:image/image.dart' as img;
 import 'package:shared_preferences/shared_preferences.dart';
 
 void main() {
@@ -100,8 +103,9 @@ void main() {
   Future<void> cacheGallery(
     WidgetTester tester,
     BuildContext context,
-    List<String> urls,
-  ) async {
+    List<String> urls, {
+    Uint8List? longImage,
+  }) async {
     // 原图与相邻预取只读本地测试缓存。
     final root = (await tester.runAsync(() async {
       final dir = await Directory.systemTemp.createTemp('fluxdo-viewer-');
@@ -110,7 +114,7 @@ void main() {
         await BlobImageCache.write(
           BlobImageCache.originalBucket,
           url,
-          imageBytes,
+          url == urls.last && longImage != null ? longImage : imageBytes,
         );
         // 先解码测试视口（长边 800）的查看器原图，帧推进只受测试时钟控制。
         if (context.mounted) {
@@ -414,6 +418,100 @@ void main() {
     await expectPinchRebound(tester);
     await expectPinchRebound(tester, driftOnRelease: true);
     expect(find.text('2 / 2'), findsOneWidget);
+  });
+
+  testWidgets('未被降采样的窄长截图也能双击放大到屏幕宽度', (tester) async {
+    const url = 'https://example.test/narrow.png';
+    final screenshot = img.encodePng(img.Image(width: 120, height: 1800));
+    await openViewer(
+      tester,
+      open: (context) async {
+        await cacheGallery(tester, context, [url], longImage: screenshot);
+        if (context.mounted) ImageViewerPage.open(context, url);
+      },
+    );
+    await doubleTapImage(tester);
+    final controller = tester
+        .widget<GestureImageView>(find.byType(GestureImageView))
+        .controller;
+    expect(controller.details!.destinationRect!.width, closeTo(400, 1));
+    expect(controller.detail, isNull);
+  });
+
+  testWidgets('超长截图双击适配宽度，只补清可见区域，拖动换区、缩回或翻页释放高清纹理', (tester) async {
+    const urls = [
+      'https://example.test/normal.png',
+      'https://example.test/long.png',
+    ];
+    final screenshot = img.encodePng(img.Image(width: 160, height: 4800));
+    await openViewer(
+      tester,
+      open: (context) async {
+        await cacheGallery(tester, context, urls, longImage: screenshot);
+        if (!context.mounted) return;
+        ImageViewerPage.open(
+          context,
+          urls.last,
+          initialIndex: 1,
+          galleryImages: urls,
+        );
+      },
+    );
+    final controller = tester
+        .widget<GestureImageView>(find.byType(GestureImageView).hitTestable())
+        .controller;
+    expect(controller.detail, isNull);
+    await doubleTapImage(tester);
+    expect(controller.details!.destinationRect!.width, closeTo(400, 1));
+    final native = FluxdoCoreLibrary.open(
+      requiredSymbol: 'fluxdo_image_decode_region',
+    );
+    Future<void> waitDetail({Rect? before}) async {
+      await tester.pump(const Duration(milliseconds: 120));
+      for (var i = 0; i < 80; i++) {
+        await tester.runAsync(
+          () => Future<void>.delayed(const Duration(milliseconds: 20)),
+        );
+        await tester.pump(const Duration(milliseconds: 16));
+        if (controller.detail != null && controller.detail!.fraction != before) {
+          return;
+        }
+      }
+      fail('未加载可见区域');
+    }
+
+    if (native != null) {
+      await waitDetail();
+      final detail = controller.detail!;
+      expect(detail.image.height, lessThan(600));
+      expect(detail.image.width, 160);
+      final pan = await tester.startGesture(const Offset(200, 650));
+      await pan.moveBy(const Offset(0, -60));
+      await tester.pump();
+      await pan.moveBy(const Offset(0, -410));
+      await tester.pump(const Duration(milliseconds: 100));
+      await pan.up();
+      await tester.pumpAndSettle();
+      await waitDetail(before: detail.fraction);
+      expect(controller.detail!.fraction.top, greaterThan(detail.fraction.top));
+    }
+    await doubleTapImage(tester);
+    expect(controller.detail, isNull);
+    expect(controller.details!.totalScale, 1);
+    await doubleTapImage(tester);
+    await tester.pump(const Duration(milliseconds: 100));
+    await tester.dragFrom(
+      tester.getCenter(find.text('2 / 2')),
+      const Offset(-100, 0),
+    );
+    await tester.pumpAndSettle();
+    expect(find.text('1 / 2'), findsOneWidget);
+    await tester.runAsync(
+      () => Future<void>.delayed(const Duration(milliseconds: 100)),
+    );
+    await tester.pump();
+    expect(controller.detail, isNull);
+    expect(tester.takeException(), isNull);
   });
 
   testWidgets('取消拖动从松手位置回弹，中途再拖可以接住图片', (tester) async {
