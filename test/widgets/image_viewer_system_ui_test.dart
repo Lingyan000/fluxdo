@@ -467,6 +467,59 @@ void main() {
     expect(systemUiCalls, isEmpty);
   });
 
+  testWidgets('从第二张横拖页码仅预览缩略图，松手直达目标页，反向可回到首张', (tester) async {
+    final urls = List.generate(7, (i) => 'https://example.test/scrub-$i.png');
+    await openViewer(
+      tester,
+      open: (context) async {
+        await cacheGallery(tester, context, urls);
+        if (!context.mounted) return;
+        ImageViewerPage.open(
+          context,
+          urls[1],
+          initialIndex: 1,
+          galleryImages: urls,
+          filenames: List.generate(urls.length, (i) => 'photo-$i.png'),
+        );
+      },
+    );
+    final strip = find.byKey(const ValueKey('gallery-preview'));
+    expect(strip, findsNothing);
+    final cancelled = await tester.startGesture(
+      tester.getCenter(find.text('2 / 7')),
+    );
+    await cancelled.moveBy(const Offset(100, 0));
+    await tester.pump();
+    expect(strip, findsOneWidget);
+    await cancelled.cancel();
+    await tester.pumpAndSettle();
+    expect(strip, findsNothing);
+    expect(find.text('2 / 7'), findsOneWidget);
+    final drag = await tester.startGesture(
+      tester.getCenter(find.text('2 / 7')),
+    );
+    await drag.moveBy(const Offset(50, 0));
+    await tester.pump();
+    await drag.moveBy(const Offset(105, 0));
+    await tester.pump();
+    expect(strip, findsOneWidget);
+    expect(find.text('7 / 7'), findsOneWidget);
+    expect(find.text('photo-1.png'), findsOneWidget);
+    await drag.up();
+    await tester.pumpAndSettle();
+    expect(strip, findsNothing);
+    expect(find.text('photo-6.png'), findsOneWidget);
+    await tester.dragFrom(
+      tester.getCenter(find.text('7 / 7')),
+      const Offset(-160, 0),
+    );
+    await tester.pumpAndSettle();
+    expect(find.text('1 / 7'), findsOneWidget);
+    expect(find.text('photo-0.png'), findsOneWidget);
+    expect(systemUiCalls, isEmpty);
+    expect(tester.takeException(), isNull);
+  });
+
   testWidgets('画廊页码和文件名可穿透点按，拖动时与按钮一起淡出', (tester) async {
     const urls = [
       'https://example.test/first.png',

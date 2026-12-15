@@ -7,7 +7,8 @@ import 'package:path/path.dart' as p;
 import 'package:path_provider/path_provider.dart';
 
 import 'package:flutter/foundation.dart' show ValueListenable;
-import 'package:flutter/gestures.dart' show PointerDeviceKind, kPrimaryButton;
+import 'package:flutter/gestures.dart'
+    show DragStartBehavior, PointerDeviceKind, kPrimaryButton;
 import 'package:flutter/scheduler.dart' show SchedulerBinding, SchedulerPhase;
 import 'package:material_ui/material_ui.dart';
 import 'package:app_icons/app_icons.dart';
@@ -60,6 +61,7 @@ import 'package:m3e_ui/m3e_ui.dart';
 import '../l10n/s.dart';
 
 part 'image_viewer_memory_source.dart';
+part 'image_viewer_gallery_counter.dart';
 
 class ImageViewerPage extends ConsumerStatefulWidget {
   final String? imageUrl;
@@ -3089,11 +3091,34 @@ class _ImageViewerPageState extends ConsumerState<ImageViewerPage>
     );
   }
 
+  Widget _buildThumbnail(List<String> images, int i, bool selected) {
+    final thumb = _getThumbnailForIndex(i);
+    final url = images[i];
+    // 没有独立缩略图时复用原图缓存，限制预览解码大小。
+    var provider = _sourceThumbnail(i) ?? ImageDecodeSpecMemo.peek(thumb ?? url);
+    if (provider == null && !PlatformUtils.isDesktop) {
+      final extent = (48 * MediaQuery.devicePixelRatioOf(context)).ceil();
+      provider = resizeContentImage(
+        thumb == null || thumb == url
+            ? discourseImageProvider(url, bucket: BlobImageCache.originalBucket)
+            : _thumbnailProvider(thumb),
+        width: extent,
+        height: extent,
+      );
+    }
+    return _ViewerThumbTile(
+      svgUrl: DiscourseSvgView.isKnownSvg(url) ? url : null,
+      provider: provider ?? _thumbnailProvider(thumb ?? url),
+      selected: selected,
+      borderRadius: context.shapes.borderRadius(8),
+      onTap: () => _goToPage(i),
+    );
+  }
+
   Widget _buildDesktopThumbnailStrip(
     BuildContext context,
     List<String> images,
   ) {
-    final radius = context.shapes.borderRadius(8);
     final materialL10n = MaterialLocalizations.of(context);
     final hasPrev = currentIndex > 0;
     final hasNext = currentIndex < images.length - 1;
@@ -3145,19 +3170,7 @@ class _ImageViewerPageState extends ConsumerState<ImageViewerPage>
                       itemCount: images.length,
                       itemBuilder: (context, i) => Padding(
                         padding: const EdgeInsets.symmetric(horizontal: 4),
-                        child: _DesktopThumbTile(
-                          svgUrl: DiscourseSvgView.isKnownSvg(images[i])
-                              ? images[i]
-                              : null,
-                          provider:
-                              _sourceThumbnail(i) ??
-                              _thumbnailProvider(
-                                _getThumbnailForIndex(i) ?? images[i],
-                              ),
-                          selected: i == currentIndex,
-                          borderRadius: radius,
-                          onTap: () => _goToPage(i),
-                        ),
+                        child: _buildThumbnail(images, i, i == currentIndex),
                       ),
                     );
                   },
@@ -3443,29 +3456,23 @@ class _ImageViewerPageState extends ConsumerState<ImageViewerPage>
               top: padding.top + 10,
               left: padding.left + 16,
               right: padding.right + 16,
-              height: kMinInteractiveDimension,
               child: Stack(
-                alignment: Alignment.center,
+                alignment: Alignment.topCenter,
                 children: [
                   if (pageCount > 1)
-                    IgnorePointer(
-                      child: _ViewerGlassPill(
-                        radius: 20,
-                        child: Padding(
-                          padding: const EdgeInsets.symmetric(
-                            horizontal: 12,
-                            vertical: 6,
-                          ),
-                          child: Text(
-                            '${currentIndex + 1} / $pageCount',
-                            maxLines: 1,
-                            style: const TextStyle(
-                              color: Colors.white,
-                              fontSize: 13,
-                              fontWeight: FontWeight.w600,
-                            ),
-                          ),
-                        ),
+                    _GalleryCounter(
+                      index: currentIndex,
+                      count: pageCount,
+                      onJump: (target) {
+                        final controller = _galleryPageController;
+                        if (controller != null && controller.hasClients) {
+                          controller.jumpToPage(target);
+                        }
+                      },
+                      thumbnailBuilder: (i, selected) => _buildThumbnail(
+                        widget.galleryImages!,
+                        i,
+                        selected,
                       ),
                     ),
                   if (overlayActive)
@@ -4024,7 +4031,7 @@ class _ViewerGlassScope extends InheritedWidget {
 
 /// 查看器专用的深色通透毛玻璃胶囊：在纯白底和纯黑边上都具备柔和边缘光与层次感。
 class _ViewerGlassPill extends StatelessWidget {
-  const _ViewerGlassPill({required this.child, this.radius = 24});
+  const _ViewerGlassPill({super.key, required this.child, this.radius = 24});
 
   final Widget child;
   final double radius;
@@ -4121,9 +4128,9 @@ class _ViewerGlassCircleButton extends StatelessWidget {
   }
 }
 
-/// 桌面端多图底部缩略图项：选中时白框高亮，非选中微淡，悬停平滑提亮。
-class _DesktopThumbTile extends StatefulWidget {
-  const _DesktopThumbTile({
+/// 画廊缩略图项：选中时白框高亮，非选中微淡，悬停平滑提亮。
+class _ViewerThumbTile extends StatefulWidget {
+  const _ViewerThumbTile({
     required this.provider,
     required this.selected,
     required this.borderRadius,
@@ -4138,10 +4145,10 @@ class _DesktopThumbTile extends StatefulWidget {
   final VoidCallback onTap;
 
   @override
-  State<_DesktopThumbTile> createState() => _DesktopThumbTileState();
+  State<_ViewerThumbTile> createState() => _ViewerThumbTileState();
 }
 
-class _DesktopThumbTileState extends State<_DesktopThumbTile> {
+class _ViewerThumbTileState extends State<_ViewerThumbTile> {
   bool _hovered = false;
 
   @override
