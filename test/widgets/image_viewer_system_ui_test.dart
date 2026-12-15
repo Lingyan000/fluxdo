@@ -565,6 +565,261 @@ void main() {
     expect(systemUiCalls, isEmpty);
   });
 
+  final strip = find.byKey(const ValueKey('gallery-preview'));
+  Finder thumbnail(int index) =>
+      find.descendant(of: strip, matching: find.byKey(ValueKey(index)));
+  final grid = find.byKey(const ValueKey('gallery-grid'));
+  Finder gridCell(int index) =>
+      find.descendant(of: grid, matching: find.byKey(ValueKey(index)));
+
+  Future<void> openGallery(WidgetTester tester, int count, int initialIndex) =>
+      openViewer(
+        tester,
+        open: (context) async {
+          const url = 'https://example.test/gallery-counter.png';
+          await cacheGallery(tester, context, [url]);
+          if (!context.mounted) return;
+          ImageViewerPage.open(
+            context,
+            url,
+            initialIndex: initialIndex,
+            galleryImages: List.filled(count, url),
+            filenames: List.generate(count, (i) => 'photo-$i.png'),
+          );
+        },
+      );
+
+  testWidgets('点按页码从当前行展开网格，快速反向不中断，旋转后仍在当前行', (tester) async {
+    await openGallery(tester, 80, 41);
+    final pager = tester
+        .widget<ExtendedImageGesturePageView>(
+          find.byType(ExtendedImageGesturePageView),
+        )
+        .controller;
+    final counter = find.text('42 / 80');
+    final center = tester.getCenter(counter);
+    final pixels = pager.offset;
+    await tester.tapAt(center);
+    await tester.pump();
+    expect(grid, findsOneWidget, reason: '不等待大图的双击识别超时');
+    expect(strip, findsNothing);
+    expect(gridCell(41), findsOneWidget);
+    expect(gridCell(0), findsNothing);
+    expect(gridCell(79), findsNothing);
+    final list = find.descendant(of: grid, matching: find.byType(GridView));
+    int columns() =>
+        (tester.widget<GridView>(list).gridDelegate
+                as SliverGridDelegateWithFixedCrossAxisCount)
+            .crossAxisCount;
+    expect(columns(), 4);
+    expect(tester.getSize(grid), const Size(368, 480));
+    final element = tester.element(list);
+    final clip = find.ancestor(
+      of: grid,
+      matching: find.byWidgetPredicate(
+        (widget) => widget is ClipRSuperellipse && widget.clipper != null,
+      ),
+    );
+    Rect visibleBounds() => tester
+        .widget<ClipRSuperellipse>(clip)
+        .clipper!
+        .getClip(tester.getSize(grid))
+        .outerRect;
+    final tile = find.descendant(
+      of: gridCell(41),
+      matching: find.byType(Image),
+    );
+    final image = tester.widget<Image>(tile);
+    var bounds = visibleBounds();
+    var leading = tester.getRect(gridCell(32));
+    final lower = tester.getRect(gridCell(48));
+    for (var frame = 0; frame < 6; frame++) {
+      await tester.pump(const Duration(milliseconds: 16));
+      expect(tester.getCenter(counter), center);
+      expect(pager.offset, pixels);
+      expect(tester.widget<Image>(tile), same(image), reason: '展开不重建缩略图');
+      final nextBounds = visibleBounds();
+      expect(nextBounds.height, greaterThan(bounds.height));
+      expect(nextBounds.center.dx, closeTo(bounds.center.dx, 0.01));
+      bounds = nextBounds;
+      final next = tester.getRect(gridCell(32));
+      expect(next.left, lessThan(leading.left));
+      expect(next.width, greaterThan(leading.width));
+      expect(tester.getRect(gridCell(48)), lower, reason: '下方各行延后展开');
+      leading = next;
+    }
+    final opening = controlsOpacity(tester, grid);
+    expect(opening, inExclusiveRange(0, 1));
+    await tester.tapAt(center);
+    await tester.pump();
+    expect(controlsOpacity(tester, grid), closeTo(opening, 0.001));
+    expect(tester.getRect(gridCell(32)), leading);
+    expect(visibleBounds(), bounds);
+    await tester.pump(const Duration(milliseconds: 32));
+    final closing = controlsOpacity(tester, grid);
+    final closingRect = tester.getRect(gridCell(32));
+    expect(closing, inExclusiveRange(0, opening));
+    expect(closingRect.left, greaterThan(leading.left));
+    expect(visibleBounds().height, lessThan(bounds.height));
+    await tester.tapAt(center);
+    await tester.pump();
+    expect(controlsOpacity(tester, grid), closeTo(closing, 0.001));
+    expect(tester.getRect(gridCell(32)), closingRect);
+    await tester.pumpAndSettle();
+    expect(tester.element(list), same(element));
+    expect(controlsOpacity(tester, grid), 1);
+    expect(tester.widget<Semantics>(gridCell(41)).properties.selected, isTrue);
+    expect(
+      tester.getCenter(gridCell(41)).dy,
+      closeTo(tester.getCenter(grid).dy, 0.01),
+    );
+    expect(pager.offset, pixels);
+    expect(systemUiCalls, isEmpty);
+    tester.view.physicalSize = const Size(800, 400);
+    tester.view.padding = const FakeViewPadding(left: 52, right: 40);
+    tester.view.viewPadding = const FakeViewPadding(left: 52, right: 40);
+    await tester.pumpAndSettle();
+    expect(columns(), greaterThan(4));
+    expect(
+      tester.getCenter(grid).dx,
+      closeTo(tester.getCenter(counter).dx, 0.01),
+    );
+    expect(
+      tester.getCenter(gridCell(41)).dy,
+      closeTo(tester.getCenter(grid).dy, 0.01),
+    );
+    await tester.tapAt(tester.getCenter(counter));
+    await tester.pumpAndSettle();
+    expect(grid, findsNothing);
+    expect(systemUiCalls, isEmpty);
+  });
+
+  testWidgets('网格可以独立纵滚到末行，点选直达并收起，再次展开仍能看到当前图片', (tester) async {
+    await openGallery(tester, 40, 1);
+    final pager = tester
+        .widget<ExtendedImageGesturePageView>(
+          find.byType(ExtendedImageGesturePageView),
+        )
+        .controller;
+    await tester.tapAt(tester.getCenter(find.text('2 / 40')));
+    await tester.pumpAndSettle();
+    expect(gridCell(39), findsNothing);
+    await tester.drag(grid, const Offset(0, -560));
+    await tester.pumpAndSettle();
+    expect(gridCell(39).hitTestable(), findsOneWidget);
+    expect(pager.page, 1);
+    await tester.tap(gridCell(39));
+    await tester.pump();
+    expect(pager.page, 39);
+    expect(gridCell(39).hitTestable(), findsNothing);
+    await tester.pumpAndSettle();
+    expect(grid, findsNothing);
+    expect(find.text('photo-39.png'), findsOneWidget);
+    await tester.tapAt(tester.getCenter(find.text('40 / 40')));
+    await tester.pumpAndSettle();
+    expect(gridCell(39).hitTestable(), findsOneWidget);
+    expect(tester.widget<Semantics>(gridCell(39)).properties.selected, isTrue);
+    await tester.tap(gridCell(39));
+    await tester.pumpAndSettle();
+    expect(grid, findsNothing);
+    expect(pager.page, 39);
+    expect(systemUiCalls, isEmpty);
+  });
+
+  testWidgets('长按松开保留缩略图，横滚不翻大图，点选直接跳转并可连续切图', (tester) async {
+    await openGallery(tester, 12, 1);
+    final press = await tester.startGesture(
+      tester.getCenter(find.text('2 / 12')),
+    );
+    await tester.pump(const Duration(milliseconds: 600));
+    expect(strip, findsOneWidget);
+    await press.up();
+    await tester.pumpAndSettle();
+    expect(thumbnail(11).hitTestable(), findsNothing);
+    await tester.drag(strip, const Offset(-380, 0));
+    await tester.pumpAndSettle();
+    expect(thumbnail(11).hitTestable(), findsOneWidget);
+    expect(find.text('photo-1.png'), findsOneWidget);
+    final pager = tester
+        .widget<ExtendedImageGesturePageView>(
+          find.byType(ExtendedImageGesturePageView),
+        )
+        .controller;
+    await tester.tap(thumbnail(11));
+    await tester.pump();
+    expect(pager.page, 11);
+    expect(find.text('12 / 12'), findsOneWidget);
+    expect(find.text('photo-11.png'), findsOneWidget);
+    await tester.tap(thumbnail(7));
+    await tester.pump();
+    await tester.pump(const Duration(milliseconds: 64));
+    expect(find.text('8 / 12'), findsOneWidget);
+    // 自动居中尚未结束时，再点另一张也只需一次。
+    await tester.tapAt(tester.getCenter(thumbnail(6)));
+    await tester.pumpAndSettle();
+    expect(find.text('7 / 12'), findsOneWidget);
+    expect(tester.widget<Semantics>(thumbnail(6)).properties.selected, isTrue);
+    expect(tester.widget<Semantics>(thumbnail(7)).properties.selected, isFalse);
+    expect(tester.getCenter(thumbnail(6)).dx, closeTo(200, 0.01));
+    expect(systemUiCalls, isEmpty);
+    await toggleControls(tester);
+    expect(strip, findsNothing);
+    await toggleControls(tester);
+    expect(strip, findsNothing);
+    expect(find.text('7 / 12'), findsOneWidget);
+  });
+
+  testWidgets('减弱动态效果时立即展开，长按横移能选图，纵拖页码仍能关闭查看器', (tester) async {
+    tester.platformDispatcher.accessibilityFeaturesTestValue =
+        const FakeAccessibilityFeatures(reduceMotion: true);
+    addTearDown(tester.platformDispatcher.clearAccessibilityFeaturesTestValue);
+    await openGallery(tester, 10, 1);
+    final counter = tester.getCenter(find.text('2 / 10'));
+    await tester.tapAt(counter);
+    await tester.pump();
+    expect(controlsOpacity(tester, grid), 1);
+    final press = await tester.startGesture(counter);
+    await tester.pump(const Duration(milliseconds: 600));
+    expect(grid, findsNothing);
+    expect(controlsOpacity(tester, strip), 1);
+    await press.moveBy(const Offset(155, 0));
+    await tester.pump();
+    expect(find.text('10 / 10'), findsOneWidget);
+    expect(find.text('photo-1.png'), findsOneWidget);
+    await press.up();
+    await tester.pumpAndSettle();
+    expect(strip, findsNothing);
+    expect(find.text('photo-9.png'), findsOneWidget);
+    await tester.flingFrom(counter, const Offset(0, 320), 1200);
+    await tester.pumpAndSettle();
+    expect(find.byType(ImageViewerPage), findsNothing);
+    expect(systemUiCalls, isEmpty);
+  });
+
+  testWidgets('长按后滑入缩略图按实际位置预览，取消保留原图，松手才换页', (tester) async {
+    await openGallery(tester, 4, 0);
+    final counter = tester.getCenter(find.text('1 / 4'));
+    for (final cancel in [true, false]) {
+      final press = await tester.startGesture(counter);
+      await tester.pump(const Duration(milliseconds: 600));
+      await tester.pumpAndSettle();
+      await press.moveTo(tester.getCenter(thumbnail(2)));
+      await tester.pump();
+      expect(find.text('3 / 4'), findsOneWidget);
+      expect(find.text('photo-0.png'), findsOneWidget);
+      if (cancel) {
+        await press.cancel();
+      } else {
+        await press.up();
+      }
+      await tester.pumpAndSettle();
+      expect(strip, findsNothing);
+      expect(find.text(cancel ? '1 / 4' : '3 / 4'), findsOneWidget);
+      expect(find.text(cancel ? 'photo-0.png' : 'photo-2.png'), findsOneWidget);
+    }
+    expect(systemUiCalls, isEmpty);
+  });
+
   testWidgets('从第二张横拖页码仅预览缩略图，松手直达目标页，反向可回到首张', (tester) async {
     final urls = List.generate(7, (i) => 'https://example.test/scrub-$i.png');
     await openViewer(
@@ -581,7 +836,6 @@ void main() {
         );
       },
     );
-    final strip = find.byKey(const ValueKey('gallery-preview'));
     expect(strip, findsNothing);
     final cancelled = await tester.startGesture(
       tester.getCenter(find.text('2 / 7')),
@@ -618,7 +872,7 @@ void main() {
     expect(tester.takeException(), isNull);
   });
 
-  testWidgets('画廊页码和文件名可穿透点按，拖动时与按钮一起淡出', (tester) async {
+  testWidgets('短相册网格按内容收窄，文件名点按可穿透，拖动时与按钮一起淡出', (tester) async {
     const urls = [
       'https://example.test/first.png',
       'https://example.test/second.png',
@@ -664,6 +918,18 @@ void main() {
     slide.endSlide(ScaleEndDetails());
     await tester.pumpAndSettle();
     await toggleControls(tester, at: tester.getCenter(counter));
+    expect(tester.getSize(grid), const Size(189, 99.5));
+    expect(tester.getCenter(grid).dx, tester.getCenter(counter).dx);
+    expect(controlsOpacity(tester, close), 1);
+    expect(systemUiCalls, isEmpty);
+    await tester.tapAt(tester.getCenter(counter));
+    await tester.pump();
+    await tester.pump(const Duration(milliseconds: 16));
+    expect(controlsOpacity(tester, grid), inExclusiveRange(0, 1));
+    await tester.tapAt(tester.getCenter(counter));
+    await tester.pumpAndSettle();
+    await toggleControls(tester);
+    expect(grid, findsNothing);
     expect(controlsOpacity(tester, close), 0);
     slide.slide(const Offset(0, 60), controller: image.controller);
     slide.endSlide(ScaleEndDetails());
@@ -675,14 +941,18 @@ void main() {
     expect(systemUiCalls.last.arguments, 'SystemUiMode.immersiveSticky');
     await toggleControls(tester);
     // 只有首图有配对缩略图。翻到普通页再翻回，工具栏始终只有一份且仍可操作。
+    await tester.tapAt(tester.getCenter(counter));
+    await tester.pumpAndSettle();
     await tester.flingFrom(const Offset(320, 400), const Offset(-280, 0), 1000);
     await tester.pumpAndSettle();
     expect(find.text('2 / 2'), findsOneWidget);
+    expect(gridCell(1).hitTestable(), findsOneWidget);
     expect(find.text('second.png'), findsOneWidget);
     expect(close, findsOneWidget);
     await tester.flingFrom(const Offset(80, 400), const Offset(280, 0), 1000);
     await tester.pumpAndSettle();
     expect(counter, findsOneWidget);
+    expect(gridCell(0).hitTestable(), findsOneWidget);
     expect(close, findsOneWidget);
     await tester.tap(close);
     await tester.pumpAndSettle();

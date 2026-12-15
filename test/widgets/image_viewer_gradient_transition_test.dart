@@ -29,8 +29,10 @@ void main() {
     WidgetTester tester, {
     bool cover = false,
     bool filename = true,
-    bool gallery = false,
+    int count = 1,
+    int initialIndex = 0,
   }) async {
+    final gallery = count > 1;
     tester.view.devicePixelRatio = 1;
     tester.view.physicalSize = gallery ? const Size(390, 844) : size;
     addTearDown(tester.view.reset);
@@ -53,7 +55,19 @@ void main() {
     final picture = recorder.endRecording();
     final white = picture.toImageSync(20, 40);
     picture.dispose();
-    for (final provider in [thumb, original]) {
+    for (final provider in [
+      thumb,
+      original,
+      if (gallery)
+        // 390 宽视口下缩略图条和四列网格的单格解码尺寸。
+        for (final extent in [48, 81])
+          ResizeImage(
+            original.imageProvider,
+            width: extent,
+            height: extent,
+            policy: ResizeImagePolicy.fit,
+          ),
+    ]) {
       final key = await provider.obtainKey(ImageConfiguration.empty);
       PaintingBinding.instance.imageCache.putIfAbsent(
         key,
@@ -91,9 +105,15 @@ void main() {
                         url,
                         heroTag: tag,
                         thumbnailUrl: url,
-                        galleryImages: gallery ? const [url, url] : null,
-                        heroTags: gallery ? const [tag, 'other'] : null,
-                        thumbnailUrls: gallery ? const [url, url] : null,
+                        initialIndex: initialIndex,
+                        galleryImages: gallery ? List.filled(count, url) : null,
+                        heroTags: gallery
+                            ? List.generate(
+                                count,
+                                (i) => i == initialIndex ? tag : 'other-$i',
+                              )
+                            : null,
+                        thumbnailUrls: gallery ? List.filled(count, url) : null,
                         filenames: filename ? const ['portrait.png'] : null,
                         heroSourceFit: cover ? BoxFit.cover : null,
                       ),
@@ -118,20 +138,31 @@ void main() {
     await tester.pump();
   }
 
-  // 从包含 Navigator 和飞行图片的整帧取样。两点避开图标和文字，中点确认是在白图上。
-  Future<List<int>> edgeBrightness(WidgetTester tester) async {
+  // 从包含 Navigator 和飞行图片的整帧取样。
+  Future<List<int>> brightness(WidgetTester tester, List<Offset> points) async {
     final render =
         boundary.currentContext!.findRenderObject()! as RenderRepaintBoundary;
-    final sample = (await tester.runAsync(() async {
+    return (await tester.runAsync(() async {
       final image = await render.toImage();
       try {
         final pixels = (await image.toByteData())!;
-        int brightness(int y) => pixels.getUint8((y * image.width + 70) * 4);
-        return [brightness(18), brightness(391), brightness(200)];
+        return [
+          for (final p in points)
+            pixels.getUint8((p.dy.floor() * image.width + p.dx.floor()) * 4),
+        ];
       } finally {
         image.dispose();
       }
     }))!;
+  }
+
+  // 两点避开图标和文字，中点确认是在白图上。
+  Future<List<int>> edgeBrightness(WidgetTester tester) async {
+    final sample = await brightness(tester, const [
+      Offset(70, 18),
+      Offset(70, 391),
+      Offset(70, 200),
+    ]);
     expect(sample.last, 255, reason: '视口中央应为白色图片');
     return sample.sublist(0, 2);
   }
@@ -142,8 +173,92 @@ void main() {
     }
   }
 
+  testWidgets('网格淡入和收起跨过不透明帧时，玻璃底色保持连续', (tester) async {
+    await open(tester, count: 68, initialIndex: 33);
+    await tester.pumpAndSettle();
+    final counter = tester.getCenter(find.text('34 / 68'));
+    await tester.tapAt(counter);
+    await tester.pump();
+    final grid = tester.getRect(find.byKey(const ValueKey('gallery-grid')));
+    // 两列之间始终露出玻璃底色，避开渐隐边缘和缩放中的缩略图。
+    final gap = Offset(grid.center.dx, grid.top + 107);
+    Future<int> brightnessAfter(int milliseconds) async {
+      await tester.pump(Duration(milliseconds: milliseconds));
+      return (await brightness(tester, [gap])).single;
+    }
+
+    // 进度到 42% 时透明度到顶，展开和收起分别跨过这一帧。
+    final opening = await brightnessAfter(136);
+    expect(opening, lessThan(160));
+    expect(await brightnessAfter(10), closeTo(opening, 4));
+    await tester.pumpAndSettle();
+    await tester.tapAt(counter);
+    await tester.pump();
+    final closing = await brightnessAfter(134);
+    expect(await brightnessAfter(10), closeTo(closing, 4));
+    await tester.pumpAndSettle();
+  });
+
+  for (final vertical in [false, true]) {
+    testWidgets('${vertical ? '网格上下' : '缩略图条左右'}只在还有图片的方向渐隐，首尾完整显示', (
+      tester,
+    ) async {
+      final count = vertical ? 68 : 15;
+      final index = vertical ? 33 : 7;
+      await open(tester, count: count, initialIndex: index);
+      await tester.pumpAndSettle();
+      final counter = tester.getCenter(find.text('${index + 1} / $count'));
+      if (vertical) {
+        await tester.tapAt(counter);
+      } else {
+        await tester.longPressAt(counter);
+      }
+      await tester.pumpAndSettle();
+      final panel = find.byKey(
+        ValueKey(vertical ? 'gallery-grid' : 'gallery-preview'),
+      );
+      final bounds = tester.getRect(panel);
+      final controller = tester
+          .widget<BoxScrollView>(
+            find.descendant(
+              of: panel,
+              matching: find.byType(vertical ? GridView : ListView),
+            ),
+          )
+          .controller!;
+
+      // 各端都在同一张白色缩略图的中线取两点，避开圆角和图片间距。
+      Future<(int, int)> falloff() async {
+        Offset at(double position) => vertical
+            ? Offset(bounds.left + 48, position)
+            : Offset(position, bounds.center.dy);
+        final start = vertical ? bounds.top : bounds.left;
+        final end = vertical ? bounds.bottom : bounds.right;
+        final near = vertical ? 13.0 : 10.0;
+        final far = vertical ? 26.0 : 30.0;
+        final sample = await brightness(tester, [
+          at(start + far),
+          at(start + near),
+          at(end - far),
+          at(end - near),
+        ]);
+        return (sample[0] - sample[1], sample[2] - sample[3]);
+      }
+
+      final middle = await falloff();
+      expect(middle.$1, greaterThan(25));
+      expect(middle.$2, greaterThan(25));
+      controller.jumpTo(0);
+      await tester.pumpAndSettle();
+      expect((await falloff()).$1.abs(), lessThan(5));
+      controller.jumpTo(controller.position.maxScrollExtent);
+      await tester.pumpAndSettle();
+      expect((await falloff()).$2.abs(), lessThan(5));
+    });
+  }
+
   testWidgets('工具栏淡入时三块玻璃共用一次采样，完全显示后立即恢复实时背景', (tester) async {
-    await open(tester, gallery: true);
+    await open(tester, count: 2);
     await tester.pump();
     final before = GlassCaptureHost.debugPictureRecordings;
     await tester.pump(const Duration(milliseconds: 16));

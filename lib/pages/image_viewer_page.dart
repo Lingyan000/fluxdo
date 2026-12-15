@@ -1,5 +1,6 @@
 import 'dart:async' show Completer, Timer, unawaited;
 import 'dart:io';
+import 'dart:math' as math;
 import 'dart:ui' as ui;
 
 import 'package:dio/dio.dart';
@@ -8,7 +9,12 @@ import 'package:path_provider/path_provider.dart';
 
 import 'package:flutter/foundation.dart' show ValueListenable;
 import 'package:flutter/gestures.dart'
-    show DragStartBehavior, PointerDeviceKind, kPrimaryButton;
+    show
+        DragStartBehavior,
+        PointerDeviceKind,
+        SerialTapGestureRecognizer,
+        kPrimaryButton,
+        kTouchSlop;
 import 'package:flutter/scheduler.dart' show SchedulerBinding, SchedulerPhase;
 import 'package:material_ui/material_ui.dart';
 import 'package:app_icons/app_icons.dart';
@@ -48,8 +54,10 @@ import '../providers/theme_provider.dart' show sharedPreferencesProvider;
 import '../providers/core_providers.dart';
 import '../services/toast_service.dart';
 import '../utils/platform_utils.dart';
+import '../utils/responsive.dart' show Breakpoints;
 import '../utils/share_utils.dart';
 import '../widgets/common/app_bottom_sheet.dart';
+import '../widgets/common/fading_edge_scroll_view.dart';
 import '../widgets/common/hero_image.dart';
 import '../widgets/common/image_context_menu.dart';
 import '../widgets/common/image_live_overlay.dart';
@@ -63,6 +71,7 @@ import '../l10n/s.dart';
 
 part 'image_viewer_memory_source.dart';
 part 'image_viewer_gallery_counter.dart';
+part 'image_viewer_gallery_grid.dart';
 part 'image_viewer_region.dart';
 
 class ImageViewerPage extends ConsumerStatefulWidget {
@@ -584,7 +593,8 @@ class _ImageViewerPageState extends ConsumerState<ImageViewerPage>
   final _liveOverlayMode = ValueNotifier<ImageLiveOverlayMode?>(null);
   final _liveOverlayKey = GlobalKey<ImageLiveOverlayState>();
   final _desktopCanvasKey = GlobalKey();
-  static const _thumbExtent = 56.0; // 48px 图片和两侧各 4px 的留白
+  static const _thumbSize = 48.0;
+  static const _thumbExtent = _thumbSize + 8; // 两侧各 4px 的留白
   static const _thumbInset = 2.0;
   ScrollController? _thumbScrollController;
   final Map<int, int> _pageRotations = {};
@@ -1292,6 +1302,14 @@ class _ImageViewerPageState extends ConsumerState<ImageViewerPage>
     );
   }
 
+  // 缩略图可一次跨越多页，直接落在目标页，避免依次加载途经的原图。
+  void _jumpToGalleryPage(int target) {
+    final controller = _galleryPageController;
+    if (target != currentIndex && controller != null && controller.hasClients) {
+      controller.jumpToPage(target);
+    }
+  }
+
   ImageGestureController? get _activeGestureController =>
       _gestureControllers[_usesMemory ? 0 : currentIndex];
 
@@ -1472,7 +1490,7 @@ class _ImageViewerPageState extends ConsumerState<ImageViewerPage>
     }
   }
 
-  double _thumbnailOffset(int index, double viewport, double maxExtent) =>
+  static double _thumbnailOffset(num index, double viewport, double maxExtent) =>
       (_thumbInset + (index + 0.5) * _thumbExtent - viewport / 2)
           .clamp(0.0, maxExtent);
 
@@ -3118,13 +3136,18 @@ class _ImageViewerPageState extends ConsumerState<ImageViewerPage>
     );
   }
 
-  Widget _buildThumbnail(List<String> images, int i, bool selected) {
+  Widget _buildThumbnail(
+    int i,
+    bool selected,
+    double size,
+    VoidCallback onTap,
+  ) {
     final thumb = _getThumbnailForIndex(i);
-    final url = images[i];
+    final url = widget.galleryImages![i];
     // 没有独立缩略图时复用原图缓存，限制预览解码大小。
     var provider = _sourceThumbnail(i) ?? ImageDecodeSpecMemo.peek(thumb ?? url);
     if (provider == null && !PlatformUtils.isDesktop) {
-      final extent = (48 * MediaQuery.devicePixelRatioOf(context)).ceil();
+      final extent = (size * MediaQuery.devicePixelRatioOf(context)).ceil();
       provider = resizeContentImage(
         thumb == null || thumb == url
             ? discourseImageProvider(url, bucket: BlobImageCache.originalBucket)
@@ -3137,8 +3160,9 @@ class _ImageViewerPageState extends ConsumerState<ImageViewerPage>
       svgUrl: DiscourseSvgView.isKnownSvg(url) ? url : null,
       provider: provider ?? _thumbnailProvider(thumb ?? url),
       selected: selected,
+      size: size,
       borderRadius: context.shapes.borderRadius(8),
-      onTap: () => _goToPage(i),
+      onTap: onTap,
     );
   }
 
@@ -3197,7 +3221,12 @@ class _ImageViewerPageState extends ConsumerState<ImageViewerPage>
                       itemCount: images.length,
                       itemBuilder: (context, i) => Padding(
                         padding: const EdgeInsets.symmetric(horizontal: 4),
-                        child: _buildThumbnail(images, i, i == currentIndex),
+                        child: _buildThumbnail(
+                          i,
+                          i == currentIndex,
+                          _thumbSize,
+                          () => _goToPage(i),
+                        ),
                       ),
                     );
                   },
@@ -3470,7 +3499,9 @@ class _ImageViewerPageState extends ConsumerState<ImageViewerPage>
                 ),
               ),
             ),
+          // 横竖屏切换时状态栏渐变可能增删，保留同一份工具栏和展开的缩略图。
           Positioned.fill(
+            key: const ValueKey('viewer-chrome'),
             child: IgnorePointer(
               ignoring: !chromeVisible,
               child: AnimatedOpacity(
@@ -3490,17 +3521,9 @@ class _ImageViewerPageState extends ConsumerState<ImageViewerPage>
                     _GalleryCounter(
                       index: currentIndex,
                       count: pageCount,
-                      onJump: (target) {
-                        final controller = _galleryPageController;
-                        if (controller != null && controller.hasClients) {
-                          controller.jumpToPage(target);
-                        }
-                      },
-                      thumbnailBuilder: (i, selected) => _buildThumbnail(
-                        widget.galleryImages!,
-                        i,
-                        selected,
-                      ),
+                      chromeVisible: chromeVisible,
+                      onJump: _jumpToGalleryPage,
+                      thumbnailBuilder: _buildThumbnail,
                     ),
                   if (overlayActive)
                     Positioned(
@@ -4058,10 +4081,11 @@ class _ViewerGlassScope extends InheritedWidget {
 
 /// 查看器专用的深色通透毛玻璃胶囊：在纯白底和纯黑边上都具备柔和边缘光与层次感。
 class _ViewerGlassPill extends StatelessWidget {
-  const _ViewerGlassPill({super.key, required this.child, this.radius = 24});
+  const _ViewerGlassPill({required this.child, this.radius = 24, this.reveal});
 
   final Widget child;
   final double radius;
+  final Animation<double>? reveal;
 
   static const _sigma = 18.0;
   static final _blur = ui.ImageFilter.blur(sigmaX: _sigma, sigmaY: _sigma);
@@ -4071,43 +4095,59 @@ class _ViewerGlassPill extends StatelessWidget {
     final borderRadius = context.shapes.borderRadius(radius);
     final scope = context.dependOnInheritedWidgetOfExactType<_ViewerGlassScope>();
     final isolated = scope?.isolated ?? false;
-    return DecoratedBox(
+    final shadow = ShapeDecoration(
+      shape: RoundedSuperellipseBorder(borderRadius: borderRadius),
+      shadows: [
+        BoxShadow(
+          color: Colors.black.withValues(alpha: 0.28),
+          blurRadius: 16,
+          offset: const Offset(0, 4),
+        ),
+      ],
+    );
+    final surface = DecoratedBox(
       decoration: ShapeDecoration(
-        shape: RoundedSuperellipseBorder(borderRadius: borderRadius),
-        shadows: [
-          BoxShadow(
-            color: Colors.black.withValues(alpha: 0.28),
-            blurRadius: 16,
-            offset: const Offset(0, 4),
-          ),
-        ],
-      ),
-      child: ClipRSuperellipse(
-        borderRadius: borderRadius,
-        child: BackdropFilter(
-          enabled: !isolated,
-          filter: _blur,
-          child: Stack(
-            fit: StackFit.passthrough,
-            children: [
-              if (isolated)
-                const Positioned.fill(child: GlassBackdrop(blurSigma: _sigma)),
-              DecoratedBox(
-                decoration: ShapeDecoration(
-                  color: const Color(0xFF26282E).withValues(alpha: 0.72),
-                  shape: RoundedSuperellipseBorder(
-                    borderRadius: borderRadius,
-                    side: BorderSide(
-                      color: Colors.white.withValues(alpha: 0.16),
-                    ),
-                  ),
-                ),
-                child: Material(type: MaterialType.transparency, child: child),
-              ),
-            ],
-          ),
+        color: const Color(0xFF26282E).withValues(alpha: 0.72),
+        shape: RoundedSuperellipseBorder(
+          borderRadius: borderRadius,
+          side: BorderSide(color: Colors.white.withValues(alpha: 0.16)),
         ),
       ),
+      child: Material(type: MaterialType.transparency, child: child),
+    );
+    // 缩略图面板只淡入阴影和前景。把滤镜一起包进透明层，会在完全不透明
+    // 的一帧突然从层内采样切回大图，浅色图片上的玻璃底色会闪一下。
+    final opacity = reveal;
+    final glass = ClipRSuperellipse(
+      borderRadius: borderRadius,
+      child: BackdropFilter(
+        enabled: !isolated,
+        filter: _blur,
+        child: Stack(
+          fit: StackFit.passthrough,
+          children: [
+            if (isolated)
+              const Positioned.fill(child: GlassBackdrop(blurSigma: _sigma)),
+            if (opacity == null)
+              surface
+            else
+              FadeTransition(opacity: opacity, child: surface),
+          ],
+        ),
+      ),
+    );
+    if (opacity == null) return DecoratedBox(decoration: shadow, child: glass);
+    return Stack(
+      fit: StackFit.passthrough,
+      children: [
+        Positioned.fill(
+          child: FadeTransition(
+            opacity: opacity,
+            child: DecoratedBox(decoration: shadow),
+          ),
+        ),
+        glass,
+      ],
     );
   }
 }
@@ -4159,6 +4199,7 @@ class _ViewerGlassCircleButton extends StatelessWidget {
 class _ViewerThumbTile extends StatefulWidget {
   const _ViewerThumbTile({
     required this.provider,
+    required this.size,
     required this.selected,
     required this.borderRadius,
     required this.onTap,
@@ -4166,6 +4207,7 @@ class _ViewerThumbTile extends StatefulWidget {
   });
 
   final ImageProvider provider;
+  final double size;
   final String? svgUrl;
   final bool selected;
   final BorderRadius borderRadius;
@@ -4191,8 +4233,8 @@ class _ViewerThumbTileState extends State<_ViewerThumbTile> {
           opacity: opacity,
           duration: const Duration(milliseconds: 140),
           child: Container(
-            width: 48,
-            height: 48,
+            width: widget.size,
+            height: widget.size,
             decoration: ShapeDecoration(
               color: Colors.white.withValues(alpha: 0.06),
               shape: RoundedSuperellipseBorder(
@@ -4213,8 +4255,8 @@ class _ViewerThumbTileState extends State<_ViewerThumbTile> {
                     ? IgnorePointer(
                         child: DiscourseSvgView(
                           url: widget.svgUrl!,
-                          width: 44,
-                          height: 44,
+                          width: widget.size - 4,
+                          height: widget.size - 4,
                         ),
                       )
                     : Image(
