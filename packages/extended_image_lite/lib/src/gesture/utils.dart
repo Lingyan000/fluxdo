@@ -392,6 +392,7 @@ class GestureConfig {
     this.initialAlignment = InitialAlignment.center,
     this.gestureDetailsIsChanged,
     this.hitTestBehavior = HitTestBehavior.deferToChild,
+    this.doubleTapDragZoom = false,
     this.reverseMousePointerScrollDirection = false,
   }) : assert(minScale <= maxScale),
        animationMinScale = animationMinScale ??= minScale * 0.8,
@@ -405,6 +406,9 @@ class GestureConfig {
 
   /// How to behave during hit tests.
   final HitTestBehavior hitTestBehavior;
+
+  /// 触摸双击后，第二次按住上下拖动可连续缩放。
+  final bool doubleTapDragZoom;
 
   /// Call when GestureDetails is changed
   final GestureDetailsIsChanged? gestureDetailsIsChanged;

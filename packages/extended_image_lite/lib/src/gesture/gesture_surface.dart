@@ -1,9 +1,12 @@
+import 'dart:math' as math;
+
 import 'package:flutter/gestures.dart';
 import 'package:material_ui/material_ui.dart';
 import 'package:flutter/physics.dart';
 
 import '../typedef.dart';
 import '../utils.dart';
+import 'double_tap_zoom.dart';
 import 'gesture_controller.dart';
 import 'page_view/gesture_page_view.dart';
 import 'slide_page.dart';
@@ -92,12 +95,13 @@ class GestureSurfaceState extends State<GestureSurface>
         );
       },
       scaleCallBack: (double scale) {
+        final atRest = scale == _gestureConfig.initialScale;
         gestureDetails = GestureDetails(
-          offset: gestureDetails!.offset,
+          offset: atRest ? Offset.zero : gestureDetails!.offset,
           totalScale: scale,
           gestureDetails: gestureDetails,
-          actionType: ActionType.zoom,
-          userOffset: false,
+          actionType: atRest ? ActionType.pan : ActionType.zoom,
+          userOffset: atRest,
         );
       },
     );
@@ -131,13 +135,38 @@ class GestureSurfaceState extends State<GestureSurface>
 
   @override
   Widget build(BuildContext context) {
+    final quickZoom = _gestureConfig.doubleTapDragZoom;
+    Widget child = widget.child;
+    if (quickZoom) {
+      child = RawGestureDetector(
+        behavior: _gestureConfig.hitTestBehavior,
+        gestures: {
+          DoubleTapZoomGestureRecognizer: GestureRecognizerFactoryWithHandlers<
+            DoubleTapZoomGestureRecognizer
+          >(
+            DoubleTapZoomGestureRecognizer.new,
+            (recognizer) {
+              recognizer
+                ..gestureSettings = MediaQuery.maybeGestureSettingsOf(context)
+                ..onDoubleTap = _handleDoubleTap
+                ..onZoomStart = (anchor) {
+                  handleScaleStart(ScaleStartDetails(focalPoint: anchor));
+                }
+                ..onZoomUpdate = _updateQuickZoom
+                ..onZoomEnd = () => handleScaleEnd(ScaleEndDetails());
+            },
+          ),
+        },
+        child: child,
+      );
+    }
     Widget result = GestureDetector(
       onScaleStart: handleScaleStart,
       onScaleUpdate: handleScaleUpdate,
       onScaleEnd: handleScaleEnd,
-      onDoubleTap: _handleDoubleTap,
+      onDoubleTap: quickZoom ? null : _handleDoubleTap,
       behavior: _gestureConfig.hitTestBehavior,
-      child: widget.child,
+      child: child,
     );
 
     result = Listener(
@@ -148,6 +177,16 @@ class GestureSurfaceState extends State<GestureSurface>
     );
 
     return result;
+  }
+
+  void _updateQuickZoom(double dy) {
+    // 每拖动 160 逻辑像素倍率翻倍或减半，始终围绕第二次按下的位置。
+    final scale = (_startingScale! * math.pow(2, dy / 160))
+        .clamp(_gestureConfig.minScale, _gestureConfig.maxScale);
+    handleScaleUpdate(ScaleUpdateDetails(
+      focalPoint: _startingOffset,
+      scale: scale / _startingScale!,
+    ));
   }
 
   // ===== DoubleTapTarget =====
@@ -270,9 +309,13 @@ class GestureSurfaceState extends State<GestureSurface>
 
   // ===== 指针事件 =====
 
+  bool get _belowMinScale =>
+      gestureDetails!.totalScale!.lessThan(_gestureConfig.minScale);
+
   void _handlePointerDown(PointerDownEvent pointerDownEvent) {
     _pointerDownPosition = pointerDownEvent.position;
-    _gestureAnimation.stop();
+    // 轻点不会触发缩放结束，等新手势真正开始时再打断缩小后的回弹。
+    if (!_belowMinScale) _gestureAnimation.stop();
     _stopDoubleTapAnimation();
     _pageViewState?.registerArbiter(this);
   }
@@ -367,6 +410,7 @@ class GestureSurfaceState extends State<GestureSurface>
   void handleScaleUpdate(ScaleUpdateDetails details) {
     if (_pageViewState?.isDraging != true &&
         _slidePageState != null &&
+        details.pointerCount == 1 &&
         details.scale == 1.0 &&
         (gestureDetails!.totalScale ?? 1) <= 1 &&
         gestureDetails!.userOffset &&
@@ -459,24 +503,11 @@ class GestureSurfaceState extends State<GestureSurface>
             )
             : gestureDetails!.totalScale;
 
-    //no more zoom
-    if (details.scale != 1.0 &&
-        ((gestureDetails!.totalScale!.equalTo(
-                  _gestureConfig.animationMinScale,
-                ) &&
-                scale!.lessThanOrEqualTo(gestureDetails!.totalScale!)) ||
-            (gestureDetails!.totalScale!.equalTo(
-                  _gestureConfig.animationMaxScale,
-                ) &&
-                scale!.greaterThanOrEqualTo(gestureDetails!.totalScale!)))) {
-      return;
-    }
-
-    Offset offset =
-        (details.scale == 1.0
-            ? details.focalPoint * _gestureConfig.speed
-            : _startingOffset) -
-        _normalizedOffset * scale!;
+    // 以当前双指中心投影起手时的图像坐标，达到倍率上限仍允许平移。
+    final focus = details.scale == 1 && details.pointerCount == 1
+        ? details.focalPoint * _gestureConfig.speed
+        : details.focalPoint;
+    final offset = focus - _normalizedOffset * scale!;
 
     if (mounted &&
         (offset != gestureDetails!.offset ||
@@ -485,20 +516,25 @@ class GestureSurfaceState extends State<GestureSurface>
         offset: offset,
         totalScale: scale,
         gestureDetails: gestureDetails,
-        actionType: details.scale != 1.0 ? ActionType.zoom : ActionType.pan,
+        actionType: details.scale != 1.0 || details.pointerCount > 1
+            ? ActionType.zoom
+            : ActionType.pan,
       );
     }
   }
 
-  /// 捏合缩放钳制:超出 [minScale, maxScale] 的部分按阻尼系数衰减
-  /// (超上限 ×0.05 / 超下限 ×0.15)—— 越界越捏越重;
-  /// animationMin/Max 仍为硬顶。
+  /// 缩小时先按手指间距跟随，接近下界再逐渐增大阻力。过渡点斜率为 1。
   double _clampScaleWithConfig(double raw) {
     double result = raw;
     if (raw > _gestureConfig.maxScale) {
       result = _gestureConfig.maxScale + (raw - _gestureConfig.maxScale) * 0.05;
     } else if (raw < _gestureConfig.minScale) {
-      result = _gestureConfig.minScale - (_gestureConfig.minScale - raw) * 0.15;
+      final floor = _gestureConfig.animationMinScale;
+      final band = math.min(0.2, _gestureConfig.minScale - floor);
+      final distance = floor + band - raw;
+      if (distance > 0) {
+        result = floor + band * band / (band + distance);
+      }
     }
     return clampScale(
       result,
@@ -509,12 +545,11 @@ class GestureSurfaceState extends State<GestureSurface>
 
   @override
   void handleScaleEnd(ScaleEndDetails details) {
-    if (_slidePageState != null && _slidePageState!.isSliding) {
+    final sliding = _slidePageState?.isSliding ?? false;
+    final paging = _pageViewState?.isDraging ?? false;
+    if (sliding) {
       _slidePageState!.endSlide(details);
-      return;
-    }
-
-    if (_pageViewState != null && _pageViewState!.isDraging) {
+    } else if (paging) {
       _pageViewState!.onDragEnd(
         DragEndDetails(
           velocity:
@@ -537,6 +572,27 @@ class GestureSurfaceState extends State<GestureSurface>
                   : details.velocity.pixelsPerSecond.dy,
         ),
       );
+    }
+
+    // 双指先后松开时，剩下的一指可能打断回弹并接管翻页或下滑。
+    // 结束拖动后仍要让图片回到允许的最小倍率。
+    if (_belowMinScale) {
+      _gestureAnimation.animationScaleSpring(
+        gestureDetails!.totalScale!,
+        _gestureConfig.minScale,
+      );
+      return;
+    }
+    if (sliding || paging) return;
+
+    if (gestureDetails!.totalScale == _gestureConfig.initialScale &&
+        gestureDetails!.actionType == ActionType.zoom) {
+      // 双击拖动或捏合恰好落在适屏倍率，下一次单指下滑应当直接生效。
+      gestureDetails = GestureDetails(
+        offset: Offset.zero,
+        totalScale: _gestureConfig.initialScale,
+        gestureDetails: gestureDetails,
+      );
       return;
     }
 
@@ -545,15 +601,6 @@ class GestureSurfaceState extends State<GestureSurface>
       _gestureAnimation.animationScaleSpring(
         gestureDetails!.totalScale!,
         _gestureConfig.maxScale,
-      );
-      return;
-    }
-
-    //animate back to minScale if gesture fell smaller than the minScale specified
-    if (gestureDetails!.totalScale!.lessThan(_gestureConfig.minScale)) {
-      _gestureAnimation.animationScaleSpring(
-        gestureDetails!.totalScale!,
-        _gestureConfig.minScale,
       );
       return;
     }

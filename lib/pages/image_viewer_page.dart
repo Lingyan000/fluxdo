@@ -633,33 +633,35 @@ class _ImageViewerPageState extends ConsumerState<ImageViewerPage>
   ModalRoute<dynamic>? _route;
   ValueListenable<bool>? _navUserGesture;
 
+  double get _defaultMaxScale =>
+      PlatformUtils.isDesktop ? 8 : (_usesMemory ? 5 : 4);
+
+  GestureConfig _viewerConfig(bool inPageView, double maxScale) => GestureConfig(
+    minScale: 1,
+    initialScale: 1,
+    animationMinScale: 0.35,
+    doubleTapDragZoom: !PlatformUtils.isDesktop,
+    maxScale: maxScale,
+    animationMaxScale: maxScale + 0.5,
+    inertialSpeed: 500,
+    inPageView: inPageView,
+    initialAlignment: InitialAlignment.center,
+    hitTestBehavior: HitTestBehavior.opaque,
+    reverseMousePointerScrollDirection: true,
+  );
+
   ImageGestureController _obtainGestureController(
     int index, {
     required bool inPageView,
-    double maxScale = 4.0,
-    double animationMaxScale = 4.5,
   }) {
-    final effectiveMax = PlatformUtils.isDesktop ? 8.0 : maxScale;
-    final effectiveAnimMax = PlatformUtils.isDesktop ? 8.5 : animationMaxScale;
     final controller = _gestureControllers.putIfAbsent(
       index,
       () => ImageGestureController(
-        config: GestureConfig(
-          minScale: 0.9,
-          animationMinScale: 0.7,
-          maxScale: effectiveMax,
-          animationMaxScale: effectiveAnimMax,
-          speed: 1.0,
-          inertialSpeed: 500.0,
-          initialScale: 1.0,
-          inPageView: inPageView,
-          initialAlignment: InitialAlignment.center,
-          hitTestBehavior: HitTestBehavior.opaque,
-          reverseMousePointerScrollDirection: true,
-        ),
+        config: _viewerConfig(inPageView, _defaultMaxScale),
       ),
     );
-    if (index == (_usesMemory ? 0 : currentIndex)) {
+    // 只有桌面端工具栏需要跟踪缩放百分比，移动端的显隐由单击控制。
+    if (PlatformUtils.isDesktop && index == _activePageIndex) {
       _bindObservedGestureController(controller);
     }
     return controller;
@@ -884,10 +886,7 @@ class _ImageViewerPageState extends ConsumerState<ImageViewerPage>
               thumbnail: flightImage,
               child: child,
             ),
-      onDoubleTap: (state) {
-        if (!desktop) _hideUI();
-        handleDoubleTapZoom(state, imageUrl: url);
-      },
+      onDoubleTap: (state) => handleDoubleTapZoom(state, imageUrl: url),
       onImageLoaded: (info) {
         final size = Size(
           info.image.width.toDouble(),
@@ -1612,12 +1611,6 @@ class _ImageViewerPageState extends ConsumerState<ImageViewerPage>
           ? S.current.imageUpload_editImage
           : S.current.imageViewer_editReply,
     );
-  }
-
-  void _hideUI() {
-    if (!_showUI.value) return;
-    _showUI.value = false;
-    _updateSystemUI();
   }
 
   void _updateSystemUI() {
@@ -2405,15 +2398,10 @@ class _ImageViewerPageState extends ConsumerState<ImageViewerPage>
                             controller: _obtainGestureController(
                               0,
                               inPageView: false,
-                              maxScale: 5.0,
-                              animationMaxScale: 5.5,
                             ),
                             fit: BoxFit.contain,
                             enableSlideOutPage: true,
-                            onDoubleTap: (state) {
-                              _hideUI();
-                              handleDoubleTapZoom(state);
-                            },
+                            onDoubleTap: (state) => handleDoubleTapZoom(state),
                             failedBuilder: (_, _) => _buildMemoryError(),
                             progressBuilder: _buildImageLoadingProgress,
                           ),
@@ -2521,9 +2509,6 @@ class _ImageViewerPageState extends ConsumerState<ImageViewerPage>
                           }
                         });
                         _schedulePassiveOcrIfNeeded();
-                        _bindObservedGestureController(
-                          _gestureControllers[index],
-                        );
                         _activeHeroPage.value = index;
                         // 更新底层页面应该隐藏的图片
                         final newTag = _getHeroTagForIndex(index);
@@ -3241,7 +3226,6 @@ class _ImageViewerPageState extends ConsumerState<ImageViewerPage>
         dismissOffset: _dismissOffset,
         dismissOpacity: (offset) =>
             _dismissOpacity(offset, MediaQuery.sizeOf(context)),
-        zoomScale: desktop ? null : _zoomScale,
         chromeVisible: desktop ? _alwaysShowChrome : _showUI,
         quarterTurns: _rotationForPage(_activePageIndex),
         enabled: !editing && _liveOverlayMode.value == null,
@@ -3266,7 +3250,6 @@ class _ImageViewerPageState extends ConsumerState<ImageViewerPage>
       sourceKey: sourceKey,
       mode: mode,
       passive: passive,
-      keepDockVisibleWhenZoomed: isDesktop,
       loadImage: (token) => _loadOcrImage(url, token),
       gestureController: _gestureControllers[pageIdx],
       viewportChanges: _galleryPageController,
@@ -3357,9 +3340,8 @@ class _ImageViewerPageState extends ConsumerState<ImageViewerPage>
         : l10n.share_saveToGallery;
     final padding = MediaQuery.paddingOf(context);
     final pageSize = MediaQuery.sizeOf(context);
-    final isZoomed = _zoomScale.value > 1.02;
     final overlayActive = _liveOverlayMode.value != null;
-    final chromeVisible = _showUI.value && !isZoomed;
+    final chromeVisible = _showUI.value;
     final showDesktopZoom = PlatformUtils.isDesktop && pageSize.width >= 560;
 
     final statusBarScrimHeight = padding.top + 32;
@@ -3379,8 +3361,7 @@ class _ImageViewerPageState extends ConsumerState<ImageViewerPage>
       child: Stack(
         children: [
           // 0. 移动端状态栏轻量保护渐隐：仅覆盖状态栏及下方 32px 平滑过渡，
-          // 防止浅色/白底图片让白色状态栏文字融进背景看不清；沉浸隐藏系统栏时一同淡出，
-          // 仅双指缩放但未隐藏系统栏时保持托底。
+          // 防止白色状态栏文字融进浅色图片，进入沉浸模式时随工具栏淡出。
           if (!PlatformUtils.isDesktop && padding.top > 0)
             Positioned(
               top: 0,
@@ -3389,7 +3370,7 @@ class _ImageViewerPageState extends ConsumerState<ImageViewerPage>
               height: statusBarScrimHeight,
               child: IgnorePointer(
                 child: AnimatedOpacity(
-                  opacity: _showUI.value ? 1 : 0,
+                  opacity: chromeVisible ? 1 : 0,
                   duration: const Duration(milliseconds: 180),
                   child: DecoratedBox(
                     key: const Key('image_viewer_status_bar_scrim'),

@@ -157,6 +157,14 @@ void main() {
     await tester.pumpAndSettle(const Duration(milliseconds: 350));
   }
 
+  Future<void> doubleTapImage(WidgetTester tester) async {
+    const point = Offset(160, 360);
+    await tester.tapAt(point);
+    await tester.pump(const Duration(milliseconds: 80));
+    await tester.tapAt(point);
+    await tester.pumpAndSettle();
+  }
+
   void expectSingleRestore() {
     expect(systemUiCalls.map((call) => [call.method, call.arguments]), [
       ['SystemChrome.setEnabledSystemUIMode', 'SystemUiMode.immersiveSticky'],
@@ -186,6 +194,226 @@ void main() {
     navigator.currentState!.pop();
     await tester.pumpAndSettle();
     expectSingleRestore();
+  });
+
+  testWidgets('双击缩放保留工具栏显隐，放大后单击可调出工具栏并直接关闭', (tester) async {
+    await openViewer(tester);
+    final controller = tester
+        .widget<GestureImageView>(find.byType(GestureImageView))
+        .controller;
+    final close = find.byIcon(Symbols.close_rounded);
+    final save = find.byIcon(Symbols.save_alt_rounded);
+
+    await doubleTapImage(tester);
+    expect(controller.details!.totalScale, greaterThan(1));
+    expect(controlsOpacity(tester, close), 1);
+    expect(save.hitTestable(), findsOneWidget);
+    expect(systemUiCalls, isEmpty);
+
+    await toggleControls(tester);
+    expect(close.hitTestable(), findsNothing);
+    expect(save.hitTestable(), findsNothing);
+    await doubleTapImage(tester);
+    expect(controller.details!.totalScale, 1);
+    await doubleTapImage(tester);
+    expect(controller.details!.totalScale, greaterThan(1));
+    expect(controlsOpacity(tester, close), 0);
+    final zoomed = controller.details!.destinationRect;
+    await toggleControls(tester);
+    expectSingleRestore();
+    expect(controller.details!.destinationRect, zoomed);
+    expect(save.hitTestable(), findsOneWidget);
+    await tester.tap(close);
+    await tester.pumpAndSettle();
+    expect(find.byType(ImageViewerPage), findsNothing);
+  });
+
+  testWidgets('画廊第二张双指放大后仍能切换页码、文件名和操作栏', (tester) async {
+    const urls = ['https://example.test/a.png', 'https://example.test/b.png'];
+    await openViewer(
+      tester,
+      homeBody: const Center(
+        child: HeroImage(heroTag: 'b', child: SizedBox.square(dimension: 64)),
+      ),
+      open: (context) async {
+        await cacheGallery(tester, context, urls);
+        if (!context.mounted) return;
+        ImageViewerPage.open(
+          context,
+          urls[1],
+          initialIndex: 1,
+          galleryImages: urls,
+          heroTag: 'b',
+          filenames: const ['a.png', 'b.png'],
+        );
+      },
+    );
+    final controller = tester
+        .widget<GestureImageView>(find.byType(GestureImageView).hitTestable())
+        .controller;
+    final top = await tester.startGesture(const Offset(200, 340));
+    final bottom = await tester.startGesture(const Offset(200, 460));
+    await top.moveBy(const Offset(0, -40));
+    await tester.pump();
+    await bottom.moveBy(const Offset(0, 80));
+    await top.moveBy(const Offset(0, -40));
+    await top.up();
+    await bottom.up();
+    await tester.pumpAndSettle();
+    expect(controller.details!.totalScale, greaterThan(1));
+    final zoomed = controller.details!.destinationRect;
+    void expectControls(bool visible) {
+      for (final control in [
+        find.text('2 / 2'),
+        find.text('b.png'),
+        find.byIcon(Symbols.close_rounded),
+        find.byIcon(Symbols.save_alt_rounded),
+      ]) {
+        expect(controlsOpacity(tester, control), visible ? 1 : 0);
+      }
+    }
+
+    expectControls(true);
+    for (final visible in [false, true]) {
+      await toggleControls(tester);
+      expectControls(visible);
+      expect(controller.details!.destinationRect, zoomed);
+    }
+    await doubleTapImage(tester);
+    expect(controller.details!.totalScale, 1);
+    expectControls(true);
+    expectSingleRestore();
+    await tester.tap(find.byIcon(Symbols.close_rounded));
+    await tester.pumpAndSettle();
+    expect(find.byType(ImageViewerPage), findsNothing);
+  });
+
+  Future<void> expectPinchRebound(
+    WidgetTester tester, {
+    double distance = 90,
+    bool driftOnRelease = false,
+    bool tapDuringRebound = false,
+  }) async {
+    final controller = tester
+        .widget<GestureImageView>(find.byType(GestureImageView).hitTestable())
+        .controller;
+    final original = controller.details!.destinationRect!;
+    final top = await tester.startGesture(const Offset(200, 240));
+    final bottom = await tester.startGesture(const Offset(200, 560));
+    // 先触发双指识别，再从识别器建立的起点向内捏合。
+    await top.moveBy(const Offset(0, 40));
+    await tester.pump();
+    await bottom.moveBy(Offset(0, -distance));
+    await top.moveBy(Offset(0, distance));
+    await tester.pump();
+    final released = controller.details!.totalScale!;
+    expect(released, lessThan(1));
+    if (distance == 90) expect(released, inInclusiveRange(0.35, 0.55));
+    expect(
+      controller.details!.destinationRect!.width,
+      lessThan(original.width),
+    );
+
+    await top.up();
+    await tester.pump();
+    await tester.pump(const Duration(milliseconds: 16));
+    if (driftOnRelease) await bottom.moveBy(const Offset(2, 0));
+    await bottom.up();
+    await tester.pump();
+    await tester.pump(const Duration(milliseconds: 32));
+    expect(controller.details!.totalScale, inExclusiveRange(released, 1));
+    if (tapDuringRebound) await toggleControls(tester);
+    await tester.pumpAndSettle();
+    expect(controller.details!.totalScale, 1);
+    expect(controller.details!.destinationRect, original);
+    expect(controller.details!.actionType, ActionType.pan);
+    expect(controller.details!.userOffset, isTrue);
+  }
+
+  testWidgets('双指捏放同时移动，原来的图像点始终位于双指中心', (tester) async {
+    await openViewer(tester);
+    final controller = tester
+        .widget<GestureImageView>(find.byType(GestureImageView))
+        .controller;
+    final a = await tester.startGesture(const Offset(160, 400));
+    final b = await tester.startGesture(const Offset(240, 400));
+    await a.moveBy(const Offset(-40, 0));
+    await tester.pump();
+    await b.moveBy(const Offset(40, 0));
+    await tester.pump();
+    final before = controller.details!.destinationRect!;
+    const focus = Offset(200, 400);
+    final anchor = (focus - before.topLeft) / before.width;
+    await a.moveBy(const Offset(20, 0));
+    await b.moveBy(const Offset(100, 0));
+    await tester.pump();
+    final after = controller.details!.destinationRect!;
+    expect(after.width, greaterThan(before.width));
+    expect(
+      (after.topLeft + anchor * after.width - const Offset(260, 400)).distance,
+      lessThan(1),
+    );
+    await a.up();
+    await b.up();
+    await tester.pumpAndSettle();
+  });
+
+  testWidgets('双击后按住上下拖动连续缩放，松手不切换工具栏、不下滑关闭', (tester) async {
+    await openViewer(tester);
+    final controller = tester
+        .widget<GestureImageView>(find.byType(GestureImageView))
+        .controller;
+    const point = Offset(150, 375);
+    await tester.tapAt(point);
+    await tester.pump(const Duration(milliseconds: 80));
+    final drag = await tester.startGesture(point);
+    await tester.pump(const Duration(milliseconds: 550));
+    await drag.moveBy(const Offset(0, 40));
+    await tester.pump(const Duration(milliseconds: 550));
+    await drag.moveBy(const Offset(0, 120));
+    await tester.pump();
+    expect(controller.details!.totalScale, closeTo(2, 0.01));
+    expect(controller.details!.destinationRect!.left, closeTo(-150, 1));
+    await drag.moveBy(const Offset(0, -80));
+    await tester.pump();
+    final endScale = controller.details!.totalScale!;
+    expect(endScale, inExclusiveRange(1, 2));
+    await drag.up();
+    await tester.pumpAndSettle();
+    expect(controller.details!.totalScale, endScale);
+    expect(controller.slideOffset, Offset.zero);
+    expect(systemUiCalls, isEmpty);
+    expect(find.byType(ImageViewerPage), findsOneWidget);
+    expect(find.byIcon(Symbols.save_alt_rounded).hitTestable(), findsOneWidget);
+  });
+
+  testWidgets('单图轻捏后自动回弹，回弹中轻点也能恢复初始大小', (tester) async {
+    await openViewer(tester);
+    await expectPinchRebound(tester, distance: 7);
+    await expectPinchRebound(tester, tapDuringRebound: true);
+    navigator.currentState!.pop();
+    await tester.pumpAndSettle();
+  });
+
+  testWidgets('画廊第二张捏合缩小后自动回弹，松手时单指轻微横移也能归位', (tester) async {
+    const urls = ['https://example.test/a.png', 'https://example.test/b.png'];
+    await openViewer(
+      tester,
+      open: (context) async {
+        await cacheGallery(tester, context, urls);
+        if (context.mounted) {
+          ImageViewerPage.open(
+            context,
+            urls[1],
+            initialIndex: 1,
+            galleryImages: urls,
+          );
+        }
+      },
+    );
+    await expectPinchRebound(tester);
+    await expectPinchRebound(tester, driftOnRelease: true);
+    expect(find.text('2 / 2'), findsOneWidget);
   });
 
   testWidgets('取消拖动从松手位置回弹，中途再拖可以接住图片', (tester) async {

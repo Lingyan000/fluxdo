@@ -565,6 +565,7 @@ void main() {
       final surfaceAfter = tester.getRect(find.byType(LivePhotoVideoSurface));
       expect(surfaceAfter.width / surfaceBefore.width, closeTo(1.5, .01));
       expect(surfaceAfter.height / surfaceBefore.height, closeTo(1.5, .01));
+      expect(button.hitTestable(), findsOneWidget);
       image.controller.reset();
       await tester.pump();
       if (desktop) {

@@ -15,7 +15,6 @@ class LivePhotoViewerOverlay extends StatelessWidget {
     this.viewportChanges,
     this.dismissOffset,
     this.dismissOpacity,
-    this.zoomScale,
     this.quarterTurns = 0,
     this.enabled = true,
   });
@@ -27,7 +26,6 @@ class LivePhotoViewerOverlay extends StatelessWidget {
   final Listenable? viewportChanges;
   final ValueListenable<Offset>? dismissOffset;
   final double Function(Offset)? dismissOpacity;
-  final ValueListenable<double>? zoomScale;
   final int quarterTurns;
   final bool enabled;
 
@@ -81,16 +79,9 @@ class LivePhotoViewerOverlay extends StatelessWidget {
           top: buttonPadding.top,
           left: buttonPadding.left,
           child: ListenableBuilder(
-            listenable: Listenable.merge([
-              chromeVisible,
-              ?dismissOffset,
-              ?zoomScale,
-            ]),
+            listenable: Listenable.merge([chromeVisible, ?dismissOffset]),
             builder: (context, child) {
-              final visible =
-                  chromeVisible.value &&
-                  (zoomScale?.value ?? 1) <= 1.02 &&
-                  enabled;
+              final visible = chromeVisible.value && enabled;
               final opacity =
                   dismissOpacity?.call(dismissOffset?.value ?? Offset.zero) ??
                   1;

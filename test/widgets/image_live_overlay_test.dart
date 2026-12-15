@@ -989,6 +989,14 @@ void main() {
     gestureController.zoomTo(2.0);
     await tester.pump();
     expect(ImageTranslationService.debugTextLayoutCount, 0);
+    final save = find.byIcon(Symbols.save_alt_rounded).hitTestable();
+    expect(save, findsOneWidget);
+    chromeVisible.value = false;
+    await tester.pump();
+    expect(save, findsNothing);
+    chromeVisible.value = true;
+    await tester.pump();
+    expect(save, findsOneWidget);
 
     await tester.pumpWidget(const SizedBox.shrink());
     expect(tester.takeException(), isNull);

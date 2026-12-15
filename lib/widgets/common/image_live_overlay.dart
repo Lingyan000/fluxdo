@@ -51,7 +51,6 @@ class ImageLiveOverlay extends ConsumerStatefulWidget {
     required this.onModeChanged,
     this.sourceKey = '',
     this.passive = false,
-    this.keepDockVisibleWhenZoomed = false,
     this.onChromeHoverChanged,
     this.onRequestToggleChrome,
     this.initialTapGlobalPosition,
@@ -76,8 +75,6 @@ class ImageLiveOverlay extends ConsumerStatefulWidget {
   /// 仅在识别完成后提供悬停 I-beam 光标与直接拖选文字，点击/双击完全透传。
   final bool passive;
 
-  /// 放大时是否仍保持底部模式胶囊可见（桌面端保持可见，移动端缩放时自动隐去）。
-  final bool keepDockVisibleWhenZoomed;
   final ValueChanged<bool>? onChromeHoverChanged;
   final VoidCallback? onRequestToggleChrome;
   final Offset? initialTapGlobalPosition;
@@ -1631,9 +1628,6 @@ class ImageLiveOverlayState extends ConsumerState<ImageLiveOverlay>
                   ]),
                   child: bottomDockChild,
                   builder: (context, child) {
-                    final chromeShown = widget.chromeVisible.value;
-                    final isZoomed =
-                        (controller?.details?.totalScale ?? 1.0) > 1.02;
                     final slideOffset = controller?.slideOffset ?? Offset.zero;
                     final dismissOpacity = viewport.height > 0
                         ? (1.0 - slideOffset.distance * 2.0 / viewport.height)
@@ -1641,9 +1635,7 @@ class ImageLiveOverlayState extends ConsumerState<ImageLiveOverlay>
                         : 1.0;
                     final visible =
                         _hasBlockingStatus ||
-                        (chromeShown &&
-                            _activeDrag == null &&
-                            (widget.keepDockVisibleWhenZoomed || !isZoomed));
+                        (widget.chromeVisible.value && _activeDrag == null);
                     return IgnorePointer(
                       ignoring: !visible || dismissOpacity == 0,
                       child: Opacity(
