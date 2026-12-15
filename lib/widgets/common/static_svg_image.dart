@@ -7,6 +7,7 @@ import '../../services/prepared_svg.dart';
 import '../../services/static_svg_cache.dart';
 import '../../services/svg_image_cache.dart';
 import '../content/svg_view.dart';
+import 'image_capture_scope.dart';
 import 'scroll_image_loader.dart';
 
 /// 只展示静态图。沿用外层的占位、失败、尺寸和裁切，不创建播放器或发起网络请求。
@@ -59,6 +60,12 @@ class StaticSvgImage extends StatefulWidget {
       gaplessPlayback: gaplessPlayback,
       frameBuilder: (context, child, frame, sync) {
         if (frame == null) ScrollImageLoader.pending(context);
+        // 截图时给头像和徽章留出首帧加载时间，跳过普通头像的淡入动画。
+        if (!sync && ImageCaptureScope.active(context)) {
+          return frame == null
+              ? ImageCaptureScope.placeholder(context, fallback())
+              : child;
+        }
         return frameBuilder?.call(context, child, frame, sync) ?? child;
       },
       errorBuilder: (_, error, _) =>
@@ -106,11 +113,14 @@ class _StaticSvgImageState extends State<StaticSvgImage> {
 
   @override
   Widget build(BuildContext context) {
+    Widget pending(BuildContext context) =>
+        ImageCaptureScope.placeholder(context, widget.placeholder);
+
     return FutureBuilder<PreparedSvg>(
       future: _source,
       builder: (context, snapshot) {
         if (snapshot.connectionState != ConnectionState.done) {
-          return widget.placeholder;
+          return pending(context);
         }
         final doc = snapshot.data;
         if (doc == null) return widget.fallback;
@@ -122,7 +132,7 @@ class _StaticSvgImageState extends State<StaticSvgImage> {
             fit: widget.fit,
             alignment: Alignment.center,
             allowStretch: false,
-            placeholderBuilder: (_) => widget.placeholder,
+            placeholderBuilder: pending,
             errorBuilder: (_) => widget.fallback,
           );
         }
@@ -130,7 +140,7 @@ class _StaticSvgImageState extends State<StaticSvgImage> {
           future: SvgImageCache.load(doc.source),
           builder: (context, vector) {
             if (vector.connectionState != ConnectionState.done) {
-              return widget.placeholder;
+              return pending(context);
             }
             final si = vector.data;
             return si == null

@@ -33,6 +33,7 @@ import '../post/post_typography.dart';
 import '../post/small_action_item.dart';
 import '../common/radial_long_press_menu.dart';
 import '../common/smart_avatar.dart';
+import '../share/share_post_selection.dart';
 import '../user/avatar_action_menu.dart';
 import 'nested_collapsed_bar.dart';
 import 'nested_post_gutter.dart';
@@ -1076,7 +1077,11 @@ class _NestedPostCardState extends ConsumerState<NestedPostCard> {
               onEdit: widget.isLoggedIn && post.canEdit
                   ? () => widget.onEdit(post)
                   : null,
-              onShareAsImage: null,
+              onShareAsImage: ShareSelectionScope.entry(
+                context,
+                widget.topicId,
+                post,
+              ),
               onRefreshPost: widget.onRefreshPost,
               onJumpToPost: widget.onJumpToPost,
               onSolutionChanged: widget.onSolutionChanged,
@@ -1121,38 +1126,44 @@ class _NestedPostCardState extends ConsumerState<NestedPostCard> {
       crossAxisAlignment: CrossAxisAlignment.center,
       children: [
         if (showInlineAvatar) ...[
-          RadialLongPressMenu(
-            onTap: () => EmbeddedStackScope.openProfile(context, post.username),
-            itemsBuilder: () => buildAvatarMenuItems(
-              context,
-              username: post.username,
-              topicId: widget.topicId,
-              postNumber: post.postNumber,
-              onMentionUser: widget.isLoggedIn
-                  ? (u) => widget.onReply(null, initialContent: '@$u ')
-                  : null,
-            ),
-            pressAreaIndicatorBuilder: (ctx, rect, opacity) => Opacity(
-              opacity: opacity,
+          ShareSelectableAvatar(
+            topicId: widget.topicId,
+            post: post,
+            size: metrics.avatarSize,
+            child: RadialLongPressMenu(
+              onTap: () =>
+                  EmbeddedStackScope.openProfile(context, post.username),
+              itemsBuilder: () => buildAvatarMenuItems(
+                context,
+                username: post.username,
+                topicId: widget.topicId,
+                postNumber: post.postNumber,
+                onMentionUser: widget.isLoggedIn
+                    ? (u) => widget.onReply(null, initialContent: '@$u ')
+                    : null,
+              ),
+              pressAreaIndicatorBuilder: (ctx, rect, opacity) => Opacity(
+                opacity: opacity,
+                child: SmartAvatar(
+                  imageUrl: post.avatarTemplate.isNotEmpty
+                      ? NestedPostAvatar.resolveUrl(post.avatarTemplate)
+                      : null,
+                  radius: rect.shortestSide / 2,
+                  fallbackText: post.username,
+                  border: Border.all(
+                    color: Theme.of(ctx).colorScheme.primary,
+                    width: 2,
+                  ),
+                ),
+              ),
               child: SmartAvatar(
                 imageUrl: post.avatarTemplate.isNotEmpty
                     ? NestedPostAvatar.resolveUrl(post.avatarTemplate)
                     : null,
-                radius: rect.shortestSide / 2,
+                radius: metrics.avatarSize / 2,
+                backgroundColor: theme.colorScheme.surfaceContainerHighest,
                 fallbackText: post.username,
-                border: Border.all(
-                  color: Theme.of(ctx).colorScheme.primary,
-                  width: 2,
-                ),
               ),
-            ),
-            child: SmartAvatar(
-              imageUrl: post.avatarTemplate.isNotEmpty
-                  ? NestedPostAvatar.resolveUrl(post.avatarTemplate)
-                  : null,
-              radius: metrics.avatarSize / 2,
-              backgroundColor: theme.colorScheme.surfaceContainerHighest,
-              fallbackText: post.username,
             ),
           ),
           const SizedBox(width: 6),

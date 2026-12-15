@@ -20,6 +20,7 @@ import '../../../common/scroll_image_loader.dart';
 import '../../../common/smart_avatar.dart';
 import '../../../common/avatar_glow.dart';
 import '../../../common/radial_long_press_menu.dart';
+import '../../../share/share_post_selection.dart';
 import '../../../user/avatar_action_menu.dart';
 import '../../../user/user_card.dart';
 import '../../whisper_indicator.dart';
@@ -239,7 +240,11 @@ class PostHeader extends ConsumerWidget {
     return Row(
       crossAxisAlignment: CrossAxisAlignment.center,
       children: [
-        cachedAvatarWidget,
+        ShareSelectableAvatar(
+          topicId: topicId,
+          post: post,
+          child: cachedAvatarWidget,
+        ),
         const SizedBox(width: 12),
         Expanded(
           child: Column(

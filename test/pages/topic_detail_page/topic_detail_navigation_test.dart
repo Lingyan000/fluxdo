@@ -37,6 +37,10 @@ import 'package:fluxdo/providers/topic_detail_provider.dart';
 import 'package:fluxdo/services/local_notification_service.dart';
 import 'package:fluxdo/services/discourse/discourse_service.dart';
 import 'package:fluxdo/widgets/common/fullscreen_swipe_back.dart';
+import 'package:fluxdo/widgets/common/smart_avatar.dart';
+import 'package:fluxdo/widgets/share/share_image_preview.dart';
+import 'package:fluxdo/widgets/share/share_image_widget.dart';
+import 'package:fluxdo/widgets/share/share_post_selection.dart';
 import 'package:fluxdo/widgets/nested/nested_reading_scope.dart';
 import 'package:fluxdo/widgets/post/inline_posts_scope.dart';
 import 'package:fluxdo/widgets/post/post_item/widgets/embedded_posts.dart';
@@ -108,6 +112,14 @@ class _PagingService extends Fake implements DiscourseService {
   late Completer<NestedContextResponse> nestedContext;
   int detailCalls = 0;
   final firstPost = Completer<String?>();
+  final singlePosts = <({int topicId, int number, Completer<Post> result})>[];
+
+  @override
+  Future<Post> getPostByNumber(int topicId, int postNumber) {
+    final result = Completer<Post>();
+    singlePosts.add((topicId: topicId, number: postNumber, result: result));
+    return result.future;
+  }
 
   @override
   Future<String?> getTopicFirstPostCooked(int topicId) => firstPost.future;
@@ -349,6 +361,280 @@ void main() {
     // 详情页销毁后，内联帖子缓存还有 30 秒的保活期。
     await tester.pump(const Duration(seconds: 31));
   }
+
+  Future<void> startImageSelection(WidgetTester tester) async {
+    await tester.tap(
+      find.descendant(
+        of: find.byType(AppBar),
+        matching: find.byTooltip(S.current.topicDetail_moreOptions),
+      ),
+    );
+    await tester.pumpAndSettle();
+    final action = find.text(S.current.topicDetail_generateShareImage);
+    await tester.ensureVisible(action);
+    await tester.tap(action);
+    await tester.pumpAndSettle();
+  }
+
+  Future<void> openImageSelection(WidgetTester tester, {int floor = 60}) async {
+    tester.view.devicePixelRatio = 1;
+    tester.view.physicalSize = const Size(390, 812);
+    addTearDown(tester.view.reset);
+    addTearDown(() => disposePage(tester));
+    await tester.pumpWidget(app(initialFloor: floor, embedded: false));
+    await tester.pumpAndSettle();
+    await startImageSelection(tester);
+  }
+
+  List<Post> sharedPosts(WidgetTester tester) =>
+      tester.widget<ShareImageWidget>(find.byType(ShareImageWidget)).posts;
+
+  testWidgets('图片分享从第 60 楼只补取主帖，返回后原位加选回复', (tester) async {
+    await openImageSelection(tester);
+    final before = tester.getTopLeft(floor(60));
+    final shortcut = find.text('分享主帖');
+    await tester.tap(shortcut);
+    await tester.tap(shortcut);
+    await tester.pump();
+    final request = service.singlePosts.single;
+    expect((request.topicId, request.number), (42, 1));
+    expect(find.byType(ShareImagePreview), findsNothing);
+    final first = _detail(1, 1).postStream.posts.single.copyWith(id: 1234);
+    request.result.complete(first);
+    await tester.pumpAndSettle();
+    expect(sharedPosts(tester), [first]);
+    expect(find.text('https://linux.do/t/42/1'), findsOneWidget);
+    await tester.tap(find.text('已选 1 层'));
+    await tester.pumpAndSettle();
+    expect(tester.getTopLeft(floor(60)), before);
+    expect(find.widgetWithText(InputChip, '#1'), findsOneWidget);
+    await tester.tap(find.byKey(const ValueKey('share-post-60')));
+    await tester.pumpAndSettle();
+    await tester.tap(find.text('生成图片 (2)'));
+    await tester.pumpAndSettle();
+    expect(sharedPosts(tester).map((p) => p.postNumber), [1, 60]);
+    expect(service.singlePosts, hasLength(1));
+    expect(service.previousCalls, 0);
+    expect(service.windows, isEmpty);
+    expect(service.detailCalls, 0);
+    expect(notifier.firstLoadedPost, 40);
+  });
+
+  testWidgets('图片分享已加载主帖时直接预览，关闭后保留当前楼层', (tester) async {
+    initialDetail = _detail(1, 99);
+    await openImageSelection(tester);
+    await tester.tap(find.text('分享主帖'));
+    await tester.pumpAndSettle();
+    expect(
+      sharedPosts(tester).single,
+      same(initialDetail.postStream.posts.first),
+    );
+    expect(service.singlePosts, isEmpty);
+    await tester.tap(
+      find.descendant(
+        of: find.byType(ShareImagePreview),
+        matching: find.byTooltip(S.current.common_close),
+      ),
+    );
+    await tester.pumpAndSettle();
+    expect(find.byType(ShareSelectionBar), findsNothing);
+    expectFloorAtTop(tester, 60);
+  });
+
+  testWidgets('图片分享树形阅读优先用树中更新的主帖', (tester) async {
+    initialDetail = _detail(1, 25, total: 25);
+    final first = initialDetail.postStream.posts.first.copyWith(
+      version: 2,
+      cooked: '<p>新正文</p>',
+    );
+    nestedState = NestedTopicState(
+      opPost: first,
+      roots: [NestedNode(post: initialDetail.postStream.posts[1])],
+    );
+    await container
+        .read(preferencesProvider.notifier)
+        .setDefaultNestedView(true);
+    await openImageSelection(tester, floor: 1);
+    await tester.tap(find.text('分享主帖'));
+    await tester.pumpAndSettle();
+    expect(sharedPosts(tester).single, same(first));
+    expect(service.singlePosts, isEmpty);
+  });
+
+  testWidgets('图片分享补取主帖时改选或退出，迟到的请求不会打开预览', (tester) async {
+    await openImageSelection(tester);
+    final first = _detail(1, 1).postStream.posts.single;
+    await tester.tap(find.text('分享主帖'));
+    await tester.pump();
+    final avatar = find.byKey(const ValueKey('share-post-60'));
+    await tester.tap(avatar);
+    await tester.pumpAndSettle();
+    service.singlePosts.single.result.complete(first);
+    await tester.pumpAndSettle();
+    expect(find.byType(ShareImagePreview), findsNothing);
+    expect(find.widgetWithText(InputChip, '#60'), findsOneWidget);
+    await tester.tap(avatar);
+    await tester.pumpAndSettle();
+    await tester.tap(find.text('分享主帖'));
+    await tester.pump();
+    await tester.binding.handlePopRoute();
+    await tester.pumpAndSettle();
+    await startImageSelection(tester);
+    service.singlePosts.last.result.complete(first);
+    await tester.pumpAndSettle();
+    expect(find.byType(ShareImagePreview), findsNothing);
+    expect(find.text('分享主帖'), findsOneWidget);
+  });
+
+  testWidgets('图片分享主帖加载失败可重试，隐藏的主帖不会出图', (tester) async {
+    await openImageSelection(tester);
+    await tester.tap(find.text('分享主帖'));
+    service.singlePosts.single.result.completeError(StateError('暂时离线'));
+    await tester.pumpAndSettle();
+    expect(find.text(S.current.share_getPostFailed), findsOneWidget);
+    await tester.pump(const Duration(seconds: 6));
+    await tester.pumpAndSettle();
+    await tester.tap(find.text('分享主帖'));
+    service.singlePosts.last.result.complete(
+      _detail(1, 1).postStream.posts.single.copyWith(hidden: true),
+    );
+    await tester.pumpAndSettle();
+    expect(find.text(S.current.share_postUnavailable), findsOneWidget);
+    expect(find.byType(ShareImagePreview), findsNothing);
+    expect(find.text('分享主帖'), findsOneWidget);
+  });
+
+  testWidgets('图片分享在详情页原位勾选，跨屏生成后可以回到阅读位置继续选', (tester) async {
+    tester.view.devicePixelRatio = 1;
+    tester.view.physicalSize = const Size(390, 812);
+    addTearDown(tester.view.reset);
+    addTearDown(() => disposePage(tester));
+    await tester.pumpWidget(app(embedded: false));
+    await tester.pumpAndSettle();
+    final list = tester.widget<TopicPostList>(find.byType(TopicPostList));
+    final position = list.scrollController.offset;
+    final before = tester.getTopLeft(floor(60));
+
+    await startImageSelection(tester);
+    expect(find.byType(ShareImagePreview), findsNothing);
+    expect(find.byType(ShareSelectionBar), findsOneWidget);
+    expect(list.scrollController.offset, position);
+    expect(tester.getTopLeft(floor(60)), before);
+    expect(find.text('分享主帖'), findsOneWidget);
+    expect(service.singlePosts, isEmpty);
+    final first = find.byKey(const ValueKey('share-post-60'));
+    expect(
+      find.descendant(of: first, matching: find.byType(SmartAvatar)),
+      findsWidgets,
+    );
+    await tester.tap(first);
+    await tester.pumpAndSettle();
+    expect(find.text('生成图片 (1)'), findsOneWidget);
+    expect(find.text('分享主帖'), findsNothing);
+    await tester.tap(first);
+    await tester.pumpAndSettle();
+    expect(find.text('点击头像选择楼层'), findsOneWidget);
+    await tester.tap(first);
+    await tester.pumpAndSettle();
+
+    list.scrollController.jumpTo(position + 940);
+    await tester.pumpAndSettle();
+    final next = find.byType(ShareSelectableAvatar).hitTestable().first;
+    final other = tester.widget<ShareSelectableAvatar>(next).post;
+    expect(other.postNumber, greaterThan(60));
+    await tester.tap(next);
+    await tester.pumpAndSettle();
+    final after = list.scrollController.offset;
+    await tester.tap(find.text('生成图片 (2)'));
+    await tester.pumpAndSettle();
+    final poster = tester.widget<ShareImageWidget>(
+      find.byType(ShareImageWidget),
+    );
+    expect(poster.posts.map((post) => post.postNumber), [60, other.postNumber]);
+    expect(find.text('https://linux.do/t/42/60'), findsOneWidget);
+    await tester.tap(find.text('已选 2 层'));
+    await tester.pumpAndSettle();
+    expect(list.scrollController.offset, after);
+    expect(find.text('生成图片 (2)'), findsOneWidget);
+    await tester.binding.handlePopRoute();
+    await tester.pumpAndSettle();
+    expect(find.byType(ShareSelectionBar), findsNothing);
+    expect(find.byType(TopicPostList), findsOneWidget);
+    expect(list.scrollController.offset, after);
+    expect(service.detailCalls, 0);
+    expect(service.singlePosts, isEmpty);
+  });
+
+  testWidgets('图片分享单楼入口默认勾选当前回复，关闭海报后恢复普通头像', (tester) async {
+    tester.view.devicePixelRatio = 1;
+    tester.view.physicalSize = const Size(390, 812);
+    addTearDown(tester.view.reset);
+    addTearDown(() => disposePage(tester));
+    await tester.pumpWidget(app());
+    await tester.pumpAndSettle();
+    final actions = tester.widget<PostActionBar>(
+      find.byWidgetPredicate(
+        (widget) => widget is PostActionBar && widget.post.postNumber == 60,
+      ),
+    );
+    final target = actions.post;
+    actions.onShowMoreMenu();
+    await tester.pumpAndSettle();
+    await tester.tap(find.text(S.current.post_generateShareImage));
+    await tester.pumpAndSettle();
+    expect(find.text('生成图片 (1)'), findsOneWidget);
+    await tester.tap(find.text('生成图片 (1)'));
+    await tester.pumpAndSettle();
+    expect(
+      tester
+          .widget<ShareImageWidget>(find.byType(ShareImageWidget))
+          .posts
+          .single,
+      target,
+    );
+    await tester.tap(
+      find.descendant(
+        of: find.byType(ShareImagePreview),
+        matching: find.byTooltip(S.current.common_close),
+      ),
+    );
+    await tester.pumpAndSettle();
+    expect(find.byType(ShareSelectionBar), findsNothing);
+    expect(find.byKey(const ValueKey('share-post-60')), findsNothing);
+    expectFloorAtTop(tester, 60);
+  });
+
+  testWidgets('图片分享树形模式的主帖和回复头像都能勾选', (tester) async {
+    tester.view.devicePixelRatio = 1;
+    tester.view.physicalSize = const Size(390, 812);
+    addTearDown(tester.view.reset);
+    addTearDown(() => disposePage(tester));
+    initialDetail = _detail(1, 25, total: 25);
+    nestedState = NestedTopicState(
+      opPost: initialDetail.postStream.posts.first,
+      roots: [
+        for (final post in initialDetail.postStream.posts.skip(1))
+          NestedNode(post: post),
+      ],
+    );
+    await container
+        .read(preferencesProvider.notifier)
+        .setDefaultNestedView(true);
+    await tester.pumpWidget(app(initialFloor: 1));
+    await tester.pumpAndSettle();
+    await startImageSelection(tester);
+    for (final n in [2, 1]) {
+      final avatar = find.byKey(ValueKey('share-post-$n')).hitTestable();
+      await tester.tap(avatar);
+      await tester.pumpAndSettle();
+    }
+    await tester.tap(find.text('生成图片 (2)'));
+    await tester.pumpAndSettle();
+    final poster = tester.widget<ShareImageWidget>(
+      find.byType(ShareImageWidget),
+    );
+    expect(poster.posts.map((p) => p.postNumber), [1, 2]);
+  });
 
   Future<void> toggleReadLater(WidgetTester tester) async {
     tester.view.devicePixelRatio = 1;

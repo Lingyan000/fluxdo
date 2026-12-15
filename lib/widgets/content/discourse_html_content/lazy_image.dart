@@ -15,6 +15,7 @@ import '../../../utils/frame_jank_monitor.dart';
 import '../../../utils/image_paint_gate.dart';
 import '../../common/first_paint_probe.dart';
 import '../../common/hero_image.dart';
+import '../../common/image_capture_scope.dart';
 import '../../common/image_lift_menu.dart';
 import '../../common/scroll_image_loader.dart';
 import '../svg_view.dart';
@@ -335,7 +336,7 @@ class _LazyImageState extends State<LazyImage> {
       final baseColor = widget.placeholderColor == null
           ? theme.colorScheme.surfaceContainerHighest.withValues(alpha: 0.2)
           : widget.placeholderColor!.withValues(alpha: 0.35);
-      return Container(
+      final placeholder = Container(
         width: width,
         height: height ?? 200,
         alignment: Alignment.center,
@@ -352,8 +353,19 @@ class _LazyImageState extends State<LazyImage> {
               : M3eCircularProgress(value: progress, size: 24, strokeWidth: 2),
         ),
       );
+      return ImageCaptureScope.placeholder(context, placeholder);
     }
 
+    late final capturing = ImageCaptureScope.active(context);
+    Widget captureError(BuildContext ctx) => ImageCaptureScope.placeholder(
+      ctx,
+      SizedBox(
+        width: width,
+        height: height ?? 200,
+        child: const Center(child: Icon(Symbols.broken_image_rounded)),
+      ),
+      failed: true,
+    );
     final provider = _buildProvider(context);
     final knownSvg =
         widget.cacheKey != null &&
@@ -367,6 +379,8 @@ class _LazyImageState extends State<LazyImage> {
               width: width,
               height: height,
               fit: widget.fit,
+              placeholderBuilder: capturing ? (_) => placeholderBox() : null,
+              errorBuilder: capturing ? captureError : null,
             ),
           )
         : Image(
@@ -452,11 +466,18 @@ class _LazyImageState extends State<LazyImage> {
                     width: width,
                     height: height,
                     fit: widget.fit,
-                    brokenBuilder: broken,
+                    placeholderBuilder: capturing
+                        ? (_) => placeholderBox()
+                        : null,
+                    brokenBuilder: capturing ? captureError : broken,
                   ),
                 );
               }
-              return broken(context);
+              return ImageCaptureScope.placeholder(
+                context,
+                broken(context),
+                failed: true,
+              );
             },
           );
 

@@ -870,23 +870,105 @@ extension _UserActions on _TopicDetailPageState {
   }
 
   void _shareAsImage() {
-    final params = _params;
-    final detail = ref.read(topicDetailProvider(params)).value;
-    if (detail == null) return;
-
-    // 尝试获取已加载的主帖，如果没有则传 null，ShareImagePreview 会自动获取
-    final firstPost = detail.postStream.posts
-        .where((p) => p.postNumber == 1)
-        .firstOrNull;
-    ShareImagePreview.show(context, detail, post: firstPost);
+    if (_selectingForShare || !mounted) return;
+    SelectionCoordinator.instance.clearActive();
+    if (_isOverlayVisibleNotifier.value) _toggleExpandedHeader();
+    setState(() => _selectingForShare = true);
   }
 
   void _sharePostAsImage(Post post) {
+    if (!mounted) return;
+    if (!canSharePost(
+      post,
+      ref.read(preferencesProvider).normalizedBlockedUsernames,
+    )) {
+      ToastService.showInfo(context.l10n.share_postUnavailable);
+      return;
+    }
+    _shareAsImage();
+    if (!_shareSelection.contains(post)) _shareSelection.toggle(post);
+  }
+
+  void _cancelShareSelection() {
+    setState(() => _selectingForShare = false);
+    _shareSelection.clear();
+  }
+
+  Future<void> _shareFirstPostAsImage() async {
+    if (!_selectingForShare || _shareSelection.posts.isNotEmpty) return;
     final params = _params;
     final detail = ref.read(topicDetailProvider(params)).value;
-    if (detail == null) return;
+    if (detail == null || detail.isPrivateMessage) return;
 
-    ShareImagePreview.show(context, detail, post: post);
+    // 筛选后列表首项未必是主帖。只按真实楼号查找，不切换阅读窗口。
+    final nested = _isNestedView
+        ? ref.read(nestedTopicProvider(_activeNestedParams)).value
+        : null;
+    var post =
+        nested?.opPost ??
+        detail.postStream.posts.where((p) => p.postNumber == 1).firstOrNull;
+    if (post == null) {
+      try {
+        post = await _shareSelection.loadFirstPost(
+          () => ref
+              .read(discourseServiceProvider)
+              .getPostByNumber(params.topicId, 1),
+        );
+      } catch (_) {
+        if (mounted && _selectingForShare && _params == params) {
+          ToastService.showError(context.l10n.share_getPostFailed);
+        }
+        return;
+      }
+      if (!mounted ||
+          post == null ||
+          _params != params ||
+          !_selectingForShare ||
+          !_isParentActive ||
+          _route?.isCurrent == false) {
+        return;
+      }
+    }
+    if (post.postNumber != 1 ||
+        !canSharePost(
+          post,
+          ref.read(preferencesProvider).normalizedBlockedUsernames,
+        )) {
+      ToastService.showInfo(context.l10n.share_postUnavailable);
+      return;
+    }
+    _shareSelection.toggle(post);
+    await _generateShareImage();
+  }
+
+  Future<void> _generateShareImage() async {
+    final detail = ref.read(topicDetailProvider(_params)).value;
+    if (detail == null) return;
+    final blocked = ref.read(preferencesProvider).normalizedBlockedUsernames;
+    _shareSelection.refresh(detail.postStream.posts, blocked);
+    if (_isNestedView) {
+      final tree = ref.read(nestedTopicProvider(_activeNestedParams)).value;
+      if (tree != null) {
+        Iterable<Post> loadedPosts() sync* {
+          if (tree.opPost case final op?) yield op;
+          final pending = [...tree.roots, ?tree.contextChain];
+          while (pending.isNotEmpty) {
+            final node = pending.removeLast();
+            yield node.post;
+            pending.addAll(node.children);
+          }
+        }
+
+        _shareSelection.refresh(loadedPosts(), blocked);
+      }
+    }
+    final posts = _shareSelection.snapshot();
+    if (posts.isEmpty) {
+      ToastService.showInfo(context.l10n.share_postUnavailable);
+      return;
+    }
+    final done = await ShareImagePreview.show(context, detail, posts: posts);
+    if (mounted && done == true) _cancelShareSelection();
   }
 
   Post? _currentShortcutPost() {

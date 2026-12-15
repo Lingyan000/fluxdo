@@ -103,6 +103,7 @@ import 'widgets/topic_toc_panel.dart';
 import 'widgets/topic_detail_header.dart';
 import '../../widgets/layout/master_detail_layout.dart';
 import '../../widgets/share/share_image_preview.dart';
+import '../../widgets/share/share_post_selection.dart';
 import '../../widgets/share/export_sheet.dart';
 import '../../widgets/bookmark/bookmark_edit_sheet_launcher.dart';
 import '../../widgets/bookmark/mobile_topic_workspace_app_bar.dart';
@@ -239,6 +240,8 @@ class _TopicDetailPageState extends ConsumerState<TopicDetailPage>
   late final _mountedPages = ref.read(TopicDetailPage._mountedPages);
   late ProviderContainer _providerContainer;
   final _imageRefreshRevision = ValueNotifier<int>(0);
+  final _shareSelection = SharePostSelection();
+  bool _selectingForShare = false;
 
   /// 唯一实例 ID，确保每次打开页面都创建新的 provider 实例
   /// 支持外部传入以在布局切换时复用同一个 provider
@@ -936,6 +939,10 @@ class _TopicDetailPageState extends ConsumerState<TopicDetailPage>
       _exitSearchMode();
       return;
     }
+    if (_selectingForShare) {
+      _cancelShareSelection();
+      return;
+    }
     if (_currentPageNotifier.value != 0) {
       _returnFromAiPage();
       return;
@@ -1115,6 +1122,7 @@ class _TopicDetailPageState extends ConsumerState<TopicDetailPage>
       appRouteObserver.unsubscribe(this);
     }
     WidgetsBinding.instance.removeObserver(this);
+    _shareSelection.dispose();
     _imageRefreshRevision.dispose();
     _expandController.dispose();
     _showTitleNotifier.dispose();
@@ -1589,6 +1597,17 @@ class _TopicDetailPageState extends ConsumerState<TopicDetailPage>
             onPressed: _exitSearchMode,
           ),
         ],
+      );
+    }
+
+    if (_selectingForShare) {
+      return ShareSelectionBar(
+        selection: _shareSelection,
+        onCancel: _cancelShareSelection,
+        onShareFirstPost: detail != null && !detail.isPrivateMessage
+            ? _shareFirstPostAsImage
+            : null,
+        onGenerate: _generateShareImage,
       );
     }
 
@@ -3317,6 +3336,12 @@ class _TopicDetailPageState extends ConsumerState<TopicDetailPage>
     ref.listen(topicDetailProvider(params), (previous, next) {
       if (!context.mounted) return;
       final detail = next.value;
+      if (_selectingForShare && detail != null) {
+        _shareSelection.refresh(
+          detail.postStream.posts,
+          ref.read(preferencesProvider).normalizedBlockedUsernames,
+        );
+      }
       // 记录话题标题到会话状态，供用户卡片「基于话题的私信」预填标题
       //
       // 平行视界下这个话题面板可能在 listener 触发的同一拍被压栈顶替
@@ -3457,6 +3482,15 @@ class _TopicDetailPageState extends ConsumerState<TopicDetailPage>
 
     final searchState = ref.watch(topicSearchProvider(widget.topicId));
     final isSearchMode = searchState.isSearchMode;
+    final hasActiveToolbar = isSearchMode || _selectingForShare;
+    void exitActiveToolbar() {
+      if (isSearchMode) {
+        _exitSearchMode();
+      } else if (_selectingForShare) {
+        _cancelShareSelection();
+      }
+    }
+
     final hasAiModel = ref.watch(hasAvailableAiModelProvider);
     final useSwipeEntry = ref.watch(
       preferencesProvider.select((p) => p.aiSwipeEntry),
@@ -3547,13 +3581,11 @@ class _TopicDetailPageState extends ConsumerState<TopicDetailPage>
       return _wrapEmbeddedStack(
         LazyLoadScope(
           child: PaneProjectionBackBlocker(
-            blocking: isSearchMode,
+            blocking: hasActiveToolbar,
             child: PopScope(
-              canPop: !isSearchMode,
+              canPop: !hasActiveToolbar,
               onPopInvokedWithResult: (bool didPop, dynamic result) {
-                if (!didPop) {
-                  _exitSearchMode();
-                }
+                if (!didPop) exitActiveToolbar();
               },
               child: topicPage,
             ),
@@ -3569,21 +3601,21 @@ class _TopicDetailPageState extends ConsumerState<TopicDetailPage>
         builder: (context, currentPage, _) {
           final isOnAiPage = currentPage != 0;
           return PaneProjectionBackBlocker(
-            blocking: isSearchMode || isOnAiPage,
+            blocking: hasActiveToolbar || isOnAiPage,
             child: PopScope(
-              canPop: !isSearchMode && !isOnAiPage,
+              canPop: !hasActiveToolbar && !isOnAiPage,
               onPopInvokedWithResult: (bool didPop, dynamic result) {
                 if (!didPop) {
                   if (isOnAiPage) {
                     _returnFromAiPage();
                   } else {
-                    _exitSearchMode();
+                    exitActiveToolbar();
                   }
                 }
               },
               child: DirectionalPageView(
                 controller: _pageController,
-                physics: isSearchMode
+                physics: hasActiveToolbar
                     ? const NeverScrollableScrollPhysics()
                     : const ClampingScrollPhysics(),
                 onPageChanged: (page) {
@@ -3800,12 +3832,18 @@ class _TopicDetailPageState extends ConsumerState<TopicDetailPage>
       );
     } else if (detail != null) {
       // 正常内容构建 (保持原有逻辑，但简化提取)
-      content = _buildPostListContent(
-        context,
-        detail,
-        notifier,
-        isLoggedIn,
-        railMode: railMode,
+      content = ShareSelectionScope(
+        topicId: widget.topicId,
+        selection: _selectingForShare ? _shareSelection : null,
+        onStart: _sharePostAsImage,
+        blocked: ref.read(preferencesProvider).normalizedBlockedUsernames,
+        child: _buildPostListContent(
+          context,
+          detail,
+          notifier,
+          isLoggedIn,
+          railMode: railMode,
+        ),
       );
     }
 

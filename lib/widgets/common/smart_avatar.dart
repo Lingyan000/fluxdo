@@ -4,6 +4,7 @@ import 'package:app_icons/app_icons.dart';
 import '../../services/discourse_cache_manager.dart';
 import '../../services/image_decode_spec_memo.dart';
 import 'first_paint_probe.dart';
+import 'image_capture_scope.dart';
 import 'static_svg_image.dart';
 
 /// 智能头像组件
@@ -174,6 +175,12 @@ class _SmartAvatarState extends State<SmartAvatar> {
           gaplessPlayback: true,
           frameBuilder: (context, displayChild, frame, wasSynchronouslyLoaded) {
             if (wasSynchronouslyLoaded || frame != null) return displayChild;
+            if (ImageCaptureScope.active(context)) {
+              return ImageCaptureScope.placeholder(
+                context,
+                _buildFallback(fgColor, innerRadius),
+              );
+            }
             return _buildLoading(fgColor, innerRadius);
           },
           errorBuilder: (context, error, stack) {

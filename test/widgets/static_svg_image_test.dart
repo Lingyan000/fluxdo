@@ -1,3 +1,4 @@
+import 'dart:async';
 import 'dart:convert';
 import 'dart:io';
 import 'dart:typed_data';
@@ -14,6 +15,7 @@ import 'package:fluxdo/services/svg_image_cookies.dart';
 import 'package:fluxdo/services/svg_resvg_service.dart';
 import 'package:fluxdo/utils/image_tool_bytes.dart';
 import 'package:fluxdo/widgets/common/flair_badge.dart';
+import 'package:fluxdo/widgets/common/image_capture_scope.dart';
 import 'package:fluxdo/widgets/common/smart_avatar.dart';
 import 'package:fluxdo/widgets/common/static_svg_image.dart';
 import 'package:fluxdo/widgets/content/animated_svg_view.dart';
@@ -105,6 +107,32 @@ void main() {
     );
     AuthSession().advance();
     expect(StaticSvgCache.peek(_bucket, _url), isNull);
+    // 元数据文件在 rename 返回前就可能可见。虚拟时钟结束前等写入队列真正清空。
+    var flushed = false;
+    unawaited(BlobImageCache.configureForTesting().then((_) => flushed = true));
+    await _until(tester, () => flushed);
+  });
+
+  testWidgets('分享时等待无扩展名提示的 SVG 头像完成嗅探、解析和首绘', (tester) async {
+    server.headers = {
+      'cache-control': ['no-store'],
+    };
+    server.gate = Completer<void>();
+    final controller = ImageCaptureController();
+    await tester.pumpWidget(
+      ImageCaptureScope(controller: controller, child: avatar),
+    );
+    bool? ready;
+    controller.waitForPaint().then((value) => ready = value);
+    await _until(tester, () => server.requests.isNotEmpty);
+    await tester.pump();
+    expect(ready, isNull);
+    server.gate!.complete();
+    await _until(tester, () => ready != null);
+    expect(ready, isTrue);
+    expect(vector, findsOneWidget);
+    expect(server.requests, hasLength(1));
+    await tester.pumpWidget(const SizedBox());
   });
 
   testWidgets('no-store 头像每次挂载恰好一次请求，小图走矢量路径', (tester) async {

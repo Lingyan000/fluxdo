@@ -9,6 +9,7 @@ import '../../models/topic.dart';
 import '../../utils/url_helper.dart';
 import '../common/radial_long_press_menu.dart';
 import '../common/smart_avatar.dart';
+import '../share/share_post_selection.dart';
 import '../user/avatar_action_menu.dart';
 import '../user/user_card.dart';
 import 'nested_reading_scope.dart';
@@ -87,7 +88,7 @@ class _NestedPostAvatarState extends State<NestedPostAvatar> {
             pixelSize: fetchSize,
           )
         : null;
-    return RadialLongPressMenu(
+    final avatar = RadialLongPressMenu(
       onTap: _openUserCard,
       itemsBuilder: () => buildAvatarMenuItems(
         context,
@@ -114,6 +115,14 @@ class _NestedPostAvatarState extends State<NestedPostAvatar> {
           border: widget.border,
         ),
       ),
+    );
+    final post = widget.post;
+    if (post == null) return avatar;
+    return ShareSelectableAvatar(
+      topicId: widget.topicId,
+      post: post,
+      size: widget.avatarSize,
+      child: avatar,
     );
   }
 }

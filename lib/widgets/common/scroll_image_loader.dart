@@ -4,6 +4,7 @@ import 'package:flutter/rendering.dart';
 import 'package:flutter/widgets.dart';
 
 import '../../services/blob_image_cache.dart';
+import 'image_capture_scope.dart';
 
 /// 只接管 Flutter 因为快滚而暂缓的静态图。正常滚动和空闲时，Image
 /// 在列表预建区照常加载，缓存命中也不经过这里。
@@ -26,7 +27,10 @@ abstract final class ScrollImageLoader {
     int? frame,
     bool sync,
   ) {
-    if (frame == null) pending(context);
+    if (frame == null) {
+      pending(context);
+      return ImageCaptureScope.placeholder(context, child);
+    }
     return child;
   }
 

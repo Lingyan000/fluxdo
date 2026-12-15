@@ -1,134 +1,48 @@
-import 'package:common_ui/common_ui.dart';
-import 'package:material_ui/material_ui.dart';
 import 'package:app_icons/app_icons.dart';
-import 'package:flutter/foundation.dart';
+import 'package:common_ui/common_ui.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:m3e_ui/m3e_ui.dart';
+import 'package:material_ui/material_ui.dart';
 
+import '../../l10n/s.dart';
 import '../../models/topic.dart';
 import '../../providers/preferences_provider.dart';
-import '../../services/discourse/discourse_service.dart';
-import '../../l10n/s.dart';
+import '../../providers/theme_provider.dart';
 import '../../services/toast_service.dart';
 import '../../utils/dialog_utils.dart';
 import '../../utils/image_save_utils.dart';
 import '../../utils/screenshot_utils.dart';
+import '../common/image_capture_scope.dart';
+import 'share_image_options.dart';
+import 'share_image_style.dart';
 import 'share_image_widget.dart';
 
-/// 预设的分享图片主题
-enum ShareImageTheme {
-  /// 经典米黄色（浅色）
-  classic(
-    nameKey: 'share_themeClassic',
-    bgColor: Color(0xFFF9F1E4),
-    cardColor: Colors.white,
-    isDark: false,
-  ),
+export 'share_image_style.dart';
 
-  /// 纯白色（浅色）
-  light(
-    nameKey: 'share_themeWhite',
-    bgColor: Color(0xFFFFFFFF),
-    cardColor: Color(0xFFF5F5F5),
-    isDark: false,
-  ),
-
-  /// 深灰色（深色）
-  dark(
-    nameKey: 'share_themeDark',
-    bgColor: Color(0xFF1E1E1E),
-    cardColor: Color(0xFF2D2D2D),
-    isDark: true,
-  ),
-
-  /// 纯黑色（深色）
-  black(
-    nameKey: 'share_themeBlack',
-    bgColor: Color(0xFF000000),
-    cardColor: Color(0xFF1A1A1A),
-    isDark: true,
-  ),
-
-  /// 蓝色调（浅色）
-  blue(
-    nameKey: 'share_themeBlue',
-    bgColor: Color(0xFFE8F4FC),
-    cardColor: Colors.white,
-    isDark: false,
-  ),
-
-  /// 绿色调（浅色）
-  green(
-    nameKey: 'share_themeGreen',
-    bgColor: Color(0xFFE8F5E9),
-    cardColor: Colors.white,
-    isDark: false,
-  );
-
-  const ShareImageTheme({
-    required this.nameKey,
-    required this.bgColor,
-    required this.cardColor,
-    required this.isDark,
-  });
-
-  final String nameKey;
-
-  String get name {
-    final l10n = S.current;
-    switch (nameKey) {
-      case 'share_themeClassic':
-        return l10n.share_themeClassic;
-      case 'share_themeWhite':
-        return l10n.share_themeWhite;
-      case 'share_themeDark':
-        return l10n.share_themeDark;
-      case 'share_themeBlack':
-        return l10n.share_themeBlack;
-      case 'share_themeBlue':
-        return l10n.share_themeBlue;
-      case 'share_themeGreen':
-        return l10n.share_themeGreen;
-      default:
-        return nameKey;
-    }
-  }
-
-  final Color bgColor;
-  final Color cardColor;
-  final bool isDark;
-
-  /// 根据索引获取主题
-  static ShareImageTheme fromIndex(int index) {
-    if (index >= 0 && index < values.length) {
-      return values[index];
-    }
-    return classic;
-  }
-}
-
-/// 分享图片预览页
-/// 以 BottomSheet 形式展示，支持保存和分享
+/// 接收阅读页已经选好的楼层。返回修改时保留选择，点关闭才结束这一轮分享。
 class ShareImagePreview extends ConsumerStatefulWidget {
-  /// 话题详情
+  const ShareImagePreview({
+    super.key,
+    required this.detail,
+    required this.posts,
+  }) : assert(posts.length > 0);
+
   final TopicDetail detail;
+  final List<Post> posts;
 
-  /// 帖子（如果为 null，则显示主帖）
-  final Post? post;
-
-  const ShareImagePreview({super.key, required this.detail, this.post});
-
-  /// 显示预览 Sheet
-  static Future<void> show(
+  static Future<bool?> show(
     BuildContext context,
     TopicDetail detail, {
-    Post? post,
+    required List<Post> posts,
   }) {
-    return showAppBottomSheet(
+    return showAppBottomSheet<bool>(
       context: context,
       isScrollControlled: true,
+      useSafeArea: true,
       backgroundColor: Colors.transparent,
-      builder: (context) => ShareImagePreview(detail: detail, post: post),
+      showDragHandle: false,
+      constraints: const BoxConstraints(maxWidth: 920),
+      builder: (_) => ShareImagePreview(detail: detail, posts: posts),
     );
   }
 
@@ -136,178 +50,234 @@ class ShareImagePreview extends ConsumerStatefulWidget {
   ConsumerState<ShareImagePreview> createState() => _ShareImagePreviewState();
 }
 
-class _ShareImagePreviewState extends ConsumerState<ShareImagePreview> {
-  final GlobalKey _repaintBoundaryKey = GlobalKey();
-  bool _isSaving = false;
-  bool _isSharing = false;
-  late ShareImageTheme _selectedTheme;
+enum _Action { save, share }
 
-  /// 当前要分享的帖子（可能需要从 API 获取）
-  Post? _targetPost;
-  bool _isLoadingPost = false;
-  String? _loadError;
+class _ShareImagePreviewState extends ConsumerState<ShareImagePreview> {
+  static const _layoutKey = 'pref_share_image_layout';
+  final _boundary = GlobalKey();
+  final _images = ImageCaptureController();
+  final _scroll = ScrollController();
+  late ShareImageTheme _palette;
+  late ShareImageLayout _layout;
+  _Action? _action;
+  bool _fitAll = false;
+  double _readingOffset = 0;
+  static const _padding = EdgeInsets.fromLTRB(22, 6, 22, 18);
 
   @override
   void initState() {
     super.initState();
-    // 从偏好设置中读取上次选择的主题
-    final savedIndex = ref.read(preferencesProvider).shareImageThemeIndex;
-    _selectedTheme = ShareImageTheme.fromIndex(savedIndex);
-
-    // 初始化帖子数据
-    _initPost();
-  }
-
-  /// 初始化帖子数据
-  void _initPost() {
-    if (widget.post != null) {
-      // 直接使用传入的帖子
-      _targetPost = widget.post;
-      return;
-    }
-
-    // 尝试从已加载的帖子中查找主帖
-    final mainPost = widget.detail.postStream.posts
-        .where((p) => p.postNumber == 1)
-        .firstOrNull;
-
-    if (mainPost != null) {
-      _targetPost = mainPost;
-      return;
-    }
-
-    // 需要从 API 获取主帖
-    _fetchMainPost();
-  }
-
-  /// 从 API 获取主帖
-  Future<void> _fetchMainPost() async {
-    if (_isLoadingPost) return;
-
-    setState(() {
-      _isLoadingPost = true;
-      _loadError = null;
-    });
-
-    try {
-      final service = DiscourseService();
-      // stream 中第一个就是主帖的 ID
-      final mainPostId = widget.detail.postStream.stream.firstOrNull;
-      if (mainPostId == null) {
-        throw Exception(S.current.share_cannotGetPostId);
-      }
-
-      final postStream = await service.getPosts(widget.detail.id, [mainPostId]);
-      final mainPost = postStream.posts.firstOrNull;
-
-      if (mainPost != null && mounted) {
-        setState(() {
-          _targetPost = mainPost;
-          _isLoadingPost = false;
-        });
-      } else {
-        throw Exception(S.current.share_getPostFailed);
-      }
-    } catch (e) {
-      debugPrint('[ShareImagePreview] fetchMainPost error: $e');
-      if (mounted) {
-        setState(() {
-          _loadError = S.current.common_loadFailedRetry;
-          _isLoadingPost = false;
-        });
-      }
-    }
-  }
-
-  void _selectTheme(ShareImageTheme theme) {
-    setState(() => _selectedTheme = theme);
-    // 保存到偏好设置
-    ref.read(preferencesProvider.notifier).setShareImageThemeIndex(theme.index);
-  }
-
-  /// 基于当前主题创建新的 ThemeData，只改变亮度
-  ThemeData _buildThemeData(ThemeData currentTheme) {
-    final brightness = _selectedTheme.isDark
-        ? Brightness.dark
-        : Brightness.light;
-
-    // 使用当前主题的 seedColor 创建对应亮度的 ColorScheme
-    return ThemeData(
-      useMaterial3: true,
-      brightness: brightness,
-      colorScheme: ColorScheme.fromSeed(
-        seedColor: currentTheme.colorScheme.primary,
-        brightness: brightness,
-      ),
+    _palette = ShareImageTheme.fromIndex(
+      ref.read(preferencesProvider).shareImageThemeIndex,
     );
+    final saved = ref.read(sharedPreferencesProvider).getString(_layoutKey);
+    _layout =
+        ShareImageLayout.values
+            .where((layout) => layout.name == saved)
+            .firstOrNull ??
+        ShareImageLayout.mountain;
   }
 
-  /// 构建预览内容
-  Widget _buildPreviewContent(ThemeData theme) {
-    // 加载中
-    if (_isLoadingPost) {
-      return Center(
-        child: Column(
-          mainAxisAlignment: MainAxisAlignment.center,
-          children: [
-            const CircularProgressIndicator(),
-            const SizedBox(height: 16),
-            Text(S.current.share_loadingPost),
-          ],
-        ),
-      );
-    }
+  @override
+  void dispose() {
+    _scroll.dispose();
+    super.dispose();
+  }
 
-    // 加载失败
-    if (_loadError != null) {
-      return Center(
-        child: Column(
-          mainAxisAlignment: MainAxisAlignment.center,
-          children: [
-            Icon(
-              Symbols.error_rounded,
-              size: 48,
-              color: theme.colorScheme.error,
-            ),
-            const SizedBox(height: 16),
-            Text(_loadError!),
-            const SizedBox(height: 16),
-            FilledButton.icon(
-              onPressed: _fetchMainPost,
-              icon: const Icon(Symbols.refresh_rounded),
-              label: Text(S.current.common_retry),
-            ),
-          ],
-        ),
-      );
-    }
+  void _selectPalette(ShareImageTheme palette) {
+    if (_palette == palette) return;
+    setState(() => _palette = palette);
+    ref
+        .read(preferencesProvider.notifier)
+        .setShareImageThemeIndex(palette.index);
+  }
 
-    // 显示预览
-    return SingleChildScrollView(
-      padding: const EdgeInsets.all(16),
-      child: Center(
-        child: Container(
-          decoration: ShapeDecoration(
-            shadows: [
-              BoxShadow(
-                color: Colors.black.withValues(alpha: 0.1),
-                blurRadius: 20,
-                offset: const Offset(0, 4),
+  void _selectLayout(ShareImageLayout layout) {
+    if (_layout == layout) return;
+    setState(() => _layout = layout);
+    ref.read(sharedPreferencesProvider).setString(_layoutKey, layout.name);
+  }
+
+  void _toggleZoom({double? fraction}) {
+    if (_action != null) return;
+    if (!_fitAll) {
+      _readingOffset = _scroll.hasClients ? _scroll.offset : 0;
+      setState(() => _fitAll = true);
+      return;
+    }
+    setState(() => _fitAll = false);
+    // 等适应宽度后的滚动范围确定。点全图时把该段居中，用按钮切换则返回原位。
+    WidgetsBinding.instance.addPostFrameCallback((_) {
+      if (!mounted || _fitAll || !_scroll.hasClients) return;
+      final position = _scroll.position;
+      final viewport = position.viewportDimension;
+      final height = position.maxScrollExtent + viewport - _padding.vertical;
+      final target = fraction == null
+          ? _readingOffset
+          : _padding.top + fraction * height - viewport / 2;
+      _scroll.jumpTo(target.clamp(0.0, position.maxScrollExtent));
+    });
+  }
+
+  void _zoomAt(TapUpDetails tap) {
+    final height = _boundary.currentContext?.size?.height;
+    if (height != null && height > 0) {
+      _toggleZoom(fraction: tap.localPosition.dy / height);
+    }
+  }
+
+  Future<bool> _confirmMissingImages() async {
+    final l10n = context.l10n;
+    return await showAppDialog<bool>(
+          context: context,
+          builder: (ctx) => AlertDialog(
+            title: Text(l10n.share_missingImages),
+            content: Text(l10n.share_missingImagesHint),
+            actions: [
+              TextButton(
+                onPressed: () => Navigator.of(ctx).pop(false),
+                child: Text(l10n.common_back),
+              ),
+              FilledButton(
+                onPressed: () => Navigator.of(ctx).pop(true),
+                child: Text(l10n.share_exportAnyway),
               ),
             ],
-            shape: RoundedSuperellipseBorder(
-              borderRadius: context.shapes.borderRadius(12),
+          ),
+        ) ??
+        false;
+  }
+
+  bool get _active => mounted && ModalRoute.isCurrentOf(context) != false;
+
+  Future<void> _export(_Action action) async {
+    if (_action != null || widget.posts.isEmpty) return;
+    final l10n = context.l10n;
+    setState(() => _action = action);
+    try {
+      final ready = await _images.waitForPaint();
+      if (!_active) return;
+      if (!ready) {
+        if (!await _confirmMissingImages()) return;
+        await WidgetsBinding.instance.endOfFrame;
+        if (!_active) return;
+      }
+      final bytes = await ScreenshotUtils.captureWidget(_boundary);
+      if (!_active) return;
+      if (bytes == null) {
+        ToastService.showError(l10n.share_screenshotFailed);
+        return;
+      }
+      if (action == _Action.save) {
+        await ScreenshotUtils.saveToGallery(bytes);
+      } else {
+        await ScreenshotUtils.shareImage(bytes);
+      }
+    } catch (error) {
+      debugPrint('[ShareImagePreview] $action error: $error');
+      if (mounted) {
+        ToastService.showError(
+          action == _Action.save
+              ? l10n.share_saveFailed
+              : l10n.common_shareFailed,
+        );
+      }
+    } finally {
+      if (mounted) setState(() => _action = null);
+    }
+  }
+
+  Widget _toolbar() {
+    final theme = Theme.of(context);
+    final l10n = context.l10n;
+    final surface = theme.colorScheme.surface.withValues(alpha: .87);
+    return Padding(
+      padding: const EdgeInsets.fromLTRB(14, 9, 14, 8),
+      child: Row(
+        mainAxisAlignment: MainAxisAlignment.spaceBetween,
+        children: [
+          IconButton.filledTonal(
+            tooltip: l10n.common_close,
+            style: IconButton.styleFrom(
+              backgroundColor: surface,
+              foregroundColor: theme.colorScheme.onSurface,
+            ),
+            onPressed: () => Navigator.of(context).pop(true),
+            icon: const Icon(Symbols.close_rounded, size: 21),
+          ),
+          Flexible(
+            child: Tooltip(
+              message: l10n.share_selectPosts,
+              child: TextButton.icon(
+                style: TextButton.styleFrom(
+                  backgroundColor: surface,
+                  foregroundColor: theme.colorScheme.onSurface,
+                  padding: const EdgeInsets.symmetric(horizontal: 16),
+                ),
+                onPressed: () => Navigator.of(context).pop(false),
+                icon: const Icon(Symbols.edit_rounded, size: 16),
+                label: Text(
+                  l10n.share_selectedPosts(widget.posts.length),
+                  maxLines: 1,
+                  overflow: TextOverflow.ellipsis,
+                ),
+              ),
             ),
           ),
-          clipBehavior: Clip.antiAlias,
-          // 使用 Theme 包裹，基于当前主题但强制亮/暗模式
-          child: Theme(
-            data: _buildThemeData(theme),
-            child: ShareImageWidget(
-              detail: widget.detail,
-              post: _targetPost,
-              repaintBoundaryKey: _repaintBoundaryKey,
-              shareTheme: _selectedTheme,
+          IconButton.filledTonal(
+            tooltip: _fitAll ? l10n.share_fitWidth : l10n.share_fitAll,
+            style: IconButton.styleFrom(
+              backgroundColor: surface,
+              foregroundColor: theme.colorScheme.onSurface,
+            ),
+            onPressed: _action != null ? null : _toggleZoom,
+            icon: Icon(
+              _fitAll ? Symbols.zoom_in_rounded : Symbols.fit_screen_rounded,
+              size: 22,
+            ),
+          ),
+        ],
+      ),
+    );
+  }
+
+  Widget _poster(SharePosterColors colors) {
+    final theme = Theme.of(context);
+    final radius = context.shapes.borderRadius(10);
+    return DecoratedBox(
+      decoration: ShapeDecoration(
+        shape: RoundedSuperellipseBorder(borderRadius: radius),
+        shadows: [
+          BoxShadow(
+            color: theme.colorScheme.shadow.withValues(alpha: .17),
+            blurRadius: 18,
+            offset: const Offset(0, 6),
+          ),
+          BoxShadow(
+            color: theme.colorScheme.shadow.withValues(alpha: .08),
+            blurRadius: 3,
+          ),
+        ],
+      ),
+      child: ClipRSuperellipse(
+        borderRadius: radius,
+        child: GestureDetector(
+          behavior: HitTestBehavior.opaque,
+          onTapUp: _fitAll ? _zoomAt : null,
+          child: IgnorePointer(
+            ignoring: _action != null || _fitAll,
+            child: ImageCaptureScope(
+              controller: _images,
+              child: _PosterTheme(
+                dark: colors.dark,
+                child: ShareImageWidget(
+                  detail: widget.detail,
+                  posts: widget.posts,
+                  repaintBoundaryKey: _boundary,
+                  shareTheme: _palette,
+                  layout: _layout,
+                ),
+              ),
             ),
           ),
         ),
@@ -315,245 +285,242 @@ class _ShareImagePreviewState extends ConsumerState<ShareImagePreview> {
     );
   }
 
-  Future<Uint8List?> _captureImage() async {
-    // 等待一帧确保渲染完成
-    await Future.delayed(const Duration(milliseconds: 50));
-    return ScreenshotUtils.captureWidget(_repaintBoundaryKey);
+  Widget _preview(SharePosterColors colors) {
+    final theme = Theme.of(context);
+    final base = theme.colorScheme.surfaceContainer;
+    final tint = Color.lerp(
+      base,
+      colors.accent,
+      theme.brightness == Brightness.dark ? .14 : .105,
+    )!;
+    return DecoratedBox(
+      decoration: BoxDecoration(
+        gradient: LinearGradient(
+          begin: Alignment.topLeft,
+          end: Alignment.bottomRight,
+          colors: [tint, base, Color.lerp(base, colors.accent, .18)!],
+        ),
+      ),
+      child: CustomPaint(
+        painter: _CanvasDots(
+          theme.colorScheme.onSurface.withValues(alpha: .08),
+        ),
+        child: Column(
+          children: [
+            _toolbar(),
+            Expanded(
+              child: LayoutBuilder(
+                builder: (context, box) {
+                  // 两种缩放只改变印刷区域外的约束，切换时复用正文和截图边界。
+                  return SingleChildScrollView(
+                    controller: _scroll,
+                    padding: _padding,
+                    child: SizedBox(
+                      height: _fitAll
+                          ? (box.maxHeight - _padding.vertical).clamp(
+                              0.0,
+                              double.infinity,
+                            )
+                          : null,
+                      width: double.infinity,
+                      child: Center(
+                        child: FittedBox(
+                          fit: BoxFit.scaleDown,
+                          child: _poster(colors),
+                        ),
+                      ),
+                    ),
+                  );
+                },
+              ),
+            ),
+          ],
+        ),
+      ),
+    );
   }
 
-  Future<void> _saveImage() async {
-    if (_isSaving || _targetPost == null) return;
-    setState(() => _isSaving = true);
-
-    try {
-      final bytes = await _captureImage();
-      if (bytes == null) {
-        throw Exception(S.current.share_screenshotFailed);
-      }
-      // 成功/失败/权限提示由 ImageSaveUtils 统一给出，这里只管 loading 状态
-      await ScreenshotUtils.saveToGallery(bytes);
-    } catch (e) {
-      debugPrint('[ShareImagePreview] saveImage error: $e');
-      if (mounted) {
-        ToastService.showError(S.current.share_saveFailed);
-      }
-    } finally {
-      if (mounted) {
-        setState(() => _isSaving = false);
-      }
-    }
+  Widget _buttons({required bool compact}) {
+    final enabled = _action == null;
+    final height = compact ? 42.0 : 50.0;
+    return Padding(
+      padding: EdgeInsets.fromLTRB(16, compact ? 7 : 14, 16, compact ? 8 : 15),
+      child: Row(
+        children: [
+          Expanded(
+            child: SizedBox(
+              height: height,
+              child: OutlinedButton.icon(
+                style: OutlinedButton.styleFrom(
+                  padding: const EdgeInsets.symmetric(horizontal: 6),
+                ),
+                onPressed: enabled ? () => _export(_Action.save) : null,
+                icon: _action == _Action.save
+                    ? const LoadingSpinner(size: 18)
+                    : const Icon(Symbols.save_alt_rounded, size: 20),
+                label: Text(
+                  ImageSaveUtils.actionLabel,
+                  maxLines: 1,
+                  overflow: TextOverflow.ellipsis,
+                ),
+              ),
+            ),
+          ),
+          const SizedBox(width: 12),
+          Expanded(
+            child: SizedBox(
+              height: height,
+              child: FilledButton.icon(
+                style: FilledButton.styleFrom(
+                  padding: const EdgeInsets.symmetric(horizontal: 6),
+                ),
+                onPressed: enabled ? () => _export(_Action.share) : null,
+                icon: _action == _Action.share
+                    ? const LoadingSpinner(size: 18)
+                    : const Icon(Symbols.share_rounded, size: 20),
+                label: Text(
+                  context.l10n.common_shareImage,
+                  maxLines: 1,
+                  overflow: TextOverflow.ellipsis,
+                ),
+              ),
+            ),
+          ),
+        ],
+      ),
+    );
   }
 
-  Future<void> _shareImage() async {
-    if (_isSharing || _targetPost == null) return;
-    setState(() => _isSharing = true);
+  @override
+  Widget build(BuildContext context) {
+    final colors = SharePosterColors(_layout, _palette);
+    final theme = Theme.of(context);
+    return FractionallySizedBox(
+      heightFactor: .97,
+      child: Material(
+        color: theme.colorScheme.surface,
+        clipBehavior: Clip.antiAlias,
+        shape: RoundedSuperellipseBorder(
+          borderRadius: BorderRadius.vertical(top: context.shapes.radius(28)),
+        ),
+        child: SafeArea(
+          top: false,
+          child: LayoutBuilder(
+            builder: (context, box) {
+              final side =
+                  box.maxWidth >= 680 ||
+                  (box.maxWidth >= 520 && box.maxHeight < 450);
+              final compact = box.maxHeight < 460;
+              final options = ShareImageOptions(
+                side: side,
+                compact: compact,
+                layout: _layout,
+                palette: _palette,
+                onLayout: _action == null ? _selectLayout : null,
+                onPalette: _action == null ? _selectPalette : null,
+              );
+              final preview = Expanded(child: _preview(colors));
+              if (side) {
+                return Row(
+                  children: [
+                    preview,
+                    SizedBox(
+                      width: (box.maxWidth * .42).clamp(248.0, 356.0),
+                      child: Column(
+                        children: [
+                          const SizedBox(height: 8),
+                          Expanded(child: options),
+                          _buttons(compact: compact),
+                        ],
+                      ),
+                    ),
+                  ],
+                );
+              }
+              return Column(
+                children: [
+                  preview,
+                  ConstrainedBox(
+                    constraints: BoxConstraints(maxHeight: box.maxHeight * .43),
+                    child: options,
+                  ),
+                  _buttons(compact: compact),
+                ],
+              );
+            },
+          ),
+        ),
+      ),
+    );
+  }
+}
 
-    try {
-      final bytes = await _captureImage();
-      if (bytes == null) {
-        throw Exception(S.current.share_screenshotFailed);
-      }
+class _CanvasDots extends CustomPainter {
+  const _CanvasDots(this.color);
+  final Color color;
 
-      await ScreenshotUtils.shareImage(bytes);
-    } catch (e) {
-      debugPrint('[ShareImagePreview] shareImage error: $e');
-      if (mounted) {
-        ToastService.showError(S.current.common_shareFailed);
-      }
-    } finally {
-      if (mounted) {
-        setState(() => _isSharing = false);
+  @override
+  void paint(Canvas canvas, Size size) {
+    final dot = Paint()..color = color;
+    for (var x = 9.0; x < size.width; x += 16) {
+      for (var y = 8.0; y < size.height; y += 16) {
+        canvas.drawCircle(Offset(x, y), .85, dot);
       }
     }
   }
 
   @override
-  Widget build(BuildContext context) {
-    final theme = Theme.of(context);
-    final screenHeight = MediaQuery.of(context).size.height;
-    final bottomPadding = MediaQuery.of(context).padding.bottom;
+  bool shouldRepaint(_CanvasDots old) => old.color != color;
+}
 
-    return Container(
-      height: screenHeight * 0.85,
-      decoration: ShapeDecoration(
-        color: theme.colorScheme.surface,
-        shape: RoundedSuperellipseBorder(
-          borderRadius: BorderRadius.vertical(top: context.shapes.radius(16)),
-        ),
+/// 截图使用选择的明暗和固定排版宽度，和弹框的主题、屏宽解耦。
+class _PosterTheme extends StatefulWidget {
+  const _PosterTheme({required this.dark, required this.child});
+
+  final bool dark;
+  final Widget child;
+
+  @override
+  State<_PosterTheme> createState() => _PosterThemeState();
+}
+
+class _PosterThemeState extends State<_PosterTheme> {
+  final _themes = <bool, ThemeData>{};
+
+  @override
+  void didChangeDependencies() {
+    super.didChangeDependencies();
+    _themes.clear();
+  }
+
+  ThemeData _buildTheme() {
+    final parent = Theme.of(context);
+    return ThemeData(
+      colorScheme: ColorScheme.fromSeed(
+        seedColor: parent.colorScheme.primary,
+        brightness: widget.dark ? Brightness.dark : Brightness.light,
       ),
-      child: Column(
-        children: [
-          // 顶部拖动条
-          Container(
-            margin: const EdgeInsets.symmetric(vertical: 12),
-            width: 40,
-            height: 4,
-            decoration: ShapeDecoration(
-              color: theme.colorScheme.onSurfaceVariant.withValues(alpha: 0.3),
-              shape: RoundedSuperellipseBorder(
-                borderRadius: context.shapes.borderRadius(2),
-              ),
-            ),
-          ),
+      fontFamily: parent.textTheme.bodyMedium?.fontFamily,
+      extensions: [context.shapes],
+    );
+  }
 
-          // 标题栏
-          Padding(
-            padding: const EdgeInsets.symmetric(horizontal: 16),
-            child: Row(
-              children: [
-                IconButton(
-                  onPressed: () => Navigator.pop(context),
-                  icon: const Icon(Symbols.close_rounded),
-                ),
-                Expanded(
-                  child: Text(
-                    context.l10n.share_shareImageTitle,
-                    style: TextStyle(fontSize: 18, fontWeight: FontWeight.w500),
-                    textAlign: TextAlign.center,
-                  ),
-                ),
-                const SizedBox(width: 48), // 平衡左侧按钮
-              ],
-            ),
-          ),
-
-          const SizedBox(height: 8),
-
-          // 图片预览区域
-          Expanded(child: _buildPreviewContent(theme)),
-
-          // 选项区域
-          Container(
-            padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 12),
-            decoration: BoxDecoration(
-              color: theme.colorScheme.surfaceContainerHighest.withValues(
-                alpha: 0.5,
-              ),
-            ),
-            child: Column(
-              mainAxisSize: MainAxisSize.min,
-              children: [
-                // 主题色卡选择
-                Row(
-                  mainAxisAlignment: MainAxisAlignment.spaceEvenly,
-                  children: ShareImageTheme.values.map((t) {
-                    final isSelected = t == _selectedTheme;
-                    return GestureDetector(
-                      onTap: () => _selectTheme(t),
-                      child: Column(
-                        mainAxisSize: MainAxisSize.min,
-                        children: [
-                          Container(
-                            width: 36,
-                            height: 36,
-                            decoration: BoxDecoration(
-                              color: t.bgColor,
-                              shape: BoxShape.circle,
-                              border: Border.all(
-                                color: isSelected
-                                    ? theme.colorScheme.primary
-                                    : theme.colorScheme.outline.withValues(
-                                        alpha: 0.3,
-                                      ),
-                                width: isSelected ? 2.5 : 1,
-                              ),
-                              boxShadow: isSelected
-                                  ? [
-                                      BoxShadow(
-                                        color: theme.colorScheme.primary
-                                            .withValues(alpha: 0.3),
-                                        blurRadius: 8,
-                                      ),
-                                    ]
-                                  : null,
-                            ),
-                            child: isSelected
-                                ? Icon(
-                                    Symbols.check_rounded,
-                                    size: 18,
-                                    color: t.isDark
-                                        ? Colors.white
-                                        : Colors.black87,
-                                  )
-                                : null,
-                          ),
-                          const SizedBox(height: 4),
-                          Text(
-                            t.name,
-                            style: TextStyle(
-                              fontSize: 10,
-                              color: isSelected
-                                  ? theme.colorScheme.primary
-                                  : theme.colorScheme.onSurfaceVariant,
-                              fontWeight: isSelected
-                                  ? FontWeight.w500
-                                  : FontWeight.normal,
-                            ),
-                          ),
-                        ],
-                      ),
-                    );
-                  }).toList(),
-                ),
-              ],
-            ),
-          ),
-
-          // 底部操作按钮
-          Container(
-            padding: EdgeInsets.only(
-              left: 16,
-              right: 16,
-              top: 12,
-              bottom: 12 + bottomPadding,
-            ),
-            decoration: BoxDecoration(
-              color: theme.colorScheme.surface,
-              border: Border(
-                top: BorderSide(
-                  color: theme.colorScheme.outlineVariant.withValues(
-                    alpha: 0.3,
-                  ),
-                ),
-              ),
-            ),
-            child: Row(
-              children: [
-                // 保存按钮
-                Expanded(
-                  child: OutlinedButton.icon(
-                    onPressed: (_isSaving || _targetPost == null)
-                        ? null
-                        : _saveImage,
-                    icon: _isSaving
-                        ? const LoadingSpinner(size: 18)
-                        : const Icon(Symbols.save_alt_rounded),
-                    label: Text(ImageSaveUtils.actionLabel),
-                    style: OutlinedButton.styleFrom(
-                      padding: const EdgeInsets.symmetric(vertical: 12),
-                    ),
-                  ),
-                ),
-                const SizedBox(width: 12),
-                // 分享按钮
-                Expanded(
-                  child: FilledButton.icon(
-                    onPressed: (_isSharing || _targetPost == null)
-                        ? null
-                        : _shareImage,
-                    icon: _isSharing
-                        ? const LoadingSpinner(size: 18, color: Colors.white)
-                        : const Icon(Symbols.share_rounded),
-                    label: Text(context.l10n.common_share),
-                    style: FilledButton.styleFrom(
-                      padding: const EdgeInsets.symmetric(vertical: 12),
-                    ),
-                  ),
-                ),
-              ],
-            ),
-          ),
-        ],
+  @override
+  Widget build(BuildContext context) {
+    final theme = _themes.putIfAbsent(widget.dark, _buildTheme);
+    final media = MediaQuery.of(context);
+    return Theme(
+      data: theme,
+      child: MediaQuery(
+        data: media.copyWith(
+          size: Size(ShareImageWidget.width, media.size.height),
+          devicePixelRatio: 2,
+          textScaler: TextScaler.noScaling,
+        ),
+        child: DefaultTextStyle(
+          style: theme.textTheme.bodyMedium!,
+          child: widget.child,
+        ),
       ),
     );
   }

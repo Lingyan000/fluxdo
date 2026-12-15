@@ -23,6 +23,7 @@ import '../../../utils/responsive.dart';
 import '../../../widgets/nested/nested_post_card.dart';
 import '../../../widgets/post/post_item/post_item.dart';
 import '../../../widgets/post/post_typography.dart';
+import '../../../widgets/share/share_post_selection.dart';
 import 'topic_detail_header.dart';
 import 'shared_issue_button.dart';
 import 'topic_more_topics.dart';
@@ -686,6 +687,11 @@ class _NestedPostListState extends ConsumerState<NestedPostList> {
             child: PostItem(
               post: opPost,
               topicId: widget.topicId,
+              onShareAsImage: ShareSelectionScope.entry(
+                context,
+                widget.topicId,
+                opPost,
+              ),
               categoryId: widget.detail.categoryId,
               isTopicOwner: true,
               topicHasAcceptedAnswer: widget.detail.hasAcceptedAnswer,

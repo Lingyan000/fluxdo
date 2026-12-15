@@ -47,6 +47,7 @@ import '../utils/image_zoom_cursor.dart';
 import '../utils/link_launcher.dart';
 import '../utils/url_helper.dart';
 import '../widgets/common/image_context_menu.dart';
+import '../widgets/common/image_capture_scope.dart';
 import '../widgets/common/image_lift_menu.dart';
 import '../widgets/common/scroll_image_loader.dart';
 import '../widgets/common/smart_avatar.dart';
@@ -938,17 +939,23 @@ class FluxdoRenderCallbacks {
                     width: width,
                     height: height,
                     child: Center(
-                      child: loading
-                          ? const SizedBox(
-                              width: 16,
-                              height: 16,
-                              child: CircularProgressIndicator(strokeWidth: 2),
-                            )
-                          : Icon(
-                              Symbols.broken_image_rounded,
-                              color: Theme.of(context).colorScheme.outline,
-                              size: 24,
-                            ),
+                      child: ImageCaptureScope.placeholder(
+                        context,
+                        loading
+                            ? const SizedBox(
+                                width: 16,
+                                height: 16,
+                                child: CircularProgressIndicator(
+                                  strokeWidth: 2,
+                                ),
+                              )
+                            : Icon(
+                                Symbols.broken_image_rounded,
+                                color: Theme.of(context).colorScheme.outline,
+                                size: 24,
+                              ),
+                        failed: !loading,
+                      ),
                     ),
                   ),
                 );
@@ -1463,7 +1470,18 @@ class FluxdoRenderCallbacks {
                     url: resolvedUrl,
                     width: dispW,
                     height: dispH,
-                    placeholderBuilder: (_) => const LoadingSpinner(size: 24),
+                    placeholderBuilder: (context) =>
+                        ImageCaptureScope.placeholder(
+                          context,
+                          const LoadingSpinner(size: 24),
+                        ),
+                    errorBuilder: ImageCaptureScope.active(lbCtx)
+                        ? (context) => ImageCaptureScope.placeholder(
+                            context,
+                            const Icon(Symbols.broken_image_rounded),
+                            failed: true,
+                          )
+                        : null,
                   ),
                 ),
               ),
@@ -2013,7 +2031,10 @@ class _MermaidBlockState extends State<_MermaidBlock> {
           gaplessPlayback: true,
           frameBuilder: (context, child, frame, wasSync) {
             if (wasSync || frame != null) return child;
-            return _buildShimmer(theme, withMargin: false);
+            return ImageCaptureScope.placeholder(
+              context,
+              _buildShimmer(theme, withMargin: false),
+            );
           },
           errorBuilder: (context, error, stack) {
             if (!onInk) {
@@ -2023,7 +2044,10 @@ class _MermaidBlockState extends State<_MermaidBlock> {
                   setState(() => _sourceIndex = 1);
                 }
               });
-              return _buildShimmer(theme, withMargin: false);
+              return ImageCaptureScope.placeholder(
+                context,
+                _buildShimmer(theme, withMargin: false),
+              );
             }
             return Center(
               child: Column(
