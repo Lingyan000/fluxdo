@@ -1,12 +1,14 @@
+import 'dart:io';
 import 'dart:ui' as ui;
+
+import 'package:cross_file/cross_file.dart';
 import 'package:flutter/foundation.dart';
 import 'package:flutter/rendering.dart';
 import 'package:flutter/widgets.dart';
-import 'package:image/image.dart' as img;
 import 'package:path_provider/path_provider.dart';
-import 'package:cross_file/cross_file.dart';
-import 'dart:io';
+
 import 'image_save_utils.dart';
+import 'long_screenshot_png.dart';
 import 'share_utils.dart';
 
 /// Widget 截图工具类
@@ -18,13 +20,17 @@ class ScreenshotUtils {
 
   /// 截取 Widget 为图片字节
   /// [key] - Widget 的 GlobalKey（需要包裹在 RepaintBoundary 中）
-  /// [pixelRatio] - 像素比率，默认 2.0（参考 linuxdo-scripts）
+  /// [pixelRatio] - 像素比率，默认 2.0
   ///
   /// 内部自动判断：纹理尺寸未超限时直接截图，超限时分块截图拼接，
   /// 始终保持原始 pixelRatio，不降低画质。
-  static Future<Uint8List?> captureWidget(GlobalKey key, {double pixelRatio = 2.0}) async {
+  static Future<Uint8List?> captureWidget(
+    GlobalKey key, {
+    double pixelRatio = 2.0,
+  }) async {
     try {
-      final boundary = key.currentContext?.findRenderObject() as RenderRepaintBoundary?;
+      final boundary =
+          key.currentContext?.findRenderObject() as RenderRepaintBoundary?;
       if (boundary == null) {
         debugPrint('[ScreenshotUtils] RenderRepaintBoundary not found');
         return null;
@@ -37,12 +43,16 @@ class ScreenshotUtils {
 
       // 纹理尺寸未超限，直接截图
       if (textureWidth <= _maxTextureSize && textureHeight <= _maxTextureSize) {
-        debugPrint('[ScreenshotUtils] 直接截图 (${widgetWidth}x$widgetHeight @ $pixelRatio)');
+        debugPrint(
+          '[ScreenshotUtils] 直接截图 (${widgetWidth}x$widgetHeight @ $pixelRatio)',
+        );
         return await _captureDirectly(boundary, pixelRatio);
       }
 
       // 纹理超限，分块截图拼接，保持原始 pixelRatio
-      debugPrint('[ScreenshotUtils] 分块截图 (${widgetWidth}x$widgetHeight @ $pixelRatio)');
+      debugPrint(
+        '[ScreenshotUtils] 分块截图 (${widgetWidth}x$widgetHeight @ $pixelRatio)',
+      );
       return await _captureInChunks(boundary, pixelRatio);
     } catch (e) {
       debugPrint('[ScreenshotUtils] captureWidget error: $e');
@@ -51,7 +61,10 @@ class ScreenshotUtils {
   }
 
   /// 直接截图（用于纹理尺寸不超限的情况）
-  static Future<Uint8List?> _captureDirectly(RenderRepaintBoundary boundary, double pixelRatio) async {
+  static Future<Uint8List?> _captureDirectly(
+    RenderRepaintBoundary boundary,
+    double pixelRatio,
+  ) async {
     final image = await boundary.toImage(pixelRatio: pixelRatio);
     try {
       final byteData = await image.toByteData(format: ui.ImageByteFormat.png);
@@ -65,71 +78,45 @@ class ScreenshotUtils {
     }
   }
 
-  /// 分块截图拼接（用于超长帖）
-  /// 使用 image package 在 CPU 端拼接，避免最终合成时再次触碰 GPU 纹理限制
-  static Future<Uint8List?> _captureInChunks(RenderRepaintBoundary boundary, double pixelRatio) async {
+  /// 按物理像素分块，避免非整数倍率下接缝重叠或少一行。
+  static Future<Uint8List> _captureInChunks(
+    RenderRepaintBoundary boundary,
+    double pixelRatio,
+  ) async {
     // ignore: invalid_use_of_protected_member
     final layer = boundary.layer;
-    if (layer is! OffsetLayer) {
-      debugPrint('[ScreenshotUtils] layer is not OffsetLayer');
-      return null;
-    }
+    if (layer is! OffsetLayer) throw StateError('截图图层不可用');
+    final size = boundary.size;
+    final width = (size.width * pixelRatio).ceil();
+    final height = (size.height * pixelRatio).ceil();
 
-    final widgetWidth = boundary.size.width;
-    final widgetHeight = boundary.size.height;
-    // 每块的最大逻辑高度（确保每块纹理高度不超限）
-    final chunkLogicalHeight = (_maxTextureSize / pixelRatio).floorToDouble();
-    final chunkCount = (widgetHeight / chunkLogicalHeight).ceil();
-
-    final totalPixelWidth = (widgetWidth * pixelRatio).ceil();
-    final totalPixelHeight = (widgetHeight * pixelRatio).ceil();
-
-    debugPrint('[ScreenshotUtils] 分块截图：$chunkCount 块，每块逻辑高度 $chunkLogicalHeight');
-
-    // 在 CPU 端创建最终图像
-    final fullImage = img.Image(width: totalPixelWidth, height: totalPixelHeight);
-
-    for (int i = 0; i < chunkCount; i++) {
-      final top = i * chunkLogicalHeight;
-      final height = (top + chunkLogicalHeight > widgetHeight)
-          ? widgetHeight - top
-          : chunkLogicalHeight;
-
-      final bounds = Rect.fromLTWH(0, top, widgetWidth, height);
-      final chunkImage = await layer.toImage(bounds, pixelRatio: pixelRatio);
-
-      try {
-        // 获取 RGBA 原始像素数据
-        final byteData = await chunkImage.toByteData(format: ui.ImageByteFormat.rawRgba);
-        if (byteData == null) continue;
-
-        final chunkPixelWidth = chunkImage.width;
-        final chunkPixelHeight = chunkImage.height;
-        final pixels = byteData.buffer.asUint8List();
-        final yOffset = (top * pixelRatio).round();
-
-        // 逐行复制像素到最终图像
-        for (int y = 0; y < chunkPixelHeight; y++) {
-          final destY = yOffset + y;
-          if (destY >= totalPixelHeight) break;
-          for (int x = 0; x < chunkPixelWidth; x++) {
-            if (x >= totalPixelWidth) break;
-            final srcIndex = (y * chunkPixelWidth + x) * 4;
-            final r = pixels[srcIndex];
-            final g = pixels[srcIndex + 1];
-            final b = pixels[srcIndex + 2];
-            final a = pixels[srcIndex + 3];
-            fullImage.setPixelRgba(x, destY, r, g, b, a);
-          }
+    Stream<Uint8List> pixels() async* {
+      for (int top = 0; top < height; top += _maxTextureSize) {
+        if (!boundary.attached || boundary.size != size) {
+          throw StateError('截图期间卡片已关闭或尺寸发生变化');
         }
-      } finally {
-        chunkImage.dispose();
+        final rows = (height - top).clamp(1, _maxTextureSize);
+        final image = await layer.toImage(
+          Rect.fromLTWH(0, top / pixelRatio, size.width, rows / pixelRatio),
+          pixelRatio: pixelRatio,
+        );
+        final ByteData? bytes;
+        try {
+          bytes = await image.toByteData(
+            format: ui.ImageByteFormat.rawStraightRgba,
+          );
+        } finally {
+          image.dispose();
+        }
+        // 不能跳过失败的分块，否则分享出去的长图会缺一整段内容。
+        if (bytes == null || bytes.lengthInBytes < width * rows * 4) {
+          throw StateError('截图分块读取失败');
+        }
+        yield Uint8List.sublistView(bytes, 0, width * rows * 4);
       }
     }
 
-    // CPU 端编码为 PNG
-    final pngBytes = img.encodePng(fullImage);
-    return Uint8List.fromList(pngBytes);
+    return encodeLongScreenshot(width: width, height: height, pixels: pixels());
   }
 
   /// 保存图片（移动端进相册、桌面端另存为文件），提示由 [ImageSaveUtils] 统一给出
@@ -144,7 +131,8 @@ class ScreenshotUtils {
     try {
       // 创建临时文件
       final tempDir = await getTemporaryDirectory();
-      final name = filename ?? 'fluxdo_share_${DateTime.now().millisecondsSinceEpoch}';
+      final name =
+          filename ?? 'fluxdo_share_${DateTime.now().millisecondsSinceEpoch}';
       final file = File('${tempDir.path}/$name.png');
       await file.writeAsBytes(bytes);
 
