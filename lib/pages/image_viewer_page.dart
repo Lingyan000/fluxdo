@@ -1595,7 +1595,11 @@ class _ImageViewerPageState extends ConsumerState<ImageViewerPage>
   }
 
   /// 显示图片长按菜单（不含「查看大图」，因为已在查看页内）
-  void _showContextMenu(BuildContext context, {Offset? position}) {
+  void _showContextMenu(
+    BuildContext context, {
+    Offset? position,
+    Widget? sheetFooter,
+  }) {
     if (_isEditing.value) return;
     ImageContextMenu.show(
       context: context,
@@ -1607,6 +1611,10 @@ class _ImageViewerPageState extends ConsumerState<ImageViewerPage>
       onEdit: _isEditing.value ? null : _editCurrentImage,
       onRecognize: _recognizeText,
       onTranslate: _translateImage,
+      sheetFooter: sheetFooter,
+      editHint: _currentImageMayBeAnimated
+          ? S.current.imageViewer_editFrameHint
+          : null,
       editLabel: widget.onReply == null
           ? S.current.imageUpload_editImage
           : S.current.imageViewer_editReply,
@@ -1815,11 +1823,27 @@ class _ImageViewerPageState extends ConsumerState<ImageViewerPage>
     final targetPage = currentIndex;
     _imageLongPressSelecting = false;
     void openMenu() {
-      if (!mounted || !context.mounted || currentIndex != targetPage) return;
+      if (!mounted ||
+          !context.mounted ||
+          currentIndex != targetPage ||
+          ModalRoute.of(context)?.isCurrent == false) {
+        return;
+      }
+      _imageLongPressSelecting = false;
       if (isMemory) {
         _showBytesContextMenu(context);
       } else {
         _showContextMenu(context);
+      }
+    }
+
+    // 适屏留白不可能命中文字，不必等识字模型和原图就绪。
+    final box = context.findRenderObject();
+    if (box is RenderBox && box.hasSize) {
+      final image = _activeGestureController?.imageRectIn(box);
+      if (image != null && !image.contains(box.globalToLocal(globalPosition))) {
+        openMenu();
+        return;
       }
     }
 
@@ -1838,10 +1862,17 @@ class _ImageViewerPageState extends ConsumerState<ImageViewerPage>
       return;
     }
 
-    final ready = await isOcrReady(ref);
+    bool ready;
+    try {
+      ready = await isOcrReady(ref);
+    } catch (_) {
+      openMenu();
+      return;
+    }
     if (!mounted ||
         !context.mounted ||
         currentIndex != targetPage ||
+        ModalRoute.of(context)?.isCurrent == false ||
         _liveOverlayMode.value != null) {
       return;
     }
@@ -2072,7 +2103,11 @@ class _ImageViewerPageState extends ConsumerState<ImageViewerPage>
   }
 
   /// 内存图片的长按 / 右键菜单（编辑 / 识别文字 / 保存 / 复制 / 分享）
-  void _showBytesContextMenu(BuildContext context, {Offset? position}) {
+  void _showBytesContextMenu(
+    BuildContext context, {
+    Offset? position,
+    Widget? sheetFooter,
+  }) {
     if (_memoryImage == null) return;
 
     if (PlatformUtils.isDesktop && position != null) {
@@ -2158,13 +2193,17 @@ class _ImageViewerPageState extends ConsumerState<ImageViewerPage>
       context: context,
       contentPadding: EdgeInsets.zero,
       builder: (ctx) {
-        return Column(
-          mainAxisSize: MainAxisSize.min,
+        return ListView(
+          shrinkWrap: true,
+          padding: EdgeInsets.zero,
           children: [
             if (!_isEditing.value)
               ListTile(
                 leading: const Icon(Symbols.edit_rounded),
                 title: Text(S.current.imageUpload_editImage),
+                subtitle: _currentImageMayBeAnimated
+                    ? Text(S.current.imageViewer_editFrameHint)
+                    : null,
                 onTap: () {
                   Navigator.pop(ctx);
                   _editCurrentImage();
@@ -2211,6 +2250,7 @@ class _ImageViewerPageState extends ConsumerState<ImageViewerPage>
                   _shareMemoryImage();
                 },
               ),
+            ?sheetFooter,
           ],
         );
       },
@@ -3398,7 +3438,7 @@ class _ImageViewerPageState extends ConsumerState<ImageViewerPage>
                 duration: const Duration(milliseconds: 180),
                 child: Stack(
                   children: [
-                    // 1. 极简顶栏：多图居中玻璃页码 + 右上角单个轻量关闭按钮。
+            // 识字和翻译会替换底栏，仍保留整张图片的操作入口。
             Positioned(
               top: padding.top + 10,
               left: padding.left + 16,
@@ -3426,6 +3466,16 @@ class _ImageViewerPageState extends ConsumerState<ImageViewerPage>
                             ),
                           ),
                         ),
+                      ),
+                    ),
+                  if (overlayActive)
+                    Positioned(
+                      right: kMinInteractiveDimension,
+                      child: _ViewerGlassCircleButton(
+                        icon: Symbols.more_vert_rounded,
+                        tooltip: MaterialLocalizations.of(context)
+                            .moreButtonTooltip,
+                        onTap: _showTools,
                       ),
                     ),
                   Align(
@@ -3662,6 +3712,17 @@ class _ImageViewerPageState extends ConsumerState<ImageViewerPage>
   }
 
   void _showTools() {
+    final setting =
+        _hasPreferencesProvider() ? _directTextSelectSetting() : null;
+    if (!PlatformUtils.isDesktop) {
+      // 满屏文字也能直接使用完整图片菜单，不需要临时关闭划词。
+      if (_usesMemory) {
+        _showBytesContextMenu(context, sheetFooter: setting);
+      } else {
+        _showContextMenu(context, sheetFooter: setting);
+      }
+      return;
+    }
     AppBottomSheet.show<void>(
       context: context,
       contentPadding: EdgeInsets.zero,
@@ -3700,33 +3761,38 @@ class _ImageViewerPageState extends ConsumerState<ImageViewerPage>
               _translateImage();
             },
           ),
-          if (_hasPreferencesProvider()) ...[
-            const Divider(height: 1),
-            Consumer(
-              builder: (ctx, ref, _) {
-                final enabled = ref.watch(
-                  preferencesProvider.select((p) => p.imageDirectTextSelect),
-                );
-                return M3eSwitchListTile(
-                  secondary: const Icon(Symbols.text_fields_rounded),
-                  title: Text(S.current.imageViewer_directTextSelect),
-                  subtitle: Text(
-                    PlatformUtils.isDesktop
-                        ? S.current.imageViewer_directTextSelectDescDesktop
-                        : S.current.imageViewer_directTextSelectDescMobile,
-                  ),
-                  value: enabled,
-                  onChanged: (v) => ref
-                      .read(preferencesProvider.notifier)
-                      .setImageDirectTextSelect(v),
-                );
-              },
-            ),
-          ],
+          ?setting,
         ],
       ),
     );
   }
+
+  Widget _directTextSelectSetting() => Column(
+    mainAxisSize: MainAxisSize.min,
+    children: [
+      const Divider(height: 1),
+      Consumer(
+        builder: (ctx, ref, _) {
+          final enabled = ref.watch(
+            preferencesProvider.select((p) => p.imageDirectTextSelect),
+          );
+          return M3eSwitchListTile(
+            secondary: const Icon(Symbols.text_fields_rounded),
+            title: Text(S.current.imageViewer_directTextSelect),
+            subtitle: Text(
+              PlatformUtils.isDesktop
+                  ? S.current.imageViewer_directTextSelectDescDesktop
+                  : S.current.imageViewer_directTextSelectDescMobile,
+            ),
+            value: enabled,
+            onChanged: (v) => ref
+                .read(preferencesProvider.notifier)
+                .setImageDirectTextSelect(v),
+          );
+        },
+      ),
+    ],
+  );
 
   /// 原图下载进度：服务端给出 Content-Length 时显示确定进度，否则显示
   /// 不定态。M3eCircularProgress 内部读取全局 M3E 开关，开启时为波浪环，

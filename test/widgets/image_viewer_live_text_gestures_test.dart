@@ -1,6 +1,7 @@
 import 'dart:async';
 import 'dart:io';
 
+import 'package:app_icons/app_icons.dart';
 import 'package:dio/dio.dart';
 import 'package:extended_image_lite/extended_image_lite.dart';
 import 'package:flutter/services.dart';
@@ -37,9 +38,10 @@ class _ReadyModelStore extends Fake implements OcrModelStore {
 }
 
 class _StubOcrService extends Fake implements LocalOcrService {
-  _StubOcrService({this.streaming = false});
+  _StubOcrService({this.streaming = false, this.failRecognition = false});
 
   final bool streaming;
+  final bool failRecognition;
   final completion = Completer<OcrResult>();
   void Function(OcrResult)? publishPartial;
   int calls = 0;
@@ -79,6 +81,7 @@ class _StubOcrService extends Fake implements LocalOcrService {
     Offset? priorityPoint,
   }) async {
     calls++;
+    if (failRecognition) throw StateError('识别失败');
     onDetected?.call(400, 800, [for (final line in result.lines) line.bounds]);
     if (streaming) {
       publishPartial = onPartial;
@@ -118,6 +121,7 @@ Future<_StubOcrService> _openViewer(
   WidgetTester tester, {
   required bool gallery,
   _StubOcrService? ocrService,
+  int imageHeight = 800,
 }) async {
   tester.view.devicePixelRatio = 1;
   tester.view.physicalSize = const Size(400, 800);
@@ -126,11 +130,11 @@ Future<_StubOcrService> _openViewer(
   addTearDown(() => PlatformUtils.debugDesktopOverride = null);
 
   final png = Uint8List.fromList(
-    img.encodePng(img.Image(width: 400, height: 800)),
+    img.encodePng(img.Image(width: 400, height: imageHeight)),
   );
-  const urls = [
-    'https://example.test/ocr-first.png',
-    'https://example.test/ocr-second.png',
+  final urls = [
+    'https://example.test/ocr-first-$imageHeight.png',
+    'https://example.test/ocr-second-$imageHeight.png',
   ];
   final directory = Directory.systemTemp.createTempSync('fluxdo-ocr-gesture-');
   const pathChannel = MethodChannel('plugins.flutter.io/path_provider');
@@ -248,6 +252,86 @@ Future<_StubOcrService> _openViewer(
 }
 
 void main() {
+  testWidgets('适屏留白长按立即打开图片菜单，不启动识字', (tester) async {
+    final service = await _openViewer(tester, gallery: false, imageHeight: 400);
+    await tester.longPressAt(const Offset(160, 120));
+    await tester.pumpAndSettle();
+    expect(find.text(S.current.image_copyImage), findsOneWidget);
+    expect(find.byType(ImageLiveOverlay), findsNothing);
+    expect(service.calls, 0);
+  });
+
+  testWidgets('工具栏隐藏时长按选字，轻点文字也能调出完整菜单入口', (tester) async {
+    await _openViewer(tester, gallery: true);
+    await tester.tapAt(const Offset(320, 600));
+    await tester.pumpAndSettle(const Duration(milliseconds: 350));
+    await tester.longPressAt(const Offset(140, 230));
+    await _waitForSelection(tester);
+    final more = find.byIcon(Symbols.more_vert_rounded);
+    expect(more.hitTestable(), findsNothing);
+    await tester.tapAt(const Offset(140, 410));
+    await tester.pumpAndSettle(const Duration(milliseconds: 350));
+    await tester.tap(more);
+    await tester.pumpAndSettle();
+    expect(find.text(S.current.image_copyLink), findsOneWidget);
+    expect(_overlay(tester).hasSelection, isTrue);
+  });
+
+  testWidgets('普通看图和选字中都能从更多直接打开完整图片菜单', (tester) async {
+    final service = await _openViewer(tester, gallery: true);
+    for (final selected in [false, true]) {
+      if (selected) {
+        await tester.longPressAt(const Offset(140, 230));
+        await _waitForSelection(tester);
+      }
+      await tester.tap(find.byIcon(Symbols.more_vert_rounded));
+      await tester.pumpAndSettle();
+      expect(find.text(S.current.image_copyLink), findsOneWidget);
+      expect(find.text(S.current.sticker_saveImageAsSticker), findsOneWidget);
+      expect(find.text(S.current.imageViewer_directTextSelect), findsOneWidget);
+      await tester.tap(find.text(S.current.image_copyLink));
+      await tester.pumpAndSettle();
+      expect(
+        (await Clipboard.getData('text/plain'))?.text,
+        'https://example.test/ocr-first-800.png',
+      );
+      if (selected) expect(_overlay(tester).hasSelection, isTrue);
+    }
+    expect(service.calls, 1);
+  });
+
+  Future<void> expectImageMenu(WidgetTester tester) async {
+    for (
+      var i = 0;
+      i < 40 && find.text(S.current.image_copyImage).evaluate().isEmpty;
+      i++
+    ) {
+      await tester.runAsync(
+        () => Future<void>.delayed(const Duration(milliseconds: 20)),
+      );
+      await tester.pump(const Duration(milliseconds: 50));
+    }
+    await tester.pumpAndSettle();
+    expect(find.byType(ImageLiveOverlay), findsNothing);
+    expect(find.text(S.current.image_copyImage), findsOneWidget);
+  }
+
+  testWidgets('长按行间留白不会被附近文字吸附，内存图片菜单仍能复制图片', (tester) async {
+    await _openViewer(tester, gallery: false);
+    await tester.longPressAt(const Offset(140, 246));
+    await expectImageMenu(tester);
+  });
+
+  testWidgets('长按文字时识别失败也能使用完整的图片菜单', (tester) async {
+    final service = _StubOcrService(failRecognition: true);
+    await _openViewer(tester, gallery: true, ocrService: service);
+    await tester.longPressAt(const Offset(140, 230));
+    await expectImageMenu(tester);
+    expect(service.calls, 1);
+    expect(find.text(S.current.image_copyLink), findsOneWidget);
+    expect(find.text(S.current.sticker_saveImageAsSticker), findsOneWidget);
+  });
+
   for (final gallery in [false, true]) {
     testWidgets('${gallery ? '画廊' : '内存图片'}复制后可以再次长按其他行，无需重新识别', (
       tester,
