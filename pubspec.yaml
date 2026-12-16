@@ -292,6 +292,7 @@ flutter:
     - assets/certs/
     - assets/polyfill/
     - assets/cook/
+    - assets/diagrams/
     - assets/themes/
     - assets/fonts/catalog.json
     - assets/festivals/

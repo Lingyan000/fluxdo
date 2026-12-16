@@ -6,7 +6,7 @@
   "type": "module",
   "scripts": {
     "build": "node build.mjs && node gen-emoji-names.mjs",
-    "test": "node test/smoke.mjs"
+    "test": "node test/smoke.mjs && node test/editor-tokens.mjs && node test/diagrams.mjs"
   },
   "devDependencies": {
     "esbuild": "^0.28.2"
