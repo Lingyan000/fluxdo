@@ -411,6 +411,17 @@ Future<void> main(List<String> arguments) async {
   if (await startMiniAppWindow()) return;
   MetaversePluginFileService.instance.initialize(arguments);
 
+  // 原生依赖和随包字体的许可不在 pub 自动收集范围内，打开许可页时再读取。
+  LicenseRegistry.addLicense(() async* {
+    const directory = 'assets/licenses/';
+    final manifest = await AssetManifest.loadFromAssetBundle(rootBundle);
+    for (final path in manifest.listAssets()) {
+      if (!path.startsWith(directory) || !path.endsWith('.txt')) continue;
+      final name = path.substring(directory.length, path.length - 4);
+      yield LicenseEntryWithLineBreaks([name], await rootBundle.loadString(path));
+    }
+  });
+
   // just_audio 不自带 Windows/Linux 实现,必须在创建 AudioPlayer 前注册
   // 后端,否则会落回不存在的 MethodChannel 实现。两平台后端不同:
   // - Windows: MediaKit(libmpv-2.dll 随 media_kit_libs_windows_video 打包,

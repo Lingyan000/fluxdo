@@ -30,6 +30,8 @@ import 'package:fluxdo_render/fluxdo_render.dart'
     show CalloutKind, CodeBlockNode, ImageRun, LinkRun, MathBlockNode;
 import 'package:fluxdo_render/semantic_editor.dart';
 
+import 'diagram_test_utils.dart';
+
 class _TestUser extends CurrentUserNotifier {
   @override
   Future<User?> build() async =>
@@ -1112,7 +1114,10 @@ void main() {
           semanticCodec: _Phase2SemanticCodec(initialDoc: doc),
         ),
         desktop: true,
+        settle: false,
       );
+      await waitForDiagram(tester, mermaidWithLabel('A'));
+      await tester.pumpAndSettle();
 
       final editor = tester.widget<FluxdoEditor>(find.byType(FluxdoEditor)).state;
       expect(editor.blocks.whereType<IslandBlock>().length, 3);
@@ -1163,6 +1168,8 @@ void main() {
         mermaidIsland,
         '```mermaid\ngraph LR\nX-->Y\n```',
       );
+      await waitForDiagram(tester, mermaidWithLabel('X'));
+      expect(mermaidWithLabel('A'), findsNothing);
       await tester.pumpAndSettle();
       expect(mermaidCommitted, isTrue);
       final updatedMermaid = editor.blocks

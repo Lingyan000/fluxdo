@@ -1,16 +1,58 @@
 import 'dart:async';
-import 'dart:convert';
-import 'dart:io';
+import 'dart:math' as math;
+import 'dart:ui' as ui;
 
 import 'package:flutter/foundation.dart';
-import 'package:flutter/services.dart';
-import 'package:flutter_inappwebview/flutter_inappwebview.dart';
+import 'package:mermaid_core/mermaid_core.dart' as core;
+import 'package:mermaid_flutter/mermaid_flutter.dart';
+import 'package:synchronized/synchronized.dart';
 
-import 'network/webview/shared_browser_resource.dart';
-import 'windows_webview_environment_service.dart';
+import 'graphviz_renderer.dart';
+import 'mermaid_renderer.dart';
+import 'svg_resvg_service.dart';
 
-/// 与站点页面隔离。只有随包脚本可以执行，用户源码始终是参数。
-class DiagramRenderer {
+/// 预览和位图导出共享上限，避免超长图被放大到不可控的纹理大小。
+double _pixelScale(double width, double height) => math.min(
+  3.0,
+  math.min(
+    SvgResvgService.maxDimension / math.max(width, height),
+    math.sqrt(6000000 / (width * height)),
+  ),
+);
+
+sealed class DiagramFrame {
+  const DiagramFrame();
+  void dispose() {}
+}
+
+final class MermaidFrame extends DiagramFrame {
+  const MermaidFrame(this.scene);
+  final RenderScene scene;
+
+  /// 只有打开位图查看器、保存或分享时才编码 PNG。
+  Future<Uint8List> toPng(ui.Color background) {
+    final size = scene.size;
+    final scale = _pixelScale(size.width, size.height);
+    final opaque = scene.background?.alpha == 255
+        ? scene
+        : RenderScene(
+            size: size,
+            nodes: scene.nodes,
+            background: core.Color(background.toARGB32()),
+          );
+    return renderSceneToPng(opaque, pixelRatio: scale);
+  }
+}
+
+final class GraphvizFrame extends DiagramFrame {
+  const GraphvizFrame(this.image);
+  final ui.Image image;
+  @override
+  void dispose() => image.dispose();
+}
+
+/// 只在本地排版。串行限制同时运行的布局任务数，等待期间已离屏的任务直接跳过。
+abstract final class DiagramRenderer {
   static const graphvizEngines = [
     'dot',
     'neato',
@@ -19,113 +61,65 @@ class DiagramRenderer {
     'osage',
     'twopi',
   ];
+  static final _layout = Lock();
 
-  static final _pages = SharedBrowserResource<_DiagramPage>(
-    create: _DiagramPage.create,
-    destroy: (page) => page.view.dispose(),
-    idleTimeout: const Duration(seconds: 20),
-  );
-
-  static Future<Uint8List> render({
+  static Future<DiagramFrame> render({
     required String source,
     required String? engine,
     required bool dark,
     required Future<void> cancelled,
   }) async {
-    if (source.length > 50000) throw const FormatException();
-    final lease = await _pages.acquire(exclusive: true, cancelled: cancelled);
-    try {
-      return await lease.value
-          .draw(source, engine, dark)
-          .timeout(const Duration(seconds: 12));
-    } on FormatException {
-      // 输入的语法错误不影响后续任务。
-      rethrow;
-    } catch (_) {
-      lease.invalidate(failWaiters: false);
-      rethrow;
-    } finally {
-      lease.release();
+    if (source.length > 50000 ||
+        source.trim().isEmpty ||
+        source.contains('\x00')) {
+      throw const FormatException();
     }
-  }
-}
+    var stopped = false;
+    cancelled.then((_) => stopped = true);
+    void checkActive() {
+      if (stopped) throw const FormatException();
+    }
 
-String _unpack(Uint8List data) => utf8.decode(gzip.decode(data));
+    if (engine == null) {
+      final scene = await _layout.synchronized(() {
+        checkActive();
+        return layoutMermaid(source, dark, cancelled);
+      });
+      return MermaidFrame(scene);
+    }
 
-class _DiagramPage {
-  _DiagramPage(this.view, this.controller, this.script);
-  final HeadlessInAppWebView view;
-  final InAppWebViewController controller;
-  final String script;
-  final _loaded = <String>{};
-
-  static Future<_DiagramPage> create() async {
-    final shell = await rootBundle.loadString('assets/diagrams/index.html');
-    final script = await rootBundle.loadString('assets/diagrams/render.js');
-    final ready = Completer<InAppWebViewController>();
-    final view = HeadlessInAppWebView(
-      webViewEnvironment: WindowsWebViewEnvironmentService.instance.environment,
-      initialSettings: InAppWebViewSettings(
-        javaScriptEnabled: true,
-        isInspectable: false,
-        blockNetworkLoads: true,
-        allowFileAccess: false,
-        allowContentAccess: false,
-        useShouldOverrideUrlLoading: true,
-      ),
-      initialData: InAppWebViewInitialData(data: shell),
-      shouldOverrideUrlLoading: (_, action) async => ready.isCompleted
-          ? NavigationActionPolicy.CANCEL
-          : NavigationActionPolicy.ALLOW,
-      onLoadStop: (controller, _) async {
-        if (ready.isCompleted) return;
-        try {
-          // 初始空白页也可能发出加载完成通知，须等待带有离线策略的页面。
-          final isolated = await controller.evaluateJavascript(
-            source: '''document.querySelector('meta[http-equiv="Content-Security-Policy"]') !== null''',
-          );
-          if (isolated == true && !ready.isCompleted) {
-            ready.complete(controller);
-          }
-        } catch (error) {
-          if (!ready.isCompleted) ready.completeError(error);
-        }
-      },
+    final svg = await _layout.synchronized(() {
+      checkActive();
+      return layoutGraphviz(
+        source,
+        graphvizEngines.contains(engine) ? engine : graphvizEngines.first,
+        cancelled,
+      );
+    });
+    checkActive();
+    // 复用静态 SVG 的后台光栅化、系统字体、同图合并与有界缓存。宽图保留放大分辨率。
+    final size = _sizeFor(svg);
+    final result = await SvgResvgService.renderWithinBounds(
+      svg,
+      maxWidth: size.$1,
+      maxHeight: size.$2,
     );
-    try {
-      await view.run().timeout(const Duration(seconds: 8));
-      final controller = await ready.future.timeout(const Duration(seconds: 8));
-      return _DiagramPage(view, controller, script);
-    } catch (_) {
-      await view.dispose();
-      rethrow;
-    }
+    if (result == null) throw const FormatException();
+    return GraphvizFrame(result.image);
   }
 
-  Future<Uint8List> draw(String source, String? engine, bool dark) async {
-    final name = engine == null ? 'mermaid-11.15.0' : 'viz-3.0.1';
-    if (!_loaded.contains(name)) {
-      final bytes = await rootBundle.load('assets/diagrams/$name.js.gz');
-      final bundle = await compute(_unpack, Uint8List.sublistView(bytes));
-      await controller.evaluateJavascript(source: '$bundle\n;true;');
-      _loaded.add(name);
+  // 只读本机 Graphviz 输出的根 viewBox，保持原来的 3 倍比例、单边和总像素限制。
+  static final _viewBox = RegExp(r'<svg\s[^>]*\bviewBox="([^"]+)"');
+  static (int, int) _sizeFor(String svg) {
+    final match = _viewBox.firstMatch(svg);
+    final box = match?[1]?.trim().split(RegExp(r'\s+'));
+    if (box == null || box.length != 4) throw const FormatException();
+    final w = double.parse(box[2]);
+    final h = double.parse(box[3]);
+    if (!(w > 0 && h > 0 && w.isFinite && h.isFinite)) {
+      throw const FormatException();
     }
-    final result = await controller.callAsyncJavaScript(
-      functionBody: script,
-      arguments: {
-        'source': source,
-        'engine':
-            engine == null || DiagramRenderer.graphvizEngines.contains(engine)
-            ? engine ?? ''
-            : 'dot',
-        'dark': dark,
-      },
-    );
-    final data = result?.value;
-    if (data is Map) {
-      if (data['png'] case final String png) return base64Decode(png);
-      if (data['error'] case final String error) throw FormatException(error);
-    }
-    throw StateError('图表渲染未返回图片');
+    final scale = _pixelScale(w, h);
+    return ((w * scale).floor(), (h * scale).floor());
   }
 }

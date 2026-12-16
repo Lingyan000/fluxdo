@@ -121,8 +121,8 @@ dependencies:
   sqlite3: ^3.9.1 # 插件任务与数据跨引擎事务
   flutter_local_notifications: ^23.0.2
   jovial_svg: ^1.1.31
-  # kroki.io mermaid 出图的 zlib+base64url 编码(纯 Dart,web 可用;
-  # 本已是 image 等包的传递依赖,显式声明)
+  mermaid_core: ^0.8.0
+  mermaid_flutter: ^0.8.0
   archive: ^4.7.1
   html: ^0.15.7
   extended_nested_scroll_view: ^6.2.1
@@ -292,7 +292,7 @@ flutter:
     - assets/certs/
     - assets/polyfill/
     - assets/cook/
-    - assets/diagrams/
+    - assets/licenses/
     - assets/themes/
     - assets/fonts/catalog.json
     - assets/festivals/

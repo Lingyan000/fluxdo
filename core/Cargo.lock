@@ -581,6 +581,41 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "773648b94d0e5d620f64f280777445740e61fe701025087ec8b57f45c791888b"
 
 [[package]]
+name = "core-graphics"
+version = "0.25.0"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "064badf302c3194842cf2c5d61f56cc88e54a759313879cdf03abdd27d0c3b97"
+dependencies = [
+ "bitflags",
+ "core-foundation",
+ "core-graphics-types",
+ "foreign-types",
+ "libc",
+]
+
+[[package]]
+name = "core-graphics-types"
+version = "0.2.0"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "3d44a101f213f6c4cdc1853d4b78aef6db6bdfa3468798cc1d9912f4735013eb"
+dependencies = [
+ "bitflags",
+ "core-foundation",
+ "libc",
+]
+
+[[package]]
+name = "core-text"
+version = "22.0.0"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "333dab512ce710ca2d08574c373d246dbeac8b22769e47da4c0e72730ce442b7"
+dependencies = [
+ "core-foundation",
+ "core-graphics",
+ "foreign-types",
+]
+
+[[package]]
 name = "cpubits"
 version = "0.1.1"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -958,10 +993,20 @@ dependencies = [
 name = "fluxdo_core"
 version = "0.1.0"
 dependencies = [
+ "fluxdo_graphviz",
  "fluxdo_highlight",
  "fluxdo_image_region",
  "fluxdo_net",
  "fluxdo_svg",
+]
+
+[[package]]
+name = "fluxdo_graphviz"
+version = "0.1.0"
+dependencies = [
+ "graphviz-pure",
+ "graphviz-pure-core",
+ "unicode-width",
 ]
 
 [[package]]
@@ -1015,6 +1060,7 @@ dependencies = [
 name = "fluxdo_svg"
 version = "0.1.0"
 dependencies = [
+ "core-text",
  "resvg",
 ]
 
@@ -1282,6 +1328,62 @@ name = "glob"
 version = "0.3.4"
 source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "e4eba85ea1d0a966a983acd07deee566e67395d2d96b6fb39e62b5a833f1eb0b"
+
+[[package]]
+name = "graphviz-pure"
+version = "1.2.0"
+source = "git+https://github.com/graphviz-pure/graphviz-pure?rev=ee2ad6e3355880d8f082046c952e955803475817#ee2ad6e3355880d8f082046c952e955803475817"
+dependencies = [
+ "graphviz-pure-core",
+ "graphviz-pure-geom",
+ "graphviz-pure-layout",
+ "graphviz-pure-parser",
+ "graphviz-pure-render",
+]
+
+[[package]]
+name = "graphviz-pure-core"
+version = "1.2.0"
+source = "git+https://github.com/graphviz-pure/graphviz-pure?rev=ee2ad6e3355880d8f082046c952e955803475817#ee2ad6e3355880d8f082046c952e955803475817"
+dependencies = [
+ "libm",
+]
+
+[[package]]
+name = "graphviz-pure-geom"
+version = "1.2.0"
+source = "git+https://github.com/graphviz-pure/graphviz-pure?rev=ee2ad6e3355880d8f082046c952e955803475817#ee2ad6e3355880d8f082046c952e955803475817"
+dependencies = [
+ "graphviz-pure-core",
+]
+
+[[package]]
+name = "graphviz-pure-layout"
+version = "1.2.0"
+source = "git+https://github.com/graphviz-pure/graphviz-pure?rev=ee2ad6e3355880d8f082046c952e955803475817#ee2ad6e3355880d8f082046c952e955803475817"
+dependencies = [
+ "graphviz-pure-core",
+ "graphviz-pure-geom",
+]
+
+[[package]]
+name = "graphviz-pure-parser"
+version = "1.2.0"
+source = "git+https://github.com/graphviz-pure/graphviz-pure?rev=ee2ad6e3355880d8f082046c952e955803475817#ee2ad6e3355880d8f082046c952e955803475817"
+dependencies = [
+ "graphviz-pure-core",
+]
+
+[[package]]
+name = "graphviz-pure-render"
+version = "1.2.0"
+source = "git+https://github.com/graphviz-pure/graphviz-pure?rev=ee2ad6e3355880d8f082046c952e955803475817#ee2ad6e3355880d8f082046c952e955803475817"
+dependencies = [
+ "graphviz-pure-core",
+ "graphviz-pure-geom",
+ "graphviz-pure-layout",
+ "graphviz-pure-parser",
+]
 
 [[package]]
 name = "harfrust"
@@ -4292,6 +4394,12 @@ name = "unicode-vo"
 version = "0.1.0"
 source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "b1d386ff53b415b7fe27b50bb44679e2cc4660272694b7b6f3326d8480823a94"
+
+[[package]]
+name = "unicode-width"
+version = "0.2.3"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "ca718471876992059f251e33aafc334346ada08042b7661dd1fe313a9bced557"
 
 [[package]]
 name = "unicode-xid"

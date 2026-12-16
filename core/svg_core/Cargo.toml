@@ -8,3 +8,6 @@ description = "FluxDO 复杂静态 SVG 后台光栅化核心（resvg + 平台系
 [dependencies]
 # 复杂静态 SVG 后台光栅化；不内嵌字体文件，运行时通过平台系统字体机制加载
 resvg = "0.51.0"
+
+[target.'cfg(any(target_os = "macos", target_os = "ios"))'.dependencies]
+core-text = "22.0.0"

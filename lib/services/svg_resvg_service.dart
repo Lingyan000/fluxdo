@@ -184,14 +184,25 @@ abstract final class SvgResvgService {
     required int maxWidth,
     required int maxHeight,
     bool highResolution = false,
+  }) => renderWithinBounds(
+    svgSource,
+    maxWidth: bucketDimension(maxWidth, highResolution: highResolution),
+    maxHeight: bucketDimension(maxHeight, highResolution: highResolution),
+  );
+
+  /// 来源已有固定像素预算时不再向上分桶，仍复用同一套缓存和后台线程。
+  static Future<ResvgRenderResult?> renderWithinBounds(
+    String svgSource, {
+    required int maxWidth,
+    required int maxHeight,
   }) async {
     if (!available) return null;
     if (svgSource.isEmpty) return null;
 
     _ensureMemoryObserver();
 
-    final bw = bucketDimension(maxWidth, highResolution: highResolution);
-    final bh = bucketDimension(maxHeight, highResolution: highResolution);
+    final bw = maxWidth.clamp(1, maxDimension);
+    final bh = maxHeight.clamp(1, maxDimension);
     final key = (svgSource, bw, bh);
 
     final cached = _touch(key)?.tryCloneResult();

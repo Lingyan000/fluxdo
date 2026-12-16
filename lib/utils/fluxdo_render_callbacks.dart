@@ -1,11 +1,9 @@
 import 'package:common_ui/common_ui.dart';
 import 'dart:async';
-import 'dart:convert';
 import 'dart:typed_data';
 import '../widgets/content/code_block_card.dart';
 import '../widgets/media_player/live_photo.dart';
 
-import 'package:archive/archive.dart' show ZLibEncoder;
 import 'package:flutter/foundation.dart' show kIsWeb;
 import 'package:material_ui/material_ui.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
@@ -23,8 +21,9 @@ import '../l10n/s.dart';
 import '../constants.dart';
 import '../modules/mini_apps/mini_app_url.dart';
 import '../modules/mini_apps/mini_app_embed_card.dart';
-import '../pages/image_viewer_page.dart';
 import '../pages/mermaid_viewer_page.dart';
+import '../services/diagram_renderer.dart';
+import '../widgets/content/diagram_view.dart';
 import '../widgets/markdown_editor/diagram_preview.dart';
 import '../pages/table_viewer_page.dart';
 import '../pages/topic_detail_page/topic_detail_page.dart';
@@ -38,7 +37,6 @@ import '../services/auth_session.dart';
 import '../services/discourse_cache_manager.dart';
 import '../services/emoji_handler.dart';
 import '../services/highlighter_service.dart';
-import '../services/image_decode_spec_memo.dart';
 import '../theme/app_colors.dart';
 import '../services/media_compat_service.dart';
 import '../utils/discourse_url_parser.dart';
@@ -405,11 +403,7 @@ class FluxdoRenderCallbacks {
         return _AsyncHighlightedCode(code: code, language: language);
       };
 
-  /// 代码块整块 override:mermaid 换成独立图表块(灰底容器 + 图表/代码
-  /// 切换顶栏 + mermaid.ink 出图,逐字对齐 legacy _MermaidWidget)。
-  /// 其余语言返回 null → 子包默认代码块外壳(行号/滚动/复制)+ 上面的
-  /// highlighter。language 由子包 parser 提取并已小写化(lang-mermaid →
-  /// 'mermaid'),直接全等比较即可。
+  /// 两种图表共用本地排版，Mermaid 正文保留代码高亮与高清查看入口。
   static CodeBlockBuilder get _codeBlockBuilder => (ctx, node) {
     if (node.graphvizEngine != null) return buildDiagramPreview(ctx, node);
     if (node.isMermaid) {
@@ -1810,19 +1804,7 @@ class _AsyncHighlightedCodeState extends State<_AsyncHighlightedCode> {
   }
 }
 
-/// Mermaid 图表块(纯主项目侧,经子包 CodeBlockBuilder 整块接管,UI 照搬
-/// legacy `code_block_builder.dart` 的 `_MermaidWidget`):
-/// 灰底容器(主题代码块底色)+ 顶栏「图表⇄代码」切换 + 复制按钮;
-/// 图表态 mermaid.ink 服务端出图(懒加载 shimmer / 错误重试 / 点开高清
-/// width=2000),代码态 HighlighterService 高亮源码。
-///
-/// 与 legacy 的差异:
-/// 1. screenshotMode 不走构造参数,读子包 [ScreenshotMode] InheritedWidget
-///    (离屏渲染时立即出图、代码态不限高)。
-/// 2. **固定高度内容框**:对齐官方 mermaid 主题组件 `.mermaid-wrapper` 的
-///    `aspect-ratio: 16/9` —— shimmer / 出图 / 错误 / 代码态都在同一个
-///    16:9 框内(图 contain 缩放进框,代码框内滚动),加载完成或切换视图
-///    都不改块高,页面不抖。
+/// 正文图表保持固定的 16:9 内容框，切换源码、等待排版和重试都不改变帖子高度。
 class _MermaidBlock extends StatefulWidget {
   const _MermaidBlock({required this.nodeId, required this.code});
 
@@ -1842,11 +1824,6 @@ class _MermaidBlockState extends State<_MermaidBlock> {
   late bool _showCode;
   bool _shouldLoad = false;
   bool _initialized = false;
-  int _retryCount = 0;
-
-  /// 出图源:0 = kroki.io(主),1 = mermaid.ink(备)。
-  /// 主源加载失败自动 +1 降级;手动重试归零从主源重来。
-  int _sourceIndex = 0;
   late final ScrollController _vController;
   late final ScrollController _hController;
 
@@ -1888,42 +1865,6 @@ class _MermaidBlockState extends State<_MermaidBlock> {
       LazyLoadScope.markLoaded(context, _cacheKey);
       setState(() => _shouldLoad = true);
     }
-  }
-
-  void _retry() => setState(() {
-    _retryCount++;
-    _sourceIndex = 0; // 重试从主源(kroki)重来
-  });
-
-  /// kroki.io 出图 URL(主源):`GET /mermaid/{png|svg}/{zlib+base64url}?theme=`。
-  ///
-  /// 实测(2026-07-09)mermaid.ink 在国内网络已不可达(15s 超时),
-  /// kroki.io 稳定 ~1s;PNG 透明背景(左上像素 alpha=0 实测),直接透出
-  /// 容器灰底;`?theme=dark/default` 实测生效,对齐 legacy 两档。
-  /// PNG 只有 1x(公共实例 scale/width 不生效),高清查看走 [svg] 矢量
-  /// (含 foreignObject,只能 WebView 渲,见 MermaidViewerPage)。
-  String _buildKrokiUrl(String code, bool isDark, {bool svg = false}) {
-    final compressed = const ZLibEncoder().encodeBytes(
-      utf8.encode(code),
-      level: 9,
-    );
-    final encoded = base64Url.encode(compressed);
-    final theme = isDark ? 'dark' : 'default';
-    final format = svg ? 'svg' : 'png';
-    return 'https://kroki.io/mermaid/$format/$encoded?theme=$theme';
-  }
-
-  /// mermaid.ink 出图 URL(备源 + 高清):base64url(utf8) + theme
-  /// (dark/default)+ bgColor(当前主题代码块底色)+ 可选 width。
-  String _buildMermaidInkUrl(String code, bool isDark, {int? width}) {
-    final encoded = base64Url.encode(utf8.encode(code));
-    final theme = isDark ? 'dark' : 'default';
-    final bgColor = (context.appColors.codeBackground.toARGB32() & 0xFFFFFF)
-        .toRadixString(16)
-        .padLeft(6, '0');
-    var url = 'https://mermaid.ink/img/$encoded?theme=$theme&bgColor=$bgColor';
-    if (width != null) url += '&width=$width';
-    return url;
   }
 
   /// shimmer 占位(铺满固定内容框,1500ms 线性渐变,RepaintBoundary 隔离重绘)。
@@ -1979,14 +1920,7 @@ class _MermaidBlockState extends State<_MermaidBlock> {
     );
   }
 
-  /// 图表态:懒加载 → 服务端出图(contain 缩放进固定内容框,点开高清,
-  /// 失败可重试)。占位 / 出图 / 错误共用同一个框,高度不变。
-  ///
-  /// 双源降级:kroki.io 主源(国内可达 ~1s)→ 失败自动切 mermaid.ink
-  /// 备源 → 再失败出错误 UI(重试从主源重来)。点开高清按当前生效源:
-  /// ink 支持 width=2000;kroki 公共实例无高清参数(scale/width 实测
-  /// 不生效),开原图靠手势放大。
-  Widget _buildChartView(ThemeData theme, bool isDark) {
+  Widget _buildChartView(ThemeData theme) {
     if (!_shouldLoad) {
       return VisibilityDetector(
         key: Key('mermaid-$_cacheKey'),
@@ -1998,91 +1932,39 @@ class _MermaidBlockState extends State<_MermaidBlock> {
         child: _buildShimmer(theme),
       );
     }
-    final onInk = _sourceIndex > 0;
-    final imageUrl = onInk
-        ? _buildMermaidInkUrl(widget.code, isDark)
-        : _buildKrokiUrl(widget.code, isDark);
-    final previewProvider = ImageDecodeSpecMemo.remember(
-      imageUrl,
-      BlobImageProvider(
-        imageUrl,
-        bucket: BlobImageCache.externalBucket,
+    return DiagramView(
+      source: widget.code,
+      loading: _buildShimmer(theme),
+      builder: (frame) => ContentTapTarget(
+        cursor: imageZoomCursor,
+        onTap: () => MermaidViewerPage.openImage(context, frame as MermaidFrame),
+        child: Padding(
+          padding: const EdgeInsets.all(12),
+          child: DiagramCanvas(frame),
+        ),
       ),
-    );
-    return ContentTapTarget(
-      cursor: imageZoomCursor,
-      onTap: () {
-        // 点图 = 位图查看器(手势/保存/分享体验成熟)。高清:ink 可达时
-        // width=2000;kroki 只有 1x(公共实例 scale/width 不生效),大图
-        // 看细节走顶栏「放大」按钮的矢量查看页(SVG 缩放不糊)。
-        final hdUrl = onInk
-            ? _buildMermaidInkUrl(widget.code, isDark, width: 2000)
-            : imageUrl;
-        ImageViewerPage.open(
-          context,
-          hdUrl,
-          thumbnailUrl: imageUrl,
-          enableShare: true,
-        );
-      },
-      child: Padding(
-        padding: const EdgeInsets.all(12),
-        child: Image(
-          key: ValueKey('$imageUrl-$_retryCount'),
-          image: previewProvider,
-          fit: BoxFit.contain,
-          gaplessPlayback: true,
-          frameBuilder: (context, child, frame, wasSync) {
-            if (wasSync || frame != null) return child;
-            return ImageCaptureScope.placeholder(
-              context,
-              _buildShimmer(theme, withMargin: false),
-            );
-          },
-          errorBuilder: (context, error, stack) {
-            if (!onInk) {
-              // 主源失败 → 下一帧切备源(build 内不能直接 setState)
-              WidgetsBinding.instance.addPostFrameCallback((_) {
-                if (mounted && _sourceIndex == 0) {
-                  setState(() => _sourceIndex = 1);
-                }
-              });
-              return ImageCaptureScope.placeholder(
-                context,
-                _buildShimmer(theme, withMargin: false),
-              );
-            }
-            return Center(
-              child: Column(
-                mainAxisSize: MainAxisSize.min,
-                children: [
-                  Icon(Symbols.error_rounded, color: theme.colorScheme.error),
-                  const SizedBox(height: 8),
-                  Text(
-                    S.current.codeBlock_chartLoadFailed,
-                    style: TextStyle(
-                      color: theme.colorScheme.error,
-                      fontSize: 12,
-                    ),
-                  ),
-                  const SizedBox(height: 8),
-                  TextButton.icon(
-                    onPressed: _retry,
-                    icon: const Icon(Symbols.refresh_rounded, size: 16),
-                    label: Text(S.current.common_retry),
-                    style: TextButton.styleFrom(
-                      padding: const EdgeInsets.symmetric(
-                        horizontal: 12,
-                        vertical: 4,
-                      ),
-                      minimumSize: Size.zero,
-                      tapTargetSize: MaterialTapTargetSize.shrinkWrap,
-                    ),
-                  ),
-                ],
+      errorBuilder: (_, retry) => Center(
+        child: Column(
+          mainAxisSize: MainAxisSize.min,
+          children: [
+            Icon(Symbols.error_rounded, color: theme.colorScheme.error),
+            const SizedBox(height: 8),
+            Text(
+              S.current.codeBlock_chartLoadFailed,
+              style: TextStyle(color: theme.colorScheme.error, fontSize: 12),
+            ),
+            const SizedBox(height: 8),
+            TextButton.icon(
+              onPressed: retry,
+              icon: const Icon(Symbols.refresh_rounded, size: 16),
+              label: Text(S.current.common_retry),
+              style: TextButton.styleFrom(
+                padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 4),
+                minimumSize: Size.zero,
+                tapTargetSize: MaterialTapTargetSize.shrinkWrap,
               ),
-            );
-          },
+            ),
+          ],
         ),
       ),
     );
@@ -2169,23 +2051,9 @@ class _MermaidBlockState extends State<_MermaidBlock> {
                   ),
                 ),
                 const Spacer(),
-                // 矢量放大(仅图表态):kroki SVG + WebView,大图任意
-                // 缩放不糊 —— kroki PNG 恒 1x,mindmap 等大图位图必糊。
                 if (!_showCode)
                   InkWell(
-                    onTap: () {
-                      MermaidViewerPage.open(
-                        context,
-                        svgUrl: _buildKrokiUrl(widget.code, isDark, svg: true),
-                        fallbackImageUrl: _sourceIndex > 0
-                            ? _buildMermaidInkUrl(
-                                widget.code,
-                                isDark,
-                                width: 2000,
-                              )
-                            : _buildKrokiUrl(widget.code, isDark),
-                      );
-                    },
+                    onTap: () => MermaidViewerPage.open(context, widget.code),
                     customBorder: RoundedSuperellipseBorder(
                       borderRadius: context.shapes.borderRadius(4),
                     ),
@@ -2220,7 +2088,7 @@ class _MermaidBlockState extends State<_MermaidBlock> {
                   key: ValueKey(_showCode),
                   child: _showCode
                       ? _buildCodeView(thumbColor, screenshotMode)
-                      : _buildChartView(theme, isDark),
+                      : _buildChartView(theme),
                 ),
               ),
             ),

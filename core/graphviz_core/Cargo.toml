@@ -1,0 +1,13 @@
+[package]
+name = "fluxdo_graphviz"
+version = "0.1.0"
+edition = "2024"
+rust-version = "1.96"
+description = "FluxDO 本地 DOT 布局与 SVG 输出"
+
+[dependencies]
+# 1.2.0 发行包尚未包含 Limits 和 CancelToken，锁定支持受限排版的上游版本。
+graphviz-pure = { git = "https://github.com/graphviz-pure/graphviz-pure", rev = "ee2ad6e3355880d8f082046c952e955803475817" }
+# 同版本底层库提供禁止读取用户形状文件的开关。
+graphviz-pure-core = { git = "https://github.com/graphviz-pure/graphviz-pure", rev = "ee2ad6e3355880d8f082046c952e955803475817" }
+unicode-width = { version = "0.2.3", default-features = false }

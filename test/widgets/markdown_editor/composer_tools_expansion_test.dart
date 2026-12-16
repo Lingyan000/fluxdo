@@ -1,5 +1,6 @@
 import 'dart:async';
 
+import 'package:common_ui/common_ui.dart' show AppDropdown, AppDropdownFormField;
 import 'package:flutter/services.dart';
 import 'package:fluxdo/services/emoji_alias_service.dart';
 import 'package:fluxdo/services/discourse/discourse_service.dart'
@@ -373,6 +374,25 @@ void main() {
     expect(controller.text, '前\n\n[excerpt]\n**粗体**\n[/excerpt]\n\n后');
   });
 
+  testWidgets('公式输入、清空和无效表达式不会移动弹窗', (tester) async {
+    await pumpApp(tester, const Scaffold(body: SizedBox()));
+    final ctx = tester.element(find.byType(Scaffold));
+    for (final element in [ComposerElement.math, ComposerElement.inlineMath]) {
+      final result = composeElement(ctx, element, '');
+      await tester.pumpAndSettle();
+      final field = find.byType(TextField);
+      final before = tester.getRect(field);
+      for (final formula in [r'\frac{a}{b}', r'\frac{', '', 'x^2']) {
+        await tester.enterText(field, formula);
+        await tester.pump();
+        expect(tester.getRect(field), before);
+      }
+      await tester.tap(find.text(S.current.common_confirm));
+      await tester.pumpAndSettle();
+      expect(await result, contains('x^2'));
+    }
+  });
+
   testWidgets('图表插入预览与实际代码一致，支持切换 Graphviz 引擎', (tester) async {
     await pumpApp(tester, const Scaffold(body: SizedBox()));
     final ctx = tester.element(find.byType(Scaffold));
@@ -387,11 +407,18 @@ void main() {
         raw,
       );
       if (isDot) {
-        final menu = tester.widget<DropdownButtonFormField<String>>(
-          find.byType(DropdownButtonFormField<String>),
-        );
-        menu.onChanged!('circo');
+        final input = tester.getRect(find.byType(TextField));
+        final preview = tester.getRect(find.byType(DiagramPreview));
+        expect(find.byType(AppDropdownFormField<String>), findsOneWidget);
+        await tester.tap(find.byType(AppDropdown<String>));
         await tester.pump();
+        await tester.pump(const Duration(milliseconds: 350));
+        await tester.ensureVisible(find.text('circo').last);
+        await tester.tap(find.text('circo').last);
+        await tester.pump();
+        await tester.pump(const Duration(milliseconds: 350));
+        expect(tester.getRect(find.byType(TextField)), input);
+        expect(tester.getRect(find.byType(DiagramPreview)), preview);
         expect(
           tester.widget<DiagramPreview>(find.byType(DiagramPreview)).engine,
           'circo',

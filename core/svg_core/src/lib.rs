@@ -676,6 +676,16 @@ pub enum SvgRenderError {
 }
 
 fn preload_core_latin_fonts(db: &mut fontdb::Database) {
+    // Graphviz 常用 Arial。系统可将各字面放在不同的资源目录中。
+    #[cfg(any(target_os = "macos", target_os = "ios"))]
+    for name in [
+        "ArialMT",
+        "Arial-BoldMT",
+        "Arial-ItalicMT",
+        "Arial-BoldItalicMT",
+    ] {
+        load_apple_font(db, name);
+    }
     #[cfg(target_os = "windows")]
     let candidates = [
         r"C:\Windows\Fonts\segoeui.ttf",
@@ -741,11 +751,48 @@ fn preload_core_latin_fonts(db: &mut fontdb::Database) {
 fn load_file_if_exists(db: &mut fontdb::Database, path: &str) {
     let file = Path::new(path);
     if file.is_file() {
+        #[cfg(any(target_os = "macos", target_os = "ios"))]
+        load_apple_font_file(db, file);
+        #[cfg(not(any(target_os = "macos", target_os = "ios")))]
         let _ = db.load_font_file(file);
     }
 }
 
+/// 通过系统字体描述符找到本机文件，不扫描系统资源目录，也不接受同名字体缺失时的替代字体。
+#[cfg(any(target_os = "macos", target_os = "ios"))]
+fn load_apple_font(db: &mut fontdb::Database, name: &str) {
+    if let Ok(font) = core_text::font::new_from_name(name, 14.0)
+        && font.postscript_name() == name
+        && let Some(path) = font.url().and_then(|u| u.to_path())
+    {
+        load_apple_font_file(db, &path);
+    }
+}
+
+#[cfg(any(target_os = "macos", target_os = "ios"))]
+fn load_apple_font_file(db: &mut fontdb::Database, path: &Path) {
+    let Ok(path) = path.canonicalize() else {
+        return;
+    };
+    let system = path.starts_with("/System/Library/Fonts")
+        || path.starts_with("/System/Library/AssetsV2");
+    let ids = db.load_font_source(fontdb::Source::File(path));
+    if system && let Some(&id) = ids.first() {
+        // SAFETY: 只映射系统只读字体和按版本替换的系统资源，不映射用户可修改的文件。
+        // 一个 TTC 的所有字面共享映射，避免 usvg 为每个字重重复复制整份字体。
+        let _ = unsafe { db.make_shared_face_data(id) };
+    }
+}
+
 fn preload_priority_cjk_fonts(db: &mut fontdb::Database) {
+    // 较新的系统将苹方移入版本化资源目录。一个 TTC 包含各字重和地区字面。
+    #[cfg(any(target_os = "macos", target_os = "ios"))]
+    {
+        load_apple_font(db, "PingFangSC-Regular");
+        if has_family(db, "PingFang SC") {
+            return;
+        }
+    }
     #[cfg(target_os = "windows")]
     let candidates = [
         r"C:\Windows\Fonts\msyh.ttc",
@@ -1283,6 +1330,25 @@ mod tests {
         </svg>"##;
         let out = render_svg_to_rgba(svg, 40, 40).expect("render should succeed without reading local files");
         assert_eq!(&out.pixels[0..4], &[0x10, 0x20, 0x30, 0xff]);
+    }
+
+    #[test]
+    #[cfg(target_os = "macos")]
+    fn diagram_font_families_stay_in_fast_tier() {
+        let resolver = TwoTierFontResolver::new();
+        for family in ["Arial", "Times,serif", "sans-serif"] {
+            let text = format!(
+                r#"<svg xmlns="http://www.w3.org/2000/svg" width="220" height="60">
+                   <text x="4" y="23" font-family="{family}">编辑 Post</text>
+                   <text x="4" y="48" font-family="Arial" font-weight="bold">用户 User</text>
+                   </svg>"#
+            );
+            let out = render_svg_to_rgba_with_resolver(text.as_bytes(), 220, 60, &resolver)
+                .expect("diagram labels");
+            assert!(out.pixels.chunks_exact(4).any(|p| p[3] != 0));
+            assert_eq!(resolver.full_load_count(), 0, "{family}");
+        }
+        assert_eq!(resolver.fast_load_count(), 1);
     }
 
     #[test]

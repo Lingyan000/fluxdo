@@ -90,7 +90,7 @@ class BlobImageCache {
   /// 贴纸原文件(Rust 解码管线的 bytes 来源)。
   static const String stickerOriginalBucket = 'stickerOriginal';
 
-  /// 第三方图(mermaid.ink / GitHub 等,无 Discourse 鉴权语义)。
+  /// 第三方图片（如 GitHub，无 Discourse 鉴权语义）。
   static const String externalBucket = 'external';
 
   static Directory? _root;

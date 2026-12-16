@@ -1,3 +1,5 @@
+import 'dart:io';
+
 import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:fluxdo/constants/composer_tool_defaults.dart';
@@ -11,6 +13,22 @@ import 'package:fluxdo_render/editor.dart';
 
 void main() {
   TestWidgetsFlutterBinding.ensureInitialized();
+
+  test('编辑器的表单下拉选择使用 common_ui', () {
+    final native = RegExp(
+      r'\bDropdown(?:Button(?:FormField)?|Menu)\s*(?:<|\()',
+    );
+    final paths = Directory('lib/widgets/markdown_editor')
+        .listSync(recursive: true)
+        .whereType<File>()
+        .where(
+          (file) =>
+              file.path.endsWith('.dart') &&
+              native.hasMatch(file.readAsStringSync()),
+        )
+        .map((file) => file.path);
+    expect(paths, isEmpty, reason: '请使用 AppDropdown 或 AppDropdownFormField');
+  });
 
   test('工具和子命令全局唯一，有可执行动作，菜单子项在所属模式可达', () {
     expect(composerToolsById, hasLength(allComposerTools.length));

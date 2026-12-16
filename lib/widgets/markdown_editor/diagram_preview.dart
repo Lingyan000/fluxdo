@@ -1,5 +1,4 @@
 import 'dart:async';
-import 'dart:typed_data';
 
 import 'package:common_ui/common_ui.dart';
 import 'package:fluxdo_render/fluxdo_render.dart' show CodeBlockNode;
@@ -12,6 +11,7 @@ import 'package:material_ui/material_ui.dart';
 import '../../l10n/s.dart';
 import '../../services/diagram_renderer.dart';
 import '../../utils/dialog_utils.dart';
+import '../content/diagram_view.dart';
 import 'rich_composer/semantic_composer_codec.dart';
 
 Widget? buildDiagramPreview(BuildContext context, CodeBlockNode node) =>
@@ -26,99 +26,48 @@ class DiagramPreview extends StatefulWidget {
     required this.source,
     this.engine,
     this.showSourceButton = true,
+    this.delay = const Duration(milliseconds: 280),
   });
 
   final String source;
   final String? engine;
   final bool showSourceButton;
+  final Duration delay;
 
   @override
   State<DiagramPreview> createState() => _DiagramPreviewState();
 }
 
 class _DiagramPreviewState extends State<DiagramPreview> {
-  Timer? _timer;
-  Completer<void>? _cancel;
-  Uint8List? _image;
-  String? _error;
   bool _sourceVisible = false;
-  bool? _dark;
 
-  @override
-  void didChangeDependencies() {
-    super.didChangeDependencies();
-    final dark = Theme.of(context).brightness == Brightness.dark;
-    if (dark != _dark) {
-      _dark = dark;
-      _schedule();
-    }
-  }
-
-  @override
-  void didUpdateWidget(DiagramPreview oldWidget) {
-    super.didUpdateWidget(oldWidget);
-    if (oldWidget.source != widget.source ||
-        oldWidget.engine != widget.engine) {
-      _schedule();
-    }
-  }
-
-  void _schedule() {
-    _timer?.cancel();
-    _cancel?.complete();
-    _image = null;
-    _error = null;
-    final cancel = _cancel = Completer<void>();
-    if (widget.source.trim().isEmpty) return;
-    _timer = Timer(const Duration(milliseconds: 280), () async {
-      try {
-        final image = await DiagramRenderer.render(
-          source: widget.source,
-          engine: widget.engine,
-          dark: _dark!,
-          cancelled: cancel.future,
-        );
-        if (!cancel.isCompleted) setState(() => _image = image);
-      } catch (e) {
-        if (!cancel.isCompleted) {
-          setState(() => _error = e is FormatException ? e.message : '');
-        }
-      }
-    });
-  }
-
-  @override
-  void dispose() {
-    _timer?.cancel();
-    _cancel?.complete();
-    super.dispose();
-  }
-
-  void _zoom(Uint8List image) {
-    showAppDialog<void>(
-      context: context,
-      builder: (context) => Dialog.fullscreen(
-        child: Stack(
-          fit: StackFit.expand,
-          children: [
-            InteractiveViewer(
-              maxScale: 10,
-              child: Image.memory(image, fit: BoxFit.contain),
-            ),
-            const Align(alignment: Alignment.topRight, child: CloseButton()),
-          ],
+  Future<void> _zoom(DiagramFrame frame) async {
+    // 大图存续期间，原预览可能因离屏或编辑而释放其像素句柄。
+    final zoom = frame is GraphvizFrame
+        ? GraphvizFrame(frame.image.clone())
+        : frame;
+    try {
+      await showAppDialog<void>(
+        context: context,
+        builder: (context) => Dialog.fullscreen(
+          child: Stack(
+            fit: StackFit.expand,
+            children: [
+              InteractiveViewer(maxScale: 10, child: DiagramCanvas(zoom)),
+              const Align(alignment: Alignment.topRight, child: CloseButton()),
+            ],
+          ),
         ),
-      ),
-    );
+      );
+    } finally {
+      zoom.dispose();
+    }
   }
 
   @override
   Widget build(BuildContext context) {
-    if (widget.source.trim().isEmpty) return const SizedBox.shrink();
     final s = context.l10n;
     final theme = Theme.of(context);
-    final image = _image;
-    final error = _error;
     final source = _sourceVisible && widget.showSourceButton;
     return Material(
       color: theme.colorScheme.surfaceContainerLow,
@@ -151,56 +100,75 @@ class _DiagramPreviewState extends State<DiagramPreview> {
                 ],
               ),
             ),
-          if (source)
-            Padding(
-              padding: const EdgeInsets.all(12),
-              child: SelectableText(
-                widget.source,
-                style: theme.textTheme.bodySmall?.copyWith(
-                  fontFamily: 'monospace',
-                ),
-              ),
-            )
-          else if (error != null)
-            Padding(
-              padding: const EdgeInsets.all(12),
-              child: Column(
-                crossAxisAlignment: CrossAxisAlignment.start,
-                children: [
-                  Text(
-                    s.editor_diagramFailed,
-                    style: theme.textTheme.titleSmall,
+          _DiagramViewport(
+            child: widget.source.trim().isEmpty
+                ? const SizedBox.shrink()
+                : IndexedStack(
+                    index: source ? 1 : 0,
+                    sizing: StackFit.expand,
+                    children: [
+                      DiagramView(
+                        source: widget.source,
+                        engine: widget.engine,
+                        delay: widget.delay,
+                        keepFrameWhileEditing: !widget.showSourceButton,
+                        loading: const Center(child: LoadingSpinner.standard()),
+                        errorBuilder: (error, retry) => SingleChildScrollView(
+                          padding: const EdgeInsets.all(12),
+                          child: Column(
+                            crossAxisAlignment: CrossAxisAlignment.start,
+                            children: [
+                              Text(
+                                s.editor_diagramFailed,
+                                style: theme.textTheme.titleSmall,
+                              ),
+                              if (error.isNotEmpty)
+                                Text(error, style: theme.textTheme.bodySmall),
+                              TextButton.icon(
+                                icon: const Icon(Icons.refresh_rounded),
+                                label: Text(s.common_retry),
+                                onPressed: retry,
+                              ),
+                            ],
+                          ),
+                        ),
+                        builder: (frame) => Tooltip(
+                          message: s.common_fullscreenOpen,
+                          child: InkWell(
+                            onTap: () => _zoom(frame),
+                            child: DiagramCanvas(frame),
+                          ),
+                        ),
+                      ),
+                      if (source)
+                        SingleChildScrollView(
+                          padding: const EdgeInsets.all(12),
+                          child: SelectableText(
+                            widget.source,
+                            style: theme.textTheme.bodySmall?.copyWith(
+                              fontFamily: 'monospace',
+                            ),
+                          ),
+                        ),
+                    ],
                   ),
-                  if (error.isNotEmpty)
-                    Text(error, style: theme.textTheme.bodySmall),
-                  TextButton.icon(
-                    icon: const Icon(Icons.refresh_rounded),
-                    label: Text(s.common_retry),
-                    onPressed: () => setState(_schedule),
-                  ),
-                ],
-              ),
-            )
-          else if (image != null)
-            Tooltip(
-              message: s.common_fullscreenOpen,
-              child: InkWell(
-                onTap: () => _zoom(image),
-                child: ConstrainedBox(
-                  constraints: const BoxConstraints(maxHeight: 300),
-                  child: Image.memory(image, fit: BoxFit.contain),
-                ),
-              ),
-            )
-          else
-            const SizedBox(
-              height: 96,
-              child: Center(child: LoadingSpinner.standard()),
-            ),
+          ),
         ],
       ),
     );
   }
+}
+
+/// 预览占位、图片、源码和错误使用相同的约束，正文再长也只在框内滚动。
+class _DiagramViewport extends StatelessWidget {
+  const _DiagramViewport({required this.child});
+  final Widget child;
+
+  @override
+  Widget build(BuildContext context) => ConstrainedBox(
+    constraints: const BoxConstraints(maxHeight: 300),
+    child: AspectRatio(aspectRatio: 16 / 9, child: child),
+  );
 }
 
 /// 原地编辑包含整段围栏或 BBCode。复用正式解析器，避免把普通代码和半截标签当成图表。
@@ -209,9 +177,11 @@ class DiagramDraftPreview extends StatefulWidget {
     super.key,
     required this.source,
     required this.codec,
+    required this.initial,
   });
   final String source;
   final SemanticComposerCodec codec;
+  final CodeBlockNode initial;
 
   @override
   State<DiagramDraftPreview> createState() => _DiagramDraftPreviewState();
@@ -219,19 +189,17 @@ class DiagramDraftPreview extends StatefulWidget {
 
 class _DiagramDraftPreviewState extends State<DiagramDraftPreview> {
   Timer? _timer;
-  CodeBlockNode? _node;
-  bool _invalid = false;
-
-  @override
-  void initState() {
-    super.initState();
-    _schedule();
-  }
+  late CodeBlockNode? _node = widget.initial;
 
   @override
   void didUpdateWidget(DiagramDraftPreview oldWidget) {
     super.didUpdateWidget(oldWidget);
-    if (oldWidget.source != widget.source) _schedule();
+    if (oldWidget.initial.id != widget.initial.id) {
+      _timer?.cancel();
+      _node = widget.initial;
+    } else if (oldWidget.source != widget.source) {
+      _schedule();
+    }
   }
 
   void _schedule() {
@@ -255,10 +223,7 @@ class _DiagramDraftPreviewState extends State<DiagramDraftPreview> {
         // 未完成的源码暂时没有可预览节点，不触发正文替换。
       }
       if (!mounted || widget.source != source) return;
-      setState(() {
-        _node = diagram;
-        _invalid = diagram == null;
-      });
+      setState(() => _node = diagram);
     });
   }
 
@@ -272,14 +237,15 @@ class _DiagramDraftPreviewState extends State<DiagramDraftPreview> {
   Widget build(BuildContext context) {
     final node = _node;
     if (node == null) {
-      return _invalid
-          ? Text(context.l10n.editor_invalidElement)
-          : const SizedBox.shrink();
+      return _DiagramViewport(
+        child: Center(child: Text(context.l10n.editor_invalidElement)),
+      );
     }
     return DiagramPreview(
       source: node.code,
       engine: node.graphvizEngine,
       showSourceButton: false,
+      delay: Duration.zero,
     );
   }
 }

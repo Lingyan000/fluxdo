@@ -1,3 +1,5 @@
+import 'package:common_ui/common_ui.dart'
+    show AppDropdownFormField, AppDropdownItem;
 import 'package:flutter_math_fork/flutter_math.dart';
 import 'package:fluxdo_render/editor.dart' show serializeLocalDate;
 import 'package:material_ui/material_ui.dart';
@@ -329,8 +331,12 @@ class _ElementDialogState extends State<_ElementDialog> {
                 TextField(
                   controller: _body,
                   autofocus: field == null && !table,
-                  minLines: math ? 1 : 3,
-                  maxLines: element == ComposerElement.inlineMath ? 1 : 8,
+                  minLines: element == ComposerElement.inlineMath ? 1 : 3,
+                  maxLines: switch (element) {
+                    ComposerElement.inlineMath => 1,
+                    ComposerElement.math => 3,
+                    _ => 8,
+                  },
                   onChanged: table || math ? (_) => setState(() {}) : null,
                   decoration: InputDecoration(
                     labelText: table
@@ -342,15 +348,23 @@ class _ElementDialogState extends State<_ElementDialog> {
                   ),
                 ),
               ],
-              if (math && _body.text.trim().isNotEmpty)
+              if (math)
                 Padding(
                   padding: const EdgeInsets.only(top: 12),
-                  child: SingleChildScrollView(
-                    scrollDirection: Axis.horizontal,
-                    child: Math.tex(
-                      _body.text,
-                      onErrorFallback: (_) => Text(s.editor_formulaInvalid),
-                    ),
+                  child: SizedBox(
+                    height: 64,
+                    child: _body.text.trim().isEmpty
+                        ? null
+                        : SingleChildScrollView(
+                            child: SingleChildScrollView(
+                              scrollDirection: Axis.horizontal,
+                              child: Math.tex(
+                                _body.text,
+                                onErrorFallback: (_) =>
+                                    Text(s.editor_formulaInvalid),
+                              ),
+                            ),
+                          ),
                   ),
                 ),
               if (option != null)
@@ -440,14 +454,14 @@ class _DiagramDialogState extends State<_DiagramDialog> {
             crossAxisAlignment: CrossAxisAlignment.stretch,
             children: [
               if (_graphviz) ...[
-                DropdownButtonFormField<String>(
+                AppDropdownFormField<String>(
                   initialValue: _engine,
                   decoration: InputDecoration(
                     labelText: s.editor_diagramEngine,
                   ),
                   items: [
                     for (final engine in DiagramRenderer.graphvizEngines)
-                      DropdownMenuItem(value: engine, child: Text(engine)),
+                      AppDropdownItem(value: engine, label: engine),
                   ],
                   onChanged: (engine) {
                     if (engine != null) setState(() => _engine = engine);
@@ -458,8 +472,8 @@ class _DiagramDialogState extends State<_DiagramDialog> {
               TextField(
                 controller: _body,
                 autofocus: true,
-                minLines: 3,
-                maxLines: 8,
+                minLines: 5,
+                maxLines: 5,
                 autocorrect: false,
                 enableSuggestions: false,
                 smartDashesType: SmartDashesType.disabled,

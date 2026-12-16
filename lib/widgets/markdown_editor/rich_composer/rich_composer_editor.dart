@@ -2634,7 +2634,7 @@ class RichComposerEditorState extends State<RichComposerEditor> {
     return ValueListenableBuilder<TextEditingValue>(
       valueListenable: draft,
       builder: (_, value, _) =>
-          DiagramDraftPreview(source: value.text, codec: _semanticCodec),
+          DiagramDraftPreview(source: value.text, codec: _semanticCodec, initial: node),
     );
   }
 

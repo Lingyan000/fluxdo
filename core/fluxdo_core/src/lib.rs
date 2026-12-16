@@ -4,6 +4,7 @@
 //! `fluxdo_highlight`、`fluxdo_svg` 及后续原生模块）统一链接为单一五端动态/静态库
 //! `libfluxdo_core`，共享 Rust 标准库与公共依赖以控制包体并支持跨 crate LTO。
 
+pub mod graphviz_ffi;
 pub mod highlight_ffi;
 pub mod image_region_ffi;
 pub mod svg_ffi;
@@ -54,6 +55,10 @@ static _FLUXDO_NET_FFI_KEEP: &[SymbolPtr] = &[
     SymbolPtr(fluxdo_net::ffi::fluxdo_net_request_finish as *const ()),
     SymbolPtr(fluxdo_net::ffi::fluxdo_net_request_cancel as *const ()),
     // 显式锚定渲染相关的 FFI 符号，防止五端 LTO / cdylib 链接期裁剪。
+    SymbolPtr(graphviz_ffi::fluxdo_graphviz_new as *const ()),
+    SymbolPtr(graphviz_ffi::fluxdo_graphviz_render as *const ()),
+    SymbolPtr(graphviz_ffi::fluxdo_graphviz_cancel as *const ()),
+    SymbolPtr(graphviz_ffi::fluxdo_graphviz_free as *const ()),
     SymbolPtr(image_region_ffi::fluxdo_image_decode_region as *const ()),
     SymbolPtr(highlight_ffi::fluxdo_highlight_warmup as *const ()),
     SymbolPtr(highlight_ffi::fluxdo_highlight_code_ex as *const ()),
