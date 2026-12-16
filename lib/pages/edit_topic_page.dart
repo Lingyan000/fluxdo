@@ -1201,6 +1201,9 @@ class _EditTopicPageState extends ConsumerState<EditTopicPage> {
                         else
                           MarkdownBody(
                             data: _contentController.text,
+                            calendarController: ref.read(preferencesProvider).useRichComposer && !_richFallback
+                                ? null
+                                : _contentController,
                             // 富文本通过图片菜单修改尺寸；直接改 raw 会使语义镜像失效。
                             onImageScaleChanged:
                                 ref.read(preferencesProvider).useRichComposer &&

@@ -1638,6 +1638,7 @@ class MarkdownEditorState extends ConsumerState<MarkdownEditor> {
                               )
                             : MarkdownBody(
                                 data: widget.controller.text,
+                                calendarController: widget.controller,
                                 // 预览里可缩放图(上传图)的 100/75/50 胶囊:
                                 // 官方同款正则改 raw 的 `, N%` 后缀,预览随
                                 // controller 变更自动重 cook。

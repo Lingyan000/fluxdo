@@ -10,9 +10,23 @@ import 'package:fluxdo/widgets/markdown_editor/editor_tools.dart';
 import 'package:fluxdo/widgets/markdown_editor/rich_composer/rich_editor_tools.dart';
 import 'package:fluxdo/widgets/markdown_editor/source_list_edit.dart';
 import 'package:fluxdo_render/editor.dart';
+import 'package:fluxdo_render/fluxdo_render.dart' show PluginBlockKind;
 
 void main() {
   TestWidgetsFlutterBinding.ensureInitialized();
+
+  test('站点扩展块共用插入菜单的标签、图标和编辑入口', () {
+    for (final kind in PluginBlockKind.values) {
+      if (kind == PluginBlockKind.timezones) {
+        expect(kind.element, isNull);
+        expect(composerToolsById, isNot(contains(kind.name)));
+        continue;
+      }
+      final tool = composerToolsById[kind.name]!;
+      expect(tool.element, same(kind.element));
+      expect(tool.supportsSource && tool.supportsRich, isTrue);
+    }
+  });
 
   test('编辑器的表单下拉选择使用 common_ui', () {
     final native = RegExp(

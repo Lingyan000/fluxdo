@@ -17,6 +17,7 @@ import 'package:fluxdo/services/local_notification_service.dart'
     show navigatorKey;
 import 'package:fluxdo/services/preloaded_data_service.dart';
 import 'package:fluxdo/utils/platform_utils.dart';
+import 'package:fluxdo/widgets/content/plugin_block_preview.dart';
 import 'package:fluxdo/widgets/markdown_editor/composer_object_toolbar.dart';
 import 'package:fluxdo/widgets/markdown_editor/composer_workbench.dart';
 import 'package:fluxdo/widgets/markdown_editor/rich_composer/composer_context_toolbar_coordinator.dart';
@@ -27,7 +28,7 @@ import 'package:fluxdo/widgets/markdown_editor/rich_composer/rich_composer_edito
 import 'package:fluxdo/widgets/markdown_editor/rich_composer/semantic_composer_codec.dart';
 import 'package:fluxdo_render/editor.dart';
 import 'package:fluxdo_render/fluxdo_render.dart'
-    show CalloutKind, CodeBlockNode, ImageRun, LinkRun, MathBlockNode;
+    show CalloutKind, CodeBlockNode, ImageRun, LinkRun, MathBlockNode, PluginBlockNode;
 import 'package:fluxdo_render/semantic_editor.dart';
 
 import 'diagram_test_utils.dart';
@@ -89,7 +90,8 @@ class _Phase2SemanticCodec extends SemanticComposerCodec {
         ),
       );
     }
-    if (trimmed.startsWith('<') && trimmed.endsWith('>')) {
+    if ((trimmed.startsWith('<') && trimmed.endsWith('>')) ||
+        PluginBlockNode.fromSource('test', trimmed) != null) {
       return ComposerImportResult.success(
         SemanticNode(
           'doc',
@@ -1077,6 +1079,60 @@ void main() {
       expect(editor.exportMarkdown(), '正文位置^[说明补充]继续输入');
       editor.undo();
       expect(editor.exportMarkdown(), '正文位置^[说明]继续输入');
+      await tester.pumpWidget(const SizedBox.shrink());
+    });
+
+    testWidgets('群组时区只读，日历可直接打开预填表单并撤销修改', (tester) async {
+      const zones = '[timezones group="staff" size="auto"]\n[/timezones]';
+      const calendar = '[calendar defaultTimezone="Asia/Shanghai" hiddenDays="3"]\n[/calendar]';
+      final controller = TextEditingController(text: '$zones\n\n$calendar');
+      final focus = FocusNode();
+      addTearDown(controller.dispose);
+      addTearDown(focus.dispose);
+      await _pumpHost(
+        tester,
+        RichComposerEditor(
+          controller: controller,
+          focusNode: focus,
+          semanticCodec: _Phase2SemanticCodec(
+            initialDoc: SemanticNode('doc', content: [
+              for (final raw in [zones, calendar])
+                SemanticNode('html_block', content: [SemanticNode('text', text: raw)]),
+            ]),
+          ),
+        ),
+        desktop: true,
+      );
+      final editor = tester.widget<FluxdoEditor>(find.byType(FluxdoEditor)).state;
+      expect(find.byType(PluginBlockPreview), findsNWidgets(2));
+      expect(find.textContaining('@staff'), findsOneWidget);
+      expect(find.textContaining('[calendar'), findsNothing);
+      expect(find.byKey(kPreviewSourceTextFieldKey), findsNothing);
+      expect(find.byTooltip(S.current.editor_calendarEdit), findsOneWidget);
+      final group = editor.blocks.whereType<IslandBlock>().first;
+      focus.requestFocus();
+      editor.updateSelection(EditorSelection(
+        base: EditorPosition(blockId: group.id, offset: 0),
+        extent: EditorPosition(blockId: group.id, offset: 1),
+      ));
+      await tester.pump();
+      await tester.sendKeyEvent(LogicalKeyboardKey.enter);
+      await tester.pumpAndSettle();
+      expect(find.byType(AlertDialog), findsNothing);
+      await tester.tap(find.byTooltip(S.current.editor_calendarEdit));
+      await tester.pumpAndSettle();
+      final input = find.descendant(of: find.byType(AlertDialog), matching: find.byType(TextField)).first;
+      expect(tester.widget<TextField>(input).controller!.text, 'Asia/Shanghai');
+      expect(find.text('编辑源码'), findsNothing);
+      await tester.enterText(input, 'Asia/Tokyo');
+      await tester.tap(find.text(S.current.common_confirm));
+      await tester.pumpAndSettle();
+      List<String?> sources() => editor.blocks.whereType<IslandBlock>()
+          .map((b) => (b.node as PluginBlockNode).source).toList();
+      expect(sources(), [zones, calendar.replaceFirst('Asia/Shanghai', 'Asia/Tokyo')]);
+      editor.undo();
+      await tester.pumpAndSettle();
+      expect(sources(), [zones, calendar]);
       await tester.pumpWidget(const SizedBox.shrink());
     });
 

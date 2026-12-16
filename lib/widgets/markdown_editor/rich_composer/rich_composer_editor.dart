@@ -42,6 +42,7 @@ import 'package:fluxdo_render/fluxdo_render.dart'
         MathInlineRun,
         FootnoteRefRun,
         NodeFactory,
+        PluginBlockNode,
         PollNode,
         TableCellData,
         TableNode,
@@ -67,6 +68,7 @@ import '../../../utils/time_utils.dart';
 import '../../../utils/url_helper.dart';
 import '../../common/fading_edge_scroll_view.dart';
 import '../../content/discourse_html_content/image_utils.dart';
+import '../../content/plugin_block_preview.dart';
 import '../../crypto/crypto_encrypt_sheet.dart';
 import '../../keyboard_shortcut_handler.dart';
 import '../../media_player/live_photo.dart';
@@ -210,6 +212,7 @@ bool isVisitableLinkUrl(String href) {
 NodeFactory buildComposerNodeFactory(
   BuildContext context, {
   Widget? Function(BuildContext, BlockNode)? uploadBuilder,
+  Future<void> Function(PluginBlockNode, DateTime?)? onEditCalendar,
 }) {
   final callbacks = FluxdoRenderCallbacks.generic(
     heroTagNamespace: 'rich_composer',
@@ -219,6 +222,11 @@ NodeFactory buildComposerNodeFactory(
     emojiImageBuilder: callbacks.emojiImageBuilder,
     imageContentBuilder: callbacks.imageContentBuilder,
     codeBlockHighlighter: callbacks.codeBlockHighlighter,
+    pluginBlockBuilder: (ctx, node) => PluginBlockPreview(
+      node: node,
+      onEditCalendar: node.source == null || onEditCalendar == null
+          ? null : (day) => onEditCalendar(node, day),
+    ),
     codeBlockBuilder: (context, node) => node.isDiagram
         ? DiagramPreview(
             source: node.code,
@@ -249,6 +257,7 @@ class _UploadNodeFactory extends NodeFactory {
     super.imageContentBuilder,
     super.codeBlockHighlighter,
     super.codeBlockBuilder,
+    super.pluginBlockBuilder,
     super.quoteAvatarBuilder,
     super.oneboxBuilder,
     super.imageGridBuilder,
@@ -2506,6 +2515,14 @@ class RichComposerEditorState extends State<RichComposerEditor> {
     if (element == ComposerElement.date && replaceSelection == null) {
       return _insertLocalDate();
     }
+    // 首帖只允许一个日历，工具栏对已有日历执行编辑。
+    if (element == ComposerElement.calendar && replaceSelection == null) {
+      final existing = editor.blocks.whereType<IslandBlock>().where((block) {
+        final node = block.node;
+        return node is PluginBlockNode && node.kind.element == element;
+      }).firstOrNull;
+      if (existing != null) return _editIsland(existing);
+    }
     if (element.wrapsImages) {
       final mode = element == ComposerElement.carousel
           ? ImageGridMode.carousel
@@ -2706,12 +2723,48 @@ class RichComposerEditorState extends State<RichComposerEditor> {
     }
   }
 
-  Future<void> _editIsland(IslandBlock island, {bool preview = false}) async {
+  Future<void> _editCalendar(PluginBlockNode node, DateTime? day) async {
+    final block = _editor?.blocks
+        .whereType<IslandBlock>()
+        .where((block) => identical(block.node, node))
+        .firstOrNull;
+    if (block != null) await _editIsland(block, addForDay: day);
+  }
+
+  Future<void> _editIsland(
+    IslandBlock island, {
+    bool preview = false,
+    DateTime? addForDay,
+  }) async {
     final epoch = _sessionEpoch;
     final editor = _editor;
     if (editor == null) return;
 
     final media = island.node;
+    if (media is PluginBlockNode && media.source != null) {
+      final element = media.kind.element;
+      if (element == null) return;
+      final result = await composeElement(
+        context,
+        element,
+        media.body,
+        initial: media,
+        addForDay: addForDay,
+      );
+      if (!_isSessionLive(epoch, editor) ||
+          !identical(editor.blockById(island.id), island)) {
+        return;
+      }
+      if (result == null || result == media.source) {
+        _restoreFocusToEditorAfterIslandExit();
+      } else if (!await _onPreviewSourceCommit(island, result) &&
+          mounted &&
+          _isSessionLive(epoch, editor)) {
+        _restoreFocusToEditorAfterIslandExit();
+        ToastService.showError(context.l10n.editor_invalidElement);
+      }
+      return;
+    }
     if (preview && media is VideoNode && media.livePhoto && media.poster != null) {
       await LivePhoto.openViewer(
         context,
@@ -4516,6 +4569,7 @@ class RichComposerEditorState extends State<RichComposerEditor> {
                                                     nodeFactory: _nodeFactory ??=
                                                         buildComposerNodeFactory(
                                                           context,
+                                                          onEditCalendar: _editCalendar,
                                                           uploadBuilder:
                                                               _mediaUploads
                                                                   .buildUploadPlaceholder,
@@ -4550,6 +4604,7 @@ class RichComposerEditorState extends State<RichComposerEditor> {
                                                         _extractIslandSource,
                                                     draftPreviewBuilder:
                                                         _draftDiagram,
+                                                    tocLabel: context.l10n.toolPanel_toc,
                                                     excerptLabel: context
                                                         .l10n
                                                         .editor_excerpt,

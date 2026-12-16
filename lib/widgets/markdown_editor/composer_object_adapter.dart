@@ -2,6 +2,7 @@ import 'package:fluxdo_render/editor.dart';
 import 'package:fluxdo_render/fluxdo_render.dart';
 
 import '../../l10n/s.dart';
+import 'composer_elements.dart';
 
 enum ComposerObjectCommand {
   viewImage,
@@ -116,7 +117,10 @@ class ComposerObjectAdapter {
       );
     }
     final editable =
-        copyable && node is! HorizontalRuleNode && node is! BlankLineNode;
+        copyable &&
+        node is! HorizontalRuleNode &&
+        node is! BlankLineNode &&
+        (node is! PluginBlockNode || node.kind.element != null);
     if (composerObjectLink(node) != null) {
       final isPreviewCard =
           node is OneboxNode || node is QuoteCardNode || node is LazyVideoNode;
@@ -142,6 +146,7 @@ class ComposerObjectAdapter {
 String composerContainerLabel(ContainerFrame frame) => switch (frame) {
   QuoteFrame() => '引用',
   QuoteCardFrame() => '引用卡片',
+  TocFrame() => ComposerElement.toc.label(S.current),
   ExcerptFrame() => S.current.editor_excerpt,
   SpoilerFrame() => '剧透块',
   DetailsFrame() => '折叠详情',
@@ -162,6 +167,7 @@ String composerBlockLabel(EditorBlock block) => switch (block) {
     BlockquoteNode() => '引用',
     HorizontalRuleNode() => '分隔线',
     BlankLineNode() => '空行',
+    PluginBlockNode(:final kind) => kind.label(S.current),
     CodeBlockNode(graphvizEngine: != null) => 'Graphviz',
     CodeBlockNode(:final isMermaid) => isMermaid ? 'Mermaid' : '代码块',
     QuoteCardNode() => '引用卡片',

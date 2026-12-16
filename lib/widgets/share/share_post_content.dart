@@ -35,6 +35,7 @@ class _ShareNodeFactory extends NodeFactory {
         imageContentBuilder: callbacks.imageContentBuilder,
         codeBlockHighlighter: callbacks.codeBlockHighlighter,
         codeBlockBuilder: callbacks.codeBlockBuilder,
+        pluginBlockBuilder: callbacks.pluginBlockBuilder,
         codeBlockCardBuilder: callbacks.codeBlockCardBuilder,
         quoteAvatarBuilder: callbacks.quoteAvatarBuilder,
         localDateBuilder: callbacks.localDateBuilder,

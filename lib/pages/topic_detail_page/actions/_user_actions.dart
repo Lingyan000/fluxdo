@@ -1686,6 +1686,20 @@ extension _UserActions on _TopicDetailPageState {
   }
 
   void _applyPostUpdate(TopicDetailNotifier notifier, PostUpdate update) {
+    // 日程数据只随首帖返回。修改或删除回复里的最后一个日期时，
+    // 服务端会删除日程，但不会再发 calendar_change。
+    if (update.type == TopicMessageType.calendarChanged ||
+        update.type == TopicMessageType.revised ||
+        update.type == TopicMessageType.deleted ||
+        update.type == TopicMessageType.destroyed) {
+      final stream = ref.read(topicDetailProvider(_params)).value?.postStream;
+      final first = stream?.posts.firstOrNull;
+      if (first != null && first.postNumber == 1 &&
+          (update.type == TopicMessageType.calendarChanged ||
+           (first.id != update.postId && first.calendar?.entries.isNotEmpty == true))) {
+        notifier.refreshPost(first.id, preserveCooked: true);
+      }
+    }
     switch (update.type) {
       case TopicMessageType.created:
         notifier.onNewPostCreated(update.postId);

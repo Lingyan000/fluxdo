@@ -205,6 +205,12 @@ class TopicChannelNotifier extends Notifier<TopicChannelState> {
           }
           break;
 
+        case 'calendar_change':
+          if (postId != null) {
+            _addPostUpdate(postId, TopicMessageType.calendarChanged, updatedAt);
+          }
+          break;
+
         case 'policy_change':
           // discourse-policy 插件：接受/撤销状态变更。
           // 服务端 publish 时 post.updated_at 不会改（policy 不改帖子内容），

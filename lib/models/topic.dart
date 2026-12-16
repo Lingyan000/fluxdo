@@ -6,6 +6,7 @@ import '../utils/time_utils.dart';
 import '../utils/url_helper.dart';
 import '../utils/bookmark_name_utils.dart';
 import 'pending_post.dart';
+import 'post_calendar.dart';
 import 'user.dart';
 import 'topic_timeline_lookup.dart';
 
@@ -902,6 +903,8 @@ class Post {
     return (sig == null || sig.isEmpty) ? null : sig;
   }
 
+  final PostCalendar? calendar;
+
   // Policy 插件（discourse-policy）：
   // 当前用户能否接受/撤销；接受/撤销状态；已/未接受用户摘要列表与计数。
   final bool policyAccepted;
@@ -1002,6 +1005,7 @@ class Post {
     this.canBoost = false,
     this.signatureCooked,
     this.userSignature,
+    this.calendar,
     this.policyAccepted = false,
     this.policyRevoked = false,
     this.policyCanAccept = false,
@@ -1136,6 +1140,7 @@ class Post {
                   as Map<String, dynamic>?)?['signature_cooked']
               as String?,
       userSignature: json['user_signature'] as String?,
+      calendar: PostCalendar.fromPost(json),
       policyAccepted: json['policy_accepted'] as bool? ?? false,
       policyRevoked: json['policy_revoked'] as bool? ?? false,
       policyCanAccept: json['policy_can_accept'] as bool? ?? false,
@@ -1191,6 +1196,7 @@ class Post {
       other is Post &&
           id == other.id &&
           cooked == other.cooked &&
+          calendar == other.calendar &&
           likeCount == other.likeCount &&
           replyCount == other.replyCount &&
           bookmarked == other.bookmarked &&
@@ -1309,6 +1315,7 @@ class Post {
     String? signatureCooked,
     String? userSignature,
     bool clearCurrentUserReaction = false,
+    PostCalendar? calendar,
     bool? policyAccepted,
     bool? policyRevoked,
     bool? policyCanAccept,
@@ -1405,6 +1412,7 @@ class Post {
       canBoost: canBoost ?? this.canBoost,
       signatureCooked: signatureCooked ?? this.signatureCooked,
       userSignature: userSignature ?? this.userSignature,
+      calendar: calendar ?? this.calendar,
       policyAccepted: policyAccepted ?? this.policyAccepted,
       policyRevoked: policyRevoked ?? this.policyRevoked,
       policyCanAccept: policyCanAccept ?? this.policyCanAccept,

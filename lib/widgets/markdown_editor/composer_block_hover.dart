@@ -8,6 +8,7 @@ import 'package:fluxdo_render/editor.dart';
 import 'package:fluxdo_render/fluxdo_render.dart';
 
 import 'composer_object_adapter.dart';
+import 'composer_elements.dart';
 import 'composer_object_surface.dart';
 
 /// A single gutter follows block identity, never the pointer's line within it.
@@ -554,6 +555,7 @@ class _BlockTypeIcon extends StatelessWidget {
             DetailsFrame() => Icons.expand_more_rounded,
             QuoteFrame() || QuoteCardFrame() => Icons.format_quote_rounded,
             CalloutFrame() => Icons.info_outline_rounded,
+            TocFrame() => ComposerElement.toc.icon,
             ExcerptFrame() => Icons.short_text_rounded,
             SpoilerFrame() => Icons.blur_on_rounded,
             null => switch (block) {
@@ -576,6 +578,7 @@ class _BlockTypeIcon extends StatelessWidget {
                       ? Icons.view_carousel_outlined
                       : Icons.grid_view_rounded,
                 TableNode() => Icons.table_chart_outlined,
+                PluginBlockNode(:final kind) => kind.icon,
                 CodeBlockNode(:final isMermaid, :final graphvizEngine) =>
                   isMermaid || graphvizEngine != null
                       ? Icons.account_tree_outlined

@@ -69,6 +69,7 @@ import '../../services/log/bookmark_edit_trace.dart';
 import '../../services/navigation/app_route_observer.dart';
 import '../../utils/hero_visibility_controller.dart';
 import '../../widgets/content/lazy_load_scope.dart';
+import '../../widgets/content/calendar/calendar_post_scope.dart';
 import '../../widgets/post/post_item_skeleton.dart';
 import '../../widgets/post/post_item/widgets/post_flag_sheet.dart';
 import '../../widgets/post/post_replies_sheet.dart';
@@ -3837,12 +3838,21 @@ class _TopicDetailPageState extends ConsumerState<TopicDetailPage>
         selection: _selectingForShare ? _shareSelection : null,
         onStart: _sharePostAsImage,
         blocked: ref.read(preferencesProvider).normalizedBlockedUsernames,
-        child: _buildPostListContent(
-          context,
-          detail,
-          notifier,
-          isLoggedIn,
-          railMode: railMode,
+        child: CalendarPostScope(
+          detail: detail,
+          onJump: _jumpToPostInTopic,
+          onEdit: isLoggedIn ? _handleEdit : null,
+          onReply: isLoggedIn && detail.canCreatePost
+              ? (content) => _handleReply(null, initialContent: content, forceFullEditor: true)
+              : null,
+          onSaved: notifier.updatePost,
+          child: _buildPostListContent(
+            context,
+            detail,
+            notifier,
+            isLoggedIn,
+            railMode: railMode,
+          ),
         ),
       );
     }

@@ -24,6 +24,7 @@ import '../modules/mini_apps/mini_app_embed_card.dart';
 import '../pages/mermaid_viewer_page.dart';
 import '../services/diagram_renderer.dart';
 import '../widgets/content/diagram_view.dart';
+import '../widgets/content/plugin_block_preview.dart';
 import '../widgets/markdown_editor/diagram_preview.dart';
 import '../pages/table_viewer_page.dart';
 import '../pages/topic_detail_page/topic_detail_page.dart';
@@ -109,6 +110,7 @@ class FluxdoRenderCallbacks {
     required this.imageContentBuilder,
     required this.codeBlockHighlighter,
     required this.codeBlockBuilder,
+    required this.pluginBlockBuilder,
     required this.codeBlockCardBuilder,
     required this.quoteAvatarBuilder,
     this.quoteCardBuilder,
@@ -136,6 +138,7 @@ class FluxdoRenderCallbacks {
   final ImageContentBuilder imageContentBuilder;
   final CodeBlockHighlighter codeBlockHighlighter;
   final CodeBlockBuilder codeBlockBuilder;
+  final PluginBlockBuilder pluginBlockBuilder;
   final CodeBlockCardBuilder codeBlockCardBuilder;
   final QuoteAvatarBuilder quoteAvatarBuilder;
   final QuoteCardBuilder? quoteCardBuilder;
@@ -218,6 +221,7 @@ class FluxdoRenderCallbacks {
       imageContentBuilder: imageContentBuilder,
       codeBlockHighlighter: codeBlockHighlighter,
       codeBlockBuilder: codeBlockBuilder,
+      pluginBlockBuilder: pluginBlockBuilder,
       codeBlockCardBuilder: codeBlockCardBuilder,
       quoteAvatarBuilder: quoteAvatarBuilder,
       quoteCardBuilder: quoteCardBuilder,
@@ -1114,6 +1118,7 @@ class FluxdoRenderCallbacks {
       imageContentBuilder: imageBuilder,
       codeBlockHighlighter: _codeBlockHighlighter,
       codeBlockBuilder: _codeBlockBuilder,
+      pluginBlockBuilder: (_, node) => PluginBlockPreview(node: node, post: post),
       codeBlockCardBuilder: _codeBlockCardBuilder,
       quoteAvatarBuilder: _quoteAvatarBuilder,
       quoteCardBuilder: (context, quote, layout, bodyStyle) {
@@ -1213,6 +1218,7 @@ class FluxdoRenderCallbacks {
   factory FluxdoRenderCallbacks.generic({
     required String heroTagNamespace,
     CodeBlockBuilder? codeBlockBuilder,
+    PluginBlockBuilder? pluginBlockBuilder,
     int? topicId,
     void Function(int topicId, String? topicSlug, int? postNumber)?
     onInternalLinkTap,
@@ -1246,6 +1252,7 @@ class FluxdoRenderCallbacks {
       imageContentBuilder: imageBuilder,
       codeBlockHighlighter: _codeBlockHighlighter,
       codeBlockBuilder: codeBlockBuilder ?? _codeBlockBuilder,
+      pluginBlockBuilder: pluginBlockBuilder ?? (_, node) => PluginBlockPreview(node: node),
       codeBlockCardBuilder: _codeBlockCardBuilder,
       quoteAvatarBuilder: _quoteAvatarBuilder,
       footnoteTapHandler: _footnoteHandler(heroTagNamespace, topicId),

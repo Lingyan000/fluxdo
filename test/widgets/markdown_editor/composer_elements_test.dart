@@ -1,10 +1,11 @@
+import 'package:fluxdo/widgets/markdown_editor/calendar_source.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:fluxdo/widgets/markdown_editor/rich_composer/semantic_composer_codec.dart';
 import 'package:fluxdo/widgets/markdown_editor/rich_composer/insertion_bookmark.dart';
 import 'package:fluxdo/widgets/markdown_editor/rich_composer/composer_paste_pipeline.dart';
 import 'package:fluxdo_render/editor.dart';
 import 'package:fluxdo_render/fluxdo_render.dart'
-    show ChecklistRun, ListNode, ParagraphParser, CodeBlockNode;
+    show ChecklistRun, ListNode, ParagraphParser, CodeBlockNode, PluginBlockNode;
 import 'package:fluxdo_render/semantic_editor.dart';
 
 import '../../helpers/discourse_cook_node.dart';
@@ -31,6 +32,22 @@ EditorSelection sel(String id, int start, int end) => EditorSelection(
   extent: EditorPosition(blockId: id, offset: end),
 );
 void main() {
+  test('用实际分词结果定位唯一的日历，不改正文和代码围栏', () async {
+    const block = '[calendar type="static" hiddenDays="6"]\n周会 [date=2026-12-15 timezone="Asia/Shanghai"]\n[/calendar]';
+    const example = '```text\n[calendar]\n[/calendar]\n```';
+    const input = '开头\n\n$example\n\n$block\n\n结尾';
+    final source = (await CalendarSource.find(input, codec: codec))!;
+    expect(source.node.calendarRows.single.title, '周会');
+    expect(source.replace(source.node.updateSource({'weekends': 'false'})),
+        input.replaceFirst('hiddenDays="6"', 'hiddenDays="6" weekends="false"'));
+    expect(await CalendarSource.find(example, codec: codec), isNull);
+    expect(await CalendarSource.find('$block\n\n$block', codec: codec), isNull);
+    final cooked = await cookWithNode(block, footnotes: true, siteSettings: settings);
+    final node = ParagraphParser().parse(cooked).whereType<PluginBlockNode>().single;
+    expect(node.calendarRows.single.title, '周会');
+    expect(node.calendarRows.single.start.date, '2026-12-15');
+  });
+
   TestWidgetsFlutterBinding.ensureInitialized();
 
   test('站点扩展按官方解析范围保留源码并通过双向校验', () async {
@@ -52,6 +69,75 @@ void main() {
         reason: input,
       );
       expect(codec.export(s.exportTree()), input);
+      final node = s.editor.blocks.whereType<IslandBlock>().single.node;
+      if (block.startsWith('[graphviz')) {
+        expect(node, isA<CodeBlockNode>());
+      } else {
+        expect(node, isA<PluginBlockNode>());
+        expect((node as PluginBlockNode).source, block);
+      }
+    }
+  });
+  test('直接插入站点扩展不请求源码编辑，代码围栏里的示例仍是代码', () async {
+    final session = SemanticEditorSession((await codec.import('原文')).document!);
+    addTearDown(session.dispose);
+    final editor = session.editor;
+    final pipeline = ComposerPastePipeline(
+      semanticCodec: () => codec,
+      session: () => session,
+      editor: () => editor,
+      isDocumentReplaced: () => false,
+      sessionEpoch: () => 1,
+      isSessionLive: (_, _) => true,
+      onPastedImage: (_, _) async {},
+    );
+    for (final raw in [
+      '[calendar type="static" weekends="false"]\n周会 [date=2026-12-15 timezone="Asia/Shanghai"]\n[/calendar]',
+      '[timezones group="staff" size="auto"]\n[/timezones]',
+      '[event start="2026-12-15 11:00" timezone="Asia/Shanghai" status="public"]\n介绍\n[/event]',
+      '[policy groups="staff" version="2"]\n**条款**\n[/policy]',
+    ]) {
+      editor.updateSelection(sel(editor.blocks.first.id, 2, 2));
+      final result = await pipeline.insertMarkdownSnippet(raw);
+      expect(result.inserted, isTrue, reason: raw);
+      expect(editor.hasPendingIslandEdit, isFalse, reason: raw);
+      final island = editor.blocks.whereType<IslandBlock>().single;
+      expect(island.node, isA<PluginBlockNode>());
+      expect(codec.export(session.exportTree()), contains(raw));
+      editor.undo();
+      expect(codec.export(session.exportTree()), '原文');
+    }
+    final sample = await codec.import('```text\n[calendar]\n[/calendar]\n```');
+    final block = SemanticEditorProjection.project(
+      sample.document!,
+    ).blocks.whereType<IslandBlock>().single;
+    expect(block.node, isA<CodeBlockNode>());
+    expect((block.node as CodeBlockNode).code, contains('[calendar]'));
+  });
+  test('目录说明直接编辑，普通 HTML 和缺少闭合标记的 HTML 不误判', () async {
+    const raw = '<div data-theme-toc="true">\n\n**目录**\n\n补充\n\n</div>';
+    final imported = await codec.import(raw);
+    expect(imported.failure, isNull);
+    final session = SemanticEditorSession(imported.document!);
+    addTearDown(session.dispose);
+    final editor = session.editor;
+    expect(editor.blocks.whereType<IslandBlock>(), isEmpty);
+    final first = editor.blocks.first as TextBlock;
+    expect(first.containers.single, isA<TocFrame>());
+    expect(codec.export(session.exportTree()), raw);
+    editor.updateSelection(sel(first.id, 0, 2));
+    editor.toggleMark(MarkKind.strong);
+    expect(codec.export(session.exportTree()), raw.replaceAll('**', ''));
+    editor.undo();
+    expect(codec.export(session.exportTree()), raw);
+    for (final html in [
+      '<div data-theme-toc="true">\n\n文字',
+      '<div class="box">\n\n内容\n\n</div>',
+    ]) {
+      final result = await codec.import(html);
+      expect(result.failure, isNull);
+      final first = SemanticEditorProjection.project(result.document!).blocks.first as IslandBlock;
+      expect((first.node as CodeBlockNode).rawHtml, isTrue);
     }
   });
   test('摘录直接编辑正文，保留段落、链接和强调', () async {

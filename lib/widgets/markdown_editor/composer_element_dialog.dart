@@ -2,6 +2,8 @@ import 'package:common_ui/common_ui.dart'
     show AppDropdownFormField, AppDropdownItem;
 import 'package:flutter_math_fork/flutter_math.dart';
 import 'package:fluxdo_render/editor.dart' show serializeLocalDate;
+import 'package:fluxdo_render/fluxdo_render.dart' show PluginBlockNode;
+import 'package:m3e_ui/m3e_ui.dart' show M3eSwitchListTile;
 import 'package:material_ui/material_ui.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 
@@ -9,9 +11,11 @@ import '../../l10n/s.dart';
 import '../../services/diagram_renderer.dart';
 import '../../utils/dialog_utils.dart';
 import '../../utils/time_utils.dart';
+import 'calendar_dates_field.dart';
 import 'composer_elements.dart';
 import 'composer_target.dart';
 import 'diagram_preview.dart';
+import 'plugin_block_options.dart';
 import 'rich_composer/local_date_edit_dialog.dart';
 
 const _lastLanguage = 'composer.lastCodeLanguage';
@@ -62,8 +66,11 @@ String? composerTable(String data, int rows, int columns, String columnLabel) {
 Future<String?> composeElement(
   BuildContext context,
   ComposerElement element,
-  String selected,
-) async {
+  String selected, {
+  PluginBlockNode? initial,
+  DateTime? addForDay,
+  bool saveToPost = false,
+}) async {
   final s = context.l10n;
   if (element == ComposerElement.table && selected.isEmpty) {
     return composerTable('', 1, 2, s.editor_tableColumn);
@@ -75,7 +82,7 @@ Future<String?> composeElement(
       final date = await showLocalDateEditDialog(context);
       return date == null ? null : serializeLocalDate(date);
     case ComposerElement.event:
-      return showComposerEventDialog(context, selected);
+      return showComposerEventDialog(context, selected, initial: initial);
     case ComposerElement.quoteReply:
       return ComposerTarget.of(context).quote();
     case ComposerElement.quoteCard:
@@ -94,8 +101,6 @@ Future<String?> composeElement(
         context: context,
         builder: (context) => _DiagramDialog(element, selected),
       );
-    case ComposerElement.calendar:
-      return '[calendar defaultTimezone="${TimeUtils.localTimezone}"]\n$selected\n[/calendar]';
     case ComposerElement.imageGrid:
     case ComposerElement.carousel:
       final mode = element == ComposerElement.carousel ? ' mode=carousel' : '';
@@ -108,43 +113,86 @@ Future<String?> composeElement(
     case ComposerElement.inlineMath:
     case ComposerElement.wrap:
     case ComposerElement.policy:
-    case ComposerElement.timezones:
+    case ComposerElement.calendar:
       final prefs = element == ComposerElement.codeBlock
           ? await SharedPreferences.getInstance()
           : null;
       if (!context.mounted) return null;
       return showAppDialog<String>(
         context: context,
-        builder: (context) => _ElementDialog(element, selected, prefs),
+        builder: (context) => _ElementDialog(
+          element,
+          selected,
+          prefs,
+          initial,
+          addForDay,
+          saveToPost,
+        ),
       );
   }
 }
 
 class _ElementDialog extends StatefulWidget {
-  const _ElementDialog(this.element, this.selected, this.prefs);
+  const _ElementDialog(
+    this.element,
+    this.selected,
+    this.prefs,
+    this.initial,
+    this.addForDay,
+    this.saveToPost,
+  );
+  final DateTime? addForDay;
+  final bool saveToPost;
   final ComposerElement element;
   final String selected;
   final SharedPreferences? prefs;
+  final PluginBlockNode? initial;
   @override
   State<_ElementDialog> createState() => _ElementDialogState();
 }
 
 class _ElementDialogState extends State<_ElementDialog> {
   ComposerElement get element => widget.element;
+  Map<String, String> get _attrs => widget.initial?.attributes ?? const {};
   late final _value = TextEditingController(
     text: switch (element) {
       ComposerElement.codeBlock => widget.prefs?.getString(_lastLanguage),
       ComposerElement.table || ComposerElement.customTable => '2',
       ComposerElement.wrap => 'box',
+      ComposerElement.calendar =>
+        widget.initial == null
+            ? TimeUtils.localTimezone
+            : _attrs['defaultTimezone'],
+      ComposerElement.policy => _attrs['groups'],
       _ => '',
     },
   );
   final _columns = TextEditingController(text: '2');
-  final _version = TextEditingController(text: '1');
-  final _renew = TextEditingController();
-  final _accept = TextEditingController();
+  late final _version = TextEditingController(text: _attrs['version'] ?? '1');
+  late final _renew = TextEditingController(text: _attrs['renew']);
+  late final _accept = TextEditingController(text: _attrs['accept']);
+  late String _calendarType =
+      _attrs['type'] ??
+      (widget.initial == null && widget.selected.isNotEmpty
+          ? 'static'
+          : 'dynamic');
+  late String _view = _attrs['defaultView'] ?? '';
+  late bool _weekends = _attrs['weekends'] != 'false';
   final _attributes = TextEditingController();
-  late final _body = TextEditingController(text: widget.selected);
+  late final _body = TextEditingController(text: _initialBody());
+
+  String _initialBody() {
+    final body = widget.initial?.body ?? widget.selected;
+    final day = widget.addForDay;
+    if (day == null ||
+        element != ComposerElement.calendar ||
+        _calendarType != 'static') {
+      return body;
+    }
+    final tag = calendarDateTag(day, _attrs['defaultTimezone']);
+    return body.isEmpty ? tag : '$tag\n$body';
+  }
+
   bool _option = false;
   String? _error;
 
@@ -158,6 +206,17 @@ class _ElementDialogState extends State<_ElementDialog> {
     _attributes.dispose();
     _body.dispose();
     super.dispose();
+  }
+
+  /// 已有标签的缺省选项保持缺省，不在仅修改一项时重写整段 BBCode。
+  String _pluginResult(Map<String, String?> options, String body) {
+    final initial = widget.initial;
+    if (initial != null) return initial.updateSource(options, body: body);
+    final attrs = [
+      for (final entry in options.entries)
+        if (entry.value != null) ' ${entry.key}="${entry.value}"',
+    ].join();
+    return '[${element.name}$attrs]\n${body.isEmpty ? '' : '$body\n'}[/${element.name}]';
   }
 
   String? _buildResult(AppLocalizations s) {
@@ -214,16 +273,24 @@ class _ElementDialogState extends State<_ElementDialog> {
             RegExp(r'["\[\]\r\n]').hasMatch(accept)) {
           return null;
         }
-        final params = [
-          'groups="${groups.join(',')}"',
-          'version="$version"',
-          if (renew.isNotEmpty) 'renew="$renew"',
-          if (accept.isNotEmpty) 'accept="$accept"',
-        ];
-        return '[policy ${params.join(' ')}]\n$content\n[/policy]';
-      case ComposerElement.timezones:
-        if (value.isEmpty || RegExp(r'[\s,=]').hasMatch(value)) return null;
-        return '[timezones group="$value"]\n[/timezones]';
+        return _pluginResult({
+          if (value != _attrs['groups']) 'groups': groups.join(','),
+          if (widget.initial == null ||
+              _attrs.containsKey('version') ||
+              version != 1)
+            'version': '$version',
+          'renew': renew.isEmpty ? null : renew,
+          'accept': accept.isEmpty ? null : accept,
+        }, widget.initial == null ? content : body);
+      case ComposerElement.calendar:
+        return _pluginResult({
+          'defaultTimezone': value.isEmpty ? null : value,
+          if (_calendarType != 'dynamic' || _attrs.containsKey('type'))
+            'type': _calendarType,
+          'defaultView': _view.isEmpty ? null : _view,
+          if (!_weekends || _attrs.containsKey('weekends'))
+            'weekends': '$_weekends',
+        }, body);
       default:
         return null;
     }
@@ -231,6 +298,12 @@ class _ElementDialogState extends State<_ElementDialog> {
 
   void _submit() {
     final s = context.l10n;
+    if (element == ComposerElement.calendar &&
+        _value.text.trim().isNotEmpty &&
+        !TimeUtils.isValidTimezone(_value.text)) {
+      setState(() => _error = s.editor_invalidTimezone);
+      return;
+    }
     final result = _buildResult(s);
     if (result == null) {
       setState(
@@ -260,7 +333,7 @@ class _ElementDialogState extends State<_ElementDialog> {
       ComposerElement.details => s.editor_detailsTitle,
       ComposerElement.codeBlock => s.editor_language,
       ComposerElement.wrap => s.editor_wrapName,
-      ComposerElement.timezones => s.editor_group,
+      ComposerElement.calendar => s.editor_timezone,
       ComposerElement.policy => s.editor_policyGroups,
       _ => null,
     };
@@ -269,6 +342,27 @@ class _ElementDialogState extends State<_ElementDialog> {
       ComposerElement.wrap => s.editor_inline,
       _ => null,
     };
+    Widget choice(
+      String title,
+      String value,
+      Map<String, String> options,
+      ValueChanged<String> change,
+    ) => Padding(
+      padding: const EdgeInsets.only(top: 12),
+      child: AppDropdownFormField<String>(
+        initialValue: value,
+        decoration: InputDecoration(labelText: title),
+        items: [
+          for (final entry in options.entries)
+            AppDropdownItem(value: entry.key, label: entry.value),
+          if (!options.containsKey(value))
+            AppDropdownItem(value: value, label: value),
+        ],
+        onChanged: (next) {
+          if (next != null) setState(() => change(next));
+        },
+      ),
+    );
     Widget count(TextEditingController controller, String label) => Expanded(
       child: TextField(
         controller: controller,
@@ -297,9 +391,47 @@ class _ElementDialogState extends State<_ElementDialog> {
               if (field != null)
                 TextField(
                   controller: _value,
-                  autofocus: true,
+                  autofocus: element != ComposerElement.calendar,
+                  onChanged: (_) {
+                    if (_error != null) setState(() => _error = null);
+                  },
                   decoration: InputDecoration(labelText: field),
                 ),
+              if (element == ComposerElement.calendar) ...[
+                choice(
+                  s.editor_calendarType,
+                  _calendarType,
+                  calendarTypes(s),
+                  (v) => _calendarType = v,
+                ),
+                choice(
+                  s.editor_calendarView,
+                  _view,
+                  calendarViews(s),
+                  (v) => _view = v,
+                ),
+                M3eSwitchListTile(
+                  title: Text(s.editor_calendarWeekends),
+                  value: _weekends,
+                  onChanged: (value) => setState(() => _weekends = value),
+                  dense: true,
+                  contentPadding: EdgeInsets.zero,
+                ),
+                if (_calendarType == 'static')
+                  CalendarDatesField(
+                    controller: _body,
+                    timezone: _value,
+                    initialDay: widget.addForDay,
+                  )
+                else
+                  Padding(
+                    padding: const EdgeInsets.only(top: 8),
+                    child: Text(
+                      s.editor_calendarReplyHint,
+                      style: Theme.of(context).textTheme.bodySmall,
+                    ),
+                  ),
+              ],
               if (element == ComposerElement.wrap)
                 Padding(
                   padding: const EdgeInsets.only(top: 12),
@@ -326,7 +458,7 @@ class _ElementDialogState extends State<_ElementDialog> {
                       decoration: InputDecoration(labelText: label),
                     ),
                   ),
-              if (element != ComposerElement.timezones) ...[
+              if (element != ComposerElement.calendar) ...[
                 if (field != null || table) const SizedBox(height: 12),
                 TextField(
                   controller: _body,
@@ -388,7 +520,12 @@ class _ElementDialogState extends State<_ElementDialog> {
           onPressed: () => Navigator.pop(context),
           child: Text(s.common_cancel),
         ),
-        FilledButton(onPressed: _submit, child: Text(s.common_confirm)),
+        FilledButton(
+          onPressed: _submit,
+          child: Text(
+            widget.saveToPost ? s.editor_calendarSavePost : s.common_confirm,
+          ),
+        ),
       ],
     );
   }

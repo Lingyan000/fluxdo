@@ -548,6 +548,62 @@ void main() {
     expect(detail.postStream.posts.map((p) => p.id), [101, 102, 103]);
     expect(detail.postsCount, 3);
   });
+  test('日历刷新仅改变首帖的日程数据，保留正文；局部更新携带原文', () async {
+    const topicId = 971;
+    const raw = '内容\n\n[calendar]\n[/calendar]';
+    const cooked = '<div class="calendar" data-calendar-type="dynamic"></div>';
+    final first = postJson(id: 101, postNumber: 1, cooked: cooked);
+    final updated = {
+      ...first,
+      'calendar_details': [
+        {'post_number': 2, 'message': '会议', 'from': '2026-12-25T03:00:00Z'},
+      ],
+    };
+    final service = DiscourseService();
+    final updates = <dynamic>[];
+    final interceptor = InterceptorsWrapper(
+      onRequest: (request, handler) {
+        final path = request.path;
+        if (path == '/posts/101.json') {
+          if (request.method == 'PUT') updates.add(request.data);
+          handler.resolve(Response<Map<String, dynamic>>(
+            requestOptions: request, statusCode: 200,
+            data: request.method == 'PUT' ? {'post': updated} : updated,
+          ));
+        } else if (path == '/t/$topicId.json' || path == '/t/$topicId/1.json') {
+          handler.resolve(Response<String>(
+            requestOptions: request, statusCode: 200,
+            data: jsonEncode(topicJson(topicId: topicId, stream: [101], posts: [first])),
+          ));
+        } else {
+          handler.reject(DioException(requestOptions: request));
+        }
+      },
+    );
+    service.dio.interceptors.insert(0, interceptor);
+    addTearDown(() => service.dio.interceptors.remove(interceptor));
+    final container = ProviderContainer(
+      overrides: [discourseServiceProvider.overrideWithValue(service)],
+    );
+    addTearDown(container.dispose);
+    final provider = topicDetailProvider(const TopicDetailParams(topicId));
+    container.listen(provider, (_, _) {});
+    final old = (await container.read(provider.future)).postStream.posts.first;
+    await container.read(provider.notifier).refreshPost(101, preserveCooked: true);
+    final current = container.read(provider).requireValue.postStream.posts.first;
+    expect(current.cooked, old.cooked);
+    expect(current, isNot(equals(old)));
+    expect(current.calendar!.entries.single.postNumber, 2);
+    expect(current.calendar!.entries.single.title, '会议');
+    final next = raw.replaceFirst('[calendar]', '[calendar weekends="false"]');
+    await service.updatePost(postId: 101, raw: next, originalText: raw);
+    await service.updatePost(postId: 101, raw: raw);
+    expect(updates, [
+      {'post[raw]': next, 'post[original_text]': raw},
+      {'post[raw]': raw},
+    ]);
+  });
+
 }
 
 class _StubMessageBusInitNotifier extends MessageBusInitNotifier {

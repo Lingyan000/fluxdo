@@ -12,7 +12,7 @@ import 'dart:math' as math;
 
 import 'package:flutter/services.dart';
 import 'package:material_ui/material_ui.dart';
-import 'package:fluxdo_render/fluxdo_render.dart' show LocalDateRun;
+import 'package:fluxdo_render/fluxdo_render.dart' show LocalDateRun, PluginBlockNode;
 
 import '../../../l10n/s.dart';
 import '../../../utils/dialog_utils.dart';
@@ -31,14 +31,32 @@ Future<LocalDateRun?> showLocalDateEditDialog(
 
 Future<String?> showComposerEventDialog(
   BuildContext context,
-  String selected,
-) => showAppDialog<String>(
-  context: context,
-  builder: (_) => _LocalDateEditDialog(eventBody: selected),
-);
+  String selected, {
+  PluginBlockNode? initial,
+}) {
+  final attrs = initial?.attributes;
+  final start = attrs?['start']?.split(' ');
+  final end = attrs?['end']?.split(' ');
+  return showAppDialog<String>(
+    context: context,
+    builder: (_) => _LocalDateEditDialog(
+      eventBody: initial?.body ?? selected,
+      eventBlock: initial,
+      initial: start == null ? null : LocalDateRun(
+        date: start.first,
+        time: start.elementAtOrNull(1),
+        endDate: end?.first,
+        endTime: end?.elementAtOrNull(1),
+        timezone: attrs?['timezone'],
+        fallbackText: start.join(' '),
+      ),
+    ),
+  );
+}
 
 class _LocalDateEditDialog extends StatefulWidget {
-  const _LocalDateEditDialog({this.initial, this.eventBody});
+  const _LocalDateEditDialog({this.initial, this.eventBody, this.eventBlock});
+  final PluginBlockNode? eventBlock;
   final String? eventBody;
   bool get event => eventBody != null;
 
@@ -86,6 +104,11 @@ class _LocalDateEditDialogState extends State<_LocalDateEditDialog> {
   void initState() {
     super.initState();
     final init = widget.initial;
+    final attrs = widget.eventBlock?.attributes;
+    _name.text = attrs?['name'] ?? '';
+    _location.text = attrs?['location'] ?? '';
+    _groups.text = attrs?['allowedGroups'] ?? '';
+    _limit.text = attrs?['maxAttendees'] ?? '';
     // 日期 token 是无时区的日历日期，不按 UTC 时间戳解析。
     final parts = (init?.date ?? '').split('-').map(int.tryParse).toList();
     _date = parts.length == 3 && parts.every((v) => v != null)
@@ -131,10 +154,7 @@ class _LocalDateEditDialogState extends State<_LocalDateEditDialog> {
     super.dispose();
   }
 
-  String get _dateStr =>
-      '${_date.year.toString().padLeft(4, '0')}-'
-      '${_date.month.toString().padLeft(2, '0')}-'
-      '${_date.day.toString().padLeft(2, '0')}';
+  String get _dateStr => TimeUtils.formatIsoDate(_date);
 
   String? get _timeStr => !_timeChanged && widget.initial != null
       ? widget.initial!.time
@@ -314,6 +334,26 @@ class _LocalDateEditDialogState extends State<_LocalDateEditDialog> {
       if (_location.text.trim().isNotEmpty) 'location': _location.text.trim(),
       if (limit.isNotEmpty) 'maxAttendees': limit,
     };
+    final event = widget.eventBlock;
+    if (event != null) {
+      final previous = widget.initial;
+      final options = <String, String?>{
+        if (date.date != previous?.date || date.time != previous?.time)
+          'start': attributes['start'],
+        if (date.endDate != previous?.endDate || date.endTime != previous?.endTime)
+          'end': attributes['end'],
+        if (allDay != (previous?.time == null)) 'allDay': attributes['allDay'],
+        if (date.timezone != previous?.timezone) 'timezone': date.timezone,
+        if (_groups.text != (event.attributes['allowedGroups'] ?? '')) ...{
+          'allowedGroups': attributes['allowedGroups'],
+          'status': attributes['status'],
+        },
+        for (final key in ['name', 'location', 'maxAttendees'])
+          key: attributes[key],
+      };
+      Navigator.pop(context, event.updateSource(options, body: _description.text));
+      return;
+    }
     final attrs = attributes.entries
         .map((e) => '${e.key}="${e.value}"')
         .join(' ');

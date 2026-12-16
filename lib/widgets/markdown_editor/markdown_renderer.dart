@@ -9,6 +9,10 @@ import '../../constants.dart';
 import '../../utils/fluxdo_render_callbacks.dart';
 import '../../utils/url_helper.dart';
 import 'diagram_preview.dart';
+import 'calendar_source.dart';
+import '../content/plugin_block_preview.dart';
+import '../../l10n/s.dart';
+import '../../services/toast_service.dart';
 
 /// 官方 composer 的图片 markdown 正则(uploads.js IMAGE_MARKDOWN_REGEX
 /// 逐字翻译):`![alt|WxH(, N%)(其余后缀)](upload://…)`,排除行内 code
@@ -44,6 +48,7 @@ String? applyImageScaleToRaw(String raw, ImageRun image, int scale) {
 /// （AI 流式场景既不闪烁也不冻结），尚无结果时显示 Dart fallback。
 class MarkdownBody extends StatefulWidget {
   final String data;
+  final TextEditingController? calendarController;
 
   /// 内部链接点击回调（话题链接）
   final void Function(int topicId, String? topicSlug, int? postNumber)?
@@ -57,6 +62,7 @@ class MarkdownBody extends StatefulWidget {
   const MarkdownBody({
     super.key,
     required this.data,
+    this.calendarController,
     this.onInternalLinkTap,
     this.onImageScaleChanged,
   });
@@ -66,6 +72,8 @@ class MarkdownBody extends StatefulWidget {
 }
 
 class _MarkdownBodyState extends State<MarkdownBody> {
+  String get _text => widget.calendarController?.text ?? widget.data;
+
   static const _cookInterval = Duration(milliseconds: 250);
 
   /// 最近一次 JS cook 成功的结果及其对应的源文本
@@ -120,7 +128,7 @@ class _MarkdownBodyState extends State<MarkdownBody> {
   }
 
   Future<void> _startCook() async {
-    final text = widget.data;
+    final text = _text;
     if (_cookedFor == text) return;
     _lastCookStart = DateTime.now();
     final seq = ++_cookSeq;
@@ -144,9 +152,9 @@ class _MarkdownBodyState extends State<MarkdownBody> {
     final seeded = await service.resolveOneboxes(cooked);
     if (!seeded || !mounted) return;
     // 期间文本已变则放弃：新文本的 cook 会自己再走一轮解析
-    if (widget.data != text) return;
+    if (_text != text) return;
     final recooked = await service.cook(text);
-    if (!mounted || recooked == null || widget.data != text) return;
+    if (!mounted || recooked == null || _text != text) return;
     setState(() {
       _cooked = recooked;
       _cookedFor = text;
@@ -157,11 +165,29 @@ class _MarkdownBodyState extends State<MarkdownBody> {
   Widget build(BuildContext context) {
     // JS cooked 可用即显示（可能对应略旧的文本，debounce 窗口内属预期）；
     // 完全没有 cooked 时用 Dart fallback 保证首帧有内容。
-    final html = _cooked ?? _buildFallbackHtml(widget.data);
+    final html = _cooked ?? _buildFallbackHtml(_text);
 
     return FluxdoRenderCallbacks.generic(
       heroTagNamespace: 'markdown_preview',
       codeBlockBuilder: buildDiagramPreview,
+      pluginBlockBuilder: (_, node) => PluginBlockPreview(
+        node: node,
+        onEditCalendar: widget.calendarController == null ? null : (day) async {
+          final controller = widget.calendarController;
+          if (controller == null) return;
+          final source = await CalendarSource.find(controller.text);
+          if (!context.mounted ||
+              !identical(controller, widget.calendarController)) {
+            return;
+          }
+          if (source == null) {
+            ToastService.showError(context.l10n.editor_invalidElement);
+            return;
+          }
+          await source.editDraft(context, controller, day: day);
+          if (mounted && source.raw != controller.text) _scheduleCook();
+        },
+      ),
       onInternalLinkTap: widget.onInternalLinkTap,
       onImageScaleChanged: widget.onImageScaleChanged,
     ).render(

@@ -225,6 +225,8 @@ void main() {
       'can_create_policy': true,
       'can_create_discourse_post_event': true,
     };
+    expect(ComposerElement.calendar.available(create, settings, user), isTrue);
+    expect(ComposerElement.calendar.available(reply, settings, user), isFalse);
     expect(ComposerElement.event.available(create, settings, user), isTrue);
     expect(ComposerElement.event.available(reply, settings, user), isFalse);
     expect(ComposerElement.policy.available(reply, settings, {}), isFalse);

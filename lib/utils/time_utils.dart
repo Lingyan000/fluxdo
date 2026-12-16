@@ -297,6 +297,12 @@ class TimeUtils {
     return formatter.format(time);
   }
 
+  /// 用于日期标签的日历日期，不转换时区。
+  static String formatIsoDate(DateTime time) =>
+      '${time.year.toString().padLeft(4, '0')}-'
+      '${time.month.toString().padLeft(2, '0')}-'
+      '${time.day.toString().padLeft(2, '0')}';
+
   /// 时:分(聊天气泡内联时间;日期已由分隔线承载)
   static String formatClockTime(DateTime? time) {
     if (time == null) return '';

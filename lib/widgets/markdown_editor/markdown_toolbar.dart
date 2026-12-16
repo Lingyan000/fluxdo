@@ -39,6 +39,7 @@ import 'editor_tools.dart';
 import 'composer_target.dart';
 import 'composer_elements.dart';
 import 'composer_element_dialog.dart';
+import 'calendar_source.dart';
 import 'source_list_edit.dart';
 import 'source_image_group.dart';
 import 'emoji_popover.dart';
@@ -429,6 +430,14 @@ class MarkdownToolbarState extends State<MarkdownToolbar> {
     }
     final range = _uploadAnchors.captureRange();
     try {
+      if (element == ComposerElement.calendar && !fromCommand) {
+        final existing = await CalendarSource.find(widget.controller.text);
+        if (!mounted) return;
+        if (existing != null) {
+          await existing.editDraft(context, widget.controller);
+          return;
+        }
+      }
       final selected = fromCommand
           ? ''
           : widget.controller.text.substring(range.start, range.end);

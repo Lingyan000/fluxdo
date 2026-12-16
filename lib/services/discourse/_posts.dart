@@ -166,15 +166,17 @@ mixin _PostsMixin on _DiscourseServiceBase {
     }
   }
 
-  /// 更新帖子内容
+  /// 更新帖子内容。局部编辑带上读取时的原文，由服务端在写入前检查冲突。
   Future<Post> updatePost({
     required int postId,
     required String raw,
+    String? originalText,
     String? editReason,
   }) async {
     try {
       final data = <String, dynamic>{
         'post[raw]': raw,
+        'post[original_text]': ?originalText,
       };
       if (editReason != null && editReason.isNotEmpty) {
         data['post[edit_reason]'] = editReason;
