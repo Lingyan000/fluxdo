@@ -28,8 +28,29 @@ void main() {
       final result = await codec.import(current);
       expect(result.failure, isNull);
       current = codec.export(result.document!);
+      expect(current, raw);
       expect(await _cook(current), original);
     }
+  });
+  test('多段脚注和共享引用可编辑且不改变相邻引用', () async {
+    const raw = '甲[^a]乙[^a]丙^[行内]\n\n[^a]: 第一段\n\n    第二段';
+    final result = await codec.import(raw);
+    expect(result.failure, isNull);
+    final session = SemanticEditorSession(result.document!);
+    addTearDown(session.dispose);
+    final before = codec.export(session.exportTree());
+    expect(await _cook(before), await _cook(raw));
+    final note = session.tree.content.last.content.first;
+    expect(note.content, hasLength(2));
+    final edited = (await codec.import('**更新**\n\n第二段')).document!;
+    expect(session.editFootnoteContent(note, edited.content), isTrue);
+    final output = codec.export(session.exportTree());
+    expect(output, contains('甲[^a]乙[^a]丙^[行内]'));
+    expect(output, contains('[^a]: **更新**'));
+    expect(output, contains('    第二段'));
+    expect((await codec.import(output)).failure, isNull);
+    session.editor.undo();
+    expect(codec.export(session.exportTree()), before);
   });
   const note =
       '模拟引用[^mock]，重复[^mock]，第二条[^other]。\n\n'

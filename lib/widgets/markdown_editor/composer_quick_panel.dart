@@ -15,10 +15,6 @@ Future<bool> showComposerQuickPanel(
   BuildContext context,
   List<ComposerToolAction> actions,
 ) async {
-  List<ComposerToolAction> flatten(List<ComposerToolAction> items) => [
-    for (final item in items)
-      if (item.children.isEmpty) item else ...flatten(item.children),
-  ];
   final picked = await showAppDialog<ComposerToolAction>(
     context: context,
     blur: false,
@@ -35,7 +31,7 @@ Future<bool> showComposerQuickPanel(
             width: 0.8,
           ),
         ),
-        child: _ComposerQuickPanel(actions: flatten(actions)),
+        child: _ComposerQuickPanel(actions: ComposerToolAction.leaves(actions)),
       );
     },
   );
@@ -87,7 +83,7 @@ class _ComposerQuickPanelState extends State<_ComposerQuickPanel> {
   int? _score(ComposerToolAction action, String query) {
     if (query.isEmpty) return 0;
     final label = (action.quickLabel ?? action.label).toLowerCase();
-    final text = '$label ${action.searchText.toLowerCase()}';
+    final text = action.searchIndex;
     var score = label == query
         ? -100
         : label.startsWith(query)

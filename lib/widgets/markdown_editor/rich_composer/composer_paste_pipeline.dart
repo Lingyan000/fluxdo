@@ -444,6 +444,8 @@ class ComposerPastePipeline {
     final bookmark =
         insertionBookmark ??
         InsertionBookmark(currentEditor, selection: initialSelection);
+    // 弹窗在编辑器首次获焦前打开时，沿用上面补出的文末光标。
+    bookmark.selection ??= initialSelection;
     try {
       final imported = await semanticCodec().import(markdown);
       var fragment = imported.document;
@@ -503,15 +505,14 @@ class ComposerPastePipeline {
           final insertedList = currentEditor.blocks
               .where((block) => !previousIds.contains(block.id))
               .toList();
-          final editableIsland = insertedList
-              .whereType<IslandBlock>()
-              .where(
-                (block) =>
-                    block.node is TableNode ||
-                    block.node is CodeBlockNode ||
-                    isPreviewSourceIslandNode(block.node),
-              )
-              .firstOrNull;
+          final editableIsland = insertedList.whereType<IslandBlock>().where((
+            block,
+          ) {
+            final node = block.node;
+            // 图表已在插入窗口确认，落入正文后直接展示预览。
+            if (node is CodeBlockNode) return !node.isDiagram;
+            return node is TableNode || isPreviewSourceIslandNode(node);
+          }).firstOrNull;
           if (editableIsland != null) {
             currentEditor.requestIslandEdit(editableIsland.id);
           } else if (fragment != null &&

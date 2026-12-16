@@ -15,7 +15,7 @@ import 'package:file_picker/file_picker.dart';
 import 'package:flutter/foundation.dart' show Uint8List, listEquals;
 import 'package:fluxdo_render/editor.dart';
 import 'package:fluxdo_render/fluxdo_render.dart'
-    show BlockNode, ImageGridNode, ImageRun;
+    show BlockNode, ImageGridNode, ImageGridMode, ImageRun;
 import 'package:fluxdo_render/semantic_editor.dart';
 import 'package:material_ui/material_ui.dart';
 import 'package:path/path.dart' as p;
@@ -91,7 +91,12 @@ class _ResolvedBatchImage {
 }
 
 class _ImageUploadBatch {
-  _ImageUploadBatch({required this.token, required this.sessionEpoch});
+  _ImageUploadBatch({
+    required this.token,
+    required this.sessionEpoch,
+    required this.mode,
+  });
+  final ImageGridMode mode;
 
   final Object token;
   final int sessionEpoch;
@@ -173,9 +178,10 @@ class ComposerMediaUploadCoordinator {
       _uploadingCount > 0;
 
   /// 开启一次批量图片上传会话，返回批次元数据令牌供 [queueUpload] 关联。
-  Object beginImageUploadBatch() {
+  Object beginImageUploadBatch({ImageGridMode mode = ImageGridMode.grid}) {
     final token = Object();
     _imageBatches[token] = _ImageUploadBatch(
+      mode: mode,
       token: token,
       sessionEpoch: sessionEpoch(),
     );
@@ -431,6 +437,7 @@ class ComposerMediaUploadCoordinator {
   int autoGridImages(
     List<String> blockIds, {
     Map<String, String>? expectedSrcByBlockId,
+    ImageGridMode mode = ImageGridMode.grid,
   }) {
     final currentEditor = editor();
     if (currentEditor == null || blockIds.length < 2) return 0;
@@ -474,7 +481,7 @@ class ComposerMediaUploadCoordinator {
     var createdGrids = 0;
     // 倒序合并，避免靠前区间缩块影响靠后区间索引。
     for (final run in runs.reversed) {
-      if (_mergeContiguousImagesToGrid(currentEditor, run)) {
+      if (_mergeContiguousImagesToGrid(currentEditor, run, mode)) {
         createdGrids++;
       }
     }
@@ -484,6 +491,7 @@ class ComposerMediaUploadCoordinator {
   bool _mergeContiguousImagesToGrid(
     EditorState currentEditor,
     List<({int index, TextBlock block, ImageRun image})> run,
+    ImageGridMode mode,
   ) {
     if (run.length < 2) return false;
     final runIds = {for (final entry in run) entry.block.id};
@@ -507,7 +515,7 @@ class ComposerMediaUploadCoordinator {
           prevBlock.node is ImageGridNode &&
           listEquals(prevBlock.containers, run.first.block.containers);
 
-      if (!prevIsSameContainerGrid) {
+      if (!prevIsSameContainerGrid && mode == ImageGridMode.grid) {
         // 常规路径：通过引擎原生 addImageAtomToGrid 在单事务内首张建网格、后续依次并入，
         // 同时完整兼容纯 EditorState 与 SemanticEditorSession（含容器内部）。
         var allMerged = true;
@@ -529,7 +537,7 @@ class ComposerMediaUploadCoordinator {
             content: [
               SemanticNode(
                 'image_grid',
-                attrs: const {'data-mode': 'grid'},
+                attrs: {'data-mode': mode.name},
                 content: [
                   for (final entry in run)
                     SemanticNode(
@@ -560,6 +568,7 @@ class ComposerMediaUploadCoordinator {
                 id: islandId,
                 node: ImageGridNode(
                   id: 'b_grid_$islandId',
+                  mode: mode,
                   images: [for (final entry in run) entry.image],
                 ),
                 containers: run.first.block.containers,
@@ -664,7 +673,11 @@ class ComposerMediaUploadCoordinator {
           expectedSrc[item.blockId] = item.shortUrl;
         }
       }
-      autoGridImages(blockIds, expectedSrcByBlockId: expectedSrc);
+      autoGridImages(
+        blockIds,
+        expectedSrcByBlockId: expectedSrc,
+        mode: batch.mode,
+      );
       if (hasFailed) {
         // 尚有失败任务等待重试/移除时，仅清理已被合并或不再独立的条目，
         // 保留仍独立存在的已成功单图，待失败项重试成功后再合成为 [grid]。
@@ -822,7 +835,10 @@ class ComposerMediaUploadCoordinator {
   }
 
   /// 选择并上传图片（支持单图、多图批量自动成 `[grid]` 及向已有网格追加）。
-  Future<void> pickAndUploadImages({String? gridId}) async {
+  Future<void> pickAndUploadImages({
+    String? gridId,
+    ImageGridMode mode = ImageGridMode.grid,
+  }) async {
     final epoch = sessionEpoch();
     final currentEditor = editor();
     if (currentEditor == null ||
@@ -856,7 +872,7 @@ class ComposerMediaUploadCoordinator {
         return;
       }
       if (gridId == null && leases.length >= 2) {
-        batchToken = beginImageUploadBatch();
+        batchToken = beginImageUploadBatch(mode: mode);
       }
       for (final lease in leases) {
         final img = lease.photo;

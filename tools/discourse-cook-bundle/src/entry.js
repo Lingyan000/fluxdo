@@ -32,6 +32,9 @@ import * as details from "$discourse/plugins/discourse-details/assets/javascript
 import * as footnotes from "$discourse/plugins/footnote/assets/javascripts/lib/discourse-markdown/footnotes.js";
 import * as discourseMath from "$discourse/plugins/discourse-math/assets/javascripts/lib/discourse-markdown/discourse-math.js";
 import * as poll from "$discourse/plugins/poll/assets/javascripts/lib/discourse-markdown/poll.js";
+import * as calendar from "$discourse/plugins/discourse-events/assets/javascripts/discourse/lib/discourse-markdown/discourse-calendar.js";
+import * as postEvent from "$discourse/plugins/discourse-events/assets/javascripts/discourse/lib/discourse-markdown/discourse-post-event-block.js";
+import * as graphviz from "$discourse/plugins/discourse-graphviz/assets/javascripts/discourse-markdown/discourse-graphviz.js";
 import * as policy from "$discourse/plugins/discourse-policy/assets/javascripts/lib/discourse-markdown/policy.js";
 import * as checklist from "$discourse/plugins/checklist/assets/javascripts/lib/discourse-markdown/checklist.js";
 import * as localDates from "$discourse/plugins/discourse-local-dates/assets/javascripts/lib/discourse-markdown/discourse-local-dates.js";
@@ -53,6 +56,9 @@ const PLUGIN_FEATURES = [
   feature("discourse-math", discourseMath),
   feature("poll", poll),
   feature("policy", policy),
+  feature("discourse-calendar", calendar),
+  feature("discourse-post-event", postEvent),
+  feature("discourse-graphviz", graphviz),
   feature("checklist", checklist),
   feature("discourse-local-dates", localDates),
   feature("chat-transcript", chatTranscript),
@@ -243,6 +249,8 @@ function normalizeCustomEmoji(customEmoji) {
 function init(optJsonString) {
   const d = JSON.parse(optJsonString);
   const siteSettings = d.siteSettings ?? {};
+  // 日历插件更名后沿用旧站点已下发的开关，显式关闭优先。
+  siteSettings.discourse_events_enabled ??= siteSettings.calendar_enabled;
   const site = d.site ?? {};
   const baseUri = typeof d.baseUri === "string" ? d.baseUri : "";
 
@@ -329,8 +337,38 @@ function installEditorSourceRanges(md) {
 function parseForEditor(raw) {
   if (!editorEngine) throw new Error("__fluxdoCook.init() must be called first");
   if (typeof raw !== "string") throw new Error("编辑器原文必须是字符串");
-  const tokens = editorEngine.parse(raw);
-  for (const token of tokens) {
+  const parsed = editorEngine.parse(raw);
+  const tokens = [];
+  let lines;
+  for (let i = 0; i < parsed.length; i++) {
+    const token = parsed[i];
+    const source = token.meta?.fluxdoSource;
+    // 图表使用规范化后的引擎预览，回写保留原始参数（包括 svg）。
+    if (source?.root && token.type === "graphviz") {
+      lines ??= raw.replace(/\r\n?/g, "\n").split("\n");
+      token.attrSet("rawMarkdown", lines.slice(source.startLine, source.endLine).join("\n"));
+    }
+    // 这些扩展没有可无损回写的可视节点。按官方规则实际消费的顶层范围
+    // 保留整段源码，由现有源码块承载。日历缺省时区会产生非 JSON 的 undefined。
+    if (source?.root && (
+      token.type === "div_calendar_wrap" ||
+      token.type === "div_group_timezones" ||
+      (token.type === "wrap_bbcode" && (
+        token.attrGet("class") === "policy" ||
+        token.attrGet("class") === "discourse-post-event"
+      ))
+    )) {
+      const { startLine, endLine, tokenCount } = source;
+      lines ??= raw.replace(/\r\n?/g, "\n").split("\n");
+      tokens.push({
+        type: "html_block", tag: "", nesting: 0, block: true, hidden: false,
+        content: lines.slice(startLine, endLine).join("\n"),
+        map: [startLine, endLine], markup: "", info: "",
+      });
+      i += tokenCount - 1;
+      continue;
+    }
+    tokens.push(token);
     if (token.type !== "fence") continue;
     const info = extractTokenInfo(token.info, editorEngine.options.engine);
     if (info?.attributes.ai === "true") {

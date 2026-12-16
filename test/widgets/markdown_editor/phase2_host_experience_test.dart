@@ -1034,6 +1034,50 @@ void main() {
       await tester.pumpWidget(const SizedBox.shrink());
     });
 
+    testWidgets('点正文脚注编号打开就近编辑，点击旁边的文字不会误触', (tester) async {
+      final doc = footnoteFragment([
+        SemanticNode('paragraph', content: [SemanticNode('text', text: '说明')]),
+      ]);
+      final first = doc.content.first;
+      final source = doc.copy(
+        content: [
+          first.copy(
+            content: [
+              SemanticNode('text', text: '正文位置'),
+              ...first.content,
+              SemanticNode('text', text: '继续输入'),
+            ],
+          ),
+          doc.content.last,
+        ],
+      );
+      final controller = TextEditingController(text: 'init');
+      addTearDown(controller.dispose);
+      await _pumpHost(tester, RichComposerEditor(
+        controller: controller,
+        semanticCodec: _Phase2SemanticCodec(initialDoc: source),
+      ), desktop: true);
+      final editor = tester.widget<FluxdoEditor>(find.byType(FluxdoEditor)).state;
+      final label = find.text('[1]').first;
+      final rect = tester.getRect(label);
+      await tester.tapAt(rect.centerRight + const Offset(10, 0));
+      await tester.pumpAndSettle();
+      expect(find.byType(FluxdoEditor), findsOneWidget);
+      await tester.tapAt(rect.center);
+      await tester.pumpAndSettle();
+      expect(find.byType(FluxdoEditor), findsNWidgets(2));
+      final noteEditor = tester.widget<FluxdoEditor>(find.byType(FluxdoEditor).last).state;
+      expect(noteEditor.exportMarkdown(), '说明');
+      noteEditor.insertText('补充');
+      await tester.pump();
+      await tester.tap(find.text(S.current.common_confirm));
+      await tester.pumpAndSettle();
+      expect(editor.exportMarkdown(), '正文位置^[说明补充]继续输入');
+      editor.undo();
+      expect(editor.exportMarkdown(), '正文位置^[说明]继续输入');
+      await tester.pumpWidget(const SizedBox.shrink());
+    });
+
     testWidgets('公式 / Mermaid / HTML 岛原地预览源码双态编辑并无损替换，不弹编辑源码对话框', (
       tester,
     ) async {

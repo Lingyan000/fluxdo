@@ -100,7 +100,6 @@ class _ComposerWorkbenchState extends State<ComposerWorkbench>
         : AnimationStatus.forward,
   );
   ComposerInputHandoff? _input;
-  final _focus = FocusNode();
   bool _dragging = false;
   ComposerKeyboardDismissController? _keyboardGesture;
   bool _dragWasExpanded = false;
@@ -274,7 +273,6 @@ class _ComposerWorkbenchState extends State<ComposerWorkbench>
       ModalRoute.of(context)?.addLocalHistoryEntry(_history!);
       setState(() {});
       if (!_dragging) _settle(true);
-      if (!_dragging && PlatformUtils.isDesktop) _focus.requestFocus();
     } else if (_presenting) {
       // 仅在展开/收起目标或收起后的恢复意图发生变化时才触发 _settle，
       // 避免搜索输入、自定义勾选等通知重复向系统发送 TextInput.hide 把搜索键盘收起。
@@ -338,7 +336,6 @@ class _ComposerWorkbenchState extends State<ComposerWorkbench>
     _input?.finish();
     _animation.dispose();
     _visualAnimation.dispose();
-    _focus.dispose();
     super.dispose();
   }
 
@@ -510,7 +507,6 @@ class _ComposerWorkbenchState extends State<ComposerWorkbench>
         (velocity <= 240 && progress > (_dragWasExpanded ? .84 : .16));
     _setExpansion(open);
     _consumeKeyboardAppearedDuringDrag(open);
-    if (open && PlatformUtils.isDesktop) _focus.requestFocus();
   }
 
   @override
@@ -679,7 +675,7 @@ class _ComposerWorkbenchState extends State<ComposerWorkbench>
         child: Listener(
           onPointerCancel: (_) => _cancelDrag(),
           child: Focus(
-            focusNode: _focus,
+            canRequestFocus: false,
             onKeyEvent: _onFocusKeyEvent,
             child: ConstrainedBox(
                 constraints: BoxConstraints(

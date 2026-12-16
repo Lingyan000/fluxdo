@@ -209,17 +209,11 @@ class _ComposerExpandedToolsState extends State<ComposerExpandedTools> {
     final normalized = query.trim().toLowerCase();
     if (normalized.isEmpty) return const [];
     final tokens = normalized.split(RegExp(r'\s+'));
-    List<ComposerToolAction> flatten(List<ComposerToolAction> items) => [
-      for (final item in items)
-        if (item.children.isEmpty) item else ...flatten(item.children),
-    ];
     final pool = widget.anchor.customizing
         ? widget.anchor.actions
-        : flatten(widget.anchor.actions);
+        : ComposerToolAction.leaves(widget.anchor.actions);
     return pool.where((action) {
-      final text =
-          '${(action.quickLabel ?? action.label).toLowerCase()} ${action.label.toLowerCase()} ${action.searchText.toLowerCase()}';
-      return tokens.every(text.contains);
+      return tokens.every(action.searchIndex.contains);
     }).toList();
   }
 

@@ -23,6 +23,7 @@ import 'reply_submission.dart';
 import '../markdown_editor/composer_shortcuts.dart';
 import '../markdown_editor/composer_close_confirmation.dart';
 import '../markdown_editor/composer_switch_fade.dart';
+import '../markdown_editor/composer_target.dart';
 import '../markdown_editor/composer_workbench.dart';
 import '../markdown_editor/composer_header_actions.dart';
 import '../common/character_counts_overlay.dart';
@@ -1886,6 +1887,19 @@ class _ReplySheetState extends ConsumerState<ReplySheet>
                           previewing: _showPreview,
                           preview: _buildPreview(theme),
                           editor: ComposerSwitchFade(
+                            target: ComposerTarget(
+                              titleController: _isPrivateMessage
+                                  ? _titleController
+                                  : null,
+                              topicId: widget.topicId,
+                              topicTitle: widget.topicTitle,
+                              replyTo: widget.replyToPost,
+                              canQuote: !_isEditMode && widget.topicId != null,
+                              isPmWithNonHumanUser: widget.isPmWithNonHumanUser,
+                              canHostEvent:
+                                  _isPrivateMessage ||
+                                  widget.editPost?.postNumber == 1,
+                            ),
                             controller: _switchTransition,
                             child:
                                 (ref.watch(

@@ -52,7 +52,7 @@ import 'package:fluxdo/widgets/markdown_editor/rich_composer/composer_import_pip
 import 'package:fluxdo_render/src/editor/widget/editor_caret.dart';
 import 'package:fluxdo_render/src/editor/widget/editor_table_grid.dart';
 import 'package:fluxdo_render/fluxdo_render.dart'
-    show ImageRun, ImageGridNode, LinkRun, TextRun, MentionRun;
+    show ImageRun, ImageGridNode, LinkRun, TextRun, MentionRun, SelectionScope;
 
 Future<void> _pump(
   WidgetTester tester,
@@ -1422,7 +1422,293 @@ void main() {
     controller.dispose();
   });
 
+  for (final width in [420.0, 1100.0]) {
+    testWidgets('PC 右键子菜单靠右时向左展开，窄窗可逐级返回 width=$width', (tester) async {
+      final controller = TextEditingController(text: 'desktop');
+      await _pump(
+        tester,
+        MarkdownEditor(controller: controller, showPreviewButton: false),
+        desktop: true,
+        width: width,
+      );
+      final at =
+          tester.getTopRight(find.byType(EditableText)) + const Offset(-20, 12);
+      await tester.tapAt(
+        at,
+        kind: PointerDeviceKind.mouse,
+        buttons: kSecondaryMouseButton,
+      );
+      await tester.pumpAndSettle();
+      Finder item(String id) => find.byKey(ValueKey('composer-context-$id'));
+      final mouse = await tester.createGesture(kind: PointerDeviceKind.mouse);
+      final group = item('group.paragraph');
+      Future<void> hover(Finder target) async {
+        await mouse.moveTo(tester.getCenter(target));
+        await tester.pump(const Duration(milliseconds: 220));
+        await tester.pumpAndSettle();
+      }
+
+      await hover(group);
+      if (width == 420) {
+        expect(item('heading'), findsNothing);
+        await tester.tap(group, kind: PointerDeviceKind.mouse);
+        await tester.pumpAndSettle();
+        expect(group, findsNothing);
+        await tester.tap(item('heading'), kind: PointerDeviceKind.mouse);
+        await tester.pumpAndSettle();
+        expect(item('heading.2'), findsOneWidget);
+        for (var i = 0; i < 2; i++) {
+          await tester.tap(item('back'), kind: PointerDeviceKind.mouse);
+          await tester.pumpAndSettle();
+        }
+      } else {
+        await hover(item('heading'));
+        expect(
+          tester.getTopRight(item('heading')).dx,
+          lessThan(tester.getTopLeft(group).dx),
+        );
+        expect(
+          tester.getTopRight(item('heading.2')).dx,
+          lessThan(tester.getTopLeft(item('heading')).dx),
+        );
+        expect(tester.getTopLeft(item('heading.2')).dx, isPositive);
+        tester.view.physicalSize = const Size(640, 760);
+        await tester.pumpAndSettle();
+        expect(item('heading.2'), findsNothing);
+        expect(tester.getTopRight(group).dx, lessThan(640));
+      }
+      final quick = item('quick-bold');
+      await mouse.moveTo(tester.getCenter(quick));
+      await tester.pump(const Duration(milliseconds: 600));
+      await tester.pumpAndSettle();
+      final tooltip = tester.widget<IconButton>(quick).tooltip!;
+      expect(find.text(tooltip), findsOneWidget);
+      await tester.tap(quick, kind: PointerDeviceKind.mouse);
+      await tester.pumpAndSettle();
+      expect(group, findsNothing);
+      expect(controller.text, contains('**'));
+      await tester.pumpWidget(const SizedBox.shrink());
+      controller.dispose();
+    }, variant: TargetPlatformVariant.only(TargetPlatform.macOS));
+  }
+
   for (final rich in [false, true]) {
+    testWidgets('PC 展开工具保留选区高亮，右键菜单对原选区加粗 rich=$rich', (tester) async {
+      final controller = TextEditingController(text: rich ? '' : 'desktop');
+      final focus = FocusNode();
+      await _pump(
+        tester,
+        rich
+            ? RichComposerEditor(controller: controller, focusNode: focus)
+            : MarkdownEditor(
+                controller: controller,
+                focusNode: focus,
+                showPreviewButton: false,
+              ),
+        desktop: true,
+        width: 1200,
+      );
+      final editor = rich
+          ? tester.widget<FluxdoEditor>(find.byType(FluxdoEditor)).state
+          : null;
+      if (rich) {
+        editor!.pastePlainText('desktop');
+        editor.selectAll();
+      } else {
+        controller.selection = const TextSelection(
+          baseOffset: 7,
+          extentOffset: 0,
+        );
+      }
+      focus.requestFocus();
+      await tester.pump();
+      await tester.pump(const Duration(milliseconds: 600));
+      final selection = rich ? editor!.selection : controller.selection;
+      void expectHighlight() {
+        expect(focus.hasPrimaryFocus, isTrue);
+        expect(rich ? editor!.selection : controller.selection, selection);
+        if (rich) {
+          final scope = tester.widget<SelectionScope>(
+            find.byType(SelectionScope),
+          );
+          expect(scope.controller.selection?.isCollapsed, isFalse);
+        } else {
+          final editable = tester.state<EditableTextState>(
+            find.byType(EditableText).first,
+          );
+          expect(editable.renderEditable.selectionColor, isNotNull);
+          expect(editable.renderEditable.selection, selection);
+        }
+      }
+
+      expectHighlight();
+      await tester.tap(
+        find.byTooltip(S.current.composer_expandToolbar),
+        kind: PointerDeviceKind.mouse,
+      );
+      await tester.pumpAndSettle();
+      expect(
+        find.byKey(const ValueKey('composer-tools-panel')),
+        findsOneWidget,
+      );
+      expectHighlight();
+      await tester.sendKeyEvent(LogicalKeyboardKey.escape);
+      await tester.pumpAndSettle();
+      final at =
+          tester.getTopLeft(find.byType(rich ? FluxdoEditor : EditableText)) +
+          const Offset(30, 12);
+      Future<void> openMenu() async {
+        await tester.tapAt(
+          at,
+          kind: PointerDeviceKind.mouse,
+          buttons: kSecondaryMouseButton,
+        );
+        await tester.pumpAndSettle();
+      }
+
+      Finder item(String id) => find.byKey(ValueKey('composer-context-$id'));
+      await openMenu();
+      expectHighlight();
+      for (final id in [
+        'undo',
+        'redo',
+        'cut',
+        'copy',
+        'paste',
+        'pastePlainText',
+        'selectAll',
+      ]) {
+        expect(item(id), findsOneWidget);
+      }
+      expect(tester.widget<TextButton>(item('copy')).onPressed, isNotNull);
+      final quick = item('quick-bold');
+      expect(tester.getCenter(quick).dy, tester.getCenter(item('undo')).dy);
+      expect(
+        tester.getCenter(quick).dy,
+        lessThan(tester.getTopLeft(item('cut')).dy),
+      );
+      final mouse = await tester.createGesture(kind: PointerDeviceKind.mouse);
+      final format = item('group.format');
+      await mouse.moveTo(tester.getCenter(format));
+      await tester.pump(const Duration(milliseconds: 220));
+      expect(
+        tester.getTopLeft(item('bold')).dx,
+        greaterThan(tester.getTopRight(format).dx),
+      );
+      expect(item('highlight'), findsOneWidget);
+      // 斜向移到子菜单时短暂掠过“插入”，仍可使用“格式”里的命令。
+      await mouse.moveTo(tester.getCenter(item('group.insert')));
+      await tester.pump(const Duration(milliseconds: 50));
+      await mouse.moveTo(tester.getCenter(item('bold')));
+      await tester.pump(const Duration(milliseconds: 220));
+      expect(item('bold'), findsOneWidget);
+      expectHighlight();
+      await tester.sendKeyEvent(LogicalKeyboardKey.arrowLeft);
+      await tester.pumpAndSettle();
+      expect(item('bold'), findsNothing);
+      await tester.sendKeyEvent(LogicalKeyboardKey.arrowRight);
+      await tester.pumpAndSettle();
+      expect(item('bold'), findsOneWidget);
+      expectHighlight();
+      await tester.sendKeyEvent(LogicalKeyboardKey.escape);
+      await tester.pumpAndSettle();
+      expect(item('copy'), findsNothing);
+      expectHighlight();
+      await openMenu();
+      await tester.tap(item('group.format'), kind: PointerDeviceKind.mouse);
+      await tester.pumpAndSettle();
+      expectHighlight();
+      await tester.tap(item('bold'), kind: PointerDeviceKind.mouse);
+      await tester.pumpAndSettle();
+      expect(item('bold'), findsNothing);
+      expect(
+        (rich ? docToMarkdown(editor!.blocks) : controller.text).trim(),
+        '**desktop**',
+      );
+      expect(focus.hasPrimaryFocus, isTrue);
+      await tester.pumpWidget(const SizedBox.shrink());
+      controller.dispose();
+      focus.dispose();
+    }, variant: TargetPlatformVariant.desktop());
+
+    testWidgets('PC 文末空白区右键支持纯文本粘贴，关闭菜单不改变文档 rich=$rich', (tester) async {
+      final controller = TextEditingController();
+      await _pump(
+        tester,
+        rich
+            ? RichComposerEditor(controller: controller)
+            : MarkdownEditor(controller: controller, showPreviewButton: false),
+        desktop: true,
+        width: 900,
+      );
+      final editor = rich
+          ? tester.widget<FluxdoEditor>(find.byType(FluxdoEditor)).state
+          : null;
+      await tester.pump();
+      var clipboard = 'abc';
+      final messenger = tester.binding.defaultBinaryMessenger;
+      messenger.setMockMethodCallHandler(SystemChannels.platform, (call) async {
+        if (call.method == 'Clipboard.getData') return {'text': clipboard};
+        if (call.method == 'Clipboard.hasStrings') return {'value': true};
+        return null;
+      });
+      addTearDown(
+        () => messenger.setMockMethodCallHandler(SystemChannels.platform, null),
+      );
+      final body = find.byType(rich ? FluxdoEditor : EditableText);
+      final blank = tester.getTopLeft(body) + const Offset(40, 220);
+      final paste = find.byKey(
+        const ValueKey('composer-context-pastePlainText'),
+      );
+      Future<void> openMenu(Offset position) async {
+        await tester.tapAt(
+          position,
+          kind: PointerDeviceKind.mouse,
+          buttons: kSecondaryMouseButton,
+        );
+        await tester.pump();
+        await tester.pump(const Duration(milliseconds: 200));
+        expect(paste, findsOneWidget);
+        final cut = find.byKey(const ValueKey('composer-context-cut'));
+        expect(tester.widget<TextButton>(cut).onPressed, isNull);
+      }
+
+      // 空文档首次右键，方向键跳过不可用的历史、剪切和复制命令。
+      await openMenu(tester.getTopLeft(body) + const Offset(30, 12));
+      final all = find.byKey(const ValueKey('composer-context-selectAll'));
+      expect(tester.widget<TextButton>(all).onPressed, isNull);
+      await tester.sendKeyEvent(LogicalKeyboardKey.arrowDown);
+      await tester.pump();
+      await tester.sendKeyEvent(LogicalKeyboardKey.arrowDown);
+      await tester.pump();
+      await tester.sendKeyEvent(LogicalKeyboardKey.enter);
+      await tester.pump();
+      await tester.pump(const Duration(milliseconds: 200));
+      expect(
+        (rich ? docToMarkdown(editor!.blocks) : controller.text).trim(),
+        'abc',
+      );
+      clipboard = ' paste';
+      await openMenu(blank);
+      await tester.tapAt(
+        blank - const Offset(0, 80),
+        kind: PointerDeviceKind.mouse,
+      );
+      await tester.pump();
+      expect(paste, findsNothing);
+      expect(rich ? editor!.blocks.length : controller.text, rich ? 1 : 'abc');
+      await openMenu(blank);
+      await tester.tap(paste, kind: PointerDeviceKind.mouse);
+      await tester.pump();
+      await tester.pump(const Duration(milliseconds: 200));
+      expect(
+        (rich ? docToMarkdown(editor!.blocks) : controller.text).trim(),
+        'abc paste',
+      );
+      await tester.pumpWidget(const SizedBox.shrink());
+      controller.dispose();
+    }, variant: TargetPlatformVariant.desktop());
+
     testWidgets('PC 宽屏分列工具，缩窄保留正文、选区、撤销和已打开面板 rich=$rich', (tester) async {
       final controller = TextEditingController(text: rich ? '' : 'desktop');
       final focus = FocusNode();
@@ -2667,6 +2953,43 @@ void main() {
   }
 
   for (final desktop in [false, true]) {
+    testWidgets('源码点击文末留白另起一行，不续列表、不替换选区、不重复加行 desktop=$desktop', (tester) async {
+      const raw = '- [ ] 待办';
+      final controller = TextEditingController(text: raw);
+      final focus = FocusNode();
+      await _pump(
+        tester,
+        MarkdownEditor(
+          controller: controller,
+          focusNode: focus,
+          showPreviewButton: false,
+        ),
+        desktop: desktop,
+        width: desktop ? 1000 : 390,
+      );
+      focus.requestFocus();
+      controller.selection = const TextSelection(baseOffset: 0, extentOffset: 2);
+      await tester.pump();
+      await tester.pump(const Duration(milliseconds: 600));
+      final blank = tester.getBottomLeft(find.byType(EditableText)) +
+          const Offset(40, 180);
+      final kind = desktop ? PointerDeviceKind.mouse : PointerDeviceKind.touch;
+      await tester.tapAt(blank, kind: kind);
+      await tester.pump();
+      expect(controller.text, '$raw\n');
+      expect(focus.hasFocus, isTrue);
+      expect(controller.selection, TextSelection.collapsed(offset: raw.length + 1));
+      await tester.tapAt(blank, kind: kind);
+      await tester.pump(const Duration(milliseconds: 600));
+      expect(controller.text, '$raw\n');
+      tester.widget<EditableText>(find.byType(EditableText)).undoController!.undo();
+      await tester.pump();
+      expect(controller.text, raw);
+      await tester.pumpWidget(const SizedBox.shrink());
+      controller.dispose();
+      focus.dispose();
+    });
+
     testWidgets('富文本 AI 内容分级选择保留原选区 desktop=$desktop', (tester) async {
       final controller = TextEditingController();
       await _pump(

@@ -27,6 +27,8 @@ import 'package:fluxdo_render/editor.dart';
 import 'package:fluxdo_render/fluxdo_render.dart' show LinkRun;
 import 'package:fluxdo_render/semantic_editor.dart';
 
+import 'rich_tool_test_host.dart';
+
 class _StubSemanticCodec extends SemanticComposerCodec {
   _StubSemanticCodec();
 
@@ -193,15 +195,7 @@ void main() {
       state.applyLink('https://example.com');
 
       final tool = richEditorTools.firstWhere((t) => t.id == 'clearFormatting');
-      tool.run(
-        RichToolContext(
-          state: state,
-          onInsertLink: () {},
-          onPickImage: () {},
-          onToggleInlineSpoiler: () {},
-          onSetHeading: (_) {},
-        ),
-      );
+      tool.run(richToolTestHost(state));
 
       final block = state.blocks.first as TextBlock;
       expect(block.content.isRangeFullyMarked(0, 5, MarkKind.strong), isFalse);

@@ -142,6 +142,7 @@ class ComposerObjectAdapter {
 String composerContainerLabel(ContainerFrame frame) => switch (frame) {
   QuoteFrame() => '引用',
   QuoteCardFrame() => '引用卡片',
+  ExcerptFrame() => S.current.editor_excerpt,
   SpoilerFrame() => '剧透块',
   DetailsFrame() => '折叠详情',
   CalloutFrame() => '提示框',
@@ -161,7 +162,8 @@ String composerBlockLabel(EditorBlock block) => switch (block) {
     BlockquoteNode() => '引用',
     HorizontalRuleNode() => '分隔线',
     BlankLineNode() => '空行',
-    CodeBlockNode(:final language) => language == 'mermaid' ? '流程图' : '代码块',
+    CodeBlockNode(graphvizEngine: != null) => 'Graphviz',
+    CodeBlockNode(:final isMermaid) => isMermaid ? 'Mermaid' : '代码块',
     QuoteCardNode() => '引用卡片',
     SpoilerBlockNode() => '剧透块',
     OneboxNode() => '链接卡片',

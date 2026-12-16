@@ -554,6 +554,7 @@ class _BlockTypeIcon extends StatelessWidget {
             DetailsFrame() => Icons.expand_more_rounded,
             QuoteFrame() || QuoteCardFrame() => Icons.format_quote_rounded,
             CalloutFrame() => Icons.info_outline_rounded,
+            ExcerptFrame() => Icons.short_text_rounded,
             SpoilerFrame() => Icons.blur_on_rounded,
             null => switch (block) {
               TextBlock(:final isListItem, :final ordered) when isListItem =>
@@ -575,8 +576,8 @@ class _BlockTypeIcon extends StatelessWidget {
                       ? Icons.view_carousel_outlined
                       : Icons.grid_view_rounded,
                 TableNode() => Icons.table_chart_outlined,
-                CodeBlockNode(:final language) =>
-                  language == 'mermaid'
+                CodeBlockNode(:final isMermaid, :final graphvizEngine) =>
+                  isMermaid || graphvizEngine != null
                       ? Icons.account_tree_outlined
                       : Icons.code_rounded,
                 HorizontalRuleNode() => Icons.horizontal_rule_rounded,

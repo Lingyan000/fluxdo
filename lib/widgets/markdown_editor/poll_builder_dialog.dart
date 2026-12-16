@@ -1,5 +1,5 @@
 /// 投票构建器对话框(官方 poll-ui-builder 精简对齐版):
-/// 类型三选(单选/多选/数字评分)+ 标题 + 选项列表 + 高级选项
+/// 投票类型(单选/多选/数字评分/排序)+ 标题 + 选项列表 + 高级选项
 /// (结果可见性 / 公开投票人 / 图表类型 / 自动关闭时间)。
 ///
 /// 产出 [PollSpec],由调用方 `toBBCode()` 后插入正文 —— 创建投票
@@ -15,10 +15,12 @@ import 'package:common_ui/common_ui.dart'
 import 'package:material_ui/material_ui.dart';
 import 'package:m3e_ui/m3e_ui.dart';
 
+import '../../l10n/s.dart';
 import '../../utils/dialog_utils.dart';
 import '../../utils/time_utils.dart';
 
-/// 投票类型(对齐 Discourse poll 插件;ranked_choice 暂不支持)。
+/// 投票类型。
+const kPollTypeRanked = 'ranked_choice';
 const kPollTypeRegular = 'regular';
 const kPollTypeMultiple = 'multiple';
 const kPollTypeNumber = 'number';
@@ -107,8 +109,9 @@ class PollSpec {
     final type = attrs['type'] ?? kPollTypeRegular;
     if (type != kPollTypeRegular &&
         type != kPollTypeMultiple &&
+        type != kPollTypeRanked &&
         type != kPollTypeNumber) {
-      return null; // ranked_choice 等表单不支持,走源码编辑
+      return null;
     }
     return PollSpec(
       type: type,
@@ -197,13 +200,19 @@ class _PollBuilderDialog extends StatefulWidget {
 class _PollBuilderDialogState extends State<_PollBuilderDialog> {
   late String _type = widget.initial?.type ?? kPollTypeRegular;
   late String _results = widget.initial?.results ?? 'always';
+  late bool _dynamic = widget.initial?.extraAttrs['dynamic'] == 'true';
+  late final _groups = TextEditingController(
+    text: widget.initial?.extraAttrs['groups'],
+  );
   late bool _public = widget.initial?.public ?? true;
   late String _chartType = widget.initial?.chartType ?? 'bar';
   late DateTime? _close = widget.initial?.close;
   // 编辑态默认展开高级区(带了非默认高级属性时用户需要看得见)
   late bool _showAdvanced =
       widget.initial != null &&
-      (widget.initial!.results != 'always' ||
+      (_dynamic ||
+          _groups.text.isNotEmpty ||
+          widget.initial!.results != 'always' ||
           !widget.initial!.public ||
           widget.initial!.chartType != 'bar' ||
           widget.initial!.close != null);
@@ -234,6 +243,7 @@ class _PollBuilderDialogState extends State<_PollBuilderDialog> {
 
   @override
   void dispose() {
+    _groups.dispose();
     _title.dispose();
     for (final c in _options) {
       c.dispose();
@@ -272,6 +282,15 @@ class _PollBuilderDialogState extends State<_PollBuilderDialog> {
     final max = int.tryParse(_max.text.trim());
     final step = int.tryParse(_step.text.trim());
     final options = _validOptions;
+    final groups = _groups.text
+        .split(RegExp(r'[,，]'))
+        .map((s) => s.trim())
+        .where((s) => s.isNotEmpty)
+        .toSet();
+    if (groups.any((g) => RegExp(r'[\s\[\]="]').hasMatch(g))) {
+      _error = context.l10n.editor_invalidElement;
+      return null;
+    }
 
     if (_type != kPollTypeNumber && options.isEmpty) {
       _error = '至少需要 1 个选项';
@@ -308,11 +327,27 @@ class _PollBuilderDialogState extends State<_PollBuilderDialog> {
       chartType: _chartType,
       title: _title.text,
       options: options,
-      min: _type == kPollTypeRegular ? null : min,
-      max: _type == kPollTypeRegular ? null : max,
+      min: _type == kPollTypeRanked
+          ? widget.initial?.min
+          : _type == kPollTypeRegular
+          ? null
+          : min,
+      max: _type == kPollTypeRanked
+          ? widget.initial?.max
+          : _type == kPollTypeRegular
+          ? null
+          : max,
       step: _type == kPollTypeNumber ? step : null,
       close: _close,
-      extraAttrs: widget.initial?.extraAttrs ?? const {},
+      extraAttrs: {
+        for (final entry
+            in widget.initial?.extraAttrs.entries ??
+                const <MapEntry<String, String>>[])
+          if (entry.key != 'groups' && entry.key != 'dynamic')
+            entry.key: entry.value,
+        if (groups.isNotEmpty) 'groups': groups.join(','),
+        if (_dynamic) 'dynamic': 'true',
+      },
     );
   }
 
@@ -395,20 +430,33 @@ class _PollBuilderDialogState extends State<_PollBuilderDialog> {
             mainAxisSize: MainAxisSize.min,
             crossAxisAlignment: CrossAxisAlignment.start,
             children: [
-              M3eButtonGroup<String>(
-                items: const [
-                  M3eButtonGroupItem(
+              AppDropdownFormField<String>(
+                initialValue: _type,
+                decoration: InputDecoration(
+                  labelText: context.l10n.editor_poll,
+                  isDense: true,
+                ),
+                items: [
+                  AppDropdownItem(
                     value: kPollTypeRegular,
-                    label: Text('单选'),
+                    label: context.l10n.editor_pollSingle,
                   ),
-                  M3eButtonGroupItem(
+                  AppDropdownItem(
                     value: kPollTypeMultiple,
-                    label: Text('多选'),
+                    label: context.l10n.editor_pollMultiple,
                   ),
-                  M3eButtonGroupItem(value: kPollTypeNumber, label: Text('评分')),
+                  AppDropdownItem(
+                    value: kPollTypeNumber,
+                    label: context.l10n.editor_pollNumber,
+                  ),
+                  AppDropdownItem(
+                    value: kPollTypeRanked,
+                    label: context.l10n.editor_rankedChoice,
+                  ),
                 ],
-                selected: _type,
-                onSelected: _onTypeChanged,
+                onChanged: (type) {
+                  if (type != null) _onTypeChanged(type);
+                },
               ),
               const SizedBox(height: 12),
               TextField(
@@ -502,6 +550,20 @@ class _PollBuilderDialogState extends State<_PollBuilderDialog> {
                 ),
               ),
               if (_showAdvanced) ...[
+                CheckboxListTile(
+                  title: Text(context.l10n.editor_dynamicPoll),
+                  value: _dynamic,
+                  contentPadding: EdgeInsets.zero,
+                  onChanged: (v) => setState(() => _dynamic = v ?? false),
+                ),
+                TextField(
+                  controller: _groups,
+                  decoration: InputDecoration(
+                    labelText: context.l10n.editor_pollGroups,
+                    isDense: true,
+                  ),
+                ),
+                const SizedBox(height: 12),
                 AppDropdownFormField<String>(
                   initialValue: _results,
                   isDense: true,

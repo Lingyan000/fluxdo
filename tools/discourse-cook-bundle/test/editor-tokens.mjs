@@ -14,7 +14,7 @@ const options = {
     enable_mentions: true, enable_emoji: true, emoji_set: 'twitter',
     max_image_width: 690, max_image_height: 500,
     poll_enabled: true, poll_maximum_options: 30, spoiler_enabled: true,
-    discourse_local_dates_enabled: true,
+    discourse_local_dates_enabled: true, discourse_graphviz_enabled: true,
   },
   site: {
     censored_regexp: [{ '(mocksecret)': { case_sensitive: false } }],
@@ -37,6 +37,16 @@ const parse = raw => {
 };
 const find = (raw, type) => flatten(parse(raw)).find(t => t.type === type);
 const attrs = token => Object.fromEntries(token.attrs ?? []);
+
+const dot = '[graphviz engine=circo svg=true]\ndigraph G { A -> B }\n[/graphviz]';
+const diagram = find(dot, 'graphviz');
+assert.equal(attrs(diagram)['data-engine'], 'circo');
+assert.equal(attrs(diagram).rawMarkdown, dot);
+assert.equal(diagram.content, 'digraph G { A -> B }');
+const excerpt = parse('[excerpt]\n**摘要**\n[/excerpt]');
+assert.equal(excerpt[0].type, 'wrap_bbcode');
+assert.equal(attrs(excerpt[0]).class, 'excerpt');
+assert.ok(flatten(excerpt).some(t => t.type === 'strong_open'));
 
 assert.deepEqual(parse(''), []);
 assert.deepEqual(parse(' \n\t'), []);

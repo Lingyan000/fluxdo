@@ -8,6 +8,10 @@ import 'package:flutter/rendering.dart';
 import 'package:flutter/services.dart';
 import 'package:material_ui/material_ui.dart';
 
+import '../../services/preloaded_data_service.dart';
+import 'composer_shortcuts.dart' show composerDirectionActivator;
+import 'composer_target.dart';
+
 /// 切换模式瞬间用于承接平台输入连接的极简保活客户端。
 ///
 /// 在销毁旧编辑器之前先调用 `TextInput.attach` 接管 `_currentConnection`，
@@ -111,10 +115,7 @@ SpringDescription _criticallyDampedSpring(double responseSeconds) {
   );
 }
 
-const Tolerance _kSpringTolerance = Tolerance(
-  distance: 0.001,
-  velocity: 0.001,
-);
+const Tolerance _kSpringTolerance = Tolerance(distance: 0.001, velocity: 0.001);
 
 /// 双模切换的局部光学失焦→对焦过渡协调作用域。
 ///
@@ -127,6 +128,7 @@ class ComposerSwitchFade extends StatefulWidget {
   const ComposerSwitchFade({
     super.key,
     required this.child,
+    this.target = const ComposerTarget(),
     this.controller,
     this.duration = const Duration(milliseconds: 260),
     this.maxBlurSigma = 3.0,
@@ -137,6 +139,7 @@ class ComposerSwitchFade extends StatefulWidget {
   });
 
   final Widget child;
+  final ComposerTarget target;
   final ComposerSwitchTransitionController? controller;
 
   /// 临界阻尼弹簧响应周期（设为 [Duration.zero] 时直接瞬切）。
@@ -170,6 +173,17 @@ class _ComposerSwitchFadeState extends State<ComposerSwitchFade>
   static const double _kSlowWaitBlurSigma = 1.8;
 
   final GlobalKey _fallbackBoundaryKey = GlobalKey();
+
+  // 仅影响本次撰写的正文排版，切换编辑器时保留，不写进帖子内容。
+  TextDirection? _direction;
+  void _toggleDirection() {
+    final current = _direction ?? Directionality.of(context);
+    setState(() {
+      _direction = current == TextDirection.ltr
+          ? TextDirection.rtl
+          : TextDirection.ltr;
+    });
+  }
 
   /// 当前挂载的正文视口抓拍槽位；存在时仅过渡正文区，不动外层 Chrome。
   _ComposerBodyTransitionViewportState? _registeredViewport;
@@ -392,7 +406,10 @@ class _ComposerSwitchFadeState extends State<ComposerSwitchFade>
     }
     try {
       final dpr = MediaQuery.devicePixelRatioOf(context).clamp(1.0, 3.0);
-      return (image: renderObject.toImageSync(pixelRatio: dpr), logicalSize: size);
+      return (
+        image: renderObject.toImageSync(pixelRatio: dpr),
+        logicalSize: size,
+      );
     } catch (_) {
       return null;
     }
@@ -563,7 +580,17 @@ class _ComposerSwitchFadeState extends State<ComposerSwitchFade>
                     ),
                   );
                 },
-                child: widget.child,
+                child: ComposerTargetScope(
+                  target: widget.target,
+                  direction: _direction ?? Directionality.of(context),
+                  toggleDirection:
+                      PreloadedDataService()
+                              .siteSettingsSync?['support_mixed_text_direction'] ==
+                          true
+                      ? _toggleDirection
+                      : null,
+                  child: widget.child,
+                ),
               ),
               if (hasFallbackSnapshot)
                 Positioned.fill(
@@ -684,9 +711,8 @@ class _ComposerSwitchScope extends InheritedWidget {
 
   final _ComposerSwitchFadeState state;
 
-  static _ComposerSwitchFadeState? maybeOf(BuildContext context) => context
-      .getInheritedWidgetOfExactType<_ComposerSwitchScope>()
-      ?.state;
+  static _ComposerSwitchFadeState? maybeOf(BuildContext context) =>
+      context.getInheritedWidgetOfExactType<_ComposerSwitchScope>()?.state;
 
   @override
   bool updateShouldNotify(_ComposerSwitchScope oldWidget) =>
@@ -843,6 +869,9 @@ class ComposerBodyTransitionContent extends StatelessWidget {
   Widget build(BuildContext context) {
     final scope = _ComposerSwitchScope.maybeOf(context);
     if (scope == null) return child;
+    final target = context
+        .dependOnInheritedWidgetOfExactType<ComposerTargetScope>();
+    final toggle = target?.toggleDirection;
 
     final reduceMotion = isReducedMotionEnabled(context);
     final allowBlur = isBlurTransitionEnabled(context);
@@ -892,7 +921,15 @@ class ComposerBodyTransitionContent extends StatelessWidget {
           ),
         );
       },
-      child: child,
+      child: toggle == null
+          ? child
+          : CallbackShortcuts(
+              bindings: {composerDirectionActivator(): toggle},
+              child: Directionality(
+                textDirection: target!.direction,
+                child: child,
+              ),
+            ),
     );
   }
 }

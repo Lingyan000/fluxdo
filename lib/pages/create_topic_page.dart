@@ -23,6 +23,7 @@ import 'package:fluxdo/providers/preferences_provider.dart';
 import 'package:fluxdo/widgets/markdown_editor/composer_shortcuts.dart';
 import 'package:fluxdo/widgets/markdown_editor/composer_close_confirmation.dart';
 import 'package:fluxdo/widgets/markdown_editor/composer_switch_fade.dart';
+import 'package:fluxdo/widgets/markdown_editor/composer_target.dart';
 import 'package:fluxdo/widgets/markdown_editor/composer_workbench.dart';
 import 'package:fluxdo/widgets/markdown_editor/composer_page_chrome.dart';
 import 'package:fluxdo/widgets/markdown_editor/composer_header_actions.dart';
@@ -1762,6 +1763,10 @@ class _CreateTopicPageState extends ConsumerState<CreateTopicPage> {
                           editor: Form(
                             key: _formKey,
                             child: ComposerSwitchFade(
+                              target: ComposerTarget(
+                                titleController: _titleController,
+                                canHostEvent: true,
+                              ),
                               controller: _switchTransition,
                               child:
                                   (ref

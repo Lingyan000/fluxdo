@@ -449,7 +449,7 @@ void main() {
     await tester.enterText(search, '标题');
     await tester.pump();
     final titleIds = buttonPicker.results.map((choice) => choice.id).toList();
-    expect(titleIds, ['h1', 'h2', 'h3', 'h4']);
+    expect(titleIds, ['h1', 'h2', 'h3', 'h4', 'h5', 'h6']);
     expect((editor.state.blocks.first as TextBlock).content.text, isEmpty);
     await tester.sendKeyEvent(LogicalKeyboardKey.escape);
     await tester.pump();
@@ -1167,7 +1167,7 @@ void main() {
   });
 
   for (final desktop in [false, true]) {
-    testWidgets('空白正文点画布即聚焦首行，末行有内容才显示续写入口 desktop=$desktop', (tester) async {
+    testWidgets('空文档点击画布聚焦首行，文末有空行时复用且不显示续写提示 desktop=$desktop', (tester) async {
       final controller = TextEditingController();
       await _pump(
         tester,
@@ -1210,10 +1210,19 @@ void main() {
       expect(editor.state.textBlockById(first)!.content.text, '正文');
       expect(hint, findsNothing);
       expect(tail, findsOneWidget);
+      expect(find.text('点击此处继续输入'), findsNothing);
 
       editor.state.insertText('\n  ');
       await tester.pump();
       expect(tail, findsNothing);
+      final revision = editor.state.docRevision;
+      await tester.tapAt(
+        point,
+        kind: desktop ? PointerDeviceKind.mouse : PointerDeviceKind.touch,
+      );
+      await tester.pump();
+      expect(editor.state.docRevision, revision);
+      expect(editor.state.selection!.extent.offset, '正文\n  '.length);
       editor.state.insertText('下一行');
       await tester.pump();
       expect(tail, findsOneWidget);
@@ -1276,7 +1285,18 @@ void main() {
         initialCount,
         reason: '预留续写行不属于已保存的文档',
       );
-      await tester.tap(tail);
+      expect(find.text('点击此处继续输入'), findsNothing);
+      final blank = tester.getRect(find.byType(FluxdoEditor)).bottomCenter -
+          const Offset(0, 36);
+      expect(blank.dy, greaterThan(tester.getBottomLeft(tail).dy));
+      final kind = desktop ? PointerDeviceKind.mouse : PointerDeviceKind.touch;
+      final drag = await tester.startGesture(blank, kind: kind);
+      await drag.moveBy(const Offset(0, -80));
+      await tester.pump();
+      await drag.up();
+      await tester.pump();
+      expect(editor.state.blocks.length, initialCount, reason: '拖动不能触发续写');
+      await tester.tapAt(blank, kind: kind);
       await tester.pump();
       await tester.pump();
       expect(editor.state.blocks.length, initialCount + 1);
@@ -1286,8 +1306,10 @@ void main() {
       expect(editor.state.selection!.extent.blockId, last.id);
       expect(tail, findsNothing);
       final revision = editor.state.docRevision;
-      editor.state.continueAfterDocument();
+      await tester.tapAt(blank, kind: kind);
+      await tester.pump();
       expect(editor.state.docRevision, revision, reason: '重复续写只聚焦已有空段');
+      expect(editor.state.selection!.extent.blockId, last.id);
       editor.state.undo();
       await tester.pump();
       expect(editor.state.blocks.length, initialCount);

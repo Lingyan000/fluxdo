@@ -52,6 +52,7 @@ class ComposerBlockPickerController extends ChangeNotifier {
     required this.selectedId,
     String query = '',
     this.autofocusSearch = false,
+    this.showSearch = true,
   }) : search = TextEditingController(text: query) {
     search.addListener(_filter);
     _filter();
@@ -59,6 +60,7 @@ class ComposerBlockPickerController extends ChangeNotifier {
   final List<ComposerBlockChoice> choices;
   final String selectedId;
   final bool autofocusSearch;
+  final bool showSearch;
   final TextEditingController search;
   final searchFocus = FocusNode(debugLabel: 'block-picker-search');
   List<ComposerBlockChoice> _results = [];
@@ -78,6 +80,15 @@ class ComposerBlockPickerController extends ChangeNotifier {
 
   void _filter() {
     _results = choices.where((choice) => choice.matches(search.text)).toList();
+    // 精确命令优先于子串，例如 math 不被 inlineMath 抢走回车。
+    final key = search.text.trim().toLowerCase().replaceFirst(
+      RegExp(r'^/'),
+      '',
+    );
+    if (key.isNotEmpty) {
+      final exact = _results.indexWhere((item) => item.id.toLowerCase() == key);
+      if (exact > 0) _results.insert(0, _results.removeAt(exact));
+    }
     _active = 0;
     notifyListeners();
   }
@@ -320,17 +331,7 @@ class _BlockPickerPopoverState extends State<_BlockPickerPopover>
 class ComposerBlockPicker extends StatefulWidget {
   const ComposerBlockPicker({super.key, required this.controller});
   final ComposerBlockPickerController controller;
-  static const formatIds = {
-    'paragraph',
-    'h1',
-    'h2',
-    'h3',
-    'h4',
-    'h5',
-    'h6',
-    'ul',
-    'ol',
-  };
+
   @override
   State<ComposerBlockPicker> createState() => _ComposerBlockPickerState();
 }
@@ -422,57 +423,61 @@ class _ComposerBlockPickerState extends State<ComposerBlockPicker> {
               mainAxisSize: MainAxisSize.min,
               crossAxisAlignment: CrossAxisAlignment.stretch,
               children: [
-                Padding(
-                  key: const ValueKey('composer-block-search-header'),
-                  padding: const EdgeInsets.symmetric(
-                    horizontal: 6,
-                    vertical: 4,
+                if (controller.showSearch) ...[
+                  Padding(
+                    key: const ValueKey('composer-block-search-header'),
+                    padding: const EdgeInsets.symmetric(
+                      horizontal: 6,
+                      vertical: 4,
+                    ),
+                    child: Row(
+                      crossAxisAlignment: CrossAxisAlignment.center,
+                      children: [
+                        const SizedBox(
+                          width: 48,
+                          height: 48,
+                          child: Icon(
+                            Icons.search_rounded,
+                            key: ValueKey('composer-block-search-icon'),
+                            size: 20,
+                          ),
+                        ),
+                        Expanded(
+                          child: TextField(
+                            key: const ValueKey('composer-block-search'),
+                            controller: controller.search,
+                            focusNode: controller.searchFocus,
+                            autofocus: controller.autofocusSearch,
+                            textAlignVertical: TextAlignVertical.center,
+                            style: Theme.of(context).textTheme.bodyMedium,
+                            decoration: const InputDecoration(
+                              hintText: '搜索块类型…',
+                              isDense: true,
+                              contentPadding: EdgeInsets.symmetric(
+                                vertical: 12,
+                              ),
+                            ).withoutBorder(),
+                          ),
+                        ),
+                        IconButton(
+                          key: const ValueKey('composer-block-search-close'),
+                          tooltip: '关闭',
+                          style: IconButton.styleFrom(
+                            minimumSize: const Size.square(48),
+                            maximumSize: const Size.square(48),
+                            visualDensity: VisualDensity.standard,
+                          ),
+                          icon: const Icon(Icons.close_rounded, size: 18),
+                          onPressed: () => controller.dismiss(),
+                        ),
+                      ],
+                    ),
                   ),
-                  child: Row(
-                    crossAxisAlignment: CrossAxisAlignment.center,
-                    children: [
-                      const SizedBox(
-                        width: 48,
-                        height: 48,
-                        child: Icon(
-                          Icons.search_rounded,
-                          key: ValueKey('composer-block-search-icon'),
-                          size: 20,
-                        ),
-                      ),
-                      Expanded(
-                        child: TextField(
-                          key: const ValueKey('composer-block-search'),
-                          controller: controller.search,
-                          focusNode: controller.searchFocus,
-                          autofocus: controller.autofocusSearch,
-                          textAlignVertical: TextAlignVertical.center,
-                          style: Theme.of(context).textTheme.bodyMedium,
-                          decoration: const InputDecoration(
-                            hintText: '搜索块类型…',
-                            isDense: true,
-                            contentPadding: EdgeInsets.symmetric(vertical: 12),
-                          ).withoutBorder(),
-                        ),
-                      ),
-                      IconButton(
-                        key: const ValueKey('composer-block-search-close'),
-                        tooltip: '关闭',
-                        style: IconButton.styleFrom(
-                          minimumSize: const Size.square(48),
-                          maximumSize: const Size.square(48),
-                          visualDensity: VisualDensity.standard,
-                        ),
-                        icon: const Icon(Icons.close_rounded, size: 18),
-                        onPressed: () => controller.dismiss(),
-                      ),
-                    ],
+                  Divider(
+                    height: 1,
+                    color: colors.outlineVariant.withValues(alpha: .5),
                   ),
-                ),
-                Divider(
-                  height: 1,
-                  color: colors.outlineVariant.withValues(alpha: .5),
-                ),
+                ],
                 Flexible(
                   fit: FlexFit.loose,
                   child: ScrollbarTheme(
@@ -520,8 +525,13 @@ class _ComposerBlockPickerState extends State<ComposerBlockPicker> {
                                   crossAxisAlignment:
                                       CrossAxisAlignment.stretch,
                                   children: [
-                                    for (var i = 0; i < entries.length; i++) ...[
-                                      if (!searching &&
+                                    for (
+                                      var i = 0;
+                                      i < entries.length;
+                                      i++
+                                    ) ...[
+                                      if (controller.showSearch &&
+                                          !searching &&
                                           (i == 0 ||
                                               entries[i - 1].group !=
                                                   entries[i].group))
@@ -552,7 +562,8 @@ class _ComposerBlockPickerState extends State<ComposerBlockPicker> {
                     ),
                   ),
                 ),
-                if (PlatformUtils.isDesktop || constraints.maxHeight >= 320) ...[
+                if (PlatformUtils.isDesktop ||
+                    constraints.maxHeight >= 320) ...[
                   Divider(
                     key: const ValueKey('composer-block-picker-footer-divider'),
                     height: 1,

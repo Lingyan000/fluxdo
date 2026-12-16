@@ -38,13 +38,15 @@ import 'package:fluxdo_render/fluxdo_render.dart'
         InlineNode,
         LinkRun,
         LocalDateRun,
+        ImageGridMode,
+        MathInlineRun,
+        FootnoteRefRun,
         NodeFactory,
         PollNode,
         TableCellData,
         TableNode,
         VideoNode;
 import 'package:fluxdo_render/semantic_editor.dart';
-import 'package:font_awesome_flutter/font_awesome_flutter.dart';
 import 'package:m3e_ui/m3e_ui.dart';
 import 'package:material_ui/material_ui.dart';
 
@@ -82,9 +84,10 @@ import '../composer_object_surface.dart';
 import '../composer_object_toolbar.dart';
 import '../composer_panel_height.dart';
 import '../composer_quick_panel.dart';
-import '../composer_shortcuts.dart' show composerShortcutHint;
+import '../composer_shortcuts.dart' show composerShortcutHint, richShortcutTool;
 import '../composer_switch_fade.dart';
 import '../composer_table_panel.dart';
+import '../composer_text_context_menu.dart';
 import '../composer_tool_style.dart';
 import '../composer_tools_anchor.dart';
 import '../composer_tools_panel.dart';
@@ -112,8 +115,15 @@ import 'composer_paste_pipeline.dart';
 import 'composer_raw_mirror.dart';
 import 'composer_selection_format_bar.dart';
 import 'insertion_bookmark.dart';
+import '../composer_elements.dart';
+import '../composer_tool_actions.dart';
+import 'rich_block_commands.dart';
+import '../composer_element_dialog.dart';
+import '../diagram_preview.dart';
+import '../composer_target.dart';
 import 'local_date_edit_dialog.dart';
 import 'rich_editor_tools.dart';
+import 'rich_note_editor.dart';
 import 'semantic_composer_codec.dart';
 import 'semantic_recovery_store.dart';
 
@@ -209,6 +219,13 @@ NodeFactory buildComposerNodeFactory(
     emojiImageBuilder: callbacks.emojiImageBuilder,
     imageContentBuilder: callbacks.imageContentBuilder,
     codeBlockHighlighter: callbacks.codeBlockHighlighter,
+    codeBlockBuilder: (context, node) => node.isDiagram
+        ? DiagramPreview(
+            source: node.code,
+            engine: node.graphvizEngine,
+            showSourceButton: false,
+          )
+        : null,
     quoteAvatarBuilder: callbacks.quoteAvatarBuilder,
     oneboxBuilder: callbacks.oneboxBuilder,
     imageGridBuilder: callbacks.imageGridBuilder,
@@ -231,6 +248,7 @@ class _UploadNodeFactory extends NodeFactory {
     super.emojiImageBuilder,
     super.imageContentBuilder,
     super.codeBlockHighlighter,
+    super.codeBlockBuilder,
     super.quoteAvatarBuilder,
     super.oneboxBuilder,
     super.imageGridBuilder,
@@ -588,6 +606,25 @@ class RichComposerEditorState extends State<RichComposerEditor> {
       epoch == _sessionEpoch &&
       identical(editor, _editor);
 
+  void _configureEditor(EditorState editor) {
+    editor.enterInsertsSoftBreak = _enterSoftBreakPref;
+    editor.checklistInputEnabled = composerToolAvailable(context, 'checklist');
+    editor.onFootnoteInput = composerToolAvailable(context, 'footnote')
+        ? (range, needsBody) {
+            final session = _session;
+            if (session == null || !identical(session.editor, editor)) {
+              return false;
+            }
+            if (!needsBody) return session.convertTypedFootnote(range);
+            unawaited(
+              _insertElement(ComposerElement.footnote, replaceSelection: range),
+            );
+            return true;
+          }
+        : null;
+    editor.mode = _liveRenderPref ? EditorMode.ir : EditorMode.wysiwyg;
+  }
+
   /// 统一安装新语义会话：推进 epoch、清理旧计时器与旧浮层并延后销毁旧会话。
   void _installSession(
     SemanticEditorSession next, {
@@ -595,8 +632,7 @@ class RichComposerEditorState extends State<RichComposerEditor> {
     required String exported,
     bool clearImporting = false,
   }) {
-    next.editor.enterInsertsSoftBreak = _enterSoftBreakPref;
-    next.editor.mode = _liveRenderPref ? EditorMode.ir : EditorMode.wysiwyg;
+    _configureEditor(next.editor);
     _sessionEpoch++;
     _exportFailed = false;
     _recoveryId = null;
@@ -999,6 +1035,7 @@ class RichComposerEditorState extends State<RichComposerEditor> {
   }
 
   void _dismissAllFloatingOverlays() {
+    _textMenu?.remove();
     _autocomplete.dismissAll();
     _dismissLinkToolbar();
     _dismissSelectionFormatBar();
@@ -1008,6 +1045,7 @@ class RichComposerEditorState extends State<RichComposerEditor> {
   void _onEditorFocusChanged() {
     if (_disposing || !mounted) return;
     if (_editorFocus.hasFocus) return;
+    _textMenu?.remove();
     _autocomplete.dismissTransientPopups();
     _dismissSelectionFormatBar();
     scheduleMicrotask(() {
@@ -1152,12 +1190,7 @@ class RichComposerEditorState extends State<RichComposerEditor> {
       // IME client 未 attach,抢跑的选区会让输入连接以错位状态初始化 ——
       // 实测表现为光标不渲染、按键路由失灵(Ctrl+Enter 等宿主快捷键全废)。
       // 选区交给聚焦流程正常建立;引用下方的落点由上面的逃生空段提供。
-      // 回车语义(软换行 / 分段)。硬件按键链在 _interceptKeyEvent 里按
-      // Shift 临时反转,IME 路径直接读这个值。
-      editor.enterInsertsSoftBreak = _enterSoftBreakPref;
-      // 编辑器模式:即时渲染(ir,光标处显形格式符)/ 纯所见即所得。
-      // 非响应式直读,开关切换后下次打开 composer 生效。
-      editor.mode = _liveRenderPref ? EditorMode.ir : EditorMode.wysiwyg;
+      _configureEditor(editor);
       _rawMirror.install(
         exported: _semanticCodec.export(session.exportTree()),
         revision: editor.docRevision,
@@ -1232,10 +1265,7 @@ class RichComposerEditorState extends State<RichComposerEditor> {
     if (_needsInitialEmptyPrefsSync) {
       _needsInitialEmptyPrefsSync = false;
       final editor = _session?.editor;
-      if (editor != null) {
-        editor.enterInsertsSoftBreak = _enterSoftBreakPref;
-        editor.mode = _liveRenderPref ? EditorMode.ir : EditorMode.wysiwyg;
-      }
+      if (editor != null) _configureEditor(editor);
       unawaited(_readRecoveries());
     }
   }
@@ -1476,13 +1506,10 @@ class RichComposerEditorState extends State<RichComposerEditor> {
     if (editor == null || _toolsOpen) return;
     setState(() => _toolsOpen = true);
     _syncSelectionFormatBar();
-    final container = ProviderScope.containerOf(context, listen: false);
     final selectionBookmark = InsertionBookmark(
       editor,
       selection: editor.selection,
     );
-    final toolContext = _buildToolContext(editor);
-    final snapshot = _buildToolSnapshot(editor);
     final keyboardWasVisible = MediaQuery.viewInsetsOf(context).bottom > 0;
     closeEmojiPanel(dismissTools: false);
     void run(VoidCallback action) {
@@ -1495,118 +1522,8 @@ class RichComposerEditorState extends State<RichComposerEditor> {
       action();
     }
 
-    void togglePin(String id) {
-      final ids = List<String>.of(_richVisibleToolIds);
-      if (!ids.remove(id)) ids.add(id);
-      container.read(preferencesProvider.notifier).setRichToolbarTools(ids);
-      _toolsAnchor.updatePinnedIds(ids);
-    }
-
     try {
-      final actions = <ComposerToolAction>[
-        ComposerToolAction(
-          id: 'undo',
-          label: S.current.toolbar_undo,
-          icon: const Icon(Icons.undo),
-          enabled: _contentActions.canUndo,
-          shortcut: composerShortcutHint('undo'),
-          searchText: 'undo',
-          group: ComposerToolGroup.editing,
-          isPinned: _isDesktop
-              ? null
-              : () => _richVisibleToolIds.contains('undo'),
-          togglePinned: _isDesktop ? null : () => togglePin('undo'),
-          run: () => run(_contentActions.undo),
-        ),
-        ComposerToolAction(
-          id: 'redo',
-          label: S.current.toolbar_redo,
-          icon: const Icon(Icons.redo),
-          enabled: _contentActions.canRedo,
-          shortcut: composerShortcutHint('redo'),
-          searchText: 'redo',
-          group: ComposerToolGroup.editing,
-          isPinned: _isDesktop
-              ? null
-              : () => _richVisibleToolIds.contains('redo'),
-          togglePinned: _isDesktop ? null : () => togglePin('redo'),
-          run: () => run(_contentActions.redo),
-        ),
-        for (final tool in richEditorTools)
-          ComposerToolAction(
-            id: tool.id,
-            label: tool.label,
-            icon: (tool.iconLabelBuilder?.call(snapshot) ?? tool.iconLabel) !=
-                    null
-                ? _RichHeadingGlyph(
-                    tool.iconLabelBuilder?.call(snapshot) ?? tool.iconLabel!,
-                  )
-                : FaIcon(tool.icon, size: 19),
-            searchText: tool.id,
-            group: tool.id == 'image' || tool.id == 'link'
-                ? ComposerToolGroup.insert
-                : ComposerToolGroup.format,
-            shortcut: composerShortcutHint(tool.id),
-            enabled: tool.isEnabled?.call(snapshot) ?? true,
-            active: tool.isActive?.call(snapshot) ?? false,
-            isPinned: () => _richVisibleToolIds.contains(tool.id),
-            togglePinned: () => togglePin(tool.id),
-            run: tool.hasMenu ? () {} : () => run(() => tool.run(toolContext)),
-            children: [
-              if (tool.menuOptions != null)
-                for (final option in tool.menuOptions!())
-                  ComposerToolAction(
-                    id: '${tool.id}:${option.id}',
-                    label: option.label,
-                    icon: option.glyph != null
-                        ? _RichHeadingGlyph(option.glyph!)
-                        : FaIcon(tool.icon, size: 19),
-                    searchText: option.searchText,
-                    group: ComposerToolGroup.format,
-                    shortcut: composerShortcutHint(option.id),
-                    active: option.isActive?.call(snapshot) ?? false,
-                    run: () => run(() => option.run(toolContext)),
-                  ),
-            ],
-          ),
-        for (final action in _buildInsertActions())
-          ComposerToolAction(
-            id: 'insert:${action.searchText}',
-            label: action.label,
-            quickLabel: action.quickLabel,
-            icon: action.icon,
-            searchText: action.searchText,
-            group: ComposerToolGroup.insert,
-            isPinned: () =>
-                _richVisibleToolIds.contains('insert:${action.searchText}'),
-            togglePinned: () => togglePin('insert:${action.searchText}'),
-            run: () => run(action.run),
-            children: [
-              for (final child in action.children)
-                ComposerToolAction(
-                  id: 'insert:${child.searchText}',
-                  label: child.label,
-                  icon: child.icon,
-                  searchText: child.searchText,
-                  group: child.group,
-                  run: () => run(child.run),
-                ),
-            ],
-          ),
-        if (widget.onSwitchToSource != null)
-          ComposerToolAction(
-            id: 'switch-mode',
-            label: S.current.composerView_source,
-            quickLabel:
-                '${S.current.composerView_switch}: ${S.current.composerView_source}',
-            icon: const Icon(Icons.swap_horiz_rounded),
-            searchText: 'markdown source ${S.current.composerView_switch}',
-            group: ComposerToolGroup.editing,
-            run: () {
-              _switchToSource();
-            },
-          ),
-      ];
+      final actions = _buildToolActions(editor, run);
       final executed = quick
           ? await showComposerQuickPanel(context, actions)
           : await showComposerTools(
@@ -1625,6 +1542,33 @@ class RichComposerEditorState extends State<RichComposerEditor> {
       selectionBookmark.dispose();
       if (mounted) setState(() => _toolsOpen = false);
     }
+  }
+
+  List<ComposerToolAction> _buildToolActions(
+    EditorState editor,
+    void Function(VoidCallback action) run,
+  ) {
+    final container = ProviderScope.containerOf(context, listen: false);
+    void togglePin(String id) {
+      final ids = List<String>.of(_richVisibleToolIds);
+      if (!ids.remove(id)) ids.add(id);
+      container.read(preferencesProvider.notifier).setRichToolbarTools(ids);
+      _toolsAnchor.updatePinnedIds(ids);
+    }
+
+    return buildComposerActions(
+      context: context,
+      rich: _buildToolContext(editor),
+      run: run,
+      desktop: _isDesktop,
+      pinned: () => _richVisibleToolIds,
+      togglePin: togglePin,
+      canUndo: _contentActions.canUndo,
+      canRedo: _contentActions.canRedo,
+      undo: _contentActions.undo,
+      redo: _contentActions.redo,
+      switchMode: widget.onSwitchToSource == null ? null : _switchToSource,
+    );
   }
 
   /// 当前滚动进度（0.0~1.0），用于双模切换时延续阅读位置。
@@ -1667,6 +1611,10 @@ class RichComposerEditorState extends State<RichComposerEditor> {
     final revision = _editor?.docRevision ?? 0;
     final documentChanged = revision != _chromeDocRevision;
     if (documentChanged && mounted) {
+      _textMenu?.remove();
+      if (_isDesktop && _toolsAnchor.expanded && !_toolsAnchor.preservesKeyboard) {
+        _toolsAnchor.dismiss();
+      }
       _chromeDocRevision = revision;
       if (!isAutoOnebox) {
         ComposerChromeScope.maybeOf(context)?.reveal();
@@ -1900,11 +1848,14 @@ class RichComposerEditorState extends State<RichComposerEditor> {
     }
 
     if (event is! KeyDownEvent && event is! KeyRepeatEvent) return false;
-    // Cmd/Ctrl+K 插入链接：可逆弹窗动作走宽松修饰键判定。
+    final tool = richShortcutTool(event);
+    final editor = _editor;
     if (!_autocomplete.isBlockPickerOpen &&
-        event.logicalKey == LogicalKeyboardKey.keyK &&
-        primaryModifierHeldForReversibleAction(event)) {
-      _insertLink();
+        tool != null &&
+        editor != null &&
+        tool.visible(context) &&
+        (tool.isEnabled?.call(RichToolSnapshot.fromEditor(editor)) ?? true)) {
+      tool.run(_buildToolContext(editor));
       return true;
     }
     // 补全浮层（@mention / :emoji / #hashtag）按键导航与确认。
@@ -1985,261 +1936,10 @@ class RichComposerEditorState extends State<RichComposerEditor> {
     return false;
   }
 
-  /// 将当前选区段落还原为纯正文：清除标题、列表项，并同步解除全部 QuoteFrame 引用层。
-  void _convertToPlainParagraph(EditorState state) {
-    state.runAtomicEdit(() {
-      final sel = state.selection;
-      if (sel == null) {
-        state.setHeading(null);
-        return;
-      }
-      final blockId = sel.extent.blockId;
-      final block = state.textBlockById(blockId);
-      if (block == null) {
-        state.setHeading(null);
-        return;
-      }
-      if (block.isHeading) {
-        state.setHeading(null);
-      } else if (block.isListItem) {
-        state.toggleList(ordered: block.ordered);
-      }
-      while (state
-              .textBlockById(blockId)
-              ?.containers
-              .any((f) => f is QuoteFrame) ??
-          false) {
-        state.toggleQuote();
-      }
-    });
-  }
-
-  /// 斜杠命令候选元数据列表（关键字集含中英文别名；[isInline] 显式声明行内插入语义）。
-  List<SlashBlockCommand> get _blockCommands => [
-    SlashBlockCommand(
-      keywords: const ['paragraph', 'text', '正文', '段落'],
-      label: '正文',
-      icon: Icons.title_rounded,
-      syncAction: _convertToPlainParagraph,
-      run: () async => _applyBlockCommand(_convertToPlainParagraph),
-    ),
-    SlashBlockCommand(
-      keywords: const ['h1', 'heading', '标题', 'bt'],
-      label: '标题 1',
-      icon: Icons.title_rounded,
-      syncAction: (s) => s.setHeading(1),
-      run: () async => _applyBlockCommand((s) => s.setHeading(1)),
-    ),
-    SlashBlockCommand(
-      keywords: const ['h2', '标题2'],
-      label: '标题 2',
-      icon: Icons.title_rounded,
-      syncAction: (s) => s.setHeading(2),
-      run: () async => _applyBlockCommand((s) => s.setHeading(2)),
-    ),
-    SlashBlockCommand(
-      keywords: const ['h3', '标题3'],
-      label: '标题 3',
-      icon: Icons.title_rounded,
-      syncAction: (s) => s.setHeading(3),
-      run: () async => _applyBlockCommand((s) => s.setHeading(3)),
-    ),
-    SlashBlockCommand(
-      keywords: const ['h4', '标题4'],
-      label: '标题 4',
-      icon: Icons.title_rounded,
-      syncAction: (s) => s.setHeading(4),
-      run: () async => _applyBlockCommand((s) => s.setHeading(4)),
-    ),
-    SlashBlockCommand(
-      keywords: const ['h5', '标题5'],
-      label: '标题 5',
-      icon: Icons.title_rounded,
-      syncAction: (s) => s.setHeading(5),
-      run: () async => _applyBlockCommand((s) => s.setHeading(5)),
-    ),
-    SlashBlockCommand(
-      keywords: const ['h6', '标题6'],
-      label: '标题 6',
-      icon: Icons.title_rounded,
-      syncAction: (s) => s.setHeading(6),
-      run: () async => _applyBlockCommand((s) => s.setHeading(6)),
-    ),
-    SlashBlockCommand(
-      keywords: const ['ul', 'list', '列表', 'lb', 'wxlb'],
-      label: '无序列表',
-      icon: Icons.format_list_bulleted_rounded,
-      syncAction: (s) => s.toggleList(ordered: false),
-      run: () async => _applyBlockCommand((s) => s.toggleList(ordered: false)),
-    ),
-    SlashBlockCommand(
-      keywords: const ['ol', '有序', 'yxlb'],
-      label: '有序列表',
-      icon: Icons.format_list_numbered_rounded,
-      syncAction: (s) => s.toggleList(ordered: true),
-      run: () async => _applyBlockCommand((s) => s.toggleList(ordered: true)),
-    ),
-    SlashBlockCommand(
-      keywords: const ['quote', '引用', 'yy'],
-      label: '引用',
-      icon: Icons.format_quote_rounded,
-      syncAction: (s) => s.toggleQuote(),
-      run: () async => _applyBlockCommand((s) => s.toggleQuote()),
-    ),
-    SlashBlockCommand(
-      keywords: const ['table', '表格', 'bg'],
-      label: '表格',
-      icon: Icons.table_chart_outlined,
-      runWithRange: ({replaceSelection, splitBeforeInsert = false}) async =>
-          insertMarkdownSnippet(
-            '| 列 1 | 列 2 |\n|---|---|\n| 内容 | 内容 |',
-            replaceSelection: replaceSelection,
-            splitBeforeInsert: splitBeforeInsert,
-          ),
-      run: () async =>
-          insertMarkdownSnippet('| 列 1 | 列 2 |\n|---|---|\n| 内容 | 内容 |'),
-    ),
-    SlashBlockCommand(
-      keywords: const ['code', '代码', 'dm'],
-      label: '代码块',
-      icon: Icons.code_rounded,
-      runWithRange: ({replaceSelection, splitBeforeInsert = false}) async =>
-          insertMarkdownSnippet(
-            '```dart\n// 代码\n```',
-            replaceSelection: replaceSelection,
-            splitBeforeInsert: splitBeforeInsert,
-          ),
-      run: () async => insertMarkdownSnippet('```dart\n// 代码\n```'),
-    ),
-    for (final block in AiContentBlock.available)
-      SlashBlockCommand(
-        keywords: ['ai-${block.name}', 'ai', block.name],
-        label: block.label(context.l10n),
-        icon: block.icon,
-        runWithRange: ({replaceSelection, splitBeforeInsert = false}) async =>
-            insertMarkdownSnippet(
-              block.markdown(context.l10n, ''),
-              replaceSelection: replaceSelection,
-              splitBeforeInsert: splitBeforeInsert,
-            ),
-        run: () => _insertAiContent(block),
-      ),
-    SlashBlockCommand(
-      keywords: const ['math', '公式', 'gs'],
-      label: '公式块',
-      icon: Icons.functions_rounded,
-      runWithRange: ({replaceSelection, splitBeforeInsert = false}) async =>
-          insertMarkdownSnippet(
-            r'$$'
-            '\nE=mc^2\n'
-            r'$$',
-            replaceSelection: replaceSelection,
-            splitBeforeInsert: splitBeforeInsert,
-          ),
-      run: () async => insertMarkdownSnippet(
-        r'$$'
-        '\nE=mc^2\n'
-        r'$$',
-      ),
-    ),
-    SlashBlockCommand(
-      keywords: const ['hr', 'divider', '分隔', 'fgx'],
-      label: '分隔线',
-      icon: Icons.horizontal_rule_rounded,
-      runWithRange: ({replaceSelection, splitBeforeInsert = false}) async =>
-          insertMarkdownSnippet(
-            '---',
-            replaceSelection: replaceSelection,
-            splitBeforeInsert: splitBeforeInsert,
-          ),
-      run: () async => insertMarkdownSnippet('---'),
-    ),
-    SlashBlockCommand(
-      keywords: const ['details', '折叠', 'zd'],
-      label: '折叠详情',
-      icon: Icons.expand_circle_down_outlined,
-      runWithRange: ({replaceSelection, splitBeforeInsert = false}) async =>
-          insertMarkdownSnippet(
-            '[details="点开看"]\n折叠内容\n[/details]',
-            replaceSelection: replaceSelection,
-            splitBeforeInsert: splitBeforeInsert,
-          ),
-      run: () async =>
-          insertMarkdownSnippet('[details="点开看"]\n折叠内容\n[/details]'),
-    ),
-    SlashBlockCommand(
-      keywords: const ['spoiler', '剧透', 'jt'],
-      label: '剧透遮罩',
-      icon: Icons.blur_on_rounded,
-      runWithRange: ({replaceSelection, splitBeforeInsert = false}) async =>
-          insertMarkdownSnippet(
-            '[spoiler]\n剧透内容\n[/spoiler]',
-            replaceSelection: replaceSelection,
-            splitBeforeInsert: splitBeforeInsert,
-          ),
-      run: () async => insertMarkdownSnippet('[spoiler]\n剧透内容\n[/spoiler]'),
-    ),
-    SlashBlockCommand(
-      keywords: const ['date', '日期', '时间', 'rq', 'sj'],
-      label: '日期时间',
-      icon: Icons.event_rounded,
-      run: () async => _insertLocalDate(),
-      isInline: true,
-    ),
-    SlashBlockCommand(
-      keywords: const ['image', '图片', 'tp'],
-      label: '上传图片',
-      icon: Icons.image_outlined,
-      run: () async => _mediaUploads.pickAndUploadImages(),
-    ),
-    SlashBlockCommand(
-      keywords: const ['callout', '标注', 'bz', 'note'],
-      label: '标注 Callout',
-      icon: Icons.sticky_note_2_outlined,
-      run: () async => _insertCallout(),
-    ),
-    SlashBlockCommand(
-      keywords: const ['link', '链接', 'lj'],
-      label: '插入链接',
-      icon: Icons.link_rounded,
-      run: () async => _insertLink(),
-      isInline: true,
-    ),
-    SlashBlockCommand(
-      keywords: const ['audio', '音频', 'yp'],
-      label: '上传音频',
-      icon: Icons.audiotrack_rounded,
-      run: () async => _mediaUploads.pickAndInsertMedia(isAudio: true),
-    ),
-    SlashBlockCommand(
-      keywords: const ['video', '视频', 'sp'],
-      label: '上传视频',
-      icon: Icons.videocam_outlined,
-      run: () async => _mediaUploads.pickAndInsertMedia(isAudio: false),
-    ),
-    SlashBlockCommand(
-      keywords: const ['voice', '语音', 'luyin'],
-      label: '语音消息',
-      icon: Icons.mic_rounded,
-      run: () async => _mediaUploads.recordAndInsertVoice(),
-    ),
-    SlashBlockCommand(
-      keywords: const ['poll', '投票', 'vote', 'tp2'],
-      label: '投票',
-      icon: Icons.poll_rounded,
-      run: () async => _insertPoll(),
-    ),
-    SlashBlockCommand(
-      keywords: const ['template', '模板', 'mb'],
-      label: '我的模板',
-      icon: Icons.assignment_outlined,
-      run: () async => _insertTemplate(),
-    ),
-  ];
-
-  Future<void> _applyBlockCommand(void Function(EditorState) command) async {
+  List<SlashBlockCommand> get _blockCommands {
     final editor = _editor;
-    if (editor != null) command(editor);
+    if (editor == null) return const [];
+    return buildRichBlockCommands(context, _buildToolContext(editor));
   }
 
   /// 回车软换行偏好。
@@ -2360,28 +2060,40 @@ class RichComposerEditorState extends State<RichComposerEditor> {
   }
 
   /// 工具执行上下文：把需要宿主配合的动作（弹窗/上传）接上。
-  RichToolContext _buildToolContext(EditorState editor) => RichToolContext(
+  RichToolContext _buildToolContext(
+    EditorState editor, {
+    bool selectionBar = false,
+  }) => RichToolContext(
     state: editor,
-    onInsertLink: _insertLink,
+    onInsertLink: () {
+      if (selectionBar) _dismissSelectionFormatBar();
+      return _insertLink();
+    },
     onPickImage: _mediaUploads.pickAndUploadImages,
+    insertions: RichInsertions(
+      element: _insertElement,
+      aiContent: _insertAiContent,
+      callout: _insertCallout,
+      poll: _insertPoll,
+      encrypt: _insertEncryptedBlock,
+      media: _mediaUploads.pickAndInsertMedia,
+      voice: _mediaUploads.recordAndInsertVoice,
+      file: _mediaUploads.pickAndInsertFile,
+      template: _insertTemplate,
+      direction: ComposerTargetScope.directionAction(context),
+      custom: _insertCustomMarkdown,
+      snippet: (markdown, {replaceSelection, splitBeforeInsert = false}) async {
+        await insertMarkdownSnippet(
+          markdown,
+          replaceSelection: replaceSelection,
+          splitBeforeInsert: splitBeforeInsert,
+        );
+      },
+    ),
     onToggleInlineSpoiler: () => toggleInlineSpoilerOn(editor),
     onSetHeading: (level) =>
         level == null ? editor.setHeading(null) : editor.toggleHeading(level),
   );
-
-  /// 光标状态快照，驱动工具格子/按钮的激活态。
-  RichToolSnapshot _buildToolSnapshot(EditorState editor) {
-    final marks = richToolbarMarks(editor);
-    final sel = editor.selection;
-    final block = sel == null ? null : editor.textBlockById(sel.extent.blockId);
-    return RichToolSnapshot(
-      marks: marks,
-      headingLevel: block?.isHeading == true ? block!.headingLevel : 0,
-      isListItem: block?.isListItem ?? false,
-      ordered: block?.isListItem == true && block!.ordered,
-      inQuote: (block?.quoteDepth ?? 0) > 0,
-    );
-  }
 
   int? _editorAreaPointer;
   Offset? _editorAreaDownPos;
@@ -2667,13 +2379,18 @@ class RichComposerEditorState extends State<RichComposerEditor> {
     if (editor == null) return;
     final bookmark = InsertionBookmark(editor);
     try {
+      final target = ComposerTarget.of(context);
       final template = await showTemplateInsertDialog(context);
       if (template == null || !_isSessionLive(epoch, editor)) return;
-      if (!bookmark.valid) return;
-      await insertMarkdownSnippet(
-        template.content,
+      final resolved = await target.resolve(template);
+      if (!_isSessionLive(epoch, editor) || !bookmark.valid) return;
+      final result = await insertMarkdownSnippet(
+        resolved.content,
         insertionBookmark: bookmark,
       );
+      if (_isSessionLive(epoch, editor) && result.inserted) {
+        target.applyTemplateTitle(resolved.title);
+      }
     } finally {
       bookmark.dispose();
     }
@@ -2745,166 +2462,93 @@ class RichComposerEditorState extends State<RichComposerEditor> {
     await insertMarkdownSnippet(block.markdown(context.l10n, selected));
   }
 
-  /// "+"插入菜单:每项 = 一段模板 markdown(经 cook 变成对应块类型)。
-  /// 覆盖编辑白名单外的全部常用块 —— 验证任何类型不再需要手写语法。
-  List<ComposerToolAction> _buildInsertActions() {
-    final entries = <(String, String, IconData)>[
-      (
-        '表格',
-        '| 列 1 | 列 2 |\n|---|---|\n| 内容 | 内容 |',
-        Icons.table_chart_outlined,
-      ),
-      ('代码块', '```dart\n// 代码\n```', Icons.code_rounded),
-      (
-        '公式块',
-        r'$$'
-            '\nE=mc^2\n'
-            r'$$',
-        Icons.functions_rounded,
-      ),
-      ('分隔线', '---', Icons.horizontal_rule_rounded),
-      (
-        '折叠详情',
-        '[details="点开看"]\n折叠内容\n[/details]',
-        Icons.expand_circle_down_outlined,
-      ),
-      ('剧透遮罩', '[spoiler]\n剧透内容\n[/spoiler]', Icons.blur_on_rounded),
-      ('引用卡', '[quote]\n引用内容\n[/quote]', Icons.format_quote_rounded),
-    ];
-
-    const aliases = [
-      'table',
-      'code block fence',
-      'math formula',
-      'divider rule',
-      'details collapse',
-      'spoiler',
-      'quote',
-    ];
-    return [
-      ComposerToolAction(
-        group: ComposerToolGroup.insert,
-        label: context.l10n.editor_aiContent,
-        icon: const Icon(Icons.auto_awesome_outlined),
-        searchText: 'ai content',
-        run: () {},
-        children: [
-          for (final block in AiContentBlock.available)
-            ComposerToolAction(
-              group: ComposerToolGroup.insert,
-              label: block.label(context.l10n),
-              icon: Icon(block.icon),
-              searchText: 'ai ${block.name}',
-              run: () => _insertAiContent(block),
-            ),
-        ],
-      ),
-      for (var i = 0; i < entries.length; i++)
-        ComposerToolAction(
-          group: ComposerToolGroup.insert,
-          label: entries[i].$1,
-          icon: Icon(entries[i].$3),
-          searchText: aliases[i],
-          run: () => _runInsertAction(entries[i].$2),
-        ),
-      ComposerToolAction(
-        group: ComposerToolGroup.insert,
-        label: S.current.toolPanel_callout,
-        quickLabel: '标注 Callout',
-        icon: const Icon(Icons.sticky_note_2_outlined),
-        searchText: 'callout',
-        run: () => _runInsertAction('__callout__'),
-      ),
-      ComposerToolAction(
-        group: ComposerToolGroup.insert,
-        label: '日期时间',
-        icon: const Icon(Icons.event_rounded),
-        searchText: 'date time',
-        run: () => _runInsertAction('__date__'),
-      ),
-      ComposerToolAction(
-        group: ComposerToolGroup.insert,
-        label: '投票',
-        icon: const Icon(Icons.poll_rounded),
-        searchText: 'poll vote',
-        run: () => _runInsertAction('__poll__'),
-      ),
-      ComposerToolAction(
-        group: ComposerToolGroup.insert,
-        label: '加密内容',
-        icon: const Icon(Icons.enhanced_encryption_rounded),
-        searchText: 'encrypt',
-        run: () => _runInsertAction('__encrypt__'),
-      ),
-      ComposerToolAction(
-        group: ComposerToolGroup.insert,
-        label: '上传音频',
-        icon: const Icon(Icons.audiotrack_rounded),
-        searchText: 'audio',
-        run: () => _runInsertAction('__audio__'),
-      ),
-      ComposerToolAction(
-        group: ComposerToolGroup.insert,
-        label: '上传视频',
-        icon: const Icon(Icons.videocam_outlined),
-        searchText: 'video',
-        run: () => _runInsertAction('__video__'),
-      ),
-      ComposerToolAction(
-        group: ComposerToolGroup.insert,
-        label: '语音消息',
-        icon: const Icon(Icons.mic_rounded),
-        searchText: 'voice',
-        run: () => _runInsertAction('__voice__'),
-      ),
-      ComposerToolAction(
-        group: ComposerToolGroup.insert,
-        label: '上传文件',
-        icon: const Icon(Icons.attach_file_rounded),
-        searchText: 'file attachment',
-        run: () => _runInsertAction('__file__'),
-      ),
-      ComposerToolAction(
-        group: ComposerToolGroup.insert,
-        label: '我的模板',
-        icon: const Icon(Icons.assignment_outlined),
-        searchText: 'template',
-        run: () => _runInsertAction('__template__'),
-      ),
-      ComposerToolAction(
-        group: ComposerToolGroup.insert,
-        label: 'Markdown 片段',
-        icon: const Icon(Icons.data_object_rounded),
-        searchText: 'markdown snippet',
-        run: () => _runInsertAction('__custom__'),
-      ),
-    ];
+  Future<String?> _composeRichElement(
+    ComposerElement element,
+    String selected,
+  ) async {
+    final excerpt = element == ComposerElement.excerpt;
+    if (element != ComposerElement.footnote &&
+        (!excerpt || selected.isNotEmpty)) {
+      return composeElement(context, element, selected);
+    }
+    final epoch = _sessionEpoch;
+    final initial = selected.isEmpty ? null : (await _semanticCodec.import(selected)).document;
+    if (!mounted || epoch != _sessionEpoch) return null;
+    if (selected.isNotEmpty && initial == null) {
+      ToastService.showError(context.l10n.editor_insertFailed);
+      return null;
+    }
+    final edited = await showRichNoteEditor(
+      context,
+      initial: initial,
+      excerpt: excerpt,
+      nodeFactory: buildComposerNodeFactory(context),
+      anchor: _isDesktop ? _autocomplete.caretGlobalRect : null,
+    );
+    if (edited == null) return null;
+    final fragment = excerpt
+        ? SemanticNode(
+            'doc',
+            content: [SemanticNode('excerpt', content: edited.content)],
+          )
+        : footnoteFragment(edited.content);
+    return _semanticCodec.export(fragment);
   }
 
-  Future<void> _runInsertAction(String selected) async {
-    if (!mounted) return;
-    if (selected == '__custom__') {
-      await _insertCustomMarkdown();
-    } else if (selected == '__date__') {
-      await _insertLocalDate();
-    } else if (selected == '__poll__') {
-      await _insertPoll();
-    } else if (selected == '__encrypt__') {
-      await _insertEncryptedBlock();
-    } else if (selected == '__audio__' || selected == '__video__') {
-      await _mediaUploads.pickAndInsertMedia(isAudio: selected == '__audio__');
-    } else if (selected == '__voice__') {
-      await _mediaUploads.recordAndInsertVoice();
-    } else if (selected == '__file__') {
-      await _mediaUploads.pickAndInsertFile();
-    } else if (selected == '__callout__') {
-      await _insertCallout();
-    } else if (selected == '__link__') {
-      await _insertLink();
-    } else if (selected == '__template__') {
-      await _insertTemplate();
-    } else {
-      await insertMarkdownSnippet(selected);
+  Future<void> _insertElement(
+    ComposerElement element, {
+    EditorSelection? replaceSelection,
+    bool splitBeforeInsert = false,
+  }) async {
+    final epoch = _sessionEpoch;
+    final editor = _editor;
+    if (editor == null || !composerToolAvailable(context, element.name)) return;
+    if (element == ComposerElement.date && replaceSelection == null) {
+      return _insertLocalDate();
+    }
+    if (element.wrapsImages) {
+      final mode = element == ComposerElement.carousel
+          ? ImageGridMode.carousel
+          : ImageGridMode.grid;
+      final selection = editor.normalizedSelection();
+      if (selection != null) {
+        final (start, end) = selection;
+        if (start.blockId == end.blockId &&
+            setImageGridMode(editor, start.blockId, mode)) {
+          return;
+        }
+        final ids = editor.blocks
+            .sublist(
+              editor.indexOfBlock(start.blockId),
+              editor.indexOfBlock(end.blockId) + 1,
+            )
+            .map((b) => b.id)
+            .toList();
+        if (_mediaUploads.autoGridImages(ids, mode: mode) > 0) return;
+      }
+      return _mediaUploads.pickAndUploadImages(mode: mode);
+    }
+    final bookmark = InsertionBookmark(editor, selection: replaceSelection);
+    try {
+      final selected = replaceSelection == null
+          ? editor.copySelectionAsMarkdown()
+          : '';
+      final raw = await _composeRichElement(element, selected);
+      if (raw == null || !_isSessionLive(epoch, editor) || !bookmark.valid) {
+        return;
+      }
+      await insertMarkdownSnippet(
+        raw,
+        insertionBookmark: bookmark,
+        replaceSelection: replaceSelection,
+        splitBeforeInsert: splitBeforeInsert,
+      );
+    } catch (_) {
+      if (mounted && _isSessionLive(epoch, editor)) {
+        ToastService.showError(context.l10n.editor_insertFailed);
+      }
+    } finally {
+      bookmark.dispose();
     }
   }
 
@@ -2947,7 +2591,7 @@ class RichComposerEditorState extends State<RichComposerEditor> {
   bool _supportsInlineIslandEdit(BlockNode node) =>
       isPreviewSourceIslandNode(node) ||
       node is TableNode ||
-      (node is CodeBlockNode && node.language != 'mermaid');
+      node is CodeBlockNode;
 
   /// 孤岛子编辑态退出、删块或切换组件形态后将焦点归还主编辑器，
   /// 并在帧后仅针对悬空/落入路由 FocusScope 的焦点兜底拉回，避免掉入焦点黑洞。
@@ -2980,6 +2624,18 @@ class RichComposerEditorState extends State<RichComposerEditor> {
     }
     _editIsland(block);
     return true;
+  }
+
+  Widget? _draftDiagram(IslandBlock block, TextEditingController draft) {
+    final node = block.node;
+    if (node is! CodeBlockNode || !node.isDiagram) {
+      return null;
+    }
+    return ValueListenableBuilder<TextEditingValue>(
+      valueListenable: draft,
+      builder: (_, value, _) =>
+          DiagramDraftPreview(source: value.text, codec: _semanticCodec),
+    );
   }
 
   /// 安全提取单个岛的 Markdown 源码（纯只读，不修改选区，可在 build 期间调用）。
@@ -3574,6 +3230,7 @@ class RichComposerEditorState extends State<RichComposerEditor> {
       _isInlineAltEditorOpen ||
       _objectSelection.hasObjectSelection ||
       _objectSelection.menuOpen ||
+      (_textMenu?.isShown ?? false) ||
       _toolsOpen ||
       _showEmojiPanel ||
       (_emojiPopover?.isOpen ?? false) ||
@@ -3637,11 +3294,7 @@ class RichComposerEditorState extends State<RichComposerEditor> {
           child: LocalEscapeGuard(
             canHandle: () => _selectionFormatBarSlot.isShowing,
             child: ComposerSelectionFormatBar(
-              editor: editor,
-              onInsertLink: () {
-                _dismissSelectionFormatBar();
-                _insertLink();
-              },
+              host: _buildToolContext(editor, selectionBar: true),
               onAfterAction: () => _selectionFormatBarSlot.markNeedsBuild(),
             ),
           ),
@@ -4250,6 +3903,37 @@ class RichComposerEditorState extends State<RichComposerEditor> {
 
   void _dismissObject() => _objectSelection.dismiss();
 
+  ContextMenuController? _textMenu;
+
+  void _onTextContextMenuRequested(Offset position) {
+    final editor = _editor;
+    if (editor == null) return;
+    final epoch = _sessionEpoch;
+    _dismissSelectionFormatBar();
+    _autocomplete.dismissTransientPopups();
+    final actions = _buildToolActions(editor, (action) {
+      if (!_isSessionLive(epoch, editor)) return;
+      resumeEditing();
+      action();
+    });
+    final menu = _textMenu = ContextMenuController();
+    menu.show(
+      context: context,
+      contextMenuBuilder: (_) => ComposerTextContextMenu(
+        position: position,
+        actions: actions,
+        hasSelection: _contentActions.hasSelection,
+        canSelectAll: !editor.isEmptyDocument,
+        cut: _contentActions.cut,
+        copy: _contentActions.copy,
+        paste: _contentActions.paste,
+        pastePlainText: _pastePipeline.pastePlainTextFromClipboard,
+        selectAll: _contentActions.selectAll,
+        dismiss: menu.remove,
+      ),
+    );
+  }
+
   Future<void> _onObjectMenuRequested(EditorObjectMenuRequest request) async {
     if (_objectSelection.menuOpen) return;
     if (request.transient || _isDesktop) {
@@ -4318,12 +4002,48 @@ class RichComposerEditorState extends State<RichComposerEditor> {
     );
   }
 
-  /// 单击可编辑原子:date chip → 属性对话框 → replaceAtomAt。
+  /// 轻触行内公式、日期或脚注引用可直接修改内容。
   Future<void> _onAtomTap(String blockId, int offset, InlineNode atom) async {
     final epoch = _sessionEpoch;
     final editor = _editor;
-    if (editor == null || atom is! LocalDateRun) return;
-    final next = await showLocalDateEditDialog(context, initial: atom);
+    if (editor == null) return;
+    if (atom is FootnoteRefRun) {
+      final session = _session;
+      final number = int.tryParse(atom.number);
+      if (session == null || number == null) return;
+      final note = session.tree.content
+          .where((n) => n.type == 'footnote_block')
+          .expand((n) => n.content)
+          .where((n) => n.attrs['id'] == number - 1)
+          .firstOrNull;
+      if (note == null) return;
+      final result = await showRichNoteEditor(
+        context,
+        initial: SemanticNode('doc', content: note.content),
+        number: number,
+        nodeFactory: buildComposerNodeFactory(context),
+        anchor: _isDesktop ? _contentActions.atomBounds(blockId, offset) : null,
+      );
+      if (!mounted || result == null || !_isSessionLive(epoch, editor)) return;
+      if (!session.editFootnoteContent(note, result.content)) {
+        ToastService.showError(context.l10n.editor_insertFailed);
+      }
+      return;
+    }
+    final InlineNode? next;
+    if (atom is MathInlineRun) {
+      final raw = await composeElement(
+        context,
+        ComposerElement.inlineMath,
+        atom.latex,
+      );
+      if (raw == null) return;
+      next = MathInlineRun(raw.substring(1, raw.length - 1));
+    } else if (atom is LocalDateRun) {
+      next = await showLocalDateEditDialog(context, initial: atom);
+    } else {
+      return;
+    }
     if (next == null || !_isSessionLive(epoch, editor)) return;
     final block = editor.textBlockById(blockId);
     if (block == null || block.content.atoms[offset] != atom) return;
@@ -4382,9 +4102,16 @@ class RichComposerEditorState extends State<RichComposerEditor> {
     final epoch = _sessionEpoch;
     final editor = _editor;
     if (editor == null) return;
-    final spec = await showCalloutEditDialog(context);
-    if (spec == null || !_isSessionLive(epoch, editor)) return;
-    await insertMarkdownSnippet('> ${spec.headerMarkdown}\n> 内容');
+    final bookmark = InsertionBookmark(editor);
+    final selected = editor.copySelectionAsMarkdown();
+    final body = selected.isEmpty ? context.l10n.toolbar_calloutPlaceholder : selected;
+    try {
+      final spec = await showCalloutEditDialog(context);
+      if (spec == null || !_isSessionLive(epoch, editor) || !bookmark.valid) return;
+      await insertMarkdownSnippet('> ${spec.headerMarkdown}\n> ${body.replaceAll('\n','\n> ')}', insertionBookmark: bookmark);
+    } finally {
+      bookmark.dispose();
+    }
   }
 
   /// 手打 `[!type] ` 触发：不弹窗，原地将当前段落转为带 [CalloutFrame] 容器的可编辑正文段落，
@@ -4628,6 +4355,7 @@ class RichComposerEditorState extends State<RichComposerEditor> {
                       onScroll: _isDesktop
                           ? () {
                               _objectSelection.hideToolbarForScroll();
+                              _textMenu?.remove();
                               _dismissSelectionFormatBar();
                             }
                           : null,
@@ -4706,188 +4434,224 @@ class RichComposerEditorState extends State<RichComposerEditor> {
                                                         vertical: 12,
                                                       ),
                                                   child: FluxdoEditor(
-                                            state: editor,
-                                            transientBlockBuilder:
-                                                _mediaUploads
-                                                    .buildTransientUploadBlock,
-                                            onEditingActivity: () {
-                                              if (!_isDesktop) {
-                                                ComposerChromeScope.maybeOf(
-                                                  context,
-                                                )?.beginInput();
-                                              }
-                                            },
-                                            objectToolbarManaged: true,
-                                            // 桌面端左侧 gutter 已由 ComposerBlockHover 展示 [H1~H6] 块类型胶囊，
-                                            // 隐藏重复的左挂 `#` 前缀，避免胶囊压住 `#` 造成重叠遮挡。
-                                            showIrHeadingPrefix: !_isDesktop,
-                                            suppressSelectionHandles:
-                                                _toolsOpen ||
-                                                _showEmojiPanel ||
-                                                _toolsAnchor.presenting,
-                                            onAddGridImages: (id) =>
-                                                _mediaUploads
-                                                    .pickAndUploadImages(
-                                                      gridId: id,
-                                                    ),
-                                            addingImageGrids:
-                                                _mediaUploads.addingImageGrids,
-                                            gridPendingUploadsBuilder:
-                                                _mediaUploads
-                                                    .buildGridPendingUploads,
-                                            gridControlSurfaceBuilder:
-                                                (_, child) =>
-                                                    ComposerObjectSurface(
-                                                      compact: true,
-                                                      radius: 8,
-                                                      child: child,
-                                                    ),
-                                            caretViewportInsets: EdgeInsets.only(
-                                              // 创建/编辑页的顶栏覆盖在滚动区上方；桌面端额外保留 8px 顶部呼吸余量，
-                                              // 避免回焦首行大字号 H1 时字形顶缘紧贴 AppBar 下缘。
-                                              top:
-                                                  ComposerChromeScope.topInsetOf(
-                                                    context,
-                                                  ) +
-                                                  (_isDesktop ? 8.0 : 0.0),
-                                              bottom:
-                                                  bottomInset +
-                                                  _toolsAnchor
-                                                      .contextExtent
-                                                      .value,
-                                            ),
-                                            showTrailingParagraph: true,
-                                            emptyParagraphHint:
-                                                isEmpty &&
-                                                    widget.hintText.isNotEmpty
-                                                ? '${widget.hintText}，或输入 / 选择块'
-                                                : '输入内容，或输入 / 选择块',
-                                            emptyParagraphHintKey: isEmpty
-                                                ? const ValueKey(
-                                                    'rich-composer-placeholder',
-                                                  )
-                                                : null,
-                                            onObjectSelectionChanged:
-                                                _objectSelection.update,
-                                            onObjectMenuRequested:
-                                                _onObjectMenuRequested,
-                                            autofocus: widget.autofocus,
-                                            focusNode: _editorFocus,
-                                            nodeFactory: _nodeFactory ??=
-                                                buildComposerNodeFactory(
-                                                  context,
-                                                  uploadBuilder: _mediaUploads
-                                                      .buildUploadPlaceholder,
-                                                ),
-                                            // 粘贴导入:剪贴板 markdown → cook 链路 →
-                                            // 编辑块(失败/不可用时 FluxdoEditor 内部
-                                            // 降级纯文本粘贴)
-                                            semanticMarkdownInserter:
-                                                _pastePipeline
-                                                    .insertSemanticMarkdown,
-                                            virtualPointer: _virtualPointer,
-                                            contentActions: _contentActions,
-                                            // 富粘贴:剪贴板 text/html(网页/Word)
-                                            // → markdown 清洗 → 同一条 cook 导入链;
-                                            // 无 html/转换落空回落上面纯文本路径
-                                            semanticRichPasteInserter:
-                                                _pastePipeline.importRichPaste,
-                                            // 手打 `[!type] ` 原地直建 Callout 容器块不弹窗
-                                            onCalloutTypeTrigger:
-                                                _onCalloutTypeTrigger,
-                                            // 双击岛 → 源码编辑（复杂块优先原地预览源码）
-                                            onIslandEditRequest: (island) =>
-                                                _editIsland(island, preview: true),
-                                            // 公式 / Mermaid / HTML 原地预览源码双态接线
-                                            previewSourceExtractor:
-                                                _extractIslandSource,
-                                            onPreviewSourceCommit:
-                                                _onPreviewSourceCommit,
-                                            // 桌面端鼠标拖选文本松手后浮出 6 键轻量格式气泡条（移动端恒不启用）
-                                            onDesktopSelectionFormatBarChanged:
-                                                _isDesktop
-                                                ? _onDesktopSelectionFormatBarChanged
-                                                : null,
-                                            // 点 details/callout 壳标题 → 原位改标题
-                                            onContainerTitleEdit:
-                                                _editContainerTitle,
-                                            // 表格 cell 原位编辑 → 重建 markdown 经
-                                            // cook 替换
-                                            onTableEdited: _onTableEdited,
-                                            onTableCommit: _onTableEdited,
-                                            tableStructureControlsBuilder:
-                                                _isDesktop
-                                                ? null
-                                                : (context, cell, open) =>
-                                                      ComposerTableControls(
-                                                        cell: cell,
-                                                        onOpen: open,
-                                                      ),
-                                            onTableStructureMenuRequested:
-                                                _isDesktop
-                                                ? null
-                                                : _showTableStructureMenu,
-                                            onTableContextChanged:
-                                                _updateTableContext,
-                                            // 代码块岛内原位编辑 → 结构化节点直换
-                                            // (不经 cook)
-                                            onCodeBlockEdited:
-                                                _onCodeBlockEdited,
-                                            // 单击 date chip → 属性编辑对话框
-                                            onAtomTap: _onAtomTap,
-                                            // 图片选中更新统一对象工具栏。
-                                            // 鼠标双击图片 → 打开查看器；触摸使用明确按钮。
-                                            onImageAtomOpenRequest:
-                                                (selected) => _openImageRun(
-                                                  selected.image,
-                                                  heroTag:
-                                                      'rich_composer_img_${selected.blockId}_${selected.offset}',
-                                                ),
-                                            // 网格图片与普通图片共用宿主的查看器。
-                                            onGridImageOpenRequest:
-                                                (selected) => _openImageRun(
-                                                  selected.image,
-                                                  heroTag:
-                                                      'rich_composer_grid_${selected.islandId}_${selected.imageIndex}',
-                                                ),
-                                            // 光标全局矩形上抛(斜杠/mention 浮层锚定
-                                            // 用)。矩形变化且浮层活跃 → 重建重锚定:
-                                            // 浮层首建发生在文档变更回调里(同步),
-                                            // 彼时矩形还是上一帧旧值,不跟随的话初始
-                                            // 位置错、直到下次 markNeedsBuild(如按
-                                            // 上下键)才跳到正确位置。
-                                            // collapsed 光标进出链接 → 链接工具条
-                                            // (编辑/复制/取消链接/预览/访问)
-                                              onLinkCaret: _onLinkCaret,
-                                              // 岛整选 → onebox 工具条(复制/移除
-                                              // 预览/访问)
-                                              onCaretRectChanged:
-                                                  _autocomplete.refreshAnchors,
-                                              // 浮层激活时接管上下/回车/Esc(否则被编辑
-                                              // 器拿去移光标)
-                                              keyEventInterceptor:
-                                                  _interceptKeyEvent,
-                                              // 移动端软键盘 IME 回车同样触发浮层确认与块完成
-                                              onImeNewline: _handleImeNewline,
-                                              // Cmd/Ctrl+Shift+V 纯字面粘贴 & Ctrl+M 切源码
-                                              onPastePlainText: _pastePipeline
-                                                  .pastePlainTextFromClipboard,
-                                              onToggleEditorMode:
-                                                  widget.onSwitchToSource ==
-                                                      null
-                                                  ? null
-                                                  : _switchToSource,
-                                                  baseTextStyle:
-                                                      Theme.of(context)
-                                                          .textTheme
-                                                          .bodyLarge
-                                                          ?.copyWith(
-                                                            height: 1.5,
-                                                          ),
+                                                    state: editor,
+                                                    transientBlockBuilder:
+                                                        _mediaUploads
+                                                            .buildTransientUploadBlock,
+                                                    onEditingActivity: () {
+                                                      if (!_isDesktop) {
+                                                        ComposerChromeScope.maybeOf(
+                                                          context,
+                                                        )?.beginInput();
+                                                      }
+                                                    },
+                                                    objectToolbarManaged: true,
+                                                    // 桌面端左侧 gutter 已由 ComposerBlockHover 展示 [H1~H6] 块类型胶囊，
+                                                    // 隐藏重复的左挂 `#` 前缀，避免胶囊压住 `#` 造成重叠遮挡。
+                                                    showIrHeadingPrefix:
+                                                        !_isDesktop,
+                                                    suppressSelectionHandles:
+                                                        _toolsOpen ||
+                                                        _showEmojiPanel ||
+                                                        _toolsAnchor.presenting,
+                                                    onAddGridImages: (id) =>
+                                                        _mediaUploads
+                                                            .pickAndUploadImages(
+                                                              gridId: id,
+                                                            ),
+                                                    addingImageGrids:
+                                                        _mediaUploads
+                                                            .addingImageGrids,
+                                                    gridPendingUploadsBuilder:
+                                                        _mediaUploads
+                                                            .buildGridPendingUploads,
+                                                    gridControlSurfaceBuilder:
+                                                        (_, child) =>
+                                                            ComposerObjectSurface(
+                                                              compact: true,
+                                                              radius: 8,
+                                                              child: child,
+                                                            ),
+                                                    caretViewportInsets:
+                                                        EdgeInsets.only(
+                                                          // 创建/编辑页的顶栏覆盖在滚动区上方；桌面端额外保留 8px 顶部呼吸余量，
+                                                          // 避免回焦首行大字号 H1 时字形顶缘紧贴 AppBar 下缘。
+                                                          top:
+                                                              ComposerChromeScope.topInsetOf(
+                                                                context,
+                                                              ) +
+                                                              (_isDesktop
+                                                                  ? 8.0
+                                                                  : 0.0),
+                                                          bottom:
+                                                              bottomInset +
+                                                              _toolsAnchor
+                                                                  .contextExtent
+                                                                  .value,
+                                                        ),
+                                                    showTrailingParagraph: true,
+                                                    emptyParagraphHint:
+                                                        isEmpty &&
+                                                            widget
+                                                                .hintText
+                                                                .isNotEmpty
+                                                        ? '${widget.hintText}，或输入 / 选择块'
+                                                        : '输入内容，或输入 / 选择块',
+                                                    emptyParagraphHintKey:
+                                                        isEmpty
+                                                        ? const ValueKey(
+                                                            'rich-composer-placeholder',
+                                                          )
+                                                        : null,
+                                                    onObjectSelectionChanged:
+                                                        _objectSelection.update,
+                                                    onObjectMenuRequested:
+                                                        _onObjectMenuRequested,
+                                                    onTextContextMenuRequested:
+                                                        _isDesktop
+                                                        ? _onTextContextMenuRequested
+                                                        : null,
+                                                    autofocus: widget.autofocus,
+                                                    focusNode: _editorFocus,
+                                                    nodeFactory: _nodeFactory ??=
+                                                        buildComposerNodeFactory(
+                                                          context,
+                                                          uploadBuilder:
+                                                              _mediaUploads
+                                                                  .buildUploadPlaceholder,
+                                                        ),
+                                                    // 粘贴导入:剪贴板 markdown → cook 链路 →
+                                                    // 编辑块(失败/不可用时 FluxdoEditor 内部
+                                                    // 降级纯文本粘贴)
+                                                    semanticMarkdownInserter:
+                                                        _pastePipeline
+                                                            .insertSemanticMarkdown,
+                                                    virtualPointer:
+                                                        _virtualPointer,
+                                                    contentActions:
+                                                        _contentActions,
+                                                    // 富粘贴:剪贴板 text/html(网页/Word)
+                                                    // → markdown 清洗 → 同一条 cook 导入链;
+                                                    // 无 html/转换落空回落上面纯文本路径
+                                                    semanticRichPasteInserter:
+                                                        _pastePipeline
+                                                            .importRichPaste,
+                                                    // 手打 `[!type] ` 原地直建 Callout 容器块不弹窗
+                                                    onCalloutTypeTrigger:
+                                                        _onCalloutTypeTrigger,
+                                                    // 双击岛 → 源码编辑（复杂块优先原地预览源码）
+                                                    onIslandEditRequest:
+                                                        (island) => _editIsland(
+                                                          island,
+                                                          preview: true,
+                                                        ),
+                                                    // 公式 / Mermaid / HTML 原地预览源码双态接线
+                                                    previewSourceExtractor:
+                                                        _extractIslandSource,
+                                                    draftPreviewBuilder:
+                                                        _draftDiagram,
+                                                    excerptLabel: context
+                                                        .l10n
+                                                        .editor_excerpt,
+                                                    onPreviewSourceCommit:
+                                                        _onPreviewSourceCommit,
+                                                    // 桌面端鼠标拖选文本松手后浮出 6 键轻量格式气泡条（移动端恒不启用）
+                                                    onDesktopSelectionFormatBarChanged:
+                                                        _isDesktop
+                                                        ? _onDesktopSelectionFormatBarChanged
+                                                        : null,
+                                                    // 点 details/callout 壳标题 → 原位改标题
+                                                    onContainerTitleEdit:
+                                                        _editContainerTitle,
+                                                    // 表格 cell 原位编辑 → 重建 markdown 经
+                                                    // cook 替换
+                                                    onTableEdited:
+                                                        _onTableEdited,
+                                                    onTableCommit:
+                                                        _onTableEdited,
+                                                    tableStructureControlsBuilder:
+                                                        _isDesktop
+                                                        ? null
+                                                        : (
+                                                            context,
+                                                            cell,
+                                                            open,
+                                                          ) =>
+                                                              ComposerTableControls(
+                                                                cell: cell,
+                                                                onOpen: open,
+                                                              ),
+                                                    onTableStructureMenuRequested:
+                                                        _isDesktop
+                                                        ? null
+                                                        : _showTableStructureMenu,
+                                                    onTableContextChanged:
+                                                        _updateTableContext,
+                                                    // 代码块岛内原位编辑 → 结构化节点直换
+                                                    // (不经 cook)
+                                                    onCodeBlockEdited:
+                                                        _onCodeBlockEdited,
+                                                    // 单击 date chip → 属性编辑对话框
+                                                    onAtomTap: _onAtomTap,
+                                                    // 图片选中更新统一对象工具栏。
+                                                    // 鼠标双击图片 → 打开查看器；触摸使用明确按钮。
+                                                    onImageAtomOpenRequest:
+                                                        (
+                                                          selected,
+                                                        ) => _openImageRun(
+                                                          selected.image,
+                                                          heroTag:
+                                                              'rich_composer_img_${selected.blockId}_${selected.offset}',
+                                                        ),
+                                                    // 网格图片与普通图片共用宿主的查看器。
+                                                    onGridImageOpenRequest:
+                                                        (
+                                                          selected,
+                                                        ) => _openImageRun(
+                                                          selected.image,
+                                                          heroTag:
+                                                              'rich_composer_grid_${selected.islandId}_${selected.imageIndex}',
+                                                        ),
+                                                    // 光标全局矩形上抛(斜杠/mention 浮层锚定
+                                                    // 用)。矩形变化且浮层活跃 → 重建重锚定:
+                                                    // 浮层首建发生在文档变更回调里(同步),
+                                                    // 彼时矩形还是上一帧旧值,不跟随的话初始
+                                                    // 位置错、直到下次 markNeedsBuild(如按
+                                                    // 上下键)才跳到正确位置。
+                                                    // collapsed 光标进出链接 → 链接工具条
+                                                    // (编辑/复制/取消链接/预览/访问)
+                                                    onLinkCaret: _onLinkCaret,
+                                                    // 岛整选 → onebox 工具条(复制/移除
+                                                    // 预览/访问)
+                                                    onCaretRectChanged:
+                                                        _autocomplete
+                                                            .refreshAnchors,
+                                                    // 浮层激活时接管上下/回车/Esc(否则被编辑
+                                                    // 器拿去移光标)
+                                                    keyEventInterceptor:
+                                                        _interceptKeyEvent,
+                                                    // 移动端软键盘 IME 回车同样触发浮层确认与块完成
+                                                    onImeNewline:
+                                                        _handleImeNewline,
+                                                    // Cmd/Ctrl+Shift+V 纯字面粘贴 & Ctrl+M 切源码
+                                                    onPastePlainText: _pastePipeline
+                                                        .pastePlainTextFromClipboard,
+                                                    onToggleEditorMode:
+                                                        widget.onSwitchToSource ==
+                                                            null
+                                                        ? null
+                                                        : _switchToSource,
+                                                    baseTextStyle:
+                                                        Theme.of(context)
+                                                            .textTheme
+                                                            .bodyLarge
+                                                            ?.copyWith(
+                                                              height: 1.5,
+                                                            ),
+                                                  ),
                                                 ),
                                               ),
                                             ),
-                                          ),
                                         ],
                                       ),
                                     ),
@@ -4967,7 +4731,6 @@ class RichComposerEditorState extends State<RichComposerEditor> {
         isToolsPanelVisible: _toolsOpen,
         toolContext: _editor == null ? null : _buildToolContext(_editor!),
         visibleToolIds: _richVisibleToolIds,
-        insertTools: _buildInsertActions(),
         onSwitchToSource: widget.onSwitchToSource == null
             ? null
             : _switchToSource,
@@ -5141,7 +4904,6 @@ class _RichToolbar extends StatefulWidget {
     this.isToolsPanelVisible = false,
     this.toolContext,
     this.visibleToolIds,
-    this.insertTools = const [],
     this.topBanner,
     this.metaBar,
   });
@@ -5193,7 +4955,6 @@ class _RichToolbar extends StatefulWidget {
 
   /// 外显工具 id 列表。两端沿用用户固定顺序；null 为显示全部的兼容默认值。
   final List<String>? visibleToolIds;
-  final List<ComposerToolAction> insertTools;
 
   @override
   State<_RichToolbar> createState() => _RichToolbarState();
@@ -5551,47 +5312,19 @@ class _RichToolbarState extends State<_RichToolbar> {
     );
   }
 
-  /// 从当前 EditorState 现算光标快照(驱动工具激活态)。
-  RichToolSnapshot _snapshotFromState() {
-    final state = widget.state;
-    final sel = state.selection;
-    final block = sel == null ? null : state.textBlockById(sel.extent.blockId);
-    return RichToolSnapshot(
-      marks: richToolbarMarks(state),
-      headingLevel: block?.isHeading == true ? block!.headingLevel : 0,
-      isListItem: block?.isListItem ?? false,
-      ordered: block?.isListItem == true && block!.ordered,
-      inQuote: (block?.quoteDepth ?? 0) > 0,
-    );
-  }
-
-  /// 两端按固定偏好渲染工具；插入动作与移动端撤销/恢复也可固定，和展开态共用同一执行出口。
+  /// 依照用户偏好穿插固定工具和撤销、重做。旧标识在读取偏好时归一化。
   List<Widget> _buildMiddleTools(ThemeData theme, {bool anchored = true}) {
     final ctx = widget.toolContext;
-    // 现算:本 State 已监听 state 变化,build 时的值一定是最新光标态
-    final snap = _snapshotFromState();
-    final ids = widget.visibleToolIds;
-    if (ids == null) {
-      return [
-        if (ctx != null)
-          for (final t in richEditorTools)
-            _buildRichToolWidget(t, ctx, snap, anchored: anchored),
-      ];
-    }
-    final richById = {for (final tool in richEditorTools) tool.id: tool};
-    final insertById = {
-      for (final action in widget.insertTools)
-        'insert:${action.searchText}': action,
-    };
+    final snap = RichToolSnapshot.fromEditor(widget.state);
+    final ids = widget.visibleToolIds ?? richEditorTools.map((t) => t.richKey);
     final actions = widget.contentActions;
     return [
-      for (final id in ids.toSet())
+      for (final id in ids)
         if (anchored && actions != null && (id == 'undo' || id == 'redo'))
           _buildPinnedHistoryButton(actions, redo: id == 'redo')
-        else if (ctx != null && richById[id] != null)
-          _buildRichToolWidget(richById[id]!, ctx, snap, anchored: anchored)
-        else if (insertById[id] != null)
-          _insertButton(insertById[id]!, anchored: anchored),
+        else if (richToolForPin(id) case final tool?
+            when ctx != null && tool.visible(context, richMode: true))
+          _buildRichToolWidget(tool, ctx, snap, anchored: anchored),
     ];
   }
 
@@ -5603,10 +5336,12 @@ class _RichToolbarState extends State<_RichToolbar> {
   }) {
     final active = tool.isActive?.call(snap) ?? false;
     final enabled = tool.isEnabled?.call(snap) ?? true;
-    final label = tool.iconLabelBuilder?.call(snap) ?? tool.iconLabel;
+    final label = tool.iconLabelBuilder?.call(snap) ?? tool.glyph;
     if (tool.hasMenu) {
-      final options = tool.menuOptions!();
-      return SwipeDismissiblePopupMenuButton<RichEditorToolOption>(
+      final options = tool
+          .options(richMode: true)
+          .where((option) => option.visible(context));
+      return SwipeDismissiblePopupMenuButton<RichEditorTool>(
         tooltip: _tip(tool.label, tool.id),
         requestFocus: PlatformUtils.isDesktop,
         padding: EdgeInsets.zero,
@@ -5616,13 +5351,13 @@ class _RichToolbarState extends State<_RichToolbar> {
           compact: !anchored,
         ),
         icon: label != null
-            ? _RichHeadingGlyph(label)
-            : FaIcon(tool.icon, size: 17),
+            ? ComposerHeadingGlyph(label)
+            : tool.leading(richMode: true, size: tool.icon == null ? 19 : 17),
         itemBuilder: (context) {
           final colors = Theme.of(context).colorScheme;
           return [
             for (final option in options)
-              PopupMenuItem<RichEditorToolOption>(
+              PopupMenuItem<RichEditorTool>(
                 value: option,
                 child: Row(
                   children: [
@@ -5668,14 +5403,22 @@ class _RichToolbarState extends State<_RichToolbar> {
         },
       );
     }
-    return _btn(
-      tool.icon,
-      _tip(tool.label, tool.id),
-      iconLabel: label,
-      active: active,
-      enabled: enabled,
-      anchored: anchored,
-      onTap: () => tool.run(ctx),
+    void exec() => tool.run(ctx);
+    return IconButton(
+      visualDensity: VisualDensity.standard,
+      isSelected: active,
+      icon: label != null
+          ? ComposerHeadingGlyph(label)
+          : tool.leading(richMode: true, size: tool.icon == null ? 19 : 17),
+      onPressed: !enabled
+          ? null
+          : (anchored ? exec : () => _desktopAction(exec)),
+      tooltip: _tip(tool.label, tool.id),
+      style: composerToolButtonStyle(
+        context,
+        active: active,
+        compact: !anchored,
+      ),
     );
   }
 
@@ -5695,84 +5438,6 @@ class _RichToolbarState extends State<_RichToolbar> {
     },
   );
 
-  Widget _insertButton(ComposerToolAction action, {required bool anchored}) {
-    final icon = IconTheme.merge(
-      data: const IconThemeData(size: 19),
-      child: action.icon,
-    );
-    if (action.children.isNotEmpty) {
-      return SwipeDismissiblePopupMenuButton<ComposerToolAction>(
-        icon: icon,
-        tooltip: action.label,
-        requestFocus: PlatformUtils.isDesktop,
-        itemBuilder: (_) => [
-          for (final child in action.children)
-            PopupMenuItem(value: child, child: Text(child.label)),
-        ],
-        onSelected: (child) =>
-            anchored ? child.run() : _desktopAction(child.run),
-        padding: EdgeInsets.zero,
-        iconSize: 19,
-        style: composerToolButtonStyle(context, compact: !anchored),
-      );
-    }
-    return IconButton(
-      tooltip: action.label,
-      icon: icon,
-      style: composerToolButtonStyle(context, compact: !anchored),
-      onPressed: anchored ? action.run : () => _desktopAction(action.run),
-    );
-  }
-
-  /// 标准工具按钮：FaIcon 17 与 Material 图标 19-20 光学体积对齐，H1-H3 用紧凑字标区分。
-  Widget _btn(
-    FaIconData icon,
-    String tooltip, {
-    String? iconLabel,
-    bool active = false,
-    bool enabled = true,
-    bool anchored = true,
-    required VoidCallback onTap,
-  }) {
-    return IconButton(
-      visualDensity: VisualDensity.standard,
-      isSelected: active,
-      icon: iconLabel != null
-          ? _RichHeadingGlyph(iconLabel)
-          : FaIcon(icon, size: 17),
-      onPressed: !enabled
-          ? null
-          : (anchored ? onTap : () => _desktopAction(onTap)),
-      tooltip: tooltip,
-      style: composerToolButtonStyle(
-        context,
-        active: active,
-        compact: !anchored,
-      ),
-    );
-  }
-}
-
-/// 富文本 H1/H2/H3 紧凑单色字标，避免三个标题按钮共用相同 H 图标难以区分。
-class _RichHeadingGlyph extends StatelessWidget {
-  const _RichHeadingGlyph(this.label);
-
-  final String label;
-
-  @override
-  Widget build(BuildContext context) {
-    final color = IconTheme.of(context).color;
-    return Text(
-      label,
-      style: TextStyle(
-        fontSize: 13,
-        fontWeight: FontWeight.w800,
-        height: 1.0,
-        letterSpacing: -0.5,
-        color: color,
-      ),
-    );
-  }
 }
 
 /// markdown 多行输入对话框(controller 归本 State 所有 —— 退场动画期

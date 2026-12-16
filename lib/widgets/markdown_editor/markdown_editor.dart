@@ -7,7 +7,7 @@ import 'package:chat_bottom_container/chat_bottom_container.dart';
 import 'package:common_ui/common_ui.dart';
 import 'package:flutter/foundation.dart'
     show defaultTargetPlatform, TargetPlatform;
-import 'package:flutter/gestures.dart' show kTouchSlop;
+import 'package:flutter/gestures.dart' show kSecondaryMouseButton, kTouchSlop;
 import 'package:material_ui/material_ui.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter/rendering.dart';
@@ -23,13 +23,19 @@ import '../../utils/platform_utils.dart';
 import '../keyboard_shortcut_handler.dart';
 import '../mention/mention_autocomplete.dart';
 import 'composer_shortcuts.dart';
+import 'composer_text_context_menu.dart';
+import 'composer_tool_actions.dart';
+import 'composer_tool_registry.dart';
+import 'source_list_edit.dart';
+import 'source_autocomplete.dart';
+import 'rich_composer/composer_hashtag_autocomplete.dart' show HashtagDataSource;
+import '../../services/discourse/discourse_service.dart' show DiscourseService;
 import 'composer_switch_fade.dart';
 import 'composer_tools_panel.dart';
 import 'composer_quick_panel.dart';
 import 'composer_tools_anchor.dart';
 import 'composer_workbench.dart';
 import 'composer_panel_height.dart';
-import 'editor_tools.dart';
 import 'emoji_popover.dart';
 import 'emoji_sticker_panel.dart';
 import 'markdown_renderer.dart';
@@ -114,6 +120,7 @@ class MarkdownEditor extends ConsumerStatefulWidget {
 
   /// 用户提及数据源（可选，不传则不启用 @用户 功能）
   final MentionDataSource? mentionDataSource;
+  final HashtagDataSource? hashtagDataSource;
 
   /// 是否显示预览按钮
   final bool showPreviewButton;
@@ -169,6 +176,7 @@ class MarkdownEditor extends ConsumerStatefulWidget {
     this.emojiPanelHeight = 280.0,
     this.onEmojiPanelChanged,
     this.mentionDataSource,
+    this.hashtagDataSource,
     this.showPreviewButton = true,
     this.onTogglePreview,
     this.isPreview,
@@ -202,6 +210,13 @@ class MarkdownEditorState extends ConsumerState<MarkdownEditor> {
   /// 标题位置"纠偏"滚回顶部,与正文 EditableText 自身的 showCaretOnScreen
   /// (showOnScreen 冒泡驱动外层滚动)来回打架 = #337 顶底跳跃。
   final _bodyFieldKey = GlobalKey();
+  late final _completion = SourceAutocomplete(
+    fieldKey: _bodyFieldKey,
+    toolbar: () => _toolbarKey.currentState,
+    hashtags: (term) =>
+        widget.hashtagDataSource?.call(term) ??
+        DiscourseService().searchHashtags(term: term),
+  );
   final _headerKey = GlobalKey();
   double? _heldSwitchKeyboardHeight;
   Timer? _switchKeyboardHoldTimer;
@@ -262,10 +277,13 @@ class MarkdownEditorState extends ConsumerState<MarkdownEditor> {
   Offset? _bodyPointerDownPos;
   bool _bodyPointerMoved = false;
   bool _bodyPointerInTextField = false;
+  bool _secondaryTap = false;
+  final _contextMenuKey = GlobalKey();
 
   void _onBodyPointerDown(PointerDownEvent event) {
     if (_bodyPointerId != null) return;
     _bodyPointerId = event.pointer;
+    _secondaryTap = _isDesktop && event.buttons == kSecondaryMouseButton;
     _bodyPointerDownPos = event.position;
     _bodyPointerMoved = false;
   }
@@ -299,6 +317,7 @@ class MarkdownEditorState extends ConsumerState<MarkdownEditor> {
     _bodyPointerMoved = false;
     _bodyPointerInTextField = false;
     if (moved || !inTextField) return;
+    if (_secondaryTap) _prepareSecondaryTap(event.position);
     if (_toolsAnchor.presenting) {
       _toolsAnchor.collapse();
       resumeEditing();
@@ -360,6 +379,7 @@ class MarkdownEditorState extends ConsumerState<MarkdownEditor> {
   void didUpdateWidget(covariant MarkdownEditor oldWidget) {
     super.didUpdateWidget(oldWidget);
     if (!identical(oldWidget.controller, widget.controller)) {
+      _completion.dismiss();
       oldWidget.controller.removeListener(_handleTextChange);
       _panguTimer?.cancel();
       _panguTimer = null;
@@ -367,6 +387,7 @@ class MarkdownEditorState extends ConsumerState<MarkdownEditor> {
       widget.controller.addListener(_handleTextChange);
     }
     if (!identical(oldWidget.focusNode, widget.focusNode)) {
+      _completion.dismiss();
       final oldNode = _focusNode;
       final oldOwned = _ownsFocusNode;
       if (widget.focusNode != null) {
@@ -541,126 +562,7 @@ class MarkdownEditorState extends ConsumerState<MarkdownEditor> {
       action();
     }
 
-    void togglePin(String id) {
-      final ids = List<String>.of(
-        ref.read(preferencesProvider).editorToolbarTools,
-      );
-      if (!ids.remove(id)) ids.add(id);
-      ref.read(preferencesProvider.notifier).setEditorToolbarTools(ids);
-      _toolsAnchor.updatePinnedIds(ids);
-    }
-
-    const formatTools = {
-      'bold',
-      'italic',
-      'strikethrough',
-      'inlineCode',
-      'heading',
-      'bulletList',
-      'numberedList',
-      'quote',
-    };
-    final actions = <ComposerToolAction>[
-      ComposerToolAction(
-        id: 'undo',
-        label: S.current.toolbar_undo,
-        icon: const Icon(Icons.undo),
-        enabled: _undoController.value.canUndo,
-        shortcut: composerShortcutHint('undo'),
-        searchText: 'undo',
-        group: ComposerToolGroup.editing,
-        isPinned: _isDesktop
-            ? null
-            : () => ref
-                  .read(preferencesProvider)
-                  .editorToolbarTools
-                  .contains('undo'),
-        togglePinned: _isDesktop ? null : () => togglePin('undo'),
-        run: () => run(_undoController.undo),
-      ),
-      ComposerToolAction(
-        id: 'redo',
-        label: S.current.toolbar_redo,
-        icon: const Icon(Icons.redo),
-        enabled: _undoController.value.canRedo,
-        shortcut: composerShortcutHint('redo'),
-        searchText: 'redo',
-        group: ComposerToolGroup.editing,
-        isPinned: _isDesktop
-            ? null
-            : () => ref
-                  .read(preferencesProvider)
-                  .editorToolbarTools
-                  .contains('redo'),
-        togglePinned: _isDesktop ? null : () => togglePin('redo'),
-        run: () => run(_undoController.redo),
-      ),
-      for (final tool in editorTools)
-        ComposerToolAction(
-          id: tool.id,
-          label: tool.label(S.current),
-          icon: tool.icon,
-          searchText: tool.id,
-          group: formatTools.contains(tool.id)
-              ? ComposerToolGroup.format
-              : ComposerToolGroup.insert,
-          shortcut: composerShortcutHint(tool.id),
-          isPinned: () => ref
-              .read(preferencesProvider)
-              .editorToolbarTools
-              .contains(tool.id),
-          togglePinned: () => togglePin(tool.id),
-          run: () => run(() => tool.action?.call(toolbar)),
-          children: tool.hasMenu
-              ? [
-                  for (final item
-                      in tool.menuItems!(S.current)
-                          .whereType<PopupMenuItem<String>>())
-                    if (item.value != null)
-                      ComposerToolAction(
-                        id: '${tool.id}.${item.value}',
-                        label: item.child is Text
-                            ? ((item.child as Text).data ?? item.value!)
-                            : item.value!,
-                        quickLabel: tool.id == 'callout'
-                            ? '${tool.label(S.current)} · ${item.child is Text ? (item.child as Text).data : item.value}'
-                            : null,
-                        icon: _submenuToolIcon(tool, item.value!),
-                        searchText: '${tool.id} ${item.value}',
-                        group: formatTools.contains(tool.id)
-                            ? ComposerToolGroup.format
-                            : ComposerToolGroup.insert,
-                        shortcut: composerShortcutHint(
-                          '${tool.id}${item.value}',
-                        ),
-                        run: () => run(
-                          () => tool.onMenuSelected!(toolbar, item.value!),
-                        ),
-                      ),
-                ]
-              : const [],
-        ),
-      if (!ref.read(preferencesProvider).autoPanguSpacing)
-        ComposerToolAction(
-          id: 'pangu',
-          label: S.current.toolbar_mixOptimize,
-          icon: const Icon(Icons.auto_fix_high),
-          searchText: 'pangu spacing',
-          group: ComposerToolGroup.editing,
-          run: () => run(_applyPanguSpacing),
-        ),
-      if (widget.onSwitchToRich != null)
-        ComposerToolAction(
-          id: 'switch-mode',
-          label: S.current.composerView_rich,
-          quickLabel:
-              '${S.current.composerView_switch}: ${S.current.composerView_rich}',
-          icon: const Icon(Icons.swap_horiz_rounded),
-          searchText: 'rich text ${S.current.composerView_switch}',
-          group: ComposerToolGroup.editing,
-          run: _handleSwitchToRich,
-        ),
-    ];
+    final actions = _buildToolActions(toolbar, run);
     try {
       final executed = quick
           ? await showComposerQuickPanel(context, actions)
@@ -681,40 +583,35 @@ class MarkdownEditorState extends ConsumerState<MarkdownEditor> {
     }
   }
 
-  Widget _submenuToolIcon(EditorTool tool, String value) {
-    if (tool.id == 'callout') {
-      return Icon(switch (value) {
-        'tip' => Icons.lightbulb_outline_rounded,
-        'info' => Icons.info_outline_rounded,
-        'warning' => Icons.warning_amber_rounded,
-        'danger' => Icons.bolt_rounded,
-        'bug' => Icons.bug_report_outlined,
-        'example' => Icons.science_outlined,
-        'quote' => Icons.format_quote_rounded,
-        'abstract' => Icons.subject_rounded,
-        'todo' => Icons.check_box_outlined,
-        'success' => Icons.check_circle_outline_rounded,
-        'question' => Icons.help_outline_rounded,
-        'failure' => Icons.cancel_outlined,
-        _ => Icons.sticky_note_2_outlined,
-      });
+  List<ComposerToolAction> _buildToolActions(
+    MarkdownToolbarState toolbar,
+    void Function(VoidCallback action) run,
+  ) {
+    void togglePin(String id) {
+      final ids = List<String>.of(
+        ref.read(preferencesProvider).editorToolbarTools,
+      );
+      if (!ids.remove(id)) ids.add(id);
+      ref.read(preferencesProvider.notifier).setEditorToolbarTools(ids);
+      _toolsAnchor.updatePinnedIds(ids);
     }
-    if (tool.id == 'insertBlock') {
-      return Icon(switch (value) {
-        'table' => Icons.table_chart_outlined,
-        'math' => Icons.functions_rounded,
-        'hr' => Icons.horizontal_rule_rounded,
-        _ => Icons.expand_circle_down_outlined,
-      });
-    }
-    if (tool.id == 'media') {
-      return Icon(switch (value) {
-        'audio' => Icons.audiotrack_rounded,
-        'video' => Icons.videocam_outlined,
-        _ => Icons.mic_rounded,
-      });
-    }
-    return tool.icon;
+
+    return buildComposerActions(
+      context: context,
+      source: toolbar,
+      run: run,
+      desktop: _isDesktop,
+      pinned: () => ref.read(preferencesProvider).editorToolbarTools,
+      togglePin: togglePin,
+      canUndo: _undoController.value.canUndo,
+      canRedo: _undoController.value.canRedo,
+      undo: _undoController.undo,
+      redo: _undoController.redo,
+      pangu: ref.read(preferencesProvider).autoPanguSpacing
+          ? null
+          : _applyPanguSpacing,
+      switchMode: widget.onSwitchToRich == null ? null : _handleSwitchToRich,
+    );
   }
 
   void _onToolsAnchorChanged() {
@@ -732,6 +629,7 @@ class MarkdownEditorState extends ConsumerState<MarkdownEditor> {
 
   @override
   void dispose() {
+    _completion.dismiss();
     _toolsAnchor.removeListener(_onToolsAnchorChanged);
     _toolsAnchor.dispose();
     _emojiPopover?.dispose();
@@ -750,6 +648,7 @@ class MarkdownEditorState extends ConsumerState<MarkdownEditor> {
 
   /// 处理文本变化，实现智能列表续行
   void _handleTextChange() {
+    _completion.invalidateIfMoved(widget.controller.value);
     final currentText = widget.controller.text;
     final selection = widget.controller.selection;
     // 异步上传插入不是键入换行，不续列表，也不滚动到新附件。
@@ -758,6 +657,7 @@ class MarkdownEditorState extends ConsumerState<MarkdownEditor> {
       return;
     }
     if (currentText != _previousText) {
+      if (_isDesktop && _toolsAnchor.expanded) _toolsAnchor.dismiss();
       ComposerChromeScope.maybeOf(context)?.reveal();
     }
 
@@ -806,6 +706,10 @@ class MarkdownEditorState extends ConsumerState<MarkdownEditor> {
         selection.start - 1,
       );
 
+      if (insideCodeFence(currentText, prevLineStart)) {
+        _previousText = currentText;
+        return;
+      }
       // 检测无序列表：- item 或 * item 或 + item
       final unorderedMatch = RegExp(r'^(\s*)([-*+])\s+(.*)$')
           .firstMatch(prevLine);
@@ -1027,10 +931,8 @@ class MarkdownEditorState extends ConsumerState<MarkdownEditor> {
     }
   }
 
-  /// 编辑列下方空白区点击:等价"点在正文末尾"(聚焦 + 光标置末)。
-  /// 外滚结构下 TextField 只占内容高,旧 expands 的整区可点由此兜底;
-  /// readOnly(表情面板开)时与 TextField 的 Listener 同款切回键盘。
-  void _onBlankAreaTap() {
+  /// 点击文末留白时复用已有空行，右键只定位到文末。
+  void _onBlankAreaTap({bool continueWriting = true}) {
     if (_toolsAnchor.presenting) {
       _toolsAnchor.collapse();
       resumeEditing();
@@ -1041,10 +943,56 @@ class MarkdownEditorState extends ConsumerState<MarkdownEditor> {
       _panelController.updatePanelType(ChatBottomPanelType.keyboard);
     }
     _focusNode.requestFocus();
-    widget.controller.selection = TextSelection.collapsed(
-      offset: widget.controller.text.length,
-    );
+    final text = widget.controller.text;
+    if (continueWriting &&
+        text.substring(text.lastIndexOf('\n') + 1).trim().isNotEmpty) {
+      // 这是在列表等内容后另起空行，不触发键入回车时的列表续写。
+      _previousText = '$text\n';
+      widget.controller.value = TextEditingValue(
+        text: _previousText,
+        selection: TextSelection.collapsed(offset: _previousText.length),
+      );
+    } else {
+      widget.controller.selection = TextSelection.collapsed(offset: text.length);
+    }
     _scrollToCursor();
+  }
+
+  EditableTextState? get _bodyEditable =>
+      _focusNode.context?.findAncestorStateOfType<EditableTextState>();
+
+  void _prepareSecondaryTap(Offset position) {
+    final editable = _bodyEditable;
+    if (editable == null) return;
+    if (defaultTargetPlatform == TargetPlatform.macOS) {
+      // 程序设置的选区可能尚未创建原生选区浮层，首次右键时补开菜单。
+      WidgetsBinding.instance.addPostFrameCallback((_) {
+        if (!mounted || !editable.mounted || !_focusNode.hasPrimaryFocus ||
+            _contextMenuKey.currentContext != null ||
+            editable.renderEditable.lastSecondaryTapDownPosition == null) {
+          return;
+        }
+        editable.toggleToolbar();
+      });
+      WidgetsBinding.instance.scheduleFrame();
+      return;
+    }
+    final selection = widget.controller.selection;
+    final hit = editable.renderEditable.getPositionForPoint(position);
+    if (!selection.isValid || hit.offset < selection.start || hit.offset > selection.end) {
+      widget.controller.selection = TextSelection.fromPosition(hit);
+    }
+  }
+
+  void _onBlankAreaSecondaryTap(TapUpDetails details) {
+    _onBlankAreaTap(continueWriting: false);
+    final editable = _bodyEditable;
+    if (editable == null) return;
+    editable.renderEditable.handleSecondaryTapDown(
+      TapDownDetails(globalPosition: details.globalPosition),
+    );
+    editable.hideToolbar();
+    editable.toggleToolbar();
   }
 
   void _moveCursorVertical(int direction, {required bool extend}) {
@@ -1279,11 +1227,13 @@ class MarkdownEditorState extends ConsumerState<MarkdownEditor> {
   }
 
   bool get _hasLocalEscapeTarget =>
+      _completion.showing ||
       _toolsAnchor.presenting ||
       (_emojiPopover?.isOpen ?? false) ||
       _intendedPanel == EditorPanelType.emoji;
 
   KeyEventResult _handleSourceKeyEvent(FocusNode _, KeyEvent event) {
+    if (_completion.handleKey(event)) return KeyEventResult.handled;
     if (event is! KeyDownEvent) return KeyEventResult.ignored;
 
     // 局部 Escape：优先关闭展开的工具抽屉或表情弹层
@@ -1337,6 +1287,28 @@ class MarkdownEditorState extends ConsumerState<MarkdownEditor> {
     BuildContext context,
     EditableTextState editableTextState,
   ) {
+    final toolbar = _toolbarKey.currentState;
+    if (_isDesktop && toolbar != null && !_readOnly) {
+      final value = editableTextState.textEditingValue;
+      const cause = SelectionChangedCause.toolbar;
+      return ComposerTextContextMenu(
+        key: _contextMenuKey,
+        position: editableTextState.contextMenuAnchors.primaryAnchor,
+        actions: _buildToolActions(toolbar, (action) {
+          if (!mounted || !toolbar.mounted) return;
+          resumeEditing();
+          action();
+        }),
+        hasSelection: value.selection.isValid && !value.selection.isCollapsed,
+        canSelectAll: value.text.isNotEmpty,
+        cut: () => editableTextState.cutSelection(cause),
+        copy: () => editableTextState.copySelection(cause),
+        paste: () => _handleCustomPaste(editableTextState),
+        pastePlainText: toolbar.pastePlainTextFromClipboard,
+        selectAll: () => editableTextState.selectAll(cause),
+        dismiss: editableTextState.hideToolbar,
+      );
+    }
     final items = editableTextState.contextMenuButtonItems.toList();
 
     // 找到粘贴按钮并替换
@@ -1401,6 +1373,11 @@ class MarkdownEditorState extends ConsumerState<MarkdownEditor> {
   Widget _buildTextEditor() {
     final textField = TextField(
       key: _bodyFieldKey,
+      inputFormatters: [
+        _completion,
+        if (composerToolAvailable(context, 'checklist'))
+          const SourceTaskFormatter(),
+      ],
       controller: widget.controller,
       focusNode: _focusNode,
       autofocus: widget.autofocus,
@@ -1409,6 +1386,7 @@ class MarkdownEditorState extends ConsumerState<MarkdownEditor> {
         if (!_isDesktop) ComposerChromeScope.maybeOf(context)?.beginInput();
       },
       onChanged: (_) {
+        _completion.update(context, widget.controller, _focusNode);
         if (!_isDesktop) ComposerChromeScope.maybeOf(context)?.beginInput();
       },
       readOnly: _readOnly,
@@ -1460,10 +1438,13 @@ class MarkdownEditorState extends ConsumerState<MarkdownEditor> {
             ? CallbackShortcuts(
                 bindings: {
                   for (final spec in buildComposerShortcutSpecs())
-                    spec.activator: () {
-                      final toolbar = _toolbarKey.currentState;
-                      if (toolbar != null) spec.sourceAction(toolbar);
-                    },
+                    if (spec.sourceAction case final action?
+                        when composerToolsById[spec.toolId]?.visible(context) ??
+                            true)
+                      spec.activator: () {
+                        final toolbar = _toolbarKey.currentState;
+                        if (toolbar != null) action(toolbar);
+                      },
                 },
                 child: textField,
               )
@@ -1530,7 +1511,17 @@ class MarkdownEditorState extends ConsumerState<MarkdownEditor> {
           _toolbarKey.currentState?.insertText(markdown);
         }
       },
-      onBackspace: () => deleteBackwardWithEmojiShortcodes(widget.controller),
+      onBackspace: () {
+        final controller = widget.controller;
+        final task = composerToolAvailable(context, 'checklist')
+            ? deleteSourceTaskPrefix(controller.value)
+            : null;
+        if (task != null) {
+          controller.value = task;
+        } else {
+          deleteBackwardWithEmojiShortcodes(controller);
+        }
+      },
     );
     return _emojiPanelChild!;
   }
@@ -1600,7 +1591,7 @@ class MarkdownEditorState extends ConsumerState<MarkdownEditor> {
                                       child: _buildTextEditor(),
                                     ),
                                   ),
-                                  // 空白填充区:点击等价"点在正文末尾"。包
+                                  // 文末留白点击续写。包
                                   // TextFieldTapRegion 防 TextField 的 onTapOutside
                                   // 先收键盘再由我们重新聚焦(闪一下)；外层 TapRegion
                                   // 共享 _toolsAnchor 防止与工具抽屉 onTapOutside 同帧互殴。
@@ -1611,6 +1602,12 @@ class MarkdownEditorState extends ConsumerState<MarkdownEditor> {
                                         child: GestureDetector(
                                           behavior: HitTestBehavior.opaque,
                                           onTap: _onBlankAreaTap,
+                                          onSecondaryTapUp: _isDesktop
+                                              ? _onBlankAreaSecondaryTap
+                                              : null,
+                                          child: const SizedBox(
+                                            height: kMinInteractiveDimension,
+                                          ),
                                         ),
                                       ),
                                     ),

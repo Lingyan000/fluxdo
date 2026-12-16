@@ -16,6 +16,7 @@ import 'package:m3e_ui/m3e_ui.dart';
 import 'package:fluxdo/widgets/markdown_editor/composer_shortcuts.dart';
 import 'package:fluxdo/widgets/markdown_editor/composer_close_confirmation.dart';
 import 'package:fluxdo/widgets/markdown_editor/composer_switch_fade.dart';
+import 'package:fluxdo/widgets/markdown_editor/composer_target.dart';
 import 'package:fluxdo/widgets/markdown_editor/composer_workbench.dart';
 import 'package:fluxdo/widgets/markdown_editor/composer_view_mode_switcher.dart';
 import 'package:fluxdo/widgets/markdown_editor/markdown_editor.dart';
@@ -1030,6 +1031,12 @@ class _EditTopicPageState extends ConsumerState<EditTopicPage> {
                 editor: Form(
                   key: _formKey,
                   child: ComposerSwitchFade(
+                    target: ComposerTarget(
+                      titleController: _titleController,
+                      topicId: widget.topicDetail.id,
+                      topic: widget.topicDetail,
+                      canHostEvent: true,
+                    ),
                     controller: _switchTransition,
                     child:
                         (ref.watch(preferencesProvider).useRichComposer &&

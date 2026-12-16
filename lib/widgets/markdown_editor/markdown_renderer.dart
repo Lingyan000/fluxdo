@@ -8,6 +8,7 @@ import '../../services/emoji_handler.dart';
 import '../../constants.dart';
 import '../../utils/fluxdo_render_callbacks.dart';
 import '../../utils/url_helper.dart';
+import 'diagram_preview.dart';
 
 /// 官方 composer 的图片 markdown 正则(uploads.js IMAGE_MARKDOWN_REGEX
 /// 逐字翻译):`![alt|WxH(, N%)(其余后缀)](upload://…)`,排除行内 code
@@ -160,6 +161,7 @@ class _MarkdownBodyState extends State<MarkdownBody> {
 
     return FluxdoRenderCallbacks.generic(
       heroTagNamespace: 'markdown_preview',
+      codeBlockBuilder: buildDiagramPreview,
       onInternalLinkTap: widget.onInternalLinkTap,
       onImageScaleChanged: widget.onImageScaleChanged,
     ).render(

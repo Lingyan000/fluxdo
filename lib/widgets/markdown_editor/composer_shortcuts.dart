@@ -4,26 +4,16 @@ import 'dart:io';
 import 'package:flutter/foundation.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter/widgets.dart';
+import 'package:fluxdo_render/editor.dart';
 
 import '../../l10n/s.dart';
 import '../../models/shortcut_binding.dart';
 import '../../services/toast_service.dart';
-import 'markdown_toolbar.dart';
+import 'composer_elements.dart';
+import 'composer_tool_registry.dart';
 
-/// 撰写(composer)快捷键事实源 —— 键位对齐 Discourse composer toolbar
-/// (Cmd/Ctrl+B/I/E/K、Cmd/Ctrl+Shift+7/8/9、Cmd/Ctrl+Alt+1..4)。
-///
-/// 消费方:
-/// - 源码编辑器(markdown_editor.dart)的 CallbackShortcuts 绑定;
-/// - 两个工具栏按钮 tooltip 的快捷键后缀([composerShortcutHint]);
-/// - 快捷键帮助浮层(shortcut_help_overlay.dart)的「撰写」分区。
-///
-/// 富文本模式的按键**行为**在内核 switch 里
-/// (packages/fluxdo_render .../input/editor_key_handler.dart),
-/// 不由本表驱动 —— 增删键位需两处同步。
+/// 由工具定义生成的源码绑定和帮助条目。内核快捷键与宿主使用同一份键位。
 class ComposerShortcutSpec {
-  /// 对应 editor_tools.dart 的工具 id(tooltip 后缀查表用;标题系列
-  /// 走二级菜单,用合成 id `heading1..4` 供菜单项标注查表)
   final String toolId;
 
   /// 行 label(帮助浮层用,复用现有 toolPanel_* / toolbar_h*)
@@ -33,7 +23,7 @@ class ComposerShortcutSpec {
   final SingleActivator activator;
 
   /// 源码模式动作(操作 MarkdownToolbarState 的既有格式化 API)
-  final void Function(MarkdownToolbarState t) sourceAction;
+  final SourceCommand? sourceAction;
 
   const ComposerShortcutSpec({
     required this.toolId,
@@ -55,6 +45,9 @@ SingleActivator _primary(
       ? SingleActivator(key, meta: true, shift: shift, alt: alt)
       : SingleActivator(key, control: true, shift: shift, alt: alt);
 }
+
+SingleActivator composerDirectionActivator() =>
+    _primary(LogicalKeyboardKey.digit6, shift: true);
 
 /// 编辑器快捷搜索，与底栏的工具展开独立。
 SingleActivator composerQuickPanelActivator() =>
@@ -148,7 +141,8 @@ final _underscoreItalicMarkupRe = RegExp(
   r'(?<![A-Za-z0-9_])_([^_\n]+?)_(?![A-Za-z0-9_])',
 );
 final _htmlInlineFormatRe = RegExp(
-  r'<(u|b|strong|i|em|s|del|ins|mark|code)>([\s\S]*?)</\1>',
+  '<(b|strong|i|em|s|del|ins|code|${ComposerStyle.values.map((s) => s.tag).join('|')})>'
+  r'([\s\S]*?)</\1>',
   caseSensitive: false,
 );
 final _bbcodeInlineFormatRe = RegExp(
@@ -215,162 +209,88 @@ void clearInlineFormattingInController(TextEditingController controller) {
   );
 }
 
-Future<void> _pastePlainTextInSource(MarkdownToolbarState toolbar) async {
-  final data = await Clipboard.getData(Clipboard.kTextPlain);
-  final text = data?.text;
-  if (!toolbar.mounted || text == null || text.isEmpty) return;
-  toolbar.insertText(text);
-}
+SingleActivator composerActivator(EditorKeyBinding key) => key.controlOnly
+    ? SingleActivator(key.key, control: true, shift: key.shift, alt: key.alt)
+    : _primary(key.key, shift: key.shift, alt: key.alt);
 
-/// 全部撰写格式化快捷键(顺序即帮助浮层「撰写」分区展示顺序)
-List<ComposerShortcutSpec> buildComposerShortcutSpecs() {
-  return [
-    ComposerShortcutSpec(
-      toolId: 'bold',
-      label: (s) => s.toolPanel_bold,
-      activator: _primary(LogicalKeyboardKey.keyB),
-      sourceAction: (t) => t.wrapSelection(
-        '**',
-        '**',
-        placeholder: S.current.toolbar_boldPlaceholder,
-      ),
-    ),
-    ComposerShortcutSpec(
-      toolId: 'italic',
-      label: (s) => s.toolPanel_italic,
-      activator: _primary(LogicalKeyboardKey.keyI),
-      sourceAction: (t) => t.wrapSelection(
-        '*',
-        '*',
-        placeholder: S.current.toolbar_italicPlaceholder,
-      ),
-    ),
-    ComposerShortcutSpec(
-      toolId: 'underline',
-      label: (s) => s.editor_shortcutUnderline,
-      activator: _primary(LogicalKeyboardKey.keyU),
-      sourceAction: (t) => t.wrapSelection('[u]', '[/u]'),
-    ),
-    ComposerShortcutSpec(
-      toolId: 'inlineCode',
-      label: (s) => s.toolPanel_inlineCode,
-      activator: _primary(LogicalKeyboardKey.keyE),
-      sourceAction: (t) => t.insertInlineCode(),
-    ),
-    ComposerShortcutSpec(
-      toolId: 'strikethrough',
-      label: (s) => s.toolPanel_strikethrough,
-      activator: _primary(LogicalKeyboardKey.keyX, shift: true),
-      sourceAction: (t) => t.insertStrikethrough(),
-    ),
-    ComposerShortcutSpec(
-      toolId: 'clearFormatting',
-      label: (s) => s.toolbar_clearFormatting,
-      activator: _primary(LogicalKeyboardKey.backslash),
-      sourceAction: (t) =>
-          clearInlineFormattingInController(t.widget.controller),
-    ),
-    ComposerShortcutSpec(
-      toolId: 'link',
-      label: (s) => s.toolPanel_link,
-      activator: _primary(LogicalKeyboardKey.keyK),
-      sourceAction: (t) => t.insertLink(t.context),
-    ),
-    ComposerShortcutSpec(
-      toolId: 'horizontalRule',
-      label: (s) => s.editor_shortcutHorizontalRule,
-      activator: _primary(LogicalKeyboardKey.minus, shift: true),
-      sourceAction: (t) => t.insertBlockSnippet('---'),
-    ),
-    ComposerShortcutSpec(
-      toolId: 'numberedList',
-      label: (s) => s.toolPanel_numberedList,
-      activator: _primary(LogicalKeyboardKey.digit7, shift: true),
-      sourceAction: (t) => t.applyLinePrefix('1. '),
-    ),
-    ComposerShortcutSpec(
-      toolId: 'bulletList',
-      label: (s) => s.toolPanel_bulletList,
-      activator: _primary(LogicalKeyboardKey.digit8, shift: true),
-      sourceAction: (t) => t.applyLinePrefix('- '),
-    ),
-    ComposerShortcutSpec(
-      toolId: 'quote',
-      label: (s) => s.toolPanel_quote,
-      activator: _primary(LogicalKeyboardKey.digit9, shift: true),
-      sourceAction: (t) => t.insertQuote(),
-    ),
-    ComposerShortcutSpec(
-      toolId: 'paragraph',
-      label: (s) => s.editor_shortcutClearHeading,
-      activator: _primary(LogicalKeyboardKey.digit0, alt: true),
-      sourceAction: (t) => clearHeadingPrefixInController(t.widget.controller),
-    ),
-    for (final (level, key) in const [
-      (1, LogicalKeyboardKey.digit1),
-      (2, LogicalKeyboardKey.digit2),
-      (3, LogicalKeyboardKey.digit3),
-      (4, LogicalKeyboardKey.digit4),
-      (5, LogicalKeyboardKey.digit5),
-      (6, LogicalKeyboardKey.digit6),
-    ])
-      ComposerShortcutSpec(
-        toolId: 'heading$level',
-        label: (s) => switch (level) {
-          1 => s.toolbar_h1,
-          2 => s.toolbar_h2,
-          3 => s.toolbar_h3,
-          4 => s.toolbar_h4,
-          5 => s.toolbar_h5,
-          _ => s.toolbar_h6,
-        },
-        activator: _primary(key, alt: true),
-        sourceAction: (t) => t.applyLinePrefix('${'#' * level} '),
-      ),
-    ComposerShortcutSpec(
-      toolId: 'pastePlainText',
-      label: (s) => s.editor_shortcutPastePlainText,
-      activator: _primary(LogicalKeyboardKey.keyV, shift: true),
-      sourceAction: (t) => unawaited(_pastePlainTextInSource(t)),
-    ),
-    ComposerShortcutSpec(
-      toolId: 'switchEditorMode',
-      label: (s) => s.editor_shortcutSwitchMode,
-      // 对齐 Discourse toggle-switch：跨平台统一 Ctrl+M，避免占用 macOS Cmd+M 最小化
-      activator: const SingleActivator(LogicalKeyboardKey.keyM, control: true),
-      sourceAction: (t) {
-        if (t.hasPendingUploads) {
-          ToastService.showError(t.context.l10n.editorUploads_pendingSwitchMode);
-          return;
-        }
-        t.widget.onSwitchToRich?.call();
-      },
-    ),
-  ];
-}
-
-/// 撤销/恢复的键位。
-///
-/// **不**进 [buildComposerShortcutSpecs]:源码模式的 Cmd/Ctrl+Z 由 Flutter
-/// DefaultTextEditingShortcuts 原生处理(直接打到 TextField 的
-/// UndoHistoryController),富文本模式由内核 editor_key_handler 处理 ——
-/// 再用 CallbackShortcuts 绑一遍只会遮蔽原生行为。这里只作为
-/// tooltip / 帮助浮层的**展示**事实源。
-Map<String, SingleActivator> composerHistoryActivators() => {
-  'undo': _primary(LogicalKeyboardKey.keyZ),
-  'redo': _primary(LogicalKeyboardKey.keyZ, shift: true),
+/// 内核命令直接交给富文本输入层。只有宿主注册的键位（如插入链接）由宿主拦截。
+final _hostShortcuts = {
+  for (final tool in allComposerTools)
+    if (tool.shortcut case final shortcut?
+        when shortcut is! EditorShortcut && tool.supportsRich)
+      (shortcut.key, shortcut.shift, shortcut.alt): tool,
 };
 
-/// 工具 tooltip 的快捷键后缀,如「 (⌘B)」/「 (Ctrl+B)」;无对应键位返回 null
+ComposerTool? richShortcutTool(KeyEvent event) {
+  final keyboard = HardwareKeyboard.instance;
+  final tool =
+      _hostShortcuts[(
+        event.logicalKey,
+        shiftModifierHeld(),
+        keyboard.isAltPressed,
+      )];
+  if (tool == null) return null;
+  final primary = tool.shortcut!.controlOnly
+      ? keyboard.isControlPressed && !keyboard.isMetaPressed
+      : primaryModifierHeldForReversibleAction(event);
+  return primary ? tool : null;
+}
+
+final _shortcutTools =
+    allComposerTools.where((tool) => tool.shortcut != null).toList()
+      ..sort((a, b) {
+        int order(ComposerTool t) => switch (t.shortcut) {
+          final EditorShortcut key => key.index,
+          _ => EditorShortcut.values.length,
+        };
+        return order(a).compareTo(order(b));
+      });
+
+final List<ComposerShortcutSpec> _specs = List.unmodifiable([
+  for (final tool in _shortcutTools)
+    ComposerShortcutSpec(
+      toolId: tool.id,
+      label: tool.shortcutLabel ?? tool.title,
+      activator: composerActivator(tool.shortcut!),
+      sourceAction: tool.sourceShortcut ?? tool.source,
+    ),
+  ComposerShortcutSpec(
+    toolId: EditorShortcut.pastePlainText.name,
+    label: (s) => s.editor_shortcutPastePlainText,
+    activator: composerActivator(EditorShortcut.pastePlainText),
+    sourceAction: (t) => unawaited(t.pastePlainTextFromClipboard()),
+  ),
+  ComposerShortcutSpec(
+    toolId: EditorShortcut.switchEditorMode.name,
+    label: (s) => s.editor_shortcutSwitchMode,
+    activator: composerActivator(EditorShortcut.switchEditorMode),
+    sourceAction: (t) {
+      if (t.hasPendingUploads) {
+        ToastService.showError(t.context.l10n.editorUploads_pendingSwitchMode);
+        return;
+      }
+      t.widget.onSwitchToRich?.call();
+    },
+  ),
+]);
+
+List<ComposerShortcutSpec> buildComposerShortcutSpecs() => _specs;
+
+/// 撤销与恢复在输入层处理，仅提供按键提示。
+Map<String, SingleActivator> composerHistoryActivators() => {
+  for (final key in [EditorShortcut.undo, EditorShortcut.redo])
+    key.name: composerActivator(key),
+};
+
+final _hints = {
+  for (final key in EditorShortcut.values) key.name: composerActivator(key),
+  for (final tool in _shortcutTools) tool.id: composerActivator(tool.shortcut!),
+  'direction': composerDirectionActivator(),
+};
+
 String? composerShortcutHint(String toolId) {
-  final history = composerHistoryActivators()[toolId];
-  if (history != null) {
-    return ' (${ShortcutBinding.formatActivator(history)})';
-  }
-  for (final spec in buildComposerShortcutSpecs()) {
-    if (spec.toolId == toolId) {
-      return ' (${ShortcutBinding.formatActivator(spec.activator)})';
-    }
-  }
-  return null;
+  final activator = _hints[toolId];
+  return activator == null
+      ? null
+      : ' (${ShortcutBinding.formatActivator(activator)})';
 }

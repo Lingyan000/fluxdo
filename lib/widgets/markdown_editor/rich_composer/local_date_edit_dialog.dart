@@ -1,5 +1,4 @@
-/// 本地日期编辑对话框(官方 local-dates-create modal 的精简版):
-/// 日期 + 可选时间 + 时区 + 倒计时开关。
+/// 日期、时间段、时区、重复与倒计时。活动表单共用日期范围和时区校验。
 ///
 /// 用途:
 /// - 插入菜单「日期时间」→ 空初值弹本对话框 → 确认插入 date 原子;
@@ -30,8 +29,18 @@ Future<LocalDateRun?> showLocalDateEditDialog(
   );
 }
 
+Future<String?> showComposerEventDialog(
+  BuildContext context,
+  String selected,
+) => showAppDialog<String>(
+  context: context,
+  builder: (_) => _LocalDateEditDialog(eventBody: selected),
+);
+
 class _LocalDateEditDialog extends StatefulWidget {
-  const _LocalDateEditDialog({this.initial});
+  const _LocalDateEditDialog({this.initial, this.eventBody});
+  final String? eventBody;
+  bool get event => eventBody != null;
 
   final LocalDateRun? initial;
 
@@ -50,6 +59,21 @@ class _LocalDateEditDialogState extends State<_LocalDateEditDialog> {
   bool _timeChanged = false;
   late final TextEditingController _endDateController;
   late final TextEditingController _endTimeController;
+  late bool _range;
+  final _name = TextEditingController();
+  final _location = TextEditingController();
+  final _limit = TextEditingController();
+  final _groups = TextEditingController();
+  late final _description = TextEditingController(text: widget.eventBody);
+  late final TextEditingController _recurring;
+  late final TextEditingController _zones;
+  late final TextEditingController _format;
+  List<String> get _zoneList => _zones.text
+      .split(RegExp(r'[,，|]'))
+      .map((s) => s.trim())
+      .where((s) => s.isNotEmpty)
+      .toSet()
+      .toList();
   String? _timezoneError;
   String? _rangeError;
 
@@ -67,6 +91,10 @@ class _LocalDateEditDialogState extends State<_LocalDateEditDialog> {
     _date = parts.length == 3 && parts.every((v) => v != null)
         ? DateTime(parts[0]!, parts[1]!, parts[2]!)
         : DateTime.now();
+    _range = init?.endDate != null;
+    _recurring = TextEditingController(text: init?.recurring);
+    _zones = TextEditingController(text: init?.timezones.join(', '));
+    _format = TextEditingController(text: init?.format);
     _endDateController = TextEditingController(text: init?.endDate);
     _endTimeController = TextEditingController(text: init?.endTime);
     final rawTime = init?.time?.trim();
@@ -89,6 +117,14 @@ class _LocalDateEditDialogState extends State<_LocalDateEditDialog> {
 
   @override
   void dispose() {
+    _name.dispose();
+    _location.dispose();
+    _limit.dispose();
+    _groups.dispose();
+    _description.dispose();
+    _recurring.dispose();
+    _zones.dispose();
+    _format.dispose();
     _timezoneController.dispose();
     _endDateController.dispose();
     _endTimeController.dispose();
@@ -188,20 +224,19 @@ class _LocalDateEditDialogState extends State<_LocalDateEditDialog> {
       date: _dateStr,
       time: _timeStr,
       timezone: tz.isEmpty ? null : tz,
-      // 未在本对话框暴露的字段原样保留(format/timezones/…)
-      timezones: init?.timezones ?? const [],
-      format: init?.format,
+      timezones: _zoneList,
+      format: _format.text.trim().isEmpty ? null : _format.text.trim(),
       displayedTimezone: init?.displayedTimezone,
       countdown: _countdown,
       countdownRaw: _countdown == init?.countdown
           ? init?.countdownRaw
           : (_countdown ? 'true' : 'false'),
-      recurring: init?.recurring,
-      endDate: init?.endDate == null ? null : _endDateController.text.trim(),
-      endTime: _endTimeController.text.trim().isEmpty
+      recurring: _recurring.text.trim().isEmpty ? null : _recurring.text.trim(),
+      endDate: _range ? _endDateController.text.trim() : null,
+      endTime: !_range || _endTimeController.text.trim().isEmpty
           ? null
           : _endTimeController.text.trim(),
-      range: init?.range,
+      range: _range ? init?.range : null,
       // 编辑态显示文本:无服务端预渲染,拼本地可读串
       fallbackText: _timeStr == null ? _dateStr : '$_dateStr $_timeStr',
     );
@@ -210,18 +245,26 @@ class _LocalDateEditDialogState extends State<_LocalDateEditDialog> {
   void _submit() {
     final l10n = _l10n(context);
     final tz = _timezoneController.text.trim();
-    if (tz.isNotEmpty && !TimeUtils.isValidTimezone(tz)) {
+    if ((tz.isNotEmpty && !TimeUtils.isValidTimezone(tz)) ||
+        _zoneList.any((zone) => !TimeUtils.isValidTimezone(zone))) {
       setState(() => _timezoneError = l10n.editor_invalidTimezone);
       return;
     }
-    if (widget.initial?.endDate != null) {
+    final repeat = _recurring.text.trim();
+    if (repeat.isNotEmpty &&
+        repeat != widget.initial?.recurring &&
+        !RegExp(r'^[1-9]\d*\.(?:days|weeks|months|years)$').hasMatch(repeat)) {
+      setState(() => _timezoneError = l10n.editor_invalidElement);
+      return;
+    }
+    if (_range) {
       final endDate = _parseEndDate();
       final endTimeRaw = _endTimeController.text.trim();
       final endTimeSec = endTimeRaw.isEmpty
           ? null
           : _parseTimeSeconds(endTimeRaw);
       if (endDate == null || (endTimeRaw.isNotEmpty && endTimeSec == null)) {
-        setState(() => _rangeError = '请填写有效的结束日期和时间');
+        setState(() => _rangeError = l10n.editor_invalidDateRange);
         return;
       }
       final startDate = DateTime(_date.year, _date.month, _date.day);
@@ -239,20 +282,90 @@ class _LocalDateEditDialogState extends State<_LocalDateEditDialog> {
         }
       }
     }
-    Navigator.pop(context, _build());
+    final date = _build();
+    if (!widget.event) {
+      Navigator.pop(context, date);
+      return;
+    }
+    final groups = _groups.text
+        .split(RegExp(r'[,，]'))
+        .map((e) => e.trim())
+        .where((e) => e.isNotEmpty)
+        .toSet();
+    final limit = _limit.text.trim();
+    if ((limit.isNotEmpty && (int.tryParse(limit) ?? 0) < 1) ||
+        groups.any((e) => RegExp(r'[\s=]').hasMatch(e)) ||
+        (date.time == null && date.endTime != null)) {
+      setState(() => _timezoneError = l10n.editor_invalidElement);
+      return;
+    }
+    final allDay = date.time == null;
+    final attributes = {
+      'start': allDay ? date.date : '${date.date} ${date.time}',
+      if (date.endDate != null)
+        'end': allDay
+            ? date.endDate!
+            : '${date.endDate} ${date.endTime ?? '23:59'}',
+      if (allDay) 'allDay': 'true',
+      'timezone': date.timezone ?? TimeUtils.localTimezone,
+      'status': groups.isEmpty ? 'public' : 'private',
+      if (groups.isNotEmpty) 'allowedGroups': groups.join(','),
+      if (_name.text.trim().isNotEmpty) 'name': _name.text.trim(),
+      if (_location.text.trim().isNotEmpty) 'location': _location.text.trim(),
+      if (limit.isNotEmpty) 'maxAttendees': limit,
+    };
+    final attrs = attributes.entries
+        .map((e) => '${e.key}="${e.value}"')
+        .join(' ');
+    final body = _description.text.trim();
+    Navigator.pop(
+      context,
+      '[event $attrs]\n${body.isEmpty ? '' : '$body\n'}[/event]',
+    );
   }
 
   @override
   Widget build(BuildContext context) {
+    final l10n = _l10n(context);
     final scheme = Theme.of(context).colorScheme;
     final hasTime = _timeStr != null && _timeStr!.trim().isNotEmpty;
     return AlertDialog(
-      title: Text(widget.initial == null ? '插入日期时间' : '编辑日期时间'),
+      title: Text(widget.event ? l10n.editor_event : l10n.editor_dateTime),
       content: SingleChildScrollView(
         child: Column(
           mainAxisSize: MainAxisSize.min,
           crossAxisAlignment: CrossAxisAlignment.stretch,
           children: [
+            if (widget.event)
+              for (final (controller, label) in [
+                (_name, l10n.editor_eventName),
+                (_location, l10n.editor_eventLocation),
+                (_groups, l10n.editor_eventGroups),
+                (_limit, l10n.editor_eventLimit),
+                (_description, l10n.editor_eventDescription),
+              ])
+                Padding(
+                  padding: const EdgeInsets.only(bottom: 12),
+                  child: TextField(
+                    controller: controller,
+                    maxLines: controller == _description ? 4 : 1,
+                    minLines: controller == _description ? 2 : 1,
+                    keyboardType: controller == _limit
+                        ? TextInputType.number
+                        : null,
+                    inputFormatters: controller == _description
+                        ? null
+                        : [
+                            FilteringTextInputFormatter.deny(
+                              _forbiddenControlChars,
+                            ),
+                          ],
+                    decoration: InputDecoration(
+                      labelText: label,
+                      isDense: true,
+                    ),
+                  ),
+                ),
             Row(
               children: [
                 Expanded(
@@ -266,13 +379,13 @@ class _LocalDateEditDialogState extends State<_LocalDateEditDialog> {
                 Expanded(
                   child: OutlinedButton.icon(
                     icon: const Icon(Icons.schedule_outlined, size: 16),
-                    label: Text(_timeStr ?? '全天'),
+                    label: Text(_timeStr ?? l10n.editor_dateAllDay),
                     onPressed: _pickTime,
                   ),
                 ),
                 if (hasTime)
                   IconButton(
-                    tooltip: '清除时间',
+                    tooltip: l10n.editor_clearTime,
                     icon: const Icon(Icons.close, size: 16),
                     onPressed: () => setState(() {
                       _time = null;
@@ -282,7 +395,21 @@ class _LocalDateEditDialogState extends State<_LocalDateEditDialog> {
                   ),
               ],
             ),
-            if (widget.initial?.endDate != null) ...[
+            CheckboxListTile(
+              value: _range,
+              contentPadding: EdgeInsets.zero,
+              dense: true,
+              title: Text(l10n.editor_endDate),
+              controlAffinity: ListTileControlAffinity.leading,
+              onChanged: (value) => setState(() {
+                _range = value ?? false;
+                if (_range && _endDateController.text.isEmpty) {
+                  _endDateController.text = _dateStr;
+                }
+                _rangeError = null;
+              }),
+            ),
+            if (_range) ...[
               const SizedBox(height: 12),
               TextField(
                 controller: _endDateController,
@@ -292,8 +419,8 @@ class _LocalDateEditDialogState extends State<_LocalDateEditDialog> {
                 onChanged: (_) {
                   if (_rangeError != null) setState(() => _rangeError = null);
                 },
-                decoration: const InputDecoration(
-                  labelText: '结束日期（YYYY-MM-DD）',
+                decoration: InputDecoration(
+                  labelText: '${l10n.editor_endDate} (YYYY-MM-DD)',
                 ),
               ),
               TextField(
@@ -304,17 +431,16 @@ class _LocalDateEditDialogState extends State<_LocalDateEditDialog> {
                 onChanged: (_) {
                   if (_rangeError != null) setState(() => _rangeError = null);
                 },
-                decoration: const InputDecoration(
-                  labelText: '结束时间（HH:mm，可留空）',
+                decoration: InputDecoration(
+                  labelText: '${l10n.editor_endTime} (HH:mm)',
                 ),
               ),
               if (_rangeError != null) ...[
                 const SizedBox(height: 6),
                 Text(
                   _rangeError!,
-                  style: Theme.of(
-                    context,
-                  ).textTheme.bodySmall?.copyWith(color: scheme.error),
+                  style: Theme.of(context).textTheme.bodySmall
+                      ?.copyWith(color: scheme.error),
                 ),
               ],
             ],
@@ -330,30 +456,58 @@ class _LocalDateEditDialogState extends State<_LocalDateEditDialog> {
                 }
               },
               decoration: InputDecoration(
-                labelText: '时区',
+                labelText: l10n.editor_timezone,
                 hintText: 'Asia/Shanghai',
                 errorText: _timezoneError,
                 isDense: true,
               ),
             ),
             const SizedBox(height: 4),
-            CheckboxListTile(
-              value: _countdown,
-              onChanged: (v) => setState(() => _countdown = v ?? false),
-              title: const Text('倒计时', style: TextStyle(fontSize: 14)),
-              dense: true,
-              contentPadding: EdgeInsets.zero,
-              controlAffinity: ListTileControlAffinity.leading,
-            ),
+            if (!widget.event)
+              for (final (controller, label) in [
+                (_zones, l10n.editor_zones),
+                (_recurring, l10n.editor_repeat),
+                (_format, l10n.editor_dateFormat),
+              ])
+                Padding(
+                  padding: const EdgeInsets.only(top: 12),
+                  child: TextField(
+                    controller: controller,
+                    inputFormatters: [
+                      FilteringTextInputFormatter.deny(_forbiddenControlChars),
+                    ],
+                    decoration: InputDecoration(
+                      labelText: label,
+                      isDense: true,
+                    ),
+                    onChanged: (_) {
+                      if (_timezoneError != null) {
+                        setState(() => _timezoneError = null);
+                      }
+                    },
+                  ),
+                ),
+            if (!widget.event)
+              CheckboxListTile(
+                value: _countdown,
+                onChanged: (v) => setState(() => _countdown = v ?? false),
+                title: Text(
+                  l10n.editor_countdown,
+                  style: const TextStyle(fontSize: 14),
+                ),
+                dense: true,
+                contentPadding: EdgeInsets.zero,
+                controlAffinity: ListTileControlAffinity.leading,
+              ),
           ],
         ),
       ),
       actions: [
         TextButton(
           onPressed: () => Navigator.pop(context),
-          child: const Text('取消'),
+          child: Text(l10n.common_cancel),
         ),
-        FilledButton(onPressed: _submit, child: const Text('应用')),
+        FilledButton(onPressed: _submit, child: Text(l10n.composer_toolsApply)),
       ],
     );
   }

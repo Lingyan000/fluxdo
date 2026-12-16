@@ -276,7 +276,7 @@ void main() {
                   matching: find.byWidgetPredicate(
                     (widget) =>
                         widget is Container &&
-                        widget.decoration is BoxDecoration,
+                        widget.decoration is ShapeDecoration,
                   ),
                 )
                 .first;

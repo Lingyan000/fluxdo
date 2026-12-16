@@ -25,6 +25,7 @@ import '../modules/mini_apps/mini_app_url.dart';
 import '../modules/mini_apps/mini_app_embed_card.dart';
 import '../pages/image_viewer_page.dart';
 import '../pages/mermaid_viewer_page.dart';
+import '../widgets/markdown_editor/diagram_preview.dart';
 import '../pages/table_viewer_page.dart';
 import '../pages/topic_detail_page/topic_detail_page.dart';
 import '../models/topic.dart' show Post, MentionedUser, LinkCount;
@@ -410,7 +411,8 @@ class FluxdoRenderCallbacks {
   /// highlighter。language 由子包 parser 提取并已小写化(lang-mermaid →
   /// 'mermaid'),直接全等比较即可。
   static CodeBlockBuilder get _codeBlockBuilder => (ctx, node) {
-    if (node.language == 'mermaid') {
+    if (node.graphvizEngine != null) return buildDiagramPreview(ctx, node);
+    if (node.isMermaid) {
       return _MermaidBlock(nodeId: node.id, code: node.code);
     }
     return null;
@@ -1216,6 +1218,7 @@ class FluxdoRenderCallbacks {
   ///   localDate/imageGrid/footnote/chat)与 forPost 完全一致(共享 static)。
   factory FluxdoRenderCallbacks.generic({
     required String heroTagNamespace,
+    CodeBlockBuilder? codeBlockBuilder,
     int? topicId,
     void Function(int topicId, String? topicSlug, int? postNumber)?
     onInternalLinkTap,
@@ -1248,7 +1251,7 @@ class FluxdoRenderCallbacks {
       mentionTapHandler: _mentionTapHandler(topicId: topicId),
       imageContentBuilder: imageBuilder,
       codeBlockHighlighter: _codeBlockHighlighter,
-      codeBlockBuilder: _codeBlockBuilder,
+      codeBlockBuilder: codeBlockBuilder ?? _codeBlockBuilder,
       codeBlockCardBuilder: _codeBlockCardBuilder,
       quoteAvatarBuilder: _quoteAvatarBuilder,
       footnoteTapHandler: _footnoteHandler(heroTagNamespace, topicId),

@@ -1,7 +1,4 @@
-/// 富文本工具注册表 + pin 机制。
-///
-/// 富文本原来 13 个工具全硬编码在横滚条里、无面板无自定义；这套注册表
-/// 让它与源码模式机制对齐（外显 pin + 「更多」面板网格）。
+/// 富文本工具行为和固定偏好兼容。
 library;
 
 import 'package:material_ui/material_ui.dart';
@@ -13,38 +10,14 @@ import 'package:fluxdo/services/local_notification_service.dart'
 import 'package:fluxdo/widgets/markdown_editor/ai_content_block.dart';
 import 'package:fluxdo/widgets/markdown_editor/rich_composer/rich_editor_tools.dart';
 
+import 'rich_tool_test_host.dart';
+
 EditorState _makeState() => EditorState.fromTexts(const ['第一段']);
 
 void _caret(EditorState s, int offset) {
   final id = s.blocks.first.id;
   s.updateSelection(
     EditorSelection.collapsed(EditorPosition(blockId: id, offset: offset)),
-  );
-}
-
-RichToolContext _ctx(
-  EditorState state, {
-  VoidCallback? onLink,
-  VoidCallback? onImage,
-  VoidCallback? onSpoiler,
-  ValueChanged<int?>? onHeading,
-}) => RichToolContext(
-  state: state,
-  onInsertLink: onLink ?? () {},
-  onPickImage: onImage ?? () {},
-  onToggleInlineSpoiler: onSpoiler ?? () {},
-  onSetHeading: onHeading ?? (_) {},
-);
-
-RichToolSnapshot _snap(EditorState s) {
-  final sel = s.selection;
-  final block = sel == null ? null : s.textBlockById(sel.extent.blockId);
-  return RichToolSnapshot(
-    marks: richToolbarMarks(s),
-    headingLevel: block?.isHeading == true ? block!.headingLevel : 0,
-    isListItem: block?.isListItem ?? false,
-    ordered: block?.isListItem == true && block!.ordered,
-    inQuote: (block?.quoteDepth ?? 0) > 0,
   );
 }
 
@@ -67,7 +40,6 @@ void main() {
   });
 
   test('resolveVisibleRichTools 保留用户固定顺序', () {
-    // 故意乱序传入，结果应按注册表顺序
     final got = resolveVisibleRichTools(['link', 'bold', 'italic']);
     expect(got.map((t) => t.id).toList(), ['link', 'bold', 'italic']);
   });
@@ -118,20 +90,23 @@ void main() {
           extent: EditorPosition(blockId: id, offset: 3),
         ),
       );
-      _tool('bold').run(_ctx(s));
+      _tool('bold').run(richToolTestHost(s));
 
-      expect(_tool('bold').isActive!(_snap(s)), isTrue);
+      expect(_tool('bold').isActive!(RichToolSnapshot.fromEditor(s)), isTrue);
       // 折叠进已加粗的区间后仍保持激活。
       _caret(s, 2);
-      expect(_tool('bold').isActive!(_snap(s)), isTrue);
-      expect(_tool('italic').isActive!(_snap(s)), isFalse);
+      expect(_tool('bold').isActive!(RichToolSnapshot.fromEditor(s)), isTrue);
+      expect(
+        _tool('italic').isActive!(RichToolSnapshot.fromEditor(s)),
+        isFalse,
+      );
     });
 
     test('无序列表：切换后块变列表项', () {
       final s = _makeState();
       _caret(s, 0);
-      _tool('bulletList').run(_ctx(s));
-      final snap = _snap(s);
+      _tool('bulletList').run(richToolTestHost(s));
+      final snap = RichToolSnapshot.fromEditor(s);
       expect(snap.isListItem, isTrue);
       expect(snap.ordered, isFalse);
       expect(_tool('bulletList').isActive!(snap), isTrue);
@@ -149,21 +124,24 @@ void main() {
         ),
       );
       select(0, 2);
-      _tool('bold').run(_ctx(s));
+      _tool('bold').run(richToolTestHost(s));
       select(0, 3);
-      expect(_tool('bold').isActive!(_snap(s)), isFalse);
+      expect(_tool('bold').isActive!(RichToolSnapshot.fromEditor(s)), isFalse);
       select(2, 0);
-      expect(_tool('bold').isActive!(_snap(s)), isTrue);
+      expect(_tool('bold').isActive!(RichToolSnapshot.fromEditor(s)), isTrue);
       _caret(s, 1);
-      _tool('italic').run(_ctx(s));
-      expect(_snap(s).marks, containsAll([MarkKind.strong, MarkKind.em]));
+      _tool('italic').run(richToolTestHost(s));
+      expect(
+        RichToolSnapshot.fromEditor(s).marks,
+        containsAll([MarkKind.strong, MarkKind.em]),
+      );
     });
 
     test('引用：切换后 inQuote 为真', () {
       final s = _makeState();
       _caret(s, 0);
-      _tool('quote').run(_ctx(s));
-      expect(_tool('quote').isActive!(_snap(s)), isTrue);
+      _tool('quote').run(richToolTestHost(s));
+      expect(_tool('quote').isActive!(RichToolSnapshot.fromEditor(s)), isTrue);
     });
 
     testWidgets('标题菜单：包含正文与 H1-H6 并转发级别给宿主回调', (tester) async {
@@ -183,12 +161,12 @@ void main() {
       _caret(s, 0);
       final levels = <int?>[];
       final headingTool = _tool('heading');
-      expect(headingTool.menuOptions, isNotNull);
-      final options = headingTool.menuOptions!();
+      expect(headingTool.hasMenu, isTrue);
+      final options = headingTool.options(richMode: true);
       expect(options.length, 7);
       // 触发正文(null)与 H1..H6
       for (final opt in options) {
-        opt.run(_ctx(s, onHeading: levels.add));
+        opt.run(richToolTestHost(s, onHeading: levels.add));
       }
       expect(levels, [null, 1, 2, 3, 4, 5, 6]);
     });
@@ -202,29 +180,38 @@ void main() {
           extent: EditorPosition(blockId: s.blocks[1].id, offset: 3),
         ),
       );
-      _tool('bold').run(_ctx(s));
-      expect(_tool('bold').isActive!(_snap(s)), isTrue);
-      _tool('bold').run(_ctx(s));
-      expect(_tool('bold').isActive!(_snap(s)), isFalse);
+      _tool('bold').run(richToolTestHost(s));
+      expect(_tool('bold').isActive!(RichToolSnapshot.fromEditor(s)), isTrue);
+      _tool('bold').run(richToolTestHost(s));
+      expect(_tool('bold').isActive!(RichToolSnapshot.fromEditor(s)), isFalse);
     });
 
     test('列表缩进工具：非列表态禁用，列表内可增减缩进', () {
       final s = EditorState.fromTexts(const ['一项', '二项']);
       addTearDown(s.dispose);
       _caret(s, 0);
-      expect(_tool('indentList').isEnabled!(_snap(s)), isFalse);
-      expect(_tool('outdentList').isEnabled!(_snap(s)), isFalse);
-      _tool('bulletList').run(_ctx(s));
+      expect(
+        _tool('indentList').isEnabled!(RichToolSnapshot.fromEditor(s)),
+        isFalse,
+      );
+      expect(
+        _tool('outdentList').isEnabled!(RichToolSnapshot.fromEditor(s)),
+        isFalse,
+      );
+      _tool('bulletList').run(richToolTestHost(s));
       s.updateSelection(
         EditorSelection.collapsed(
           EditorPosition(blockId: s.blocks[1].id, offset: 0),
         ),
       );
-      _tool('bulletList').run(_ctx(s));
-      expect(_tool('indentList').isEnabled!(_snap(s)), isTrue);
-      _tool('indentList').run(_ctx(s));
+      _tool('bulletList').run(richToolTestHost(s));
+      expect(
+        _tool('indentList').isEnabled!(RichToolSnapshot.fromEditor(s)),
+        isTrue,
+      );
+      _tool('indentList').run(richToolTestHost(s));
       expect((s.blocks[1] as TextBlock).depth, 1);
-      _tool('outdentList').run(_ctx(s));
+      _tool('outdentList').run(richToolTestHost(s));
       expect((s.blocks[1] as TextBlock).depth, 0);
     });
 
@@ -232,9 +219,10 @@ void main() {
       final s = _makeState();
       _caret(s, 0);
       var link = 0, image = 0, spoiler = 0;
-      _tool('link').run(_ctx(s, onLink: () => link++));
-      _tool('image').run(_ctx(s, onImage: () => image++));
-      _tool('spoilerInline').run(_ctx(s, onSpoiler: () => spoiler++));
+      _tool('link').run(richToolTestHost(s, onLink: () => link++));
+      _tool('image').run(richToolTestHost(s, onImage: () => image++));
+      _tool('spoilerInline')
+          .run(richToolTestHost(s, onSpoiler: () => spoiler++));
       expect([link, image, spoiler], [1, 1, 1]);
     });
   });
