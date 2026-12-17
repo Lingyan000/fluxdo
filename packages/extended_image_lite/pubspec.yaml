@@ -9,6 +9,8 @@ environment:
 resolution: workspace
 
 dependencies:
+  common_ui:
+    path: ../common_ui
   material_ui: ^1.11.1
   extended_image_library: ^5.0.0
   flutter:

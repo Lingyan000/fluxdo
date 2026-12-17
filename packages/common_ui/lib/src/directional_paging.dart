@@ -4,12 +4,12 @@ import 'package:material_ui/material_ui.dart';
 
 import 'directional_horizontal_drag.dart';
 
+/// 横向分页与全屏返回、分类抽屉对齐的最小甩动速度（逻辑像素/秒）。
+const double minPagingFlingVelocity = 365.0;
+
 /// 抬高横向分页的最小甩动翻页速度，避免轻微误拖松手时被默认 50px/s 速度带翻。
 class _PagingFlingPhysics extends ScrollPhysics {
   const _PagingFlingPhysics({super.parent});
-
-  /// 与全屏返回和分类抽屉对齐的最小甩动速度（逻辑像素/秒）。
-  static const double minPagingFlingVelocity = 365.0;
 
   @override
   _PagingFlingPhysics applyTo(ScrollPhysics? ancestor) =>

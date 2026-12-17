@@ -1,5 +1,6 @@
 import 'dart:convert';
 import 'dart:io';
+import 'dart:ui' show GestureSettings;
 
 import 'package:app_icons/app_icons.dart';
 import 'package:extended_image_lite/extended_image_lite.dart';
@@ -588,6 +589,145 @@ void main() {
           );
         },
       );
+
+  Future<ExtendedPageController> openMiddleImage(
+    WidgetTester tester, {
+    Uint8List? longImage,
+  }) async {
+    tester.view.gestureSettings = const GestureSettings(physicalTouchSlop: 8);
+    const side = 'https://example.test/side.png';
+    final middle = longImage == null
+        ? 'https://example.test/middle.png'
+        : 'https://example.test/tall.png';
+    await openViewer(
+      tester,
+      open: (context) async {
+        final urls = [side, middle];
+        await cacheGallery(tester, context, urls, longImage: longImage);
+        if (!context.mounted) return;
+        ImageViewerPage.open(
+          context,
+          middle,
+          initialIndex: 1,
+          galleryImages: [side, middle, side],
+        );
+      },
+    );
+    return tester
+        .widget<ExtendedImageGesturePageView>(
+          find.byType(ExtendedImageGesturePageView),
+        )
+        .controller;
+  }
+
+  for (final (name, start, drift) in [
+    ('斜向起手后下滑', const Offset(-10, 7), const Offset(-4, 11)),
+    ('竖滑起手后短暂横偏', const Offset(3, 18), const Offset(6, 1)),
+    ('纵向先过设备门槛后横移', const Offset(2, 9), const Offset(45, 0)),
+    ('斜滑越过纵向门槛后再横移', const Offset(-24, 10), const Offset(-40, 1)),
+  ]) {
+    testWidgets('画廊第二张$name时只拖动关闭，不横移翻页', (tester) async {
+      final pager = await openMiddleImage(tester);
+      final slide = tester.state<ExtendedImageSlidePageState>(
+        find.byType(ExtendedImageSlidePage),
+      );
+      final pixels = pager.offset;
+      final drag = await tester.startGesture(const Offset(200, 320));
+      for (final step in [start, drift, const Offset(-24, 62)]) {
+        await drag.moveBy(step);
+        await tester.pump(const Duration(milliseconds: 16));
+        expect(pager.offset, pixels, reason: '拖动过程中也不能拉出相邻图片');
+      }
+      expect(slide.offset.dy, greaterThan(0));
+      await drag.moveBy(const Offset(10, 160));
+      await drag.up();
+      await tester.pumpAndSettle();
+      expect(find.byType(ImageViewerPage), findsNothing);
+    });
+  }
+
+  testWidgets('画廊短横移不翻页，明确横滑后可反向拖回', (tester) async {
+    final pager = await openMiddleImage(tester);
+    final drag = await tester.startGesture(const Offset(300, 400));
+    await drag.moveBy(const Offset(-18, 0));
+    await tester.pump();
+    expect(pager.page, 1);
+    await drag.moveBy(const Offset(-8, 2));
+    await drag.moveBy(const Offset(-100, 5));
+    await tester.pump();
+    expect(pager.page, greaterThan(1.2));
+    await drag.moveBy(const Offset(100, 50));
+    await tester.pump();
+    expect(pager.page, closeTo(1, 0.05));
+    await drag.up();
+    await tester.pumpAndSettle();
+    expect(pager.page, 1);
+  });
+
+  testWidgets('画廊未拖过半屏时慢拖回弹，快速轻甩可翻页', (tester) async {
+    final pager = await openMiddleImage(tester);
+    await tester.timedDragFrom(
+      const Offset(300, 400),
+      const Offset(-90, 0),
+      const Duration(milliseconds: 400),
+    );
+    await tester.pumpAndSettle();
+    expect(pager.page, 1);
+    await tester.flingFrom(const Offset(300, 400), const Offset(-120, 8), 1200);
+    await tester.pumpAndSettle();
+    expect(pager.page, 2);
+  });
+
+  testWidgets('画廊双指捏合后剩下的一指横移不会翻页', (tester) async {
+    final pager = await openMiddleImage(tester);
+    final image = tester
+        .widget<GestureImageView>(find.byType(GestureImageView).hitTestable())
+        .controller;
+    final left = await tester.startGesture(const Offset(80, 400));
+    final right = await tester.startGesture(const Offset(320, 400));
+    await left.moveBy(const Offset(40, 0));
+    await right.moveBy(const Offset(-60, 0));
+    await tester.pump();
+    expect(image.details!.totalScale, lessThan(1));
+    await left.up();
+    await right.moveBy(const Offset(-50, 0));
+    await tester.pump();
+    expect(pager.page, 1);
+    await right.up();
+    await tester.pumpAndSettle();
+    expect(image.details!.totalScale, 1);
+    expect(pager.page, 1);
+  });
+
+  testWidgets('画廊长图放大到屏宽后竖滑夹杂横移仍能阅读，重新横滑可从边界翻页', (tester) async {
+    final pager = await openMiddleImage(
+      tester,
+      longImage: img.encodePng(img.Image(width: 120, height: 1800)),
+    );
+    await doubleTapImage(tester);
+    final image = tester
+        .widget<GestureImageView>(find.byType(GestureImageView).hitTestable())
+        .controller;
+    final initial = image.details!.destinationRect!;
+    expect(initial.width, closeTo(400, 1));
+    final drag = await tester.startGesture(const Offset(150, 520));
+    for (final step in [
+      const Offset(3, -20),
+      const Offset(6, -60),
+      const Offset(32, -2),
+      const Offset(9, -100),
+    ]) {
+      await drag.moveBy(step);
+      await tester.pump(const Duration(milliseconds: 16));
+      expect(pager.page, 1);
+    }
+    expect(image.details!.destinationRect!.top, lessThan(initial.top - 140));
+    await drag.up();
+    await tester.pumpAndSettle();
+    await tester.flingFrom(const Offset(60, 400), const Offset(280, 0), 1000);
+    await tester.pumpAndSettle();
+    expect(pager.page, 0);
+  });
 
   testWidgets('点按页码从当前行展开网格，快速反向不中断，旋转后仍在当前行', (tester) async {
     await openGallery(tester, 80, 41);

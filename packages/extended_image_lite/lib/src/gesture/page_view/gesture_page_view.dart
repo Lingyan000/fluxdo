@@ -6,6 +6,11 @@ import '../../gesture_detector/official.dart';
 import 'page_controller/official.dart';
 import 'widgets/sliver_fill.dart';
 
+import 'package:common_ui/common_ui.dart'
+    show
+        DirectionalHorizontalDragGestureRecognizer,
+        HorizontalDragIntent,
+        minPagingFlingVelocity;
 import 'package:flutter/gestures.dart';
 import 'package:material_ui/material_ui.dart';
 import 'package:flutter/rendering.dart';
@@ -214,6 +219,36 @@ class ExtendedImageGesturePageViewState
 
   final Set<GesturePageViewArbiter?> _arbiters = <GesturePageViewArbiter?>{};
 
+  // 图片平移可能先于外层横拖胜出。两条翻页路径必须共用落指以来的方向，
+  // 否则竖滑途中一次横向抖动就会让图片层重新发起翻页。
+  final Set<int> _pointers = {};
+  Offset _dragOrigin = Offset.zero;
+  HorizontalDragIntent _horizontalIntent = HorizontalDragIntent.pending;
+
+  void _trackStart(PointerEvent event) {
+    _pointers.add(event.pointer);
+    if (_pointers.length > 1) {
+      // 捏合结束时最后一指可能仍在移动，等下一次落指再允许发起翻页。
+      _horizontalIntent = HorizontalDragIntent.rejected;
+      return;
+    }
+    _dragOrigin = event.position;
+    _horizontalIntent = HorizontalDragIntent.pending;
+  }
+
+  void _trackMove(PointerEvent event) {
+    if (_horizontalIntent != HorizontalDragIntent.pending) return;
+    _horizontalIntent = DirectionalHorizontalDragGestureRecognizer.classify(
+      event is PointerPanZoomUpdateEvent
+          ? event.pan
+          : event.position - _dragOrigin,
+      event.kind,
+      _mediaQueryData?.gestureSettings,
+    );
+  }
+
+  void _trackEnd(PointerEvent event) => _pointers.remove(event.pointer);
+
   @override
   void initState() {
     super.initState();
@@ -291,6 +326,7 @@ class ExtendedImageGesturePageViewState
                     ),
                     (ExtendedHorizontalDragGestureRecognizer instance) {
                       instance
+                        ..onlyAcceptDragOnThreshold = true
                         ..onDown = onDragDown
                         ..onStart = onDragStart
                         ..onUpdate = onDragUpdate
@@ -373,6 +409,18 @@ class ExtendedImageGesturePageViewState
         behavior: HitTestBehavior.opaque,
         child: result,
       );
+      if (widget.scrollDirection == Axis.horizontal) {
+        result = Listener(
+          onPointerDown: _trackStart,
+          onPointerMove: _trackMove,
+          onPointerUp: _trackEnd,
+          onPointerCancel: _trackEnd,
+          onPointerPanZoomStart: _trackStart,
+          onPointerPanZoomUpdate: _trackMove,
+          onPointerPanZoomEnd: _trackEnd,
+          child: result,
+        );
+      }
     }
     return result;
   }
@@ -415,7 +463,11 @@ class ExtendedImageGesturePageViewState
   void onDragEnd(DragEndDetails details) {
     // _drag might be null if the drag activity ended and called _disposeDrag.
     assert(_hold == null || _drag == null);
-    if (!widget.canScrollPage(currentArbiter?.gestureDetails)) {
+    // 图片平移让渡的翻页没有经过横拖识别器，在共同的松手入口限制甩速。
+    final slowDrag =
+        widget.scrollDirection == Axis.horizontal &&
+        details.velocity.pixelsPerSecond.dx.abs() <= minPagingFlingVelocity;
+    if (slowDrag || !widget.canScrollPage(currentArbiter?.gestureDetails)) {
       _drag?.end(DragEndDetails(primaryVelocity: 0.0));
       return;
     }
@@ -469,6 +521,7 @@ class ExtendedImageGesturePageViewState
   }
 
   bool canHorizontalOrVerticalDrag() {
+    if (!canDragPage) return false;
     if (currentArbiter != null) {
       return (currentArbiter?.gestureDetails?.totalScale ?? 1)
           .lessThanOrEqualTo(1);
@@ -478,5 +531,11 @@ class ExtendedImageGesturePageViewState
 
   bool get isHolding => _hold != null;
   bool get isDraging => _drag != null;
-  bool get canDragPage => _gestureRecognizers.isNotEmpty;
+
+  /// 横拖确认前，图片平移即使已到达边界也不能转为翻页。
+  bool get canDragPage =>
+      _gestureRecognizers.isNotEmpty &&
+      (widget.scrollDirection == Axis.vertical ||
+          isDraging ||
+          _horizontalIntent == HorizontalDragIntent.accepted);
 }

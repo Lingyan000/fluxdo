@@ -10,6 +10,9 @@ const directionalHorizontalScrollPhysics =
       DirectionalHorizontalDragGestureRecognizer.new,
     );
 
+/// 起手方向未定时继续采样，确定后保持到本次拖动结束。
+enum HorizontalDragIntent { pending, accepted, rejected }
+
 /// 横向位移超过纵向 2.5 倍且达到触摸水平门槛才接管；起手已明确竖滑时退出本轮竞争。
 ///
 /// 判断发生在竞技场获胜之前，获胜后仍允许反向拖动和取消。
@@ -37,7 +40,7 @@ class DirectionalHorizontalDragGestureRecognizer
   AxisDirection? startDirection;
 
   final Map<int, Offset> _origins = {};
-  Offset _pendingOffset = Offset.zero;
+  HorizontalDragIntent _intent = HorizontalDragIntent.pending;
   bool _directionConfirmed = false;
 
   @override
@@ -52,26 +55,36 @@ class DirectionalHorizontalDragGestureRecognizer
     super.addAllowedPointerPanZoom(event);
   }
 
-  bool get _matchesStartDirection => switch (startDirection) {
-    AxisDirection.right => _pendingOffset.dx > 0,
-    AxisDirection.left => _pendingOffset.dx < 0,
-    null => true,
-    _ => false,
-  };
-
-  double _horizontalStartSlop(PointerDeviceKind kind) {
+  /// 使用落指以来的累计位移，供需要同时处理平移和缩放的组件复用。
+  static HorizontalDragIntent classify(
+    Offset offset,
+    PointerDeviceKind kind,
+    DeviceGestureSettings? gestureSettings, {
+    AxisDirection? startDirection,
+  }) {
+    final matchesDirection = switch (startDirection) {
+      AxisDirection.right => offset.dx > 0,
+      AxisDirection.left => offset.dx < 0,
+      null => true,
+      _ => false,
+    };
     final slop = computeHitSlop(kind, gestureSettings);
-    if (kind == PointerDeviceKind.mouse) return slop;
-    return math.max(
-      slop,
-      (slop * 2).clamp(minTouchHorizontalSlop, maxTouchHorizontalSlop),
-    );
+    final horizontalSlop = kind == PointerDeviceKind.mouse
+        ? slop
+        : math.max(
+            slop,
+            (slop * 2).clamp(minTouchHorizontalSlop, maxTouchHorizontalSlop),
+          );
+    final dx = offset.dx.abs();
+    final dy = offset.dy.abs();
+    if (matchesDirection && dx > horizontalSlop && dx > dy * directionRatio) {
+      return HorizontalDragIntent.accepted;
+    }
+    if (dy > slop || (!matchesDirection && dx > slop)) {
+      return HorizontalDragIntent.rejected;
+    }
+    return HorizontalDragIntent.pending;
   }
-
-  bool _hasHorizontalIntent(PointerDeviceKind kind) =>
-      _pendingOffset.dx.abs() > _horizontalStartSlop(kind) &&
-      _pendingOffset.dx.abs() > _pendingOffset.dy.abs() * directionRatio &&
-      _matchesStartDirection;
 
   @override
   void handleEvent(PointerEvent event) {
@@ -79,13 +92,15 @@ class DirectionalHorizontalDragGestureRecognizer
     if (origin == null) return;
     if (!_directionConfirmed &&
         (event is PointerMoveEvent || event is PointerPanZoomUpdateEvent)) {
-      _pendingOffset = event is PointerPanZoomUpdateEvent
-          ? event.pan - origin
-          : event.position - origin;
-      final slop = computeHitSlop(event.kind, gestureSettings);
-      if (!_hasHorizontalIntent(event.kind) &&
-          (_pendingOffset.dy.abs() > slop ||
-              (!_matchesStartDirection && _pendingOffset.dx.abs() > slop))) {
+      _intent = classify(
+        event is PointerPanZoomUpdateEvent
+            ? event.pan
+            : event.position - origin,
+        event.kind,
+        gestureSettings,
+        startDirection: startDirection,
+      );
+      if (_intent == HorizontalDragIntent.rejected) {
         resolvePointer(event.pointer, GestureDisposition.rejected);
         // 独占竞技场时可能已经默认判胜，仍需主动停止跟踪并通知取消。
         if (_origins.containsKey(event.pointer)) rejectGesture(event.pointer);
@@ -106,7 +121,7 @@ class DirectionalHorizontalDragGestureRecognizer
     double? deviceTouchSlop,
   ) {
     final accepted =
-        _hasHorizontalIntent(pointerDeviceKind) &&
+        _intent == HorizontalDragIntent.accepted &&
         super.hasSufficientGlobalDistanceToAccept(
           pointerDeviceKind,
           deviceTouchSlop,
@@ -125,7 +140,7 @@ class DirectionalHorizontalDragGestureRecognizer
   void didStopTrackingLastPointer(int pointer) {
     super.didStopTrackingLastPointer(pointer);
     _origins.clear();
-    _pendingOffset = Offset.zero;
+    _intent = HorizontalDragIntent.pending;
     _directionConfirmed = false;
   }
 }
