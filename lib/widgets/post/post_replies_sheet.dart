@@ -603,8 +603,9 @@ class _PostRepliesSheetContentState
           topicHasAcceptedAnswer: false,
           acceptedAnswers: const [],
           padding: const EdgeInsets.fromLTRB(12, 4, 12, 0),
+          // 楼层弹层里的回复统一进入完整编辑器。
           onReply: _isLoggedIn
-              ? ({initialContent}) =>
+              ? ({initialContent, forceFullEditor = false}) =>
                     _handleReply(post, initialContent: initialContent)
               : null,
           onEdit: null,

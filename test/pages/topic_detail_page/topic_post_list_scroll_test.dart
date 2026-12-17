@@ -216,7 +216,7 @@ void main() {
                   controller.updateScrollIndexToPostNumber,
               onPostSegmentRangesChanged: controller.updatePostSegmentRanges,
               onJumpToPost: (_) {},
-              onReply: (_, {initialContent}) {},
+              onReply: (_, {initialContent, forceFullEditor = false}) {},
               onEdit: (_) {},
               onRefreshPost: (_) {},
               onVoteChanged: (_, _) {},

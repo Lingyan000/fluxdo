@@ -16,6 +16,7 @@ import '../../utils/blocked_user_filter.dart';
 import '../../utils/dialog_utils.dart';
 import '../common/positioned_stream_list.dart';
 import '../post/quote_navigation_scope.dart';
+import '../post/post_reply.dart';
 import 'nested_post_card.dart';
 
 /// 打开深层嵌套子树弹框
@@ -31,7 +32,7 @@ void showNestedThreadSheet({
   required int maxDepth,
   int? rootPostNumber,
   required bool isLoggedIn,
-  required void Function(Post? replyToPost, {String? initialContent}) onReply,
+  required TopicPostReply onReply,
   required void Function(Post post) onEdit,
   required void Function(int postId) onRefreshPost,
   required void Function(int postNumber) onJumpToPost,
@@ -79,7 +80,7 @@ class _NestedThreadSheetContent extends ConsumerStatefulWidget {
   final NestedTopicParams params;
   final int maxDepth;
   final bool isLoggedIn;
-  final void Function(Post? replyToPost, {String? initialContent}) onReply;
+  final TopicPostReply onReply;
   final void Function(Post post) onEdit;
   final void Function(int postId) onRefreshPost;
   final void Function(int postNumber) onJumpToPost;

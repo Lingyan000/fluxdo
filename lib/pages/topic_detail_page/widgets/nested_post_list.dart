@@ -22,6 +22,7 @@ import '../../../utils/blocked_user_filter.dart';
 import '../../../utils/responsive.dart';
 import '../../../widgets/nested/nested_post_card.dart';
 import '../../../widgets/post/post_item/post_item.dart';
+import '../../../widgets/post/post_reply.dart';
 import '../../../widgets/post/post_typography.dart';
 import '../../../widgets/share/share_post_selection.dart';
 import 'topic_detail_header.dart';
@@ -79,7 +80,7 @@ class NestedPostList extends ConsumerStatefulWidget {
   final void Function(PendingPost pending)? onWithdrawPendingPost;
   final void Function(PendingPost pending)? onWithdrawAndEditPendingPost;
   final VoidCallback? onShowMembers;
-  final void Function(Post? replyToPost, {String? initialContent}) onReply;
+  final TopicPostReply onReply;
   final void Function(Post post) onEdit;
   final void Function(int postId) onRefreshPost;
   final void Function(int postNumber) onJumpToPost;
@@ -696,10 +697,7 @@ class _NestedPostListState extends ConsumerState<NestedPostList> {
               isTopicOwner: true,
               topicHasAcceptedAnswer: widget.detail.hasAcceptedAnswer,
               acceptedAnswers: widget.detail.acceptedAnswers,
-              onReply: widget.isLoggedIn
-                  ? ({initialContent}) =>
-                        widget.onReply(null, initialContent: initialContent)
-                  : null,
+              onReply: widget.isLoggedIn ? widget.onReply.forPost(null) : null,
               onMentionUser: widget.isLoggedIn
                   ? (u) => widget.onReply(null, initialContent: '@$u ')
                   : null,

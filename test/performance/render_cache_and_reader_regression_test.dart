@@ -263,7 +263,7 @@ void main() {
                         isLastChild: true,
                         isLoggedIn: false,
                         blockedUsernames: const {},
-                        onReply: (_, {initialContent}) {},
+                        onReply: (_, {initialContent, forceFullEditor = false}) {},
                         onEdit: (_) {},
                         onRefreshPost: (_) {},
                         onJumpToPost: (_) {},

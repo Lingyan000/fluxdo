@@ -1006,7 +1006,7 @@ void main() {
                     dividerPostIndex: null,
                     onFirstVisiblePostChanged: (_) {},
                     onJumpToPost: (_) {},
-                    onReply: (_, {initialContent}) {},
+                    onReply: (_, {initialContent, forceFullEditor = false}) {},
                     onEdit: (_) {},
                     onRefreshPost: (_) {},
                     onVoteChanged: (_, _) {},

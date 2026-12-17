@@ -14,6 +14,7 @@ import '../../../services/toast_service.dart';
 import '../../../utils/fluxdo_render_callbacks.dart';
 import '../post_boost/boost_actions.dart';
 import '../post_boost/boost_danmaku.dart';
+import '../post_reply.dart';
 import '../post_interaction_scope.dart';
 import '../post_signature_block.dart';
 import '../post_typography.dart';
@@ -479,7 +480,7 @@ class LongPostFooterSegment extends ConsumerWidget {
   final bool topicHasAcceptedAnswer;
   final List<AcceptedAnswer> acceptedAnswers;
   final String? bottomDateSeparatorLabel;
-  final void Function({String? initialContent})? onReply;
+  final PostReplyCallback? onReply;
   final VoidCallback? onEdit;
   final VoidCallback? onShareAsImage;
   final void Function(int postId)? onRefreshPost;

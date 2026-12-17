@@ -24,6 +24,7 @@ import '../../utils/time_utils.dart';
 import '../post/post_item/quote_selection_helper.dart';
 import '../post/post_item/render_parse_cache.dart';
 import '../post/post_interaction_scope.dart';
+import '../post/post_reply.dart';
 import '../crypto/crypto_decrypt_sheet.dart';
 import '../../services/crypto/crypto_cipher_format.dart';
 import '../post/post_item/widgets/post_footer_section/post_footer_section.dart';
@@ -162,7 +163,7 @@ class NestedPostCard extends ConsumerStatefulWidget {
   final bool isLastChild;
   final bool isLoggedIn;
   final Set<String> blockedUsernames;
-  final void Function(Post? replyToPost, {String? initialContent}) onReply;
+  final TopicPostReply onReply;
   final void Function(Post post) onEdit;
   final void Function(int postId) onRefreshPost;
   final void Function(int postNumber) onJumpToPost;
@@ -1069,10 +1070,7 @@ class _NestedPostCardState extends ConsumerState<NestedPostCard> {
                 showFloorNumber: showInlineFloorNumber,
               ),
               onReply: widget.isLoggedIn
-                  ? ({initialContent}) => widget.onReply(
-                      post.postNumber == 1 ? null : post,
-                      initialContent: initialContent,
-                    )
+                  ? widget.onReply.forPost(post.postNumber == 1 ? null : post)
                   : null,
               onEdit: widget.isLoggedIn && post.canEdit
                   ? () => widget.onEdit(post)

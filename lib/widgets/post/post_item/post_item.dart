@@ -16,6 +16,7 @@ import '../../../utils/frame_jank_monitor.dart';
 import '../../common/perf_span_box.dart';
 import '../post_boost/boost_actions.dart';
 import '../post_boost/boost_danmaku.dart';
+import '../post_reply.dart';
 import '../post_interaction_scope.dart';
 import '../post_signature_block.dart';
 import '../post_typography.dart';
@@ -38,7 +39,7 @@ class PostItem extends ConsumerStatefulWidget {
 
   /// 话题分类 id,用于签名的 signatures_show_in_categories 门禁。
   final int? categoryId;
-  final void Function({String? initialContent})? onReply;
+  final PostReplyCallback? onReply;
 
   /// 头像长按菜单「@用户」回调（null = 不可回复，菜单不显示该项）
   final void Function(String username)? onMentionUser;

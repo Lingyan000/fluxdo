@@ -45,6 +45,7 @@ import '../../../widgets/post/post_item/post_item.dart';
 import '../../../widgets/post/post_item/render_parse_cache.dart';
 import '../../../widgets/post/post_item/segmented_long_post.dart';
 import '../../../widgets/post/post_interaction_scope.dart';
+import '../../../widgets/post/post_reply.dart';
 import '../../../widgets/post/post_typography.dart';
 import '../../../widgets/post/small_action_item.dart' show PostTypes;
 import '../../../widgets/post/quote_image_scope.dart';
@@ -96,7 +97,7 @@ class TopicPostList extends StatefulWidget {
   final void Function(Map<int, ({int firstScrollIndex, int lastScrollIndex})>)?
   onPostSegmentRangesChanged;
   final void Function(int postNumber) onJumpToPost;
-  final void Function(Post? replyToPost, {String? initialContent}) onReply;
+  final TopicPostReply onReply;
   final void Function(Post post) onEdit;
   final void Function(Post post)? onShareAsImage;
   final void Function(int postId) onRefreshPost;
@@ -422,8 +423,7 @@ class _TopicPostListState extends State<TopicPostList> {
   int get initialPostIndex => widget.initialPostIndex;
   int? get dividerPostIndex => widget.dividerPostIndex;
   void Function(int postNumber) get onJumpToPost => widget.onJumpToPost;
-  void Function(Post? replyToPost, {String? initialContent}) get onReply =>
-      widget.onReply;
+  TopicPostReply get onReply => widget.onReply;
   void Function(Post post) get onEdit => widget.onEdit;
   void Function(Post post)? get onShareAsImage => widget.onShareAsImage;
   void Function(int postId) get onRefreshPost => widget.onRefreshPost;
@@ -1417,10 +1417,7 @@ class _TopicPostListState extends State<TopicPostList> {
           dateSeparatorLabel: dateSeparatorLabel,
           bottomDateSeparatorLabel: bottomDateSeparatorLabel,
           onLike: () => ToastService.showInfo(S.current.ai_likeInDev),
-          onReply: isLoggedIn
-              ? ({initialContent}) =>
-                    onReply(replyTarget, initialContent: initialContent)
-              : null,
+          onReply: isLoggedIn ? onReply.forPost(replyTarget) : null,
           onMentionUser: onMentionUser,
           onEdit: isLoggedIn && post.canEdit ? () => onEdit(post) : null,
           onShareAsImage: onShareAsImage != null
@@ -1564,10 +1561,7 @@ class _TopicPostListState extends State<TopicPostList> {
           topicHasAcceptedAnswer: detail.hasAcceptedAnswer,
           acceptedAnswers: detail.acceptedAnswers,
           bottomDateSeparatorLabel: bottomDateSeparatorLabel,
-          onReply: isLoggedIn
-              ? ({initialContent}) =>
-                    onReply(replyTarget, initialContent: initialContent)
-              : null,
+          onReply: isLoggedIn ? onReply.forPost(replyTarget) : null,
           onEdit: isLoggedIn && post.canEdit ? () => onEdit(post) : null,
           onShareAsImage: onShareAsImage != null
               ? () => onShareAsImage!(post)

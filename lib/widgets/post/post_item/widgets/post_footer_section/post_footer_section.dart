@@ -24,6 +24,7 @@ import '../../../../../services/notion/notion_bookmark_auto_sync.dart';
 import '../../../../../services/toast_service.dart';
 import '../../../post_links.dart';
 import '../../../post_interaction_scope.dart';
+import '../../../post_reply.dart';
 import '../post_action_bar.dart';
 import '../post_device_source.dart';
 import '../post_voting_control.dart';
@@ -54,7 +55,7 @@ class PostFooterSection extends ConsumerStatefulWidget {
   final bool topicHasAcceptedAnswer;
   final List<AcceptedAnswer> acceptedAnswers;
   final EdgeInsetsGeometry padding;
-  final void Function({String? initialContent})? onReply;
+  final PostReplyCallback? onReply;
   final VoidCallback? onEdit;
   final VoidCallback? onShareAsImage;
   final void Function(int postId)? onRefreshPost;
@@ -314,7 +315,7 @@ class _PostFooterSectionState extends ConsumerState<PostFooterSection> {
 
     if (result is BoostInputReplyResult) {
       // 末尾追加空行，避免与已有草稿粘连
-      widget.onReply?.call(initialContent: '$raw\n\n');
+      widget.onReply?.replyToBoost('$raw\n\n');
       return;
     }
 

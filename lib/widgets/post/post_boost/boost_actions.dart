@@ -14,6 +14,7 @@ import '../../../utils/html_to_markdown.dart';
 import '../../../utils/quote_builder.dart';
 import '../../user/user_card.dart';
 import '../post_item/widgets/boost_flag_sheet.dart';
+import '../post_reply.dart';
 import 'boost_author_popover.dart';
 import '../../../theme/app_colors.dart';
 
@@ -77,7 +78,7 @@ class BoostActions {
     void Function(Boost boost)? onBoostChanged,
     void Function(Boost boost, {required bool restoreCanBoost})?
         onBoostDeleted,
-    void Function({String? initialContent})? onReply,
+    PostReplyCallback? onReply,
   }) async {
     void applyChanged(Boost updated) {
       onBoostChanged?.call(updated);
@@ -172,7 +173,7 @@ class BoostActions {
           postNumber: post.postNumber,
         );
       case BoostAuthorPopoverAction.reply:
-        onReply?.call(initialContent: _replyContent(resolvedBoost));
+        onReply?.replyToBoost(_replyContent(resolvedBoost));
       case BoostAuthorPopoverAction.profile:
         EmbeddedStackScope.openProfile(context, resolvedBoost.user.username);
       case BoostAuthorPopoverAction.flag:
