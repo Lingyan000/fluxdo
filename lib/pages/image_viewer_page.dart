@@ -77,6 +77,7 @@ part 'image_viewer_region.dart';
 class ImageViewerPage extends ConsumerStatefulWidget {
   final String? imageUrl;
   final Uint8List? imageBytes;
+  final ViewerMemoryImage? _prepared;
 
   /// 由调用方读取图片，查看器不接触 URL、凭据或网络缓存。
   /// 首次打开和用户重试时调用；适用于有独立访问策略的图片来源。
@@ -120,6 +121,7 @@ class ImageViewerPage extends ConsumerStatefulWidget {
     super.key,
     this.imageUrl,
     this.imageBytes,
+    this._prepared,
     this.imageLoader,
     this.heroTag,
     this.galleryImages,
@@ -135,8 +137,13 @@ class ImageViewerPage extends ConsumerStatefulWidget {
     this.heroSourceFit,
     this.heroSourceRadius = 0,
     this.heroSourceCircular = false,
-  }) : assert(imageUrl != null || imageBytes != null || imageLoader != null),
-       assert(imageLoader == null || (imageUrl == null && imageBytes == null));
+  }) : assert(
+         (imageUrl == null ? 0 : 1) +
+                 (imageBytes == null ? 0 : 1) +
+                 (imageLoader == null ? 0 : 1) +
+                 (_prepared == null ? 0 : 1) ==
+             1,
+       );
 
   /// 查看器路由的黑底/整页淡入淡出曲线:
   /// - push：前 72%（~180ms）快速立住黑底，干脆利落；
@@ -308,6 +315,48 @@ class ImageViewerPage extends ConsumerStatefulWidget {
   static Future<void> openBytes(BuildContext context, Uint8List bytes) =>
       _openMemory(context, ImageViewerPage(imageBytes: bytes));
 
+  /// 立即取得独立句柄。来源离屏、重新排版或被编辑都不会影响大图。
+  static Future<void> openDecoded(BuildContext context, ui.Image image) =>
+      _openPrepared(context, ViewerMemoryImage._decoded(image.clone()));
+
+  /// 只记录一次绘制指令，缩放时由画布按当前倍率绘制。
+  static Future<void> openCanvas(
+    BuildContext context, {
+    required Size size,
+    required void Function(Canvas, Size) paint,
+    required Future<Uint8List> Function() exportPng,
+  }) {
+    final recorder = ui.PictureRecorder();
+    final canvas = Canvas(recorder)..clipRect(Offset.zero & size);
+    try {
+      paint(canvas, size);
+    } catch (_) {
+      recorder.endRecording().dispose();
+      rethrow;
+    }
+    return _openPrepared(
+      context,
+      ViewerMemoryImage._vector(
+        (picture: recorder.endRecording(), size: size),
+        exportPng,
+      ),
+    );
+  }
+
+  static Future<void> _openPrepared(
+    BuildContext context,
+    ViewerMemoryImage image,
+  ) async {
+    try {
+      await _openMemory(
+        context,
+        ImageViewerPage(prepared: image, enableShare: true),
+      );
+    } finally {
+      image._dispose();
+    }
+  }
+
   /// 打开受控来源的大图。加载、重试与图片操作均复用同一份内存数据。
   static Future<void> openWithLoader(
     BuildContext context, {
@@ -327,29 +376,34 @@ class ImageViewerPage extends ConsumerStatefulWidget {
     }
   }
 
-  static Future<void> _openMemory(BuildContext context, ImageViewerPage page, {Future<void>? closeWhen}) {
+  static Future<void> _openMemory(
+    BuildContext context,
+    ImageViewerPage page, {
+    Future<void>? closeWhen,
+  }) {
     final navigator = Navigator.of(context);
     final route = InteractionPageRouteBuilder<void>(
-        settings: RouteSettings(arguments: ImagePresentationRoute()),
-        opaque: false,
-        barrierColor: Colors.transparent,
-        transitionDuration: const Duration(milliseconds: 220),
-        reverseTransitionDuration: const Duration(milliseconds: 170),
-        pageBuilder: (context, animation, secondaryAnimation) {
-          return page;
-        },
-        transitionsBuilder: (_, animation, _, child) => _RouteFade(
-          animation: animation,
-          enableScale: true,
-          child: child,
-        ),
-      );
+      settings: RouteSettings(arguments: ImagePresentationRoute()),
+      opaque: false,
+      barrierColor: Colors.transparent,
+      transitionDuration: const Duration(milliseconds: 220),
+      reverseTransitionDuration: const Duration(milliseconds: 170),
+      pageBuilder: (context, animation, secondaryAnimation) {
+        return page;
+      },
+      transitionsBuilder: (_, animation, _, child) =>
+          _RouteFade(animation: animation, enableScale: true, child: child),
+    );
     if (closeWhen != null) {
-      unawaited(closeWhen.then((_) {
-        if (route.isActive && navigator.mounted) navigator.removeRoute(route);
-      }));
+      unawaited(
+        closeWhen.then((_) {
+          if (route.isActive && navigator.mounted) navigator.removeRoute(route);
+        }),
+      );
     }
-    return navigator.push(route);
+    final popped = navigator.push(route);
+    // pop 返回时退场动画仍在绘制，必须等路由移除后才能释放像素和画布。
+    return page._prepared == null ? popped : route.completed;
   }
 
   @override
@@ -506,11 +560,10 @@ class _DesktopChromeSlideState extends State<_DesktopChromeSlide> {
 
 class _ImageViewerPageState extends ConsumerState<ImageViewerPage>
     with TickerProviderStateMixin, DoubleTapZoomMixin, WidgetsBindingObserver {
-  _ViewerMemoryImage? _memoryImage;
+  ViewerMemoryImage? _memoryImage;
   final _memoryRetryKey = GlobalKey();
   bool _memoryLoading = false;
-  bool get _usesMemory =>
-      widget.imageBytes != null || widget.imageLoader != null;
+  bool get _usesMemory => widget.imageUrl == null;
   bool get _imageToolsAvailable => !_usesMemory || _memoryImage != null;
 
   int get _viewerMaxDimension => (View.of(context).physicalSize.longestSide * 3)
@@ -528,7 +581,7 @@ class _ImageViewerPageState extends ConsumerState<ImageViewerPage>
           ? Future.value(widget.imageBytes!)
           : widget.imageLoader!());
       if (!mounted) return;
-      final image = await _ViewerMemoryImage.prepare(
+      final image = await ViewerMemoryImage._prepare(
         bytes,
         _viewerMaxDimension,
       );
@@ -649,8 +702,12 @@ class _ImageViewerPageState extends ConsumerState<ImageViewerPage>
 
   final Map<int, _ViewerRegion> _regions = {};
 
-  double get _defaultMaxScale =>
-      PlatformUtils.isDesktop ? 8 : (_usesMemory ? 5 : 4);
+  double get _defaultMaxScale {
+    if (widget._prepared case final image?) {
+      return image.vector != null ? 16 : 10;
+    }
+    return PlatformUtils.isDesktop ? 8 : (_usesMemory ? 5 : 4);
+  }
 
   GestureConfig _viewerConfig(bool inPageView, double maxScale) => GestureConfig(
     minScale: 1,
@@ -1024,10 +1081,11 @@ class _ImageViewerPageState extends ConsumerState<ImageViewerPage>
     );
     currentIndex = widget.initialIndex;
     _activeHeroPage = ValueNotifier(currentIndex);
+    _memoryImage = widget._prepared;
     if (widget.imageBytes case final bytes?) {
       // 已有位图立即显示；SVG 需先转换为不含外链资源的本地位图。
       if (!SvgUtils.isSvgBytes(bytes)) {
-        _memoryImage = _ViewerMemoryImage(bytes);
+        _memoryImage = ViewerMemoryImage._bytes(bytes);
       }
     }
     if (_usesMemory && _memoryImage == null) {
@@ -1348,6 +1406,10 @@ class _ImageViewerPageState extends ConsumerState<ImageViewerPage>
   void _imageReady(int index, ImageInfo info, {String? url}) {
     final size = Size(info.image.width.toDouble(), info.image.height.toDouble());
     if (url != null) cacheImageSize(url, size);
+    _imageSizeReady(index, size, url: url);
+  }
+
+  void _imageSizeReady(int index, Size size, {String? url}) {
     _recordNaturalSize(index, size);
     if (widget.livePhotos.containsKey(url)) return;
 
@@ -1360,7 +1422,10 @@ class _ImageViewerPageState extends ConsumerState<ImageViewerPage>
     if (fill > controller.config.maxScale) {
       controller.config = _viewerConfig(controller.config.inPageView, fill);
     }
-    if (size.longestSide < _viewerMaxDimension - 1) return;
+    if (widget._prepared != null ||
+        size.longestSide < _viewerMaxDimension - 1) {
+      return;
+    }
     final bytes = _memoryImage?.bytes;
     _regions.putIfAbsent(
       index,
@@ -1805,28 +1870,31 @@ class _ImageViewerPageState extends ConsumerState<ImageViewerPage>
     return null;
   }
 
-  Future<Uint8List> _loadToolImage(String? url, CancelToken token) async {
-    final bytes = _usesMemory
-        ? (_memoryImage?.bytes ?? (throw StateError('图片尚未加载')))
-        : await BlobImageCache.fetch(
+  Future<Uint8List> _loadOriginal(String? url, CancelToken token) async {
+    final bytes = await (_usesMemory
+        ? (_memoryImage?.readBytes() ?? (throw StateError('图片尚未加载')))
+        : BlobImageCache.fetch(
             BlobImageCache.originalBucket,
             url!,
             cancellation: token,
-          );
+          ));
     if (token.isCancelled) throw token.cancelError!;
-    return ImageToolBytes.png(bytes);
+    return bytes;
   }
 
-  Future<Uint8List> _loadOcrImage(String? url, CancelToken token) async {
-    final bytes = _usesMemory
-        ? (_memoryImage?.bytes ?? (throw StateError('图片尚未加载')))
-        : await BlobImageCache.fetch(
-          BlobImageCache.originalBucket,
-          url!,
-          cancellation: token,
-        );
-    if (token.isCancelled) throw token.cancelError!;
-    return ImageToolBytes.ocrBytes(bytes);
+  Future<Uint8List> _loadToolImage(String? url, CancelToken token) async =>
+      ImageToolBytes.png(await _loadOriginal(url, token));
+
+  Future<Uint8List> _loadOcrImage(String? url, CancelToken token) async =>
+      ImageToolBytes.ocrBytes(await _loadOriginal(url, token));
+
+  /// 直接选字是可选能力。模型目录或平台服务暂不可用时保留正常的看图交互。
+  Future<bool> _canSelectImageText() async {
+    try {
+      return await isOcrReady(ref);
+    } catch (_) {
+      return false;
+    }
   }
 
   void _schedulePassiveOcrIfNeeded() {
@@ -1855,7 +1923,7 @@ class _ImageViewerPageState extends ConsumerState<ImageViewerPage>
           !_readDirectTextSelect()) {
         return;
       }
-      final ready = await isOcrReady(ref);
+      final ready = await _canSelectImageText();
       if (!mounted ||
           !ready ||
           targetPage != currentIndex ||
@@ -1916,13 +1984,7 @@ class _ImageViewerPageState extends ConsumerState<ImageViewerPage>
       return;
     }
 
-    bool ready;
-    try {
-      ready = await isOcrReady(ref);
-    } catch (_) {
-      openMenu();
-      return;
-    }
+    final ready = await _canSelectImageText();
     if (!mounted ||
         !context.mounted ||
         currentIndex != targetPage ||
@@ -2104,10 +2166,13 @@ class _ImageViewerPageState extends ConsumerState<ImageViewerPage>
     _isSaving.value = true;
     try {
       await ImageSaveUtils.saveBytes(
-        image.bytes,
+        await image.readBytes(),
         fileName:
             'fluxdo_${DateTime.now().millisecondsSinceEpoch}.${image.extension}',
       );
+    } catch (e) {
+      debugPrint('[ImageViewerPage] saveMemoryImage error: $e');
+      if (mounted) ToastService.showError(S.current.share_saveFailed);
     } finally {
       if (mounted) _isSaving.value = false;
     }
@@ -2140,10 +2205,12 @@ class _ImageViewerPageState extends ConsumerState<ImageViewerPage>
     if (image == null || _isSharing.value) return;
     _isSharing.value = true;
     try {
+      final bytes = await image.readBytes();
+      if (!mounted) return;
       final file = await ShareUtils.createOutboxFile(
         'fluxdo_${DateTime.now().millisecondsSinceEpoch}.${image.extension}',
       );
-      await file.writeAsBytes(image.bytes);
+      await file.writeAsBytes(bytes);
       if (!mounted) return;
       await ShareUtils.shareFile(
         XFile(file.path, mimeType: ShareUtils.imageMimeType(image.extension)),
@@ -2478,28 +2545,7 @@ class _ImageViewerPageState extends ConsumerState<ImageViewerPage>
                       context,
                       position: details.globalPosition,
                     ),
-                    child: _memoryImage == null
-                        ? (_memoryLoading
-                              ? _buildImageLoadingProgress(context, null)
-                              : _buildMemoryError())
-                        : GestureImageView(
-                            image: ResizeImage(
-                              MemoryImage(_memoryImage!.bytes),
-                              width: _viewerMaxDimension,
-                              height: _viewerMaxDimension,
-                              policy: ResizeImagePolicy.fit,
-                            ),
-                            controller: _obtainGestureController(
-                              0,
-                              inPageView: false,
-                            ),
-                            fit: BoxFit.contain,
-                            enableSlideOutPage: true,
-                            onDoubleTap: (state) => _zoomImage(state, 0),
-                            onImageLoaded: (info) => _imageReady(0, info),
-                            failedBuilder: (_, _) => _buildMemoryError(),
-                            progressBuilder: _buildImageLoadingProgress,
-                          ),
+                    child: _buildMemoryContent(enableSlideOutPage: true),
                   ),
                   if (hasExplicitOverlay || hasPassiveOverlay)
                     _buildActiveLiveOverlay(passive: hasPassiveOverlay),
@@ -2839,6 +2885,45 @@ class _ImageViewerPageState extends ConsumerState<ImageViewerPage>
     );
   }
 
+  Widget _buildMemoryContent({required bool enableSlideOutPage}) {
+    final image = _memoryImage;
+    if (image == null) {
+      return _memoryLoading
+          ? _buildImageLoadingProgress(context, null)
+          : _buildMemoryError();
+    }
+    final controller = _obtainGestureController(0, inPageView: false);
+    final bytes = image.bytes;
+    if (image.size case final size?) _imageSizeReady(0, size);
+    final content = GestureImageView(
+      image: bytes == null
+          ? null
+          : ResizeImage(
+              MemoryImage(bytes),
+              width: _viewerMaxDimension,
+              height: _viewerMaxDimension,
+              policy: ResizeImagePolicy.fit,
+            ),
+      contentBuilder: bytes != null
+          ? null
+          : (_, controller) => RawGestureImage(
+              controller: controller,
+              image: image.decoded,
+              picture: image.vector,
+              fit: BoxFit.contain,
+            ),
+      controller: controller,
+      enableSlideOutPage: enableSlideOutPage,
+      onDoubleTap: (state) => _zoomImage(state, 0),
+      onImageLoaded: (info) => _imageReady(0, info),
+      failedBuilder: (_, _) => _buildMemoryError(),
+      progressBuilder: _buildImageLoadingProgress,
+    );
+    return enableSlideOutPage
+        ? content
+        : RotatedBox(quarterTurns: _rotationForPage(0), child: content);
+  }
+
   Widget _buildDesktopCanvas(
     BuildContext context, {
     required bool isMemory,
@@ -2853,28 +2938,7 @@ class _ImageViewerPageState extends ConsumerState<ImageViewerPage>
         behavior: HitTestBehavior.translucent,
         onSecondaryTapUp: (details) =>
             _showBytesContextMenu(context, position: details.globalPosition),
-        child: _memoryImage == null
-            ? (_memoryLoading
-                ? _buildImageLoadingProgress(context, null)
-                : _buildMemoryError())
-            : RotatedBox(
-          quarterTurns: _rotationForPage(0),
-          child: GestureImageView(
-            image: ResizeImage(
-              MemoryImage(_memoryImage!.bytes),
-              width: _viewerMaxDimension,
-              height: _viewerMaxDimension,
-              policy: ResizeImagePolicy.fit,
-            ),
-            controller: _obtainGestureController(0, inPageView: false),
-            fit: BoxFit.contain,
-            enableSlideOutPage: false,
-            onDoubleTap: (state) => _zoomImage(state, 0),
-            failedBuilder: (_, _) => _buildMemoryError(),
-            progressBuilder: _buildImageLoadingProgress,
-            onImageLoaded: (info) => _imageReady(0, info),
-          ),
-        ),
+        child: _buildMemoryContent(enableSlideOutPage: false),
       );
     } else if (!isGallery) {
       final url = widget.imageUrl!;

@@ -249,6 +249,12 @@ class _MarkdownBodyState extends State<MarkdownBody> {
       processedData,
       extensionSet: md.ExtensionSet.gitHubFlavored,
     );
+    // 本地 Markdown 输出 language-*，正文解析器按 Discourse 的 lang-* 识别
+    // 围栏语言。首帧和离线预览也要让 Mermaid 进入同一个图表组件。
+    html = html.replaceAll(
+      '<pre><code class="language-',
+      '<pre><code class="lang-',
+    );
 
     // 8. 后处理：将 grid 占位符替换回 div.d-image-grid 包裹的图片
     html = _restoreGridBlocks(html, gridBlocks);

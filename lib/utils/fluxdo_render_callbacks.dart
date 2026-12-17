@@ -21,8 +21,6 @@ import '../l10n/s.dart';
 import '../constants.dart';
 import '../modules/mini_apps/mini_app_url.dart';
 import '../modules/mini_apps/mini_app_embed_card.dart';
-import '../pages/mermaid_viewer_page.dart';
-import '../services/diagram_renderer.dart';
 import '../widgets/content/diagram_view.dart';
 import '../widgets/content/plugin_block_preview.dart';
 import '../widgets/markdown_editor/diagram_preview.dart';
@@ -1828,6 +1826,7 @@ class _MermaidBlockState extends State<_MermaidBlock> {
   static final _codeView = RenderStateSlot<bool>();
   static final _vertical = RenderStateSlot<double>();
   static final _horizontal = RenderStateSlot<double>();
+  final _diagramKey = GlobalKey<DiagramViewState>();
   late bool _showCode;
   bool _shouldLoad = false;
   bool _initialized = false;
@@ -1940,14 +1939,15 @@ class _MermaidBlockState extends State<_MermaidBlock> {
       );
     }
     return DiagramView(
+      key: _diagramKey,
       source: widget.code,
       loading: _buildShimmer(theme),
-      builder: (frame) => ContentTapTarget(
+      builder: (canvas, openViewer) => ContentTapTarget(
         cursor: imageZoomCursor,
-        onTap: () => MermaidViewerPage.openImage(context, frame as MermaidFrame),
+        onTap: openViewer,
         child: Padding(
           padding: const EdgeInsets.all(12),
-          child: DiagramCanvas(frame),
+          child: canvas,
         ),
       ),
       errorBuilder: (_, retry) => Center(
@@ -2060,7 +2060,7 @@ class _MermaidBlockState extends State<_MermaidBlock> {
                 const Spacer(),
                 if (!_showCode)
                   InkWell(
-                    onTap: () => MermaidViewerPage.open(context, widget.code),
+                    onTap: () => _diagramKey.currentState?.openViewer(),
                     customBorder: RoundedSuperellipseBorder(
                       borderRadius: context.shapes.borderRadius(4),
                     ),

@@ -9,8 +9,6 @@ import 'package:m3e_ui/m3e_ui.dart';
 import 'package:material_ui/material_ui.dart';
 
 import '../../l10n/s.dart';
-import '../../services/diagram_renderer.dart';
-import '../../utils/dialog_utils.dart';
 import '../content/diagram_view.dart';
 import 'rich_composer/semantic_composer_codec.dart';
 
@@ -40,29 +38,6 @@ class DiagramPreview extends StatefulWidget {
 
 class _DiagramPreviewState extends State<DiagramPreview> {
   bool _sourceVisible = false;
-
-  Future<void> _zoom(DiagramFrame frame) async {
-    // 大图存续期间，原预览可能因离屏或编辑而释放其像素句柄。
-    final zoom = frame is GraphvizFrame
-        ? GraphvizFrame(frame.image.clone())
-        : frame;
-    try {
-      await showAppDialog<void>(
-        context: context,
-        builder: (context) => Dialog.fullscreen(
-          child: Stack(
-            fit: StackFit.expand,
-            children: [
-              InteractiveViewer(maxScale: 10, child: DiagramCanvas(zoom)),
-              const Align(alignment: Alignment.topRight, child: CloseButton()),
-            ],
-          ),
-        ),
-      );
-    } finally {
-      zoom.dispose();
-    }
-  }
 
   @override
   Widget build(BuildContext context) {
@@ -132,12 +107,9 @@ class _DiagramPreviewState extends State<DiagramPreview> {
                             ],
                           ),
                         ),
-                        builder: (frame) => Tooltip(
+                        builder: (canvas, openViewer) => Tooltip(
                           message: s.common_fullscreenOpen,
-                          child: InkWell(
-                            onTap: () => _zoom(frame),
-                            child: DiagramCanvas(frame),
-                          ),
+                          child: InkWell(onTap: openViewer, child: canvas),
                         ),
                       ),
                       if (source)

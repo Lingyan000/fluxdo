@@ -1,4 +1,4 @@
-import 'dart:ui' as ui show Image;
+import 'dart:ui' as ui show Image, Picture;
 
 import 'package:material_ui/material_ui.dart' hide Image;
 import 'package:flutter/rendering.dart';
@@ -6,6 +6,9 @@ import 'package:flutter/rendering.dart';
 import '../gesture/gesture_controller.dart';
 import '../gesture/utils.dart';
 import 'painting.dart';
+
+/// 由调用方持有的矢量绘制记录。手势只改变画布变换，无需重新执行排版和绘制回调。
+typedef GesturePicture = ({ui.Picture picture, Size size});
 
 /// 手势图层 —— 直接监听 [ImageGestureController] 的绘制叶子。
 ///
@@ -21,17 +24,19 @@ class RawGestureImage extends LeafRenderObjectWidget {
     super.key,
     required this.controller,
     this.image,
+    this.picture,
     this.scale = 1.0,
     this.opacity,
     this.fit,
     this.alignment = Alignment.center,
     this.filterQuality = FilterQuality.medium,
-  });
+  }) : assert(picture == null || (image == null && opacity == null));
 
   final ImageGestureController controller;
 
   /// The image to display.
   final ui.Image? image;
+  final GesturePicture? picture;
 
   /// Specifies the image's scale.
   final double scale;
@@ -58,6 +63,7 @@ class RawGestureImage extends LeafRenderObjectWidget {
     return RenderRawGestureImage(
       controller: controller,
       image: image?.clone(),
+      picture: picture,
       scale: scale,
       opacity: opacity,
       fit: fit,
@@ -79,6 +85,7 @@ class RawGestureImage extends LeafRenderObjectWidget {
     renderObject
       ..controller = controller
       ..image = image?.clone()
+      ..picture = picture
       ..scale = scale
       ..opacity = opacity
       ..fit = fit
@@ -96,6 +103,7 @@ class RenderRawGestureImage extends RenderBox {
   RenderRawGestureImage({
     required ImageGestureController controller,
     ui.Image? image,
+    GesturePicture? picture,
     double scale = 1.0,
     Animation<double>? opacity,
     BoxFit? fit,
@@ -103,6 +111,7 @@ class RenderRawGestureImage extends RenderBox {
     FilterQuality filterQuality = FilterQuality.medium,
   }) : _controller = controller,
        _image = image,
+       _picture = picture,
        _scale = scale,
        _opacity = opacity,
        _fit = fit,
@@ -150,6 +159,14 @@ class RenderRawGestureImage extends RenderBox {
       return;
     }
     _scale = value;
+    markNeedsPaint();
+  }
+
+  GesturePicture? _picture;
+  GesturePicture? get picture => _picture;
+  set picture(GesturePicture? value) {
+    if (_picture == value) return;
+    _picture = value;
     markNeedsPaint();
   }
 
@@ -230,38 +247,64 @@ class RenderRawGestureImage extends RenderBox {
 
   Rect? _imageRectIn(RenderBox target) {
     final image = _image;
+    final natural =
+        _picture?.size ??
+        (image == null
+            ? null
+            : Size(image.width.toDouble(), image.height.toDouble()));
     if (!attached ||
         !hasSize ||
         size.isEmpty ||
         !target.attached ||
-        image == null ||
+        natural == null ||
         (_opacity?.value ?? 1.0) <= 0) {
       return null;
     }
 
     // 手势状态中的矩形属于最近一次绘制的画布，先恢复同一坐标系计算，
     // 再用渲染树变换映射到覆盖层，不能仅减去 layoutRect 的起点。
-    final details = _controller.details;
+    // 查询不能修改控制器，且要使用当前手势，避免缩放时落后绘制一帧。
+    final rect = _destination(
+      natural,
+      _controller.details?.copy(),
+    ).shift(-_paintOffset);
+    final transformed = MatrixUtils.transformRect(getTransformTo(target), rect);
+    return transformed.isFinite && !transformed.isEmpty ? transformed : null;
+  }
+
+  Rect _destination(Size natural, GestureDetails? details) {
     final slideOffset = details?.slidePageOffset ?? Offset.zero;
     final layout = (_paintOffset & size).shift(-slideOffset);
     final fitted = applyBoxFit(
       _fit ?? BoxFit.scaleDown,
-      Size(image.width.toDouble(), image.height.toDouble()) / _scale,
+      natural / _scale,
       size,
     );
     var rect = _alignment.inscribe(fitted.destination, layout);
     if (details != null) {
-      // 查询不能修改控制器，且要使用当前手势，避免缩放时落后绘制一帧。
-      rect = details.copy().calculateFinalDestinationRect(layout, rect);
+      rect = details.calculateFinalDestinationRect(layout, rect);
     }
-    rect = rect.shift(slideOffset - _paintOffset);
-    final transformed = MatrixUtils.transformRect(getTransformTo(target), rect);
-    return transformed.isFinite && !transformed.isEmpty ? transformed : null;
+    return rect.shift(slideOffset);
   }
 
   @override
   void paint(PaintingContext context, Offset offset) {
     _paintOffset = offset;
+    if (_picture case final picture?) {
+      if (size.isEmpty || picture.size.isEmpty) return;
+      final rect = _destination(picture.size, _controller.details);
+      final canvas = context.canvas;
+      canvas.save();
+      canvas.clipRect(offset & size);
+      canvas.translate(rect.left, rect.top);
+      canvas.scale(
+        rect.width / picture.size.width,
+        rect.height / picture.size.height,
+      );
+      canvas.drawPicture(picture.picture);
+      canvas.restore();
+      return;
+    }
     final ui.Image? image = _image;
     if (image == null) {
       return;

@@ -242,7 +242,7 @@ Future<_StubOcrService> _openViewer(
   expect(views, isNotEmpty);
   await tester.runAsync(() async {
     for (final view in views) {
-      await precacheImage(view.image, sourceContext).timeout(
+      await precacheImage(view.image!, sourceContext).timeout(
         const Duration(seconds: 5),
       );
     }

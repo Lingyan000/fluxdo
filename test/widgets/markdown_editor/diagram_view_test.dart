@@ -1,8 +1,10 @@
 import 'package:app_icons/app_icons.dart';
+import 'package:extended_image_lite/extended_image_lite.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:fluxdo/l10n/s.dart';
-import 'package:fluxdo/pages/mermaid_viewer_page.dart';
+import 'package:fluxdo/pages/image_viewer_page.dart';
 import 'package:fluxdo/services/diagram_renderer.dart';
+import 'package:fluxdo/services/preloaded_data_service.dart';
 import 'package:fluxdo/services/svg_resvg_service.dart';
 import 'package:fluxdo/utils/fluxdo_render_callbacks.dart';
 import 'package:fluxdo/widgets/common/image_capture_scope.dart';
@@ -10,6 +12,7 @@ import 'package:fluxdo/widgets/content/diagram_view.dart';
 import 'package:fluxdo/widgets/markdown_editor/composer_element_dialog.dart';
 import 'package:fluxdo/widgets/markdown_editor/composer_elements.dart';
 import 'package:fluxdo/widgets/markdown_editor/diagram_preview.dart';
+import 'package:fluxdo/widgets/markdown_editor/markdown_renderer.dart';
 import 'package:fluxdo_render/fluxdo_render.dart'
     show CodeBlockNode, ScreenshotMode;
 import 'package:material_ui/material_ui.dart';
@@ -40,6 +43,13 @@ void main() {
     void stable() =>
         expect([field, preview, confirm].map(tester.getRect), geometry);
     await waitForDiagram(tester, mermaidWithLabel('A'));
+    stable();
+    await tester.tap(find.byType(DiagramCanvas));
+    await tester.pumpAndSettle();
+    expect(find.byType(ImageViewerPage), findsOneWidget);
+    await tester.binding.handlePopRoute();
+    await tester.pumpAndSettle();
+    expect(field, findsOneWidget);
     stable();
     await tester.enterText(
       field,
@@ -112,8 +122,13 @@ void main() {
     );
     await tester.tap(find.byType(DiagramCanvas));
     await tester.pumpAndSettle();
-    expect(find.byType(InteractiveViewer), findsOneWidget);
-    await tester.tap(find.byType(CloseButton));
+    expect(find.byType(ImageViewerPage), findsOneWidget);
+    expect(find.byType(GestureImageView), findsOneWidget);
+    expect(
+      tester.widget<RawGestureImage>(find.byType(RawGestureImage)).picture,
+      isNotNull,
+    );
+    await tester.tap(find.byIcon(Symbols.close_rounded));
     await tester.pumpAndSettle();
     final before = tester.getRect(find.byType(DiagramPreview));
     await tester.tap(find.byTooltip(S.current.editor_showSource));
@@ -124,6 +139,33 @@ void main() {
     await tester.pump();
     expect(find.byType(DiagramCanvas), findsOneWidget);
     expect(tester.getRect(find.byType(DiagramPreview)), before);
+    await tester.pumpWidget(const SizedBox());
+  });
+
+  testWidgets('移动端源码首帧预览可直接在公共查看器里看图并下滑回到预览', (tester) async {
+    // 站点设置尚不可用，明确走本地 Markdown 预览，不发起首页请求。
+    final preloaded = PreloadedDataService()..debugSeed(loaded: true);
+    addTearDown(preloaded.reset);
+    await pumpApp(
+      tester,
+      const Scaffold(
+        body: MarkdownBody(data: '```mermaid\ngraph LR\n A-->B\n```'),
+      ),
+      desktop: false,
+    );
+    await waitForDiagram(tester, mermaidWithLabel('B'));
+    await tester.tap(find.byType(DiagramCanvas));
+    await tester.pumpAndSettle();
+    expect(find.byType(ImageViewerPage), findsOneWidget);
+    expect(find.byType(ExtendedImageSlidePage), findsOneWidget);
+    await tester.fling(
+      find.byType(GestureImageView),
+      const Offset(0, 240),
+      1200,
+    );
+    await tester.pumpAndSettle();
+    expect(find.byType(ImageViewerPage), findsNothing);
+    expect(mermaidWithLabel('B'), findsOneWidget);
     await tester.pumpWidget(const SizedBox());
   });
 
@@ -151,24 +193,36 @@ void main() {
         ),
       ),
     );
-    await waitForDiagram(tester);
+    // 工具栏在第一帧排版前即可点击，重复点击不应打开两个查看器。
+    await tester.tap(find.byIcon(Symbols.pan_zoom_rounded));
+    await tester.tap(find.byIcon(Symbols.pan_zoom_rounded));
+    await waitForDiagram(tester, find.byType(ImageViewerPage));
+    await tester.pumpAndSettle();
+    await tester.binding.handlePopRoute();
+    await tester.pumpAndSettle();
+    expect(find.byType(ImageViewerPage), findsNothing);
     final ready = capture.waitForPaint();
     await tester.pump();
     expect(await ready, isTrue);
     final before = tester.getSize(find.byType(AspectRatio).first);
-    await tester.tap(find.byIcon(Symbols.pan_zoom_rounded));
-    await tester.pump();
-    await waitForDiagram(
-      tester,
-      find.descendant(
-        of: find.byType(MermaidViewerPage),
-        matching: find.byType(DiagramCanvas),
-      ),
-    );
-    await tester.pumpAndSettle();
-    expect(find.byType(InteractiveViewer), findsOneWidget);
-    await tester.binding.handlePopRoute();
-    await tester.pumpAndSettle();
+    for (final target in [
+      find.byIcon(Symbols.pan_zoom_rounded),
+      find.byType(DiagramCanvas),
+    ]) {
+      await tester.tap(target);
+      await tester.pumpAndSettle();
+      expect(find.byType(ImageViewerPage), findsOneWidget);
+      final raw = tester.widget<RawGestureImage>(find.byType(RawGestureImage));
+      expect(raw.picture, isNotNull);
+      expect(raw.image, isNull);
+      expect(raw.controller.config.maxScale, 16);
+      await tester.tap(find.byIcon(Symbols.add_rounded));
+      await tester.pumpAndSettle();
+      expect(raw.controller.details!.totalScale, greaterThan(1));
+      await tester.binding.handlePopRoute();
+      await tester.pumpAndSettle();
+      expect(find.byType(ImageViewerPage), findsNothing);
+    }
     await tester.tap(find.text(S.current.codeBlock_code));
     await tester.pumpAndSettle();
     expect(find.text(S.current.codeBlock_chart), findsOneWidget);
@@ -210,7 +264,18 @@ void main() {
         .widget<DiagramCanvas>(find.byType(DiagramCanvas))
         .frame;
     expect(graph, isA<GraphvizFrame>());
+    final original = (graph as GraphvizFrame).image;
+    await tester.tap(find.byType(DiagramCanvas));
+    await tester.pumpAndSettle();
+    expect(find.byType(ImageViewerPage), findsOneWidget);
+    final raw = tester.widget<RawGestureImage>(find.byType(RawGestureImage));
+    expect(raw.image!.isCloneOf(original), isTrue);
+    expect(raw.picture, isNull);
+    await tester.binding.handlePopRoute();
+    await tester.pumpAndSettle();
+    expect(raw.image!.debugDisposed, isTrue);
+    expect(original.debugDisposed, isFalse);
     await tester.pumpWidget(const SizedBox());
-    expect((graph as GraphvizFrame).image.debugDisposed, isTrue);
+    expect(original.debugDisposed, isTrue);
   });
 }

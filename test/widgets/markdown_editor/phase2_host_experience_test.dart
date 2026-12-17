@@ -10,6 +10,7 @@ import 'package:shared_preferences/shared_preferences.dart';
 import 'package:fluxdo/l10n/s.dart';
 import 'package:fluxdo/models/emoji.dart';
 import 'package:fluxdo/models/user.dart';
+import 'package:fluxdo/pages/image_viewer_page.dart';
 import 'package:fluxdo/providers/core_providers.dart';
 import 'package:fluxdo/providers/emoji_provider.dart';
 import 'package:fluxdo/providers/theme_provider.dart';
@@ -1172,8 +1173,16 @@ void main() {
         desktop: true,
         settle: false,
       );
-      await waitForDiagram(tester, mermaidWithLabel('A'));
+      final chart = mermaidWithLabel('A');
+      await waitForDiagram(tester, chart);
       await tester.pumpAndSettle();
+      await tester.ensureVisible(chart);
+      await tester.tap(chart);
+      await tester.pumpAndSettle();
+      expect(find.byType(ImageViewerPage), findsOneWidget);
+      await tester.binding.handlePopRoute();
+      await tester.pumpAndSettle();
+      expect(chart, findsOneWidget);
 
       final editor = tester.widget<FluxdoEditor>(find.byType(FluxdoEditor)).state;
       expect(editor.blocks.whereType<IslandBlock>().length, 3);

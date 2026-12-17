@@ -29,17 +29,20 @@ final class MermaidFrame extends DiagramFrame {
   const MermaidFrame(this.scene);
   final RenderScene scene;
 
-  /// 只有打开位图查看器、保存或分享时才编码 PNG。
+  /// 全屏底色独立于主题。透明图使用和正文、导出相同的底色，避免文字看不清。
+  RenderScene withBackground(ui.Color background) =>
+      scene.background?.alpha == 255
+      ? scene
+      : RenderScene(
+          size: scene.size,
+          nodes: scene.nodes,
+          background: core.Color(background.toARGB32()),
+        );
+
   Future<Uint8List> toPng(ui.Color background) {
     final size = scene.size;
     final scale = _pixelScale(size.width, size.height);
-    final opaque = scene.background?.alpha == 255
-        ? scene
-        : RenderScene(
-            size: size,
-            nodes: scene.nodes,
-            background: core.Color(background.toARGB32()),
-          );
+    final opaque = withBackground(background);
     return renderSceneToPng(opaque, pixelRatio: scale);
   }
 }

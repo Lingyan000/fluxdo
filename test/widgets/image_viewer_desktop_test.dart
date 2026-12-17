@@ -53,7 +53,7 @@ Future<void> _decodeVisible(WidgetTester tester) async {
   expect(views, isNotEmpty);
   await tester.runAsync(() async {
     for (final view in views) {
-      await precacheImage(view.image, tester.element(find.byType(ImageViewerPage)))
+      await precacheImage(view.image!, tester.element(find.byType(ImageViewerPage)))
           .timeout(const Duration(seconds: 5));
     }
   });

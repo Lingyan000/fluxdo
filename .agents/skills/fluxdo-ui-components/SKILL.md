@@ -118,6 +118,7 @@ description: 编写或修改 FluxDO 页面、弹窗、列表、设置项和原�
 |---|---|
 | 用户头像 | `SmartAvatar`，支持缓存直寻址、动图头像和 SVG |
 | 网络图片 | `CachedImage`，按格式和目标尺寸选择解码路径 |
+| 图片和图表放大 | [ImageViewerPage](../../../lib/pages/image_viewer_page.dart) 的 `open` 接收网址和画廊，`openBytes` 接收文件字节，`openWithLoader` 处理受控加载，`openDecoded` 接收已解码的 `ui.Image`，`openCanvas` 接收矢量绘制与按需导出回调 |
 | 带 `:emoji:` 的短文本 | `EmojiText` |
 | 相对时间 | `RelativeTimeText`，使用全局分钟心跳，长按显示精确时间 |
 | 分类、标签色 | `ColorUtils.category(hex, theme)` |

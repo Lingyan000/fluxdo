@@ -36,7 +36,7 @@ class GestureImageView extends StatefulWidget {
 
   const GestureImageView({
     super.key,
-    required this.image,
+    this.image,
     required this.controller,
     this.placeholder,
     this.fit = BoxFit.contain,
@@ -52,10 +52,10 @@ class GestureImageView extends StatefulWidget {
     this.progressBuilder,
     this.progressDelay = defaultProgressDelay,
     this.onImageLoaded,
-  });
+  }) : assert(image != null || contentBuilder != null);
 
-  /// 主图 provider
-  final ImageProvider image;
+  /// 自绘内容由 [contentBuilder] 提供，无需创建或解析图片流。
+  final ImageProvider? image;
 
   /// 缩略图 provider(占位层,通常命中帖内已解码缓存)
   final ImageProvider? placeholder;
@@ -294,7 +294,7 @@ class _GestureImageViewState extends State<GestureImageView>
         // TickerMode 停用且已有当前静帧：保活 completer 后退订流，暂停动图解码与逐帧刷新。
         _pauseMainStream();
       } else {
-        final ImageStream newMainStream = widget.image.resolve(configuration);
+        final ImageStream newMainStream = widget.image!.resolve(configuration);
         final previousMainKeepAlive = _mainKeepAliveHandle;
         _mainKeepAliveHandle = null;
         try {
