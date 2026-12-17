@@ -19,7 +19,7 @@ class _UnavailableModels extends Fake implements OcrModelStore {
 }
 
 void main() {
-  testWidgets('手动打码可横向或纵向起笔画框，画布外能滑动返回', (tester) async {
+  testWidgets('手动画框可预览和撤销三种打码样式，画布外能滑动返回', (tester) async {
     tester.view.devicePixelRatio = 1;
     tester.view.physicalSize = const Size(480, 850);
     tester.view.gestureSettings = const GestureSettings(physicalTouchSlop: 8);
@@ -69,6 +69,30 @@ void main() {
       await tester.pump(const Duration(milliseconds: 16));
     }
     expect(canvas, findsOneWidget);
+    final overlay = find.descendant(
+      of: find.byType(InteractiveViewer),
+      matching: find.byWidgetPredicate(
+        (widget) => widget is CustomPaint && widget.painter != null,
+      ),
+    );
+    Future<void> expectTexture(FilterQuality quality) async {
+      final painted = paintsExactlyCountTimes(#drawImageRect, 1);
+      for (var i = 0; i < 60 && !painted.matches(overlay, {}); i++) {
+        await tester.runAsync(
+          () => Future<void>.delayed(const Duration(milliseconds: 20)),
+        );
+        await tester.pump(const Duration(milliseconds: 16));
+      }
+      expect(
+        overlay,
+        paints..something(
+          (method, args) =>
+              method == #drawImageRect &&
+              (args.last as Paint).filterQuality == quality,
+        ),
+      );
+    }
+
     final l10n = tester.element(canvas).l10n;
     await tester.tap(find.text(l10n.imageMask_modeManual));
     await tester.pump();
@@ -92,12 +116,34 @@ void main() {
       await finger.up();
       await tester.pump();
       expect(canApply(), isTrue);
+      if (horizontal) {
+        await expectTexture(FilterQuality.none);
+        await tester.tap(find.text(l10n.imageMask_styleBlur));
+        await tester.pump();
+        await expectTexture(FilterQuality.low);
+        await tester.tap(find.text(l10n.imageMask_styleSolid));
+        await tester.pump();
+        expect(overlay, paintsExactlyCountTimes(#drawImageRect, 0));
+        expect(overlay, paintsExactlyCountTimes(#drawRRect, 0));
+        expect(
+          overlay,
+          paints..something(
+            (method, args) =>
+                method == #drawRect &&
+                (args.last as Paint).style == PaintingStyle.fill &&
+                !(args.last as Paint).isAntiAlias,
+          ),
+        );
+      }
       await tester.tap(find.byTooltip(l10n.imageMask_undo));
       await tester.pump();
+      expect(overlay, paintsExactlyCountTimes(#drawImageRect, 0));
+      expect(overlay, paintsExactlyCountTimes(#drawRect, 0));
     }
     await tester.dragFrom(
       tester.getCenter(find.text(l10n.imageMask_title)),
       const Offset(350, 0),
+      touchSlopX: 30,
     );
     await tester.pumpAndSettle();
     expect(find.text('打开'), findsOneWidget);

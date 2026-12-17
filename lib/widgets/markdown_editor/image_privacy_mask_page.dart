@@ -59,7 +59,10 @@ class _ImagePrivacyMaskPageState extends ConsumerState<ImagePrivacyMaskPage> {
 
   Uint8List? _normalizedPng;
   ui.Image? _decodedImage;
-  ui.Image? _mosaicPreviewImage;
+  PrivacyMaskSampler? _sampler;
+  final _previews = <Rect, ui.Image>{};
+  Map<Rect, PrivacyMaskPattern> _patterns = {};
+  bool _buildingPreviews = false;
   OcrResult? _ocrResult;
 
   final List<PrivacyRegion> _regions = [];
@@ -93,7 +96,9 @@ class _ImagePrivacyMaskPageState extends ConsumerState<ImagePrivacyMaskPage> {
     _token.cancel();
     _transformController.dispose();
     _decodedImage?.dispose();
-    _mosaicPreviewImage?.dispose();
+    for (final preview in _previews.values) {
+      preview.dispose();
+    }
     super.dispose();
   }
 
@@ -109,30 +114,88 @@ class _ImagePrivacyMaskPageState extends ConsumerState<ImagePrivacyMaskPage> {
     return completer.future;
   }
 
-  Future<void> _buildMosaicPreview(Uint8List png) async {
+  List<Rect> get _activeRects => [
+    for (final region in _regions)
+      if (region.enabled) region.bounds,
+  ];
+
+  Future<void> _prepareSampler(Uint8List png) async {
     try {
-      final grid = await ImageMaskRenderer.buildMosaicPreviewGrid(png);
-      if (grid == null || !mounted || _token.isCancelled) return;
-      final preview = await _decodeRgbaImage(
-        grid.rgba,
-        grid.width,
-        grid.height,
-      );
-      if (!mounted || _token.isCancelled) {
-        preview.dispose();
-        return;
-      }
-      setState(() {
-        _mosaicPreviewImage?.dispose();
-        _mosaicPreviewImage = preview;
-      });
+      final sampler = await PrivacyMaskSampler.prepare(png);
+      if (mounted) _updateMasks(() => _sampler = sampler);
     } catch (error, stackTrace) {
       AppLogger.warning(
-        '生成马赛克预览纹理失败: $error',
+        '准备打码预览底色失败: $error',
         tag: 'PrivacyMask',
         fields: {'stackTrace': stackTrace.toString()},
       );
     }
+  }
+
+  // 只在选区或样式改变时更新，缩放、拖动和识别进度不触发重算。
+  void _updateMasks(VoidCallback change) {
+    setState(() {
+      change();
+      final sampler = _sampler;
+      final next = {
+        if (sampler != null)
+          for (final p in sampler.patterns(_activeRects, _maskStyle))
+            p.bounds: p,
+      };
+      _previews.removeWhere((bounds, image) {
+        if (next[bounds] == _patterns[bounds]) return false;
+        image.dispose();
+        return true;
+      });
+      _patterns = next;
+    });
+    if (!_buildingPreviews) unawaited(_buildPreviews());
+  }
+
+  Future<void> _buildPreviews() async {
+    final requested = _patterns;
+    final missing = [
+      for (final p in requested.values)
+        if (!_previews.containsKey(p.bounds)) p,
+    ];
+    if (missing.isEmpty) return;
+    _buildingPreviews = true;
+    try {
+      final textures = await ImageMaskRenderer.buildTextures(missing);
+      if (!mounted) return;
+      await Future.wait([
+        for (var i = 0; i < missing.length; i++)
+          if (_patterns[missing[i].bounds] == missing[i])
+            _installPreview(missing[i], textures[i]),
+      ]);
+    } catch (error, stackTrace) {
+      AppLogger.warning(
+        '生成打码预览纹理失败: $error',
+        tag: 'PrivacyMask',
+        fields: {'stackTrace': stackTrace.toString()},
+      );
+    } finally {
+      _buildingPreviews = false;
+      if (mounted && !identical(requested, _patterns)) {
+        unawaited(_buildPreviews());
+      }
+    }
+  }
+
+  Future<void> _installPreview(
+    PrivacyMaskPattern pattern,
+    PrivacyMaskTexture texture,
+  ) async {
+    final preview = await _decodeRgbaImage(
+      texture.rgba,
+      texture.width,
+      texture.height,
+    );
+    if (!mounted || _patterns[pattern.bounds] != pattern) {
+      preview.dispose();
+      return;
+    }
+    setState(() => _previews[pattern.bounds] = preview);
   }
 
   Future<void> _prepareAndScan() async {
@@ -150,9 +213,9 @@ class _ImagePrivacyMaskPageState extends ConsumerState<ImagePrivacyMaskPage> {
         _initializing = false;
       });
 
-      // 并行生成真实马赛克预览纹理、二维码扫描与 OCR 文本隐私扫描。
+      // 并行准备框外取色采样点、扫描二维码和文字隐私。
       await Future.wait([
-        _buildMosaicPreview(png),
+        _prepareSampler(png),
         _scanQrCodes(png),
         _scanOcrIfReady(png),
       ]);
@@ -175,7 +238,7 @@ class _ImagePrivacyMaskPageState extends ConsumerState<ImagePrivacyMaskPage> {
       final qrRegions = await PrivacyDetector.detectQrCodes(png);
       if (!mounted || _token.isCancelled) return;
       if (qrRegions.isNotEmpty) {
-        setState(() {
+        _updateMasks(() {
           _regions.removeWhere((r) => r.category == PrivacyCategory.qrCode);
           _regions.addAll(qrRegions);
         });
@@ -272,7 +335,7 @@ class _ImagePrivacyMaskPageState extends ConsumerState<ImagePrivacyMaskPage> {
       );
       if (!mounted || _token.isCancelled) return;
       final detected = PrivacyDetector.detectText(ocr);
-      setState(() {
+      _updateMasks(() {
         _ocrResult = ocr;
         _regions.removeWhere(
           (r) =>
@@ -310,7 +373,7 @@ class _ImagePrivacyMaskPageState extends ConsumerState<ImagePrivacyMaskPage> {
   void _undo() {
     if (_undoStack.isEmpty) return;
     HapticFeedback.selectionClick();
-    setState(() {
+    _updateMasks(() {
       _regions
         ..clear()
         ..addAll(_undoStack.removeLast());
@@ -322,7 +385,7 @@ class _ImagePrivacyMaskPageState extends ConsumerState<ImagePrivacyMaskPage> {
     _pushUndo();
     HapticFeedback.selectionClick();
     final hasAnyEnabled = _regions.any((r) => r.enabled);
-    setState(() {
+    _updateMasks(() {
       if (hasAnyEnabled) {
         for (var i = 0; i < _regions.length; i++) {
           _regions[i] = _regions[i].copyWith(enabled: false);
@@ -344,7 +407,7 @@ class _ImagePrivacyMaskPageState extends ConsumerState<ImagePrivacyMaskPage> {
     _pushUndo();
     HapticFeedback.selectionClick();
     final anyEnabled = indices.any((i) => _regions[i].enabled);
-    setState(() {
+    _updateMasks(() {
       for (final i in indices) {
         _regions[i] = _regions[i].copyWith(enabled: !anyEnabled);
       }
@@ -358,7 +421,7 @@ class _ImagePrivacyMaskPageState extends ConsumerState<ImagePrivacyMaskPage> {
       if (region.bounds.inflate(8).contains(imagePoint)) {
         _pushUndo();
         HapticFeedback.selectionClick();
-        setState(() {
+        _updateMasks(() {
           if (region.category == PrivacyCategory.manual && region.enabled) {
             _regions.removeAt(i);
           } else {
@@ -388,7 +451,7 @@ class _ImagePrivacyMaskPageState extends ConsumerState<ImagePrivacyMaskPage> {
             (line.bounds.right + pad).clamp(limit.left, limit.right),
             (line.bounds.bottom + pad).clamp(limit.top, limit.bottom),
           );
-          setState(() {
+          _updateMasks(() {
             _regions.add(
               PrivacyRegion(
                 id: 'manual_${_manualCounter++}',
@@ -432,7 +495,7 @@ class _ImagePrivacyMaskPageState extends ConsumerState<ImagePrivacyMaskPage> {
     if (draft == null || draft.width < 8 || draft.height < 8) return;
     _pushUndo();
     HapticFeedback.selectionClick();
-    setState(() {
+    _updateMasks(() {
       _regions.add(
         PrivacyRegion(
           id: 'manual_${_manualCounter++}',
@@ -446,10 +509,7 @@ class _ImagePrivacyMaskPageState extends ConsumerState<ImagePrivacyMaskPage> {
   Future<void> _applyMask() async {
     final png = _normalizedPng;
     if (png == null || _applying) return;
-    final activeRects = [
-      for (final r in _regions)
-        if (r.enabled) r.bounds,
-    ];
+    final activeRects = _activeRects;
     if (activeRects.isEmpty) return;
 
     setState(() => _applying = true);
@@ -667,13 +727,6 @@ class _ImagePrivacyMaskPageState extends ConsumerState<ImagePrivacyMaskPage> {
           (local.dy / scale).clamp(0.0, imageSize.height),
         );
 
-        Rect toDisplay(Rect r) => Rect.fromLTRB(
-          r.left * scale,
-          r.top * scale,
-          r.right * scale,
-          r.bottom * scale,
-        );
-
         final canDraw = _toolMode == _MaskToolMode.manual && !_applying;
         void startDrawing(DragStartDetails d) =>
             _handleManualPanStart(toImage(d.localPosition));
@@ -705,11 +758,6 @@ class _ImagePrivacyMaskPageState extends ConsumerState<ImagePrivacyMaskPage> {
                     fit: BoxFit.fill,
                     filterQuality: FilterQuality.medium,
                   ),
-                  // 模糊样式使用真实 BackdropFilter 实时预览遮挡效果。
-                  if (_maskStyle == PrivacyMaskStyle.blur)
-                    for (final region in _regions)
-                      if (region.enabled)
-                        _buildBlurOverlay(context, toDisplay(region.bounds)),
                   CustomPaint(
                     painter: _PrivacyOverlayPainter(
                       regions: _regions,
@@ -721,7 +769,9 @@ class _ImagePrivacyMaskPageState extends ConsumerState<ImagePrivacyMaskPage> {
                       style: _maskStyle,
                       accentColor: accentColor,
                       shapes: context.shapes,
-                      mosaicImage: _mosaicPreviewImage,
+                      previews: _previews,
+                      placeholderColor: Theme.of(context).colorScheme.onSurface
+                          .withValues(alpha: 1),
                     ),
                   ),
                 ],
@@ -778,20 +828,6 @@ class _ImagePrivacyMaskPageState extends ConsumerState<ImagePrivacyMaskPage> {
           ],
         );
       },
-    );
-  }
-
-  Widget _buildBlurOverlay(BuildContext context, Rect rect) {
-    final radius = math.min(6.0, math.min(rect.width, rect.height) * 0.18);
-    return Positioned.fromRect(
-      rect: rect,
-      child: ClipRRect(
-        borderRadius: context.shapes.borderRadius(radius),
-        child: BackdropFilter(
-          filter: ui.ImageFilter.blur(sigmaX: 9, sigmaY: 9),
-          child: ColoredBox(color: Colors.black.withValues(alpha: 0.08)),
-        ),
-      ),
     );
   }
 
@@ -879,7 +915,7 @@ class _ImagePrivacyMaskPageState extends ConsumerState<ImagePrivacyMaskPage> {
                       vertical: 8,
                     ),
                     onSelected: (style) {
-                      setState(() => _maskStyle = style);
+                      _updateMasks(() => _maskStyle = style);
                     },
                     items: [
                       M3eButtonGroupItem(
@@ -926,7 +962,8 @@ class _PrivacyOverlayPainter extends CustomPainter {
     required this.style,
     required this.accentColor,
     required this.shapes,
-    required this.mosaicImage,
+    required this.previews,
+    required this.placeholderColor,
   });
 
   final List<PrivacyRegion> regions;
@@ -936,7 +973,8 @@ class _PrivacyOverlayPainter extends CustomPainter {
   final PrivacyMaskStyle style;
   final Color accentColor;
   final UiShapes shapes;
-  final ui.Image? mosaicImage;
+  final Map<Rect, ui.Image> previews;
+  final Color placeholderColor;
 
   Rect _scaled(Rect r) => Rect.fromLTRB(
     r.left * scale,
@@ -969,26 +1007,26 @@ class _PrivacyOverlayPainter extends CustomPainter {
       final rrect = RRect.fromRectAndRadius(rect, radius);
 
       if (region.enabled) {
+        final isMosaic = style == PrivacyMaskStyle.mosaic;
+        final border = Paint()
+          ..color = accentColor.withValues(alpha: isMosaic ? 0.45 : 0.9)
+          ..style = PaintingStyle.stroke
+          ..strokeWidth = isMosaic ? 1.0 : 1.6;
         switch (style) {
           case PrivacyMaskStyle.mosaic:
-            _paintMosaicPreview(canvas, size, rect);
-          case PrivacyMaskStyle.solid:
-            canvas.drawRRect(
-              rrect,
-              Paint()..color = const Color(0xFF1E2026),
-            );
           case PrivacyMaskStyle.blur:
-            // 模糊内容由下方 BackdropFilter 渲染，这里只补边框。
-            break;
+            _paintTexture(canvas, region.bounds);
+            canvas.drawRRect(rrect, border);
+          case PrivacyMaskStyle.solid:
+            final box = _scaled(ImageMaskRenderer.pixelBounds(region.bounds));
+            canvas.drawRect(
+              box,
+              Paint()
+                ..isAntiAlias = false
+                ..color = const Color(0xFF1E2026),
+            );
+            canvas.drawRect(box, border);
         }
-        final isMosaic = style == PrivacyMaskStyle.mosaic;
-        canvas.drawRRect(
-          rrect,
-          Paint()
-            ..color = accentColor.withValues(alpha: isMosaic ? 0.45 : 0.9)
-            ..style = PaintingStyle.stroke
-            ..strokeWidth = isMosaic ? 1.0 : 1.6,
-        );
       } else {
         canvas.drawRRect(
           rrect,
@@ -1022,52 +1060,25 @@ class _PrivacyOverlayPainter extends CustomPainter {
     }
   }
 
-  void _paintMosaicPreview(
-    Canvas canvas,
-    Size canvasSize,
-    Rect rect,
-  ) {
-    canvas.save();
-    canvas.clipRect(rect);
-    final mosaic = mosaicImage;
-    if (mosaic != null) {
-      // 将真实像素化纹理以最近邻采样对齐铺满画布并裁切到目标区域，与导出效果像素一致。
-      canvas.drawImageRect(
-        mosaic,
-        Rect.fromLTWH(
-          0,
-          0,
-          mosaic.width.toDouble(),
-          mosaic.height.toDouble(),
-        ),
-        Offset.zero & canvasSize,
-        Paint()..filterQuality = FilterQuality.none,
-      );
-    } else {
-      final cell = math
-          .max(5.0, math.min(rect.width, rect.height) * 0.25)
-          .clamp(5.0, 12.0);
-      final lightPaint = Paint()..color = const Color(0xD9D8DCE4);
-      final midPaint = Paint()..color = const Color(0xD99BA2AE);
-      var row = 0;
-      for (var y = rect.top; y < rect.bottom; y += cell) {
-        var col = 0;
-        for (var x = rect.left; x < rect.right; x += cell) {
-          canvas.drawRect(
-            Rect.fromLTWH(
-              x,
-              y,
-              math.min(cell, rect.right - x),
-              math.min(cell, rect.bottom - y),
-            ),
-            (row + col).isEven ? lightPaint : midPaint,
-          );
-          col++;
-        }
-        row++;
-      }
+  void _paintTexture(Canvas canvas, Rect bounds) {
+    final box = ImageMaskRenderer.pixelBounds(bounds);
+    final target = _scaled(box);
+    final texture = previews[box];
+    final paint = Paint()..isAntiAlias = false;
+    if (texture == null) {
+      // 纹理未就绪或生成失败时，选区也要完整遮挡。
+      canvas.drawRect(target, paint..color = placeholderColor);
+      return;
     }
-    canvas.restore();
+    canvas.drawImageRect(
+      texture,
+      Rect.fromLTWH(0, 0, texture.width.toDouble(), texture.height.toDouble()),
+      target,
+      paint
+        ..filterQuality = style == PrivacyMaskStyle.mosaic
+            ? FilterQuality.none
+            : FilterQuality.low,
+    );
   }
 
   @override

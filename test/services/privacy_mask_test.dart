@@ -134,40 +134,66 @@ void main() {
   });
 
   group('PrivacyDetector 二维码检测与 ImageMaskRenderer 渲染', () {
-    test('能定位图片中的二维码并覆盖完整范围', () async {
-      final qr = Encoder.encode(
-        'https://linux.do/t/topic/12345',
-        ErrorCorrectionLevel.m,
-      );
-      final matrix = qr.matrix!;
-      const scale = 6;
-      const offsetX = 60;
-      const offsetY = 50;
-      final canvas = img.Image(width: 360, height: 360);
-      img.fill(canvas, color: img.ColorRgb8(255, 255, 255));
-      for (var y = 0; y < matrix.height; y++) {
-        for (var x = 0; x < matrix.width; x++) {
-          if (matrix.get(x, y) == 1) {
-            img.fillRect(
-              canvas,
-              x1: offsetX + x * scale,
-              y1: offsetY + y * scale,
-              x2: offsetX + (x + 1) * scale - 1,
-              y2: offsetY + (y + 1) * scale - 1,
-              color: img.ColorRgb8(0, 0, 0),
-            );
+    const syntheticStyles = [PrivacyMaskStyle.mosaic, PrivacyMaskStyle.blur];
+
+    // 24 像素的模块曾与马赛克网格完全重合，35 像素的模块曾在模糊后仍可识别。
+    for (final (payload, scale) in [
+      ('https://linux.do/t/topic/12345', 6),
+      ('MASKTEST', 24),
+      ('MASKTEST', 35),
+    ]) {
+      test('自动定位二维码并覆盖完整范围，导出后不可识别（模块宽 $scale）', () async {
+        final qr = Encoder.encode(payload, ErrorCorrectionLevel.m);
+        final matrix = qr.matrix!;
+        final offsetX = 4 * scale;
+        final offsetY = 4 * scale;
+        final size = (matrix.width + 8) * scale;
+        final canvas = img.Image(width: size, height: size);
+        img.fill(canvas, color: img.ColorRgb8(255, 255, 255));
+        for (var y = 0; y < matrix.height; y++) {
+          for (var x = 0; x < matrix.width; x++) {
+            if (matrix.get(x, y) == 1) {
+              img.fillRect(
+                canvas,
+                x1: offsetX + x * scale,
+                y1: offsetY + y * scale,
+                x2: offsetX + (x + 1) * scale - 1,
+                y2: offsetY + (y + 1) * scale - 1,
+                color: img.ColorRgb8(0, 0, 0),
+              );
+            }
           }
         }
-      }
-      final png = Uint8List.fromList(img.encodePng(canvas));
-      final regions = await PrivacyDetector.detectQrCodes(png);
-      expect(regions, hasLength(1));
-      final rect = regions.first.bounds;
-      expect(rect.left, lessThanOrEqualTo(offsetX + 10));
-      expect(rect.top, lessThanOrEqualTo(offsetY + 10));
-      expect(rect.right, greaterThanOrEqualTo(offsetX + matrix.width * scale - 10));
-      expect(rect.bottom, greaterThanOrEqualTo(offsetY + matrix.height * scale - 10));
-    });
+        final png = img.encodePng(canvas);
+
+        final regions = await PrivacyDetector.detectQrCodes(png);
+        expect(regions, hasLength(1));
+        final rect = regions.single.bounds;
+        expect(rect.left, lessThanOrEqualTo(offsetX));
+        expect(rect.top, lessThanOrEqualTo(offsetY));
+        expect(
+          rect.right,
+          greaterThanOrEqualTo(offsetX + matrix.width * scale),
+        );
+        expect(
+          rect.bottom,
+          greaterThanOrEqualTo(offsetY + matrix.height * scale),
+        );
+
+        for (final style in syntheticStyles) {
+          final out = await ImageMaskRenderer.render(
+            imageBytes: png,
+            rects: [rect],
+            style: style,
+          );
+          expect(
+            await PrivacyDetector.detectQrCodes(out),
+            isEmpty,
+            reason: '$style',
+          );
+        }
+      });
+    }
 
     test('三种打码样式均只修改目标区域，区域外像素保持不变', () async {
       final base = img.Image(width: 120, height: 120);
@@ -206,6 +232,29 @@ void main() {
       }
     });
 
+    test('纯色按像素向外取整，四角和透明像素都完全覆盖', () async {
+      final source = img.Image(width: 52, height: 44, numChannels: 4);
+      for (final p in source) {
+        p.setRgba(p.x, p.y, 120, p.x.isEven ? 0 : 255);
+      }
+      final out = await ImageMaskRenderer.render(
+        imageBytes: img.encodePng(source),
+        rects: const [Rect.fromLTRB(2.8, 2.5, 49.1, 41.3)],
+        style: PrivacyMaskStyle.solid,
+      );
+      final image = img.decodeImage(out)!;
+      final center = image.getPixel(26, 22);
+      for (final p in image) {
+        final inside = p.x >= 2 && p.x < 50 && p.y >= 2 && p.y < 42;
+        final expected = inside ? center : source.getPixel(p.x, p.y);
+        expect(
+          (p.r, p.g, p.b, p.a),
+          (expected.r, expected.g, expected.b, inside ? 255 : expected.a),
+          reason: '像素 (${p.x}, ${p.y})',
+        );
+      }
+    });
+
     test('16-bit PNG（Format.uint16）马赛克预览不变纯白、导出不变纯黑', () async {
       final u16 = img.Image(
         width: 120,
@@ -223,21 +272,23 @@ void main() {
       }
       final png16 = Uint8List.fromList(img.encodePng(u16));
 
-      final grid = await ImageMaskRenderer.buildMosaicPreviewGrid(png16);
-      expect(grid, isNotNull);
+      const rects = [Rect.fromLTWH(10, 15, 100, 50)];
+      final sampler = await PrivacyMaskSampler.prepare(png16);
+      final patterns = sampler.patterns(rects, PrivacyMaskStyle.mosaic);
+      final grid = (await ImageMaskRenderer.buildTextures(patterns)).single;
       var hasDarkTile = false;
       var hasBrightTile = false;
-      for (var i = 0; i < grid!.rgba.length; i += 4) {
+      for (var i = 0; i < grid.rgba.length; i += 4) {
         final r = grid.rgba[i];
         if (r < 60) hasDarkTile = true;
         if (r > 70 && r < 250) hasBrightTile = true;
       }
       expect(hasDarkTile, isTrue, reason: '预览网格不应全被截断成纯白');
-      expect(hasBrightTile, isTrue, reason: '预览网格应保留文字像素颗粒反差');
+      expect(hasBrightTile, isTrue, reason: '预览网格应有明暗反差');
 
       final out = await ImageMaskRenderer.render(
         imageBytes: png16,
-        rects: const [Rect.fromLTWH(10, 15, 100, 50)],
+        rects: rects,
         style: PrivacyMaskStyle.mosaic,
         encodePng: false,
       );
@@ -255,48 +306,110 @@ void main() {
       expect(maxR, greaterThan(70), reason: '导出马赛克应保留清晰亮暗像素颗粒');
     });
 
-    test('白底细字马赛克按纯区域均值渲染：留白保持纯白，文字呈柔和多阶灰格且约 3 行高', () async {
-      expect(ImageMaskRenderer.mosaicBlockSizeForRegion(180, 16), 5);
-      expect(ImageMaskRenderer.mosaicBlockSizeForRegion(180, 180), 24);
+    for (final style in syntheticStyles) {
+      test('$style 完整覆盖透明度、四角、相邻和嵌套选区，选区外不变', () async {
+        const rects = [
+          Rect.fromLTRB(-1, 4.8, 80.2, 40.1),
+          Rect.fromLTRB(10, 10, 70, 34),
+          Rect.fromLTRB(81, 4, 120, 41),
+          Rect.fromLTRB(119, 46, 121, 47),
+        ];
+        bool inside(int x, int y) =>
+            (y >= 4 && y < 41) || (x == 119 && y == 46);
+        Uint8List sample(bool alt) {
+          final image = img.Image(width: 120, height: 48, numChannels: 4);
+          for (final p in image) {
+            if (!inside(p.x, p.y)) {
+              p.setRgba(25, 35, 40, 255);
+            } else if (alt) {
+              p.setRgba(245, 220, 210, 255);
+            } else {
+              p.setRgba(p.x, p.y, 40, p.x.isEven ? 255 : 0);
+            }
+          }
+          return img.encodePng(image);
+        }
 
-      final page = img.Image(width: 200, height: 60);
-      img.fill(page, color: img.ColorRgb8(255, 255, 255));
-      // 在 y=[20..36] 画一组 2px 粗的黑字竖/横笔画，左右留白
-      for (var y = 22; y <= 34; y++) {
-        for (var x = 30; x <= 140; x++) {
-          if (x % 10 < 2 || (y == 28 && x % 5 < 3)) {
-            page.setPixelRgb(x, y, 0, 0, 0);
+        final a = sample(false);
+        final b = sample(true);
+        final first = (await PrivacyMaskSampler.prepare(a))
+            .patterns(rects, style);
+        final second = (await PrivacyMaskSampler.prepare(b))
+            .patterns(rects, style);
+        expect(first, second);
+        expect(first, hasLength(4));
+
+        for (final png in [true, false]) {
+          Future<Uint8List> render(Uint8List bytes) => ImageMaskRenderer.render(
+            imageBytes: bytes,
+            rects: rects,
+            style: style,
+            encodePng: png,
+          );
+          final out = await render(a);
+          expect(out, orderedEquals(await render(b)));
+          if (!png) continue;
+          final image = img.decodeImage(out)!;
+          for (final p in image) {
+            expect(p.a, 255, reason: '像素 (${p.x}, ${p.y}) 仍透明');
+            if (!inside(p.x, p.y)) expect((p.r, p.g, p.b), (25, 35, 40));
           }
         }
-      }
-      final png = Uint8List.fromList(img.encodePng(page));
-      final out = await ImageMaskRenderer.render(
-        imageBytes: png,
-        rects: const [Rect.fromLTWH(20, 20, 140, 16)],
-        style: PrivacyMaskStyle.mosaic,
-      );
-      final decoded = img.decodeImage(out)!;
+      });
 
-      // 区域内的纯白留白块仍应保持纯白 (255)，无缝融入白底
-      final whiteMargin = decoded.getPixel(22, 27);
-      expect(whiteMargin.r, 255);
-      expect(whiteMargin.g, 255);
-      expect(whiteMargin.b, 255);
-
-      // 文字笔画处应形成柔和浅灰~深灰方格，不应人为压成纯黑
-      final shades = <int>{};
-      var minGray = 255;
-      for (var y = 22; y <= 34; y++) {
-        for (var x = 30; x <= 140; x++) {
-          final v = decoded.getPixel(x, y).r.toInt();
-          if (v < 250) {
-            shades.add(v);
-            if (v < minGray) minGray = v;
+      test('$style 长截图取色避开重叠选区，预览纹理与导出一致', () async {
+        final image = img.Image(width: 320, height: 3200);
+        img.fill(image, color: img.ColorRgb8(24, 36, 48));
+        // 白块占下框上边和左右各一半。若采样点落在上框内，底色会变白。
+        img.fillRect(
+          image,
+          x1: 0,
+          y1: 3000,
+          x2: 159,
+          y2: 3026,
+          color: img.ColorRgb8(255, 255, 255),
+        );
+        final png = img.encodePng(image);
+        const rects = [
+          Rect.fromLTWH(0, 3000, 160, 27),
+          Rect.fromLTWH(9, 3011, 128, 32),
+        ];
+        final patterns = (await PrivacyMaskSampler.prepare(png))
+            .patterns(rects, style);
+        expect(patterns.last.background, (24, 36, 48));
+        final texture = (await ImageMaskRenderer.buildTextures(patterns)).last;
+        final out = await ImageMaskRenderer.render(
+          imageBytes: png,
+          rects: rects,
+          style: style,
+        );
+        final decoded = img.decodeImage(out)!;
+        final shades = <num>{};
+        for (var y = 0; y < 32; y++) {
+          for (var x = 0; x < 128; x++) {
+            final offset =
+                ((y * texture.height ~/ 32) * texture.width +
+                    x * texture.width ~/ 128) *
+                4;
+            final p = decoded.getPixel(9 + x, 3011 + y);
+            expect(
+              (p.r, p.g, p.b, p.a),
+              (
+                texture.rgba[offset],
+                texture.rgba[offset + 1],
+                texture.rgba[offset + 2],
+                255,
+              ),
+            );
+            shades.add(p.r);
           }
         }
-      }
-      expect(shades.length, greaterThanOrEqualTo(2));
-      expect(minGray, greaterThan(40), reason: '细字均值马赛克不应压成纯黑块');
-    });
+        if (style == PrivacyMaskStyle.mosaic) {
+          expect(shades.length, inInclusiveRange(3, 16));
+        } else {
+          expect(shades.length, greaterThan(16));
+        }
+      });
+    }
   });
 }
