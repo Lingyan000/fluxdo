@@ -1,4 +1,4 @@
-base-commit: 7ba05ddf9b7af365a5d690bd7c42718d74a17a75
+base-commit: 493b58a7f990b9f69491a0116208c713946ece77
 
 diff --git a/packages/flutter/lib/src/widgets/scroll_activity.dart b/packages/flutter/lib/src/widgets/scroll_activity.dart
 --- a/packages/flutter/lib/src/widgets/scroll_activity.dart

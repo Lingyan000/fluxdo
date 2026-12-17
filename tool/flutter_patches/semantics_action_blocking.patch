@@ -1,9 +1,9 @@
-base-commit: 7ba05ddf9b7af365a5d690bd7c42718d74a17a75
+base-commit: 493b58a7f990b9f69491a0116208c713946ece77
 
 diff --git a/packages/flutter/lib/src/semantics/semantics.dart b/packages/flutter/lib/src/semantics/semantics.dart
 --- a/packages/flutter/lib/src/semantics/semantics.dart
 +++ b/packages/flutter/lib/src/semantics/semantics.dart
-@@ -3418,6 +3418,38 @@
+@@ -3428,6 +3428,38 @@
      return isDirty;
    }
  
@@ -42,7 +42,7 @@ diff --git a/packages/flutter/lib/src/semantics/semantics.dart b/packages/flutte
    bool _isDifferentFromCurrentSemanticAnnotation(SemanticsConfiguration config) {
      return _attributedLabel != config.attributedLabel ||
          _attributedHint != config.attributedHint ||
-@@ -3438,7 +3470,7 @@
+@@ -3448,7 +3480,7 @@
          _maxValueLength != config._maxValueLength ||
          _currentValueLength != config._currentValueLength ||
          _mergeAllDescendantsIntoThisNode != config.isMergingSemanticsOfDescendants ||

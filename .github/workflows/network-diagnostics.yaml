@@ -190,7 +190,7 @@ jobs:
           }
       - uses: subosito/flutter-action@v2
         with:
-          flutter-version: 3.50.2
+          flutter-version: 3.50.3
           channel: stable
           cache: true
       - name: Build production collector
