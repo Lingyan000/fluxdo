@@ -40,18 +40,27 @@ class BadgeUIUtils {
   // Gradients - Softer, diagonal, luxurious
   // ---------------------------------------------------------------------------
 
-  static LinearGradient getBadgeGradient(BuildContext context, BadgeType type) {
+  static LinearGradient getBadgeGradient(
+    BuildContext context,
+    BadgeType type, {
+    Color? background,
+  }) {
     final baseColor = getBadgeColor(context, type);
     final isDark = _isDark(context);
 
-    // Using a 3-stop gradient for depth
+    // ShapeDecoration 的底色和渐变互斥，卡片预先合成底色，个人页保留透明度。
+    Color stop(double alpha) {
+      final color = baseColor.withValues(alpha: alpha);
+      return background == null ? color : Color.alphaBlend(color, background);
+    }
+
     return LinearGradient(
       begin: Alignment.topLeft,
       end: Alignment.bottomRight,
       colors: [
-        baseColor.withValues(alpha: isDark ? 0.25 : 0.15),
-        baseColor.withValues(alpha: isDark ? 0.10 : 0.05),
-        baseColor.withValues(alpha: isDark ? 0.02 : 0.01),
+        stop(isDark ? 0.25 : 0.15),
+        stop(isDark ? 0.10 : 0.05),
+        stop(isDark ? 0.02 : 0.01),
       ],
       stops: const [0.0, 0.6, 1.0],
     );
@@ -84,12 +93,10 @@ class BadgeUIUtils {
   ) {
     final theme = Theme.of(context);
     final isDark = _isDark(context);
-    final gradient = getBadgeGradient(context, type);
     final borderColor = getBadgeColor(context, type);
 
     return ShapeDecoration(
-      color: theme.cardColor,
-      gradient: gradient,
+      gradient: getBadgeGradient(context, type, background: theme.cardColor),
       shadows: [
         BoxShadow(
           color: borderColor.withValues(alpha: isDark ? 0.1 : 0.08),
