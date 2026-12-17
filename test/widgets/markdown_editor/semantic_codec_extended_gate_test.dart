@@ -1,12 +1,66 @@
 import 'package:flutter_test/flutter_test.dart';
 import 'package:fluxdo/widgets/markdown_editor/rich_composer/semantic_composer_codec.dart';
 import 'package:fluxdo_render/editor.dart';
-import 'package:fluxdo_render/fluxdo_render.dart' show ImageRun;
+import 'package:fluxdo_render/fluxdo_render.dart'
+    show EmojiRun, ImageRun, MentionRun;
 import 'package:fluxdo_render/src/editor/semantic_editor/semantic_editor.dart';
 
 import 'composer_token_codec_test.dart' show parseWithNode, cookWithNode;
 
 void main() {
+  const settings = {
+    'emoji_set': 'twitter',
+    'enable_inline_emoji_translation': true,
+    'enable_mentions': true,
+    'discourse_math_enabled': true,
+    'discourse_math_provider': 'mathjax',
+  };
+  final inlineCodec = SemanticComposerCodec(
+    cook: (raw) => cookWithNode(raw, siteSettings: settings),
+    tokenize: (raw) => parseWithNode(raw, siteSettings: settings),
+  );
+
+  test('引用中紧贴文字的表情和引用后的提及可切换到富文本', () async {
+    const raw = '[quote="mock_user"]\n原来如此:sob:\n[/quote]\n\n@mock_user ';
+    final result = await inlineCodec.import(raw);
+    expect(result.failure, isNull);
+    final session = SemanticEditorSession(result.document!);
+    addTearDown(session.dispose);
+    final blocks = session.editor.blocks.whereType<TextBlock>();
+    expect(blocks.first.content.atoms.values.single, isA<EmojiRun>());
+    expect(blocks.last.content.atoms.values.single, isA<MentionRun>());
+    final back = inlineCodec.export(session.exportTree());
+    expect(back, contains('原来如此:sob:'));
+    expect(
+      await cookWithNode(back, siteSettings: settings),
+      await cookWithNode(raw, siteSettings: settings),
+    );
+  });
+
+  test('引用内相邻的行内元素在编辑后仍能切换模式且间距不变', () async {
+    const content =
+        '@mock_user:sob: @mock_user**粗体** '
+        '#test[查看](https://example.com/link) [date=2027-03-12]`代码` '
+        r'$x$*斜体* https://example.com/link[date=2027-03-12 time="09:30"]';
+    const raw = '[quote="mock_user"]\n$content\n[/quote]\n\n@mock_user ';
+    final result = await inlineCodec.import(raw);
+    expect(result.failure, isNull);
+    final session = SemanticEditorSession(result.document!);
+    addTearDown(session.dispose);
+    final paragraph = session.editor.blocks.whereType<TextBlock>().first;
+    session.editor.imeReplace(paragraph.id, 0, 0, '补充 ', caretOffset: 3);
+    final edited = inlineCodec.export(session.exportTree());
+    expect(edited, contains('补充 $content'));
+    expect((await inlineCodec.import(edited)).failure, isNull);
+    expect(
+      await cookWithNode(edited, siteSettings: settings),
+      await cookWithNode(
+        raw.replaceFirst(content, '补充 $content'),
+        siteSettings: settings,
+      ),
+    );
+  });
+
   final codec = SemanticComposerCodec(
     cook: cookWithNode,
     tokenize: parseWithNode,
