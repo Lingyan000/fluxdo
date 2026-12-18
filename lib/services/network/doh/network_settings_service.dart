@@ -16,6 +16,7 @@ import '../doh_proxy/cert_preference_service.dart';
 import '../doh_proxy/per_device_cert_service.dart';
 import '../doh_proxy/proxy_certificate.dart';
 import '../doh_proxy/windows_cert_trust_service.dart';
+import '../edge_select/edge_select_service.dart';
 import '../fingerprint/fingerprint_template_service.dart';
 import '../fingerprint/fingerprint_presets.dart';
 import '../proxy/proxy_settings_service.dart';
@@ -140,6 +141,7 @@ class DohServer {
 class NetworkSettingsService {
   NetworkSettingsService._internal()
     : _coreService = NetCoreService.instance,
+      _edgeSelectService = EdgeSelectService.instance,
       _testEnsureCaReady = null {
     _proxyService.notifier.addListener(_handleProxySettingsChanged);
     SystemProxyService.instance.version.addListener(_handleSystemProxyChanged);
@@ -157,6 +159,7 @@ class NetworkSettingsService {
   @visibleForTesting
   NetworkSettingsService.forTesting({
     required this._coreService,
+    this._edgeSelectService,
     Future<bool> Function()? ensureCaReady,
     bool attachListeners = false,
   }) : _testEnsureCaReady = ensureCaReady {
@@ -287,6 +290,7 @@ class NetworkSettingsService {
 
   /// 网络核心：dio 的网络栈，同时为 WebView 提供本地监听与指纹采样
   final NetCoreService _coreService;
+  final EdgeSelectService? _edgeSelectService;
   final ProxySettingsService _proxyService = ProxySettingsService.instance;
 
   /// DNS 缓存条目数（设置页展示）
@@ -396,6 +400,7 @@ class NetworkSettingsService {
       echDnsPolicy: echDnsPolicy,
     );
     _coreService.configureEchDnsPolicy(echDnsPolicy);
+    await _edgeSelectService?.initialize(prefs);
     _startupDeferringEnvironment = deferWebViewEnvironmentStart;
     try {
       await _applyProxyState(

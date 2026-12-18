@@ -89,6 +89,17 @@ class NetCoreBindings {
   late final Pointer<Utf8> Function() _dnsCacheJson;
   late final void Function() _clearDnsCache;
   late final int Function(Pointer<Utf8>) _setEchDnsPolicy;
+  int Function(Pointer<Utf8>)? _setEdgeSelect;
+  Pointer<Utf8> Function()? _edgeSelectStatusJson;
+  int Function(Pointer<Utf8>)? _edgeSelectReselect;
+
+  /// 当前原生核心是否包含 Cloudflare 节点优选所需的全部符号。
+  bool get supportsEdgeSelect =>
+      isAvailable &&
+      _setEdgeSelect != null &&
+      _edgeSelectStatusJson != null &&
+      _edgeSelectReselect != null;
+
   late final int Function(Pointer<Utf8>) _requestStart;
   int Function(Pointer<Utf8>)? _pinnedRequestStart;
   bool get supportsPinnedRequests => isAvailable && _pinnedRequestStart != null;
@@ -223,6 +234,32 @@ class NetCoreBindings {
             Int32 Function(Pointer<Utf8>),
             int Function(Pointer<Utf8>)
           >('fluxdo_net_set_ech_dns_policy');
+      try {
+        if (lib.providesSymbol('fluxdo_net_set_edge_select') &&
+            lib.providesSymbol('fluxdo_net_edge_select_status_json') &&
+            lib.providesSymbol('fluxdo_net_edge_select_reselect')) {
+          _setEdgeSelect = lib
+              .lookupFunction<
+                Int32 Function(Pointer<Utf8>),
+                int Function(Pointer<Utf8>)
+              >('fluxdo_net_set_edge_select');
+          _edgeSelectStatusJson = lib
+              .lookupFunction<
+                Pointer<Utf8> Function(),
+                Pointer<Utf8> Function()
+              >('fluxdo_net_edge_select_status_json');
+          _edgeSelectReselect = lib
+              .lookupFunction<
+                Int32 Function(Pointer<Utf8>),
+                int Function(Pointer<Utf8>)
+              >('fluxdo_net_edge_select_reselect');
+        }
+      } catch (_) {
+        // 旧核心尚无节点优选符号时视为不支持，不影响其余网络能力。
+        _setEdgeSelect = null;
+        _edgeSelectStatusJson = null;
+        _edgeSelectReselect = null;
+      }
       _requestStart = lib
           .lookupFunction<
             Uint64 Function(Pointer<Utf8>),
@@ -379,6 +416,9 @@ class NetCoreBindings {
   /// [requestWrite] 的返回值：核心的请求体缓冲已满，稍后重试。
   static const int writeWouldBlock = 1;
 
+  /// 原生核心缺少节点优选符号时的约定返回值（区分核心返回的 -1 参数无效、-2 未初始化）。
+  static const int edgeSelectUnsupported = -3;
+
   bool get supportsEventHosts =>
       isAvailable && _registerEventHost != null && _unregisterEventHost != null;
 
@@ -436,6 +476,21 @@ class NetCoreBindings {
 
   int setEchDnsPolicy(String policyJson) =>
       _withUtf8(policyJson, _setEchDnsPolicy);
+
+  int setEdgeSelect(String configJson) {
+    if (!supportsEdgeSelect) return edgeSelectUnsupported;
+    return _withUtf8(configJson, _setEdgeSelect!);
+  }
+
+  String? edgeSelectStatusJson() {
+    if (!supportsEdgeSelect) return null;
+    return _takeString(_edgeSelectStatusJson!());
+  }
+
+  int edgeSelectReselect(String reason) {
+    if (!supportsEdgeSelect) return edgeSelectUnsupported;
+    return _withUtf8(reason, _edgeSelectReselect!);
+  }
 
   int requestStart(String metaJson) => _withUtf8(metaJson, _requestStart);
 

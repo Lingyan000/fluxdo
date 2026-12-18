@@ -1,0 +1,248 @@
+import 'dart:convert';
+
+import 'package:flutter/foundation.dart';
+
+import '../../../utils/time_utils.dart';
+
+/// Cloudflare 节点优选的常量与持久化键名。
+class EdgeSelectConstants {
+  EdgeSelectConstants._();
+
+  static const List<String> defaultHosts = ['linux.do', 'ldstatic.com'];
+  static const String defaultProbeHost = 'linux.do';
+  static const String atlasRoutesUrl = 'https://atlas.1molchuan.top/v1/routes';
+  static const Duration pollInterval = Duration(seconds: 20);
+
+  /// SharedPreferences 持久化键名（与 Rust/Dart 接口约定保持一致）。
+  static const String enabledKey = 'edge_select_enabled';
+  static const String atlasKey = 'edge_select_atlas';
+  static const String communityKey = 'edge_select_community';
+  static const String stateKey = 'edge_select_state';
+}
+
+/// Cloudflare 节点优选用户配置。
+@immutable
+class EdgeSelectSettings {
+  const EdgeSelectSettings({
+    this.enabled = false,
+    this.atlasEnabled = true,
+    this.communityEnabled = true,
+  });
+
+  final bool enabled;
+  final bool atlasEnabled;
+  final bool communityEnabled;
+
+  EdgeSelectSettings copyWith({
+    bool? enabled,
+    bool? atlasEnabled,
+    bool? communityEnabled,
+  }) {
+    return EdgeSelectSettings(
+      enabled: enabled ?? this.enabled,
+      atlasEnabled: atlasEnabled ?? this.atlasEnabled,
+      communityEnabled: communityEnabled ?? this.communityEnabled,
+    );
+  }
+
+  /// 构造下发给网络核心 `fluxdo_net_set_edge_select` 的配置 JSON 对象。
+  Map<String, dynamic> toCoreConfig({
+    Object? state,
+    List<String> hosts = EdgeSelectConstants.defaultHosts,
+    String probeHost = EdgeSelectConstants.defaultProbeHost,
+    String atlasRoutesUrl = EdgeSelectConstants.atlasRoutesUrl,
+  }) {
+    return {
+      'enabled': enabled,
+      'hosts': hosts,
+      'probeHost': probeHost,
+      'atlasRoutesUrl': (enabled && atlasEnabled) ? atlasRoutesUrl : null,
+      'communityDomains': enabled && communityEnabled,
+      'state': state,
+    };
+  }
+
+  @override
+  bool operator ==(Object other) {
+    if (identical(this, other)) return true;
+    return other is EdgeSelectSettings &&
+        other.enabled == enabled &&
+        other.atlasEnabled == atlasEnabled &&
+        other.communityEnabled == communityEnabled;
+  }
+
+  @override
+  int get hashCode => Object.hash(enabled, atlasEnabled, communityEnabled);
+}
+
+/// 节点优选运行阶段。
+enum EdgeSelectPhase {
+  idle,
+  racing,
+  ready,
+  failed,
+  unknown;
+
+  static EdgeSelectPhase fromJsonValue(Object? raw) {
+    if (raw is! String) return EdgeSelectPhase.unknown;
+    return switch (raw.trim().toLowerCase()) {
+      'idle' => EdgeSelectPhase.idle,
+      'racing' => EdgeSelectPhase.racing,
+      'ready' => EdgeSelectPhase.ready,
+      'failed' => EdgeSelectPhase.failed,
+      _ => EdgeSelectPhase.unknown,
+    };
+  }
+}
+
+/// 当前选出的最优边缘节点。
+@immutable
+class EdgeSelectWinner {
+  const EdgeSelectWinner({
+    required this.ip,
+    this.family,
+    this.rttMs,
+    this.selectedAt,
+  });
+
+  final String ip;
+  final String? family;
+  final int? rttMs;
+  final DateTime? selectedAt;
+
+  static EdgeSelectWinner? tryFromJson(Object? raw) {
+    if (raw is! Map) return null;
+    final ipRaw = raw['ip'];
+    if (ipRaw is! String) return null;
+    final ip = ipRaw.trim();
+    if (ip.isEmpty) return null;
+
+    final familyRaw = raw['family'];
+    final family = familyRaw is String && familyRaw.trim().isNotEmpty
+        ? familyRaw.trim()
+        : null;
+
+    final rttRaw = raw['rttMs'];
+    final rttMs = rttRaw is num && rttRaw.isFinite ? rttRaw.round() : null;
+
+    final selectedAtRaw = raw['selectedAt'];
+    final selectedAt = selectedAtRaw is String
+        ? TimeUtils.parseUtcTime(selectedAtRaw)
+        : null;
+
+    return EdgeSelectWinner(
+      ip: ip,
+      family: family,
+      rttMs: rttMs,
+      selectedAt: selectedAt,
+    );
+  }
+
+  @override
+  bool operator ==(Object other) {
+    if (identical(this, other)) return true;
+    return other is EdgeSelectWinner &&
+        other.ip == ip &&
+        other.family == family &&
+        other.rttMs == rttMs &&
+        other.selectedAt == selectedAt;
+  }
+
+  @override
+  int get hashCode => Object.hash(ip, family, rttMs, selectedAt);
+}
+
+/// 网络核心返回的节点优选状态快照。
+@immutable
+class EdgeSelectStatus {
+  const EdgeSelectStatus({
+    required this.enabled,
+    required this.phase,
+    this.winner,
+    this.tested = 0,
+    this.passed = 0,
+    this.lastError,
+    this.lastRaceAt,
+    this.state,
+  });
+
+  final bool enabled;
+  final EdgeSelectPhase phase;
+  final EdgeSelectWinner? winner;
+  final int tested;
+  final int passed;
+  final String? lastError;
+  final DateTime? lastRaceAt;
+
+  /// 核心返回的不透明状态对象，供 Dart 落盘并在下次配置时原样回传。
+  final Object? state;
+
+  /// 容错解析核心返回的状态 JSON；非法 JSON 或非对象载荷返回 null。
+  static EdgeSelectStatus? tryParseJson(String? rawJson) {
+    if (rawJson == null || rawJson.trim().isEmpty) return null;
+    try {
+      final decoded = jsonDecode(rawJson);
+      if (decoded is! Map) return null;
+      return EdgeSelectStatus.fromJson(decoded.cast<String, dynamic>());
+    } catch (_) {
+      return null;
+    }
+  }
+
+  factory EdgeSelectStatus.fromJson(Map<String, dynamic> json) {
+    final testedRaw = json['tested'];
+    final passedRaw = json['passed'];
+    final lastErrorRaw = json['lastError'];
+    final lastRaceAtRaw = json['lastRaceAt'];
+
+    return EdgeSelectStatus(
+      enabled: json['enabled'] == true,
+      phase: EdgeSelectPhase.fromJsonValue(json['phase']),
+      winner: EdgeSelectWinner.tryFromJson(json['winner']),
+      tested: testedRaw is num && testedRaw.isFinite ? testedRaw.toInt() : 0,
+      passed: passedRaw is num && passedRaw.isFinite ? passedRaw.toInt() : 0,
+      lastError: lastErrorRaw is String && lastErrorRaw.trim().isNotEmpty
+          ? lastErrorRaw.trim()
+          : null,
+      lastRaceAt: lastRaceAtRaw is String
+          ? TimeUtils.parseUtcTime(lastRaceAtRaw)
+          : null,
+      state: json['state'],
+    );
+  }
+}
+
+/// 手动触发重新优选的结果。
+enum EdgeSelectReselectResult {
+  /// 核心已接受并开始新一轮测速优选（返回码 0）。
+  started,
+
+  /// 仍在手动重测冷却期内（返回码 1）。
+  cooldown,
+
+  /// 当前原生核心不支持节点优选。
+  unsupported,
+
+  /// 调用失败（返回负值或核心未就绪）。
+  failed,
+}
+
+/// 对任意 JSON 值按排序后的键做规范化序列化，用于稳定判断 `state` 是否有变化。
+String canonicalEdgeSelectJson(Object? value) {
+  return jsonEncode(_normalizeJsonValue(value));
+}
+
+Object? _normalizeJsonValue(Object? value) {
+  if (value is Map) {
+    final entries = value.entries.toList()
+      ..sort((a, b) => a.key.toString().compareTo(b.key.toString()));
+    return <String, Object?>{
+      for (final entry in entries)
+        entry.key.toString(): _normalizeJsonValue(entry.value),
+    };
+  }
+  if (value is List) {
+    return [for (final item in value) _normalizeJsonValue(item)];
+  }
+  return value;
+}
