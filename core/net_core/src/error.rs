@@ -11,7 +11,7 @@ use serde::Serialize;
 use thiserror::Error;
 
 /// 保留 IO 包装层和 h2 内部 IO；有界遍历同样适用于异常的循环 source 链。
-fn causes<'a>(
+pub(crate) fn causes<'a>(
     error: &'a (dyn StdError + 'static),
 ) -> impl Iterator<Item = &'a (dyn StdError + 'static)> {
     rama::error::error_chain_with(error, |error| {

@@ -23,6 +23,7 @@ pub mod client;
 pub mod core;
 pub mod dns;
 pub mod ech_dns_policy;
+mod edge_select;
 pub mod egress;
 pub mod error;
 pub mod ffi;

@@ -133,6 +133,11 @@ impl DohTransport for HttpEgressClient {
             while let Some(chunk) = stream.next().await {
                 let chunk =
                     chunk.map_err(|e| NetError::Dns(format!("DoH GET read failed: {e}")))?;
+                if chunk.len() > u16::MAX as usize - body.len() {
+                    return Err(NetError::Dns(
+                        "DoH response exceeds DNS message limit".into(),
+                    ));
+                }
                 body.extend_from_slice(&chunk);
             }
             let body = Bytes::from(body);
@@ -3106,6 +3111,30 @@ impl DnsResolver {
         domain: &str,
         record_type: hickory_proto::rr::RecordType,
     ) -> Result<Option<hickory_proto::op::Message>> {
+        self.doh_query(uri, domain, record_type, false).await
+    }
+
+    /// 优选单独使用公共端点，复用 DNS 报文校验与连接池。
+    pub(crate) async fn edge_candidate_query(
+        &self,
+        endpoint: &str,
+        domain: &str,
+        record_type: hickory_proto::rr::RecordType,
+    ) -> Option<hickory_proto::op::Message> {
+        let uri = endpoint.parse().ok()?;
+        self.doh_query(Some(&uri), domain, record_type, true)
+            .await
+            .ok()
+            .flatten()
+    }
+
+    async fn doh_query(
+        &self,
+        uri: Option<&Uri>,
+        domain: &str,
+        record_type: hickory_proto::rr::RecordType,
+        allow_nxdomain: bool,
+    ) -> Result<Option<hickory_proto::op::Message>> {
         let (Some(_), Some(uri)) = (self.transport.as_ref(), uri) else {
             return Ok(None);
         };
@@ -3176,7 +3205,7 @@ impl DnsResolver {
                 .map(|message| Some(message.clone()))
                 .map_err(NetError::replicate);
         }
-        let result = self.fetch_doh_message(&url, &request).await;
+        let result = self.fetch_doh_message(&url, &request, allow_nxdomain).await;
         if let Ok(message) = &result {
             let ttl = message.answers().iter().map(|r| r.ttl()).min().unwrap_or(0) as u64;
             if ttl > 0 {
@@ -3217,6 +3246,7 @@ impl DnsResolver {
         &self,
         url: &str,
         request: &hickory_proto::op::Message,
+        allow_nxdomain: bool,
     ) -> Result<hickory_proto::op::Message> {
         let transport = self
             .transport
@@ -3254,7 +3284,10 @@ impl DnsResolver {
         {
             return Err(NetError::Dns("Mismatched or truncated DoH response".into()));
         }
-        if message.response_code() != hickory_proto::op::ResponseCode::NoError {
+        if message.response_code() != hickory_proto::op::ResponseCode::NoError
+            && !(allow_nxdomain
+                && message.response_code() == hickory_proto::op::ResponseCode::NXDomain)
+        {
             return Err(NetError::Dns(format!(
                 "DoH DNS error: {}",
                 message.response_code()

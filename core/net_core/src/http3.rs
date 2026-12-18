@@ -326,7 +326,7 @@ impl Http3Upgrade {
     where
         F: Future<Output = Result<Sender, BoxError>>,
     {
-        if blocks_uncalibrated_h3(target) || egress.has_fixed_proxy() {
+        if blocks_uncalibrated_h3(target) || egress.has_fixed_proxy() || egress.is_edge_probe() {
             return tcp.await;
         }
         // 竞速的第二条连接也要占全局容量；已饱和时直接使用原 TCP 路径。
@@ -344,8 +344,9 @@ impl Http3Upgrade {
         let h3 = async {
             let result = tokio::select! {
                 _ = probe.token.cancelled() => Err(NetError::Cancelled.into()),
+                // QUIC 配置和建连状态只在实际启动 H3 探测时分配。
                 value = tokio::time::timeout(PROBE_TIMEOUT,
-                    self.connect_profile(egress, target.host, target.port, probe.alternative.port, exec, target.h3_template.as_deref(), fallback_tls.as_ref())) =>
+                    Box::pin(self.connect_profile(egress, target.host, target.port, probe.alternative.port, exec, target.h3_template.as_deref(), fallback_tls.as_ref()))) =>
                     value.map_err(|_| BoxError::from("H3 connect timeout")).and_then(|r| r),
             };
             if result.is_ok() {
@@ -368,7 +369,7 @@ impl Http3Upgrade {
         // TLS/TCP 与 H2 模板不包含 QUIC 传输参数、H3 SETTINGS 或 QPACK。
         // 除非用户显式开启无模板强制 HTTP/3，否则浏览器模板请求不能升级为默认 QUIC 指纹。
         // 固定代理同样不支持直接 UDP；两者都不启动后台探测。
-        if blocks_uncalibrated_h3(target) || egress.has_fixed_proxy() {
+        if blocks_uncalibrated_h3(target) || egress.has_fixed_proxy() || egress.is_edge_probe() {
             return;
         }
         if !self.observe_at(target.key, target.host, headers, generation) {
@@ -511,16 +512,18 @@ impl Http3Upgrade {
         {
             return Err(BoxError::from("configured proxy uses TCP"));
         }
-        let addresses = targets
-            .iter()
-            .filter_map(|target| match target {
-                crate::egress::EgressTarget::Addr { addr, .. } => {
-                    Some(std::net::SocketAddr::new(addr.ip(), alt_port))
-                }
-                _ => None,
-            })
-            .collect::<Vec<_>>();
-        let addresses = select_addresses(&addresses);
+        let selected = match targets.first() {
+            Some(crate::egress::EgressTarget::Edge(edge)) => Some(*edge),
+            _ => None,
+        };
+        let addresses = |targets: Vec<crate::egress::EgressTarget>| {
+            let addresses = targets
+                .iter()
+                .filter_map(|target| target.direct_ip())
+                .map(|ip| std::net::SocketAddr::new(ip, alt_port))
+                .collect::<Vec<_>>();
+            select_addresses(&addresses)
+        };
         let connect = |address: std::net::SocketAddr| {
             let ech = ech.clone();
             let exec = exec.clone();
@@ -581,7 +584,31 @@ impl Http3Upgrade {
                 result
             }
         };
-        race_addresses(addresses, egress, connect).await
+        if let Some(edge) = selected {
+            let address = std::net::SocketAddr::new(edge.addr.ip(), alt_port);
+            let preferred = async {
+                let result = connect(address).await;
+                egress.record_edge(edge, result.is_ok());
+                result
+            };
+            let fallback = async {
+                let targets = egress
+                    .edge_fallback_targets(host, origin_port, address.ip())
+                    .await?;
+                race_addresses(addresses(targets), egress, connect).await
+            };
+            tokio::pin!(preferred);
+            // QUIC 的整轮预算较短，优选先起跑，错开后让 DNS 候选一起竞速。
+            return tokio::select! {
+                biased;
+                result = &mut preferred => match result {
+                    Ok(connection) => Ok(connection),
+                    Err(error) => fallback.await.or(Err(error)),
+                },
+                _ = tokio::time::sleep(crate::address_race::STAGGER) => race_protocols(preferred, fallback).await,
+            };
+        }
+        race_addresses(addresses(targets), egress, connect).await
     }
     #[cfg(test)]
     async fn connect_tls(
