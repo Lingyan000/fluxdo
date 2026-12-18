@@ -145,6 +145,82 @@ void main() {
     });
   });
 
+  // 服务端删 `_t` 的指令（Discourse refresh_session 在 200 里静默删）以前
+  // 直接执行，App 无征兆地变成游客；现在拦下交 probe 判定。
+  group('AppCookieManager.classifySessionCookieDeletion', () {
+    SessionCookieDeletionPolicy classify({
+      String name = '_t',
+      int statusCode = 200,
+      bool loggedOutHeader = false,
+      bool notLoggedIn = false,
+      bool sentToken = true,
+      bool loginOrLogout = false,
+    }) => AppCookieManager.classifySessionCookieDeletion(
+      name: name,
+      statusCode: statusCode,
+      hasLoggedOutHeader: loggedOutHeader,
+      hasNotLoggedInError: notLoggedIn,
+      requestSentToken: sentToken,
+      isLoginOrLogout: loginOrLogout,
+    );
+
+    test('4xx 或 not_logged_in 的删除指令照常执行', () {
+      expect(classify(statusCode: 403), SessionCookieDeletionPolicy.apply);
+      expect(
+        classify(statusCode: 403, loggedOutHeader: true),
+        SessionCookieDeletionPolicy.apply,
+      );
+      expect(
+        classify(statusCode: 200, notLoggedIn: true),
+        SessionCookieDeletionPolicy.apply,
+      );
+      expect(
+        classify(name: '_forum_session', statusCode: 404),
+        SessionCookieDeletionPolicy.apply,
+      );
+    });
+
+    test('2xx + discourse-logged-out 矛盾信号对两种会话 cookie 都拦下（原有行为）', () {
+      expect(
+        classify(loggedOutHeader: true),
+        SessionCookieDeletionPolicy.blockMixedSignal,
+      );
+      expect(
+        classify(name: '_forum_session', loggedOutHeader: true),
+        SessionCookieDeletionPolicy.blockMixedSignal,
+      );
+    });
+
+    test('请求带着 _t、2xx 无登出头却删 _t：交 probe 判定；_forum_session 照常删', () {
+      expect(classify(), SessionCookieDeletionPolicy.deferToProbe);
+      expect(
+        classify(statusCode: 302),
+        SessionCookieDeletionPolicy.deferToProbe,
+      );
+      expect(
+        classify(name: '_forum_session'),
+        SessionCookieDeletionPolicy.apply,
+      );
+    });
+
+    test('登录 / 登出请求、请求本来没带 _t 时照常删', () {
+      expect(classify(loginOrLogout: true), SessionCookieDeletionPolicy.apply);
+      expect(classify(sentToken: false), SessionCookieDeletionPolicy.apply);
+    });
+
+    test('只有 POST / DELETE 到 /session 及其子路径才算登录 / 登出', () {
+      bool isAuth(String method, String path) =>
+          AppCookieManager.isLoginOrLogoutRequest(
+            RequestOptions(method: method, path: 'https://linux.do$path'),
+          );
+      expect(isAuth('POST', '/session'), isTrue);
+      expect(isAuth('DELETE', '/session/alice'), isTrue);
+      expect(isAuth('GET', '/session/current.json'), isFalse);
+      expect(isAuth('POST', '/posts.json'), isFalse);
+      expect(isAuth('POST', '/sessions'), isFalse);
+    });
+  });
+
   group('CookieJarService.buildCookieHeaderForRequest', () {
     test('CDK retry header 保留业务 domain cookie 且不带主站登录 cookie', () {
       final header = CookieJarService.buildCookieHeaderForRequest([

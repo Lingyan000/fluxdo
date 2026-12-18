@@ -948,8 +948,37 @@ mixin _AuthMixin on _DiscourseServiceBase {
     return preserved.join('; ');
   }
 
+  /// 2xx 响应里服务端明确删除了 `_t`（Set-Cookie `_t=` 空值 / del）。
+  ///
+  /// Discourse 的 `refresh_session` 只在「请求带了 `_t` 却找不到用户」时这么
+  /// 做，等价于「你手里这枚 token 已死」。CookieManager 已把这条删除指令拦下
+  /// 不动 jar，这里把它当强信号交给 probe：jar 的值若真死，probe 会依次试
+  /// WebView 的候选、上一枚值、User API Key，都不行才登出并留下日志；若只是
+  /// jar 落后于 WebView，probe 顺手就把活值捞回来。以前这条路径不产生任何
+  /// 信号，jar 的 `_t` 被静默删掉，App 就无征兆地变成游客。
+  void _onSessionTokenDeletionDeferred(
+    RequestOptions requestOptions,
+    int? statusCode,
+  ) {
+    if (_isLoggingOut) return;
+    if (requestOptions.spec.skipAuthCheck) return;
+    if (!_hasTokenValue(_sentTTokenFromRequest(requestOptions))) return;
+    unawaited(
+      _reportAuthSignal(
+        isStrong: true,
+        source: 'response_t_deleted',
+        triggerInfo:
+            '${requestOptions.method} ${requestOptions.uri} → $statusCode',
+        requestOptions: requestOptions,
+        statusCode: statusCode,
+      ),
+    );
+  }
+
   /// 初始化拦截器
   void _initInterceptors() {
+    AppCookieManager.sessionTokenDeletionObserver =
+        _onSessionTokenDeletionDeferred;
     // 添加业务特定拦截器
     _dio.interceptors.insert(
       0,
