@@ -688,12 +688,15 @@ mixin _AuthMixin on _DiscourseServiceBase {
         '_forum_session': candidateForumSession!,
     };
 
-    final candidateUser = await _probeCandidateSession(
+    final probe = await _probeCandidateSessionDetailed(
       candidateSessionCookies,
       requestGeneration: requestGeneration,
     );
+    final candidateUser = probe.user;
     if (candidateUser == null) {
-      _markRejectedSessionCandidate(candidateTToken);
+      // 只有服务端明确拒绝才把候选打入冷却；网关 502、超时、撞盾是探测本身
+      // 没结论，WebView 里那枚可能是活的，下次还要再试
+      if (probe.conclusive) _markRejectedSessionCandidate(candidateTToken);
       return null;
     }
     _clearRejectedSessionCandidate();
@@ -772,11 +775,12 @@ mixin _AuthMixin on _DiscourseServiceBase {
       return null;
     }
 
-    final candidateUser = await _probeCandidateSession({
+    final probe = await _probeCandidateSessionDetailed({
       '_t': candidateTTokenValue,
     }, requestGeneration: requestGeneration);
+    final candidateUser = probe.user;
     if (candidateUser == null) {
-      _markRejectedSessionCandidate(candidateTTokenValue);
+      if (probe.conclusive) _markRejectedSessionCandidate(candidateTTokenValue);
       return null;
     }
     _clearRejectedSessionCandidate();
@@ -855,13 +859,20 @@ mixin _AuthMixin on _DiscourseServiceBase {
     }
   }
 
-  Future<User?> _probeCandidateSession(
+  /// 用候选会话 cookie 探测 `/session/current.json`。
+  ///
+  /// 只有服务端**明确**答复会话失效（404、带登出信号的 401/403，口径同
+  /// [classifySessionCheckFailure]）才算有结论的拒绝；网关 502、超时、撞 CF
+  /// 盾、非预期响应体一律是「无结论」。调用方不得把无结论当拒绝：不能把
+  /// 候选打入冷却（以前一律返回 null，网络一抖就把 WebView 里活的 `_t`
+  /// 冷却 5 分钟，期间只能被动登出）。
+  Future<_CandidateProbeResult> _probeCandidateSessionDetailed(
     Map<String, String> candidateCookies, {
     int? requestGeneration,
   }) async {
     if (requestGeneration != null &&
         !AuthSession().isValid(requestGeneration)) {
-      return null;
+      return const _CandidateProbeResult.inconclusive();
     }
 
     final cookieHeader = await _cookieHeaderReplacingSessionCookies(
@@ -889,15 +900,28 @@ mixin _AuthMixin on _DiscourseServiceBase {
         ),
       );
       final data = response.data;
-      if (data is! Map<String, dynamic>) return null;
+      if (data is! Map<String, dynamic>) {
+        return const _CandidateProbeResult.inconclusive();
+      }
       final currentUser = data['current_user'];
-      if (currentUser is! Map<String, dynamic>) return null;
-      return User.fromJson(currentUser);
-    } on DioException {
-      return null;
+      if (currentUser is! Map<String, dynamic>) {
+        // Discourse 对匿名是 404，2xx 却没有 current_user 不是正常形态
+        return const _CandidateProbeResult.inconclusive();
+      }
+      return _CandidateProbeResult.accepted(User.fromJson(currentUser));
+    } on DioException catch (e) {
+      final verdict = classifySessionCheckFailure(e.response);
+      if (verdict == SessionCheckVerdict.sessionInvalid) {
+        return const _CandidateProbeResult.rejected();
+      }
+      debugPrint(
+        '[Auth] candidate session probe 无结论: '
+        'status=${e.response?.statusCode} type=${e.type} verdict=$verdict',
+      );
+      return const _CandidateProbeResult.inconclusive();
     } catch (e) {
       debugPrint('[Auth] candidate session probe 异常: $e');
-      return null;
+      return const _CandidateProbeResult.inconclusive();
     }
   }
 
@@ -1746,4 +1770,24 @@ mixin _AuthMixin on _DiscourseServiceBase {
       _resetStrikes();
     }
   }
+}
+
+/// 候选会话探测的结果：接受 / 明确拒绝 / 无结论。
+class _CandidateProbeResult {
+  const _CandidateProbeResult._({this.user, required this.conclusive});
+
+  /// 服务端返回了 current_user。
+  const _CandidateProbeResult.accepted(User user)
+    : this._(user: user, conclusive: true);
+
+  /// 服务端明确答复会话失效（404 / 带登出信号的 401、403）。
+  const _CandidateProbeResult.rejected() : this._(conclusive: true);
+
+  /// 网关错误、超时、撞盾、会话代已变等，探测本身没结论。
+  const _CandidateProbeResult.inconclusive() : this._(conclusive: false);
+
+  final User? user;
+
+  /// 服务端给出了明确答复（接受或拒绝）。
+  final bool conclusive;
 }
