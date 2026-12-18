@@ -449,6 +449,11 @@ class BoundarySyncService {
             !existingCanonical.isExpired &&
             existingCanonical.effectiveExpiresAt != null) {
           cookie.expires = existingCanonical.effectiveExpiresAt;
+        } else if (trusted && wc.name == '_t') {
+          // jar 里原来没有（或已过期）的 `_t`，WebView 又没给过期时间：
+          // 可信写回时按 60 天兜底，否则写出的是不落盘的会话 cookie，
+          // 刚救回来的会话下次冷启动又丢
+          cookie.expires = await _jar.resolveSessionTokenExpiryFor(null);
         }
 
         if (isSessionCookie &&

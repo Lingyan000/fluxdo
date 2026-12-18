@@ -704,11 +704,15 @@ mixin _AuthMixin on _DiscourseServiceBase {
     }
 
     try {
+      // 必须可信写入：这枚 `_t` 刚被服务端确认有效，而 jar 里那枚失效旧值的
+      // 版本号可能已被 Dio 侧的可信轮换抬高。非可信写入会被 jar 的新鲜度
+      // 判定丢弃，下面读回仍是旧值，恢复静默失败、随后被动登出。
       await BoundarySyncService.instance.syncFromWebView(
         currentUrl: AppConstants.baseUrl,
         cookieNames: candidateSessionCookies.keys.toSet(),
         acceptValues: candidateSessionCookies,
         requestGeneration: requestGeneration,
+        trusted: true,
       );
     } catch (e) {
       debugPrint('[Auth] 已验证的 WebView session 同步失败: $e');
@@ -782,12 +786,9 @@ mixin _AuthMixin on _DiscourseServiceBase {
       return null;
     }
 
-    await _cookieJar.setCookie(
-      '_t',
-      candidateTTokenValue,
-      httpOnly: true,
-      trusted: true,
-    );
+    // 上一枚值没有服务端给的过期时间：走带过期兜底的可信写入，否则写出的
+    // 是只活在内存里的会话 cookie，下次冷启动又判未登录
+    await _cookieJar.setSessionTokenTrusted(candidateTTokenValue);
     final afterJarTToken = await _cookieJar.getTToken();
     if (!_hasTokenValue(afterJarTToken) ||
         afterJarTToken != candidateTTokenValue) {

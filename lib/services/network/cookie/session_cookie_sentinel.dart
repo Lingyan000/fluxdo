@@ -2227,6 +2227,11 @@ class SessionCookieSentinel {
   ///
   /// 这样下次 Priming 从 jar 重灌时,会跟服务器实际 4-tuple 一致,
   /// 与 WV 网络层重写同名 cookie 时覆盖而非共存。
+  /// 仅测试用：直接走「winner 反向同步到 jar」这一步。
+  @visibleForTesting
+  Future<void> syncWinnerToJarForTest(String url, CookieFullInfo winner) =>
+      _syncWinnerToJar(url, winner);
+
   Future<void> _syncWinnerToJar(String url, CookieFullInfo winner) async {
     try {
       final uri = Uri.parse(url);
@@ -2247,18 +2252,25 @@ class SessionCookieSentinel {
         }
       }
 
+      var expires = winner.expiresMillis != null
+          ? DateTime.fromMillisecondsSinceEpoch(
+              winner.expiresMillis!,
+              isUtc: true,
+            )
+          : null;
+      // 安卓 WebView 读不到 Cookie 的过期时间。`_t` 没有过期时间就会写成
+      // 只活在内存里的会话 cookie，jar 不落盘，下次冷启动判未登录：
+      // 继承 jar 原值的过期时间，没有就按 60 天兜底
+      if (winner.name == '_t') {
+        expires = await _jar.resolveSessionTokenExpiryFor(expires);
+      }
       await _jar.setCookie(
         winner.name,
         winner.value,
         url: url,
         domain: domainToWrite,
         path: isAuthCookie ? _pathDefault : winner.path ?? _pathDefault,
-        expires: winner.expiresMillis != null
-            ? DateTime.fromMillisecondsSinceEpoch(
-                winner.expiresMillis!,
-                isUtc: true,
-              )
-            : null,
+        expires: expires,
         secure: winner.isSecure ?? true,
         httpOnly: isAuthCookie ? true : winner.isHttpOnly ?? true,
         trusted: isAuthCookie,
