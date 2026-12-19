@@ -2037,6 +2037,13 @@ class SessionCookieSentinel {
     String name,
     List<CookieFullInfo> variants,
   ) async {
+    if (name == '_t') {
+      final now = DateTime.now().millisecondsSinceEpoch;
+      variants = variants.where((cookie) {
+        final expires = cookie.expiresMillis;
+        return expires == null || expires > now;
+      }).toList();
+    }
     if (variants.isEmpty) return null;
 
     CanonicalCookie? jarCookie;
@@ -2227,6 +2234,11 @@ class SessionCookieSentinel {
   ///
   /// 这样下次 Priming 从 jar 重灌时,会跟服务器实际 4-tuple 一致,
   /// 与 WV 网络层重写同名 cookie 时覆盖而非共存。
+  /// 仅测试用：直接走「winner 反向同步到 jar」这一步。
+  @visibleForTesting
+  Future<void> syncWinnerToJarForTest(String url, CookieFullInfo winner) =>
+      _syncWinnerToJar(url, winner);
+
   Future<void> _syncWinnerToJar(String url, CookieFullInfo winner) async {
     try {
       final uri = Uri.parse(url);
@@ -2247,18 +2259,26 @@ class SessionCookieSentinel {
         }
       }
 
+      var expires = winner.expiresMillis != null
+          ? DateTime.fromMillisecondsSinceEpoch(
+              winner.expiresMillis!,
+              isUtc: true,
+            )
+          : null;
+      // 选优到回写之间凭证也可能到期，只有缺失过期时间时才允许补齐。
+      if (winner.name == '_t') {
+        if (expires != null && !expires.isAfter(DateTime.now())) return;
+        final session = _session;
+        expires = await _jar.resolveSessionTokenExpiryFor(expires);
+        if (_isCancelled(session) || _isAuthBackSyncBlocked(winner.name)) return;
+      }
       await _jar.setCookie(
         winner.name,
         winner.value,
         url: url,
         domain: domainToWrite,
         path: isAuthCookie ? _pathDefault : winner.path ?? _pathDefault,
-        expires: winner.expiresMillis != null
-            ? DateTime.fromMillisecondsSinceEpoch(
-                winner.expiresMillis!,
-                isUtc: true,
-              )
-            : null,
+        expires: expires,
         secure: winner.isSecure ?? true,
         httpOnly: isAuthCookie ? true : winner.isHttpOnly ?? true,
         trusted: isAuthCookie,

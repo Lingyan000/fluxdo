@@ -8,6 +8,7 @@ import 'package:pointycastle/export.dart';
 import 'package:uuid/uuid.dart';
 
 import '../constants.dart';
+import 'auth_session.dart';
 import 'log/log_writer.dart';
 import 'network/cookie/cookie_jar_service.dart';
 import 'storage/resilient_secure_storage.dart';
@@ -75,6 +76,7 @@ class UserApiKeyService {
 
   DateTime? _lastSelfHealFailureAt;
   Future<Map<String, dynamic>?>? _activeSelfHeal;
+  int? _selfHealGeneration;
 
   // ---------- 存储 ----------
 
@@ -444,11 +446,13 @@ class UserApiKeyService {
   /// 用 API key 静默补发 OTP。
   /// 服务端 302 到 auth_redirect?oneTimePassword=<加密>,从 Location 头解析。
   Future<String?> requestOtp(Dio dio) async {
+    final generation = AuthSession().generation;
     final apiKey = await readApiKey();
     if (apiKey == null || apiKey.isEmpty) return null;
     final publicKeyPem = await ensurePublicKeyPem();
 
     try {
+      if (!AuthSession().isValid(generation)) return null;
       final response = await dio.post(
         '/user-api-key/otp',
         data: {
@@ -485,6 +489,7 @@ class UserApiKeyService {
       }
       return otp;
     } on DioException catch (e) {
+      if (!AuthSession().isValid(generation)) return null;
       final status = e.response?.statusCode;
       // 403 = key 已撤销 / scope 不足 / 用户组不满足,key 已不可用则清除
       if (status == 403) {
@@ -515,11 +520,14 @@ class UserApiKeyService {
       return null;
     }
 
+    final generation = AuthSession().generation;
     final beforeToken = await _cookieJar.getTToken();
+    if (!AuthSession().isValid(generation)) return null;
     try {
       // 1. 主 dio 取 CSRF(GET 无需 CSRF;skipCsrf 避免触发独立 dio 刷新;
       //    过 CF 靠网络核心的浏览器指纹 + CfChallengeInterceptor 兜底)
       final csrf = await _fetchCsrfViaMainDio(dio);
+      if (!AuthSession().isValid(generation)) return null;
       if (csrf == null || csrf.isEmpty) {
         _log('warning', 'otp_redeem_no_csrf', 'OTP 兑换取 CSRF 失败');
         return null;
@@ -550,6 +558,7 @@ class UserApiKeyService {
 
       // 成功路径:302 → / 且 Set-Cookie _t(由 AppCookieManager 落 jar)
       final afterToken = await _cookieJar.getTToken();
+      if (!AuthSession().isValid(generation)) return null;
       final ok = afterToken != null &&
           afterToken.isNotEmpty &&
           afterToken != beforeToken;
@@ -599,19 +608,25 @@ class UserApiKeyService {
   /// 成功返回 /session/current.json 的 current_user JSON,失败返回 null。
   /// 单飞 + 失败冷却,不会并发或高频打服务端。
   Future<Map<String, dynamic>?> selfHeal(Dio dio) {
+    final generation = AuthSession().generation;
+    // 自愈涉及多次请求，切换账号后不能复用旧任务或旧账号的冷却时间。
+    if (_selfHealGeneration != generation) {
+      _activeSelfHeal = null;
+      _lastSelfHealFailureAt = null;
+      _selfHealGeneration = generation;
+    }
     final inFlight = _activeSelfHeal;
     if (inFlight != null) return inFlight;
 
-    final future = _selfHealImpl(dio);
+    final future = _selfHealImpl(dio, generation);
     _activeSelfHeal = future;
-    future.whenComplete(() {
+    return future.whenComplete(() {
       if (identical(_activeSelfHeal, future)) _activeSelfHeal = null;
     });
-    return future;
   }
 
-  Future<Map<String, dynamic>?> _selfHealImpl(Dio dio) async {
-    if (!await hasKey()) return null;
+  Future<Map<String, dynamic>?> _selfHealImpl(Dio dio, int generation) async {
+    if (!await hasKey() || !AuthSession().isValid(generation)) return null;
 
     final lastFailure = _lastSelfHealFailureAt;
     if (lastFailure != null &&
@@ -623,12 +638,14 @@ class UserApiKeyService {
     _log('info', 'self_heal_started', '开始 User API Key 会话自愈');
 
     final otp = await requestOtp(dio);
+    if (!AuthSession().isValid(generation)) return null;
     if (otp == null) {
       _lastSelfHealFailureAt = DateTime.now();
       return null;
     }
 
     final newToken = await redeemOtp(dio, otp);
+    if (!AuthSession().isValid(generation)) return null;
     if (newToken == null) {
       _lastSelfHealFailureAt = DateTime.now();
       return null;
@@ -659,7 +676,9 @@ class UserApiKeyService {
         'statusCode': e.response?.statusCode,
       });
     }
-    _lastSelfHealFailureAt = DateTime.now();
+    if (AuthSession().isValid(generation)) {
+      _lastSelfHealFailureAt = DateTime.now();
+    }
     return null;
   }
 

@@ -820,6 +820,53 @@ class CookieJarService {
   /// 获取 _t token
   Future<String?> getTToken() => getCookieValue('_t');
 
+  /// 已确认的登录凭证缺少过期时间时的本地保存期限，服务端仍可随时撤销。
+  static const Duration sessionTokenFallbackLifetime = Duration(days: 60);
+
+  /// 为可信写入的 `_t` 决定过期时间：候选值自带的 → jar 里原值的 →
+  /// 兜底 [sessionTokenFallbackLifetime]。明确过期的候选保留原时间，不能续期。
+  static DateTime resolveSessionTokenExpiry({
+    DateTime? candidate,
+    DateTime? existing,
+    DateTime? now,
+  }) {
+    final base = now ?? DateTime.now();
+    if (candidate != null) return candidate;
+    if (existing != null && existing.isAfter(base)) return existing;
+    return base.add(sessionTokenFallbackLifetime);
+  }
+
+  /// 读出 jar 里当前 `_t` 的过期时间后调用 [resolveSessionTokenExpiry]。
+  Future<DateTime> resolveSessionTokenExpiryFor(DateTime? candidate) async {
+    if (candidate != null) return candidate;
+    DateTime? existing;
+    try {
+      existing = (await getCanonicalCookie('_t'))?.effectiveExpiresAt;
+    } catch (e) {
+      debugPrint('[CookieJar] 读取 _t 过期时间失败: $e');
+    }
+    return resolveSessionTokenExpiry(candidate: candidate, existing: existing);
+  }
+
+  /// 可信写入 `_t`，并保证它带过期时间（能落盘）。
+  ///
+  /// 「采纳 / 恢复」路径写 `_t` 都应走这里，不要直接 [setCookie]：后者不带
+  /// [expires] 时写出的是会话 cookie，不会落盘。
+  Future<void> setSessionTokenTrusted(
+    String value, {
+    required int requestGeneration,
+  }) async {
+    final resolved = await resolveSessionTokenExpiryFor(null);
+    if (!AuthSession().isValid(requestGeneration)) return;
+    await setCookie(
+      '_t',
+      value,
+      httpOnly: true,
+      trusted: true,
+      expires: resolved,
+    );
+  }
+
   /// 获取 _t 的诊断信息
   Future<Map<String, dynamic>> getTTokenDiagnostics() async {
     if (!_initialized) await initialize();
