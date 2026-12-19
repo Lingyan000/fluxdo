@@ -45,7 +45,7 @@ class _RecordingJar implements CookieJarService {
 /// `_t` 成了只活在内存里的会话 cookie，jar 不落盘，下次冷启动判未登录。
 void main() {
   final sentinel = SessionCookieSentinel.instance;
-  final fallback = DateTime.utc(2027, 2, 16);
+  final fallback = DateTime.now().toUtc().add(const Duration(days: 60));
   late _RecordingJar jar;
 
   setUp(() {
@@ -69,7 +69,11 @@ void main() {
   });
 
   test('WebView 的 _t 带过期时间：原样使用', () async {
-    final expires = DateTime.utc(2026, 12, 14, 8);
+    final expires = DateTime.fromMillisecondsSinceEpoch(
+      DateTime.now().millisecondsSinceEpoch +
+          const Duration(days: 1).inMilliseconds,
+      isUtc: true,
+    );
     await sentinel.syncWinnerToJarForTest(
       'https://linux.do',
       CookieFullInfo(
@@ -80,6 +84,18 @@ void main() {
     );
 
     expect(jar.setCookieCalls.single['expires'], expires);
+  });
+
+  test('已经过期的 _t 不写回', () async {
+    await sentinel.syncWinnerToJarForTest(
+      'https://linux.do',
+      CookieFullInfo(
+        name: '_t',
+        value: 'expired',
+        expiresMillis: DateTime.now().millisecondsSinceEpoch - 1000,
+      ),
+    );
+    expect(jar.setCookieCalls, isEmpty);
   });
 
   test('其他 cookie 不补过期时间：_forum_session 本来就是会话 cookie', () async {

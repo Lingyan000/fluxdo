@@ -715,6 +715,7 @@ mixin _AuthMixin on _DiscourseServiceBase {
         cookieNames: candidateSessionCookies.keys.toSet(),
         acceptValues: candidateSessionCookies,
         requestGeneration: requestGeneration,
+        allowLowConfidenceSessionCookies: true,
         trusted: true,
       );
     } catch (e) {
@@ -792,7 +793,10 @@ mixin _AuthMixin on _DiscourseServiceBase {
 
     // 上一枚值没有服务端给的过期时间：走带过期兜底的可信写入，否则写出的
     // 是只活在内存里的会话 cookie，下次冷启动又判未登录
-    await _cookieJar.setSessionTokenTrusted(candidateTTokenValue);
+    await _cookieJar.setSessionTokenTrusted(
+      candidateTTokenValue,
+      requestGeneration: requestGeneration ?? AuthSession().generation,
+    );
     final afterJarTToken = await _cookieJar.getTToken();
     if (!_hasTokenValue(afterJarTToken) ||
         afterJarTToken != candidateTTokenValue) {

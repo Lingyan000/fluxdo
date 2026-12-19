@@ -66,14 +66,11 @@ class BoundarySyncService {
     } catch (_) {
       if (!io.Platform.isWindows || controller == null) rethrow;
     }
-    if (io.Platform.isWindows && controller != null) {
-      return _jar.readCookieValuesFromController(
-        controller,
-        name,
-        currentUrl: currentUrl,
-      );
-    }
-    return {};
+    return _jar.readCookieValuesFromController(
+      controller,
+      name,
+      currentUrl: currentUrl,
+    );
   }
 
   /// 从 WebView 读取一个 cookie 值，但不写入 CookieJar。
@@ -449,7 +446,7 @@ class BoundarySyncService {
             !existingCanonical.isExpired &&
             existingCanonical.effectiveExpiresAt != null) {
           cookie.expires = existingCanonical.effectiveExpiresAt;
-        } else if (trusted && wc.name == '_t') {
+        } else if ((trusted || trustAuthCookies) && wc.name == '_t') {
           // jar 里原来没有（或已过期）的 `_t`，WebView 又没给过期时间：
           // 可信写回时按 60 天兜底，否则写出的是不落盘的会话 cookie，
           // 刚救回来的会话下次冷启动又丢
@@ -463,6 +460,7 @@ class BoundarySyncService {
               domain: domain,
               path: cookie.path ?? '/',
               requestHost: host,
+              requirePersistentToken: wc.name == '_t' && cookie.expires != null,
             )) {
           if (CookieJarService.authCookieNames.contains(wc.name)) {
             verifiedAuthNames.add(wc.name);
@@ -675,20 +673,25 @@ class BoundarySyncService {
   }
 
   Cookie? _selectBestSessionCookie(List<Cookie> cookies, String requestHost) {
-    if (cookies.isEmpty) return null;
-    final candidates = [...cookies]
-      ..sort((a, b) {
-        final scoreDiff =
-            _scoreSessionCookie(b, requestHost) -
-            _scoreSessionCookie(a, requestHost);
-        if (scoreDiff != 0) return scoreDiff;
+    final now = DateTime.now();
+    final candidates =
+        cookies.where((cookie) {
+          final expiry = CookieJarService.parseWebViewCookieExpires(
+            cookie.expiresDate,
+          );
+          return expiry == null || expiry.isAfter(now);
+        }).toList()..sort((a, b) {
+          final scoreDiff =
+              _scoreSessionCookie(b, requestHost) -
+              _scoreSessionCookie(a, requestHost);
+          if (scoreDiff != 0) return scoreDiff;
 
-        final pathDiff = (b.path?.length ?? 1).compareTo(a.path?.length ?? 1);
-        if (pathDiff != 0) return pathDiff;
+          final pathDiff = (b.path?.length ?? 1).compareTo(a.path?.length ?? 1);
+          if (pathDiff != 0) return pathDiff;
 
-        return (b.value?.length ?? 0).compareTo(a.value?.length ?? 0);
-      });
-    return candidates.first;
+          return (b.value?.length ?? 0).compareTo(a.value?.length ?? 0);
+        });
+    return candidates.isEmpty ? null : candidates.first;
   }
 
   Cookie? _selectBestWebViewCookie(List<Cookie> cookies, String requestHost) {
@@ -725,13 +728,6 @@ class BoundarySyncService {
     var score = 0;
     final value = cookie.value?.toString() ?? '';
     if (value.isNotEmpty) score += 100000;
-
-    final expires = CookieJarService.parseWebViewCookieExpires(
-      cookie.expiresDate,
-    );
-    if (expires == null || expires.isAfter(DateTime.now())) {
-      score += 50000;
-    }
 
     final normalizedDomain = CookieJarService.normalizeWebViewCookieDomain(
       cookie.domain,
@@ -792,9 +788,14 @@ class BoundarySyncService {
     required String? domain,
     required String path,
     required String requestHost,
+    required bool requirePersistentToken,
   }) async {
     final existing = await _jar.getCanonicalCookie(name);
     if (existing == null || existing.value != value) return false;
+    // 同值也可能需要把内存中的会话 Cookie 补写到磁盘。
+    if (requirePersistentToken && existing.effectiveExpiresAt == null) {
+      return false;
+    }
     if (existing.path != path) return false;
 
     final nextHostOnly = domain == null || domain.trim().isEmpty;

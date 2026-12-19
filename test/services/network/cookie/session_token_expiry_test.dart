@@ -41,14 +41,14 @@ void main() {
       );
     });
 
-    test('已过期的时间一律视为缺失', () {
+    test('明确过期的候选不会继承旧值的期限或获得新的期限', () {
       expect(
         CookieJarService.resolveSessionTokenExpiry(
           candidate: past,
           existing: past,
           now: now,
         ),
-        now.add(const Duration(days: 60)),
+        past,
       );
       expect(
         CookieJarService.resolveSessionTokenExpiry(
@@ -56,7 +56,7 @@ void main() {
           existing: future,
           now: now,
         ),
-        future,
+        past,
       );
     });
   });

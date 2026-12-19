@@ -820,31 +820,25 @@ class CookieJarService {
   /// 获取 _t token
   Future<String?> getTToken() => getCookieValue('_t');
 
-  /// 采纳 / 恢复 `_t` 时拿不到服务端给的过期时间，按 Discourse 默认
-  /// `maximum_session_age`（60 天）兜底。
-  ///
-  /// jar 只把带过期时间的 cookie 落盘，会话 cookie 只留在内存；而 WebView
-  /// 会把会话 cookie 跨重启保留。采纳 WebView 的 `_t` 或恢复上一枚值时若
-  /// 丢了过期时间，这枚值就只活在内存里：下次冷启动 jar 里没有 `_t`，
-  /// 登录态检查直接判未登录——刚救回来的会话一重启又掉。
+  /// 已确认的登录凭证缺少过期时间时的本地保存期限，服务端仍可随时撤销。
   static const Duration sessionTokenFallbackLifetime = Duration(days: 60);
 
   /// 为可信写入的 `_t` 决定过期时间：候选值自带的 → jar 里原值的 →
-  /// 兜底 [sessionTokenFallbackLifetime]。只接受仍在未来的时间，已过期的
-  /// 一律视为缺失。纯函数，便于测试。
+  /// 兜底 [sessionTokenFallbackLifetime]。明确过期的候选保留原时间，不能续期。
   static DateTime resolveSessionTokenExpiry({
     DateTime? candidate,
     DateTime? existing,
     DateTime? now,
   }) {
     final base = now ?? DateTime.now();
-    if (candidate != null && candidate.isAfter(base)) return candidate;
+    if (candidate != null) return candidate;
     if (existing != null && existing.isAfter(base)) return existing;
     return base.add(sessionTokenFallbackLifetime);
   }
 
   /// 读出 jar 里当前 `_t` 的过期时间后调用 [resolveSessionTokenExpiry]。
   Future<DateTime> resolveSessionTokenExpiryFor(DateTime? candidate) async {
+    if (candidate != null) return candidate;
     DateTime? existing;
     try {
       existing = (await getCanonicalCookie('_t'))?.effectiveExpiresAt;
@@ -858,8 +852,12 @@ class CookieJarService {
   ///
   /// 「采纳 / 恢复」路径写 `_t` 都应走这里，不要直接 [setCookie]：后者不带
   /// [expires] 时写出的是会话 cookie，不会落盘。
-  Future<void> setSessionTokenTrusted(String value, {DateTime? expires}) async {
-    final resolved = await resolveSessionTokenExpiryFor(expires);
+  Future<void> setSessionTokenTrusted(
+    String value, {
+    required int requestGeneration,
+  }) async {
+    final resolved = await resolveSessionTokenExpiryFor(null);
+    if (!AuthSession().isValid(requestGeneration)) return;
     await setCookie(
       '_t',
       value,

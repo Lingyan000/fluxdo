@@ -2037,6 +2037,13 @@ class SessionCookieSentinel {
     String name,
     List<CookieFullInfo> variants,
   ) async {
+    if (name == '_t') {
+      final now = DateTime.now().millisecondsSinceEpoch;
+      variants = variants.where((cookie) {
+        final expires = cookie.expiresMillis;
+        return expires == null || expires > now;
+      }).toList();
+    }
     if (variants.isEmpty) return null;
 
     CanonicalCookie? jarCookie;
@@ -2258,11 +2265,12 @@ class SessionCookieSentinel {
               isUtc: true,
             )
           : null;
-      // 安卓 WebView 读不到 Cookie 的过期时间。`_t` 没有过期时间就会写成
-      // 只活在内存里的会话 cookie，jar 不落盘，下次冷启动判未登录：
-      // 继承 jar 原值的过期时间，没有就按 60 天兜底
+      // 选优到回写之间凭证也可能到期，只有缺失过期时间时才允许补齐。
       if (winner.name == '_t') {
+        if (expires != null && !expires.isAfter(DateTime.now())) return;
+        final session = _session;
         expires = await _jar.resolveSessionTokenExpiryFor(expires);
+        if (_isCancelled(session) || _isAuthBackSyncBlocked(winner.name)) return;
       }
       await _jar.setCookie(
         winner.name,
