@@ -208,12 +208,30 @@ void main() {
       expect(classify(sentToken: false), SessionCookieDeletionPolicy.apply);
     });
 
-    test('只有 POST / DELETE 到 /session 及其子路径才算登录 / 登出', () {
+    test('同一响应先删除再设置凭证时不触发额外检查', () {
+      final response = Response<void>(
+        requestOptions: RequestOptions(
+          path: 'https://linux.do/latest.json',
+          headers: {HttpHeaders.cookieHeader: '_t=old'},
+        ),
+        statusCode: 200,
+        headers: Headers.fromMap({
+          HttpHeaders.setCookieHeader: [
+            '_t=; Path=/; Max-Age=0',
+            '_t=new; Path=/; Max-Age=3600',
+          ],
+        }),
+      );
+      expect(AppCookieManager.deferTokenDeletionForProbe(response), isFalse);
+    });
+
+    test('POST / DELETE 的登录和登出路径支持 JSON 后缀', () {
       bool isAuth(String method, String path) =>
           AppCookieManager.isLoginOrLogoutRequest(
             RequestOptions(method: method, path: 'https://linux.do$path'),
           );
       expect(isAuth('POST', '/session'), isTrue);
+      expect(isAuth('POST', '/session.json'), isTrue);
       expect(isAuth('DELETE', '/session/alice'), isTrue);
       expect(isAuth('GET', '/session/current.json'), isFalse);
       expect(isAuth('POST', '/posts.json'), isFalse);
