@@ -189,6 +189,19 @@ impl Listener {
         count
     }
 
+    pub(crate) fn close_connections_matching(&self, matches: impl Fn(&str) -> bool) {
+        let mut tunnels = self.active_tunnels.lock();
+        tunnels.retain(|host, tokens| {
+            if !matches(host) {
+                return true;
+            }
+            for token in tokens.values() {
+                token.cancel();
+            }
+            false
+        });
+    }
+
     /// 主动关闭全部活跃 WebView CONNECT 隧道/镜像连接（用于全量连接重置/网络切换）。
     pub fn close_all_connections(&self) -> usize {
         let entries: Vec<_> = self.active_tunnels.lock().drain().collect();

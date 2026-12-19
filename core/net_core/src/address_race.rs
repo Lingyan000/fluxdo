@@ -3,7 +3,7 @@ use std::{collections::VecDeque, future::Future, time::Duration};
 
 use rama::futures::{StreamExt, stream::FuturesUnordered};
 
-const STAGGER: Duration = Duration::from_millis(250);
+pub(crate) const STAGGER: Duration = Duration::from_millis(250);
 const MAX_IN_FLIGHT: usize = 4;
 
 pub(crate) async fn race<A, T, E, F, Fut>(

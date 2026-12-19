@@ -12,6 +12,7 @@ use crate::NetConfig;
 use crate::cert;
 use crate::client::HttpEgressClient;
 use crate::dns::DnsResolver;
+use crate::edge_select::{EdgeSelect, ProbeNetwork, host_matches};
 use crate::egress::EgressConnector;
 use crate::error::Result;
 use crate::listener::Listener;
@@ -28,6 +29,7 @@ pub struct Core {
     templates: Arc<FingerprintTemplates>,
     config: NetConfig,
     ipv6_route: Arc<crate::ipv6_probe::Ipv6Route>,
+    pub(crate) edge_select: Arc<EdgeSelect>,
 }
 
 impl Core {
@@ -75,6 +77,12 @@ impl Core {
         };
 
         let ipv6_route = dns.as_ref().map(|r| r.ipv6.clone()).unwrap_or_default();
+        let edge_select = EdgeSelect::new(ProbeNetwork::new(
+            &config,
+            dns.clone(),
+            ipv6_route.clone(),
+            templates.clone(),
+        ));
         let connector = Arc::new(
             EgressConnector::new(
                 dns,
@@ -83,7 +91,8 @@ impl Core {
                 config.server_ip.as_deref(),
                 Duration::from_secs(config.timeout_secs),
             )
-            .with_ip_policy(config.effective_ip_preference(), ipv6_route.clone()),
+            .with_ip_policy(config.effective_ip_preference(), ipv6_route.clone())
+            .with_edge_select(edge_select.clone()),
         );
         let namespace = serde_json::to_string(&(
             config.enable_doh,
@@ -138,6 +147,16 @@ impl Core {
 
         let listener = Arc::new(Listener::new(connector, mirror, templates.clone())?);
         let socket = listener.bind(&config.bind_addr, config.bind_port).await?;
+        let weak_client = Arc::downgrade(&client);
+        let weak_listener = Arc::downgrade(&listener);
+        edge_select.on_change(move |hosts| {
+            if let Some(client) = weak_client.upgrade() {
+                client.reset_connections_for_domains(hosts);
+            }
+            if let Some(listener) = weak_listener.upgrade() {
+                listener.close_connections_matching(|host| host_matches(hosts, host));
+            }
+        });
         let serve_task = tokio::spawn(listener.clone().serve(socket));
 
         Ok(Arc::new(Self {
@@ -148,6 +167,7 @@ impl Core {
             templates,
             config,
             ipv6_route,
+            edge_select,
         }))
     }
 
@@ -225,6 +245,9 @@ impl Core {
         self.listener.close_all_connections();
         DnsResolver::reset_shared_connections_sync(clear_route_history, self.dns.as_ref());
         system_proxy::clear_pac_cache();
+        if clear_route_history {
+            self.edge_select.reset_network();
+        }
     }
 
     pub async fn reset_connections(&self) {
@@ -239,6 +262,9 @@ impl Core {
         DnsResolver::reset_shared_connections_with_options(clear_route_history, self.dns.as_ref())
             .await;
         system_proxy::clear_pac_cache();
+        if clear_route_history {
+            self.edge_select.reset_network();
+        }
     }
 
     /// 仅驱逐指定站点的池化连接，并主动关闭该站点活跃的 WebView CONNECT 隧道，

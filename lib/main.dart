@@ -57,6 +57,7 @@ import 'services/toast_service.dart';
 import 'l10n/s.dart';
 
 import 'services/network/doh/network_settings_service.dart';
+import 'services/network/edge_select/edge_select_service.dart';
 import 'services/network/network_lifecycle_coordinator.dart';
 import 'services/network/proxy/proxy_settings_service.dart';
 import 'services/network/webview/webview_adapter_settings_service.dart';
@@ -1903,6 +1904,7 @@ class _MainPageState extends ConsumerState<MainPage>
     if (!mounted) return;
     // 等连接池、系统代理和 Cookie 的恢复步骤结束，再恢复信任维护和前台请求。
     BrowserTrustCoordinator.instance.resumeFromBackground(reason: 'resume');
+    EdgeSelectService.instance.setForeground(true);
     MessageBusService().exitBackgroundMode();
     ref.invalidate(notificationListProvider);
     unawaited(ConnectivityService().check());
@@ -1972,6 +1974,7 @@ class _MainPageState extends ConsumerState<MainPage>
   /// 立即登记后台模式；保活服务的异步交接由网络生命周期协调器串行执行。
   void _enterBackground() {
     MessageBusService().enterBackgroundMode();
+    EdgeSelectService.instance.setForeground(false);
     BrowserTrustCoordinator.instance.pauseForBackground();
     // 清后台图片内存缓存按平台分派:
     // - 桌面端跳过——最小化即触发本回调,一次性并发销毁大量 GPU 贴图

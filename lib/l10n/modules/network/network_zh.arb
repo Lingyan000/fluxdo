@@ -299,5 +299,38 @@
   "networkCenter_configCfSection": "Cloudflare 安全验证",
   "networkCenter_configProtocolSection": "指纹与传输协议",
   "networkCenter_configRequestSection": "请求限流与文件上传",
-  "networkCenter_configDebugSection": "页面调试"
+  "networkCenter_configDebugSection": "页面调试",
+  "edgeSelect_title": "Cloudflare 节点优选",
+  "edgeSelect_desc": "从 Cloudflare 边缘 IP 中自动测速并优选更快、可连通的节点供论坛域名优先直连，适合国内 DNS 被污染或直连论坛不稳的网络。测速会产生少量流量（单次约 50–200 KB）；开启应用内代理或系统代理时不生效。",
+  "edgeSelect_atlasTitle": "使用 atlas 节点池",
+  "edgeSelect_atlasDesc": "由 CFluxDo 维护者个人运营的节点表服务，请求时会看到你的出口 IP；该服务可能停止运营，停服时会自动退化为仅使用其他来源。",
+  "edgeSelect_communityTitle": "使用社区优选域名",
+  "edgeSelect_communityDesc": "通过第三方个人维护的优选域名获取候选节点，可能随时失效。",
+  "edgeSelect_unsupportedReason": "当前网络核心不支持节点优选，请更新应用或核心后使用",
+  "edgeSelect_proxyBypassHint": "当前已启用代理，节点优选不会对代理流量生效",
+  "edgeSelect_statusLabel": "当前状态",
+  "edgeSelect_phaseIdle": "空闲",
+  "edgeSelect_phaseRacing": "正在测速优选…",
+  "edgeSelect_phaseReady": "已就绪",
+  "edgeSelect_phaseFailed": "优选失败",
+  "edgeSelect_phaseUnknown": "等待状态",
+  "edgeSelect_winnerLabel": "优选节点",
+  "edgeSelect_winnerNone": "暂无",
+  "edgeSelect_lastRaceLabel": "上次测速",
+  "edgeSelect_lastRaceNever": "尚未测速",
+  "edgeSelect_probeStats": "通过 {passed}/{tested}",
+  "@edgeSelect_probeStats": {
+    "placeholders": {
+      "passed": {
+        "type": "int"
+      },
+      "tested": {
+        "type": "int"
+      }
+    }
+  },
+  "edgeSelect_reselect": "重新优选",
+  "edgeSelect_reselectStarted": "已开始重新测速优选",
+  "edgeSelect_reselectCooldown": "操作过于频繁，请稍后再试（冷却中）",
+  "edgeSelect_reselectFailed": "触发重新优选失败，请稍后重试"
 }

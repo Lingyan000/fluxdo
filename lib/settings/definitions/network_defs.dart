@@ -7,6 +7,7 @@ import '../../pages/network_settings_page/network_connections_page.dart';
 import '../../pages/network_settings_page/network_diagnostics_page.dart';
 import '../../pages/network_settings_page/widgets/cf_verify_card.dart';
 import '../../pages/network_settings_page/widgets/debug_tools_card.dart';
+import '../../pages/network_settings_page/widgets/edge_select_card.dart';
 import '../../pages/network_settings_page/widgets/engine_card.dart';
 import '../../pages/network_settings_page/widgets/eruda_card.dart';
 import '../../pages/network_settings_page/widgets/protocol_advanced_card.dart';
@@ -56,6 +57,12 @@ List<SettingsGroup> buildNetworkGroups(
       icon: Symbols.tune_rounded,
       wrapInCard: false,
       items: [
+        CustomModel(
+          id: 'edgeSelect',
+          title: l10n.edgeSelect_title,
+          subtitle: l10n.edgeSelect_desc,
+          builder: (context, ref) => const EdgeSelectCard(),
+        ),
         CustomModel(
           id: 'vpnAutoToggle',
           title: l10n.vpnToggle_title,
