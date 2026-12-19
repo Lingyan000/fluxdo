@@ -1,7 +1,11 @@
 //! 只保存可见区域和按行解码的缓冲，不把整张长截图展开为 RGBA。
 use std::io::{Cursor, ErrorKind};
 
+mod progressive;
+
 const MAX_PIXELS: u64 = 128 * 1024 * 1024;
+// 解析时即限制扫描数，避免异常文件堆积扫描头和哈夫曼表。
+const MAX_JPEG_SCANS: usize = 32;
 
 /// 原图像素坐标。宽高按采样率对齐，每个输出像素覆盖 step × step 个原像素。
 #[derive(Clone, Copy)]
@@ -79,10 +83,9 @@ pub fn decode(data: &[u8], region: Region, pixels: &mut [u8]) -> Option<()> {
             );
         }
     } else if data.starts_with(&[0xff, 0xd8]) {
-        // 只接收能流式输出 RGB 的单扫描图。按 MCU 行解码，避免为整个画面分配像素。
         let limits = jpeg::DecodeLimits {
             max_pixels: MAX_PIXELS,
-            max_scans: 1,
+            max_scans: MAX_JPEG_SCANS,
             ..Default::default()
         };
         let decoder = jpeg::Decoder::new_with_limits(data, limits).ok()?;
@@ -92,7 +95,16 @@ pub fn decode(data: &[u8], region: Region, pixels: &mut [u8]) -> Option<()> {
         {
             return None;
         }
+        if header.is_progressive {
+            if header.precision != 8 || decoder.is_arithmetic() {
+                return None;
+            }
+            let color = decoder.jpeg_color_space();
+            drop(decoder);
+            return progressive::decode(data, color, region, pixels);
+        }
         drop(decoder);
+        // 单扫描 JPEG 继续用库的逐行解码。
         let start = region.x * 3;
         let end = region.y + region.height;
         let mut writer = Rows::new(region, pixels);
@@ -141,6 +153,14 @@ impl<'a> Rows<'a> {
     fn push(&mut self, y: usize, row: &[u8], channels: usize) {
         let pixels = self.sums.len();
         let start = (y / self.step) * pixels * 4;
+        // 原分辨率的 RGB 行无需做盒式滤波和透明度运算。
+        if self.step == 1 && channels == 3 {
+            let out = self.out[start..start + pixels * 4].as_chunks_mut::<4>().0;
+            for (dst, &[r, g, b]) in out.iter_mut().zip(row.as_chunks::<3>().0) {
+                *dst = [r, g, b, 255];
+            }
+            return;
+        }
         for (i, px) in row.chunks_exact(channels).enumerate() {
             let alpha = if channels.is_multiple_of(2) {
                 px[channels - 1] as u32
@@ -158,7 +178,7 @@ impl<'a> Rows<'a> {
             for (sum, px) in self
                 .sums
                 .iter_mut()
-                .zip(self.out[start..].chunks_exact_mut(4))
+                .zip(self.out[start..].as_chunks_mut::<4>().0)
             {
                 for c in 0..4 {
                     px[c] = ((sum[c] + divisor / 2) / divisor) as u8;
@@ -244,7 +264,7 @@ mod tests {
                 };
                 let mut pixels = [0; 17 * 4 * 4];
                 decode(&data, region, &mut pixels).unwrap();
-                for (i, pixel) in pixels.chunks_exact(4).enumerate() {
+                for (i, pixel) in pixels.as_chunks::<4>().0.iter().enumerate() {
                     let offset = ((y + i / 17) * 31 + region.x + i % 17) * 3;
                     assert_eq!(&pixel[..3], &reference.data[offset..offset + 3]);
                     assert_eq!(pixel[3], 255);

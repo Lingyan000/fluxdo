@@ -129,6 +129,7 @@ class GestureSurfaceState extends State<GestureSurface>
     _gestureAnimation.dispose();
     _doubleTapController?.dispose();
     _doubleTapController = null;
+    if (_doubleTapTargetScale != null) widget.controller.endDoubleTapZoom();
     _pageViewState?.unregisterArbiter(this);
     super.dispose();
   }
@@ -221,7 +222,16 @@ class GestureSurfaceState extends State<GestureSurface>
     final Offset? position = doubleTapPosition;
     _doubleTapTargetScale = targetScale;
     _doubleTapTargetPosition = position;
+    if (position != null) {
+      widget.controller.beginDoubleTapZoom(targetScale, position);
+    }
+    final target = widget.controller.doubleTapTarget;
     _doubleTapTick = () {
+      // 翻页重置后可能还有动画帧，不能让离场页再次放大并申请高清图。
+      if (!identical(target, widget.controller.doubleTapTarget)) {
+        controller.stop();
+        return;
+      }
       handleDoubleTap(scale: controller.value, doubleTapPosition: position);
     };
     // 临界阻尼 k=400(ω=20)+ 朝目标初速 ω·Δ:解析解退化为纯指数
@@ -247,10 +257,14 @@ class GestureSurfaceState extends State<GestureSurface>
         .then((_) {
           // 仅自然完成时 resolve(被打断不触发):精确落到目标值,
           // 消掉弹簧容差残差(totalScale<=1 是下滑关闭的硬前提)
-          if (!mounted) return;
+          if (!mounted ||
+              !identical(target, widget.controller.doubleTapTarget)) {
+            return;
+          }
           _doubleTapTargetScale = null;
           _doubleTapTargetPosition = null;
           handleDoubleTap(scale: targetScale, doubleTapPosition: position);
+          widget.controller.endDoubleTapZoom();
         });
   }
 
@@ -341,6 +355,7 @@ class GestureSurfaceState extends State<GestureSurface>
     final Offset? position = _doubleTapTargetPosition;
     _doubleTapTargetScale = null;
     _doubleTapTargetPosition = null;
+    widget.controller.endDoubleTapZoom();
     if (target != null &&
         position != null &&
         target.lessThanOrEqualTo(_gestureConfig.initialScale) &&

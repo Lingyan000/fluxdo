@@ -24,14 +24,33 @@ void main() {
     expect(ImageRegionRequest.visible(ui.Rect.zero, visible), isNull);
   });
 
-  test('额外缓冲会导致降采样时，优先保证屏内原始清晰度', () {
+  test('整块缓冲会导致降采样时，保留原始清晰度并缩小缓冲', () {
     final request = ImageRegionRequest.plan(
       const ui.Rect.fromLTRB(0, 0.375, 1, 0.625),
       const ui.Size(1080, 12000),
     )!;
     expect(request.step, 1);
     expect(request.width, 1080);
-    expect(request.height, 3000);
+    expect(request.height, 3750);
+    expect(request.fraction.center.dy, closeTo(0.5, 0.0001));
+    expect(request.width * request.height * 4, lessThanOrEqualTo(16 << 20));
+  });
+
+  test('长图放大至屏宽后，小幅拖动仍在同一块高清图内', () {
+    const visible = ui.Rect.fromLTWH(0, 0.41, 1, 0.0997);
+    final request = ImageRegionRequest.plan(
+      visible,
+      const ui.Size(1228, 27369),
+    )!;
+    expect(request.step, 1);
+    expect(request.width, 1228);
+    expect(request.height, lessThanOrEqualTo(4096));
+    expect(request.width * request.height * 4, lessThanOrEqualTo(16 << 20));
+    expect(request.fraction.top, lessThan(visible.top - visible.height / 10));
+    expect(
+      request.fraction.bottom,
+      greaterThan(visible.bottom + visible.height / 10),
+    );
   });
 
   test('高像素区域限制纹理大小并保留图像边界', () {

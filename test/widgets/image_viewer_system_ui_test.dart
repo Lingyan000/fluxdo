@@ -137,7 +137,18 @@ void main() {
     }))!;
     addTearDown(() async {
       await BlobImageCache.configureForTesting();
-      await root.delete(recursive: true);
+      // Windows 不能删除仍在读取的文件。让测试时钟处理未完成的读盘回调。
+      for (var i = 0; ; i++) {
+        try {
+          await root.delete(recursive: true);
+          break;
+        } on PathAccessException catch (error) {
+          if (!Platform.isWindows || error.osError?.errorCode != 32 || i >= 8) {
+            rethrow;
+          }
+          await tester.idle();
+        }
+      }
     });
   }
 
@@ -162,11 +173,16 @@ void main() {
     await tester.pumpAndSettle(const Duration(milliseconds: 350));
   }
 
-  Future<void> doubleTapImage(WidgetTester tester) async {
+  Future<void> startDoubleTapImage(WidgetTester tester) async {
     const point = Offset(160, 360);
     await tester.tapAt(point);
     await tester.pump(const Duration(milliseconds: 80));
     await tester.tapAt(point);
+    await tester.pump();
+  }
+
+  Future<void> doubleTapImage(WidgetTester tester) async {
+    await startDoubleTapImage(tester);
     await tester.pumpAndSettle();
   }
 
@@ -439,7 +455,36 @@ void main() {
     expect(controller.detail, isNull);
   });
 
-  testWidgets('超长截图双击适配宽度，只补清可见区域，拖动换区、缩回或翻页释放高清纹理', (tester) async {
+  testWidgets('双击中途接手拖动或重置页面会取消预定落点', (tester) async {
+    await openViewer(tester);
+    final controller = tester
+        .widget<GestureImageView>(find.byType(GestureImageView))
+        .controller;
+    await startDoubleTapImage(tester);
+    await tester.pump(const Duration(milliseconds: 48));
+    final interrupted = controller.details!.totalScale!;
+    expect(
+      interrupted,
+      inExclusiveRange(1, controller.doubleTapTarget!.totalScale!),
+    );
+    final touch = await tester.startGesture(const Offset(200, 400));
+    expect(controller.doubleTapTarget, isNull);
+    await tester.pump(const Duration(milliseconds: 120));
+    expect(controller.details!.totalScale, interrupted);
+    await touch.cancel();
+    controller.reset();
+    await tester.pumpAndSettle();
+
+    await startDoubleTapImage(tester);
+    await tester.pump(const Duration(milliseconds: 48));
+    expect(controller.doubleTapTarget, isNotNull);
+    controller.reset();
+    await tester.pumpAndSettle();
+    expect(controller.doubleTapTarget, isNull);
+    expect(controller.details!.totalScale, 1);
+  });
+
+  testWidgets('超长截图在双击动画和拖动中补清可见区域，缩回或翻页释放高清纹理', (tester) async {
     const urls = [
       'https://example.test/normal.png',
       'https://example.test/long.png',
@@ -462,44 +507,55 @@ void main() {
         .widget<GestureImageView>(find.byType(GestureImageView).hitTestable())
         .controller;
     expect(controller.detail, isNull);
-    await doubleTapImage(tester);
-    expect(controller.details!.destinationRect!.width, closeTo(400, 1));
     final native = FluxdoCoreLibrary.open(
       requiredSymbol: 'fluxdo_image_decode_region',
     );
     Future<void> waitDetail({Rect? before}) async {
-      await tester.pump(const Duration(milliseconds: 120));
+      // 仅等真实 I/O 和解码，冻结动画时钟，确保不依赖动画结束或松手后的延迟。
       for (var i = 0; i < 80; i++) {
         await tester.runAsync(
           () => Future<void>.delayed(const Duration(milliseconds: 20)),
         );
-        await tester.pump(const Duration(milliseconds: 16));
-        if (controller.detail != null && controller.detail!.fraction != before) {
+        await tester.pump();
+        if (controller.detail != null &&
+            controller.detail!.fraction != before) {
           return;
         }
       }
       fail('未加载可见区域');
     }
 
+    await startDoubleTapImage(tester);
+    final target = controller.doubleTapTarget!.destinationRect!;
+    expect(target.width, closeTo(400, 1));
+    await tester.pump(const Duration(milliseconds: 64));
+    if (native != null) await waitDetail();
+    expect(controller.details!.destinationRect!.width, lessThan(target.width));
+    final first = controller.detail;
+    await tester.pumpAndSettle();
+    expect(controller.doubleTapTarget, isNull);
+    final landed = controller.details!.destinationRect!;
+    expect(landed.width, closeTo(target.width, 0.01));
+    expect(landed.top, closeTo(target.top, 0.01));
     if (native != null) {
-      await waitDetail();
       final detail = controller.detail!;
+      expect(detail.image, same(first!.image));
       expect(detail.image.height, lessThan(600));
       expect(detail.image.width, 160);
       final pan = await tester.startGesture(const Offset(200, 650));
       await pan.moveBy(const Offset(0, -60));
       await tester.pump();
       await pan.moveBy(const Offset(0, -410));
-      await tester.pump(const Duration(milliseconds: 100));
-      await pan.up();
-      await tester.pumpAndSettle();
+      await tester.pump(const Duration(milliseconds: 16));
       await waitDetail(before: detail.fraction);
       expect(controller.detail!.fraction.top, greaterThan(detail.fraction.top));
+      await pan.up();
+      await tester.pumpAndSettle();
     }
     await doubleTapImage(tester);
     expect(controller.detail, isNull);
     expect(controller.details!.totalScale, 1);
-    await doubleTapImage(tester);
+    await startDoubleTapImage(tester);
     await tester.pump(const Duration(milliseconds: 100));
     await tester.dragFrom(
       tester.getCenter(find.text('2 / 2')),
@@ -507,6 +563,8 @@ void main() {
     );
     await tester.pumpAndSettle();
     expect(find.text('1 / 2'), findsOneWidget);
+    expect(controller.doubleTapTarget, isNull);
+    expect(controller.details!.totalScale, 1);
     await tester.runAsync(
       () => Future<void>.delayed(const Duration(milliseconds: 100)),
     );

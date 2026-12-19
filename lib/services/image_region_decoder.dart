@@ -44,7 +44,7 @@ class ImageRegionRequest {
     }
 
     // 单块纹理不超过 16 MiB 和 4096 像素。先保障可见部分的分辨率，
-    // 预算有余时才在两侧各预留四分之一屏，避免为屏幕外的像素降低清晰度。
+    // 预算有余时在两侧各预留最多四分之一屏，避免为屏幕外的像素降低清晰度。
     int sample(ui.Rect rect) => math.max(
       (rect.longestSide / 4096).ceil(),
       math.sqrt(rect.width * rect.height / (4 * 1024 * 1024)).ceil(),
@@ -53,8 +53,15 @@ class ImageRegionRequest {
     if (required.isEmpty) return null;
     final step = sample(required);
     if (step > 32) return null;
-    final padded = bounds(0.25);
-    final area = sample(padded) == step ? padded : required;
+    // 超长图整屏原像素可能已接近上限。逐级缩小缓冲，避免稍微拖动就重解整块。
+    var area = required;
+    for (var margin = 0.25; margin >= 0.0625; margin /= 2) {
+      final padded = bounds(margin);
+      if (sample(padded) == step) {
+        area = padded;
+        break;
+      }
+    }
     final w = (area.width ~/ step) * step;
     final h = (area.height ~/ step) * step;
     if (w == 0 || h == 0) return null;

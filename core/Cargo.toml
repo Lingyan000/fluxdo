@@ -11,6 +11,13 @@ members = [
 # 在 core/ 下直接执行 cargo build --lib 时默认只构建统一打包壳 fluxdo_core
 default-members = ["fluxdo_core"]
 
+# 调试运行时也要在缩放动画内完成长图解码，仅优化像素循环和 JPEG 解码器。
+[profile.dev.package.fluxdo_image_region]
+opt-level = 2
+
+[profile.dev.package.libjpeg-turbo-rs]
+opt-level = 2
+
 [profile.release]
 lto = true
 codegen-units = 1

@@ -80,6 +80,33 @@ class ImageGestureController extends ChangeNotifier {
 
   final List<ImageRectResolver> _imageRectResolvers = [];
 
+  /// 双击动画的落点。局部高清图可提前准备，绘制和命中测试仍使用实时手势。
+  GestureDetails? _doubleTapTarget;
+  GestureDetails? get doubleTapTarget => _doubleTapTarget;
+
+  void beginDoubleTapZoom(double scale, Offset position) {
+    final current = details;
+    final layout = current?.layoutRect;
+    final raw = current?.rawDestinationRect;
+    if (current == null || layout == null || raw == null) return;
+
+    // 与手势更新共用锚点和边界算法。在副本上计算，不能改动当前帧的 offset。
+    final anchor = (position - current.offset!) / current.totalScale!;
+    _doubleTapTarget = GestureDetails(
+      gestureDetails: current,
+      totalScale: scale,
+      offset: position - anchor * scale,
+      actionType: ActionType.zoom,
+    )..calculateFinalDestinationRect(layout, raw);
+    notifyListeners();
+  }
+
+  void endDoubleTapZoom() {
+    if (_doubleTapTarget == null) return;
+    _doubleTapTarget = null;
+    notifyListeners();
+  }
+
   GestureImageDetail? _detail;
   GestureImageDetail? get detail => _detail;
 
@@ -167,6 +194,7 @@ class ImageGestureController extends ChangeNotifier {
 
   /// 重置回初始状态(如画廊翻页离场时,与旧行为「离页即重置缩放」一致)
   void reset() {
+    _doubleTapTarget = null;
     _detail?.image.dispose();
     _detail = null;
     _slideOffset = Offset.zero;
