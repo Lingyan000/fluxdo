@@ -9,6 +9,7 @@
       }
     }
   },
+  "search_aiSearch": "AI 语义搜索",
   "search_aiSearching": "AI 语义搜索中…",
   "search_applyFilter": "应用筛选",
   "search_beforeDate": "{date} 之前",
@@ -20,6 +21,20 @@
     }
   },
   "search_category": "分类",
+  "search_categoriesAndTags": "分类与标签",
+  "search_usersAndGroups": "用户与群组",
+  "search_author": "作者",
+  "search_clearRecent": "清空",
+  "search_filterTopics": "筛选话题",
+  "search_myBookmarks": "我的书签",
+  "search_groupHandle": "群组 · @{name}",
+  "@search_groupHandle": {
+    "placeholders": {
+      "name": {
+        "type": "String"
+      }
+    }
+  },
   "search_categoryLoadFailed": "加载分类失败: {error}",
   "@search_categoryLoadFailed": {
     "placeholders": {
@@ -37,7 +52,41 @@
   "search_filterBookmarks": "书签",
   "search_filterCreated": "我的话题",
   "search_filterSeen": "浏览历史",
-  "search_hintText": "搜索 @用户 #分类 tags:标签",
+  "search_hintText": "搜索话题 @作者 #分类",
+  "search_searchTopics": "搜索话题",
+  "search_forTopics": "搜索“{query}”相关话题",
+  "@search_forTopics": {
+    "placeholders": {
+      "query": {
+        "type": "String"
+      }
+    }
+  },
+  "search_openLink": "打开链接",
+  "search_tips": "搜索技巧",
+  "search_clearHistory": "清空历史",
+  "search_recentlyViewed": "最近浏览",
+  "search_historyCleared": "已清空最近搜索",
+  "search_clearFiltersKeepQuery": "清除筛选，保留关键词",
+  "search_clearKeyword": "清空关键词",
+  "search_chooseAuthor": "选择作者",
+  "search_byAuthor": "按作者搜索",
+  "search_byCategory": "限定分类",
+  "search_byTag": "添加标签",
+  "search_byScope": "选择范围",
+  "search_hideTips": "收起",
+  "search_myPosts": "我的帖子和回复",
+  "search_titleOnly": "只搜标题",
+  "search_firstOnly": "只看主帖",
+  "search_repliesOnly": "只看回复",
+  "search_enterKeyword": "再输入要搜索的关键词",
+  "search_chooseCategoryOrTag": "选择分类或标签",
+  "search_chooseTag": "选择标签",
+  "search_chooseScope": "选择搜索范围",
+  "search_chooseStatus": "选择话题状态",
+  "search_chooseOrder": "选择排序方式",
+  "search_noSuggestions": "没有匹配的建议，试试其他名称",
+  "search_suggestionsFailed": "暂时无法获取建议，可继续输入",
   "search_lastMonth": "最近一月",
   "search_lastWeek": "最近一周",
   "search_lastYear": "最近一年",

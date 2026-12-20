@@ -67,9 +67,19 @@ class RecentSearchesNotifier extends Notifier<RecentSearchesState> {
   int _requestGeneration = 0;
   Future<void>? _inFlightRefresh;
   Future<void> _persistChain = Future<void>.value();
+  Completer<bool>? _pendingClear;
+
+  void _resolveClear(bool confirm) {
+    final pending = _pendingClear;
+    _pendingClear = null;
+    pending?.complete(confirm);
+  }
+
+  void undoClear() => _resolveClear(false);
 
   @override
   RecentSearchesState build() {
+    ref.onDispose(undoClear);
     final username = ref.watch(
       currentUserProvider.select((value) => value.value?.username),
     );
@@ -101,7 +111,7 @@ class RecentSearchesNotifier extends Notifier<RecentSearchesState> {
   /// 静默刷新最近搜索记录；已有缓存时保留原列表无感更新，网络失败不清空缓存。
   Future<void> refresh() {
     final username = _activeUsername;
-    if (username == null) return Future.value();
+    if (username == null || state.isClearing) return Future.value();
     final existing = _inFlightRefresh;
     if (existing != null) return existing;
 
@@ -148,6 +158,7 @@ class RecentSearchesNotifier extends Notifier<RecentSearchesState> {
     final username = _activeUsername;
     final trimmed = query.trim();
     if (username == null || trimmed.isEmpty) return;
+    _resolveClear(true);
 
     _requestGeneration++;
     final generation = _requestGeneration;
@@ -164,13 +175,14 @@ class RecentSearchesNotifier extends Notifier<RecentSearchesState> {
       items: capped,
       hasLoaded: true,
       isLoading: false,
+      isClearing: false,
     );
     final prefs = ref.read(sharedPreferencesProvider);
     _scheduleSaveLocalCache(prefs, username, capped, generation);
   }
 
-  /// 乐观清空最近搜索记录；服务端失败时回滚原列表并重抛异常。
-  Future<void> clear() async {
+  /// 撤销期间只隐藏旧记录，确认后再更新服务端的历史起点。
+  Future<void> clear({Duration undoWindow = Duration.zero}) async {
     final username = _activeUsername;
     if (username == null || state.isClearing) return;
 
@@ -187,6 +199,19 @@ class RecentSearchesNotifier extends Notifier<RecentSearchesState> {
     );
 
     try {
+      if (undoWindow > Duration.zero) {
+        final pending = _pendingClear = Completer<bool>();
+        final timer = Timer(undoWindow, () => _resolveClear(true));
+        final confirm = await pending.future;
+        timer.cancel();
+        if (!ref.mounted || _activeUsername != username) return;
+        if (!confirm) {
+          if (generation == _requestGeneration) {
+            state = state.copyWith(items: previousItems, isClearing: false);
+          }
+          return;
+        }
+      }
       final service = ref.read(discourseServiceProvider);
       await service.clearRecentSearches();
       if (!ref.mounted ||
@@ -212,6 +237,7 @@ class RecentSearchesNotifier extends Notifier<RecentSearchesState> {
 
   /// 登出时清理内存状态与本地缓存。
   void clearCache() {
+    undoClear();
     _requestGeneration++;
     final generation = _requestGeneration;
     _inFlightRefresh = null;

@@ -2,7 +2,49 @@
 import 'package:fluxdo/utils/avatar_url.dart';
 import '../utils/time_utils.dart';
 import '../utils/url_helper.dart';
+import 'category.dart';
 import 'topic.dart';
+
+/// 普通输入时的直达建议。只解析可导航的对象，话题留到提交时再查。
+class SearchSuggestions {
+  const SearchSuggestions({
+    this.categories = const [],
+    this.tags = const [],
+    this.users = const [],
+    this.groups = const [],
+  });
+
+  final List<Category> categories;
+  final List<Tag> tags;
+  final List<SearchUser> users;
+  final List<TopicGroup> groups;
+
+  factory SearchSuggestions.fromJson(Map<String, dynamic> json) {
+    Iterable<Map<String, dynamic>> items(String key) =>
+        (json[key] as List? ?? const []).whereType<Map<String, dynamic>>();
+
+    return SearchSuggestions(
+      categories: [
+        for (final item in items('categories'))
+          if (item['id'] != null && item['name'] != null)
+            Category.fromJson(item),
+      ],
+      tags: (json['tags'] as List? ?? const [])
+          .map(Tag.fromJson)
+          .where((tag) => tag.name.isNotEmpty)
+          .toList(),
+      users: [
+        for (final item in items('users'))
+          if (item['id'] != null && item['username'] != null)
+            SearchUser.fromJson(item),
+      ],
+      groups: [
+        for (final item in items('groups'))
+          if (item['name'] != null) TopicGroup.fromJson(item),
+      ],
+    );
+  }
+}
 
 /// 搜索结果响应
 class SearchResult {

@@ -1,7 +1,7 @@
 import 'dart:async';
 
 import 'package:app_icons/app_icons.dart';
-import 'package:common_ui/common_ui.dart' show TopBarIconScope;
+import 'package:common_ui/common_ui.dart' show InputFieldShell, TopBarIconScope;
 import 'package:material_ui/material_ui.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:flutter_test/flutter_test.dart';
@@ -26,10 +26,12 @@ import 'package:fluxdo/providers/theme_provider.dart';
 import 'package:fluxdo/providers/topic_list/topic_list_provider.dart';
 import 'package:fluxdo/providers/topic_list/tab_state_provider.dart';
 import 'package:fluxdo/services/local_notification_service.dart';
+import 'package:fluxdo/services/preloaded_data_service.dart';
 import 'package:fluxdo/utils/app_scroll_behavior.dart';
 import 'package:fluxdo/utils/paged_async_notifier.dart';
 import 'package:fluxdo/utils/platform_utils.dart';
 import 'package:fluxdo/widgets/common/positioned_stream_list.dart';
+import 'package:fluxdo/widgets/common/search_capsule.dart';
 import 'package:fluxdo/widgets/read_later/read_later_overlay.dart';
 import 'package:fluxdo/widgets/topic/topic_list_update_banner.dart';
 import 'package:fluxdo/widgets/topic/pinned_topics_header.dart';
@@ -266,6 +268,55 @@ void main() {
     of: find.byType(TopBarIconScope),
     matching: find.byIcon(Symbols.book_ribbon_rounded),
   );
+
+  testWidgets('直接点搜索栏立即聚焦，右缘固定，首页菜单保持原位和尺寸', (tester) async {
+    PlatformUtils.debugDesktopOverride = false;
+    PreloadedDataService().debugSeed(
+      siteSettings: {'ai_embeddings_semantic_search_enabled': false},
+      loaded: true,
+    );
+    addTearDown(
+      () => PreloadedDataService().debugSeed(siteSettings: null, loaded: false),
+    );
+    await mount(tester, size: const Size(390, 844));
+    final menu = find.byIcon(Symbols.menu_rounded);
+    final field = find.byType(InputFieldShell);
+    final origin = tester.getRect(field);
+    final menuOrigin = tester.getCenter(menu);
+    final editable = tester.state<EditableTextState>(find.byType(EditableText));
+    await tester.tap(find.byType(SearchCapsule));
+    await tester.pump();
+    await tester.pump();
+    expect(tester.testTextInput.isVisible, isTrue);
+    expect(
+      tester.state<EditableTextState>(find.byType(EditableText)),
+      same(editable),
+    );
+    expect(tester.getRect(field), origin);
+    await tester.pump(const Duration(milliseconds: 65));
+    final midway = tester.getRect(field);
+    expect(midway.top, inExclusiveRange(4, origin.top));
+    expect(midway.width, inExclusiveRange(origin.width - 44, origin.width));
+    expect(midway.right, closeTo(origin.right, 0.1));
+    expect(tester.getCenter(menu), menuOrigin);
+    final icon = tester.renderObject<RenderBox>(menu);
+    final paintedWidth =
+        icon.localToGlobal(Offset(icon.size.width, 0)).dx -
+        icon.localToGlobal(Offset.zero).dx;
+    expect(paintedWidth, icon.size.width);
+    await tester.pumpAndSettle();
+    expect(tester.getCenter(field).dy, menuOrigin.dy + 4);
+    expect(tester.getRect(field).width, origin.width - 44);
+    await tester.tap(find.byType(BackButton));
+    await tester.pump();
+    await tester.pump(const Duration(milliseconds: 70));
+    expect(tester.getRect(field).top, inExclusiveRange(4, origin.top));
+    expect(tester.getCenter(menu), menuOrigin);
+    await tester.pumpAndSettle();
+    expect(tester.getCenter(menu), menuOrigin);
+    expect(tester.getRect(field), origin);
+    expect(tester.testTextInput.isVisible, isFalse);
+  });
 
   testWidgets('内嵌续读条只在首页信息流显示，滚出屏幕后顶栏不出现书本', (tester) async {
     PlatformUtils.debugDesktopOverride = false;

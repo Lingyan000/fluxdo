@@ -3,7 +3,7 @@ import 'package:material_ui/material_ui.dart';
 
 import '../../utils/responsive.dart';
 import '../common/skeleton.dart';
-import 'search_post_card.dart';
+import '../topic/topic_item_builder.dart' show topicCardWidthFor;
 
 /// 搜索结果列表骨架屏 — 匹配 SearchPostCard 的标题置顶布局:
 /// 标题两行 / 摘要两行 / 头像跨两行 + 用户名·时间 / 分类·统计
@@ -57,7 +57,9 @@ class SearchListSkeleton extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     final isMobile = Responsive.isMobile(context);
-    final cardWidth = isMobile ? null : searchCardWidthFor(context);
+    final cardWidth = isMobile
+        ? null
+        : topicCardWidthFor(context, horizontalPadding: padding.horizontal);
 
     return Skeleton(
       child: ListView.builder(
@@ -175,17 +177,15 @@ class RecentSearchesSkeleton extends StatelessWidget {
     this.padding = const EdgeInsets.all(16),
   });
 
-  static const _lineFactors = <double>[0.52, 0.36, 0.64];
-
   @override
   Widget build(BuildContext context) {
     return Skeleton(
       child: ListView(
         padding: padding,
         physics: const NeverScrollableScrollPhysics(),
-        children: [
-          const Padding(
-            padding: EdgeInsets.only(bottom: 8),
+        children: const [
+          Padding(
+            padding: EdgeInsets.symmetric(horizontal: 8, vertical: 16),
             child: Row(
               mainAxisAlignment: MainAxisAlignment.spaceBetween,
               children: [
@@ -194,29 +194,18 @@ class RecentSearchesSkeleton extends StatelessWidget {
               ],
             ),
           ),
-          for (final factor in _lineFactors)
-            Padding(
-              padding: const EdgeInsets.symmetric(vertical: 12, horizontal: 8),
-              child: Row(
-                children: [
-                  const SkeletonCircle(size: 18),
-                  const SizedBox(width: 12),
-                  Expanded(
-                    child: Align(
-                      alignment: Alignment.centerLeft,
-                      child: FractionallySizedBox(
-                        widthFactor: factor,
-                        child: const SkeletonBox(
-                          width: double.infinity,
-                          height: 14,
-                          borderRadius: 6,
-                        ),
-                      ),
-                    ),
-                  ),
-                ],
-              ),
+          Padding(
+            padding: EdgeInsets.symmetric(horizontal: 8, vertical: 6),
+            child: Wrap(
+              spacing: 8,
+              runSpacing: 12,
+              children: [
+                SkeletonBox(width: 108, height: 36, borderRadius: 18),
+                SkeletonBox(width: 80, height: 36, borderRadius: 18),
+                SkeletonBox(width: 104, height: 36, borderRadius: 18),
+              ],
             ),
+          ),
         ],
       ),
     );

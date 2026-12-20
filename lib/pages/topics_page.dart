@@ -105,8 +105,8 @@ final fabRefreshSignalProvider =
 /// 🔕(条件)·搜索落位·🔔）。可折叠段三段式：搜索胶囊行 48（折叠时
 /// 胶囊 Rect.lerp 连续 morph 缩进常驻行右簇的落位格 —— 头部内
 /// "一镜到底"）→ 分类 chips 行 40 → 条件标签行 36。
-const _toolbarRowHeight = 48.0;
-const _capsuleRowHeight = 48.0;
+const _toolbarRowHeight = SearchCapsule.rowHeight;
+const _capsuleRowHeight = SearchCapsule.rowHeight;
 const _navRowHeight = 40.0;
 const _tagsRowHeight = 36.0;
 
@@ -718,6 +718,7 @@ class _TopicsPageState extends ConsumerState<TopicsPage>
   (int?, String?)? _lastExternalSelection;
 
   late final _HeaderCollapseController _headerController;
+  final _searchTransition = ProxyAnimation(kAlwaysDismissedAnimation);
   bool _invalidateScheduled = false;
   Timer? _pointerScrollIdleTimer;
   bool _pointerScrolling = false;
@@ -823,6 +824,7 @@ class _TopicsPageState extends ConsumerState<TopicsPage>
 
   @override
   void dispose() {
+    _searchTransition.parent = null;
     _headerController.dispose();
     _pointerScrollIdleTimer?.cancel();
     for (final controller in _listControllers.values) {
@@ -1294,6 +1296,7 @@ class _TopicsPageState extends ConsumerState<TopicsPage>
                   statusBarHeight: topPadding,
                   toolbarChild: _buildToolbar(isLoggedIn, filterMenu),
                   onSearchTap: _openSearch,
+                  searchProgress: _searchTransition,
                   bellVisible:
                       isLoggedIn && !Responsive.showNavigationRail(context),
                   flightLabel: _ChipFlightLabel(
@@ -1380,7 +1383,7 @@ class _TopicsPageState extends ConsumerState<TopicsPage>
     );
   }
 
-  void _openSearch() {
+  Future<void> _openSearch(SearchCapsuleOrigin origin) async {
     final pinnedIds = _visiblePinnedIds;
     final categoryMap = ref.read(categoryMapProvider).value;
     final currentCategory = _getCurrentCategory(pinnedIds, categoryMap);
@@ -1397,21 +1400,17 @@ class _TopicsPageState extends ConsumerState<TopicsPage>
         parentCategorySlug: parentSlug,
       );
     }
-    // fade 路由：全局 Cupertino 滑动转场会带着整页横移，毁掉胶囊 →
-    // 搜索框的 Hero morph（一镜到底）;搜索页单独用淡入配合 Hero 飞行
-    Navigator.push(
+    final route = SearchCapsuleRoute(
       context,
-      InteractionPageRouteBuilder(
-        transitionDuration: const Duration(milliseconds: 320),
-        reverseTransitionDuration: const Duration(milliseconds: 280),
-        pageBuilder: (_, _, _) =>
-            SearchPage(initialFilter: filter, heroCapsule: true),
-        // 搜索胶囊靠 Hero 一镜到底，InteractionPageRouteBuilder 默认已挂预测返回探测器，
-        // 手势期与按钮返回共用同一 fade 驱动 Hero 跟手飞行。
-        transitionsBuilder: (_, animation, _, child) =>
-            FadeTransition(opacity: animation, child: child),
-      ),
+      origin: origin,
+      initialFilter: filter,
     );
+    Navigator.push(context, route);
+    _searchTransition.parent = route.progress;
+    await route.completed;
+    if (mounted && identical(_searchTransition.parent, route.progress)) {
+      _searchTransition.parent = kAlwaysDismissedAnimation;
+    }
   }
 
   /// 分类 chips 导航行（可折叠段，40px，仅有收藏分类时存在）：
@@ -1862,6 +1861,7 @@ class _CollapsibleHeader extends StatelessWidget {
     required this.toolbarChild,
     required this.collapsibleChild,
     required this.onSearchTap,
+    required this.searchProgress,
     required this.bellVisible,
     this.flightLabel,
   });
@@ -1875,7 +1875,8 @@ class _CollapsibleHeader extends StatelessWidget {
   /// 可折叠段（chips 导航行 + 条件标签行；胶囊行由本组件负责）
   final Widget collapsibleChild;
 
-  final VoidCallback onSearchTap;
+  final Future<void> Function(SearchCapsuleOrigin) onSearchTap;
+  final Animation<double> searchProgress;
 
   /// 工具栏右簇是否有 🔔（决定落位格的横向位置）
   final bool bellVisible;
@@ -1903,11 +1904,14 @@ class _CollapsibleHeader extends StatelessWidget {
           builder: (context, constraints) {
             final width = constraints.maxWidth;
             // morph 两端 rect（常量推算，见类文档）
+            const height = SearchCapsule.height;
+            const inset = SearchCapsule.inset;
+            final top = statusBarHeight + (_toolbarRowHeight - height) / 2;
             final expandedRect = Rect.fromLTWH(
-              12,
-              statusBarHeight + _toolbarRowHeight + 4,
-              width - 24,
-              40,
+              inset,
+              top + _toolbarRowHeight,
+              width - 2 * inset,
+              height,
             );
             // 右簇（从右缘往左）：8 边距 + [debug 40] + [🔔 40]（compact
             // IconButton 触控目标 40，glyph 24）；再往左是落位 spacer
@@ -1916,13 +1920,20 @@ class _CollapsibleHeader extends StatelessWidget {
             final bellW = bellVisible ? 40.0 : 0.0;
             final slotRight = width - 8 - debugW - bellW;
             final collapsedRect = Rect.fromLTWH(
-              slotRight - 40,
-              statusBarHeight + (_toolbarRowHeight - 40) / 2,
-              40,
-              40,
+              slotRight - height,
+              top,
+              height,
+              height,
             );
             final t = Curves.easeInOutCubic.transform(p1);
             final capsuleRect = Rect.lerp(expandedRect, collapsedRect, t)!;
+            final capsule = SearchCapsule(
+              hintOpacity: (1.0 - t * 1.6).clamp(0.0, 1.0),
+              // 收起后图标与相邻按钮同宽，在 40 的触控区域里居中。
+              iconSize: 20 + 4 * t,
+              iconLeftPadding: 16 - 8 * t,
+              backgroundOpacity: (1.0 - (t - 0.55) / 0.4).clamp(0.0, 1.0),
+            );
 
             return Stack(
               children: [
@@ -1971,28 +1982,13 @@ class _CollapsibleHeader extends StatelessWidget {
                     ),
                   ],
                 ),
-                // 胶囊 morph 层（Hero 起点：跨页一镜到底的另一段）
+                // 打开搜索时以当前胶囊的实际尺寸为起点。
                 Positioned.fromRect(
                   rect: capsuleRect,
-                  child: Hero(
-                    tag: kSearchCapsuleHeroTag,
-                    // 预测返回(user gesture)时胶囊也要 morph 回来
-                    transitionOnUserGestures: true,
-                    flightShuttleBuilder: searchCapsuleFlightShuttle,
-                    child: SearchCapsule(
-                      onTap: onSearchTap,
-                      hintOpacity: (1.0 - t * 1.6).clamp(0.0, 1.0),
-                      // 落位后 glyph 24（与 🔔 等同大）;左内边同步收
-                      // 使图标在 40 格内居中 (40-24)/2=8
-                      iconSize: 20 + 4 * t,
-                      iconLeftPadding: 16 - 8 * t,
-                      // 收尾阶段灰底渐隐：落位后是纯图标，与 🔔 等
-                      // 裸图标按钮同族（带色块停在图标簇里很突兀）
-                      backgroundOpacity: (1.0 - (t - 0.55) / 0.4).clamp(
-                        0.0,
-                        1.0,
-                      ),
-                    ),
+                  child: SearchCapsuleSource(
+                    progress: searchProgress,
+                    onOpen: onSearchTap,
+                    capsule: capsule,
                   ),
                 ),
                 // chip→标题飞行标签（最上层，覆盖 chips 行与工具栏）

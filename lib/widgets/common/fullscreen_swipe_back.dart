@@ -102,7 +102,7 @@ class FullscreenSwipeBackTransitionsBuilder extends PageTransitionsBuilder {
       context,
       animation,
       secondaryAnimation,
-      _FullscreenBackGestureDetector<T>(
+      FullscreenBackGestureDetector<T>(
         route: route,
         edgeOnly: edgeOnly,
         child: child,
@@ -111,7 +111,7 @@ class FullscreenSwipeBackTransitionsBuilder extends PageTransitionsBuilder {
   }
 }
 
-// Called by _FullscreenBackGestureDetector when a pop ("back") drag start
+// Called by FullscreenBackGestureDetector when a pop ("back") drag start
 // gesture is detected. The returned controller handles all of the subsequent
 // drag events.
 _FullscreenBackGestureController<T> _startPopGesture<T>(
@@ -142,8 +142,8 @@ _FullscreenBackGestureController<T> _startPopGesture<T>(
 ///
 /// The type `T` specifies the return type of the route with which this gesture
 /// detector is associated.
-class _FullscreenBackGestureDetector<T> extends StatefulWidget {
-  const _FullscreenBackGestureDetector({
+class FullscreenBackGestureDetector<T> extends StatefulWidget {
+  const FullscreenBackGestureDetector({
     super.key,
     required this.route,
     required this.child,
@@ -157,12 +157,12 @@ class _FullscreenBackGestureDetector<T> extends StatefulWidget {
   final bool edgeOnly;
 
   @override
-  _FullscreenBackGestureDetectorState<T> createState() =>
+  State<FullscreenBackGestureDetector<T>> createState() =>
       _FullscreenBackGestureDetectorState<T>();
 }
 
 class _FullscreenBackGestureDetectorState<T>
-    extends State<_FullscreenBackGestureDetector<T>> {
+    extends State<FullscreenBackGestureDetector<T>> {
   _FullscreenBackGestureController<T>? _backGestureController;
   int? _pointer;
   bool _pointerCanceled = false;
@@ -357,7 +357,7 @@ class _FullscreenBackGestureDetectorState<T>
 /// A controller for an iOS-style back gesture.
 ///
 /// This is created by a [FullscreenSwipeBackTransitionsBuilder] in response
-/// from a gesture caught by a [_FullscreenBackGestureDetector] widget, which
+/// from a gesture caught by a [FullscreenBackGestureDetector] widget, which
 /// then also feeds it input from the gesture. It controls the animation
 /// controller owned by the route, based on the input provided by the gesture
 /// detector.

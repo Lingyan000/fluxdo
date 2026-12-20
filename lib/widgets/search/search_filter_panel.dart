@@ -9,6 +9,7 @@ import '../../l10n/s.dart';
 import '../../models/category.dart';
 import '../../models/search_filter.dart';
 import '../../providers/category_provider.dart';
+import '../../providers/discourse_providers.dart' show currentUserProvider;
 import '../../utils/dialog_utils.dart';
 import '../../utils/font_awesome_helper.dart';
 import '../../utils/tag_icon_list.dart';
@@ -16,6 +17,8 @@ import '../common/tag_selection_sheet.dart';
 import '../common/topic_badges.dart';
 import '../../theme/app_colors.dart';
 import '../../utils/color_utils.dart';
+
+enum SearchFilterAction { tips }
 
 /// 搜索高级过滤器面板
 /// 作为 BottomSheet 显示，支持分类、标签、状态、时间范围过滤
@@ -28,12 +31,18 @@ class SearchFilterPanel extends ConsumerStatefulWidget {
 
   /// 是否隐藏搜索范围类型（主搜索页面不需要显示）
   final bool hideInType;
+  final ScrollController? scrollController;
+  final bool? aiSearchEnabled;
+  final ValueChanged<bool>? onAiSearchChanged;
 
   const SearchFilterPanel({
     super.key,
     required this.filter,
     required this.onFilterChanged,
     this.hideInType = false,
+    this.scrollController,
+    this.aiSearchEnabled,
+    this.onAiSearchChanged,
   });
 
   @override
@@ -42,18 +51,14 @@ class SearchFilterPanel extends ConsumerStatefulWidget {
 
 class _SearchFilterPanelState extends ConsumerState<SearchFilterPanel> {
   late SearchFilter _localFilter;
-  final ScrollController _scrollController = ScrollController();
+  late bool? _aiSearchEnabled;
+  bool _expandedCategories = false;
 
   @override
   void initState() {
     super.initState();
     _localFilter = widget.filter;
-  }
-
-  @override
-  void dispose() {
-    _scrollController.dispose();
-    super.dispose();
+    _aiSearchEnabled = widget.aiSearchEnabled;
   }
 
   void _updateFilter(SearchFilter newFilter) {
@@ -168,19 +173,128 @@ class _SearchFilterPanelState extends ConsumerState<SearchFilterPanel> {
     }
   }
 
+  void _apply() {
+    if (_aiSearchEnabled != null &&
+        _aiSearchEnabled != widget.aiSearchEnabled) {
+      widget.onAiSearchChanged?.call(_aiSearchEnabled!);
+    }
+    widget.onFilterChanged(_localFilter);
+    Navigator.pop(context);
+  }
+
+  // 首页的常用条件直接可用，展开高级设置后才读取分类和热门标签。
+  Widget _buildQuickFilters(BuildContext context) {
+    final l10n = context.l10n;
+    final loggedIn = ref.watch(
+      currentUserProvider.select((user) => user.value != null),
+    );
+    final filter = _localFilter;
+    final advanced =
+        filter.categoryId != null ||
+        filter.tags.isNotEmpty ||
+        filter.beforeDate != null ||
+        filter.afterDate != null ||
+        (filter.status != null && filter.status != SearchStatus.solved);
+    Widget option(
+      IconData icon,
+      String label,
+      bool value,
+      VoidCallback toggle,
+    ) => CheckboxListTile(
+      secondary: Icon(icon, size: 20),
+      contentPadding: const EdgeInsets.symmetric(horizontal: 12),
+      title: Text(label),
+      value: value,
+      onChanged: (_) => toggle(),
+    );
+    return AppSheetScaffold(
+      title: l10n.search_filterTopics,
+      actions: [
+        if (filter.isNotEmpty)
+          TextButton(onPressed: _clearAll, child: Text(l10n.common_reset)),
+      ],
+      contentPadding: const EdgeInsets.symmetric(horizontal: 8),
+      footer: Padding(
+        padding: const EdgeInsets.fromLTRB(16, 8, 16, 16),
+        child: FilledButton(
+          onPressed: _apply,
+          style: FilledButton.styleFrom(
+            minimumSize: const Size(0, 44),
+            shape: RoundedSuperellipseBorder(
+              borderRadius: context.shapes.borderRadius(24),
+            ),
+          ),
+          child: Text(l10n.search_applyFilter),
+        ),
+      ),
+      child: SingleChildScrollView(
+        child: Column(
+          mainAxisSize: MainAxisSize.min,
+          children: [
+            option(
+              Symbols.search_rounded,
+              l10n.search_titleOnly,
+              filter.titleOnly,
+              () =>
+                  _updateFilter(filter.copyWith(titleOnly: !filter.titleOnly)),
+            ),
+            option(
+              Symbols.check_circle_rounded,
+              l10n.search_statusSolved,
+              filter.status == SearchStatus.solved,
+              () => _setStatus(
+                filter.status == SearchStatus.solved
+                    ? null
+                    : SearchStatus.solved,
+              ),
+            ),
+            if (loggedIn)
+              option(
+                Symbols.bookmark_border_rounded,
+                l10n.search_myBookmarks,
+                filter.bookmarksOnly,
+                () => _updateFilter(
+                  filter.copyWith(bookmarksOnly: !filter.bookmarksOnly),
+                ),
+              ),
+            ListTile(
+              contentPadding: const EdgeInsets.symmetric(horizontal: 12),
+              leading: const Icon(Symbols.lightbulb_rounded, size: 20),
+              title: Text(l10n.search_tips),
+              trailing: const Icon(Symbols.chevron_right_rounded, size: 18),
+              onTap: () => Navigator.pop(context, SearchFilterAction.tips),
+            ),
+            ExpansionTile(
+              initiallyExpanded: advanced,
+              tilePadding: const EdgeInsets.symmetric(horizontal: 12),
+              childrenPadding: const EdgeInsets.fromLTRB(8, 8, 8, 12),
+              leading: const Icon(Symbols.tune_rounded, size: 20),
+              title: Text(l10n.search_advancedSearch),
+              children: [
+                Consumer(
+                  builder: (_, ref, _) => Column(
+                    crossAxisAlignment: CrossAxisAlignment.stretch,
+                    children: _advancedOptions(ref),
+                  ),
+                ),
+              ],
+            ),
+          ],
+        ),
+      ),
+    );
+  }
+
   @override
   Widget build(BuildContext context) {
+    if (widget.hideInType) return _buildQuickFilters(context);
     final theme = Theme.of(context);
     final colorScheme = theme.colorScheme;
-    final categoriesAsync = ref.watch(categoriesProvider);
-    final tagsAsync = ref.watch(tagsProvider);
 
-    return Container(
-      decoration: ShapeDecoration(
-        color: colorScheme.surface,
-        shape: RoundedSuperellipseBorder(
-          borderRadius: BorderRadius.vertical(top: context.shapes.radius(20)),
-        ),
+    return Material(
+      color: colorScheme.surface,
+      shape: RoundedSuperellipseBorder(
+        borderRadius: BorderRadius.vertical(top: context.shapes.radius(20)),
       ),
       child: Column(
         crossAxisAlignment: CrossAxisAlignment.stretch,
@@ -200,19 +314,18 @@ class _SearchFilterPanelState extends ConsumerState<SearchFilterPanel> {
             ),
           ),
 
-          // 标题栏
           Padding(
             padding: const EdgeInsets.fromLTRB(16, 8, 16, 8),
             child: Row(
-              mainAxisAlignment: MainAxisAlignment.spaceBetween,
               children: [
-                Text(
-                  context.l10n.search_advancedSearch,
-                  style: theme.textTheme.titleLarge?.copyWith(
-                    fontWeight: FontWeight.w600,
+                Expanded(
+                  child: Text(
+                    context.l10n.search_advancedSearch,
+                    style: theme.textTheme.titleLarge?.copyWith(
+                      fontWeight: FontWeight.w600,
+                    ),
                   ),
                 ),
-                // 重置按钮
                 Visibility(
                   visible: _localFilter.isNotEmpty,
                   maintainSize: true,
@@ -235,160 +348,192 @@ class _SearchFilterPanelState extends ConsumerState<SearchFilterPanel> {
           // 内容区域
           Expanded(
             child: ListView(
-              controller: _scrollController,
+              controller: widget.scrollController,
               padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 20),
-              children: [
-                // 状态选择
-                Text(
-                  context.l10n.search_status,
-                  style: theme.textTheme.titleMedium?.copyWith(
-                    fontWeight: FontWeight.w500,
-                  ),
-                ),
-                const SizedBox(height: 12),
-                _buildStatusSection(theme),
-
-                const SizedBox(height: 24),
-
-                // 时间范围
-                Text(
-                  context.l10n.search_dateRange,
-                  style: theme.textTheme.titleMedium?.copyWith(
-                    fontWeight: FontWeight.w500,
-                  ),
-                ),
-                const SizedBox(height: 12),
-                _buildDateRangeSection(theme),
-
-                const SizedBox(height: 24),
-
-                // 分类选择
-                Text(
-                  context.l10n.search_category,
-                  style: theme.textTheme.titleMedium?.copyWith(
-                    fontWeight: FontWeight.w500,
-                  ),
-                ),
-                const SizedBox(height: 12),
-                categoriesAsync.when(
-                  data: (categories) => _buildCategoryGrid(
-                    context,
-                    categories,
-                    _localFilter.categoryId,
-                  ),
-                  loading: () => const Center(
-                    child: Padding(
-                      padding: EdgeInsets.all(24),
-                      child: CircularProgressIndicator(),
-                    ),
-                  ),
-                  error: (e, _) => Center(
-                    child: Text(context.l10n.search_categoryLoadFailed('$e')),
-                  ),
-                ),
-
-                const SizedBox(height: 24),
-
-                // 标签选择
-                Row(
-                  children: [
-                    Text(
-                      context.l10n.search_tags,
-                      style: theme.textTheme.titleMedium?.copyWith(
-                        fontWeight: FontWeight.w500,
-                      ),
-                    ),
-                    const Spacer(),
-                    TextButton.icon(
-                      onPressed: _openTagSearchSheet,
-                      icon: const Icon(Symbols.search_rounded, size: 18),
-                      label: Text(context.l10n.common_searchMore),
-                      style: TextButton.styleFrom(
-                        visualDensity: VisualDensity.compact,
-                        padding: const EdgeInsets.symmetric(horizontal: 8),
-                      ),
-                    ),
-                  ],
-                ),
-                const SizedBox(height: 12),
-                tagsAsync.when(
-                  data: (hotTags) {
-                    // 找出已选但不在热门中的标签
-                    final extraSelectedTags = _localFilter.tags
-                        .where((t) => !hotTags.contains(t))
-                        .toList();
-
-                    if (hotTags.isEmpty && extraSelectedTags.isEmpty) {
-                      return Text(
-                        context.l10n.search_noPopularTags,
-                        style: TextStyle(color: colorScheme.outline),
-                      );
-                    }
-
-                    return Column(
-                      crossAxisAlignment: CrossAxisAlignment.start,
-                      children: [
-                        // 已选的非热门标签
-                        if (extraSelectedTags.isNotEmpty) ...[
-                          Text(
-                            context.l10n.search_selectedTags,
-                            style: theme.textTheme.labelMedium?.copyWith(
-                              color: colorScheme.onSurfaceVariant,
-                            ),
-                          ),
-                          const SizedBox(height: 8),
-                          _buildTagWrap(extraSelectedTags, theme),
-                          const SizedBox(height: 16),
-                        ],
-                        // 热门标签
-                        if (hotTags.isNotEmpty) ...[
-                          Text(
-                            context.l10n.search_popularTags,
-                            style: theme.textTheme.labelMedium?.copyWith(
-                              color: colorScheme.onSurfaceVariant,
-                            ),
-                          ),
-                          const SizedBox(height: 8),
-                          _buildTagWrap(hotTags, theme),
-                        ],
-                      ],
-                    );
-                  },
-                  loading: () => const Center(child: LoadingSpinner()),
-                  error: (e, _) =>
-                      Text(context.l10n.search_tagsLoadFailed('$e')),
-                ),
-              ],
+              children: _advancedOptions(ref),
             ),
           ),
-
-          // 底部确认按钮区域
           SafeArea(
+            top: false,
             child: Padding(
               padding: const EdgeInsets.all(16),
-              child: SizedBox(
-                width: double.infinity,
-                child: FilledButton(
-                  onPressed: () {
-                    widget.onFilterChanged(_localFilter);
-                    Navigator.pop(context);
-                  },
-                  style: FilledButton.styleFrom(
-                    padding: const EdgeInsets.symmetric(vertical: 14),
-                    shape: RoundedSuperellipseBorder(
-                      borderRadius: context.shapes.borderRadius(12),
-                    ),
+              child: FilledButton(
+                onPressed: _apply,
+                style: FilledButton.styleFrom(
+                  padding: const EdgeInsets.symmetric(vertical: 14),
+                  shape: RoundedSuperellipseBorder(
+                    borderRadius: context.shapes.borderRadius(12),
                   ),
-                  child: Text(
-                    context.l10n.search_applyFilter,
-                    style: const TextStyle(fontSize: 16),
-                  ),
+                ),
+                child: Text(
+                  context.l10n.search_applyFilter,
+                  style: const TextStyle(fontSize: 16),
                 ),
               ),
             ),
           ),
         ],
       ),
+    );
+  }
+
+  List<Widget> _advancedOptions(WidgetRef ref) {
+    final theme = Theme.of(context);
+    final colorScheme = theme.colorScheme;
+    final categoriesAsync = ref.watch(categoriesProvider);
+    final tagsAsync = ref.watch(tagsProvider);
+    final categories = categoriesAsync.when(
+      data: (items) => widget.hideInType
+          ? _globalCategories(items)
+          : _buildCategoryGrid(context, items, _localFilter.categoryId),
+      loading: () => const Center(child: LoadingSpinner()),
+      error: (error, _) =>
+          Text(context.l10n.search_categoryLoadFailed('$error')),
+    );
+
+    return [
+      if (widget.hideInType) ...[
+        _section(context.l10n.search_category, categories),
+        _section(context.l10n.search_dateRange, _buildDateRangeSection(theme)),
+        _section(context.l10n.search_status, _buildStatusSection(theme)),
+      ] else ...[
+        _section(context.l10n.search_status, _buildStatusSection(theme)),
+        _section(context.l10n.search_dateRange, _buildDateRangeSection(theme)),
+        _section(context.l10n.search_category, categories),
+      ],
+      // 标签选择
+      Row(
+        children: [
+          Text(
+            context.l10n.search_tags,
+            style: theme.textTheme.titleMedium?.copyWith(
+              fontWeight: FontWeight.w500,
+            ),
+          ),
+          const Spacer(),
+          TextButton.icon(
+            onPressed: _openTagSearchSheet,
+            icon: const Icon(Symbols.search_rounded, size: 18),
+            label: Text(context.l10n.common_searchMore),
+            style: TextButton.styleFrom(
+              visualDensity: VisualDensity.compact,
+              padding: const EdgeInsets.symmetric(horizontal: 8),
+            ),
+          ),
+        ],
+      ),
+      const SizedBox(height: 12),
+      tagsAsync.when(
+        data: (hotTags) {
+          // 找出已选但不在热门中的标签
+          final extraSelectedTags = _localFilter.tags
+              .where((t) => !hotTags.contains(t))
+              .toList();
+
+          if (hotTags.isEmpty && extraSelectedTags.isEmpty) {
+            return Text(
+              context.l10n.search_noPopularTags,
+              style: TextStyle(color: colorScheme.outline),
+            );
+          }
+
+          return Column(
+            crossAxisAlignment: CrossAxisAlignment.start,
+            children: [
+              // 已选的非热门标签
+              if (extraSelectedTags.isNotEmpty) ...[
+                Text(
+                  context.l10n.search_selectedTags,
+                  style: theme.textTheme.labelMedium?.copyWith(
+                    color: colorScheme.onSurfaceVariant,
+                  ),
+                ),
+                const SizedBox(height: 8),
+                _buildTagWrap(extraSelectedTags, theme),
+                const SizedBox(height: 16),
+              ],
+              // 热门标签
+              if (hotTags.isNotEmpty) ...[
+                Text(
+                  context.l10n.search_popularTags,
+                  style: theme.textTheme.labelMedium?.copyWith(
+                    color: colorScheme.onSurfaceVariant,
+                  ),
+                ),
+                const SizedBox(height: 8),
+                _buildTagWrap(hotTags, theme),
+              ],
+            ],
+          );
+        },
+        loading: () => const Center(child: LoadingSpinner()),
+        error: (e, _) => Text(context.l10n.search_tagsLoadFailed('$e')),
+      ),
+      if (_aiSearchEnabled != null)
+        M3eSwitchListTile(
+          contentPadding: EdgeInsets.zero,
+          title: Text(context.l10n.search_aiSearch),
+          value: _aiSearchEnabled!,
+          onChanged: (value) => setState(() => _aiSearchEnabled = value),
+        ),
+    ];
+  }
+
+  Widget _section(String title, Widget choices) {
+    final theme = Theme.of(context);
+    return Column(
+      crossAxisAlignment: CrossAxisAlignment.start,
+      children: [
+        Text(
+          title,
+          style: widget.hideInType
+              ? theme.textTheme.titleSmall?.copyWith(
+                  color: theme.colorScheme.onSurfaceVariant,
+                )
+              : theme.textTheme.titleMedium,
+        ),
+        SizedBox(height: widget.hideInType ? 8 : 12),
+        choices,
+        SizedBox(height: widget.hideInType ? 16 : 24),
+      ],
+    );
+  }
+
+  // 大量分类时，先让时间和状态也能在首屏内触达，展开后使用完整父子分类树。
+  Widget _globalCategories(List<Category> categories) {
+    final selectedId = _localFilter.categoryId;
+    final top = categories.where((c) => c.parentCategoryId == null);
+    final shown = top.take(5).toList();
+    final selected = categories.where((c) => c.id == selectedId).firstOrNull;
+    if (selected != null && !shown.contains(selected)) {
+      shown.insert(0, selected);
+    }
+    if (_expandedCategories) {
+      return _buildCategoryGrid(context, categories, selectedId);
+    }
+    return Wrap(
+      spacing: 8,
+      runSpacing: 8,
+      children: [
+        _FilterChip(
+          label: context.l10n.common_all,
+          isSelected: selectedId == null,
+          onTap: () => _setCategory(null),
+        ),
+        for (final category in shown)
+          _FilterChip(
+            label: category.name,
+            isSelected: selectedId == category.id,
+            onTap: () =>
+                _setCategory(selectedId == category.id ? null : category),
+          ),
+        if (categories.length > shown.length)
+          _FilterChip(
+            label: context.l10n.common_more,
+            isSelected: false,
+            onTap: () => setState(() => _expandedCategories = true),
+          ),
+      ],
     );
   }
 
@@ -404,14 +549,14 @@ class _SearchFilterPanelState extends ConsumerState<SearchFilterPanel> {
           onTap: () => _setStatus(null),
         ),
         // 状态选项
-        ...SearchStatus.values.map(
-          (status) => _FilterChip(
-            label: status.label,
-            isSelected: _localFilter.status == status,
-            onTap: () =>
-                _setStatus(_localFilter.status == status ? null : status),
-          ),
-        ),
+        for (final status in SearchStatus.values)
+          if (!widget.hideInType || status != SearchStatus.solved)
+            _FilterChip(
+              label: status.label,
+              isSelected: _localFilter.status == status,
+              onTap: () =>
+                  _setStatus(_localFilter.status == status ? null : status),
+            ),
       ],
     );
   }
@@ -927,8 +1072,13 @@ class ActiveSearchFiltersBar extends StatelessWidget {
   final VoidCallback? onClearCategory;
   final ValueChanged<String>? onRemoveTag;
   final VoidCallback? onClearStatus;
+  final VoidCallback? onClearTitleOnly;
+  final VoidCallback? onClearBookmarks;
   final VoidCallback? onClearDateRange;
   final VoidCallback? onClearAll;
+
+  /// 页面已有筛选入口时，只显示可移除的条件和清除按钮。
+  final bool compact;
 
   const ActiveSearchFiltersBar({
     super.key,
@@ -936,12 +1086,32 @@ class ActiveSearchFiltersBar extends StatelessWidget {
     this.onClearCategory,
     this.onRemoveTag,
     this.onClearStatus,
+    this.onClearTitleOnly,
+    this.onClearBookmarks,
     this.onClearDateRange,
     this.onClearAll,
+    this.compact = false,
   });
 
   @override
   Widget build(BuildContext context) {
+    if (compact) {
+      if (filter.isEmpty) return const SizedBox.shrink();
+      return Padding(
+        padding: const EdgeInsets.symmetric(horizontal: 12),
+        child: Row(
+          children: [
+            Expanded(child: _buildChips()),
+            if (onClearAll != null && filter.activeFilterCount > 1)
+              IconButton(
+                tooltip: context.l10n.search_clearAll,
+                onPressed: onClearAll,
+                icon: const Icon(Symbols.filter_list_off_rounded, size: 20),
+              ),
+          ],
+        ),
+      );
+    }
     final colorScheme = Theme.of(context).colorScheme;
 
     return AnimatedSize(
@@ -997,81 +1167,86 @@ class ActiveSearchFiltersBar extends StatelessWidget {
                     ],
                   ),
                   const SizedBox(height: 8),
-                  SingleChildScrollView(
-                    scrollDirection: Axis.horizontal,
-                    child: Row(
-                      children: [
-                        // 分类
-                        if (filter.categoryId != null &&
-                            onClearCategory != null)
-                          Padding(
-                            padding: const EdgeInsets.only(right: 8),
-                            child: RemovableCategoryBadge(
-                              name:
-                                  filter.categoryName ??
-                                  S.current.search_category,
-                              onDeleted: onClearCategory!,
-                              size: const BadgeSize(
-                                padding: EdgeInsets.symmetric(
-                                  horizontal: 10,
-                                  vertical: 6,
-                                ),
-                                radius: 8,
-                                iconSize: 12,
-                                fontSize: 12,
-                              ),
-                            ),
-                          ),
-                        // 状态
-                        if (filter.status != null)
-                          Padding(
-                            padding: const EdgeInsets.only(right: 8),
-                            child: _RemovableChip(
-                              label: filter.status!.label,
-                              onDeleted: onClearStatus,
-                            ),
-                          ),
-                        // 时间范围
-                        if (filter.afterDate != null ||
-                            filter.beforeDate != null)
-                          Padding(
-                            padding: const EdgeInsets.only(right: 8),
-                            child: _RemovableChip(
-                              label: _formatDateRange(
-                                filter.afterDate,
-                                filter.beforeDate,
-                              ),
-                              icon: Symbols.calendar_today_rounded,
-                              onDeleted: onClearDateRange,
-                            ),
-                          ),
-                        // 标签
-                        ...filter.tags.map(
-                          (tag) => Padding(
-                            padding: const EdgeInsets.only(right: 8),
-                            child: RemovableTagBadge(
-                              name: tag,
-                              onDeleted: () => onRemoveTag?.call(tag),
-                              size: const BadgeSize(
-                                padding: EdgeInsets.symmetric(
-                                  horizontal: 10,
-                                  vertical: 6,
-                                ),
-                                radius: 8,
-                                iconSize: 12,
-                                fontSize: 12,
-                              ),
-                            ),
-                          ),
-                        ),
-                      ],
-                    ),
-                  ),
+                  _buildChips(),
                 ],
               ),
             ),
     );
   }
+
+  Widget _buildChips() => SingleChildScrollView(
+    scrollDirection: Axis.horizontal,
+    child: Row(
+      children: [
+        if (filter.titleOnly)
+          Padding(
+            padding: const EdgeInsets.only(right: 8),
+            child: _RemovableChip(
+              label: S.current.search_titleOnly,
+              onDeleted: onClearTitleOnly,
+            ),
+          ),
+        if (filter.bookmarksOnly)
+          Padding(
+            padding: const EdgeInsets.only(right: 8),
+            child: _RemovableChip(
+              label: S.current.search_myBookmarks,
+              onDeleted: onClearBookmarks,
+            ),
+          ),
+        // 分类
+        if (filter.categoryId != null && onClearCategory != null)
+          Padding(
+            padding: const EdgeInsets.only(right: 8),
+            child: RemovableCategoryBadge(
+              name: filter.categoryName ?? S.current.search_category,
+              onDeleted: onClearCategory!,
+              size: const BadgeSize(
+                padding: EdgeInsets.symmetric(horizontal: 10, vertical: 6),
+                radius: 8,
+                iconSize: 12,
+                fontSize: 12,
+              ),
+            ),
+          ),
+        // 状态
+        if (filter.status != null)
+          Padding(
+            padding: const EdgeInsets.only(right: 8),
+            child: _RemovableChip(
+              label: filter.status!.label,
+              onDeleted: onClearStatus,
+            ),
+          ),
+        // 时间范围
+        if (filter.afterDate != null || filter.beforeDate != null)
+          Padding(
+            padding: const EdgeInsets.only(right: 8),
+            child: _RemovableChip(
+              label: _formatDateRange(filter.afterDate, filter.beforeDate),
+              icon: Symbols.calendar_today_rounded,
+              onDeleted: onClearDateRange,
+            ),
+          ),
+        // 标签
+        ...filter.tags.map(
+          (tag) => Padding(
+            padding: const EdgeInsets.only(right: 8),
+            child: RemovableTagBadge(
+              name: tag,
+              onDeleted: () => onRemoveTag?.call(tag),
+              size: const BadgeSize(
+                padding: EdgeInsets.symmetric(horizontal: 10, vertical: 6),
+                radius: 8,
+                iconSize: 12,
+                fontSize: 12,
+              ),
+            ),
+          ),
+        ),
+      ],
+    ),
+  );
 
   String _formatDateRange(DateTime? after, DateTime? before) {
     final l10n = S.current;
@@ -1103,39 +1278,47 @@ class _RemovableChip extends StatelessWidget {
     final theme = Theme.of(context);
     final colorScheme = theme.colorScheme;
 
-    return Container(
-      padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 6),
-      decoration: ShapeDecoration(
-        color: colorScheme.surfaceContainerHighest,
-        shape: RoundedSuperellipseBorder(
-          borderRadius: context.shapes.borderRadius(8),
-        ),
+    return InkWell(
+      onTap: onDeleted,
+      customBorder: RoundedSuperellipseBorder(
+        borderRadius: context.shapes.borderRadius(10),
       ),
-      child: Row(
-        mainAxisSize: MainAxisSize.min,
-        children: [
-          if (icon != null) ...[
-            Icon(icon, size: 12, color: colorScheme.onSurfaceVariant),
-            const SizedBox(width: 4),
-          ],
-          Text(
-            label,
-            style: theme.textTheme.labelMedium?.copyWith(
-              color: colorScheme.onSurfaceVariant,
-            ),
-          ),
-          if (onDeleted != null) ...[
-            const SizedBox(width: 4),
-            GestureDetector(
-              onTap: onDeleted,
-              child: Icon(
-                Symbols.close_rounded,
-                size: 14,
-                color: colorScheme.outline,
+      child: ConstrainedBox(
+        constraints: const BoxConstraints(minHeight: 44),
+        child: Center(
+          child: Container(
+            padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 6),
+            decoration: ShapeDecoration(
+              color: colorScheme.primaryContainer,
+              shape: RoundedSuperellipseBorder(
+                borderRadius: context.shapes.borderRadius(10),
               ),
             ),
-          ],
-        ],
+            child: Row(
+              mainAxisSize: MainAxisSize.min,
+              children: [
+                if (icon != null) ...[
+                  Icon(icon, size: 14, color: colorScheme.onPrimaryContainer),
+                  const SizedBox(width: 4),
+                ],
+                Text(
+                  label,
+                  style: theme.textTheme.labelMedium?.copyWith(
+                    color: colorScheme.onPrimaryContainer,
+                  ),
+                ),
+                if (onDeleted != null) ...[
+                  const SizedBox(width: 6),
+                  Icon(
+                    Symbols.close_rounded,
+                    size: 14,
+                    color: colorScheme.onPrimaryContainer,
+                  ),
+                ],
+              ],
+            ),
+          ),
+        ),
       ),
     );
   }
