@@ -42,6 +42,7 @@ import '../network/cookie/csrf_token_service.dart';
 import '../network/cookie/app_cookie_manager.dart';
 import '../network/cookie/cookie_jar_service.dart';
 import '../network/cookie/boundary_sync_service.dart';
+import '../network/cookie/session_cookie_sentinel.dart';
 import '../network/cookie/session_snapshot.dart';
 import '../cf_challenge_service.dart';
 import '../cf_clearance_authority.dart';
@@ -66,6 +67,7 @@ import '../user_api_key_service.dart';
 import '../user_presence_service.dart';
 import '../../l10n/s.dart';
 import '../../utils/url_helper.dart';
+import 'session_check_verdict.dart';
 
 part '_auth.dart';
 part '_login.dart';

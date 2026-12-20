@@ -18,6 +18,7 @@ mixin _AuthMixin on _DiscourseServiceBase {
   String? _previousTTokenFallback;
   DateTime? _previousTTokenFallbackAt;
   Future<bool?>? _activeProbe;
+  int? _probeGeneration;
 
   void _resetStrikes() {
     _authStrikeCount = 0;
@@ -205,6 +206,7 @@ mixin _AuthMixin on _DiscourseServiceBase {
     }
 
     final jarTToken = await _cookieJar.getTToken();
+    if (_isStaleSession(requestOptions)) return;
     final sentTToken = _sentTTokenFromRequest(requestOptions);
     if (_isAlreadyLoggedOutSignal(
       jarTToken: jarTToken,
@@ -236,7 +238,7 @@ mixin _AuthMixin on _DiscourseServiceBase {
     }
 
     // probe 进行中，不增加 strike（并发折叠）
-    if (_activeProbe != null) {
+    if (_activeProbe != null && _probeGeneration == AuthSession().generation) {
       LogWriter.instance.write({
         'timestamp': DateTime.now().toIso8601String(),
         'level': 'info',
@@ -302,570 +304,409 @@ mixin _AuthMixin on _DiscourseServiceBase {
     }
   }
 
-  /// 通过 GET /session/current.json 验证会话是否仍然有效。
-  /// 返回值：true=有效, false=确认失效, null=无法判断
+  /// 同一次登录只发起一轮检查。切换账号后，不复用上一个账号的检查结果。
   Future<bool?> _probeSession({
     required String source,
     String? triggerInfo,
     RequestOptions? signalRequestOptions,
+    String? startupUsername,
   }) {
+    final generation =
+        signalRequestOptions?.extra['_sessionGeneration'] as int? ??
+        AuthSession().generation;
+    if (!AuthSession().isValid(generation)) return Future.value(null);
     final inFlight = _activeProbe;
-    if (inFlight != null) return inFlight;
+    if (inFlight != null && _probeGeneration == generation) return inFlight;
 
     final future = _probeSessionImpl(
       source: source,
       triggerInfo: triggerInfo,
       signalRequestOptions: signalRequestOptions,
+      startupUsername: startupUsername,
+      generation: generation,
     );
     _activeProbe = future;
-    future.whenComplete(() {
-      if (identical(_activeProbe, future)) {
-        _activeProbe = null;
-      }
+    _probeGeneration = generation;
+    return future.whenComplete(() {
+      if (identical(_activeProbe, future)) _activeProbe = null;
     });
-    return future;
   }
 
+  /// 启动和运行中共用同一套失效判定。只有原凭证、候选和自愈都不能恢复时，
+  /// 才清理登录态。网络异常不等于服务端拒绝了候选。
   Future<bool?> _probeSessionImpl({
     required String source,
+    required int generation,
     String? triggerInfo,
     RequestOptions? signalRequestOptions,
+    String? startupUsername,
   }) async {
-    final strikeSnapshot = _authStrikeCount;
-    final requestGeneration =
-        signalRequestOptions?.extra['_sessionGeneration'] as int?;
-    if (requestGeneration != null &&
-        !AuthSession().isValid(requestGeneration)) {
-      return null;
-    }
+    bool stale() => !AuthSession().isValid(generation) || _isLoggingOut;
+    final startup = startupUsername != null;
+    final username =
+        startupUsername ??
+        _username ??
+        await _storage.read(key: DiscourseService._usernameKey);
+    final identity = currentUserNotifier.value;
+    final sent = signalRequestOptions == null
+        ? null
+        : _sentTTokenFromRequest(signalRequestOptions);
+    if (stale()) return null;
 
-    final recoveredUser = await _recoverWebViewSessionBeforeProbe(
-      source: source,
-      triggerInfo: triggerInfo,
-      signalRequestOptions: signalRequestOptions,
-    );
-    if (recoveredUser != null) {
-      currentUserNotifier.value = recoveredUser;
-      if (recoveredUser.username.isNotEmpty) {
-        _username = recoveredUser.username;
-        await _storage.write(
-          key: DiscourseService._usernameKey,
-          value: recoveredUser.username,
-        );
+    Future<bool?> accept(User user, {String? recoveryEvent}) async {
+      final token = await _cookieJar.getTToken();
+      if (stale() || !_hasTokenValue(token)) return null;
+      _tToken = token;
+      if (user.username.isNotEmpty && user.username != _username) {
+        await saveUsername(user.username);
+        if (stale()) return null;
+      }
+      _resetStrikes();
+      _clearPreviousTTokenFallback();
+      if (!startup || recoveryEvent != null) {
+        currentUserNotifier.value = user;
       }
       LogWriter.instance.write({
         'timestamp': DateTime.now().toIso8601String(),
         'level': 'info',
         'type': 'auth',
-        'event': 'auth_probe_success',
-        'message': 'WebView 候选 session 已确认有效，跳过重复 probe',
+        'event': recoveryEvent ?? 'auth_probe_success',
+        'message': '会话检查成功',
         'source': source,
-        if (triggerInfo != null) 'trigger': triggerInfo,
-        'username': recoveredUser.username,
-        if (signalRequestOptions != null)
-          ..._sentTDiagnostics(signalRequestOptions),
+        'trigger': ?triggerInfo,
       });
-      _resetStrikes();
       return true;
     }
 
-    // probe 前同步 cf_clearance，避免 CF 验证态落后导致 probe 不确定。
-    try {
-      await BoundarySyncService.instance.syncFromWebView(
-        cookieNames: {'cf_clearance'},
-        requestGeneration: requestGeneration,
-      );
-    } catch (e) {
-      debugPrint('[Auth] probe 前 cf_clearance 同步失败: $e');
+    Future<_CandidateProbeResult?> checkWebView(String? failedToken) =>
+        _recoverWebViewSessionBeforeProbe(
+          sentTToken: failedToken,
+          requestGeneration: generation,
+          expectedUsername: username,
+          expectedUser: identity,
+        );
+
+    // 业务请求已经出现失效信号，先尝试浏览器中不同的凭证。
+    _CandidateProbeResult? browser;
+    if (!startup && _hasTokenValue(sent)) {
+      browser = await checkWebView(sent);
+      if (stale()) return null;
+      if (browser?.user case final user?) {
+        return accept(
+          user,
+          recoveryEvent: 'auth_probe_session_cookie_recovered',
+        );
+      }
+    }
+    if (!startup) {
+      try {
+        await BoundarySyncService.instance.syncFromWebView(
+          cookieNames: {'cf_clearance'},
+          requestGeneration: generation,
+        );
+      } catch (e) {
+        debugPrint('[Auth] 检查会话前同步 cf_clearance 失败: $e');
+      }
+    }
+    final token = await _cookieJar.getTToken();
+    if (stale()) return null;
+    final missing = !_hasTokenValue(token);
+    if (!missing || !startup) {
+      final result = await _checkCurrentSession(source, startup: startup);
+      if (stale()) return null;
+      if (result.user case final user?) {
+        return accept(user);
+      }
+      if (!result.conclusive) {
+        _lastInconclusiveAt = DateTime.now();
+        return null;
+      }
+      // 检查过程中若已发生轮换，不能按旧凭证的结果清理新会话。
+      final live = await _cookieJar.getTToken();
+      if (stale() || (_hasTokenValue(live) && live != token)) return null;
     }
 
-    final probeJarTToken = await _cookieJar.getTToken();
-    LogWriter.instance.write({
-      'timestamp': DateTime.now().toIso8601String(),
-      'level': 'info',
-      'type': 'auth',
-      'event': 'auth_probe_started',
-      'message': '开始 session probe',
-      'source': source,
-      if (triggerInfo != null) 'trigger': triggerInfo,
-      'memHasToken': _tToken != null && _tToken!.isNotEmpty,
-      'memTLen': _tokenLength(_tToken),
-      'memTHash': _safeTokenHash(_tToken),
-      'jarHasToken': probeJarTToken != null && probeJarTToken.isNotEmpty,
-      'jarTLen': _tokenLength(probeJarTToken),
-      'jarTHash': _safeTokenHash(probeJarTToken),
-      'memMatchesJarT': _sameNonEmptyToken(_tToken, probeJarTToken),
-    });
+    // 冷启动时先检查本地凭证，缺失或被拒绝后才去浏览器查找。
+    if (startup) {
+      browser = await checkWebView(token);
+      if (stale()) return null;
+      if (browser?.user case final user?) {
+        return accept(
+          user,
+          recoveryEvent: 'auth_probe_session_cookie_recovered',
+        );
+      }
+    }
+    final previous = await _recoverPreviousSessionBeforeLogout(
+      sentTToken: sent,
+      failedJarTToken: token,
+      requestGeneration: generation,
+      expectedUsername: username,
+      expectedUser: identity,
+    );
+    if (stale()) return null;
+    if (previous?.user case final user?) {
+      return accept(
+        user,
+        recoveryEvent: 'auth_probe_previous_session_cookie_recovered',
+      );
+    }
 
+    // 不确定的候选留到下次再试，不能把被明确拒绝的原凭证当成有效。
+    if (browser?.conclusive == false || previous?.conclusive == false) {
+      if (startup && browser?.conclusive == false) {
+        // 首页预热也会重放暂缓的删除。浏览器凭证核实回写或切换账号后再放行。
+        SessionCookieSentinel.instance.blockAuthForwardSyncUntilBackSynced(
+          generation,
+        );
+      }
+      if (_tToken == token) _tToken = null;
+      _lastInconclusiveAt = DateTime.now();
+      return false;
+    }
+    final healed = await _recoverViaUserApiKeySelfHeal(
+      requestGeneration: generation,
+    );
+    if (stale()) return null;
+    if (healed != null && _matchesAccount(healed, identity, username)) {
+      return accept(healed, recoveryEvent: 'auth_probe_user_api_key_recovered');
+    }
+    if (startup &&
+        missing &&
+        browser == null &&
+        previous == null &&
+        healed == null) {
+      return false;
+    }
+
+    await _handleAuthInvalid(
+      S.current.auth_loginExpiredRelogin,
+      source: source,
+      triggerInfo: triggerInfo,
+      sentHasT: _hasTokenValue(sent),
+      sentTLen: _tokenLength(sent),
+    );
+    return false;
+  }
+
+  /// 当前凭证可以由服务器轮换。失败和候选验证使用同一分类规则。
+  Future<_CandidateProbeResult> _checkCurrentSession(
+    String source, {
+    required bool startup,
+  }) async {
     try {
       final response = await _dio.get(
         '/session/current.json',
         queryParameters: {'_': DateTime.now().millisecondsSinceEpoch},
         options: Options(
-          extra: const {'skipAuthCheck': true, 'skipCsrf': true},
+          extra: {
+            FluxRequestKeys.skipAuthCheck: true,
+            FluxRequestKeys.skipCsrf: true,
+            // 启动先验证 Jar 本身。浏览器可能持有另一枚凭证，留给后续独立验证。
+            if (startup) FluxRequestKeys.skipWebViewAdapter: true,
+            if (startup) FluxRequestKeys.startupSessionCheck: true,
+            // 复查结果由恢复流程处理，避免删除响应把失效值记成上一枚凭证。
+            // CookieManager 仍正常处理服务器的删除和换发。
+            FluxRequestKeys.skipSessionStateSync: true,
+          },
         ),
       );
-
       final data = response.data;
       if (data is! Map<String, dynamic>) {
-        LogWriter.instance.write({
-          'timestamp': DateTime.now().toIso8601String(),
-          'level': 'warning',
-          'type': 'auth',
-          'event': 'auth_probe_inconclusive',
-          'message': 'probe 返回非预期数据结构，暂不登出',
-          'source': source,
-          if (triggerInfo != null) 'trigger': triggerInfo,
-          'statusCode': response.statusCode,
-          ..._sentTDiagnostics(response.requestOptions),
-        });
-        _lastInconclusiveAt = DateTime.now();
-        return null;
+        return const _CandidateProbeResult.inconclusive();
       }
-
       final currentUser = data['current_user'];
       if (currentUser is Map<String, dynamic>) {
-        // 会话有效，恢复
-        final user = User.fromJson(currentUser);
-        currentUserNotifier.value = user;
-        if (user.username.isNotEmpty) {
-          _username = user.username;
-          await _storage.write(
-            key: DiscourseService._usernameKey,
-            value: user.username,
-          );
-        }
-        final liveToken = await _cookieJar.getTToken();
-        if (liveToken != null && liveToken.isNotEmpty) {
-          _tToken = liveToken;
-        }
-        LogWriter.instance.write({
-          'timestamp': DateTime.now().toIso8601String(),
-          'level': 'info',
-          'type': 'auth',
-          'event': 'auth_probe_success',
-          'message': 'session probe 确认会话有效，保持登录',
-          'source': source,
-          if (triggerInfo != null) 'trigger': triggerInfo,
-          'username': user.username,
-          ..._sentTDiagnostics(response.requestOptions),
-        });
-        _clearPreviousTTokenFallback();
-        _resetStrikes();
-        return true;
+        return _CandidateProbeResult.accepted(User.fromJson(currentUser));
       }
-
-      final recoveredByPrevious = await _recoverPreviousSessionBeforeLogout(
-        source: source,
-        triggerInfo: triggerInfo,
-        signalRequestOptions: signalRequestOptions,
-        failedJarTToken: probeJarTToken,
-      );
-      if (recoveredByPrevious != null) {
-        currentUserNotifier.value = recoveredByPrevious;
-        if (recoveredByPrevious.username.isNotEmpty) {
-          _username = recoveredByPrevious.username;
-          await _storage.write(
-            key: DiscourseService._usernameKey,
-            value: recoveredByPrevious.username,
-          );
-        }
-        LogWriter.instance.write({
-          'timestamp': DateTime.now().toIso8601String(),
-          'level': 'info',
-          'type': 'auth',
-          'event': 'auth_probe_success',
-          'message': '上一枚 session 候选已确认有效，取消本次登出',
-          'source': source,
-          if (triggerInfo != null) 'trigger': triggerInfo,
-          'username': recoveredByPrevious.username,
-          ..._sentTDiagnostics(response.requestOptions),
-        });
-        _resetStrikes();
-        return true;
-      }
-
-      // 200 但无 current_user → 先尝试 User API Key 自愈,再确认失效
-      final healedUser = await _recoverViaUserApiKeySelfHeal(
-        source: source,
-        triggerInfo: triggerInfo,
-      );
-      if (healedUser != null) {
-        currentUserNotifier.value = healedUser;
-        if (healedUser.username.isNotEmpty) {
-          _username = healedUser.username;
-          await _storage.write(
-            key: DiscourseService._usernameKey,
-            value: healedUser.username,
-          );
-        }
-        _resetStrikes();
-        return true;
-      }
-
-      // 200 但无 current_user → 确认失效
-      LogWriter.instance.write({
-        'timestamp': DateTime.now().toIso8601String(),
-        'level': 'warning',
-        'type': 'auth',
-        'event': 'auth_probe_failed',
-        'message': 'session probe 确认 current_user 不存在，执行登出',
-        'source': source,
-        if (triggerInfo != null) 'trigger': triggerInfo,
-        ..._sentTDiagnostics(response.requestOptions),
-      });
-      await _handleAuthInvalid(
-        S.current.auth_loginExpiredRelogin,
-        source: 'probe_confirmed',
-        triggerInfo: triggerInfo,
-      );
-      return false;
+      return const _CandidateProbeResult.rejected();
     } on DioException catch (e) {
-      final status = e.response?.statusCode;
-      // 404 = 无用户（session_controller.rb:676）
-      if (status == 404) {
-        final recoveredByPrevious = await _recoverPreviousSessionBeforeLogout(
-          source: source,
-          triggerInfo: triggerInfo,
-          signalRequestOptions: signalRequestOptions,
-          failedJarTToken: probeJarTToken,
-        );
-        if (recoveredByPrevious != null) {
-          currentUserNotifier.value = recoveredByPrevious;
-          if (recoveredByPrevious.username.isNotEmpty) {
-            _username = recoveredByPrevious.username;
-            await _storage.write(
-              key: DiscourseService._usernameKey,
-              value: recoveredByPrevious.username,
-            );
-          }
-          LogWriter.instance.write({
-            'timestamp': DateTime.now().toIso8601String(),
-            'level': 'info',
-            'type': 'auth',
-            'event': 'auth_probe_success',
-            'message': '上一枚 session 候选已确认有效，取消本次登出',
-            'source': source,
-            if (triggerInfo != null) 'trigger': triggerInfo,
-            'username': recoveredByPrevious.username,
-            ..._sentTDiagnostics(
-              e.response?.requestOptions ?? e.requestOptions,
-            ),
-          });
-          _resetStrikes();
-          return true;
-        }
-
-        final healedUser404 = await _recoverViaUserApiKeySelfHeal(
-          source: source,
-          triggerInfo: triggerInfo,
-        );
-        if (healedUser404 != null) {
-          currentUserNotifier.value = healedUser404;
-          if (healedUser404.username.isNotEmpty) {
-            _username = healedUser404.username;
-            await _storage.write(
-              key: DiscourseService._usernameKey,
-              value: healedUser404.username,
-            );
-          }
-          _resetStrikes();
-          return true;
-        }
-
-        LogWriter.instance.write({
-          'timestamp': DateTime.now().toIso8601String(),
-          'level': 'warning',
-          'type': 'auth',
-          'event': 'auth_probe_failed',
-          'message': 'session probe 返回 404，确认会话失效',
-          'source': source,
-          if (triggerInfo != null) 'trigger': triggerInfo,
-          ..._sentTDiagnostics(e.response?.requestOptions ?? e.requestOptions),
-        });
-        await _handleAuthInvalid(
-          S.current.auth_loginExpiredRelogin,
-          source: 'probe_confirmed',
-          triggerInfo: triggerInfo,
-        );
-        return false;
-      }
-      // 网络异常 → inconclusive
+      final verdict = classifySessionCheckFailure(e.response);
+      final invalid = verdict == SessionCheckVerdict.sessionInvalid;
       LogWriter.instance.write({
         'timestamp': DateTime.now().toIso8601String(),
-        'level': 'warning',
+        'level': invalid ? 'warning' : 'info',
         'type': 'auth',
-        'event': 'auth_probe_inconclusive',
-        'message': 'session probe 请求失败，暂不登出',
+        'event': invalid
+            ? 'auth_session_check_failed'
+            : 'auth_session_check_inconclusive',
+        'message': invalid ? '登录态被拒绝，尝试恢复' : '登录态检查暂无结论',
         'source': source,
-        if (triggerInfo != null) 'trigger': triggerInfo,
-        'statusCode': status,
-        'errorType': e.type.toString(),
-        ..._sentTDiagnostics(e.response?.requestOptions ?? e.requestOptions),
+        'statusCode': e.response?.statusCode,
+        'verdict': verdict.name,
+        ..._sentTDiagnostics(e.requestOptions),
       });
-      // 如果累积 strike 较多，升级为登出
-      if (strikeSnapshot >= 2) {
-        LogWriter.instance.write({
-          'timestamp': DateTime.now().toIso8601String(),
-          'level': 'warning',
-          'type': 'auth',
-          'event': 'auth_inconclusive_escalated',
-          'message': 'probe 不确定但 strike 已累积 $strikeSnapshot 次，升级为登出',
-          'source': source,
-          if (triggerInfo != null) 'trigger': triggerInfo,
-        });
-        await _handleAuthInvalid(
-          S.current.auth_loginExpiredRelogin,
-          source: 'probe_escalated',
-          triggerInfo: triggerInfo,
-        );
-        return false;
-      }
-      _lastInconclusiveAt = DateTime.now();
-      return null;
+      if (invalid) return const _CandidateProbeResult.rejected();
     } catch (e) {
-      debugPrint('[Auth] probe 异常: $e');
-      _lastInconclusiveAt = DateTime.now();
-      return null;
+      debugPrint('[Auth] 登录态检查异常: $e');
     }
+    return const _CandidateProbeResult.inconclusive();
   }
 
-  /// auth 信号可能来自 native CookieJar 落后于 WebView，也可能来自 WebView
-  /// 残留了更旧的 session。这里不信任 WebView，只把它的值当候选：
-  /// 先用候选值单独 probe，服务端确认有效后才写回 CookieJar。
-  Future<User?> _recoverWebViewSessionBeforeProbe({
-    required String source,
-    String? triggerInfo,
-    RequestOptions? signalRequestOptions,
+  /// 已知用户 ID 时允许同一用户改名。冷启动只有用户名时也必须核对。
+  bool _matchesAccount(User candidate, User? expected, String? username) {
+    if (expected != null && expected.id > 0) return candidate.id == expected.id;
+    return username != null &&
+        username.isNotEmpty &&
+        candidate.username.toLowerCase() == username.toLowerCase();
+  }
+
+  /// 仅读取 WebView 中与请求或当前 Jar 不同的值，验证通过前不改变本地会话。
+  Future<_CandidateProbeResult?> _recoverWebViewSessionBeforeProbe({
+    required String? sentTToken,
+    required int requestGeneration,
+    required String? expectedUsername,
+    required User? expectedUser,
   }) async {
-    final sentTToken = signalRequestOptions == null
-        ? null
-        : _sentTTokenFromRequest(signalRequestOptions);
-    if (!_hasTokenValue(sentTToken)) return null;
-
-    final requestGeneration =
-        signalRequestOptions?.extra['_sessionGeneration'] as int?;
-    if (requestGeneration != null &&
-        !AuthSession().isValid(requestGeneration)) {
-      return null;
-    }
-
-    final beforeJarTToken = await _cookieJar.getTToken();
-    String? candidateTToken;
-    try {
-      candidateTToken = await BoundarySyncService.instance
-          .readCookieValueFromWebView(
-            currentUrl: AppConstants.baseUrl,
-            name: '_t',
-            allowLowConfidenceSessionCookies: true,
-          );
-    } catch (e) {
-      debugPrint('[Auth] probe 前读取 WebView session 失败: $e');
-      return null;
-    }
-
-    if (!_hasTokenValue(candidateTToken) ||
-        candidateTToken == beforeJarTToken ||
-        candidateTToken == sentTToken) {
-      return null;
-    }
-    if (_isRejectedSessionCandidateInCooldown(candidateTToken)) return null;
-
-    String? candidateForumSession;
-    try {
-      candidateForumSession = await BoundarySyncService.instance
-          .readCookieValueFromWebView(
-            currentUrl: AppConstants.baseUrl,
-            name: '_forum_session',
-            allowLowConfidenceSessionCookies: true,
-          );
-    } catch (e) {
-      debugPrint('[Auth] probe 前读取 WebView _forum_session 失败: $e');
-    }
-    final candidateSessionCookies = <String, String>{
-      '_t': candidateTToken!,
-      if (_hasTokenValue(candidateForumSession))
-        '_forum_session': candidateForumSession!,
-    };
-
-    final candidateUser = await _probeCandidateSession(
-      candidateSessionCookies,
-      requestGeneration: requestGeneration,
+    final before = await _cookieJar.getTToken();
+    final boundary = BoundarySyncService.instance;
+    Future<String?> read(String name) => boundary.readCookieValueFromWebView(
+      currentUrl: AppConstants.baseUrl,
+      name: name,
+      allowLowConfidenceSessionCookies: true,
     );
-    if (candidateUser == null) {
-      _markRejectedSessionCandidate(candidateTToken);
-      return null;
-    }
-    _clearRejectedSessionCandidate();
-
-    if (requestGeneration != null &&
-        !AuthSession().isValid(requestGeneration)) {
-      return null;
-    }
 
     try {
-      await BoundarySyncService.instance.syncFromWebView(
-        currentUrl: AppConstants.baseUrl,
-        cookieNames: candidateSessionCookies.keys.toSet(),
-        acceptValues: candidateSessionCookies,
-        requestGeneration: requestGeneration,
+      final candidate = await read('_t');
+      if (!_hasTokenValue(candidate) ||
+          candidate == before ||
+          candidate == sentTToken) {
+        return null;
+      }
+      final forumSession = await read('_forum_session');
+      final cookies = <String, String>{
+        '_t': candidate!,
+        if (_hasTokenValue(forumSession)) '_forum_session': forumSession!,
+      };
+      final result = await _verifyCandidate(
+        cookies,
+        requestGeneration,
+        expectedUsername,
+        expectedUser,
       );
+      if (result.user == null) return result;
+
+      // 仅接受刚刚核实过的值。旧版 WebView 可能只能返回名称和值。
+      if (await _cookieJar.getTToken() != before ||
+          !AuthSession().isValid(requestGeneration)) {
+        return const _CandidateProbeResult.inconclusive();
+      }
+      await boundary.syncFromWebView(
+        currentUrl: AppConstants.baseUrl,
+        cookieNames: cookies.keys.toSet(),
+        acceptValues: cookies,
+        requestGeneration: requestGeneration,
+        allowLowConfidenceSessionCookies: true,
+        trusted: true,
+      );
+      if (await _cookieJar.getTToken() == candidate) return result;
     } catch (e) {
-      debugPrint('[Auth] 已验证的 WebView session 同步失败: $e');
-      return null;
+      debugPrint('[Auth] 恢复 WebView 会话失败: $e');
     }
-
-    final afterJarTToken = await _cookieJar.getTToken();
-    if (!_hasTokenValue(afterJarTToken) || afterJarTToken != candidateTToken) {
-      return null;
-    }
-
-    _tToken = afterJarTToken;
-    _clearPreviousTTokenFallback();
-    LogWriter.instance.write({
-      'timestamp': DateTime.now().toIso8601String(),
-      'level': 'info',
-      'type': 'auth',
-      'event': 'auth_probe_session_cookie_recovered',
-      'message': 'probe 前从 WebView 恢复了不同的 session cookie',
-      'source': source,
-      if (triggerInfo != null) 'trigger': triggerInfo,
-      'sentTLen': _tokenLength(sentTToken),
-      'sentTHash': _safeTokenHash(sentTToken),
-      'beforeJarTLen': _tokenLength(beforeJarTToken),
-      'beforeJarTHash': _safeTokenHash(beforeJarTToken),
-      'afterJarTLen': _tokenLength(afterJarTToken),
-      'afterJarTHash': _safeTokenHash(afterJarTToken),
-      'afterMatchesSentT': _sameNonEmptyToken(afterJarTToken, sentTToken),
-      if (requestGeneration != null) 'requestGeneration': requestGeneration,
-    });
-    return candidateUser;
+    return const _CandidateProbeResult.inconclusive();
   }
 
-  Future<User?> _recoverPreviousSessionBeforeLogout({
-    required String source,
-    String? triggerInfo,
-    RequestOptions? signalRequestOptions,
-    String? failedJarTToken,
+  Future<_CandidateProbeResult?> _recoverPreviousSessionBeforeLogout({
+    required String? sentTToken,
+    required String? failedJarTToken,
+    required int requestGeneration,
+    required String? expectedUsername,
+    required User? expectedUser,
   }) async {
-    final sentTToken = signalRequestOptions == null
-        ? null
-        : _sentTTokenFromRequest(signalRequestOptions);
-    final candidateTToken = _readPreviousTTokenFallback(
+    final candidate = _readPreviousTTokenFallback(
       sentTToken: sentTToken,
       jarTToken: failedJarTToken,
     );
-    if (!_hasTokenValue(candidateTToken)) return null;
-    final candidateTTokenValue = candidateTToken!;
-
-    final requestGeneration =
-        signalRequestOptions?.extra['_sessionGeneration'] as int?;
-    if (requestGeneration != null &&
-        !AuthSession().isValid(requestGeneration)) {
-      return null;
-    }
-    if (_isRejectedSessionCandidateInCooldown(candidateTTokenValue)) {
-      return null;
-    }
-
-    final candidateUser = await _probeCandidateSession({
-      '_t': candidateTTokenValue,
-    }, requestGeneration: requestGeneration);
-    if (candidateUser == null) {
-      _markRejectedSessionCandidate(candidateTTokenValue);
-      return null;
-    }
-    _clearRejectedSessionCandidate();
-
-    if (requestGeneration != null &&
-        !AuthSession().isValid(requestGeneration)) {
-      return null;
-    }
-
-    await _cookieJar.setCookie(
-      '_t',
-      candidateTTokenValue,
-      httpOnly: true,
-      trusted: true,
+    if (candidate == null) return null;
+    final result = await _verifyCandidate(
+      {'_t': candidate},
+      requestGeneration,
+      expectedUsername,
+      expectedUser,
     );
-    final afterJarTToken = await _cookieJar.getTToken();
-    if (!_hasTokenValue(afterJarTToken) ||
-        afterJarTToken != candidateTTokenValue) {
-      return null;
+    if (result.user == null) return result;
+    final live = await _cookieJar.getTToken();
+    if (!AuthSession().isValid(requestGeneration) ||
+        (_hasTokenValue(live) && live != failedJarTToken)) {
+      return const _CandidateProbeResult.inconclusive();
     }
-
-    _tToken = afterJarTToken;
-    _clearPreviousTTokenFallback();
-    LogWriter.instance.write({
-      'timestamp': DateTime.now().toIso8601String(),
-      'level': 'info',
-      'type': 'auth',
-      'event': 'auth_probe_previous_session_cookie_recovered',
-      'message': '登录失效前用上一枚 _t 候选恢复了 session cookie',
-      'source': source,
-      if (triggerInfo != null) 'trigger': triggerInfo,
-      'sentTLen': _tokenLength(sentTToken),
-      'sentTHash': _safeTokenHash(sentTToken),
-      'failedJarTLen': _tokenLength(failedJarTToken),
-      'failedJarTHash': _safeTokenHash(failedJarTToken),
-      'afterJarTLen': _tokenLength(afterJarTToken),
-      'afterJarTHash': _safeTokenHash(afterJarTToken),
-      'afterMatchesSentT': _sameNonEmptyToken(afterJarTToken, sentTToken),
-      if (requestGeneration != null) 'requestGeneration': requestGeneration,
-    });
-    return candidateUser;
+    await _cookieJar.setSessionTokenTrusted(
+      candidate,
+      requestGeneration: requestGeneration,
+    );
+    if (await _cookieJar.getTToken() != candidate) {
+      return const _CandidateProbeResult.inconclusive();
+    }
+    return result;
   }
 
-  /// 第三级恢复:WebView 候选与上一枚 _t 候选都失败后,若存在已授权的
-  /// User API Key,静默补发 OTP 兑换全新 _t(DiscourseHub 模式自愈)。
-  /// 成功 = 服务端签发了与密码登录同源的新 UserAuthToken,取消本次登出。
+  Future<_CandidateProbeResult> _verifyCandidate(
+    Map<String, String> cookies,
+    int generation,
+    String? expectedUsername,
+    User? expectedUser,
+  ) async {
+    final token = cookies['_t']!;
+    if (_isRejectedSessionCandidateInCooldown(token)) {
+      return const _CandidateProbeResult.rejected();
+    }
+    final result = await _probeCandidateSessionDetailed(
+      cookies,
+      requestGeneration: generation,
+    );
+    if (!AuthSession().isValid(generation) || !result.conclusive) {
+      return const _CandidateProbeResult.inconclusive();
+    }
+    final user = result.user;
+    if (user == null) {
+      _markRejectedSessionCandidate(token);
+      return result;
+    }
+    // 用户不匹配不能自动切号，也不能将另一账号的凭证记为失效。
+    if (!_matchesAccount(user, expectedUser, expectedUsername)) {
+      return const _CandidateProbeResult.rejected();
+    }
+    _clearRejectedSessionCandidate();
+    return result;
+  }
+
   Future<User?> _recoverViaUserApiKeySelfHeal({
-    required String source,
-    String? triggerInfo,
+    required int requestGeneration,
   }) async {
     try {
-      final currentUserJson = await UserApiKeyService().selfHeal(_dio);
-      if (currentUserJson == null) return null;
-
-      final newToken = await _cookieJar.getTToken();
-      if (!_hasTokenValue(newToken)) return null;
-
-      _tToken = newToken;
-      _clearPreviousTTokenFallback();
+      final json = await UserApiKeyService().selfHeal(_dio);
+      if (json == null || !AuthSession().isValid(requestGeneration)) {
+        return null;
+      }
       _clearRejectedSessionCandidate();
-
-      final user = User.fromJson(currentUserJson);
-      LogWriter.instance.write({
-        'timestamp': DateTime.now().toIso8601String(),
-        'level': 'info',
-        'type': 'auth',
-        'event': 'auth_probe_user_api_key_recovered',
-        'message': 'User API Key 自愈成功,已兑换新 _t,取消本次登出',
-        'source': source,
-        if (triggerInfo != null) 'trigger': triggerInfo,
-        'username': user.username,
-        'newTLen': _tokenLength(newToken),
-        'newTHash': _safeTokenHash(newToken),
-      });
-      return user;
+      return User.fromJson(json);
     } catch (e) {
       debugPrint('[Auth] User API Key 自愈异常: $e');
       return null;
     }
   }
 
-  Future<User?> _probeCandidateSession(
+  /// 用候选会话 cookie 探测 `/session/current.json`。
+  ///
+  /// 只有服务端**明确**答复会话失效（404、带登出信号的 401/403，口径同
+  /// [classifySessionCheckFailure]）才算有结论的拒绝；网关 502、超时、撞 CF
+  /// 盾、非预期响应体一律是「无结论」。调用方不得把无结论当拒绝：不能把
+  /// 候选打入冷却（以前一律返回 null，网络一抖就把 WebView 里活的 `_t`
+  /// 冷却 5 分钟，期间只能被动登出）。
+  Future<_CandidateProbeResult> _probeCandidateSessionDetailed(
     Map<String, String> candidateCookies, {
-    int? requestGeneration,
+    required int requestGeneration,
   }) async {
-    if (requestGeneration != null &&
-        !AuthSession().isValid(requestGeneration)) {
-      return null;
+    if (!AuthSession().isValid(requestGeneration)) {
+      return const _CandidateProbeResult.inconclusive();
     }
 
     final cookieHeader = await _cookieHeaderReplacingSessionCookies(
       candidateCookies,
     );
+    if (!AuthSession().isValid(requestGeneration)) {
+      return const _CandidateProbeResult.inconclusive();
+    }
     try {
       final response = await _dio.get(
         '/session/current.json',
@@ -888,15 +729,28 @@ mixin _AuthMixin on _DiscourseServiceBase {
         ),
       );
       final data = response.data;
-      if (data is! Map<String, dynamic>) return null;
+      if (data is! Map<String, dynamic>) {
+        return const _CandidateProbeResult.inconclusive();
+      }
       final currentUser = data['current_user'];
-      if (currentUser is! Map<String, dynamic>) return null;
-      return User.fromJson(currentUser);
-    } on DioException {
-      return null;
+      if (currentUser is! Map<String, dynamic>) {
+        // Discourse 对匿名是 404，2xx 却没有 current_user 不是正常形态
+        return const _CandidateProbeResult.inconclusive();
+      }
+      return _CandidateProbeResult.accepted(User.fromJson(currentUser));
+    } on DioException catch (e) {
+      final verdict = classifySessionCheckFailure(e.response);
+      if (verdict == SessionCheckVerdict.sessionInvalid) {
+        return const _CandidateProbeResult.rejected();
+      }
+      debugPrint(
+        '[Auth] candidate session probe 无结论: '
+        'status=${e.response?.statusCode} type=${e.type} verdict=$verdict',
+      );
+      return const _CandidateProbeResult.inconclusive();
     } catch (e) {
       debugPrint('[Auth] candidate session probe 异常: $e');
-      return null;
+      return const _CandidateProbeResult.inconclusive();
     }
   }
 
@@ -930,6 +784,12 @@ mixin _AuthMixin on _DiscourseServiceBase {
       0,
       InterceptorsWrapper(
         onRequest: (options, handler) async {
+          // 独立验证候选时保留手工 Cookie 和登录头，不加载或覆盖当前账号的凭证。
+          if (options.spec.skipSessionStateSync &&
+              options.extra[AppCookieManager.skipCookieManagerExtraKey] ==
+                  true) {
+            return handler.next(options);
+          }
           if (!_credentialsLoaded) {
             await _loadStoredCredentials();
             _credentialsLoaded = true;
@@ -967,7 +827,7 @@ mixin _AuthMixin on _DiscourseServiceBase {
           options.extra['_sessionCookieFingerprint'] = sessionState.fingerprint;
 
           if (_tToken != null && _tToken!.isNotEmpty) {
-            if (!_isLoggingOut) {
+            if (!_isLoggingOut && !options.spec.startupSessionCheck) {
               // bootstrap 是站点风控的指纹上报，产物 _rt 是软依赖：
               // 服务端用 _t 已经能完成认证，首个请求漏掉 _rt 不会被拒。
               // 后台触发，不阻塞业务请求，避免冷启动后第一次点话题被
@@ -991,8 +851,10 @@ mixin _AuthMixin on _DiscourseServiceBase {
           handler.next(options);
         },
         onResponse: (response, handler) async {
-          final skipAuthCheck =
-              response.requestOptions.spec.skipAuthCheck;
+          if (_isStaleSession(response.requestOptions)) {
+            return handler.next(response);
+          }
+          final skipAuthCheck = response.requestOptions.spec.skipAuthCheck;
 
           final loggedOut = response.headers.value('discourse-logged-out');
           if (!skipAuthCheck &&
@@ -1013,6 +875,23 @@ mixin _AuthMixin on _DiscourseServiceBase {
             return handler.next(response);
           }
 
+          // 延迟删除时不要再按「已删除」同步内存，否则会用当前失效值覆盖上一枚凭证。
+          if (!_isLoggingOut &&
+              AppCookieManager.deferTokenDeletionForProbe(response)) {
+            final request = response.requestOptions;
+            unawaited(
+              _reportAuthSignal(
+                isStrong: true,
+                source: 'response_t_deleted',
+                triggerInfo:
+                    '${request.method} ${request.uri} → ${response.statusCode}',
+                requestOptions: request,
+                statusCode: response.statusCode,
+              ),
+            );
+            return handler.next(response);
+          }
+
           final skipSessionStateSync =
               response.requestOptions.spec.skipSessionStateSync;
           if (!skipSessionStateSync) {
@@ -1021,6 +900,9 @@ mixin _AuthMixin on _DiscourseServiceBase {
               response: response,
               phase: 'response',
             );
+            if (_isStaleSession(response.requestOptions)) {
+              return handler.next(response);
+            }
             _syncMemoryTokenFromSessionState(
               sessionState,
               logWhenCleared: true,
@@ -1029,7 +911,8 @@ mixin _AuthMixin on _DiscourseServiceBase {
           }
 
           final username = response.headers.value('x-discourse-username');
-          if (username != null &&
+          if (!skipSessionStateSync &&
+              username != null &&
               username.isNotEmpty &&
               username != _username) {
             _username = username;
@@ -1042,8 +925,8 @@ mixin _AuthMixin on _DiscourseServiceBase {
           handler.next(response);
         },
         onError: (error, handler) async {
-          final skipAuthCheck =
-              error.requestOptions.spec.skipAuthCheck;
+          if (_isStaleSession(error.requestOptions)) return handler.next(error);
+          final skipAuthCheck = error.requestOptions.spec.skipAuthCheck;
           final data = error.response?.data;
           debugPrint('[DIO] Error: ${error.response?.statusCode}');
 
@@ -1096,6 +979,7 @@ mixin _AuthMixin on _DiscourseServiceBase {
                   response: error.response,
                   phase: 'error',
                 );
+          if (_isStaleSession(error.requestOptions)) return handler.next(error);
           if (!skipSessionStateSync) {
             _syncMemoryTokenFromSessionState(
               sessionState,
@@ -1156,6 +1040,12 @@ mixin _AuthMixin on _DiscourseServiceBase {
         },
       ),
     );
+  }
+
+  // 此拦截器早于 SessionGuardInterceptor 执行，写入内存前也需要检查会话代。
+  bool _isStaleSession(RequestOptions request) {
+    final generation = request.extra['_sessionGeneration'] as int?;
+    return generation != null && !AuthSession().isValid(generation);
   }
 
   Future<SessionSnapshot> _readSessionCookieState() async {
@@ -1425,156 +1315,98 @@ mixin _AuthMixin on _DiscourseServiceBase {
     if (_isLoggingOut) return;
     _isLoggingOut = true;
 
-    // ===== 第零步：尝试 User API Key 静默恢复 =====
-    // 已授权 key（one_time_password scope）时先换新 OTP 重建会话，
-    // 成功则本次失效对用户完全透明，不登出不打扰。
-    // selfHeal 内部有单飞合流与失败冷却窗口，不会形成恢复风暴。
+    // 上层已完成本次 User API Key 恢复。先切断在途请求，记录诊断期间若用户
+    // 又切换了账号，旧任务不能继续登出新账号。
+    final generation = AuthSession().advance();
     try {
-      final restoredUser = await UserApiKeyService().selfHeal(_dio);
-      final restoredUsername = restoredUser?['username']?.toString();
-      if (restoredUsername != null && restoredUsername.isNotEmpty) {
-        await finalizeNativeLoginSuccess(restoredUsername);
-        LogWriter.instance.write({
-          'timestamp': DateTime.now().toIso8601String(),
-          'level': 'info',
-          'type': 'auth',
-          'event': 'auth_restored_by_user_api_key',
-          'message': '登录失效已通过 User API Key 自动恢复，取消登出',
-          'source': source,
-          'trigger': triggerInfo,
-        });
-        _resetStrikes();
-        _isLoggingOut = false;
-        return;
-      }
-    } catch (e) {
-      debugPrint('[Auth] User API Key 自动恢复异常: $e');
-    }
+      // 收集 _t cookie 诊断信息（不含实际值，仅状态）
+      final jarTToken = await _cookieJar.getTToken();
+      final csrfToken = _cookieSync.csrfToken;
+      final jarSessionCookies = await _cookieJar
+          .getSessionCookieDiagnosticsForRequest(
+            uri: Uri.parse(AppConstants.baseUrl),
+          );
 
-    // ===== 第一步：立即切断所有在途请求 =====
-    // 先于 logout 执行，防止用户在失效状态下继续操作产生更多 403
-    AuthSession().advance();
-
-    // 收集 _t cookie 诊断信息（不含实际值，仅状态）
-    final jarTToken = await _cookieJar.getTToken();
-    final csrfToken = _cookieSync.csrfToken;
-    final jarSessionCookies = await _cookieJar
-        .getSessionCookieDiagnosticsForRequest(
-          uri: Uri.parse(AppConstants.baseUrl),
-        );
-
-    // 记录被动退出日志（含触发来源，方便排查）
-    LogWriter.instance.write({
-      'timestamp': DateTime.now().toIso8601String(),
-      'level': 'warning',
-      'type': 'lifecycle',
-      'event': 'logout_passive',
-      'message': '登录失效被动退出',
-      'reason': message,
-      'source': source,
-      'trigger': triggerInfo,
-      // _t cookie 诊断（仅记录有无和长度，不记录实际值）
-      'memHasToken': _tToken != null && _tToken!.isNotEmpty,
-      'memTLen': _tokenLength(_tToken),
-      'memTHash': _safeTokenHash(_tToken),
-      'jarHasToken': jarTToken != null && jarTToken.isNotEmpty,
-      'jarTokenLen': jarTToken?.length,
-      'jarTHash': _safeTokenHash(jarTToken),
-      'hasCsrf': csrfToken != null && csrfToken.isNotEmpty,
-      'jarSessionCookies': jarSessionCookies,
-      // 实际请求中 Cookie header 的 _t 状态（仅 discourse-logged-out 触发时有值）
-      'sentHasT': sentHasT,
-      'sentTLen': sentTLen,
-    });
-
-    await AuthIssueNoticeService.instance.recordPassiveLogout();
-    await logout(callApi: false, refreshPreload: true);
-    _isLoggingOut = false;
-    _authErrorController.add(message);
-  }
-
-  /// 检查是否已登录
-  ///
-  /// 除了检查本地 _t cookie，还会请求 /session/current.json 做服务端验证，
-  /// 避免本地有 cookie 但服务端已撤销 session 的"假在线"状态。
-  /// 网络异常时保守返回 true（保留本地状态）。
-  Future<bool> isLoggedIn() async {
-    final tToken = await _cookieJar.getTToken();
-    if (tToken == null || tToken.isEmpty) return false;
-
-    final username = await _storage.read(key: DiscourseService._usernameKey);
-    if (username == null || username.isEmpty) return false;
-
-    // 服务端验证
-    try {
-      final response = await _dio.get(
-        '/session/current.json',
-        queryParameters: {'_': DateTime.now().millisecondsSinceEpoch},
-        options: Options(
-          extra: const {'skipAuthCheck': true, 'skipCsrf': true},
-        ),
-      );
-      final data = response.data;
-      if (data is Map<String, dynamic> && data['current_user'] is Map) {
-        _tToken = tToken;
-        final liveUsername = (data['current_user'] as Map)['username']
-            ?.toString();
-        _username = (liveUsername != null && liveUsername.isNotEmpty)
-            ? liveUsername
-            : username;
-        _resetStrikes();
-        return true;
-      }
-      // 200 但无 current_user
+      if (!AuthSession().isValid(generation)) return;
+      // 记录被动退出日志（含触发来源，方便排查）
       LogWriter.instance.write({
         'timestamp': DateTime.now().toIso8601String(),
         'level': 'warning',
-        'type': 'auth',
-        'event': 'auth_session_check_failed',
-        'message': '登录态检查返回 200 但无 current_user，执行登出',
-        'statusCode': response.statusCode,
+        'type': 'lifecycle',
+        'event': 'logout_passive',
+        'message': '登录失效被动退出',
+        'reason': message,
+        'source': source,
+        'trigger': triggerInfo,
+        // _t cookie 诊断（仅记录有无和长度，不记录实际值）
         'memHasToken': _tToken != null && _tToken!.isNotEmpty,
         'memTLen': _tokenLength(_tToken),
         'memTHash': _safeTokenHash(_tToken),
-        'jarHasToken': tToken.isNotEmpty,
-        'jarTLen': _tokenLength(tToken),
-        'jarTHash': _safeTokenHash(tToken),
-        ..._sentTDiagnostics(response.requestOptions),
+        'jarHasToken': jarTToken != null && jarTToken.isNotEmpty,
+        'jarTokenLen': jarTToken?.length,
+        'jarTHash': _safeTokenHash(jarTToken),
+        'hasCsrf': csrfToken != null && csrfToken.isNotEmpty,
+        'jarSessionCookies': jarSessionCookies,
+        // 实际请求中 Cookie header 的 _t 状态（仅 discourse-logged-out 触发时有值）
+        'sentHasT': sentHasT,
+        'sentTLen': sentTLen,
       });
-      await logout(callApi: false, refreshPreload: false);
-      return false;
-    } on DioException catch (e) {
-      final status = e.response?.statusCode;
-      // 404 = 无用户 / 401/403 = 明确拒绝
-      if (status == 404 || status == 401 || status == 403) {
-        LogWriter.instance.write({
-          'timestamp': DateTime.now().toIso8601String(),
-          'level': 'warning',
-          'type': 'auth',
-          'event': 'auth_session_check_failed',
-          'message': '登录态检查被服务端拒绝，执行登出',
-          'statusCode': status,
-          'errorType': e.type.toString(),
-          'memHasToken': _tToken != null && _tToken!.isNotEmpty,
-          'memTLen': _tokenLength(_tToken),
-          'memTHash': _safeTokenHash(_tToken),
-          'jarHasToken': tToken.isNotEmpty,
-          'jarTLen': _tokenLength(tToken),
-          'jarTHash': _safeTokenHash(tToken),
-          ..._sentTDiagnostics(e.response?.requestOptions ?? e.requestOptions),
-        });
-        await logout(callApi: false, refreshPreload: false);
-        return false;
-      }
-      // 网络异常/CF 验证等 → 保守保留本地状态
-      _tToken = tToken;
-      _username = username;
-      return true;
-    } catch (_) {
-      _tToken = tToken;
-      _username = username;
-      return true;
+
+      await AuthIssueNoticeService.instance.recordPassiveLogout();
+      if (!AuthSession().isValid(generation)) return;
+      await logout(callApi: false, refreshPreload: true);
+      _authErrorController.add(message);
+    } finally {
+      _isLoggingOut = false;
     }
+  }
+
+  /// 仅允许保留检查前已有的凭证。不能用未验证的 WebView 候选建立登录态。
+  Future<bool> isLoggedIn() async {
+    final generation = AuthSession().generation;
+    final username = await _storage.read(key: DiscourseService._usernameKey);
+    if (username == null || username.isEmpty) return false;
+    final original = await _cookieJar.getTToken();
+    if (!AuthSession().isValid(generation) || _isLoggingOut) return false;
+
+    // 本地凭证被拒时，删除指令可以清理 Jar，但不能抢在验证前清掉浏览器里的候选。
+    final sentinel = SessionCookieSentinel.instance;
+    final resume = sentinel.suspendAuthBackSync();
+    final changes = AuthSession().generationChanges;
+    changes.addListener(resume);
+    final bool? result;
+    try {
+      result = await _probeSession(
+        source: 'startup_session_check',
+        startupUsername: username,
+      );
+    } finally {
+      changes.removeListener(resume);
+      resume();
+    }
+    if (!AuthSession().isValid(generation) || _isLoggingOut) return false;
+    if (result == true) {
+      // 只重放被拦下的同步，后台按最终凭证写入，避免阻塞正常启动。
+      for (final (url, name) in sentinel.unresolvedAuthSyncTargetsForHost(
+        CookieJarService.appBaseHost,
+      )) {
+        sentinel.scheduleSyncFromJar(url, [name]);
+      }
+      // 后台预热会从 WebView 同步凭证，等本次验证完成再触发。
+      WebViewSessionCookieRefreshService.instance.ensureInBackground(
+        reason: 'startup_session_check',
+      );
+    }
+    if (result != null) return result;
+    if (!_hasTokenValue(original) ||
+        await _cookieJar.getTToken() != original ||
+        !AuthSession().isValid(generation)) {
+      return false;
+    }
+
+    _tToken = original;
+    _username = username;
+    return true;
   }
 
   /// 仅设置 token，不触发状态广播（登录流程中先设置 token，等数据就绪后再广播）
@@ -1731,4 +1563,24 @@ mixin _AuthMixin on _DiscourseServiceBase {
       _resetStrikes();
     }
   }
+}
+
+/// 候选会话探测的结果：接受 / 明确拒绝 / 无结论。
+class _CandidateProbeResult {
+  const _CandidateProbeResult._({this.user, required this.conclusive});
+
+  /// 服务端返回了 current_user。
+  const _CandidateProbeResult.accepted(User user)
+    : this._(user: user, conclusive: true);
+
+  /// 服务端明确答复会话失效（404 / 带登出信号的 401、403）。
+  const _CandidateProbeResult.rejected() : this._(conclusive: true);
+
+  /// 网关错误、超时、撞盾、会话代已变等，探测本身没结论。
+  const _CandidateProbeResult.inconclusive() : this._(conclusive: false);
+
+  final User? user;
+
+  /// 服务端给出了明确答复（接受或拒绝）。
+  final bool conclusive;
 }

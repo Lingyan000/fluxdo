@@ -16,6 +16,7 @@ void main() {
       expect(FluxRequestKeys.requestTag, 'requestTag');
       expect(FluxRequestKeys.skipCsrf, 'skipCsrf');
       expect(FluxRequestKeys.skipAuthCheck, 'skipAuthCheck');
+      expect(FluxRequestKeys.startupSessionCheck, 'startupSessionCheck');
       expect(FluxRequestKeys.skipRedirect, 'skipRedirect');
       expect(FluxRequestKeys.skipNetworkLog, 'skipNetworkLog');
       expect(FluxRequestKeys.skipSessionStateSync, 'skipSessionStateSync');
@@ -37,9 +38,11 @@ void main() {
       final options = _options({
         FluxRequestKeys.isSilent: true,
         FluxRequestKeys.skipCsrf: true,
+        FluxRequestKeys.startupSessionCheck: true,
       });
       expect(options.spec.isSilent, isTrue);
       expect(options.spec.skipCsrf, isTrue);
+      expect(options.spec.startupSessionCheck, isTrue);
     });
   });
 
@@ -49,6 +52,7 @@ void main() {
       expect(spec.isSilent, isFalse);
       expect(spec.skipCsrf, isFalse);
       expect(spec.skipAuthCheck, isFalse);
+      expect(spec.startupSessionCheck, isFalse);
       expect(spec.skipRedirect, isFalse);
       expect(spec.skipNetworkLog, isFalse);
       expect(spec.skipSessionStateSync, isFalse);

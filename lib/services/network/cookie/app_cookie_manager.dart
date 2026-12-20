@@ -13,6 +13,22 @@ import 'cookie_jar_service.dart';
 import 'session_cookie_sentinel.dart';
 import 'webview_cookie_priming.dart';
 
+/// 服务端下发会话 cookie 删除指令（value 为空 / del / 已过期）时的处理方式。
+enum SessionCookieDeletionPolicy {
+  /// 照常删除：4xx 响应，或响应体明确 `not_logged_in`。
+  apply,
+
+  /// 2xx/3xx + `discourse-logged-out` 的矛盾信号：拦下，交 probe 判定。
+  blockMixedSignal,
+
+  /// 2xx/3xx、没有登出头、请求带着 `_t` 却被删：拦下不动 jar，当强信号交
+  /// probe 判定。登录 / 登出（POST、DELETE `/session`）和请求本来没带 `_t`
+  /// 的删除照常执行。
+  ///
+  /// 仅限认证拦截器已接手的响应，防止在复查前清掉 WebView 的候选凭证。
+  deferToProbe,
+}
+
 /// App-specific CookieManager.
 /// Avoids saving Set-Cookie into redirect target domains by default.
 class AppCookieManager extends Interceptor {
@@ -30,6 +46,91 @@ class AppCookieManager extends Interceptor {
   final CookieJar cookieJar;
 
   static const String skipCookieManagerExtraKey = 'skipCookieManager';
+
+  // 认证拦截器先于 CookieManager 看到响应。仅当本次响应确实交给复查时才拦截，
+  // 其他 Dio 实例、跳过鉴权的请求以及重放的新响应均沿用常规删除流程。
+  static const _deferredTokenDeletion = 'deferredSessionTokenDeletion';
+
+  static SessionCookieDeletionPolicy _deletionPolicy(
+    Response response,
+    String name,
+  ) {
+    final options = response.requestOptions;
+    final body = response.data;
+    final sent = options.headers[HttpHeaders.cookieHeader]?.toString() ?? '';
+    return classifySessionCookieDeletion(
+      name: name,
+      statusCode: response.statusCode ?? 0,
+      hasLoggedOutHeader:
+          response.headers.value('discourse-logged-out')?.isNotEmpty == true,
+      hasNotLoggedInError: body is Map && body['error_type'] == 'not_logged_in',
+      requestSentToken: _sentTokenPattern.hasMatch(sent),
+      isLoginOrLogout: isLoginOrLogoutRequest(options),
+    );
+  }
+
+  /// 同批下发了新值时按服务器的最后指令落库，不能用旧凭证发起复查。
+  static bool deferTokenDeletionForProbe(Response response) {
+    final headers = response.headers[HttpHeaders.setCookieHeader];
+    final options = response.requestOptions;
+    if (headers == null ||
+        options.spec.skipAuthCheck ||
+        options.extra[skipCookieManagerExtraKey] == true ||
+        options.uri.host != CookieJarService.appBaseHost ||
+        _deletionPolicy(response, '_t') !=
+            SessionCookieDeletionPolicy.deferToProbe) {
+      return false;
+    }
+    var deleted = false;
+    for (final header in headers.expand((h) => h.split(_setCookieReg))) {
+      if (!header.trimLeft().startsWith('_t=')) continue;
+      try {
+        final cookie = Cookie.fromSetCookieValue(header.trimLeft());
+        if (_intentForCookie(cookie) != SweepIntent.delete) return false;
+        deleted = true;
+      } on FormatException {
+        return false;
+      }
+    }
+    if (deleted) response.extra[_deferredTokenDeletion] = true;
+    return deleted;
+  }
+
+  /// 判定会话 cookie 删除指令的处理方式。
+  @visibleForTesting
+  static SessionCookieDeletionPolicy classifySessionCookieDeletion({
+    required String name,
+    required int statusCode,
+    required bool hasLoggedOutHeader,
+    required bool hasNotLoggedInError,
+    required bool requestSentToken,
+    bool isLoginOrLogout = false,
+  }) {
+    if (statusCode < 200 ||
+        statusCode >= 400 ||
+        hasNotLoggedInError ||
+        isLoginOrLogout) {
+      return SessionCookieDeletionPolicy.apply;
+    }
+    if (hasLoggedOutHeader) return SessionCookieDeletionPolicy.blockMixedSignal;
+    if (name == '_t' && requestSentToken) {
+      return SessionCookieDeletionPolicy.deferToProbe;
+    }
+    return SessionCookieDeletionPolicy.apply;
+  }
+
+  /// 登录 / 登出请求（POST、DELETE `/session` 及其子路径）：这里下发的会话
+  /// cookie 删除是正常流程，不能拦。
+  static bool isLoginOrLogoutRequest(RequestOptions options) {
+    final method = options.method.toUpperCase();
+    if (method != 'POST' && method != 'DELETE') return false;
+    final path = options.uri.path;
+    return path == '/session' ||
+        path == '/session.json' ||
+        path.startsWith('/session/');
+  }
+
+  static final RegExp _sentTokenPattern = RegExp(r'(?:^|;\s*)_t=[^;]+');
 
   /// Whether to also save Set-Cookie to redirect target domains when
   /// followRedirects is false. Default false to avoid cross-domain pollution.
@@ -59,7 +160,9 @@ class AppCookieManager extends Interceptor {
   /// 判定 cookie 的 sweep 意图。
   /// 服务器下发 value=del / 空值 / 已过期时按 [SweepIntent.delete] 处理。
   static SweepIntent _intentForCookie(Cookie cookie) {
-    if (cookie.value == 'del' || cookie.value.isEmpty) {
+    if (cookie.value == 'del' ||
+        cookie.value.isEmpty ||
+        (cookie.maxAge ?? 1) <= 0) {
       return SweepIntent.delete;
     }
     final expires = cookie.expires;
@@ -605,25 +708,16 @@ class AppCookieManager extends Interceptor {
       if (isSessionCookie) {
         final isExpired =
             cookie.expires != null && cookie.expires!.isBefore(DateTime.now());
-        final isDeletion =
-            cookie.value == 'del' || cookie.value.isEmpty || isExpired;
+        final isDeletion = _intentForCookie(cookie) == SweepIntent.delete;
         final uri = response.requestOptions.uri;
 
-        // Mixed signal 保护：2xx/3xx + discourse-logged-out 但非 not_logged_in
-        // 时，拦截 session cookie 的删除指令。
-        // 这种矛盾信号（请求成功但 header 要求登出）不应直接删除 cookie，
-        // 由 _auth.dart 的 probe 机制决定是否真正登出。
+        // 2xx/3xx 下的会话 cookie 删除指令不直接执行，交 _auth.dart 的 probe
+        // 机制决定是否真正登出（口径见 SessionCookieDeletionPolicy）。
         if (isDeletion) {
           final statusCode = response.statusCode ?? 0;
-          final hasLoggedOutHeader =
-              response.headers.value('discourse-logged-out')?.isNotEmpty ==
-              true;
-          final responseBody = response.data;
-          final hasNotLoggedInError =
-              responseBody is Map &&
-              responseBody['error_type'] == 'not_logged_in';
+          final policy = _deletionPolicy(response, cookie.name);
 
-          if (statusCode < 400 && hasLoggedOutHeader && !hasNotLoggedInError) {
+          if (policy == SessionCookieDeletionPolicy.blockMixedSignal) {
             debugPrint(
               '[CookieManager] ${cookie.name} DEL(blocked/mixed-signal) '
               'from ${response.requestOptions.method} ${uri.host}${uri.path} '
@@ -640,6 +734,32 @@ class AppCookieManager extends Interceptor {
               'method': response.requestOptions.method,
               'url': uri.path,
               'fullUrl': uri.toString(),
+            });
+            continue;
+          }
+
+          if (policy == SessionCookieDeletionPolicy.deferToProbe &&
+              response.extra[_deferredTokenDeletion] == true) {
+            debugPrint(
+              '[CookieManager] ${cookie.name} DEL(deferred-to-probe) '
+              'from ${response.requestOptions.method} ${uri.host}${uri.path} '
+              '(status=$statusCode)',
+            );
+            LogWriter.instance.write({
+              'timestamp': DateTime.now().toIso8601String(),
+              'level': 'warning',
+              'type': 'cookie_change',
+              'event': 'token_cookie_delete_deferred_to_probe',
+              'message':
+                  '${cookie.name} 删除指令来自 $statusCode 响应且无登出头，不动 CookieJar，交 probe 判定',
+              'statusCode': statusCode,
+              'method': response.requestOptions.method,
+              'url': uri.path,
+              'fullUrl': uri.toString(),
+              'sentHasT': true,
+              'hasLoggedInHeader':
+                  response.requestOptions.headers['Discourse-Logged-In'] ==
+                  'true',
             });
             continue;
           }
