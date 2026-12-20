@@ -439,6 +439,37 @@ class _TopicDetailPageState extends ConsumerState<TopicDetailPage>
   /// 是否已向 topicChannelProvider 同步过首屏位点（缓存命中兜底用）
   bool _topicChannelSynced = false;
 
+  late final ({int id, String username})? _visitAccount;
+  bool _visitRecorded = false;
+  void Function(int)? _saveVisitPosition;
+
+  bool get _visitVisible =>
+      _isRouteVisible && _isParentActive && _isAppForeground && !_isRoutePopped;
+
+  // 只记录实际显示的正文，预览、后台标签和未完成的转场不算浏览。
+  void _recordVisit(TopicDetail detail) {
+    if (_visitRecorded ||
+        !_visitVisible ||
+        _visitAccount == null ||
+        widget.topicId != detail.id ||
+        ref.read(browsingAccount) != _visitAccount) {
+      return;
+    }
+    _visitRecorded = true;
+    _saveVisitPosition = ref
+        .read(recentlyViewedTopicsProvider.notifier)
+        .record(detail, postNumber: _resolvedViewportPostNumber);
+  }
+
+  // 离开或切后台时才保存最终楼层，避免滚动过程中反复写盘。
+  void _rememberVisitPosition() {
+    final save = _saveVisitPosition;
+    final position = _resolvedViewportPostNumber;
+    if (save != null && position != null) {
+      scheduleMicrotask(() => save(position));
+    }
+  }
+
   bool get _usesEmbeddedMobileWorkspaceChrome {
     return widget.embeddedMode &&
         PlatformUtils.isMobile &&
@@ -542,7 +573,8 @@ class _TopicDetailPageState extends ConsumerState<TopicDetailPage>
           }
         });
 
-    final trackEnabled = ref.read(currentUserProvider).value != null;
+    _visitAccount = ref.read(browsingAccount);
+    final trackEnabled = _visitAccount != null;
     _topicSearchNotifier = ref.read(
       topicSearchProvider(widget.topicId).notifier,
     );
@@ -1002,6 +1034,10 @@ class _TopicDetailPageState extends ConsumerState<TopicDetailPage>
   /// 处理了嵌入式（平行视界）与普通路由两种形态。
   void _handleTopicDestroyed() {
     if (!mounted) return;
+    if (_saveVisitPosition != null &&
+        ref.read(browsingAccount) == _visitAccount) {
+      ref.read(recentlyViewedTopicsProvider.notifier).remove(widget.topicId);
+    }
     ToastService.showInfo(S.current.topicDetail_topicDestroyed);
     _leaveTopicPage();
   }
@@ -1107,6 +1143,7 @@ class _TopicDetailPageState extends ConsumerState<TopicDetailPage>
 
   @override
   void dispose() {
+    _rememberVisitPosition();
     _mountedPages.remove(this);
     InlinePostsStore.release(_instanceId);
     _idleFlushPosition?.isScrollingNotifier.removeListener(_onScrollIdle);
@@ -1226,8 +1263,8 @@ class _TopicDetailPageState extends ConsumerState<TopicDetailPage>
     // 被图片查看器/弹窗/子路由临时覆盖（didPushNext）、父级切换或切后台时只暂停计时，
     // 保留 _totalTimings 与 _readPosts，避免反复开关图片高频发送 POST /topics/timings。
     final shouldTrack = _controller.trackEnabled && !_isRoutePopped;
-    final shouldFocus =
-        shouldTrack && _isRouteVisible && _isParentActive && _isAppForeground;
+    final shouldFocus = _controller.trackEnabled && _visitVisible;
+    if (!shouldFocus) _rememberVisitPosition();
 
     final runningChanged = shouldTrack != _isScreenTrackRunning;
     final focusChanged = _screenTrack.hasFocus != shouldFocus;
@@ -4054,7 +4091,9 @@ class _TopicDetailPageState extends ConsumerState<TopicDetailPage>
     // TOC 提取:签名守卫,重复调度零成本;post-frame 避免 build 期
     // notifyListeners。用过滤后 detail —— 段映射与滚动目标都基于它。
     WidgetsBinding.instance.addPostFrameCallback((_) {
-      if (mounted) _tocController.updateTopic(detail);
+      if (!mounted) return;
+      _tocController.updateTopic(detail);
+      if (posts.isNotEmpty) _recordVisit(detail);
     });
     // read 而非 watch：sessionState 只用于合成 readPostNumbers 推给 controller,
     // 不驱动任何 UI(未读圆点由 PostItem 内部细粒度 Consumer 自行监听)。

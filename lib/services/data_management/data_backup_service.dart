@@ -34,6 +34,7 @@ class DataBackupService {
     'ai_chat_all_sessions_index',
     'ai_post_review_guidelines_cache',
     'current_user_cache',
+    'recently_viewed_topics_', // 本机浏览记录
     'user_summary_cache',
     'cdk_user_info',
     'ldc_user_info',

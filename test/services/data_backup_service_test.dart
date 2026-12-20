@@ -48,6 +48,7 @@ void main() {
         'ai_post_review_guidelines_cache',
         'current_user_cache',
         'current_user_cache_username',
+        'recently_viewed_topics_v1',
         'user_summary_cache',
         'cdk_user_info',
         'ldc_user_info_username',

@@ -1111,6 +1111,9 @@ void main() {
       () async {
         SharedPreferences.setMockInitialValues({
           'pinned_category_ids': ['2'],
+          // 即使本次启动没打开过搜索，也要清掉上次的本机浏览记录。
+          'recently_viewed_topics_v1':
+              '{"userId":1,"username":"alice","topics":[{"id":42}]}',
         });
         final prefs = await SharedPreferences.getInstance();
         final userNotifier = _MutableCurrentUser(_makeUser(1, 'alice'));
@@ -1177,6 +1180,8 @@ void main() {
         // 执行登出收口
         await AppStateRefresher.resetForLogout(container);
         await container.pump();
+        expect(prefs.containsKey('recently_viewed_topics_v1'), isFalse);
+        expect(container.read(recentlyViewedTopicsProvider), isEmpty);
 
         // 1. 旧账号 Hive Box 已全部关闭
         expect(bookmarkBox.isOpen, isFalse);

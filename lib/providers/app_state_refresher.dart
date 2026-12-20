@@ -69,6 +69,9 @@ class AppStateRefresher {
     container.read(connectStatsProvider.notifier).clearCache();
     container.read(bookmarkNameSuggestionsProvider.notifier).clearCache();
     container.read(recentSearchesProvider.notifier).clearCache();
+    final clearVisits = container
+        .read(recentlyViewedTopicsProvider.notifier)
+        .clearCache();
     container.read(bookmarkSyncControllerProvider.notifier).reset();
     PendingReplyTargetRegistry.clear();
     // 登出时 invalidate 所有（不会发请求，因为数据被清空了）
@@ -100,6 +103,7 @@ class AppStateRefresher {
     }
     container.read(activeCategorySlugsProvider.notifier).reset();
     try {
+      await clearVisits;
       await container.read(ldcUserInfoProvider.notifier).disable();
       await container.read(cdkUserInfoProvider.notifier).disable();
       await container.read(metaversePluginsProvider.notifier).signOutAll();

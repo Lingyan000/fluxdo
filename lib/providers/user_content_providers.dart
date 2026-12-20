@@ -11,7 +11,10 @@ import '../utils/pagination_helper.dart';
 import 'bookmark_sync_controller.dart';
 import 'bookmarks_repository.dart';
 import 'core_providers.dart';
+import 'recently_viewed_topics_provider.dart' show browsingAccount;
 import 'theme_provider.dart';
+
+export 'recently_viewed_topics_provider.dart';
 
 final bookmarksPageLoaderProvider = Provider<BookmarkPageLoader>((ref) {
   final service = ref.read(discourseServiceProvider);
@@ -162,33 +165,27 @@ final _topicPaginationHelper = PaginationHelpers.forTopics<Topic>(
 /// 浏览历史 Notifier (支持分页)
 class BrowsingHistoryNotifier extends AsyncNotifier<List<Topic>>
     with PagedAsyncNotifierMixin<Topic> {
-  @override
-  Future<List<Topic>> build() async {
-    resetPagingState();
+  Future<PagedPage<Topic>> _loadFirstPage() async {
     final service = ref.read(discourseServiceProvider);
     final response = await service.getBrowsingHistory(page: 0);
-    if (!ref.mounted) return const <Topic>[];
-
     final result = _topicPaginationHelper.processRefresh(
       PaginationResult(items: response.topics, moreUrl: response.moreTopicsUrl),
     );
-    return completePagedRefresh(PagedPage.fromPagination(result));
+    return PagedPage.fromPagination(result);
   }
 
-  Future<void> refresh() async {
-    await runPagedRefresh(() async {
-      final service = ref.read(discourseServiceProvider);
-      final response = await service.getBrowsingHistory(page: 0);
-
-      final result = _topicPaginationHelper.processRefresh(
-        PaginationResult(
-          items: response.topics,
-          moreUrl: response.moreTopicsUrl,
-        ),
-      );
-      return PagedPage.fromPagination(result);
-    });
+  @override
+  Future<List<Topic>> build() async {
+    final request = ref;
+    final signedIn = ref.watch(browsingAccount) != null;
+    resetPagingState(hasMore: signedIn);
+    if (!signedIn) return const [];
+    final result = await _loadFirstPage();
+    if (!request.mounted) return const [];
+    return completePagedRefresh(result);
   }
+
+  Future<void> refresh() => runPagedRefresh(_loadFirstPage);
 
   Future<void> loadMore() async {
     await runPagedLoadMore((currentList, nextPage) async {

@@ -34,6 +34,7 @@ import 'package:fluxdo/providers/preferences_provider.dart';
 import 'package:fluxdo/providers/read_later_provider.dart';
 import 'package:fluxdo/providers/theme_provider.dart';
 import 'package:fluxdo/providers/topic_detail_provider.dart';
+import 'package:fluxdo/providers/user_content_providers.dart';
 import 'package:fluxdo/services/local_notification_service.dart';
 import 'package:fluxdo/services/discourse/discourse_service.dart';
 import 'package:fluxdo/widgets/common/fullscreen_swipe_back.dart';
@@ -182,6 +183,10 @@ class _PagingService extends Fake implements DiscourseService {
 class _CurrentUser extends CurrentUserNotifier {
   @override
   User? build() => null;
+
+  void signIn() {
+    state = AsyncValue.data(User(id: 1, username: 'alice', trustLevel: 2));
+  }
 }
 
 class _TopicChannel extends TopicChannelNotifier {
@@ -252,6 +257,7 @@ void main() {
         topicChannelProvider(42).overrideWith(() => _TopicChannel(42)),
         topicTrackingStateProvider.overrideWith(_Tracking.new),
         messageBusInitProvider.overrideWith(_MessageBusInit.new),
+        userStatusProvider.overrideWithBuild((_, _) => const {}),
         nestedTopicProvider.overrideWith2(
           (params) => _NestedNotifier(
             params,
@@ -938,6 +944,34 @@ void main() {
     root.pop();
     await tester.pumpAndSettle();
     expectFloorAtTop(tester, 60);
+  });
+
+  testWidgets('本机最近浏览只记录实际显示的话题，退出时更新阅读楼层', (tester) async {
+    addTearDown(() => disposePage(tester));
+    (container.read(currentUserProvider.notifier) as _CurrentUser).signIn();
+    await tester.pumpWidget(app(parentActive: false));
+    await tester.pumpAndSettle();
+    expect(container.read(recentlyViewedTopicsProvider), isEmpty);
+
+    await tester.pumpWidget(app());
+    await tester.pumpAndSettle();
+    final topic = container.read(recentlyViewedTopicsProvider).single;
+    expect(topic.id, 42);
+    expect(topic.lastReadPostNumber, 60);
+    expect(
+      prefs.getString('recently_viewed_topics_v1'),
+      isNot(contains('Content for floor')),
+    );
+
+    await tester.pumpWidget(app(initialFloor: 70));
+    await tester.pumpAndSettle();
+    await tester.pumpWidget(const SizedBox.shrink());
+    await tester.pump();
+    container.invalidate(recentlyViewedTopicsProvider);
+    expect(
+      container.read(recentlyViewedTopicsProvider).single.lastReadPostNumber,
+      70,
+    );
   });
 
   testWidgets('后台标签不接管续读，切回前台后才复用原实例', (tester) async {
