@@ -58,6 +58,25 @@ class SearchResult {
   bool get hasMoreUsers => groupedResult.moreUsers;
 }
 
+/// `<span class="search-highlight">` 高亮解析 → (文本, 是否高亮) 段
+List<(String, bool)> parseSearchHighlights(String html) {
+  final regex = RegExp(r'<span class="search-highlight">(.*?)</span>');
+  final matches = regex.allMatches(html).toList();
+  String clean(String s) => s.replaceAll(RegExp(r'<[^>]*>'), '');
+  if (matches.isEmpty) return [(clean(html), false)];
+  final out = <(String, bool)>[];
+  var last = 0;
+  for (final m in matches) {
+    if (m.start > last) {
+      out.add((clean(html.substring(last, m.start)), false));
+    }
+    out.add((m.group(1) ?? '', true));
+    last = m.end;
+  }
+  if (last < html.length) out.add((clean(html.substring(last)), false));
+  return out;
+}
+
 /// 搜索结果中的帖子
 class SearchPost {
   final int id;
@@ -133,6 +152,7 @@ class SearchTopic {
   final int views;
   final bool closed;
   final bool archived;
+  final bool hasAcceptedAnswer;
 
   SearchTopic({
     required this.id,
@@ -144,6 +164,7 @@ class SearchTopic {
     required this.views,
     required this.closed,
     required this.archived,
+    this.hasAcceptedAnswer = false,
   });
 
   factory SearchTopic.fromJson(Map<String, dynamic> json) {
@@ -158,6 +179,7 @@ class SearchTopic {
       views: json['views'] as int? ?? 0,
       closed: json['closed'] as bool? ?? false,
       archived: json['archived'] as bool? ?? false,
+      hasAcceptedAnswer: json['has_accepted_answer'] == true,
     );
   }
 }

@@ -19,12 +19,9 @@ import 'topic_expandable_excerpt.dart';
 import 'topic_preview_dialog.dart';
 import 'pinned_topics_header.dart';
 
-/// 话题卡排版宽:与 [buildTopicItem] 的壳层约束同源(移动 = 视口宽
-/// - 页边距 24;桌面 = 同口径再封顶 [Breakpoints.maxContentWidth])。
-/// 预热层([TopicCardPrewarmer])必须用同一口径取宽,否则挂载帧
-/// ensureWidth 纠偏重排,预热白做。
-double topicCardWidthFor(BuildContext context) {
-  final viewportWidth = MediaQuery.sizeOf(context).width - 24;
+/// 卡片和预热层共用同一宽度，扣除列表两侧内边距后再限制桌面最大宽度。
+double topicCardWidthFor(BuildContext context, {double horizontalPadding = 24}) {
+  final viewportWidth = MediaQuery.sizeOf(context).width - horizontalPadding;
   if (Responsive.isMobile(context)) return viewportWidth;
   return viewportWidth > Breakpoints.maxContentWidth
       ? Breakpoints.maxContentWidth

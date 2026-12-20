@@ -400,7 +400,6 @@ class TopicCardLayout {
     layout._resolveTimeStr = () =>
         TimeUtils.formatRelativeTime(topic.lastPostedAt);
 
-    final scheme = theme.colorScheme;
     final isUnread = topic.unseen || topic.unread > 0;
     final isFullyRead =
         !topic.unseen && topic.unread == 0 && topic.lastReadPostNumber != null;
@@ -409,24 +408,13 @@ class TopicCardLayout {
         : (topic.lastPosterUsername ?? '');
 
     final titleSegments = [(topic.title, false)];
-    final titleIconSpecs = <(IconData, Color)>[
-      if (topic.closed)
-        (
-          Symbols.lock_rounded,
-          isFullyRead
-              ? scheme.onSurfaceVariant.withValues(alpha: 0.75)
-              : scheme.onSurface,
-        ),
-      if (topic.hasAcceptedAnswer)
-        (
-          Symbols.check_box_rounded,
-          isFullyRead
-              ? theme.appColors.green.withValues(alpha: 0.5)
-              : theme.appColors.green,
-        )
-      else if (topic.canHaveAnswer)
-        (Symbols.check_box_outline_blank_rounded, scheme.outline),
-    ];
+    final titleIconSpecs = _titleIcons(
+      theme,
+      closed: topic.closed,
+      hasAcceptedAnswer: topic.hasAcceptedAnswer,
+      canHaveAnswer: topic.canHaveAnswer,
+      isFullyRead: isFullyRead,
+    );
 
     layout._doLayout = (w) => layout._layoutCore(
       width: w,
@@ -485,9 +473,11 @@ class TopicCardLayout {
     required String Function(String name) emojiUrlOf,
     double statsAvailableWidth = 460,
   }) {
+    final style = TopicCardStyleScope.current;
     final initialTimeStr = TimeUtils.formatRelativeTime(post.createdAt);
     final stamp = (
       identityHashCode(post),
+      style,
       themeSignature(theme),
       statsAvailableWidth,
       identityHashCode(category),
@@ -503,15 +493,20 @@ class TopicCardLayout {
     final layout = TopicCardLayout._(identity, theme.iconTheme).._stamp = stamp;
     layout._resolveTimeStr = () => TimeUtils.formatRelativeTime(post.createdAt);
 
-    final scheme = theme.colorScheme;
     final topic = post.topic;
+    final titleIconSpecs = _titleIcons(
+      theme,
+      closed: topic?.closed == true,
+      hasAcceptedAnswer: topic?.hasAcceptedAnswer == true,
+      archived: topic?.archived == true,
+    );
 
     // 标题分段:有 headline 用高亮解析,否则原题
     final titleSegments = topic == null
         ? [('', false)]
         : (post.topicTitleHeadline != null &&
                   post.topicTitleHeadline!.isNotEmpty
-              ? _parseHighlight(post.topicTitleHeadline!)
+              ? parseSearchHighlights(post.topicTitleHeadline!)
               : [(topic.title, false)]);
 
     layout._doLayout = (w) => layout._layoutCore(
@@ -519,12 +514,7 @@ class TopicCardLayout {
       theme: theme,
       messageStyle: false,
       titleSegments: titleSegments,
-      titleIconSpecs: [
-        if (topic?.closed == true)
-          (Symbols.lock_rounded, scheme.onSurfaceVariant),
-        if (topic?.archived == true)
-          (Symbols.archive_rounded, scheme.onSurfaceVariant),
-      ],
+      titleIconSpecs: titleIconSpecs,
       parseEmoji: true,
       emojiUrlOf: emojiUrlOf,
       isUnread: false,
@@ -537,7 +527,7 @@ class TopicCardLayout {
       timeHighlight: false,
       excerptText: null,
       excerptSegments: post.blurb.isNotEmpty
-          ? _parseHighlight(post.blurb)
+          ? parseSearchHighlights(post.blurb)
           : null,
       category: category,
       tags: topic?.tags ?? const [],
@@ -551,14 +541,14 @@ class TopicCardLayout {
       bandName: null,
       bandReminder: null,
       bandExpired: false,
-      avatarUrlValue: post.getAvatarUrl().isNotEmpty
-          ? post.getAvatarUrl(size: 64)
-          : null,
+      avatarUrlValue: post.avatarTemplate.isEmpty
+          ? null
+          : post.getAvatarUrl(size: 128),
       titleRightChips: [
         if (post.isAiGenerated) (_ChipKind.aiIcon, ''),
         if (post.postNumber > 1) (_ChipKind.badge, '#${post.postNumber}'),
       ],
-      style: TopicCardStyle.defaults, // 搜索卡不受话题卡样式影响
+      style: style,
     );
     layout._doLayout!(width);
     _put(identity, layout);
@@ -566,6 +556,36 @@ class TopicCardLayout {
   }
 
   // ─────────────────────────────────────────────────────────────
+
+  static List<(IconData, Color)> _titleIcons(
+    ThemeData theme, {
+    required bool closed,
+    required bool hasAcceptedAnswer,
+    bool canHaveAnswer = false,
+    bool isFullyRead = false,
+    bool archived = false,
+  }) {
+    final scheme = theme.colorScheme;
+    return [
+      if (closed)
+        (
+          Symbols.lock_rounded,
+          isFullyRead
+              ? scheme.onSurfaceVariant.withValues(alpha: 0.75)
+              : scheme.onSurface,
+        ),
+      if (hasAcceptedAnswer)
+        (
+          Symbols.check_box_rounded,
+          isFullyRead
+              ? theme.appColors.green.withValues(alpha: 0.5)
+              : theme.appColors.green,
+        )
+      else if (canHaveAnswer)
+        (Symbols.check_box_outline_blank_rounded, scheme.outline),
+      if (archived) (Symbols.archive_rounded, scheme.onSurfaceVariant),
+    ];
+  }
 
   static ui.ParagraphStyle _pStyle({
     required double fontSize,
@@ -623,25 +643,6 @@ class TopicCardLayout {
       )
       ..addText(String.fromCharCode(icon.codePoint));
     return b.build()..layout(ui.ParagraphConstraints(width: size + 2));
-  }
-
-  /// `<span class="search-highlight">` 高亮解析 → (文本, 是否高亮) 段
-  static List<(String, bool)> _parseHighlight(String html) {
-    final regex = RegExp(r'<span class="search-highlight">(.*?)</span>');
-    final matches = regex.allMatches(html).toList();
-    String clean(String s) => s.replaceAll(RegExp(r'<[^>]*>'), '');
-    if (matches.isEmpty) return [(clean(html), false)];
-    final out = <(String, bool)>[];
-    var last = 0;
-    for (final m in matches) {
-      if (m.start > last) {
-        out.add((clean(html.substring(last, m.start)), false));
-      }
-      out.add((m.group(1) ?? '', true));
-      last = m.end;
-    }
-    if (last < html.length) out.add((clean(html.substring(last)), false));
-    return out;
   }
 
   // ── 核心排版(三形态共用)──────────────────────────────────────

@@ -4,7 +4,10 @@ import 'package:flutter_test/flutter_test.dart';
 import 'package:fluxdo/l10n/slang/strings.g.dart';
 import 'package:fluxdo/models/category.dart';
 import 'package:fluxdo/models/search_result.dart';
+import 'package:fluxdo/models/topic.dart';
+import 'package:fluxdo/models/topic_card_style.dart';
 import 'package:fluxdo/providers/category_provider.dart';
+import 'package:fluxdo/providers/preferences_provider.dart';
 import 'package:fluxdo/providers/theme_provider.dart';
 import 'package:fluxdo/services/local_notification_service.dart';
 import 'package:fluxdo/widgets/search/search_preview_dialog.dart';
@@ -39,6 +42,129 @@ SearchPost _post() {
 }
 
 void main() {
+  testWidgets('搜索命中与同一话题共用排版，保留命中摘要和楼层', (tester) async {
+    await _pumpSourcePreview(tester);
+    final post = SearchResult.fromJson({
+      'posts': [
+        {
+          'id': 37,
+          'topic_id': 12,
+          'username': 'tester',
+          'post_number': 3,
+          'like_count': 4,
+          'topic_title_headline': '<span class="search-highlight">已解决</span>',
+          'blurb': '高亮<span class="search-highlight">摘要</span>',
+        },
+      ],
+      'topics': [
+        {
+          'id': 12,
+          'title': '已解决',
+          'has_accepted_answer': true,
+          'category_id': 2,
+          'posts_count': 236,
+          'views': 501,
+          'tags': ['flutter'],
+        },
+      ],
+    }).posts.single;
+    final hit = post.topic!;
+    expect(hit.hasAcceptedAnswer, isTrue);
+    expect(_post().topic!.hasAcceptedAnswer, isFalse);
+    final topic = Topic(
+      id: hit.id,
+      title: hit.title,
+      slug: hit.slug,
+      categoryId: '2',
+      postsCount: hit.postsCount,
+      replyCount: hit.postsCount - 1,
+      views: hit.views,
+      likeCount: post.likeCount,
+      lastPosterUsername: post.username,
+      lastPostedAt: post.createdAt,
+      hasAcceptedAnswer: hit.hasAcceptedAnswer,
+      tags: hit.tags,
+    );
+    final theme = ThemeData();
+    final category = Category(
+      id: 2,
+      name: '开发',
+      slug: 'develop',
+      color: '0088CC',
+      textColor: 'FFFFFF',
+    );
+    for (final width in [600.0, 366.0, 200.0]) {
+      final regular = TopicCardLayout.obtain(
+        identity: 'topic:12',
+        topic: topic,
+        width: width,
+        theme: theme,
+        category: category,
+        emojiUrlOf: topicCardEmojiUrlResolver,
+        statsAvailableWidth: width - 64,
+        excerptText: '高亮摘要',
+      );
+      final result = TopicCardLayout.obtainSearch(
+        identity: 'search:37',
+        post: post,
+        width: width,
+        theme: theme,
+        category: category,
+        emojiUrlOf: topicCardEmojiUrlResolver,
+        statsAvailableWidth: width - 64,
+      );
+      expect(result.avatarRect, regular.avatarRect);
+      expect(result.titleIcons.single.$1, regular.titleIcons.single.$1);
+      expect(result.title!.height, regular.title!.height);
+      expect(result.excerptOffset, regular.excerptOffset);
+      expect(result.authorOffset, regular.authorOffset);
+      expect(result.catTagsOffset, regular.catTagsOffset);
+      expect(result.statsOffset, regular.statsOffset);
+      expect(result.statsIcons.length, regular.statsIcons.length);
+      expect(result.timeOffset, regular.timeOffset);
+      expect(result.cardHeight, regular.cardHeight);
+      expect(result.semanticsLabel, regular.semanticsLabel);
+      expect(result.excerpt, isNotNull);
+      expect(result.extraFills, isNotEmpty);
+      regular.dispose();
+      result.dispose();
+    }
+  });
+
+  testWidgets('修改话题卡片偏好后，已显示的搜索结果同步重排', (tester) async {
+    await _pumpSourcePreview(tester);
+    final card = find.byType(PaintedTopicCard);
+    final container = ProviderScope.containerOf(
+      tester.element(card),
+      listen: false,
+    );
+    final initial = tester.widget<PaintedTopicCard>(card).layout;
+    final titleHeight = initial.title!.height;
+    expect(initial.author, isNotNull);
+    expect(initial.stats, isNotNull);
+    addTearDown(() => TopicCardStyleScope.current = TopicCardStyle.defaults);
+    await container
+        .read(preferencesProvider.notifier)
+        .setTopicCardStyle(
+          const TopicCardStyle(
+            avatarLayout: TopicCardAvatarLayout.column,
+            titleFontSize: 18,
+            showAuthor: false,
+            showReplies: false,
+            showViews: false,
+            showLikes: false,
+          ),
+        );
+    await tester.pumpAndSettle();
+    final updated = tester.widget<PaintedTopicCard>(card).layout;
+    expect(updated, isNot(same(initial)));
+    expect(updated.title!.height, greaterThan(titleHeight));
+    expect(updated.avatarRect.width, 40);
+    expect(updated.author, isNull);
+    expect(updated.stats, isNull);
+    expect(updated.excerpt, isNotNull);
+  });
+
   testWidgets('真实搜索卡片交接画面，退场完成后恢复来源', (tester) async {
     await _pumpSourcePreview(tester);
     final card = find.byType(PaintedTopicCard);

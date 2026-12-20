@@ -243,6 +243,13 @@ class TopicCard extends ConsumerWidget {
   /// 详情摘要区域,置于标题与署名块之间(如书签的帖子摘要)
   final Widget? middleWidget;
 
+  /// 标题正文可携带高亮，状态图标、字号和换行仍由话题卡统一处理。
+  final List<InlineSpan>? titleSpans;
+  final Widget? titleTrailing;
+
+  /// 署名来自具体楼层且没有完整的参与者数据时使用。
+  final String? authorAvatarUrl;
+
   /// Gmail 式私信布局:发件人置顶加粗、会话主题次行(私信列表用)
   final bool messageStyle;
 
@@ -264,6 +271,9 @@ class TopicCard extends ConsumerWidget {
     this.highlightColor,
     this.topWidget,
     this.middleWidget,
+    this.titleSpans,
+    this.titleTrailing,
+    this.authorAvatarUrl,
     this.messageStyle = false,
     this.categoryMap,
     this.statsAvailableWidth,
@@ -425,7 +435,10 @@ class TopicCard extends ConsumerWidget {
             isFullyRead: isFullyRead,
           ),
         ),
-        if (unreadIndicator != null) ...[
+        if (titleTrailing != null) ...[
+          const SizedBox(width: 6),
+          titleTrailing!,
+        ] else if (unreadIndicator != null) ...[
           const SizedBox(width: 6),
           Padding(
             // 蓝点与标题首行视觉居中;数字徽章本身够高不用补
@@ -590,7 +603,14 @@ class TopicCard extends ConsumerWidget {
     TopicCardStyle? style,
     double radius = 16,
   }) {
-    // 取第一个 poster（Original Poster）
+    if (authorAvatarUrl != null) {
+      return SmartAvatar(
+        imageUrl: authorAvatarUrl,
+        radius: radius,
+        fallbackText: topic.lastPosterUsername ?? '',
+      );
+    }
+    // 取第一个参与者（楼主）
     if (topic.posters.isNotEmpty) {
       final op = topic.posters.first;
       if (op.user != null) {
@@ -653,6 +673,7 @@ class TopicCard extends ConsumerWidget {
     // 绝大多数首页标题没有状态图标和自定义 Emoji。直接走 Text，避免
     // 每次冷挂载都创建 Span 列表并执行 shortcode 正则扫描。
     final needsRichText =
+        titleSpans != null ||
         topic.closed ||
         topic.hasAcceptedAnswer ||
         topic.canHaveAnswer ||
@@ -716,7 +737,7 @@ class TopicCard extends ConsumerWidget {
           color: theme.colorScheme.outline,
           gap: 4,
         ),
-      ...EmojiText.buildEmojiSpans(context, topic.title, style),
+      ...(titleSpans ?? EmojiText.buildEmojiSpans(context, topic.title, style)),
     ];
   }
 
