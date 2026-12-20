@@ -490,7 +490,13 @@ mixin _AuthMixin on _DiscourseServiceBase {
         '/session/current.json',
         queryParameters: {'_': DateTime.now().millisecondsSinceEpoch},
         options: Options(
-          extra: const {'skipAuthCheck': true, 'skipCsrf': true},
+          extra: const {
+            FluxRequestKeys.skipAuthCheck: true,
+            FluxRequestKeys.skipCsrf: true,
+            // 复查结果由恢复流程处理，避免删除响应把失效值记成上一枚凭证。
+            // CookieManager 仍正常处理服务器的删除和换发。
+            FluxRequestKeys.skipSessionStateSync: true,
+          },
         ),
       );
       final data = response.data;

@@ -208,12 +208,16 @@ void main() {
     expect(await disk(), 'fresh');
   });
 
+  Future<void> rotate() async {
+    await seed('previous');
+    server.respond = (_) => accepted();
+    expect(await auth.isLoggedIn(), isTrue);
+    await seed('rotated');
+  }
+
   for (final deletion in [true, false]) {
     check(deletion ? '成功响应要求删除时仍可回退上一枚凭证' : '明确失效后恢复上一枚凭证并写盘', () async {
-      await seed('previous');
-      server.respond = (_) => accepted();
-      expect(await auth.isLoggedIn(), isTrue);
-      await seed('rotated');
+      await rotate();
       await trigger(
         (v) => v == 'previous' ? accepted() : reply(404),
         deletion: deletion,
@@ -222,6 +226,35 @@ void main() {
       expect(await disk(), 'previous');
     });
   }
+
+  for (final status in [404, 200]) {
+    check('业务响应和 $status 复查响应均删除当前凭证时仍可验证上一枚', () async {
+      await rotate();
+      await trigger(
+        (v) => v == 'previous'
+            ? accepted()
+            : reply(status, '{}', '_t=; Path=/; Max-Age=0; HttpOnly'),
+        deletion: true,
+      );
+      expect(server.calls, ['rotated', 'rotated', 'previous']);
+      expect(await disk(), 'previous');
+    });
+  }
+
+  check('复查时正常换发凭证仍能写盘，主动退出后不再恢复', () async {
+    await seed('old');
+    await trigger(
+      (_) => accepted()
+        ..headers['set-cookie'] = ['_t=fresh; Path=/; Max-Age=3600; HttpOnly'],
+      deletion: true,
+    );
+    expect(server.calls, ['old', 'old']);
+    expect(await disk(), 'fresh');
+    await auth.logout(callApi: false, refreshPreload: false);
+    expect(await auth.isLoggedIn(), isFalse);
+    expect(await disk(), isNull);
+    expect(server.calls, ['old', 'old']);
+  });
 
   check('仓库为空且浏览器存在重名副本，未提供过期时间时写盘', () async {
     writer.cookies = [info(token('different')), info(token('short'))];
