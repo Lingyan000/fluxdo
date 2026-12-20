@@ -42,6 +42,7 @@ import '../network/cookie/csrf_token_service.dart';
 import '../network/cookie/app_cookie_manager.dart';
 import '../network/cookie/cookie_jar_service.dart';
 import '../network/cookie/boundary_sync_service.dart';
+import '../network/cookie/session_cookie_sentinel.dart';
 import '../network/cookie/session_snapshot.dart';
 import '../cf_challenge_service.dart';
 import '../cf_clearance_authority.dart';

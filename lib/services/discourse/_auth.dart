@@ -412,7 +412,7 @@ mixin _AuthMixin on _DiscourseServiceBase {
     if (stale()) return null;
     final missing = !_hasTokenValue(token);
     if (!missing || !startup) {
-      final result = await _checkCurrentSession(source);
+      final result = await _checkCurrentSession(source, startup: startup);
       if (stale()) return null;
       if (result.user case final user?) {
         return accept(user);
@@ -454,6 +454,12 @@ mixin _AuthMixin on _DiscourseServiceBase {
 
     // 不确定的候选留到下次再试，不能把被明确拒绝的原凭证当成有效。
     if (browser?.conclusive == false || previous?.conclusive == false) {
+      if (startup && browser?.conclusive == false) {
+        // 首页预热也会重放暂缓的删除。浏览器凭证核实回写或切换账号后再放行。
+        SessionCookieSentinel.instance.blockAuthForwardSyncUntilBackSynced(
+          generation,
+        );
+      }
       if (_tToken == token) _tToken = null;
       _lastInconclusiveAt = DateTime.now();
       return false;
@@ -484,15 +490,21 @@ mixin _AuthMixin on _DiscourseServiceBase {
   }
 
   /// 当前凭证可以由服务器轮换。失败和候选验证使用同一分类规则。
-  Future<_CandidateProbeResult> _checkCurrentSession(String source) async {
+  Future<_CandidateProbeResult> _checkCurrentSession(
+    String source, {
+    required bool startup,
+  }) async {
     try {
       final response = await _dio.get(
         '/session/current.json',
         queryParameters: {'_': DateTime.now().millisecondsSinceEpoch},
         options: Options(
-          extra: const {
+          extra: {
             FluxRequestKeys.skipAuthCheck: true,
             FluxRequestKeys.skipCsrf: true,
+            // 启动先验证 Jar 本身。浏览器可能持有另一枚凭证，留给后续独立验证。
+            if (startup) FluxRequestKeys.skipWebViewAdapter: true,
+            if (startup) FluxRequestKeys.startupSessionCheck: true,
             // 复查结果由恢复流程处理，避免删除响应把失效值记成上一枚凭证。
             // CookieManager 仍正常处理服务器的删除和换发。
             FluxRequestKeys.skipSessionStateSync: true,
@@ -815,7 +827,7 @@ mixin _AuthMixin on _DiscourseServiceBase {
           options.extra['_sessionCookieFingerprint'] = sessionState.fingerprint;
 
           if (_tToken != null && _tToken!.isNotEmpty) {
-            if (!_isLoggingOut) {
+            if (!_isLoggingOut && !options.spec.startupSessionCheck) {
               // bootstrap 是站点风控的指纹上报，产物 _rt 是软依赖：
               // 服务端用 _t 已经能完成认证，首个请求漏掉 _rt 不会被拒。
               // 后台触发，不阻塞业务请求，避免冷启动后第一次点话题被
@@ -1357,11 +1369,34 @@ mixin _AuthMixin on _DiscourseServiceBase {
     final original = await _cookieJar.getTToken();
     if (!AuthSession().isValid(generation) || _isLoggingOut) return false;
 
-    final result = await _probeSession(
-      source: 'startup_session_check',
-      startupUsername: username,
-    );
+    // 本地凭证被拒时，删除指令可以清理 Jar，但不能抢在验证前清掉浏览器里的候选。
+    final sentinel = SessionCookieSentinel.instance;
+    final resume = sentinel.suspendAuthBackSync();
+    final changes = AuthSession().generationChanges;
+    changes.addListener(resume);
+    final bool? result;
+    try {
+      result = await _probeSession(
+        source: 'startup_session_check',
+        startupUsername: username,
+      );
+    } finally {
+      changes.removeListener(resume);
+      resume();
+    }
     if (!AuthSession().isValid(generation) || _isLoggingOut) return false;
+    if (result == true) {
+      // 只重放被拦下的同步，后台按最终凭证写入，避免阻塞正常启动。
+      for (final (url, name) in sentinel.unresolvedAuthSyncTargetsForHost(
+        CookieJarService.appBaseHost,
+      )) {
+        sentinel.scheduleSyncFromJar(url, [name]);
+      }
+      // 后台预热会从 WebView 同步凭证，等本次验证完成再触发。
+      WebViewSessionCookieRefreshService.instance.ensureInBackground(
+        reason: 'startup_session_check',
+      );
+    }
     if (result != null) return result;
     if (!_hasTokenValue(original) ||
         await _cookieJar.getTToken() != original ||

@@ -56,6 +56,9 @@ class FluxRequestKeys {
   /// 跳过登出信号上报(auth 探测请求本身不应产生 auth 信号)。
   static const String skipAuthCheck = 'skipAuthCheck';
 
+  /// 启动校验自行恢复会话，跳过 Cookie 清扫重试，验证完成后再预热浏览器。
+  static const String startupSessionCheck = 'startupSessionCheck';
+
   /// 不自动跟随 3xx。调用方只要这一跳的响应(如 OAuth/OTP 兑换要 302 的
   /// Location 与 Set-Cookie)。
   static const String skipRedirect = 'skipRedirect';
@@ -147,6 +150,9 @@ extension type const FluxRequestSpec(Map<String, dynamic> _extra) {
   bool get skipCsrf => _extra[FluxRequestKeys.skipCsrf] == true;
 
   bool get skipAuthCheck => _extra[FluxRequestKeys.skipAuthCheck] == true;
+
+  bool get startupSessionCheck =>
+      _extra[FluxRequestKeys.startupSessionCheck] == true;
 
   bool get skipRedirect => _extra[FluxRequestKeys.skipRedirect] == true;
 

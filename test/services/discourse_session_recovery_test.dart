@@ -17,6 +17,7 @@ import 'package:fluxdo/services/network/cookie/boundary_sync_service.dart';
 import 'package:fluxdo/services/network/cookie/cookie_full_info.dart';
 import 'package:fluxdo/services/network/cookie/cookie_jar_service.dart';
 import 'package:fluxdo/services/network/cookie/session_cookie_sentinel.dart';
+import 'package:fluxdo/services/network/cookie/webview_cookie_priming.dart';
 import 'package:fluxdo/services/network/webview/webview_adapter_settings_service.dart';
 import 'package:fluxdo/services/preloaded_data_service.dart';
 import 'package:fluxdo/services/user_api_key_service.dart';
@@ -45,6 +46,7 @@ class _Platform extends CfTestPlatform {
 
 class _MockServer implements HttpClientAdapter {
   final calls = <String>[];
+  late String path;
   late ResponseBody Function(String token) respond;
   @override
   Future<ResponseBody> fetch(
@@ -63,6 +65,7 @@ class _MockServer implements HttpClientAdapter {
         },
       );
     }
+    path = options.uri.path;
     calls.add(token);
     return respond(token);
   }
@@ -84,6 +87,20 @@ ResponseBody accepted([String user = 'alice']) => reply(
   200,
   '{"current_user":{"username":"$user","id":${user == "alice" ? 1 : 2}}}',
 );
+
+ResponseBody loggedOut({int status = 404, bool delete = true}) =>
+    ResponseBody.fromString(
+      status == 404 ? '' : '{"topic_list":{"topics":[]}}',
+      status,
+      headers: {
+        'content-type': [status == 404 ? 'text/html' : 'application/json'],
+        'discourse-logged-out': ['1'],
+        if (delete)
+          'set-cookie': [
+            '_t=; path=/; max-age=0; expires=Thu, 01 Jan 1970 00:00:00 GMT',
+          ],
+      },
+    );
 
 void main() {
   TestWidgetsFlutterBinding.ensureInitialized();
@@ -112,6 +129,7 @@ void main() {
     auth.currentUserNotifier.value = null;
     writer = MemoryWriter();
     sentinel.replaceDependenciesForTest(writer: writer);
+    WebViewCookiePriming.instance.replaceDependenciesForTest(writer: writer);
     server = _MockServer();
     auth.dio.httpClientAdapter = server;
     PreloadedDataService().dioForTesting.httpClientAdapter = server;
@@ -130,6 +148,23 @@ void main() {
   );
   void snapshot(String value) =>
       platform.cookies.values = [Cookie(name: '_t', value: value)];
+
+  // 让 WebView 读取和后台同步共用一份数据，否则删除、覆盖对验证流程不可见。
+  void sharedBrowser(String value) {
+    writer.cookies = [info(token(value))];
+    platform.cookies.readSnapshot = () async => [
+      for (final c in writer.cookies)
+        Cookie(
+          name: c.name,
+          value: c.value,
+          domain: c.domain,
+          path: c.path,
+          isSecure: c.isSecure,
+          isHttpOnly: c.isHttpOnly,
+        ),
+    ];
+  }
+
   void check(String name, Future<void> Function() body) {
     testWidgets(name, (tester) async {
       await tester.pumpWidget(
@@ -165,6 +200,7 @@ void main() {
   Future<void> trigger(
     ResponseBody Function(String token) onProbe, {
     bool deletion = false,
+    ResponseBody Function()? onBusiness,
   }) async {
     auth.currentUserNotifier.value = null;
     final done = Completer<void>();
@@ -179,11 +215,15 @@ void main() {
       if (!done.isCompleted) done.complete();
     });
     server.calls.clear();
-    server.respond = (v) => server.calls.length == 1
-        ? (deletion
-              ? reply(200, '{}', '_t=; Path=/; Max-Age=0; HttpOnly')
-              : reply(403, '{"error_type":"not_logged_in"}'))
-        : onProbe(v);
+    server.respond = (v) {
+      if (onBusiness != null && server.path == '/latest.json') {
+        return onBusiness();
+      }
+      if (server.calls.length > 1) return onProbe(v);
+      return deletion
+          ? reply(200, '{}', '_t=; Path=/; Max-Age=0; HttpOnly')
+          : reply(403, '{"error_type":"not_logged_in"}');
+    };
     try {
       try {
         await auth.dio.get('/latest.json');
@@ -214,6 +254,17 @@ void main() {
     expect(await auth.isLoggedIn(), isTrue);
     await seed('rotated');
   }
+
+  check('业务与复查响应都带登出头和删除指令时仍可回退', () async {
+    await rotate();
+    sharedBrowser('rotated');
+    await trigger(
+      (v) => v == 'previous' ? accepted() : loggedOut(),
+      onBusiness: () => loggedOut(status: 200),
+    );
+    expect(server.calls.last, 'previous');
+    expect(await disk(), 'previous');
+  });
 
   for (final deletion in [true, false]) {
     check(deletion ? '成功响应要求删除时仍可回退上一枚凭证' : '明确失效后恢复上一枚凭证并写盘', () async {
@@ -388,6 +439,91 @@ void main() {
     expect(await disk(), 'fresh');
   });
 
+  for (final delete in [true, false]) {
+    final signal = delete ? '登出头和删除指令' : '登出头';
+    check('启动收到$signal时保留浏览器凭证，直接验证一次', () async {
+      await seed('dead');
+      sharedBrowser('fresh');
+      server.respond = (v) =>
+          v == 'fresh' ? accepted() : loggedOut(delete: delete);
+      expect(await auth.isLoggedIn(), isTrue);
+      await sentinel.drain();
+      expect(server.calls, ['dead', 'fresh']);
+      expect(await disk(), 'fresh');
+      expect(writer.cookies.single.value, 'fresh');
+      expect(sentinel.isAuthBackSyncSuspended, isFalse);
+    });
+  }
+
+  check('启动时两份凭证都被明确拒绝，正常退出并释放同步', () async {
+    await seed('revoked-local');
+    sharedBrowser('revoked-browser');
+    server.respond = (_) => loggedOut();
+    expect(await auth.isLoggedIn(), isFalse);
+    await sentinel.drain();
+    expect(server.calls, ['revoked-local', 'revoked-browser']);
+    expect(auth.isAuthenticated, isFalse);
+    expect(await disk(), isNull);
+    expect(sentinel.isAuthBackSyncSuspended, isFalse);
+    expect(sentinel.isAuthForwardSyncBlocked, isFalse);
+  });
+
+  check('启动时本地凭证有效且未换发，校验不读写浏览器凭证', () async {
+    await seed('valid');
+    sharedBrowser('other');
+    var reads = 0;
+    platform.cookies.readSnapshot = () async {
+      reads++;
+      return [];
+    };
+    server.respond = (_) => accepted();
+    expect(await auth.isLoggedIn(), isTrue);
+    await sentinel.drain();
+    expect(server.calls, ['valid']);
+    expect(reads, 0);
+    expect(writer.reads, 0);
+    expect(writer.writes, 0);
+    expect(writer.deletes, 0);
+    expect(sentinel.isAuthBackSyncSuspended, isFalse);
+  });
+
+  check('启动时本地凭证有效只请求一次，正常换发后同步浏览器', () async {
+    await seed('valid');
+    sharedBrowser('valid');
+    server.respond = (_) =>
+        accepted()
+          ..headers['set-cookie'] = ['_t=new; Path=/; Max-Age=3600; HttpOnly'];
+    expect(await auth.isLoggedIn(), isTrue);
+    await sentinel.drain();
+    expect(server.calls, ['valid']);
+    expect(await disk(), 'new');
+    expect(writer.cookies.single.value, 'new');
+    expect(sentinel.isAuthBackSyncSuspended, isFalse);
+  });
+
+  check('启动收到删除指令后验证暂时失败，浏览器凭证可留到下次验证', () async {
+    await seed('dead');
+    sharedBrowser('maybe');
+    server.respond = (v) => v == 'maybe' ? reply(502) : loggedOut();
+    expect(await auth.isLoggedIn(), isFalse);
+    await sentinel.drain();
+    expect(server.calls, ['dead', 'maybe']);
+    expect(sentinel.isAuthBackSyncSuspended, isFalse);
+    // 首页预热会重放曾被拦住的同步，不能把未确认的候选当成待删除项。
+    final release = await WebViewCookiePriming.instance
+        .primeAndEnterAuthBackSyncWindow(origin);
+    release();
+    expect(writer.cookies.single.value, 'maybe');
+    expect(await disk(), isNull);
+    server.respond = (_) => accepted();
+    expect(await auth.isLoggedIn(), isTrue);
+    await sentinel.drain();
+    expect(server.calls, ['dead', 'maybe', 'maybe']);
+    expect(await disk(), 'maybe');
+    expect(writer.cookies.single.value, 'maybe');
+    expect(sentinel.isAuthForwardSyncBlocked, isFalse);
+  });
+
   check('启动候选不属于当前账号，即使携带用户名响应头也不能采纳', () async {
     snapshot('bob-token');
     server.respond = (_) =>
@@ -448,7 +584,9 @@ void main() {
     server.respond = (_) => accepted();
     final startup = auth.isLoggedIn();
     await syncing.future.timeout(const Duration(seconds: 5));
+    expect(sentinel.isAuthBackSyncSuspended, isTrue);
     AuthSession().advance();
+    expect(sentinel.isAuthBackSyncSuspended, isFalse);
     await seed('new-account');
     await auth.saveUsername('bob');
     auth.setToken('new-account');

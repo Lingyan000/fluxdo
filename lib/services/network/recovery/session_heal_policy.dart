@@ -5,6 +5,7 @@ import 'package:flutter/foundation.dart';
 import '../cookie/cookie_jar_service.dart';
 import '../cookie/cookie_logger.dart';
 import '../cookie/session_cookie_sentinel.dart';
+import '../flux_request_spec.dart';
 import 'recovery_action.dart';
 import 'recovery_policy.dart';
 
@@ -65,11 +66,10 @@ class SessionSweepAction extends RecoveryAction {
 class SessionSelfHealPolicy implements RecoveryPolicy {
   SessionSelfHealPolicy({
     Future<CanonicalCookie?> Function()? readSessionToken,
-    SessionCookieSentinel? sentinel,
+    this._sentinel,
   }) : _readSessionToken =
            readSessionToken ??
-           (() => CookieJarService().getCanonicalCookie('_t')),
-       _sentinel = sentinel;
+           (() => CookieJarService().getCanonicalCookie('_t'));
 
   final Future<CanonicalCookie?> Function() _readSessionToken;
   final SessionCookieSentinel? _sentinel;
@@ -84,6 +84,8 @@ class SessionSelfHealPolicy implements RecoveryPolicy {
   bool canHandle(AttemptOutcome outcome) {
     final options = outcome.error?.requestOptions ??
         outcome.response!.requestOptions;
+
+    if (options.spec.startupSessionCheck) return false;
 
     // 只修主站会话
     if (options.uri.host.toLowerCase() != CookieJarService.appBaseHost) {
