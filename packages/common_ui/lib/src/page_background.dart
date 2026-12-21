@@ -8,11 +8,15 @@ class PageBackgroundScope extends InheritedWidget {
   const PageBackgroundScope({
     super.key,
     required this.backgroundBuilder,
+    this.transparentContent = true,
     required super.child,
   });
 
   /// 为 null 时不铺背景，切换时不会重建页面内容。
   final WidgetBuilder? backgroundBuilder;
+
+  /// 通铺的背景从阅读内容透出。只装饰边缘的背景保留卡片、正文的原有底色。
+  final bool transparentContent;
 
   static PageBackgroundScope? maybeOf(BuildContext context) =>
       context.dependOnInheritedWidgetOfExactType<PageBackgroundScope>();
@@ -21,14 +25,23 @@ class PageBackgroundScope extends InheritedWidget {
   static bool isActive(BuildContext context) =>
       maybeOf(context)?.backgroundBuilder != null;
 
-  /// 阅读内容的基础填充色。有页面背景时透出背景，否则使用原有颜色。
+  /// 卡片及其骨架屏需要透出通铺背景时才设为透明。
+  static bool isContentTransparent(BuildContext context) {
+    final scope = maybeOf(context);
+    return scope != null &&
+        scope.backgroundBuilder != null &&
+        scope.transparentContent;
+  }
+
+  /// 阅读内容的基础填充色。只为需要通铺的背景让出底色。
   /// 选中、高亮等状态色在此基础上叠加，遮挡层通过 [PageBackdrop] 绘制。
   static Color contentColor(BuildContext context, Color fallback) =>
-      isActive(context) ? Colors.transparent : fallback;
+      isContentTransparent(context) ? Colors.transparent : fallback;
 
   @override
   bool updateShouldNotify(PageBackgroundScope oldWidget) =>
-      backgroundBuilder != oldWidget.backgroundBuilder;
+      backgroundBuilder != oldWidget.backgroundBuilder ||
+      transparentContent != oldWidget.transparentContent;
 }
 
 class RoutePageBackground extends StatefulWidget {
@@ -41,12 +54,27 @@ class RoutePageBackground extends StatefulWidget {
 
 class _RoutePageBackgroundState extends State<RoutePageBackground> {
   final _pageKey = GlobalKey();
+  late final _local = _PageSpace(_pageKey);
 
   @override
   Widget build(BuildContext context) {
-    final builder = PageBackgroundScope.maybeOf(context)?.backgroundBuilder;
+    final scope = PageBackgroundScope.maybeOf(context);
+    final builder = scope?.backgroundBuilder;
+    final shared = builder != null && !scope!.transparentContent;
+    final parent = shared
+        ? context.dependOnInheritedWidgetOfExactType<_PageBackgroundHost>()
+        : null;
+    final viewport = shared ? Overlay.maybeOf(context) : null;
     return _PageBackgroundHost(
-      pageKey: _pageKey,
+      viewport: viewport,
+      space: parent == null
+          ? _local
+          : viewport == null || viewport == parent.viewport
+          ? parent.space
+          : _PageSpace(
+              _pageKey,
+              outer: (space: parent.space, viewport: viewport),
+            ),
       child: Stack(
         key: _pageKey,
         fit: StackFit.expand,
@@ -57,6 +85,8 @@ class _RoutePageBackgroundState extends State<RoutePageBackground> {
                 child: RepaintBoundary(
                   child: builder == null
                       ? const SizedBox.shrink()
+                      : parent != null
+                      ? const PageBackdrop()
                       : Builder(builder: builder),
                 ),
               ),
@@ -69,15 +99,41 @@ class _RoutePageBackgroundState extends State<RoutePageBackground> {
   }
 }
 
-/// 页面背景的坐标原点：[PageBackdrop] 据此把背景副本与整页对齐。
-class _PageBackgroundHost extends InheritedWidget {
-  const _PageBackgroundHost({required this.pageKey, required super.child});
+/// 分栏共用整页的图案，但每个路由的背景和吸顶条都要随本页一起移动。
+/// 以导航器的固定视口衔接两套坐标，跳过视口与页面之间的转场变换。
+class _PageSpace {
+  const _PageSpace(this.pageKey, {this.outer});
 
   final GlobalKey pageKey;
+  final ({_PageSpace space, OverlayState viewport})? outer;
+
+  Offset originOf(RenderBox box) {
+    final page = pageKey.currentContext?.findRenderObject();
+    if (page is! RenderBox || !page.attached) {
+      return box.localToGlobal(Offset.zero);
+    }
+    final local = box.localToGlobal(Offset.zero, ancestor: page);
+    final anchor = outer;
+    if (anchor == null || !anchor.viewport.mounted) return local;
+    final view = anchor.viewport.context.findRenderObject();
+    if (view is! RenderBox || !view.attached) return local;
+    return anchor.space.originOf(view) + local;
+  }
+}
+
+class _PageBackgroundHost extends InheritedWidget {
+  const _PageBackgroundHost({
+    required this.space,
+    required this.viewport,
+    required super.child,
+  });
+
+  final _PageSpace space;
+  final OverlayState? viewport;
 
   @override
   bool updateShouldNotify(_PageBackgroundHost oldWidget) =>
-      pageKey != oldWidget.pageKey;
+      space != oldWidget.space || viewport != oldWidget.viewport;
 }
 
 /// 「页面底」区域：需要遮住下方滚动内容、又应当看起来就是页面本身的
@@ -99,9 +155,9 @@ class PageBackdrop extends StatelessWidget {
         : IgnorePointer(
             child: ExcludeSemantics(
               child: _AlignedBackdrop(
-                pageKey: context
+                space: context
                     .dependOnInheritedWidgetOfExactType<_PageBackgroundHost>()
-                    ?.pageKey,
+                    ?.space,
                 pageSize: MediaQuery.sizeOf(context),
                 child: Builder(builder: builder),
               ),
@@ -121,17 +177,17 @@ class PageBackdrop extends StatelessWidget {
 
 class _AlignedBackdrop extends SingleChildRenderObjectWidget {
   const _AlignedBackdrop({
-    required this.pageKey,
+    required this.space,
     required this.pageSize,
     required super.child,
   });
 
-  final GlobalKey? pageKey;
+  final _PageSpace? space;
   final Size pageSize;
 
   @override
   _RenderAlignedBackdrop createRenderObject(BuildContext context) =>
-      _RenderAlignedBackdrop(pageKey, pageSize);
+      _RenderAlignedBackdrop(space, pageSize);
 
   @override
   void updateRenderObject(
@@ -139,7 +195,7 @@ class _AlignedBackdrop extends SingleChildRenderObjectWidget {
     _RenderAlignedBackdrop renderObject,
   ) {
     renderObject
-      ..pageKey = pageKey
+      ..space = space
       ..pageSize = pageSize;
   }
 }
@@ -147,12 +203,12 @@ class _AlignedBackdrop extends SingleChildRenderObjectWidget {
 /// 子节点（页面背景）按整页尺寸布局，绘制时平移到与页面原点对齐，
 /// 再裁剪到自身区域。
 class _RenderAlignedBackdrop extends RenderProxyBox {
-  _RenderAlignedBackdrop(this._pageKey, this._pageSize);
+  _RenderAlignedBackdrop(this._space, this._pageSize);
 
-  GlobalKey? _pageKey;
-  set pageKey(GlobalKey? value) {
-    if (value == _pageKey) return;
-    _pageKey = value;
+  _PageSpace? _space;
+  set space(_PageSpace? value) {
+    if (value == _space) return;
+    _space = value;
     markNeedsPaint();
   }
 
@@ -173,15 +229,6 @@ class _RenderAlignedBackdrop extends RenderProxyBox {
   bool hitTestChildren(BoxHitTestResult result, {required Offset position}) =>
       false;
 
-  /// 自身原点在页面坐标中的位置；找不到页面时按全局坐标对齐
-  Offset _originInPage() {
-    final page = _pageKey?.currentContext?.findRenderObject();
-    if (page is RenderBox && page.attached) {
-      return localToGlobal(Offset.zero, ancestor: page);
-    }
-    return localToGlobal(Offset.zero);
-  }
-
   @override
   void paint(PaintingContext context, Offset offset) {
     final child = this.child;
@@ -189,7 +236,7 @@ class _RenderAlignedBackdrop extends RenderProxyBox {
       layer = null;
       return;
     }
-    final origin = _originInPage();
+    final origin = _space?.originOf(this) ?? localToGlobal(Offset.zero);
     layer = context.pushClipRect(
       needsCompositing,
       offset,

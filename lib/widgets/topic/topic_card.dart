@@ -1276,7 +1276,7 @@ class CompactTopicCard extends ConsumerWidget {
           color: isSelected
               ? selectedColor
               : highlightColor ??
-                    (PageBackgroundScope.isActive(context)
+                    (PageBackgroundScope.isContentTransparent(context)
                         ? Colors.transparent
                         : null),
           side: isSelected ? selectedSide : BorderSide.none,

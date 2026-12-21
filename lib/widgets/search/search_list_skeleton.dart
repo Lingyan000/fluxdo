@@ -101,7 +101,9 @@ class _SearchPostCardSkeleton extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     return Card(
-      color: PageBackgroundScope.isActive(context) ? Colors.transparent : null,
+      color: PageBackgroundScope.isContentTransparent(context)
+          ? Colors.transparent
+          : null,
       margin: const EdgeInsets.only(bottom: 8),
       clipBehavior: Clip.antiAlias,
       shape: RoundedSuperellipseBorder(

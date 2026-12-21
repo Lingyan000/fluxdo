@@ -400,7 +400,7 @@ class _StickerGroupCard extends ConsumerWidget {
         outerRadius: _outerRadius,
         innerRadius: _innerRadius,
         gap: _gap,
-        color: PageBackgroundScope.isActive(context)
+        color: PageBackgroundScope.isContentTransparent(context)
             ? Colors.transparent
             : null,
         child: InkWell(

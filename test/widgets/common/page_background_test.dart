@@ -3,13 +3,15 @@ import 'dart:io';
 import 'dart:ui' as ui;
 
 import 'package:common_ui/common_ui.dart';
-import 'package:cupertino_ui/cupertino_ui.dart' show CupertinoPageTransitionsBuilder;
+import 'package:cupertino_ui/cupertino_ui.dart'
+    show CupertinoPageTransitionsBuilder;
 import 'package:material_ui/material_ui.dart';
 import 'package:flutter/rendering.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:fluxdo/theme/app_background.dart';
 import 'package:fluxdo/theme/neutral_ramps.dart';
 import 'package:fluxdo/widgets/common/app_background_layer.dart';
+import 'package:fluxdo/widgets/layout/master_detail_layout.dart';
 
 const _wallpaper = Color(0xff00ff00);
 const _previousPage = Color(0xffff0000);
@@ -119,6 +121,109 @@ void main() {
     });
   }
 
+  testWidgets('分栏内的场景背景随新页滑入和退出，页底与吸顶条都不透出上一页', (tester) async {
+    tester.view.devicePixelRatio = 1;
+    tester.view.physicalSize = const Size(1144, 740);
+    addTearDown(tester.view.reset);
+    final pixels = GlobalKey();
+    final detail = GlobalKey<NavigatorState>();
+    final page = GlobalKey();
+    const marker = Color(0xff3344ff);
+    await tester.pumpWidget(
+      RepaintBoundary(
+        key: pixels,
+        child: MaterialApp(
+          theme: ThemeData(
+            platform: TargetPlatform.macOS,
+            scaffoldBackgroundColor: Colors.transparent,
+            pageTransitionsTheme: const PageTransitionsTheme(
+              builders: {
+                TargetPlatform.macOS: InterruptiblePageTransitionsBuilder(
+                  CupertinoPageTransitionsBuilder(),
+                ),
+              },
+            ),
+          ),
+          builder: (_, child) => PageBackgroundScope(
+            transparentContent: false,
+            backgroundBuilder: (_) => const Stack(
+              fit: StackFit.expand,
+              children: [
+                ColoredBox(color: _wallpaper),
+                Positioned(
+                  left: 410,
+                  top: 0,
+                  width: 40,
+                  height: 100,
+                  child: ColoredBox(color: marker),
+                ),
+              ],
+            ),
+            child: child!,
+          ),
+          home: MasterDetailLayout(
+            masterWidth: 390,
+            resizableMaster: false,
+            master: const SizedBox.expand(),
+            detail: Navigator(
+              key: detail,
+              onGenerateRoute: (_) => InteractionPageRoute<void>(
+                builder: (_) => const ColoredBox(color: _previousPage),
+              ),
+            ),
+          ),
+        ),
+      ),
+    );
+    await tester.pumpAndSettle();
+    detail.currentState!.push(
+      InteractionPageRoute<void>(
+        builder: (_) => Scaffold(
+          key: page,
+          body: const SizedBox(
+            height: 48,
+            width: double.infinity,
+            child: PageBackdrop(),
+          ),
+        ),
+      ),
+    );
+
+    Future<void> checkFrame() async {
+      final origin = tester.getTopLeft(find.byKey(page));
+      expect(origin.dx, inExclusiveRange(390, 1060));
+      // 新页移动时，整窗 x=410..450 的标记应落在右栏页内 x=20..60。
+      expect(
+        await _pixel(tester, pixels, origin + const Offset(40, 24)),
+        marker,
+      );
+      expect(
+        await _pixel(tester, pixels, origin + const Offset(40, 72)),
+        marker,
+      );
+      expect(await _pixel(tester, pixels, const Offset(1120, 400)), _wallpaper);
+      expect(
+        (await _pixel(tester, pixels, const Offset(400, 400))).r,
+        greaterThan(.5),
+      );
+    }
+
+    await tester.pump();
+    await tester.pump(const Duration(milliseconds: 130));
+    await checkFrame();
+    await tester.pumpAndSettle();
+    expect(await _pixel(tester, pixels, const Offset(430, 72)), marker);
+    detail.currentState!.pop();
+    await tester.pump();
+    await tester.pump(const Duration(milliseconds: 130));
+    await checkFrame();
+    await tester.pumpAndSettle();
+    expect(
+      await _pixel(tester, pixels, const Offset(1120, 400)),
+      _previousPage,
+    );
+  });
+
   testWidgets('透明查看器和弹窗保留底层页面', (tester) async {
     final (nav, pixels) = await mount(tester);
     nav.currentState!.push(
@@ -138,6 +243,30 @@ void main() {
     );
     await tester.pumpAndSettle();
     expect(await _pixel(tester, pixels, const Offset(780, 400)), _previousPage);
+  });
+
+  testWidgets('边缘插画只透出栏底，切回通铺背景时恢复透明内容', (tester) async {
+    Widget background(BuildContext context) =>
+        const ColoredBox(color: _wallpaper);
+    final content = Builder(
+      builder: (context) {
+        expect(PageBackgroundScope.isActive(context), isTrue);
+        return ColoredBox(
+          color: PageBackgroundScope.contentColor(context, _previousPage),
+        );
+      },
+    );
+    for (final transparent in [false, true]) {
+      await tester.pumpWidget(
+        PageBackgroundScope(
+          backgroundBuilder: background,
+          transparentContent: transparent,
+          child: content,
+        ),
+      );
+      final box = tester.widget<ColoredBox>(find.byType(ColoredBox));
+      expect(box.color, transparent ? Colors.transparent : _previousPage);
+    }
   });
 
   testWidgets('切换透明背景不重新挂载页面状态', (tester) async {

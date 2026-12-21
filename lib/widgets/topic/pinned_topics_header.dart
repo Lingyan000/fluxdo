@@ -141,7 +141,9 @@ class PinnedTopicsHeader extends StatelessWidget {
     );
   }
 
-  /// 与置顶话题行相同的底色：有页面背景时透出背景，否则按分段卡片样式
+  /// 与置顶话题行相同的底色：通铺时透出背景，否则按分段卡片样式
   static Color? _baseColor(BuildContext context) =>
-      PageBackgroundScope.isActive(context) ? Colors.transparent : null;
+      PageBackgroundScope.isContentTransparent(context)
+      ? Colors.transparent
+      : null;
 }
