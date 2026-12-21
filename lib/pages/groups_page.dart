@@ -366,7 +366,9 @@ class _GroupsPageState extends ConsumerState<GroupsPage> {
                                 : _error != null
                                 ? ErrorView(error: _error!, onRetry: _load)
                                 : AppEmptyState(
-                                    icon: const Icon(Symbols.groups_rounded),
+                                    icon: const AppEmptyIcon(
+                                      Symbols.groups_rounded,
+                                    ),
                                     title: context.l10n.group_noGroups,
                                   ),
                           ),

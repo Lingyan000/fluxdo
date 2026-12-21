@@ -1,5 +1,6 @@
 import 'package:app_icons/app_icons.dart';
-import 'package:common_ui/common_ui.dart' show UiShapesContext, AppEmptyState;
+import 'package:common_ui/common_ui.dart'
+    show UiShapesContext, AppEmptyIcon, AppEmptyState;
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:m3e_ui/m3e_ui.dart';
 import 'package:material_ui/material_ui.dart';
@@ -476,7 +477,7 @@ class _BookmarkMigrationPageState extends ConsumerState<BookmarkMigrationPage> {
                   )
                 : _loadedTopics.isEmpty
                 ? AppEmptyState(
-                    icon: const Icon(Symbols.bookmarks_rounded, size: 48),
+                    icon: const AppEmptyIcon(Symbols.bookmarks_rounded),
                     title: context.l10n.bookmarks_empty,
                   )
                 : ListView.separated(

@@ -380,7 +380,7 @@ class _PagedTabState<T> extends State<_PagedTab<T>>
           }
           if (visible.isEmpty && (items.isEmpty || !notifier.hasMore)) {
             return AppEmptyState(
-              icon: const Icon(Symbols.notifications_rounded),
+              icon: const AppEmptyIcon(Symbols.notifications_rounded),
               title: widget.emptyTitle,
             );
           }

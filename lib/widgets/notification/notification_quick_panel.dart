@@ -822,7 +822,7 @@ class _PanelNotificationListState extends ConsumerState<_PanelNotificationList>
             .toList(growable: false);
         if (visibleNotifications.isEmpty) {
           return AppEmptyState(
-            icon: const Icon(Symbols.notifications_rounded),
+            icon: const AppEmptyIcon(Symbols.notifications_rounded),
             title: context.l10n.notification_empty,
           );
         }

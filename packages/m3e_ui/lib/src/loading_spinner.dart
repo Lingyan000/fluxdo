@@ -1,5 +1,6 @@
 import 'dart:math' as math;
 
+import 'package:common_ui/common_ui.dart' show UiDecor, UiLoadingBuilder;
 import 'package:material_ui/material_ui.dart' hide MaterialShapes, RoundedPolygon;
 import 'package:material_new_shapes/material_new_shapes.dart';
 
@@ -65,6 +66,7 @@ class _LoadingSpinnerState extends State<LoadingSpinner>
 
   /// M3E 开关缓存;关闭时回退经典转圈并停掉本组件的两个 ticker。
   bool _m3eEnabled = true;
+  UiLoadingBuilder? _decoration;
 
   @override
   void initState() {
@@ -80,6 +82,9 @@ class _LoadingSpinnerState extends State<LoadingSpinner>
   void didChangeDependencies() {
     super.didChangeDependencies();
     _m3eEnabled = M3eFlags.of(context).enabled;
+    _decoration = _m3eEnabled
+        ? UiDecor.maybeOf(context)?.loadingIndicator
+        : null;
     _syncTickers();
   }
 
@@ -91,9 +96,9 @@ class _LoadingSpinnerState extends State<LoadingSpinner>
     }
   }
 
-  /// 只有 M3E 开启的不定态需要 ticker,确定态完全由 [progress] 驱动。
+  /// 宿主接管不定态时停止形状动画，确定态始终由实际进度驱动。
   void _syncTickers() {
-    if (_m3eEnabled && widget.progress == null) {
+    if (_m3eEnabled && _decoration == null && widget.progress == null) {
       if (!_cycleController.isAnimating) _cycleController.forward(from: 0);
       if (!_rotationController.isAnimating) _rotationController.repeat();
     } else {
@@ -121,7 +126,7 @@ class _LoadingSpinnerState extends State<LoadingSpinner>
   @override
   Widget build(BuildContext context) {
     // M3E 关闭时回退经典转圈:size 语义平移,线宽按 48→4 的比例缩放。
-    if (!M3eFlags.of(context).enabled) {
+    if (!_m3eEnabled) {
       final indicatorSize = widget._standardSizing ? 24.0 : widget.size;
       return SizedBox(
         width: widget.size,
@@ -137,6 +142,14 @@ class _LoadingSpinnerState extends State<LoadingSpinner>
             ),
           ),
         ),
+      );
+    }
+
+    final decoration = _decoration;
+    if (widget.progress == null && decoration != null) {
+      return SizedBox.square(
+        dimension: widget.size,
+        child: decoration(context, widget.size, color: widget.color),
       );
     }
 

@@ -1,6 +1,9 @@
 import 'dart:convert';
 import 'dart:io';
 
+import 'package:app_icons/app_icons.dart';
+import 'package:common_ui/common_ui.dart';
+import 'package:m3e_ui/m3e_ui.dart';
 import 'package:material_ui/material_ui.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:flutter_test/flutter_test.dart';
@@ -14,6 +17,7 @@ import 'package:fluxdo/theme/shape_presets.dart';
 import 'package:fluxdo/theme/theme_registry.dart';
 import 'package:fluxdo/theme/theme_spec.dart';
 import 'package:fluxdo/theme/theme_style.dart';
+import 'package:fluxdo/widgets/common/theme_decor.dart';
 import 'package:fluxdo/widgets/festival_greeting.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 
@@ -177,6 +181,68 @@ void main() {
   });
 
   group('界面', () {
+    testWidgets('切换主题与节日装饰时保留通知图标，加载图案跟随当前场景', (tester) async {
+      SharedPreferences.setMockInitialValues({
+        'festival_enabled': false,
+        'theme_id': 'galaxy',
+      });
+      final prefs = await SharedPreferences.getInstance();
+      final container = ProviderContainer(
+        overrides: [sharedPreferencesProvider.overrideWithValue(prefs)],
+      );
+      addTearDown(container.dispose);
+      final notifier = container.read(themeProvider.notifier);
+      await tester.pumpWidget(
+        UncontrolledProviderScope(
+          container: container,
+          child: MaterialApp(
+            home: Consumer(
+              builder: (context, ref, child) => ThemeDecor(
+                scene: ref.watch(themeProvider).pageScene,
+                child: child!,
+              ),
+              child: const Column(
+                children: [
+                  AppEmptyIcon(Symbols.notifications_rounded),
+                  LoadingSpinner(size: 24),
+                ],
+              ),
+            ),
+          ),
+        ),
+      );
+      void check(ThemeScene? scene) {
+        expect(find.byIcon(Symbols.notifications_rounded), findsOneWidget);
+        final icon = find.byType(ThemeEmptyIcon);
+        final spinner = find.byType(ThemeLoadingIndicator);
+        if (scene == null) {
+          expect(icon, findsNothing);
+          expect(spinner, findsNothing);
+        } else {
+          expect(tester.widget<ThemeEmptyIcon>(icon).scene, scene);
+          expect(tester.widget<ThemeLoadingIndicator>(spinner).scene, scene);
+        }
+      }
+
+      check(ThemeScene.galaxy);
+      await notifier.setThemeId('cumulus');
+      await tester.pump();
+      check(ThemeScene.cumulus);
+      notifier.setDebugFestival('midautumn');
+      await tester.pump();
+      check(ThemeScene.midautumn);
+      await notifier.setFestivalDecorEnabled(false);
+      await tester.pump();
+      check(null);
+      notifier.setDebugFestival(null);
+      await tester.pump();
+      check(ThemeScene.cumulus);
+      await notifier.setThemeId('cloud');
+      await tester.pump();
+      check(null);
+      await tester.pumpWidget(const SizedBox.shrink());
+    });
+
     Future<ProviderContainer> pump(
       WidgetTester tester,
       Map<String, Object> values,

@@ -841,7 +841,10 @@ class _GroupPageState extends ConsumerState<GroupPage>
         ? const Center(child: LoadingSpinner())
         : error != null
         ? ErrorView(error: error, onRetry: retry)
-        : AppEmptyState(title: empty, icon: const Icon(Symbols.inbox_rounded)),
+        : AppEmptyState(
+            title: empty,
+            icon: const AppEmptyIcon(Symbols.inbox_rounded),
+          ),
   );
 
   Widget _buildMemberColumns() => Padding(

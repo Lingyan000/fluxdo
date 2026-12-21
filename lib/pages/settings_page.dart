@@ -156,7 +156,14 @@ class _SettingsPageState extends ConsumerState<SettingsPage> {
         observers: [_routeInteractionObserver, _escFallbackObserver],
         onGenerateRoute: (_) => InteractionPageRoute(
           settings: const RouteSettings(name: 'settings-detail-empty'),
-          builder: (_) => _buildDetailEmptyState(theme),
+          builder: (context) => Scaffold(
+            body: MasterDetailEmptyState(
+              icon: Symbols.settings_rounded,
+              iconSize: 56,
+              iconSpacing: 12,
+              message: context.l10n.settings_selectHint,
+            ),
+          ),
         ),
       ),
     );
@@ -224,30 +231,6 @@ class _SettingsPageState extends ConsumerState<SettingsPage> {
                 : _buildCategoryList(theme, l10n),
           ),
         ],
-      ),
-    );
-  }
-
-  Widget _buildDetailEmptyState(ThemeData theme) {
-    return Scaffold(
-      body: Center(
-        child: Column(
-          mainAxisSize: MainAxisSize.min,
-          children: [
-            Icon(
-              Symbols.settings_rounded,
-              size: 56,
-              color: theme.colorScheme.outlineVariant,
-            ),
-            const SizedBox(height: 12),
-            Text(
-              context.l10n.settings_selectHint,
-              style: theme.textTheme.bodyLarge?.copyWith(
-                color: theme.colorScheme.onSurfaceVariant,
-              ),
-            ),
-          ],
-        ),
       ),
     );
   }

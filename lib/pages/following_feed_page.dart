@@ -295,7 +295,7 @@ class _FollowingFeedPageState extends ConsumerState<FollowingFeedPage> {
       body = _buildScrollableState(
         bottomInset: bottomInset,
         child: AppEmptyState(
-          icon: const Icon(Symbols.group_rounded),
+          icon: const AppEmptyIcon(Symbols.group_rounded),
           title: context.l10n.followingFeed_empty,
           message: context.l10n.followingFeed_emptyHint,
         ),

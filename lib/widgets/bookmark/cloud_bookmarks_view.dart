@@ -5,6 +5,7 @@ import 'package:common_ui/common_ui.dart'
     show
         AppDropdown,
         AppDropdownItem,
+        AppEmptyIcon,
         AppEmptyState,
         InteractionPageRoute,
         SwipeDismissiblePopupMenuButton,
@@ -679,10 +680,7 @@ class _CloudBookmarksViewState extends ConsumerState<CloudBookmarksView>
                     children: [
                       const SizedBox(height: 64),
                       AppEmptyState(
-                        icon: const Icon(
-                          Symbols.bookmarks_rounded,
-                          size: 48,
-                        ),
+                        icon: const AppEmptyIcon(Symbols.bookmarks_rounded),
                         title: filter.hasActiveFilters
                             ? context.l10n.cloudBookmark_emptyFiltered
                             : context.l10n.bookmarkSync_localEmpty,

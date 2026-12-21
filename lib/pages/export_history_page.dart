@@ -354,7 +354,7 @@ class _EmptyState extends StatelessWidget {
       child: Column(
         mainAxisAlignment: MainAxisAlignment.center,
         children: [
-          Icon(
+          AppEmptyIcon(
             Symbols.history_edu_rounded,
             size: 64,
             color: theme.colorScheme.onSurfaceVariant.withValues(alpha: 0.4),

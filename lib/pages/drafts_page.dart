@@ -194,7 +194,7 @@ class _DraftsPageState extends ConsumerState<DraftsPage> {
                 child: Column(
                   mainAxisAlignment: MainAxisAlignment.center,
                   children: [
-                    Icon(
+                    AppEmptyIcon(
                       Symbols.drafts_rounded,
                       size: 64,
                       color: context.appColors.grey,

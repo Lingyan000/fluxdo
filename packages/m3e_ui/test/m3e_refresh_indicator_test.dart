@@ -392,7 +392,11 @@ Matrix4 _overPullRotation(WidgetTester tester) => tester
     )
     .transform;
 
-Widget _testLoadingDecoration(BuildContext context, double size) =>
+Widget _testLoadingDecoration(
+  BuildContext context,
+  double size, {
+  Color? color,
+}) =>
     SizedBox.square(
       key: const ValueKey('test-loading-decoration'),
       dimension: size,

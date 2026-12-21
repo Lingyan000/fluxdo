@@ -352,6 +352,7 @@ class _ChannelListView extends StatelessWidget {
       return MasterDetailEmptyState(
         icon: Symbols.forum_rounded,
         message: emptyMessage,
+        detail: false,
       );
     }
     return ListView.builder(

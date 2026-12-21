@@ -7,8 +7,7 @@ import 'package:material_ui/material_ui.dart';
 ///
 /// 每个图案有自己的一段循环动画：
 /// - [phase]：循环进度，取小数部分，0 与 1 首尾相接；
-/// - [intensity]：动效强度，0 为静止图案，1 为完整动画。加载时恒为 1，
-///   点一下播一遍时由调用方先升后降，首尾都能平滑回到静止。
+/// - [intensity]：动效强度，0 为静止图案，1 为完整动画。刷新时恒为 1。
 class FestivalMotif extends StatelessWidget {
   const FestivalMotif({
     super.key,
@@ -23,18 +22,6 @@ class FestivalMotif extends StatelessWidget {
   final double size;
   final double phase;
   final double intensity;
-
-  /// 有自绘图案的节日
-  static const ids = [
-    'spring',
-    'lantern',
-    'dragonboat',
-    'qixi',
-    'midautumn',
-    'chongyang',
-    'laba',
-    'winter',
-  ];
 
   @override
   Widget build(BuildContext context) {

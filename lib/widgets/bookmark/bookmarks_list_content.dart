@@ -1,5 +1,5 @@
 import 'package:common_ui/common_ui.dart'
-    show AppDropdown, AppDropdownItem, UiShapesContext;
+    show AppDropdown, AppDropdownItem, AppEmptyIcon, UiShapesContext;
 import 'package:material_ui/material_ui.dart';
 import 'package:app_icons/app_icons.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
@@ -600,7 +600,11 @@ class BookmarksListContent extends ConsumerWidget {
       child: Column(
         mainAxisAlignment: MainAxisAlignment.center,
         children: [
-          Icon(Symbols.bookmark_rounded, size: 64, color: context.appColors.grey),
+          AppEmptyIcon(
+            Symbols.bookmark_rounded,
+            size: 64,
+            color: context.appColors.grey,
+          ),
           const SizedBox(height: 16),
           Text(
             context.l10n.bookmarks_empty,

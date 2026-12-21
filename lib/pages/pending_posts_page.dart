@@ -60,7 +60,7 @@ class _PendingPostsPageState extends ConsumerState<PendingPostsPage> {
                 child: Column(
                   mainAxisAlignment: MainAxisAlignment.center,
                   children: [
-                    Icon(
+                    AppEmptyIcon(
                       Symbols.pending_actions_rounded,
                       size: 64,
                       color: context.appColors.grey,

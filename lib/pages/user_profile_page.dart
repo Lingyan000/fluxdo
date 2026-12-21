@@ -2506,7 +2506,7 @@ class _UserProfilePageState extends ConsumerState<UserProfilePage>
         padding: const EdgeInsets.all(20),
         itemCount: 1,
         itemBuilder: (context, _) => AppEmptyState(
-          icon: const Icon(Symbols.workspace_premium_rounded),
+          icon: const AppEmptyIcon(Symbols.workspace_premium_rounded),
           title: context.l10n.myBadges_empty,
         ),
       );
@@ -2815,7 +2815,7 @@ class _UserProfilePageState extends ConsumerState<UserProfilePage>
     // 空状态
     if (actions.isEmpty) {
       return AppEmptyState(
-        icon: const Icon(Symbols.inbox_rounded),
+        icon: const AppEmptyIcon(Symbols.inbox_rounded),
         title: context.l10n.userProfile_noContent,
       );
     }
@@ -3106,7 +3106,7 @@ class _UserProfilePageState extends ConsumerState<UserProfilePage>
             summary.topCategories.isEmpty &&
             summary.badges.isEmpty)
           AppEmptyState(
-            icon: const Icon(Symbols.summarize_rounded),
+            icon: const AppEmptyIcon(Symbols.summarize_rounded),
             title: context.l10n.userProfile_noSummary,
           ),
       ],
@@ -3822,7 +3822,7 @@ class _UserProfilePageState extends ConsumerState<UserProfilePage>
     // 空状态
     if (topics.isEmpty) {
       return AppEmptyState(
-        icon: const Icon(Symbols.how_to_vote_rounded),
+        icon: const AppEmptyIcon(Symbols.how_to_vote_rounded),
         title: context.l10n.userProfile_noVotes,
       );
     }

@@ -29,11 +29,13 @@ import 'package:fluxdo/services/discourse/discourse_service.dart';
 import 'package:fluxdo/services/discourse_cache_manager.dart';
 import 'package:fluxdo/services/local_notification_service.dart';
 import 'package:fluxdo/services/preloaded_data_service.dart';
+import 'package:fluxdo/theme/scene/theme_scene.dart';
 import 'package:fluxdo/utils/app_scroll_behavior.dart';
 import 'package:fluxdo/utils/platform_utils.dart';
 import 'package:fluxdo/utils/scroll_busy_signal.dart';
 import 'package:fluxdo/widgets/common/search_capsule.dart';
 import 'package:fluxdo/widgets/common/smart_avatar.dart';
+import 'package:fluxdo/widgets/common/theme_decor.dart';
 import 'package:fluxdo/widgets/search/search_filter_panel.dart';
 import 'package:fluxdo/widgets/search/search_list_row.dart';
 import 'package:fluxdo/widgets/search/search_list_skeleton.dart';
@@ -208,6 +210,7 @@ Future<ProviderContainer> _pumpSearch(
   VoidCallback? onClose,
   User? currentUser,
   List<TopicDetail> viewed = const [],
+  ThemeScene? scene,
   Map<String, Object> mockPrefs = const {},
 }) async {
   SharedPreferences.setMockInitialValues(mockPrefs);
@@ -261,10 +264,13 @@ Future<ProviderContainer> _pumpSearch(
           locale: const Locale('zh'),
           supportedLocales: AppLocaleUtils.supportedLocales,
           localizationsDelegates: GlobalMaterialLocalizations.delegates,
-          home: SearchPage(
-            initialQuery: initialQuery,
-            embeddedMaster: onClose != null,
-            onClose: onClose,
+          home: ThemeDecor(
+            scene: scene,
+            child: SearchPage(
+              initialQuery: initialQuery,
+              embeddedMaster: onClose != null,
+              onClose: onClose,
+            ),
           ),
         ),
       ),
@@ -502,6 +508,38 @@ void main() {
     // 清栈推迟到卸载完成之后
     await tester.pump();
     expect(container.read(selectedSearchProvider).hasSelection, isFalse);
+  });
+
+  testWidgets('主题搜索等待历史加载，区分空输入和无结果，保留清除操作', (tester) async {
+    _seedSite();
+    final service = _SearchService()..holdRecentSearches = true;
+    await _pumpSearch(
+      tester,
+      service,
+      scene: ThemeScene.galaxy,
+      currentUser: _user('reader'),
+    );
+    expect(find.text(S.current.search_emptyHint), findsNothing);
+    service.recentPending.single.complete([]);
+    await tester.pumpAndSettle();
+    expect(find.text(S.current.search_emptyHint), findsOneWidget);
+    expect(
+      tester.widget<ThemeEmptyIcon>(find.byType(ThemeEmptyIcon)).icon,
+      Symbols.search_rounded,
+    );
+    await _submit(tester, '查询');
+    service.pending.single.complete(_result());
+    await tester.pumpAndSettle();
+    expect(find.text(S.current.search_noResults), findsOneWidget);
+    expect(
+      tester.widget<ThemeEmptyIcon>(find.byType(ThemeEmptyIcon)).icon,
+      Symbols.search_off_rounded,
+    );
+    await tester.tap(find.text(S.current.search_clearKeyword));
+    await tester.pumpAndSettle();
+    expect(find.text(S.current.search_noResults), findsNothing);
+    expect(find.text(S.current.search_emptyHint), findsNothing);
+    expect(find.text('查询'), findsOneWidget);
   });
 
   testWidgets('未登录游客不请求历史记录，首帧直接显示空态且无全屏 LoadingSpinner', (tester) async {

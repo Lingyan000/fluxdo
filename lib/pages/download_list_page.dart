@@ -106,7 +106,7 @@ class _DownloadListPageState extends ConsumerState<DownloadListPage> {
               child: Column(
                 mainAxisAlignment: MainAxisAlignment.center,
                 children: [
-                  Icon(
+                  AppEmptyIcon(
                     Symbols.download_rounded,
                     size: 64,
                     color: theme.colorScheme.onSurfaceVariant.withValues(

@@ -6,6 +6,9 @@ import 'package:material_ui/material_ui.dart';
 import 'package:flutter/rendering.dart';
 import 'package:flutter/services.dart';
 import 'package:common_ui/common_ui.dart';
+import 'package:app_icons/app_icons.dart';
+import 'package:m3e_ui/m3e_ui.dart';
+import 'package:fluxdo/widgets/common/theme_decor.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:fluxdo/theme/theme_registry.dart';
 import 'package:fluxdo/theme/theme_resolver.dart';
@@ -192,7 +195,10 @@ void main() {
       phones.add(
         Theme(
           data: ThemeData(colorScheme: scheme, fontFamily: 'MiSans'),
-          child: _ScenePhone(id: id),
+          child: ThemeDecor(
+            scene: ThemeScene.festivals[id],
+            child: _ScenePhone(id: id),
+          ),
         ),
       );
     }
@@ -288,22 +294,19 @@ class _ScenePhone extends StatelessWidget {
                   elevation: 3,
                   shape: const CircleBorder(),
                   color: s.surfaceContainerHigh,
-                  child: SizedBox.square(
+                  child: const SizedBox.square(
                     dimension: 48,
                     child: Center(
-                      child: FestivalMotif(festivalId: id, size: 30),
+                      child: LoadingSpinner(size: 38),
                     ),
                   ),
                 ),
-                Expanded(
-                  child: UiDecor(
-                    cornerBadge: (_) => FestivalMotif(festivalId: id, size: 26),
-                    child: const AppEmptyState(
-                      icon: Icon(Icons.notifications_none_rounded),
-                      title: '暂无通知',
-                      message: '有新的回复和提及时会出现在这里',
-                      animate: false,
-                    ),
+                const Expanded(
+                  child: AppEmptyState(
+                    icon: AppEmptyIcon(Symbols.notifications_rounded),
+                    title: '暂无通知',
+                    message: '有新的回复和提及时会出现在这里',
+                    animate: false,
                   ),
                 ),
               ],

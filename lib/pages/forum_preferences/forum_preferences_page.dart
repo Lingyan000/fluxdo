@@ -629,7 +629,10 @@ class _ForumPreferencesPageState extends ConsumerState<ForumPreferencesPage> {
               ),
               emptyPane: PageBackdrop(
                 child: AppEmptyState(
-                  icon: const Icon(Symbols.settings_rounded),
+                  icon: const AppEmptyIcon(
+                    Symbols.settings_rounded,
+                    detail: true,
+                  ),
                   title: context.l10n.settings_selectHint,
                 ),
               ),

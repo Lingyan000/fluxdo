@@ -50,7 +50,9 @@ description: 编写或修改 FluxDO 页面、弹窗、列表、设置项和原�
 
 `AppLoadingSwitcher.identity` 应包含账号、查询等内容身份。错误和空结果通过 `child` 呈现，结束请求后同步更新 `loading`。组件实现见 [app_content_state.dart](../../../packages/common_ui/lib/src/app_content_state.dart)。
 
-`UiDecor.cornerBadge` 由 `AppEmptyState` 消费，`UiDecor.loadingIndicator` 由 M3E 刷新圆片消费。普通 `LoadingSpinner` 和原生刷新回退分支使用各自的加载动画。应用级节日接入见 [fluxdo-theme](../fluxdo-theme/SKILL.md)。
+整页内容为空时给 `AppEmptyState.icon` 传 `AppEmptyIcon`，例如 `const AppEmptyIcon(Symbols.notifications_rounded)`。宿主通过 `UiDecor.emptyIcon` 在原图标周围绘制静态主题细节。分栏待选由 `MasterDetailEmptyState` 统一接入。局部提示、权限、错误和自定义内容直接用原图标。
+
+M3E 开启时，页面和行内的 `LoadingSpinner` 使用 `UiDecor.loadingIndicator`。有实际进度时传入 `progress`，保持确定态。下拉刷新可通过 `UiDecor.refreshIndicator` 让同一图案跟随手势、等待和收起，组件仍负责阈值和越过阈值后的旋转。应用级接入见 [fluxdo-theme](../fluxdo-theme/SKILL.md)。
 
 ## 控件
 

@@ -142,7 +142,8 @@ class RefreshRevealScrollPhysics extends ScrollPhysics {
 /// 均翻车:SDK 的 onStatusChange 不通知 snap→refresh 与收尾→null
 /// 两个转移,外挂层必然漏状态(卡半截/闪现),该路线已废弃。
 ///
-/// 展示层对照 Compose PullToRefreshDefaults.LoadingIndicator:
+/// 宿主可通过 [UiDecor.refreshIndicator] 为整个刷新过程提供同一图案。
+/// 默认展示层对照 Compose PullToRefreshDefaults.LoadingIndicator:
 /// primaryContainer 圆形容器内的同一个形状贯穿全程 —— 下拉时确定态
 /// LoadingSpinner 由圆形 morph 到 SoftBurst,越过阈值继续拉则整体旋转;
 /// 松手后渐变为不定态循环 morph;结束或取消时容器滑回顶缘,形状随之
@@ -1118,8 +1119,8 @@ class _M3eRefreshCoreState extends State<_M3eRefreshCore>
 
 /// 刷新阶段的统一图案，供普通圆片和自定义下拉容器共同使用。
 ///
-/// M3E 开启时全程是同一个形状:下拉为确定态 [LoadingSpinner]
-/// ([progress] 超过 1 的部分转换为整体旋转),刷新中渐变为不定态。
+/// M3E 开启时下拉进度由手势驱动，超过阈值的部分转换为整体旋转。
+/// 宿主图案直接从手势切换为循环，默认 [LoadingSpinner] 在两种形状间渐变。
 /// 关闭时为经典进度环,到达阈值轻微放大。
 class M3eRefreshProgress extends StatelessWidget {
   const M3eRefreshProgress({
@@ -1150,30 +1151,38 @@ class M3eRefreshProgress extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     if (!M3eFlags.of(context).enabled) return _buildClassic(context);
+    final indicator = UiDecor.maybeOf(context)?.refreshIndicator;
     final Widget child;
-    if (refreshing) {
-      child =
-          UiDecor.maybeOf(context)?.loadingIndicator?.call(context, size) ??
-          LoadingSpinner(size: size, color: color);
+    if (refreshing && indicator == null) {
+      child = LoadingSpinner(size: size, color: color);
     } else {
-      // 拉过阈值后形状已完成 morph,继续下拉从 0 起逆时针整体旋转,
-      // 避免旋转在阈值处跳变。
+      // 拉过阈值后从 0 起逆时针整体旋转，吸附时随多拉的距离一起归零。
       final overPull = math.max(0.0, progress - 1);
+      final value = progress.clamp(0.0, 1.0);
       child = Transform.rotate(
         angle: -overPull * math.pi,
         child: Semantics(
           label: MaterialLocalizations.of(
             context,
           ).refreshIndicatorSemanticLabel,
-          child: LoadingSpinner(
-            key: const ValueKey('refresh-pull-progress'),
-            progress: progress.clamp(0.0, 1.0),
-            size: size,
-            color: color,
-          ),
+          child: indicator != null
+              ? indicator(
+                  context,
+                  size,
+                  color: color,
+                  pullProgress: refreshing ? null : value,
+                )
+              : LoadingSpinner(
+                  key: const ValueKey('refresh-pull-progress'),
+                  progress: value,
+                  size: size,
+                  color: color,
+                ),
         ),
       );
     }
+    // 宿主图案跨阶段保留 State，避免淡入淡出时出现两根重叠的弧线。
+    if (indicator != null) return SizedBox.square(dimension: size, child: child);
     return SizedBox.square(
       dimension: size,
       child: AnimatedSwitcher(
@@ -1187,8 +1196,7 @@ class M3eRefreshProgress extends StatelessWidget {
 
   Widget _buildClassic(BuildContext context) {
     if (refreshing) {
-      return UiDecor.maybeOf(context)?.loadingIndicator?.call(context, size) ??
-          LoadingSpinner(size: size, color: color);
+      return LoadingSpinner(size: size, color: color);
     }
     const transition = Duration(milliseconds: 160);
     return AnimatedScale(

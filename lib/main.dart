@@ -114,7 +114,7 @@ import 'theme/theme_resolver.dart';
 import 'theme/theme_style.dart';
 import 'widgets/common/app_background_layer.dart';
 import 'widgets/common/paper_texture.dart';
-import 'widgets/festival/festival_decor.dart';
+import 'widgets/common/theme_decor.dart';
 import 'widgets/common/theme_scene_background.dart';
 import 'widgets/layout/immersive_insets_hold.dart';
 import 'theme/app_background.dart';
@@ -1215,15 +1215,8 @@ class _MainAppState extends ConsumerState<MainApp> {
                         PageBackgroundScope(
                           backgroundBuilder: pageBackground,
                           transparentContent: themeState.transparentContent,
-                          // 节日装饰：空状态与下拉刷新里的节日图案。
-                          // UiDecor 恒驻、只换内容，切换节日不会重建路由树
-                          child: UiDecor(
-                            cornerBadge: themeState.isFestivalDecorActive
-                                ? festivalCornerBadge
-                                : null,
-                            loadingIndicator: themeState.isFestivalDecorActive
-                                ? festivalLoadingIndicator
-                                : null,
+                          child: ThemeDecor(
+                            scene: scene,
                             child: child!,
                           ),
                         ),

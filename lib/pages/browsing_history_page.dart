@@ -242,7 +242,11 @@ class _BrowsingHistoryPageState extends ConsumerState<BrowsingHistoryPage> {
               child: Column(
                 mainAxisAlignment: MainAxisAlignment.center,
                 children: [
-                  Icon(Symbols.history_rounded, size: 64, color: context.appColors.grey),
+                  AppEmptyIcon(
+                    Symbols.history_rounded,
+                    size: 64,
+                    color: context.appColors.grey,
+                  ),
                   const SizedBox(height: 16),
                   Text(
                     context.l10n.browsingHistory_empty,

@@ -1296,6 +1296,18 @@ class _SearchPageState extends ConsumerState<SearchPage> {
         ref.watch(preferencesProvider.select((p) => p.longPressPreview));
     const listPadding = EdgeInsets.fromLTRB(12, 4, 12, 16);
     final hasRecent = recentState.items.isNotEmpty;
+    // 历史记录尚未返回时沿用骨架，输入后的建议和筛选仍由搜索工具区负责。
+    if (recentState.hasLoaded &&
+        !hasRecent &&
+        viewed.isEmpty &&
+        UiDecor.maybeOf(context)?.emptyIcon != null) {
+      return _withSearchTools(
+        child: AppEmptyState(
+          icon: const AppEmptyIcon(Symbols.search_rounded),
+          title: context.l10n.search_emptyHint,
+        ),
+      );
+    }
     return _withSearchTools(
       child: AppLoadingSwitcher(
         identity: ('recent_searches', username),
@@ -1608,7 +1620,7 @@ class _SearchPageState extends ConsumerState<SearchPage> {
     return Padding(
       padding: EdgeInsets.only(bottom: keyboardInset),
       child: AppEmptyState(
-        icon: const Icon(Symbols.search_off_rounded),
+        icon: const AppEmptyIcon(Symbols.search_off_rounded),
         title: context.l10n.search_noResults,
         message: waiting ? null : context.l10n.search_tryOtherKeywords,
         // 关键词搜不到时 AI 语义搜索可能还在途，结果回来会替换掉这个空态

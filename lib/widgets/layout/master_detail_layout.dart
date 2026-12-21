@@ -375,7 +375,7 @@ class _DefaultEmptyState extends StatelessWidget {
   }
 }
 
-/// 平行视界 detail 区空状态的统一样式。
+/// 平行视界的空状态。默认表示详情待选，主列表为空时设置 [detail] 为 false。
 ///
 /// 各页面自定义空态（emptyDetail）时应使用本组件、只定制 icon/message，
 /// 不要自己拼 Center/Column，也不要自己包 ColoredBox 铺底——背景由
@@ -386,11 +386,15 @@ class MasterDetailEmptyState extends StatelessWidget {
     required this.icon,
     required this.message,
     this.iconSize = 64,
+    this.iconSpacing = 16,
+    this.detail = true,
   });
 
   final IconData icon;
   final String message;
   final double iconSize;
+  final double iconSpacing;
+  final bool detail;
 
   @override
   Widget build(BuildContext context) {
@@ -399,10 +403,18 @@ class MasterDetailEmptyState extends StatelessWidget {
       child: Column(
         mainAxisSize: MainAxisSize.min,
         children: [
-          Icon(icon, size: iconSize, color: theme.colorScheme.outlineVariant),
-          const SizedBox(height: 16),
+          Flexible(
+            child: AppEmptyIcon(
+              icon,
+              detail: detail,
+              size: iconSize,
+              color: theme.colorScheme.outlineVariant,
+            ),
+          ),
+          SizedBox(height: iconSpacing),
           Text(
             message,
+            textAlign: TextAlign.center,
             style: theme.textTheme.bodyLarge?.copyWith(
               color: theme.colorScheme.onSurfaceVariant,
             ),
