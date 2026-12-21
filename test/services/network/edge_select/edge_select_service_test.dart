@@ -119,7 +119,7 @@ void main() {
       expect(emptyIpWinner.winner, isNull);
     });
 
-    test('字段缺失时使用安全默认值，不抛异常', () {
+    test('字段缺失或含未知字段时安全容错，不抛异常', () {
       final minimal = EdgeSelectStatus.tryParseJson('{}');
       expect(minimal, isNotNull);
       expect(minimal!.enabled, isFalse);
@@ -130,6 +130,22 @@ void main() {
       expect(minimal.lastError, isNull);
       expect(minimal.lastRaceAt, isNull);
       expect(minimal.state, isNull);
+
+      final withUnknown = EdgeSelectStatus.tryParseJson(
+        jsonEncode({
+          'enabled': true,
+          'phase': 'ready',
+          'tested': 8,
+          'passed': 4,
+          'unknownField': 'future-value',
+          'nestedExtra': {'a': 1, 'b': [2, 3]},
+        }),
+      );
+      expect(withUnknown, isNotNull);
+      expect(withUnknown!.enabled, isTrue);
+      expect(withUnknown.phase, EdgeSelectPhase.ready);
+      expect(withUnknown.tested, 8);
+      expect(withUnknown.passed, 4);
     });
 
     test('非法 JSON 或非对象载荷返回 null', () {
@@ -385,6 +401,223 @@ void main() {
 
       nextCode = -2;
       expect(await service.reselect(), EdgeSelectReselectResult.failed);
+    });
+
+    test('自定义 Atlas 地址支持默认、保存、非法输入拦截、恢复默认与关闭时传 null', () async {
+      SharedPreferences.setMockInitialValues({});
+      final prefs = await SharedPreferences.getInstance();
+      final pushedConfigs = <Map<String, dynamic>>[];
+
+      final core = NetCoreService.forTesting(
+        controlExecutor: _FakeControlExecutor(),
+        supportsEdgeSelect: true,
+        setEdgeSelectHandler: (configJson) {
+          pushedConfigs.add(
+            (jsonDecode(configJson) as Map).cast<String, dynamic>(),
+          );
+          return 0;
+        },
+        edgeSelectStatusJsonHandler: () => jsonEncode({
+          'enabled': true,
+          'phase': 'ready',
+        }),
+        edgeSelectReselectHandler: (_) => 0,
+      );
+      final service = EdgeSelectService.forTesting(coreService: core);
+      addTearDown(service.disposeForTesting);
+
+      await service.initialize(prefs);
+      await core.start(const NetCoreConfig());
+      await service.setEnabled(true);
+
+      // 默认状态使用默认 Atlas 地址
+      expect(service.current.customAtlasUrl, isNull);
+      expect(service.current.isUsingDefaultAtlasUrl, isTrue);
+      expect(
+        service.current.effectiveAtlasUrl,
+        EdgeSelectConstants.atlasRoutesUrl,
+      );
+      expect(
+        pushedConfigs.last['atlasRoutesUrl'],
+        EdgeSelectConstants.atlasRoutesUrl,
+      );
+
+      // 非法地址均被拦截，不保存也不下发
+      final pushCountBeforeInvalid = pushedConfigs.length;
+      for (final invalid in [
+        'http://atlas.example.com/v1/routes',
+        'atlas.example.com/v1/routes',
+        'https://',
+        'https:///v1/routes',
+        'https://user:pass@atlas.example.com/v1/routes',
+        'https://atlas.example.com/v1/routes with space',
+        'https://atlas.example.com/v1/routes#section',
+      ]) {
+        expect(
+          await service.setAtlasRoutesUrl(invalid),
+          isFalse,
+          reason: invalid,
+        );
+      }
+      expect(prefs.getString(EdgeSelectConstants.atlasUrlKey), isNull);
+      expect(service.current.customAtlasUrl, isNull);
+      expect(pushedConfigs.length, pushCountBeforeInvalid);
+
+      // 保存合法的 https:// 自定义地址并下发给核心
+      const customUrl = 'https://mirror.example.com/v1/routes';
+      expect(await service.setAtlasRoutesUrl('  $customUrl  '), isTrue);
+      expect(service.current.customAtlasUrl, customUrl);
+      expect(service.current.isUsingDefaultAtlasUrl, isFalse);
+      expect(service.current.effectiveAtlasUrl, customUrl);
+      expect(prefs.getString(EdgeSelectConstants.atlasUrlKey), customUrl);
+      expect(pushedConfigs.last['atlasRoutesUrl'], customUrl);
+
+      // 关闭 Atlas 开关时向核心传 null，重新开启后继续使用自定义地址
+      await service.setAtlasEnabled(false);
+      expect(pushedConfigs.last['atlasRoutesUrl'], isNull);
+      await service.setAtlasEnabled(true);
+      expect(pushedConfigs.last['atlasRoutesUrl'], customUrl);
+
+      // 重启后从持久化恢复自定义地址
+      final restoredPushes = <Map<String, dynamic>>[];
+      final core2 = NetCoreService.forTesting(
+        controlExecutor: _FakeControlExecutor(),
+        supportsEdgeSelect: true,
+        setEdgeSelectHandler: (configJson) {
+          restoredPushes.add(
+            (jsonDecode(configJson) as Map).cast<String, dynamic>(),
+          );
+          return 0;
+        },
+        edgeSelectStatusJsonHandler: () => jsonEncode({
+          'enabled': true,
+          'phase': 'ready',
+        }),
+        edgeSelectReselectHandler: (_) => 0,
+      );
+      final restored = EdgeSelectService.forTesting(coreService: core2);
+      addTearDown(restored.disposeForTesting);
+      await restored.initialize(prefs);
+      await core2.start(const NetCoreConfig());
+      expect(restored.current.customAtlasUrl, customUrl);
+      expect(restoredPushes.last['atlasRoutesUrl'], customUrl);
+
+      // 恢复默认后清除持久化键并回推默认地址
+      expect(await service.resetAtlasRoutesUrl(), isTrue);
+      expect(service.current.customAtlasUrl, isNull);
+      expect(service.current.isUsingDefaultAtlasUrl, isTrue);
+      expect(prefs.getString(EdgeSelectConstants.atlasUrlKey), isNull);
+      expect(
+        pushedConfigs.last['atlasRoutesUrl'],
+        EdgeSelectConstants.atlasRoutesUrl,
+      );
+
+      // 持久化中为空串或损坏地址时回退默认地址
+      SharedPreferences.setMockInitialValues({
+        EdgeSelectConstants.enabledKey: true,
+        EdgeSelectConstants.atlasUrlKey: 'http://corrupted.example.com',
+      });
+      final corruptedPrefs = await SharedPreferences.getInstance();
+      final core3 = NetCoreService.forTesting(
+        controlExecutor: _FakeControlExecutor(),
+        supportsEdgeSelect: true,
+        setEdgeSelectHandler: (_) => 0,
+        edgeSelectStatusJsonHandler: () => null,
+        edgeSelectReselectHandler: (_) => 0,
+      );
+      final fallbackService = EdgeSelectService.forTesting(coreService: core3);
+      addTearDown(fallbackService.disposeForTesting);
+      await fallbackService.initialize(corruptedPrefs);
+      expect(fallbackService.current.isUsingDefaultAtlasUrl, isTrue);
+      expect(
+        fallbackService.current.effectiveAtlasUrl,
+        EdgeSelectConstants.atlasRoutesUrl,
+      );
+    });
+
+    test('轮询间隔在测速中与触发操作后缩短，稳定后回到常规间隔且后台停表', () async {
+      SharedPreferences.setMockInitialValues({
+        EdgeSelectConstants.enabledKey: true,
+      });
+      final prefs = await SharedPreferences.getInstance();
+      const steadyInterval = Duration(milliseconds: 240);
+      const fastInterval = Duration(milliseconds: 30);
+      var phase = 'ready';
+      var pollCount = 0;
+
+      final core = NetCoreService.forTesting(
+        controlExecutor: _FakeControlExecutor(),
+        supportsEdgeSelect: true,
+        setEdgeSelectHandler: (_) => 0,
+        edgeSelectStatusJsonHandler: () {
+          pollCount++;
+          return jsonEncode({
+            'enabled': true,
+            'phase': phase,
+            'tested': pollCount,
+            'passed': phase == 'ready' ? 2 : 0,
+          });
+        },
+        edgeSelectReselectHandler: (_) => 0,
+      );
+      final service = EdgeSelectService.forTesting(
+        coreService: core,
+        pollInterval: steadyInterval,
+        fastPollInterval: fastInterval,
+      );
+      addTearDown(service.disposeForTesting);
+
+      await service.initialize(prefs);
+      await core.start(const NetCoreConfig());
+      // 已处于稳定态 ready 时使用常规轮询间隔
+      expect(service.currentPollInterval, steadyInterval);
+
+      // 进入 racing 后自动切到短间隔并快速刷新
+      phase = 'racing';
+      await service.refreshStatus();
+      expect(service.currentPollInterval, fastInterval);
+      final countAtRaceStart = pollCount;
+      await Future<void>.delayed(const Duration(milliseconds: 110));
+      expect(pollCount, greaterThanOrEqualTo(countAtRaceStart + 2));
+
+      // 稳定到 ready 后自动恢复常规间隔
+      phase = 'ready';
+      await Future<void>.delayed(const Duration(milliseconds: 55));
+      expect(service.currentPollInterval, steadyInterval);
+
+      // 触发重新优选后进入短间隔，稳定到 failed 后恢复常规间隔
+      expect(await service.reselect(), EdgeSelectReselectResult.started);
+      expect(service.currentPollInterval, fastInterval);
+      phase = 'failed';
+      await Future<void>.delayed(const Duration(milliseconds: 55));
+      expect(service.currentPollInterval, steadyInterval);
+
+      // 修改来源或地址后进入短间隔，稳定到 idle 后恢复常规间隔
+      await service.setAtlasRoutesUrl('https://custom.example.com/v1/routes');
+      expect(service.currentPollInterval, fastInterval);
+      phase = 'idle';
+      await Future<void>.delayed(const Duration(milliseconds: 55));
+      expect(service.currentPollInterval, steadyInterval);
+
+      await service.setCommunityEnabled(false);
+      expect(service.currentPollInterval, fastInterval);
+      await Future<void>.delayed(const Duration(milliseconds: 55));
+      expect(service.currentPollInterval, steadyInterval);
+
+      // 测速中退后台立即停表，回前台恢复短间隔
+      phase = 'racing';
+      await service.refreshStatus();
+      expect(service.currentPollInterval, fastInterval);
+      service.setForeground(false);
+      expect(service.isPolling, isFalse);
+      expect(service.currentPollInterval, isNull);
+      final countAtBg = pollCount;
+      await Future<void>.delayed(const Duration(milliseconds: 90));
+      expect(pollCount, countAtBg);
+
+      service.setForeground(true);
+      expect(service.isPolling, isTrue);
+      expect(service.currentPollInterval, fastInterval);
     });
   });
 
