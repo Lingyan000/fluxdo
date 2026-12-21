@@ -15,6 +15,41 @@ import 'package:fluxdo/widgets/common/hero_image.dart';
 import 'package:fluxdo/widgets/content/discourse_image.dart';
 
 void main() {
+  testWidgets('内嵌图片长按可复制图片，不提供链接和收藏表情', (tester) async {
+    tester.view.devicePixelRatio = 1;
+    addTearDown(tester.view.resetDevicePixelRatio);
+    const url =
+        'data:image/png;base64,'
+        'iVBORw0KGgoAAAANSUhEUgAAAAUAAAAFCAYAAACNbyblAAAAHElEQVQI12P4//8/'
+        'w38GIAXDIBKE0DHxgljNBAAO9TXL0Y4OHwAAAABJRU5ErkJggg==';
+    final render = FluxdoRenderCallbacks.generic(heroTagNamespace: 'inline');
+    await tester.pumpWidget(
+      TranslationProvider(
+        child: MaterialApp(
+          navigatorKey: navigatorKey,
+          home: Center(
+            child: render.render(
+              cookedHtml: '<p><img src="$url" width="80" height="60"></p>',
+            ),
+          ),
+        ),
+      ),
+    );
+    final held = await tester.startGesture(
+      tester.getCenter(find.byType(ImageLiftSource)),
+    );
+    await tester.pump(const Duration(milliseconds: 360));
+    expect(find.text(S.current.image_copyImage), findsOneWidget);
+    expect(find.text(S.current.image_copyLink), findsNothing);
+    expect(find.text(S.current.sticker_saveImageAsSticker), findsNothing);
+    await held.up();
+    await navigatorKey.currentState!.maybePop();
+    await tester.pump();
+    await tester.pump(const Duration(milliseconds: 400));
+    expect(ImageLiftMenu.activeSource.value, isNull);
+    await tester.pumpWidget(const SizedBox.shrink());
+  });
+
   testWidgets('普通图片的 Hero 和查看器记录使用屏上图片的实际 provider', (tester) async {
     tester.view.devicePixelRatio = 1;
     addTearDown(tester.view.resetDevicePixelRatio);

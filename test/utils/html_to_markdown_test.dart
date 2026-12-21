@@ -61,6 +61,35 @@ void main() {
   });
 
   group('图片 upload:// 短链', () {
+    test('普通图、灯箱和单图引用都不写入内嵌数据，已有的上传短链仍优先', () {
+      const src = 'data:image/svg+xml;charset=utf-8;base64,PHN2Zy8+';
+      expect(HtmlToMarkdown.convert('<p><img src="$src"></p>'), '[image]');
+      expect(
+        HtmlToMarkdown.convert(
+          '<a class="lightbox extra" href="$src"><img src="$src"></a>',
+        ),
+        '[image]',
+      );
+      expect(HtmlToMarkdown.buildImageMarkdown(src: src), '[image]');
+      expect(
+        HtmlToMarkdown.convert('<img src="$src" data-base62-sha1="abc">'),
+        contains('](upload://abc.svg)'),
+      );
+    });
+
+    test('地址前的空格和换行不会把内嵌数据带进引用', () {
+      const src = ' \n\tDATA:image/svg+xml;base64,PHN2Zy8+';
+      expect(HtmlToMarkdown.convert('<img src="$src">'), '[image]');
+      expect(
+        HtmlToMarkdown.convert(
+          '<a class="lightbox" href="$src"><img src="$src"></a>',
+        ),
+        '[image]',
+      );
+      expect(HtmlToMarkdown.convert('<a href="$src">图</a>'), '图');
+      expect(HtmlToMarkdown.extensionFromUrl(src), 'svg');
+    });
+
     test('data-base62-sha1 优先:lightbox 链接转短链', () {
       final md = HtmlToMarkdown.convert(
         '<div class="lightbox-wrapper">'

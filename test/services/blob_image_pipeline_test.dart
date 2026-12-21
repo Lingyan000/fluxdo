@@ -97,6 +97,100 @@ void main() {
     }
   }
 
+  const png =
+      'iVBORw0KGgoAAAANSUhEUgAAAAUAAAAFCAYAAACNbyblAAAAHElEQVQI12P4//8/'
+      'w38GIAXDIBKE0DHxgljNBAAO9TXL0Y4OHwAAAABJRU5ErkJggg==';
+  const inline = 'data:image/png;base64,$png';
+
+  test('普通图、动图和 AVIF 的诊断标签省略内嵌数据，缓存键仍区分图片', () {
+    for (final mime in ['png', 'gif', 'webp', 'apng', 'avif']) {
+      final uri = 'data:image/$mime;base64,$png';
+      final provider = discourseImageProvider(uri);
+      expect(provider.toString(), isNot(contains(png)));
+      expect(
+        resizeContentImage(provider, width: 80, height: 60).toString(),
+        isNot(contains(png)),
+      );
+      expect(provider, equals(discourseImageProvider(uri)));
+      expect(provider, isNot(equals(discourseImageProvider('${uri}AA'))));
+    }
+  });
+
+  test('内嵌 PNG 在正文、查看器和高清区域直接读取，仅导出文件时写盘', () async {
+    final image = discourseImageProvider(inline);
+    final original = discourseImageProvider(
+      inline,
+      bucket: BlobImageCache.originalBucket,
+    );
+    expect(image.toString(), isNot(contains(png)));
+    expect(
+      await frameSizes(resizeContentImage(image, width: 3, height: 3), 1),
+      [(3, 3)],
+    );
+    expect(await frameSizes(original, 1), [(5, 5)]);
+    expect(
+      await BlobImageCache.read(BlobImageCache.originalBucket, inline),
+      base64Decode(png),
+    );
+    await BlobImageCache.precache(bucket, inline);
+    expect(root.listSync(), isEmpty);
+    final files = await Future.wait([
+      BlobImageCache.getFile(bucket, inline),
+      BlobImageCache.getFile(bucket, 'data:image/png;base64,\n$png'),
+    ]);
+    final file = files.first;
+    expect(files.last.path, file.path);
+    expect((await BlobImageCache.getFile(bucket, inline)).path, file.path);
+    expect(root.listSync(recursive: true).whereType<File>(), hasLength(1));
+    expect(file.path, endsWith('.png'));
+    expect(await file.readAsBytes(), base64Decode(png));
+    expect(adapter.requests, 0);
+  });
+
+  test('内嵌图兼容参数、换行和转义，SVG 按声明分流并校验内容', () async {
+    final wrapped =
+        ' \tDATA:IMAGE/PNG;charset=utf-8;BASE64,\r\n${Uri.encodeComponent(png)}';
+    expect(await BlobImageCache.fetch(bucket, wrapped), base64Decode(png));
+    // 让编码文本超过后台解码阈值，验证跨 isolate 返回的字节完整。
+    final svg = utf8.encode(
+      '<svg xmlns="http://www.w3.org/2000/svg" width="10" height="10">'
+      '<desc>${'x' * (64 << 10)}</desc></svg>',
+    );
+    final uri = 'data:image/svg+xml;base64,${base64Encode(svg)}';
+    expect(BlobImageCache.isKnownSvgUrl(uri), isTrue);
+    expect(BlobImageCache.httpUrlExtension(uri), 'svg');
+    expect(await BlobImageCache.fetch(bucket, uri), svg);
+    expect(adapter.requests, 0);
+  });
+
+  test('非图片、伪造类型、损坏和已取消的内嵌图片均不访问网络', () async {
+    for (final bad in [
+      'data:text/html;base64,$png',
+      'data:image/png,$png',
+      'data:image/jpeg;base64,$png',
+      'data:image/png;base64,',
+      'data:image/png;base64,!!',
+      'data:image/png;base64,SGVsbG8=',
+    ]) {
+      await expectLater(
+        BlobImageCache.fetch(bucket, bad),
+        throwsFormatException,
+      );
+      expect(await BlobImageCache.read(bucket, bad), isNull);
+      await expectLater(
+        BlobImageCache.getFile(bucket, bad),
+        throwsFormatException,
+      );
+    }
+    final token = CancelToken()..cancel();
+    await expectLater(
+      BlobImageCache.fetch(bucket, inline, cancellation: token),
+      throwsA(same(token.cancelError)),
+    );
+    expect(root.listSync(), isEmpty);
+    expect(adapter.requests, 0);
+  });
+
   test('静态 WebP 按正文物理尺寸等比缩小，原图限幅和缓存键独立', () async {
     // 1380×1380 的纯色无损 WebP。
     adapter.bytes = base64Decode(
@@ -132,6 +226,15 @@ void main() {
       height: 120,
     );
     expect(await frameSizes(image, 2), [(1100, 1000), (1100, 1000)]);
+    final embedded = resizeContentImage(
+      discourseImageProvider(
+        'data:image/webp;base64,${base64Encode(adapter.bytes)}',
+      ),
+      width: 120,
+      height: 120,
+    );
+    expect(await frameSizes(embedded, 2), [(1100, 1000), (1100, 1000)]);
+    expect(adapter.requests, 1);
   });
 
   test('查看器等候转场期间仍下载原图，同一缓存键的消费者在放行后共用首帧', () async {

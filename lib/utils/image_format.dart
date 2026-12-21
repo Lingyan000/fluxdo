@@ -1,6 +1,84 @@
+import 'dart:convert';
+import 'dart:isolate';
+import 'dart:typed_data';
+
+import 'package:mime/mime.dart';
+
+import 'svg_utils.dart';
+
+/// 帖子和剪贴板里的内嵌图片。构建组件时只读头部，实际取图时才解码。
+abstract final class ImageDataUri {
+  // 限制的是含头部的编码文本长度，解码后的数据最多约 18 MiB。
+  static const _maxLength = 24 << 20;
+  static const _isolateThreshold = 64 << 10;
+  // HTML 属性可能保留前导空白，引用、取图和导出时要识别同一地址。
+  static final _scheme = RegExp(r'^\s*data:', caseSensitive: false);
+  static final _header = RegExp(
+    r'^\s*data:(image/[\w.+-]+)(?:;[^;,=]+=[^;,]*)*;base64,',
+    caseSensitive: false,
+  );
+  static final _whitespace = RegExp(r'[ \t\r\n\f]');
+
+  /// 非图片及损坏的 data URI 也不能交给网络层。
+  static bool hasScheme(String url) => url.startsWith(_scheme);
+
+  /// 内嵌数据不进入诊断信息，普通地址沿用各加载器自己的标签。
+  static String? debugLabel(String url) => hasScheme(url) ? 'data:…' : null;
+
+  static String? extension(String url) {
+    final mime = _header.firstMatch(url)?.group(1)?.toLowerCase();
+    return switch (mime) {
+      null => null,
+      'image/jpg' => 'jpg',
+      'image/apng' => 'apng',
+      _ => extensionFromMime(mime),
+    };
+  }
+
+  /// 限制不可信正文的单图内存开销，小图避免频繁创建 isolate。
+  static Future<Uint8List> decode(String url) async {
+    if (url.length > _maxLength) throw const FormatException('内嵌图片过大');
+    if (url.length > _isolateThreshold) return Isolate.run(() => _decode(url));
+    return _decode(url);
+  }
+
+  static Uint8List _decode(String url) {
+    final ext = extension(url);
+    if (ext == null) throw const FormatException('不是 Base64 图片');
+    final Uint8List bytes;
+    try {
+      // 兼容剪贴板换行、百分号转义及缺失的填充位。
+      final payload = url.substring(url.indexOf(',') + 1);
+      bytes = base64.decode(
+        base64.normalize(payload.replaceAll(_whitespace, '')),
+      );
+    } on FormatException {
+      // 原始异常会携带图片内容。
+      throw const FormatException('内嵌图片编码无效');
+    }
+    final mime = lookupMimeType('', headerBytes: bytes);
+    final matches = switch (ext) {
+      'svg' => SvgUtils.isSvgContentBytes(bytes),
+      'avif' => bytesLookLikeAvif(bytes),
+      'apng' => mime == 'image/png',
+      'bmp' => bytes.length >= 2 && bytes[0] == 0x42 && bytes[1] == 0x4d,
+      _ =>
+        mime != null &&
+            mime.startsWith('image/') &&
+            extensionFromMime(mime) == ext,
+    };
+    if (!matches) throw const FormatException('内嵌图片格式与内容不符');
+    return bytes;
+  }
+}
+
 /// 需要经过原生动图管线的 URL 类型。WebP 也可能是静态图，
 /// 仍沿用原生管线的内容嗅探；此处不把文件后缀当作实际动画证明。
 bool isNativeAnimatedUrl(String url) {
+  if (ImageDataUri.hasScheme(url)) {
+    final ext = ImageDataUri.extension(url);
+    return ext == 'gif' || ext == 'apng' || ext == 'webp';
+  }
   try {
     final path = Uri.parse(url).path.toLowerCase();
     return path.endsWith('.gif') ||

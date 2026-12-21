@@ -35,6 +35,8 @@ import 'package:fluxdo_render/fluxdo_render.dart'
     show CodeBlockNode, EmojiRun, ImageGridNode, ImageRun, MentionRun;
 import 'package:fluxdo_render/semantic_editor.dart';
 
+import '../../helpers/discourse_cook_node.dart';
+
 class _TestUser extends CurrentUserNotifier {
   @override
   Future<User?> build() async =>
@@ -423,6 +425,204 @@ void main() {
   });
 
   group('WP3-1B-2 ComposerPastePipeline 粘贴责任链单测', () {
+    test('网页内嵌图按正文顺序确认上传，坏图保留说明，不把数据写进编辑器', () async {
+      const png =
+          'iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAAC0lEQVR4nGNgAAIAAAUAAXpeqz8AAAAASUVORK5CYII=';
+      const src = 'data:image/png;base64,$png';
+      final session = SemanticEditorSession(
+        SemanticNode('doc', content: [SemanticNode('paragraph')]),
+      );
+      addTearDown(session.dispose);
+      final editor = session.editor;
+      editor.updateSelection(
+        EditorSelection.collapsed(
+          EditorPosition(blockId: editor.blocks.first.id, offset: 0),
+        ),
+      );
+      final codec = SemanticComposerCodec(
+        cook: cookWithNode,
+        tokenize: parseWithNode,
+      );
+      var html =
+          '<p><strong>前</strong><img src="$src" alt="图片一">'
+          '中<img src="$src">后<img src="data:image/png;base64,!!!" alt="坏图">'
+          '<img src="data:text/html;base64,$png" alt="非图片">'
+          '<img src="data:image/png;base64,iVBORw0KGgo=" alt="残缺图"></p>';
+      var uploads = 0;
+      final pipeline = ComposerPastePipeline(
+        semanticCodec: () => codec,
+        session: () => session,
+        editor: () => editor,
+        isDocumentReplaced: () => false,
+        sessionEpoch: () => 1,
+        isSessionLive: (_, _) => true,
+        clipboardReader: () async => ComposerClipboardSnapshot(htmlText: html),
+        onPastedImage: (_, _) async => fail('内嵌图不走纯位图粘贴'),
+        preparePastedImage: (bytes, ext) async {
+          expect(ext, 'png');
+          if (html.contains('image/svg+xml')) {
+            expect(bytes.take(8), base64Decode(png).take(8));
+          } else {
+            expect(bytes, base64Decode(png));
+          }
+          final id = '${++uploads}';
+          return (
+            id: id,
+            enqueue: () => expect(session.transientBlockIds(id), hasLength(1)),
+            release: () async => fail('已入队的图片由上传控制器释放'),
+          );
+        },
+      );
+      expect(await pipeline.importRichPaste(editor.selection), isTrue);
+      expect(uploads, 2);
+      for (final id in ['2', '1']) {
+        session.resolveTransient(
+          id,
+          SemanticNode(
+            'paragraph',
+            content: [
+              SemanticNode('image', attrs: {'src': 'upload://test$id.png'}),
+            ],
+          ),
+        );
+      }
+      final md = editor.exportMarkdown();
+      expect(
+        md,
+        matches(
+          RegExp(
+            r'\*\*前\*\*.*test1.png.*中.*test2.png.*后坏图非图片残缺图',
+            dotAll: true,
+          ),
+        ),
+      );
+      expect(md, isNot(contains('data:')));
+      expect(md, isNot(contains('图片一')));
+
+      html = '<img src="$src">';
+      expect(await pipeline.importRichPaste(editor.selection), isTrue);
+      expect(uploads, 3);
+      expect(session.transientBlockIds('3'), hasLength(1));
+
+      final svg = base64Encode(
+        utf8.encode(
+          '<svg xmlns="http://www.w3.org/2000/svg" width="4" height="4">'
+          '<circle cx="2" cy="2" r="1"/></svg>',
+        ),
+      );
+      html =
+          '<a class="lightbox" href="data:image/svg+xml;base64,$svg">'
+          '<img src="$src"></a>';
+      expect(await pipeline.importRichPaste(editor.selection), isTrue);
+      expect(uploads, 4);
+      expect(session.transientBlockIds('4'), hasLength(1));
+    });
+
+    test('整段粘贴保留加粗和同级列表，取消不吞空格和段落，移动光标仍在原处插入', () async {
+      const img =
+          '<img src="data:image/png;base64,'
+          'iVBORw0KGgoAAAANSUhEUgAAAAUAAAAFCAYAAACNbyblAAAAHElEQVQI12P4//8/'
+          'w38GIAXDIBKE0DHxgljNBAAO9TXL0Y4OHwAAAABJRU5ErkJggg==">';
+      final codec = SemanticComposerCodec(
+        cook: cookWithNode,
+        tokenize: parseWithNode,
+      );
+      Future<String> paste(
+        String html, {
+        bool cancel = false,
+        bool move = false,
+      }) async {
+        final session = SemanticEditorSession(
+          SemanticNode(
+            'doc',
+            content: [
+              SemanticNode(
+                'paragraph',
+                content: [if (move) SemanticNode('text', text: '原文')],
+              ),
+            ],
+          ),
+        );
+        addTearDown(session.dispose);
+        final editor = session.editor;
+        void caret(int offset) => editor.updateSelection(
+          EditorSelection.collapsed(
+            EditorPosition(blockId: editor.blocks.first.id, offset: offset),
+          ),
+        );
+        caret(0);
+        final pipeline = ComposerPastePipeline(
+          semanticCodec: () => codec,
+          session: () => session,
+          editor: () => editor,
+          isDocumentReplaced: () => false,
+          sessionEpoch: () => 1,
+          isSessionLive: (_, _) => true,
+          clipboardReader: () async {
+            if (move) caret(2);
+            return ComposerClipboardSnapshot(htmlText: html);
+          },
+          onPastedImage: (_, _) async => fail('不应调用纯位图回调'),
+          preparePastedImage: (_, _) async => cancel
+              ? null
+              : (
+                  id: 'task',
+                  enqueue: () => session.resolveTransient(
+                    'task',
+                    SemanticNode(
+                      'paragraph',
+                      content: [
+                        SemanticNode(
+                          'image',
+                          attrs: {'src': 'upload://ok.png'},
+                        ),
+                      ],
+                    ),
+                  ),
+                  release: () async {},
+                ),
+        );
+        expect(await pipeline.importRichPaste(editor.selection), isTrue);
+        if (move) {
+          expect(editor.selection!.extent.blockId, editor.blocks.last.id);
+          expect(
+            editor.selection!.extent.offset,
+            editor.blocks.last.selectionLength,
+          );
+        }
+        final md = codec.export(session.exportTree());
+        expect(md, isNot(contains('data:')));
+        return cookWithNode(md);
+      }
+
+      final bold = await paste('<strong>甲$img乙</strong>');
+      expect(bold, contains('<strong>甲</strong>'));
+      expect(bold, contains('<strong>乙</strong>'));
+      final list = await paste('<ul><li>甲$img乙</li><li>丙</li></ul>');
+      expect('<ul>'.allMatches(list), hasLength(1));
+      expect('<li>'.allMatches(list), hasLength(2));
+      expect(
+        await paste('Hello $img world', cancel: true),
+        matches(RegExp(r'Hello +world')),
+      );
+      expect(
+        await paste('<p>甲</p><p>$img</p><p>乙</p>', cancel: true),
+        '<p>甲</p>\n<p>乙</p>',
+      );
+      expect(
+        await paste(
+          '<h2>$img</h2><p>甲<strong>$img</strong>乙</p>'
+          '<ul><li>丙</li><li>$img</li><li>丁</li></ul>',
+          cancel: true,
+        ),
+        '<p>甲乙</p>\n<ul>\n<li>丙</li>\n<li>丁</li>\n</ul>',
+      );
+      expect(
+        await paste('前$img后', move: true),
+        matches(RegExp('前.*ok.png.*后原文', dotAll: true)),
+      );
+    });
+
     test('优先 URL 贴选区变链接、次之 HTML 清洗导入、无文本时位图回调与纯文本降级', () async {
       final session = SemanticEditorSession(
         SemanticNode(

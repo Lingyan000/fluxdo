@@ -1,15 +1,18 @@
 # package: native_animated_image
 # base-version: 0.3.4
-# description: 允许已确认静态的图片按目标尺寸等比缩小，保留动图解码和安全上限
+# description: 允许已确认静态的图片按目标尺寸等比缩小，保留动图解码和安全上限，支持单独指定诊断标签
 diff --git a/lib/src/native_animated_image_provider.dart b/lib/src/native_animated_image_provider.dart
 --- a/lib/src/native_animated_image_provider.dart
 +++ b/lib/src/native_animated_image_provider.dart
-@@ -128,7 +128,17 @@
+@@ -128,7 +128,21 @@
 
  /// Flutter [ImageProvider] implementation backed by the native Rust decoder.
  class NativeAnimatedImageProvider extends ImageProvider<NativeAnimatedImageProvider> {
 -  NativeAnimatedImageProvider._(this._source, {this.scale = 1.0});
-+  NativeAnimatedImageProvider._(this._source, {this.scale = 1.0, this.staticBounds});
++  NativeAnimatedImageProvider._(this._source, {this.scale = 1.0, this.staticBounds, this.debugLabel});
++
++  /// 诊断信息可以使用简短标签，不影响原始缓存键。
++  final String? debugLabel;
 +
 +  /// 仅对已确认的静态图片生效，动图仍使用原有的解码策略。
 +  final ({int width, int height})? staticBounds;
@@ -19,11 +22,37 @@ diff --git a/lib/src/native_animated_image_provider.dart b/lib/src/native_animat
 +        _source,
 +        scale: scale,
 +        staticBounds: (width: width, height: height),
++        debugLabel: debugLabel,
 +      );
 
    /// 从已有的字节数据创建 provider。
    ///
-@@ -220,10 +230,11 @@
+@@ -147,9 +161,14 @@
+   factory NativeAnimatedImageProvider.fromBytesProvider({
+     required Future<Uint8List> Function() loader,
+     required String tag,
++    String? debugLabel,
+     double scale = 1.0,
+   }) =>
+-      NativeAnimatedImageProvider._(_CustomSource(loader, tag: tag), scale: scale);
++      NativeAnimatedImageProvider._(
++        _CustomSource(loader, tag: tag),
++        scale: scale,
++        debugLabel: debugLabel,
++      );
+
+   /// (实验)从 URL 创建 provider。当前要求用户自己提供 byte loader,
+   /// 见 [fromBytesProvider]。未来版本会内置 HttpClient 实现。
+@@ -192,7 +211,7 @@
+     return _NativeAnimatedImageStreamCompleter(
+       framesLoader: framesLoader,
+       scale: scale,
+-      debugLabel: _source.cacheKey,
++      debugLabel: debugLabel ?? _source.cacheKey,
+     );
+   }
+
+@@ -220,10 +239,11 @@
        // 无 ANIM 位 / 无 acTL 的 PNG),直接走内置 codec —— Rust 端本就
        // 不支持静态格式,省一趟 isolate 启动 + Rust 试解 + kErrUnsupported
        // 回程。拿不准的一律不分流,保持原路径。
@@ -35,7 +64,7 @@ diff --git a/lib/src/native_animated_image_provider.dart b/lib/src/native_animat
          );
        }
 
-@@ -300,7 +311,8 @@
+@@ -300,7 +320,8 @@
    /// 只发生在多帧 disposal 路径);超大动图为了不卡 UI 接受这个权衡。
    static Future<_FrameSequence> _decodeViaFlutterCodec(
      Uint8List bytes, {
@@ -44,7 +73,7 @@ diff --git a/lib/src/native_animated_image_provider.dart b/lib/src/native_animat
    }) async {
      final buffer = await ui.ImmutableBuffer.fromUint8List(bytes);
      // 经由 PaintingBinding 而非裸 ui.instantiateImageCodecWithSize:
-@@ -310,7 +322,17 @@
+@@ -310,7 +331,17 @@
      final codec = await PaintingBinding.instance.instantiateImageCodecWithSize(
        buffer,
        getTargetSize: (int intrinsicWidth, int intrinsicHeight) {
@@ -62,7 +91,7 @@ diff --git a/lib/src/native_animated_image_provider.dart b/lib/src/native_animat
          if (longest <= clampDimension) {
            return ui.TargetImageSize(
              width: intrinsicWidth,
-@@ -350,11 +372,12 @@
+@@ -350,14 +381,15 @@
      if (identical(this, other)) return true;
      return other is NativeAnimatedImageProvider &&
          other._source.cacheKey == _source.cacheKey &&
@@ -76,4 +105,8 @@ diff --git a/lib/src/native_animated_image_provider.dart b/lib/src/native_animat
 +  int get hashCode => Object.hash(_source.cacheKey, scale, staticBounds);
 
    @override
-   String toString() => 'NativeAnimatedImageProvider(${_source.cacheKey}, scale: $scale)';
+-  String toString() => 'NativeAnimatedImageProvider(${_source.cacheKey}, scale: $scale)';
++  String toString() => 'NativeAnimatedImageProvider(${debugLabel ?? _source.cacheKey}, scale: $scale)';
+ }
+
+ /// 单帧封装:ui.Image + 该帧 delay

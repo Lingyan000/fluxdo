@@ -1,6 +1,7 @@
 import 'package:material_ui/material_ui.dart';
 import '../../../pages/image_viewer_page.dart';
 import '../../../services/discourse/discourse_service.dart';
+import '../../../utils/image_format.dart';
 import '../../../utils/url_helper.dart';
 
 /// 画廊信息类
@@ -177,6 +178,7 @@ class DiscourseImageUtils {
   /// 站内短链路径判定：相对路径一律算本站；绝对 URL 仅接管本站源站 / CDN
   /// 前缀（前缀由站点配置动态派生，外站同形路径不动）。
   static bool _isShortUrlPath(String url) {
+    if (ImageDataUri.hasScheme(url)) return false;
     if (!url.contains('/uploads/short-url/')) return false;
     if (url.startsWith('/') && !url.startsWith('//')) return true;
     final absolute = url.startsWith('//') ? 'https:$url' : url;
@@ -247,7 +249,8 @@ class DiscourseImageUtils {
   /// Discourse 优化图路径: .../uploads/default/optimized/4X/7/5/c/75c...dc_2_690x270.png
   /// 原图路径:            .../uploads/default/original/4X/7/5/c/75c...dc.png
   static String getOriginalUrl(String optimizedUrl) {
-    if (!optimizedUrl.contains('/optimized/')) {
+    if (ImageDataUri.hasScheme(optimizedUrl) ||
+        !optimizedUrl.contains('/optimized/')) {
       return optimizedUrl;
     }
 

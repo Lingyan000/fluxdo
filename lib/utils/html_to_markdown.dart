@@ -2,6 +2,8 @@ import 'package:flutter/foundation.dart';
 import 'package:html/parser.dart' as html_parser;
 import 'package:html/dom.dart' as dom;
 
+import 'image_format.dart';
+
 /// HTML → Markdown 转换器
 ///
 /// 复刻 Discourse 的 to-markdown.js 架构：
@@ -546,7 +548,8 @@ class _LinkTag extends _Tag {
     }
 
     // lightbox / d-lazyload
-    if (['lightbox', 'd-lazyload'].contains(cssClass)) {
+    final classes = cssClass.split(RegExp(r'\s+'));
+    if (classes.contains('lightbox') || classes.contains('d-lazyload')) {
       final img = e.children.where((c) => c.name == 'img').firstOrNull;
       if (img != null) {
         var href = attr['href'] ?? '';
@@ -575,12 +578,14 @@ class _LinkTag extends _Tag {
           text = '$text$pipe${width}x$height';
         }
 
+        if (ImageDataUri.hasScheme(href)) return '[image]';
         return '![$text]($href)';
       }
     }
 
     // 普通链接
     final href = attr['href'];
+    if (href != null && ImageDataUri.hasScheme(href)) return text;
     if (href != null && text != href) {
       text = text.replaceAll(_multiNewlinesRegex, '\n');
       var linkModifier = '';
@@ -596,10 +601,6 @@ class _LinkTag extends _Tag {
 
 /// Image Tag (img)
 class _ImageTag extends _Tag {
-  static final RegExp _base64ImageRegex = RegExp(
-    r'^data:image\/([a-zA-Z]*);base64,',
-  );
-
   _ImageTag() : super('', '', true);
 
   @override
@@ -636,10 +637,6 @@ class _ImageTag extends _Tag {
     }
 
     if (src != null) {
-      if (_base64ImageRegex.hasMatch(src)) {
-        return '[image]';
-      }
-
       final alt = attr['alt'] ?? pAttr['alt'] ?? '';
       final width = attr['width'] ?? pAttr['width'];
       final height = attr['height'] ?? pAttr['height'];
@@ -1189,6 +1186,7 @@ final RegExp _urlExtensionRegex = RegExp(r'\.([a-zA-Z0-9]+)(?:\?|$)');
 /// 从 URL 中提取文件扩展名
 String? _extensionFromUrl(String? url) {
   if (url == null || url.isEmpty) return null;
+  if (ImageDataUri.hasScheme(url)) return ImageDataUri.extension(url);
   final match = _urlExtensionRegex.firstMatch(url);
   return match?.group(1)?.toLowerCase();
 }
@@ -1202,6 +1200,8 @@ String _buildImageMarkdown({
   String? title,
   bool escapeTablePipe = false,
 }) {
+  // 内嵌图片没有可复用的上传地址，引用时沿用占位，避免把整段数据插入回复。
+  if (ImageDataUri.hasScheme(src)) return '[image]';
   var altText = alt ?? '';
   final pipe = escapeTablePipe ? r'\|' : '|';
 

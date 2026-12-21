@@ -41,6 +41,7 @@ import '../services/media_compat_service.dart';
 import '../utils/discourse_url_parser.dart';
 import '../utils/hero_visibility_controller.dart';
 import '../utils/html_to_markdown.dart';
+import '../utils/image_format.dart';
 import '../utils/image_zoom_cursor.dart';
 import '../utils/link_launcher.dart';
 import '../utils/url_helper.dart';
@@ -882,9 +883,7 @@ class FluxdoRenderCallbacks {
         // 保留空格子的定位能力，避免提前解析短链、下载图片或挂载 Hero。
         return _DeferredGridImage(key: ValueKey(heroTag), heroTag: heroTag);
       }
-      // Discourse cooked 里图片 src 有两种形态:
-      //   1. 普通 http(s) URL —— 直接走 CDN 重写
-      //   2. upload:// 短链 —— 需要 ImageBuildAddon 异步解析为真实 URL
+      // 普通地址走 CDN 重写，内嵌图片原样交给加载器，仅上传短链需要解析。
       // 这里同步用缓存命中(普通帖滚到第二次起命中);未命中走 FutureBuilder。
       if (!DiscourseImageUtils.isUploadUrl(image.src)) {
         final resolvedUrl = UrlHelper.resolveUrlWithCdn(image.src);
@@ -1344,7 +1343,9 @@ class FluxdoRenderCallbacks {
     // 胶囊,点击回调宿主改 raw 的 `, N%` 后缀。
     void Function(ImageRun image, int scale)? onImageScaleChanged,
   }) {
-    final isSvg = _isSvgUrl(resolvedUrl) || _isSvgUrl(originalUrl);
+    // 上传短链解析后的地址与 srcset 候选不同源，沿用解析结果。
+    final useSrcset =
+        image.srcset.isNotEmpty && !DiscourseImageUtils.isUploadUrl(image.src);
     // max-width: 100% + 不上采样 —— 对齐 Discourse `.cooked img { max-width:
     // 100%; height: auto }`:按 <img width/height> 等比展示,超过可用宽时等比
     // 缩小(窄屏不溢出),绝不放大(宽屏小图不拉糊)。
@@ -1443,7 +1444,15 @@ class FluxdoRenderCallbacks {
           );
         }
 
-        if (isSvg) {
+        // 先按屏幕倍率选择实际显示的图片，再判断是否使用 SVG 渲染器。
+        final srcsetUrl = useSrcset
+            ? _pickSrcsetUrl(image, MediaQuery.devicePixelRatioOf(lbCtx))
+            : null;
+        final displayUrl = srcsetUrl == null
+            ? resolvedUrl
+            : UrlHelper.resolveUrlWithCdn(srcsetUrl);
+        if (_isSvgUrl(displayUrl) ||
+            (srcsetUrl == null && _isSvgUrl(originalUrl))) {
           return MouseRegion(
             cursor: linkTap == null
                 ? imageZoomCursor
@@ -1453,7 +1462,7 @@ class FluxdoRenderCallbacks {
               onShowMenu: (source, press) => showMenu(
                 source,
                 press,
-                (_) => DiscourseSvgView(url: resolvedUrl),
+                (_) => DiscourseSvgView(url: displayUrl),
               ),
               child: ContentTapTarget(
                 // 有外链时打开链接；无外链的帖子正文 SVG 图片点击进入大图查看器。
@@ -1461,7 +1470,7 @@ class FluxdoRenderCallbacks {
                     linkTap ??
                     () => openImageViewer(
                       lbCtx,
-                      displayUrl: resolvedUrl,
+                      displayUrl: displayUrl,
                       hasHeroSource: false,
                     ),
                 behavior: HitTestBehavior.opaque,
@@ -1469,7 +1478,7 @@ class FluxdoRenderCallbacks {
                   width: dispW,
                   height: dispH,
                   child: DiscourseSvgView(
-                    url: resolvedUrl,
+                    url: displayUrl,
                     width: dispW,
                     height: dispH,
                     placeholderBuilder: (context) =>
@@ -1506,15 +1515,6 @@ class FluxdoRenderCallbacks {
           height: dispH,
           child: Builder(
             builder: (ctx) {
-              // srcset 按 dpr 选档(仅 http(s) src;upload:// 短链解析后的
-              // resolvedUrl 与 srcset 候选不同源,不混用)。查看器沿用选中的
-              // displayUrl 和屏上图片的实际解码规格。
-              final srcsetUrl = DiscourseImageUtils.isUploadUrl(image.src)
-                  ? null
-                  : _pickSrcsetUrl(image, MediaQuery.devicePixelRatioOf(ctx));
-              final displayUrl = srcsetUrl == null
-                  ? resolvedUrl
-                  : UrlHelper.resolveUrlWithCdn(srcsetUrl);
               final dominant = image.dominantColor;
               Widget img = LazyImage(
                 imageProvider: discourseImageProvider(displayUrl),
@@ -1538,7 +1538,10 @@ class FluxdoRenderCallbacks {
                 // 行为不变。
                 decodeWidth: image.origWidth ?? dispW,
                 heroTag: heroTag,
-                cacheKey: displayUrl,
+                // 内嵌图片随正文持有，不把整段 Base64 留在全局尺寸和缩略图备忘里。
+                cacheKey: ImageDataUri.hasScheme(displayUrl)
+                    ? null
+                    : displayUrl,
                 onTap: (provider) => openImageViewer(
                   ctx,
                   displayUrl: displayUrl,
@@ -1664,6 +1667,9 @@ class FluxdoRenderCallbacks {
 
   static bool _isSvgUrl(String? url) {
     if (url == null) return false;
+    if (ImageDataUri.hasScheme(url)) {
+      return ImageDataUri.extension(url) == 'svg';
+    }
     final uri = Uri.tryParse(url);
     if (uri == null) return false;
     return uri.path.toLowerCase().endsWith('.svg');

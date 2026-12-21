@@ -15,8 +15,10 @@ import 'package:fluxdo/services/discourse_cache_manager.dart';
 import 'package:fluxdo/services/local_notification_service.dart'
     show navigatorKey;
 import 'package:fluxdo/services/native/fluxdo_core_library.dart';
+import 'package:fluxdo/utils/fluxdo_render_callbacks.dart';
 import 'package:fluxdo/utils/platform_utils.dart';
 import 'package:fluxdo/widgets/common/hero_image.dart';
+import 'package:fluxdo/widgets/content/discourse_html_content/lazy_image.dart';
 import 'package:fluxdo/widgets/layout/immersive_insets_hold.dart';
 import 'package:image/image.dart' as img;
 import 'package:shared_preferences/shared_preferences.dart';
@@ -406,6 +408,60 @@ void main() {
     expect(systemUiCalls, isEmpty);
     expect(find.byType(ImageViewerPage), findsOneWidget);
     expect(find.byIcon(Symbols.save_alt_rounded).hitTestable(), findsOneWidget);
+  });
+
+  testWidgets('正文内嵌 PNG 可以点击查看原图，关闭后仍正常显示', (tester) async {
+    final url = 'data:image/png;base64,${base64Encode(imageBytes)}';
+    final body = ValueNotifier<Widget>(const SizedBox.shrink());
+    addTearDown(body.dispose);
+    await openViewer(
+      tester,
+      homeBody: ValueListenableBuilder(
+        valueListenable: body,
+        builder: (_, value, _) => value,
+      ),
+      open: (context) async {
+        // 在真实异步环境解码两种尺寸，均从 URI 取字节，不预写缓存。
+        await tester.runAsync(() async {
+          for (final (bucket, w, h) in [
+            (BlobImageCache.contentBucket, 80, 4096),
+            (BlobImageCache.originalBucket, 2400, 2400),
+          ]) {
+            if (!context.mounted) return;
+            await precacheImage(
+              resizeContentImage(
+                discourseImageProvider(url, bucket: bucket),
+                width: w,
+                height: h,
+              ),
+              context,
+            );
+          }
+        });
+        body.value = FluxdoRenderCallbacks.generic(
+          heroTagNamespace: 'inline',
+        ).render(cookedHtml: '<p><img src="$url" width="80" height="80"></p>');
+        await tester.pumpAndSettle();
+        final pixels = find.descendant(
+          of: find.byType(LazyImage),
+          matching: find.byType(RawImage),
+        );
+        expect(tester.widget<RawImage>(pixels).image, isNotNull);
+        await tester.tap(find.byType(LazyImage));
+      },
+    );
+    final viewer = tester.widget<GestureImageView>(
+      find.byType(GestureImageView),
+    );
+    expect(viewer.controller.details?.destinationRect, isNotNull);
+    expect(
+      tester.widget<ImageViewerPage>(find.byType(ImageViewerPage)).imageUrl,
+      url,
+    );
+    navigator.currentState!.pop();
+    await tester.pumpAndSettle();
+    expect(find.byType(LazyImage), findsOneWidget);
+    expect(tester.takeException(), isNull);
   });
 
   testWidgets('单图轻捏后自动回弹，回弹中轻点也能恢复初始大小', (tester) async {

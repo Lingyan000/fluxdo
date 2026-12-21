@@ -5,6 +5,8 @@ import 'dart:io';
 import 'package:flutter/foundation.dart';
 import 'package:path_provider/path_provider.dart';
 
+import '../utils/image_format.dart';
+
 /// url → 自然尺寸(w,h)的持久记忆。
 ///
 /// 服务对象是**无声明尺寸**的媒体(签名图、动态徽章、无 width/height
@@ -23,6 +25,7 @@ class MediaGeometryMemo {
 
   /// 同步查询;顺带触发首次磁盘加载(异步,极快,冷启动首屏前通常已就绪)。
   static (double, double)? peek(String url) {
+    if (ImageDataUri.hasScheme(url)) return null;
     unawaited(ensureLoaded());
     final v = _mem.remove(url);
     if (v != null) _mem[url] = v; // LRU 触摸
@@ -31,6 +34,7 @@ class MediaGeometryMemo {
 
   static void remember(String url, double w, double h) {
     if (w <= 0 || h <= 0 || url.isEmpty) return;
+    if (ImageDataUri.hasScheme(url)) return;
     final cur = _mem[url];
     if (cur != null && (cur.$1 - w).abs() < 0.5 && (cur.$2 - h).abs() < 0.5) {
       return;

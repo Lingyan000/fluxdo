@@ -4,6 +4,7 @@ import 'package:flutter/foundation.dart';
 import 'package:flutter/painting.dart';
 import 'package:flutter_avif/flutter_avif.dart' as fa;
 import '../l10n/s.dart';
+import '../utils/image_format.dart';
 import '../utils/scroll_busy_signal.dart';
 import 'android_avif_decoder.dart';
 import 'avif_fast_bridge.dart';
@@ -619,7 +620,8 @@ class AvifImageProvider extends ImageProvider<AvifImageProvider> {
       Object.hash(url, bucket, scale, singleFrame, targetSize, maxDimension);
 
   @override
-  String toString() => 'AvifImageProvider("$url", scale: $scale)';
+  String toString() =>
+      'AvifImageProvider("${ImageDataUri.debugLabel(url) ?? url}", scale: $scale)';
 }
 
 /// 把引擎内置 [ui.Codec] 适配成 [fa.AvifCodec] 接口,喂给

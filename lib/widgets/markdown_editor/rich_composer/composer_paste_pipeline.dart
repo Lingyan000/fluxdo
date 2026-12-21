@@ -21,9 +21,13 @@ import 'package:fluxdo_render/fluxdo_render.dart'
     show CodeBlockNode, TableNode;
 import 'package:fluxdo_render/semantic_editor.dart';
 import 'package:super_clipboard/super_clipboard.dart';
+import 'package:uuid/uuid.dart';
 
 import '../../../utils/clipboard_image_native.dart';
+import '../../../utils/image_format.dart';
+import '../../../utils/image_tool_bytes.dart';
 import '../markdown_toolbar.dart' show MarkdownToolbarState;
+import 'composer_media_upload_coordinator.dart' show PreparedPasteImage;
 import 'html_to_markdown.dart';
 import 'insertion_bookmark.dart';
 import 'semantic_composer_codec.dart';
@@ -228,6 +232,7 @@ class ComposerPastePipeline {
     required this.sessionEpoch,
     required this.isSessionLive,
     required this.onPastedImage,
+    this.preparePastedImage,
     this.clipboardReader,
     this.plainTextReader,
   });
@@ -239,6 +244,8 @@ class ComposerPastePipeline {
   final int Function() sessionEpoch;
   final bool Function(int epoch, EditorState editor) isSessionLive;
   final Future<void> Function(Uint8List bytes, String ext) onPastedImage;
+  final Future<PreparedPasteImage?> Function(Uint8List bytes, String ext)?
+  preparePastedImage;
 
   /// 可选自定义剪贴板快照读取器；未传入时默认走系统剪贴板与 Windows 原生位图兜底。
   final ComposerClipboardSnapshotReader? clipboardReader;
@@ -284,22 +291,77 @@ class ComposerPastePipeline {
       final activeSession = session();
       if (activeSession == null) return false;
 
-      final moved = currentEditor.selection != bookmark.selection;
-      final current = moved ? InsertionBookmark(currentEditor) : null;
-      try {
+      _insertAtBookmark(currentEditor, bookmark.selection, () {
         activeSession.insertFragmentAtSelection(
           fragment,
           selection: bookmark.selection,
         );
-        if (current != null && current.valid) {
-          currentEditor.updateSelection(current.selection);
-        }
-      } finally {
-        current?.dispose();
-      }
+      });
       return true;
     } finally {
       bookmark.dispose();
+    }
+  }
+
+  /// 异步读取或确认期间用户可能移动了光标。语义插入会重建目标段，
+  /// 原书签因块 ID 变化而失效时，用保留下来的前后正文定位新光标。
+  static void _insertAtBookmark(
+    EditorState editor,
+    EditorSelection? target,
+    void Function() insert,
+  ) {
+    final moved = editor.selection;
+    if (moved == null || moved == target || target == null) {
+      insert();
+      return;
+    }
+    final current = InsertionBookmark(editor);
+    final index = editor.indexOfBlock(target.base.blockId);
+    final original = editor.textBlockById(target.base.blockId);
+    try {
+      insert();
+      if (current.valid) {
+        editor.updateSelection(current.selection);
+        return;
+      }
+      if (!moved.isCollapsed ||
+          !target.isSingleBlock ||
+          original == null ||
+          moved.extent.blockId != original.id) {
+        return;
+      }
+      final offset = moved.extent.offset;
+      final start = min(target.base.offset, target.extent.offset);
+      final end = max(target.base.offset, target.extent.offset);
+      final text = original.content.text;
+      if (offset <= start && index >= 0 && index < editor.blocks.length) {
+        final head = editor.blocks[index];
+        if (head is TextBlock &&
+            start <= text.length &&
+            head.content.text.startsWith(text.substring(0, start))) {
+          editor.updateSelection(
+            EditorSelection.collapsed(
+              EditorPosition(blockId: head.id, offset: offset),
+            ),
+          );
+        }
+      } else if (offset >= end &&
+          offset <= text.length &&
+          editor.selection != null) {
+        final tail = editor.textBlockById(editor.selection!.extent.blockId);
+        if (tail != null && tail.content.text.endsWith(text.substring(end))) {
+          editor.updateSelection(
+            EditorSelection.collapsed(
+              EditorPosition(
+                blockId: tail.id,
+                offset: tail.content.length - (text.length - offset),
+              ),
+            ),
+          );
+        }
+      }
+    } finally {
+      current.dispose();
     }
   }
 
@@ -319,7 +381,7 @@ class ComposerPastePipeline {
 
   /// 剪贴板富格式粘贴责任链：
   /// - 选区非空且剪贴板含纯文本单 URL → 优先套显式链接（即使同带 HTML）；
-  /// - `text/html`（网页/Word 复制）→ [clipboardHtmlToMarkdown] 清洗 → [insertSemanticMarkdown]；
+  /// - `text/html`（网页/Word 复制）→ 清洗后导入，内嵌图片按原位置单独确认上传；
   ///   HTML 转换落空直接返回 `false` 回落文本，绝不误传渲染快照位图；
   /// - 纯位图（无 HTML 且无纯文本）→ 回调 [onPastedImage] 走上传流程；
   /// - 其余情况返回 `false` 交由内核降级纯文本。
@@ -328,31 +390,46 @@ class ComposerPastePipeline {
     final currentEditor = editor();
     if (currentEditor == null || isDocumentReplaced()) return false;
 
+    // 在读取剪贴板前就跟踪原选区，确认图片期间也继续跟踪。
+    final bookmark = InsertionBookmark(currentEditor, selection: selection);
+    try {
+      return await _readRichPaste(currentEditor, epoch, bookmark);
+    } finally {
+      bookmark.dispose();
+    }
+  }
+
+  Future<bool> _readRichPaste(
+    EditorState currentEditor,
+    int epoch,
+    InsertionBookmark bookmark,
+  ) async {
     final customReader = clipboardReader;
     if (customReader != null) {
       final snapshot = await customReader();
       if (!isSessionLive(epoch, currentEditor)) return true;
       if (snapshot == null) return false;
-      return _importFromSnapshot(snapshot, currentEditor, selection);
+      if (!bookmark.valid) return true;
+      return _importFromSnapshot(snapshot, currentEditor, bookmark);
     }
 
     final clipboard = SystemClipboard.instance;
     if (clipboard == null) return false;
     final reader = await clipboard.read();
-    if (!isSessionLive(epoch, currentEditor)) return true;
+    if (!isSessionLive(epoch, currentEditor) || !bookmark.valid) return true;
 
-    final targetSel = selection ?? currentEditor.selection;
+    final targetSel = bookmark.selection;
     if (targetSel != null &&
         !targetSel.isCollapsed &&
         targetSel.isSingleBlock &&
         reader.canProvide(Formats.plainText)) {
       final plain = await reader.readValue(Formats.plainText);
-      if (!isSessionLive(epoch, currentEditor)) return true;
+      if (!isSessionLive(epoch, currentEditor) || !bookmark.valid) return true;
       if (plain != null &&
           tryRichPasteUrlOverSelection(
             currentEditor,
             plain,
-            selection: targetSel,
+            selection: bookmark.selection,
           )) {
         return true;
       }
@@ -361,11 +438,7 @@ class ComposerPastePipeline {
     if (reader.canProvide(Formats.htmlText)) {
       final html = await reader.readValue(Formats.htmlText);
       if (!isSessionLive(epoch, currentEditor)) return true;
-      if (html != null && html.trim().isNotEmpty) {
-        final md = clipboardHtmlToMarkdown(html);
-        if (md != null) return insertSemanticMarkdown(md, selection);
-      }
-      return false;
+      return _importHtml(html, currentEditor, bookmark);
     }
 
     if (!reader.canProvide(Formats.plainText)) {
@@ -388,9 +461,9 @@ class ComposerPastePipeline {
   Future<bool> _importFromSnapshot(
     ComposerClipboardSnapshot snapshot,
     EditorState currentEditor,
-    EditorSelection? selection,
+    InsertionBookmark bookmark,
   ) async {
-    final targetSel = selection ?? currentEditor.selection;
+    final targetSel = bookmark.selection;
     if (targetSel != null &&
         !targetSel.isCollapsed &&
         targetSel.isSingleBlock &&
@@ -404,18 +477,172 @@ class ComposerPastePipeline {
       }
     }
     if (snapshot.hasHtmlText) {
-      final html = snapshot.htmlText!;
-      if (html.trim().isNotEmpty) {
-        final md = clipboardHtmlToMarkdown(html);
-        if (md != null) return insertSemanticMarkdown(md, selection);
-      }
-      return false;
+      return _importHtml(snapshot.htmlText, currentEditor, bookmark);
     }
     if (!snapshot.hasPlainText && snapshot.image != null) {
       unawaited(onPastedImage(snapshot.image!.$1, snapshot.image!.$2));
       return true;
     }
     return false;
+  }
+
+  Future<bool> _importHtml(
+    String? html,
+    EditorState currentEditor,
+    InsertionBookmark bookmark,
+  ) async {
+    if (!bookmark.valid) return true;
+    final source = html == null ? null : parseClipboardHtml(html);
+    if (source == null) return false;
+    // 仅在转换结果中暂存分隔符。原始数据和分隔符都不进入语义文档或撤销历史。
+    late final marker = const Uuid().v4();
+    final images = <({String src, String alt, String ext})>[];
+    final markdown = source.toMarkdown(
+      markImage: (src, alt) {
+        final ext = ImageDataUri.extension(src);
+        if (ext == null || preparePastedImage == null) return alt;
+        images.add((src: src, alt: alt, ext: ext));
+        return marker;
+      },
+    );
+    if (markdown == null) return false;
+    if (images.isEmpty) {
+      return insertSemanticMarkdown(markdown, bookmark.selection);
+    }
+    if (marker.allMatches(markdown).length != images.length) {
+      final fallback = source.toMarkdown();
+      return fallback != null &&
+          await insertSemanticMarkdown(fallback, bookmark.selection);
+    }
+
+    final epoch = sessionEpoch();
+    final activeSession = session();
+    if (activeSession == null) return false;
+    bool live() =>
+        bookmark.valid &&
+        isSessionLive(epoch, currentEditor) &&
+        !isDocumentReplaced();
+    final pending = <PreparedPasteImage>[];
+    var enqueued = 0;
+    try {
+      final replacements = <String>[];
+      for (final image in images) {
+        if (!live()) return true;
+        final (Uint8List, String) decoded;
+        try {
+          decoded = await ImageToolBytes.prepareInlineImage(
+            image.src,
+            image.ext,
+          );
+        } catch (_) {
+          replacements.add(image.alt);
+          continue;
+        }
+        if (!live()) return true;
+        final prepared = await preparePastedImage!(decoded.$1, decoded.$2);
+        if (prepared != null) pending.add(prepared);
+        replacements.add(prepared == null ? '' : marker);
+      }
+      if (!live()) return true;
+      // 取消或损坏时让原转换器跳过空的加粗、标题和列表项，避免留下裸标记。
+      var next = 0;
+      final raw = pending.length == images.length
+          ? markdown
+          : source.toMarkdown(
+              markImage: (src, alt) => ImageDataUri.extension(src) == null
+                  ? alt
+                  : replacements[next++],
+            );
+      if (raw == null) return true;
+      if (pending.isEmpty) {
+        return await insertSemanticMarkdown(raw, bookmark.selection);
+      }
+      final document = (await semanticCodec().import(raw)).document;
+      if (!live()) return true;
+      final placeholders = {
+        for (final image in pending) image.id: SemanticNode('pending_upload'),
+      };
+      final fragment = document == null
+          ? null
+          : _replaceImageMarkers(
+              document,
+              marker,
+              placeholders.values.toList(),
+            );
+      if (fragment == null) {
+        // 未知结构不能安全放置上传块时，只保留清洗后的正文和图片说明。
+        final fallback = source.toMarkdown();
+        if (fallback != null) {
+          await insertMarkdownSnippet(fallback, insertionBookmark: bookmark);
+        }
+        return true;
+      }
+      final target =
+          bookmark.selection ??
+          EditorSelection.collapsed(
+            EditorPosition(
+              blockId: currentEditor.blocks.last.id,
+              offset: currentEditor.blocks.last.selectionLength,
+            ),
+          );
+      _insertAtBookmark(currentEditor, target, () {
+        activeSession.insertFragmentWithTransients(
+          fragment,
+          placeholders,
+          selection: target,
+        );
+      });
+      for (final image in pending) {
+        image.enqueue();
+        enqueued++;
+      }
+      return true;
+    } finally {
+      for (final image in pending.skip(enqueued)) {
+        await image.release();
+      }
+    }
+  }
+
+  /// 上传任务用独立块表示。仅切开含标记的文本块，保留其祖先和两侧文字的 marks。
+  static SemanticNode? _replaceImageMarkers(
+    SemanticNode document,
+    String marker,
+    List<SemanticNode> placeholders,
+  ) {
+    var index = 0;
+    Iterable<SemanticNode> visit(SemanticNode node) sync* {
+      if (node.content.isEmpty) {
+        yield node;
+        return;
+      }
+      if (node.type != 'paragraph' && node.type != 'heading') {
+        yield node.copy(content: node.content.expand(visit).toList());
+        return;
+      }
+      final line = <SemanticNode>[];
+      for (final child in node.content) {
+        final text = child.text;
+        if (text == null || !text.contains(marker)) {
+          line.add(child);
+          continue;
+        }
+        final pieces = text.split(marker);
+        for (var i = 0; i < pieces.length; i++) {
+          if (i > 0) {
+            if (line.isNotEmpty) yield node.copy(content: line);
+            line.clear();
+            if (index < placeholders.length) yield placeholders[index];
+            index++;
+          }
+          if (pieces[i].isNotEmpty) line.add(child.copy(text: pieces[i]));
+        }
+      }
+      if (line.isNotEmpty) yield node.copy(content: line);
+    }
+
+    final result = visit(document).single;
+    return index == placeholders.length ? result : null;
   }
 
   /// 插入 Markdown 片段（支持菜单插入、块补全、模板与表情包等场景）：

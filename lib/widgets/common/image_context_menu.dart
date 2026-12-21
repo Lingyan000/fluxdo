@@ -9,6 +9,8 @@ import '../../l10n/s.dart';
 import '../../models/sticker.dart';
 import '../markdown_editor/sticker_favorite_ui.dart';
 import '../../utils/image_save_utils.dart';
+import '../../utils/image_format.dart';
+import '../../utils/image_tool_bytes.dart';
 import '../../utils/share_utils.dart';
 import '../../models/topic.dart';
 import '../../pages/image_viewer_page.dart';
@@ -170,6 +172,10 @@ class ImageContextMenu {
       originalUrl,
       fallbackUrl: imageUrl,
     );
+    // 内嵌图片没有可复用的外链。收藏会把整个地址写进偏好设置和发帖内容。
+    final inline = ImageDataUri.hasScheme(originalUrl);
+    final quoteSource =
+        quoteMarkdown ?? (inline ? '[image]' : '![image]($originalUrl)');
     return [
       if (svgAnimation != null)
         _ImageAction(
@@ -225,32 +231,36 @@ class ImageContextMenu {
         S.current.image_copyImage,
         () => _copyImage(originalUrl),
       ),
-      _ImageAction(
-        'copyLink',
-        Symbols.link_rounded,
-        S.current.image_copyLink,
-        () {
-          Clipboard.setData(ClipboardData(text: originalUrl));
-          ToastService.showSuccess(S.current.common_linkCopied);
-        },
-      ),
+      if (!inline)
+        _ImageAction(
+          'copyLink',
+          Symbols.link_rounded,
+          S.current.image_copyLink,
+          () {
+            Clipboard.setData(ClipboardData(text: originalUrl));
+            ToastService.showSuccess(S.current.common_linkCopied);
+          },
+        ),
       _ImageAction(
         'save',
         Symbols.save_alt_rounded,
         ImageSaveUtils.actionLabel,
         () => _saveImage(originalUrl, fileName: fileName),
       ),
-      _ImageAction(
-        'favoriteSticker',
-        Symbols.add_reaction_rounded,
-        S.current.sticker_saveImageAsSticker,
-        () => _saveAsSticker(
-          context,
-          originalUrl: originalUrl,
-          displayUrl: imageUrl,
-          fileName: fileName,
+      if (!inline)
+        _ImageAction(
+          'favoriteSticker',
+          Symbols.add_reaction_rounded,
+          S.current.sticker_saveImageAsSticker,
+          () => _saveAsSticker(
+            context,
+            originalUrl: originalUrl,
+            displayUrl: ImageDataUri.hasScheme(imageUrl)
+                ? originalUrl
+                : imageUrl,
+            fileName: fileName,
+          ),
         ),
-      ),
       if (ShareUtils.canShareFiles)
         _ImageAction(
           'share',
@@ -265,7 +275,7 @@ class ImageContextMenu {
           S.current.common_quote,
           () => onQuoteImage(
             QuoteBuilder.build(
-              markdown: quoteMarkdown ?? '![image]($originalUrl)',
+              markdown: quoteSource,
               displayName: post.name,
               username: post.username,
               postNumber: post.postNumber,
@@ -281,7 +291,7 @@ class ImageContextMenu {
           S.current.common_copyQuote,
           () {
             final quote = QuoteBuilder.build(
-              markdown: quoteMarkdown ?? '![image]($originalUrl)',
+              markdown: quoteSource,
               displayName: post.name,
               username: post.username,
               postNumber: post.postNumber,
@@ -351,7 +361,12 @@ class ImageContextMenu {
         return;
       }
       final item = DataWriterItem();
-      item.add(Formats.png(bytes));
+      final png =
+          ImageDataUri.hasScheme(imageUrl) &&
+              ImageDataUri.extension(imageUrl) != 'png'
+          ? await ImageToolBytes.png(bytes)
+          : bytes;
+      item.add(Formats.png(png));
       await clipboard.write([item]);
       ToastService.showSuccess(S.current.image_copied);
     } catch (e) {

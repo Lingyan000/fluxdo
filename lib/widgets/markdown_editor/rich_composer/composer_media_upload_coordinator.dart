@@ -36,6 +36,13 @@ import '../voice_recorder_sheet.dart';
 import 'insertion_bookmark.dart';
 import 'semantic_composer_codec.dart';
 
+/// 确认后先保留文件，待整段富文本占位落地再启动上传。未落地时由粘贴方释放。
+typedef PreparedPasteImage = ({
+  String id,
+  void Function() enqueue,
+  Future<void> Function() release,
+});
+
 /// 直建普通附件的合法语义文档片段（不经过 Markdown 拼接与 cook，支持含方括号的文件名）。
 SemanticNode buildAttachmentSemanticFragment(
   UploadResult result, {
@@ -259,6 +266,30 @@ class ComposerMediaUploadCoordinator {
       onStateChanged();
       return null;
     }
+    final afterInsert = _insertPlaceholder(
+      activeSession,
+      currentEditor,
+      id,
+      insertionSelection,
+    );
+    if (afterInsert == null) return null;
+    _enqueuePlaceholder(
+      activeSession,
+      id,
+      request,
+      media: media,
+      imageBatchToken: imageBatchToken,
+      onEnqueued: onEnqueued,
+    );
+    return afterInsert;
+  }
+
+  EditorSelection? _insertPlaceholder(
+    SemanticEditorSession activeSession,
+    EditorState currentEditor,
+    String id,
+    EditorSelection? insertionSelection,
+  ) {
     final selection =
         insertionSelection ??
         currentEditor.selection ??
@@ -293,12 +324,23 @@ class ComposerMediaUploadCoordinator {
     } finally {
       current?.dispose();
     }
+    return afterInsert;
+  }
+
+  void _enqueuePlaceholder(
+    SemanticEditorSession activeSession,
+    String id,
+    UploadTaskRequest request, {
+    PreparedMediaUpload? media,
+    Object? imageBatchToken,
+    VoidCallback? onEnqueued,
+  }) {
     final blockId = activeSession.transientBlockIds(id).single;
     if (media != null) _uploadMedia[id] = media;
     _placeholderNodes.add(blockId);
     _uploadBlocks[id] = blockId;
-    _uploadGrids[id] = gridId;
-    if (image && media == null && imageBatchToken != null) {
+    _uploadGrids[id] = null;
+    if (request.isImage && media == null && imageBatchToken != null) {
       final batch = _imageBatches[imageBatchToken];
       if (batch != null && !batch.closed) {
         batch.taskIds.add(id);
@@ -308,7 +350,6 @@ class ComposerMediaUploadCoordinator {
     uploads.enqueue(id, request);
     onEnqueued?.call();
     onStateChanged();
-    return afterInsert;
   }
 
   /// 文档变化时清理指向已删除图片网格的上传任务。
@@ -1116,7 +1157,7 @@ class ComposerMediaUploadCoordinator {
     }
   }
 
-  /// 粘贴剪贴板位图上传：临时文件 → 确认框 → 入队上传。
+  /// 普通截图在确认后立即入队。富文本里的图片由整段粘贴统一插入占位。
   Future<void> uploadPastedImage(
     Uint8List bytes,
     String ext, {
@@ -1127,9 +1168,49 @@ class ComposerMediaUploadCoordinator {
     final currentEditor = editor();
     if (currentEditor == null) return;
     final bookmark = InsertionBookmark(currentEditor);
+    PreparedPasteImage? prepared;
+    var enqueued = false;
+    try {
+      prepared = await preparePastedImage(
+        bytes,
+        ext,
+        debugWriteBytes: debugWriteBytes,
+      );
+      if (prepared == null ||
+          !isSessionLive(epoch, currentEditor) ||
+          !bookmark.valid) {
+        return;
+      }
+      final activeSession = session();
+      if (activeSession == null) return;
+      final inserted = _insertPlaceholder(
+        activeSession,
+        currentEditor,
+        prepared.id,
+        bookmark.selection,
+      );
+      if (inserted == null) return;
+      prepared.enqueue();
+      enqueued = true;
+    } finally {
+      bookmark.dispose();
+      if (!enqueued) await prepared?.release();
+    }
+  }
+
+  Future<PreparedPasteImage?> preparePastedImage(
+    Uint8List bytes,
+    String ext, {
+    @visibleForTesting
+    Future<void> Function(File file, Uint8List bytes)? debugWriteBytes,
+  }) async {
+    final epoch = sessionEpoch();
+    final currentEditor = editor();
+    final activeSession = session();
+    if (currentEditor == null || activeSession == null) return null;
     String? createdTempPath;
     ImageUploadResult? confirmed;
-    var enqueued = false;
+    var handedOff = false;
     try {
       final tempDir = await getTemporaryDirectory();
       final fileName = 'paste_${DateTime.now().microsecondsSinceEpoch}.$ext';
@@ -1140,31 +1221,45 @@ class ComposerMediaUploadCoordinator {
       } else {
         await tempFile.writeAsBytes(bytes);
       }
-      if (!isMounted() || !isSessionLive(epoch, currentEditor)) return;
+      if (!isMounted() || !isSessionLive(epoch, currentEditor)) return null;
       confirmed = await showImageUploadDialog(
         context(),
         imagePath: tempFile.path,
         imageName: fileName,
       );
-      if (confirmed == null) return;
-      if (!isSessionLive(epoch, currentEditor) || !bookmark.valid) return;
+      if (confirmed == null || !isSessionLive(epoch, currentEditor)) {
+        return null;
+      }
       final confirmedResult = confirmed;
       final ownedTempPath = createdTempPath;
-      queueUpload(
-        confirmedResult.path,
-        confirmedResult.originalName,
-        image: true,
-        insertionSelection: bookmark.selection,
-        onDispose: () async {
-          await confirmedResult.releaseOwnedFiles();
-          await _deleteOwnedTempFiles(<String>[ownedTempPath]);
-        },
-        onEnqueued: () => enqueued = true,
+      Future<void> release() async {
+        await confirmedResult.releaseOwnedFiles();
+        await _deleteOwnedTempFiles(<String>[ownedTempPath]);
+      }
+
+      final id = uploads.allocateId();
+      final request = UploadTaskRequest(
+        path: confirmed.path,
+        name: confirmed.originalName,
+        isImage: true,
+        execute: (token, progress) => DiscourseService().uploadImage(
+          confirmedResult.path,
+          cancelToken: token,
+          onProgress: progress,
+        ),
+        onDispose: release,
+      );
+      handedOff = true;
+      return (
+        id: id,
+        enqueue: () => _enqueuePlaceholder(activeSession, id, request),
+        release: release,
       );
     } catch (e, s) {
       AppErrorHandler.handleUnexpected(e, s);
+      return null;
     } finally {
-      if (!enqueued) {
+      if (!handedOff) {
         if (confirmed != null) {
           unawaited(confirmed.releaseOwnedFiles());
         }
@@ -1172,7 +1267,6 @@ class ComposerMediaUploadCoordinator {
           unawaited(_deleteOwnedTempFiles(<String>[createdTempPath]));
         }
       }
-      bookmark.dispose();
     }
   }
 

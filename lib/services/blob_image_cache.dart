@@ -148,6 +148,9 @@ class BlobImageCache {
   /// - 若已观测到该规范 URL 的最近响应格式，严格以最近实际格式为准（从 SVG 切回 PNG 立即返回 false）；
   /// - 否则回退检查内容桶/原图桶是否存在有效 SVG 策略。
   static bool isKnownSvgUrl(String url) {
+    if (ImageDataUri.hasScheme(url)) {
+      return ImageDataUri.extension(url) == 'svg';
+    }
     if (httpUrlExtension(url, '') == 'svg') return true;
     final recorded = _lastFormatIsSvg[SvgImageCookies.canonicalUrlKey(url)];
     if (recorded != null) return recorded;
@@ -363,6 +366,9 @@ class BlobImageCache {
   /// 字(误吞域名后缀等)时回退 [defaultExt]。显示层解码不读它,它只
   /// 决定缓存文件名(供系统分享/保存定型)。
   static String httpUrlExtension(String url, [String defaultExt = 'jpg']) {
+    if (ImageDataUri.hasScheme(url)) {
+      return ImageDataUri.extension(url) ?? defaultExt;
+    }
     var haystack = url;
     final segments = Uri.tryParse(url)?.pathSegments;
     if (segments != null && segments.isNotEmpty && segments.last.length > 1) {
@@ -380,6 +386,14 @@ class BlobImageCache {
   /// 只读缓存:命中返回字节,miss 返回 null。不做 exists 预检 ——
   /// 直接读,读失败即 miss(省一次 stat)。
   static Future<Uint8List?> read(String bucket, String key) async {
+    // 查看器高清区域只读原图，内嵌图片本身即完整数据源。
+    if (ImageDataUri.hasScheme(key)) {
+      try {
+        return await ImageDataUri.decode(key);
+      } on FormatException {
+        return null;
+      }
+    }
     if (_clearingAll > 0 || _clearing.containsKey(bucket)) return null;
     final pending = _writes[_requestKey(bucket, key)];
     if (pending != null) return pending.bytes;
@@ -564,6 +578,12 @@ class BlobImageCache {
     bool ignorePreviousPolicy = false,
   }) async {
     cancellation?.throwIfCancellationRequested();
+    // 在缓存查找和网络分流前截住所有 data URI，包括损坏或不支持的类型。
+    if (ImageDataUri.hasScheme(url)) {
+      final bytes = await ImageDataUri.decode(url);
+      cancellation?.throwIfCancellationRequested();
+      return bytes;
+    }
     final cached = await read(bucket, url);
     cancellation?.throwIfCancellationRequested();
     ImageHttpCachePolicy? policy;
@@ -1134,6 +1154,24 @@ class BlobImageCache {
     String url, {
     void Function(int received, int? total)? onProgress,
   }) async {
+    if (ImageDataUri.hasScheme(url)) {
+      // 仅文件分享等明确要求 File 的调用才导出，文件名、日志均不含图片数据。
+      final bytes = await ImageDataUri.decode(url);
+      final digest = await ImageHttpCachePolicy.contentDigest(bytes);
+      final key = 'inline-$digest.${httpUrlExtension(url)}';
+      final file = await _fileFor(bucket, key);
+      // 同内容（包括不同换行或转义）共享一份原图，并发分享串行检查和提交。
+      await _writes.cleanWhenIdle(_requestKey(bucket, key), () async {
+        if (await file.exists() && await file.length() == bytes.length) {
+          _touch(file);
+          return;
+        }
+        if (!await write(bucket, key, bytes)) {
+          throw const FileSystemException('内嵌图片导出失败');
+        }
+      });
+      return file;
+    }
     var forceUnconditionalRetry = false;
     for (var attempt = 0; attempt < 2; attempt++) {
       final preSessionId = SvgImageCookies.processSessionId;
@@ -1411,6 +1449,7 @@ class BlobImageCache {
     String url, {
     CancelToken? cancellation,
   }) async {
+    if (ImageDataUri.hasScheme(url)) return;
     try {
       final key = _requestKey(bucket, url);
       if (_inflight.keys.any((flightKey) => flightKey.startsWith('$key|')) ||
@@ -1577,6 +1616,8 @@ class BlobImageProvider extends ImageProvider<BlobImageProvider> {
   final String bucket;
   final double scale;
 
+  String get _debugUrl => ImageDataUri.debugLabel(url) ?? url;
+
   /// [url] 404 时改取的地址(见 [BlobImageCache.fetch])。决定取到哪份
   /// 字节,参与 == / hashCode。
   final String? fallbackUrl;
@@ -1638,9 +1679,9 @@ class BlobImageProvider extends ImageProvider<BlobImageProvider> {
       onFrameBlocked: evictSelfOnce,
       chunkEvents: chunkEvents.stream,
       scale: key.scale,
-      debugLabel: 'BlobImageProvider(${key.url})',
+      debugLabel: 'BlobImageProvider(${key._debugUrl})',
       informationCollector: () => [
-        DiagnosticsProperty<String>('URL', key.url),
+        DiagnosticsProperty<String>('URL', key._debugUrl),
         DiagnosticsProperty<String>('Bucket', key.bucket),
       ],
     );
@@ -1766,7 +1807,7 @@ class BlobImageProvider extends ImageProvider<BlobImageProvider> {
         evict();
         if (attempt > 0) throw StateError('图片解码期间凭据已过期或转为受控资源');
       }
-      throw StateError('BlobImageProvider 重试耗尽: ${key.url}');
+      throw StateError('BlobImageProvider 重试耗尽: ${key._debugUrl}');
     } catch (e) {
       // 失败结果不能留在 ImageCache,否则同 key 后续 Image 永久裂图
       // (与 cached_image.dart 的 evict 兜底同语义)。
@@ -1796,7 +1837,7 @@ class BlobImageProvider extends ImageProvider<BlobImageProvider> {
   int get hashCode => Object.hash(url, bucket, scale, fallbackUrl);
 
   @override
-  String toString() => 'BlobImageProvider("$url", bucket: $bucket)';
+  String toString() => 'BlobImageProvider("$_debugUrl", bucket: $bucket)';
 }
 
 /// 位图入口收到 SVG 时携带原始响应，供统一 SVG 渲染入口接管。
@@ -1888,7 +1929,8 @@ class _ImageFrameGuard {
   /// 检查除时间自然到期外的同步不变量（会话、登录代次、撤销代次、同桶策略取代与格式切换）。
   bool _hasSyncHardInvalidation() {
     if (!isNoStore) {
-      return SvgImageCookies.isKnownSvgUrl(effectiveUrl);
+      return !ImageDataUri.hasScheme(effectiveUrl) &&
+          SvgImageCookies.isKnownSvgUrl(effectiveUrl);
     }
     if (SvgImageCookies.processSessionId != preSessionId ||
         AuthSession().generation != preGeneration) {

@@ -15,6 +15,7 @@ import '../services/app_logger.dart';
 import '../services/download_service.dart';
 import '../services/public_file_channel.dart';
 import '../services/toast_service.dart';
+import 'image_format.dart';
 import 'platform_utils.dart';
 
 /// 文件分享/保存结果。
@@ -147,7 +148,7 @@ class ShareUtils {
 
   /// URL 末段(命名回退用):空串/无路径返回 null。
   static String? _urlLastSegment(String? url) {
-    if (url == null) return null;
+    if (url == null || ImageDataUri.hasScheme(url)) return null;
     final segments = Uri.tryParse(url)?.pathSegments;
     if (segments == null || segments.isEmpty) return null;
     final last = segments.last.trim();

@@ -126,8 +126,33 @@ const _safeImageSchemes = {'http', 'https', 'upload'};
 const _safeLinkSchemes = {'http', 'https', 'mailto', 'upload'};
 const _ignoredCodeLangs = {'auto', 'hljs', 'nohighlight', 'undefined', 'none'};
 
+/// 内嵌图片交由粘贴流程单独确认上传，返回值仅用于标记它在正文中的位置。
+typedef EmbeddedImageMarker = String Function(String src, String alt);
+
 /// 剪贴板 HTML 转 Markdown。转换失败或产物为空返回 null（调用方回落纯文本路径）。
-String? clipboardHtmlToMarkdown(String html) {
+String? clipboardHtmlToMarkdown(String html) =>
+    parseClipboardHtml(html)?.toMarkdown();
+
+/// 图片确认前后复用清洗后的 DOM，避免再次解析带有大段内嵌数据的 HTML。
+class ClipboardHtml {
+  ClipboardHtml._(this._body, this._isWord);
+
+  final dom.Element _body;
+  final bool _isWord;
+
+  String? toMarkdown({EmbeddedImageMarker? markImage}) {
+    try {
+      final ctx = _ConvertContext(isWord: _isWord, markImage: markImage);
+      final raw = _renderBlocks(_body.nodes, ctx);
+      final cleaned = raw.replaceAll(_excessBlankLinesRe, '\n\n').trim();
+      return cleaned.isEmpty ? null : cleaned;
+    } catch (_) {
+      return null;
+    }
+  }
+}
+
+ClipboardHtml? parseClipboardHtml(String html) {
   if (html.trim().isEmpty) return null;
 
   try {
@@ -152,10 +177,7 @@ String? clipboardHtmlToMarkdown(String html) {
       _stripWordReviewMarkup(body);
     }
 
-    final ctx = _ConvertContext(isWord: isWord);
-    final raw = _renderBlocks(body.nodes, ctx);
-    final cleaned = raw.replaceAll(_excessBlankLinesRe, '\n\n').trim();
-    return cleaned.isEmpty ? null : cleaned;
+    return ClipboardHtml._(body, isWord);
   } catch (_) {
     return null;
   }
@@ -611,19 +633,28 @@ bool _isWordReviewNode(dom.Element el) {
 class _ConvertContext {
   const _ConvertContext({
     required this.isWord,
+    this.markImage,
     this.inTable = false,
     this.inLink = false,
     this.listDepth = 0,
   });
 
   final bool isWord;
+  final EmbeddedImageMarker? markImage;
   final bool inTable;
   final bool inLink;
   final int listDepth;
 
+  String imageFallback(String src, String alt) {
+    // 上传占位是独立块，不能拆开表格单元格或链接标签。
+    if (inTable || inLink) return alt;
+    return markImage?.call(src, alt) ?? alt;
+  }
+
   _ConvertContext copyWith({bool? inTable, bool? inLink, int? listDepth}) =>
       _ConvertContext(
         isWord: isWord,
+        markImage: markImage,
         inTable: inTable ?? this.inTable,
         inLink: inLink ?? this.inLink,
         listDepth: listDepth ?? this.listDepth,
@@ -1109,7 +1140,7 @@ String _renderInlineElement(dom.Element el, _ConvertContext ctx) {
       return _renderInlineCode(el);
 
     case 'img':
-      return _renderImage(el);
+      return _renderImage(el, ctx);
 
     case 'a':
       return _renderLink(el, ctx);
@@ -1246,7 +1277,7 @@ String _renderInlineCode(dom.Element el) {
   return needsSpace ? '$ticks $text $ticks' : '$ticks$text$ticks';
 }
 
-String _renderImage(dom.Element img) {
+String _renderImage(dom.Element img, _ConvertContext ctx) {
   // Discourse 表情 img.emoji → :name:
   if (img.classes.contains('emoji')) {
     final rawName =
@@ -1266,10 +1297,7 @@ String _renderImage(dom.Element img) {
   final rawSrc =
       (img.attributes['data-orig-src'] ?? img.attributes['src'] ?? '').trim();
   final safeSrc = _sanitizeImageUrl(rawSrc);
-  if (safeSrc == null) {
-    // 非安全/本地协议（blob:/webkit-fake-url:/cid:/file:/data:）降级为 alt 文本占位。
-    return alt;
-  }
+  if (safeSrc == null) return ctx.imageFallback(rawSrc, alt);
 
   final escapedAlt = alt.replaceAllMapped(
     RegExp(r'([\\[\]`|])'),
@@ -1325,7 +1353,7 @@ String _renderLink(dom.Element a, _ConvertContext ctx) {
             : '';
         return '![$escapedAlt$dims](${_escapeLinkDestination(safeSrc)})';
       }
-      return alt;
+      return ctx.imageFallback(rawSrc, alt);
     }
   }
 

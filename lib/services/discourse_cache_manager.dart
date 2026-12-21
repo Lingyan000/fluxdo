@@ -30,6 +30,7 @@ const String kLegacyEmojiCacheKey = 'emojiImageCache';
 
 /// 检查 URL 是否指向 AVIF 图片
 bool _isAvifUrl(String url) {
+  if (ImageDataUri.hasScheme(url)) return ImageDataUri.extension(url) == 'avif';
   try {
     final path = Uri.parse(url).path.toLowerCase();
     return path.endsWith('.avif');
@@ -76,6 +77,7 @@ ImageProvider discourseImageProvider(
         return bytes;
       },
       tag: url,
+      debugLabel: ImageDataUri.debugLabel(url),
       scale: scale,
     );
   }

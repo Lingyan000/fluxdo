@@ -297,12 +297,36 @@ function init(optJsonString) {
 
   engine = DiscourseMarkdownIt.withCustomFeatures(PLUGIN_FEATURES)
     .withOptions(createOptions());
+  installInlineImagePreview(engine.options.engine);
   editorEngine = DiscourseMarkdownIt.withCustomFeatures(
     PLUGIN_FEATURES, ["onebox", "watched-words", "censored"]
   ).withOptions(createOptions({ forEditor: true }));
   installEditorSourceRanges(editorEngine.options.engine);
 
   return "ok";
+}
+
+// 仅预览的图片规则可识别更多内嵌格式。普通链接和富文本编辑器继续用原校验，
+// 图片的实际类型和大小由宿主加载器检查。沿用原规则处理转义、标题和尺寸。
+function installInlineImagePreview(md) {
+  const ruler = md.inline.ruler;
+  const rule = ruler.__rules__.find((entry) => entry.name === "image");
+  if (!rule) throw new Error("官方 image rule 不存在");
+  const original = rule.fn;
+  const imageMd = Object.create(md);
+  imageMd.validateLink = (url) =>
+    /^data:image\/[\w.+-]+(?:;[^;,=]+=[^;,]*)*;base64,/i.test(url) ||
+    md.validateLink(url);
+  ruler.at("image", (state, silent) => {
+    if (!state.src.startsWith("![", state.pos)) return false;
+    const previous = state.md;
+    state.md = imageMd;
+    try {
+      return original(state, silent);
+    } finally {
+      state.md = previous;
+    }
+  }, { alt: rule.alt });
 }
 
 // 锁定上游版本的 bbcode rule 观测：state.line 是官方找到关闭标签后

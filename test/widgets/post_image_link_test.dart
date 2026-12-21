@@ -32,6 +32,7 @@ import '../support/url_launcher_test_platform.dart';
 
 class _Images implements HttpClientAdapter {
   Completer<void>? gate;
+  int requests = 0;
   bool fail = false;
   bool animated = false;
   bool filtered = false;
@@ -42,6 +43,7 @@ class _Images implements HttpClientAdapter {
     Stream<Uint8List>? requestStream,
     Future<void>? cancelFuture,
   ) async {
+    requests++;
     await gate?.future;
     final defs = filtered
         ? '<defs><filter id="b"><feGaussianBlur stdDeviation="1"/></filter></defs>'
@@ -297,6 +299,29 @@ void main() {
       expect(find.byType(ImageViewerPage), findsNothing);
       await tester.pumpWidget(const SizedBox.shrink());
     }
+    await finish(tester);
+  });
+
+  testWidgets('高清屏从位图和内嵌 SVG 混合的 srcset 选中 SVG，不请求备用图', (tester) async {
+    tester.view.devicePixelRatio = 2;
+    addTearDown(tester.view.resetDevicePixelRatio);
+    const svg =
+        '<svg xmlns="http://www.w3.org/2000/svg" width="80" height="60">'
+        '<rect width="80" height="60" fill="red"/></svg>';
+    final uri = 'data:image/svg+xml;base64,${base64Encode(utf8.encode(svg))}';
+    const fallback = 'https://images.test/placeholder.png';
+    await pump(
+      tester,
+      FluxdoRenderCallbacks.generic(heroTagNamespace: 'inline-svg-srcset'),
+      '<p><img src="$fallback" srcset="$fallback 1x, $uri 2x" '
+      'width="80" height="60"></p>',
+    );
+    await waitFor(tester, scalableImage());
+    expect(
+      tester.widget<DiscourseSvgView>(find.byType(DiscourseSvgView)).url,
+      uri,
+    );
+    expect(adapter.requests, 0);
     await finish(tester);
   });
 

@@ -79,6 +79,15 @@ const initData = {
 assert.equal(cookApi.init(JSON.stringify(initData)), 'ok');
 assert.equal(cookApi.isReady(), true);
 
+// 内嵌图片只扩展预览图片语法，不向普通链接和其他类型开放 data 协议。
+const svgUri = "data:image/svg+xml;charset=utf-8;base64,PHN2Zy8+";
+const svgPreview = cookApi.cook(`![图](${svgUri}) [链接](${svgUri})`);
+assert.ok(svgPreview.includes(`src="${svgUri}"`), svgPreview);
+assert.ok(!svgPreview.includes('<a '), svgPreview);
+assert.ok(!cookApi.cook("![图](data:text/html;base64,PHN2Zy8+)").includes("<img "));
+assert.ok(!cookApi.cook(`\`![图](${svgUri})\``).includes("<img "));
+assert.ok(!cookApi.cook("[链接](javascript:alert)").includes("<a "));
+
 const cases = [
   {
     name: 'heading + strong + em',

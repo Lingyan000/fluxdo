@@ -34,6 +34,33 @@ abstract final class ImageToolBytes {
     debugOnCodecCreated = null;
   }
 
+  /// 粘贴前实际解一帧，避免只有文件头的残缺数据进入确认框。
+  /// 位图保留原始字节和动画，SVG 按编辑工具的像素预算转换。
+  static Future<(Uint8List, String)> prepareInlineImage(
+    String src,
+    String ext,
+  ) async {
+    final bytes = await ImageDataUri.decode(src);
+    if (ext == 'svg') return (await png(bytes), 'png');
+    if (ext == 'avif') {
+      final frame = await AvifImageProvider.decodeFirstFrame(bytes, maxDim: 1);
+      frame.dispose();
+    } else {
+      final codec = await ui.instantiateImageCodec(
+        bytes,
+        targetWidth: 1,
+        targetHeight: 1,
+      );
+      try {
+        final frame = await codec.getNextFrame();
+        frame.image.dispose();
+      } finally {
+        codec.dispose();
+      }
+    }
+    return (bytes, ext);
+  }
+
   static Future<Uint8List> png(Uint8List bytes) async {
     final ui.Image image;
     if (SvgUtils.isSvgBytes(bytes)) {
