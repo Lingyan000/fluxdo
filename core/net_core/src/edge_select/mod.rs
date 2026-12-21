@@ -40,6 +40,7 @@ const MANUAL_COOLDOWN: Duration = Duration::from_secs(10);
 const OFFLINE_RETRY: Duration = Duration::from_secs(10);
 const FAILED_RETRY: Duration = Duration::from_secs(300);
 const WINNER_FAILURE_WINDOW: Duration = Duration::from_secs(60);
+const SOURCE_CHANGE_DEBOUNCE: Duration = Duration::from_millis(500);
 
 #[derive(Clone, Debug, Deserialize, PartialEq, Eq)]
 #[serde(rename_all = "camelCase")]
@@ -175,6 +176,13 @@ enum Phase {
     Failed,
 }
 
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum RaceTrigger {
+    Automatic,
+    Manual,
+    SourcesChanged,
+}
+
 #[derive(Default)]
 struct Budget {
     auto: VecDeque<Instant>,
@@ -233,7 +241,7 @@ impl Budget {
             .is_none_or(|at| now.duration_since(at) >= MANUAL_COOLDOWN)
     }
 
-    fn begin(&mut self, now: Instant, manual: bool) -> bool {
+    fn begin(&mut self, now: Instant, trigger: RaceTrigger) -> bool {
         while self
             .auto
             .front()
@@ -241,12 +249,12 @@ impl Budget {
         {
             self.auto.pop_front();
         }
-        if manual {
+        if trigger == RaceTrigger::Manual {
             if !self.manual_ready(now) {
                 return false;
             }
             self.manual = Some(now);
-        } else {
+        } else if trigger == RaceTrigger::Automatic {
             if self.auto.len() >= AUTO_LIMIT
                 || self
                     .last_attempt
@@ -262,9 +270,9 @@ impl Budget {
         true
     }
 
-    fn offline(&mut self, started: Instant, manual: bool) {
+    fn offline(&mut self, started: Instant, trigger: RaceTrigger) {
         // 断网的这一轮退还自动额度。更早的有效竞速仍受原有间隔约束。
-        if !manual && self.auto.back() == Some(&started) {
+        if trigger == RaceTrigger::Automatic && self.auto.back() == Some(&started) {
             self.auto.pop_back();
         }
         self.last_attempt = self
@@ -284,7 +292,7 @@ struct State {
     revision: u64,
     failures: Option<Instant>,
     job_id: u64,
-    job: Option<AbortHandle>,
+    job: Option<(AbortHandle, RaceTrigger)>,
     tested: usize,
     passed: usize,
     last_error: Option<&'static str>,
@@ -292,11 +300,12 @@ struct State {
     retry_at: Option<Instant>,
     budget: Budget,
     atlas: AtlasCache,
+    public_dns: Arc<OnceCell<DnsResolver>>,
 }
 
 impl State {
     fn cancel(&mut self) {
-        if let Some(job) = self.job.take() {
+        if let Some((job, _)) = self.job.take() {
             job.abort();
         }
         self.job_id = self.job_id.wrapping_add(1);
@@ -306,10 +315,10 @@ impl State {
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct SelectedEdge {
     pub(crate) addr: SocketAddr,
-    revision: u64,
+    pub(crate) revision: u64,
 }
 
-type Invalidate = Box<dyn Fn(&[String]) + Send + Sync>;
+type Invalidate = Box<dyn Fn(&[String], Option<u64>) + Send + Sync>;
 
 pub(crate) struct EdgeSelect {
     state: Mutex<State>,
@@ -328,7 +337,10 @@ impl EdgeSelect {
         })
     }
 
-    pub(crate) fn on_change(&self, callback: impl Fn(&[String]) + Send + Sync + 'static) {
+    pub(crate) fn on_change(
+        &self,
+        callback: impl Fn(&[String], Option<u64>) + Send + Sync + 'static,
+    ) {
         assert!(self.invalidate.set(Box::new(callback)).is_ok());
     }
 
@@ -343,6 +355,9 @@ impl EdgeSelect {
             return;
         }
         let old = state.config.take();
+        let sources_changed = matches!((&old, &next), (Some(old), Some(next))
+            if old.atlas_routes_url != next.atlas_routes_url
+                || old.community_domains != next.community_domains);
         if old.is_none()
             && state.budget.last_attempt.is_none()
             && let (Some(saved), Some(next)) = (&restore, &next)
@@ -382,19 +397,32 @@ impl EdgeSelect {
         state.last_error = None;
         state.last_race_at = None;
         state.retry_at = None;
-        self.start(&mut state, false);
+        self.start(
+            &mut state,
+            if sources_changed {
+                RaceTrigger::SourcesChanged
+            } else {
+                RaceTrigger::Automatic
+            },
+        );
     }
 
     pub(crate) fn reset_network(self: &Arc<Self>) {
         let mut state = self.state.lock();
+        // 新任务使用新解析器。仍在退出的旧任务只持有旧缓存和旧连接池。
+        state.public_dns = Arc::default();
         let Some(config) = state.config.clone() else {
             return;
+        };
+        let trigger = match state.job {
+            Some((_, RaceTrigger::SourcesChanged)) => RaceTrigger::SourcesChanged,
+            _ => RaceTrigger::Automatic,
         };
         state.cancel();
         self.publish(&mut state, None, &config.hosts);
         state.phase = Phase::Idle;
         state.retry_at = None;
-        self.start(&mut state, false);
+        self.start(&mut state, trigger);
     }
 
     pub(crate) fn touch(self: &Arc<Self>, host: &str) {
@@ -408,7 +436,7 @@ impl EdgeSelect {
         {
             return;
         }
-        self.start(&mut state, false);
+        self.start(&mut state, RaceTrigger::Automatic);
     }
 
     pub(crate) fn target(&self, host: &str, port: u16) -> Option<SelectedEdge> {
@@ -446,12 +474,22 @@ impl EdgeSelect {
                 .clone();
             self.publish(&mut state, None, &hosts);
             state.last_good = None;
-            if state.job.is_none() && !self.start(&mut state, false) {
+            if state.job.is_none() && !self.start(&mut state, RaceTrigger::Automatic) {
                 state.phase = Phase::Failed;
                 state.last_error = Some("winner connection failed");
                 state.retry_at = Some(now + FAILED_RETRY);
             }
         }
+    }
+
+    pub(crate) fn with_current_edge(&self, edge: SelectedEdge, register: impl FnOnce()) -> bool {
+        let state = self.state.lock();
+        if edge.revision != state.revision {
+            return false;
+        }
+        // 登记已连上的旧节点与赢家更新共用同一把锁，清理不会漏掉刚完成的连接。
+        register();
+        true
     }
 
     pub(crate) fn reselect(self: &Arc<Self>, reason: &str) -> i32 {
@@ -463,7 +501,7 @@ impl EdgeSelect {
             return 1;
         }
         state.cancel();
-        if self.start(&mut state, true) {
+        if self.start(&mut state, RaceTrigger::Manual) {
             tracing::debug!(reason, "Cloudflare edge reselect started");
             0
         } else {
@@ -497,6 +535,7 @@ impl EdgeSelect {
     }
 
     fn publish(&self, state: &mut State, winner: Option<Winner>, hosts: &[String]) {
+        let retired = state.winner.as_ref().map(|_| state.revision);
         let changed = state.winner.as_ref().map(|winner| winner.ip)
             != winner.as_ref().map(|winner| winner.ip);
         state.winner = winner;
@@ -504,35 +543,56 @@ impl EdgeSelect {
         if changed {
             state.revision = state.revision.wrapping_add(1);
             if let Some(invalidate) = self.invalidate.get() {
-                invalidate(hosts);
+                invalidate(hosts, retired);
             }
         }
     }
 
-    fn start(self: &Arc<Self>, state: &mut State, manual: bool) -> bool {
+    fn start(self: &Arc<Self>, state: &mut State, trigger: RaceTrigger) -> bool {
         let Some(config) = state.config.clone() else {
             return false;
         };
         let started = Instant::now();
-        if self.network.fixed_override()
-            || state.job.is_some()
-            || !state.budget.begin(started, manual)
-        {
+        if self.network.fixed_override() || state.job.is_some() {
+            return false;
+        }
+        let delayed = trigger == RaceTrigger::SourcesChanged;
+        if !delayed && !state.budget.begin(started, trigger) {
             return false;
         }
         state.phase = Phase::Racing;
         state.tested = 0;
         state.passed = 0;
         state.last_error = None;
-        state.last_race_at = Some(Timestamp::now().to_string());
+        if !delayed {
+            state.last_race_at = Some(Timestamp::now().to_string());
+        }
         state.job_id = state.job_id.wrapping_add(1);
         let job_id = state.job_id;
         let weak = Arc::downgrade(self);
         let network = self.network.clone();
+        let public_dns = state.public_dns.clone();
         let sticky = state.last_good.as_ref().map(|winner| winner.ip);
         let mut atlas = state.atlas.clone();
         let task = self.runtime.spawn(async move {
-            let result = network.run(&config, sticky, &mut atlas).await;
+            let started = if delayed {
+                // 每次变更替换定时任务。到期后才开始收集来源并记录测速时间。
+                tokio::time::sleep_until(started + SOURCE_CHANGE_DEBOUNCE).await;
+                let Some(selector) = weak.upgrade() else {
+                    return;
+                };
+                let mut state = selector.state.lock();
+                if state.job_id != job_id {
+                    return;
+                }
+                let now = Instant::now();
+                state.budget.begin(now, trigger);
+                state.last_race_at = Some(Timestamp::now().to_string());
+                now
+            } else {
+                started
+            };
+            let result = network.run(&config, sticky, &mut atlas, &public_dns).await;
             let Some(selector) = weak.upgrade() else {
                 return;
             };
@@ -546,7 +606,7 @@ impl EdgeSelect {
             state.passed = result.passed;
             state.last_error = result.error;
             if result.offline {
-                state.budget.offline(started, manual);
+                state.budget.offline(started, trigger);
             }
             if let Some((ip, rtt)) = result.winner {
                 let winner = Winner {
@@ -571,7 +631,7 @@ impl EdgeSelect {
                 selector.publish(&mut state, None, &config.hosts);
             }
         });
-        state.job = Some(task.abort_handle());
+        state.job = Some((task.abort_handle(), trigger));
         true
     }
 
@@ -611,7 +671,7 @@ impl Drop for EdgeSelect {
 
 #[cfg(test)]
 type TestRace = Box<
-    dyn Fn() -> std::pin::Pin<Box<dyn std::future::Future<Output = RaceResult> + Send>>
+    dyn Fn(&Config) -> std::pin::Pin<Box<dyn std::future::Future<Output = RaceResult> + Send>>
         + Send
         + Sync,
 >;
@@ -624,7 +684,6 @@ pub(crate) struct ProbeNetwork {
     upstream_proxy: Option<UpstreamProxyConfig>,
     system_proxy: Option<UpstreamProxyConfig>,
     server_ip: bool,
-    public_dns: OnceCell<DnsResolver>,
     #[cfg(test)]
     test_race: Option<TestRace>,
 }
@@ -653,7 +712,6 @@ impl ProbeNetwork {
                 .server_ip
                 .as_deref()
                 .is_some_and(|ip| ip.trim().parse::<IpAddr>().is_ok()),
-            public_dns: OnceCell::new(),
             #[cfg(test)]
             test_race: None,
         }
@@ -668,10 +726,11 @@ impl ProbeNetwork {
         config: &Config,
         sticky: Option<IpAddr>,
         atlas: &mut AtlasCache,
+        public_dns: &OnceCell<DnsResolver>,
     ) -> RaceResult {
         #[cfg(test)]
         if let Some(test_race) = &self.test_race {
-            return test_race().await;
+            return test_race(config).await;
         }
         if matches!(
             system_proxy::choose_async(self.system_proxy.as_ref(), &config.probe_host, 443).await,
@@ -682,8 +741,7 @@ impl ProbeNetwork {
                 ..Default::default()
             };
         }
-        let Ok(public_dns) = self
-            .public_dns
+        let Ok(public_dns) = public_dns
             .get_or_try_init(|| {
                 DnsResolver::new(
                     candidates::PUBLIC_DOH_ENDPOINTS[0],
@@ -837,38 +895,38 @@ mod tests {
     fn auto_budget_counts_four_starts_per_rolling_hour_and_manual_has_own_cooldown() {
         let now = Instant::now();
         let mut budget = Budget::default();
-        assert!(budget.begin(now, false));
-        assert!(!budget.begin(at(now, 59), false));
+        assert!(budget.begin(now, RaceTrigger::Automatic));
+        assert!(!budget.begin(at(now, 59), RaceTrigger::Automatic));
         for second in [60, 120, 180] {
-            assert!(budget.begin(at(now, second), false));
+            assert!(budget.begin(at(now, second), RaceTrigger::Automatic));
         }
-        assert!(!budget.begin(at(now, 240), false));
-        assert!(budget.begin(at(now, 240), true));
-        assert!(!budget.begin(at(now, 249), true));
-        assert!(budget.begin(at(now, 250), true));
-        assert!(!budget.begin(at(now, 3599), false));
-        assert!(budget.begin(at(now, 3600), false));
+        assert!(!budget.begin(at(now, 240), RaceTrigger::Automatic));
+        assert!(budget.begin(at(now, 240), RaceTrigger::Manual));
+        assert!(!budget.begin(at(now, 249), RaceTrigger::Manual));
+        assert!(budget.begin(at(now, 250), RaceTrigger::Manual));
+        assert!(!budget.begin(at(now, 3599), RaceTrigger::Automatic));
+        assert!(budget.begin(at(now, 3600), RaceTrigger::Automatic));
     }
 
     #[test]
     fn restoring_state_preserves_the_recent_race_budget() {
         let mut budget = Budget::default();
-        assert!(budget.begin(Instant::now(), false));
+        assert!(budget.begin(Instant::now(), RaceTrigger::Automatic));
         let mut restored = Budget::default();
         restored.restore(&budget.snapshot());
         assert_eq!(restored.auto.len(), 1);
-        assert!(!restored.begin(Instant::now(), false));
+        assert!(!restored.begin(Instant::now(), RaceTrigger::Automatic));
     }
 
     #[test]
     fn outage_refunds_the_round_without_refunding_prior_rounds() {
         let now = Instant::now();
         let mut budget = Budget::default();
-        assert!(budget.begin(now, false));
-        assert!(budget.begin(at(now, 60), false));
-        budget.offline(at(now, 60), false);
+        assert!(budget.begin(now, RaceTrigger::Automatic));
+        assert!(budget.begin(at(now, 60), RaceTrigger::Automatic));
+        budget.offline(at(now, 60), RaceTrigger::Automatic);
         assert_eq!(budget.auto.len(), 1);
-        assert!(budget.begin(at(now, 70), false));
+        assert!(budget.begin(at(now, 70), RaceTrigger::Automatic));
     }
 
     #[test]
@@ -897,13 +955,132 @@ mod tests {
     }
 
     #[tokio::test]
+    async fn custom_atlas_urls_with_ports_paths_and_queries_invalidate_cached_tables() {
+        let selector = test_selector(true);
+        let config = |url| {
+            Config::parse(
+                &json!({"enabled": true, "hosts": ["a.test"], "probeHost": "a.test",
+                    "atlasRoutesUrl": url})
+                .to_string(),
+            )
+            .unwrap()
+        };
+        let first = "https://nodes.example.net:8443/custom/routes?family=all";
+        let second = "https://nodes.example.net:8443/custom/routes?region=cn";
+        selector.configure(config(first));
+        let ip = "104.18.1.1".parse().unwrap();
+        {
+            let mut state = selector.state.lock();
+            let url = state
+                .config
+                .as_ref()
+                .unwrap()
+                .atlas_routes_url
+                .as_ref()
+                .unwrap();
+            assert_eq!(url.to_string(), first);
+            state
+                .atlas
+                .store(Instant::now(), Duration::from_secs(120), vec![ip]);
+        }
+        selector.configure(config(first));
+        assert_eq!(selector.state.lock().atlas.ips_at(Instant::now()), &[ip]);
+        selector.configure(config(second));
+        assert!(
+            selector
+                .state
+                .lock()
+                .atlas
+                .ips_at(Instant::now())
+                .is_empty()
+        );
+        selector.configure(config(first));
+        assert!(
+            selector
+                .state
+                .lock()
+                .atlas
+                .ips_at(Instant::now())
+                .is_empty()
+        );
+    }
+
+    #[tokio::test]
+    async fn source_changes_debounce_and_bypass_a_recent_automatic_race() {
+        let mut network = test_network(&crate::NetConfig::default());
+        let (started, mut events) = tokio::sync::mpsc::unbounded_channel();
+        network.test_race = Some(Box::new(move |config| {
+            let sources = (config.atlas_routes_url.clone(), config.community_domains);
+            let started = started.clone();
+            Box::pin(async move {
+                started.send(sources).unwrap();
+                RaceResult {
+                    winner: Some(("104.18.0.1".parse().unwrap(), Duration::from_millis(4))),
+                    ..Default::default()
+                }
+            })
+        }));
+        let selector = EdgeSelect::new(network);
+        let initial =
+            Config::parse(r#"{"enabled":true,"hosts":["a.test"],"probeHost":"a.test"}"#).unwrap();
+        selector.configure(initial.clone());
+        assert_eq!(events.recv().await, Some((None, false)));
+        assert_eq!(selector.status()["phase"], "ready");
+
+        let mut final_config = initial;
+        final_config.atlas_routes_url = Some("https://nodes.example.net/routes".parse().unwrap());
+        selector.configure(final_config.clone());
+        tokio::task::yield_now().await;
+        assert!(events.try_recv().is_err());
+        final_config.community_domains = true;
+        selector.configure(final_config.clone());
+        selector.configure(final_config.clone());
+        assert_eq!(selector.status()["phase"], "racing");
+        assert_eq!(
+            tokio::time::timeout(Duration::from_secs(2), events.recv())
+                .await
+                .unwrap(),
+            Some((final_config.atlas_routes_url, true))
+        );
+        assert_eq!(selector.status()["phase"], "ready");
+        assert_eq!(selector.state.lock().budget.auto.len(), 1);
+        assert!(events.try_recv().is_err());
+    }
+
+    #[tokio::test]
+    async fn network_reset_discards_the_dedicated_public_resolver_even_when_disabled() {
+        let selector = test_selector(true);
+        let old = selector.state.lock().public_dns.clone();
+        assert!(
+            old.set(
+                DnsResolver::new(
+                    candidates::PUBLIC_DOH_ENDPOINTS[0],
+                    None,
+                    IpPreference::Auto,
+                    None,
+                    None,
+                )
+                .await
+                .unwrap()
+            )
+            .is_ok()
+        );
+
+        selector.reset_network();
+
+        let state = selector.state.lock();
+        assert!(!Arc::ptr_eq(&old, &state.public_dns));
+        assert!(state.public_dns.get().is_none());
+    }
+
+    #[tokio::test]
     async fn network_reset_cancels_old_work_and_manual_reselect_obeys_cooldown() {
         let mut network = test_network(&crate::NetConfig::default());
         let (started, mut events) = tokio::sync::mpsc::unbounded_channel();
         let first_dropped = Arc::new(tokio::sync::Notify::new());
         let dropped = first_dropped.clone();
         let calls = std::sync::atomic::AtomicUsize::new(0);
-        network.test_race = Some(Box::new(move || {
+        network.test_race = Some(Box::new(move |_| {
             let call = calls.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
             let dropped = dropped.clone();
             let started = started.clone();

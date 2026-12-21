@@ -17,6 +17,8 @@ use super::{Config, cfnet, race::Family};
 const MAX_CANDIDATES: usize = 32;
 const ATLAS_MAX_CANDIDATES: usize = 10;
 const ATLAS_MAX_BODY: usize = 256 * 1024;
+// 容忍数天服务中断，同时给来源不可用后的旧拓扑设定上限。见 docs/edge-select.md §Atlas 接口。
+const ATLAS_MAX_AGE: Duration = Duration::from_secs(7 * 24 * 60 * 60);
 const GATHER_TIMEOUT: Duration = Duration::from_millis(4500);
 const PUBLIC_TIMEOUT: Duration = Duration::from_secs(3);
 const PUBLIC_CONCURRENCY: usize = 6;
@@ -63,8 +65,26 @@ pub(super) const PUBLIC_DOH_ENDPOINTS: &[&str] = &[
 
 #[derive(Clone, Default)]
 pub(super) struct AtlasCache {
-    ips: Vec<IpAddr>,
+    table: Option<(Instant, Vec<IpAddr>)>,
     refresh_at: Option<Instant>,
+}
+
+impl AtlasCache {
+    pub(super) fn ips_at(&self, now: Instant) -> &[IpAddr] {
+        self.table
+            .as_ref()
+            .filter(|(fetched, _)| now.duration_since(*fetched) < ATLAS_MAX_AGE)
+            .map_or(&[], |(_, ips)| ips)
+    }
+
+    pub(super) fn store(&mut self, now: Instant, ttl: Duration, ips: Vec<IpAddr>) {
+        self.table = Some((now, ips));
+        self.refresh_at = Some(now + ttl);
+    }
+
+    fn back_off(&mut self, now: Instant, delay: Duration) {
+        self.refresh_at = Some(now + delay);
+    }
 }
 
 #[derive(Deserialize)]
@@ -133,7 +153,7 @@ async fn refresh_atlas(
             .and_then(|value| value.parse::<u64>().ok())
             .unwrap_or(60)
             .clamp(60, 600);
-        cache.refresh_at = Some(Instant::now() + Duration::from_secs(seconds));
+        cache.back_off(Instant::now(), Duration::from_secs(seconds));
         return;
     }
     if response.status().as_u16() != 200 {
@@ -143,10 +163,7 @@ async fn refresh_atlas(
         return;
     };
     if let Some((ttl, ips)) = parse_atlas(&body) {
-        *cache = AtlasCache {
-            ips,
-            refresh_at: Some(Instant::now() + ttl),
-        };
+        cache.store(Instant::now(), ttl, ips);
     }
 }
 
@@ -339,7 +356,7 @@ pub(super) async fn gather(
     };
     assemble(
         sticky,
-        &atlas.ips,
+        atlas.ips_at(Instant::now()),
         vendor,
         community,
         random.into_iter().flatten(),
@@ -356,28 +373,39 @@ fn assemble(
     family: Family,
 ) -> Vec<IpAddr> {
     let mut seen = HashSet::new();
-    let atlas = atlas
-        .iter()
-        .copied()
-        .filter(|ip| family.ipv6 || ip.is_ipv4())
-        .take(ATLAS_MAX_CANDIDATES);
     let mut candidates = sticky
         .into_iter()
-        .chain(atlas)
-        .chain(vendor)
-        .chain(community)
-        .chain(random)
         .filter(|ip| (family.ipv6 || ip.is_ipv4()) && seen.insert(*ip))
-        .take(MAX_CANDIDATES)
         .collect::<Vec<_>>();
-    if family.prefer_v6() {
-        // 地址族交错只调整起跑顺序，之前的赢家仍然最先复测。
-        let first = candidates.first().copied().filter(|ip| Some(*ip) == sticky);
-        candidates =
-            crate::egress::order_families(candidates, None, crate::IpPreference::PreferIpv6);
-        if let Some(first) = first {
-            candidates.retain(|ip| *ip != first);
-            candidates.insert(0, first);
+    let ordered = |mut ips: Vec<IpAddr>| {
+        ips.retain(|ip| family.ipv6 || ip.is_ipv4());
+        if family.prefer_v6() {
+            ips = crate::egress::order_families(ips, None, crate::IpPreference::PreferIpv6);
+        }
+        ips
+    };
+    let mut atlas = ordered(atlas.to_vec());
+    atlas.truncate(ATLAS_MAX_CANDIDATES);
+    let mut sources = [
+        atlas,
+        ordered(vendor),
+        ordered(community),
+        ordered(random.into_iter().collect()),
+    ]
+    .map(Vec::into_iter);
+    // 每轮每源补一个唯一地址，空来源或重复地址把位置留给仍有候选的来源。
+    while candidates.len() < MAX_CANDIDATES {
+        let before = candidates.len();
+        for source in &mut sources {
+            if let Some(ip) = source.find(|ip| seen.insert(*ip)) {
+                candidates.push(ip);
+                if candidates.len() == MAX_CANDIDATES {
+                    break;
+                }
+            }
+        }
+        if candidates.len() == before {
+            break;
         }
     }
     candidates
@@ -449,6 +477,39 @@ mod tests {
     }
 
     #[test]
+    fn atlas_table_defaults_and_limits_match_the_wire_format() {
+        assert_eq!(parse_atlas(b"{}"), Some((Duration::from_secs(120), vec![])));
+        let v4: Vec<_> = (1..=12).map(|n| format!("104.18.1.{n}")).collect();
+        let v6: Vec<_> = (1..=12).map(|n| format!("2606:4700::{n}")).collect();
+        let body = serde_json::json!({"ttl": u64::MAX, "routes": [{"v4": v6, "v6": v4}]});
+        let (ttl, ips) = parse_atlas(body.to_string().as_bytes()).unwrap();
+        assert_eq!(ttl, Duration::from_secs(86400));
+        assert_eq!(ips.iter().filter(|ip| ip.is_ipv4()).count(), 10);
+        assert_eq!(ips.iter().filter(|ip| ip.is_ipv6()).count(), 10);
+        assert!(parse_atlas(br#"{"routes":[{"v4":null}]}"#).is_none());
+    }
+
+    #[test]
+    fn atlas_stale_limit_uses_last_success_despite_retry_after() {
+        let mut cache = AtlasCache::default();
+        let fetched = Instant::now();
+        let node = ip("104.18.1.1");
+        let ttl = Duration::from_secs(120);
+        cache.store(fetched, ttl, vec![node]);
+        assert_eq!(cache.refresh_at, Some(fetched + ttl));
+
+        let expired = fetched + ATLAS_MAX_AGE;
+        let still_usable = expired - Duration::from_secs(1);
+        cache.back_off(still_usable, Duration::from_secs(600));
+        assert!(cache.refresh_at.unwrap() > expired);
+        assert_eq!(cache.ips_at(still_usable), &[node]);
+        assert!(cache.ips_at(expired).is_empty());
+
+        cache.store(expired, ttl, vec![node]);
+        assert_eq!(cache.ips_at(expired), &[node]);
+    }
+
+    #[test]
     fn candidates_respect_source_priority_dedup_limit_and_ipv6_route() {
         let v4 = |n| IpAddr::from([104, 18, 0, n]);
         let v6 = ip("2606:4700::1");
@@ -464,5 +525,60 @@ mod tests {
             },
         );
         assert_eq!(candidates, (1..=32).map(v4).collect::<Vec<_>>());
+    }
+
+    #[tokio::test]
+    async fn slow_or_unreachable_atlas_cannot_block_fast_candidates_from_other_sources() {
+        use super::super::race::{self, ProbeFailure};
+
+        let atlas: Vec<_> = (1..=10)
+            .flat_map(|n| [ip(&format!("2606:4700::{n}")), ip(&format!("104.18.0.{n}"))])
+            .collect();
+        let sticky = ip("104.18.1.1");
+        let vendor = ip("104.18.1.2");
+        let community = ip("104.18.1.3");
+        let sampled = ip("104.18.1.4");
+        let family = Family {
+            preference: crate::IpPreference::Auto,
+            ipv6: true,
+        };
+        let candidates = assemble(
+            Some(sticky),
+            &atlas,
+            vec![vendor],
+            vec![community],
+            [sampled],
+            family,
+        );
+        assert_eq!(
+            &candidates[..5],
+            &[sticky, atlas[0], vendor, community, sampled]
+        );
+        for slow in [false, true] {
+            let result = tokio::time::timeout(
+                Duration::from_secs(3),
+                race::run(candidates.clone(), family, |ip, _| {
+                    let from_atlas = atlas.contains(&ip);
+                    async move {
+                        if ip == community {
+                            let rtt = Duration::from_millis(20);
+                            tokio::time::sleep(rtt).await;
+                            Ok(rtt)
+                        } else if from_atlas {
+                            if slow {
+                                std::future::pending().await
+                            } else {
+                                Err(ProbeFailure::Offline)
+                            }
+                        } else {
+                            Err(ProbeFailure::Rejected)
+                        }
+                    }
+                }),
+            )
+            .await
+            .expect("其他来源应在四秒预算耗尽前胜出");
+            assert_eq!(result.winner, Some((community, Duration::from_millis(20))));
+        }
     }
 }

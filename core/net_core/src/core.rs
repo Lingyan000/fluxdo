@@ -12,7 +12,7 @@ use crate::NetConfig;
 use crate::cert;
 use crate::client::HttpEgressClient;
 use crate::dns::DnsResolver;
-use crate::edge_select::{EdgeSelect, ProbeNetwork, host_matches};
+use crate::edge_select::{EdgeSelect, ProbeNetwork};
 use crate::egress::EgressConnector;
 use crate::error::Result;
 use crate::listener::Listener;
@@ -149,12 +149,12 @@ impl Core {
         let socket = listener.bind(&config.bind_addr, config.bind_port).await?;
         let weak_client = Arc::downgrade(&client);
         let weak_listener = Arc::downgrade(&listener);
-        edge_select.on_change(move |hosts| {
+        edge_select.on_change(move |hosts, retired| {
             if let Some(client) = weak_client.upgrade() {
                 client.reset_connections_for_domains(hosts);
             }
-            if let Some(listener) = weak_listener.upgrade() {
-                listener.close_connections_matching(|host| host_matches(hosts, host));
+            if let (Some(revision), Some(listener)) = (retired, weak_listener.upgrade()) {
+                listener.close_retired_edge_tunnels(revision);
             }
         });
         let serve_task = tokio::spawn(listener.clone().serve(socket));

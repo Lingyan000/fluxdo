@@ -64,6 +64,8 @@ const CONCURRENCY: usize = 8;
 const GRACE: Duration = Duration::from_millis(400);
 const FAMILY_GRACE: Duration = Duration::from_millis(1500);
 const BUDGET: Duration = Duration::from_secs(4);
+// 队列仍有地址时，将一半预算留给后续候选。见 docs/edge-select.md §候选与竞速。
+const QUEUED_PROBE_TIMEOUT: Duration = Duration::from_secs(2);
 const MAX_PASSES: usize = 4;
 const PATIENT_CANDIDATES: usize = 4;
 
@@ -105,7 +107,17 @@ where
             && let Some(ip) = pending.next()
         {
             let probe = probe(ip, patient);
-            tasks.spawn(async move { (ip, probe.await) });
+            let slot_deadline =
+                (!patient && pending.len() != 0).then(|| Instant::now() + QUEUED_PROBE_TIMEOUT);
+            tasks.spawn(async move {
+                let result = match slot_deadline {
+                    Some(at) => tokio::time::timeout_at(at, probe)
+                        .await
+                        .unwrap_or(Err(ProbeFailure::Timeout)),
+                    None => probe.await,
+                };
+                (ip, result)
+            });
         }
         let Ok(Some(joined)) = tokio::time::timeout_at(until, tasks.join_next()).await else {
             break;
@@ -305,6 +317,30 @@ mod tests {
         .await;
         assert_eq!(result.passed, 4);
         assert!(started.load(Ordering::Relaxed) <= CONCURRENCY + MAX_PASSES);
+    }
+
+    #[tokio::test]
+    async fn queued_candidate_runs_after_all_initial_slots_stall() {
+        let queued = IpAddr::from([104, 18, 0, 9]);
+        let result = tokio::time::timeout(
+            Duration::from_secs(3),
+            run(
+                (1..=9).map(|n| IpAddr::from([104, 18, 0, n])).collect(),
+                family(IpPreference::PreferIpv4),
+                |ip, patient| async move {
+                    assert!(!patient);
+                    if ip == queued {
+                        Ok(Duration::from_millis(20))
+                    } else {
+                        std::future::pending().await
+                    }
+                },
+            ),
+        )
+        .await
+        .expect("后续地址应在正常测速预算内得到名额");
+        assert_eq!(result.tested, CONCURRENCY + 1);
+        assert_eq!(result.winner.unwrap().0, queued);
     }
 
     #[tokio::test]

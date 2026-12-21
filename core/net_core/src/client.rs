@@ -1248,12 +1248,13 @@ impl HttpEgressClient {
         let started = Instant::now();
         let extensions = Extensions::new();
         extensions.insert(TargetHttpVersion(Version::HTTP_11));
-        let (raw_stream, peer) = self
+        let connection = self
             .egress
-            .connect_raw_with_peer(host, port)
+            .connect_raw_route(host, port)
             .await
             .map_err(|e| e.with_context(&format!("Connect {host}:{port}")))?;
-        let stream = PlainHttpStream(raw_stream, extensions);
+        let peer = connection.peer;
+        let stream = PlainHttpStream(connection.value, extensions);
         let input = ConnectRequest::new(HostWithPort::new(host.parse::<Host>()?, port));
         let established = http_connect(stream, input, self.exec.clone())
             .await

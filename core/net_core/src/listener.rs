@@ -32,6 +32,7 @@ use tokio::{
 use tokio_util::sync::CancellationToken;
 use tracing::{debug, error, info, warn};
 
+use crate::edge_select::SelectedEdge;
 use crate::egress::EgressConnector;
 use crate::error::{NetError, Result};
 use crate::mirror::{FingerprintTemplates, MirrorRelay};
@@ -57,13 +58,40 @@ const MAX_ACTIVE_CONNECTIONS: usize = 256;
 const SHUTDOWN_GRACE_TIMEOUT: Duration = Duration::from_millis(500);
 
 /// 按规范化 host 登记的活跃 WebView CONNECT 会话表。
-type ActiveTunnels = Arc<Mutex<HashMap<String, HashMap<u64, CancellationToken>>>>;
+type ActiveTunnels = Arc<Mutex<HashMap<String, HashMap<u64, ActiveTunnel>>>>;
+
+struct ActiveTunnel {
+    cancel: CancellationToken,
+    edge_revision: Option<u64>,
+}
 
 /// 离开作用域时自动注销活跃隧道，避免连接异常结束留下悬挂条目。
 struct ActiveTunnelGuard {
     tunnels: ActiveTunnels,
     host: String,
     id: u64,
+}
+
+impl ActiveTunnelGuard {
+    fn set_edge(
+        &self,
+        connector: &EgressConnector,
+        edge: SelectedEdge,
+        cancel: &CancellationToken,
+    ) {
+        if !connector.with_current_edge(edge, || {
+            if let Some(entry) = self
+                .tunnels
+                .lock()
+                .get_mut(&self.host)
+                .and_then(|entries| entries.get_mut(&self.id))
+            {
+                entry.edge_revision = Some(edge.revision);
+            }
+        }) {
+            cancel.cancel();
+        }
+    }
 }
 
 impl Drop for ActiveTunnelGuard {
@@ -160,7 +188,13 @@ impl Listener {
             .lock()
             .entry(normalized.clone())
             .or_default()
-            .insert(id, token.clone());
+            .insert(
+                id,
+                ActiveTunnel {
+                    cancel: token.clone(),
+                    edge_revision: None,
+                },
+            );
         let guard = ActiveTunnelGuard {
             tunnels: self.active_tunnels.clone(),
             host: normalized,
@@ -180,8 +214,8 @@ impl Listener {
             return 0;
         };
         let count = tokens.len();
-        for token in tokens.into_values() {
-            token.cancel();
+        for entry in tokens.into_values() {
+            entry.cancel.cancel();
         }
         if count > 0 {
             info!("Closed {count} active WebView tunnel(s) for {normalized}");
@@ -189,16 +223,17 @@ impl Listener {
         count
     }
 
-    pub(crate) fn close_connections_matching(&self, matches: impl Fn(&str) -> bool) {
+    pub(crate) fn close_retired_edge_tunnels(&self, revision: u64) {
         let mut tunnels = self.active_tunnels.lock();
-        tunnels.retain(|host, tokens| {
-            if !matches(host) {
-                return true;
-            }
-            for token in tokens.values() {
-                token.cancel();
-            }
-            false
+        tunnels.retain(|_, entries| {
+            entries.retain(|_, entry| {
+                if entry.edge_revision == Some(revision) {
+                    entry.cancel.cancel();
+                    return false;
+                }
+                true
+            });
+            !entries.is_empty()
         });
     }
 
@@ -208,8 +243,8 @@ impl Listener {
         let mut count = 0usize;
         for (_, tokens) in entries {
             count += tokens.len();
-            for token in tokens.into_values() {
-                token.cancel();
+            for entry in tokens.into_values() {
+                entry.cancel.cancel();
             }
         }
         if count > 0 {
@@ -477,7 +512,7 @@ impl Listener {
 
         // 解析到有效 host 后立即登记按 host 子令牌（自动链接根取消 self.shutdown），
         // 使其覆盖剩余请求头读取与后续拨号，半截头期间按 host 重置可立刻终止且零上游拨号。
-        let (tunnel_cancel, _guard) = self.register_active_tunnel(&host);
+        let (tunnel_cancel, guard) = self.register_active_tunnel(&host);
 
         // 请求头读完丢弃：同一绝对截止时间内即时限量读取，仅正常空行才完成解析，提前 EOF 直接关闭。
         read_headers_until_empty(
@@ -503,9 +538,9 @@ impl Listener {
                     info!("CONNECT (tunnel) cancelled before upstream ready: {host}:{port}");
                     return Ok(());
                 }
-                result = self.connector.connect_raw(&host, port) => result,
+                result = self.connector.connect_raw_route(&host, port) => result,
             };
-            let mut upstream = match upstream {
+            let established = match upstream {
                 Ok(upstream) => upstream,
                 Err(e) => {
                     warn!("Tunnel connect failed {host}:{port}: {e}");
@@ -518,6 +553,10 @@ impl Listener {
                     return Err(e);
                 }
             };
+            if let Some(edge) = established.edge {
+                guard.set_edge(&self.connector, edge, &tunnel_cancel);
+            }
+            let mut upstream = established.value;
             write_all_bounded(
                 &mut writer,
                 b"HTTP/1.1 200 Connection Established\r\n\r\n",
@@ -549,6 +588,13 @@ impl Listener {
         )
         .await?;
         let client = reunite(reader, writer)?;
+        let guard = Arc::new(guard);
+        let on_edge = {
+            let guard = guard.clone();
+            let connector = self.connector.clone();
+            let cancel = tunnel_cancel.clone();
+            move |edge| guard.set_edge(&connector, edge, &cancel)
+        };
         // 进入镜像转发阶段后撤掉首包计时器，只监听取消令牌。
         tokio::select! {
             biased;
@@ -556,7 +602,7 @@ impl Listener {
                 info!("CONNECT (mirror) closed by reset/shutdown: {host}:{port}");
                 Ok(())
             }
-            res = mirror.serve(client, self.connector.clone(), host.clone(), port) => res,
+            res = mirror.serve_tracked(client, self.connector.clone(), host.clone(), port, on_edge) => res,
         }
     }
 }
@@ -810,6 +856,48 @@ mod tests {
         assert_eq!(parse_host_port("linux.do"), ("linux.do".to_owned(), 443));
         assert_eq!(parse_host_port("[::1]:8443"), ("::1".to_owned(), 8443));
         assert_eq!(parse_host_port("[::1]"), ("::1".to_owned(), 443));
+    }
+
+    #[tokio::test]
+    async fn retiring_edge_after_second_failure_preserves_webview_dns_fallback() {
+        let host = "cdn.example.com";
+        let selector = crate::edge_select::test_selector(true);
+        selector.install_test_winner(&["example.com"], "104.18.0.1".parse().unwrap());
+        let edge = selector.target(host, 443).unwrap();
+        let connector = Arc::new(
+            EgressConnector::new(None, None, None, None, Duration::from_secs(5))
+                .with_edge_select(selector.clone()),
+        );
+        let listener = Arc::new(
+            Listener::new(connector, None, Arc::new(FingerprintTemplates::new(None))).unwrap(),
+        );
+        let weak = Arc::downgrade(&listener);
+        selector.on_change(move |_, retired| {
+            if let (Some(revision), Some(listener)) = (retired, weak.upgrade()) {
+                listener.close_retired_edge_tunnels(revision);
+            }
+        });
+
+        let (old, old_guard) = listener.register_active_tunnel(host);
+        old_guard.set_edge(&listener.connector, edge, &old);
+        let (dns, _dns_guard) = listener.register_active_tunnel(host);
+        selector.record(edge, false);
+        assert!(!old.is_cancelled());
+
+        // 第二条请求在尝试优选地址时已经登记，第二次失败恰好发生在 DNS 回退前。
+        let (falling_back, _fallback_guard) = listener.register_active_tunnel(host);
+        let (late, late_guard) = listener.register_active_tunnel(host);
+        selector.record(edge, false);
+        assert!(selector.target(host, 443).is_none());
+        assert!(old.is_cancelled());
+        assert!(!dns.is_cancelled());
+        assert!(!falling_back.is_cancelled());
+        late_guard.set_edge(&listener.connector, edge, &late);
+        assert!(late.is_cancelled());
+
+        listener.close_connections_for_host(host);
+        assert!(dns.is_cancelled());
+        assert!(falling_back.is_cancelled());
     }
 
     #[tokio::test]
