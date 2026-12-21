@@ -55,6 +55,9 @@ class EdgeSelectService {
   bool _listeningCore = false;
   bool _disposed = false;
 
+  /// 配置更新队列的队尾；空闲时为 null。见 [_serialized]。
+  Future<void>? _configQueueTail;
+
   EdgeSelectSettings get current => settingsNotifier.value;
 
   EdgeSelectStatus? get status => statusNotifier.value;
@@ -127,7 +130,10 @@ class EdgeSelectService {
   ///
   /// 核心在运行时会先下发配置，核心接受后才落盘并更新状态；
   /// 核心拒绝时保留原状态并标记配置未被核心接受，避免界面误显示为已生效。
-  Future<bool> setEnabled(bool enabled) async {
+  Future<bool> setEnabled(bool enabled) =>
+      _serialized(() => _setEnabled(enabled));
+
+  Future<bool> _setEnabled(bool enabled) async {
     final prefs = _prefs;
     if (prefs == null || _disposed) return false;
     if (enabled && !isSupported) {
@@ -191,6 +197,20 @@ class EdgeSelectService {
   /// 核心在运行时先下发再落盘；若核心拒绝，则不开启、不落盘，并标记
   /// [configSyncFailedNotifier] 供界面提示。
   Future<EdgeSelectAtlasUrlResult> enableWithSources({
+    required bool atlasEnabled,
+    required bool communityEnabled,
+    String? rawAtlasUrl,
+    bool updateAtlasUrl = false,
+  }) => _serialized(
+    () => _enableWithSources(
+      atlasEnabled: atlasEnabled,
+      communityEnabled: communityEnabled,
+      rawAtlasUrl: rawAtlasUrl,
+      updateAtlasUrl: updateAtlasUrl,
+    ),
+  );
+
+  Future<EdgeSelectAtlasUrlResult> _enableWithSources({
     required bool atlasEnabled,
     required bool communityEnabled,
     String? rawAtlasUrl,
@@ -284,7 +304,10 @@ class EdgeSelectService {
   ///
   /// 优选已开启且核心在运行时，先下发、核心接受后再落盘与更新界面；
   /// 核心拒绝时返回 false 并保持原值。
-  Future<bool> setAtlasEnabled(bool enabled) async {
+  Future<bool> setAtlasEnabled(bool enabled) =>
+      _serialized(() => _setAtlasEnabled(enabled));
+
+  Future<bool> _setAtlasEnabled(bool enabled) async {
     final prefs = _prefs;
     if (prefs == null || _disposed) return false;
     final previous = current.atlasEnabled;
@@ -316,7 +339,10 @@ class EdgeSelectService {
   /// - 优选已开启且核心在运行时先下发，核心拒绝时保留旧地址、不落盘并返回
   ///   [EdgeSelectAtlasUrlResult.coreRejected]；
   /// - 优选未开启或核心未运行时仅按 Dart 校验保存，待后续开启或核心启动时下发。
-  Future<EdgeSelectAtlasUrlResult> setAtlasRoutesUrl(String? rawUrl) async {
+  Future<EdgeSelectAtlasUrlResult> setAtlasRoutesUrl(String? rawUrl) =>
+      _serialized(() => _setAtlasRoutesUrl(rawUrl));
+
+  Future<EdgeSelectAtlasUrlResult> _setAtlasRoutesUrl(String? rawUrl) async {
     final prefs = _prefs;
     if (prefs == null || _disposed) return EdgeSelectAtlasUrlResult.notReady;
     final trimmed = rawUrl?.trim() ?? '';
@@ -374,7 +400,10 @@ class EdgeSelectService {
   ///
   /// 优选已开启且核心在运行时，先下发、核心接受后再落盘与更新界面；
   /// 核心拒绝时返回 false 并保持原值。
-  Future<bool> setCommunityEnabled(bool enabled) async {
+  Future<bool> setCommunityEnabled(bool enabled) =>
+      _serialized(() => _setCommunityEnabled(enabled));
+
+  Future<bool> _setCommunityEnabled(bool enabled) async {
     final prefs = _prefs;
     if (prefs == null || _disposed) return false;
     final previous = current.communityEnabled;
@@ -457,7 +486,35 @@ class EdgeSelectService {
     }
   }
 
-  void _handleCoreStarted() {
+  /// 让配置更新一个接一个地执行。
+  ///
+  /// 每个操作都是「读 [current] 生成完整配置 → 下发核心 → 落盘 → 更新 [current]」，
+  /// 落盘要等待。等待期间别的操作或核心重启若读到还没更新的 [current]，
+  /// 会用旧配置把刚做的修改覆盖掉，所以后来者要等前一个完整结束后才读取。
+  ///
+  /// 队列空闲时 [action] 立即同步开始，和不排队时一样及时。
+  /// 某个操作抛异常只影响它自己的调用方，不会卡住后面的操作。
+  Future<T> _serialized<T>(Future<T> Function() action) {
+    final previous = _configQueueTail;
+    final done = Completer<void>();
+    final tail = done.future;
+    _configQueueTail = tail;
+
+    Future<T> run() async {
+      try {
+        return await action();
+      } finally {
+        if (identical(_configQueueTail, tail)) _configQueueTail = null;
+        done.complete();
+      }
+    }
+
+    return previous == null ? run() : previous.then((_) => run());
+  }
+
+  void _handleCoreStarted() => unawaited(_serialized(_syncAfterCoreStarted));
+
+  Future<void> _syncAfterCoreStarted() async {
     if (_disposed || _prefs == null || !_canPushToCore) return;
     final pushed = _pushSettingsToCore(current);
     if (pushed) {
