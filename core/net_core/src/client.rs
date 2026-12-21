@@ -584,7 +584,7 @@ pub struct HttpEgressClient {
     h3: Arc<h3::Http3Upgrade>,
     allow_uncalibrated_http3: bool,
     #[cfg(test)]
-    test_tls: parking_lot::Mutex<Option<TlsClientConfig>>,
+    pub(crate) test_tls: parking_lot::Mutex<Option<TlsClientConfig>>,
     #[cfg(test)]
     test_h2_keep_alive: parking_lot::Mutex<Option<(Duration, Duration)>>,
 }

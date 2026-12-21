@@ -489,6 +489,169 @@ mod tests {
         assert!(parse_atlas(br#"{"routes":[{"v4":null}]}"#).is_none());
     }
 
+    /// 拉表走普通出站客户端，不为它单独隔离日志。自建服务可能把访问凭证放在地址的
+    /// 路径或查询参数里，这里用本地真实 TLS 服务走完成功、429、非 200 和连不上四种情况，
+    /// 确认按生产过滤规则能离开核心的日志里没有这两部分。主机名和其他连接目标一样会
+    /// 出现在建连日志里，顺带用来确认日志确实截到了。
+    #[tokio::test]
+    async fn atlas_fetch_keeps_url_path_and_query_out_of_logs() {
+        use rama::net::{address::Host, tls::ApplicationProtocol};
+        use rama::tls::boring::core::{
+            pkey::PKey,
+            ssl::{SslAcceptor, SslMethod},
+            tokio::accept,
+            x509::X509,
+        };
+        use rama::tls::client::TlsClientConfig;
+        use std::sync::{Arc, Mutex};
+        use tokio::io::{AsyncReadExt, AsyncWriteExt};
+        use tracing_subscriber::prelude::*;
+
+        const SECRET_PATH: &str = "PRIVATE-PATH-EXAMPLE";
+        const SECRET_QUERY: &str = "private-query-key";
+
+        #[derive(Clone, Default)]
+        struct Logs(Arc<Mutex<Vec<u8>>>);
+        impl std::io::Write for Logs {
+            fn write(&mut self, bytes: &[u8]) -> std::io::Result<usize> {
+                self.0.lock().unwrap().extend_from_slice(bytes);
+                Ok(bytes.len())
+            }
+
+            fn flush(&mut self) -> std::io::Result<()> {
+                Ok(())
+            }
+        }
+        // 测试运行时是单线程的，客户端派生的建连任务也在本线程，都会落进这个订阅者。
+        let logs = Logs::default();
+        let _capture = tracing::subscriber::set_default(
+            tracing_subscriber::registry()
+                .with(crate::log::logging_filter())
+                .with(
+                    tracing_subscriber::fmt::layer()
+                        .with_ansi(false)
+                        .with_writer({
+                            let logs = logs.clone();
+                            move || logs.clone()
+                        }),
+                ),
+        );
+
+        let (chain, key) = rama_crypto::cert::generate_server_auth(
+            rama_crypto::cert::GeneratedServerAuthConfig::generated_ca_for(
+                rama::net::address::Domain::from_static("localhost"),
+            ),
+        )
+        .unwrap();
+        let mut trust = TlsClientConfig::new()
+            .with_server_name(Host::from_static("localhost"))
+            .try_with_server_trust_anchors([chain.last().unwrap().clone()])
+            .unwrap();
+        trust.set_alpn([ApplicationProtocol::HTTP_11].into_iter().collect());
+        let mut acceptor = SslAcceptor::mozilla_intermediate_v5(SslMethod::tls()).unwrap();
+        acceptor
+            .set_certificate(&X509::from_der(chain[0].as_ref()).unwrap())
+            .unwrap();
+        acceptor
+            .set_private_key(&PKey::private_key_from_der(key.secret_der()).unwrap())
+            .unwrap();
+        acceptor.set_alpn_select_callback(|_, _| Ok(b"http/1.1"));
+        let acceptor = Arc::new(acceptor.build());
+        let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let port = listener.local_addr().unwrap().port();
+        let (seen, mut requests) = tokio::sync::mpsc::unbounded_channel();
+        let server = tokio::spawn(async move {
+            while let Ok((socket, _)) = listener.accept().await {
+                let acceptor = acceptor.clone();
+                let seen = seen.clone();
+                tokio::spawn(async move {
+                    let Ok(mut io) = accept(&acceptor, socket).await else {
+                        return;
+                    };
+                    let mut buf = Vec::new();
+                    let mut chunk = [0u8; 1024];
+                    loop {
+                        while !buf.windows(4).any(|w| w == b"\r\n\r\n") {
+                            match io.read(&mut chunk).await {
+                                Ok(n) if n > 0 => buf.extend_from_slice(&chunk[..n]),
+                                _ => return,
+                            }
+                        }
+                        let end = buf.windows(4).position(|w| w == b"\r\n\r\n").unwrap() + 4;
+                        let head = String::from_utf8_lossy(&buf[..end]).into_owned();
+                        buf.drain(..end);
+                        let target = head.split_whitespace().nth(1).unwrap_or_default();
+                        let response = if target.contains("/ok/") {
+                            let body = r#"{"routes":[{"v4":["104.18.1.2"]}]}"#;
+                            format!(
+                                "HTTP/1.1 200 OK\r\nContent-Length: {}\r\n\r\n{body}",
+                                body.len()
+                            )
+                        } else if target.contains("/busy/") {
+                            "HTTP/1.1 429 Too Many Requests\r\nRetry-After: 120\r\nContent-Length: 0\r\n\r\n".into()
+                        } else {
+                            "HTTP/1.1 404 Not Found\r\nContent-Length: 0\r\n\r\n".into()
+                        };
+                        let _ = seen.send(target.to_owned());
+                        if io.write_all(response.as_bytes()).await.is_err() {
+                            return;
+                        }
+                        let _ = io.flush().await;
+                    }
+                });
+            }
+        });
+        let closed_port = {
+            let closed = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+            closed.local_addr().unwrap().port()
+        };
+
+        let client = crate::client::HttpEgressClient::new(
+            Arc::new(crate::egress::EgressConnector::new(
+                None,
+                None,
+                None,
+                None,
+                Duration::from_secs(5),
+            )),
+            None,
+        );
+        *client.test_tls.lock() = Some(trust);
+        let url = |port: u16, kind: &str| -> Uri {
+            format!("https://localhost:{port}/{SECRET_PATH}/{kind}/v1/routes?key={SECRET_QUERY}")
+                .parse()
+                .unwrap()
+        };
+
+        let mut ok = AtlasCache::default();
+        refresh_atlas(&client, &url(port, "ok"), &mut ok).await;
+        assert_eq!(ok.ips_at(Instant::now()), &[ip("104.18.1.2")]);
+
+        let mut busy = AtlasCache::default();
+        refresh_atlas(&client, &url(port, "busy"), &mut busy).await;
+        assert!(busy.refresh_at.is_some() && busy.ips_at(Instant::now()).is_empty());
+
+        for (port, kind) in [(port, "missing"), (closed_port, "ok")] {
+            let mut failed = AtlasCache::default();
+            refresh_atlas(&client, &url(port, kind), &mut failed).await;
+            assert!(failed.refresh_at.is_none() && failed.ips_at(Instant::now()).is_empty());
+        }
+
+        server.abort();
+        for kind in ["ok", "busy", "missing"] {
+            // 请求确实带着完整的路径和查询参数发了出去。
+            assert_eq!(
+                requests.recv().await.unwrap(),
+                format!("/{SECRET_PATH}/{kind}/v1/routes?key={SECRET_QUERY}")
+            );
+        }
+        let logs = String::from_utf8_lossy(&logs.0.lock().unwrap()).into_owned();
+        assert!(logs.contains("localhost"), "没有截到建连日志：{logs}");
+        for secret in [SECRET_PATH, SECRET_QUERY] {
+            assert!(!logs.contains(secret), "{logs}");
+        }
+    }
+
     #[test]
     fn atlas_stale_limit_uses_last_success_despite_retry_after() {
         let mut cache = AtlasCache::default();

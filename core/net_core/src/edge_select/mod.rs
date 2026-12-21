@@ -14,7 +14,10 @@ use std::{
 use jiff::Timestamp;
 use parking_lot::Mutex;
 use rama::http::{Body, Request};
-use rama::net::uri::Uri;
+use rama::net::{
+    address::{HostRef, OptPort},
+    uri::Uri,
+};
 use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
 use tokio::{runtime::Handle, sync::OnceCell, task::AbortHandle, time::Instant};
@@ -40,9 +43,10 @@ const MANUAL_COOLDOWN: Duration = Duration::from_secs(10);
 const OFFLINE_RETRY: Duration = Duration::from_secs(10);
 const FAILED_RETRY: Duration = Duration::from_secs(300);
 const WINNER_FAILURE_WINDOW: Duration = Duration::from_secs(60);
-const SOURCE_CHANGE_DEBOUNCE: Duration = Duration::from_millis(500);
+const CONFIG_CHANGE_DEBOUNCE: Duration = Duration::from_millis(500);
 
-#[derive(Clone, Debug, Deserialize, PartialEq, Eq)]
+// 不派生 Debug：Atlas 地址的路径和查询参数可能带访问凭证，避免整份配置被打进日志。
+#[derive(Clone, Deserialize, PartialEq, Eq)]
 #[serde(rename_all = "camelCase")]
 pub(crate) struct Config {
     enabled: bool,
@@ -62,19 +66,24 @@ fn deserialize_atlas_url<'de, D>(input: D) -> Result<Option<Uri>, D::Error>
 where
     D: serde::Deserializer<'de>,
 {
+    // 设计依据见 docs/edge-select.md §Atlas 接口。解析错误不能带出原始地址。
     let raw = Option::<String>::deserialize(input)?;
     raw.as_deref()
         .map(str::trim)
         .filter(|raw| !raw.is_empty())
         .map(|raw| {
-            let url: Uri = raw.parse().map_err(serde::de::Error::custom)?;
+            let invalid = || serde::de::Error::custom("invalid Atlas URL");
+            if !raw.is_ascii() || raw.chars().any(char::is_whitespace) {
+                return Err(invalid());
+            }
+            let url: Uri = raw.parse().map_err(|_| invalid())?;
             if url.scheme_str() != Some("https")
-                || url
-                    .authority()
-                    .is_none_or(|authority| authority.userinfo().is_some())
-                || url.host().is_none()
+                || url.userinfo().is_some()
+                || url.host().is_none_or(HostRef::is_empty)
+                || matches!(url.port(), OptPort::Empty | OptPort::Set(0))
+                || url.fragment().is_some()
             {
-                return Err(serde::de::Error::custom("atlas URL must use HTTPS"));
+                return Err(invalid());
             }
             Ok(url)
         })
@@ -180,7 +189,7 @@ enum Phase {
 enum RaceTrigger {
     Automatic,
     Manual,
-    SourcesChanged,
+    ConfigurationChanged,
 }
 
 #[derive(Default)]
@@ -285,6 +294,7 @@ impl Budget {
 
 #[derive(Default)]
 struct State {
+    configured: bool,
     config: Option<Config>,
     phase: Phase,
     winner: Option<Winner>,
@@ -350,6 +360,9 @@ impl EdgeSelect {
             .take()
             .and_then(|state| serde_json::from_value::<Persisted>(state).ok());
         let mut state = self.state.lock();
+        // 同实例先收到停用再收到启用，才算主动开启。重建后的首次下发沿用自动预算。
+        let reenabled = state.configured && state.config.is_none() && config.enabled;
+        state.configured = true;
         let next = config.enabled.then_some(config);
         if state.config == next {
             return;
@@ -358,6 +371,7 @@ impl EdgeSelect {
         let sources_changed = matches!((&old, &next), (Some(old), Some(next))
             if old.atlas_routes_url != next.atlas_routes_url
                 || old.community_domains != next.community_domains);
+        let restore = restore.filter(|_| !reenabled);
         if old.is_none()
             && state.budget.last_attempt.is_none()
             && let (Some(saved), Some(next)) = (&restore, &next)
@@ -399,8 +413,8 @@ impl EdgeSelect {
         state.retry_at = None;
         self.start(
             &mut state,
-            if sources_changed {
-                RaceTrigger::SourcesChanged
+            if sources_changed || reenabled {
+                RaceTrigger::ConfigurationChanged
             } else {
                 RaceTrigger::Automatic
             },
@@ -415,7 +429,7 @@ impl EdgeSelect {
             return;
         };
         let trigger = match state.job {
-            Some((_, RaceTrigger::SourcesChanged)) => RaceTrigger::SourcesChanged,
+            Some((_, RaceTrigger::ConfigurationChanged)) => RaceTrigger::ConfigurationChanged,
             _ => RaceTrigger::Automatic,
         };
         state.cancel();
@@ -556,7 +570,7 @@ impl EdgeSelect {
         if self.network.fixed_override() || state.job.is_some() {
             return false;
         }
-        let delayed = trigger == RaceTrigger::SourcesChanged;
+        let delayed = trigger == RaceTrigger::ConfigurationChanged;
         if !delayed && !state.budget.begin(started, trigger) {
             return false;
         }
@@ -577,7 +591,7 @@ impl EdgeSelect {
         let task = self.runtime.spawn(async move {
             let started = if delayed {
                 // 每次变更替换定时任务。到期后才开始收集来源并记录测速时间。
-                tokio::time::sleep_until(started + SOURCE_CHANGE_DEBOUNCE).await;
+                tokio::time::sleep_until(started + CONFIG_CHANGE_DEBOUNCE).await;
                 let Some(selector) = weak.upgrade() else {
                     return;
                 };
@@ -954,6 +968,76 @@ mod tests {
         assert!(Config::parse(r#"{"enabled":true,"hosts":["a.test"],"probeHost":"b.test","atlasRoutesUrl":"http://b.test"}"#).is_none());
     }
 
+    #[test]
+    fn atlas_url_validation_matches_shared_cases() {
+        let cases = [
+            ("https://atlas.test/v1/routes", true),
+            ("https://atlas.test", true),
+            ("https://atlas.test:8443/v1/routes?key=abc", true),
+            ("https://ATLAS.test/V1/Routes", true),
+            ("https://192.0.2.1/v1/routes", true),
+            ("https://[2001:db8::1]:8443/v1/routes", true),
+            ("http://atlas.test/v1/routes", false),
+            ("ftp://atlas.test/v1/routes", false),
+            ("atlas.test/v1/routes", false),
+            ("https:///v1/routes", false),
+            ("https://user@atlas.test/v1/routes", false),
+            ("https://user:pass@atlas.test/v1/routes", false),
+            ("https://atlas.test:65536/v1/routes", false),
+            ("https://atlas.test:0/v1/routes", false),
+            ("https://atlas.test:/v1/routes", false),
+            ("https://atlas.test:abc/v1/routes", false),
+            ("https://atlas.test/v1/routes#frag", false),
+            ("https://atlas.test/v1/ routes", false),
+            ("https://例子.test/v1/routes", false),
+            (" \t https://atlas.test:65535/v1/routes\r\n", true),
+            ("https://@atlas.test/v1/routes", false),
+            ("https://atlas.test/v1/routes#", false),
+        ];
+        for (url, accepted) in cases {
+            let json = json!({"enabled": false, "atlasRoutesUrl": url}).to_string();
+            let config = serde_json::from_str::<Config>(&json);
+            assert_eq!(config.is_ok(), accepted, "{url:?}");
+            if let Ok(config) = config {
+                assert!(config.atlas_routes_url.is_some());
+            }
+        }
+        for value in [Value::Null, json!(""), json!(" \t\n")] {
+            let json = json!({"enabled": false, "atlasRoutesUrl": value}).to_string();
+            assert!(Config::parse(&json).unwrap().atlas_routes_url.is_none());
+        }
+    }
+
+    #[tokio::test]
+    async fn invalid_atlas_config_returns_minus_one_without_changing_live_state() {
+        let selector = test_selector(true);
+        selector.install_test_winner(&["a.test"], "104.18.1.1".parse().unwrap());
+        let url = "https://original.test/private/routes?key=original";
+        {
+            let mut state = selector.state.lock();
+            let config = state.config.as_mut().unwrap();
+            config.atlas_routes_url = Some(url.parse().unwrap());
+            config.community_domains = true;
+        }
+        let before = selector.status();
+        let winner = selector.target("a.test", 443).unwrap();
+        let invalid = json!({
+            "enabled": false, "hosts": ["b.test"], "probeHost": "b.test",
+            "atlasRoutesUrl": "https://atlas.test:65536/v1/routes", "communityDomains": false,
+        })
+        .to_string();
+
+        let code = crate::ffi::set_edge_select_config(Some(&invalid), || Some(selector.clone()));
+
+        assert_eq!(code, -1);
+        assert_eq!(selector.status(), before);
+        assert_eq!(selector.target("a.test", 443), Some(winner));
+        let state = selector.state.lock();
+        let config = state.config.as_ref().unwrap();
+        assert!(config.enabled && config.community_domains);
+        assert_eq!(config.atlas_routes_url.as_ref().unwrap().to_string(), url);
+    }
+
     #[tokio::test]
     async fn custom_atlas_urls_with_ports_paths_and_queries_invalidate_cached_tables() {
         let selector = test_selector(true);
@@ -985,6 +1069,11 @@ mod tests {
         }
         selector.configure(config(first));
         assert_eq!(selector.state.lock().atlas.ips_at(Instant::now()), &[ip]);
+        // 状态会回传宿主并落盘，不能带出 Atlas 地址的任何部分。
+        let status = selector.status().to_string();
+        for part in ["nodes.example.net", "custom/routes", "family=all"] {
+            assert!(!status.contains(part), "{status}");
+        }
         selector.configure(config(second));
         assert!(
             selector
@@ -1045,6 +1134,90 @@ mod tests {
         assert_eq!(selector.status()["phase"], "ready");
         assert_eq!(selector.state.lock().budget.auto.len(), 1);
         assert!(events.try_recv().is_err());
+    }
+
+    #[tokio::test]
+    async fn reenabling_debounces_and_races_again_with_a_full_automatic_budget() {
+        let (selector, mut races) = selector_with_test_races();
+        let enabled =
+            Config::parse(r#"{"enabled":true,"hosts":["a.test"],"probeHost":"a.test"}"#).unwrap();
+        let disabled = Config::parse(r#"{"enabled":false}"#).unwrap();
+        selector.configure(enabled.clone());
+        assert_eq!(races.recv().await, Some(()));
+        assert!(selector.target("a.test", 443).is_some());
+        let auto = {
+            let mut state = selector.state.lock();
+            let first = state.budget.auto[0];
+            for seconds in [60, 120, 180] {
+                state
+                    .budget
+                    .auto
+                    .push_front(first - Duration::from_secs(seconds));
+            }
+            assert_eq!(state.budget.auto.len(), AUTO_LIMIT);
+            state.budget.auto.clone()
+        };
+
+        selector.configure(disabled.clone());
+        assert!(selector.target("a.test", 443).is_none());
+        let queued_at = Instant::now();
+        selector.configure(enabled.clone());
+        tokio::task::yield_now().await;
+        assert!(races.try_recv().is_err());
+        selector.configure(disabled);
+        selector.configure(enabled);
+        assert_eq!(selector.status()["phase"], "racing");
+        assert!(selector.status()["lastRaceAt"].is_null());
+        assert_eq!(
+            tokio::time::timeout(Duration::from_secs(2), races.recv())
+                .await
+                .unwrap(),
+            Some(())
+        );
+        assert!(queued_at.elapsed() >= CONFIG_CHANGE_DEBOUNCE);
+        assert_eq!(selector.status()["phase"], "ready");
+        assert!(selector.target("a.test", 443).is_some());
+        let state = selector.state.lock();
+        assert_eq!(state.budget.auto, auto);
+        assert!(state.budget.manual.is_none());
+        assert!(races.try_recv().is_err());
+    }
+
+    #[tokio::test]
+    async fn first_enabled_config_on_a_rebuilt_core_uses_the_restored_automatic_budget() {
+        let (initial, mut races) = selector_with_test_races();
+        let mut enabled =
+            Config::parse(r#"{"enabled":true,"hosts":["a.test"],"probeHost":"a.test"}"#).unwrap();
+        initial.configure(enabled.clone());
+        assert_eq!(races.recv().await, Some(()));
+        enabled.state = Some(initial.status()["state"].clone());
+        let (rebuilt, mut races) = selector_with_test_races();
+        rebuilt.configure(enabled.clone());
+        rebuilt.configure(enabled);
+        tokio::task::yield_now().await;
+        assert!(races.try_recv().is_err());
+        assert_eq!(rebuilt.status()["phase"], "idle");
+        assert!(rebuilt.target("a.test", 443).is_none());
+        let state = rebuilt.state.lock();
+        assert_eq!(state.budget.auto.len(), 1);
+        assert!(state.last_good.is_some());
+        assert!(state.job.is_none());
+    }
+
+    fn selector_with_test_races() -> (Arc<EdgeSelect>, tokio::sync::mpsc::UnboundedReceiver<()>) {
+        let mut network = test_network(&crate::NetConfig::default());
+        let (started, races) = tokio::sync::mpsc::unbounded_channel();
+        network.test_race = Some(Box::new(move |_| {
+            let started = started.clone();
+            Box::pin(async move {
+                started.send(()).unwrap();
+                RaceResult {
+                    winner: Some(("104.18.0.1".parse().unwrap(), Duration::from_millis(4))),
+                    ..Default::default()
+                }
+            })
+        }));
+        (EdgeSelect::new(network), races)
     }
 
     #[tokio::test]

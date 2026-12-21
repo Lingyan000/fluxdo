@@ -891,18 +891,26 @@ pub unsafe extern "C" fn fluxdo_net_set_ech_dns_policy(policy_json: *const c_cha
 #[unsafe(no_mangle)]
 pub unsafe extern "C" fn fluxdo_net_set_edge_select(config_json: *const c_char) -> c_int {
     catch_unwind(AssertUnwindSafe(|| {
-        let Some(config) =
-            c_str(config_json).and_then(|json| crate::edge_select::Config::parse(&json))
-        else {
-            return -1;
-        };
-        let Some(core) = CORE.lock().clone() else {
-            return -2;
-        };
-        core.edge_select.configure(config);
-        0
+        let json = c_str(config_json);
+        set_edge_select_config(json.as_deref(), || {
+            CORE.lock().as_ref().map(|core| core.edge_select.clone())
+        })
     }))
     .unwrap_or(-1)
+}
+
+pub(crate) fn set_edge_select_config(
+    json: Option<&str>,
+    selector: impl FnOnce() -> Option<Arc<crate::edge_select::EdgeSelect>>,
+) -> c_int {
+    let Some(config) = json.and_then(crate::edge_select::Config::parse) else {
+        return -1;
+    };
+    let Some(selector) = selector() else {
+        return -2;
+    };
+    selector.configure(config);
+    0
 }
 
 /// 查询节点优选状态，返回的字符串由 `fluxdo_net_free_string` 释放。
