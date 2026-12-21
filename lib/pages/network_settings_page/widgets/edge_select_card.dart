@@ -7,15 +7,22 @@ import 'package:material_ui/material_ui.dart';
 
 import '../../../l10n/s.dart';
 import '../../../services/network/core/net_core_service.dart';
+import '../../../services/network/doh/network_settings_service.dart';
 import '../../../services/network/edge_select/edge_select_models.dart';
 import '../../../services/network/edge_select/edge_select_service.dart';
 import '../../../services/network/proxy/proxy_settings_service.dart';
 import '../../../services/toast_service.dart';
+import '../../../utils/dialog_utils.dart';
 import '../../../utils/time_utils.dart';
 
 /// Cloudflare 节点优选设置卡片：总开关、节点源子开关、运行状态与手动重新优选入口。
 class EdgeSelectCard extends StatefulWidget {
-  const EdgeSelectCard({super.key, this.service, this.proxyActiveOverride});
+  const EdgeSelectCard({
+    super.key,
+    this.service,
+    this.proxyActiveOverride,
+    this.serverIpActiveOverride,
+  });
 
   /// 供测试注入隔离的 [EdgeSelectService] 实例；生产环境默认使用单例。
   final EdgeSelectService? service;
@@ -23,12 +30,16 @@ class EdgeSelectCard extends StatefulWidget {
   /// 供测试显式控制代理生效提示；为 null 时跟随真实代理状态。
   final bool? proxyActiveOverride;
 
+  /// 供测试显式控制固定服务端 IP 生效提示；为 null 时跟随真实网络设置。
+  final bool? serverIpActiveOverride;
+
   @override
   State<EdgeSelectCard> createState() => _EdgeSelectCardState();
 }
 
 class _EdgeSelectCardState extends State<EdgeSelectCard> {
   bool _reselecting = false;
+  bool _confirmingEnable = false;
 
   EdgeSelectService get _service =>
       widget.service ?? EdgeSelectService.instance;
@@ -38,6 +49,40 @@ class _EdgeSelectCardState extends State<EdgeSelectCard> {
     super.initState();
     if (_service.isSupported && _service.current.enabled) {
       unawaited(_service.refreshStatus());
+    }
+  }
+
+  Future<void> _handleToggleEnabled(bool value) async {
+    if (!value) {
+      await _service.setEnabled(false);
+      return;
+    }
+    if (_confirmingEnable) return;
+    _confirmingEnable = true;
+    try {
+      final confirmed = await showAppDialog<bool>(
+        context: context,
+        builder: (dialogContext) => const _EdgeSelectEnableConfirmDialog(),
+      );
+      if (confirmed == true && mounted) {
+        await _service.setEnabled(true);
+      }
+    } finally {
+      _confirmingEnable = false;
+    }
+  }
+
+  Future<void> _showAtlasUrlDialog() async {
+    final result = await showAppDialog<_AtlasUrlDialogResult>(
+      context: context,
+      builder: (dialogContext) =>
+          _AtlasUrlDialog(initialCustomUrl: _service.current.customAtlasUrl),
+    );
+    if (!mounted || result == null) return;
+    if (result.reset) {
+      await _service.resetAtlasRoutesUrl();
+    } else if (result.url != null) {
+      await _service.setAtlasRoutesUrl(result.url);
     }
   }
 
@@ -76,6 +121,7 @@ class _EdgeSelectCardState extends State<EdgeSelectCard> {
         _service.settingsNotifier,
         _service.statusNotifier,
         ProxySettingsService.instance.notifier,
+        NetworkSettingsService.instance.notifier,
         NetCoreService.instance.statusNotifier,
       ]),
       builder: (context, _) {
@@ -87,6 +133,14 @@ class _EdgeSelectCardState extends State<EdgeSelectCard> {
             widget.proxyActiveOverride ??
             (ProxySettingsService.instance.current.isValid ||
                 NetCoreService.instance.status.systemProxy);
+        final configuredServerIp = NetworkSettingsService
+            .instance
+            .current
+            .serverIp
+            ?.trim();
+        final serverIpActive =
+            widget.serverIpActiveOverride ??
+            (configuredServerIp != null && configuredServerIp.isNotEmpty);
 
         return SegmentedCardGroup(
           children: [
@@ -100,7 +154,7 @@ class _EdgeSelectCardState extends State<EdgeSelectCard> {
               subtitle: Text(l10n.edgeSelect_desc),
               value: enabled,
               onChanged: supported
-                  ? (value) => unawaited(_service.setEnabled(value))
+                  ? (value) => unawaited(_handleToggleEnabled(value))
                   : null,
             ),
             if (!supported)
@@ -126,30 +180,12 @@ class _EdgeSelectCardState extends State<EdgeSelectCard> {
                 ),
               ),
             if (enabled && proxyActive)
-              Padding(
-                padding: const EdgeInsets.symmetric(
-                  horizontal: 16,
-                  vertical: 12,
-                ),
-                child: Row(
-                  crossAxisAlignment: CrossAxisAlignment.start,
-                  children: [
-                    Icon(
-                      Symbols.info_rounded,
-                      size: 16,
-                      color: context.emphasis.accent,
-                    ),
-                    const SizedBox(width: 8),
-                    Expanded(
-                      child: Text(
-                        l10n.edgeSelect_proxyBypassHint,
-                        style: theme.textTheme.bodySmall?.copyWith(
-                          color: context.emphasis.accent,
-                        ),
-                      ),
-                    ),
-                  ],
-                ),
+              _buildBypassHint(context, theme, l10n.edgeSelect_proxyBypassHint),
+            if (enabled && serverIpActive)
+              _buildBypassHint(
+                context,
+                theme,
+                l10n.edgeSelect_serverIpBypassHint,
               ),
             if (enabled)
               M3eSwitchListTile(
@@ -163,6 +199,26 @@ class _EdgeSelectCardState extends State<EdgeSelectCard> {
                 subtitle: Text(l10n.edgeSelect_atlasDesc),
                 value: settings.atlasEnabled,
                 onChanged: (value) => unawaited(_service.setAtlasEnabled(value)),
+              ),
+            if (enabled && settings.atlasEnabled)
+              ListTile(
+                leading: Icon(Symbols.link_rounded, color: mutedColor),
+                title: Text(l10n.edgeSelect_atlasUrlTitle),
+                subtitle: Text(
+                  settings.isUsingDefaultAtlasUrl
+                      ? l10n.edgeSelect_atlasUrlDefaultValue(
+                          EdgeSelectConstants.atlasRoutesUrl,
+                        )
+                      : settings.effectiveAtlasUrl,
+                  maxLines: 2,
+                  overflow: TextOverflow.ellipsis,
+                ),
+                trailing: Icon(
+                  Symbols.edit_rounded,
+                  size: 18,
+                  color: mutedColor,
+                ),
+                onTap: () => unawaited(_showAtlasUrlDialog()),
               ),
             if (enabled)
               M3eSwitchListTile(
@@ -182,6 +238,35 @@ class _EdgeSelectCardState extends State<EdgeSelectCard> {
           ],
         );
       },
+    );
+  }
+
+  Widget _buildBypassHint(
+    BuildContext context,
+    ThemeData theme,
+    String message,
+  ) {
+    return Padding(
+      padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 12),
+      child: Row(
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: [
+          Icon(
+            Symbols.info_rounded,
+            size: 16,
+            color: context.emphasis.accent,
+          ),
+          const SizedBox(width: 8),
+          Expanded(
+            child: Text(
+              message,
+              style: theme.textTheme.bodySmall?.copyWith(
+                color: context.emphasis.accent,
+              ),
+            ),
+          ),
+        ],
+      ),
     );
   }
 
@@ -319,6 +404,184 @@ class _StatusLine extends StatelessWidget {
           ),
         ],
       ),
+    );
+  }
+}
+
+/// 开启节点优选前的外部服务与流量说明确认弹窗。
+class _EdgeSelectEnableConfirmDialog extends StatelessWidget {
+  const _EdgeSelectEnableConfirmDialog();
+
+  @override
+  Widget build(BuildContext context) {
+    final theme = Theme.of(context);
+    final l10n = context.l10n;
+    final mutedColor = theme.colorScheme.onSurfaceVariant;
+
+    return AlertDialog(
+      title: Text(l10n.edgeSelect_enableConfirmTitle),
+      content: SingleChildScrollView(
+        child: Column(
+          mainAxisSize: MainAxisSize.min,
+          crossAxisAlignment: CrossAxisAlignment.start,
+          children: [
+            Text(
+              l10n.edgeSelect_enableConfirmIntro,
+              style: theme.textTheme.bodyMedium,
+            ),
+            const SizedBox(height: 12),
+            _ConfirmNoticeSection(
+              title: l10n.edgeSelect_enableConfirmAtlasTitle,
+              body: l10n.edgeSelect_enableConfirmAtlasBody,
+              mutedColor: mutedColor,
+            ),
+            const SizedBox(height: 10),
+            _ConfirmNoticeSection(
+              title: l10n.edgeSelect_enableConfirmCommunityTitle,
+              body: l10n.edgeSelect_enableConfirmCommunityBody,
+              mutedColor: mutedColor,
+            ),
+            const SizedBox(height: 10),
+            _ConfirmNoticeSection(
+              title: l10n.edgeSelect_enableConfirmDohTitle,
+              body: l10n.edgeSelect_enableConfirmDohBody,
+              mutedColor: mutedColor,
+            ),
+            const SizedBox(height: 10),
+            _ConfirmNoticeSection(
+              title: l10n.edgeSelect_enableConfirmProbeTitle,
+              body: l10n.edgeSelect_enableConfirmProbeBody,
+              mutedColor: mutedColor,
+            ),
+          ],
+        ),
+      ),
+      actions: [
+        TextButton(
+          onPressed: () => Navigator.of(context).pop(false),
+          child: Text(l10n.common_cancel),
+        ),
+        FilledButton(
+          onPressed: () => Navigator.of(context).pop(true),
+          child: Text(l10n.edgeSelect_enableConfirmAction),
+        ),
+      ],
+    );
+  }
+}
+
+class _ConfirmNoticeSection extends StatelessWidget {
+  const _ConfirmNoticeSection({
+    required this.title,
+    required this.body,
+    required this.mutedColor,
+  });
+
+  final String title;
+  final String body;
+  final Color mutedColor;
+
+  @override
+  Widget build(BuildContext context) {
+    final theme = Theme.of(context);
+    return Column(
+      crossAxisAlignment: CrossAxisAlignment.start,
+      children: [
+        Text(
+          title,
+          style: theme.textTheme.titleSmall?.copyWith(
+            fontWeight: FontWeight.w600,
+          ),
+        ),
+        const SizedBox(height: 2),
+        Text(
+          body,
+          style: theme.textTheme.bodySmall?.copyWith(color: mutedColor),
+        ),
+      ],
+    );
+  }
+}
+
+class _AtlasUrlDialogResult {
+  const _AtlasUrlDialogResult.save(this.url) : reset = false;
+  const _AtlasUrlDialogResult.reset() : url = null, reset = true;
+
+  final String? url;
+  final bool reset;
+}
+
+/// Atlas 节点表自定义地址编辑弹窗：持有独立输入控制器并在就地校验失败时阻止保存。
+class _AtlasUrlDialog extends StatefulWidget {
+  const _AtlasUrlDialog({this.initialCustomUrl});
+
+  final String? initialCustomUrl;
+
+  @override
+  State<_AtlasUrlDialog> createState() => _AtlasUrlDialogState();
+}
+
+class _AtlasUrlDialogState extends State<_AtlasUrlDialog> {
+  late final TextEditingController _controller = TextEditingController(
+    text: widget.initialCustomUrl ?? '',
+  );
+  String? _errorText;
+
+  @override
+  void dispose() {
+    _controller.dispose();
+    super.dispose();
+  }
+
+  void _submit() {
+    final valid = EdgeSelectConstants.parseValidAtlasUrl(_controller.text);
+    if (valid == null) {
+      setState(() => _errorText = context.l10n.edgeSelect_atlasUrlInvalid);
+      return;
+    }
+    Navigator.of(context).pop(_AtlasUrlDialogResult.save(valid));
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final l10n = context.l10n;
+    return AlertDialog(
+      title: Text(l10n.edgeSelect_atlasUrlTitle),
+      content: TextField(
+        controller: _controller,
+        autofocus: true,
+        keyboardType: TextInputType.url,
+        textInputAction: TextInputAction.done,
+        onSubmitted: (_) => _submit(),
+        onChanged: (_) {
+          if (_errorText != null) {
+            setState(() => _errorText = null);
+          }
+        },
+        decoration: InputDecoration(
+          labelText: l10n.edgeSelect_atlasUrlTitle,
+          hintText: EdgeSelectConstants.atlasRoutesUrl,
+          helperText: l10n.edgeSelect_atlasUrlHelper,
+          helperMaxLines: 2,
+          errorText: _errorText,
+          errorMaxLines: 2,
+        ),
+      ),
+      actions: [
+        TextButton(
+          onPressed: () =>
+              Navigator.of(context).pop(const _AtlasUrlDialogResult.reset()),
+          child: Text(l10n.common_restoreDefault),
+        ),
+        TextButton(
+          onPressed: () => Navigator.of(context).pop(),
+          child: Text(l10n.common_cancel),
+        ),
+        FilledButton(
+          onPressed: _submit,
+          child: Text(l10n.common_save),
+        ),
+      ],
     );
   }
 }

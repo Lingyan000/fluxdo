@@ -303,11 +303,34 @@
   "edgeSelect_title": "Cloudflare 节点优选",
   "edgeSelect_desc": "从 Cloudflare 边缘 IP 中自动测速并优选更快、可连通的节点供论坛域名优先直连，适合国内 DNS 被污染或直连论坛不稳的网络。测速会产生少量流量（单次约 50–200 KB）；开启应用内代理或系统代理时不生效。",
   "edgeSelect_atlasTitle": "使用 atlas 节点池",
-  "edgeSelect_atlasDesc": "由 CFluxDo 维护者个人运营的节点表服务，请求时会看到你的出口 IP；该服务可能停止运营，停服时会自动退化为仅使用其他来源。",
+  "edgeSelect_atlasDesc": "默认使用由 CFluxDo 维护者个人运营的节点表服务，请求时会看到你的出口 IP；可在下方自定义地址，服务不可用时会自动退化为仅使用其他来源。",
+  "edgeSelect_atlasUrlTitle": "Atlas 节点表地址",
+  "edgeSelect_atlasUrlDefaultValue": "默认 · {url}",
+  "@edgeSelect_atlasUrlDefaultValue": {
+    "placeholders": {
+      "url": {
+        "type": "String"
+      }
+    }
+  },
+  "edgeSelect_atlasUrlHelper": "仅支持 https:// 地址；也可点下方「恢复默认」切回默认节点表",
+  "edgeSelect_atlasUrlInvalid": "请输入有效的 https:// 地址",
   "edgeSelect_communityTitle": "使用社区优选域名",
   "edgeSelect_communityDesc": "通过第三方个人维护的优选域名获取候选节点，可能随时失效。",
   "edgeSelect_unsupportedReason": "当前网络核心不支持节点优选，请更新应用或核心后使用",
   "edgeSelect_proxyBypassHint": "当前已启用代理，节点优选不会对代理流量生效",
+  "edgeSelect_serverIpBypassHint": "当前已设置固定服务端 IP，节点优选不会生效",
+  "edgeSelect_enableConfirmTitle": "开启 Cloudflare 节点优选",
+  "edgeSelect_enableConfirmIntro": "开启后，节点优选会向以下外部服务发起网络请求以收集候选地址并测速：",
+  "edgeSelect_enableConfirmAtlasTitle": "Atlas 节点表服务",
+  "edgeSelect_enableConfirmAtlasBody": "默认地址（https://atlas.1molchuan.top/v1/routes）由 CFluxDo 维护者个人运营，请求时会看到你的出口 IP。开启后可改为自定义地址或单独关闭。",
+  "edgeSelect_enableConfirmCommunityTitle": "社区优选域名",
+  "edgeSelect_enableConfirmCommunityBody": "通过第三方个人维护的优选域名获取候选节点，开启后可单独关闭。",
+  "edgeSelect_enableConfirmDohTitle": "公共 DoH 解析",
+  "edgeSelect_enableConfirmDohBody": "测速时会直接通过多家公共 DoH 解析候选域名，包括 DNSPod、阿里 DNS、360 DNS、Cloudflare、Google、Quad9、OpenDNS、AdGuard DNS、DNS.SB。该解析与应用自身的 DoH 开关无关，即使关闭应用 DoH 也会使用。",
+  "edgeSelect_enableConfirmProbeTitle": "测速请求与流量",
+  "edgeSelect_enableConfirmProbeBody": "会向论坛域名（linux.do）发起 /cdn-cgi/trace 测速请求，不携带账号或 Cookie。实测首次优选约消耗 169 KB 流量，短时间内再次优选约 78 KB。",
+  "edgeSelect_enableConfirmAction": "确认开启",
   "edgeSelect_statusLabel": "当前状态",
   "edgeSelect_phaseIdle": "空闲",
   "edgeSelect_phaseRacing": "正在测速优选…",
