@@ -16,7 +16,8 @@ import '../../utils/relative_time_clock.dart';
 import '../../utils/svg_utils.dart';
 import '../common/animated_avatar_overlay.dart';
 import '../common/smart_avatar.dart' show isSquareAvatarUrl;
-import 'topic_card.dart' show TopicCardInteractiveSurface;
+import 'topic_card.dart' show TopicCardInteractiveSurface, topicCardBorder;
+import 'topic_card_appearance.dart';
 import 'topic_card_layout.dart';
 import '../../theme/theme_style.dart';
 
@@ -104,15 +105,11 @@ class _PaintedTopicCardState extends State<PaintedTopicCard> {
     Widget card = DecoratedBox(
       decoration: ShapeDecoration(
         color: bgColor,
-        shape: RoundedSuperellipseBorder(
-          borderRadius: cardRadius,
-          side: widget.isSelected
-              ? BorderSide(
-                  color: theme.colorScheme.primary.withValues(alpha: 0.5),
-                )
-              : surfaces.hasOutline
-              ? BorderSide(color: theme.colorScheme.outlineVariant)
-              : BorderSide.none,
+        shape: topicCardBorder(
+          theme,
+          cardRadius,
+          selected: widget.isSelected,
+          outlined: surfaces.hasOutline,
         ),
       ),
       child: TopicCardInteractiveSurface(
@@ -136,7 +133,7 @@ class _PaintedTopicCardState extends State<PaintedTopicCard> {
     // 平铺风格：卡片不画容器，相邻话题之间在间距正中画一道细线
     if (surfaces == SurfaceStyle.flat) {
       card = CustomPaint(
-        foregroundPainter: _GapDividerPainter(
+        foregroundPainter: TopicDividerPainter(
           theme.colorScheme.outlineVariant,
         ),
         child: card,
@@ -144,29 +141,6 @@ class _PaintedTopicCardState extends State<PaintedTopicCard> {
     }
     return card;
   }
-}
-
-/// 平铺风格的分隔线：画在卡片下方 8px 间距的正中，左右与内容对齐。
-class _GapDividerPainter extends CustomPainter {
-  const _GapDividerPainter(this.color);
-
-  final Color color;
-
-  @override
-  void paint(Canvas canvas, Size size) {
-    final y = size.height - 4;
-    canvas.drawLine(
-      Offset(12, y),
-      Offset(size.width - 12, y),
-      Paint()
-        ..color = color
-        ..strokeWidth = 0.6,
-    );
-  }
-
-  @override
-  bool shouldRepaint(_GapDividerPainter oldDelegate) =>
-      oldDelegate.color != color;
 }
 
 class _PaintedTopicCardLeaf extends SingleChildRenderObjectWidget {

@@ -7,6 +7,7 @@ import 'package:material_ui/material_ui.dart';
 import 'package:flutter/rendering.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';
+import 'package:fluxdo/pages/topic_detail_page/widgets/topic_progress_track.dart';
 import 'package:fluxdo/providers/theme_provider.dart';
 import 'package:fluxdo/services/fonts/font_catalog.dart';
 import 'package:fluxdo/theme/app_theme.dart';
@@ -16,7 +17,10 @@ import 'package:fluxdo/theme/theme_resolver.dart';
 import 'package:fluxdo/theme/theme_spec.dart';
 import 'package:fluxdo/theme/theme_style.dart';
 import 'package:fluxdo/widgets/common/paper_texture.dart';
+import 'package:fluxdo/widgets/common/theme_decor.dart';
 import 'package:fluxdo/widgets/common/theme_scene_background.dart';
+import 'package:fluxdo/widgets/topic/topic_card.dart' show TopicUnreadCount;
+import 'package:fluxdo/widgets/topic/topic_card_appearance.dart';
 import 'package:m3e_ui/m3e_ui.dart';
 
 import '../helpers/preview_fonts.dart';
@@ -313,7 +317,13 @@ class _HomeScreen extends StatelessWidget {
               switch (style.surfaces) {
                 SurfaceStyle.flat => Column(
                   children: [
-                    if (i > 0) const Divider(indent: 16, endIndent: 16),
+                    if (i > 0 && style.detail == DetailStyle.editorial)
+                      CustomPaint(
+                        size: const Size(double.infinity, 8),
+                        painter: TopicDividerPainter(cs.outlineVariant),
+                      )
+                    else if (i > 0)
+                      const Divider(indent: 16, endIndent: 16),
                     _TopicRow(t),
                   ],
                 ),
@@ -326,6 +336,14 @@ class _HomeScreen extends StatelessWidget {
                   child: Card(color: cs.surfaceContainerLow, child: _TopicRow(t)),
                 ),
               },
+            if (style.detail == DetailStyle.dial)
+              const Center(
+                child: ThemeLoadingIndicator(
+                  scene: null,
+                  size: 42,
+                  pullProgress: .68,
+                ),
+              ),
           ],
         ),
         floatingActionButton: !chrome
@@ -449,6 +467,8 @@ class _TopicRow extends StatelessWidget {
   Widget build(BuildContext context) {
     final theme = Theme.of(context);
     final cs = theme.colorScheme;
+    final detail = context.themeStyle.detail;
+    final editorial = detail == DetailStyle.editorial;
     final serif = context.themeStyle.titleFont == 'serif';
     final (title, excerpt, category, color, replies, unread, hot) = t;
     final titleStyle = theme.textTheme.titleMedium?.copyWith(
@@ -456,7 +476,12 @@ class _TopicRow extends StatelessWidget {
       height: 1.35,
     );
     return Padding(
-      padding: const EdgeInsets.fromLTRB(16, 14, 16, 14),
+      padding: editorial
+          ? EdgeInsets.symmetric(
+              horizontal: 12,
+              vertical: topicVerticalPadding(true),
+            )
+          : const EdgeInsets.fromLTRB(16, 14, 16, 14),
       child: Column(
         crossAxisAlignment: CrossAxisAlignment.start,
         children: [
@@ -484,7 +509,11 @@ class _TopicRow extends StatelessWidget {
                 ),
               ),
               const Spacer(),
-              if (unread > 0)
+              if (unread > 0 &&
+                  (detail == DetailStyle.dial ||
+                      detail == DetailStyle.overprint))
+                TopicUnreadCount(unread)
+              else if (unread > 0)
                 Badge(
                   label: Text('$unread'),
                   backgroundColor: cs.primary,
@@ -495,7 +524,20 @@ class _TopicRow extends StatelessWidget {
           const SizedBox(height: 8),
           Text(
             title,
-            style: serif ? theme.textTheme.titleLarge?.copyWith(fontSize: 17, height: 1.4) : titleStyle,
+            style: editorial
+                ? topicHeadline(
+                    theme,
+                    editorial: true,
+                    read: false,
+                    fontSize: 15,
+                    color: cs.onSurface,
+                  )
+                : serif
+                ? theme.textTheme.titleLarge?.copyWith(
+                    fontSize: 17,
+                    height: 1.4,
+                  )
+                : titleStyle,
           ),
           const SizedBox(height: 4),
           Text(
@@ -539,7 +581,7 @@ class _PostScreen extends StatelessWidget {
               border: Border(
                 left: BorderSide(
                   color: cs.primary.withValues(alpha: 0.75),
-                  width: 2,
+                  width: style.detail == DetailStyle.editorial ? 3 : 2,
                 ),
               ),
             ),
@@ -626,12 +668,38 @@ class _PostScreen extends StatelessWidget {
           Wrap(
             spacing: 8,
             children: [
-              FilterChip(label: const Text('❤ 12'), selected: true, onSelected: (_) {}),
-              FilterChip(label: const Text('👍 3'), selected: false, onSelected: (_) {}),
+              FilterChip(
+                avatar: Icon(
+                  Icons.favorite_rounded,
+                  size: 16,
+                  color: theme.chipTheme.checkmarkColor,
+                ),
+                label: const Text('12'),
+                showCheckmark: false,
+                selected: true,
+                onSelected: (_) {},
+              ),
+              FilterChip(
+                avatar: const Icon(Icons.thumb_up_rounded, size: 16),
+                label: const Text('3'),
+                onSelected: (_) {},
+              ),
             ],
           ),
           const SizedBox(height: 20),
-          const Divider(),
+          if (style.detail == DetailStyle.dial)
+            const SizedBox(
+              height: 24,
+              child: TopicProgressTrack(
+                surface: TopicProgressSurface.docked,
+                progress: .36,
+                expansion: 1,
+                startInset: 10,
+                endInset: 10,
+              ),
+            )
+          else
+            const Divider(),
           const SizedBox(height: 12),
           Row(
             children: [

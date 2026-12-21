@@ -1,0 +1,50 @@
+{
+  "id": "editorial",
+  "name": {"zh": "画报", "zh_HK": "畫報", "zh_TW": "畫報", "en": "Editorial"},
+  "kind": "fixed",
+  "group": "reading",
+  "order": 230,
+  "shape": "compact",
+  "style": {
+    "surfaces": "flat",
+    "detail": "editorial",
+    "navIndicator": "bar",
+    "inputs": "underline",
+    "dataColors": "muted",
+    "titleFont": "serif",
+    "bodyLineHeight": 1.7,
+    "quote": "bar",
+    "shadows": false,
+    "glass": "frosted"
+  },
+  "supportsPureBlack": true,
+  "allowCustomAccent": true,
+  "light": {
+    "bg": "#FCFBF8",
+    "fg": "#232022",
+    "fgMuted": "#686267",
+    "border": "#D6CFCC",
+    "hues": {
+      "red": "#A03641", "orange": "#984F2B", "yellow": "#86611F",
+      "green": "#427550", "cyan": "#236E85", "blue": "#365882",
+      "purple": "#724983", "teal": "#206958"
+    }
+  },
+  "dark": {
+    "bg": "#1B181B",
+    "fg": "#F7F1EC",
+    "fgMuted": "#C0B7BB",
+    "border": "#4A4246",
+    "hues": {
+      "red": "#FF9396", "orange": "#E9A080", "yellow": "#DFBF82",
+      "green": "#9CCA9F", "cyan": "#8AC8DA", "blue": "#9BB8EB",
+      "purple": "#C7A6DB", "teal": "#83CFBA"
+    }
+  },
+  "accents": [
+    {"id": "claret", "name": {"zh": "酒红", "zh_HK": "酒紅", "zh_TW": "酒紅", "en": "Claret"}, "light": "#942545", "dark": "#F59BAD"},
+    {"id": "ink", "name": {"zh": "墨黑", "en": "Ink"}, "light": "#302C30", "dark": "#E9DED5"},
+    {"id": "peacock", "name": {"zh": "孔雀青", "en": "Peacock"}, "light": "#096858", "dark": "#8CCDBA"},
+    {"id": "denim", "name": {"zh": "藏青", "en": "Navy"}, "light": "#294E7F", "dark": "#95BCEA"}
+  ]
+}

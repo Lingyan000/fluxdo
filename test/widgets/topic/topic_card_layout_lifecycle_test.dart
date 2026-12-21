@@ -8,8 +8,10 @@ import 'package:material_ui/material_ui.dart';
 
 import 'package:fluxdo/models/category.dart';
 import 'package:fluxdo/models/topic.dart';
+import 'package:fluxdo/theme/theme_style.dart';
 import 'package:fluxdo/utils/idle_task.dart';
 import 'package:fluxdo/widgets/topic/painted_topic_card.dart';
+import 'package:fluxdo/widgets/topic/topic_card.dart' show TopicUnreadCount;
 import 'package:fluxdo/widgets/topic/topic_card_layout.dart';
 import 'package:fluxdo/widgets/topic/topic_card_prewarmer.dart';
 
@@ -91,6 +93,105 @@ void main() {
     TopicCardLayout.evictAll();
     GlyphPrebaker.resetStatsForTesting();
     resetIdleTaskInteractionState();
+  });
+
+  testWidgets('普通与置顶话题的未读数保留各自字号和内边距', (tester) async {
+    for (final compact in [false, true]) {
+      for (final detail in DetailStyle.values) {
+        final theme = ThemeData(
+          extensions: [ThemeStyle(detail: detail)],
+          textTheme: const TextTheme(labelSmall: TextStyle(fontSize: 13)),
+        );
+        await tester.pumpWidget(
+          MaterialApp(
+            theme: theme,
+            themeAnimationDuration: Duration.zero,
+            home: Center(child: TopicUnreadCount(125, compact: compact)),
+          ),
+        );
+        final number = find.text('125');
+        final text = tester.widget<Text>(number).style!;
+        final box = tester.getSize(find.byType(TopicUnreadCount));
+        final label = tester.getSize(number);
+        expect(box, Size(label.width + 12, label.height + 4));
+        expect(text.fontSize, compact ? 10 : 13);
+        if (detail == DetailStyle.dial) {
+          expect(text.color, theme.colorScheme.primary);
+        }
+        if (detail == DetailStyle.overprint) {
+          expect(text.color, theme.colorScheme.onPrimary);
+        }
+      }
+    }
+  });
+
+  test('刻度未读标记沿用原有槽位，切换细节不会复用错误的缓存', () {
+    final topic = _makeTopic(1, unread: 0).copyWith(unseen: true);
+    final category = _makeCategory();
+    TopicCardLayout layoutFor(DetailStyle detail) => _obtainRichLayout(
+      identity: 'topic:detail',
+      topic: topic,
+      theme: ThemeData(extensions: [ThemeStyle(detail: detail)]),
+      category: category,
+    );
+    final plain = layoutFor(DetailStyle.plain);
+    final height = plain.cardHeight;
+    expect(plain.extraFills, hasLength(1));
+    final dial = layoutFor(DetailStyle.dial);
+    expect(plain.isDisposed, isTrue);
+    expect(dial.extraFills, hasLength(3));
+    expect(dial.cardHeight, height);
+    expect(dial.extraTexts, isEmpty);
+    final count = _obtainRichLayout(
+      identity: 'topic:detail',
+      topic: topic.copyWith(unread: 125),
+      theme: ThemeData(
+        extensions: const [ThemeStyle(detail: DetailStyle.dial)],
+      ),
+      category: category,
+    );
+    expect(count.extraFills.single.$1.width, 2);
+    expect(count.extraTexts, hasLength(1));
+  });
+
+  test('套印保留未读槽位，画报独立排版并在切换字体后重新测量', () {
+    final topic = _makeTopic(1);
+    final category = _makeCategory();
+    TopicCardLayout layout(ThemeData theme) => _obtainRichLayout(
+      identity: 'topic:print',
+      topic: topic,
+      theme: theme,
+      category: category,
+    );
+    final plain = layout(ThemeData());
+    final height = plain.cardHeight;
+    final top = plain.titleOffset.dy;
+    final stamp = ThemeData(
+      extensions: const [ThemeStyle(detail: DetailStyle.overprint)],
+    );
+    final overprint = layout(stamp);
+    expect(overprint.cardHeight, height);
+    expect(overprint.extraFills.map((fill) => fill.$2), [
+      stamp.colorScheme.onSurface,
+      stamp.colorScheme.primary,
+    ]);
+    expect(overprint.bandColor, stamp.colorScheme.onSurface);
+    final magazine = ThemeData(
+      extensions: const [ThemeStyle(detail: DetailStyle.editorial)],
+    );
+    final editorial = layout(magazine);
+    expect(editorial.titleOffset.dy, greaterThan(top));
+    expect(editorial.cardHeight, greaterThan(height));
+    expect(editorial.extraFills, hasLength(1));
+    final serif = magazine.copyWith(
+      textTheme: magazine.textTheme.copyWith(
+        titleMedium: magazine.textTheme.titleMedium!.copyWith(
+          fontFamily: 'Songti SC',
+        ),
+      ),
+    );
+    expect(layout(serif), isNot(same(editorial)));
+    expect(editorial.isDisposed, isTrue);
   });
 
   test('evictAll、同 key 覆写与缓存淘汰均立即释放离屏布局的全部原生 Paragraph', () {

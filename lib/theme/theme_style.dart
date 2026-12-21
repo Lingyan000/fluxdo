@@ -60,6 +60,9 @@ enum NavIndicatorStyle {
 /// 输入框外观。
 enum InputStyle { filled, outlined, underline }
 
+/// 卡片和控件的细节，与页面纹理、容器布局分开选择。
+enum DetailStyle { plain, glaze, dial, overprint, editorial }
+
 /// 页面底的质感。纸张和胶片颗粒平铺，天空只点缀顶栏。
 enum TextureStyle {
   none,
@@ -117,6 +120,7 @@ class ThemeStyle extends ThemeExtension<ThemeStyle> {
     this.controls = ControlStyle.accent,
     this.navIndicator = NavIndicatorStyle.pill,
     this.inputs = InputStyle.filled,
+    this.detail = DetailStyle.plain,
     this.shadows = true,
     this.titleFont,
     this.bodyLineHeight,
@@ -132,6 +136,7 @@ class ThemeStyle extends ThemeExtension<ThemeStyle> {
   final ControlStyle controls;
   final NavIndicatorStyle navIndicator;
   final InputStyle inputs;
+  final DetailStyle detail;
 
   /// 浮层与卡片是否带阴影；关闭时浮层改用细线描边分层。
   final bool shadows;
@@ -177,6 +182,7 @@ class ThemeStyle extends ThemeExtension<ThemeStyle> {
         NavIndicatorStyle.pill,
       ),
       inputs: pick(InputStyle.values, 'inputs', InputStyle.filled),
+      detail: pick(DetailStyle.values, 'detail', DetailStyle.plain),
       shadows: json['shadows'] as bool? ?? true,
       titleFont: json['titleFont'] as String?,
       bodyLineHeight: (json['bodyLineHeight'] as num?)?.toDouble(),
@@ -197,6 +203,7 @@ class ThemeStyle extends ThemeExtension<ThemeStyle> {
     if (navIndicator != NavIndicatorStyle.pill)
       'navIndicator': navIndicator.name,
     if (inputs != InputStyle.filled) 'inputs': inputs.name,
+    if (detail != DetailStyle.plain) 'detail': detail.name,
     if (!shadows) 'shadows': false,
     'titleFont': ?titleFont,
     'bodyLineHeight': ?bodyLineHeight,
@@ -212,6 +219,7 @@ class ThemeStyle extends ThemeExtension<ThemeStyle> {
     ControlStyle? controls,
     NavIndicatorStyle? navIndicator,
     InputStyle? inputs,
+    DetailStyle? detail,
     bool? shadows,
     String? titleFont,
     double? bodyLineHeight,
@@ -224,6 +232,7 @@ class ThemeStyle extends ThemeExtension<ThemeStyle> {
     controls: controls ?? this.controls,
     navIndicator: navIndicator ?? this.navIndicator,
     inputs: inputs ?? this.inputs,
+    detail: detail ?? this.detail,
     shadows: shadows ?? this.shadows,
     titleFont: titleFont ?? this.titleFont,
     bodyLineHeight: bodyLineHeight ?? this.bodyLineHeight,
@@ -245,6 +254,7 @@ class ThemeStyle extends ThemeExtension<ThemeStyle> {
       other.controls == controls &&
       other.navIndicator == navIndicator &&
       other.inputs == inputs &&
+      other.detail == detail &&
       other.shadows == shadows &&
       other.titleFont == titleFont &&
       other.bodyLineHeight == bodyLineHeight &&
@@ -259,6 +269,7 @@ class ThemeStyle extends ThemeExtension<ThemeStyle> {
     controls,
     navIndicator,
     inputs,
+    detail,
     shadows,
     titleFont,
     bodyLineHeight,

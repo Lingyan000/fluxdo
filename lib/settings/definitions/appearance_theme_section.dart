@@ -241,6 +241,10 @@ class _MiniHomePainter extends CustomPainter {
       ..color = scheme.outlineVariant;
     final material = style.hasMaterialComponents;
     final ink = style.controls == ControlStyle.ink;
+    final glazed = style.detail == DetailStyle.glaze;
+    final dial = style.detail == DetailStyle.dial;
+    final overprint = style.detail == DetailStyle.overprint;
+    final editorial = style.detail == DetailStyle.editorial;
     final control = ink ? scheme.onSurface : scheme.primary;
     final onControl = ink ? scheme.surface : scheme.onPrimary;
 
@@ -257,11 +261,22 @@ class _MiniHomePainter extends CustomPainter {
     var x = pad;
     for (var i = 0; i < 3; i++) {
       final tw = w * (i == 0 ? 0.2 : 0.15);
-      rrect(
-        Rect.fromLTWH(x, h * 0.115, tw, h * 0.036),
-        _pill(h * 0.018),
-        i == 0 ? scheme.secondaryContainer : scheme.surfaceContainerHigh,
-      );
+      final chip = Rect.fromLTWH(x, h * 0.115, tw, h * 0.036);
+      final radius = _pill(h * 0.018);
+      if (i == 0 && overprint) {
+        rrect(
+          chip.shift(Offset(line * .4, line * .4)),
+          radius,
+          scheme.onSurface,
+        );
+        rrect(chip, radius, scheme.primary);
+      } else {
+        rrect(
+          chip,
+          radius,
+          i == 0 ? scheme.secondaryContainer : scheme.surfaceContainerHigh,
+        );
+      }
       x += tw + w * 0.025;
     }
 
@@ -296,6 +311,14 @@ class _MiniHomePainter extends CustomPainter {
             hairline,
           );
       }
+      if (glazed && style.surfaces != SurfaceStyle.flat) {
+        detailBorder(
+          style.detail,
+          scheme,
+          borderRadius: BorderRadius.circular(cardRadius),
+          side: BorderSide(color: scheme.outlineVariant),
+        ).paint(canvas, card);
+      }
       final cx = card.left + w * 0.05;
       paint.color = scheme.primaryContainer;
       canvas.drawCircle(
@@ -309,7 +332,7 @@ class _MiniHomePainter extends CustomPainter {
           textLeft,
           card.top + cardH * 0.22,
           card.width * 0.5,
-          line,
+          editorial ? line * 1.3 : line,
         ),
         line / 2,
         scheme.onSurface,
@@ -337,11 +360,27 @@ class _MiniHomePainter extends CustomPainter {
       // 首张卡带未读标记
       if (index == 0) {
         paint.color = scheme.primary;
-        canvas.drawCircle(
-          Offset(card.right - w * 0.06, card.top + cardH * 0.3),
-          h * 0.011,
-          paint,
-        );
+        final center = Offset(card.right - w * 0.06, card.top + cardH * 0.3);
+        if (dial) {
+          final slot = Rect.fromCenter(
+            center: center,
+            width: w * .065,
+            height: h * .04,
+          );
+          for (final mark in dialMarks(slot)) {
+            canvas.drawRect(mark, paint);
+          }
+        } else if (overprint) {
+          final mark = Rect.fromCenter(
+            center: center,
+            width: line * 1.6,
+            height: line * 1.6,
+          );
+          rrect(mark.shift(Offset(line * .4, line * .4)), 0, scheme.onSurface);
+          rrect(mark, 0, scheme.primary);
+        } else {
+          canvas.drawCircle(center, h * 0.011, paint);
+        }
       }
       y += cardH + gap;
       index++;
@@ -349,8 +388,16 @@ class _MiniHomePainter extends CustomPainter {
 
     // 悬浮按钮
     final fab = w * 0.17;
+    final fabRect = Rect.fromLTWH(w - pad - fab, navTop - fab - gap, fab, fab);
+    if (overprint) {
+      rrect(
+        fabRect.shift(Offset(line * .6, line * .6)),
+        _corner(fab * .3),
+        scheme.onSurface,
+      );
+    }
     rrect(
-      Rect.fromLTWH(w - pad - fab, navTop - fab - gap, fab, fab),
+      fabRect,
       _corner(fab * 0.3),
       material ? scheme.primaryContainer : control,
     );
@@ -392,12 +439,31 @@ class _MiniHomePainter extends CustomPainter {
         switch (style.navIndicator) {
           case NavIndicatorStyle.pill:
             rrect(indicator, _pill(h * 0.02), scheme.secondaryContainer);
+          case NavIndicatorStyle.tint when overprint:
+            rrect(
+              indicator.shift(Offset(line * .4, line * .4)),
+              _corner(h * .012),
+              scheme.primary,
+            );
+            rrect(indicator, _corner(h * .012), scheme.primaryContainer);
           case NavIndicatorStyle.tint:
             rrect(
               indicator,
               _corner(h * 0.012),
-              scheme.onSurface.withValues(alpha: 0.08),
+              glazed
+                  ? scheme.secondaryContainer
+                  : scheme.onSurface.withValues(alpha: 0.08),
             );
+          case NavIndicatorStyle.bar when dial:
+            final slot = Rect.fromCenter(
+              center: Offset(center.dx, indicator.bottom + line * .5),
+              width: cell * .28,
+              height: line,
+            );
+            paint.color = scheme.primary;
+            for (final mark in dialMarks(slot)) {
+              canvas.drawRect(mark, paint);
+            }
           case NavIndicatorStyle.bar:
             rrect(
               Rect.fromCenter(

@@ -12,6 +12,7 @@ import '../../models/topic_card_style.dart';
 import '../../pages/bookmarks/bookmarks_models.dart';
 import '../../providers/bookmark_sync_controller.dart';
 import '../../providers/preferences_provider.dart';
+import '../topic/topic_card_appearance.dart';
 import '../topic/topic_card_layout.dart';
 import '../topic/topic_card_prewarmer.dart';
 import '../topic/painted_topic_card.dart';
@@ -670,15 +671,12 @@ class BookmarksListContent extends ConsumerWidget {
       return null;
     }
 
-    final colorScheme = Theme.of(context).colorScheme;
     final isExpired =
         hasReminder && topic.bookmarkReminderAt!.isBefore(DateTime.now());
-    final backgroundColor = isExpired
-        ? colorScheme.errorContainer.withValues(alpha: 0.5)
-        : colorScheme.secondaryContainer.withValues(alpha: 0.6);
-    final foregroundColor = isExpired
-        ? colorScheme.error
-        : colorScheme.onSecondaryContainer;
+    final (backgroundColor, foregroundColor) = bookmarkBandColors(
+      Theme.of(context),
+      expired: isExpired,
+    );
 
     final spans = <InlineSpan>[];
     void appendSeparator() {

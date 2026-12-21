@@ -508,6 +508,19 @@ class _CustomThemeEditorPageState
             (v) => style.copyWith(surfaces: v),
           ),
           styleChoice(
+            l10n.appearance_styleDetail,
+            DetailStyle.values,
+            (v) => switch (v) {
+              DetailStyle.plain => l10n.appearance_styleDetailPlain,
+              DetailStyle.glaze => l10n.appearance_styleDetailGlaze,
+              DetailStyle.dial => l10n.appearance_styleDetailDial,
+              DetailStyle.overprint => l10n.appearance_styleDetailOverprint,
+              DetailStyle.editorial => l10n.appearance_styleDetailEditorial,
+            },
+            style.detail,
+            (v) => style.copyWith(detail: v),
+          ),
+          styleChoice(
             l10n.appearance_styleControls,
             ControlStyle.values,
             (v) => switch (v) {

@@ -1217,6 +1217,7 @@ class _MainAppState extends ConsumerState<MainApp> {
                           transparentContent: themeState.transparentContent,
                           child: ThemeDecor(
                             scene: scene,
+                            dial: themeState.useDialLoading,
                             child: child!,
                           ),
                         ),

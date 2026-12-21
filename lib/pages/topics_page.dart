@@ -22,6 +22,8 @@ import 'package:m3e_ui/m3e_ui.dart';
 import 'package:positioned_sliver_list/positioned_sliver_list.dart';
 
 import '../models/topic.dart';
+import '../theme/style_decorations.dart';
+import '../theme/theme_style.dart';
 import '../modules/mini_apps/home_mini_apps_layer.dart';
 import '../modules/mini_apps/mini_app_interaction.dart';
 
@@ -2664,7 +2666,12 @@ class _CategoryChip extends StatelessWidget {
     final colorScheme = Theme.of(context).colorScheme;
     final Color bg;
     final Color fg;
-    if (selected) {
+    final overprint =
+        selected && context.themeStyle.detail == DetailStyle.overprint;
+    if (overprint) {
+      bg = colorScheme.primary;
+      fg = colorScheme.onPrimary;
+    } else if (selected) {
       // 主题色系（曾用 onSurface 黑白反色，用户点名要主题色）：
       // secondaryContainer = M3 filter chip 选中态标准用色
       bg = colorScheme.secondaryContainer;
@@ -2676,11 +2683,16 @@ class _CategoryChip extends StatelessWidget {
       bg = colorScheme.surfaceContainerHigh;
       fg = colorScheme.onSurface.withValues(alpha: 0.85);
     }
+    final radius = BorderRadius.all(context.shapes.radius(9999));
     final chip = Material(
       color: bg,
-      shape: RoundedSuperellipseBorder(
-        borderRadius: BorderRadius.all(context.shapes.radius(9999)),
-      ),
+      shape: overprint
+          ? OverprintBorder(ink: colorScheme.onSurface, borderRadius: radius)
+          : detailBorder(
+              selected ? context.themeStyle.detail : DetailStyle.plain,
+              colorScheme,
+              borderRadius: radius,
+            ),
       clipBehavior: Clip.antiAlias,
       child: InkWell(
         onTap: onTap,

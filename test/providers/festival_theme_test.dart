@@ -78,6 +78,26 @@ void main() {
     expect(optedOut.state.activeFestival, isNull);
   });
 
+  test('刻度加载让位于节日和自定义背景', () async {
+    final notifier = await load({'theme_id': 'dial'});
+    addTearDown(notifier.dispose);
+    final dial = notifier.state;
+    expect(dial.pageScene, ThemeScene.spring);
+    expect(dial.useDialLoading, isFalse);
+    expect(dial.copyWith(festivalDecorEnabled: false).useDialLoading, isFalse);
+    final daily = dial.copyWith(festivalEnabled: false);
+    expect(daily.useDialLoading, isTrue);
+    final wallpaper = daily.copyWith(
+      transparentEnabled: true,
+      background: const AppBackground(imagePath: '/custom.jpg'),
+    );
+    expect(wallpaper.useDialLoading, isFalse);
+    expect(wallpaper.hasPageBackground, isTrue);
+    expect(wallpaper.pageScene, isNull);
+    await notifier.skipCurrentFestival();
+    expect(notifier.state.useDialLoading, isTrue);
+  });
+
   test('开关关闭或不在节日窗口时用用户主题', () async {
     final off = await load({'theme_id': 'paper', 'festival_enabled': false});
     expect(off.state.activeFestival, isNull);
@@ -147,6 +167,24 @@ void main() {
     expect(notifier.state.activeFestival, isNotNull);
     expect(notifier.state.isFestivalDecorActive, isFalse);
     expect(notifier.state.isPaperTextureActive, isTrue);
+  });
+
+  test('银盐颗粒保留卡片底色，礼让节日装饰和用户背景图', () async {
+    final notifier = await load({'theme_id': 'silver-halide'});
+    addTearDown(notifier.dispose);
+    expect(notifier.state.pageScene, ThemeScene.spring);
+    expect(notifier.state.tiledTexture, isNull);
+    await notifier.skipCurrentFestival();
+    final daily = notifier.state;
+    expect(daily.tiledTexture, TextureStyle.grain);
+    expect(daily.hasPageBackground, isTrue);
+    expect(daily.transparentContent, isFalse);
+    final wallpaper = daily.copyWith(
+      transparentEnabled: true,
+      background: const AppBackground(imagePath: '/custom.jpg'),
+    );
+    expect(wallpaper.tiledTexture, isNull);
+    expect(wallpaper.transparentContent, isTrue);
   });
 
   test('节日插画临时替换日常插画，关闭装饰不混色，跳过节日后恢复', () async {

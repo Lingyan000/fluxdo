@@ -13,6 +13,9 @@ import '../../utils/color_utils.dart';
 import '../../utils/number_utils.dart';
 import '../../utils/time_utils.dart';
 import '../../theme/app_colors.dart';
+import '../../theme/style_decorations.dart';
+import '../../theme/theme_style.dart';
+import 'topic_card_appearance.dart';
 
 /// 话题自绘卡的排版产物:一张卡全部文本的 [ui.Paragraph] 成品 + 几何。
 ///
@@ -346,8 +349,12 @@ class TopicCardLayout {
     theme.brightness,
     theme.colorScheme,
     theme.textTheme.bodyMedium,
+    theme.extension<ThemeStyle>()?.detail == DetailStyle.editorial
+        ? theme.textTheme.titleMedium
+        : null,
     theme.textTheme.labelSmall,
     theme.cardTheme.color,
+    theme.extension<ThemeStyle>()?.detail,
     theme.iconTheme,
     theme.appColors.green,
   );
@@ -616,6 +623,7 @@ class TopicCardLayout {
       fontWeight: weight ?? base.fontWeight,
       fontFamily: base.fontFamily,
       fontFamilyFallback: base.fontFamilyFallback,
+      fontFeatures: base.fontFeatures,
       height: height,
       background: background == null ? null : (Paint()..color = background),
     );
@@ -685,6 +693,9 @@ class TopicCardLayout {
     layoutBuildCount++;
     _lastTimeStr = timeStr;
     final scheme = theme.colorScheme;
+    final detail = theme.extension<ThemeStyle>()?.detail ?? DetailStyle.plain;
+    final dial = detail == DetailStyle.dial;
+    final editorial = !messageStyle && detail == DetailStyle.editorial;
     final baseText = theme.textTheme.bodyMedium ?? const TextStyle();
     final labelSmall = theme.textTheme.labelSmall ?? const TextStyle();
     const hPad = 12.0;
@@ -716,10 +727,8 @@ class TopicCardLayout {
     bandHeight = 0;
     hasBand = bandPinned || bandName != null || bandReminder != null;
     if (hasBand) {
-      bandColor = bandExpired
-          ? scheme.errorContainer.withValues(alpha: 0.5)
-          : scheme.secondaryContainer.withValues(alpha: 0.6);
-      final fg = bandExpired ? scheme.error : scheme.onSecondaryContainer;
+      final (strip, fg) = bookmarkBandColors(theme, expired: bandExpired);
+      bandColor = strip;
       final b = ui.ParagraphBuilder(
         _pStyle(fontSize: 12, height: 1.3, maxLines: 1),
       )..pushStyle(_tStyle(baseText, color: fg, fontSize: 12, height: 1.3));
@@ -777,8 +786,8 @@ class TopicCardLayout {
             ..pushStyle(
               _tStyle(
                 labelSmall,
-                color: scheme.onPrimary,
-                weight: FontWeight.w500,
+                color: dial ? scheme.primary : scheme.onPrimary,
+                weight: dial ? FontWeight.w600 : FontWeight.w500,
               ),
             )
             ..addText('$unreadCount');
@@ -836,7 +845,6 @@ class TopicCardLayout {
     final titleColor = isFullyRead
         ? scheme.onSurfaceVariant.withValues(alpha: 0.75)
         : scheme.onSurface;
-    final normalTitleWeight = isFullyRead ? FontWeight.w500 : FontWeight.w600;
     // 私信主题行:小一档、w400/500、0.9 透明
     final subjectColor = isFullyRead
         ? scheme.onSurfaceVariant.withValues(alpha: 0.75)
@@ -844,28 +852,29 @@ class TopicCardLayout {
     final titleFontSize = messageStyle
         ? (baseText.fontSize ?? 14)
         : style.titleFontSize;
-    final titleWeight = messageStyle
-        ? (isFullyRead ? FontWeight.w400 : FontWeight.w500)
-        : normalTitleWeight;
-    final effTitleColor = messageStyle ? subjectColor : titleColor;
+    final titleStyle = messageStyle
+        ? baseText.copyWith(
+            color: subjectColor,
+            fontSize: titleFontSize,
+            fontWeight: isFullyRead ? FontWeight.w400 : FontWeight.w500,
+            height: 1.3,
+          )
+        : topicHeadline(
+            theme,
+            editorial: editorial,
+            read: isFullyRead,
+            fontSize: titleFontSize,
+            color: titleColor,
+          );
 
-    final tb =
-        ui.ParagraphBuilder(
-          _pStyle(
-            fontSize: titleFontSize,
-            weight: titleWeight,
-            height: 1.3,
-            maxLines: 2,
-          ),
-        )..pushStyle(
-          _tStyle(
-            baseText,
-            color: effTitleColor,
-            fontSize: titleFontSize,
-            weight: titleWeight,
-            height: 1.3,
-          ),
-        );
+    final tb = ui.ParagraphBuilder(
+      _pStyle(
+        fontSize: titleFontSize,
+        weight: titleStyle.fontWeight,
+        height: titleStyle.height,
+        maxLines: 2,
+      ),
+    )..pushStyle(_tStyle(titleStyle, height: titleStyle.height));
     final pendingTitleIcons = <ui.Paragraph>[];
     for (final (icon, color) in titleIconSpecs) {
       // 15px 图标 + 4px 右距(placeholder 宽 19 复刻 Padding(right:4))
@@ -877,11 +886,11 @@ class TopicCardLayout {
       if (highlighted) {
         tb.pushStyle(
           _tStyle(
-            baseText,
+            titleStyle,
             color: scheme.onPrimaryContainer,
             fontSize: titleFontSize,
             weight: FontWeight.w500,
-            height: 1.3,
+            height: titleStyle.height,
             background: scheme.primaryContainer,
           ),
         );
@@ -1048,7 +1057,7 @@ class TopicCardLayout {
     }
 
     // ── 纵向装配 ─────────────────────────────────────────────
-    const vPad = 10.0;
+    final vPad = topicVerticalPadding(editorial);
     var y = bandHeight + vPad;
 
     if (messageStyle) {
@@ -1075,6 +1084,7 @@ class TopicCardLayout {
           y +
               (row1H - (unreadBadgeP != null ? unreadBadgeP.height + 4 : 8)) /
                   2,
+          detail: detail,
         );
         rx -= 6;
       }
@@ -1115,6 +1125,7 @@ class TopicCardLayout {
           scheme,
           rx,
           unreadCount > 0 ? y : y + 5,
+          detail: detail,
         );
       }
       // 搜索卡右上 chips(AI 图标 / #楼层)
@@ -1291,16 +1302,46 @@ class TopicCardLayout {
     bool unseen,
     ColorScheme scheme,
     double rightX,
-    double top,
-  ) {
+    double top, {
+    required DetailStyle detail,
+  }) {
+    final dial = detail == DetailStyle.dial;
+    void stamp(Rect rect, double corner) {
+      final radius = UiShapes.current.radius(corner);
+      final offset = OverprintBorder.shift(rect);
+      extraFills.add((
+        RSuperellipse.fromRectAndRadius(rect, radius),
+        scheme.onSurface,
+      ));
+      final face = Rect.fromLTRB(
+        rect.left,
+        rect.top,
+        rect.right - offset,
+        rect.bottom - offset,
+      );
+      extraFills.add((
+        RSuperellipse.fromRectAndRadius(face, radius),
+        scheme.primary,
+      ));
+    }
+
     if (badge != null) {
       final w = badge.longestLine + 12;
       final h = badge.height + 4;
       final r = Rect.fromLTWH(rightX - w, top, w, h);
-      extraFills.add((
-        RSuperellipse.fromRectAndRadius(r, UiShapes.current.radius(10)),
-        scheme.primary,
-      ));
+      if (detail == DetailStyle.overprint) {
+        stamp(r, 4);
+      } else {
+        extraFills.add((
+          dial
+              ? RSuperellipse.fromRectAndRadius(
+                  Rect.fromLTWH(r.left, r.top, 2, h),
+                  Radius.zero,
+                )
+              : RSuperellipse.fromRectAndRadius(r, UiShapes.current.radius(10)),
+          scheme.primary,
+        ));
+      }
       extraTexts.add((
         Offset(r.left + 6, r.top + (h - badge.height) / 2),
         badge,
@@ -1309,6 +1350,19 @@ class TopicCardLayout {
     }
     if (unseen) {
       final r = Rect.fromLTWH(rightX - 8, top, 8, 8);
+      if (detail == DetailStyle.overprint) {
+        stamp(r, 2);
+        return r.left;
+      }
+      if (dial) {
+        for (final mark in dialMarks(r)) {
+          extraFills.add((
+            RSuperellipse.fromRectAndRadius(mark, Radius.zero),
+            scheme.primary,
+          ));
+        }
+        return r.left;
+      }
       extraFills.add((
         RSuperellipse.fromRectAndRadius(r, UiShapes.current.radius(4)),
         scheme.primary,

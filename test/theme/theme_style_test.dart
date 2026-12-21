@@ -4,9 +4,11 @@ import 'package:fluxdo/providers/theme_provider.dart';
 import 'package:fluxdo/services/fonts/font_catalog.dart';
 import 'package:fluxdo/theme/app_colors.dart';
 import 'package:fluxdo/theme/app_theme.dart';
+import 'package:fluxdo/theme/style_decorations.dart';
 import 'package:fluxdo/theme/theme_registry.dart';
 import 'package:fluxdo/theme/theme_style.dart';
 import 'package:fluxdo/utils/color_utils.dart';
+import 'package:fluxdo/widgets/topic/topic_card.dart' show topicCardBorder;
 import 'package:fluxdo_render/fluxdo_render.dart' show FluxdoRenderStyle;
 import 'package:material_ui/material_ui.dart';
 import 'package:flutter_test/flutter_test.dart';
@@ -72,6 +74,10 @@ void main() {
 
     test('无效取值拒绝', () {
       expect(
+        () => ThemeStyle.fromJson({'detail': 'unknown'}),
+        throwsFormatException,
+      );
+      expect(
         () => ThemeStyle.fromJson({'surfaces': 'glass'}),
         throwsFormatException,
       );
@@ -89,6 +95,129 @@ void main() {
   });
 
   group('容器风格', () {
+    testWidgets('菜单按钮收起时保留釉面形状，展开后仍可恢复', (tester) async {
+      final theme = _build(const ThemeStyle(detail: DetailStyle.glaze));
+      Future<ShapeBorder> pump(bool expanded) async {
+        await tester.pumpWidget(
+          MaterialApp(
+            theme: theme,
+            home: Scaffold(
+              floatingActionButton: M3eFabMenuButton(
+                expanded: expanded,
+                icon: const Icon(Icons.add),
+                onPressed: () {},
+              ),
+            ),
+          ),
+        );
+        await tester.pumpAndSettle();
+        return tester
+            .widget<RawMaterialButton>(find.byType(RawMaterialButton))
+            .shape;
+      }
+
+      expect(await pump(false), isA<GlazedBorder>());
+      expect(await pump(true), isNot(isA<GlazedBorder>()));
+      expect(await pump(false), isA<GlazedBorder>());
+    });
+
+    test('控件细节往返保留，切换风格后不残留其他主题的细节', () {
+      for (final detail in DetailStyle.values) {
+        final style = ThemeStyle.material.copyWith(
+          detail: detail,
+          surfaces: SurfaceStyle.raised,
+          navIndicator: NavIndicatorStyle.bar,
+        );
+        expect(ThemeStyle.fromJson(style.toJson()), style);
+        final theme = _build(style);
+        final shape = theme.cardTheme.shape as RoundedSuperellipseBorder;
+        expect(shape is GlazedBorder, detail == DetailStyle.glaze);
+        expect(shape.copyWith() is GlazedBorder, detail == DetailStyle.glaze);
+        expect(
+          theme.floatingActionButtonTheme.shape is GlazedBorder,
+          detail == DetailStyle.glaze,
+        );
+        expect(
+          theme.floatingActionButtonTheme.shape is OverprintBorder,
+          detail == DetailStyle.overprint,
+        );
+        final nav =
+            theme.navigationBarTheme.indicatorShape as ShortBarIndicatorShape;
+        expect(nav.dial, detail == DetailStyle.dial);
+        expect(
+          theme.textTheme.labelSmall?.fontFeatures?.contains(
+                const FontFeature.tabularFigures(),
+              ) ??
+              false,
+          detail == DetailStyle.dial || detail == DetailStyle.editorial,
+        );
+      }
+    });
+
+    test('套印仅在标签选中和按钮可用时呈现第二层颜色', () {
+      final theme = _build(
+        const ThemeStyle(
+          detail: DetailStyle.overprint,
+          surfaces: SurfaceStyle.outlined,
+          navIndicator: NavIndicatorStyle.tint,
+        ),
+      );
+      final chip = theme.chipTheme.shape as WidgetStateOutlinedBorder;
+      expect(chip.resolve({}), isNot(isA<OverprintBorder>()));
+      expect(chip.resolve({WidgetState.selected}), isA<OverprintBorder>());
+      final shape = theme.filledButtonTheme.style!.shape!;
+      expect(shape.resolve({}), isA<OverprintBorder>());
+      expect(
+        shape.resolve({WidgetState.disabled}),
+        isNot(isA<OverprintBorder>()),
+      );
+      expect(
+        shape.resolve({WidgetState.pressed}),
+        isNot(isA<OverprintBorder>()),
+      );
+      expect(theme.navigationBarTheme.indicatorShape, isA<OverprintBorder>());
+      final border = topicCardBorder(theme, BorderRadius.zero, selected: false);
+      expect(border.side.color, theme.colorScheme.outlineVariant);
+      expect(border.side.style, BorderStyle.solid);
+    });
+
+    testWidgets('连续切换风格时，选中标签和实心按钮可在过渡帧正常绘制', (tester) async {
+      for (final style in const [
+        ThemeStyle.material,
+        ThemeStyle(detail: DetailStyle.glaze),
+        ThemeStyle(
+          detail: DetailStyle.overprint,
+          navIndicator: NavIndicatorStyle.tint,
+        ),
+        ThemeStyle(detail: DetailStyle.editorial, titleFont: 'serif'),
+        ThemeStyle(texture: TextureStyle.grain),
+        ThemeStyle.material,
+      ]) {
+        await tester.pumpWidget(
+          MaterialApp(
+            theme: _build(style),
+            home: Scaffold(
+              body: Column(
+                children: [
+                  FilterChip(
+                    selected: true,
+                    label: const Text('全部'),
+                    onSelected: (_) {},
+                  ),
+                  FilledButton(onPressed: () {}, child: const Text('保存')),
+                ],
+              ),
+              floatingActionButton: FloatingActionButton(onPressed: () {}),
+            ),
+          ),
+        );
+        await tester.pump(const Duration(milliseconds: 90));
+        expect(tester.takeException(), isNull);
+        await tester.pumpAndSettle();
+        expect(tester.takeException(), isNull);
+      }
+    });
+
     test('浮起：浅色容器取最亮一级，深色比页面抬亮，都带细线', () {
       const style = ThemeStyle(surfaces: SurfaceStyle.raised);
       expect(ThemeStyle.fromJson(style.toJson()), style);

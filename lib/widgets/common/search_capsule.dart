@@ -6,6 +6,8 @@ import 'package:m3e_ui/m3e_ui.dart';
 import 'package:material_ui/material_ui.dart';
 
 import '../../l10n/s.dart';
+import '../../theme/style_decorations.dart';
+import '../../theme/theme_style.dart';
 
 /// 首页滚动和搜索编辑共用的胶囊，图标、提示和输入文字在同一坐标系。
 class SearchCapsule extends StatelessWidget {
@@ -51,7 +53,10 @@ class SearchCapsule extends StatelessWidget {
         color: colors.surfaceContainerHighest.withValues(
           alpha: 0.5 * backgroundOpacity,
         ),
-        shape: RoundedSuperellipseBorder(
+        shape: detailBorder(
+          context.themeStyle.detail,
+          colors,
+          opacity: backgroundOpacity,
           borderRadius: context.shapes.borderRadius(
             lerpDouble(height, editHeight, editProgress)! / 2,
           ),

@@ -1,0 +1,54 @@
+{
+  "id": "overprint",
+  "name": {"zh": "套印", "en": "Overprint"},
+  "kind": "fixed",
+  "group": "reading",
+  "order": 220,
+  "shape": "sharp",
+  "style": {
+    "surfaces": "outlined",
+    "detail": "overprint",
+    "navIndicator": "tint",
+    "inputs": "outlined",
+    "dataColors": "harmonized",
+    "quote": "bar",
+    "shadows": false,
+    "glass": "frosted"
+  },
+  "supportsPureBlack": false,
+  "allowCustomAccent": true,
+  "light": {
+    "bg": "#FAF3DF",
+    "fg": "#1C3261",
+    "fgMuted": "#475575",
+    "border": "#A4A7AF",
+    "roles": {
+      "surfaceContainerLow": "#F6EDD6",
+      "surfaceContainer": "#F4EAD1",
+      "surfaceContainerHigh": "#F0E4C8",
+      "surfaceContainerHighest": "#EDE0C0"
+    },
+    "hues": {
+      "red": "#B12F22", "orange": "#AF4A15", "yellow": "#9D7222",
+      "green": "#497438", "cyan": "#087184", "blue": "#254B96",
+      "purple": "#694687", "teal": "#166B60"
+    }
+  },
+  "dark": {
+    "bg": "#192541",
+    "fg": "#FFF0CC",
+    "fgMuted": "#C6C7CF",
+    "border": "#586681",
+    "hues": {
+      "red": "#FF8070", "orange": "#FFAF78", "yellow": "#F9CE6A",
+      "green": "#ABD188", "cyan": "#79D0DB", "blue": "#A0BEFF",
+      "purple": "#D7A5F7", "teal": "#88D5BD"
+    }
+  },
+  "accents": [
+    {"id": "vermilion", "name": {"zh": "朱红", "zh_HK": "朱紅", "zh_TW": "朱紅", "en": "Vermilion"}, "light": "#B93521", "dark": "#FF846B"},
+    {"id": "indigo", "name": {"zh": "群青", "en": "Ultramarine"}, "light": "#214EA7", "dark": "#91B9FF"},
+    {"id": "pine", "name": {"zh": "松绿", "zh_HK": "松綠", "zh_TW": "松綠", "en": "Pine"}, "light": "#006354", "dark": "#81D7C2"},
+    {"id": "ochre", "name": {"zh": "赭黄", "zh_HK": "赭黃", "zh_TW": "赭黃", "en": "Ochre"}, "light": "#935408", "dark": "#F6C35D"}
+  ]
+}

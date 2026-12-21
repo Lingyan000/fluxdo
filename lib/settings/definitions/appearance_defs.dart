@@ -35,6 +35,7 @@ import '../../theme/custom_themes.dart';
 import '../../theme/festival_calendar.dart';
 import '../../theme/theme_registry.dart';
 import '../../theme/shape_presets.dart';
+import '../../theme/style_decorations.dart';
 import '../../theme/theme_preview_cache.dart';
 import '../../theme/theme_resolver.dart';
 import '../../theme/theme_spec.dart';

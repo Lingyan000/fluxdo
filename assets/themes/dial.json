@@ -1,0 +1,48 @@
+{
+  "id": "dial",
+  "name": {"zh": "刻度", "en": "Dial"},
+  "kind": "fixed",
+  "group": "code",
+  "order": 170,
+  "shape": "compact",
+  "style": {
+    "surfaces": "flat",
+    "detail": "dial",
+    "navIndicator": "bar",
+    "inputs": "underline",
+    "quote": "bar",
+    "dataColors": "muted",
+    "shadows": false,
+    "glass": "frosted"
+  },
+  "supportsPureBlack": true,
+  "allowCustomAccent": true,
+  "light": {
+    "bg": "#F3F5F7",
+    "fg": "#17212E",
+    "fgMuted": "#505D6D",
+    "border": "#D4DAE0",
+    "hues": {
+      "red": "#C6303D", "orange": "#C94A0C", "yellow": "#976A12",
+      "green": "#237D5B", "cyan": "#007D91", "blue": "#315D9B",
+      "purple": "#6648A6", "teal": "#13756E"
+    }
+  },
+  "dark": {
+    "bg": "#15191E",
+    "fg": "#EFF3F6",
+    "fgMuted": "#A1AFBD",
+    "border": "#303942",
+    "hues": {
+      "red": "#FF777F", "orange": "#FF8C4B", "yellow": "#E8C45E",
+      "green": "#72DCA6", "cyan": "#65D3E5", "blue": "#8CB9FF",
+      "purple": "#BFACFF", "teal": "#65CEBF"
+    }
+  },
+  "accents": [
+    {"id": "orange", "name": {"zh": "信号橙", "zh_HK": "訊號橙", "zh_TW": "訊號橙", "en": "Signal Orange"}, "light": "#C64408", "dark": "#FF914D"},
+    {"id": "blue", "name": {"zh": "钴蓝", "zh_HK": "鈷藍", "zh_TW": "鈷藍", "en": "Cobalt"}, "light": "#245ABE", "dark": "#83B5FF"},
+    {"id": "teal", "name": {"zh": "松石", "en": "Turquoise"}, "light": "#00726E", "dark": "#6BDED1"},
+    {"id": "graphite", "name": {"zh": "石墨", "en": "Graphite"}, "light": "#3D4A59", "dark": "#CCD6E1"}
+  ]
+}

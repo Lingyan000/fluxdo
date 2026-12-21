@@ -1,0 +1,59 @@
+{
+  "id": "celadon",
+  "name": {"zh": "青瓷", "en": "Celadon"},
+  "kind": "fixed",
+  "group": "clean",
+  "order": 90,
+  "style": {
+    "surfaces": "raised",
+    "detail": "glaze",
+    "navIndicator": "tint",
+    "inputs": "filled",
+    "dataColors": "harmonized",
+    "shadows": false
+  },
+  "supportsPureBlack": false,
+  "allowCustomAccent": true,
+  "light": {
+    "bg": "#DFECE8",
+    "fg": "#1C3533",
+    "fgMuted": "#486560",
+    "border": "#C4DAD5",
+    "roles": {
+      "surfaceBright": "#FFFFFF",
+      "surfaceContainerLowest": "#F4FAF7",
+      "surfaceContainerLow": "#EAF4F0",
+      "surfaceContainer": "#D6E8E3",
+      "surfaceContainerHigh": "#CFE3DD",
+      "surfaceContainerHighest": "#C6DDD7"
+    },
+    "hues": {
+      "red": "#BA4843", "orange": "#B26134", "yellow": "#9A762C",
+      "green": "#448461", "cyan": "#227F8C", "blue": "#426FA2",
+      "purple": "#7962A2", "teal": "#117365"
+    }
+  },
+  "dark": {
+    "bg": "#102322",
+    "fg": "#E2F3EE",
+    "fgMuted": "#A1BFB7",
+    "border": "#34524C",
+    "roles": {
+      "surfaceContainerLow": "#182E2B",
+      "surfaceContainer": "#1D3734",
+      "surfaceContainerHigh": "#27433F",
+      "surfaceContainerHighest": "#304D49"
+    },
+    "hues": {
+      "red": "#F89985", "orange": "#ECB281", "yellow": "#E4C47D",
+      "green": "#91D3A5", "cyan": "#80CCD6", "blue": "#9ABFEC",
+      "purple": "#C6AFE0", "teal": "#89DBC6"
+    }
+  },
+  "accents": [
+    {"id": "jade", "name": {"zh": "玉青", "en": "Jade"}, "light": "#146C60", "dark": "#8ADBC5"},
+    {"id": "cobalt", "name": {"zh": "青花", "en": "Cobalt"}, "light": "#335E89", "dark": "#A2C7F2"},
+    {"id": "bronze", "name": {"zh": "古铜", "zh_HK": "古銅", "zh_TW": "古銅", "en": "Bronze"}, "light": "#88582C", "dark": "#EAC18D"},
+    {"id": "plum", "name": {"zh": "梅紫", "en": "Plum"}, "light": "#7F506D", "dark": "#E4AECA"}
+  ]
+}

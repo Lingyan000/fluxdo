@@ -4,6 +4,7 @@ import 'dart:ui' show lerpDouble;
 import 'package:common_ui/common_ui.dart';
 import 'package:material_ui/material_ui.dart';
 
+import '../../../theme/theme_style.dart';
 import 'topic_floating_bar_edge.dart';
 
 /// 四种摆放位置共用端点、握柄和展开曲线，粗细随可用空间调整。
@@ -107,6 +108,7 @@ class TopicProgressTrack extends StatelessWidget {
         Theme.of(context).colorScheme,
         context.emphasis.selected,
         context.shapes.radius(UiShapes.fullThreshold),
+        context.themeStyle.detail == DetailStyle.dial,
       ),
       child: const SizedBox.expand(),
     );
@@ -171,7 +173,7 @@ class TopicProgressGradient extends StatelessWidget {
 }
 
 class _TrackPainter extends CustomPainter {
-  _TrackPainter(this.track, this.scheme, this.accent, this.radius)
+  _TrackPainter(this.track, this.scheme, this.accent, this.radius, this.dial)
     : super(
         repaint: track.readingProgress == null
             ? track.thumbTravel
@@ -181,6 +183,7 @@ class _TrackPainter extends CustomPainter {
   final ColorScheme scheme;
   final Color accent;
   final Radius radius;
+  final bool dial;
 
   @override
   void paint(Canvas canvas, Size size) {
@@ -209,6 +212,21 @@ class _TrackPainter extends CustomPainter {
     final thumb = tip.dx;
     final paint = Paint();
     final paper = scheme.surfaceContainerLowest;
+    // 常态只在轨道内分成四段，展开后再补细刻度。局部选楼沿用真实楼距。
+    void drawDialTicks() {
+      final divisions = t > 0 && width >= 240 ? 20 : 4;
+      final tick = Paint()..strokeWidth = 1;
+      for (var i = 1; i < divisions; i++) {
+        final p = pointAt(i / divisions);
+        final major = i % (divisions ~/ 4) == 0;
+        final half = h * (major ? .44 - .15 * t : .14 * t);
+        tick.color = (p.dx < thumb ? paper : accent).withValues(
+          alpha: major ? .45 + .24 * t : .44 * t,
+        );
+        canvas.drawLine(p - Offset(0, half), p + Offset(0, half), tick);
+      }
+    }
+
     RRect pill(double start, double end, double thickness) =>
         RRect.fromRectAndRadius(
           Rect.fromLTRB(start, y - thickness / 2, end, y + thickness / 2),
@@ -282,6 +300,7 @@ class _TrackPainter extends CustomPainter {
         ).createShader(Offset.zero & size);
       }
       drawSegment(bed, 1);
+      if (dial) drawDialTicks();
       canvas.restore();
       return;
     }
@@ -309,7 +328,9 @@ class _TrackPainter extends CustomPainter {
     drawSegment(pill(left - h / 2, xAt(progress) + h / 2, h), progress);
     paint.shader = null;
 
-    if (t > 0) {
+    if (dial && track.ruler == null) {
+      drawDialTicks();
+    } else if (t > 0) {
       final ruler = track.ruler;
       if (ruler == null) {
         for (var i = 1; i < 4; i++) {
@@ -397,6 +418,7 @@ class _TrackPainter extends CustomPainter {
       track.lastRead != old.track.lastRead ||
       track.current != old.track.current ||
       track.ruler != old.track.ruler ||
+      dial != old.dial ||
       scheme != old.scheme ||
       accent != old.accent ||
       radius != old.radius;

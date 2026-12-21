@@ -196,6 +196,10 @@ void main() {
     }
 
     await choose<SurfaceStyle>('浮起');
+    await choose<DetailStyle>('釉面');
+    await choose<DetailStyle>('套印');
+    await choose<DetailStyle>('画报');
+    await choose<DetailStyle>('刻度');
     await choose<ControlStyle>('墨色');
     await choose<NavIndicatorStyle>('浅底');
     await choose<InputStyle>('描边');
@@ -213,6 +217,7 @@ void main() {
       c.read(themeProvider).customThemes.single.style,
       const ThemeStyle(
         surfaces: SurfaceStyle.raised,
+        detail: DetailStyle.dial,
         controls: ControlStyle.ink,
         navIndicator: NavIndicatorStyle.tint,
         inputs: InputStyle.outlined,

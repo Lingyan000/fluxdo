@@ -27,8 +27,11 @@ import '../../utils/number_utils.dart';
 import '../common/emoji_text.dart';
 import 'topic_expandable_excerpt.dart';
 import '../../theme/app_colors.dart';
+import '../../theme/style_decorations.dart';
+import '../../theme/theme_style.dart';
 import '../../utils/color_utils.dart';
 import 'topic_item_builder.dart' show TopicGroupSlot;
+import 'topic_card_appearance.dart';
 import 'pinned_topics_header.dart';
 
 Widget _withDesktopTertiaryTap(Widget child, VoidCallback? onMiddleClick) {
@@ -43,6 +46,29 @@ Widget _clipCardIfNeeded({
 }) {
   if (!shouldClip) return child;
   return ClipRSuperellipse(borderRadius: borderRadius, child: child);
+}
+
+/// 普通和自绘卡片共用选中描边。釉面和套印沿用主题边缘，圆角由列表决定。
+RoundedSuperellipseBorder topicCardBorder(
+  ThemeData theme,
+  BorderRadius radius, {
+  required bool selected,
+  bool outlined = false,
+}) {
+  final shape = theme.cardTheme.shape;
+  final style = theme.extension<ThemeStyle>() ?? ThemeStyle.material;
+  final overprint =
+      style.detail == DetailStyle.overprint && style.surfaces.hasOutline;
+  final border =
+      shape is RoundedSuperellipseBorder && (shape is GlazedBorder || overprint)
+      ? shape
+      : const RoundedSuperellipseBorder();
+  final side = selected
+      ? BorderSide(color: theme.colorScheme.primary.withValues(alpha: .5))
+      : outlined
+      ? BorderSide(color: theme.colorScheme.outlineVariant)
+      : border.side;
+  return border.copyWith(borderRadius: radius, side: side);
 }
 
 /// 话题卡交互面(公共):桌面 = Material + InkWell(hover/水波纹/右键/
@@ -318,10 +344,13 @@ class TopicCard extends ConsumerWidget {
 
     // 标题字号可自定义(默认 15:Gmail 主题行 14 与原版 16 的折中);
     // 私信卡主题行字号在 _buildMessageBody 内部另定,不走这里
-    final titleStyle = theme.textTheme.bodyMedium?.copyWith(
+    final editorial =
+        !messageStyle && context.themeStyle.detail == DetailStyle.editorial;
+    final titleStyle = topicHeadline(
+      theme,
+      editorial: editorial,
+      read: isFullyRead,
       fontSize: style.titleFontSize,
-      fontWeight: isFullyRead ? FontWeight.w500 : FontWeight.w600,
-      height: 1.3,
       color: titleColor,
     );
 
@@ -333,7 +362,7 @@ class TopicCard extends ConsumerWidget {
     final cardRadius = context.shapes.borderRadius(10);
     // PerfSpanBox:整卡子树的 layout/paint 账单(lay:card#N / pnt:card#N),
     // 与 noteBuild 在场名单互补(监控关闭零开销,纯代理盒无视觉影响)
-    return PerfSpanBox(
+    final card = PerfSpanBox(
       label: 'card#${topic.id}',
       child: Padding(
         padding: const EdgeInsets.only(bottom: 8),
@@ -349,14 +378,7 @@ class TopicCard extends ConsumerWidget {
                           context,
                           theme.cardTheme.color ?? Colors.transparent,
                         )),
-              shape: RoundedSuperellipseBorder(
-                borderRadius: cardRadius,
-                side: isSelected
-                    ? BorderSide(
-                        color: theme.colorScheme.primary.withValues(alpha: 0.5),
-                      )
-                    : BorderSide.none,
-              ),
+              shape: topicCardBorder(theme, cardRadius, selected: isSelected),
             ),
             child: TopicCardInteractiveSurface(
               borderRadius: cardRadius,
@@ -370,7 +392,10 @@ class TopicCard extends ConsumerWidget {
                   // 顶部附属区域（如书签元信息色带）
                   if (topWidget != null) ...[topWidget!],
                   Padding(
-                    padding: const EdgeInsets.fromLTRB(12, 10, 12, 10),
+                    padding: EdgeInsets.symmetric(
+                      horizontal: 12,
+                      vertical: topicVerticalPadding(editorial),
+                    ),
                     child: messageStyle
                         ? _buildMessageBody(
                             context,
@@ -398,6 +423,15 @@ class TopicCard extends ConsumerWidget {
         ),
       ),
     );
+    if (editorial && context.themeStyle.surfaces == SurfaceStyle.flat) {
+      return CustomPaint(
+        foregroundPainter: TopicDividerPainter(
+          theme.colorScheme.outlineVariant,
+        ),
+        child: card,
+      );
+    }
+    return card;
   }
 
   Widget _fadeWhenRead(
@@ -876,26 +910,31 @@ class TopicCard extends ConsumerWidget {
   /// 右上角未读槽位：数字徽章（unread）→ 蓝点（unseen）→ null（不占位）
   Widget? _buildUnreadIndicator(BuildContext context) {
     final theme = Theme.of(context);
+    final detail = context.themeStyle.detail;
     if (topic.unread > 0) {
-      // 未读数：主题色圆角徽章
-      return Container(
-        padding: const EdgeInsets.symmetric(horizontal: 6, vertical: 2),
-        decoration: ShapeDecoration(
-          color: theme.colorScheme.primary,
-          shape: RoundedSuperellipseBorder(
-            borderRadius: context.shapes.borderRadius(10),
-          ),
-        ),
-        child: Text(
-          '${topic.unread}',
-          style: theme.textTheme.labelSmall?.copyWith(
-            color: theme.colorScheme.onPrimary,
-            fontWeight: FontWeight.w500,
-          ),
-        ),
-      );
+      return TopicUnreadCount(topic.unread);
     }
     if (topic.unseen) {
+      if (detail == DetailStyle.dial || detail == DetailStyle.overprint) {
+        return SizedBox.square(
+          dimension: 8,
+          child: DecoratedBox(
+            decoration: ShapeDecoration(
+              color: theme.colorScheme.primary,
+              shape: detail == DetailStyle.overprint
+                  ? OverprintBorder(
+                      ink: theme.colorScheme.onSurface,
+                      borderRadius: context.shapes.borderRadius(2),
+                    )
+                  : const ShortBarIndicatorShape(
+                      width: 8,
+                      thickness: 8,
+                      dial: true,
+                    ),
+            ),
+          ),
+        );
+      }
       // 新话题蓝点：固定槽位，不再随标题截断消失
       return Container(
         width: 8,
@@ -1021,6 +1060,58 @@ class TopicCard extends ConsumerWidget {
   }
 }
 
+/// 保持与自绘卡片相同的数字内边距，刻度线只在内边距内绘制。
+class TopicUnreadCount extends StatelessWidget {
+  const TopicUnreadCount(this.count, {super.key, this.compact = false});
+
+  final int count;
+  final bool compact;
+
+  @override
+  Widget build(BuildContext context) {
+    final theme = Theme.of(context);
+    final dial = context.themeStyle.detail == DetailStyle.dial;
+    final overprint = context.themeStyle.detail == DetailStyle.overprint;
+    final tonal = compact && !overprint;
+    final scheme = theme.colorScheme;
+    final foreground = dial
+        ? scheme.primary
+        : tonal
+        ? scheme.onPrimaryContainer
+        : scheme.onPrimary;
+    return DecoratedBox(
+      decoration: dial
+          ? BoxDecoration(
+              border: Border(left: BorderSide(color: scheme.primary, width: 2)),
+            )
+          : ShapeDecoration(
+              color: tonal
+                  ? scheme.primaryContainer.withValues(alpha: .7)
+                  : scheme.primary,
+              shape: overprint
+                  ? OverprintBorder(
+                      ink: scheme.onSurface,
+                      borderRadius: context.shapes.borderRadius(4),
+                    )
+                  : RoundedSuperellipseBorder(
+                      borderRadius: context.shapes.borderRadius(10),
+                    ),
+            ),
+      child: Padding(
+        padding: const EdgeInsets.symmetric(horizontal: 6, vertical: 2),
+        child: Text(
+          '$count',
+          style: theme.textTheme.labelSmall?.copyWith(
+            color: foreground,
+            fontWeight: dial ? FontWeight.w600 : FontWeight.w500,
+            fontSize: compact ? 10 : null,
+          ),
+        ),
+      ),
+    );
+  }
+}
+
 /// 紧凑型话题卡片 - 用于置顶话题
 class CompactTopicCard extends ConsumerWidget {
   final Topic topic;
@@ -1085,10 +1176,20 @@ class CompactTopicCard extends ConsumerWidget {
             innerRadius: PinnedTopicsGroup.innerRadius,
           )
         : context.shapes.borderRadius(10);
+    final editorial =
+        grouped && context.themeStyle.detail == DetailStyle.editorial;
     final compactTitleStyle =
-        (grouped ? theme.textTheme.bodyMedium : theme.textTheme.labelMedium)
+        (editorial
+                ? theme.textTheme.titleMedium
+                : grouped
+                ? theme.textTheme.bodyMedium
+                : theme.textTheme.labelMedium)
             ?.copyWith(
-              fontWeight: isUnread ? FontWeight.w500 : FontWeight.w400,
+              fontWeight: editorial && isUnread
+                  ? FontWeight.w700
+                  : isUnread
+                  ? FontWeight.w500
+                  : FontWeight.w400,
               color: isUnread
                   ? theme.colorScheme.onSurface
                   : theme.colorScheme.onSurfaceVariant,
@@ -1203,27 +1304,7 @@ class CompactTopicCard extends ConsumerWidget {
 
                         // 4. 未读数或简单状态
                         if (topic.unread > 0)
-                          Container(
-                            padding: const EdgeInsets.symmetric(
-                              horizontal: 6,
-                              vertical: 2,
-                            ),
-                            decoration: ShapeDecoration(
-                              color: theme.colorScheme.primaryContainer
-                                  .withValues(alpha: 0.7),
-                              shape: RoundedSuperellipseBorder(
-                                borderRadius: context.shapes.borderRadius(10),
-                              ),
-                            ),
-                            child: Text(
-                              '${topic.unread}',
-                              style: theme.textTheme.labelSmall?.copyWith(
-                                color: theme.colorScheme.onPrimaryContainer,
-                                fontWeight: FontWeight.w500,
-                                fontSize: 10,
-                              ),
-                            ),
-                          )
+                          TopicUnreadCount(topic.unread, compact: true)
                         else if (topic.postsCount > 1)
                           // 单段落:字形 span 复刻 Icon(12)+SizedBox(2)+Text
                           Text.rich(
@@ -1297,10 +1378,7 @@ class CompactTopicCard extends ConsumerWidget {
                         alpha: 0.5,
                       ),
                     ),
-          shape: RoundedSuperellipseBorder(
-            borderRadius: cardRadius,
-            side: isSelected ? selectedSide : BorderSide.none,
-          ),
+          shape: topicCardBorder(theme, cardRadius, selected: isSelected),
         ),
         child: surface,
       ),

@@ -198,10 +198,15 @@ extension on _SegmentedCardGroupState {
       ],
     );
     if (!outlined) return column;
+    // 保留主题卡片的边缘绘制，圆角与描边仍取整个分组的值。
+    final cardShape = Theme.of(context).cardTheme.shape;
+    final outline = cardShape is RoundedSuperellipseBorder
+        ? cardShape
+        : const RoundedSuperellipseBorder();
     return Material(
       color: widget.color ?? style.background ?? scheme.surface,
       clipBehavior: Clip.antiAlias,
-      shape: RoundedSuperellipseBorder(
+      shape: outline.copyWith(
         borderRadius: context.shapes.borderRadius(widget.outerRadius),
         side: BorderSide(color: style.borderColor ?? scheme.outlineVariant),
       ),

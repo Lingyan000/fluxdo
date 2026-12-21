@@ -207,6 +207,12 @@ class ThemeState {
         : null;
   }
 
+  /// 刻度加载只跟随日常风格，节日和用户壁纸保留各自的装饰策略。
+  bool get useDialLoading =>
+      effectiveStyle.detail == DetailStyle.dial &&
+      !isTransparentActive &&
+      activeFestival == null;
+
   /// 用户图片和节日装饰优先。胶片只铺在卡片后方，纸张从正文透出。
   TextureStyle? get tiledTexture {
     if (isTransparentActive || isFestivalDecorActive) return null;

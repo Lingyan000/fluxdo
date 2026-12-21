@@ -185,6 +185,37 @@ void main() {
     expect(tester.takeException(), isNull);
   });
 
+  testWidgets('无插画主题可独立切换，不改写明暗模式', (tester) async {
+    tester.view.physicalSize = const Size(420, 3600);
+    tester.view.devicePixelRatio = 1;
+    addTearDown(tester.view.reset);
+    final c = await container({
+      'festival_enabled': false,
+      'theme_mode': 'dark',
+    });
+    addTearDown(c.dispose);
+    await tester.pumpWidget(_app(c, mode: ThemeMode.dark));
+    await tester.pumpAndSettle();
+    for (final (label, id) in [
+      ('青瓷', 'celadon'),
+      ('刻度', 'dial'),
+      ('银盐', 'silver-halide'),
+      ('套印', 'overprint'),
+      ('画报', 'editorial'),
+      ('轻云', 'cloud'),
+    ]) {
+      await tester.tap(_choice(label));
+      await tester.pumpAndSettle();
+      final state = c.read(themeProvider);
+      expect(state.themeId, id);
+      expect(state.mode, ThemeMode.dark);
+      expect(state.hasPageBackground, id == 'silver-halide');
+      expect(state.pageScene, isNull);
+      expect(state.useDialLoading, id == 'dial');
+    }
+    expect(tester.takeException(), isNull);
+  });
+
   testWidgets('纯黑开关只在当前主题支持时出现', (tester) async {
     tester.view.physicalSize = const Size(420, 3200);
     tester.view.devicePixelRatio = 1;

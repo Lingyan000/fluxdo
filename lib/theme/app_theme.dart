@@ -565,7 +565,7 @@ FluxdoRenderStyle _renderStyle(
         ? null
         : [...chain.$2, ?bodyFamily, ?chain.$3],
     quoteBackground: !bar,
-    quoteBarWidth: bar ? 2 : 3,
+    quoteBarWidth: bar && style.detail != DetailStyle.editorial ? 2 : 3,
     tableStyle: contentDisplayStyle.tableStyle,
     tableWidthMode: contentDisplayStyle.tableWidthMode,
     tableScrollPhysics: directionalHorizontalScrollPhysics,
@@ -614,15 +614,32 @@ ThemeData _applyStyle(
 
   final navTint = style.navIndicator == NavIndicatorStyle.tint;
   final navBar = style.navIndicator == NavIndicatorStyle.bar;
+  final dial = style.detail == DetailStyle.dial;
+  final glazed = style.detail == DetailStyle.glaze;
+  final overprint = style.detail == DetailStyle.overprint;
+  final editorial = style.detail == DetailStyle.editorial;
   final navIndicatorColor = switch (style.navIndicator) {
     NavIndicatorStyle.pill => null,
+    NavIndicatorStyle.tint when overprint => scheme.primaryContainer,
+    NavIndicatorStyle.tint when glazed => scheme.secondaryContainer,
     NavIndicatorStyle.tint => scheme.onSurface.withValues(alpha: 0.08),
     NavIndicatorStyle.bar => scheme.primary,
   };
   final ShapeBorder? navIndicatorShape = switch (style.navIndicator) {
     NavIndicatorStyle.pill => null,
-    NavIndicatorStyle.tint => RoundedSuperellipseBorder(
+    NavIndicatorStyle.tint when overprint => OverprintBorder(
+      ink: scheme.primary,
       borderRadius: shapes.borderRadius(10),
+    ),
+    NavIndicatorStyle.tint => detailBorder(
+      style.detail,
+      scheme,
+      borderRadius: shapes.borderRadius(10),
+    ),
+    NavIndicatorStyle.bar when dial => const ShortBarIndicatorShape(
+      width: 10,
+      thickness: 3.5,
+      dial: true,
     ),
     NavIndicatorStyle.bar => const ShortBarIndicatorShape(),
   };
@@ -660,6 +677,17 @@ ThemeData _applyStyle(
     headlineMedium: _titleFont(base.textTheme.headlineMedium, style.titleFont),
     headlineSmall: _titleFont(base.textTheme.headlineSmall, style.titleFont),
     titleLarge: _titleFont(base.textTheme.titleLarge, style.titleFont),
+    titleMedium: editorial
+        ? _titleFont(
+            base.textTheme.titleMedium,
+            style.titleFont,
+          )?.copyWith(fontWeight: FontWeight.w700)
+        : null,
+    labelSmall: dial || editorial
+        ? base.textTheme.labelSmall?.copyWith(
+            fontFeatures: const [FontFeature.tabularFigures()],
+          )
+        : null,
   );
 
   return base.copyWith(
@@ -676,7 +704,9 @@ ThemeData _applyStyle(
     cardTheme: base.cardTheme.copyWith(
       color: cardColor,
       elevation: 0,
-      shape: RoundedSuperellipseBorder(
+      shape: detailBorder(
+        style.surfaces == SurfaceStyle.flat ? DetailStyle.plain : style.detail,
+        scheme,
         borderRadius: shapes.borderRadius(12),
         side: filled ? BorderSide.none : hairlineSide,
       ),
@@ -723,6 +753,20 @@ ThemeData _applyStyle(
     ),
     filledButtonTheme: FilledButtonThemeData(
       style: ButtonStyle(
+        shape: overprint
+            ? WidgetStateProperty.resolveWith((states) {
+                final shape = buttonStyle.shape?.resolve(states);
+                if (shape is! RoundedSuperellipseBorder ||
+                    states.contains(WidgetState.disabled) ||
+                    states.contains(WidgetState.pressed)) {
+                  return shape;
+                }
+                return OverprintBorder(
+                  ink: scheme.onSurface,
+                  borderRadius: shape.borderRadius,
+                );
+              })
+            : null,
         backgroundColor: WidgetStateProperty.resolveWith(
           (s) => s.contains(WidgetState.disabled)
               ? scheme.onSurface.withValues(alpha: 0.12)
@@ -757,6 +801,19 @@ ThemeData _applyStyle(
           .merge(buttonStyle),
     ),
     floatingActionButtonTheme: base.floatingActionButtonTheme.copyWith(
+      shape: overprint
+          ? OverprintBorder(
+              ink: scheme.onSurface,
+              borderRadius: shapes.borderRadius(16),
+            )
+          : glazed
+          ? detailBorder(
+              style.detail,
+              scheme,
+              borderRadius: shapes.borderRadius(16),
+              opacity: .48,
+            )
+          : null,
       backgroundColor: control,
       foregroundColor: onControl,
       elevation: elevation,
@@ -782,6 +839,16 @@ ThemeData _applyStyle(
           : hairlineSide,
     ),
     chipTheme: base.chipTheme.copyWith(
+      shape: overprint
+          ? WidgetStateOutlinedBorder.resolveWith(
+              (states) => states.contains(WidgetState.selected)
+                  ? OverprintBorder(
+                      ink: scheme.onSurface,
+                      borderRadius: shapes.borderRadius(8),
+                    )
+                  : base.chipTheme.shape,
+            )
+          : null,
       backgroundColor: Colors.transparent,
       selectedColor: control,
       checkmarkColor: onControl,
@@ -821,6 +888,12 @@ ThemeData _applyStyle(
         NavIndicatorStyle.pill => null,
         NavIndicatorStyle.tint => UnderlineTabIndicator(
           borderSide: BorderSide(color: scheme.onSurface, width: 2),
+        ),
+        NavIndicatorStyle.bar when dial => ShortBarTabIndicator(
+          color: scheme.primary,
+          width: 10,
+          thickness: 5,
+          dial: true,
         ),
         NavIndicatorStyle.bar => ShortBarTabIndicator(color: scheme.primary),
       },

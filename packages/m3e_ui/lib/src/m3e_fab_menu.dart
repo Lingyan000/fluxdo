@@ -109,7 +109,10 @@ class _FabMenuButtonState extends State<M3eFabMenuButton>
         return RawMaterialButton(
           constraints: const BoxConstraints.tightFor(width: 56, height: 56),
           animationDuration: Duration.zero,
-          shape: ShapeBorder.lerp(initialShape, finalShape, tint)!,
+          // 插值会把带有额外绘制的主题形状转换为普通轮廓。
+          shape: tint == 0
+              ? initialShape
+              : ShapeBorder.lerp(initialShape, finalShape, tint)!,
           fillColor:
               fab.backgroundColor ??
               Color.lerp(scheme.primaryContainer, scheme.primary, tint),

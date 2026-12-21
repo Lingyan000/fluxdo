@@ -28,13 +28,13 @@ description: 新增或调整 FluxDO 主题，处理主题下的颜色、圆角�
 
 ## 页面背景与表面
 
-页面背景由 `PageBackgroundScope` 注入，当前优先级为用户背景图、节日底纹、纸张纹理。`ThemeState.hasPageBackground` 供应用构建主题使用，组件可用 `PageBackgroundScope.isActive(context)` 判断。`transparentEnabled`、`isTransparentActive` 和存储键 `theme_transparent` 沿用旧命名，当前对应自定义背景图的启用状态。实现见 [theme_provider.dart](../../../lib/providers/theme_provider.dart) 和 [main.dart](../../../lib/main.dart)。
+页面背景由 `PageBackgroundScope` 注入，用户背景图优先，其次是节日装饰和日常纹理。节日配色生效时暂停日常插画。`ThemeState.hasPageBackground` 供应用构建主题使用，栏用 `PageBackgroundScope.isActive(context)` 判断。`transparentEnabled`、`isTransparentActive` 和存储键 `theme_transparent` 沿用旧命名，当前对应自定义背景图的启用状态。实现见 [theme_provider.dart](../../../lib/providers/theme_provider.dart) 和 [main.dart](../../../lib/main.dart)。
 
 | 区域 | 接入方式 |
 |---|---|
 | 普通路由的整页背景 | 由现有路由链路中的 `RoutePageBackground` 绘制，背景随页面转场 |
 | 需要遮住滚动内容的标题栏、吸顶条、底栏、窗格底 | 用 `PageBackdrop` 绘制与整页对齐的背景副本 |
-| 话题卡片、详情标题与正文、对应骨架屏 | 用 `PageBackgroundScope.contentColor(context, 原有底色)`，有背景时透出背景，无背景时使用原有底色 |
+| 话题卡片、详情标题与正文、对应骨架屏 | 用 `PageBackgroundScope.contentColor(context, 原有底色)`，通铺的壁纸和纸张透出，边缘插画和胶片颗粒保留内容底色。默认色为 null 时用 `isContentTransparent(context)` 判断 |
 | 面板、菜单、对话框 | 使用组件主题对应的表面色 |
 | 剧透等必须遮住内容的区域 | 使用不透明的 `colorScheme.surface` 等语义表面色 |
 
@@ -65,11 +65,12 @@ AppBar、底部导航与侧栏的背景由 `buildAppTheme` 统一处理。AppBar
    - `controls`：`accent` / `ink`。开启的开关轨道和表示已开启的图标在 `accent` 模式下使用 `primary`，在 `ink` 模式下使用 `onSurface`（浅色下近黑，深色下近白）。链接使用 `primary`。
    - `navIndicator`：`pill` / `bar` / `tint`
    - `inputs`：`filled` / `outlined` / `underline`
+   - `detail` 可选 `plain`（常规）、`glaze`（釉面细边）、`dial`（刻度与等宽数字）、`overprint`（控件双色套印）、`editorial`（画报排版）。刻度导航配合 `navIndicator: bar` 使用。画报分隔线配合 `surfaces: flat` 使用。话题标题和间距在 [topic_card_appearance.dart](../../../lib/widgets/topic/topic_card_appearance.dart) 中统一，普通卡与自绘卡都要覆盖。
    - `shadows`：是否要阴影
    - `titleFont`：`serif` / `mono` / 字体目录 id
    - `bodyLineHeight`：正文行高
    - `quote`：`card` / `bar`
-   - `texture`：`none` / `paper`
+   - `texture` 可选 `none`、`paper`、`grain`、`galaxy`、`cumulus`。纸张和胶片颗粒共用 [平铺纹理缓存](../../../lib/widgets/common/paper_texture.dart)，按明暗和纹理类型区分。用户背景图和节日装饰优先。
    - `dataColors`：分类色处理，`vivid` / `harmonized` / `muted` / `mono`
    - `glass`：玻璃在「自动」档位下的质感，`optical`（完整玻璃）/ `frosted`（基础磨砂，
      平直或印刷感的主题用）。`shadows: false` 同时去掉玻璃外壳的投影
@@ -87,7 +88,7 @@ AppBar、底部导航与侧栏的背景由 `buildAppTheme` 统一处理。AppBar
    确认气质拉得开。
 5. 主题 JSON 只在启动时读取：在应用里验证要冷启动，热重载不会生效。
 
-画廊缩略图按主题自己的 `style` 画（卡片、导航指示、悬浮按钮），不需要另外配置。
+画廊缩略图按主题自己的 `style` 画。[ThemeSceneBackground](../../../lib/widgets/common/theme_scene_background.dart) 与缩略图共用 [ThemeScenePainter](../../../lib/theme/scene/theme_scene.dart)。日常场景由 `TextureStyle.scene` 指定，节日按日历的 `id` 匹配。顶栏只画静态近景与远景，向下渐隐至页面底色。分栏共用页面坐标，卡片和正文保留底色。
 
 ### 设计约束
 
@@ -145,13 +146,13 @@ AppBar、底部导航与侧栏的背景由 `buildAppTheme` 统一处理。AppBar
 | 能力 | 接入点 |
 |---|---|
 | 日期判定、当前节日、跳过本次、装饰开关 | `FestivalCalendar`、`ThemeState.activeFestival`、`isFestivalDecorActive` |
-| 节日底纹 | `FestivalPatternBackground`，通过页面背景层注入，用户背景图优先 |
-| 首页可点击挂件 | `FestivalBadge`，点击后播放一次图案动画并显示问候 |
+| 节日顶栏 | `ThemeState.pageScene` 临时替换日常场景，用户背景图优先，标题旁不放挂件 |
 | 自绘节日图案 | `FestivalMotif`，`phase` 为循环进度，`intensity` 为动效强度 |
-| 空态点缀 | `UiDecor.cornerBadge`，由 `AppEmptyState` 消费 |
-| 刷新加载图案 | `UiDecor.loadingIndicator`，由 M3E 刷新圆片消费 |
+| 内容空态 | `AppEmptyIcon` 保留功能图标，通过 `UiDecor.emptyIcon` 绘制静态点缀。分栏待选用 `MasterDetailEmptyState` |
+| 加载环 | `LoadingSpinner` 通过 `UiDecor.loadingIndicator` 接入页面和行内的不定进度 |
+| 下拉刷新 | `M3eRefreshProgress` 通过 `UiDecor.refreshIndicator` 复用同一加载环。下拉和收起时传入 `pullProgress`，等待刷新时传入 `null` |
 
-`FestivalMotif` 默认静止。加载动画由 `festivalLoadingIndicator` 持续推进 `phase` 并保持 `intensity = 1`，挂件由 `FestivalBadge` 控制单次播放和强度渐入渐出。应用宿主使用稳定的 builder 注入 `UiDecor`，组件包通过插槽取得内容。实现位于 [festival_decor.dart](../../../lib/widgets/festival/festival_decor.dart) 和 [festival_badge.dart](../../../lib/widgets/festival/festival_badge.dart)。
+[ThemeDecor](../../../lib/widgets/common/theme_decor.dart) 按 `ThemeState.pageScene` 注入稳定的构建器。无场景时默认沿用基础组件。`ThemeState.useDialLoading` 仅在无用户背景图、无节日的日常刻度风格下接管加载和刷新。局部提示、权限、错误和自定义内容直接传原图标。加载环保留调用方的尺寸与颜色，减少动态效果时静止。下拉进度、确定进度和 M3E 关闭时的回退由组件库处理。`FestivalMotif` 用于外观设置中的节日图案。
 
 ### 调试与验证
 
@@ -164,4 +165,4 @@ mkdir -p /tmp/festival_preview
 fvm flutter test test/preview/festival_motifs_preview_test.dart --dart-define=FESTIVAL_PREVIEW_DIR=/tmp/festival_preview
 ```
 
-输出包含 `festival_motifs.png` 和 `festival_frames.png`。在应用内复核挂件点击、刷新期间连续动画、明暗配色，以及背景图与节日底纹的切换。
+输出包含 `festival_motifs.png` 和 `festival_frames.png`。在应用内复核刷新期间连续动画、明暗配色、分栏对齐，以及背景图与节日顶栏的切换。

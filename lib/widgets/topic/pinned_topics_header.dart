@@ -4,6 +4,7 @@ import 'package:material_ui/material_ui.dart';
 import 'package:m3e_ui/m3e_ui.dart';
 
 import '../../l10n/s.dart';
+import '../../theme/theme_style.dart';
 import '../../utils/responsive.dart';
 
 /// 置顶话题分组的形状：标题行与各置顶话题按分段卡片的规则逐项绘制
@@ -87,7 +88,13 @@ class PinnedTopicsHeader extends StatelessWidget {
                             Expanded(
                               child: Text(
                                 context.l10n.topics_pinnedCount(count),
-                                style: theme.textTheme.labelLarge,
+                                style:
+                                    context.themeStyle.detail ==
+                                        DetailStyle.editorial
+                                    ? theme.textTheme.titleMedium?.copyWith(
+                                        color: colors.primary,
+                                      )
+                                    : theme.textTheme.labelLarge,
                               ),
                             ),
                             if (unreadCount > 0) ...[
