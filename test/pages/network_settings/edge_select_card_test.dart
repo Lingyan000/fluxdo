@@ -52,6 +52,41 @@ class _FakeControlExecutor implements NetCoreControlExecutor {
   Future<void> dispose() async {}
 }
 
+/// 写入延迟的偏好存储替身：模拟较慢的本地持久化以验证连续点击开关的显示一致性。
+class _SlowPrefs implements SharedPreferences {
+  _SlowPrefs(this._inner, this.delay);
+
+  final SharedPreferences _inner;
+  final Duration delay;
+
+  @override
+  bool? getBool(String key) => _inner.getBool(key);
+
+  @override
+  String? getString(String key) => _inner.getString(key);
+
+  @override
+  Future<bool> setBool(String key, bool value) async {
+    await Future<void>.delayed(delay);
+    return _inner.setBool(key, value);
+  }
+
+  @override
+  Future<bool> setString(String key, String value) async {
+    await Future<void>.delayed(delay);
+    return _inner.setString(key, value);
+  }
+
+  @override
+  Future<bool> remove(String key) async {
+    await Future<void>.delayed(delay);
+    return _inner.remove(key);
+  }
+
+  @override
+  dynamic noSuchMethod(Invocation invocation) => super.noSuchMethod(invocation);
+}
+
 Widget _wrapApp(SharedPreferences prefs, Widget child) {
   return ProviderScope(
     overrides: [sharedPreferencesProvider.overrideWithValue(prefs)],
@@ -804,5 +839,91 @@ void main() {
     expect(enabledPushes.first['enabled'], isTrue);
     expect(enabledPushes.first['atlasRoutesUrl'], isNull);
     expect(service.current.atlasEnabled, isFalse);
+  });
+
+  testWidgets('慢写入下连续关闭两个子开关，最终界面两个开关均显示为关闭', (tester) async {
+    SharedPreferences.setMockInitialValues({
+      EdgeSelectConstants.enabledKey: true,
+    });
+    final prefs = await SharedPreferences.getInstance();
+    final pushedConfigs = <Map<String, dynamic>>[];
+
+    final core = NetCoreService.forTesting(
+      controlExecutor: _FakeControlExecutor(),
+      supportsEdgeSelect: true,
+      setEdgeSelectHandler: (configJson) {
+        pushedConfigs.add(
+          (jsonDecode(configJson) as Map).cast<String, dynamic>(),
+        );
+        return 0;
+      },
+      edgeSelectStatusJsonHandler: () => jsonEncode({
+        'enabled': true,
+        'phase': 'ready',
+      }),
+      edgeSelectReselectHandler: (_) => 0,
+    );
+    await core.start(const NetCoreConfig());
+    final service = EdgeSelectService.forTesting(coreService: core);
+    addTearDown(service.disposeForTesting);
+    await service.initialize(
+      _SlowPrefs(prefs, const Duration(milliseconds: 400)),
+    );
+
+    await tester.pumpWidget(
+      _wrapApp(
+        prefs,
+        Scaffold(
+          body: SingleChildScrollView(
+            child: EdgeSelectCard(
+              service: service,
+              proxyActiveOverride: false,
+              serverIpActiveOverride: false,
+            ),
+          ),
+        ),
+      ),
+    );
+    await tester.pumpAndSettle();
+
+    final context = tester.element(find.byType(EdgeSelectCard));
+    final atlasTileFinder = find.ancestor(
+      of: find.text(context.l10n.edgeSelect_atlasTitle),
+      matching: find.byType(M3eSwitchListTile),
+    );
+    final communityTileFinder = find.ancestor(
+      of: find.text(context.l10n.edgeSelect_communityTitle),
+      matching: find.byType(M3eSwitchListTile),
+    );
+
+    expect(tester.widget<M3eSwitchListTile>(atlasTileFinder).value, isTrue);
+    expect(tester.widget<M3eSwitchListTile>(communityTileFinder).value, isTrue);
+
+    // 模拟 400ms 写入延迟下间隔 120ms 依次点击关闭 Atlas 和社区域名
+    await tester.tap(find.text(context.l10n.edgeSelect_atlasTitle));
+    await tester.pump(const Duration(milliseconds: 120));
+    await tester.tap(find.text(context.l10n.edgeSelect_communityTitle));
+
+    // 等待两次串行写盘及界面切换动画全部完成
+    await tester.pump(const Duration(milliseconds: 400));
+    await tester.pump(const Duration(milliseconds: 450));
+    await tester.pumpAndSettle();
+
+    expect(tester.widget<M3eSwitchListTile>(atlasTileFinder).value, isFalse);
+    expect(
+      tester.widget<M3eSwitchListTile>(communityTileFinder).value,
+      isFalse,
+    );
+    expect(find.text(context.l10n.edgeSelect_atlasUrlTitle), findsNothing);
+    expect(service.current.atlasEnabled, isFalse);
+    expect(service.current.communityEnabled, isFalse);
+    expect(prefs.getBool(EdgeSelectConstants.atlasKey), isFalse);
+    expect(prefs.getBool(EdgeSelectConstants.communityKey), isFalse);
+    expect(
+      pushedConfigs
+          .map((c) => (c['atlasRoutesUrl'] != null, c['communityDomains']))
+          .toList(),
+      [(true, true), (false, true), (false, false)],
+    );
   });
 }
