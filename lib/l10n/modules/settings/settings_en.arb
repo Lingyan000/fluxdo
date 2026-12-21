@@ -30,6 +30,8 @@
   "bottomNav_title": "Bottom Navigation",
   "cfVerify_autoTitle": "Auto-trigger CF challenge",
   "cfVerify_autoDesc": "Show the verification page automatically when a Cloudflare challenge is detected. When off, trigger it manually from the error view.",
+  "cfVerify_autoTapTitle": "Auto-tap the verification checkbox",
+  "cfVerify_autoTapDesc": "When the verification page shows the \"Verify you are human\" checkbox, the app taps it for you and hands it back if that fails. Only turn this on for your own use of the app.",
   "navTapAction_none": "None",
   "navTapAction_refresh": "Refresh",
   "navTapAction_scrollToTop": "Scroll to top",

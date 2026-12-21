@@ -24,6 +24,7 @@ import '../navigation/nav_action_bus.dart';
 import '../services/network/request_scheduler_config.dart';
 import '../services/uploads/upload_settings.dart';
 import '../services/cf_challenge_service.dart';
+import '../services/cf_auto_tap/cf_native_click.dart';
 import '../services/log/log_writer.dart';
 import '../services/crash_context_reporter.dart';
 import '../services/emoji_handler.dart';
@@ -233,6 +234,9 @@ class AppPreferences {
   /// 拦截到 CF 盾时自动弹出验证页面
   final bool autoCfChallenge;
 
+  /// 验证页出现勾选框时替用户点（仅 Android，默认关闭）
+  final bool autoTapCfCheckbox;
+
   /// 相关链接默认展开
   final bool expandRelatedLinks;
 
@@ -414,6 +418,7 @@ class AppPreferences {
     required this.hideBarOnScroll,
     required this.clearCacheOnExit,
     required this.autoCfChallenge,
+    this.autoTapCfCheckbox = false,
     required this.expandRelatedLinks,
     required this.aiSwipeEntry,
     this.topicBarAutoHide = true,
@@ -492,6 +497,7 @@ class AppPreferences {
     bool? hideBarOnScroll,
     bool? clearCacheOnExit,
     bool? autoCfChallenge,
+    bool? autoTapCfCheckbox,
     bool? expandRelatedLinks,
     bool? aiSwipeEntry,
     bool? topicBarAutoHide,
@@ -571,6 +577,7 @@ class AppPreferences {
       hideBarOnScroll: hideBarOnScroll ?? this.hideBarOnScroll,
       clearCacheOnExit: clearCacheOnExit ?? this.clearCacheOnExit,
       autoCfChallenge: autoCfChallenge ?? this.autoCfChallenge,
+      autoTapCfCheckbox: autoTapCfCheckbox ?? this.autoTapCfCheckbox,
       expandRelatedLinks: expandRelatedLinks ?? this.expandRelatedLinks,
       aiSwipeEntry: aiSwipeEntry ?? this.aiSwipeEntry,
       topicBarAutoHide: topicBarAutoHide ?? this.topicBarAutoHide,
@@ -721,6 +728,7 @@ class PreferencesNotifier extends StateNotifier<AppPreferences> {
   static const String _hideBarOnScrollKey = 'pref_hide_bar_on_scroll';
   static const String _clearCacheOnExitKey = 'pref_clear_cache_on_exit';
   static const String _autoCfChallengeKey = 'pref_auto_cf_challenge';
+  static const String _autoTapCfCheckboxKey = 'pref_auto_tap_cf_checkbox';
   static const String _expandRelatedLinksKey = 'pref_expand_related_links';
   static const String _aiSwipeEntryKey = 'pref_ai_swipe_entry';
   static const String _topicBarAutoHideKey = 'pref_topic_bar_auto_hide';
@@ -828,6 +836,7 @@ class PreferencesNotifier extends StateNotifier<AppPreferences> {
           hideBarOnScroll: _prefs.getBool(_hideBarOnScrollKey) ?? true,
           clearCacheOnExit: _prefs.getBool(_clearCacheOnExitKey) ?? false,
           autoCfChallenge: _prefs.getBool(_autoCfChallengeKey) ?? true,
+          autoTapCfCheckbox: _prefs.getBool(_autoTapCfCheckboxKey) ?? false,
           expandRelatedLinks: _prefs.getBool(_expandRelatedLinksKey) ?? false,
           aiSwipeEntry: _prefs.getBool(_aiSwipeEntryKey) ?? false,
           topicBarAutoHide: _prefs.getBool(_topicBarAutoHideKey) ?? true,
@@ -940,6 +949,7 @@ class PreferencesNotifier extends StateNotifier<AppPreferences> {
     TopicCardStyleScope.current = state.topicCardStyle;
     EmojiHandler.setPreference(state.emojiStyle);
     CfChallengeService().autoVerifyEnabled = state.autoCfChallenge;
+    CfAutoTap.enabled = state.autoTapCfCheckbox;
     // CF 服务在「切兼容」询问里给用户第二条出路(关掉自动过盾),但它拿不到
     // Riverpod 容器,也不该自己写 SharedPreferences —— 这里把持久化通道注入。
     CfChallengeService().disableAutoVerifyRequest = () =>
@@ -1139,6 +1149,24 @@ class PreferencesNotifier extends StateNotifier<AppPreferences> {
       'type': 'settings',
       'event': 'network_setting_changed',
       'setting': _autoCfChallengeKey,
+      'previousValue': previous,
+      'value': enabled,
+      'persistent': true,
+    });
+  }
+
+  Future<void> setAutoTapCfCheckbox(bool enabled) async {
+    if (state.autoTapCfCheckbox == enabled) return;
+    if (!await _prefs.setBool(_autoTapCfCheckboxKey, enabled)) {
+      throw StateError('保存自动点击验证勾选框设置失败');
+    }
+    final previous = state.autoTapCfCheckbox;
+    state = state.copyWith(autoTapCfCheckbox: enabled);
+    CfAutoTap.enabled = enabled;
+    LogWriter.instance.write({
+      'type': 'settings',
+      'event': 'network_setting_changed',
+      'setting': _autoTapCfCheckboxKey,
       'previousValue': previous,
       'value': enabled,
       'persistent': true,
