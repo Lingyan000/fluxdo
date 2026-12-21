@@ -12,12 +12,44 @@ class EdgeSelectConstants {
   static const String defaultProbeHost = 'linux.do';
   static const String atlasRoutesUrl = 'https://atlas.1molchuan.top/v1/routes';
   static const Duration pollInterval = Duration(seconds: 20);
+  static const Duration fastPollInterval = Duration(seconds: 1);
 
   /// SharedPreferences 持久化键名（与 Rust/Dart 接口约定保持一致）。
   static const String enabledKey = 'edge_select_enabled';
   static const String atlasKey = 'edge_select_atlas';
+  static const String atlasUrlKey = 'edge_select_atlas_url';
   static const String communityKey = 'edge_select_community';
   static const String stateKey = 'edge_select_state';
+
+  /// 校验并规范化自定义 Atlas 节点表地址；不合法时返回 null。
+  ///
+  /// 与核心侧校验规则保持一致：仅接受 `https://`、非空主机名、不含 userinfo、
+  /// 不含空白/非 ASCII 字符与 fragment。
+  static String? parseValidAtlasUrl(String? raw) {
+    if (raw == null) return null;
+    final trimmed = raw.trim();
+    if (trimmed.isEmpty) return null;
+    if (trimmed.codeUnits.any((c) => c <= 0x20 || c >= 0x7f)) return null;
+    if (!trimmed.toLowerCase().startsWith('https://')) return null;
+    final normalized = 'https://${trimmed.substring('https://'.length)}';
+    final uri = Uri.tryParse(normalized);
+    if (uri == null ||
+        uri.scheme != 'https' ||
+        !uri.hasAuthority ||
+        uri.host.isEmpty ||
+        uri.userInfo.isNotEmpty ||
+        uri.hasFragment) {
+      return null;
+    }
+    return normalized;
+  }
+
+  /// 解析持久化中的自定义 Atlas 地址；为空、不合法或与默认地址相同时返回 null（回退默认）。
+  static String? normalizeCustomAtlasUrl(String? raw) {
+    final valid = parseValidAtlasUrl(raw);
+    if (valid == null || valid == atlasRoutesUrl) return null;
+    return valid;
+  }
 }
 
 /// Cloudflare 节点优选用户配置。
@@ -27,21 +59,37 @@ class EdgeSelectSettings {
     this.enabled = false,
     this.atlasEnabled = true,
     this.communityEnabled = true,
+    this.customAtlasUrl,
   });
 
   final bool enabled;
   final bool atlasEnabled;
   final bool communityEnabled;
 
+  /// 用户自定义的 Atlas 节点表地址；为 null 时使用默认地址。
+  final String? customAtlasUrl;
+
+  /// 当前是否使用默认 Atlas 地址。
+  bool get isUsingDefaultAtlasUrl =>
+      customAtlasUrl == null || customAtlasUrl!.isEmpty;
+
+  /// 开启 Atlas 时实际生效的节点表地址。
+  String get effectiveAtlasUrl =>
+      isUsingDefaultAtlasUrl ? EdgeSelectConstants.atlasRoutesUrl : customAtlasUrl!;
+
   EdgeSelectSettings copyWith({
     bool? enabled,
     bool? atlasEnabled,
     bool? communityEnabled,
+    String? Function()? customAtlasUrl,
   }) {
     return EdgeSelectSettings(
       enabled: enabled ?? this.enabled,
       atlasEnabled: atlasEnabled ?? this.atlasEnabled,
       communityEnabled: communityEnabled ?? this.communityEnabled,
+      customAtlasUrl: customAtlasUrl != null
+          ? customAtlasUrl()
+          : this.customAtlasUrl,
     );
   }
 
@@ -50,13 +98,15 @@ class EdgeSelectSettings {
     Object? state,
     List<String> hosts = EdgeSelectConstants.defaultHosts,
     String probeHost = EdgeSelectConstants.defaultProbeHost,
-    String atlasRoutesUrl = EdgeSelectConstants.atlasRoutesUrl,
+    String? atlasRoutesUrl,
   }) {
     return {
       'enabled': enabled,
       'hosts': hosts,
       'probeHost': probeHost,
-      'atlasRoutesUrl': (enabled && atlasEnabled) ? atlasRoutesUrl : null,
+      'atlasRoutesUrl': (enabled && atlasEnabled)
+          ? (atlasRoutesUrl ?? effectiveAtlasUrl)
+          : null,
       'communityDomains': enabled && communityEnabled,
       'state': state,
     };
@@ -68,11 +118,13 @@ class EdgeSelectSettings {
     return other is EdgeSelectSettings &&
         other.enabled == enabled &&
         other.atlasEnabled == atlasEnabled &&
-        other.communityEnabled == communityEnabled;
+        other.communityEnabled == communityEnabled &&
+        other.customAtlasUrl == customAtlasUrl;
   }
 
   @override
-  int get hashCode => Object.hash(enabled, atlasEnabled, communityEnabled);
+  int get hashCode =>
+      Object.hash(enabled, atlasEnabled, communityEnabled, customAtlasUrl);
 }
 
 /// 节点优选运行阶段。
