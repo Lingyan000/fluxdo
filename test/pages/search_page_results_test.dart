@@ -62,8 +62,7 @@ class _TestCurrentUserNotifier extends CurrentUserNotifier {
 class _SearchService extends Fake implements DiscourseService {
   final suggestions = <String, Completer<SearchSuggestions>>{};
   final tokens = <CancelToken>[];
-  final quickQueries = <String>[];
-  final quickTokens = <CancelToken>[];
+  final searchTokens = <CancelToken>[];
   final historyPages = <int>[];
 
   @override
@@ -86,16 +85,6 @@ class _SearchService extends Fake implements DiscourseService {
     return pending.future;
   }
 
-  @override
-  Future<SearchResult> quickSearch({
-    required String query,
-    required CancelToken cancelToken,
-  }) {
-    quickQueries.add(query);
-    quickTokens.add(cancelToken);
-    return search(query: query, typeFilter: 'topic');
-  }
-
   final pending = <Completer<SearchResult>>[];
   final queries = <String>[];
   final pages = <int>[];
@@ -110,11 +99,12 @@ class _SearchService extends Fake implements DiscourseService {
   List<String> recentSearchesResult = const [];
 
   @override
-  Future<SearchResult> search({
+  Future<SearchResult> searchTopics({
     required String query,
-    int page = 1,
-    String? typeFilter,
+    required int page,
+    required CancelToken cancelToken,
   }) {
+    searchTokens.add(cancelToken);
     queries.add(query);
     pages.add(page);
     final completer = Completer<SearchResult>();
@@ -377,20 +367,25 @@ void main() {
     expect(find.text('stale_user'), findsNothing);
   });
 
-  testWidgets('首页搜索失败后重试，在途期间回到骨架屏', (tester) async {
-    _seedSite();
+  testWidgets('首页失败后忽略迟到的语义结果，再次提交同词可重试', (tester) async {
+    _seedSite(aiSearch: true);
     final service = _SearchService();
-    await _pumpSearch(tester, service, initialQuery: 'boom');
+    await _pumpSearch(tester, service);
+    await _submit(tester, 'boom');
 
     service.pending.single.completeError(StateError('network down'));
     await tester.pump();
+    service.aiPending.single.complete(_result(blurbs: ['迟到的语义结果']));
+    await tester.pump();
+    expect(find.byType(SearchPostCard), findsNothing);
     expect(find.byType(SearchListSkeleton), findsNothing);
 
     await _submit(tester, 'boom');
-    expect(service.queries, hasLength(2));
+    expect(service.pages, [1, 1]);
     expect(find.byType(SearchListSkeleton), findsOneWidget);
 
-    service.pending[1].complete(_result());
+    service.pending.last.complete(_result());
+    service.aiPending.last.complete(_result());
     await tester.pump();
     expect(find.text('没有找到相关结果'), findsOneWidget);
   });
@@ -414,13 +409,8 @@ void main() {
 
       // 旧查询的第二页仍在途，新查询先返回并滚到底部。
       await _submit(tester, 'new');
+      expect(service.searchTokens[1].isCancelled, isTrue);
       service.pending[2].complete(
-        _result(blurbs: ['new post 0'], hasMorePosts: true),
-      );
-      await tester.pumpAndSettle();
-      await tester.tap(find.text(S.current.common_searchMore));
-      await tester.pump();
-      service.pending[3].complete(
         _result(
           blurbs: List.generate(20, (index) => 'new post $index'),
           hasMorePosts: true,
@@ -428,6 +418,7 @@ void main() {
       );
       await tester.pump();
       await _scrollToBottom(tester);
+      expect(service.pages, [1, 2, 1, 2]);
 
       if (staleRequestFails) {
         service.pending[1].completeError(StateError('旧分页请求失败'));
@@ -443,16 +434,10 @@ void main() {
         startsWith('new post '),
       );
 
-      // 始终停留在底部附近，避免向上滚动 200px 自动解除冷却。
-      final controller = tester
-          .widget<ListView>(find.byType(ListView))
-          .controller!;
-      controller.jumpTo(controller.position.maxScrollExtent - 10);
-      await tester.pump();
+      // 旧分页结束和重复触底都不能影响新查询正在加载的第二页。
       await _scrollToBottom(tester);
-
-      expect(service.queries, ['old', 'old', 'new', 'new', 'new']);
-      expect(service.pages, [1, 2, 1, 1, 2]);
+      expect(service.queries, ['old', 'old', 'new', 'new']);
+      expect(service.pages, [1, 2, 1, 2]);
       service.pending.last.complete(_result());
       await tester.pump();
       expect(tester.takeException(), isNull);
@@ -465,7 +450,7 @@ void main() {
     await _pumpSearch(tester, service);
 
     await _submit(tester, 'q');
-    expect(service.aiPending, isEmpty);
+    expect(service.aiQueries, ['q']);
     service.pending.single.complete(_result());
     await tester.pump();
     expect(service.aiPending, hasLength(1));
@@ -556,7 +541,7 @@ void main() {
     expect(service.queries, isEmpty);
   });
 
-  testWidgets('输入只查直达建议，提交看首批话题，搜索更多再加载完整列表', (tester) async {
+  testWidgets('输入只取直达建议，提交直接显示整页话题，滚到底部自动追加', (tester) async {
     _seedSite(aiSearch: true);
     final service = _SearchService()..recentSearchesResult = ['dart'];
     final container = await _pumpSearch(
@@ -599,31 +584,38 @@ void main() {
     expect(container.read(recentSearchesProvider).items, ['dart']);
     await tester.testTextInput.receiveAction(TextInputAction.search);
     await tester.pump();
-    expect(service.quickQueries, ['Flutter']);
-    expect(service.aiQueries, isEmpty);
+    expect(service.queries, ['Flutter']);
+    expect(service.pages, [1]);
+    expect(service.aiQueries, ['Flutter']);
     expect(find.text('匹配的标签'), findsNothing);
     expect(container.read(recentSearchesProvider).items.first, 'Flutter');
     service.pending.single.complete(
-      _result(blurbs: ['匹配的内容'], hasMorePosts: true),
+      _result(blurbs: List.generate(20, (i) => '匹配的内容 $i'), hasMorePosts: true),
     );
-    await tester.pumpAndSettle();
-    await tester.tap(find.text(S.current.common_searchMore));
-    await tester.pump();
-    expect(service.queries, ['Flutter', 'Flutter']);
-    expect(service.quickQueries, hasLength(1));
-    expect(service.aiQueries, ['Flutter']);
-    expect(find.byType(SearchListSkeleton), findsNothing);
-    expect(
-      tester.widget<SearchPostCard>(find.byType(SearchPostCard)).post.blurb,
-      '匹配的内容',
-    );
-    service.pending.last.complete(_result(blurbs: ['完整内容']));
     service.aiPending.single.complete(_result());
     await tester.pumpAndSettle();
+    expect(find.text(S.current.search_resultCount(20, '+')), findsOneWidget);
+    expect(find.text(S.current.common_searchMore), findsNothing);
+    expect(service.pages, [1]);
+
+    await _scrollToBottom(tester);
+    expect(service.queries, ['Flutter', 'Flutter']);
+    expect(service.pages, [1, 2]);
+    expect(service.aiQueries, ['Flutter']);
+    expect(find.byType(SearchListSkeleton), findsNothing);
+    expect(find.byType(SearchPostCard).hitTestable(), findsWidgets);
+    service.pending.last.complete(_result(blurbs: ['下一页']));
+    await tester.pumpAndSettle();
+    await _scrollToBottom(tester);
+    expect(find.text(S.current.search_resultCount(21, '')), findsOneWidget);
     expect(
-      tester.widget<SearchPostCard>(find.byType(SearchPostCard)).post.blurb,
-      '完整内容',
+      tester
+          .widget<SearchPostCard>(find.byType(SearchPostCard).last)
+          .post
+          .blurb,
+      '下一页',
     );
+    expect(service.pages, [1, 2]);
   });
 
   testWidgets('组词和作者补全不发普通建议请求，清空后取消请求并回到历史', (tester) async {
@@ -738,7 +730,7 @@ void main() {
     await tester.tap(find.text(S.current.search_applyFilter));
     await tester.pump();
     expect(service.queries, ['status:solved']);
-    expect(service.quickQueries, isEmpty);
+    expect(service.pages, [1]);
     service.pending.single.complete(_result(blurbs: ['命中']));
     await tester.pumpAndSettle();
     expect(find.byType(SearchPostCard), findsOneWidget);
@@ -1550,7 +1542,7 @@ void main() {
     await tester.pumpAndSettle();
   });
 
-  testWidgets('从分类进入后等待提交，更多结果沿用分类条件，移除分类回到历史', (tester) async {
+  testWidgets('分类搜索不足一屏时自动续页，沿用分类条件，移除分类回到历史', (tester) async {
     final service = await openCapsule(
       tester,
       initialFilter: const SearchFilter(
@@ -1563,15 +1555,14 @@ void main() {
     expect(service.queries, isEmpty);
     await tester.tap(find.byTooltip(S.current.search_searchTopics));
     await tester.pump();
-    expect(service.quickQueries, ['#dev']);
+    expect(service.queries, ['#dev']);
     service.pending.single.complete(
       _result(blurbs: ['首条'], hasMorePosts: true),
     );
-    await tester.pumpAndSettle();
-    await tester.tap(find.text(S.current.common_searchMore));
     await tester.pump();
     expect(service.queries, ['#dev', '#dev']);
-    service.pending.last.complete(_result(blurbs: ['首条', '第二条']));
+    expect(service.pages, [1, 2]);
+    service.pending.last.complete(_result(blurbs: ['第二条']));
     await tester.pumpAndSettle();
     expect(find.byType(SearchPostCard), findsNWidgets(2));
     await tester.tap(find.text('开发'));
@@ -2050,40 +2041,60 @@ void main() {
     expect(container.read(recentSearchesProvider).items, isEmpty);
   });
 
-  testWidgets('搜索更多失败时保留首批话题，可在原位置重试', (tester) async {
+  testWidgets('自动翻页失败时保留已加载话题，原地重试只补失败的页', (tester) async {
     _seedSite(aiSearch: true);
     final service = _SearchService();
     await _pumpSearch(tester, service);
     await _submit(tester, 'flutter');
     service.pending.single.complete(
-      SearchResult.fromJson({
-        'posts': [
-          {'id': 1, 'username': 'alice', 'blurb': '首条'},
-        ],
-        'grouped_search_result': {'more_posts': true},
-      }),
+      _result(blurbs: List.generate(20, (i) => '内容 $i'), hasMorePosts: true),
     );
+    service.aiPending.single.complete(_result());
     await tester.pumpAndSettle();
-    await tester.tap(find.text(S.current.common_searchMore));
-    await tester.pump();
-    expect(find.byType(SearchPostCard).hitTestable(), findsOneWidget);
+    await _scrollToBottom(tester);
+    expect(service.pages, [1, 2]);
+    expect(find.byType(SearchPostCard).hitTestable(), findsWidgets);
     expect(find.byType(LoadingSpinner), findsOneWidget);
     service.pending.last.completeError(StateError('离线'));
-    await tester.pump();
-    service.aiPending.single.complete(_result(blurbs: ['过期的语义结果']));
     await tester.pumpAndSettle();
-    expect(find.byType(SearchPostCard).hitTestable(), findsOneWidget);
-    await tester.tap(find.text(S.current.common_loadFailedTapRetry));
+    await _scrollToBottom(tester);
+    expect(service.pages, [1, 2]);
+    expect(find.byType(SearchPostCard).hitTestable(), findsWidgets);
+    final retry = find.text(S.current.common_loadFailedTapRetry);
+    await tester.ensureVisible(retry);
+    await tester.tap(retry);
     await tester.pump();
     expect(service.queries, ['flutter', 'flutter', 'flutter']);
-    expect(service.quickQueries, ['flutter']);
-    service.pending.last.complete(_result(blurbs: ['首条', '第二条']));
-    service.aiPending.last.complete(_result());
+    expect(service.pages, [1, 2, 2]);
+    expect(service.aiQueries, ['flutter']);
+    service.pending.last.complete(_result(blurbs: ['下一页']));
     await tester.pumpAndSettle();
-    expect(find.byType(SearchPostCard), findsNWidgets(2));
+    expect(find.text(S.current.search_resultCount(21, '')), findsOneWidget);
+    expect(retry, findsNothing);
   });
 
-  testWidgets('建议失败仍可提交，再次确认同一个关键词可展开完整列表', (tester) async {
+  testWidgets('第十页即使仍有更多命中，也不请求超出接口限制的页码', (tester) async {
+    _seedSite();
+    final service = _SearchService();
+    await _pumpSearch(tester, service);
+    await _submit(tester, 'flutter');
+    for (var page = 1; page <= 10; page++) {
+      expect(service.pages.last, page);
+      service.pending.last.complete(
+        _result(
+          blurbs: List.generate(12, (i) => '第 $page 页，话题 $i'),
+          hasMorePosts: true,
+        ),
+      );
+      await tester.pump();
+      await _scrollToBottom(tester);
+    }
+    expect(service.pages, List.generate(10, (i) => i + 1));
+    expect(find.text(S.current.search_resultCount(120, '')), findsOneWidget);
+    expect(find.byType(LoadingSpinner), findsNothing);
+  });
+
+  testWidgets('建议失败仍可点按钮搜索，再次提交相同关键词不重复请求', (tester) async {
     _seedSite();
     final service = _SearchService();
     await _pumpSearch(tester, service);
@@ -2094,58 +2105,50 @@ void main() {
     await tester.pumpAndSettle();
     await tester.tap(find.byTooltip(S.current.search_searchTopics));
     await tester.pump();
-    service.pending.single.complete(
-      _result(blurbs: ['内容'], hasMorePosts: true),
-    );
+    service.pending.single.complete(_result(blurbs: ['内容', '更多内容']));
     await tester.pumpAndSettle();
     await _submit(tester, 'dart');
-    expect(service.quickQueries, ['dart']);
-    expect(service.queries, ['dart', 'dart']);
-    service.pending.last.complete(_result(blurbs: ['内容', '更多内容']));
-    await tester.pumpAndSettle();
+    expect(service.queries, ['dart']);
+    expect(service.pages, [1]);
     expect(find.byType(SearchPostCard), findsNWidgets(2));
     expect(find.text(S.current.common_searchMore), findsNothing);
   });
 
   for (final early in [false, true]) {
-    testWidgets('桌面连续回车展开列表，首批${early ? '尚未' : '已经'}返回', (tester) async {
+    testWidgets('桌面连续回车不重复搜索，结果${early ? '尚未' : '已经'}返回', (tester) async {
       _seedSite();
       PlatformUtils.debugDesktopOverride = true;
       final service = _SearchService();
       await _pumpSearch(tester, service);
       await _submit(tester, 'flutter');
+      final result = _result(blurbs: ['首条', '第二条']);
       if (!early) {
-        service.pending.first.complete(
-          _result(blurbs: ['首条'], hasMorePosts: true),
-        );
+        service.pending.single.complete(result);
         await tester.pumpAndSettle();
       }
       final field = tester.widget<TextField>(find.byType(TextField));
       expect(field.focusNode!.hasFocus, isTrue);
       await tester.testTextInput.receiveAction(TextInputAction.search);
       await tester.pump();
-      expect(service.quickQueries, ['flutter']);
-      expect(service.queries, ['flutter', 'flutter']);
-      if (early) {
-        expect(service.quickTokens.single.isCancelled, isTrue);
-        service.pending.first.complete(_result(blurbs: ['迟到的首批']));
-      }
-      service.pending.last.complete(_result(blurbs: ['首条', '第二条']));
+      expect(field.focusNode!.hasFocus, isTrue);
+      expect(service.queries, ['flutter']);
+      expect(service.searchTokens.single.isCancelled, isFalse);
+      if (early) service.pending.single.complete(result);
       await tester.pumpAndSettle();
       expect(find.byType(SearchPostCard), findsNWidgets(2));
     });
   }
 
-  testWidgets('清空和换词取消在途搜索，迟到的首批响应不会覆盖新内容', (tester) async {
+  testWidgets('清空和换词取消在途搜索，迟到的响应不会覆盖新内容', (tester) async {
     _seedSite();
     final service = _SearchService();
     await _pumpSearch(tester, service);
     await _submit(tester, 'first');
     await _submit(tester, 'next');
-    expect(service.quickTokens.first.isCancelled, isTrue);
+    expect(service.searchTokens.first.isCancelled, isTrue);
     await tester.tap(find.byTooltip(S.current.common_clear));
     await tester.pump();
-    expect(service.quickTokens.last.isCancelled, isTrue);
+    expect(service.searchTokens.last.isCancelled, isTrue);
     service.pending.first.complete(_result(blurbs: ['旧结果']));
     service.pending.last.completeError(StateError('已取消'));
     await tester.pumpAndSettle();

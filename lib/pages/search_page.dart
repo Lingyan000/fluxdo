@@ -203,6 +203,8 @@ class SearchPage extends ConsumerStatefulWidget {
 }
 
 class _SearchPageState extends ConsumerState<SearchPage> {
+  // /search.json 的 SearchController::PAGE_LIMIT，末页仍可能标记有更多命中。
+  static const int _searchPageLimit = 10;
   static const Duration _recentSearchesSkeletonDelay = Duration(
     milliseconds: 300,
   );
@@ -213,7 +215,7 @@ class _SearchPageState extends ConsumerState<SearchPage> {
   final _focusNode = FocusNode();
   final _scrollController = ScrollController();
 
-  final LoadMoreCoordinator _loadMoreCoordinator = LoadMoreCoordinator();
+  var _loadMoreCoordinator = LoadMoreCoordinator();
   late final ShortcutSurfaceBinding _shortcutSurfaceBinding =
       ShortcutSurfaceBinding(
         ref: ref,
@@ -233,8 +235,7 @@ class _SearchPageState extends ConsumerState<SearchPage> {
 
   // null 表示尚未提交，空串表示只有筛选条件的完整搜索。
   String? _currentQuery;
-  bool _quick = false;
-  CancelToken? _quickRequest;
+  CancelToken? _searchRequest;
   int _currentPage = 1;
   bool _isLoadingMore = false;
   List<SearchPost> _standardPosts = []; // 标准搜索结果（原始）
@@ -450,7 +451,7 @@ class _SearchPageState extends ConsumerState<SearchPage> {
 
   @override
   void dispose() {
-    _quickRequest?.cancel();
+    _searchRequest?.cancel();
     _backGesture?.removeListener(_onBackGestureChanged);
     _detachFocusAnimationListeners();
     _detachInitialSearchAnimationListener();
@@ -471,8 +472,7 @@ class _SearchPageState extends ConsumerState<SearchPage> {
   }
 
   void _onScroll() {
-    if (_quick ||
-        _isSearching ||
+    if (_isSearching ||
         _searchController.text.trim() != _currentQuery ||
         !_scrollController.hasClients) {
       return;
@@ -496,25 +496,19 @@ class _SearchPageState extends ConsumerState<SearchPage> {
   }
 
   void _submitFromKeyboard(String text) {
-    final desktop = PlatformUtils.isDesktop;
-    if (desktop && _quickRequest != null && text.trim() == _currentQuery) {
-      // 第二次回车可能比首批响应更快，直接转为完整查询。
-      _quick = false;
-      _performSearch();
-      return;
-    }
     _onSearch(text);
-    if (desktop && _quickRequest != null && text.trim() == _currentQuery) {
+    if (PlatformUtils.isDesktop &&
+        _searchController.text.trim() == _currentQuery) {
       _focusNode.requestFocus();
     }
   }
 
-  void _onSearch(String query, {bool full = false}) {
+  void _onSearch(String query) {
     if (query.trim().isEmpty) {
       if (_filter.titleOnly) {
         _focusNode.requestFocus();
       } else if (_filter.isNotEmpty) {
-        _submitQuery('', '', full: full);
+        _submitQuery('', '');
       }
       return;
     }
@@ -540,18 +534,13 @@ class _SearchPageState extends ConsumerState<SearchPage> {
       }
       _searchController.text = trimmed;
     }
-    _submitQuery(trimmed, query.trim(), full: full || orderChanged);
+    _submitQuery(trimmed, query.trim(), refresh: orderChanged);
   }
 
-  void _submitQuery(String trimmed, String original, {required bool full}) {
+  void _submitQuery(String trimmed, String original, {bool refresh = false}) {
     _focusNode.unfocus();
-    if (_currentQuery == trimmed && !full) {
-      if (_isSearching) return;
-      if (_hasError) {
-        _performSearch();
-      } else if (_quick) {
-        _showAll();
-      }
+    if (_currentQuery == trimmed && !refresh) {
+      if (_hasError && !_isSearching) _performSearch();
       return;
     }
     _detachInitialSearchAnimationListener();
@@ -560,7 +549,6 @@ class _SearchPageState extends ConsumerState<SearchPage> {
     }
     setState(() {
       _currentQuery = trimmed;
-      _quick = !full;
       _currentPage = 1;
       _standardPosts = [];
       _allPosts = [];
@@ -569,12 +557,6 @@ class _SearchPageState extends ConsumerState<SearchPage> {
       _hasMoreUsers = false;
     });
     _performSearch();
-  }
-
-  // 同词再次提交和「搜索更多」共用入口，保留首批卡片直到完整结果返回。
-  void _showAll() {
-    if (!_quick || _isSearching) return;
-    _performSearch(expand: true);
   }
 
   bool _isDirectLink(String text) {
@@ -640,7 +622,7 @@ class _SearchPageState extends ConsumerState<SearchPage> {
       if (_currentQuery != null) _resetResults();
       return;
     }
-    _submitQuery(draft, draft, full: true);
+    _submitQuery(draft, draft, refresh: true);
   }
 
   void _onSortChanged(SearchSortOrder? order) {
@@ -660,10 +642,7 @@ class _SearchPageState extends ConsumerState<SearchPage> {
       // 单独切换语义搜索时复用当前结果，避免整页重新加载。
       if (newFilter == _filter && _currentQuery == draft) {
         setState(_rebuildDisplayPosts);
-        if (!_quick &&
-            _shouldTriggerAiSearch() &&
-            _aiPosts.isEmpty &&
-            !_isSearchingAi) {
+        if (_shouldTriggerAiSearch() && _aiPosts.isEmpty && !_isSearchingAi) {
           _triggerAiSearch(_filteredQuery);
         }
         return;
@@ -680,7 +659,7 @@ class _SearchPageState extends ConsumerState<SearchPage> {
         (draft.isNotEmpty || _filter.isNotEmpty) &&
         !isInternalUrlString(normalizeDirectSearchLink(draft))) {
       if (_currentQuery != null) _resetResults();
-      _onSearch(_searchController.text, full: true);
+      _onSearch(_searchController.text);
       return;
     }
     _reloadForConditionChange();
@@ -825,19 +804,20 @@ class _SearchPageState extends ConsumerState<SearchPage> {
     }
   }
 
-  Future<void> _performSearch({bool expand = false}) async {
+  Future<void> _performSearch() async {
     final filtered = _filteredQuery;
     if (_currentQuery == null || filtered.isEmpty) return;
 
     final isLoadMore = _currentPage > 1;
-    final quick = _quick && !expand;
     if (!isLoadMore) {
-      _quickRequest?.cancel();
-      _quickRequest = null;
-      _loadMoreCoordinator.resetCooldown();
+      _searchRequest?.cancel();
+      // 新查询可以独立翻页，不等旧分页请求退出。
+      _loadMoreCoordinator = LoadMoreCoordinator();
       _searchGeneration++;
     }
     final generation = _searchGeneration;
+    final cancelToken = CancelToken();
+    _searchRequest = cancelToken;
 
     setState(() {
       _hasError = false;
@@ -855,69 +835,62 @@ class _SearchPageState extends ConsumerState<SearchPage> {
       final service = ref.read(discourseServiceProvider);
       final sortOrder = ref.read(searchSettingsProvider).sortOrder;
 
-      // 两种搜索使用相同的范围和面板条件。
-      String searchQuery = filtered;
+      final searchQuery = sortOrder.value == null
+          ? filtered
+          : '$filtered order:${sortOrder.value}';
 
-      // 添加排序
-      if (sortOrder.value != null) {
-        searchQuery = '$searchQuery order:${sortOrder.value}';
-      }
-
-      // 首批只查话题，展开完整列表后再并行融合语义结果。
-      if (!quick && !isLoadMore && _shouldTriggerAiSearch()) {
+      if (!isLoadMore && _shouldTriggerAiSearch()) {
         _triggerAiSearch(filtered);
       }
 
-      final result = quick
-          ? await service.quickSearch(
-              query: searchQuery,
-              cancelToken: _quickRequest = CancelToken(),
-            )
-          : await service.search(
-              query: searchQuery,
-              page: _currentPage,
-              typeFilter: 'topic',
-            );
+      final result = await service.searchTopics(
+        query: searchQuery,
+        page: _currentPage,
+        cancelToken: cancelToken,
+      );
       if (!mounted || generation != _searchGeneration) return;
-      _quickRequest = null;
-      // 无更多命中时首批就是完整列表，零结果也能继续用语义搜索。
-      if (quick && !result.hasMorePosts && _shouldTriggerAiSearch()) {
-        _triggerAiSearch(filtered);
-      }
+      _searchRequest = null;
 
       setState(() {
-        _quick = quick && result.hasMorePosts;
         if (!isLoadMore) {
           _standardPosts = result.posts;
           _allUsers = result.users;
         } else {
           _standardPosts.addAll(result.posts);
         }
-        _hasMorePosts = result.hasMorePosts && result.posts.isNotEmpty;
+        _hasMorePosts =
+            _currentPage < _searchPageLimit &&
+            result.hasMorePosts &&
+            result.posts.isNotEmpty;
         _hasMoreUsers = result.hasMoreUsers;
         _isLoadingMore = false;
         _isSearching = false;
         _rebuildDisplayPosts();
       });
+      // 大屏或屏蔽部分作者后，列表可能不足一屏，无法靠滚动触发翻页。
+      if (_hasMorePosts) {
+        WidgetsBinding.instance.addPostFrameCallback((_) {
+          if (!mounted || generation != _searchGeneration) return;
+          if (_scrollController.hasClients &&
+              _scrollController.position.maxScrollExtent <= 0) {
+            _onScroll();
+          }
+        });
+      }
     } catch (e, s) {
       if (!mounted || generation != _searchGeneration) return;
-      _quickRequest = null;
+      _searchRequest = null;
       setState(() {
         _isLoadingMore = false;
-        if (expand) {
-          // 完整查询失败不清空已经可读的首批话题，也不让迟到的语义结果覆盖它。
-          _searchGeneration++;
-          _isSearching = false;
-          _isSearchingAi = false;
-          _aiPosts = [];
-          _isLoadMoreFailed = true;
-        } else if (isLoadMore) {
+        if (isLoadMore) {
           // 加载更多失败：回退页码，显示重试
           _currentPage--;
           _isLoadMoreFailed = true;
         } else {
-          // 首次搜索或条件刷新失败：清空旧结果并显示全局错误，避免展示与当前条件不符的过时结果
+          // 首次搜索或条件刷新失败，丢弃同轮尚未返回的语义结果。
+          _searchGeneration++;
           _isSearching = false;
+          _isSearchingAi = false;
           _standardPosts = [];
           _allPosts = [];
           _aiPosts = [];
@@ -960,13 +933,11 @@ class _SearchPageState extends ConsumerState<SearchPage> {
 
   void _resetResults() {
     _detachInitialSearchAnimationListener();
-    _quickRequest?.cancel();
-    _quickRequest = null;
-    _loadMoreCoordinator.resetCooldown();
+    _searchRequest?.cancel();
+    _searchRequest = null;
     _searchGeneration++;
     final currentRecent = ref.read(recentSearchesProvider);
     setState(() {
-      _quick = false;
       _currentQuery = null;
       _standardPosts = [];
       _allPosts = [];
@@ -1535,12 +1506,10 @@ class _SearchPageState extends ConsumerState<SearchPage> {
       );
     }
 
-    if (posts.isEmpty && users.isEmpty && !_isLoadingMore && !loading) {
+    if (posts.isEmpty && users.isEmpty && !_hasMorePosts && !loading) {
       return _withSearchTools(
         leading: tools,
-        child: _quick
-            ? Align(alignment: Alignment.topCenter, child: _moreButton())
-            : _buildNoResults(keyboardInset),
+        child: _buildNoResults(keyboardInset),
       );
     }
 
@@ -1612,7 +1581,6 @@ class _SearchPageState extends ConsumerState<SearchPage> {
                       }
                     }
 
-                    if (_quick) return Center(child: _moreButton());
                     if (_isSearching || !_hasMorePosts) {
                       return const SizedBox.shrink();
                     }
@@ -1631,21 +1599,6 @@ class _SearchPageState extends ConsumerState<SearchPage> {
                 ),
               ),
             ),
-    );
-  }
-
-  Widget _moreButton() {
-    if (_isSearching || _isLoadMoreFailed) {
-      return PagedListFooter(
-        hasMore: true,
-        isLoadingMore: _isSearching,
-        isLoadMoreFailed: _isLoadMoreFailed,
-        onRetry: _showAll,
-      );
-    }
-    return TextButton(
-      onPressed: _showAll,
-      child: Text(context.l10n.common_searchMore),
     );
   }
 

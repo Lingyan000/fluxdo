@@ -8,7 +8,7 @@ import 'package:shared_preferences/shared_preferences.dart';
 void main() {
   TestWidgetsFlutterBinding.ensureInitialized();
 
-  test('输入、首次提交和完整分页分别使用对应的搜索参数', () async {
+  test('输入只取建议，提交和翻页均使用话题完整搜索', () async {
     SharedPreferences.setMockInitialValues({});
     final service = DiscourseService();
     final requests = <RequestOptions>[];
@@ -32,7 +32,11 @@ void main() {
               'groups': [
                 {'name': 'flutter-cn', 'full_name': '开发者组'},
               ],
-              'grouped_search_result': {'more_posts': true},
+              'grouped_search_result': {
+                'more_full_page_results': !options.queryParameters.containsKey(
+                  'page',
+                ),
+              },
             },
           ),
         );
@@ -57,18 +61,24 @@ void main() {
     expect(suggestions.users.single.username, 'flutter_dev');
     expect(suggestions.groups.single.displayName, '开发者组');
 
-    final first = await service.quickSearch(
+    final first = await service.searchTopics(
       query: 'flutter #dev',
+      page: 1,
       cancelToken: CancelToken(),
     );
     expect(first.hasMorePosts, isTrue);
-    expect(requests.last.uri.path, '/search/query.json');
+    expect(requests.last.uri.path, '/search.json');
     expect(requests.last.uri.queryParameters, {
-      'term': 'flutter #dev',
+      'q': 'flutter #dev',
       'type_filter': 'topic',
     });
 
-    await service.search(query: 'flutter #dev', page: 2, typeFilter: 'topic');
+    final second = await service.searchTopics(
+      query: 'flutter #dev',
+      page: 2,
+      cancelToken: CancelToken(),
+    );
+    expect(second.hasMorePosts, isFalse);
     expect(requests.last.uri.path, '/search.json');
     expect(requests.last.uri.queryParameters, {
       'q': 'flutter #dev',
@@ -78,10 +88,10 @@ void main() {
     expect(requests, hasLength(3));
   });
 
-  test('切换输入时取消信号能传递到建议和首批话题请求', () async {
+  test('取消信号能传递到输入建议和话题分页请求', () async {
     SharedPreferences.setMockInitialValues({});
     final service = DiscourseService();
-    for (final quick in [false, true]) {
+    for (final topics in [false, true]) {
       final started = Completer<void>();
       final cancelled = Completer<void>();
       final mock = InterceptorsWrapper(
@@ -95,8 +105,12 @@ void main() {
       service.dio.interceptors.insert(0, mock);
       try {
         final token = CancelToken();
-        final request = quick
-            ? service.quickSearch(query: 'flutter', cancelToken: token)
+        final request = topics
+            ? service.searchTopics(
+                query: 'flutter',
+                page: 1,
+                cancelToken: token,
+              )
             : service.searchSuggestions(query: 'flutter', cancelToken: token);
         final result = expectLater(
           request,

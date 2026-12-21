@@ -286,6 +286,7 @@ mixin _SearchMixin on _DiscourseServiceBase {
     }
     return List<HashtagSearchItem>.unmodifiable(merged);
   }
+
   /// 搜索帖子/用户
   ///
   /// [typeFilter] 用于指定搜索类型，可选值：topic, post, user, category, tag
@@ -294,6 +295,25 @@ mixin _SearchMixin on _DiscourseServiceBase {
     required String query,
     int page = 1,
     String? typeFilter,
+  }) => _searchPage(query: query, page: page, typeFilter: typeFilter);
+
+  /// 搜索页从第一页开始按话题分页，换词时可取消在途请求。
+  Future<SearchResult> searchTopics({
+    required String query,
+    required int page,
+    required CancelToken cancelToken,
+  }) => _searchPage(
+    query: query,
+    page: page,
+    typeFilter: 'topic',
+    cancelToken: cancelToken,
+  );
+
+  Future<SearchResult> _searchPage({
+    required String query,
+    required int page,
+    required String? typeFilter,
+    CancelToken? cancelToken,
   }) async {
     final response = await _dio.get(
       '/search.json',
@@ -302,6 +322,7 @@ mixin _SearchMixin on _DiscourseServiceBase {
         if (page > 1) 'page': page,
         'type_filter': ?typeFilter,
       },
+      cancelToken: cancelToken,
     );
     return SearchResult.fromJson(response.data);
   }
@@ -322,19 +343,6 @@ mixin _SearchMixin on _DiscourseServiceBase {
       cancelToken: cancelToken,
     );
     return SearchSuggestions.fromJson(response.data);
-  }
-
-  /// 用户确认后先取一小组话题。完整列表和分页走 search。
-  Future<SearchResult> quickSearch({
-    required String query,
-    required CancelToken cancelToken,
-  }) async {
-    final response = await _dio.get(
-      '/search/query.json',
-      queryParameters: {'term': query, 'type_filter': 'topic'},
-      cancelToken: cancelToken,
-    );
-    return SearchResult.fromJson(response.data);
   }
 
   /// AI 语义搜索
