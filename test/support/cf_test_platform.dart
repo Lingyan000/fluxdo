@@ -57,6 +57,9 @@ class CfTestPlatform extends InAppWebViewPlatform {
     controller.documentRead = null;
     controller.pagePaletteScripts.clear();
     controller.pointers.clear();
+    controller.tapLocation = null;
+    controller.viewId = 7;
+    controller.locateCalls = 0;
     webView = null;
     CfClearanceAuthority.instance
       ..debugCookieReader = null
@@ -156,6 +159,11 @@ class CfTestController extends PlatformInAppWebViewController {
   final pagePaletteScripts = <String>[];
   final pointers = <Offset>[];
 
+  /// 自动点击：勾选框定位脚本的返回值与 platform view id
+  Object? tapLocation;
+  Object? viewId = 7;
+  int locateCalls = 0;
+
   InAppWebViewController get wrapped =>
       InAppWebViewController.fromPlatform(platform: this);
 
@@ -189,6 +197,10 @@ class CfTestController extends PlatformInAppWebViewController {
     required String source,
     ContentWorld? contentWorld,
   }) async {
+    if (source.contains('document.elementFromPoint')) {
+      locateCalls++;
+      return tapLocation;
+    }
     if (source.contains('window.__fluxdoSetCfPagePalette(')) {
       pagePaletteScripts.add(source);
       return true;
@@ -217,6 +229,9 @@ class CfTestController extends PlatformInAppWebViewController {
 
   @override
   Future<WebUri?> getUrl() async => WebUri(documentUrl);
+
+  @override
+  dynamic getViewId() => viewId;
 
   @override
   Future<void> reload() async {}

@@ -1,0 +1,470 @@
+import 'dart:convert';
+
+import 'package:flutter/services.dart';
+import 'package:flutter_inappwebview/flutter_inappwebview.dart';
+import 'package:flutter_riverpod/flutter_riverpod.dart';
+import 'package:flutter_test/flutter_test.dart';
+import 'package:fluxdo/l10n/s.dart';
+import 'package:fluxdo/providers/theme_provider.dart';
+import 'package:fluxdo/services/cf_auto_tap/cf_native_click.dart';
+import 'package:fluxdo/services/cf_auto_tap/cf_tap_policy.dart';
+import 'package:fluxdo/services/cf_challenge_service.dart';
+import 'package:fluxdo/services/local_notification_service.dart'
+    show navigatorKey;
+import 'package:fluxdo/services/network/cookie/cookie_jar_service.dart';
+import 'package:fluxdo/widgets/draggable_floating_pill.dart';
+import 'package:material_ui/material_ui.dart';
+import 'package:shared_preferences/shared_preferences.dart';
+
+import '../../support/cf_test_platform.dart';
+
+/// 验证页接入自动点击后的时序：点击期间不升级展示，点不成按原路径交给用户。
+void main() {
+  TestWidgetsFlutterBinding.ensureInitialized();
+  final platform = CfTestPlatform();
+  const verifyUrl = 'https://linux.do/challenge';
+  const challengeHtml =
+      '<html><body><div id="challenge-stage"></div></body></html>';
+  const nativeChannel = MethodChannel('com.fluxdo/cf_native_click');
+  final checkbox = jsonEncode({
+    'ok': true,
+    'x': 40,
+    'y': 300,
+    'vw': 400,
+    'vh': 800,
+    'source': 'iframe',
+  });
+
+  /// 原生端收到的点按（viewId, nx, ny）；返回值由 [nativeReply] 决定
+  final taps = <(Object?, double, double)>[];
+  Map<String, Object?> nativeReply = {'ok': true};
+
+  setUpAll(platform.initialize);
+  setUp(() async {
+    await platform.reset();
+    taps.clear();
+    nativeReply = {'ok': true};
+    CfAutoTap.debugSupportedOverride = true;
+    CfAutoTap.enabled = true;
+    TestDefaultBinaryMessengerBinding.instance.defaultBinaryMessenger
+        .setMockMethodCallHandler(nativeChannel, (call) async {
+          final args = Map<String, Object?>.from(call.arguments as Map);
+          taps.add((
+            args['viewId'],
+            (args['nx'] as num).toDouble(),
+            (args['ny'] as num).toDouble(),
+          ));
+          return nativeReply;
+        });
+  });
+  tearDown(() async {
+    CfAutoTap.enabled = false;
+    CfAutoTap.debugSupportedOverride = null;
+    TestDefaultBinaryMessengerBinding.instance.defaultBinaryMessenger
+        .setMockMethodCallHandler(nativeChannel, null);
+    await platform.reset();
+  });
+
+  Future<void> mount(
+    WidgetTester tester, {
+    required List<bool> results,
+    required CfVerifyPresentation presentation,
+    VoidCallback? onPromote,
+    ValueChanged<CfVerificationState>? onStateChanged,
+    ValueChanged<CfVerificationState>? onPageResult,
+  }) async {
+    SharedPreferences.setMockInitialValues({});
+    final prefs = await SharedPreferences.getInstance();
+    await tester.pumpWidget(
+      ProviderScope(
+        overrides: [sharedPreferencesProvider.overrideWithValue(prefs)],
+        child: TranslationProvider(
+          child: MaterialApp(
+            navigatorKey: navigatorKey,
+            localizationsDelegates: GlobalMaterialLocalizations.delegates,
+            supportedLocales: AppLocaleUtils.supportedLocales,
+            home: CfChallengePage(
+              verifyUrl: verifyUrl,
+              oldCfClearanceValue: 'old',
+              presentation: ValueNotifier(presentation),
+              onStateChanged: onStateChanged,
+              onResult: results.add,
+              onPageResult: onPageResult,
+              onPromoteRequest: onPromote,
+            ),
+          ),
+        ),
+      ),
+    );
+    platform.webView!.params.onWebViewCreated!(platform.controller.wrapped);
+    await tester.pump();
+  }
+
+  Future<void> startChallenge(WidgetTester tester) async {
+    platform.controller.documentHtml = challengeHtml;
+    platform.webView!.params.onPageCommitVisible!(
+      platform.controller.wrapped,
+      WebUri(verifyUrl),
+    );
+    await tester.pump();
+  }
+
+  void reachOrigin() {
+    platform.webView!.params.onReceivedHttpError!(
+      platform.controller.wrapped,
+      WebResourceRequest(url: WebUri(verifyUrl), isForMainFrame: true),
+      WebResourceResponse(
+        statusCode: 404,
+        headers: {'content-type': 'text/html'},
+      ),
+    );
+  }
+
+  Future<void> elapse(WidgetTester tester, Duration duration) async {
+    const step = Duration(milliseconds: 100);
+    for (var t = Duration.zero; t < duration; t += step) {
+      await tester.pump(step);
+    }
+  }
+
+  Future<void> unmount(WidgetTester tester) async {
+    await tester.pumpWidget(const SizedBox.shrink());
+    // 让有界探测退出，并让点按后「等反馈」的计时器走完
+    await tester.pump(CfTapPolicy.effectWindow);
+  }
+
+  testWidgets('设置关闭时不定位也不点，交互信号照旧立即交给用户', (tester) async {
+    CfAutoTap.enabled = false;
+    platform.controller.tapLocation = checkbox;
+    var promoted = 0;
+    await mount(
+      tester,
+      results: [],
+      presentation: CfVerifyPresentation.blocking,
+      onPromote: () => promoted++,
+    );
+    await startChallenge(tester);
+    await platform.controller.widgetEvent('interactiveBegin');
+    await tester.pump();
+    expect(promoted, 1);
+    expect(platform.controller.locateCalls, 0);
+    expect(taps, isEmpty);
+    await unmount(tester);
+  });
+
+  testWidgets('点中后拿到 clearance：全程不弹面板，只往验证页 WebView 点一次', (tester) async {
+    platform.controller.tapLocation = checkbox;
+    final results = <bool>[];
+    final states = <CfVerificationState>[];
+    var promoted = 0;
+    await mount(
+      tester,
+      results: results,
+      presentation: CfVerifyPresentation.blocking,
+      onPromote: () => promoted++,
+      onStateChanged: states.add,
+    );
+    await startChallenge(tester);
+    await platform.controller.widgetEvent('interactiveBegin');
+    await tester.pump();
+    expect(taps, [(7, 0.1, 0.375)]);
+    expect(promoted, 0);
+
+    await platform.controller.widgetEvent('interactiveEnd');
+    await elapse(tester, const Duration(seconds: 2));
+    expect(promoted, 0);
+    expect(
+      states.map((s) => s.stage),
+      isNot(contains(CfVerificationStage.interactionRequired)),
+    );
+
+    reachOrigin();
+    await tester.pump();
+    expect(results, [true]);
+    expect(promoted, 0);
+    expect(taps, hasLength(1));
+    await unmount(tester);
+  });
+
+  testWidgets('定位不到勾选框：不点，重试完按原路径弹面板', (tester) async {
+    platform.controller.tapLocation = jsonEncode({
+      'ok': false,
+      'reason': 'not_found',
+    });
+    final states = <CfVerificationState>[];
+    var promoted = 0;
+    await mount(
+      tester,
+      results: [],
+      presentation: CfVerifyPresentation.blocking,
+      onPromote: () => promoted++,
+      onStateChanged: states.add,
+    );
+    await startChallenge(tester);
+    await platform.controller.widgetEvent('interactiveBegin');
+    await tester.pump();
+    expect(promoted, 0);
+    await elapse(tester, const Duration(seconds: 2));
+    expect(platform.controller.locateCalls, CfTapPolicy.locateAttempts);
+    expect(taps, isEmpty);
+    expect(promoted, 1);
+    expect(states.last.stage, CfVerificationStage.interactionRequired);
+    await unmount(tester);
+  });
+
+  testWidgets('点了一直没反馈：有限次重试后弹面板', (tester) async {
+    platform.controller.tapLocation = checkbox;
+    var promoted = 0;
+    await mount(
+      tester,
+      results: [],
+      presentation: CfVerifyPresentation.blocking,
+      onPromote: () => promoted++,
+    );
+    await startChallenge(tester);
+    await platform.controller.widgetEvent('interactiveBegin');
+    await elapse(tester, const Duration(seconds: 3));
+    expect(promoted, 0);
+    await elapse(tester, const Duration(seconds: 2));
+    expect(taps, hasLength(CfTapPolicy.maxAttemptsPerRound));
+    expect(promoted, 1);
+    await unmount(tester);
+  });
+
+  testWidgets('原生端找不到目标 WebView：立即交给用户', (tester) async {
+    platform.controller.tapLocation = checkbox;
+    nativeReply = {'ok': false, 'reason': 'view_not_found'};
+    var promoted = 0;
+    await mount(
+      tester,
+      results: [],
+      presentation: CfVerifyPresentation.blocking,
+      onPromote: () => promoted++,
+    );
+    await startChallenge(tester);
+    await platform.controller.widgetEvent('interactiveBegin');
+    await tester.pump();
+    await tester.pump();
+    expect(taps, hasLength(1));
+    expect(promoted, 1);
+    await unmount(tester);
+  });
+
+  testWidgets('点中后迟迟没有 clearance：等满窗口再弹面板', (tester) async {
+    platform.controller.tapLocation = checkbox;
+    var promoted = 0;
+    await mount(
+      tester,
+      results: [],
+      presentation: CfVerifyPresentation.blocking,
+      onPromote: () => promoted++,
+    );
+    await startChallenge(tester);
+    await platform.controller.widgetEvent('interactiveBegin');
+    await tester.pump();
+    await platform.controller.widgetEvent('interactiveEnd');
+    await elapse(
+      tester,
+      CfTapPolicy.clearanceWait - const Duration(milliseconds: 300),
+    );
+    expect(promoted, 0);
+    await elapse(tester, const Duration(milliseconds: 500));
+    expect(promoted, 1);
+    await unmount(tester);
+  });
+
+  testWidgets('pill 等级：点击与等 clearance 期间后台预算到点也不露「需要操作」胶囊', (
+    tester,
+  ) async {
+    platform.controller.tapLocation = checkbox;
+    final results = <bool>[];
+    await mount(
+      tester,
+      results: results,
+      presentation: CfVerifyPresentation.pill,
+    );
+    await startChallenge(tester);
+    await elapse(tester, const Duration(seconds: 6));
+    await platform.controller.widgetEvent('interactiveBegin');
+    await tester.pump();
+    await platform.controller.widgetEvent('interactiveEnd');
+    // 后台预算 8 s 已过，仍在等 clearance
+    await elapse(tester, const Duration(seconds: 4));
+    expect(find.text(S.current.cf_backgroundNeedsAction), findsNothing);
+    expect(results, isEmpty);
+
+    reachOrigin();
+    await tester.pump();
+    expect(results, [true]);
+    expect(find.byType(DraggableFloatingPill), findsNothing);
+    await unmount(tester);
+  });
+
+  testWidgets('hidden 等级：点不成按原样静默放弃', (tester) async {
+    platform.controller.tapLocation = jsonEncode({
+      'ok': false,
+      'reason': 'masked',
+    });
+    final results = <bool>[];
+    await mount(
+      tester,
+      results: results,
+      presentation: CfVerifyPresentation.hidden,
+    );
+    await startChallenge(tester);
+    await platform.controller.widgetEvent('interactiveBegin');
+    await tester.pump();
+    expect(results, isEmpty);
+    await elapse(tester, const Duration(seconds: 2));
+    expect(results, [false]);
+    expect(find.byType(DraggableFloatingPill), findsNothing);
+    await unmount(tester);
+  });
+
+  testWidgets('点击期间页面跳走：作废这次点击，不再交给用户', (tester) async {
+    platform.controller.tapLocation = jsonEncode({
+      'ok': false,
+      'reason': 'not_found',
+    });
+    var promoted = 0;
+    await mount(
+      tester,
+      results: [],
+      presentation: CfVerifyPresentation.blocking,
+      onPromote: () => promoted++,
+    );
+    await startChallenge(tester);
+    await platform.controller.widgetEvent('interactiveBegin');
+    await tester.pump(const Duration(milliseconds: 300));
+    platform.webView!.params.onLoadStart!(
+      platform.controller.wrapped,
+      WebUri(verifyUrl),
+    );
+    await elapse(tester, const Duration(seconds: 2));
+    expect(promoted, 0);
+    await unmount(tester);
+  });
+
+  group('自动点中后按新的 cf_clearance 收场', () {
+    testWidgets('出现本轮新签发的值：不等挑战页回源站就结束，新值同步到 CookieJar', (tester) async {
+      platform.controller.tapLocation = checkbox;
+      final results = <bool>[];
+      final reports = <CfVerificationState>[];
+      var promoted = 0;
+      await mount(
+        tester,
+        results: results,
+        presentation: CfVerifyPresentation.blocking,
+        onPromote: () => promoted++,
+        onPageResult: reports.add,
+      );
+      await startChallenge(tester);
+      await platform.controller.widgetEvent('interactiveBegin');
+      await tester.pump();
+      await platform.controller.widgetEvent('interactiveEnd');
+      await elapse(tester, const Duration(milliseconds: 400));
+      expect(results, isEmpty);
+
+      platform.cookies.values = [cfTestCookie('fresh-after-tap')];
+      await elapse(tester, const Duration(milliseconds: 600));
+      expect(results, [true]);
+      expect(promoted, 0);
+      expect(reports.single.stage, CfVerificationStage.challengeCleared);
+      expect(reports.single.originEvidence, CfOriginEvidence.clearance);
+      expect(reports.single.interactionRequested, isFalse);
+      await CfChallengeService().waitForCompletionCookieSync();
+      expect(await CookieJarService().getCfClearance(), 'fresh-after-tap');
+      await unmount(tester);
+    });
+
+    testWidgets('WebView 里只有验证前的旧值：不收场，等满窗口交给用户', (tester) async {
+      platform.controller.tapLocation = checkbox;
+      platform.cookies.values = [cfTestCookie('old')];
+      final results = <bool>[];
+      var promoted = 0;
+      await mount(
+        tester,
+        results: results,
+        presentation: CfVerifyPresentation.blocking,
+        onPromote: () => promoted++,
+      );
+      await startChallenge(tester);
+      await platform.controller.widgetEvent('interactiveBegin');
+      await tester.pump();
+      await platform.controller.widgetEvent('interactiveEnd');
+      await elapse(
+        tester,
+        CfTapPolicy.clearanceWait + const Duration(milliseconds: 300),
+      );
+      expect(results, isEmpty);
+      expect(promoted, 1);
+      await unmount(tester);
+    });
+
+    testWidgets('设置关闭时，用户点完后出现新值也不结束仍有挑战的页面', (tester) async {
+      CfAutoTap.enabled = false;
+      final results = <bool>[];
+      await mount(
+        tester,
+        results: results,
+        presentation: CfVerifyPresentation.blocking,
+      );
+      await startChallenge(tester);
+      await platform.controller.widgetEvent('interactiveBegin');
+      await tester.pump();
+      await platform.controller.widgetEvent('interactiveEnd');
+      platform.cookies.values = [cfTestCookie('fresh-after-user-tap')];
+      await elapse(tester, const Duration(seconds: 2));
+      expect(results, isEmpty);
+      await unmount(tester);
+    });
+
+    testWidgets('刚靠自动点击收场又开验证页：这一轮不再自动点，过了复发窗口恢复', (tester) async {
+      platform.controller.tapLocation = checkbox;
+      final results = <bool>[];
+      await mount(
+        tester,
+        results: results,
+        presentation: CfVerifyPresentation.blocking,
+      );
+      await startChallenge(tester);
+      await platform.controller.widgetEvent('interactiveBegin');
+      await tester.pump();
+      await platform.controller.widgetEvent('interactiveEnd');
+      platform.cookies.values = [cfTestCookie('fresh-after-tap')];
+      await elapse(tester, const Duration(milliseconds: 600));
+      expect(results, [true]);
+      await unmount(tester);
+
+      final service = CfChallengeService();
+      expect(service.autoTapSuspended(), isTrue);
+      expect(
+        service.autoTapSuspended(
+          now: DateTime.now().add(
+            CfChallengeService.rapidRechallengeWindow +
+                const Duration(seconds: 1),
+          ),
+        ),
+        isFalse,
+      );
+
+      // 新值没让请求过去，60 s 内又被挑战：勾选框直接交给用户
+      taps.clear();
+      platform.controller.locateCalls = 0;
+      var promoted = 0;
+      await mount(
+        tester,
+        results: [],
+        presentation: CfVerifyPresentation.blocking,
+        onPromote: () => promoted++,
+      );
+      await startChallenge(tester);
+      await platform.controller.widgetEvent('interactiveBegin');
+      await tester.pump();
+      expect(promoted, 1);
+      expect(platform.controller.locateCalls, 0);
+      expect(taps, isEmpty);
+      await unmount(tester);
+    });
+  });
+}
