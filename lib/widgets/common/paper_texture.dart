@@ -4,7 +4,7 @@ import 'dart:ui' as ui;
 
 import 'package:material_ui/material_ui.dart';
 
-/// 纸张纹理：程序生成的可平铺小图（颗粒 + 纤维 + 轻微斑驳）。
+/// 纸张与胶片纹理共用平铺和缓存。胶片只含中性颗粒，不带纸张的纤维和斑驳。
 ///
 /// 每种亮度只生成一次并缓存，之后以平铺着色器绘制，不做任何动画；
 /// 纹理本身已烘焙了很低的透明度，直接叠在纸色上即可。
@@ -13,34 +13,73 @@ class PaperTexture {
 
   static const int tileSize = 256;
 
-  static final Map<Brightness, ui.Image> _images = {};
-  static final Map<Brightness, Future<ui.Image>> _pending = {};
+  static final Map<(Brightness, bool), ui.Image> _images = {};
+  static final Map<(Brightness, bool), Future<ui.Image>> _pending = {};
 
   /// 已生成的纹理（未生成时为 null，调用 [obtain] 触发生成）。
-  static ui.Image? cached(Brightness brightness) => _images[brightness];
+  static ui.Image? cached(Brightness brightness, {bool grain = false}) =>
+      _images[(brightness, grain)];
 
-  static Future<ui.Image> obtain(Brightness brightness) {
-    final hit = _images[brightness];
+  static Future<ui.Image> obtain(Brightness brightness, {bool grain = false}) {
+    final key = (brightness, grain);
+    final hit = _images[key];
     if (hit != null) return Future.value(hit);
-    final existing = _pending[brightness];
+    final existing = _pending[key];
     if (existing != null) return existing;
-    final future = _generate(brightness)
+    final future = _generate(brightness, grain)
         .then((image) {
-          _images[brightness] = image;
+          _images[key] = image;
           return image;
         })
         .whenComplete(() {
-          _pending.remove(brightness);
+          _pending.remove(key);
         });
-    _pending[brightness] = future;
+    _pending[key] = future;
     return future;
   }
 
-  static Future<ui.Image> _generate(Brightness brightness) async {
-    final dark = brightness == Brightness.dark;
-    const size = tileSize;
+  static Future<ui.Image> _generate(Brightness brightness, bool grain) async {
     final recorder = ui.PictureRecorder();
     final canvas = Canvas(recorder);
+    final dark = brightness == Brightness.dark;
+    if (grain) {
+      _drawGrain(canvas, dark);
+    } else {
+      _drawPaper(canvas, dark);
+    }
+    final picture = recorder.endRecording();
+    try {
+      return await picture.toImage(tileSize, tileSize);
+    } finally {
+      picture.dispose();
+    }
+  }
+
+  static void _drawGrain(Canvas canvas, bool dark) {
+    // 固定采样点，滚动和切换明暗时颗粒不闪烁。仅在背景层叠加明暗。
+    final random = math.Random(1871);
+    for (final shade in [
+      Colors.black.withValues(alpha: dark ? .13 : .044),
+      Colors.white.withValues(alpha: dark ? .038 : .13),
+    ]) {
+      canvas.drawPoints(
+        ui.PointMode.points,
+        List.generate(
+          5400,
+          (_) => Offset(
+            random.nextDouble() * tileSize,
+            random.nextDouble() * tileSize,
+          ),
+        ),
+        Paint()
+          ..color = shade
+          ..strokeWidth = 1,
+      );
+    }
+  }
+
+  static void _drawPaper(Canvas canvas, bool dark) {
+    const size = tileSize;
     final rng = math.Random(20261111);
 
     // 平铺无缝：跨边的元素在相邻 8 个位置各画一次
@@ -128,22 +167,16 @@ class PaperTexture {
         canvas.drawPath(path, fiber);
       });
     }
-
-    final picture = recorder.endRecording();
-    try {
-      return await picture.toImage(size, size);
-    } finally {
-      picture.dispose();
-    }
   }
 }
 
-/// 纸张页面背景：纸色 + 平铺纹理（纹理生成前只显示纸色）。
+/// 纸张或胶片的平铺纹理，纹理生成前只显示主题底色。
 class PaperBackground extends StatefulWidget {
-  const PaperBackground({super.key, required this.color});
+  const PaperBackground({super.key, required this.color, this.grain = false});
 
-  /// 纸色（不透明）。
+  /// 页面底色（不透明）。
   final Color color;
+  final bool grain;
 
   @override
   State<PaperBackground> createState() => _PaperBackgroundState();
@@ -159,11 +192,22 @@ class _PaperBackgroundState extends State<PaperBackground> {
     final brightness = Theme.of(context).brightness;
     if (brightness == _brightness) return;
     _brightness = brightness;
-    _image = PaperTexture.cached(brightness);
+    _load(brightness);
+  }
+
+  @override
+  void didUpdateWidget(PaperBackground oldWidget) {
+    super.didUpdateWidget(oldWidget);
+    if (widget.grain != oldWidget.grain) _load(_brightness!);
+  }
+
+  void _load(Brightness brightness) {
+    final grain = widget.grain;
+    _image = PaperTexture.cached(brightness, grain: grain);
     if (_image == null) {
       unawaited(
-        PaperTexture.obtain(brightness).then((image) {
-          if (mounted && _brightness == brightness) {
+        PaperTexture.obtain(brightness, grain: grain).then((image) {
+          if (mounted && _brightness == brightness && widget.grain == grain) {
             setState(() => _image = image);
           }
         }),

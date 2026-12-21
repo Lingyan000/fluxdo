@@ -5,6 +5,7 @@ import '../../l10n/s.dart';
 import '../../utils/nav_chrome_metrics.dart';
 import '../../utils/responsive.dart';
 import '../../utils/layout_lock.dart';
+import '../common/theme_scene_background.dart';
 import 'draggable_divider.dart';
 import 'pane_filmstrip.dart';
 
@@ -254,6 +255,7 @@ class _MasterDetailLayoutState extends State<MasterDetailLayout> {
         final masterWidth = widget.resizableMaster
             ? _clampMasterWidth(preferredWidth, totalWidth)
             : widget.masterWidth;
+        final outerLayout = ThemeSceneLayout.maybeOf(context);
 
         // master 格:FAB 挂在格内(压栈/投影时随格滑出视口,自然消失)。
         // 'master-pane' key 保留(测试与外部丈量契约)。
@@ -314,7 +316,14 @@ class _MasterDetailLayoutState extends State<MasterDetailLayout> {
 
         return Stack(
           children: [
-            Positioned.fill(child: strip),
+            Positioned.fill(
+              child: ThemeSceneLayout(
+                width: outerLayout?.width ?? totalWidth,
+                masterWidth: outerLayout?.masterWidth ??
+                    (showBothPanes && !masterFillsNow ? masterWidth : null),
+                child: strip,
+              ),
+            ),
             if (showBothPanes && widget.resizableMaster && !masterFillsNow)
               Positioned(
                 left: masterWidth - 8,

@@ -1,0 +1,95 @@
+{
+  "id": "galaxy",
+  "name": {
+    "zh": "星河",
+    "en": "Galaxy"
+  },
+  "kind": "fixed",
+  "group": "clean",
+  "order": 70,
+  "style": {
+    "surfaces": "raised",
+    "inputs": "outlined",
+    "texture": "galaxy"
+  },
+  "supportsPureBlack": false,
+  "allowCustomAccent": true,
+  "light": {
+    "bg": "#F2F3FD",
+    "fg": "#192142",
+    "fgMuted": "#535F82",
+    "border": "#DFE2F3",
+    "roles": {
+      "surfaceContainerLowest": "#FFFFFF"
+    },
+    "hues": {
+      "red": "#D9453C",
+      "orange": "#D9772B",
+      "yellow": "#B88A00",
+      "green": "#2E9A5B",
+      "cyan": "#1593A8",
+      "blue": "#356AAC",
+      "purple": "#7A5AF0",
+      "teal": "#0F9488"
+    }
+  },
+  "dark": {
+    "bg": "#10162B",
+    "fg": "#EFF2FF",
+    "fgMuted": "#A6B2D3",
+    "border": "#303B5A",
+    "roles": {
+      "surfaceContainer": "#1E2743",
+      "surfaceContainerHigh": "#273251",
+      "surfaceContainerHighest": "#303C5B"
+    },
+    "hues": {
+      "red": "#F2776E",
+      "orange": "#F0A060",
+      "yellow": "#E6C55A",
+      "green": "#5FCB8B",
+      "cyan": "#55C7DB",
+      "blue": "#93C7FF",
+      "purple": "#A592FF",
+      "teal": "#4FCDBE"
+    }
+  },
+  "accents": [
+    {
+      "id": "indigo",
+      "name": {
+        "zh": "星蓝",
+        "en": "Starlight"
+      },
+      "light": "#5151B8",
+      "dark": "#BBC3FF"
+    },
+    {
+      "id": "violet",
+      "name": {
+        "zh": "紫藤",
+        "en": "Wisteria"
+      },
+      "light": "#8053B1",
+      "dark": "#D7ADFA"
+    },
+    {
+      "id": "blue",
+      "name": {
+        "zh": "澄蓝",
+        "en": "Azure"
+      },
+      "light": "#356AAC",
+      "dark": "#93C7FF"
+    },
+    {
+      "id": "rose",
+      "name": {
+        "zh": "蔷薇",
+        "en": "Rose"
+      },
+      "light": "#AF4774",
+      "dark": "#FFABCB"
+    }
+  ]
+}

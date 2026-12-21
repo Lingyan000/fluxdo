@@ -73,7 +73,6 @@ import '../l10n/s.dart';
 import '../models/shortcut_binding.dart';
 import '../providers/shortcut_provider.dart';
 import '../widgets/desktop_refresh_indicator.dart';
-import '../widgets/festival/festival_badge.dart';
 import '../services/toast_service.dart';
 import '../utils/dialog_utils.dart';
 import '../utils/platform_utils.dart';
@@ -1352,14 +1351,7 @@ class _TopicsPageState extends ConsumerState<TopicsPage>
             Expanded(
               child: Align(
                 alignment: Alignment.centerLeft,
-                // 节日期间标题旁挂一个节日图案（未生效时不占位）
-                child: Row(
-                  mainAxisSize: MainAxisSize.min,
-                  children: [
-                    Flexible(child: filterMenu),
-                    const FestivalBadge(),
-                  ],
-                ),
+                child: filterMenu,
               ),
             ),
             // 搜索落位格：展开态零宽（右簇紧凑无空洞），折叠时随 morph

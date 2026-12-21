@@ -15,6 +15,7 @@ import 'package:fluxdo/theme/theme_registry.dart';
 import 'package:fluxdo/theme/shape_presets.dart';
 import 'package:fluxdo/theme/theme_resolver.dart';
 import 'package:fluxdo/theme/theme_spec.dart';
+import 'package:fluxdo/widgets/common/theme_scene_background.dart';
 import 'package:m3e_ui/m3e_ui.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 
@@ -152,6 +153,35 @@ void main() {
     await tester.tap(find.byTooltip('Peach'));
     await tester.pumpAndSettle();
     expect(c.read(themeProvider).themeAccents['catppuccin'], 'peach');
+    expect(tester.takeException(), isNull);
+  });
+
+  testWidgets('星河、云朵和轻云各自可选，实时预览跟随当前插画', (tester) async {
+    tester.view.physicalSize = const Size(420, 3200);
+    tester.view.devicePixelRatio = 1;
+    addTearDown(tester.view.reset);
+    final c = await container({'festival_enabled': false});
+    addTearDown(c.dispose);
+    await tester.pumpWidget(_app(c));
+    await tester.pumpAndSettle();
+    for (final (label, id) in [
+      ('星河', 'galaxy'),
+      ('云朵', 'cumulus'),
+      ('轻云', 'cloud'),
+    ]) {
+      await tester.tap(_choice(label));
+      await tester.pumpAndSettle();
+      final state = c.read(themeProvider);
+      expect(state.themeId, id);
+      final scenes = tester.widgetList<ThemeSceneBackground>(
+        find.byType(ThemeSceneBackground),
+      );
+      // 画廊里各有一份，选中的插画还会在顶部实时预览中出现。
+      expect(
+        scenes.where((s) => s.scene.name == id),
+        hasLength(id == 'cloud' ? 0 : 2),
+      );
+    }
     expect(tester.takeException(), isNull);
   });
 

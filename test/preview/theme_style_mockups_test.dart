@@ -1,6 +1,5 @@
 import 'dart:convert';
 import 'dart:io';
-import 'dart:typed_data';
 import 'dart:ui' as ui;
 
 import 'package:common_ui/common_ui.dart';
@@ -11,14 +10,21 @@ import 'package:flutter_test/flutter_test.dart';
 import 'package:fluxdo/providers/theme_provider.dart';
 import 'package:fluxdo/services/fonts/font_catalog.dart';
 import 'package:fluxdo/theme/app_theme.dart';
+import 'package:fluxdo/theme/festival_calendar.dart';
 import 'package:fluxdo/theme/theme_registry.dart';
 import 'package:fluxdo/theme/theme_resolver.dart';
 import 'package:fluxdo/theme/theme_spec.dart';
 import 'package:fluxdo/theme/theme_style.dart';
 import 'package:fluxdo/widgets/common/paper_texture.dart';
+import 'package:fluxdo/widgets/common/theme_scene_background.dart';
 import 'package:m3e_ui/m3e_ui.dart';
 
 import '../helpers/preview_fonts.dart';
+
+final _serifPreviewFont = File(
+  Platform.environment['PREVIEW_SERIF_FONT'] ??
+      '/tmp/preview-fonts/SourceHanSerifSC-VF.ttf',
+);
 
 /// 界面风格效果图：THEME_PREVIEW_DIR=<目录> 时为每个主题 × 明暗导出一张
 /// 「首页 / 帖子 / 设置 / 玻璃」四联图。只用于视觉评审，平时不运行。
@@ -35,7 +41,7 @@ void main() {
     ThemeRegistry.materialId,
     ThemeRegistry.minimalId,
     for (final f in Directory('assets/themes').listSync().whereType<File>())
-      if (!f.uri.pathSegments.last.startsWith('festival-'))
+      if (wanted != null || !f.uri.pathSegments.last.startsWith('festival-'))
         f.uri.pathSegments.last.replaceAll('.json', ''),
   ]..sort();
   final cases = [
@@ -55,22 +61,24 @@ void main() {
           ),
       ]);
       // 正文字体：本机中文字体以 MiSans 字族名注册，经主题装配传入
-      FontCatalog.setAll(const [
-        FontEntry(
-          id: 'source-han-serif',
-          family: 'Source Han Serif SC',
-          slot: FontSlot.body,
-          name: {'zh': '思源宋体'},
-          license: '',
-          package: '',
-          version: '',
-          file: '',
-          size: 0,
-          sha256: '',
-          tarballSize: 0,
-          tarballIntegrity: '',
-        ),
-        FontEntry(
+      FontCatalog.setAll([
+        // 无本地字体时直接使用已注册的系统宋体，避免测试字库先截走部分字符。
+        if (_serifPreviewFont.existsSync())
+          const FontEntry(
+            id: 'source-han-serif',
+            family: 'Source Han Serif SC',
+            slot: FontSlot.body,
+            name: {'zh': '思源宋体'},
+            license: '',
+            package: '',
+            version: '',
+            file: '',
+            size: 0,
+            sha256: '',
+            tarballSize: 0,
+            tarballIntegrity: '',
+          ),
+        const FontEntry(
           id: 'misans',
           family: 'MiSans',
           slot: FontSlot.body,
@@ -86,13 +94,26 @@ void main() {
         ),
       ]);
       final spec = ThemeRegistry.byId(id);
+      if (spec.group == ThemeGroup.festival) {
+        FestivalCalendar.setAll(
+          FestivalCalendar.parse(
+            File(FestivalCalendar.assetPath).readAsStringSync(),
+          ),
+        );
+        addTearDown(() => FestivalCalendar.setAll(const []));
+      }
       final state = ThemeState(
         mode: ThemeMode.system,
         seedColor: Colors.blue,
         themeId: id,
+        debugFestivalId: FestivalCalendar.all
+            .where((f) => f.themeId == id)
+            .firstOrNull
+            ?.id,
         bodyFont: 'misans',
         loadedFonts: const {'misans'},
       );
+      final light = brightness == Brightness.light;
       final resolved = ThemeResolver.resolve(
         spec: spec,
         mode: ThemeMode.system,
@@ -100,19 +121,23 @@ void main() {
         seed: state.effectiveSeedColor,
         variant: state.schemeVariant,
       );
-      final light = brightness == Brightness.light;
       final theme = buildAppTheme(
         light ? resolved.light : resolved.dark,
         light ? resolved.lightColors : resolved.darkColors,
         state.effectiveShapes,
         state,
         fullscreenSwipeBack: false,
-        pageBackground: false,
+        pageBackground: state.hasPageBackground,
         style: spec.style,
       );
-      if (spec.style.texture == TextureStyle.paper) {
-        await tester.runAsync(() => PaperTexture.obtain(brightness));
+      final tile = state.tiledTexture;
+      final grain = tile == TextureStyle.grain;
+      if (tile != null) {
+        await tester.runAsync(
+          () => PaperTexture.obtain(brightness, grain: grain),
+        );
       }
+      final scene = state.pageScene;
 
       tester.view.physicalSize = const Size(1710, 900);
       tester.view.devicePixelRatio = 1;
@@ -122,19 +147,38 @@ void main() {
       await tester.pumpWidget(
         MaterialApp(
           debugShowCheckedModeBanner: false,
-          theme: theme,
+          // 外层是画板，每个手机模型才是独立的页面，分别从自己的顶缘起画。
+          theme: theme.copyWith(
+            pageTransitionsTheme: const PageTransitionsTheme(),
+          ),
           // 与应用宿主相同的合成方式：主题决定自动档质感与外壳阴影
           builder: (_, child) => GlassSettingsScope(
             settings: GlassSettings(
               autoOptics: spec.style.glass == GlassStyle.optical,
               shadows: spec.style.shadows,
             ),
-            child: child!,
+            child: PageBackgroundScope(
+              backgroundBuilder: scene != null
+                  ? (_) => ThemeSceneBackground(
+                      scene: scene,
+                      scheme: theme.colorScheme,
+                    )
+                  : tile != null
+                  ? (_) => PaperBackground(
+                      color: theme.colorScheme.surface,
+                      grain: grain,
+                    )
+                  : null,
+              transparentContent: state.transparentContent,
+              child: child!,
+            ),
           ),
           home: RepaintBoundary(
             key: const ValueKey('sheet'),
             child: ColoredBox(
-              color: light ? const Color(0xFFE6E6E6) : const Color(0xFF2A2A2A),
+              color: light
+                  ? const Color(0xFFE6E6E6)
+                  : const Color(0xFF2A2A2A),
               child: Padding(
                 padding: const EdgeInsets.all(30),
                 child: Row(
@@ -158,9 +202,9 @@ void main() {
       await tester.runAsync(() async {
         final image = await boundary.toImage(pixelRatio: 1);
         final bytes = await image.toByteData(format: ui.ImageByteFormat.png);
-        File(
-          '$dir/style_${id}_${brightness.name}.png',
-        ).writeAsBytesSync(bytes!.buffer.asUint8List());
+        File('$dir/style_${id}_${brightness.name}.png')
+            .writeAsBytesSync(bytes!.buffer.asUint8List());
+        image.dispose();
       });
       debugDisableShadows = true;
       FontCatalog.setAll(const []);
@@ -182,11 +226,7 @@ Future<void> _loadFonts() async {
 
   await load('Songti SC', '/System/Library/Fonts/Supplemental/Songti.ttc');
   // 思源宋体：本地有缓存时按「已下载」效果出图
-  await load(
-    'Source Han Serif SC',
-    Platform.environment['PREVIEW_SERIF_FONT'] ??
-        '/tmp/preview-fonts/SourceHanSerifSC-VF.ttf',
-  );
+  await load('Source Han Serif SC', _serifPreviewFont.path);
   await load('Menlo', '/System/Library/Fonts/Menlo.ttc');
   final manifest =
       jsonDecode(await rootBundle.loadString('FontManifest.json')) as List;
@@ -201,15 +241,13 @@ Future<void> _loadFonts() async {
   }
 }
 
-/// 手机外框：390×780，页面背景按风格（纸张纹理）铺在页面内。
+/// 每部手机独立铺一份与应用相同的路由背景。
 class _Phone extends StatelessWidget {
   const _Phone({required this.child});
   final Widget child;
 
   @override
   Widget build(BuildContext context) {
-    final theme = Theme.of(context);
-    final paper = context.themeStyle.texture == TextureStyle.paper;
     return Container(
       width: 390,
       height: 820,
@@ -219,26 +257,7 @@ class _Phone extends StatelessWidget {
       ),
       child: ClipRRect(
         borderRadius: BorderRadius.circular(30),
-        child: paper
-            ? Stack(
-                fit: StackFit.expand,
-                children: [
-                  PaperBackground(color: theme.colorScheme.surface),
-                  Theme(
-                    data: theme.copyWith(
-                      scaffoldBackgroundColor: Colors.transparent,
-                      appBarTheme: theme.appBarTheme.copyWith(
-                        backgroundColor: Colors.transparent,
-                      ),
-                      navigationBarTheme: theme.navigationBarTheme.copyWith(
-                        backgroundColor: Colors.transparent,
-                      ),
-                    ),
-                    child: child,
-                  ),
-                ],
-              )
-            : child,
+        child: RoutePageBackground(child: child),
       ),
     );
   }

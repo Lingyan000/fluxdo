@@ -327,6 +327,7 @@ class _CustomThemeEditorPageState
                   scheme: scheme,
                   shapes: _spec.shape.shapes,
                   style: _spec.style,
+                  scene: _spec.style.texture.scene,
                   cornerRadius: 20,
                 ),
               ),
@@ -576,14 +577,18 @@ class _CustomThemeEditorPageState
             value: style.shadows,
             onChanged: (v) => _setStyle(style.copyWith(shadows: v)),
           ),
-          M3eSwitchListTile(
-            title: Text(l10n.appearance_styleTexture),
-            value: style.texture == TextureStyle.paper,
-            onChanged: (v) => _setStyle(
-              style.copyWith(
-                texture: v ? TextureStyle.paper : TextureStyle.none,
-              ),
-            ),
+          styleChoice(
+            l10n.appearance_stylePageTexture,
+            TextureStyle.values,
+            (v) => switch (v) {
+              TextureStyle.none => l10n.appearance_styleTextureNone,
+              TextureStyle.paper => l10n.appearance_styleTexture,
+              TextureStyle.grain => l10n.appearance_styleTextureGrain,
+              TextureStyle.galaxy => l10n.appearance_styleTextureGalaxy,
+              TextureStyle.cumulus => l10n.appearance_styleTextureCumulus,
+            },
+            style.texture,
+            (v) => style.copyWith(texture: v),
           ),
         ],
       ),

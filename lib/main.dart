@@ -111,10 +111,11 @@ import 'theme/festival_calendar.dart';
 import 'theme/shape_presets.dart';
 import 'theme/theme_registry.dart';
 import 'theme/theme_resolver.dart';
+import 'theme/theme_style.dart';
 import 'widgets/common/app_background_layer.dart';
 import 'widgets/common/paper_texture.dart';
 import 'widgets/festival/festival_decor.dart';
-import 'widgets/festival/festival_pattern.dart';
+import 'widgets/common/theme_scene_background.dart';
 import 'widgets/layout/immersive_insets_hold.dart';
 import 'theme/app_background.dart';
 import 'utils/time_utils.dart';
@@ -753,21 +754,21 @@ ThemeData _withChineseFallback(ThemeData base) {
 
 /// 页面背景构建器需保持同一实例：[PageBackgroundScope] 按引用比较，
 /// 换实例会通知所有路由重建背景（顶层函数的引用恒定）。
-Widget _paperBackgroundBuilder(BuildContext context) => PaperBackground(
-  color: Theme.of(context).colorScheme.surface.withValues(alpha: 1),
-);
+final _tiledBackgrounds = <TextureStyle, WidgetBuilder>{};
 
-final Map<FestivalPatternKind, WidgetBuilder> _festivalBackgrounds = {};
+WidgetBuilder _tileBuilder(TextureStyle texture) =>
+    _tiledBackgrounds[texture] ??= (context) => PaperBackground(
+      color: Theme.of(context).colorScheme.surface.withValues(alpha: 1),
+      grain: texture == TextureStyle.grain,
+    );
 
-WidgetBuilder _festivalBackgroundBuilder(FestivalPatternKind kind) =>
-    _festivalBackgrounds[kind] ??= (context) {
-      final scheme = Theme.of(context).colorScheme;
-      return FestivalPatternBackground(
-        kind: kind,
-        color: scheme.surface.withValues(alpha: 1),
-        ink: festivalPatternInk(scheme),
-      );
-    };
+final Map<ThemeScene, WidgetBuilder> _sceneBackgrounds = {};
+
+WidgetBuilder _sceneBackgroundBuilder(ThemeScene scene) =>
+    _sceneBackgrounds[scene] ??= (context) => ThemeSceneBackground(
+      scene: scene,
+      scheme: Theme.of(context).colorScheme,
+    );
 
 (AppBackground, WidgetBuilder)? _userBackground;
 
@@ -1113,18 +1114,16 @@ class _MainAppState extends ConsumerState<MainApp> {
               ),
               builder: (context, child) {
                 final brightness = Theme.of(context).brightness;
-                // 页面背景：用户背景图优先，其次是节日底纹、主题的纸张纹理
+                // 用户背景图优先，场景只装饰顶栏，卡片和正文保留底色。
+                final scene = themeState.pageScene;
+                final tile = themeState.tiledTexture;
                 final WidgetBuilder? pageBackground =
                     themeState.isTransparentActive
                     ? _userBackgroundBuilder(themeState.background)
-                    : themeState.isFestivalPatternActive
-                    ? _festivalBackgroundBuilder(
-                        FestivalPatternKind.forFestival(
-                          themeState.activeFestival!.festival.id,
-                        ),
-                      )
-                    : themeState.isPaperTextureActive
-                    ? _paperBackgroundBuilder
+                    : scene != null
+                    ? _sceneBackgroundBuilder(scene)
+                    : tile != null
+                    ? _tileBuilder(tile)
                     : null;
                 final iconBrightness = brightness == Brightness.light
                     ? Brightness.dark
@@ -1215,6 +1214,7 @@ class _MainAppState extends ConsumerState<MainApp> {
                           Positioned.fill(child: pageBackground(context)),
                         PageBackgroundScope(
                           backgroundBuilder: pageBackground,
+                          transparentContent: themeState.transparentContent,
                           // 节日装饰：空状态与下拉刷新里的节日图案。
                           // UiDecor 恒驻、只换内容，切换节日不会重建路由树
                           child: UiDecor(

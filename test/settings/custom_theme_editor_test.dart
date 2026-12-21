@@ -201,10 +201,10 @@ void main() {
     await choose<InputStyle>('描边');
     await choose<QuoteStyle>('竖条');
     await choose<DataColorStyle>('柔和');
-    await tester.ensureVisible(find.text('纸张纹理'));
-    await tester.pumpAndSettle();
-    await tester.tap(find.text('纸张纹理'));
-    await tester.pumpAndSettle();
+    await choose<TextureStyle>('星河');
+    await choose<TextureStyle>('云朵');
+    await choose<TextureStyle>('胶片颗粒');
+    await choose<TextureStyle>('纸张纹理');
     await tester.ensureVisible(find.text('保存'));
     await tester.tap(find.text('保存'));
     await tester.pumpAndSettle();

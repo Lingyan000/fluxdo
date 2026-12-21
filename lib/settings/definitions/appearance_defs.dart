@@ -41,6 +41,7 @@ import '../../theme/theme_spec.dart';
 import '../../theme/theme_style.dart';
 import '../../utils/dialog_utils.dart';
 import '../../widgets/common/app_background_layer.dart';
+import '../../widgets/common/theme_scene_background.dart';
 import '../../widgets/markdown_editor/image_upload_dialog.dart'
     show AdaptiveFileImage, AdaptiveImageDownsampleMode;
 import '../../widgets/settings/settings_group_page.dart';

@@ -11,11 +11,12 @@ import 'package:fluxdo/theme/theme_registry.dart';
 import 'package:fluxdo/theme/theme_resolver.dart';
 import 'package:fluxdo/theme/theme_spec.dart';
 import 'package:fluxdo/widgets/festival/festival_motif.dart';
-import 'package:fluxdo/widgets/festival/festival_pattern.dart';
+import 'package:fluxdo/theme/scene/theme_scene.dart';
+import 'package:fluxdo/widgets/common/theme_scene_background.dart';
 
 import '../helpers/preview_fonts.dart';
 
-/// 节日图案与底纹效果图：FESTIVAL_PREVIEW_DIR=<目录> 时导出，只用于视觉评审。
+/// 节日图案与顶栏效果图：FESTIVAL_PREVIEW_DIR=<目录> 时导出，只用于视觉评审。
 void main() {
   const dir = String.fromEnvironment('FESTIVAL_PREVIEW_DIR');
 
@@ -25,8 +26,8 @@ void main() {
       for (final f in Directory('assets/themes').listSync().whereType<File>())
         ThemeSpec.fromJson(jsonDecode(f.readAsStringSync()) as Map<String, dynamic>),
     ]);
-    final rows = <(String, ThemeData, ThemeData, FestivalPatternKind)>[];
-    for (final id in FestivalMotif.ids) {
+    final rows = <(String, ThemeData, ThemeData)>[];
+    for (final id in ThemeScene.festivals.keys) {
       final spec = ThemeRegistry.byId('festival-$id');
       final resolved = ThemeResolver.resolve(
         spec: spec,
@@ -35,21 +36,14 @@ void main() {
         seed: Colors.blue,
         variant: DynamicSchemeVariant.tonalSpot,
       );
-      final kind = FestivalPatternKind.forFestival(id);
       rows.add((
         id,
         ThemeData(colorScheme: resolved.light),
         ThemeData(colorScheme: resolved.dark),
-        kind,
       ));
-      for (final s in [resolved.light, resolved.dark]) {
-        await tester.runAsync(
-          () => FestivalPattern.obtain(kind, _ink(s)),
-        );
-      }
     }
 
-    tester.view.physicalSize = const Size(1360, 8 * 150 + 20);
+    tester.view.physicalSize = Size(1360, rows.length * 150.0 + 20);
     tester.view.devicePixelRatio = 1;
     addTearDown(tester.view.reset);
     await tester.pumpWidget(
@@ -63,12 +57,12 @@ void main() {
               padding: const EdgeInsets.all(10),
               child: Column(
                 children: [
-                  for (final (id, light, dark, kind) in rows)
+                  for (final (id, light, dark) in rows)
                     Row(
                       children: [
-                        _Cell(theme: light, id: id, kind: kind),
+                        _Cell(theme: light, id: id),
                         const SizedBox(width: 10),
-                        _Cell(theme: dark, id: id, kind: kind),
+                        _Cell(theme: dark, id: id),
                       ],
                     ),
                 ],
@@ -98,7 +92,7 @@ void main() {
     ]);
     const frames = 8;
     final rows = <Widget>[];
-    for (final id in FestivalMotif.ids) {
+    for (final id in ThemeScene.festivals.keys) {
       final resolved = ThemeResolver.resolve(
         spec: ThemeRegistry.byId('festival-$id'),
         mode: ThemeMode.system,
@@ -129,7 +123,7 @@ void main() {
         ),
       );
     }
-    tester.view.physicalSize = const Size(frames * 80 + 50, 8 * 84 + 30);
+    tester.view.physicalSize = Size(frames * 80.0 + 50, rows.length * 84.0 + 30);
     tester.view.devicePixelRatio = 1;
     addTearDown(tester.view.reset);
     await tester.pumpWidget(
@@ -195,12 +189,10 @@ void main() {
       );
       final scheme =
           brightness == Brightness.light ? resolved.light : resolved.dark;
-      final kind = FestivalPatternKind.forFestival(id);
-      await tester.runAsync(() => FestivalPattern.obtain(kind, _ink(scheme)));
       phones.add(
         Theme(
           data: ThemeData(colorScheme: scheme, fontFamily: 'MiSans'),
-          child: _ScenePhone(id: id, kind: kind),
+          child: _ScenePhone(id: id),
         ),
       );
     }
@@ -242,12 +234,11 @@ void main() {
   });
 }
 
-/// 场景：标题栏挂件 + 下拉刷新圆片 + 空状态角标，铺在节日底纹上
+/// 场景：顶栏、下拉刷新圆片和空状态角标
 class _ScenePhone extends StatelessWidget {
-  const _ScenePhone({required this.id, required this.kind});
+  const _ScenePhone({required this.id});
 
   final String id;
-  final FestivalPatternKind kind;
 
   @override
   Widget build(BuildContext context) {
@@ -260,10 +251,12 @@ class _ScenePhone extends StatelessWidget {
         child: Stack(
           children: [
             Positioned.fill(
-              child: FestivalPatternBackground(
-                kind: kind,
-                color: s.surface,
-                ink: _ink(s),
+              child: MediaQuery(
+                data: const MediaQueryData(viewPadding: EdgeInsets.only(top: 24)),
+                child: ThemeSceneBackground(
+                  scene: ThemeScene.festivals[id]!,
+                  scheme: s,
+                ),
               ),
             ),
             Column(
@@ -280,10 +273,6 @@ class _ScenePhone extends StatelessWidget {
                         onPressed: () {},
                       ),
                       Text('最新', style: Theme.of(context).textTheme.titleLarge),
-                      Padding(
-                        padding: const EdgeInsets.symmetric(horizontal: 6),
-                        child: FestivalMotif(festivalId: id, size: 22),
-                      ),
                       const Spacer(),
                       IconButton(
                         icon: const Icon(Icons.search_rounded),
@@ -326,14 +315,11 @@ class _ScenePhone extends StatelessWidget {
   }
 }
 
-Color _ink(ColorScheme s) => festivalPatternInk(s);
-
 class _Cell extends StatelessWidget {
-  const _Cell({required this.theme, required this.id, required this.kind});
+  const _Cell({required this.theme, required this.id});
 
   final ThemeData theme;
   final String id;
-  final FestivalPatternKind kind;
 
   @override
   Widget build(BuildContext context) {
@@ -355,7 +341,7 @@ class _Cell extends StatelessWidget {
                   FestivalMotif(festivalId: id, size: 24),
                   FestivalMotif(festivalId: id, size: 48),
                   FestivalMotif(festivalId: id, size: 96),
-                  // 一次性动效的中间帧
+                  // 刷新动效的中间帧
                   FestivalMotif(
                     festivalId: id,
                     size: 48,
@@ -367,10 +353,9 @@ class _Cell extends StatelessWidget {
             ),
             SizedBox(
               width: 285,
-              child: FestivalPatternBackground(
-                kind: kind,
-                color: s.surface,
-                ink: _ink(s),
+              child: ThemeSceneBackground(
+                scene: ThemeScene.festivals[id]!,
+                scheme: s,
               ),
             ),
           ],

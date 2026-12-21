@@ -59,6 +59,17 @@ void main() {
       expect(ThemeStyle.fromJson(style.toJson()), style);
     });
 
+    test('所有页面纹理都能往返，导入的纹理不能指定文件路径', () {
+      for (final texture in TextureStyle.values) {
+        final style = ThemeStyle.material.copyWith(texture: texture);
+        expect(ThemeStyle.fromJson(style.toJson()), style);
+      }
+      expect(
+        () => ThemeStyle.fromJson({'texture': '../other'}),
+        throwsFormatException,
+      );
+    });
+
     test('无效取值拒绝', () {
       expect(
         () => ThemeStyle.fromJson({'surfaces': 'glass'}),

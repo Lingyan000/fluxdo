@@ -107,7 +107,7 @@ class ThemeState {
   /// 今天所处的节日窗口（与开关、跳过无关）
   final FestivalOccurrence? festival;
 
-  /// 节日装饰（图案挂件、刷新指示、空状态点缀、页面底纹）开关
+  /// 节日装饰（顶栏、刷新指示、空状态点缀）开关
   final bool festivalDecorEnabled;
 
   /// 调试预览的节日 id：不看日期、开关与跳过，直接按该节日生效；不持久化
@@ -196,19 +196,33 @@ class ThemeState {
   bool get isFestivalDecorActive =>
       festivalDecorEnabled && activeFestival != null;
 
-  /// 节日底纹是否生效：与用户背景图共用页面背景层，背景图优先
-  bool get isFestivalPatternActive =>
-      !isTransparentActive && isFestivalDecorActive;
+  /// 用户背景图优先。节日期间即使关闭装饰也只显示节日配色，
+  /// 避免把日常主题的天空叠在另一套配色上。
+  ThemeScene? get pageScene {
+    if (isTransparentActive) return null;
+    final current = activeFestival;
+    if (current == null) return effectiveStyle.texture.scene;
+    return festivalDecorEnabled
+        ? ThemeScene.festivals[current.festival.id]
+        : null;
+  }
 
-  /// 纸张纹理是否生效：用户背景图、节日底纹优先
-  bool get isPaperTextureActive =>
-      !isTransparentActive &&
-      !isFestivalPatternActive &&
-      effectiveStyle.texture == TextureStyle.paper;
+  /// 用户图片和节日装饰优先。胶片只铺在卡片后方，纸张从正文透出。
+  TextureStyle? get tiledTexture {
+    if (isTransparentActive || isFestivalDecorActive) return null;
+    final texture = effectiveStyle.texture;
+    return switch (texture) {
+      TextureStyle.paper || TextureStyle.grain => texture,
+      TextureStyle.none || TextureStyle.galaxy || TextureStyle.cumulus => null,
+    };
+  }
 
-  /// 页面是否铺独立背景（用户背景图、节日底纹或纸张纹理），表面类颜色需要透出
+  bool get isPaperTextureActive => tiledTexture == TextureStyle.paper;
+  bool get transparentContent => isTransparentActive || isPaperTextureActive;
+
+  /// 页面是否铺独立背景，标题栏和导航栏需要透出。
   bool get hasPageBackground =>
-      isTransparentActive || isFestivalPatternActive || isPaperTextureActive;
+      isTransparentActive || pageScene != null || tiledTexture != null;
 
   /// 当前生效的圆角风格：用户指定优先，否则取主题推荐
   ShapePreset get effectiveShapePreset => shapeOverride ?? themeSpec.shape;

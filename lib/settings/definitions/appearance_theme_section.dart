@@ -83,6 +83,7 @@ class _ThemeLivePreview extends ConsumerWidget {
                       scheme: scheme,
                       shapes: shapes,
                       style: context.themeStyle,
+                      scene: state.pageScene,
                       cornerRadius: 12,
                     ),
                   ),
@@ -158,6 +159,7 @@ class _MiniScreen extends StatelessWidget {
     required this.scheme,
     required this.shapes,
     required this.style,
+    required this.scene,
     required this.cornerRadius,
   });
 
@@ -168,6 +170,7 @@ class _MiniScreen extends StatelessWidget {
 
   /// 界面风格：容器、悬浮按钮、底栏按它绘制
   final ThemeStyle style;
+  final ThemeScene? scene;
   final double cornerRadius;
 
   @override
@@ -184,8 +187,17 @@ class _MiniScreen extends StatelessWidget {
       child: ClipRSuperellipse(
         borderRadius: radius,
         child: CustomPaint(
-          painter: _MiniHomePainter(scheme, shapes, style),
-          child: const SizedBox.expand(),
+          foregroundPainter: _MiniHomePainter(scheme, shapes, style),
+          child: scene == null
+              ? ColoredBox(
+                  color: scheme.surface,
+                  child: const SizedBox.expand(),
+                )
+              : ThemeSceneBackground(
+                  scene: scene!,
+                  scheme: scheme,
+                  thumbnail: true,
+                ),
         ),
       ),
     );
@@ -220,9 +232,6 @@ class _MiniHomePainter extends CustomPainter {
         paint,
       );
     }
-
-    paint.color = scheme.surface;
-    canvas.drawRect(Offset.zero & size, paint);
 
     final pad = w * 0.07;
     final line = h * 0.016;
@@ -547,6 +556,7 @@ class _ThemeCard extends StatelessWidget {
       scheme: scheme,
       shapes: shapes,
       style: style,
+      scene: style.texture.scene,
       cornerRadius: 10,
     );
     return SizedBox(

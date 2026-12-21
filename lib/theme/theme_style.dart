@@ -1,5 +1,9 @@
 import 'package:material_ui/material_ui.dart';
 
+import 'scene/theme_scene.dart' show ThemeScene;
+
+export 'scene/theme_scene.dart' show ThemeScene;
+
 /// 容器（卡片、设置分组、话题卡、楼层）的呈现方式。
 enum SurfaceStyle {
   /// 色块填充、层级靠明度区分（Material 默认）
@@ -56,8 +60,17 @@ enum NavIndicatorStyle {
 /// 输入框外观。
 enum InputStyle { filled, outlined, underline }
 
-/// 页面底的质感。
-enum TextureStyle { none, paper }
+/// 页面底的质感。纸张和胶片颗粒平铺，天空只点缀顶栏。
+enum TextureStyle {
+  none,
+  paper,
+  grain,
+  galaxy(ThemeScene.galaxy),
+  cumulus(ThemeScene.cumulus);
+
+  const TextureStyle([this.scene]);
+  final ThemeScene? scene;
+}
 
 /// 帖子引用块的外观。
 enum QuoteStyle {

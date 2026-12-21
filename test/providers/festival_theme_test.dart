@@ -8,10 +8,12 @@ import 'package:fluxdo/l10n/s.dart';
 import 'package:fluxdo/providers/theme_provider.dart';
 import 'package:fluxdo/settings/definitions/appearance_defs.dart';
 import 'package:fluxdo/settings/settings_renderer.dart';
+import 'package:fluxdo/theme/app_background.dart';
 import 'package:fluxdo/theme/festival_calendar.dart';
 import 'package:fluxdo/theme/shape_presets.dart';
 import 'package:fluxdo/theme/theme_registry.dart';
 import 'package:fluxdo/theme/theme_spec.dart';
+import 'package:fluxdo/theme/theme_style.dart';
 import 'package:fluxdo/widgets/festival_greeting.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 
@@ -127,10 +129,13 @@ void main() {
     expect(notifier.state.activeFestival, isNull);
   });
 
-  test('节日装饰：底纹优先于纸张纹理，关闭装饰后只换配色', () async {
-    final notifier = await load({'festival_enabled': true, 'theme_id': 'paper'});
+  test('节日装饰：顶栏场景优先于纸张纹理，关闭装饰后只换配色', () async {
+    final notifier = await load({
+      'festival_enabled': true,
+      'theme_id': 'paper',
+    });
     expect(notifier.state.isFestivalDecorActive, isTrue);
-    expect(notifier.state.isFestivalPatternActive, isTrue);
+    expect(notifier.state.pageScene, ThemeScene.spring);
     expect(notifier.state.isPaperTextureActive, isFalse);
     expect(notifier.state.hasPageBackground, isTrue);
 
@@ -138,6 +143,37 @@ void main() {
     expect(notifier.state.activeFestival, isNotNull);
     expect(notifier.state.isFestivalDecorActive, isFalse);
     expect(notifier.state.isPaperTextureActive, isTrue);
+  });
+
+  test('节日插画临时替换日常插画，关闭装饰不混色，跳过节日后恢复', () async {
+    final notifier = await load({'theme_id': 'galaxy'});
+    expect(notifier.state.pageScene, ThemeScene.spring);
+    await notifier.setFestivalDecorEnabled(false);
+    expect(notifier.state.effectiveColorSpec.id, 'festival-spring');
+    expect(notifier.state.pageScene, isNull);
+    expect(notifier.state.hasPageBackground, isFalse);
+
+    await notifier.skipCurrentFestival();
+    expect(notifier.state.pageScene, ThemeScene.galaxy);
+    expect(notifier.state.hasPageBackground, isTrue);
+  });
+
+  test('用户背景图优先于日常和节日插画，无图时仍显示当前主题', () async {
+    final notifier = await load({
+      'theme_id': 'cumulus',
+      'theme_transparent': true,
+    });
+    for (final festivalEnabled in [true, false]) {
+      final state = notifier.state.copyWith(festivalEnabled: festivalEnabled);
+      expect(state.pageScene?.name, festivalEnabled ? 'spring' : 'cumulus');
+      final withImage = state.copyWith(
+        background: const AppBackground(imagePath: 'my-wallpaper.png'),
+      );
+      expect(withImage.isTransparentActive, isTrue);
+      expect(withImage.pageScene, isNull);
+      expect(withImage.hasPageBackground, isTrue);
+      expect(withImage.isFestivalDecorActive, festivalEnabled);
+    }
   });
 
   group('界面', () {
