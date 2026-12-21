@@ -41,6 +41,9 @@ class EdgeSelectService {
 
   final ValueNotifier<EdgeSelectStatus?> statusNotifier = ValueNotifier(null);
 
+  /// 最近一次开启或核心启动时的配置下发是否被网络核心拒绝。
+  final ValueNotifier<bool> configSyncFailedNotifier = ValueNotifier(false);
+
   SharedPreferences? _prefs;
   Object? _persistedState;
   String? _persistedStateCanonicalJson;
@@ -56,8 +59,13 @@ class EdgeSelectService {
 
   EdgeSelectStatus? get status => statusNotifier.value;
 
+  /// 当前已保存（或尝试开启）的配置是否未被网络核心接受。
+  bool get configSyncFailed => configSyncFailedNotifier.value;
+
   /// 当前原生网络核心是否支持节点优选。
   bool get isSupported => _coreService.supportsEdgeSelect;
+
+  bool get _canPushToCore => !_disposed && isSupported && _coreService.isRunning;
 
   /// 是否处于前台轮询状态（供测试验证退后台停止轮询）。
   @visibleForTesting
@@ -98,16 +106,27 @@ class EdgeSelectService {
     }
 
     // 核心若已完成启动（如延迟初始化场景），立即补推一次配置。
-    if (_coreService.isRunning) {
-      _pushConfigToCore();
-      if (enabled && isSupported) {
-        await refreshStatus();
+    if (_canPushToCore) {
+      final pushed = _pushSettingsToCore(current);
+      if (pushed) {
+        configSyncFailedNotifier.value = false;
+        if (enabled) {
+          await refreshStatus();
+        }
+        _syncPolling();
+      } else {
+        if (enabled) {
+          configSyncFailedNotifier.value = true;
+        }
+        _stopPolling();
       }
-      _syncPolling();
     }
   }
 
   /// 开关总开关「Cloudflare 节点优选」。
+  ///
+  /// 核心在运行时会先下发配置，核心接受后才落盘并更新状态；
+  /// 核心拒绝时保留原状态并标记配置未被核心接受，避免界面误显示为已生效。
   Future<bool> setEnabled(bool enabled) async {
     final prefs = _prefs;
     if (prefs == null || _disposed) return false;
@@ -119,107 +138,266 @@ class EdgeSelectService {
       return false;
     }
     final previous = current.enabled;
+    final nextSettings = current.copyWith(enabled: enabled);
     if (previous == enabled) {
-      _pushConfigToCore();
+      if (_canPushToCore) {
+        final pushed = _pushSettingsToCore(nextSettings);
+        if (!pushed) {
+          if (enabled) {
+            configSyncFailedNotifier.value = true;
+          }
+          _stopPolling();
+          return false;
+        }
+        configSyncFailedNotifier.value = false;
+      }
       _syncPolling();
       return true;
     }
 
+    if (_canPushToCore) {
+      final pushed = _pushSettingsToCore(nextSettings);
+      if (!pushed) {
+        configSyncFailedNotifier.value = true;
+        return false;
+      }
+      configSyncFailedNotifier.value = false;
+    }
+
     await prefs.setBool(EdgeSelectConstants.enabledKey, enabled);
-    settingsNotifier.value = current.copyWith(enabled: enabled);
+    settingsNotifier.value = nextSettings;
     _logSettingChange(EdgeSelectConstants.enabledKey, previous, enabled);
 
-    _pushConfigToCore();
     if (!enabled) {
       _fastPollPending = false;
       _stopPolling();
-      final latest = await refreshStatus();
-      if (latest == null) {
+      if (_canPushToCore) {
+        final latest = await refreshStatus();
+        if (latest == null) {
+          statusNotifier.value = null;
+        }
+      } else {
         statusNotifier.value = null;
       }
-    } else {
+    } else if (_canPushToCore) {
       await refreshStatus();
       _armFastPolling();
     }
     return true;
   }
 
-  /// 开关子选项「使用 atlas 节点池」。
-  Future<void> setAtlasEnabled(bool enabled) async {
+  /// 合并候选来源设置并开启节点优选，确保首次下发给核心的配置即为调整后的来源。
+  ///
+  /// 核心在运行时先下发再落盘；若核心拒绝，则不开启、不落盘，并标记
+  /// [configSyncFailedNotifier] 供界面提示。
+  Future<EdgeSelectAtlasUrlResult> enableWithSources({
+    required bool atlasEnabled,
+    required bool communityEnabled,
+    String? rawAtlasUrl,
+    bool updateAtlasUrl = false,
+  }) async {
     final prefs = _prefs;
-    if (prefs == null || _disposed) return;
-    final previous = current.atlasEnabled;
-    if (previous == enabled) return;
+    if (prefs == null || _disposed) return EdgeSelectAtlasUrlResult.notReady;
+    if (!isSupported) {
+      NetworkLogger.log(
+        '[EdgeSelect] 当前网络核心不支持节点优选，忽略开启',
+        level: 'warning',
+      );
+      return EdgeSelectAtlasUrlResult.notReady;
+    }
 
-    await prefs.setBool(EdgeSelectConstants.atlasKey, enabled);
-    settingsNotifier.value = current.copyWith(atlasEnabled: enabled);
-    _logSettingChange(EdgeSelectConstants.atlasKey, previous, enabled);
+    final String? nextCustomUrl;
+    if (!updateAtlasUrl) {
+      nextCustomUrl = current.customAtlasUrl;
+    } else {
+      final trimmed = rawAtlasUrl?.trim() ?? '';
+      if (trimmed.isEmpty) {
+        nextCustomUrl = null;
+      } else {
+        final valid = EdgeSelectConstants.parseValidAtlasUrl(trimmed);
+        if (valid == null) return EdgeSelectAtlasUrlResult.invalidUrl;
+        nextCustomUrl = valid == EdgeSelectConstants.atlasRoutesUrl
+            ? null
+            : valid;
+      }
+    }
 
-    if (current.enabled && isSupported) {
-      _pushConfigToCore();
+    final previous = current;
+    final nextSettings = EdgeSelectSettings(
+      enabled: true,
+      atlasEnabled: atlasEnabled,
+      communityEnabled: communityEnabled,
+      customAtlasUrl: nextCustomUrl,
+    );
+
+    if (_canPushToCore) {
+      final pushed = _pushSettingsToCore(nextSettings);
+      if (!pushed) {
+        configSyncFailedNotifier.value = true;
+        return EdgeSelectAtlasUrlResult.coreRejected;
+      }
+      configSyncFailedNotifier.value = false;
+    }
+
+    if (previous.atlasEnabled != atlasEnabled) {
+      await prefs.setBool(EdgeSelectConstants.atlasKey, atlasEnabled);
+      _logSettingChange(
+        EdgeSelectConstants.atlasKey,
+        previous.atlasEnabled,
+        atlasEnabled,
+      );
+    }
+    if (previous.customAtlasUrl != nextCustomUrl) {
+      if (nextCustomUrl == null) {
+        await prefs.remove(EdgeSelectConstants.atlasUrlKey);
+      } else {
+        await prefs.setString(EdgeSelectConstants.atlasUrlKey, nextCustomUrl);
+      }
+      _logSettingChange(
+        EdgeSelectConstants.atlasUrlKey,
+        previous.customAtlasUrl,
+        nextCustomUrl,
+      );
+    }
+    if (previous.communityEnabled != communityEnabled) {
+      await prefs.setBool(EdgeSelectConstants.communityKey, communityEnabled);
+      _logSettingChange(
+        EdgeSelectConstants.communityKey,
+        previous.communityEnabled,
+        communityEnabled,
+      );
+    }
+    if (!previous.enabled) {
+      await prefs.setBool(EdgeSelectConstants.enabledKey, true);
+      _logSettingChange(EdgeSelectConstants.enabledKey, previous.enabled, true);
+    }
+
+    settingsNotifier.value = nextSettings;
+    if (_canPushToCore) {
       await refreshStatus();
       _armFastPolling();
     }
+    return EdgeSelectAtlasUrlResult.saved;
+  }
+
+  /// 开关子选项「使用 atlas 节点池」。
+  ///
+  /// 优选已开启且核心在运行时，先下发、核心接受后再落盘与更新界面；
+  /// 核心拒绝时返回 false 并保持原值。
+  Future<bool> setAtlasEnabled(bool enabled) async {
+    final prefs = _prefs;
+    if (prefs == null || _disposed) return false;
+    final previous = current.atlasEnabled;
+    if (previous == enabled && !configSyncFailed) return true;
+
+    final nextSettings = current.copyWith(atlasEnabled: enabled);
+    if (current.enabled && _canPushToCore) {
+      final pushed = _pushSettingsToCore(nextSettings);
+      if (!pushed) return false;
+      configSyncFailedNotifier.value = false;
+    }
+
+    if (previous != enabled) {
+      await prefs.setBool(EdgeSelectConstants.atlasKey, enabled);
+      settingsNotifier.value = nextSettings;
+      _logSettingChange(EdgeSelectConstants.atlasKey, previous, enabled);
+    }
+
+    if (current.enabled && _canPushToCore) {
+      await refreshStatus();
+      _armFastPolling();
+    }
+    return true;
   }
 
   /// 设置自定义 Atlas 节点表地址；传 null 或空字符串表示恢复默认地址。
   ///
-  /// 非空但不是合法 `https://` 地址时返回 false，不保存也不下发给核心。
-  Future<bool> setAtlasRoutesUrl(String? rawUrl) async {
+  /// - 非空但不是合法 `https://` 地址时返回 [EdgeSelectAtlasUrlResult.invalidUrl]；
+  /// - 优选已开启且核心在运行时先下发，核心拒绝时保留旧地址、不落盘并返回
+  ///   [EdgeSelectAtlasUrlResult.coreRejected]；
+  /// - 优选未开启或核心未运行时仅按 Dart 校验保存，待后续开启或核心启动时下发。
+  Future<EdgeSelectAtlasUrlResult> setAtlasRoutesUrl(String? rawUrl) async {
     final prefs = _prefs;
-    if (prefs == null || _disposed) return false;
+    if (prefs == null || _disposed) return EdgeSelectAtlasUrlResult.notReady;
     final trimmed = rawUrl?.trim() ?? '';
     final String? nextCustomUrl;
     if (trimmed.isEmpty) {
       nextCustomUrl = null;
     } else {
       final valid = EdgeSelectConstants.parseValidAtlasUrl(trimmed);
-      if (valid == null) return false;
+      if (valid == null) return EdgeSelectAtlasUrlResult.invalidUrl;
       nextCustomUrl = valid == EdgeSelectConstants.atlasRoutesUrl
           ? null
           : valid;
     }
 
     final previous = current.customAtlasUrl;
-    if (previous == nextCustomUrl) return true;
-
-    if (nextCustomUrl == null) {
-      await prefs.remove(EdgeSelectConstants.atlasUrlKey);
-    } else {
-      await prefs.setString(EdgeSelectConstants.atlasUrlKey, nextCustomUrl);
+    if (previous == nextCustomUrl && !configSyncFailed) {
+      return EdgeSelectAtlasUrlResult.saved;
     }
-    settingsNotifier.value = current.copyWith(
+
+    final nextSettings = current.copyWith(
       customAtlasUrl: () => nextCustomUrl,
     );
-    _logSettingChange(EdgeSelectConstants.atlasUrlKey, previous, nextCustomUrl);
+    if (current.enabled && _canPushToCore) {
+      final pushed = _pushSettingsToCore(nextSettings);
+      if (!pushed) return EdgeSelectAtlasUrlResult.coreRejected;
+      configSyncFailedNotifier.value = false;
+    }
 
-    if (current.enabled && isSupported) {
-      _pushConfigToCore();
+    if (previous != nextCustomUrl) {
+      if (nextCustomUrl == null) {
+        await prefs.remove(EdgeSelectConstants.atlasUrlKey);
+      } else {
+        await prefs.setString(EdgeSelectConstants.atlasUrlKey, nextCustomUrl);
+      }
+      settingsNotifier.value = nextSettings;
+      _logSettingChange(
+        EdgeSelectConstants.atlasUrlKey,
+        previous,
+        nextCustomUrl,
+      );
+    }
+
+    if (current.enabled && _canPushToCore) {
+      await refreshStatus();
+      _armFastPolling();
+    }
+    return EdgeSelectAtlasUrlResult.saved;
+  }
+
+  /// 恢复默认 Atlas 节点表地址。
+  Future<EdgeSelectAtlasUrlResult> resetAtlasRoutesUrl() =>
+      setAtlasRoutesUrl(null);
+
+  /// 开关子选项「使用社区优选域名」。
+  ///
+  /// 优选已开启且核心在运行时，先下发、核心接受后再落盘与更新界面；
+  /// 核心拒绝时返回 false 并保持原值。
+  Future<bool> setCommunityEnabled(bool enabled) async {
+    final prefs = _prefs;
+    if (prefs == null || _disposed) return false;
+    final previous = current.communityEnabled;
+    if (previous == enabled && !configSyncFailed) return true;
+
+    final nextSettings = current.copyWith(communityEnabled: enabled);
+    if (current.enabled && _canPushToCore) {
+      final pushed = _pushSettingsToCore(nextSettings);
+      if (!pushed) return false;
+      configSyncFailedNotifier.value = false;
+    }
+
+    if (previous != enabled) {
+      await prefs.setBool(EdgeSelectConstants.communityKey, enabled);
+      settingsNotifier.value = nextSettings;
+      _logSettingChange(EdgeSelectConstants.communityKey, previous, enabled);
+    }
+
+    if (current.enabled && _canPushToCore) {
       await refreshStatus();
       _armFastPolling();
     }
     return true;
-  }
-
-  /// 恢复默认 Atlas 节点表地址。
-  Future<bool> resetAtlasRoutesUrl() => setAtlasRoutesUrl(null);
-
-  /// 开关子选项「使用社区优选域名」。
-  Future<void> setCommunityEnabled(bool enabled) async {
-    final prefs = _prefs;
-    if (prefs == null || _disposed) return;
-    final previous = current.communityEnabled;
-    if (previous == enabled) return;
-
-    await prefs.setBool(EdgeSelectConstants.communityKey, enabled);
-    settingsNotifier.value = current.copyWith(communityEnabled: enabled);
-    _logSettingChange(EdgeSelectConstants.communityKey, previous, enabled);
-
-    if (current.enabled && isSupported) {
-      _pushConfigToCore();
-      await refreshStatus();
-      _armFastPolling();
-    }
   }
 
   /// 手动触发重新优选。
@@ -280,21 +458,29 @@ class EdgeSelectService {
   }
 
   void _handleCoreStarted() {
-    if (_disposed || _prefs == null) return;
-    _pushConfigToCore();
-    _syncPolling();
-    if (isSupported && current.enabled) {
-      unawaited(refreshStatus());
+    if (_disposed || _prefs == null || !_canPushToCore) return;
+    final pushed = _pushSettingsToCore(current);
+    if (pushed) {
+      configSyncFailedNotifier.value = false;
+      _syncPolling();
+      if (current.enabled) {
+        unawaited(refreshStatus());
+      }
+    } else {
+      if (current.enabled) {
+        configSyncFailedNotifier.value = true;
+      }
+      _stopPolling();
     }
   }
 
-  bool _pushConfigToCore() {
-    if (_disposed || !isSupported || !_coreService.isRunning) return false;
-    final payload = jsonEncode(current.toCoreConfig(state: _persistedState));
+  bool _pushSettingsToCore(EdgeSelectSettings settings) {
+    if (!_canPushToCore) return false;
+    final payload = jsonEncode(settings.toCoreConfig(state: _persistedState));
     final code = _coreService.setEdgeSelect(payload);
     if (code != 0) {
       NetworkLogger.log(
-        '[EdgeSelect] 下发节点优选配置失败 (code=$code, enabled=${current.enabled})',
+        '[EdgeSelect] 下发节点优选配置失败 (code=$code, enabled=${settings.enabled})',
         level: 'warning',
       );
       return false;
@@ -393,14 +579,26 @@ class EdgeSelectService {
 
   void _logSettingChange(String key, Object? previous, Object? value) {
     if (!LogWriter.isInitialized) return;
+    final isAtlasUrl = key == EdgeSelectConstants.atlasUrlKey;
     LogWriter.instance.write({
       'type': 'settings',
       'event': 'network_setting_changed',
       'setting': key,
-      'previousValue': previous,
-      'value': value,
+      'previousValue': isAtlasUrl ? _atlasUrlLogTag(previous) : previous,
+      'value': isAtlasUrl ? _atlasUrlLogTag(value) : value,
       'persistent': true,
     });
+  }
+
+  /// 自定义 Atlas 地址可能包含路径凭证，日志仅记录是否使用自定义地址。
+  String _atlasUrlLogTag(Object? raw) {
+    if (raw == null) return 'default';
+    if (raw is String) {
+      final trimmed = raw.trim();
+      if (trimmed.isEmpty || trimmed == 'default') return 'default';
+      return 'custom';
+    }
+    return 'custom';
   }
 
   @visibleForTesting
@@ -413,5 +611,6 @@ class EdgeSelectService {
     }
     settingsNotifier.dispose();
     statusNotifier.dispose();
+    configSyncFailedNotifier.dispose();
   }
 }

@@ -23,8 +23,9 @@ class EdgeSelectConstants {
 
   /// 校验并规范化自定义 Atlas 节点表地址；不合法时返回 null。
   ///
-  /// 与核心侧校验规则保持一致：仅接受 `https://`、非空主机名、不含 userinfo、
-  /// 不含空白/非 ASCII 字符与 fragment。
+  /// 与核心侧校验规则保持一致：先去除首尾空白，仅接受 `https://`、
+  /// 非空主机名、合法端口（1..65535，拒绝空端口与非数字端口）、
+  /// 不含 userinfo、不含空白/非 ASCII 字符与 fragment。
   static String? parseValidAtlasUrl(String? raw) {
     if (raw == null) return null;
     final trimmed = raw.trim();
@@ -32,6 +33,48 @@ class EdgeSelectConstants {
     if (trimmed.codeUnits.any((c) => c <= 0x20 || c >= 0x7f)) return null;
     if (!trimmed.toLowerCase().startsWith('https://')) return null;
     final normalized = 'https://${trimmed.substring('https://'.length)}';
+    if (normalized.contains('#')) return null;
+
+    // 显式校验 authority 与端口，补齐 Dart Uri.tryParse 对端口 0、超 65535 及空端口的宽松行为。
+    final rest = normalized.substring('https://'.length);
+    final authorityEnd = rest.indexOf(RegExp(r'[/?#]'));
+    final authority = authorityEnd == -1
+        ? rest
+        : rest.substring(0, authorityEnd);
+    if (authority.isEmpty || authority.contains('@')) return null;
+
+    final String portPart;
+    if (authority.startsWith('[')) {
+      final closeBracket = authority.indexOf(']');
+      if (closeBracket <= 1) return null;
+      final afterBracket = authority.substring(closeBracket + 1);
+      if (afterBracket.isEmpty) {
+        portPart = '';
+      } else if (afterBracket.startsWith(':')) {
+        portPart = afterBracket.substring(1);
+        if (portPart.isEmpty) return null;
+      } else {
+        return null;
+      }
+    } else {
+      final colonIndex = authority.indexOf(':');
+      if (colonIndex == -1) {
+        portPart = '';
+      } else {
+        if (colonIndex == 0 || authority.indexOf(':', colonIndex + 1) != -1) {
+          return null;
+        }
+        portPart = authority.substring(colonIndex + 1);
+        if (portPart.isEmpty) return null;
+      }
+    }
+
+    if (portPart.isNotEmpty) {
+      if (!RegExp(r'^\d+$').hasMatch(portPart)) return null;
+      final port = int.tryParse(portPart);
+      if (port == null || port < 1 || port > 65535) return null;
+    }
+
     final uri = Uri.tryParse(normalized);
     if (uri == null ||
         uri.scheme != 'https' ||
@@ -39,6 +82,9 @@ class EdgeSelectConstants {
         uri.host.isEmpty ||
         uri.userInfo.isNotEmpty ||
         uri.hasFragment) {
+      return null;
+    }
+    if (uri.hasPort && (uri.port < 1 || uri.port > 65535)) {
       return null;
     }
     return normalized;
@@ -262,6 +308,21 @@ class EdgeSelectStatus {
       state: json['state'],
     );
   }
+}
+
+/// 保存或下发自定义 Atlas 节点表地址的结果。
+enum EdgeSelectAtlasUrlResult {
+  /// 已保存（优选开启且核心运行时，同时已被网络核心接受）。
+  saved,
+
+  /// 地址格式不合法（未保存、未下发）。
+  invalidUrl,
+
+  /// 网络核心拒绝该配置（已保留原配置、未落盘）。
+  coreRejected,
+
+  /// 服务未初始化、当前核心不支持或已释放。
+  notReady,
 }
 
 /// 手动触发重新优选的结果。
