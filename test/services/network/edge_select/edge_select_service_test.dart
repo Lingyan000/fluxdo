@@ -1,6 +1,9 @@
 import 'dart:convert';
+import 'dart:io';
 
 import 'package:flutter_test/flutter_test.dart';
+import 'package:fluxdo/services/log/log_policy.dart';
+import 'package:fluxdo/services/log/log_writer.dart';
 import 'package:fluxdo/services/network/core/net_core_bindings.dart';
 import 'package:fluxdo/services/network/core/net_core_service.dart';
 import 'package:fluxdo/services/network/edge_select/edge_select_models.dart';
@@ -151,6 +154,44 @@ void main() {
     test('非法 JSON 或非对象载荷返回 null', () {
       for (final invalid in [null, '', '   ', '{broken', '[]', '"text"', '42']) {
         expect(EdgeSelectStatus.tryParseJson(invalid), isNull, reason: '$invalid');
+      }
+    });
+  });
+
+  group('EdgeSelectConstants.parseValidAtlasUrl 两端一致表驱动校验', () {
+    const cases = <(String input, bool expectedValid, String reason)>[
+      // 接受用例（与 Rust deserialize_atlas_url 逐条对齐）
+      ('https://atlas.test/v1/routes', true, '标准 https 路径'),
+      ('https://atlas.test', true, '无路径 https'),
+      ('https://atlas.test:8443/v1/routes?key=abc', true, '带合法端口与查询参数'),
+      ('https://ATLAS.test/V1/Routes', true, '主机与路径含大写字母'),
+      ('https://192.0.2.1/v1/routes', true, 'IPv4 主机'),
+      ('https://[2001:db8::1]:8443/v1/routes', true, 'IPv6 主机与合法端口'),
+      ('  https://atlas.test/v1/routes  ', true, '首尾空白去除后合法'),
+      // 拒绝用例
+      ('http://atlas.test/v1/routes', false, '不是 https'),
+      ('ftp://atlas.test/v1/routes', false, 'ftp 协议'),
+      ('atlas.test/v1/routes', false, '缺少 scheme'),
+      ('https:///v1/routes', false, '缺少主机'),
+      ('https://user@atlas.test/v1/routes', false, '带用户名'),
+      ('https://user:pass@atlas.test/v1/routes', false, '带用户名与密码'),
+      ('https://atlas.test:65536/v1/routes', false, '端口超范围 65536'),
+      ('https://atlas.test:0/v1/routes', false, '端口 0'),
+      ('https://atlas.test:/v1/routes', false, '端口为空'),
+      ('https://atlas.test:abc/v1/routes', false, '端口不是数字'),
+      ('https://atlas.test/v1/routes#frag', false, '带 fragment'),
+      ('https://atlas.test/v1/ routes', false, '中间含空白'),
+      ('https://例子.test/v1/routes', false, '非 ASCII 字符'),
+    ];
+
+    test('逐条匹配约定校验用例表', () {
+      for (final (input, expectedValid, reason) in cases) {
+        final parsed = EdgeSelectConstants.parseValidAtlasUrl(input);
+        expect(
+          parsed != null,
+          expectedValid,
+          reason: '$reason: $input (parsed=$parsed)',
+        );
       }
     });
   });
@@ -450,12 +491,15 @@ void main() {
         'https://',
         'https:///v1/routes',
         'https://user:pass@atlas.example.com/v1/routes',
+        'https://atlas.example.com:65536/v1/routes',
+        'https://atlas.example.com:0/v1/routes',
+        'https://atlas.example.com:/v1/routes',
         'https://atlas.example.com/v1/routes with space',
         'https://atlas.example.com/v1/routes#section',
       ]) {
         expect(
           await service.setAtlasRoutesUrl(invalid),
-          isFalse,
+          EdgeSelectAtlasUrlResult.invalidUrl,
           reason: invalid,
         );
       }
@@ -465,7 +509,10 @@ void main() {
 
       // 保存合法的 https:// 自定义地址并下发给核心
       const customUrl = 'https://mirror.example.com/v1/routes';
-      expect(await service.setAtlasRoutesUrl('  $customUrl  '), isTrue);
+      expect(
+        await service.setAtlasRoutesUrl('  $customUrl  '),
+        EdgeSelectAtlasUrlResult.saved,
+      );
       expect(service.current.customAtlasUrl, customUrl);
       expect(service.current.isUsingDefaultAtlasUrl, isFalse);
       expect(service.current.effectiveAtlasUrl, customUrl);
@@ -503,7 +550,10 @@ void main() {
       expect(restoredPushes.last['atlasRoutesUrl'], customUrl);
 
       // 恢复默认后清除持久化键并回推默认地址
-      expect(await service.resetAtlasRoutesUrl(), isTrue);
+      expect(
+        await service.resetAtlasRoutesUrl(),
+        EdgeSelectAtlasUrlResult.saved,
+      );
       expect(service.current.customAtlasUrl, isNull);
       expect(service.current.isUsingDefaultAtlasUrl, isTrue);
       expect(prefs.getString(EdgeSelectConstants.atlasUrlKey), isNull);
@@ -618,6 +668,234 @@ void main() {
       service.setForeground(true);
       expect(service.isPolling, isTrue);
       expect(service.currentPollInterval, fastInterval);
+    });
+
+    test('核心拒绝配置时不落盘且保留原配置，区分格式非法与核心拒绝', () async {
+      SharedPreferences.setMockInitialValues({});
+      final prefs = await SharedPreferences.getInstance();
+      var rejectAll = false;
+      String? rejectedUrl;
+
+      final core = NetCoreService.forTesting(
+        controlExecutor: _FakeControlExecutor(),
+        supportsEdgeSelect: true,
+        setEdgeSelectHandler: (configJson) {
+          final decoded = (jsonDecode(configJson) as Map)
+              .cast<String, dynamic>();
+          if (rejectAll) return -1;
+          if (rejectedUrl != null && decoded['atlasRoutesUrl'] == rejectedUrl) {
+            return -1;
+          }
+          return 0;
+        },
+        edgeSelectStatusJsonHandler: () => jsonEncode({
+          'enabled': true,
+          'phase': 'ready',
+        }),
+        edgeSelectReselectHandler: (_) => 0,
+      );
+      final service = EdgeSelectService.forTesting(coreService: core);
+      addTearDown(service.disposeForTesting);
+
+      await service.initialize(prefs);
+      await core.start(const NetCoreConfig());
+      expect(await service.setEnabled(true), isTrue);
+
+      // 先成功切到合法自定义地址 A
+      const urlA = 'https://accepted.atlas.test/v1/routes';
+      expect(
+        await service.setAtlasRoutesUrl(urlA),
+        EdgeSelectAtlasUrlResult.saved,
+      );
+      expect(service.current.customAtlasUrl, urlA);
+      expect(prefs.getString(EdgeSelectConstants.atlasUrlKey), urlA);
+
+      // 格式不合法返回 invalidUrl，不改变原值
+      expect(
+        await service.setAtlasRoutesUrl('https://bad.test:65536/v1/routes'),
+        EdgeSelectAtlasUrlResult.invalidUrl,
+      );
+      expect(service.current.customAtlasUrl, urlA);
+
+      // 核心拒绝合法格式地址 B -> 返回 coreRejected，不落盘，保留旧地址 A
+      const urlB = 'https://rejected.atlas.test/v1/routes';
+      rejectedUrl = urlB;
+      expect(
+        await service.setAtlasRoutesUrl(urlB),
+        EdgeSelectAtlasUrlResult.coreRejected,
+      );
+      expect(service.current.customAtlasUrl, urlA);
+      expect(prefs.getString(EdgeSelectConstants.atlasUrlKey), urlA);
+
+      // 核心拒绝恢复默认、关闭 Atlas、关闭社区域名、关闭总开关 -> 均不落盘、保持原状态
+      rejectAll = true;
+      expect(
+        await service.resetAtlasRoutesUrl(),
+        EdgeSelectAtlasUrlResult.coreRejected,
+      );
+      expect(service.current.customAtlasUrl, urlA);
+      expect(prefs.getString(EdgeSelectConstants.atlasUrlKey), urlA);
+
+      expect(await service.setAtlasEnabled(false), isFalse);
+      expect(service.current.atlasEnabled, isTrue);
+      expect(prefs.getBool(EdgeSelectConstants.atlasKey), isNot(false));
+
+      expect(await service.setCommunityEnabled(false), isFalse);
+      expect(service.current.communityEnabled, isTrue);
+      expect(prefs.getBool(EdgeSelectConstants.communityKey), isNot(false));
+
+      expect(await service.setEnabled(false), isFalse);
+      expect(service.current.enabled, isTrue);
+      expect(prefs.getBool(EdgeSelectConstants.enabledKey), isTrue);
+      expect(service.configSyncFailed, isTrue);
+
+      // 核心恢复接受后正常生效并清除失败状态
+      rejectAll = false;
+      rejectedUrl = null;
+      expect(
+        await service.setAtlasRoutesUrl(urlB),
+        EdgeSelectAtlasUrlResult.saved,
+      );
+      expect(service.current.customAtlasUrl, urlB);
+      expect(prefs.getString(EdgeSelectConstants.atlasUrlKey), urlB);
+      expect(service.configSyncFailed, isFalse);
+    });
+
+    test('未开启或核心未运行时先保存，之后开启或核心启动下发失败时标记同步失败', () async {
+      SharedPreferences.setMockInitialValues({});
+      final prefs = await SharedPreferences.getInstance();
+      var rejectEnabledPush = true;
+
+      final core = NetCoreService.forTesting(
+        controlExecutor: _FakeControlExecutor(),
+        supportsEdgeSelect: true,
+        setEdgeSelectHandler: (configJson) {
+          final decoded = (jsonDecode(configJson) as Map)
+              .cast<String, dynamic>();
+          if (rejectEnabledPush && decoded['enabled'] == true) {
+            return -1;
+          }
+          return 0;
+        },
+        edgeSelectStatusJsonHandler: () => jsonEncode({
+          'enabled': true,
+          'phase': 'ready',
+        }),
+        edgeSelectReselectHandler: (_) => 0,
+      );
+      final service = EdgeSelectService.forTesting(coreService: core);
+      addTearDown(service.disposeForTesting);
+
+      await service.initialize(prefs);
+      await core.start(const NetCoreConfig());
+
+      // 未开启时保存自定义地址：先按 Dart 校验落盘，暂不报失败
+      const customUrl = 'https://deferred.atlas.test/v1/routes';
+      expect(
+        await service.setAtlasRoutesUrl(customUrl),
+        EdgeSelectAtlasUrlResult.saved,
+      );
+      expect(service.current.customAtlasUrl, customUrl);
+      expect(prefs.getString(EdgeSelectConstants.atlasUrlKey), customUrl);
+      expect(service.configSyncFailed, isFalse);
+
+      // 之后尝试开启，核心拒绝 -> 不开启、不落盘 enabled=true，并标记 configSyncFailed
+      expect(await service.setEnabled(true), isFalse);
+      expect(service.current.enabled, isFalse);
+      expect(prefs.getBool(EdgeSelectConstants.enabledKey), isNot(true));
+      expect(service.configSyncFailed, isTrue);
+
+      // 核心接受后再次开启成功，失败标记清除
+      rejectEnabledPush = false;
+      expect(await service.setEnabled(true), isTrue);
+      expect(service.current.enabled, isTrue);
+      expect(service.configSyncFailed, isFalse);
+
+      // 模拟核心未运行时已保存 enabled=true，核心启动后拒绝 -> 标记 configSyncFailed 且不轮询
+      final core2 = NetCoreService.forTesting(
+        controlExecutor: _FakeControlExecutor(),
+        supportsEdgeSelect: true,
+        setEdgeSelectHandler: (_) => -1,
+        edgeSelectStatusJsonHandler: () => null,
+        edgeSelectReselectHandler: (_) => 0,
+      );
+      final startupService = EdgeSelectService.forTesting(coreService: core2);
+      addTearDown(startupService.disposeForTesting);
+      await startupService.initialize(prefs);
+      expect(startupService.configSyncFailed, isFalse);
+
+      await core2.start(const NetCoreConfig());
+      expect(startupService.configSyncFailed, isTrue);
+      expect(startupService.isPolling, isFalse);
+    });
+
+    test('设置自定义 Atlas 地址与恢复默认均不会将域名或路径写入日志', () async {
+      final tempDir = await Directory.systemTemp.createTemp(
+        'edge_select_log_test_',
+      );
+      addTearDown(() async {
+        await LogWriter.resetForTesting();
+        if (tempDir.existsSync()) {
+          await tempDir.delete(recursive: true);
+        }
+      });
+      await LogWriter.initForTesting(tempDir);
+
+      SharedPreferences.setMockInitialValues({});
+      final prefs = await SharedPreferences.getInstance();
+      final core = NetCoreService.forTesting(
+        controlExecutor: _FakeControlExecutor(),
+        supportsEdgeSelect: true,
+        setEdgeSelectHandler: (_) => 0,
+        edgeSelectStatusJsonHandler: () => jsonEncode({
+          'enabled': true,
+          'phase': 'ready',
+        }),
+        edgeSelectReselectHandler: (_) => 0,
+      );
+      final service = EdgeSelectService.forTesting(coreService: core);
+      addTearDown(service.disposeForTesting);
+
+      await service.initialize(prefs);
+      await core.start(const NetCoreConfig());
+      await service.setEnabled(true);
+
+      const secretDomain = 'private-atlas.example.test';
+      const secretPath = 'PRIVATE-PATH-TOKEN-9981';
+      const secretQuery = 'api_secret_xyz';
+      const secretUrl = 'https://$secretDomain/$secretPath/v1/routes?key=$secretQuery';
+
+      expect(
+        await service.setAtlasRoutesUrl(secretUrl),
+        EdgeSelectAtlasUrlResult.saved,
+      );
+      expect(
+        await service.resetAtlasRoutesUrl(),
+        EdgeSelectAtlasUrlResult.saved,
+      );
+
+      await LogWriter.instance.flushNow();
+      final rawLog = await LogWriter.readAllContent();
+      final exportedLog = LogPolicy.export(rawLog);
+
+      for (final content in [rawLog, exportedLog]) {
+        expect(content, isNot(contains(secretDomain)));
+        expect(content, isNot(contains(secretPath)));
+        expect(content, isNot(contains(secretQuery)));
+      }
+
+      final atlasEntries = const LineSplitter()
+          .convert(rawLog)
+          .where((line) => line.trim().isNotEmpty)
+          .map((line) => jsonDecode(line) as Map<String, dynamic>)
+          .where((row) => row['setting'] == EdgeSelectConstants.atlasUrlKey)
+          .toList();
+
+      expect(atlasEntries, hasLength(2));
+      expect(atlasEntries[0]['previousValue'], 'default');
+      expect(atlasEntries[0]['value'], 'custom');
+      expect(atlasEntries[1]['previousValue'], 'custom');
+      expect(atlasEntries[1]['value'], 'default');
     });
   });
 

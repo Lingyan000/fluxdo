@@ -503,4 +503,306 @@ void main() {
     );
     expect(find.text(context.l10n.edgeSelect_proxyBypassHint), findsNothing);
   });
+
+  testWidgets('自定义 Atlas 地址被核心拒绝时弹窗就地提示不关闭且保留旧地址，核心接受后正常保存', (
+    tester,
+  ) async {
+    const initialUrl = 'https://old.atlas.test/v1/routes';
+    const rejectedUrl = 'https://rejected.atlas.test/v1/routes';
+    const acceptedUrl = 'https://new.atlas.test/v1/routes';
+    SharedPreferences.setMockInitialValues({
+      EdgeSelectConstants.enabledKey: true,
+      EdgeSelectConstants.atlasUrlKey: initialUrl,
+    });
+    final prefs = await SharedPreferences.getInstance();
+
+    final core = NetCoreService.forTesting(
+      controlExecutor: _FakeControlExecutor(),
+      supportsEdgeSelect: true,
+      setEdgeSelectHandler: (configJson) {
+        final decoded = (jsonDecode(configJson) as Map)
+            .cast<String, dynamic>();
+        if (decoded['atlasRoutesUrl'] == rejectedUrl) return -1;
+        return 0;
+      },
+      edgeSelectStatusJsonHandler: () => jsonEncode({
+        'enabled': true,
+        'phase': 'ready',
+      }),
+      edgeSelectReselectHandler: (_) => 0,
+    );
+    await core.start(const NetCoreConfig());
+    final service = EdgeSelectService.forTesting(coreService: core);
+    addTearDown(service.disposeForTesting);
+    await service.initialize(prefs);
+
+    await tester.pumpWidget(
+      _wrapApp(
+        prefs,
+        Scaffold(
+          body: SingleChildScrollView(
+            child: EdgeSelectCard(
+              service: service,
+              proxyActiveOverride: false,
+              serverIpActiveOverride: false,
+            ),
+          ),
+        ),
+      ),
+    );
+    await tester.pumpAndSettle();
+
+    final context = tester.element(find.byType(EdgeSelectCard));
+    expect(find.text(initialUrl), findsOneWidget);
+
+    // 打开编辑弹窗，输入合法格式但核心拒绝的地址 -> 就地提示核心拒绝、弹窗不关闭、保留旧地址
+    await tester.tap(find.text(context.l10n.edgeSelect_atlasUrlTitle));
+    await tester.pumpAndSettle();
+
+    await tester.enterText(find.byType(TextField), rejectedUrl);
+    await tester.tap(find.text(context.l10n.common_save));
+    await tester.pumpAndSettle();
+
+    expect(
+      find.text(context.l10n.edgeSelect_atlasUrlCoreRejected),
+      findsOneWidget,
+    );
+    expect(find.byType(AlertDialog), findsOneWidget);
+    expect(service.current.customAtlasUrl, initialUrl);
+    expect(prefs.getString(EdgeSelectConstants.atlasUrlKey), initialUrl);
+
+    // 改为端口越界地址 -> 区分显示格式不合法提示
+    await tester.enterText(
+      find.byType(TextField),
+      'https://atlas.test:65536/v1/routes',
+    );
+    await tester.tap(find.text(context.l10n.common_save));
+    await tester.pumpAndSettle();
+    expect(find.text(context.l10n.edgeSelect_atlasUrlInvalid), findsOneWidget);
+    expect(find.byType(AlertDialog), findsOneWidget);
+
+    // 改为核心接受的地址 -> 正常落盘、关闭弹窗并更新界面
+    await tester.enterText(find.byType(TextField), acceptedUrl);
+    await tester.tap(find.text(context.l10n.common_save));
+    await tester.pumpAndSettle();
+
+    expect(find.byType(AlertDialog), findsNothing);
+    expect(service.current.customAtlasUrl, acceptedUrl);
+    expect(prefs.getString(EdgeSelectConstants.atlasUrlKey), acceptedUrl);
+    expect(find.text(acceptedUrl), findsOneWidget);
+  });
+
+  testWidgets('未开启时保存后开启下发失败、及子开关被核心拒绝时界面不误显示为已生效', (
+    tester,
+  ) async {
+    SharedPreferences.setMockInitialValues({});
+    final prefs = await SharedPreferences.getInstance();
+    var rejectNext = true;
+
+    final core = NetCoreService.forTesting(
+      controlExecutor: _FakeControlExecutor(),
+      supportsEdgeSelect: true,
+      setEdgeSelectHandler: (configJson) {
+        final decoded = (jsonDecode(configJson) as Map)
+            .cast<String, dynamic>();
+        if (rejectNext && decoded['enabled'] == true) return -1;
+        return 0;
+      },
+      edgeSelectStatusJsonHandler: () => jsonEncode({
+        'enabled': true,
+        'phase': 'idle',
+      }),
+      edgeSelectReselectHandler: (_) => 0,
+    );
+    await core.start(const NetCoreConfig());
+    final service = EdgeSelectService.forTesting(coreService: core);
+    addTearDown(service.disposeForTesting);
+    await service.initialize(prefs);
+
+    // 未开启时先保存自定义地址
+    expect(
+      await service.setAtlasRoutesUrl('https://pending.atlas.test/v1/routes'),
+      EdgeSelectAtlasUrlResult.saved,
+    );
+
+    await tester.pumpWidget(
+      _wrapApp(
+        prefs,
+        Scaffold(
+          body: SingleChildScrollView(
+            child: EdgeSelectCard(
+              service: service,
+              proxyActiveOverride: false,
+              serverIpActiveOverride: false,
+            ),
+          ),
+        ),
+      ),
+    );
+    await tester.pumpAndSettle();
+
+    final context = tester.element(find.byType(EdgeSelectCard));
+
+    // 点击开启并确认，核心拒绝 -> 保持关闭且卡片显示配置未被核心接受提示
+    await tester.tap(find.text(context.l10n.edgeSelect_title));
+    await tester.pumpAndSettle();
+    await tester.tap(find.text(context.l10n.edgeSelect_enableConfirmAction));
+    await tester.pumpAndSettle();
+
+    expect(service.current.enabled, isFalse);
+    expect(find.text(context.l10n.edgeSelect_atlasTitle), findsNothing);
+    expect(
+      find.text(context.l10n.edgeSelect_configNotAccepted),
+      findsOneWidget,
+    );
+
+    // 核心允许开启后重试 -> 成功开启，失败提示消失
+    rejectNext = false;
+    await tester.tap(find.text(context.l10n.edgeSelect_title));
+    await tester.pumpAndSettle();
+    await tester.tap(find.text(context.l10n.edgeSelect_enableConfirmAction));
+    await tester.pumpAndSettle();
+
+    expect(service.current.enabled, isTrue);
+    expect(find.text(context.l10n.edgeSelect_configNotAccepted), findsNothing);
+
+    // 开启后核心拒绝切换子开关 -> 保持原值并提示
+    rejectNext = true;
+    await tester.tap(find.text(context.l10n.edgeSelect_atlasTitle));
+    await tester.pump();
+    await tester.pump(const Duration(milliseconds: 200));
+    expect(service.current.atlasEnabled, isTrue);
+    expect(
+      find.text(context.l10n.edgeSelect_configRejectedToast),
+      findsOneWidget,
+    );
+    await tester.pump(const Duration(seconds: 4));
+    await tester.pumpAndSettle();
+  });
+
+  testWidgets('开启确认弹窗支持展开自定义来源：调整后首次下发即生效，取消则保持关闭且不保留临时改动', (
+    tester,
+  ) async {
+    SharedPreferences.setMockInitialValues({});
+    final prefs = await SharedPreferences.getInstance();
+    final enabledPushes = <Map<String, dynamic>>[];
+
+    final core = NetCoreService.forTesting(
+      controlExecutor: _FakeControlExecutor(),
+      supportsEdgeSelect: true,
+      setEdgeSelectHandler: (configJson) {
+        final decoded = (jsonDecode(configJson) as Map)
+            .cast<String, dynamic>();
+        if (decoded['enabled'] == true) {
+          enabledPushes.add(decoded);
+        }
+        return 0;
+      },
+      edgeSelectStatusJsonHandler: () => jsonEncode({
+        'enabled': true,
+        'phase': 'idle',
+      }),
+      edgeSelectReselectHandler: (_) => 0,
+    );
+    await core.start(const NetCoreConfig());
+    final service = EdgeSelectService.forTesting(coreService: core);
+    addTearDown(service.disposeForTesting);
+    await service.initialize(prefs);
+
+    await tester.pumpWidget(
+      _wrapApp(
+        prefs,
+        Scaffold(
+          body: SingleChildScrollView(
+            child: EdgeSelectCard(
+              service: service,
+              proxyActiveOverride: false,
+              serverIpActiveOverride: false,
+            ),
+          ),
+        ),
+      ),
+    );
+    await tester.pumpAndSettle();
+
+    final context = tester.element(find.byType(EdgeSelectCard));
+
+    // 1. 展开自定义来源、修改后点取消 -> 保持关闭，不下发，不保留弹窗内临时修改
+    await tester.tap(find.text(context.l10n.edgeSelect_title));
+    await tester.pumpAndSettle();
+    await tester.tap(
+      find.text(context.l10n.edgeSelect_enableConfirmCustomizeSources),
+    );
+    await tester.pumpAndSettle();
+
+    await tester.tap(find.text(context.l10n.edgeSelect_atlasTitle));
+    await tester.pumpAndSettle();
+    await tester.tap(find.text(context.l10n.common_cancel));
+    await tester.pumpAndSettle();
+
+    expect(service.current.enabled, isFalse);
+    expect(service.current.atlasEnabled, isTrue);
+    expect(enabledPushes, isEmpty);
+
+    // 2. 再次打开弹窗，展开自定义来源，填入自定义地址并关闭社区域名后确认
+    const customUrl = 'https://selfhosted.atlas.test/v1/routes';
+    await tester.tap(find.text(context.l10n.edgeSelect_title));
+    await tester.pumpAndSettle();
+    await tester.tap(
+      find.text(context.l10n.edgeSelect_enableConfirmCustomizeSources),
+    );
+    await tester.pumpAndSettle();
+
+    // 先验证非法地址在弹窗内被拦截
+    await tester.enterText(
+      find.byType(TextField),
+      'https://selfhosted.atlas.test:65536/v1/routes',
+    );
+    await tester.tap(find.text(context.l10n.edgeSelect_enableConfirmAction));
+    await tester.pumpAndSettle();
+    expect(find.text(context.l10n.edgeSelect_atlasUrlInvalid), findsOneWidget);
+    expect(service.current.enabled, isFalse);
+    expect(enabledPushes, isEmpty);
+
+    // 改为合法自定义地址并关闭社区域名后再确认
+    await tester.enterText(find.byType(TextField), customUrl);
+    await tester.pumpAndSettle();
+    await tester.ensureVisible(find.text(context.l10n.edgeSelect_communityTitle));
+    await tester.pumpAndSettle();
+    await tester.tap(find.text(context.l10n.edgeSelect_communityTitle));
+    await tester.pumpAndSettle();
+    await tester.tap(find.text(context.l10n.edgeSelect_enableConfirmAction));
+    await tester.pumpAndSettle();
+
+    // 下发给核心的第一份 enabled=true 配置即为调整后的自定义地址与社区域名关闭状态
+    expect(enabledPushes, hasLength(1));
+    expect(enabledPushes.first['enabled'], isTrue);
+    expect(enabledPushes.first['atlasRoutesUrl'], customUrl);
+    expect(enabledPushes.first['communityDomains'], isFalse);
+    expect(service.current.enabled, isTrue);
+    expect(service.current.customAtlasUrl, customUrl);
+    expect(service.current.communityEnabled, isFalse);
+
+    // 3. 关闭后重新开启并在弹窗里直接关掉 Atlas -> 首次开启配置中 atlasRoutesUrl 为 null
+    await tester.tap(find.text(context.l10n.edgeSelect_title));
+    await tester.pumpAndSettle();
+    expect(service.current.enabled, isFalse);
+    enabledPushes.clear();
+
+    await tester.tap(find.text(context.l10n.edgeSelect_title));
+    await tester.pumpAndSettle();
+    await tester.tap(
+      find.text(context.l10n.edgeSelect_enableConfirmCustomizeSources),
+    );
+    await tester.pumpAndSettle();
+    await tester.tap(find.text(context.l10n.edgeSelect_atlasTitle));
+    await tester.pumpAndSettle();
+    await tester.tap(find.text(context.l10n.edgeSelect_enableConfirmAction));
+    await tester.pumpAndSettle();
+
+    expect(enabledPushes, hasLength(1));
+    expect(enabledPushes.first['enabled'], isTrue);
+    expect(enabledPushes.first['atlasRoutesUrl'], isNull);
+    expect(service.current.atlasEnabled, isFalse);
+  });
 }

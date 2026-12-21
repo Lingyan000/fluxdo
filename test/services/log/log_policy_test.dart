@@ -137,6 +137,37 @@ void main() {
     expect(scoped, contains('"invalidLines":1'));
     expect(LogPolicy.export(content, fullHistory: true), contains('previous'));
   });
+  test('自定义 Atlas 地址字段与历史设置变更日志导出时脱敏，保留 custom/default 标记', () {
+    final historical = {
+      'sessionId': 'old',
+      'type': 'settings',
+      'event': 'network_setting_changed',
+      'setting': 'edge_select_atlas_url',
+      'previousValue': 'https://atlas.test/PRIVATE-PATH/v1/routes?key=secret',
+      'value': null,
+    };
+    final current = LogPolicy.normalize({
+      'type': 'settings',
+      'event': 'network_setting_changed',
+      'setting': 'edge_select_atlas_url',
+      'previousValue': 'default',
+      'value': 'custom',
+      'atlasRoutesUrl': 'https://atlas.test/SECRET-FIELD/v1/routes',
+    });
+    expect(current['previousValue'], 'default');
+    expect(current['value'], 'custom');
+    expect(current['atlasRoutesUrl'], '[redacted]');
+
+    final exported = LogPolicy.export(
+      '${jsonEncode(historical)}\n${jsonEncode(current)}',
+    );
+    expect(exported, isNot(contains('atlas.test')));
+    expect(exported, isNot(contains('PRIVATE-PATH')));
+    expect(exported, isNot(contains('SECRET-FIELD')));
+    expect(exported, contains('"previousValue":"default"'));
+    expect(exported, contains('"value":"custom"'));
+  });
+
   test('超大字段有上限且保留关联标识', () {
     final row = LogPolicy.normalize({
       'traceId': 'trace',
