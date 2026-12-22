@@ -63,6 +63,7 @@ class CfAutoTapper {
     required this._locate,
     required this._dispatch,
     required this._canTap,
+    this._prepareRound,
     void Function(String message)? log,
     Future<void> Function(Duration duration)? delay,
     DateTime Function()? clock,
@@ -73,6 +74,7 @@ class CfAutoTapper {
   final Future<CfTapLocation> Function() _locate;
   final Future<CfTapDispatch> Function(double nx, double ny) _dispatch;
   final bool Function() _canTap;
+  final Future<bool> Function()? _prepareRound;
   final void Function(String message) _log;
   final Future<void> Function(Duration duration) _delay;
   final DateTime Function() _clock;
@@ -88,6 +90,7 @@ class CfAutoTapper {
   bool _roundEnded = false;
   Completer<void>? _effect;
   Future<CfTapOutcome>? _inFlight;
+  Future<CfTapDispatch>? _pendingDispatch;
   DateTime? _effectiveAt;
 
   int get documentAttempts => _documentAttempts;
@@ -101,11 +104,13 @@ class CfAutoTapper {
   /// 新文档（导航 / 重载）：额度清零，进行中的流程在下一个检查点作废
   void newDocument() {
     _epoch++;
+    _inFlight = null;
     _roundAttempts = 0;
     _documentAttempts = 0;
     _roundEnded = false;
     _effectiveAt = null;
     _completeEffect();
+    _effect = null;
   }
 
   /// Turnstile 又要人工操作（`interactiveBegin` / `interactiveTimeout`）：开新回合
@@ -125,12 +130,15 @@ class CfAutoTapper {
     if (effect != null && !effect.isCompleted) effect.complete();
   }
 
-  /// 同一时间只跑一个流程，重复调用拿到同一个结果
-  Future<CfTapOutcome> run() =>
-      _inFlight ??= _run().whenComplete(() => _inFlight = null);
-
-  Future<CfTapOutcome> _run() async {
+  /// 同一文档内共享流程。旧文档迟到的回调不能清掉新文档的任务。
+  Future<CfTapOutcome> run() {
     final epoch = _epoch;
+    return _inFlight ??= _run(epoch).whenComplete(() {
+      if (epoch == _epoch) _inFlight = null;
+    });
+  }
+
+  Future<CfTapOutcome> _run(int epoch) async {
     final startedAt = _clock();
     bool alive() => epoch == _epoch && !_roundEnded && _canTap();
     bool hasBudget() => CfTapPolicy.hasBudget(
@@ -138,6 +146,17 @@ class CfAutoTapper {
       documentAttempts: _documentAttempts,
       pageAttempts: _pageAttempts,
     );
+
+    // 定位可以作废，已经发出的原生点按要等抬手。沿用它原来的超时，
+    // 超时仍无法确认是否结束时交给用户，避免在同一个 WebView 上重复点按。
+    final pending = _pendingDispatch;
+    if (pending != null) {
+      await pending;
+      if (_pendingDispatch != null) return CfTapOutcome.skipped;
+    }
+    if (!alive() || !hasBudget()) return CfTapOutcome.skipped;
+    final prepare = _prepareRound;
+    if (prepare != null && !await prepare()) return CfTapOutcome.skipped;
 
     int? deliveredAttempt;
     while (alive() && hasBudget()) {
@@ -153,10 +172,16 @@ class CfAutoTapper {
       _documentAttempts++;
       _pageAttempts++;
       final attempt = _documentAttempts;
-      final result = await _dispatch(location.nx!, location.ny!).timeout(
-        CfTapPolicy.platformTimeout,
-        onTimeout: () => const CfTapDispatch.failed('timeout'),
-      );
+      // 超时只结束等待。平台真正返回后才允许下一次点按。
+      final dispatch = _dispatch(location.nx!, location.ny!)
+          .whenComplete(() => _pendingDispatch = null)
+          .timeout(
+            CfTapPolicy.platformTimeout,
+            onTimeout: () => const CfTapDispatch.failed('timeout'),
+          );
+      _pendingDispatch = dispatch;
+      final result = await dispatch;
+      if (epoch != _epoch) return CfTapOutcome.skipped;
       if (!result.ok) {
         _log('[VERIFY][TAP] #$attempt 送出点按失败: ${result.reason}');
         return CfTapOutcome.dispatchFailed;

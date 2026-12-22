@@ -1172,6 +1172,7 @@ class _CfChallengePageState extends State<CfChallengePage> {
   /// 设置开启「自动点击验证勾选框」时，Turnstile 要人工操作后先替用户点一下
   /// （见 [CfAutoTapper]），点不成再按原路径交给用户。
   late final CfAutoTapper _autoTapper = CfAutoTapper(
+    prepareRound: _snapshotBeforeAutoTap,
     locate: _locateCheckbox,
     dispatch: _dispatchCheckboxTap,
     canTap: () => CfTapPolicy.shouldAttempt(
@@ -1191,6 +1192,9 @@ class _CfChallengePageState extends State<CfChallengePage> {
   /// 正由自动点击处理、还没交给用户的那次交互信号（`interactiveBegin` /
   /// `interactiveTimeout`）；为 null 表示没有在替用户点。
   String? _autoTapEvent;
+
+  /// 各轮点按前已经存在的值。仅用于自动点击，回源时仍按验证页打开前的快照同步。
+  final Set<String> _preTapClearances = {};
 
   /// 点中（收到 `interactiveEnd`）后等 clearance 的计时
   Timer? _autoTapClearanceTimer;
@@ -1447,6 +1451,8 @@ class _CfChallengePageState extends State<CfChallengePage> {
       return;
     }
     if (_autoTapEnabled) {
+      // 同一文档正在处理的信号共用一次点按，不能重置次数和点击前的快照。
+      if (_autoTapper.running && _autoTapEvent != null) return;
       // 先替用户点；点不成再走下面的原路径。点击期间展示保持「检查中」。
       _autoTapClearanceTimer?.cancel();
       _autoTapEvent = event;
@@ -1468,6 +1474,31 @@ class _CfChallengePageState extends State<CfChallengePage> {
     );
     _requestVerificationPage();
     _escalateNeedsInteraction(reason: 'turnstile $event');
+  }
+
+  Future<Set<String>> _readVerificationClearances() =>
+      BoundarySyncService.instance.readCookieValuesFromWebView(
+        name: 'cf_clearance',
+        currentUrl: widget.verifyUrl,
+        controller: _controller,
+      );
+
+  /// 页面可能带着上一轮的 Cookie 再次出现挑战。每轮仅在首次定位前读取，
+  /// 同轮重试仍能识别第一次点按后才出现的值。
+  Future<bool> _snapshotBeforeAutoTap() async {
+    final generation = _loadGeneration;
+    try {
+      final values = await _readVerificationClearances().timeout(
+        CfTapPolicy.platformTimeout,
+      );
+      if (!_autoTapAlive(generation) || _autoTapEvent == null) return false;
+      _preTapClearances.addAll(values);
+      return true;
+    } catch (e) {
+      // 读不到旧值时无法证明后续 Cookie 是本轮签发的，保留手动验证。
+      debugPrint('[CfChallenge] 自动点击前读取 cf_clearance 失败: $e');
+      return false;
+    }
   }
 
   Future<CfTapLocation> _locateCheckbox() async {
@@ -1547,11 +1578,8 @@ class _CfChallengePageState extends State<CfChallengePage> {
     while (waiting()) {
       Set<String> values = const {};
       try {
-        values = await BoundarySyncService.instance.readCookieValuesFromWebView(
-          name: 'cf_clearance',
-          currentUrl: widget.verifyUrl,
-          controller: _controller,
-        );
+        final snapshot = await _readVerificationClearances();
+        values = snapshot.difference(_preTapClearances);
       } catch (e) {
         debugPrint('[CfChallenge] 自动点击后读取 cf_clearance 失败: $e');
       }
@@ -2681,13 +2709,7 @@ class _CfChallengePageState extends State<CfChallengePage> {
     var candidateCount = 0;
     var freshCount = 0;
     try {
-      final values =
-          snapshot ??
-          await BoundarySyncService.instance.readCookieValuesFromWebView(
-            name: 'cf_clearance',
-            currentUrl: widget.verifyUrl,
-            controller: _controller,
-          );
+      final values = snapshot ?? await _readVerificationClearances();
       candidateCount = values.length;
       final freshValues = values.where(_isFreshClearance).toSet();
       freshCount = freshValues.length;

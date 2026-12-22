@@ -74,7 +74,10 @@ void main() {
     ValueChanged<CfVerificationState>? onStateChanged,
     ValueChanged<CfVerificationState>? onPageResult,
   }) async {
-    SharedPreferences.setMockInitialValues({});
+    // 弹出面板时会加载偏好，保持与测试中设置的开关一致。
+    SharedPreferences.setMockInitialValues({
+      'pref_auto_tap_cf_checkbox': CfAutoTap.enabled,
+    });
     final prefs = await SharedPreferences.getInstance();
     await tester.pumpWidget(
       ProviderScope(
@@ -108,6 +111,20 @@ void main() {
       WebUri(verifyUrl),
     );
     await tester.pump();
+  }
+
+  Future<void> reloadChallenge(WidgetTester tester) async {
+    final view = platform.webView!.params;
+    view.onLoadStart!(platform.controller.wrapped, WebUri(verifyUrl));
+    view.onReceivedHttpError!(
+      platform.controller.wrapped,
+      WebResourceRequest(url: WebUri(verifyUrl), isForMainFrame: true),
+      WebResourceResponse(
+        statusCode: 403,
+        headers: {'cf-mitigated': 'challenge'},
+      ),
+    );
+    await startChallenge(tester);
   }
 
   void reachOrigin() {
@@ -396,12 +413,118 @@ void main() {
     await unmount(tester);
   });
 
+  for (final native in [false, true]) {
+    testWidgets('旧页${native ? '点击' : '定位'}回调未返回时刷新：新页独立处理，不重复点击', (
+      tester,
+    ) async {
+      final pending = Completer<Map<String, Object?>>();
+      platform.controller.tapLocation = native ? checkbox : pending.future;
+      if (native) nativeReply = pending.future;
+      final results = <bool>[];
+      var promoted = 0;
+      await mount(
+        tester,
+        results: results,
+        presentation: CfVerifyPresentation.blocking,
+        onPromote: () => promoted++,
+      );
+      await startChallenge(tester);
+      await platform.controller.widgetEvent('interactiveBegin');
+      await tester.pump();
+      expect(platform.controller.locateCalls, 1);
+      expect(taps, hasLength(native ? 1 : 0));
+
+      await reloadChallenge(tester);
+      platform.controller.tapLocation = checkbox;
+      nativeReply = {'ok': true};
+      await platform.controller.widgetEvent('interactiveBegin');
+      await tester.pump();
+      // 旧页的定位无需等待，已送出的点按必须先结束。
+      expect(taps, hasLength(1));
+      pending.complete(native ? {'ok': true} : jsonDecode(checkbox));
+      await tester.pump();
+      // 旧任务收尾后，新页仍在等反馈。重复通知不能再启动一次。
+      await platform.controller.widgetEvent('interactiveBegin');
+      await tester.pump();
+      expect(platform.controller.locateCalls, 2);
+      expect(taps, hasLength(native ? 2 : 1));
+      expect(promoted, 0);
+      platform.cookies.values = [cfTestCookie('second')];
+      await platform.controller.widgetEvent('interactiveEnd');
+      await tester.pump();
+      expect(results, [true]);
+      expect(await CookieJarService().getCfClearance(), 'second');
+      await unmount(tester);
+    });
+  }
+
+  testWidgets('刷新时旧页点按未结束：沿用原超时，不能重复派发', (tester) async {
+    final pending = Completer<Map<String, Object?>>();
+    nativeReply = pending.future;
+    platform.controller.tapLocation = checkbox;
+    var promoted = 0;
+    await mount(
+      tester,
+      results: [],
+      presentation: CfVerifyPresentation.blocking,
+      onPromote: () => promoted++,
+    );
+    await startChallenge(tester);
+    await platform.controller.widgetEvent('interactiveBegin');
+    await tester.pump();
+    expect(taps, hasLength(1));
+    const elapsed = Duration(seconds: 1);
+    await elapse(tester, elapsed);
+    await reloadChallenge(tester);
+    await platform.controller.widgetEvent('interactiveBegin');
+    await tester.pump();
+    expect(promoted, 0);
+    await elapse(tester, CfTapPolicy.platformTimeout - elapsed);
+    expect(promoted, 1);
+    await elapse(tester, const Duration(seconds: 1));
+    expect(CfAutoTap.active, isTrue);
+    nativeReply = {'ok': true};
+    await platform.controller.widgetEvent('interactiveTimeout');
+    await tester.pump();
+    expect(taps, hasLength(1));
+    pending.complete({'ok': true});
+    await tester.pump();
+    expect(taps, hasLength(1));
+    expect(promoted, 1);
+    await unmount(tester);
+  });
+
+  testWidgets('点击前的 Cookie 读取超时：交给用户，迟到的结果不能再触发点击', (tester) async {
+    final pending = Completer<List<Cookie>>();
+    platform.cookies.readSnapshot = () => pending.future;
+    platform.controller.tapLocation = checkbox;
+    final results = <bool>[];
+    var promoted = 0;
+    await mount(
+      tester,
+      results: results,
+      presentation: CfVerifyPresentation.blocking,
+      onPromote: () => promoted++,
+    );
+    await startChallenge(tester);
+    await platform.controller.widgetEvent('interactiveBegin');
+    await elapse(tester, CfTapPolicy.platformTimeout);
+    expect(promoted, 1);
+    pending.complete([cfTestCookie('prior')]);
+    await tester.pump();
+    expect(taps, isEmpty);
+    expect(results, isEmpty);
+    reachOrigin();
+    await tester.pump();
+    expect(results, [true]);
+    await unmount(tester);
+  });
+
   group('自动点中后按新的 cf_clearance 收场', () {
-    Future<void> completeInteraction(
+    Future<void> startInteraction(
       WidgetTester tester,
       List<bool> results, {
       VoidCallback? onPromote,
-      Duration feedbackDelay = Duration.zero,
     }) async {
       platform.controller.tapLocation = checkbox;
       await mount(
@@ -413,6 +536,13 @@ void main() {
       await startChallenge(tester);
       await platform.controller.widgetEvent('interactiveBegin');
       await tester.pump();
+      expect(taps, hasLength(1));
+    }
+
+    Future<void> endInteraction(
+      WidgetTester tester, {
+      Duration feedbackDelay = Duration.zero,
+    }) async {
       if (feedbackDelay > Duration.zero) {
         // 第一次点按后控件已经消失，结束通知还没到。
         platform.controller.tapLocation = null;
@@ -422,16 +552,54 @@ void main() {
       await tester.pump();
     }
 
+    for (final reload in [true, false]) {
+      testWidgets('${reload ? '刷新后' : '同页'}再次出现挑战：上一次的 Cookie 不能结束新一轮', (
+        tester,
+      ) async {
+        final results = <bool>[];
+        await startInteraction(tester, results);
+        await endInteraction(tester);
+        // 上一轮已发新值，但还没轮询到，页面又要求验证。
+        platform.cookies.values = [cfTestCookie('first')];
+        if (reload) await reloadChallenge(tester);
+        await platform.controller.widgetEvent(
+          reload ? 'interactiveBegin' : 'interactiveTimeout',
+        );
+        await tester.pump();
+        expect(taps, hasLength(2));
+        await endInteraction(tester);
+        expect(results, isEmpty);
+        expect(await CookieJarService().getCfClearance(), isNull);
+        expect(CfChallengeService().autoTapSuspended(), isFalse);
+
+        // 两个值共存时，单值接口仍可能选中旧值。
+        platform.cookies.values.add(cfTestCookie('second'));
+        platform.cookies.singleValue = 'first';
+        await elapse(tester, CfTapPolicy.clearancePollInterval);
+        expect(results, [true]);
+        expect(await CookieJarService().getCfClearance(), 'second');
+        await unmount(tester);
+      });
+    }
+
+    testWidgets('同一轮补点沿用第一次点击前的快照', (tester) async {
+      final results = <bool>[];
+      await startInteraction(tester, results);
+      platform.cookies.values = [cfTestCookie('fresh')];
+      await elapse(tester, CfTapPolicy.effectWindow + CfTapPolicy.retryDelay);
+      expect(taps, hasLength(2));
+      await endInteraction(tester);
+      expect(results, [true]);
+      expect(await CookieJarService().getCfClearance(), 'fresh');
+      await unmount(tester);
+    });
+
     for (final ms in [2000, 2300, 2500]) {
       testWidgets('首次点击后第 $ms 毫秒收到反馈：不再点第二次，新值同步后直接结束', (tester) async {
         final results = <bool>[];
         var promoted = 0;
-        await completeInteraction(
-          tester,
-          results,
-          feedbackDelay: Duration(milliseconds: ms),
-          onPromote: () => promoted++,
-        );
+        await startInteraction(tester, results, onPromote: () => promoted++);
+        await endInteraction(tester, feedbackDelay: Duration(milliseconds: ms));
         platform.cookies.values = [cfTestCookie('fresh')];
         await elapse(tester, CfTapPolicy.clearancePollInterval);
         expect(results, [true]);
@@ -443,10 +611,11 @@ void main() {
     }
 
     testWidgets('多个新值暂时冲突：等待期间只剩一个新值时重新同步', (tester) async {
+      final results = <bool>[];
+      await startInteraction(tester, results);
       platform.cookies.values = [cfTestCookie('a'), cfTestCookie('b')];
       platform.cookies.singleValue = 'old';
-      final results = <bool>[];
-      await completeInteraction(tester, results);
+      await endInteraction(tester);
       await elapse(tester, const Duration(milliseconds: 500));
       expect(results, isEmpty);
       expect(await CookieJarService().getCfClearance(), isNull);
@@ -462,11 +631,12 @@ void main() {
     });
 
     testWidgets('首次同步暂时读不到新值：下一次仍可同步同一枚 Cookie', (tester) async {
+      final results = <bool>[];
+      await startInteraction(tester, results);
       var reads = 0;
       platform.cookies.readSnapshot = () async =>
           ++reads == 2 ? [] : [cfTestCookie('fresh')];
-      final results = <bool>[];
-      await completeInteraction(tester, results);
+      await endInteraction(tester);
       expect(results, isEmpty);
       expect(await CookieJarService().getCfClearance(), isNull);
       await elapse(tester, CfTapPolicy.clearancePollInterval);
@@ -477,13 +647,14 @@ void main() {
     });
 
     testWidgets('新值尚未同步到 CookieJar 时不结束，写入后才报告成功', (tester) async {
+      final results = <bool>[];
+      await startInteraction(tester, results);
       final fresh = [cfTestCookie('fresh')];
       final pending = Completer<List<Cookie>>();
       var reads = 0;
       platform.cookies.readSnapshot = () async =>
           ++reads == 1 ? fresh : pending.future;
-      final results = <bool>[];
-      await completeInteraction(tester, results);
+      await endInteraction(tester);
       expect(results, isEmpty);
       expect(CfChallengeService().autoTapSuspended(), isFalse);
       pending.complete(fresh);
@@ -495,11 +666,12 @@ void main() {
     });
 
     testWidgets('多个新值无法确认：不报成功，到点交给用户，仍能正常回源', (tester) async {
-      platform.cookies.values = [cfTestCookie('a'), cfTestCookie('b')];
-      platform.cookies.singleValue = 'old';
       final results = <bool>[];
       var promoted = 0;
-      await completeInteraction(tester, results, onPromote: () => promoted++);
+      await startInteraction(tester, results, onPromote: () => promoted++);
+      platform.cookies.values = [cfTestCookie('a'), cfTestCookie('b')];
+      platform.cookies.singleValue = 'old';
+      await endInteraction(tester);
       await elapse(tester, CfTapPolicy.clearanceWait);
       expect(results, isEmpty);
       expect(promoted, 1);
@@ -512,13 +684,14 @@ void main() {
     });
 
     testWidgets('同步时新值已经消失：不能把旧值当作同步成功', (tester) async {
+      final results = <bool>[];
+      var promoted = 0;
+      await startInteraction(tester, results, onPromote: () => promoted++);
       var reads = 0;
       platform.cookies.readSnapshot = () async => [
         cfTestCookie(++reads == 1 ? 'fresh' : 'old'),
       ];
-      final results = <bool>[];
-      var promoted = 0;
-      await completeInteraction(tester, results, onPromote: () => promoted++);
+      await endInteraction(tester);
       await elapse(tester, CfTapPolicy.clearanceWait);
       expect(results, isEmpty);
       expect(promoted, 1);
@@ -527,13 +700,14 @@ void main() {
     });
 
     testWidgets('同步期间页面回源：立即结束，迟到的结果不能重复收场', (tester) async {
+      final results = <bool>[];
+      await startInteraction(tester, results);
       final fresh = [cfTestCookie('fresh')];
       final pending = Completer<List<Cookie>>();
       var reads = 0;
       platform.cookies.readSnapshot = () async =>
           ++reads == 1 ? fresh : pending.future;
-      final results = <bool>[];
-      await completeInteraction(tester, results);
+      await endInteraction(tester);
       reachOrigin();
       await tester.pump();
       expect(results, [true]);
