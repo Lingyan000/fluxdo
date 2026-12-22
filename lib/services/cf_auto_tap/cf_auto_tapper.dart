@@ -81,7 +81,7 @@ class CfAutoTapper {
 
   static void _noLog(String _) {}
 
-  int _epoch = 0;
+  int _roundId = 0;
   int _roundAttempts = 0;
   int _documentAttempts = 0;
 
@@ -98,25 +98,34 @@ class CfAutoTapper {
   /// 正在定位 / 点击 / 等反馈
   bool get running => _inFlight != null;
 
+  /// 收到结束信号后，即使原生回调还没返回，下一次交互也属于新回合。
+  bool get handlingInteraction => running && !_roundEnded;
+
   /// 本文档最近一次点中的时刻（换文档清空）
   DateTime? get effectiveAt => _effectiveAt;
 
-  /// 新文档（导航 / 重载）：额度清零，进行中的流程在下一个检查点作废
+  /// 换文档才重置文档额度，整页额度始终保留。
   void newDocument() {
-    _epoch++;
-    _inFlight = null;
-    _roundAttempts = 0;
+    newRound();
     _documentAttempts = 0;
-    _roundEnded = false;
     _effectiveAt = null;
+  }
+
+  /// 作废本回合，不把取消当作点击反馈。已送出的原生点按仍须等它返回。
+  void cancelRound() {
+    _roundId++;
+    _inFlight = null;
+    _roundEnded = true;
     _completeEffect();
     _effect = null;
   }
 
-  /// Turnstile 又要人工操作（`interactiveBegin` / `interactiveTimeout`）：开新回合
-  void newRound() {
+  /// 开新回合，返回回合编号供页面识别同一文档内迟到的回调。
+  int newRound() {
+    cancelRound();
     _roundAttempts = 0;
     _roundEnded = false;
+    return _roundId;
   }
 
   /// Turnstile 上报 `interactiveEnd`：勾选框被点了（我们或用户），本回合不再点
@@ -130,17 +139,17 @@ class CfAutoTapper {
     if (effect != null && !effect.isCompleted) effect.complete();
   }
 
-  /// 同一文档内共享流程。旧文档迟到的回调不能清掉新文档的任务。
+  /// 只在同一回合内共享流程，旧回调不能清掉新任务。
   Future<CfTapOutcome> run() {
-    final epoch = _epoch;
-    return _inFlight ??= _run(epoch).whenComplete(() {
-      if (epoch == _epoch) _inFlight = null;
+    final round = _roundId;
+    return _inFlight ??= _run(round).whenComplete(() {
+      if (round == _roundId) _inFlight = null;
     });
   }
 
-  Future<CfTapOutcome> _run(int epoch) async {
+  Future<CfTapOutcome> _run(int round) async {
     final startedAt = _clock();
-    bool alive() => epoch == _epoch && !_roundEnded && _canTap();
+    bool alive() => round == _roundId && !_roundEnded && _canTap();
     bool hasBudget() => CfTapPolicy.hasBudget(
       roundAttempts: _roundAttempts,
       documentAttempts: _documentAttempts,
@@ -181,7 +190,7 @@ class CfAutoTapper {
           );
       _pendingDispatch = dispatch;
       final result = await dispatch;
-      if (epoch != _epoch) return CfTapOutcome.skipped;
+      if (round != _roundId) return CfTapOutcome.skipped;
       if (!result.ok) {
         _log('[VERIFY][TAP] #$attempt 送出点按失败: ${result.reason}');
         return CfTapOutcome.dispatchFailed;
@@ -203,7 +212,7 @@ class CfAutoTapper {
     }
 
     // 反馈也可能在重试间隔或重新定位时到达。首次定位时还没点过，不能算点中。
-    if (epoch != _epoch ||
+    if (round != _roundId ||
         !_roundEnded ||
         _roundAttempts == 0 ||
         deliveredAttempt == null) {

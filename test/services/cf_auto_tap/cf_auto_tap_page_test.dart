@@ -414,9 +414,10 @@ void main() {
   });
 
   for (final native in [false, true]) {
-    testWidgets('旧页${native ? '点击' : '定位'}回调未返回时刷新：新页独立处理，不重复点击', (
-      tester,
-    ) async {
+    Future<void> restartWhilePending(
+      WidgetTester tester, {
+      required bool reload,
+    }) async {
       final pending = Completer<Map<String, Object?>>();
       platform.controller.tapLocation = native ? checkbox : pending.future;
       if (native) nativeReply = pending.future;
@@ -434,16 +435,23 @@ void main() {
       expect(platform.controller.locateCalls, 1);
       expect(taps, hasLength(native ? 1 : 0));
 
-      await reloadChallenge(tester);
+      if (reload) {
+        await reloadChallenge(tester);
+      } else {
+        await platform.controller.widgetEvent('fail', code: '200500');
+      }
       platform.controller.tapLocation = checkbox;
       nativeReply = {'ok': true};
       await platform.controller.widgetEvent('interactiveBegin');
       await tester.pump();
-      // 旧页的定位无需等待，已送出的点按必须先结束。
+      // 旧定位无需等待，已送出的点按必须先结束。
       expect(taps, hasLength(1));
-      pending.complete(native ? {'ok': true} : jsonDecode(checkbox));
+      final reply = reload ? {'ok': true} : {'ok': false, 'reason': 'detached'};
+      pending.complete(native ? reply : jsonDecode(checkbox));
       await tester.pump();
-      // 旧任务收尾后，新页仍在等反馈。重复通知不能再启动一次。
+      expect(promoted, 0);
+      expect(taps, hasLength(native ? 2 : 1));
+      // 旧任务收尾后，新一轮仍在等反馈。重复通知不能再启动一次。
       await platform.controller.widgetEvent('interactiveBegin');
       await tester.pump();
       expect(platform.controller.locateCalls, 2);
@@ -455,7 +463,16 @@ void main() {
       expect(results, [true]);
       expect(await CookieJarService().getCfClearance(), 'second');
       await unmount(tester);
-    });
+    }
+
+    for (final reload in [true, false]) {
+      final action = native ? '点击' : '定位';
+      final restart = reload ? '刷新' : '同页报错重试';
+      testWidgets(
+        '$action回调未返回时$restart：新一轮独立处理，不重复点击',
+        (tester) => restartWhilePending(tester, reload: reload),
+      );
+    }
   }
 
   testWidgets('刷新时旧页点按未结束：沿用原超时，不能重复派发', (tester) async {
@@ -520,6 +537,41 @@ void main() {
     await unmount(tester);
   });
 
+  testWidgets('同页报错后，上一轮迟到的读取不能把本轮新 Cookie 当成旧值', (tester) async {
+    final pending = Completer<List<Cookie>>();
+    final results = <bool>[];
+    final states = <CfVerificationState>[];
+    platform.controller.tapLocation = checkbox;
+    await mount(
+      tester,
+      results: results,
+      presentation: CfVerifyPresentation.blocking,
+      onStateChanged: states.add,
+    );
+    await startChallenge(tester);
+    platform.cookies.readSnapshot = () => pending.future;
+    await platform.controller.widgetEvent('interactiveBegin');
+    await tester.pump();
+    expect(taps, isEmpty);
+    await platform.controller.widgetEvent('fail', code: '200500');
+    expect(states.last.stage, CfVerificationStage.widgetError);
+    platform.cookies.readSnapshot = null;
+    await platform.controller.widgetEvent('interactiveBegin');
+    await tester.pump();
+    expect(states.last.stage, CfVerificationStage.checking);
+    expect(taps, hasLength(1));
+
+    platform.cookies.values = [cfTestCookie('current')];
+    pending.complete(platform.cookies.values);
+    await tester.pump();
+    await platform.controller.widgetEvent('interactiveEnd');
+    await tester.pump();
+    expect(results, [true]);
+    expect(await CookieJarService().getCfClearance(), 'current');
+    expect(taps, hasLength(1));
+    await unmount(tester);
+  });
+
   group('自动点中后按新的 cf_clearance 收场', () {
     Future<void> startInteraction(
       WidgetTester tester,
@@ -552,18 +604,24 @@ void main() {
       await tester.pump();
     }
 
-    for (final reload in [true, false]) {
-      testWidgets('${reload ? '刷新后' : '同页'}再次出现挑战：上一次的 Cookie 不能结束新一轮', (
-        tester,
-      ) async {
+    for (final (restart, reload, failed) in [
+      ('刷新', true, false),
+      ('同页超时', false, false),
+      ('同页报错', false, true),
+    ]) {
+      testWidgets('$restart后再次出现挑战：上一次的 Cookie 不能结束新一轮', (tester) async {
         final results = <bool>[];
         await startInteraction(tester, results);
-        await endInteraction(tester);
+        if (failed) {
+          await platform.controller.widgetEvent('fail', code: '200500');
+        } else {
+          await endInteraction(tester);
+        }
         // 上一轮已发新值，但还没轮询到，页面又要求验证。
         platform.cookies.values = [cfTestCookie('first')];
         if (reload) await reloadChallenge(tester);
         await platform.controller.widgetEvent(
-          reload ? 'interactiveBegin' : 'interactiveTimeout',
+          reload || failed ? 'interactiveBegin' : 'interactiveTimeout',
         );
         await tester.pump();
         expect(taps, hasLength(2));

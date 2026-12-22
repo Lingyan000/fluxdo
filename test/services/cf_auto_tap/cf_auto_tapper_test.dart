@@ -90,6 +90,22 @@ void main() {
       expect(h.taps.length, CfTapPolicy.maxAttemptsPerDocument);
     });
 
+    test('取消正在等反馈的回合不算点中，也不返还已用的次数', () async {
+      final h = _Harness();
+      for (var i = 0; i < CfTapPolicy.maxAttemptsPerDocument; i++) {
+        h.tapper.newRound();
+        final pending = h.tapper.run();
+        await pumpEventQueue();
+        expect(h.taps, hasLength(i + 1));
+        h.tapper.cancelRound();
+        expect(await pending, CfTapOutcome.skipped);
+        expect(h.tapper.effectiveAt, isNull);
+      }
+      h.tapper.newRound();
+      expect(await h.tapper.run(), CfTapOutcome.skipped);
+      expect(h.taps, hasLength(CfTapPolicy.maxAttemptsPerDocument));
+    });
+
     test('点中后 Cloudflare 一直重发挑战：整页点满上限就不再点', () async {
       final h = _Harness()..turnstileReacts = true;
       for (var i = 0; i < CfTapPolicy.maxAttemptsPerPage; i++) {

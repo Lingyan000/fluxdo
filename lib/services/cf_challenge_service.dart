@@ -1177,7 +1177,7 @@ class _CfChallengePageState extends State<CfChallengePage> {
     dispatch: _dispatchCheckboxTap,
     canTap: () => CfTapPolicy.shouldAttempt(
       enabled: _autoTapEnabled,
-      interactiveSignaled: _autoTapEvent != null,
+      interactiveSignaled: _autoTapRound != null,
       done: !mounted || _hasPopped || _finishingFromVerifyResponse,
     ),
     log: CfChallengeLogger.log,
@@ -1189,9 +1189,8 @@ class _CfChallengePageState extends State<CfChallengePage> {
 
   bool get _autoTapEnabled => CfAutoTap.active && !_autoTapSuspended;
 
-  /// 正由自动点击处理、还没交给用户的那次交互信号（`interactiveBegin` /
-  /// `interactiveTimeout`）；为 null 表示没有在替用户点。
-  String? _autoTapEvent;
+  /// 同一文档可能多次发来相同的交互信号，按回合编号区分。交给用户后置空。
+  int? _autoTapRound;
 
   /// 各轮点按前已经存在的值。仅用于自动点击，回源时仍按验证页打开前的快照同步。
   final Set<String> _preTapClearances = {};
@@ -1201,7 +1200,7 @@ class _CfChallengePageState extends State<CfChallengePage> {
 
   /// 自动点击进行中或点中后等 clearance：不按「需要人工操作 / 等待过久」升级展示
   bool get _autoTapHolding =>
-      _autoTapEvent != null &&
+      _autoTapRound != null &&
       (_autoTapper.running || (_autoTapClearanceTimer?.isActive ?? false));
 
   /// 后台页面需要展示操作入口，既可能收到交互信号，也可能只是等待过久。
@@ -1276,6 +1275,11 @@ class _CfChallengePageState extends State<CfChallengePage> {
     String? loadErrorDescription,
   }) {
     if (!mounted || _hasPopped) return;
+    // 控件可能在原文档内恢复，不能让报错前的任务继续处理下一轮信号。
+    if (stage == CfVerificationStage.widgetError ||
+        stage == CfVerificationStage.loadFailed) {
+      _resetAutoTap();
+    }
     final next = _observation.withStage(
       stage,
       observed: evidence,
@@ -1434,9 +1438,6 @@ class _CfChallengePageState extends State<CfChallengePage> {
       return;
     }
     if (event == 'fail') {
-      // 控件出错时勾选框已经没了，不再替用户点，按错误处理
-      _autoTapEvent = null;
-      _autoTapClearanceTimer?.cancel();
       final rawCode = data.args.elementAtOrNull(1);
       final code = rawCode is int || rawCode is String
           ? rawCode.toString()
@@ -1451,14 +1452,14 @@ class _CfChallengePageState extends State<CfChallengePage> {
       return;
     }
     if (_autoTapEnabled) {
-      // 同一文档正在处理的信号共用一次点按，不能重置次数和点击前的快照。
-      if (_autoTapper.running && _autoTapEvent != null) return;
+      // 同一轮的重复信号共用一次点按，不能重置次数和点击前的快照。
+      if (_autoTapper.handlingInteraction) return;
       // 先替用户点；点不成再走下面的原路径。点击期间展示保持「检查中」。
       _autoTapClearanceTimer?.cancel();
-      _autoTapEvent = event;
-      _autoTapper.newRound();
+      final round = _autoTapRound = _autoTapper.newRound();
+      if (_hasReportedError) _report(CfVerificationStage.checking);
       CfChallengeLogger.log('[VERIFY][TAP] Turnstile $event, tapping for user');
-      unawaited(_autoTapThenHandOff(generation));
+      unawaited(_autoTapThenHandOff(round, event));
       return;
     }
     _handInteractionToUser(event);
@@ -1466,6 +1467,7 @@ class _CfChallengePageState extends State<CfChallengePage> {
 
   /// Turnstile 要人工操作：按展示等级把勾选框交给用户
   void _handInteractionToUser(String event) {
+    _resetAutoTap();
     _report(
       event == 'interactiveBegin'
           ? CfVerificationStage.interactionRequired
@@ -1486,12 +1488,13 @@ class _CfChallengePageState extends State<CfChallengePage> {
   /// 页面可能带着上一轮的 Cookie 再次出现挑战。每轮仅在首次定位前读取，
   /// 同轮重试仍能识别第一次点按后才出现的值。
   Future<bool> _snapshotBeforeAutoTap() async {
-    final generation = _loadGeneration;
+    final round = _autoTapRound;
+    if (round == null) return false;
     try {
       final values = await _readVerificationClearances().timeout(
         CfTapPolicy.platformTimeout,
       );
-      if (!_autoTapAlive(generation) || _autoTapEvent == null) return false;
+      if (!_autoTapAlive(round)) return false;
       _preTapClearances.addAll(values);
       return true;
     } catch (e) {
@@ -1520,45 +1523,39 @@ class _CfChallengePageState extends State<CfChallengePage> {
     return CfNativeClick.tap(viewId: viewId, nx: nx, ny: ny);
   }
 
-  bool _autoTapAlive(int generation) =>
+  bool _autoTapAlive(int round) =>
       mounted &&
       !_hasPopped &&
       !_finishingFromVerifyResponse &&
-      generation == _loadGeneration;
+      round == _autoTapRound;
 
   /// 跑一轮自动点击；没点中（定位不到 / 送不进去 / 没反馈 / 被关掉）就交给用户。
-  Future<void> _autoTapThenHandOff(int generation) async {
+  Future<void> _autoTapThenHandOff(int round, String event) async {
     final outcome = await _autoTapper.run();
-    if (!_autoTapAlive(generation)) return;
-    final event = _autoTapEvent;
-    // 同一轮的其他回调已开始等 Cookie，或已把验证交给用户。
-    if (event == null || (_autoTapClearanceTimer?.isActive ?? false)) return;
+    if (!_autoTapAlive(round)) return;
     // 定位中也可能收到 interactiveEnd。只有本轮点按已送达且有反馈，才走新值判断。
     if (outcome == CfTapOutcome.effective && _autoTapEnabled) {
-      _awaitClearanceAfterAutoTap(event);
+      _awaitClearanceAfterAutoTap(round, event);
       return;
     }
     CfChallengeLogger.log(
       '[VERIFY][TAP] auto tap ${outcome.name}, handing to user',
     );
-    _autoTapEvent = null;
     _handInteractionToUser(event);
   }
 
   /// 自动点击有反馈后等 clearance，到点还没收场再交给用户。
-  void _awaitClearanceAfterAutoTap(String event) {
-    final generation = _loadGeneration;
+  void _awaitClearanceAfterAutoTap(int round, String event) {
     _autoTapClearanceTimer?.cancel();
     final timer = _autoTapClearanceTimer = Timer(CfTapPolicy.clearanceWait, () {
-      if (!_autoTapAlive(generation) || _autoTapEvent != event) return;
+      if (!_autoTapAlive(round)) return;
       CfChallengeLogger.log(
         '[VERIFY][TAP] no synced clearance ${CfTapPolicy.clearanceWait.inSeconds}s '
         'after tap, handing to user',
       );
-      _autoTapEvent = null;
       _handInteractionToUser(event);
     });
-    unawaited(_finishOnFreshClearanceAfterAutoTap(generation, timer));
+    unawaited(_finishOnFreshClearanceAfterAutoTap(round, timer));
   }
 
   /// 自动点中后，Cloudflare 很快签发新的 cf_clearance，挑战页自己却不接着回到源站：
@@ -1570,11 +1567,10 @@ class _CfChallengePageState extends State<CfChallengePage> {
   /// 变化不作为结束条件。新值没让请求过去的话，[CfChallengeService.autoTapSuspended]
   /// 会让下一轮把勾选框交给用户。
   Future<void> _finishOnFreshClearanceAfterAutoTap(
-    int generation,
+    int round,
     Timer timer,
   ) async {
-    bool waiting() =>
-        timer.isActive && _autoTapAlive(generation) && _autoTapEnabled;
+    bool waiting() => timer.isActive && _autoTapAlive(round) && _autoTapEnabled;
     while (waiting()) {
       Set<String> values = const {};
       try {
@@ -1606,11 +1602,16 @@ class _CfChallengePageState extends State<CfChallengePage> {
     }
   }
 
-  /// 换文档（导航 / 重新加载）：作废进行中的自动点击
-  void _resetAutoTap() {
-    _autoTapper.newDocument();
-    _autoTapEvent = null;
+  /// 只有换文档才重置文档额度，控件报错或转人工只取消当前回合。
+  void _resetAutoTap({bool newDocument = false}) {
+    if (newDocument) {
+      _autoTapper.newDocument();
+    } else if (_autoTapRound != null) {
+      _autoTapper.cancelRound();
+    }
+    _autoTapRound = null;
     _autoTapClearanceTimer?.cancel();
+    _autoTapClearanceTimer = null;
   }
 
   /// 记录本轮开始前 jar 与 WebView 中可见的旧值。两者可能不同，不能只
@@ -1661,7 +1662,7 @@ class _CfChallengePageState extends State<CfChallengePage> {
     _pageReadyFallbackTimer?.cancel();
     _pillRevealTimer?.cancel();
     _pillAttentionTimer?.cancel();
-    _autoTapClearanceTimer?.cancel();
+    _resetAutoTap();
     _releaseStartupHost();
     // InAppWebView 自身会随 Widget 销毁平台 Controller；这里再次手动
     // dispose 会让 Windows 插件对同一个原生对象执行双重释放。
@@ -2418,7 +2419,7 @@ class _CfChallengePageState extends State<CfChallengePage> {
     _documentResponseBlocked = false;
     _currentDocumentChallenged = false;
     _loadGeneration++;
-    _resetAutoTap();
+    _resetAutoTap(newDocument: true);
     _logPageResult(reloaded: true);
     _observation = CfVerificationState.opening(
       widget.round,
@@ -2456,6 +2457,7 @@ class _CfChallengePageState extends State<CfChallengePage> {
     int? status,
   }) {
     if (_hasPopped) return;
+    _resetAutoTap();
     _report(stage, origin: origin, status: status);
     setState(() => _hasPopped = true);
     _releaseStartupHost();
@@ -2665,7 +2667,6 @@ class _CfChallengePageState extends State<CfChallengePage> {
   }) {
     _finishingFromVerifyResponse = true;
     _coverWebViewForOriginFallback();
-    _autoTapClearanceTimer?.cancel();
     _timeoutTimer?.cancel();
     _noChallengeCheckTimer?.cancel();
     _loadStopFallbackTimer?.cancel();
@@ -3110,7 +3111,7 @@ JSON.stringify({url: location.href, ready: document.readyState === 'complete',
           if (_hasPopped || _finishingFromVerifyResponse) return;
           final isCompletionNavigation = _hasSeenChallenge;
           _loadGeneration++;
-          _resetAutoTap();
+          _resetAutoTap(newDocument: true);
           _documentResponseBlocked = false;
           _currentDocumentChallenged = false;
           if (_observation.stage == CfVerificationStage.widgetError) {
