@@ -297,7 +297,12 @@ class _ScenePhone extends StatelessWidget {
                   child: const SizedBox.square(
                     dimension: 48,
                     child: Center(
-                      child: LoadingSpinner(size: 38),
+                      child: M3eRefreshProgress(
+                        progress: 1,
+                        armed: false,
+                        refreshing: true,
+                        size: 38,
+                      ),
                     ),
                   ),
                 ),

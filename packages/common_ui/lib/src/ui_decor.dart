@@ -28,6 +28,8 @@ class UiDecor extends InheritedWidget {
     this.emptyIcon,
     this.loadingIndicator,
     this.refreshIndicator,
+    this.rotateRefreshOnOverpull = true,
+    this.expandedRefreshIndicator,
     required super.child,
   });
 
@@ -40,6 +42,12 @@ class UiDecor extends InheritedWidget {
   /// 需要在下拉、等待和收起时保留同一个图案时提供。
   final UiRefreshBuilder? refreshIndicator;
 
+  /// 有明确上下方向的图案在超过刷新阈值后仍需保持直立。
+  final bool rotateRefreshOnOverpull;
+
+  /// 整页下拉时可用额外的横向空间，未提供时保留容器自己的标志。
+  final UiRefreshBuilder? expandedRefreshIndicator;
+
   static UiDecor? maybeOf(BuildContext context) =>
       context.dependOnInheritedWidgetOfExactType<UiDecor>();
 
@@ -47,7 +55,9 @@ class UiDecor extends InheritedWidget {
   bool updateShouldNotify(UiDecor oldWidget) =>
       emptyIcon != oldWidget.emptyIcon ||
       loadingIndicator != oldWidget.loadingIndicator ||
-      refreshIndicator != oldWidget.refreshIndicator;
+      refreshIndicator != oldWidget.refreshIndicator ||
+      rotateRefreshOnOverpull != oldWidget.rotateRefreshOnOverpull ||
+      expandedRefreshIndicator != oldWidget.expandedRefreshIndicator;
 }
 
 /// 列表为空或详情待选时保留原有功能图标，允许宿主为它加上主题纹理。

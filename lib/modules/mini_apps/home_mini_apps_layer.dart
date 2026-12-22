@@ -1,5 +1,5 @@
 import 'package:common_ui/common_ui.dart'
-    show RoutePageBackground, UiShapesContext;
+    show RoutePageBackground, UiDecor, UiShapesContext;
 import 'package:flutter/gestures.dart';
 import 'package:material_ui/material_ui.dart';
 import 'package:flutter/services.dart';
@@ -567,6 +567,12 @@ class _PullFeedback extends StatelessWidget {
   Widget build(BuildContext context) {
     final l = context.l10n;
     final theme = Theme.of(context);
+    // 与松手动作共用同一判定，深拉后反向拖回也跟随原有的阈值回差。
+    final indicator = sheet.expressive && !sheet.armed
+        ? UiDecor.maybeOf(context)?.expandedRefreshIndicator
+        : null;
+    final topInset = sheet.refreshExtent - extent;
+    final progress = ((sheet.offset - topInset) / extent).clamp(0.0, 1.0);
     final title = sheet.refreshing
         ? l.miniApp_refreshing
         : sheet.armed
@@ -587,11 +593,23 @@ class _PullFeedback extends StatelessWidget {
               SizedBox.square(
                 key: const ValueKey('mini-app-refresh-feedback'),
                 dimension: 40,
-                // 首页下拉同时承载刷新和小程序入口，整段手势沿用专属反馈。
-                child: MiniAppRefreshLogo(
-                  progress: sheet.offset / sheet.refreshExtent,
-                  refreshing: sheet.refreshing,
-                ),
+                child: indicator == null
+                    ? MiniAppRefreshLogo(
+                        progress: sheet.offset / sheet.refreshExtent,
+                        refreshing: sheet.refreshing,
+                      )
+                    // 在原有上下留白内各借 6 像素，文字和触发位置不动。
+                    : OverflowBox(
+                        minWidth: 80,
+                        maxWidth: 80,
+                        minHeight: 52,
+                        maxHeight: 52,
+                        child: indicator(
+                          context,
+                          40,
+                          pullProgress: sheet.refreshing ? null : progress,
+                        ),
+                      ),
               ),
               const SizedBox(height: 8),
               Text(

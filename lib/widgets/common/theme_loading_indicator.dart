@@ -1,6 +1,6 @@
 part of 'theme_decor.dart';
 
-/// 页面、刷新和行内的加载环共用相同节奏。小尺寸精简装饰和刻度。
+/// 页面、刷新和行内加载共用动画开关。场景插画只用于下拉刷新。
 class ThemeLoadingIndicator extends StatefulWidget {
   const ThemeLoadingIndicator({
     super.key,
@@ -8,14 +8,23 @@ class ThemeLoadingIndicator extends StatefulWidget {
     required this.size,
     this.color,
     this.pullProgress,
-  });
+  }) : _illustrated = false;
+
+  const ThemeLoadingIndicator._refresh({
+    required ThemeScene this.scene,
+    required this.size,
+    required this.color,
+    required this.pullProgress,
+  }) : _illustrated = true;
+
+  final bool _illustrated;
 
   /// 无插画场景时由刻度风格接管。
   final ThemeScene? scene;
   final double size;
   final Color? color;
 
-  /// 有值时圆弧只跟随手势或收起位移，等待时为 null。
+  /// 有值时跟随手势或收起位移，等待时为 null。
   final double? pullProgress;
 
   @override
@@ -29,6 +38,8 @@ class _ThemeLoadingIndicatorState extends State<ThemeLoadingIndicator>
     duration: const Duration(milliseconds: 1360),
   );
   bool _motionEnabled = false;
+  bool _settling = false;
+  Duration _elapsed = Duration.zero;
 
   @override
   void didChangeDependencies() {
@@ -43,13 +54,36 @@ class _ThemeLoadingIndicatorState extends State<ThemeLoadingIndicator>
   @override
   void didUpdateWidget(ThemeLoadingIndicator oldWidget) {
     super.didUpdateWidget(oldWidget);
-    if ((widget.pullProgress == null) != (oldWidget.pullProgress == null)) {
+    final progress = widget.pullProgress;
+    final previous = oldWidget.pullProgress;
+    final changed =
+        widget._illustrated != oldWidget._illustrated ||
+        (widget._illustrated && widget.scene != oldWidget.scene);
+    if (changed) {
+      _settling = false;
+      _elapsed = Duration.zero;
+      _turn.reset();
+    } else if (widget._illustrated) {
+      // 收起时保留最后一帧，避免倒放。再次下拉才交还给手势。
+      if (previous == null && progress != null) {
+        _settling = true;
+      } else if (previous != null &&
+          (progress == null || progress > previous)) {
+        _settling = false;
+        _elapsed = Duration.zero;
+      }
+    }
+    if (changed || (progress == null) != (previous == null)) {
       _syncMotion();
     }
   }
 
   void _syncMotion() {
     if (!_motionEnabled || widget.pullProgress != null) {
+      // stop 会清空 lastElapsedDuration。隐藏或切换减弱动态时保留播放位置。
+      if (widget._illustrated && _turn.isAnimating) {
+        _elapsed += _turn.lastElapsedDuration ?? Duration.zero;
+      }
       _turn.stop();
     } else if (!_turn.isAnimating) {
       _turn.repeat();
@@ -64,23 +98,28 @@ class _ThemeLoadingIndicatorState extends State<ThemeLoadingIndicator>
 
   @override
   Widget build(BuildContext context) {
-    final color =
-        widget.color ??
-        Color.lerp(
-          context.emphasis.accent,
-          Theme.of(context).colorScheme.onSurface,
-          .2,
-        )!;
+    final scheme = Theme.of(context).colorScheme;
+    final painter = widget._illustrated
+        ? ThemeRefreshPainter(
+            scene: widget.scene!,
+            clock: _turn,
+            progress: _settling && widget.pullProgress != 0
+                ? null
+                : widget.pullProgress,
+            elapsed: _elapsed,
+            scheme: scheme,
+            colors: context.appColors,
+            accent: widget.color ?? context.emphasis.accent,
+          )
+        : _LoadingArc(
+            _turn,
+            widget.scene,
+            widget.color ??
+                Color.lerp(context.emphasis.accent, scheme.onSurface, .2)!,
+            widget.pullProgress ?? 1,
+          );
     return RepaintBoundary(
-      child: CustomPaint(
-        size: Size.square(widget.size),
-        painter: _LoadingArc(
-          _turn,
-          widget.scene,
-          color,
-          widget.pullProgress ?? 1,
-        ),
-      ),
+      child: CustomPaint(size: Size.square(widget.size), painter: painter),
     );
   }
 }

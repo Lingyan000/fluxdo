@@ -3,6 +3,8 @@ import 'dart:math' as math;
 import 'package:common_ui/common_ui.dart';
 import 'package:material_ui/material_ui.dart';
 
+import '../../theme/app_colors.dart';
+import '../../theme/scene/refresh/theme_refresh_painter.dart';
 import '../../theme/scene/theme_scene.dart';
 
 part 'theme_empty_icon.dart';
@@ -41,11 +43,14 @@ class ThemeDecor extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     final builders = _builders[scene];
-    final loading = builders?.loading ?? (dial ? _dial : null);
+    final fallback = dial ? _dial : null;
+    final refresh = builders?.refresh;
     return UiDecor(
       emptyIcon: builders?.emptyIcon,
-      loadingIndicator: loading,
-      refreshIndicator: loading,
+      loadingIndicator: builders?.loading ?? fallback,
+      refreshIndicator: refresh ?? fallback,
+      rotateRefreshOnOverpull: refresh == null,
+      expandedRefreshIndicator: refresh,
       child: child,
     );
   }
@@ -62,17 +67,20 @@ class _SceneBuilders {
     required bool detail,
   }) => ThemeEmptyIcon(scene: scene, icon: icon, detail: detail);
 
-  Widget loading(
+  Widget refresh(
     BuildContext context,
     double size, {
     Color? color,
-    double? pullProgress,
-  }) => ThemeLoadingIndicator(
+    required double? pullProgress,
+  }) => ThemeLoadingIndicator._refresh(
     scene: scene,
     size: size,
     color: color,
     pullProgress: pullProgress,
   );
+
+  Widget loading(BuildContext context, double size, {Color? color}) =>
+      ThemeLoadingIndicator(scene: scene, size: size, color: color);
 }
 
 final _star = Path()

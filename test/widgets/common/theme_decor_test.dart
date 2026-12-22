@@ -212,7 +212,7 @@ void main() {
     expect(tester.hasRunningAnimations, isFalse);
   });
 
-  testWidgets('话题列表下拉、松手和收起使用同一个主题环，不切回实心形状', (tester) async {
+  testWidgets('话题列表下拉、松手和收起使用同一个主题图案，不切回实心形状', (tester) async {
     final done = Completer<void>();
     var calls = 0;
     await tester.pumpWidget(
@@ -274,7 +274,7 @@ void main() {
     expect(tester.hasRunningAnimations, isFalse);
   });
 
-  testWidgets('下拉弧长随手势变化，进入等待和收起时延续上一帧的角度', (tester) async {
+  testWidgets('无插画的刻度刷新保持跟手和越界旋转，松手和收起时延续上一帧的角度', (tester) async {
     Future<Uint8List> draw(double? progress) async {
       await tester.pumpWidget(
         _host(
@@ -284,6 +284,8 @@ void main() {
             armed: progress == 1,
             size: 38,
           ),
+          scene: null,
+          dial: true,
         ),
       );
       return _pixels(tester);
@@ -293,7 +295,8 @@ void main() {
     expect(tester.hasRunningAnimations, isFalse);
     final full = await draw(1);
     expect(listEquals(partial, full), isFalse);
-    // 空心圆环的正中必须保持透明。
+    expect(listEquals(await draw(1.5), full), isFalse);
+    // 刻度正中保持透明。
     expect(full[(19 * 38 + 19) * 4 + 3], 0);
     expect(listEquals(await draw(null), full), isTrue);
     await tester.pump(const Duration(milliseconds: 350));
@@ -303,7 +306,82 @@ void main() {
     expect(tester.hasRunningAnimations, isFalse);
   });
 
-  testWidgets('行内尺寸、分页占位和确定进度保持原样，所有场景下拉时也用圆弧', (tester) async {
+  for (final scene in ThemeScene.values) {
+    testWidgets('${scene.name} 刷新图案跟手、松手续播、收起停帧，独立于普通加载环', (tester) async {
+      Future<Uint8List> draw(double? progress) async {
+        await tester.pumpWidget(
+          _host(
+            M3eRefreshProgress(
+              size: 38,
+              progress: progress ?? 1,
+              armed: progress == 1,
+              refreshing: progress == null,
+            ),
+            scene: scene,
+          ),
+        );
+        return _pixels(tester);
+      }
+
+      final partial = await draw(.5);
+      final full = await draw(1);
+      expect(listEquals(partial, full), isFalse);
+      // 超过阈值后图案仍然保持原来的方向。
+      expect(listEquals(await draw(1.5), full), isTrue);
+      expect(tester.hasRunningAnimations, isFalse);
+      expect(listEquals(await draw(null), full), isTrue);
+      await tester.pump(const Duration(milliseconds: 360));
+      final waiting = await _pixels(tester);
+      expect(listEquals(waiting, full), isFalse);
+      expect(listEquals(await draw(1), waiting), isTrue);
+      expect(listEquals(await draw(.3), waiting), isTrue);
+      expect(tester.hasRunningAnimations, isFalse);
+      expect(listEquals(await draw(.5), partial), isTrue);
+      expect(listEquals(await draw(null), full), isTrue);
+
+      // 即使场景、尺寸和不定进度都相同，行内加载也不使用刷新图案。
+      await tester.pumpWidget(
+        _host(const LoadingSpinner(size: 38), scene: scene),
+      );
+      expect(listEquals(full, await _pixels(tester)), isFalse);
+      await tester.pumpWidget(const SizedBox.shrink());
+    });
+
+    testWidgets('${scene.name} 刷新在减少动态、停用动画或隐藏时静止，关闭 M3E 用经典样式', (
+      tester,
+    ) async {
+      const refresh = M3eRefreshProgress(
+        progress: 1,
+        armed: false,
+        refreshing: true,
+      );
+      for (final host in [
+        _host(refresh, scene: scene, reduce: true),
+        _host(refresh, scene: scene, disable: true),
+        _host(refresh, scene: scene, visible: false),
+      ]) {
+        await tester.pumpWidget(_host(refresh, scene: scene));
+        await tester.pump(const Duration(milliseconds: 250));
+        final beforePause = await _pixels(tester);
+        await tester.pumpWidget(host);
+        expect(tester.hasRunningAnimations, isFalse);
+        final frame = await _pixels(tester);
+        expect(listEquals(frame, beforePause), isTrue);
+        expect(frame.any((byte) => byte != 0), isTrue);
+        await tester.pump(const Duration(milliseconds: 250));
+        expect(listEquals(frame, await _pixels(tester)), isTrue);
+        await tester.pumpWidget(_host(refresh, scene: scene));
+        expect(listEquals(frame, await _pixels(tester)), isTrue);
+        await tester.pump(const Duration(milliseconds: 250));
+        expect(listEquals(frame, await _pixels(tester)), isFalse);
+      }
+      await tester.pumpWidget(_host(refresh, scene: scene, expressive: false));
+      expect(find.byType(ThemeLoadingIndicator), findsNothing);
+      await tester.pumpWidget(const SizedBox.shrink());
+    });
+  }
+
+  testWidgets('行内尺寸、分页占位和确定进度保持原样，所有场景下拉时保留主题图案', (tester) async {
     const color = Color(0xff668822);
     Widget group(bool refreshing) => Row(
       mainAxisSize: MainAxisSize.min,

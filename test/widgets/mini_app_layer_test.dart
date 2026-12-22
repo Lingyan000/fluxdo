@@ -5,9 +5,115 @@ import 'package:flutter_test/flutter_test.dart';
 import 'package:fluxdo/l10n/s.dart';
 import 'package:fluxdo/modules/mini_apps/home_mini_apps_layer.dart';
 import 'package:fluxdo/modules/mini_apps/mini_app_refresh_logo.dart';
+import 'package:fluxdo/theme/scene/theme_scene.dart';
+import 'package:fluxdo/widgets/common/theme_decor.dart';
 import 'package:m3e_ui/m3e_ui.dart';
 
 void main() {
+  testWidgets('场景下拉显示主题图案，深拉切换广场标志，拉回后仍可刷新', (tester) async {
+    tester.view.devicePixelRatio = 1;
+    tester.view.viewPadding = const FakeViewPadding(top: 42);
+    addTearDown(tester.view.reset);
+    final layer = GlobalKey<HomeMiniAppsLayerState>();
+    final refresh = GlobalKey<M3eRefreshIndicatorState>();
+    final done = Completer<void>();
+    var calls = 0;
+    final scene = ValueNotifier<ThemeScene?>(ThemeScene.spring);
+    addTearDown(scene.dispose);
+    await tester.pumpWidget(
+      TranslationProvider(
+        child: MaterialApp(
+          home: ValueListenableBuilder(
+            valueListenable: scene,
+            builder: (_, value, child) =>
+                ThemeDecor(scene: value, child: child!),
+            child: HomeMiniAppsLayer(
+              key: layer,
+              gallery: const SizedBox.expand(),
+              child: Scaffold(
+                body: M3eRefreshIndicator(
+                  key: refresh,
+                  externalReveal: true,
+                  revealOffset: () => layer.currentState!.offset,
+                  onSecondaryAction: () => layer.currentState!.open(),
+                  onRefresh: () {
+                    calls++;
+                    return done.future;
+                  },
+                  child: ListView(
+                    physics: RefreshRevealScrollPhysics(
+                      holdLeadingEdge: () =>
+                          refresh.currentState?.isRevealing ?? false,
+                      parent: const AlwaysScrollableScrollPhysics(),
+                    ),
+                    children: const [SizedBox(height: 1200)],
+                  ),
+                ),
+              ),
+            ),
+          ),
+        ),
+      ),
+    );
+    final artwork = find.byType(ThemeLoadingIndicator);
+    final logo = find.byType(MiniAppRefreshLogo);
+    final drag = await tester.startGesture(const Offset(200, 100));
+    Future<void> move(double y) async {
+      await drag.moveBy(Offset(0, y));
+      await tester.pump();
+    }
+
+    await move(25);
+    await move(110);
+    expect(artwork, findsOneWidget);
+    expect(logo, findsNothing);
+    expect(
+      tester.widget<ThemeLoadingIndicator>(artwork).pullProgress,
+      closeTo((layer.currentState!.offset - 42) / 116, .001),
+    );
+    final label = find.byKey(const ValueKey('mini-app-pull-label'));
+    expect(tester.getTopLeft(artwork).dy, greaterThanOrEqualTo(42));
+    expect(
+      tester.getBottomLeft(artwork).dy,
+      lessThan(tester.getTopLeft(label).dy),
+    );
+    await move(72);
+    expect(tester.widget<ThemeLoadingIndicator>(artwork).pullProgress, 1);
+    await move(84);
+    expect(logo, findsOneWidget);
+    expect(artwork, findsNothing);
+    await move(-95);
+    expect(logo, findsNothing);
+    final state = tester.state(artwork);
+    await drag.up();
+    await tester.pump();
+    await tester.pump(const Duration(milliseconds: 400));
+    expect(tester.state(artwork), same(state));
+    expect(tester.widget<ThemeLoadingIndicator>(artwork).pullProgress, isNull);
+    expect(calls, 1);
+    for (final other in ThemeScene.values) {
+      scene.value = other;
+      await tester.pump();
+      expect(tester.state(artwork), same(state));
+      expect(tester.widget<ThemeLoadingIndicator>(artwork).scene, other);
+      expect(tester.getSize(artwork), const Size(80, 52));
+      expect(logo, findsNothing);
+    }
+    scene.value = null;
+    await tester.pump();
+    expect(artwork, findsNothing);
+    expect(logo, findsOneWidget);
+    scene.value = ThemeScene.galaxy;
+    await tester.pump();
+    expect(artwork, findsOneWidget);
+    done.complete();
+    await tester.pumpAndSettle();
+    expect(artwork, findsNothing);
+    expect(logo, findsNothing);
+    expect(layer.currentState!.isOpen, isFalse);
+    expect(calls, 1);
+  });
+
   testWidgets('关闭下拉开关结束旧会话，恢复普通刷新且可再次开启', (tester) async {
     final enabled = ValueNotifier(true);
     final layer = GlobalKey<HomeMiniAppsLayerState>();

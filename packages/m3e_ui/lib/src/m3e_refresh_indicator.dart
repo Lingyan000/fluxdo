@@ -1151,13 +1151,16 @@ class M3eRefreshProgress extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     if (!M3eFlags.of(context).enabled) return _buildClassic(context);
-    final indicator = UiDecor.maybeOf(context)?.refreshIndicator;
+    final decor = UiDecor.maybeOf(context);
+    final indicator = decor?.refreshIndicator;
     final Widget child;
     if (refreshing && indicator == null) {
       child = LoadingSpinner(size: size, color: color);
     } else {
-      // 拉过阈值后从 0 起逆时针整体旋转，吸附时随多拉的距离一起归零。
-      final overPull = math.max(0.0, progress - 1);
+      // 拉过阈值后默认逆时针旋转，带方向的图案在吸附期间也保持直立。
+      final overPull = decor?.rotateRefreshOnOverpull == false
+          ? 0.0
+          : math.max(0.0, progress - 1);
       final value = progress.clamp(0.0, 1.0);
       child = Transform.rotate(
         angle: -overPull * math.pi,
