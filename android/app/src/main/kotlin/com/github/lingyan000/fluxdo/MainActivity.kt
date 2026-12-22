@@ -284,6 +284,7 @@ class MainActivity : FlutterFragmentActivity() {
     private var interactiveKeyboardChannel: InteractiveKeyboardChannel? = null
     private var browserSafeAreaChannel: BrowserSafeAreaChannel? = null
     private var webViewSurfaceChannel: WebViewSurfaceChannel? = null
+    private var cfNativeClickChannel: CfNativeClickChannel? = null
     private var publicFileChannel: PublicFileChannel? = null
     private var mediaTranscodeBinding: MediaTranscodeChannel.Binding? = null
 
@@ -361,6 +362,8 @@ class MainActivity : FlutterFragmentActivity() {
         browserSafeAreaChannel = null
         webViewSurfaceChannel?.dispose()
         webViewSurfaceChannel = null
+        cfNativeClickChannel?.dispose()
+        cfNativeClickChannel = null
         MiniAppWindows.detach()
         FairMemoryReceiver.detachEngine(flutterEngine)
         super.cleanUpFlutterEngine(flutterEngine)
@@ -393,6 +396,9 @@ class MainActivity : FlutterFragmentActivity() {
         browserSafeAreaChannel = BrowserSafeAreaChannel(flutterEngine)
         webViewSurfaceChannel?.dispose()
         webViewSurfaceChannel = WebViewSurfaceChannel(flutterEngine)
+        // 验证页替用户点 Turnstile 勾选框（设置里开启后才会被调用）
+        cfNativeClickChannel?.dispose()
+        cfNativeClickChannel = CfNativeClickChannel(flutterEngine)
         splashChannel = MethodChannel(flutterEngine.dartExecutor.binaryMessenger, SPLASH_CHANNEL).also {
             it.setMethodCallHandler { call, result ->
                 when (call.method) {

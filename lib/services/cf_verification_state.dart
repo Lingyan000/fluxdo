@@ -36,7 +36,14 @@ enum CfChallengeEvidence {
   widgetError,
 }
 
-enum CfOriginEvidence { response, document }
+enum CfOriginEvidence {
+  response,
+  document,
+
+  /// 自动点中勾选框后 Cloudflare 已签发本轮新的 cf_clearance。挑战页自己没有回到
+  /// 源站，业务请求用新值重试；仅在设置里开启「自动点击验证勾选框」时出现。
+  clearance,
+}
 
 /// 每次变化产生一份快照，页面结束后仍保留本轮观察到的证据。
 class CfVerificationState {

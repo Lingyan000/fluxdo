@@ -47,6 +47,8 @@
   "bottomNav_title": "底栏",
   "cfVerify_autoTitle": "自动触发 CF 验证",
   "cfVerify_autoDesc": "检测到 Cloudflare 安全盾时自动弹出验证页面；关闭后仅在错误页面手动触发",
+  "cfVerify_autoTapTitle": "自动点击验证勾选框",
+  "cfVerify_autoTapDesc": "验证页出现「确认您是真人」勾选框时由 App 替你点一下，点不成再交给你；开启前请确认你本人在使用 App",
   "navTapAction_none": "无",
   "navTapAction_refresh": "刷新",
   "navTapAction_scrollToTop": "回到顶部",
