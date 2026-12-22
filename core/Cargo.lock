@@ -1033,6 +1033,7 @@ dependencies = [
  "bytes",
  "core-foundation",
  "hickory-proto",
+ "jiff",
  "jni",
  "jni-sys",
  "libloading 0.9.1",

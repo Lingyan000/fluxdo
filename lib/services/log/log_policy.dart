@@ -13,9 +13,9 @@ class LogPolicy {
     caseSensitive: false,
   );
   static final _url = RegExp(r'https?://[^\s<>"\x27]+');
-  // 自定义解析地址可能把密钥放在路径中；设备名称与代理地址也不属于公开诊断信息。
+  // 自定义解析地址与节点表地址可能把密钥放在路径中；设备名称与代理地址也不属于公开诊断信息。
   static final _privateField = RegExp(
-    r'^(computer_?name|user_?name|proxy_?(host|address|url)|doh_?(server(_?ech)?|url))$',
+    r'^(computer_?name|user_?name|proxy_?(host|address|url)|doh_?(server(_?ech)?|url)|(custom_?)?atlas(_?routes)?_?url|edge_select_atlas_url)$',
     caseSensitive: false,
   );
   static String cleanText(String text) {
@@ -80,10 +80,16 @@ class LogPolicy {
       if (--remaining < 0) return '[node-limit]';
       if (depth > 6) return '[depth-limit]';
       if (item is Map) {
+        final isAtlasUrlSetting = item['setting'] == 'edge_select_atlas_url';
         return {
           for (final e in item.entries.take(64))
             cleanText(e.key.toString()): (_secret.hasMatch(e.key.toString()) ||
-                    _privateField.hasMatch(e.key.toString()))
+                    _privateField.hasMatch(e.key.toString()) ||
+                    (isAtlasUrlSetting &&
+                        (e.key == 'value' || e.key == 'previousValue') &&
+                        e.value is String &&
+                        e.value != 'default' &&
+                        e.value != 'custom'))
                 ? '[redacted]'
                 : walk(e.value, depth + 1),
         };

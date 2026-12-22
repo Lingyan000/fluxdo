@@ -3,7 +3,7 @@
 //! 镜像（WebView）与客户端（dio）共用这里，保证两者出口一致。一次出站包含：
 //!
 //! 1. 选址：应用内上游代理 > 系统代理（按目标求值，含 PAC）> IP 字面量 >
-//!    用户指定 IP > 粘性 IP 与 DNS 解析结果（按 RTT 排序、双协议族交错）；
+//!    用户指定 IP > Cloudflare 优选 IP > 粘性 IP 与 DNS 解析结果（按 RTT 排序、双协议族交错）；
 //! 2. 建连：候选地址按 Happy Eyeballs 并发竞速（TCP 层），先连上的先交付；
 //! 3. 握手：由调用方传入（镜像要把入站一起握手，客户端只握上游），**串行**执行——
 //!    镜像的入站句柄同一时刻只能交给一次握手，不能并发；
@@ -32,6 +32,7 @@ use tokio::sync::watch;
 use tracing::{info, warn};
 
 use crate::dns::DnsResolver;
+use crate::edge_select::{EdgeSelect, SelectedEdge};
 use crate::error::{NetError, PeerEndpoint, Result};
 use crate::ipv6_probe::requires_ipv6_route;
 use crate::system_proxy::{self, ProxyChoice};
@@ -85,12 +86,15 @@ pub enum EgressTarget {
     PinnedProxy(Arc<UpstreamProxyConfig>, IpAddr),
     /// 直连已解析的地址；`sticky` 表示来自最近一次成功记录
     Addr { addr: SocketAddr, sticky: bool },
+    /// 经独立探测验证的直连地址，允许失败后回落到 DNS。
+    Edge(SelectedEdge),
 }
 
 impl EgressTarget {
-    fn direct_ip(&self) -> Option<IpAddr> {
+    pub(crate) fn direct_ip(&self) -> Option<IpAddr> {
         match self {
             Self::Addr { addr, .. } => Some(addr.ip()),
+            Self::Edge(edge) => Some(edge.addr.ip()),
             _ => None,
         }
     }
@@ -103,6 +107,7 @@ impl EgressTarget {
     fn peer(&self, port: u16) -> PeerEndpoint {
         match self {
             Self::Addr { addr, .. } => PeerEndpoint::direct(*addr),
+            Self::Edge(edge) => PeerEndpoint::direct(edge.addr),
             Self::Proxy(proxy) => PeerEndpoint::proxy(format_proxy_host_port(proxy), None),
             Self::PinnedProxy(proxy, ip) => PeerEndpoint::proxy(
                 format_proxy_host_port(proxy),
@@ -126,6 +131,7 @@ impl fmt::Display for EgressTarget {
         match self {
             Self::Proxy(_) | Self::PinnedProxy(_, _) => f.write_str("proxy [redacted]"),
             Self::Addr { addr, .. } => write!(f, "{addr}"),
+            Self::Edge(edge) => write!(f, "{}", edge.addr),
         }
     }
 }
@@ -187,6 +193,8 @@ pub struct EgressConnector {
     timeout: Duration,
     /// 不依赖 DoH 的地址选址记忆：在系统 DNS 与裸隧道场景下共享最近可用地址与失败降权。
     route_history: RouteHistory,
+    edge_select: Option<Arc<EdgeSelect>>,
+    probe_timeouts: Option<(Duration, Duration)>,
 }
 
 #[derive(Default)]
@@ -203,6 +211,14 @@ struct RouteEpoch {
     dns: Option<u64>,
     ipv6: u64,
 }
+
+pub(crate) struct Established<T> {
+    pub(crate) value: T,
+    pub(crate) peer: PeerEndpoint,
+    pub(crate) edge: Option<SelectedEdge>,
+}
+
+type EgressFuture<'a, T> = Pin<Box<dyn Future<Output = Result<T>> + Send + 'a>>;
 
 #[derive(Default)]
 struct RouteHistory {
@@ -514,7 +530,40 @@ impl EgressConnector {
             system_proxy: system_proxy.filter(UpstreamProxyConfig::is_valid),
             server_ip,
             timeout,
+            edge_select: None,
+            probe_timeouts: None,
         }
+    }
+
+    pub(crate) fn with_edge_select(mut self, edge_select: Arc<EdgeSelect>) -> Self {
+        self.edge_select = Some(edge_select);
+        self
+    }
+
+    pub(crate) fn touch_edge_select(&self, host: &str) {
+        if let Some(edge_select) = &self.edge_select {
+            edge_select.touch(host);
+        }
+    }
+
+    pub(crate) fn with_current_edge(&self, edge: SelectedEdge, register: impl FnOnce()) -> bool {
+        self.edge_select
+            .as_ref()
+            .is_some_and(|selector| selector.with_current_edge(edge, register))
+    }
+
+    pub(crate) fn with_probe_timeouts(mut self, tcp: Duration, tls: Duration) -> Self {
+        self.probe_timeouts = Some((tcp, tls));
+        self
+    }
+
+    pub(crate) fn is_edge_probe(&self) -> bool {
+        self.probe_timeouts.is_some()
+    }
+
+    pub(crate) fn tls_timeout(&self) -> Duration {
+        self.probe_timeouts
+            .map_or(EGRESS_TLS_TIMEOUT, |(_, tls)| tls)
     }
 
     pub(crate) fn with_ip_policy(mut self, preference: IpPreference, ipv6: Arc<Ipv6Route>) -> Self {
@@ -589,16 +638,16 @@ impl EgressConnector {
     /// 裸 TCP 在 TUN/Fake-IP 代理下会 1ms 本地建连成功，不能据此覆盖经过真实 TLS
     /// 验证的路由偏好，只消费已有偏好并在 TCP 失败时记录降权。
     pub async fn connect_raw(&self, host: &str, port: u16) -> Result<BoxStream> {
-        self.connect_raw_with_peer(host, port)
+        self.connect_raw_route(host, port)
             .await
-            .map(|(stream, _)| stream)
+            .map(|connection| connection.value)
     }
 
-    pub(crate) async fn connect_raw_with_peer(
+    pub(crate) async fn connect_raw_route(
         &self,
         host: &str,
         port: u16,
-    ) -> Result<(BoxStream, PeerEndpoint)> {
+    ) -> Result<Established<BoxStream>> {
         let last_peer = Arc::new(Mutex::new(None::<PeerEndpoint>));
         let tracked = last_peer.clone();
         self.with_budget(host, port, async move {
@@ -640,7 +689,29 @@ impl EgressConnector {
         F: FnMut(BoxStream, Option<Vec<u8>>) -> Fut + Send + 'a,
         Fut: Future<Output = std::result::Result<T, HandshakeFailure>> + Send + 'a,
     {
-        Box::pin(self.with_budget(host, port, self.connect_inner(host, port, handshake)))
+        Box::pin(async move {
+            self.with_budget(host, port, self.connect_inner(host, port, handshake))
+                .await
+                .map(|connection| connection.value)
+        })
+    }
+
+    pub(crate) fn connect_with_handshake_edge<'a, T, F, Fut>(
+        &'a self,
+        host: &'a str,
+        port: u16,
+        handshake: F,
+    ) -> EgressFuture<'a, (T, Option<SelectedEdge>)>
+    where
+        T: Send + 'a,
+        F: FnMut(BoxStream, Option<Vec<u8>>) -> Fut + Send + 'a,
+        Fut: Future<Output = std::result::Result<T, HandshakeFailure>> + Send + 'a,
+    {
+        Box::pin(async move {
+            self.with_budget(host, port, self.connect_inner(host, port, handshake))
+                .await
+                .map(|connection| (connection.value, connection.edge))
+        })
     }
 
     /// 客户端出站：在 [`Self::connect_with_handshake`] 的基础上，TLS 握手卡住
@@ -707,6 +778,10 @@ impl EgressConnector {
             let (targets, ech, connected, first) = self
                 .prepare_egress(host, port, route_epoch, last_peer.clone())
                 .await?;
+            let edge = match targets.first() {
+                Some(EgressTarget::Edge(edge)) => Some(*edge),
+                _ => None,
+            };
             let (handshaking_tx, mut handshaking) = watch::channel(false);
             let primary_ip = Arc::new(Mutex::new(None::<IpAddr>));
             let primary = {
@@ -741,6 +816,11 @@ impl EgressConnector {
                 info!(
                     "TLS to {host}:{port} still pending after {CLIENT_TLS_BACKUP_DELAY:?}, starting backup handshake"
                 );
+                let targets = if let Some(EgressTarget::Edge(edge)) = targets.first() {
+                    self.edge_fallback_targets(host, port, edge.addr.ip()).await?
+                } else {
+                    targets
+                };
                 let backup_targets = self.backup_targets(targets, *primary_ip.lock());
                 let backup_race = self.race_connect(host, port, backup_targets);
                 self.connect_ready_inner(
@@ -758,36 +838,22 @@ impl EgressConnector {
                 )
                 .await
             };
-            tokio::pin!(primary, backup);
-
-            tokio::select! {
-                result = &mut primary => match result {
-                    Ok(value) => Ok(value),
-                    Err(error @ (NetError::Certificate(_) | NetError::Cancelled)) => Err(error),
-                    // 备用已经在握手：主路径失败不代表备用也会失败，等它的结果
-                    Err(error) if backup_started.load(AtomicOrdering::Relaxed) => {
-                        backup.await.map_err(|_| error)
+            race_client_handshakes(primary, backup, &backup_started, edge.is_some(), || {
+                info!("Backup handshake to {host}:{port} won");
+                // 备用胜出时给卡住的主地址记一次降权，切网后旧代次自动忽略。
+                if let Some(stalled_ip) = *primary_ip.lock() {
+                    if let Some(edge) = edge.filter(|edge| edge.addr.ip() == stalled_ip) {
+                        self.record_edge(edge, false);
                     }
-                    Err(error) => Err(error),
-                },
-                result = &mut backup => match result {
-                    Ok(value) => {
-                        info!("Backup handshake to {host}:{port} won");
-                        // 若备用握手胜出的地址与主路径卡住的地址不同，对卡住的地址记一次降权，
-                        // 避免下次冷连与 WebView 隧道继续先撞同一黑洞地址；切网后旧代次自动忽略。
-                        if let Some(stalled_ip) = *primary_ip.lock() {
-                            self.route_history.demote_stalled_primary(
-                                host,
-                                stalled_ip,
-                                route_epoch.local,
-                            );
-                        }
-                        Ok(value)
-                    }
-                    Err(error @ (NetError::Certificate(_) | NetError::Cancelled)) => Err(error),
-                    Err(_) => primary.await,
-                },
-            }
+                    self.route_history.demote_stalled_primary(
+                        host,
+                        stalled_ip,
+                        route_epoch.local,
+                    );
+                }
+            })
+            .await
+            .map(|connection| (connection.value, connection.peer))
         }))
     }
 
@@ -806,7 +872,12 @@ impl EgressConnector {
         })?
     }
 
-    async fn connect_inner<T, F, Fut>(&self, host: &str, port: u16, handshake: F) -> Result<T>
+    async fn connect_inner<T, F, Fut>(
+        &self,
+        host: &str,
+        port: u16,
+        handshake: F,
+    ) -> Result<Established<T>>
     where
         F: FnMut(BoxStream, Option<Vec<u8>>) -> Fut,
         Fut: Future<Output = std::result::Result<T, HandshakeFailure>>,
@@ -924,6 +995,7 @@ impl EgressConnector {
             handshake,
         )
         .await
+        .map(|connection| connection.value)
     }
 
     #[allow(clippy::too_many_arguments)]
@@ -936,7 +1008,7 @@ impl EgressConnector {
         ech: Option<Vec<u8>>,
         route_epoch: RouteEpoch,
         mut handshake: F,
-    ) -> Result<T>
+    ) -> Result<Established<T>>
     where
         F: FnMut(BoxStream, Option<Vec<u8>>) -> Fut,
         Fut: Future<Output = std::result::Result<T, HandshakeFailure>>,
@@ -955,7 +1027,6 @@ impl EgressConnector {
             move |stream, ech, _| handshake(stream, ech),
         )
         .await
-        .map(|(value, _)| value)
     }
 
     #[allow(clippy::too_many_arguments)]
@@ -972,7 +1043,7 @@ impl EgressConnector {
         active_ip: Option<Arc<Mutex<Option<IpAddr>>>>,
         last_peer: Option<Arc<Mutex<Option<PeerEndpoint>>>>,
         mut handshake: F,
-    ) -> Result<(T, PeerEndpoint)>
+    ) -> Result<Established<T>>
     where
         F: FnMut(BoxStream, Option<Vec<u8>>, bool) -> Fut,
         Fut: Future<Output = std::result::Result<T, HandshakeFailure>>,
@@ -992,8 +1063,8 @@ impl EgressConnector {
                 Ok((stream, peer)) => {
                     let mut stream = Some((stream, peer));
                     let mut attempt_ech = ech.clone();
-                    if let (Some(slot), EgressTarget::Addr { addr, .. }) = (&active_ip, target) {
-                        *slot.lock() = Some(addr.ip());
+                    if let (Some(slot), Some(ip)) = (&active_ip, target.direct_ip()) {
+                        *slot.lock() = Some(ip);
                     }
                     // 整次建连只接受一次经过认证的 ECH 配置更新。
                     while let Some((ready, peer)) = stream.take() {
@@ -1020,9 +1091,21 @@ impl EgressConnector {
                                         route_epoch,
                                     );
                                 }
-                                return Ok((value, peer));
+                                return Ok(Established {
+                                    value,
+                                    peer,
+                                    edge: match target {
+                                        EgressTarget::Edge(edge) => Some(*edge),
+                                        _ => None,
+                                    },
+                                });
                             }
-                            Err(failure) if !failure.retryable => {
+                            // 优选地址仍须通过证书校验。拒绝该地址后，用同一校验策略尝试 DNS 候选。
+                            Err(failure)
+                                if !failure.retryable
+                                    && !(matches!(target, EgressTarget::Edge(_))
+                                        && matches!(&failure.error, NetError::Certificate(_))) =>
+                            {
                                 if matches!(&failure.error, NetError::Certificate(_)) {
                                     // 证书拒绝以前在记录目标地址之前直接返回，无法对比 Wi-Fi/蜂窝出口。
                                     // 代理场景不输出代理主机或凭据，目标站点地址族也不能猜测。
@@ -1030,6 +1113,12 @@ impl EgressConnector {
                                         EgressTarget::Addr { addr, sticky } => (
                                             "direct", addr.to_string(),
                                             if addr.is_ipv4() { "ipv4" } else { "ipv6" }, *sticky,
+                                        ),
+                                        EgressTarget::Edge(edge) => (
+                                            "direct",
+                                            edge.addr.to_string(),
+                                            if edge.addr.is_ipv4() { "ipv4" } else { "ipv6" },
+                                            true,
                                         ),
                                         EgressTarget::Proxy(_) | EgressTarget::PinnedProxy(_, _) => ("proxy", "unknown".into(), "unknown", false),
                                     };
@@ -1067,6 +1156,9 @@ impl EgressConnector {
                                 }
                             }
                         }
+                    }
+                    if let Some(active_ip) = &active_ip {
+                        *active_ip.lock() = None;
                     }
                     self.record_failure(host, target, route_epoch);
                 }
@@ -1116,6 +1208,10 @@ impl EgressConnector {
             host: host.to_owned(),
             port,
             has_alternative: has_route_alternative(&targets),
+            fallback: match targets.first() {
+                Some(EgressTarget::Edge(edge)) => Some(edge.addr.ip()),
+                _ => None,
+            },
             pending: targets.into(),
         }
     }
@@ -1130,6 +1226,9 @@ impl EgressConnector {
                     ProxyChoice::Direct => None,
                 },
             };
+            if self.is_edge_probe() && proxy.is_some() {
+                return Err(NetError::Proxy("Edge probe host uses a proxy".into()));
+            }
             if self.proxy_resolves_host
                 && let Some(proxy) = &proxy
             {
@@ -1184,6 +1283,31 @@ impl EgressConnector {
             return Ok(vec![addr(ip, false)]);
         }
 
+        self.touch_edge_select(host);
+        if let Some(edge) = self
+            .edge_select
+            .as_ref()
+            .and_then(|select| select.target(host, port))
+            && self.permits_address(edge.addr.ip(), true)
+        {
+            // DNS 只在优选地址失败或 TLS 备用路径启动时查询。
+            return Ok(vec![EgressTarget::Edge(edge)]);
+        }
+        self.dns_egress_targets(host, port).await
+    }
+
+    pub(crate) async fn edge_fallback_targets(
+        &self,
+        host: &str,
+        port: u16,
+        edge_ip: IpAddr,
+    ) -> Result<Vec<EgressTarget>> {
+        let mut targets = self.dns_egress_targets(host, port).await?;
+        targets.retain(|target| target.direct_ip() != Some(edge_ip));
+        Ok(targets)
+    }
+
+    async fn dns_egress_targets(&self, host: &str, port: u16) -> Result<Vec<EgressTarget>> {
         let Some(resolver) = self.dns.as_ref() else {
             let ips = self.system_dns(host, port).await?;
             return Ok(self.route_history.order_system_targets(host, port, ips));
@@ -1219,6 +1343,12 @@ impl EgressConnector {
         Ok(addrs)
     }
 
+    pub(crate) fn record_edge(&self, edge: SelectedEdge, success: bool) {
+        if let Some(selector) = &self.edge_select {
+            selector.record(edge, success);
+        }
+    }
+
     fn record_success(
         &self,
         host: &str,
@@ -1226,6 +1356,12 @@ impl EgressConnector {
         rtt: Duration,
         route_epoch: RouteEpoch,
     ) {
+        if self.is_edge_probe() {
+            return;
+        }
+        if let EgressTarget::Edge(edge) = target {
+            self.record_edge(*edge, true);
+        }
         if let EgressTarget::Addr { addr, .. } = target {
             self.route_history
                 .record_success_for_generation(host, addr.ip(), rtt, route_epoch.local);
@@ -1236,6 +1372,12 @@ impl EgressConnector {
     }
 
     fn record_failure(&self, host: &str, target: &EgressTarget, route_epoch: RouteEpoch) {
+        if self.is_edge_probe() {
+            return;
+        }
+        if let EgressTarget::Edge(edge) = target {
+            self.record_edge(*edge, false);
+        }
         if let EgressTarget::Addr { addr, sticky } = target {
             self.route_history
                 .record_failure_for_generation(host, addr.ip(), route_epoch.local);
@@ -1257,7 +1399,7 @@ impl EgressConnector {
         epoch: RouteEpoch,
     ) -> Result<(BoxStream, PeerEndpoint)> {
         let (proxy, target_host, pinned_target) = match target {
-            EgressTarget::Addr { addr, .. } => {
+            EgressTarget::Addr { addr, .. } | EgressTarget::Edge(SelectedEdge { addr, .. }) => {
                 return self
                     .open_tcp(*addr, epoch)
                     .await
@@ -1330,7 +1472,8 @@ impl EgressConnector {
     }
 
     async fn open_tcp(&self, addr: SocketAddr, epoch: RouteEpoch) -> Result<TcpStream> {
-        let result = tokio::time::timeout(TCP_TIMEOUT, TcpStream::connect(addr))
+        let timeout = self.probe_timeouts.map_or(TCP_TIMEOUT, |(tcp, _)| tcp);
+        let result = tokio::time::timeout(timeout, TcpStream::connect(addr))
             .await
             .map_err(|_| NetError::Timeout)?;
         match result {
@@ -1417,6 +1560,41 @@ fn has_route_alternative(targets: &[EgressTarget]) -> bool {
         .any(|ip| !requires_ipv6_route(ip))
 }
 
+#[allow(
+    clippy::result_large_err,
+    reason = "沿用主路径和备用连接的结构化出站错误"
+)]
+async fn race_client_handshakes<T>(
+    primary: impl Future<Output = Result<T>>,
+    backup: impl Future<Output = Result<T>>,
+    backup_started: &AtomicBool,
+    edge_route: bool,
+    on_backup_win: impl FnOnce(),
+) -> Result<T> {
+    tokio::pin!(primary, backup);
+    tokio::select! {
+        result = &mut primary => match result {
+            Ok(value) => Ok(value),
+            Err(error @ (NetError::Certificate(_) | NetError::Cancelled)) => Err(error),
+            // 备用已启动，主路径普通失败时仍可等待备用验证完成。
+            Err(error) if backup_started.load(AtomicOrdering::Relaxed) => {
+                backup.await.map_err(|_| error)
+            }
+            Err(error) => Err(error),
+        },
+        result = &mut backup => match result {
+            Ok(value) => {
+                on_backup_win();
+                Ok(value)
+            }
+            Err(error @ NetError::Cancelled) => Err(error),
+            Err(error @ NetError::Certificate(_)) if !edge_route => Err(error),
+            // DNS 备用的证书拒绝只结束这条连接，主路径仍受整次建连截止时间约束。
+            Err(_) => primary.await,
+        },
+    }
+}
+
 fn attach_last_peer(error: NetError, last_peer: &Mutex<Option<PeerEndpoint>>) -> NetError {
     match last_peer.lock().clone() {
         Some(peer) => error.with_peer(peer),
@@ -1429,6 +1607,7 @@ struct ConnectRace {
     host: String,
     port: u16,
     has_alternative: bool,
+    fallback: Option<IpAddr>,
     pending: VecDeque<EgressTarget>,
 }
 
@@ -1438,6 +1617,16 @@ impl ConnectRace {
         connector: &EgressConnector,
         epoch: RouteEpoch,
     ) -> Option<(EgressTarget, Result<(BoxStream, PeerEndpoint)>)> {
+        if self.pending.is_empty()
+            && let Some(edge_ip) = self.fallback.take()
+        {
+            let targets = connector
+                .edge_fallback_targets(&self.host, self.port, edge_ip)
+                .await
+                .ok()?;
+            self.has_alternative = has_route_alternative(&targets);
+            self.pending = targets.into();
+        }
         let host = self.host.as_str();
         let port = self.port;
         let has_alternative = self.has_alternative;
@@ -1467,6 +1656,208 @@ mod tests {
     use super::*;
     use tokio::io::{AsyncReadExt, AsyncWriteExt};
     use tokio::net::TcpListener;
+
+    #[tokio::test]
+    async fn edge_selection_precedes_dns_but_yields_to_pins_proxies_and_server_ip() {
+        let host = "covered.example";
+        let ip: IpAddr = "104.18.1.2".parse().unwrap();
+        let selected = crate::edge_select::test_selector(true);
+        selected.install_test_winner(&[host], ip);
+        let egress = connector().with_edge_select(selected.clone());
+        let targets = egress.egress_targets(host, 443).await.unwrap();
+        assert!(matches!(targets.as_slice(), [EgressTarget::Edge(edge)] if edge.addr.ip() == ip));
+
+        let pinned: IpAddr = "192.0.2.1".parse().unwrap();
+        let egress = connector()
+            .with_pins(vec![pinned])
+            .with_edge_select(selected.clone());
+        assert_eq!(
+            egress.egress_targets(host, 443).await.unwrap()[0].direct_ip(),
+            Some(pinned)
+        );
+
+        let proxy = UpstreamProxyConfig {
+            protocol: "http".to_owned(),
+            host: "127.0.0.1".to_owned(),
+            port: 8080,
+            username: None,
+            password: None,
+            cipher: None,
+        };
+        for (app, system) in [(Some(proxy.clone()), None), (None, Some(proxy))] {
+            let egress = EgressConnector::new(None, app, system, None, Duration::from_secs(5))
+                .with_edge_select(selected.clone());
+            assert!(matches!(
+                egress.egress_targets(host, 443).await.unwrap().as_slice(),
+                [EgressTarget::Proxy(_)]
+            ));
+        }
+
+        let egress =
+            EgressConnector::new(None, None, None, Some("192.0.2.1"), Duration::from_secs(5))
+                .with_edge_select(selected);
+        assert_eq!(
+            egress.egress_targets(host, 443).await.unwrap()[0].direct_ip(),
+            Some(pinned)
+        );
+    }
+
+    #[tokio::test]
+    async fn unavailable_ipv6_filters_edge_in_auto_but_not_prefer_ipv6() {
+        let selector = crate::edge_select::test_selector(true);
+        let edge_ip = "2606:4700::6812:1".parse().unwrap();
+        selector.install_test_winner(&["localhost"], edge_ip);
+        let ipv6 = Arc::new(Ipv6Route::default());
+        ipv6.set_test_result(false);
+
+        let auto = connector()
+            .with_edge_select(selector.clone())
+            .with_ip_policy(IpPreference::Auto, ipv6.clone());
+        let dns = auto.egress_targets("localhost", 443).await.unwrap();
+        assert!(!dns.is_empty());
+        assert!(
+            dns.iter()
+                .all(|target| matches!(target, EgressTarget::Addr { .. }))
+        );
+
+        let prefer = connector()
+            .with_edge_select(selector)
+            .with_ip_policy(IpPreference::PreferIpv6, ipv6);
+        let selected = prefer.egress_targets("localhost", 443).await.unwrap();
+        assert!(
+            matches!(selected.as_slice(), [EgressTarget::Edge(edge)] if edge.addr.ip() == edge_ip)
+        );
+    }
+
+    #[tokio::test]
+    async fn edge_certificate_rejection_falls_back_to_dns_and_keeps_ech() {
+        let winner = TcpListener::bind(("127.0.0.1", 0)).await.unwrap();
+        let addr = winner.local_addr().unwrap();
+        let dns = TcpListener::bind(("::1", addr.port())).await.unwrap();
+        let selector = crate::edge_select::test_selector(true);
+        selector.install_test_winner(&["localhost"], addr.ip());
+        let egress = connector().with_edge_select(selector);
+        let targets = egress
+            .egress_targets("localhost", addr.port())
+            .await
+            .unwrap();
+        let servers = tokio::spawn(async move {
+            let (mut first, _) = winner.accept().await.unwrap();
+            first.write_all(b"x").await.unwrap();
+            let (mut second, _) = dns.accept().await.unwrap();
+            second.write_all(b"!").await.unwrap();
+        });
+        egress
+            .connect_targets(
+                "localhost",
+                addr.port(),
+                targets,
+                Some(vec![1, 2, 3]),
+                |mut stream, ech| async move {
+                    assert_eq!(ech, Some(vec![1, 2, 3]));
+                    let byte = stream.read_u8().await.unwrap();
+                    if byte == b'!' {
+                        Ok(())
+                    } else {
+                        Err(HandshakeFailure::abort(NetError::Certificate(
+                            "synthetic edge failure".into(),
+                        )))
+                    }
+                },
+            )
+            .await
+            .unwrap();
+        servers.await.unwrap();
+    }
+
+    #[tokio::test]
+    async fn dns_backup_certificate_rejection_allows_pending_edge_handshake_to_succeed() {
+        for edge_route in [true, false] {
+            let (rejected, wait) = tokio::sync::oneshot::channel();
+            let result = connector()
+                .with_budget(
+                    "example.com",
+                    443,
+                    race_client_handshakes(
+                        async {
+                            wait.await.unwrap();
+                            Ok(200)
+                        },
+                        async {
+                            rejected.send(()).unwrap();
+                            Err(NetError::Certificate("备用证书不受信任".into()))
+                        },
+                        &AtomicBool::new(true),
+                        edge_route,
+                        || panic!("证书校验失败的连接不能胜出"),
+                    ),
+                )
+                .await;
+            if edge_route {
+                assert_eq!(result.unwrap(), 200);
+            } else {
+                assert!(matches!(result, Err(NetError::Certificate(_))));
+            }
+        }
+
+        let egress = EgressConnector::new(None, None, None, None, Duration::from_millis(30));
+        let result = egress
+            .with_budget(
+                "example.com",
+                443,
+                race_client_handshakes(
+                    std::future::pending::<Result<()>>(),
+                    std::future::ready(Err(NetError::Certificate("备用证书不受信任".into()))),
+                    &AtomicBool::new(true),
+                    true,
+                    || panic!("证书校验失败的连接不能胜出"),
+                ),
+            )
+            .await;
+        assert!(matches!(result, Err(NetError::Timeout)));
+    }
+
+    #[tokio::test]
+    async fn probe_handshake_feedback_cannot_change_business_route_memory() {
+        let host = "example.com";
+        let business_ip = IpAddr::from([104, 18, 1, 1]);
+        let probe_ip = IpAddr::from([104, 18, 1, 2]);
+        let dns = Arc::new(
+            DnsResolver::new(
+                "https://1.1.1.1/dns-query",
+                None,
+                IpPreference::Auto,
+                None,
+                None,
+            )
+            .await
+            .unwrap(),
+        );
+        let egress =
+            || EgressConnector::new(Some(dns.clone()), None, None, None, Duration::from_secs(5));
+        let business = egress();
+        let probe = egress()
+            .with_pins(vec![probe_ip])
+            .with_probe_timeouts(Duration::from_secs(2), Duration::from_secs(3));
+        let rtt = Duration::from_millis(25);
+        let business_target = EgressTarget::Addr {
+            addr: (business_ip, 443).into(),
+            sticky: true,
+        };
+        let probe_target = EgressTarget::Addr {
+            addr: (probe_ip, 443).into(),
+            sticky: false,
+        };
+        business.record_success(host, &business_target, rtt, business.route_epoch());
+
+        // 测速的 HTTP 响应尚未验证时，TLS 成功就会到达这里。
+        probe.record_success(host, &probe_target, rtt, probe.route_epoch());
+        assert_eq!(dns.preferred_host_ip(host), Some(business_ip));
+        probe.record_failure(host, &business_target, probe.route_epoch());
+        assert_eq!(dns.preferred_host_ip(host), Some(business_ip));
+        assert_eq!(probe.route_history.preferred_ip(host), None);
+        assert!(probe.route_history.state.read().failed.is_empty());
+    }
 
     #[tokio::test]
     async fn tcp_starts_while_ech_is_pending() {

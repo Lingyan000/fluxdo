@@ -25,6 +25,7 @@ tracing = "0.1"
 tracing-subscriber = { version = "0.3", features = ["env-filter"] }
 serde = { version = "1", features = ["derive"] }
 serde_json = "1"
+jiff = { version = "0.2", default-features = false, features = ["std"] }
 base64 = "0.22"
 # 出站 TCP 保活（tokio 未暴露该选项）
 socket2 = "0.6"

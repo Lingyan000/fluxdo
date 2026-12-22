@@ -553,6 +553,10 @@ class NetCoreService {
       _resetConnectionsHandler = null,
       _clearDnsCacheHandler = null,
       _isAvailableOverride = null,
+      _supportsEdgeSelectOverride = null,
+      _setEdgeSelectHandler = null,
+      _edgeSelectStatusJsonHandler = null,
+      _edgeSelectReselectHandler = null,
       _lastInitErrorOverride = null,
       _readHostGenerationOverride = null,
       _onHealthMonitorReset = null;
@@ -564,11 +568,16 @@ class NetCoreService {
     this._resetConnectionsHandler,
     this._clearDnsCacheHandler,
     bool isAvailable = true,
+    bool? supportsEdgeSelect,
+    this._setEdgeSelectHandler,
+    this._edgeSelectStatusJsonHandler,
+    this._edgeSelectReselectHandler,
     String? lastInitError,
     int? Function()? readHostGeneration,
     this._onHealthMonitorReset,
   }) : _bindings = bindings ?? NetCoreBindings.instance,
        _isAvailableOverride = isAvailable,
+       _supportsEdgeSelectOverride = supportsEdgeSelect,
        _lastInitErrorOverride = lastInitError,
        _readHostGenerationOverride = readHostGeneration;
 
@@ -580,6 +589,10 @@ class NetCoreService {
   _resetConnectionsHandler;
   final Future<void> Function()? _clearDnsCacheHandler;
   final bool? _isAvailableOverride;
+  final bool? _supportsEdgeSelectOverride;
+  final int Function(String configJson)? _setEdgeSelectHandler;
+  final String? Function()? _edgeSelectStatusJsonHandler;
+  final int Function(String reason)? _edgeSelectReselectHandler;
   final String? _lastInitErrorOverride;
   final int? Function()? _readHostGenerationOverride;
   final void Function(String reason)? _onHealthMonitorReset;
@@ -610,12 +623,20 @@ class NetCoreService {
     const NetCoreStatus.stopped(),
   );
 
+  /// 核心每次完成初始化或重建（`fluxdo_net_init` / `ensure_init` 成功）后递增，
+  /// 供节点优选等附加策略在核心重建后重新下发。
+  final ValueNotifier<int> coreStartedRevision = ValueNotifier(0);
+
   NetCoreStatus get status => _status;
 
   bool get isRunning => _status.running;
 
   /// 核心是否可用；不可用时 dio 回退到 Dart IO 应急路径。
   bool get isAvailable => _isAvailableOverride ?? _bindings.isAvailable;
+
+  /// 当前运行核心是否支持 Cloudflare 节点优选符号。
+  bool get supportsEdgeSelect =>
+      _supportsEdgeSelectOverride ?? (isAvailable && _bindings.supportsEdgeSelect);
 
   String? get lastError =>
       _lastError ?? _lastInitErrorOverride ?? _bindings.lastInitError;
@@ -817,6 +838,7 @@ class NetCoreService {
           _publish(NetCoreStatus(running: true, port: port));
         }
       }
+      coreStartedRevision.value++;
       NetworkLogger.log(
         '[NetCore] ${restarting ? (forceRestart ? '已手动重启' : '已按新配置重启') : '已启动'}，'
         '端口 $port，耗时 ${DateTime.now().difference(started).inMilliseconds}ms'
@@ -1021,6 +1043,30 @@ class NetCoreService {
   bool configureEchDnsPolicy(EchDnsPolicy policy) {
     if (!isAvailable) return false;
     return _bindings.setEchDnsPolicy(jsonEncode(policy.toJson())) == 0;
+  }
+
+  /// 下发 Cloudflare 节点优选配置到原生核心。
+  int setEdgeSelect(String configJson) {
+    if (!supportsEdgeSelect) return NetCoreBindings.edgeSelectUnsupported;
+    final handler = _setEdgeSelectHandler;
+    if (handler != null) return handler(configJson);
+    return _bindings.setEdgeSelect(configJson);
+  }
+
+  /// 读取原生核心当前的 Cloudflare 节点优选状态 JSON。
+  String? readEdgeSelectStatusJson() {
+    if (!supportsEdgeSelect) return null;
+    final handler = _edgeSelectStatusJsonHandler;
+    if (handler != null) return handler();
+    return _bindings.edgeSelectStatusJson();
+  }
+
+  /// 触发原生核心手动重新优选。
+  int reselectEdge(String reason) {
+    if (!supportsEdgeSelect) return NetCoreBindings.edgeSelectUnsupported;
+    final handler = _edgeSelectReselectHandler;
+    if (handler != null) return handler(reason);
+    return _bindings.edgeSelectReselect(reason);
   }
 
   /// 在后台控制 Isolate 读取 DNS 缓存概览与明细，不阻塞主 isolate。

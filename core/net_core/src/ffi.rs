@@ -884,6 +884,66 @@ pub unsafe extern "C" fn fluxdo_net_set_ech_dns_policy(policy_json: *const c_cha
     .unwrap_or(-1)
 }
 
+/// 设置运行时节点优选配置。返回 0 成功、-1 参数无效、-2 核心未初始化。
+///
+/// # Safety
+/// `config_json` 必须是有效的 NUL 结尾字符串。
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn fluxdo_net_set_edge_select(config_json: *const c_char) -> c_int {
+    catch_unwind(AssertUnwindSafe(|| {
+        let json = c_str(config_json);
+        set_edge_select_config(json.as_deref(), || {
+            CORE.lock().as_ref().map(|core| core.edge_select.clone())
+        })
+    }))
+    .unwrap_or(-1)
+}
+
+pub(crate) fn set_edge_select_config(
+    json: Option<&str>,
+    selector: impl FnOnce() -> Option<Arc<crate::edge_select::EdgeSelect>>,
+) -> c_int {
+    let Some(config) = json.and_then(crate::edge_select::Config::parse) else {
+        return -1;
+    };
+    let Some(selector) = selector() else {
+        return -2;
+    };
+    selector.configure(config);
+    0
+}
+
+/// 查询节点优选状态，返回的字符串由 `fluxdo_net_free_string` 释放。
+#[unsafe(no_mangle)]
+pub extern "C" fn fluxdo_net_edge_select_status_json() -> *mut c_char {
+    catch_unwind(AssertUnwindSafe(|| {
+        let core = CORE.lock().clone();
+        let status = core.map_or_else(crate::edge_select::disabled_status, |core| {
+            core.edge_select.status()
+        });
+        into_c_string(status.to_string())
+    }))
+    .unwrap_or_else(|_| json_error("edge select status panicked"))
+}
+
+/// 手动启动节点优选。返回 0 已开始、1 冷却、-1 参数或配置无效、-2 核心未初始化。
+///
+/// # Safety
+/// `reason` 必须是有效的 NUL 结尾字符串。
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn fluxdo_net_edge_select_reselect(reason: *const c_char) -> c_int {
+    catch_unwind(AssertUnwindSafe(|| {
+        let Some(reason) = c_str(reason) else {
+            return -1;
+        };
+        let Some(core) = CORE.lock().clone() else {
+            return -2;
+        };
+        core.edge_select.reselect(&reason)
+    }))
+    .unwrap_or(-1)
+}
+
 /// 生成一份新的 CA，返回 `{"ok":true,"cert":"...","key":"..."}`。
 #[unsafe(no_mangle)]
 pub extern "C" fn fluxdo_net_generate_ca() -> *mut c_char {

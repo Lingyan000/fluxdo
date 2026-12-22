@@ -1659,10 +1659,27 @@ impl MirrorRelay {
     where
         I: AsyncRead + AsyncWrite + Send + Unpin + 'static,
     {
+        self.serve_tracked(ingress, connector, host, port, |_| {})
+    }
+
+    pub(crate) fn serve_tracked<I>(
+        self: &Arc<Self>,
+        ingress: I,
+        connector: Arc<EgressConnector>,
+        host: String,
+        port: u16,
+        on_edge: impl FnOnce(crate::edge_select::SelectedEdge) + Send + 'static,
+    ) -> SendFuture<'static, Result<()>>
+    where
+        I: AsyncRead + AsyncWrite + Send + Unpin + 'static,
+    {
         let this = self.clone();
         // 擦除入站类型：重试循环与 relay 的 future 叠在泛型上时，编译器无法证明 Send
         let ingress: BoxStream = Box::new(ingress);
-        async move { this.serve_owned(ingress, connector, host, port).await }
+        Box::pin(async move {
+            this.serve_owned(ingress, connector, host, port, on_edge)
+                .await
+        })
     }
 
     async fn serve_owned(
@@ -1671,6 +1688,7 @@ impl MirrorRelay {
         connector: Arc<EgressConnector>,
         host: String,
         port: u16,
+        on_edge: impl FnOnce(crate::edge_select::SelectedEdge) + Send,
     ) -> Result<()> {
         let server_host: Host = host
             .parse()
@@ -1813,15 +1831,20 @@ impl MirrorRelay {
                 }
             }
         };
-        let outbound =
-            match connector.connect_with_handshake(&host, port, attempt).await {
-                Ok(established) => established,
-                Err(NetError::Io(e)) if e.kind() == io::ErrorKind::ConnectionAborted => {
-                    debug!("Mirror {host}: client left during handshake: {e}");
-                    return Ok(());
-                }
-                Err(e) => return Err(NetError::Proxy(format!("Mirror TLS for {host}: {e}"))),
-            };
+        let (outbound, edge) = match connector
+            .connect_with_handshake_edge(&host, port, attempt)
+            .await
+        {
+            Ok(established) => established,
+            Err(NetError::Io(e)) if e.kind() == io::ErrorKind::ConnectionAborted => {
+                debug!("Mirror {host}: client left during handshake: {e}");
+                return Ok(());
+            }
+            Err(e) => return Err(NetError::Proxy(format!("Mirror TLS for {host}: {e}"))),
+        };
+        if let Some(edge) = edge {
+            on_edge(edge);
+        }
         let (tls_bridge, ech_applied, hello_epoch) = match outbound {
             MirrorOutbound::Relayed(bridge, ech, hello_epoch) => (bridge, ech, hello_epoch),
             #[cfg(target_os = "linux")]

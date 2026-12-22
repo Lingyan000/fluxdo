@@ -51,7 +51,7 @@ mod h3;
 
 use crate::BoxStream;
 use crate::browser_tls::{self, ClientSessions};
-use crate::egress::{EGRESS_TLS_TIMEOUT, EgressConnector, HandshakeFailure};
+use crate::egress::{EgressConnector, HandshakeFailure};
 use crate::error::{
     Http2Failure, Http2FailureKind, NetError, PeerEndpoint, TransportError, TransportFailure,
     breaks_connection,
@@ -185,13 +185,43 @@ pub(super) struct PoolIdentity {
     pub(super) h3_ua: Option<String>,
 }
 
+#[derive(Default)]
+struct HostEpochs {
+    serial: u64,
+    exact: HashMap<String, u64>,
+    suffixes: HashMap<String, u64>,
+}
+
+impl HostEpochs {
+    fn for_host(&self, host: &str) -> u64 {
+        let exact = self.exact.get(host).copied().unwrap_or(0);
+        // 用统一递增的代数兼容指定主机和后缀驱逐；未登记连接槽的在途请求也可核对。
+        std::iter::once(host)
+            .chain(host.match_indices('.').map(|(at, _)| &host[at + 1..]))
+            .filter_map(|suffix| self.suffixes.get(suffix).copied())
+            .fold(exact, u64::max)
+    }
+
+    fn advance(&mut self, exact: Option<&str>, suffixes: &[String]) {
+        self.serial = self.serial.wrapping_add(1);
+        if let Some(host) = exact {
+            self.exact.insert(host.to_owned(), self.serial);
+        }
+        for suffix in suffixes {
+            self.suffixes.insert(suffix.clone(), self.serial);
+        }
+    }
+}
+
+type PoolEpoch = (u64, u64);
+
 /// 连接池。独立成 `Arc`：借出的 HTTP/1.1 连接归还时要找回这里。
 struct PoolState {
     hosts: parking_lot::Mutex<HashMap<String, HostPool>>,
     /// 全局清池计数：清池前借出或开始建立的连接不再回到新池
     epoch: AtomicU64,
     /// 按站点驱逐计数：仅针对目标站点的在途建连或归还生效，不影响其他站点
-    host_epochs: parking_lot::Mutex<HashMap<String, u64>>,
+    host_epochs: parking_lot::Mutex<HostEpochs>,
     capacity: Arc<Semaphore>,
     /// 关联的模板仓库：在最终池锁内原子复核当前有效连接身份与 H3 revision。
     templates: Option<Arc<FingerprintTemplates>>,
@@ -258,17 +288,17 @@ impl PoolState {
             }
         }
     }
-    pub(super) fn epoch_for(&self, key: &str) -> (u64, u64) {
+    pub(super) fn epoch_for(&self, key: &str) -> PoolEpoch {
         let _hosts = self.hosts.lock();
         self.epoch_for_locked(key)
     }
 
     /// 必须在持有 `self.hosts` 锁的前提下调用，确保清理与入池/归还共享同一临界区。
-    fn epoch_for_locked(&self, key: &str) -> (u64, u64) {
+    fn epoch_for_locked(&self, key: &str) -> PoolEpoch {
         let global = self.epoch.load(Ordering::Acquire);
         let host_epoch = host_from_pool_key(key)
             .map(normalize_host)
-            .and_then(|host| self.host_epochs.lock().get(&host).copied())
+            .map(|host| self.host_epochs.lock().for_host(&host))
             .unwrap_or(0);
         (global, host_epoch)
     }
@@ -536,7 +566,7 @@ pub struct ExchangeInfo {
 struct ConnectionGate {
     lock: Arc<tokio::sync::Mutex<()>>,
     /// 最近一次建连失败（绑定池全局代次）：同代次同批等待者共享结果，跨 reset 后绝不沿用旧失败。
-    failure: parking_lot::Mutex<Option<(Instant, u64, NetError)>>,
+    failure: parking_lot::Mutex<Option<(Instant, PoolEpoch, NetError)>>,
 }
 
 /// 经指纹出口收发 HTTP 的客户端。
@@ -554,7 +584,7 @@ pub struct HttpEgressClient {
     h3: Arc<h3::Http3Upgrade>,
     allow_uncalibrated_http3: bool,
     #[cfg(test)]
-    test_tls: parking_lot::Mutex<Option<TlsClientConfig>>,
+    pub(crate) test_tls: parking_lot::Mutex<Option<TlsClientConfig>>,
     #[cfg(test)]
     test_h2_keep_alive: parking_lot::Mutex<Option<(Duration, Duration)>>,
 }
@@ -638,7 +668,7 @@ impl HttpEgressClient {
         let dropped = {
             let mut hosts = self.pool.hosts.lock();
             self.pool.epoch.fetch_add(1, Ordering::AcqRel);
-            self.pool.host_epochs.lock().clear();
+            *self.pool.host_epochs.lock() = HostEpochs::default();
             let dropped = std::mem::take(&mut *hosts);
             for host in dropped.values() {
                 if let Some(conn) = &host.shared {
@@ -699,18 +729,26 @@ impl HttpEgressClient {
         if normalized.is_empty() {
             return (0, 0);
         }
+        self.reset_matching(Some(&normalized), &[])
+    }
+
+    pub(crate) fn reset_connections_for_domains(&self, suffixes: &[String]) -> (usize, usize) {
+        self.reset_matching(None, suffixes)
+    }
+
+    fn reset_matching(&self, exact: Option<&str>, suffixes: &[String]) -> (usize, usize) {
+        let matches = |host: &str| {
+            exact.map_or_else(
+                || crate::edge_select::host_matches(suffixes, host),
+                |exact| exact == host,
+            )
+        };
         let mut hosts = self.pool.hosts.lock();
-        {
-            let mut host_epochs = self.pool.host_epochs.lock();
-            let entry = host_epochs.entry(normalized.clone()).or_insert(0);
-            *entry = entry.wrapping_add(1);
-        }
+        self.pool.host_epochs.lock().advance(exact, suffixes);
         let mut shared_dropped = 0usize;
         let mut idle_dropped = 0usize;
         for (key, entry) in hosts.iter_mut() {
-            if host_from_pool_key(key)
-                .is_some_and(|existing| normalize_host(existing) == normalized)
-            {
+            if host_from_pool_key(key).is_some_and(|existing| matches(&normalize_host(existing))) {
                 if let Some(conn) = entry.shared.take() {
                     conn.retired.store(true, Ordering::Release);
                     shared_dropped += 1;
@@ -723,7 +761,8 @@ impl HttpEgressClient {
         }
         if shared_dropped + idle_dropped > 0 {
             info!(
-                "Host connection pool evicted for {normalized}: dropped {shared_dropped} shared (H2/H3) and {idle_dropped} idle HTTP/1.1 connections"
+                host = exact,
+                "Host connection pool eviction dropped {shared_dropped} shared (H2/H3) and {idle_dropped} idle HTTP/1.1 connections"
             );
         }
         (shared_dropped, idle_dropped)
@@ -761,6 +800,7 @@ impl HttpEgressClient {
         }
         let secure = scheme == "https";
         let (host, port) = authority_of(&request)?;
+        self.egress.touch_edge_select(&host);
         let request_ua = request
             .headers()
             .get("user-agent")
@@ -1057,7 +1097,7 @@ impl HttpEgressClient {
                     reused: true,
                 });
             }
-            let current_epoch = self.pool.epoch.load(Ordering::Acquire);
+            let current_epoch = self.pool.epoch_for(key);
             if let Some((failed_at, failed_epoch, error)) = &*gate.failure.lock()
                 && *failed_at >= waiting_since
                 && *failed_epoch == current_epoch
@@ -1069,9 +1109,8 @@ impl HttpEgressClient {
                 return match self.establish(target, slot, replaced_shared_id).await {
                     Ok(checkout) => Ok(checkout),
                     Err(error) => {
-                        // 仅当建连期间未发生全局 reset 时才让同批等待者共享失败，
-                        // 避免旧网络建连失败污染切网后的新请求。
-                        if self.pool.epoch.load(Ordering::Acquire) == current_epoch {
+                        // 切网或站点路由变更后，等待者应按当前出站策略重新建连。
+                        if self.pool.epoch_for(key) == current_epoch {
                             *gate.failure.lock() =
                                 Some((Instant::now(), current_epoch, replicate(&error)));
                         }
@@ -1164,7 +1203,8 @@ impl HttpEgressClient {
                 )
                 .await?
         } else {
-            self.connect_plain(target.host, target.port).await?
+            // 明文 HTTP 的协商状态只在实际走明文分支时分配，避免 HTTPS 出站也携带它。
+            Box::pin(self.connect_plain(target.host, target.port)).await?
         };
         Arc::get_mut(&mut conn)
             .expect("new connection is uniquely owned")
@@ -1208,12 +1248,13 @@ impl HttpEgressClient {
         let started = Instant::now();
         let extensions = Extensions::new();
         extensions.insert(TargetHttpVersion(Version::HTTP_11));
-        let (raw_stream, peer) = self
+        let connection = self
             .egress
-            .connect_raw_with_peer(host, port)
+            .connect_raw_route(host, port)
             .await
             .map_err(|e| e.with_context(&format!("Connect {host}:{port}")))?;
-        let stream = PlainHttpStream(raw_stream, extensions);
+        let peer = connection.peer;
+        let stream = PlainHttpStream(connection.value, extensions);
         let input = ConnectRequest::new(HostWithPort::new(host.parse::<Host>()?, port));
         let established = http_connect(stream, input, self.exec.clone())
             .await
@@ -1276,6 +1317,7 @@ impl HttpEgressClient {
         #[cfg(all(test, target_os = "linux"))]
         let use_native = use_native && test_tls.is_none();
 
+        let tls_timeout = self.egress.tls_timeout();
         let attempt = move |stream: BoxStream, ech: Option<Vec<u8>>, resume_session: bool| {
             let server_host = server_host.clone();
             let hello = hello.clone();
@@ -1289,7 +1331,8 @@ impl HttpEgressClient {
             Box::pin(async move {
                 #[cfg(target_os = "linux")]
                 if use_native && ech.is_none() {
-                    let tls = tokio::time::timeout(EGRESS_TLS_TIMEOUT,
+                    let tls = tokio::time::timeout(
+                        tls_timeout,
                         crate::linux_tls::NativeTlsStream::connect_with_resumption(
                             stream,
                             &server_host.to_string(),
@@ -1360,7 +1403,7 @@ impl HttpEgressClient {
                     None => connector_data,
                 };
                 let tls = tokio::time::timeout(
-                    EGRESS_TLS_TIMEOUT,
+                    tls_timeout,
                     tls_connect(ServiceInput::new(stream), Some(connector_data)),
                 )
                 .await
@@ -2995,6 +3038,33 @@ mod tests {
         assert_eq!(normalize_host(" [2001:DB8::1] "), "2001:db8::1");
     }
 
+    #[test]
+    fn edge_pool_invalidation_advances_only_covered_host_epochs() {
+        let client = HttpEgressClient::new(
+            Arc::new(EgressConnector::new(
+                None,
+                None,
+                None,
+                None,
+                Duration::from_secs(5),
+            )),
+            None,
+        );
+        let h2 = "https://example.test:443#0";
+        let h3 = "https://cdn.example.test:8443#h3:2#1";
+        let other = "https://fakeexample.test:443#0";
+        for key in [h2, other] {
+            client.pool.slots(key);
+        }
+        for key in [h2, h3, other] {
+            assert_eq!(client.pool.epoch_for(key), (0, 0));
+        }
+        client.reset_connections_for_domains(&["example.test".into()]);
+        assert_eq!(client.pool.epoch_for(h2), (0, 1));
+        assert_eq!(client.pool.epoch_for(h3), (0, 1));
+        assert_eq!(client.pool.epoch_for(other), (0, 0));
+    }
+
     #[tokio::test]
     async fn host_eviction_blocks_stale_inflight_lease_and_stale_admit_atomically() {
         let (port, _accepted) = h1_server(Duration::from_millis(120), false).await;
@@ -3115,7 +3185,7 @@ mod tests {
         let stale_gate = Arc::new(ConnectionGate::default());
         *stale_gate.failure.lock() = Some((
             Instant::now(),
-            client.pool.epoch.load(Ordering::Acquire),
+            client.pool.epoch_for(&key),
             NetError::Timeout,
         ));
         client
@@ -3138,7 +3208,7 @@ mod tests {
         // 旧 gate 的失败 epoch 已过期，不会命中新 epoch
         assert_ne!(
             stale_gate.failure.lock().as_ref().unwrap().1,
-            client.pool.epoch.load(Ordering::Acquire)
+            client.pool.epoch_for(&key)
         );
 
         // 新请求必须建立全新连接
