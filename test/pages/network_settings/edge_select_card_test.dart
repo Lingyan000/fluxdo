@@ -19,6 +19,8 @@ import 'package:m3e_ui/m3e_ui.dart';
 import 'package:material_ui/material_ui.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 
+import '../../support/edge_select_preferences.dart';
+
 class _FakeControlExecutor implements NetCoreControlExecutor {
   @override
   Future<int> readHostGeneration() async => 1;
@@ -50,41 +52,6 @@ class _FakeControlExecutor implements NetCoreControlExecutor {
 
   @override
   Future<void> dispose() async {}
-}
-
-/// 写入延迟的偏好存储替身：模拟较慢的本地持久化以验证连续点击开关的显示一致性。
-class _SlowPrefs implements SharedPreferences {
-  _SlowPrefs(this._inner, this.delay);
-
-  final SharedPreferences _inner;
-  final Duration delay;
-
-  @override
-  bool? getBool(String key) => _inner.getBool(key);
-
-  @override
-  String? getString(String key) => _inner.getString(key);
-
-  @override
-  Future<bool> setBool(String key, bool value) async {
-    await Future<void>.delayed(delay);
-    return _inner.setBool(key, value);
-  }
-
-  @override
-  Future<bool> setString(String key, String value) async {
-    await Future<void>.delayed(delay);
-    return _inner.setString(key, value);
-  }
-
-  @override
-  Future<bool> remove(String key) async {
-    await Future<void>.delayed(delay);
-    return _inner.remove(key);
-  }
-
-  @override
-  dynamic noSuchMethod(Invocation invocation) => super.noSuchMethod(invocation);
 }
 
 Widget _wrapApp(SharedPreferences prefs, Widget child) {
@@ -627,9 +594,87 @@ void main() {
     expect(find.text(acceptedUrl), findsOneWidget);
   });
 
-  testWidgets('未开启时保存后开启下发失败、及子开关被核心拒绝时界面不误显示为已生效', (
-    tester,
-  ) async {
+  testWidgets('已存地址无效时显示暂停，修正地址保存失败可在弹窗内重试', (tester) async {
+    const invalid = 'https://atlas.test:65536/v1/routes';
+    const custom = 'https://self.atlas.test/v1/routes';
+    SharedPreferences.setMockInitialValues({
+      EdgeSelectConstants.enabledKey: true,
+      EdgeSelectConstants.atlasUrlKey: invalid,
+    });
+    final prefs = await SharedPreferences.getInstance();
+    final received = <String?>[];
+    final core = NetCoreService.forTesting(
+      controlExecutor: _FakeControlExecutor(),
+      supportsEdgeSelect: true,
+      setEdgeSelectHandler: (config) {
+        received.add(jsonDecode(config)['atlasRoutesUrl'] as String?);
+        return 0;
+      },
+      edgeSelectStatusJsonHandler: () => null,
+      edgeSelectReselectHandler: (_) => 0,
+    );
+    await core.start(const NetCoreConfig());
+    final service = EdgeSelectService.forTesting(coreService: core);
+    addTearDown(service.disposeForTesting);
+    var first = true;
+    await service.initialize(
+      EdgeSelectTestPreferences(
+        prefs,
+        onWrite: (key) {
+          if (!first) return true;
+          first = false;
+          throw StateError('存储异常');
+        },
+      ),
+    );
+    await tester.pumpWidget(
+      _wrapApp(
+        prefs,
+        Scaffold(
+          body: SingleChildScrollView(
+            child: EdgeSelectCard(
+              service: service,
+              proxyActiveOverride: false,
+              serverIpActiveOverride: false,
+            ),
+          ),
+        ),
+      ),
+    );
+    await tester.pumpAndSettle();
+    final l10n = tester.element(find.byType(EdgeSelectCard)).l10n;
+    expect(find.text(l10n.edgeSelect_atlasUrlPaused), findsOneWidget);
+    expect(received, [null]);
+    await tester.tap(find.text(l10n.edgeSelect_atlasUrlTitle));
+    await tester.pumpAndSettle();
+    expect(
+      tester.widget<TextField>(find.byType(TextField)).controller!.text,
+      invalid,
+    );
+    await tester.enterText(find.byType(TextField), custom);
+    await tester.tap(find.text(l10n.common_save));
+    await tester.pumpAndSettle();
+
+    expect(
+      find.descendant(
+        of: find.byType(AlertDialog),
+        matching: find.text(l10n.edgeSelect_saveFailed),
+      ),
+      findsOneWidget,
+    );
+    expect(find.text(l10n.edgeSelect_atlasUrlCoreRejected), findsNothing);
+    expect(prefs.getString(EdgeSelectConstants.atlasUrlKey), invalid);
+    expect(received.last, isNull);
+    await tester.tap(find.text(l10n.common_save));
+    await tester.pumpAndSettle();
+    expect(find.byType(AlertDialog), findsNothing);
+    expect(find.text(l10n.edgeSelect_saveFailed), findsNothing);
+    expect(find.text(custom), findsOneWidget);
+    expect(received.last, custom);
+    expect(received, isNot(contains(EdgeSelectConstants.atlasRoutesUrl)));
+  });
+
+  testWidgets('未开启时保存后开启下发失败、及子开关被核心拒绝时界面不误显示为已生效', (tester) async {
     SharedPreferences.setMockInitialValues({});
     final prefs = await SharedPreferences.getInstance();
     var rejectNext = true;
@@ -867,7 +912,10 @@ void main() {
     final service = EdgeSelectService.forTesting(coreService: core);
     addTearDown(service.disposeForTesting);
     await service.initialize(
-      _SlowPrefs(prefs, const Duration(milliseconds: 400)),
+      EdgeSelectTestPreferences(
+        prefs,
+        delay: const Duration(milliseconds: 400),
+      ),
     );
 
     await tester.pumpWidget(

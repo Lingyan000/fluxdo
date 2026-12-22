@@ -90,11 +90,11 @@ class EdgeSelectConstants {
     return normalized;
   }
 
-  /// 解析持久化中的自定义 Atlas 地址；为空、不合法或与默认地址相同时返回 null（回退默认）。
+  /// 只有未设置或明确指定默认地址才使用默认服务。保留损坏的配置供用户修正。
   static String? normalizeCustomAtlasUrl(String? raw) {
+    if (raw == null) return null;
     final valid = parseValidAtlasUrl(raw);
-    if (valid == null || valid == atlasRoutesUrl) return null;
-    return valid;
+    return valid == atlasRoutesUrl ? null : valid ?? raw;
   }
 }
 
@@ -116,12 +116,12 @@ class EdgeSelectSettings {
   final String? customAtlasUrl;
 
   /// 当前是否使用默认 Atlas 地址。
-  bool get isUsingDefaultAtlasUrl =>
-      customAtlasUrl == null || customAtlasUrl!.isEmpty;
+  bool get isUsingDefaultAtlasUrl => customAtlasUrl == null;
 
-  /// 开启 Atlas 时实际生效的节点表地址。
-  String get effectiveAtlasUrl =>
-      isUsingDefaultAtlasUrl ? EdgeSelectConstants.atlasRoutesUrl : customAtlasUrl!;
+  /// 自定义地址无效时只暂停 Atlas，其他来源仍可参与优选。
+  String? get effectiveAtlasUrl => isUsingDefaultAtlasUrl
+      ? EdgeSelectConstants.atlasRoutesUrl
+      : EdgeSelectConstants.parseValidAtlasUrl(customAtlasUrl);
 
   EdgeSelectSettings copyWith({
     bool? enabled,
@@ -320,6 +320,9 @@ enum EdgeSelectAtlasUrlResult {
 
   /// 网络核心拒绝该配置（已保留原配置、未落盘）。
   coreRejected,
+
+  /// 本地存储未能保存设置。
+  saveFailed,
 
   /// 服务未初始化、当前核心不支持或已释放。
   notReady,

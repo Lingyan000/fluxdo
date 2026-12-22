@@ -55,7 +55,7 @@ class _EdgeSelectCardState extends State<EdgeSelectCard> {
   Future<void> _handleToggleEnabled(bool value) async {
     if (!value) {
       final ok = await _service.setEnabled(false);
-      if (!ok && mounted) {
+      if (!ok && mounted && !_service.configSaveFailed) {
         ToastService.showError(context.l10n.edgeSelect_configNotAccepted);
       }
       return;
@@ -83,14 +83,14 @@ class _EdgeSelectCardState extends State<EdgeSelectCard> {
 
   Future<void> _handleToggleAtlas(bool value) async {
     final ok = await _service.setAtlasEnabled(value);
-    if (!ok && mounted) {
+    if (!ok && mounted && !_service.configSaveFailed) {
       ToastService.showError(context.l10n.edgeSelect_configRejectedToast);
     }
   }
 
   Future<void> _handleToggleCommunity(bool value) async {
     final ok = await _service.setCommunityEnabled(value);
-    if (!ok && mounted) {
+    if (!ok && mounted && !_service.configSaveFailed) {
       ToastService.showError(context.l10n.edgeSelect_configRejectedToast);
     }
   }
@@ -142,6 +142,7 @@ class _EdgeSelectCardState extends State<EdgeSelectCard> {
         _service.settingsNotifier,
         _service.statusNotifier,
         _service.configSyncFailedNotifier,
+        _service.configSaveFailedNotifier,
         ProxySettingsService.instance.notifier,
         NetworkSettingsService.instance.notifier,
         NetCoreService.instance.statusNotifier,
@@ -208,6 +209,8 @@ class _EdgeSelectCardState extends State<EdgeSelectCard> {
                 theme,
                 l10n.edgeSelect_configNotAccepted,
               ),
+            if (supported && _service.configSaveFailed)
+              _buildErrorHint(context, theme, l10n.edgeSelect_saveFailed),
             if (enabled && proxyActive)
               _buildBypassHint(context, theme, l10n.edgeSelect_proxyBypassHint),
             if (enabled && serverIpActive)
@@ -238,7 +241,8 @@ class _EdgeSelectCardState extends State<EdgeSelectCard> {
                       ? l10n.edgeSelect_atlasUrlDefaultValue(
                           EdgeSelectConstants.atlasRoutesUrl,
                         )
-                      : settings.effectiveAtlasUrl,
+                      : settings.effectiveAtlasUrl ??
+                            l10n.edgeSelect_atlasUrlPaused,
                   maxLines: 2,
                   overflow: TextOverflow.ellipsis,
                 ),
@@ -769,10 +773,10 @@ class _AtlasUrlDialogState extends State<_AtlasUrlDialog> {
     super.dispose();
   }
 
-  Future<void> _submitSave() async {
+  Future<void> _submit({bool reset = false}) async {
     if (_submitting) return;
-    final trimmed = _controller.text.trim();
-    if (trimmed.isEmpty) {
+    final trimmed = reset ? null : _controller.text.trim();
+    if (trimmed != null && trimmed.isEmpty) {
       setState(() => _errorText = context.l10n.edgeSelect_atlasUrlInvalid);
       return;
     }
@@ -782,37 +786,18 @@ class _AtlasUrlDialogState extends State<_AtlasUrlDialog> {
     });
     final result = await widget.onSubmit(trimmed);
     if (!mounted) return;
-    switch (result) {
-      case EdgeSelectAtlasUrlResult.saved:
-        Navigator.of(context).pop(true);
-      case EdgeSelectAtlasUrlResult.invalidUrl:
-        setState(() {
-          _submitting = false;
-          _errorText = context.l10n.edgeSelect_atlasUrlInvalid;
-        });
-      case EdgeSelectAtlasUrlResult.coreRejected:
-      case EdgeSelectAtlasUrlResult.notReady:
-        setState(() {
-          _submitting = false;
-          _errorText = context.l10n.edgeSelect_atlasUrlCoreRejected;
-        });
-    }
-  }
-
-  Future<void> _submitReset() async {
-    if (_submitting) return;
-    setState(() {
-      _submitting = true;
-      _errorText = null;
-    });
-    final result = await widget.onSubmit(null);
-    if (!mounted) return;
     if (result == EdgeSelectAtlasUrlResult.saved) {
       Navigator.of(context).pop(true);
     } else {
       setState(() {
         _submitting = false;
-        _errorText = context.l10n.edgeSelect_atlasUrlCoreRejected;
+        _errorText = switch (result) {
+          EdgeSelectAtlasUrlResult.invalidUrl =>
+            context.l10n.edgeSelect_atlasUrlInvalid,
+          EdgeSelectAtlasUrlResult.saveFailed =>
+            context.l10n.edgeSelect_saveFailed,
+          _ => context.l10n.edgeSelect_atlasUrlCoreRejected,
+        };
       });
     }
   }
@@ -828,7 +813,7 @@ class _AtlasUrlDialogState extends State<_AtlasUrlDialog> {
         enabled: !_submitting,
         keyboardType: TextInputType.url,
         textInputAction: TextInputAction.done,
-        onSubmitted: (_) => unawaited(_submitSave()),
+        onSubmitted: (_) => unawaited(_submit()),
         onChanged: (_) {
           if (_errorText != null) {
             setState(() => _errorText = null);
@@ -845,7 +830,7 @@ class _AtlasUrlDialogState extends State<_AtlasUrlDialog> {
       ),
       actions: [
         TextButton(
-          onPressed: _submitting ? null : () => unawaited(_submitReset()),
+          onPressed: _submitting ? null : () => unawaited(_submit(reset: true)),
           child: Text(l10n.common_restoreDefault),
         ),
         TextButton(
@@ -853,7 +838,7 @@ class _AtlasUrlDialogState extends State<_AtlasUrlDialog> {
           child: Text(l10n.common_cancel),
         ),
         FilledButton(
-          onPressed: _submitting ? null : () => unawaited(_submitSave()),
+          onPressed: _submitting ? null : () => unawaited(_submit()),
           child: Text(l10n.common_save),
         ),
       ],

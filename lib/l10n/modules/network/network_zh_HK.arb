@@ -289,6 +289,8 @@
   "edgeSelect_atlasUrlInvalid": "請輸入有效的 https:// 地址",
   "edgeSelect_atlasUrlCoreRejected": "網絡核心未接受該地址，已保留原配置",
   "edgeSelect_configNotAccepted": "目前配置未被網絡核心接受，未按此配置生效",
+  "edgeSelect_saveFailed": "未能儲存節點優選設定，請檢查目前設定並重試",
+  "edgeSelect_atlasUrlPaused": "已儲存的地址無效，Atlas 已暫停。請修改地址或還原預設值。",
   "edgeSelect_configRejectedToast": "網絡核心未接受該配置，已保留原設定",
   "edgeSelect_communityTitle": "使用社群優選網域",
   "edgeSelect_communityDesc": "透過第三方個人維護的優選網域取得候選節點，可能隨時失效。",

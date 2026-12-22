@@ -11,6 +11,8 @@ import 'package:fluxdo/services/network/edge_select/edge_select_service.dart';
 import 'package:fluxdo/utils/time_utils.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 
+import '../../../support/edge_select_preferences.dart';
+
 class _FakeControlExecutor implements NetCoreControlExecutor {
   int startCount = 0;
 
@@ -45,52 +47,6 @@ class _FakeControlExecutor implements NetCoreControlExecutor {
 
   @override
   Future<void> dispose() async {}
-}
-
-/// 写入延迟的偏好存储替身：读取直通，写入在 [delay] 后才落盘；
-/// 可通过 [shouldThrowOnWrite] 模拟写入异常以验证队列错误隔离。
-class _SlowPrefs implements SharedPreferences {
-  _SlowPrefs(this._inner, this.delay, {this.shouldThrowOnWrite});
-
-  final SharedPreferences _inner;
-  final Duration delay;
-  final bool Function(String key)? shouldThrowOnWrite;
-
-  @override
-  bool? getBool(String key) => _inner.getBool(key);
-
-  @override
-  String? getString(String key) => _inner.getString(key);
-
-  @override
-  Future<bool> setBool(String key, bool value) async {
-    await Future<void>.delayed(delay);
-    if (shouldThrowOnWrite?.call(key) ?? false) {
-      throw StateError('模拟写入失败: $key');
-    }
-    return _inner.setBool(key, value);
-  }
-
-  @override
-  Future<bool> setString(String key, String value) async {
-    await Future<void>.delayed(delay);
-    if (shouldThrowOnWrite?.call(key) ?? false) {
-      throw StateError('模拟写入失败: $key');
-    }
-    return _inner.setString(key, value);
-  }
-
-  @override
-  Future<bool> remove(String key) async {
-    await Future<void>.delayed(delay);
-    if (shouldThrowOnWrite?.call(key) ?? false) {
-      throw StateError('模拟删除失败: $key');
-    }
-    return _inner.remove(key);
-  }
-
-  @override
-  dynamic noSuchMethod(Invocation invocation) => super.noSuchMethod(invocation);
 }
 
 void main() {
@@ -608,27 +564,34 @@ void main() {
         EdgeSelectConstants.atlasRoutesUrl,
       );
 
-      // 持久化中为空串或损坏地址时回退默认地址
+      // 自定义地址损坏时暂停 Atlas，修正或明确恢复默认后再发送。
       SharedPreferences.setMockInitialValues({
         EdgeSelectConstants.enabledKey: true,
         EdgeSelectConstants.atlasUrlKey: 'http://corrupted.example.com',
       });
       final corruptedPrefs = await SharedPreferences.getInstance();
+      final received = <String?>[];
       final core3 = NetCoreService.forTesting(
         controlExecutor: _FakeControlExecutor(),
         supportsEdgeSelect: true,
-        setEdgeSelectHandler: (_) => 0,
+        setEdgeSelectHandler: (config) {
+          received.add(jsonDecode(config)['atlasRoutesUrl'] as String?);
+          return 0;
+        },
         edgeSelectStatusJsonHandler: () => null,
         edgeSelectReselectHandler: (_) => 0,
       );
       final fallbackService = EdgeSelectService.forTesting(coreService: core3);
       addTearDown(fallbackService.disposeForTesting);
       await fallbackService.initialize(corruptedPrefs);
-      expect(fallbackService.current.isUsingDefaultAtlasUrl, isTrue);
-      expect(
-        fallbackService.current.effectiveAtlasUrl,
-        EdgeSelectConstants.atlasRoutesUrl,
-      );
+      await core3.start(const NetCoreConfig());
+      expect(fallbackService.current.isUsingDefaultAtlasUrl, isFalse);
+      expect(fallbackService.current.effectiveAtlasUrl, isNull);
+      await fallbackService.setCommunityEnabled(false);
+      expect(received, [null, null]);
+      await fallbackService.resetAtlasRoutesUrl();
+      expect(received.last, EdgeSelectConstants.atlasRoutesUrl);
+      expect(corruptedPrefs.getString(EdgeSelectConstants.atlasUrlKey), isNull);
     });
 
     test('轮询间隔在测速中与触发操作后缩短，稳定后回到常规间隔且后台停表', () async {
@@ -873,6 +836,9 @@ void main() {
       await core2.start(const NetCoreConfig());
       expect(startupService.configSyncFailed, isTrue);
       expect(startupService.isPolling, isFalse);
+      startupService.setForeground(false);
+      startupService.setForeground(true);
+      expect(startupService.isPolling, isFalse);
     });
 
     test('设置自定义 Atlas 地址与恢复默认均不会将域名或路径写入日志', () async {
@@ -954,14 +920,16 @@ void main() {
         SharedPreferences,
       )
     >
-    setUpSlowService({
+    setUpService({
       Duration delay = const Duration(milliseconds: 400),
-      int Function(Map<String, dynamic> decoded)? onPush,
-      bool Function(String key)? shouldThrowOnWrite,
-    }) async {
-      SharedPreferences.setMockInitialValues({
+      Map<String, Object> initial = const {
         EdgeSelectConstants.enabledKey: true,
-      });
+      },
+      int Function(Map<String, dynamic> decoded)? onPush,
+      bool Function(String key)? onWrite,
+      String? Function()? readStatus,
+    }) async {
+      SharedPreferences.setMockInitialValues(initial);
       final prefs = await SharedPreferences.getInstance();
       final pushed = <Map<String, dynamic>>[];
       final core = NetCoreService.forTesting(
@@ -976,20 +944,217 @@ void main() {
           }
           return code;
         },
-        edgeSelectStatusJsonHandler: () => null,
+        edgeSelectStatusJsonHandler: readStatus ?? () => null,
         edgeSelectReselectHandler: (_) => 0,
       );
       final service = EdgeSelectService.forTesting(coreService: core);
       addTearDown(service.disposeForTesting);
       await service.initialize(
-        _SlowPrefs(prefs, delay, shouldThrowOnWrite: shouldThrowOnWrite),
+        EdgeSelectTestPreferences(prefs, delay: delay, onWrite: onWrite),
       );
       await core.start(const NetCoreConfig());
       return (service, core, pushed, prefs);
     }
 
+    const custom = 'https://self.atlas.test/v1/routes';
+    for (final badKey in [
+      EdgeSelectConstants.atlasUrlKey,
+      EdgeSelectConstants.communityKey,
+      EdgeSelectConstants.enabledKey,
+    ]) {
+      test('首次确认写入 $badKey 失败时撤销整批设置，重启后也不访问默认服务', () async {
+        var fail = true;
+        final (service, core, pushed, prefs) = await setUpService(
+          initial: {},
+          delay: Duration.zero,
+          onWrite: (key) {
+            if (key != badKey || !fail) return true;
+            fail = false;
+            if (key == EdgeSelectConstants.communityKey) {
+              throw StateError('磁盘异常');
+            }
+            return false;
+          },
+        );
+        Future<EdgeSelectAtlasUrlResult> enable() => service.enableWithSources(
+          atlasEnabled: true,
+          communityEnabled: false,
+          rawAtlasUrl: custom,
+          updateAtlasUrl: true,
+        );
+
+        expect(await enable(), EdgeSelectAtlasUrlResult.saveFailed);
+        expect(service.configSaveFailed, isTrue);
+        expect(service.configSyncFailed, isFalse);
+        expect(service.current, const EdgeSelectSettings());
+        expect(service.isPolling, isFalse);
+        expect(prefs.getKeys(), isEmpty);
+        expect(pushed.last['enabled'], isFalse);
+        await core.start(const NetCoreConfig(), forceRestart: true);
+        await pumpEventQueue();
+        expect(pushed.last['enabled'], isFalse);
+        expect(
+          pushed.map((v) => v['atlasRoutesUrl']),
+          isNot(contains(EdgeSelectConstants.atlasRoutesUrl)),
+        );
+
+        expect(await enable(), EdgeSelectAtlasUrlResult.saved);
+        expect(service.configSaveFailed, isFalse);
+        expect(pushed.last['atlasRoutesUrl'], custom);
+        expect(prefs.getString(EdgeSelectConstants.atlasUrlKey), custom);
+        expect(prefs.getBool(EdgeSelectConstants.enabledKey), isTrue);
+      });
+    }
+
+    test('替换默认地址失败时停用 Atlas，修改其他来源或重启都不重新访问默认地址', () async {
+      var fail = true;
+      final (service, core, pushed, prefs) = await setUpService(
+        delay: Duration.zero,
+        onWrite: (key) {
+          if (key != EdgeSelectConstants.atlasUrlKey || !fail) return true;
+          fail = false;
+          throw StateError('写入异常');
+        },
+      );
+      pushed.clear();
+      expect(
+        await service.setAtlasRoutesUrl(custom),
+        EdgeSelectAtlasUrlResult.saveFailed,
+      );
+      expect(service.current.enabled, isTrue);
+      expect(service.current.atlasEnabled, isFalse);
+      expect(prefs.getBool(EdgeSelectConstants.atlasKey), isFalse);
+      expect(prefs.getString(EdgeSelectConstants.atlasUrlKey), isNull);
+      expect(pushed.last['atlasRoutesUrl'], isNull);
+      expect(pushed.last['communityDomains'], isTrue);
+      await service.setCommunityEnabled(false);
+      await core.start(const NetCoreConfig(), forceRestart: true);
+      await pumpEventQueue();
+      expect(
+        pushed.map((v) => v['atlasRoutesUrl']),
+        isNot(contains(EdgeSelectConstants.atlasRoutesUrl)),
+      );
+    });
+
+    test('关闭默认 Atlas 持续写入失败时停用优选，存储恢复后重写未保存的开关', () async {
+      var blocked = true;
+      var writes = 0;
+      final (service, _, pushed, prefs) = await setUpService(
+        delay: Duration.zero,
+        onWrite: (key) {
+          if (key != EdgeSelectConstants.atlasKey) return true;
+          writes++;
+          return !blocked;
+        },
+      );
+      pushed.clear();
+      expect(await service.setAtlasEnabled(false), isFalse);
+      expect(service.configSaveFailed, isTrue);
+      expect(service.current.atlasEnabled, isFalse);
+      expect(service.current.enabled, isFalse);
+      expect(prefs.getBool(EdgeSelectConstants.enabledKey), isFalse);
+      expect(pushed.last['enabled'], isFalse);
+      expect(service.isPolling, isFalse);
+      final attempts = writes;
+      blocked = false;
+      expect(await service.setEnabled(true), isTrue);
+      expect(writes, greaterThan(attempts));
+      expect(service.configSaveFailed, isFalse);
+      expect(prefs.getBool(EdgeSelectConstants.atlasKey), isFalse);
+      expect(pushed.every((v) => v['atlasRoutesUrl'] == null), isTrue);
+    });
+
+    test('关闭总开关写入失败时不重新启用默认来源，重试写入关闭状态', () async {
+      var attempts = 0;
+      final (service, core, pushed, prefs) = await setUpService(
+        delay: Duration.zero,
+        onWrite: (key) =>
+            key != EdgeSelectConstants.enabledKey || ++attempts > 1,
+      );
+      pushed.clear();
+      expect(await service.setEnabled(false), isFalse);
+      expect(service.configSaveFailed, isTrue);
+      expect(service.current.enabled, isFalse);
+      expect(service.isPolling, isFalse);
+      expect(attempts, 2);
+      expect(prefs.getBool(EdgeSelectConstants.enabledKey), isFalse);
+      await core.start(const NetCoreConfig(), forceRestart: true);
+      await pumpEventQueue();
+      expect(pushed.every((v) => v['enabled'] == false), isTrue);
+    });
+
+    test('删除自定义地址失败时，核心、界面和缓存均恢复用户原来的地址', () async {
+      var first = true;
+      final (service, _, pushed, prefs) = await setUpService(
+        initial: {
+          EdgeSelectConstants.enabledKey: true,
+          EdgeSelectConstants.atlasUrlKey: custom,
+        },
+        delay: Duration.zero,
+        onWrite: (key) {
+          if (!first) return true;
+          first = false;
+          return false;
+        },
+      );
+      expect(
+        await service.resetAtlasRoutesUrl(),
+        EdgeSelectAtlasUrlResult.saveFailed,
+      );
+      expect(service.current.customAtlasUrl, custom);
+      expect(prefs.getString(EdgeSelectConstants.atlasUrlKey), custom);
+      expect(pushed.last['atlasRoutesUrl'], custom);
+      expect(
+        await service.resetAtlasRoutesUrl(),
+        EdgeSelectAtlasUrlResult.saved,
+      );
+      expect(pushed.last['atlasRoutesUrl'], EdgeSelectConstants.atlasRoutesUrl);
+    });
+
+    test('核心拒绝恢复旧配置时明确标记同步失败，重试成功后恢复轮询', () async {
+      var rejectRestore = false;
+      final (service, _, _, _) = await setUpService(
+        delay: Duration.zero,
+        onWrite: (key) {
+          if (rejectRestore) return true;
+          rejectRestore = true;
+          return false;
+        },
+        onPush: (config) => rejectRestore ? -1 : 0,
+      );
+      expect(await service.setCommunityEnabled(false), isFalse);
+      expect(service.configSyncFailed, isTrue);
+      expect(service.isPolling, isFalse);
+      rejectRestore = false;
+      expect(await service.setCommunityEnabled(true), isTrue);
+      expect(service.configSyncFailed, isFalse);
+      expect(service.isPolling, isTrue);
+    });
+
+    test('运行状态写入失败不影响配置，下次读取相同状态会重试', () async {
+      var writes = 0;
+      String? status;
+      final (service, _, _, _) = await setUpService(
+        delay: Duration.zero,
+        readStatus: () => status,
+        onWrite: (key) {
+          if (key == EdgeSelectConstants.stateKey && ++writes == 1) {
+            throw StateError('缓存写入失败');
+          }
+          return true;
+        },
+      );
+      status = '{"enabled":true,"phase":"ready","state":{"v":1}}';
+      expect(await service.setCommunityEnabled(false), isTrue);
+      expect(service.configSaveFailed, isFalse);
+      expect(writes, 1);
+      await service.refreshStatus();
+      await service.refreshStatus();
+      expect(writes, 2);
+    });
+
     test('慢写入下间隔 120ms 依次关闭 Atlas 和社区域名不会互相覆盖', () async {
-      final (service, _, pushed, prefs) = await setUpSlowService();
+      final (service, _, pushed, prefs) = await setUpService();
       expect(pushed, hasLength(1));
       expect(pushed.last['atlasRoutesUrl'], isNotNull);
       expect(pushed.last['communityDomains'], isTrue);
@@ -1013,7 +1178,7 @@ void main() {
     });
 
     test('保存自定义 Atlas 地址期间核心重启，重启后核心仍收到自定义地址', () async {
-      final (service, core, pushed, prefs) = await setUpSlowService();
+      final (service, core, pushed, prefs) = await setUpService();
       const custom = 'https://atlas.test/custom/routes';
 
       final save = service.setAtlasRoutesUrl(custom);
@@ -1034,7 +1199,7 @@ void main() {
     test('队列中前一个操作被核心拒绝或落盘抛异常后，后续操作仍按正确状态执行', () async {
       var rejectAtlasDisable = false;
       var throwOnAtlasWrite = false;
-      final (service, _, pushed, prefs) = await setUpSlowService(
+      final (service, _, pushed, prefs) = await setUpService(
         delay: const Duration(milliseconds: 150),
         onPush: (decoded) {
           if (rejectAtlasDisable && decoded['atlasRoutesUrl'] == null) {
@@ -1042,8 +1207,13 @@ void main() {
           }
           return 0;
         },
-        shouldThrowOnWrite: (key) =>
-            throwOnAtlasWrite && key == EdgeSelectConstants.atlasKey,
+        onWrite: (key) {
+          if (throwOnAtlasWrite && key == EdgeSelectConstants.atlasKey) {
+            throwOnAtlasWrite = false;
+            throw StateError('模拟写入失败');
+          }
+          return true;
+        },
       );
 
       // 场景 A：排队中的操作被核心拒绝，后续操作仍基于前一次已生效的最新状态执行
@@ -1067,19 +1237,16 @@ void main() {
       expect(pushed.last['atlasRoutesUrl'], customUrl);
       expect(pushed.last['communityDomains'], isFalse);
 
-      // 场景 B：前一个操作落盘抛异常，异常照常抛给调用方，后续操作不被阻塞且状态正确
+      // 场景 B：写入异常转为保存失败，回滚完成后才执行后续操作。
       rejectAtlasDisable = false;
       throwOnAtlasWrite = true;
       final throwingAtlas = service.setAtlasEnabled(false);
-      final throwingExpectation = expectLater(
-        throwingAtlas,
-        throwsA(isA<StateError>()),
-      );
       await Future<void>.delayed(const Duration(milliseconds: 40));
       final reenableCommunity = service.setCommunityEnabled(true);
 
-      await throwingExpectation;
+      expect(await throwingAtlas, isFalse);
       expect(await reenableCommunity, isTrue);
+      expect(service.configSaveFailed, isFalse);
 
       expect(service.current.atlasEnabled, isTrue);
       expect(service.current.communityEnabled, isTrue);

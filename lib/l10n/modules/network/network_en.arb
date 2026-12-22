@@ -268,6 +268,8 @@
   "edgeSelect_atlasUrlInvalid": "Please enter a valid https:// URL",
   "edgeSelect_atlasUrlCoreRejected": "The network core rejected this URL; the previous setting was kept",
   "edgeSelect_configNotAccepted": "The current configuration was rejected by the network core and is not in effect",
+  "edgeSelect_saveFailed": "Couldn’t save node selection settings. Check your settings and try again.",
+  "edgeSelect_atlasUrlPaused": "Atlas is paused because the saved URL is invalid. Edit it or restore the default.",
   "edgeSelect_configRejectedToast": "The network core rejected this change; the previous setting was kept",
   "edgeSelect_communityTitle": "Use community edge domains",
   "edgeSelect_communityDesc": "Fetches candidate nodes from third-party personally maintained domains, which may become unavailable.",

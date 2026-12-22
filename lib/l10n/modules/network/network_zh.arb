@@ -317,6 +317,8 @@
   "edgeSelect_atlasUrlInvalid": "请输入有效的 https:// 地址",
   "edgeSelect_atlasUrlCoreRejected": "网络核心未接受该地址，已保留原配置",
   "edgeSelect_configNotAccepted": "当前配置未被网络核心接受，没有按此配置生效",
+  "edgeSelect_saveFailed": "节点优选设置未能保存，请检查当前设置并重试",
+  "edgeSelect_atlasUrlPaused": "已保存的地址无效，Atlas 已暂停。请修改地址或恢复默认。",
   "edgeSelect_configRejectedToast": "网络核心未接受该配置，已保留原设置",
   "edgeSelect_communityTitle": "使用社区优选域名",
   "edgeSelect_communityDesc": "通过第三方个人维护的优选域名获取候选节点，可能随时失效。",
