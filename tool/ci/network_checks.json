@@ -8,6 +8,9 @@
     "test/services/network/core/net_core_diagnostics_test.dart",
     "test/services/network/core/network_health_monitor_test.dart",
     "test/services/network/core/net_core_transport_error_test.dart",
+    "test/services/network/edge_select/edge_select_service_test.dart",
+    "test/pages/network_settings/edge_select_card_test.dart",
+    "test/services/data_backup_service_test.dart",
     "test/services/network/dio_stream_lifecycle_test.dart",
     "test/services/network/network_lifecycle_coordinator_test.dart",
     "test/services/message_bus_service_test.dart",
@@ -22,6 +25,7 @@
   ],
   "dart_analyze": [
     "lib/constants.dart",
+    "lib/services/data_management/data_backup_service.dart",
     "lib/services/message_bus_service.dart",
     "lib/services/network/apple_user_agent.dart",
     "lib/services/network/network_lifecycle_coordinator.dart",
@@ -34,6 +38,9 @@
     "lib/services/network/doh_proxy/proxy_certificate.dart",
     "lib/services/network/fingerprint",
     "lib/services/network/doh/network_settings_service.dart",
+    "lib/services/network/edge_select",
+    "lib/pages/network_settings_page/widgets/edge_select_card.dart",
+    "test/support/edge_select_preferences.dart",
     "lib/services/log/logger_utils.dart",
     "lib/services/log/log_policy.dart",
     "lib/services/webview_session_cookie_refresh_service.dart"
