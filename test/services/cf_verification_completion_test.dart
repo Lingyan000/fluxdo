@@ -715,6 +715,113 @@ void main() {
     }
   }
 
+  group('手动勾选后确认本轮 Cookie', () {
+    Future<void> beginManual(WidgetTester tester, List<bool> results) async {
+      await mount(
+        tester,
+        results,
+        presentation: ValueNotifier(CfVerifyPresentation.foreground),
+      );
+      await startChallenge(tester);
+      await platform.controller.widgetEvent('interactiveBegin');
+      await tester.pump();
+    }
+
+    testWidgets('读取旧值不阻塞手动入口，回源也不用等读取完成', (tester) async {
+      final pending = Completer<List<Cookie>>();
+      platform.cookies.readSnapshot = () => pending.future;
+      final results = <bool>[];
+      await beginManual(tester, results);
+      expect(find.byType(InAppWebView).hitTestable(), findsOneWidget);
+      await platform.controller.widgetEvent('interactiveEnd');
+      platform.cookies.readSnapshot = null;
+      source404();
+      expect(results, [true]);
+      pending.complete([cfTestCookie('previous')]);
+      await tester.pump();
+      expect(results, [true]);
+      expect(await jar.getCfClearance(), isNull);
+      await unmount(tester);
+    });
+
+    testWidgets('勾选前的值和单独的交互结束信号都不能结束验证', (tester) async {
+      platform.cookies.values = [cfTestCookie('previous')];
+      final results = <bool>[];
+      await beginManual(tester, results);
+      await platform.controller.widgetEvent('interactiveEnd');
+      await elapse(tester, 1);
+      expect(results, isEmpty);
+      expect(await jar.getCfClearance(), isNull);
+
+      platform.cookies.values.add(cfTestCookie('current'));
+      platform.cookies.singleValue = 'previous';
+      await elapse(tester, 1);
+      expect(results, [true]);
+      expect(await jar.getCfClearance(), 'current');
+      await unmount(tester);
+    });
+
+    testWidgets('新值先于交互结束到达，确认同步后只结束一次', (tester) async {
+      final results = <bool>[];
+      await beginManual(tester, results);
+      final fresh = [cfTestCookie('current')];
+      final pending = Completer<List<Cookie>>();
+      var reads = 0;
+      platform.cookies.readSnapshot = () async =>
+          ++reads == 1 ? fresh : pending.future;
+      await elapse(tester, 1);
+      expect(reads, 0);
+      await platform.controller.widgetEvent('interactiveEnd');
+      await platform.controller.widgetEvent('interactiveEnd');
+      await tester.pump();
+      expect(results, isEmpty);
+      expect(reads, 2);
+      pending.complete(fresh);
+      await tester.pump();
+      source404();
+      expect(await jar.getCfClearance(), 'current');
+      expect(results, [true]);
+      await unmount(tester);
+    });
+
+    testWidgets('未读到新值仍保留手动页，回源即可结束', (tester) async {
+      final results = <bool>[];
+      await beginManual(tester, results);
+      await platform.controller.widgetEvent('interactiveEnd');
+      await elapse(tester, 6);
+      expect(results, isEmpty);
+      expect(find.byType(InAppWebView).hitTestable(), findsOneWidget);
+      expect(find.text(S.current.cf_manualVerifyBannerTitle), findsNothing);
+      source404();
+      expect(results, [true]);
+      await unmount(tester);
+    });
+
+    testWidgets('手动交互期间的旧读取不能覆盖同页重试', (tester) async {
+      final results = <bool>[];
+      await beginManual(tester, results);
+      final pending = Completer<List<Cookie>>();
+      platform.cookies.readSnapshot = () => pending.future;
+      await platform.controller.widgetEvent('interactiveEnd');
+      await tester.pump();
+      await platform.controller.widgetEvent('fail', code: '200500');
+      platform.cookies.readSnapshot = null;
+      platform.cookies.values = [cfTestCookie('previous')];
+      await platform.controller.widgetEvent('interactiveBegin');
+      await tester.pump();
+      pending.complete([cfTestCookie('previous')]);
+      await platform.controller.widgetEvent('interactiveEnd');
+      await tester.pump();
+      expect(results, isEmpty);
+      expect(await jar.getCfClearance(), isNull);
+      platform.cookies.values = [cfTestCookie('current')];
+      await elapse(tester, 1);
+      expect(results, [true]);
+      expect(await jar.getCfClearance(), 'current');
+      await unmount(tester);
+    });
+  });
+
   group('后台验证按展示等级升级', () {
     testWidgets('后台控件已上报错误时等待超时仍保留错误原因', (tester) async {
       final reports = <CfVerificationState>[];

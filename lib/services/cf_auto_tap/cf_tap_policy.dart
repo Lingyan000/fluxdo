@@ -16,8 +16,8 @@ class CfTapPolicy {
   /// 点下去后等 Turnstile 反馈（`interactiveEnd`）的窗口
   static const effectWindow = Duration(milliseconds: 1800);
 
-  /// 勾选框被点了之后等 clearance 的时间：这期间不按「需要人工操作」升级展示、
-  /// 不超时放弃；到点还没收场就按原路径交给用户，晚到的 clearance 照样收场。
+  /// 手动和自动勾选后检查本轮新 Cookie 的时限，跳转不重新计时。
+  /// 到期后仅在原页上将自动勾选转为手动，已跳转则继续等回源。
   ///
   /// 实测点中后 1～2 s 拿到 clearance（2026-12，Android 模拟器，linux.do 真实挑战）。
   static const clearanceWait = Duration(seconds: 5);

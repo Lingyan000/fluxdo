@@ -113,17 +113,27 @@ void main() {
     await tester.pump();
   }
 
-  Future<void> reloadChallenge(WidgetTester tester) async {
-    final view = platform.webView!.params;
-    view.onLoadStart!(platform.controller.wrapped, WebUri(verifyUrl));
-    view.onReceivedHttpError!(
+  void startNavigation() {
+    platform.webView!.params.onLoadStart!(
+      platform.controller.wrapped,
+      WebUri(verifyUrl),
+    );
+  }
+
+  void blockedResponse({bool challengeHeader = true}) {
+    platform.webView!.params.onReceivedHttpError!(
       platform.controller.wrapped,
       WebResourceRequest(url: WebUri(verifyUrl), isForMainFrame: true),
       WebResourceResponse(
         statusCode: 403,
-        headers: {'cf-mitigated': 'challenge'},
+        headers: challengeHeader ? {'cf-mitigated': 'challenge'} : {},
       ),
     );
+  }
+
+  Future<void> reloadChallenge(WidgetTester tester) async {
+    startNavigation();
+    blockedResponse();
     await startChallenge(tester);
   }
 
@@ -299,12 +309,14 @@ void main() {
     });
   }
 
-  testWidgets('仍在定位时收到交互结束：没有发生点击，不能凭新 Cookie 结束验证', (tester) async {
+  testWidgets('定位时交互已经结束：不重复提示勾选，仍需等回源', (tester) async {
     final results = <bool>[];
+    var promoted = 0;
     await mount(
       tester,
       results: results,
       presentation: CfVerifyPresentation.blocking,
+      onPromote: () => promoted++,
     );
     await startChallenge(tester);
     await platform.controller.widgetEvent('interactiveBegin');
@@ -313,8 +325,11 @@ void main() {
     await platform.controller.widgetEvent('interactiveEnd');
     await elapse(tester, CfTapPolicy.clearanceWait);
     expect(taps, isEmpty);
+    expect(promoted, 0);
     expect(results, isEmpty);
     expect(CfChallengeService().autoTapSuspended(), isFalse);
+    reachOrigin();
+    expect(results, [true]);
     await unmount(tester);
   });
 
@@ -572,12 +587,14 @@ void main() {
     await unmount(tester);
   });
 
-  group('自动点中后按新的 cf_clearance 收场', () {
+  group('勾选后按新的 cf_clearance 收场', () {
     Future<void> startInteraction(
       WidgetTester tester,
       List<bool> results, {
+      bool automatic = true,
       VoidCallback? onPromote,
     }) async {
+      CfAutoTap.enabled = automatic;
       platform.controller.tapLocation = checkbox;
       await mount(
         tester,
@@ -588,7 +605,11 @@ void main() {
       await startChallenge(tester);
       await platform.controller.widgetEvent('interactiveBegin');
       await tester.pump();
-      expect(taps, hasLength(1));
+      expect(taps, hasLength(automatic ? 1 : 0));
+      if (!automatic) {
+        // 从胶囊展开验证面板期间会屏蔽触摸，展开后用户才能操作。
+        await tester.pump(const Duration(milliseconds: 350));
+      }
     }
 
     Future<void> endInteraction(
@@ -602,6 +623,87 @@ void main() {
       }
       await platform.controller.widgetEvent('interactiveEnd');
       await tester.pump();
+    }
+
+    for (final automatic in [false, true]) {
+      final mode = automatic ? '自动' : '手动';
+      testWidgets('$mode勾选后开始回跳：源站响应前即可按新 Cookie 结束', (tester) async {
+        final results = <bool>[];
+        await startInteraction(tester, results, automatic: automatic);
+        await endInteraction(tester);
+        await tester.pump(const Duration(milliseconds: 100));
+        platform.cookies.values = [cfTestCookie('current')];
+        // 新页面还没提交，WebView 仍然能读到上一页的挑战内容。
+        startNavigation();
+        await tester.pump();
+        expect(results, isEmpty);
+        await tester.pump(const Duration(milliseconds: 200));
+        expect(results, [true]);
+        expect(await CookieJarService().getCfClearance(), 'current');
+        expect(CfChallengeService().autoTapSuspended(), automatic);
+        reachOrigin();
+        await tester.pump();
+        expect(results, [true]);
+        expect(taps, hasLength(automatic ? 1 : 0));
+        await unmount(tester);
+      });
+    }
+
+    testWidgets('连续回跳沿用勾选前的快照和原时限，过期后只等回源', (tester) async {
+      final results = <bool>[];
+      var promoted = 0;
+      platform.cookies.values = [cfTestCookie('previous')];
+      await startInteraction(tester, results, onPromote: () => promoted++);
+      await endInteraction(tester);
+      await elapse(tester, const Duration(seconds: 4));
+      startNavigation();
+      await elapse(tester, const Duration(milliseconds: 500));
+      startNavigation();
+      await elapse(tester, const Duration(milliseconds: 500));
+      platform.cookies.values = [cfTestCookie('late')];
+      await elapse(tester, CfTapPolicy.clearancePollInterval);
+      expect(results, isEmpty);
+      expect(promoted, 0);
+      expect(taps, hasLength(1));
+      expect(await CookieJarService().getCfClearance(), isNull);
+      reachOrigin();
+      await tester.pump();
+      expect(results, [true]);
+      await unmount(tester);
+    });
+
+    final interruptions = <(String, Future<void> Function(WidgetTester))>[
+      ('收到挑战响应', (_) async => blockedResponse()),
+      ('收到普通 403', (_) async => blockedResponse(challengeHeader: false)),
+      ('新页面出现挑战', startChallenge),
+      ('控件报错', (_) => platform.controller.widgetEvent('fail', code: '200500')),
+      (
+        '用户主动刷新',
+        (tester) =>
+            tester.tap(find.byTooltip(S.current.common_refresh).hitTestable()),
+      ),
+    ];
+    for (final (reason, interrupt) in interruptions) {
+      testWidgets('回跳时$reason：取消正在同步的旧值', (tester) async {
+        final results = <bool>[];
+        await startInteraction(tester, results, automatic: false);
+        final fresh = [cfTestCookie('first')];
+        final pending = Completer<List<Cookie>>();
+        var reads = 0;
+        platform.cookies.readSnapshot = () async =>
+            ++reads == 1 ? fresh : pending.future;
+        await endInteraction(tester);
+        expect(reads, 2);
+        startNavigation();
+        await tester.pump();
+        await interrupt(tester);
+        await tester.pump();
+        pending.complete(fresh);
+        await elapse(tester, CfTapPolicy.clearancePollInterval);
+        expect(results, isEmpty);
+        expect(await CookieJarService().getCfClearance(), isNull);
+        await unmount(tester);
+      });
     }
 
     for (final (restart, reload, failed) in [
@@ -788,6 +890,9 @@ void main() {
         onPromote: () => promoted++,
         onPageResult: reports.add,
       );
+      // 页面内容读取较慢，勾选结果先到时也应记为已完成挑战。
+      final document = Completer<String>();
+      platform.controller.documentRead = document.future;
       await startChallenge(tester);
       await platform.controller.widgetEvent('interactiveBegin');
       await tester.pump();
@@ -802,6 +907,10 @@ void main() {
       expect(reports.single.stage, CfVerificationStage.challengeCleared);
       expect(reports.single.originEvidence, CfOriginEvidence.clearance);
       expect(reports.single.interactionRequested, isFalse);
+      expect(reports.single.challengeObserved, isTrue);
+      document.complete(
+        jsonEncode({'url': verifyUrl, 'ready': true, 'html': challengeHtml}),
+      );
       await CfChallengeService().waitForCompletionCookieSync();
       expect(await CookieJarService().getCfClearance(), 'fresh-after-tap');
       await unmount(tester);
@@ -828,24 +937,6 @@ void main() {
       );
       expect(results, isEmpty);
       expect(promoted, 1);
-      await unmount(tester);
-    });
-
-    testWidgets('设置关闭时，用户点完后出现新值也不结束仍有挑战的页面', (tester) async {
-      CfAutoTap.enabled = false;
-      final results = <bool>[];
-      await mount(
-        tester,
-        results: results,
-        presentation: CfVerifyPresentation.blocking,
-      );
-      await startChallenge(tester);
-      await platform.controller.widgetEvent('interactiveBegin');
-      await tester.pump();
-      await platform.controller.widgetEvent('interactiveEnd');
-      platform.cookies.values = [cfTestCookie('fresh-after-user-tap')];
-      await elapse(tester, const Duration(seconds: 2));
-      expect(results, isEmpty);
       await unmount(tester);
     });
 
@@ -882,9 +973,10 @@ void main() {
       taps.clear();
       platform.controller.locateCalls = 0;
       var promoted = 0;
+      final retryResults = <bool>[];
       await mount(
         tester,
-        results: [],
+        results: retryResults,
         presentation: CfVerifyPresentation.blocking,
         onPromote: () => promoted++,
       );
@@ -894,7 +986,55 @@ void main() {
       expect(promoted, 1);
       expect(platform.controller.locateCalls, 0);
       expect(taps, isEmpty);
+      await endInteraction(tester);
+      expect(retryResults, isEmpty);
+      platform.cookies.values = [cfTestCookie('manual-retry')];
+      await elapse(tester, CfTapPolicy.clearancePollInterval);
+      expect(retryResults, [true]);
+      expect(await CookieJarService().getCfClearance(), 'manual-retry');
       await unmount(tester);
     });
   });
+
+  for (final handoff in [false, true]) {
+    final mode = handoff ? '自动失败转手动' : '关闭自动点击';
+    testWidgets('$mode后手动勾选：新值同步后直接结束', (tester) async {
+      CfAutoTap.enabled = handoff;
+      platform.controller.tapLocation = checkbox;
+      nativeReply = {'ok': false, 'reason': 'detached'};
+      final results = <bool>[];
+      final reports = <CfVerificationState>[];
+      var promoted = 0;
+      await mount(
+        tester,
+        results: results,
+        presentation: CfVerifyPresentation.blocking,
+        onPromote: () => promoted++,
+        onPageResult: reports.add,
+      );
+      await startChallenge(tester);
+      await platform.controller.widgetEvent('interactiveBegin');
+      await tester.pump();
+      expect(promoted, 1);
+      expect(taps, hasLength(handoff ? 1 : 0));
+      expect(platform.controller.locateCalls, handoff ? 1 : 0);
+
+      // 重复通知不能重新派发自动点击。
+      await platform.controller.widgetEvent('interactiveBegin');
+      await tester.pump();
+      expect(taps, hasLength(handoff ? 1 : 0));
+      await platform.controller.widgetEvent('interactiveEnd');
+      await tester.pump();
+      expect(results, isEmpty);
+      platform.cookies.values = [cfTestCookie('manual')];
+      await elapse(tester, CfTapPolicy.clearancePollInterval);
+      expect(results, [true]);
+      expect(reports.single.stage, CfVerificationStage.challengeCleared);
+      expect(reports.single.originEvidence, CfOriginEvidence.clearance);
+      expect(reports.single.interactionRequested, isTrue);
+      expect(await CookieJarService().getCfClearance(), 'manual');
+      expect(CfChallengeService().autoTapSuspended(), isFalse);
+      await unmount(tester);
+    });
+  }
 }

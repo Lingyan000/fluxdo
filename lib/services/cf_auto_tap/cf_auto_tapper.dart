@@ -98,9 +98,6 @@ class CfAutoTapper {
   /// 正在定位 / 点击 / 等反馈
   bool get running => _inFlight != null;
 
-  /// 收到结束信号后，即使原生回调还没返回，下一次交互也属于新回合。
-  bool get handlingInteraction => running && !_roundEnded;
-
   /// 本文档最近一次点中的时刻（换文档清空）
   DateTime? get effectiveAt => _effectiveAt;
 
@@ -120,12 +117,11 @@ class CfAutoTapper {
     _effect = null;
   }
 
-  /// 开新回合，返回回合编号供页面识别同一文档内迟到的回调。
-  int newRound() {
+  /// 开新回合，作废同一文档内迟到的点按回调。
+  void newRound() {
     cancelRound();
     _roundAttempts = 0;
     _roundEnded = false;
-    return _roundId;
   }
 
   /// Turnstile 上报 `interactiveEnd`：勾选框被点了（我们或用户），本回合不再点
