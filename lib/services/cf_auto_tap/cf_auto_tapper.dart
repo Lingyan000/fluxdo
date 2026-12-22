@@ -156,7 +156,10 @@ class CfAutoTapper {
       _documentAttempts++;
       _pageAttempts++;
       final attempt = _documentAttempts;
-      final result = await _dispatch(location.nx!, location.ny!);
+      final result = await _dispatch(location.nx!, location.ny!).timeout(
+        CfTapPolicy.platformTimeout,
+        onTimeout: () => const CfTapDispatch.failed('timeout'),
+      );
       if (!result.ok) {
         _log('[VERIFY][TAP] #$attempt 送出点按失败: ${result.reason}');
         return CfTapOutcome.dispatchFailed;
@@ -196,7 +199,11 @@ class CfAutoTapper {
     for (var i = 0; i < CfTapPolicy.locateAttempts; i++) {
       if (i > 0) await _delay(CfTapPolicy.locateRetryDelay);
       if (!alive()) return null;
-      last = await _locate();
+      try {
+        last = await _locate().timeout(CfTapPolicy.platformTimeout);
+      } on TimeoutException {
+        return const CfTapLocation.unavailable('timeout');
+      }
       if (!alive()) return null;
       if (last.found) {
         if (misses.isNotEmpty) {

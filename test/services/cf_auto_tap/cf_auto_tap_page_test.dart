@@ -1,3 +1,4 @@
+import 'dart:async';
 import 'dart:convert';
 
 import 'package:flutter/services.dart';
@@ -37,7 +38,7 @@ void main() {
 
   /// 原生端收到的点按（viewId, nx, ny）；返回值由 [nativeReply] 决定
   final taps = <(Object?, double, double)>[];
-  Map<String, Object?> nativeReply = {'ok': true};
+  FutureOr<Map<String, Object?>> nativeReply = {'ok': true};
 
   setUpAll(platform.initialize);
   setUp(() async {
@@ -250,6 +251,56 @@ void main() {
     await unmount(tester);
   });
 
+  for (final native in [false, true]) {
+    testWidgets('${native ? '原生点击' : '定位'}回调挂起：超时交给用户，迟到的结果不再触发点击', (
+      tester,
+    ) async {
+      final pending = Completer<Map<String, Object?>>();
+      platform.controller.tapLocation = native ? checkbox : pending.future;
+      if (native) nativeReply = pending.future;
+      final results = <bool>[];
+      var promoted = 0;
+      await mount(
+        tester,
+        results: results,
+        presentation: CfVerifyPresentation.blocking,
+        onPromote: () => promoted++,
+      );
+      await startChallenge(tester);
+      await platform.controller.widgetEvent('interactiveBegin');
+      await tester.pump();
+      expect(promoted, 0);
+      await elapse(tester, CfTapPolicy.platformTimeout);
+      expect(promoted, 1);
+      pending.complete(native ? {'ok': true} : jsonDecode(checkbox));
+      await elapse(tester, CfTapPolicy.clearanceWait);
+      expect(platform.controller.locateCalls, 1);
+      expect(taps, hasLength(native ? 1 : 0));
+      expect(promoted, 1);
+      expect(results, isEmpty);
+      await unmount(tester);
+    });
+  }
+
+  testWidgets('仍在定位时收到交互结束：没有发生点击，不能凭新 Cookie 结束验证', (tester) async {
+    final results = <bool>[];
+    await mount(
+      tester,
+      results: results,
+      presentation: CfVerifyPresentation.blocking,
+    );
+    await startChallenge(tester);
+    await platform.controller.widgetEvent('interactiveBegin');
+    await tester.pump();
+    platform.cookies.values = [cfTestCookie('fresh')];
+    await platform.controller.widgetEvent('interactiveEnd');
+    await elapse(tester, CfTapPolicy.clearanceWait);
+    expect(taps, isEmpty);
+    expect(results, isEmpty);
+    expect(CfChallengeService().autoTapSuspended(), isFalse);
+    await unmount(tester);
+  });
+
   testWidgets('点中后迟迟没有 clearance：等满窗口再弹面板', (tester) async {
     platform.controller.tapLocation = checkbox;
     var promoted = 0;
@@ -346,6 +397,93 @@ void main() {
   });
 
   group('自动点中后按新的 cf_clearance 收场', () {
+    Future<void> completeInteraction(
+      WidgetTester tester,
+      List<bool> results, {
+      VoidCallback? onPromote,
+    }) async {
+      platform.controller.tapLocation = checkbox;
+      await mount(
+        tester,
+        results: results,
+        presentation: CfVerifyPresentation.blocking,
+        onPromote: onPromote,
+      );
+      await startChallenge(tester);
+      await platform.controller.widgetEvent('interactiveBegin');
+      await tester.pump();
+      await platform.controller.widgetEvent('interactiveEnd');
+      await tester.pump();
+    }
+
+    testWidgets('新值尚未同步到 CookieJar 时不结束，写入后才报告成功', (tester) async {
+      final fresh = [cfTestCookie('fresh')];
+      final pending = Completer<List<Cookie>>();
+      var reads = 0;
+      platform.cookies.readSnapshot = () async =>
+          ++reads == 1 ? fresh : pending.future;
+      final results = <bool>[];
+      await completeInteraction(tester, results);
+      expect(results, isEmpty);
+      expect(CfChallengeService().autoTapSuspended(), isFalse);
+      pending.complete(fresh);
+      await tester.pump();
+      expect(await CookieJarService().getCfClearance(), 'fresh');
+      expect(results, [true]);
+      expect(CfChallengeService().autoTapSuspended(), isTrue);
+      await unmount(tester);
+    });
+
+    testWidgets('多个新值无法确认：不报成功，到点交给用户，仍能正常回源', (tester) async {
+      platform.cookies.values = [cfTestCookie('a'), cfTestCookie('b')];
+      platform.cookies.singleValue = 'old';
+      final results = <bool>[];
+      var promoted = 0;
+      await completeInteraction(tester, results, onPromote: () => promoted++);
+      await elapse(tester, CfTapPolicy.clearanceWait);
+      expect(results, isEmpty);
+      expect(promoted, 1);
+      expect(await CookieJarService().getCfClearance(), isNull);
+      expect(CfChallengeService().autoTapSuspended(), isFalse);
+      reachOrigin();
+      await tester.pump();
+      expect(results, [true]);
+      await unmount(tester);
+    });
+
+    testWidgets('同步时新值已经消失：不能把旧值当作同步成功', (tester) async {
+      var reads = 0;
+      platform.cookies.readSnapshot = () async => [
+        cfTestCookie(++reads == 1 ? 'fresh' : 'old'),
+      ];
+      final results = <bool>[];
+      var promoted = 0;
+      await completeInteraction(tester, results, onPromote: () => promoted++);
+      await elapse(tester, CfTapPolicy.clearanceWait);
+      expect(results, isEmpty);
+      expect(promoted, 1);
+      expect(CfChallengeService().autoTapSuspended(), isFalse);
+      await unmount(tester);
+    });
+
+    testWidgets('同步期间页面回源：立即结束，迟到的结果不能重复收场', (tester) async {
+      final fresh = [cfTestCookie('fresh')];
+      final pending = Completer<List<Cookie>>();
+      var reads = 0;
+      platform.cookies.readSnapshot = () async =>
+          ++reads == 1 ? fresh : pending.future;
+      final results = <bool>[];
+      await completeInteraction(tester, results);
+      reachOrigin();
+      await tester.pump();
+      expect(results, [true]);
+      pending.complete(fresh);
+      await tester.pump();
+      expect(CfChallengeService().autoTapSuspended(), isFalse);
+      expect(results, [true]);
+      await unmount(tester);
+    });
+
     testWidgets('出现本轮新签发的值：不等挑战页回源站就结束，新值同步到 CookieJar', (tester) async {
       platform.controller.tapLocation = checkbox;
       final results = <bool>[];

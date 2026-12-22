@@ -10,6 +10,9 @@ import 'dart:math' as math;
 class CfTapPolicy {
   const CfTapPolicy._();
 
+  /// 定位或原生点击的单次回调上限。超时后不重试，避免重复操作。
+  static const platformTimeout = Duration(seconds: 2);
+
   /// 点下去后等 Turnstile 反馈（`interactiveEnd`）的窗口
   static const effectWindow = Duration(milliseconds: 1800);
 

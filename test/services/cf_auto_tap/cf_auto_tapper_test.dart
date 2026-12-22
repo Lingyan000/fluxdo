@@ -270,6 +270,40 @@ void main() {
     });
   });
 
+  test('只认发出交互消息的 iframe，同尺寸的空 div、其他 iframe 和遮挡都不能通过', () async {
+    final result = await Process.run('node', [
+      '-e',
+      '''
+const assert = require('node:assert/strict');
+const sender = {};
+const window = {_cf_chl_opt: {}, __fluxdoCfInteractionSource: sender};
+const innerWidth = 400, innerHeight = 800;
+const getComputedStyle = () => ({});
+const div = {
+  children: [],
+  getBoundingClientRect: () => ({left: 0, top: 0, width: 300, height: 65}),
+  contains: () => false,
+};
+const frames = [];
+let hit = div;
+const document = {
+  querySelectorAll: selector => selector === 'div' ? [div] : frames,
+  elementFromPoint: () => hit,
+};
+function locate() { return JSON.parse(${CfNativeClick.locatorScript}); }
+assert.equal(locate().ok, false);
+hit = {...div, contentWindow: {}};
+frames.push(hit);
+assert.equal(locate().ok, false);
+hit.contentWindow = sender;
+assert.equal(locate().ok, true);
+hit = div;
+assert.equal(locate().ok, false);
+''',
+    ]);
+    expect(result.exitCode, 0, reason: '${result.stdout}\n${result.stderr}');
+  });
+
   test('定位脚本认的 DOM 遮罩与验证页注入的一致', () {
     final service = File('lib/services/cf_challenge_service.dart')
         .readAsStringSync();
