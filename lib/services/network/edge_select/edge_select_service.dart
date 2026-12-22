@@ -9,6 +9,7 @@ import '../../network_logger.dart';
 import '../core/net_core_bindings.dart';
 import '../core/net_core_service.dart';
 import 'edge_select_models.dart';
+import 'edge_select_preferences.dart';
 
 /// Cloudflare 节点优选服务：管理用户偏好持久化、核心配置同步与前台状态轮询。
 class EdgeSelectService {
@@ -47,7 +48,7 @@ class EdgeSelectService {
   /// 存储失败与核心拒绝分别提示，避免误报设置已保存。
   final ValueNotifier<bool> configSaveFailedNotifier = ValueNotifier(false);
 
-  SharedPreferences? _prefs;
+  EdgeSelectPreferences? _prefs;
   // 回滚也失败时，下一次保存必须重写这些键，不能只比较内存值。
   final _pendingWrites = <String>{};
   Object? _persistedState;
@@ -59,9 +60,6 @@ class EdgeSelectService {
   bool _isForeground = true;
   bool _listeningCore = false;
   bool _disposed = false;
-
-  /// 配置更新队列的队尾；空闲时为 null。见 [_serialized]。
-  Future<void>? _configQueueTail;
 
   EdgeSelectSettings get current => settingsNotifier.value;
 
@@ -92,23 +90,11 @@ class EdgeSelectService {
   /// 从持久化存储加载配置与上次状态，并挂接网络核心启动/重建通知。
   Future<void> initialize(SharedPreferences prefs) async {
     if (_prefs != null || _disposed) return;
-    _prefs = prefs;
+    _prefs = EdgeSelectPreferences(prefs);
 
-    final enabled = prefs.getBool(EdgeSelectConstants.enabledKey) ?? false;
-    final atlasEnabled = prefs.getBool(EdgeSelectConstants.atlasKey) ?? true;
-    final communityEnabled =
-        prefs.getBool(EdgeSelectConstants.communityKey) ?? true;
-    final customAtlasUrl = EdgeSelectConstants.normalizeCustomAtlasUrl(
-      prefs.getString(EdgeSelectConstants.atlasUrlKey),
-    );
+    final settings = EdgeSelectPreferences.settingsFrom(prefs.get);
     _loadPersistedState(prefs.getString(EdgeSelectConstants.stateKey));
-
-    settingsNotifier.value = EdgeSelectSettings(
-      enabled: enabled,
-      atlasEnabled: atlasEnabled,
-      communityEnabled: communityEnabled,
-      customAtlasUrl: customAtlasUrl,
-    );
+    settingsNotifier.value = settings;
 
     if (!_listeningCore) {
       _listeningCore = true;
@@ -120,12 +106,12 @@ class EdgeSelectService {
       final pushed = _pushSettingsToCore(current);
       if (pushed) {
         configSyncFailedNotifier.value = false;
-        if (enabled) {
+        if (settings.enabled) {
           await refreshStatus();
         }
         _syncPolling();
       } else {
-        if (enabled) {
+        if (settings.enabled) {
           configSyncFailedNotifier.value = true;
         }
         _stopPolling();
@@ -197,14 +183,6 @@ class EdgeSelectService {
     );
   }
 
-  /// 先保存地址，再保存来源和总开关。首次开启时，前面的写入失败就不会写入开启标记。
-  Map<String, Object?> _preferenceValues(EdgeSelectSettings settings) => {
-    EdgeSelectConstants.atlasUrlKey: settings.customAtlasUrl,
-    EdgeSelectConstants.atlasKey: settings.atlasEnabled,
-    EdgeSelectConstants.communityKey: settings.communityEnabled,
-    EdgeSelectConstants.enabledKey: settings.enabled,
-  };
-
   Future<EdgeSelectAtlasUrlResult> _applySettings(
     EdgeSelectSettings next, {
     bool syncEnabled = false,
@@ -230,19 +208,17 @@ class EdgeSelectService {
     }
     if (push) configSyncFailedNotifier.value = false;
 
-    final before = _preferenceValues(previous);
-    final updates = _preferenceValues(next)
+    final before = EdgeSelectPreferences.valuesOf(previous);
+    final updates = EdgeSelectPreferences.valuesOf(next)
       ..removeWhere(
         (key, value) => before[key] == value && !_pendingWrites.contains(key),
       );
     final undo = <String, Object?>{};
     for (final MapEntry(:key, :value) in updates.entries) {
       // SharedPreferences 会先修改缓存；返回 false 或抛错的那一项也需要恢复。
-      undo[key] = _pendingWrites.contains(key)
-          ? before[key]
-          : _readPreference(prefs, key);
-      if (!await _writePreference(prefs, key, value)) {
-        if (_readPreference(prefs, key) == undo[key]) undo.remove(key);
+      undo[key] = _pendingWrites.contains(key) ? before[key] : prefs.read(key);
+      if (!await prefs.write(key, value)) {
+        if (prefs.read(key) == undo[key]) undo.remove(key);
         await _recoverSettings(prefs, previous, next, undo, pushed: push);
         return EdgeSelectAtlasUrlResult.saveFailed;
       }
@@ -267,29 +243,9 @@ class EdgeSelectService {
     return EdgeSelectAtlasUrlResult.saved;
   }
 
-  Object? _readPreference(SharedPreferences prefs, String key) =>
-      key == EdgeSelectConstants.atlasUrlKey
-      ? prefs.getString(key)
-      : prefs.getBool(key);
-
-  Future<bool> _writePreference(
-    SharedPreferences prefs,
-    String key,
-    Object? value,
-  ) async {
-    try {
-      if (value == null) return await prefs.remove(key);
-      if (value is bool) return await prefs.setBool(key, value);
-      return await prefs.setString(key, value as String);
-    } catch (_) {
-      // 存储异常可能包含自定义地址或访问凭证，不记录异常内容。
-      return false;
-    }
-  }
-
   /// 撤销本次已尝试的写入。用户刚停用或替换的默认来源不能因回滚重新启用。
   Future<void> _recoverSettings(
-    SharedPreferences prefs,
+    EdgeSelectPreferences prefs,
     EdgeSelectSettings previous,
     EdgeSelectSettings next,
     Map<String, Object?> undo, {
@@ -313,7 +269,7 @@ class EdgeSelectService {
     }
     for (final key in undo.keys.toList().reversed) {
       final value = undo[key];
-      if (await _writePreference(prefs, key, value)) {
+      if (await prefs.write(key, value)) {
         _pendingWrites.remove(key);
       } else {
         _pendingWrites.add(key);
@@ -327,11 +283,7 @@ class EdgeSelectService {
           configSyncFailedNotifier.value = !_pushSettingsToCore(restored);
         }
       }
-      if (!await _writePreference(
-        prefs,
-        EdgeSelectConstants.enabledKey,
-        false,
-      )) {
+      if (!await prefs.write(EdgeSelectConstants.enabledKey, false)) {
         _pendingWrites.add(EdgeSelectConstants.enabledKey);
       } else {
         _pendingWrites.remove(EdgeSelectConstants.enabledKey);
@@ -407,31 +359,9 @@ class EdgeSelectService {
     }
   }
 
-  /// 让配置更新一个接一个地执行。
-  ///
-  /// 每个操作都是「读 [current] 生成完整配置 → 下发核心 → 落盘 → 更新 [current]」，
-  /// 落盘要等待。等待期间别的操作或核心重启若读到还没更新的 [current]，
-  /// 会用旧配置把刚做的修改覆盖掉，所以后来者要等前一个完整结束后才读取。
-  ///
-  /// 队列空闲时 [action] 立即同步开始，和不排队时一样及时。
-  /// 某个操作抛异常只影响它自己的调用方，不会卡住后面的操作。
-  Future<T> _serialized<T>(Future<T> Function() action) {
-    final previous = _configQueueTail;
-    final done = Completer<void>();
-    final tail = done.future;
-    _configQueueTail = tail;
-
-    Future<T> run() async {
-      try {
-        return await action();
-      } finally {
-        if (identical(_configQueueTail, tail)) _configQueueTail = null;
-        done.complete();
-      }
-    }
-
-    return previous == null ? run() : previous.then((_) => run());
-  }
+  /// 配置更新和核心重启同步均要等前一次操作落盘并更新 [current]。
+  Future<T> _serialized<T>(Future<T> Function() action) =>
+      _prefs?.serialized(action) ?? action();
 
   void _handleCoreStarted() => unawaited(_serialized(_syncAfterCoreStarted));
 
@@ -554,8 +484,7 @@ class EdgeSelectService {
     final prefs = _prefs;
     if (prefs == null) return;
     // 运行状态是可重建的缓存。写入失败不影响已生效的用户配置，下次轮询重试。
-    final saved = await _writePreference(
-      prefs,
+    final saved = await prefs.write(
       EdgeSelectConstants.stateKey,
       jsonEncode(nextState),
     );

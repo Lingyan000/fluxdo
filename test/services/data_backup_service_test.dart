@@ -4,11 +4,26 @@ import 'package:fluxdo/services/network/edge_select/edge_select_models.dart';
 import 'package:package_info_plus/package_info_plus.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 
+import '../support/edge_select_preferences.dart';
+
 void main() {
   TestWidgetsFlutterBinding.ensureInitialized();
 
-  group('DataBackupService v2 反白名单', () {
-    test('节点优选只迁移用户设置，旧备份的节点和测速额度不覆盖本机状态', () async {
+  group('节点优选备份', () {
+    const enabled = EdgeSelectConstants.enabledKey;
+    const atlas = EdgeSelectConstants.atlasKey;
+    const url = EdgeSelectConstants.atlasUrlKey;
+    const community = EdgeSelectConstants.communityKey;
+    const stateKey = EdgeSelectConstants.stateKey;
+    const custom = 'https://atlas.example.com/v1/routes';
+    const old = 'https://previous.example.com/v1/routes';
+
+    Future<SharedPreferences> device(Map<String, Object> values) {
+      SharedPreferences.setMockInitialValues(values);
+      return SharedPreferences.getInstance();
+    }
+
+    setUp(() {
       PackageInfo.setMockInitialValues(
         appName: 'FluxDO',
         packageName: 'fluxdo',
@@ -16,13 +31,15 @@ void main() {
         buildNumber: '1',
         buildSignature: '',
       );
+    });
+
+    test('只迁移用户设置，旧备份的节点和测速额度不覆盖本机状态', () async {
       const settings = {
-        EdgeSelectConstants.enabledKey: true,
-        EdgeSelectConstants.atlasKey: false,
-        EdgeSelectConstants.atlasUrlKey: 'https://atlas.example.com/v1/routes',
-        EdgeSelectConstants.communityKey: false,
+        enabled: true,
+        atlas: false,
+        url: custom,
+        community: false,
       };
-      const stateKey = EdgeSelectConstants.stateKey;
       const oldState = '{"budget":{"auto":[1,2,3,4]}}';
       SharedPreferences.setMockInitialValues({...settings, stateKey: oldState});
       final backup = await DataBackupService.exportData(
@@ -43,6 +60,164 @@ void main() {
       expect(local.getString(stateKey), localState);
     });
 
+    test('新备份保留默认设置，覆盖另一台设备的自定义地址和开关', () async {
+      final backup = await DataBackupService.exportData(await device({}));
+      final local = await device({
+        enabled: true,
+        atlas: false,
+        url: old,
+        community: false,
+      });
+      await DataBackupService.importData(local, backup);
+      expect(local.getBool(enabled), isFalse);
+      expect(local.getBool(atlas), isTrue);
+      expect(local.getBool(community), isTrue);
+      expect(local.getString(url), isNull);
+    });
+
+    test('旧备份只记总开关时，缺失项取默认值，不沿用目标设备的来源', () async {
+      final local = await device({atlas: false, url: old, community: false});
+      await DataBackupService.importData(local, {
+        'data': {
+          enabled: {'type': 'bool', 'value': true},
+        },
+      });
+      expect(local.getBool(enabled), isTrue);
+      expect(local.getBool(atlas), isTrue);
+      expect(local.getBool(community), isTrue);
+      expect(local.getString(url), isNull);
+    });
+
+    test('没有优选配置的旧备份不重置本机选项', () async {
+      final local = await device({enabled: true, url: old, community: false});
+      await DataBackupService.importData(local, {
+        'data': {
+          stateKey: {'type': 'String', 'value': '{}'},
+          'theme_mode': {'type': 'String', 'value': 'dark'},
+        },
+      });
+      expect(local.getBool(enabled), isTrue);
+      expect(local.getString(url), old);
+      expect(local.getBool(community), isFalse);
+      expect(local.getString(stateKey), isNull);
+      expect(local.getString('theme_mode'), 'dark');
+    });
+
+    test('正在恢复时导出，等整组写完再读取，不能备份临时关闭状态', () async {
+      final backup = await DataBackupService.exportData(
+        await device({enabled: true, url: custom, community: false}),
+      );
+      final local = await device({enabled: true, url: old});
+      final prefs = EdgeSelectTestPreferences(
+        local,
+        delay: const Duration(milliseconds: 20),
+      );
+      final restore = DataBackupService.importData(prefs, backup);
+      expect(local.getBool(enabled), isFalse);
+      final export = DataBackupService.exportData(prefs);
+      await restore;
+      expect((await export)['data'], backup['data']);
+    });
+
+    test('配置类型不匹配时在写入前拒绝导入', () async {
+      final local = await device({enabled: false, url: old});
+      await expectLater(
+        DataBackupService.importData(local, {
+          'data': {
+            enabled: {'type': 'bool', 'value': true},
+            url: {'type': 'bool', 'value': false},
+          },
+        }),
+        throwsFormatException,
+      );
+      expect(local.getBool(enabled), isFalse);
+      expect(local.getString(url), old);
+    });
+
+    for (final throwOnWrite in [false, true]) {
+      test('自定义地址写入${throwOnWrite ? "抛异常" : "返回 false"}时不启用默认来源', () async {
+        final local = await device({});
+        final writes = <String>[];
+        final prefs = EdgeSelectTestPreferences(
+          local,
+          onWrite: (key) {
+            writes.add(key);
+            if (key != url || local.getString(url) == null) return true;
+            if (throwOnWrite) throw StateError(custom);
+            return false;
+          },
+        );
+        await expectLater(
+          DataBackupService.importData(prefs, {
+            'data': {
+              enabled: {'type': 'bool', 'value': true},
+              url: {'type': 'String', 'value': custom},
+            },
+          }),
+          throwsA(predicate((error) => !error.toString().contains(custom))),
+        );
+        expect(writes, contains(url));
+        expect(local.getKeys(), isEmpty);
+      });
+    }
+
+    test('恢复期间暂时关闭，写入中途失败后完整还原，包括被清除的地址', () async {
+      const previous = {enabled: true, url: old, atlas: true, community: true};
+      final backup = await DataBackupService.exportData(
+        await device({enabled: true, atlas: false, community: false}),
+      );
+      final local = await device(previous);
+      final activeUrls = <String?>[];
+      final prefs = EdgeSelectTestPreferences(
+        local,
+        onWrite: (key) {
+          if (local.getBool(enabled) == true) {
+            activeUrls.add(local.getString(url));
+          }
+          return key != community || local.getBool(community) == true;
+        },
+      );
+      await expectLater(
+        DataBackupService.importData(prefs, backup),
+        throwsException,
+      );
+      expect(activeUrls, [old]);
+      for (final entry in previous.entries) {
+        expect(local.get(entry.key), entry.value, reason: entry.key);
+      }
+    });
+
+    test('最后开启失败时也撤销已写入的来源，回滚失败则保持关闭', () async {
+      final backup = await DataBackupService.exportData(
+        await device({enabled: true, url: custom, community: false}),
+      );
+      for (final rollbackFails in [false, true]) {
+        final local = await device({enabled: true, url: old});
+        var rejected = false;
+        final prefs = EdgeSelectTestPreferences(
+          local,
+          onWrite: (key) {
+            if (!rejected && key == enabled && local.getBool(enabled) == true) {
+              rejected = true;
+              return false;
+            }
+            return !(rollbackFails && rejected && key == url);
+          },
+        );
+        await expectLater(
+          DataBackupService.importData(prefs, backup),
+          throwsException,
+        );
+        expect(rejected, isTrue);
+        expect(local.getBool(enabled), !rollbackFails);
+        expect(local.getString(url), old);
+        expect(local.getBool(atlas), isNull);
+        expect(local.getBool(community), isNull);
+      }
+    });
+  });
+
+  group('DataBackupService v2 反白名单', () {
     test('用户配置默认纳入(v1 白名单时代的漏备项)', () {
       const keys = [
         // v1 前缀白名单能覆盖的

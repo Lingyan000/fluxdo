@@ -13,6 +13,12 @@ class EdgeSelectTestPreferences implements SharedPreferences {
   final bool Function(String key)? onWrite;
 
   @override
+  Set<String> getKeys() => _inner.getKeys();
+
+  @override
+  Object? get(String key) => _inner.get(key);
+
+  @override
   bool? getBool(String key) => _inner.getBool(key);
 
   @override

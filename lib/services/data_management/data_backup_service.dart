@@ -7,6 +7,7 @@ import 'package:shared_preferences/shared_preferences.dart';
 import '../../l10n/s.dart';
 import '../migration_service.dart';
 import '../network/edge_select/edge_select_models.dart';
+import '../network/edge_select/edge_select_preferences.dart';
 import '../storage/resilient_secure_storage.dart';
 import '../../utils/share_utils.dart';
 
@@ -72,6 +73,10 @@ class DataBackupService {
   /// 被排除前缀误伤的真配置,精确回捞。
   static const _includeExactKeys = ['sticker_market_base_url'];
 
+  static final _edgeDefaults = EdgeSelectPreferences.valuesOf(
+    const EdgeSelectSettings(),
+  );
+
   /// 判断 key 是否应该被备份(导出与导入同一套规则)。
   static bool _shouldBackup(String key) {
     // 节点和测速额度属于本机网络环境，旧备份也不能覆盖本机状态。
@@ -95,10 +100,12 @@ class DataBackupService {
     final pkg = await PackageInfo.fromPlatform();
     final data = <String, Map<String, dynamic>>{};
 
-    for (final key in prefs.getKeys()) {
+    // 开关即使从未改动也要导出。省略自定义地址表示使用默认服务，不固定当前默认域名。
+    final edge = await EdgeSelectPreferences(prefs).snapshot();
+    for (final key in {...edge.keys, ...prefs.getKeys()}) {
       if (!_shouldBackup(key)) continue;
 
-      final value = prefs.get(key);
+      final value = edge.containsKey(key) ? edge[key] : prefs.get(key);
       if (value == null) continue;
 
       String type;
@@ -179,6 +186,23 @@ class DataBackupService {
     return file.path;
   }
 
+  /// 旧备份只写改过的选项。出现任一配置项就按整组恢复，缺项来自默认值，
+  /// 不能继承目标设备的旧地址。更早的备份没有优选功能，保留本机设置。
+  static EdgeSelectSettings? _decodeEdgeSettings(Map<String, dynamic> data) {
+    if (!_edgeDefaults.keys.any(data.containsKey)) return null;
+    return EdgeSelectPreferences.settingsFrom((key) {
+      if (!data.containsKey(key)) return null;
+      return switch (data[key]) {
+        {'type': 'bool', 'value': bool value} when _edgeDefaults[key] is bool =>
+          value,
+        {'type': 'String', 'value': String value}
+            when key == EdgeSelectConstants.atlasUrlKey =>
+          value,
+        _ => throw FormatException(t.backup_invalidFormat),
+      };
+    });
+  }
+
   /// 从 Map 导入数据。
   ///
   /// 导入侧同样过 [_shouldBackup]:v1 旧备份(白名单时代)与手改文件
@@ -189,10 +213,11 @@ class DataBackupService {
   ) async {
     final data = backup['data'] as Map<String, dynamic>?;
     if (data == null) throw FormatException(S.current.backup_missingDataField);
+    final edgeSettings = _decodeEdgeSettings(data);
 
     for (final entry in data.entries) {
       final key = entry.key;
-      if (!_shouldBackup(key)) continue;
+      if (_edgeDefaults.containsKey(key) || !_shouldBackup(key)) continue;
       final item = entry.value as Map<String, dynamic>;
       final type = item['type'] as String;
       final value = item['value'];
@@ -223,6 +248,12 @@ class DataBackupService {
           value: entry.value as String,
         );
       }
+    }
+
+    // 其他导入步骤失败时不提前启用优选。
+    if (edgeSettings != null &&
+        !await EdgeSelectPreferences(prefs).restore(edgeSettings)) {
+      throw Exception(t.edgeSelect_saveFailed);
     }
   }
 
