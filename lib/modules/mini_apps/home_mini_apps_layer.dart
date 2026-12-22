@@ -1,4 +1,5 @@
-import 'package:common_ui/common_ui.dart' show UiShapesContext;
+import 'package:common_ui/common_ui.dart'
+    show RoutePageBackground, UiShapesContext;
 import 'package:flutter/gestures.dart';
 import 'package:material_ui/material_ui.dart';
 import 'package:flutter/services.dart';
@@ -311,7 +312,14 @@ class HomeMiniAppsLayerState extends State<HomeMiniAppsLayer>
           }
           return ListenableBuilder(
             listenable: _sheet,
-            child: RepaintBoundary(child: widget.child),
+            // 首页会整体移出视口。顶栏和底栏在拖动途中重绘也要相对首页取景，
+            // 否则前景归位时会复用偏移后的背景，底栏甚至会采到画布以外。
+            child: RepaintBoundary(
+              child: RoutePageBackground(
+                independent: true,
+                child: widget.child,
+              ),
+            ),
             builder: (context, home) {
               final y = widget.enabled ? _sheet.offset : 0.0;
               final galleryOpacity = widget.enabled

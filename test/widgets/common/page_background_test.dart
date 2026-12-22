@@ -8,6 +8,8 @@ import 'package:cupertino_ui/cupertino_ui.dart'
 import 'package:material_ui/material_ui.dart';
 import 'package:flutter/rendering.dart';
 import 'package:flutter_test/flutter_test.dart';
+import 'package:fluxdo/l10n/s.dart';
+import 'package:fluxdo/modules/mini_apps/home_mini_apps_layer.dart';
 import 'package:fluxdo/theme/app_background.dart';
 import 'package:fluxdo/theme/neutral_ramps.dart';
 import 'package:fluxdo/widgets/common/app_background_layer.dart';
@@ -120,6 +122,87 @@ void main() {
       );
     });
   }
+
+  testWidgets('应用广场拖回途中重绘，首页归位后顶栏和底栏仍取本页背景', (tester) async {
+    tester.view.devicePixelRatio = 1;
+    tester.view.physicalSize = const Size(390, 842);
+    addTearDown(tester.view.reset);
+    final pixels = GlobalKey();
+    final layer = GlobalKey<HomeMiniAppsLayerState>();
+    const marker = Color(0xff3344ff);
+    await tester.pumpWidget(
+      TranslationProvider(
+        child: MaterialApp(
+          home: PageBackgroundScope(
+            transparentContent: false,
+            backgroundBuilder: (_) => const ColoredBox(
+              color: _wallpaper,
+              child: Align(
+                alignment: Alignment.topCenter,
+                child: ColoredBox(
+                  color: marker,
+                  child: SizedBox(width: double.infinity, height: 72),
+                ),
+              ),
+            ),
+            child: RoutePageBackground(
+              child: HomeMiniAppsLayer(
+                key: layer,
+                gallery: const SizedBox.expand(),
+                child: RepaintBoundary(
+                  key: pixels,
+                  child: const Stack(
+                    fit: StackFit.expand,
+                    children: [
+                      ColoredBox(color: _previousPage),
+                      Positioned(
+                        top: 0,
+                        left: 0,
+                        right: 0,
+                        height: 120,
+                        child: PageBackdrop(),
+                      ),
+                      Positioned(
+                        bottom: 0,
+                        left: 0,
+                        right: 0,
+                        height: 64,
+                        child: PageBackdrop(),
+                      ),
+                    ],
+                  ),
+                ),
+              ),
+            ),
+          ),
+        ),
+      ),
+    );
+    await tester.pumpAndSettle();
+    Future<void> checkBars() async {
+      expect(await _pixel(tester, pixels, const Offset(180, 36)), marker);
+      expect(await _pixel(tester, pixels, const Offset(180, 820)), _wallpaper);
+    }
+
+    await checkBars();
+    layer.currentState!.open();
+    await tester.pumpAndSettle();
+    final drag = await tester.startGesture(const Offset(195, 810));
+    await drag.moveBy(const Offset(0, -230));
+    await tester.pump();
+    // 模拟列表在半途收到新数据，此后前景只做平移，不再重绘。
+    tester
+        .renderObject<RenderRepaintBoundary>(find.byKey(pixels))
+        .markNeedsPaint();
+    await tester.pump();
+    await drag.moveBy(const Offset(0, -430));
+    await tester.pump();
+    await checkBars();
+    await drag.up();
+    await tester.pumpAndSettle();
+    expect(layer.currentState!.offset, 0);
+    await checkBars();
+  });
 
   testWidgets('分栏内的场景背景随新页滑入和退出，页底与吸顶条都不透出上一页', (tester) async {
     tester.view.devicePixelRatio = 1;

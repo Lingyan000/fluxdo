@@ -45,8 +45,15 @@ class PageBackgroundScope extends InheritedWidget {
 }
 
 class RoutePageBackground extends StatefulWidget {
-  const RoutePageBackground({super.key, required this.child});
+  const RoutePageBackground({
+    super.key,
+    required this.child,
+    this.independent = false,
+  });
   final Widget child;
+
+  /// 独立移动的整页前景以自身为原点，普通分栏仍与外层共用一幅背景。
+  final bool independent;
 
   @override
   State<RoutePageBackground> createState() => _RoutePageBackgroundState();
@@ -61,7 +68,7 @@ class _RoutePageBackgroundState extends State<RoutePageBackground> {
     final scope = PageBackgroundScope.maybeOf(context);
     final builder = scope?.backgroundBuilder;
     final shared = builder != null && !scope!.transparentContent;
-    final parent = shared
+    final parent = shared && !widget.independent
         ? context.dependOnInheritedWidgetOfExactType<_PageBackgroundHost>()
         : null;
     final viewport = shared ? Overlay.maybeOf(context) : null;
