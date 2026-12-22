@@ -73,3 +73,39 @@ class ThemeSceneBackground extends StatelessWidget {
     );
   }
 }
+
+/// 话题页 Stack 的背景层。整幅图以页面为基准，按钮和标题的变动不参与布局。
+class TopicSceneBackground extends StatelessWidget {
+  const TopicSceneBackground({super.key, required this.scene});
+
+  final ThemeScene scene;
+
+  @override
+  Widget build(BuildContext context) {
+    final top = MediaQuery.viewPaddingOf(context).top;
+    final scheme = Theme.of(context).colorScheme;
+    final surface = scheme.surface.withValues(alpha: 1);
+    return Positioned(
+      top: 0,
+      left: 0,
+      right: 0,
+      height: top + ThemeScenePainter.height,
+      child: IgnorePointer(
+        child: RepaintBoundary(
+          // 边缘的抗锯齿像素也只与话题页底色混合，不透出原来的主景。
+          child: ColoredBox(
+            color: surface,
+            child: CustomPaint(
+              painter: ThemeScenePainter.topic(
+                scene: scene,
+                surface: surface,
+                dark: scheme.brightness == Brightness.dark,
+                top: top,
+              ),
+            ),
+          ),
+        ),
+      ),
+    );
+  }
+}

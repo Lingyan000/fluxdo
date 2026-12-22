@@ -117,33 +117,47 @@ void main() {
         size,
       );
       final results = <Uint32List>[];
+      final theme = ThemeData(colorScheme: scheme);
       for (final scene in ThemeScene.values) {
-        final pixels = await _capture(
-          tester,
-          ThemeSceneBackground(scene: scene, scheme: scheme),
-          size,
-          inset: top,
-        );
-        final start =
-            (top + ThemeScenePainter.height).toInt() * size.width.toInt();
-        expect(
-          pixels.skip(start).every((pixel) => pixel == plain.first),
-          isTrue,
-          reason: scene.name,
-        );
-        expect(
-          pixels.take(start).any((pixel) => pixel != plain.first),
-          isTrue,
-          reason: scene.name,
-        );
-        expect(
-          results.any((previous) => listEquals(previous, pixels)),
-          isFalse,
-          reason: scene.name,
-        );
-        results.add(pixels);
-        expect(find.byType(Image), findsNothing);
-        expect(tester.binding.transientCallbackCount, 0);
+        for (final (name, child) in [
+          ('首页', ThemeSceneBackground(scene: scene, scheme: scheme)),
+          (
+            '手机话题页',
+            Theme(
+              data: theme,
+              child: Stack(
+                fit: StackFit.expand,
+                children: [
+                  ColoredBox(color: scheme.surface),
+                  TopicSceneBackground(scene: scene),
+                ],
+              ),
+            ),
+          ),
+        ]) {
+          final label = '${scene.name} $name ${scheme.brightness}';
+          final pixels = await _capture(tester, child, size, inset: top);
+          final start =
+              (top + ThemeScenePainter.height).toInt() * size.width.toInt();
+          expect(
+            pixels.skip(start).every((pixel) => pixel == plain.first),
+            isTrue,
+            reason: label,
+          );
+          expect(
+            pixels.take(start).any((pixel) => pixel != plain.first),
+            isTrue,
+            reason: label,
+          );
+          expect(
+            results.any((previous) => listEquals(previous, pixels)),
+            isFalse,
+            reason: label,
+          );
+          results.add(pixels);
+          expect(find.byType(Image), findsNothing);
+          expect(tester.binding.transientCallbackCount, 0);
+        }
       }
     }
   });

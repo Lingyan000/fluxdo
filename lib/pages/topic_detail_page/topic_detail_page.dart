@@ -82,6 +82,7 @@ import 'package:m3e_ui/m3e_ui.dart';
 
 import '../../widgets/common/emoji_text.dart';
 import '../../widgets/common/error_view.dart';
+import '../../widgets/common/theme_scene_background.dart';
 import '../../providers/nested_topic_provider.dart';
 import 'controllers/topic_detail_controller.dart';
 import 'controllers/topic_toc_controller.dart';
@@ -1602,10 +1603,12 @@ class _TopicDetailPageState extends ConsumerState<TopicDetailPage>
   }
 
   /// 构建带动画的 AppBar
-  PreferredSizeWidget _buildAppBar({
+  Widget _buildAppBar({
     required ThemeData theme,
     required TopicDetail? detail,
     required TopicDetailNotifier notifier,
+    required Color? sceneSurface,
+    required bool hasTopicBackdrop,
   }) {
     final searchState = ref.watch(topicSearchProvider(widget.topicId));
 
@@ -1613,6 +1616,7 @@ class _TopicDetailPageState extends ConsumerState<TopicDetailPage>
     if (searchState.isSearchMode) {
       return AppBar(
         automaticallyImplyLeading: false,
+        backgroundColor: sceneSurface,
         title: TextField(
           controller: _searchController,
           focusNode: _searchFocusNode,
@@ -1639,13 +1643,18 @@ class _TopicDetailPageState extends ConsumerState<TopicDetailPage>
     }
 
     if (_selectingForShare) {
-      return ShareSelectionBar(
+      final bar = ShareSelectionBar(
         selection: _shareSelection,
         onCancel: _cancelShareSelection,
         onShareFirstPost: detail != null && !detail.isPrivateMessage
             ? _shareFirstPostAsImage
             : null,
         onGenerate: _generateShareImage,
+      );
+      if (sceneSurface == null) return bar;
+      return AppBarTheme(
+        data: theme.appBarTheme.copyWith(backgroundColor: sceneSurface),
+        child: bar,
       );
     }
 
@@ -1671,9 +1680,25 @@ class _TopicDetailPageState extends ConsumerState<TopicDetailPage>
                   detail: detail,
                   notifier: notifier,
                   elevation: currentElevation,
+                  sceneSurface: sceneSurface,
                 );
               }
 
+              // 分栏右侧透出远景，手机单栏只透出适合阅读的整幅背景。
+              // 首帧还没有滚动信息，直接进入中途楼层时先遮住标题背后。
+              final sharedScene =
+                  sceneSurface != null &&
+                  widget.embeddedMode &&
+                  !widget.truncateOnPush &&
+                  ThemeSceneLayout.maybeOf(context)?.masterWidth != null;
+              final revealScene =
+                  (hasTopicBackdrop || sharedScene) &&
+                  (_hasFirstPost || (widget.scrollToPostNumber ?? 1) <= 1);
+              final transparent =
+                  !isScrolledUnder &&
+                  PageBackgroundScope.isActive(context) &&
+                  (sceneSurface == null || revealScene);
+              final surface = theme.colorScheme.surface;
               return AppBar(
                 automaticallyImplyLeading: !widget.embeddedMode,
                 // 平行视界导航栈：embeddedMode 下默认不显示返回按钮（双栏
@@ -1686,14 +1711,18 @@ class _TopicDetailPageState extends ConsumerState<TopicDetailPage>
                 elevation: currentElevation,
                 scrolledUnderElevation: currentElevation,
                 shadowColor: Colors.transparent,
-                surfaceTintColor: theme.colorScheme.surfaceTint.withValues(
-                  alpha: (1.0 - expandProgress).clamp(0.0, 1.0),
-                ),
-                // 有页面背景时平时透明，内容滚到下面才铺底
-                backgroundColor:
-                    isScrolledUnder || !PageBackgroundScope.isActive(context)
-                    ? theme.colorScheme.surface
-                    : Colors.transparent,
+                surfaceTintColor: sceneSurface != null
+                    ? Colors.transparent
+                    : theme.colorScheme.surfaceTint.withValues(
+                        alpha: (1.0 - expandProgress).clamp(0.0, 1.0),
+                      ),
+                backgroundColor: transparent
+                    ? Colors.transparent
+                    : sceneSurface ?? surface,
+                // 透明色本身无法反映底下场景的明暗。
+                systemOverlayStyle: transparent && sceneSurface != null
+                    ? AdaptiveSurfaceColors.overlay(surface, surface)
+                    : null,
                 title: _buildAppBarTitle(
                   theme: theme,
                   detail: detail,
@@ -1808,17 +1837,22 @@ class _TopicDetailPageState extends ConsumerState<TopicDetailPage>
     required TopicDetail? detail,
     required TopicDetailNotifier notifier,
     required double elevation,
+    required Color? sceneSurface,
   }) {
     return MobileTopicWorkspaceAppBar(
       backButtonKey: const ValueKey('bookmark-workspace-mobile-back'),
       closeButtonKey: const ValueKey('bookmark-workspace-mobile-close'),
-      backgroundColor: elevation > 0 || !PageBackgroundScope.isActive(context)
-          ? theme.colorScheme.surface
-          : Colors.transparent,
+      backgroundColor:
+          sceneSurface ??
+          (elevation > 0 || !PageBackgroundScope.isActive(context)
+              ? theme.colorScheme.surface
+              : Colors.transparent),
       elevation: elevation,
       scrolledUnderElevation: elevation,
       shadowColor: Colors.transparent,
-      surfaceTintColor: theme.colorScheme.surfaceTint.withValues(alpha: 1),
+      surfaceTintColor: sceneSurface != null
+          ? Colors.transparent
+          : theme.colorScheme.surfaceTint.withValues(alpha: 1),
       onBack: widget.onEmbeddedBack!,
       onClose: widget.onEmbeddedClose!,
       title: _buildEmbeddedMobileWorkspaceTitle(theme, detail),
@@ -3553,6 +3587,15 @@ class _TopicDetailPageState extends ConsumerState<TopicDetailPage>
       });
     }
 
+    final scene = ref.watch(themeProvider.select((state) => state.pageScene));
+    final topicScene =
+        scene != null &&
+            !widget.embeddedMode &&
+            PageBackgroundScope.isActive(context) &&
+            Responsive.isMobile(context)
+        ? scene
+        : null;
+
     // AppBar 两个分支高度恒为 kToolbarHeight(搜索 AppBar 无 bottom,
     // 正常分支自身就是 PreferredSize(kToolbarHeight)),外层声明恒定
     // 高度后,内部随 detail 重建不影响 Scaffold 布局
@@ -3566,6 +3609,10 @@ class _TopicDetailPageState extends ConsumerState<TopicDetailPage>
               theme: theme,
               detail: detail,
               notifier: notifier,
+              hasTopicBackdrop: topicScene != null,
+              sceneSurface: scene != null
+                  ? theme.colorScheme.surfaceContainerLow
+                  : null,
             );
           },
         ),
@@ -3595,6 +3642,7 @@ class _TopicDetailPageState extends ConsumerState<TopicDetailPage>
     // 快捷回复层挂在 Scaffold 之外：遮罩盖住整页（含顶栏），而不只是 body
     final topicPage = Stack(
       children: [
+        if (topicScene != null) TopicSceneBackground(scene: topicScene),
         ValueListenableBuilder<bool>(
           valueListenable: _replySession.presentedNotifier,
           child: topicScaffold,

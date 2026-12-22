@@ -1,4 +1,6 @@
 import 'dart:async';
+import 'dart:convert';
+import 'dart:io';
 import 'dart:ui' show GestureSettings;
 
 import 'package:ai_model_manager/ai_model_manager.dart';
@@ -37,8 +39,15 @@ import 'package:fluxdo/providers/topic_detail_provider.dart';
 import 'package:fluxdo/providers/user_content_providers.dart';
 import 'package:fluxdo/services/local_notification_service.dart';
 import 'package:fluxdo/services/discourse/discourse_service.dart';
+import 'package:fluxdo/theme/festival_calendar.dart';
+import 'package:fluxdo/theme/scene/theme_scene.dart';
+import 'package:fluxdo/theme/theme_registry.dart';
+import 'package:fluxdo/theme/theme_resolver.dart';
+import 'package:fluxdo/theme/theme_spec.dart';
 import 'package:fluxdo/widgets/common/fullscreen_swipe_back.dart';
 import 'package:fluxdo/widgets/common/smart_avatar.dart';
+import 'package:fluxdo/widgets/common/theme_scene_background.dart';
+import 'package:fluxdo/widgets/layout/master_detail_layout.dart';
 import 'package:fluxdo/widgets/share/share_image_preview.dart';
 import 'package:fluxdo/widgets/share/share_image_widget.dart';
 import 'package:fluxdo/widgets/share/share_post_selection.dart';
@@ -303,6 +312,8 @@ void main() {
     bool parentActive = true,
     bool nestedNavigator = false,
     bool withBubble = false,
+    ThemeData? theme,
+    bool split = false,
   }) {
     final detail = TopicDetailPage(
       topicId: 42,
@@ -340,8 +351,16 @@ void main() {
                     },
                   ),
                 )
-              : null,
-          home: withFullscreenBack ? const SizedBox.shrink() : home,
+              : theme,
+          home: withFullscreenBack
+              ? const SizedBox.shrink()
+              : split
+              ? MasterDetailLayout(
+                  master: const SizedBox.expand(),
+                  detail: home,
+                  projectDetailWhenNarrow: true,
+                )
+              : home,
           initialRoute: withFullscreenBack ? '/topic' : null,
           routes: {if (withFullscreenBack) '/topic': (_) => detail},
         ),
@@ -394,6 +413,161 @@ void main() {
 
   List<Post> sharedPosts(WidgetTester tester) =>
       tester.widget<ShareImageWidget>(find.byType(ShareImageWidget)).posts;
+
+  late final themes = [
+    for (final file in Directory('assets/themes').listSync().whereType<File>())
+      if (file.path.endsWith('.json'))
+        ThemeSpec.fromJson(jsonDecode(file.readAsStringSync())),
+  ];
+  for (final brightness in Brightness.values) {
+    for (final (scene, split, target) in [
+      for (final scene in ThemeScene.values)
+        for (final split in [false, true]) (scene, split, 1),
+      (ThemeScene.winter, false, 60),
+      (ThemeScene.spring, true, 60),
+    ]) {
+      final layout = '${scene.name} ${split ? '分栏' : '单栏'}';
+      testWidgets('$layout 从首帧进入第 $target 楼，顶栏随阅读位置铺底且状态栏明暗稳定 $brightness', (
+        tester,
+      ) async {
+        const wide = Size(1144, 760);
+        const narrow = Size(390, 812);
+        tester.view.devicePixelRatio = 1;
+        tester.view.physicalSize = split ? wide : narrow;
+        const padding = FakeViewPadding(top: 46, bottom: 19);
+        if (!split) {
+          tester.view.viewPadding = padding;
+          tester.view.padding = padding;
+        }
+        addTearDown(tester.view.reset);
+        ThemeRegistry.setFixed(themes);
+        FestivalCalendar.setAll(
+          FestivalCalendar.parse(
+            File(FestivalCalendar.assetPath).readAsStringSync(),
+          ),
+        );
+        addTearDown(() {
+          ThemeRegistry.setFixed(const []);
+          FestivalCalendar.setAll(const []);
+        });
+        addTearDown(() => disposePage(tester));
+        if (target == 1) initialDetail = _detail(1, 60);
+        final notifier = container.read(themeProvider.notifier);
+        if (scene.isFestival) {
+          notifier.setDebugFestival(scene.name);
+        } else {
+          await notifier.setFestivalEnabled(false);
+          final spec = themes.firstWhere((s) => s.style.texture.scene == scene);
+          await notifier.setThemeId(spec.id);
+        }
+        final state = container.read(themeProvider);
+        expect(state.pageScene, scene);
+        final colors = ThemeResolver.resolve(
+          spec: state.effectiveColorSpec,
+          mode: state.mode,
+          black: false,
+          seed: state.effectiveSeedColor,
+          variant: state.schemeVariant,
+        );
+        final theme = ThemeData(
+          colorScheme: brightness == Brightness.dark
+              ? colors.dark
+              : colors.light,
+          scaffoldBackgroundColor: Colors.transparent,
+        );
+        await tester.pumpWidget(
+          PageBackgroundScope(
+            transparentContent: false,
+            backgroundBuilder: (_) => ThemeSceneBackground(
+              scene: state.pageScene!,
+              scheme: theme.colorScheme,
+            ),
+            child: app(
+              initialFloor: target,
+              embedded: split,
+              split: split,
+              theme: theme,
+            ),
+          ),
+        );
+        void checkBar({required bool transparent}) {
+          final bar = find.byType(AppBar);
+          expect(
+            tester.widget<AppBar>(bar).backgroundColor,
+            transparent
+                ? Colors.transparent
+                : theme.colorScheme.surfaceContainerLow,
+          );
+          final overlay = tester.widget<AnnotatedRegion<SystemUiOverlayStyle>>(
+            find.descendant(
+              of: bar,
+              matching: find.byType(AnnotatedRegion<SystemUiOverlayStyle>),
+            ),
+          );
+          expect(
+            overlay.value.statusBarIconBrightness,
+            brightness == Brightness.light ? Brightness.dark : Brightness.light,
+          );
+        }
+
+        final backdrop = find.byType(TopicSceneBackground);
+        final showScene = target == 1;
+        checkBar(transparent: showScene);
+        await tester.pumpAndSettle();
+        if (target == 60) expectFloorAtTop(tester, 60);
+        checkBar(transparent: showScene);
+        expect(backdrop, split ? findsNothing : findsOneWidget);
+        if (!split && showScene) {
+          expect(tester.widget<TopicSceneBackground>(backdrop).scene, scene);
+          final sky = Rect.fromLTWH(
+            0,
+            0,
+            narrow.width,
+            padding.top + ThemeScenePainter.height,
+          );
+          expect(tester.getRect(backdrop), sky);
+          final ai = find.byTooltip(S.current.topicDetail_aiAssistant);
+          expect(ai, findsNothing);
+          hasAiModel = true;
+          container.invalidate(hasAvailableAiModelProvider);
+          await tester.pumpAndSettle();
+          expect(ai, findsOneWidget);
+          expect(tester.getRect(backdrop), sky);
+          checkBar(transparent: true);
+        }
+        if (showScene) {
+          final scroll = tester
+              .widget<TopicPostList>(find.byType(TopicPostList))
+              .scrollController;
+          final top = scroll.position.minScrollExtent;
+          scroll.jumpTo(top + 160);
+          await tester.pumpAndSettle();
+          checkBar(transparent: false);
+          scroll.jumpTo(top);
+          await tester.pumpAndSettle();
+          checkBar(transparent: true);
+          tester.view.physicalSize = split ? narrow : wide;
+          await tester.pumpAndSettle();
+          checkBar(transparent: false);
+          expect(backdrop, findsNothing);
+          tester.view.physicalSize = split ? wide : narrow;
+          await tester.pumpAndSettle();
+          checkBar(transparent: true);
+          expect(backdrop, split ? findsNothing : findsOneWidget);
+        }
+        if (!split && showScene) {
+          await notifier.setBackgroundImage('user-wallpaper.png');
+          await notifier.setTransparentEnabled(true);
+          await tester.pumpAndSettle();
+          expect(backdrop, findsNothing);
+          expect(
+            tester.widget<AppBar>(find.byType(AppBar)).backgroundColor,
+            Colors.transparent,
+          );
+        }
+      });
+    }
+  }
 
   testWidgets('图片分享从第 60 楼只补取主帖，返回后原位加选回复', (tester) async {
     await openImageSelection(tester);
