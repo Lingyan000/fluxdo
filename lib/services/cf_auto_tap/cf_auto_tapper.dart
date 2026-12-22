@@ -133,19 +133,16 @@ class CfAutoTapper {
     final epoch = _epoch;
     final startedAt = _clock();
     bool alive() => epoch == _epoch && !_roundEnded && _canTap();
+    bool hasBudget() => CfTapPolicy.hasBudget(
+      roundAttempts: _roundAttempts,
+      documentAttempts: _documentAttempts,
+      pageAttempts: _pageAttempts,
+    );
 
-    while (true) {
-      if (!alive()) return CfTapOutcome.skipped;
-      if (!CfTapPolicy.hasBudget(
-        roundAttempts: _roundAttempts,
-        documentAttempts: _documentAttempts,
-        pageAttempts: _pageAttempts,
-      )) {
-        return CfTapOutcome.skipped;
-      }
-
+    int? deliveredAttempt;
+    while (alive() && hasBudget()) {
       final location = await _locateWithRetry(alive);
-      if (location == null) return CfTapOutcome.skipped;
+      if (location == null || !alive()) break;
       if (!location.found) {
         _log('[VERIFY][TAP] 没有可点的勾选框: ${location.reason}');
         return CfTapOutcome.notLocated;
@@ -164,32 +161,32 @@ class CfAutoTapper {
         _log('[VERIFY][TAP] #$attempt 送出点按失败: ${result.reason}');
         return CfTapOutcome.dispatchFailed;
       }
+      deliveredAttempt = attempt;
       _log(
         '[VERIFY][TAP] #$attempt 已送出点按 (${location.source}, '
         '${location.nx!.toStringAsFixed(3)}, ${location.ny!.toStringAsFixed(3)}, '
         '+${_clock().difference(startedAt).inMilliseconds}ms)',
       );
 
-      final ended = await Future.any<bool>([
-        effect.future.then((_) => true),
-        _delay(CfTapPolicy.effectWindow).then((_) => false),
-      ]);
-      if (epoch != _epoch) return CfTapOutcome.skipped;
-      if (ended || _roundEnded) {
-        _effectiveAt = _clock();
-        _log('[VERIFY][TAP] #$attempt Turnstile 已响应');
-        return CfTapOutcome.effective;
-      }
+      Future<void> waitForFeedback(Duration duration) =>
+          Future.any<void>([effect.future, _delay(duration)]);
+      await waitForFeedback(CfTapPolicy.effectWindow);
+      if (!alive()) break;
       _log('[VERIFY][TAP] #$attempt 没等到 Turnstile 响应');
-      if (!CfTapPolicy.hasBudget(
-        roundAttempts: _roundAttempts,
-        documentAttempts: _documentAttempts,
-        pageAttempts: _pageAttempts,
-      )) {
-        return CfTapOutcome.noEffect;
-      }
-      await _delay(CfTapPolicy.retryDelay);
+      if (!hasBudget()) return CfTapOutcome.noEffect;
+      await waitForFeedback(CfTapPolicy.retryDelay);
     }
+
+    // 反馈也可能在重试间隔或重新定位时到达。首次定位时还没点过，不能算点中。
+    if (epoch != _epoch ||
+        !_roundEnded ||
+        _roundAttempts == 0 ||
+        deliveredAttempt == null) {
+      return CfTapOutcome.skipped;
+    }
+    _effectiveAt = _clock();
+    _log('[VERIFY][TAP] #$deliveredAttempt Turnstile 已响应');
+    return CfTapOutcome.effective;
   }
 
   /// 定位不到时隔一会儿再试（遮罩刚揭开 / widget 刚渲染）；条件失效返回 null

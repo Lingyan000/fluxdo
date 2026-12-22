@@ -1563,11 +1563,16 @@ class _CfChallengePageState extends State<CfChallengePage> {
           snapshot: values,
           isCancelled: () => !waiting(),
         );
-        // 同步失败时保留原来的 5 秒计时，期间仍能正常回源，超时交给用户。
-        if (!waiting() || !synced) return;
-        CfChallengeService()._autoTapClearedAt = DateTime.now();
-        _finishVerifiedPage(origin: CfOriginEvidence.clearance, reason: reason);
-        return;
+        if (!waiting()) return;
+        if (synced) {
+          CfChallengeService()._autoTapClearedAt = DateTime.now();
+          _finishVerifiedPage(
+            origin: CfOriginEvidence.clearance,
+            reason: reason,
+          );
+          return;
+        }
+        // 两次读取之间 Cookie 可能还在变化，沿用原计时器，下一轮重新核对。
       }
       await Future<void>.delayed(CfTapPolicy.clearancePollInterval);
     }

@@ -401,6 +401,7 @@ void main() {
       WidgetTester tester,
       List<bool> results, {
       VoidCallback? onPromote,
+      Duration feedbackDelay = Duration.zero,
     }) async {
       platform.controller.tapLocation = checkbox;
       await mount(
@@ -412,9 +413,68 @@ void main() {
       await startChallenge(tester);
       await platform.controller.widgetEvent('interactiveBegin');
       await tester.pump();
+      if (feedbackDelay > Duration.zero) {
+        // 第一次点按后控件已经消失，结束通知还没到。
+        platform.controller.tapLocation = null;
+        await elapse(tester, feedbackDelay);
+      }
       await platform.controller.widgetEvent('interactiveEnd');
       await tester.pump();
     }
+
+    for (final ms in [2000, 2300, 2500]) {
+      testWidgets('首次点击后第 $ms 毫秒收到反馈：不再点第二次，新值同步后直接结束', (tester) async {
+        final results = <bool>[];
+        var promoted = 0;
+        await completeInteraction(
+          tester,
+          results,
+          feedbackDelay: Duration(milliseconds: ms),
+          onPromote: () => promoted++,
+        );
+        platform.cookies.values = [cfTestCookie('fresh')];
+        await elapse(tester, CfTapPolicy.clearancePollInterval);
+        expect(results, [true]);
+        expect(await CookieJarService().getCfClearance(), 'fresh');
+        expect(taps, hasLength(1));
+        expect(promoted, 0);
+        await unmount(tester);
+      });
+    }
+
+    testWidgets('多个新值暂时冲突：等待期间只剩一个新值时重新同步', (tester) async {
+      platform.cookies.values = [cfTestCookie('a'), cfTestCookie('b')];
+      platform.cookies.singleValue = 'old';
+      final results = <bool>[];
+      await completeInteraction(tester, results);
+      await elapse(tester, const Duration(milliseconds: 500));
+      expect(results, isEmpty);
+      expect(await CookieJarService().getCfClearance(), isNull);
+      expect(CfChallengeService().autoTapSuspended(), isFalse);
+
+      platform.cookies.values = [cfTestCookie('b')];
+      platform.cookies.singleValue = 'b';
+      await elapse(tester, CfTapPolicy.clearancePollInterval);
+      expect(results, [true]);
+      expect(await CookieJarService().getCfClearance(), 'b');
+      expect(taps, hasLength(1));
+      await unmount(tester);
+    });
+
+    testWidgets('首次同步暂时读不到新值：下一次仍可同步同一枚 Cookie', (tester) async {
+      var reads = 0;
+      platform.cookies.readSnapshot = () async =>
+          ++reads == 2 ? [] : [cfTestCookie('fresh')];
+      final results = <bool>[];
+      await completeInteraction(tester, results);
+      expect(results, isEmpty);
+      expect(await CookieJarService().getCfClearance(), isNull);
+      await elapse(tester, CfTapPolicy.clearancePollInterval);
+      expect(results, [true]);
+      expect(await CookieJarService().getCfClearance(), 'fresh');
+      expect(taps, hasLength(1));
+      await unmount(tester);
+    });
 
     testWidgets('新值尚未同步到 CookieJar 时不结束，写入后才报告成功', (tester) async {
       final fresh = [cfTestCookie('fresh')];
