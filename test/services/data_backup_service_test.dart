@@ -1,9 +1,48 @@
 import 'package:flutter_test/flutter_test.dart';
-
 import 'package:fluxdo/services/data_management/data_backup_service.dart';
+import 'package:fluxdo/services/network/edge_select/edge_select_models.dart';
+import 'package:package_info_plus/package_info_plus.dart';
+import 'package:shared_preferences/shared_preferences.dart';
 
 void main() {
+  TestWidgetsFlutterBinding.ensureInitialized();
+
   group('DataBackupService v2 反白名单', () {
+    test('节点优选只迁移用户设置，旧备份的节点和测速额度不覆盖本机状态', () async {
+      PackageInfo.setMockInitialValues(
+        appName: 'FluxDO',
+        packageName: 'fluxdo',
+        version: '1.0.0',
+        buildNumber: '1',
+        buildSignature: '',
+      );
+      const settings = {
+        EdgeSelectConstants.enabledKey: true,
+        EdgeSelectConstants.atlasKey: false,
+        EdgeSelectConstants.atlasUrlKey: 'https://atlas.example.com/v1/routes',
+        EdgeSelectConstants.communityKey: false,
+      };
+      const stateKey = EdgeSelectConstants.stateKey;
+      const oldState = '{"budget":{"auto":[1,2,3,4]}}';
+      SharedPreferences.setMockInitialValues({...settings, stateKey: oldState});
+      final backup = await DataBackupService.exportData(
+        await SharedPreferences.getInstance(),
+      );
+      final data = backup['data'] as Map<String, dynamic>;
+      expect(data.keys, unorderedEquals(settings.keys));
+
+      // 模拟旧版导出的备份文件。
+      data[stateKey] = <String, dynamic>{'type': 'String', 'value': oldState};
+      const localState = '{"budget":{"auto":[5]}}';
+      SharedPreferences.setMockInitialValues({stateKey: localState});
+      final local = await SharedPreferences.getInstance();
+      await DataBackupService.importData(local, backup);
+      for (final entry in settings.entries) {
+        expect(local.get(entry.key), entry.value, reason: entry.key);
+      }
+      expect(local.getString(stateKey), localState);
+    });
+
     test('用户配置默认纳入(v1 白名单时代的漏备项)', () {
       const keys = [
         // v1 前缀白名单能覆盖的

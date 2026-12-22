@@ -6,6 +6,7 @@ import 'package:shared_preferences/shared_preferences.dart';
 
 import '../../l10n/s.dart';
 import '../migration_service.dart';
+import '../network/edge_select/edge_select_models.dart';
 import '../storage/resilient_secure_storage.dart';
 import '../../utils/share_utils.dart';
 
@@ -73,6 +74,8 @@ class DataBackupService {
 
   /// 判断 key 是否应该被备份(导出与导入同一套规则)。
   static bool _shouldBackup(String key) {
+    // 节点和测速额度属于本机网络环境，旧备份也不能覆盖本机状态。
+    if (key == EdgeSelectConstants.stateKey) return false;
     if (_includeExactKeys.contains(key)) return true;
     // 迁移完成标记:动态从 MigrationService 派生,不抄常量
     if (MigrationService.migrationKeys.contains(key)) return false;
