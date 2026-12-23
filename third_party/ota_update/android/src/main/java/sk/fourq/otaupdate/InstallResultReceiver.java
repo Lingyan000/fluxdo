@@ -31,6 +31,11 @@ public class InstallResultReceiver extends BroadcastReceiver {
         OtaUpdatePlugin plugin = OtaUpdatePlugin.getInstance();
         int status = intent.getIntExtra(PackageInstaller.EXTRA_STATUS, PackageInstaller.STATUS_FAILURE);
         if (status == PackageInstaller.STATUS_PENDING_USER_ACTION) {
+            // EXTRA_INTENT 只能确认原安装会话，无法交给用户选定的 APK 安装器。
+            if (plugin != null) {
+                if (!plugin.ownsInstallSession(sessionId)) return;
+                if (plugin.tryDefaultInstallerForPendingSession(sessionId)) return;
+            }
             Intent confirmation = getConfirmationIntent(intent);
             if (confirmation != null) {
                 pendingConfirmation = confirmation;

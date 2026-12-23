@@ -665,20 +665,16 @@ public class OtaUpdatePlugin implements
 
     private boolean canUseSilentSelfUpdate() {
         if (hasInstallPackagesPermission()) return true;
-        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
-            try {
-                return context.getPackageManager().canRequestPackageInstalls();
-            } catch (RuntimeException e) {
-                Log.w(TAG, "检查安装未知应用权限失败", e);
-                return false;
-            }
+        if (Build.VERSION.SDK_INT < Build.VERSION_CODES.S) return false;
+        try {
+            return context.getPackageManager().canRequestPackageInstalls();
+        } catch (RuntimeException e) {
+            Log.w(TAG, "检查安装未知应用权限失败", e);
+            return false;
         }
-        return true;
     }
 
-    /**
-     * 执行安装：优先按请求模式走 PackageInstaller，不满足或失败时回退到标准系统安装器。
-     */
+    /** 只有可能免确认更新时才创建安装会话，其余直接交给用户的默认 APK 安装器。 */
     private void executeInstallation(long operationId, File downloadedFile) {
         if (!ownsOperation(operationId)) return;
         activeInstallFile = downloadedFile;
@@ -686,7 +682,7 @@ public class OtaUpdatePlugin implements
         activeConfirmationShownAtMs = 0L;
         activeFallbackAttempted = false;
 
-        if (hasInstallPackagesPermission() || (Build.VERSION.SDK_INT >= Build.VERSION_CODES.N && usePackageInstaller)) {
+        if (usePackageInstaller && canUseSilentSelfUpdate()) {
             installUsingPackageInstaller(operationId, downloadedFile);
             return;
         }
@@ -701,7 +697,6 @@ public class OtaUpdatePlugin implements
         reportStatus(false, OtaStatus.INSTALLING, "", null, null);
 
         final String notificationText = confirmationNotificationText;
-        final boolean allowSilentUpdate = Build.VERSION.SDK_INT >= Build.VERSION_CODES.S && canUseSilentSelfUpdate();
 
         ioExecutor.execute(() -> {
             int sessionId = -1;
@@ -718,7 +713,7 @@ public class OtaUpdatePlugin implements
                 if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
                     params.setInstallReason(PackageManager.INSTALL_REASON_USER);
                 }
-                if (allowSilentUpdate) {
+                if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
                     // Android 12+ 在具备未知来源许可时尝试免确认自更新，其余仍由系统校验。
                     params.setRequireUserAction(PackageInstaller.SessionParams.USER_ACTION_NOT_REQUIRED);
                 }
@@ -774,31 +769,46 @@ public class OtaUpdatePlugin implements
         });
     }
 
-    /** 标准系统安装器入口（ACTION_VIEW + FileProvider），兼容各厂商 ROM。 */
+    /** 会话要求确认时先交给默认安装器，交接失败则保留原会话的确认入口。 */
+    boolean tryDefaultInstallerForPendingSession(int sessionId) {
+        if (!ownsInstallSession(sessionId) || !canFallbackToSystemInstaller()) return false;
+        activeFallbackAttempted = true;
+        try {
+            launchDefaultInstaller(activeOperationId, activeInstallFile);
+        } catch (RuntimeException e) {
+            Log.w(TAG, "无法打开默认 APK 安装器，继续使用会话确认页", e);
+            return false;
+        }
+        // 前台交接后事件流已关闭，后台仍在等用户点击通知。两者都要忽略废弃会话的回调。
+        installSessionId = -1;
+        abandonInstallSession(sessionId);
+        return true;
+    }
+
     private void installUsingSystemInstaller(long operationId, File downloadedFile) {
         if (!ownsOperation(operationId)) return;
         try {
-            Intent intent = createSystemInstallerIntent(downloadedFile);
-            if (isActivityForeground()) {
-                Activity host = activity;
-                if (host != null) {
-                    host.startActivity(intent);
-                } else {
-                    context.startActivity(intent);
-                }
-                reportStatus(true, OtaStatus.INSTALLATION_DONE, "Installation started", null, null);
-            } else {
-                reportStatus(false, OtaStatus.INSTALLING, "", null, null);
-                InstallResultReceiver.postSystemInstallerFallback(
-                        context,
-                        intent,
-                        FALLBACK_NOTIFICATION_ID,
-                        operationId,
-                        confirmationNotificationText
-                );
-            }
+            launchDefaultInstaller(operationId, downloadedFile);
         } catch (RuntimeException e) {
-            reportStatus(true, OtaStatus.INSTALLATION_ERROR, e.getMessage(), e, null);
+            onSystemInstallerLaunchFailure(operationId, e);
+        }
+    }
+
+    /** 通过隐式 ACTION_VIEW 让 Android 按用户的默认设置选择 APK 安装器。 */
+    private void launchDefaultInstaller(long operationId, File downloadedFile) {
+        Intent intent = createSystemInstallerIntent(downloadedFile);
+        if (isActivityForeground()) {
+            activity.startActivity(intent);
+            onSystemInstallerLaunched(operationId);
+        } else {
+            reportStatus(false, OtaStatus.INSTALLING, "", null, null);
+            InstallResultReceiver.postSystemInstallerFallback(
+                    context,
+                    intent,
+                    FALLBACK_NOTIFICATION_ID,
+                    operationId,
+                    confirmationNotificationText
+            );
         }
     }
 
@@ -815,10 +825,12 @@ public class OtaUpdatePlugin implements
         return intent;
     }
 
+    private boolean canFallbackToSystemInstaller() {
+        return !activeFallbackAttempted && activeInstallFile != null && activeInstallFile.isFile();
+    }
+
     private boolean tryFallbackToSystemInstaller(long operationId, String reason) {
-        if (activeFallbackAttempted || activeInstallFile == null || !activeInstallFile.exists()) {
-            return false;
-        }
+        if (!canFallbackToSystemInstaller()) return false;
         Log.w(TAG, reason + "，自动回退到标准系统安装器");
         activeFallbackAttempted = true;
         installSessionId = -1;
@@ -989,6 +1001,10 @@ public class OtaUpdatePlugin implements
     private void abandonActiveInstallSession() {
         int sessionId = installSessionId;
         installSessionId = -1;
+        abandonInstallSession(sessionId);
+    }
+
+    private void abandonInstallSession(int sessionId) {
         if (sessionId == -1 || context == null) return;
         try {
             PackageInstaller installer = context.getPackageManager().getPackageInstaller();
