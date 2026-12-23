@@ -680,14 +680,27 @@ void main() {
       type: WebResourceErrorType.HOST_LOOKUP,
       description: 'lookup failed',
     );
-    for (final main in [false, true]) {
-      platform.webView!.params.onReceivedError!(
-        controller.wrapped,
-        WebResourceRequest(url: WebUri(verifyUrl), isForMainFrame: main),
-        error,
-      );
-      if (!main) expect(results, isEmpty);
-    }
+    platform.webView!.params.onReceivedError!(
+      controller.wrapped,
+      WebResourceRequest(url: WebUri(verifyUrl), isForMainFrame: false),
+      error,
+    );
+    expect(results, isEmpty);
+    // 首次主框架出错等待 2 秒自动重试一次，重载后再出错才收场。
+    platform.webView!.params.onReceivedError!(
+      controller.wrapped,
+      WebResourceRequest(url: WebUri(verifyUrl), isForMainFrame: true),
+      error,
+    );
+    expect(results, isEmpty);
+    await tester.pump(const Duration(seconds: 2));
+    expect(controller.reloadCalls, 1);
+    expect(results, isEmpty);
+    platform.webView!.params.onReceivedError!(
+      controller.wrapped,
+      WebResourceRequest(url: WebUri(verifyUrl), isForMainFrame: true),
+      error,
+    );
     await controller.widgetEvent('interactiveBegin');
     source404();
     expect(reports.single.stage, CfVerificationStage.loadFailed);
@@ -1193,13 +1206,20 @@ void main() {
         textScale: 2,
       );
       final original = tester.state(mountedBrowser);
+      final error = WebResourceError(
+        type: WebResourceErrorType.HOST_LOOKUP,
+        description: 'lookup failed',
+      );
       platform.webView!.params.onReceivedError!(
         platform.controller.wrapped,
         WebResourceRequest(url: WebUri(verifyUrl), isForMainFrame: true),
-        WebResourceError(
-          type: WebResourceErrorType.HOST_LOOKUP,
-          description: 'lookup failed',
-        ),
+        error,
+      );
+      await tester.pump(const Duration(seconds: 2));
+      platform.webView!.params.onReceivedError!(
+        platform.controller.wrapped,
+        WebResourceRequest(url: WebUri(verifyUrl), isForMainFrame: true),
+        error,
       );
       await tester.pump();
       expect(
