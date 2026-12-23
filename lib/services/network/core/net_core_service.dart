@@ -1144,6 +1144,8 @@ class NetCoreConfig {
     this.enableDoh = false,
     this.dohServer,
     this.dohServerEch,
+    this.dohServerBootstrapIps = const [],
+    this.dohServerEchBootstrapIps = const [],
     this.echDnsPolicy,
     this.ipPreference = IpPreference.auto,
     this.upstreamProxy,
@@ -1163,6 +1165,12 @@ class NetCoreConfig {
   final bool enableDoh;
   final String? dohServer;
   final String? dohServerEch;
+
+  /// [dohServer] 域名的备用 IP：核心直接连这些地址，不经系统 DNS 解析该域名。
+  final List<String> dohServerBootstrapIps;
+
+  /// [dohServerEch] 域名的备用 IP。
+  final List<String> dohServerEchBootstrapIps;
   final EchDnsPolicy? echDnsPolicy;
   final IpPreference ipPreference;
 
@@ -1198,6 +1206,8 @@ class NetCoreConfig {
     enableDoh: enableDoh,
     dohServer: dohServer,
     dohServerEch: dohServerEch,
+    dohServerBootstrapIps: dohServerBootstrapIps,
+    dohServerEchBootstrapIps: dohServerEchBootstrapIps,
     echDnsPolicy: echDnsPolicy,
     ipPreference: ipPreference,
     upstreamProxy: upstreamProxy,
@@ -1219,6 +1229,10 @@ class NetCoreConfig {
     'enable_doh': enableDoh,
     if (dohServer != null) 'doh_server': dohServer,
     if (dohServerEch != null) 'doh_server_ech': dohServerEch,
+    if (dohServer != null && dohServerBootstrapIps.isNotEmpty)
+      'doh_server_bootstrap_ips': dohServerBootstrapIps,
+    if (dohServerEch != null && dohServerEchBootstrapIps.isNotEmpty)
+      'doh_server_ech_bootstrap_ips': dohServerEchBootstrapIps,
     if (echDnsPolicy != null) 'ech_dns_policy': echDnsPolicy!.toJson(),
     'ip_preference': ipPreference.storageValue,
     'prefer_ipv6': ipPreference == IpPreference.preferIpv6,
