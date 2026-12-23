@@ -1406,4 +1406,114 @@ void main() {
       await unmount(tester);
     });
   });
+
+  group('WebView 渲染进程退出兜底', () {
+    testWidgets('验证页收到渲染进程退出时卸载 WebView 并以 loadFailed 收场且不重复回调', (
+      tester,
+    ) async {
+      final reports = <CfVerificationState>[];
+      final results = <bool>[];
+      await mount(
+        tester,
+        results,
+        presentation: ValueNotifier(CfVerifyPresentation.foreground),
+        onPageResult: reports.add,
+      );
+
+      expect(
+        platform.webView!.params.initialSettings?.useOnRenderProcessGone,
+        isTrue,
+      );
+      expect(find.byType(InAppWebView), findsOneWidget);
+
+      final onRenderGone = platform.webView!.params.onRenderProcessGone!;
+      onRenderGone(
+        platform.controller.wrapped,
+        RenderProcessGoneDetail(didCrash: true),
+      );
+      await tester.pump();
+
+      // 迟到的错误/源站回调与重复退出事件不得覆盖结果或重复收场
+      onRenderGone(
+        platform.controller.wrapped,
+        RenderProcessGoneDetail(didCrash: false),
+      );
+      source404();
+      await tester.pump();
+
+      expect(find.byType(InAppWebView), findsNothing);
+      expect(results, [false]);
+      expect(reports, hasLength(1));
+      expect(reports.single.stage, CfVerificationStage.loadFailed);
+      expect(reports.single.renderProcessGone, isTrue);
+      expect(reports.single.reachedOrigin, isFalse);
+      expect(
+        reports.single.label(S.current),
+        S.current.cf_loadFailed(S.current.webview_renderGoneTitle),
+      );
+      await unmount(tester);
+    });
+
+    testWidgets('verifyPage 遇到渲染进程退出时唤醒等待者、恢复旧 clearance 且不计入冷却', (
+      tester,
+    ) async {
+      final service = CfChallengeService();
+      service.resetCooldown();
+      await jar.cookieJar.saveFromResponse(Uri.parse(verifyUrl), [
+        io.Cookie('cf_clearance', 'existing_clearance')
+          ..domain = '.linux.do'
+          ..path = '/',
+      ]);
+
+      SharedPreferences.setMockInitialValues({});
+      final prefs = await SharedPreferences.getInstance();
+      await tester.pumpWidget(
+        ProviderScope(
+          overrides: [sharedPreferencesProvider.overrideWithValue(prefs)],
+          child: TranslationProvider(
+            child: MaterialApp(
+              navigatorKey: navigatorKey,
+              localizationsDelegates: GlobalMaterialLocalizations.delegates,
+              supportedLocales: AppLocaleUtils.supportedLocales,
+              home: const Scaffold(body: SizedBox.expand()),
+            ),
+          ),
+        ),
+      );
+
+      // 连续 3 次渲染进程退出均不得累加失败次数或触发冷却
+      for (var i = 0; i < 3; i++) {
+        final first = service.verifyPage(
+          presentation: CfVerifyPresentation.foreground,
+        );
+        final joined = service.verifyPage(
+          presentation: CfVerifyPresentation.foreground,
+        );
+        await tester.pump();
+        await tester.pump();
+
+        expect(platform.webView, isNotNull);
+        platform.webView!.params.onRenderProcessGone!(
+          platform.controller.wrapped,
+          RenderProcessGoneDetail(didCrash: true),
+        );
+        await tester.pump();
+
+        final firstResult = await first;
+        final joinedResult = await joined;
+        expect(firstResult, isNotNull);
+        expect(firstResult!.stage, CfVerificationStage.loadFailed);
+        expect(firstResult.renderProcessGone, isTrue);
+        expect(joinedResult, same(firstResult));
+        expect(await jar.getCfClearance(), 'existing_clearance');
+        expect(service.consecutiveFailures, 0);
+        expect(service.isInCooldown, isFalse);
+
+        // 等待验证页清理冷却结束，以便开启下一轮
+        await tester.pump(const Duration(milliseconds: 1300));
+      }
+
+      await unmount(tester);
+    });
+  });
 }

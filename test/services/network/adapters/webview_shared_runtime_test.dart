@@ -15,14 +15,23 @@ class _Runtime implements SiteWebViewRuntime {
     pool = SharedBrowserResource(
       create: () async {
         creations++;
-        return SiteWebView()..controller = controller;
+        return currentView = SiteWebView()..controller = controller;
       },
       destroy: (_) async {},
     );
   }
   late final _Controller controller;
   late final SharedBrowserResource<SiteWebView> pool;
+  SiteWebView? currentView;
   final callbacks = <String, void Function(String)>{};
+
+  void triggerRenderProcessGone() {
+    final view = currentView;
+    if (view != null) {
+      view.didRenderProcessGone();
+      pool.invalidate(failWaiters: false);
+    }
+  }
   final started = <String>[];
   final aborted = <String>[];
   final _interrupted = Completer<void>();
@@ -281,5 +290,83 @@ void main() {
     runtime.respond('test_2', 'ok');
     await next;
     expect(runtime.creations, 1);
+  });
+
+  test('渲染进程退出时在途普通请求立即以非取消错误失败、跳过 JS 清理并自动重建实例', () async {
+    final a = first.fetch(request(), null, null);
+    final b = second.fetch(request(), null, null);
+    final aError = expectLater(
+      a,
+      throwsA(
+        isA<DioException>()
+            .having((e) => e.type, 'type', DioExceptionType.unknown)
+            .having(
+              (e) => e.error.toString(),
+              'error',
+              contains('WebView render process gone'),
+            ),
+      ),
+    );
+    final bError = expectLater(
+      b,
+      throwsA(
+        isA<DioException>().having(
+          (e) => e.type,
+          'type',
+          DioExceptionType.unknown,
+        ),
+      ),
+    );
+    await tick();
+    expect(runtime.creations, 1);
+
+    runtime.triggerRenderProcessGone();
+    await Future.wait([aError, bError]);
+    await tick();
+
+    // 渲染进程已退出，不应再向失效实例发送 JS abort，且租约与响应路由已清空
+    expect(runtime.aborted, isEmpty);
+    expect(runtime.callbacks, isEmpty);
+    expect(runtime.pool.activeCount, 0);
+
+    // 下一个请求自动重建新实例并正常完成
+    final next = first.fetch(request(), null, null);
+    await tick();
+    expect(runtime.creations, 2);
+    runtime.respond('test_3', 'recovered');
+    expect(await utf8.decodeStream((await next).stream), 'recovered');
+  });
+
+  test('渲染进程退出时在途二进制流响应立即报错释放租约，后续请求重建实例', () async {
+    final response = await first.fetch(
+      request()..responseType = ResponseType.stream,
+      null,
+      null,
+    );
+    final streamError = expectLater(
+      response.stream.drain<void>(),
+      throwsA(
+        isA<DioException>().having(
+          (e) => e.type,
+          'type',
+          DioExceptionType.unknown,
+        ),
+      ),
+    );
+    await tick();
+    expect(runtime.pool.activeCount, 1);
+
+    runtime.triggerRenderProcessGone();
+    await streamError;
+    await tick();
+
+    expect(runtime.aborted, isEmpty);
+    expect(runtime.pool.activeCount, 0);
+
+    final next = second.fetch(request(), null, null);
+    await tick();
+    expect(runtime.creations, 2);
+    runtime.respond('test_2', 'stream-recovered');
+    expect(await utf8.decodeStream((await next).stream), 'stream-recovered');
   });
 }
