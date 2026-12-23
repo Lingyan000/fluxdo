@@ -5,6 +5,7 @@ import 'package:material_ui/material_ui.dart';
 import '../../../models/draft.dart';
 import '../../../models/topic.dart';
 import '../../../services/discourse/discourse_service.dart';
+import '../../../services/composer_message_controller.dart';
 import '../../../services/draft_controller.dart';
 import '../../../services/local_draft_store.dart';
 import '../../../services/presence_service.dart';
@@ -33,6 +34,7 @@ enum _PendingPrefix {
 /// 完整编辑器接手的回复。正文未齐时仍需合并已存草稿。
 typedef ReplyEditorHandoff = ({
   Post? target,
+  ComposerMessageController? composerMessage,
   String? content,
   bool complete,
   Future<void> released,
@@ -62,6 +64,8 @@ class TopicReplySession extends ChangeNotifier {
   final FocusNode focusNode = FocusNode();
 
   Post? _target;
+  ComposerMessageController? _composerMessage;
+  ComposerMessageController? get composerMessage => _composerMessage;
 
   /// 快捷回复是否展开（底栏只监听它切换形态，不随每次输入重建）
   final ValueNotifier<bool> activeNotifier = ValueNotifier<bool>(false);
@@ -102,13 +106,13 @@ class TopicReplySession extends ChangeNotifier {
   Future<void> open({Post? target, String? initialContent}) async {
     if (!await _selectTarget(target) || _disposed) return;
     if (_draft == null) _bindDraft(load: true);
-    _activate();
     if (initialContent != null && initialContent.isNotEmpty) {
       if (!hasContent && _loadingDraft != null && !_clearedByUser) {
         _pendingPrefix = _PendingPrefix.verbatim;
       }
       insertText(initialContent);
     }
+    _activate();
   }
 
   Future<bool> _selectTarget(Post? target) async {
@@ -246,8 +250,13 @@ class TopicReplySession extends ChangeNotifier {
         _pendingPrefix == null &&
         (hasContent ||
             (_draft != null && (_clearedByUser || _loadingDraft == null)));
+    final message = _composerMessage;
+    _composerMessage = null;
+    final transfer = active && message?.postId == _target?.id;
+    if (!transfer) message?.dispose();
     return (
       target: _target,
+      composerMessage: transfer ? message : null,
       content: content,
       complete: complete,
       released: _releaseDraftInBackground(handingOverPrefix: true),
@@ -359,6 +368,7 @@ class TopicReplySession extends ChangeNotifier {
       if (_disposed || draft != _draft) return;
     }
     _retargetKeepingContent(null);
+    if (active) _loadComposerMessage();
     notifyListeners();
   }
 
@@ -382,7 +392,18 @@ class TopicReplySession extends ChangeNotifier {
 
   // ===== 内部 =====
 
+  void _loadComposerMessage() {
+    _composerMessage?.dispose();
+    _composerMessage = ComposerMessageController(
+      topicId: topicId,
+      postId: _target?.id,
+    )..bodyChanged(text.text, restoring: true);
+  }
+
   void _activate() {
+    if (!active || _composerMessage?.postId != _target?.id) {
+      _loadComposerMessage();
+    }
     if (!active) {
       activeNotifier.value = true;
       _presence ??= PresenceService(DiscourseService())
@@ -470,6 +491,7 @@ class TopicReplySession extends ChangeNotifier {
     if (current == _lastText) return;
     final hadContent = _lastText.trim().isNotEmpty;
     _lastText = current;
+    _composerMessage?.bodyChanged(current, restoring: _restoring);
     if (_restoring) return;
     if (hasContent) {
       _clearedByUser = false;
@@ -542,6 +564,7 @@ class TopicReplySession extends ChangeNotifier {
   @override
   void dispose() {
     _disposed = true;
+    _composerMessage?.dispose();
     if (_draft != null) unawaited(_releaseDraftInBackground());
     _leavePresence();
     _lifecycle?.dispose();

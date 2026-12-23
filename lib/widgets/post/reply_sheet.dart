@@ -25,6 +25,8 @@ import '../markdown_editor/composer_close_confirmation.dart';
 import '../markdown_editor/composer_switch_fade.dart';
 import '../markdown_editor/composer_target.dart';
 import '../markdown_editor/composer_workbench.dart';
+import '../markdown_editor/composer_chrome.dart';
+import '../markdown_editor/composer_message_banner.dart';
 import '../markdown_editor/composer_header_actions.dart';
 import '../common/character_counts_overlay.dart';
 import '../markdown_editor/composer_view_mode_switcher.dart';
@@ -39,6 +41,7 @@ import '../../pages/topic_detail_page/topic_detail_page.dart';
 import '../../services/preloaded_data_service.dart';
 import '../../providers/category_provider.dart';
 import '../../services/composer_min_length_resolver.dart';
+import '../../services/composer_message_controller.dart';
 import '../../models/pending_post.dart';
 import '../../services/discourse/discourse_service.dart';
 import '../../services/ai_post_review_service.dart';
@@ -102,6 +105,7 @@ Future<Post?> showReplySheet({
   String? draftKey,
   Future<Draft?>? preloadedDraftFuture,
   Future<void>? draftReleased,
+  ComposerMessageController? composerMessage,
   String? initialContent,
 
   /// [initialContent] 是从快捷回复带来的完整正文：以它为准，不与已存草稿
@@ -142,6 +146,7 @@ Future<Post?> showReplySheet({
       draftKey: draftKey,
       preloadedDraftFuture: preloadedDraftFuture,
       draftReleased: draftReleased,
+      composerMessage: composerMessage,
       initialContent: initialContent,
       initialContentIsComplete: initialContentIsComplete,
       initialTitle: initialTitle,
@@ -236,6 +241,9 @@ class ReplySheet extends ConsumerStatefulWidget {
   final Future<Draft?>? preloadedDraftFuture; // 预加载的草稿
   /// 前一位编辑器的保存或删除完成后，才能读取同一份本地和远端草稿。
   final Future<void>? draftReleased;
+
+  /// 快捷回复展开时移交给本弹框；停靠时由停靠控制器持有，跨正文重建复用。
+  final ComposerMessageController? composerMessage;
   final String? initialContent; // 预填内容（划词引用时使用）
 
   /// [initialContent] 为完整正文（从快捷回复展开），不与已存草稿拼接
@@ -265,6 +273,7 @@ class ReplySheet extends ConsumerStatefulWidget {
     this.editPost,
     this.preloadedDraftFuture,
     this.draftReleased,
+    this.composerMessage,
     this.initialContent,
     this.initialContentIsComplete = false,
     this.initialTitle,
@@ -1039,6 +1048,7 @@ class _ReplySheetState extends ConsumerState<ReplySheet>
   bool get _isInPrivateMessageContext =>
       _isPrivateMessage || widget.isPrivateMessageTopic == true;
   bool get _isEditMode => widget.editPost != null;
+  ComposerMessageController? _composerMessage;
 
   /// 当前正文最小字数（含 warden 等站点插件按分类的改写）
   ///
@@ -1079,6 +1089,15 @@ class _ReplySheetState extends ConsumerState<ReplySheet>
       if (widget.initialTitle != null && widget.initialTitle!.isNotEmpty) {
         _titleController.text = widget.initialTitle!;
       }
+      if (!_isPrivateMessage && widget.topicId != null) {
+        _composerMessage =
+            widget.composerMessage ??
+            ComposerMessageController(
+              topicId: widget.topicId,
+              postId: widget.replyToPost?.id,
+            );
+        _composerMessage!.bodyChanged(_contentController.text, restoring: true);
+      }
       // 非编辑模式：初始化草稿控制器并加载草稿
       _initDraftController();
     }
@@ -1094,7 +1113,7 @@ class _ReplySheetState extends ConsumerState<ReplySheet>
     _titleController.addListener(_onContentChanged);
     // 字数计数器单独监听：编辑模式下 _onContentChanged 会直接 return，
     // 但计数器在编辑帖子时同样需要实时更新
-    _contentController.addListener(_onContentLengthChanged);
+    _contentController.addListener(_syncBodyState);
     _loadMinPostLength();
     _draftLifecycle = AppLifecycleListener(
       onInactive: _flushDraftForLifecycle,
@@ -1330,9 +1349,12 @@ class _ReplySheetState extends ConsumerState<ReplySheet>
     setState(() {});
   }
 
-  /// 内容变化时触发草稿保存
-  /// 同步正文长度到计数器
-  void _onContentLengthChanged() {
+  /// 同步正文输入状态。等长替换也能触发延迟提示。
+  void _syncBodyState() {
+    _composerMessage?.bodyChanged(
+      _contentController.text,
+      restoring: _restoringDraft,
+    );
     final length = _contentController.text.length;
     if (length == _contentLength) return;
     setState(() => _contentLength = length);
@@ -1537,7 +1559,8 @@ class _ReplySheetState extends ConsumerState<ReplySheet>
     _draftLifecycle?.dispose();
     _contentController.removeListener(_onContentChanged);
     _titleController.removeListener(_onContentChanged);
-    _contentController.removeListener(_onContentLengthChanged);
+    _contentController.removeListener(_syncBodyState);
+    if (!_docked || widget.composerMessage == null) _composerMessage?.dispose();
     _settleDraft();
     final draft = _draftController;
     if (_isLoadingDraft && _closingWrite != null && draft != null) {
@@ -1728,6 +1751,17 @@ class _ReplySheetState extends ConsumerState<ReplySheet>
     } finally {
       if (mounted) setState(() => _isSubmitting = false);
     }
+  }
+
+  Widget? _buildComposerMessage() {
+    final message = _composerMessage;
+    if (message == null) return null;
+    return ComposerReadingPadding(
+      child: ComposerMessageBanner(
+        controller: message,
+        margin: const EdgeInsets.only(top: 12),
+      ),
+    );
   }
 
   Widget _buildDraftRestoreBanner(Draft draft, {required bool desktop}) =>
@@ -1932,6 +1966,7 @@ class _ReplySheetState extends ConsumerState<ReplySheet>
                                           initialHeldKeyboardHeight:
                                               _pendingSwitchHeldKeyboardHeight,
                                           onReady: _handleRichEditorReady,
+                                          header: _buildComposerMessage(),
                                           metaBar: PlatformUtils.isDesktop
                                               ? null
                                               : _buildReplyContext(),
@@ -2004,6 +2039,7 @@ class _ReplySheetState extends ConsumerState<ReplySheet>
                                         _pendingSwitchScrollFraction,
                                     initialHeldKeyboardHeight:
                                         _pendingSwitchHeldKeyboardHeight,
+                                    header: _buildComposerMessage(),
                                     metaBar: PlatformUtils.isDesktop
                                         ? null
                                         : _buildReplyContext(),

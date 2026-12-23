@@ -5,6 +5,7 @@ import '../widgets/markdown_editor/uploads/upload_task_labels.dart';
 
 import 'package:fluxdo/widgets/markdown_editor/composer_draft_restore_banner.dart';
 import 'package:fluxdo/widgets/markdown_editor/composer_draft_status.dart';
+import 'package:fluxdo/widgets/markdown_editor/composer_message_banner.dart';
 
 import '../widgets/markdown_editor/composer_chrome.dart';
 import '../utils/platform_utils.dart';
@@ -36,6 +37,7 @@ import 'package:fluxdo/models/shortcut_binding.dart';
 
 import 'package:fluxdo/providers/discourse_providers.dart';
 import 'package:fluxdo/services/composer_min_length_resolver.dart';
+import 'package:fluxdo/services/composer_message_controller.dart';
 import 'package:fluxdo/widgets/common/character_counts_overlay.dart';
 import 'package:fluxdo/services/toast_service.dart';
 import 'package:dio/dio.dart';
@@ -226,6 +228,7 @@ class _CreateTopicPageState extends ConsumerState<CreateTopicPage> {
 
   // 草稿控制器
   late final DraftController _draftController;
+  final _composerMessage = ComposerMessageController();
   bool _restoringDraft = false;
   bool _reloadingDraft = false;
   bool _hasRestoredDraft = false;
@@ -290,6 +293,10 @@ class _CreateTopicPageState extends ConsumerState<CreateTopicPage> {
     }
     _titleLength = _titleController.text.trim().length;
     _contentLength = _contentController.text.length;
+    _composerMessage.bodyChanged(
+      hasInitialPrefill ? widget.initialContent ?? '' : _contentController.text,
+      restoring: true,
+    );
 
     // 添加草稿自动保存监听
     // 标题上的三件事（featured link 解析 / 草稿 / 计数器）合并成一个监听，
@@ -525,6 +532,10 @@ class _CreateTopicPageState extends ConsumerState<CreateTopicPage> {
   }
 
   void _onContentControllerChanged() {
+    _composerMessage.bodyChanged(
+      _contentController.text,
+      restoring: _restoringDraft || _contentController.text == _templateContent,
+    );
     if (_pendingAutoTemplateText != null &&
         _contentController.text == _pendingAutoTemplateText) {
       _pendingAutoTemplateText = null;
@@ -757,6 +768,7 @@ class _CreateTopicPageState extends ConsumerState<CreateTopicPage> {
     // 移除草稿监听器
     _titleController.removeListener(_onTitleInputChanged);
     _contentController.removeListener(_onContentControllerChanged);
+    _composerMessage.dispose();
 
     // 关闭时处理草稿：已提交或已舍弃则跳过；存在待恢复提示条时仅当用户已写入
     // 新内容才覆盖保存，切勿因空白直接删除原有的云端草稿。
@@ -1549,6 +1561,10 @@ class _CreateTopicPageState extends ConsumerState<CreateTopicPage> {
                   child: LoadingSpinner(size: 16),
                 ),
             ],
+          ),
+          ComposerMessageBanner(
+            controller: _composerMessage,
+            margin: const EdgeInsets.only(top: 12),
           ),
           const SizedBox(height: 16),
         ],

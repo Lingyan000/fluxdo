@@ -124,6 +124,7 @@ extension _UserActions on _TopicDetailPageState {
       onHandoffStart: onHandoffStart,
       topicTitle: detail?.title,
       draftReleased: handoff?.released,
+      composerMessage: handoff?.composerMessage,
       onDraftClosed: handoff == null ? null : _onReplyDraftClosed,
       isPrivateMessageTopic: detail?.isPrivateMessage ?? false,
       isPmWithNonHumanUser: detail?.pmWithNonHumanUser ?? false,

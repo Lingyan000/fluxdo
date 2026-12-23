@@ -2,6 +2,24 @@ part of 'discourse_service.dart';
 
 /// 帖子相关
 mixin _PostsMixin on _DiscourseServiceBase {
+  /// 新话题不传话题 ID，回复整个话题不传楼层 ID，由服务端检查首帖。
+  Future<ComposerMessage?> getComposerMessage({
+    int? topicId,
+    int? postId,
+  }) async {
+    assert(topicId != null || postId == null);
+    final response = await _dio.get(
+      '/composer_messages.json',
+      queryParameters: {
+        'composer_action': topicId == null ? 'createTopic' : 'reply',
+        'topic_id': ?topicId,
+        'post_id': ?postId,
+      },
+      options: Options(extra: {FluxRequestKeys.isSilent: true}),
+    );
+    return ComposerMessage.fromResponse(response.data);
+  }
+
   /// 创建回复
   ///
   /// 带上 [draftKey] 时,服务端在 [PostCreator] 里会 `DraftSequence.next!`

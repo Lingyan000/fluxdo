@@ -12,6 +12,7 @@ import '../../../utils/markdown_block_format.dart';
 import '../../../widgets/common/app_bottom_sheet.dart';
 import '../../../widgets/common/emoji_text.dart';
 import '../../../widgets/markdown_editor/composer_shortcuts.dart';
+import '../../../widgets/markdown_editor/composer_message_banner.dart';
 import '../../../widgets/markdown_editor/composer_panel_height.dart';
 import '../../../widgets/markdown_editor/emoji_picker.dart';
 import '../../../widgets/markdown_editor/emoji_sticker_panel.dart';
@@ -515,6 +516,12 @@ class _TopicQuickReplyLayerState extends State<TopicQuickReplyLayer>
                       icon: const Icon(Symbols.close_rounded),
                     ),
                   ],
+                ),
+              if (_session.composerMessage case final message?)
+                ComposerMessageBanner(
+                  controller: message,
+                  margin: const EdgeInsets.only(bottom: 8),
+                  compact: true,
                 ),
               // 输入区
               DecoratedBox(

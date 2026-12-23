@@ -13,6 +13,7 @@ import 'package:fluxdo/l10n/s.dart';
 import 'package:fluxdo/models/draft.dart';
 import 'package:fluxdo/pages/create_topic_page.dart';
 import 'package:fluxdo/pages/topic_detail_page/controllers/topic_reply_session.dart';
+import 'package:fluxdo/pages/topic_detail_page/widgets/topic_docked_composer.dart';
 import 'package:fluxdo/providers/theme_provider.dart';
 import 'package:fluxdo/services/local_notification_service.dart';
 import 'package:fluxdo/services/preloaded_data_service.dart';
@@ -26,6 +27,7 @@ import '../../helpers/memory_draft_store.dart';
 import 'package:fluxdo/utils/platform_utils.dart';
 import 'package:fluxdo/widgets/markdown_editor/composer_view_mode_switcher.dart';
 import 'package:fluxdo/widgets/markdown_editor/composer_header_actions.dart';
+import 'package:fluxdo/widgets/markdown_editor/composer_message_banner.dart';
 import 'package:fluxdo/widgets/markdown_editor/composer_desktop_workbench.dart';
 import 'package:fluxdo/widgets/markdown_editor/content_actions_button.dart';
 import 'package:fluxdo/widgets/markdown_editor/markdown_editor.dart';
@@ -33,7 +35,7 @@ import 'package:fluxdo/widgets/markdown_editor/markdown_renderer.dart';
 import 'package:fluxdo/widgets/post/reply_sheet.dart';
 import 'package:fluxdo/widgets/markdown_editor/rich_composer/rich_composer_editor.dart';
 import 'package:fluxdo_render/editor.dart';
-import 'package:fluxdo_render/fluxdo_render.dart' show ImageRun;
+import 'package:fluxdo_render/fluxdo_render.dart' show FluxdoRender, ImageRun;
 import 'package:shared_preferences/shared_preferences.dart';
 
 enum _ReplyEntry { embedded, modal, quickReply }
@@ -42,13 +44,14 @@ Future<void> _pumpReply(
   WidgetTester tester, {
   bool rich = false,
   bool review = false,
-  ReplySheet? sheet,
+  Widget? sheet,
   _ReplyEntry entry = _ReplyEntry.embedded,
   double? width,
   double scale = 1,
   bool dark = false,
   bool desktop = false,
   bool canCreateTopic = false,
+  bool canInvite = false,
   Post? modalReplyToPost,
   Future<Draft?>? loadingDraft,
   void Function(String, Future<void>?)? onDraftClosed,
@@ -57,6 +60,8 @@ Future<void> _pumpReply(
   MemoryDraftStore? draftStore,
   List<Map>? draftWrites,
   List<String>? requests,
+  Map<String, dynamic>? composerMessage,
+  List<Map<String, dynamic>>? messageQueries,
 }) async {
   PlatformUtils.debugDesktopOverride = desktop;
   addTearDown(() => PlatformUtils.debugDesktopOverride = null);
@@ -76,6 +81,18 @@ Future<void> _pumpReply(
   final mock = InterceptorsWrapper(
     onRequest: (options, handler) async {
       requests?.add('${options.method} ${options.path}');
+      if (options.path == '/composer_messages.json') {
+        messageQueries?.add(options.queryParameters);
+        handler.resolve(
+          Response(
+            requestOptions: options,
+            data: {
+              'composer_messages': [?composerMessage],
+            },
+          ),
+        );
+        return;
+      }
       final draft = remoteDraft?.call();
       if (options.method == 'POST' && options.path == '/drafts.json') {
         draftWrites?.add(Map.of(options.data as Map));
@@ -120,6 +137,7 @@ Future<void> _pumpReply(
           'id': 1,
           'username': 'tester',
           'can_create_topic': canCreateTopic,
+          'can_invite_to_forum': canInvite,
         },
         'siteSettings': {'min_post_length': 1, 'max_post_length': 10000},
         'site': {'categories': [], 'top_tags': []},
@@ -219,6 +237,257 @@ Future<void> _waitForRichDraft(WidgetTester tester, String text) async {
 }
 
 void main() {
+  for (final (id, summary, html) in [
+    (
+      'too_many_replies',
+      () => S.current.composer_replyLimit,
+      '<p>新用户暂限回复 5 条。</p>',
+    ),
+    (
+      'solved_topic',
+      () => S.current.post_topicSolved,
+      '<h3>已有解答</h3><p>有新问题请<a href="/new-topic">新建话题</a>。</p>',
+    ),
+  ]) {
+    testWidgets('同为 education 模板的 $id 显示对应摘要，点开保留站点原文', (tester) async {
+      await _pumpReply(
+        tester,
+        entry: _ReplyEntry.modal,
+        width: 320,
+        scale: 1.3,
+        composerMessage: {'id': id, 'templateName': 'education', 'body': html},
+      );
+      final title = find.text(summary());
+      final body = find.descendant(
+        of: find.byType(ComposerMessageBanner),
+        matching: find.byType(FluxdoRender),
+      );
+      expect(title.hitTestable(), findsOneWidget);
+      expect(find.text(S.current.composer_replyTips), findsNothing);
+      expect(body, findsNothing);
+      await tester.tap(title);
+      await tester.pump();
+      expect(tester.widget<FluxdoRender>(body).cookedHtml, html);
+      expect(
+        tester.getRect(body).top,
+        greaterThan(tester.getRect(title).bottom),
+      );
+      await tester.pumpWidget(const SizedBox.shrink());
+      await tester.pump(const Duration(seconds: 1));
+    });
+  }
+
+  testWidgets('举报摘要立即显示，展开原文、收起、关闭和切换预览都保留输入', (tester) async {
+    const warning = '此帖子已经被举报过以引起版主注意。回复负面内容会可能会引发更多的负面行为 – 确定要继续吗？';
+    const html = '<p>$warning</p><p>请查看<a href="/guidelines">社区准则</a></p>';
+    final queries = <Map<String, dynamic>>[];
+    await _pumpReply(
+      tester,
+      entry: _ReplyEntry.modal,
+      width: 350,
+      dark: true,
+      modalReplyToPost: Post.fromJson({
+        'id': 119,
+        'post_number': 8,
+        'username': 'alice',
+      }),
+      messageQueries: queries,
+      composerMessage: const {
+        'id': 'dont_feed_the_trolls',
+        'templateName': 'education',
+        'extraClass': 'urgent',
+        'wait_for_typing': false,
+        'body': html,
+      },
+    );
+    final banner = find.byType(ComposerMessageBanner);
+    final preview = find.text(S.current.composer_flaggedPostWarning);
+    final body = find.descendant(
+      of: banner,
+      matching: find.byType(FluxdoRender),
+    );
+    expect(preview, findsOneWidget);
+    expect(find.textContaining(warning), findsNothing);
+    expect(body, findsNothing);
+    final field = find.descendant(
+      of: find.byType(MarkdownEditor),
+      matching: find.byType(TextField),
+    );
+    expect(tester.getTopLeft(banner).dy, lessThan(tester.getTopLeft(field).dy));
+    await tester.enterText(field, '正在写的内容');
+    final controller = tester.widget<TextField>(field).controller!;
+    controller.selection = const TextSelection.collapsed(offset: 2);
+    await tester.pump();
+    await tester.tap(preview);
+    await tester.pump();
+    expect(tester.widget<FluxdoRender>(body).cookedHtml, html);
+    expect(
+      tester.getRect(body).top,
+      greaterThan(tester.getRect(preview).bottom),
+    );
+    await tester.tap(find.byTooltip(S.current.post_foldFullText));
+    await tester.pump();
+    expect(body, findsNothing);
+    expect(preview, findsOneWidget);
+    await tester.tap(
+      find.descendant(
+        of: banner,
+        matching: find.byTooltip(S.current.common_close),
+      ),
+    );
+    await tester.pump();
+    expect(preview, findsNothing);
+    expect(tester.testTextInput.isVisible, isTrue);
+    expect(controller.selection.extentOffset, 2);
+    expect(controller.text, '正在写的内容');
+    Future<void> togglePreview() async {
+      await tester.tap(find.byKey(const ValueKey('composer-header-more')));
+      await tester.pumpAndSettle();
+      await tester.tap(find.byKey(const ValueKey('composer-header-preview')));
+      await tester.pumpAndSettle();
+    }
+
+    await togglePreview();
+    expect(find.byKey(const ValueKey('reply-preview')), findsOneWidget);
+    // 等待原生线程处理完预览，确保退出时没有遗留的渲染任务。
+    await tester.runAsync(() => DiscourseCookService().cook(controller.text));
+    await togglePreview();
+    expect(find.byType(MarkdownEditor), findsOneWidget);
+    expect(controller.text, '正在写的内容');
+    expect(preview, findsNothing);
+    expect(queries, [
+      {'composer_action': 'reply', 'topic_id': 1, 'post_id': 119},
+    ]);
+    await tester.pumpWidget(const SizedBox.shrink());
+    await tester.pump(const Duration(seconds: 1));
+  });
+
+  testWidgets('富文本从草稿恢复不显示延迟提示，输入后出现私信入口', (tester) async {
+    final queries = <Map<String, dynamic>>[];
+    await _pumpReply(
+      tester,
+      rich: true,
+      width: 390,
+      sheet: ReplySheet(
+        topicId: 1,
+        replyToPost: Post.fromJson({
+          'id': 53,
+          'post_number': 3,
+          'username': 'alice',
+        }),
+      ),
+      remoteDraft: () => const Draft(
+        draftKey: 'topic_1_post_3',
+        data: DraftData(reply: '草稿', action: 'reply', replyToPostNumber: 3),
+      ),
+      messageQueries: queries,
+      composerMessage: const {
+        'id': 'get_a_room',
+        'templateName': 'get-a-room',
+        'wait_for_typing': true,
+        'reply_username': 'alice',
+        'body': '<p>建议私信</p>',
+      },
+    );
+    await _waitForRichDraft(tester, '草稿');
+    await tester.pump(const Duration(seconds: 1));
+    final tips = find.text(S.current.composer_suggestPm);
+    expect(tips, findsNothing);
+    final editor = tester.widget<FluxdoEditor>(find.byType(FluxdoEditor)).state;
+    editor.updateSelection(
+      EditorSelection.collapsed(
+        EditorPosition(blockId: editor.blocks.first.id, offset: 2),
+      ),
+    );
+    editor.insertText('续写');
+    await tester.pump();
+    await tester.pump(const Duration(seconds: 1));
+    final message = find.descendant(
+      of: find.byType(ComposerMessageBanner),
+      matching: find.byType(FluxdoRender),
+    );
+    final mail = find.byTooltip(S.current.post_sendPmTitle('alice'));
+    expect(tips, findsOneWidget);
+    expect(message, findsNothing);
+    expect(mail, findsOneWidget);
+    await tester.tap(tips);
+    await tester.pump();
+    expect(tester.widget<FluxdoRender>(message).cookedHtml, '<p>建议私信</p>');
+    expect(
+      tester.getRect(mail).bottom,
+      lessThanOrEqualTo(tester.getRect(message).top),
+    );
+    await tester.tap(mail);
+    await tester.pumpAndSettle();
+    expect(
+      tester
+          .widgetList<ReplySheet>(find.byType(ReplySheet))
+          .last
+          .targetUsername,
+      'alice',
+    );
+    expect(queries, hasLength(1), reason: '新建私信不再查询回复提示');
+    expect(docToMarkdown(editor.blocks), contains('草稿续写'));
+    await tester.pumpWidget(const SizedBox.shrink());
+    await tester.pump(const Duration(seconds: 1));
+  });
+
+  testWidgets('停靠回复按权限展示分享入口，插入引用后保留提示关闭状态', (tester) async {
+    final controller = TopicDockedComposerController(
+      confirmSwitch: (_, _) async => fail('插入引用不应切换回复目标'),
+    );
+    addTearDown(controller.dispose);
+    await controller.open();
+    final queries = <Map<String, dynamic>>[];
+    await _pumpReply(
+      tester,
+      desktop: true,
+      width: 920,
+      canInvite: true,
+      sheet: TopicDockedComposer(
+        controller: controller,
+        topicId: 1,
+        onPosted: (_) {},
+      ),
+      messageQueries: queries,
+      composerMessage: const {
+        'id': 'dominating_topic',
+        'templateName': 'dominating-topic',
+        'wait_for_typing': true,
+        'body': '<p>也听听其他人的看法</p>',
+      },
+    );
+    final banner = find.byType(ComposerMessageBanner);
+    final share = find.descendant(
+      of: banner,
+      matching: find.byTooltip(S.current.common_share),
+    );
+    expect(share, findsNothing);
+    final editor = tester.widget<MarkdownEditor>(find.byType(MarkdownEditor));
+    editor.controller.text = '原正文';
+    await tester.pump();
+    expect(share, findsOneWidget);
+    expect(find.text(S.current.composer_shareDiscussion), findsOneWidget);
+    await tester.tap(
+      find.descendant(
+        of: banner,
+        matching: find.byTooltip(S.current.common_close),
+      ),
+    );
+    await tester.pump();
+    await controller.open(quote: '> 引文');
+    await tester.pumpAndSettle();
+    final next = tester.widget<MarkdownEditor>(find.byType(MarkdownEditor));
+    expect(next.controller.text, contains('原正文'));
+    expect(next.controller.text, contains('> 引文'));
+    expect(share, findsNothing);
+    expect(queries, [
+      {'composer_action': 'reply', 'topic_id': 1},
+    ]);
+    await tester.pumpWidget(const SizedBox.shrink());
+    await tester.pump(const Duration(seconds: 1));
+  });
+
   for (final entry in [_ReplyEntry.modal, _ReplyEntry.quickReply]) {
     testWidgets('全屏退场期间底栏可点时已经交回正文，卸载不会重复交回 $entry', (tester) async {
       final returned = <String>[];

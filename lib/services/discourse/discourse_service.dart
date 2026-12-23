@@ -8,6 +8,7 @@ import 'dart:io';
 import 'package:dio/dio.dart';
 import '../../models/topic.dart';
 import '../../models/topic_post_excerpt.dart';
+import '../../models/composer_message.dart';
 import '../../models/assignment.dart';
 import '../../models/nested_topic.dart';
 import '../../models/topic_vote.dart';

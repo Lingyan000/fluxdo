@@ -22,12 +22,29 @@ void main() {
 
   TopicReplySession createSession({
     Future<Draft?>? remote,
+    Future<String> Function(int? postId)? composerWarning,
     Future<ReplyTargetSwitch?> Function(Post?, Post?)? confirmSwitch,
     bool disposeAtTearDown = true,
   }) {
     FlutterSecureStorage.setMockInitialValues({'linux_do_username': 'tester'});
     final mock = InterceptorsWrapper(
       onRequest: (options, handler) async {
+        if (options.path == '/composer_messages.json') {
+          final body = await composerWarning?.call(
+            options.queryParameters['post_id'] as int?,
+          );
+          handler.resolve(
+            Response(
+              requestOptions: options,
+              data: {
+                'composer_messages': [
+                  if (body != null) {'body': body, 'extraClass': 'urgent'},
+                ],
+              },
+            ),
+          );
+          return;
+        }
         final draft = await remote;
         handler.resolve(
           Response(
@@ -51,6 +68,36 @@ void main() {
     if (disposeAtTearDown) addTearDown(session.dispose);
     return session;
   }
+
+  testWidgets('快捷回复更换对象后忽略旧楼层提示，展开编辑器保留关闭状态', (tester) async {
+    final previous = Completer<String>();
+    final requests = <int?>[];
+    final session = createSession(
+      composerWarning: (id) async {
+        requests.add(id);
+        return id == null ? '话题提示' : previous.future;
+      },
+    );
+    await session.open(target: post);
+    await tester.pump(const Duration(milliseconds: 10));
+    await session.clearTarget();
+    await tester.pump(const Duration(milliseconds: 10));
+    final message = session.composerMessage!;
+    expect(message.value?.preview, '话题提示');
+    previous.complete('楼层提示');
+    await tester.pump(const Duration(milliseconds: 10));
+    expect(message.value?.preview, '话题提示');
+    message.dismiss();
+    session.insertText('带入完整编辑器');
+    final handed = session.prepareHandOff();
+    session.finishHandOff();
+    expect(handed.composerMessage, same(message));
+    expect(handed.composerMessage!.value, isNull);
+    expect(requests, [12, null]);
+    handed.composerMessage!.dispose();
+    await tester.pump(const Duration(milliseconds: 10));
+    await handed.released;
+  });
 
   testWidgets('收起话题快捷回复后引用其他楼，完整编辑器保留回复对象和光标两侧的内容', (tester) async {
     final session = createSession();

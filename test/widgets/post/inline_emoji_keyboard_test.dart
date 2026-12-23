@@ -1,20 +1,27 @@
 import 'package:app_icons/app_icons.dart';
+import 'package:dio/dio.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
+import 'package:flutter_secure_storage/flutter_secure_storage.dart';
 import 'package:flutter_test/flutter_test.dart';
-import 'package:fluxdo/l10n/app_localizations.dart';
+import 'package:fluxdo/l10n/s.dart';
 import 'package:fluxdo/models/emoji.dart';
+import 'package:fluxdo/models/topic.dart';
 import 'package:fluxdo/pages/topic_detail_page/controllers/topic_reply_session.dart';
 import 'package:fluxdo/pages/topic_detail_page/widgets/topic_quick_reply.dart';
 import 'package:fluxdo/providers/emoji_provider.dart';
 import 'package:fluxdo/providers/theme_provider.dart';
-import 'package:fluxdo/services/local_draft_store.dart';
+import 'package:fluxdo/services/discourse/discourse_service.dart';
 import 'package:fluxdo/services/local_notification_service.dart';
 import 'package:fluxdo/utils/platform_utils.dart';
+import 'package:fluxdo/widgets/markdown_editor/composer_message_banner.dart';
 import 'package:fluxdo/widgets/markdown_editor/emoji_picker.dart';
 import 'package:fluxdo/widgets/post/post_boost/boost_input.dart';
 import 'package:fluxdo/widgets/post/post_item/post_voting_comment_sheet.dart';
+import 'package:fluxdo_render/fluxdo_render.dart' show FluxdoRender;
 import 'package:material_ui/material_ui.dart';
 import 'package:shared_preferences/shared_preferences.dart';
+
+import '../../helpers/memory_draft_store.dart';
 
 Future<void> _pumpHost(WidgetTester tester, Widget home) async {
   PlatformUtils.debugDesktopOverride = false;
@@ -91,11 +98,12 @@ Future<void> _checkKeyboardDismiss(WidgetTester tester) async {
 Future<TopicReplySession> _openQuickReply(
   WidgetTester tester, {
   String? recentEmoji,
+  Post? target,
 }) async {
   final source = GlobalKey();
   final session = TopicReplySession(
     topicId: 1,
-    localStore: LocalDraftStore(),
+    localStore: MemoryDraftStore(),
     confirmSwitch: (_, _) async => null,
   );
   addTearDown(session.dispose);
@@ -120,8 +128,12 @@ Future<TopicReplySession> _openQuickReply(
     ),
   );
   if (recentEmoji != null) await recordRecentEmoji(recentEmoji);
-  session.activeNotifier.value = true;
-  session.focusNode.requestFocus();
+  if (target == null) {
+    session.activeNotifier.value = true;
+    session.focusNode.requestFocus();
+  } else {
+    await session.open(target: target);
+  }
   await tester.pump();
   await tester.pump(const Duration(milliseconds: 400));
   await _keyboardFrame(tester, 320);
@@ -129,6 +141,162 @@ Future<TopicReplySession> _openQuickReply(
 }
 
 void main() {
+  void mockComposerMessage(Map<String, dynamic> message) {
+    FlutterSecureStorage.setMockInitialValues({'linux_do_username': 'tester'});
+    final dio = DiscourseService().dio;
+    final mock = InterceptorsWrapper(
+      onRequest: (request, handler) {
+        handler.resolve(
+          Response(
+            requestOptions: request,
+            data: {
+              if (request.path == '/composer_messages.json')
+                'composer_messages': [message],
+              'draft': null,
+              'draft_sequence': 0,
+            },
+          ),
+        );
+      },
+    );
+    dio.interceptors.insert(0, mock);
+    addTearDown(() => dio.interceptors.remove(mock));
+  }
+
+  testWidgets('快捷回复在输入框上方展示举报摘要，展开短原文和关闭后保留键盘', (tester) async {
+    const html = '<p>该楼层已被举报</p>';
+    mockComposerMessage({
+      'id': 'dont_feed_the_trolls',
+      'extraClass': 'urgent',
+      'body': html,
+    });
+    final session = await _openQuickReply(
+      tester,
+      target: Post.fromJson({'id': 73, 'post_number': 2, 'username': 'alice'}),
+    );
+    final message = find.text(S.current.composer_flaggedPostWarning);
+    final body = find.descendant(
+      of: find.byType(ComposerMessageBanner),
+      matching: find.byType(FluxdoRender),
+    );
+    expect(message.hitTestable(), findsOneWidget);
+    expect(body, findsNothing);
+    expect(
+      tester.getBottomLeft(message).dy,
+      lessThan(tester.getTopLeft(find.byType(TextField)).dy),
+    );
+    await tester.tap(message);
+    await tester.pump();
+    expect(tester.widget<FluxdoRender>(body).cookedHtml, html);
+    expect(tester.testTextInput.isVisible, isTrue);
+    await tester.tap(find.byTooltip(S.current.common_close));
+    await tester.pump();
+    expect(message, findsNothing);
+    expect(body, findsNothing);
+    expect(tester.testTextInput.isVisible, isTrue);
+    tester.testTextInput.enterText('继续写');
+    expect(session.text.text, '继续写');
+    session.close();
+    await tester.pumpWidget(const SizedBox());
+    await tester.pump(const Duration(seconds: 1));
+  });
+
+  testWidgets('插件的紧急提示直接显示原文，不误标为帖子被举报', (tester) async {
+    mockComposerMessage({
+      'id': 'plugin_notice',
+      'extraClass': 'education-message urgent',
+      'body': '<p>此话题即将关闭</p>',
+    });
+    final session = await _openQuickReply(
+      tester,
+      target: Post.fromJson({'id': 73, 'post_number': 2, 'username': 'alice'}),
+    );
+    expect(find.text('此话题即将关闭'), findsOneWidget);
+    expect(find.text(S.current.composer_flaggedPostWarning), findsNothing);
+    expect(find.byIcon(Symbols.warning_rounded), findsOneWidget);
+    expect(find.byTooltip(S.current.post_unfoldFullText), findsNothing);
+    session.close();
+    await tester.pumpWidget(const SizedBox());
+    await tester.pump(const Duration(seconds: 1));
+  });
+
+  final longNotice = '请在发帖前阅读版规。' * 12;
+  for (final (name, html, preview) in [
+    ('短链接', '<p>查看<a href="/guidelines">规则</a></p>', '查看规则'),
+    ('长文', '<p>$longNotice</p>', longNotice),
+  ]) {
+    testWidgets('未知插件的$name使用原文摘要并可展开', (tester) async {
+      mockComposerMessage({'id': 'plugin_notice', 'body': html});
+      final session = await _openQuickReply(
+        tester,
+        target: Post.fromJson({
+          'id': 73,
+          'post_number': 2,
+          'username': 'alice',
+        }),
+      );
+      final banner = find.byType(ComposerMessageBanner);
+      final title = find.descendant(of: banner, matching: find.text(preview));
+      expect(tester.widget<Text>(title).maxLines, 1);
+      await tester.tap(title);
+      await tester.pump();
+      final body = find.descendant(
+        of: banner,
+        matching: find.byType(FluxdoRender),
+      );
+      expect(tester.widget<FluxdoRender>(body).cookedHtml, html);
+      expect(tester.testTextInput.isVisible, isTrue);
+      session.close();
+      await tester.pumpWidget(const SizedBox());
+      await tester.pump(const Duration(seconds: 1));
+    });
+  }
+
+  testWidgets('快捷回复点提示标题展开长文，收起和关闭都保留键盘与正文', (tester) async {
+    mockComposerMessage({
+      'id': 'education',
+      'body': List.filled(8, '<p>请友善对待社区成员。</p>').join(),
+    });
+    final session = await _openQuickReply(
+      tester,
+      target: Post.fromJson({'id': 73, 'post_number': 2, 'username': 'alice'}),
+    );
+    final title = find.text(S.current.composer_replyTips);
+    final body = find.descendant(
+      of: find.byType(ComposerMessageBanner),
+      matching: find.byType(FluxdoRender),
+    );
+    tester.testTextInput.enterText('继续写');
+    await tester.pump();
+    expect(body, findsNothing);
+    await tester.tap(title);
+    await tester.pump();
+    expect(body, findsOneWidget);
+    final scroll = find.ancestor(
+      of: body,
+      matching: find.byType(SingleChildScrollView),
+    );
+    expect(
+      tester.getSize(scroll).height,
+      lessThan(tester.getSize(body).height),
+    );
+    expect(
+      tester.getBottomLeft(scroll).dy,
+      lessThan(tester.getTopLeft(find.byType(TextField)).dy),
+    );
+    await tester.tap(title);
+    await tester.pump();
+    expect(body, findsNothing);
+    await tester.tap(find.byTooltip(S.current.common_close));
+    await tester.pump();
+    expect(title, findsNothing);
+    expect(tester.testTextInput.isVisible, isTrue);
+    expect(session.text.text, '继续写');
+    session.close();
+    await tester.pumpWidget(const SizedBox());
+    await tester.pump(const Duration(seconds: 1));
+  });
+
   testWidgets('快捷回复切换面板时保持输入连接，收键盘时不重建表情网格', (tester) async {
     final session = await _openQuickReply(tester);
     final field = tester.state(find.byType(EditableText));

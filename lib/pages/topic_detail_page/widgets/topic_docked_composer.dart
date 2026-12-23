@@ -5,6 +5,7 @@ import 'package:app_icons/app_icons.dart';
 import '../../../l10n/s.dart';
 import '../../../models/pending_post.dart';
 import '../../../models/topic.dart';
+import '../../../services/composer_message_controller.dart';
 import '../../../services/toast_service.dart';
 import '../../../widgets/post/reply_sheet.dart';
 import '../controllers/topic_reply_session.dart';
@@ -32,6 +33,28 @@ class TopicDockedComposerController extends ChangeNotifier {
   bool _initialContentIsComplete = false;
   GlobalKey _editorKey = GlobalKey();
   double? _height;
+  ComposerMessageController? _message;
+
+  /// 插入引用会重建整个编辑器，但回复对象没变时不重复请求或重置提示。
+  ComposerMessageController _messageFor(int topicId) {
+    final current = _message;
+    if (current != null &&
+        current.topicId == topicId &&
+        current.postId == _target?.id) {
+      return current;
+    }
+    current?.dispose();
+    return _message = ComposerMessageController(
+      topicId: topicId,
+      postId: _target?.id,
+    );
+  }
+
+  @override
+  void dispose() {
+    _message?.dispose();
+    super.dispose();
+  }
 
   bool get isOpen => _open;
   bool get minimized => _minimized;
@@ -132,6 +155,8 @@ class TopicDockedComposerController extends ChangeNotifier {
 
   /// 编辑器自行关闭（关闭按钮 / 发送完成）
   void handleClosed() {
+    _message?.dispose();
+    _message = null;
     _open = false;
     _minimized = false;
     _target = null;
@@ -227,6 +252,7 @@ class TopicDockedComposer extends StatelessWidget {
                           child: ReplySheet(
                             key: controller.editorKey,
                             topicId: topicId,
+                            composerMessage: controller._messageFor(topicId),
                             categoryId: categoryId,
                             replyToPost: controller.target,
                             initialContent: controller.initialContent,
