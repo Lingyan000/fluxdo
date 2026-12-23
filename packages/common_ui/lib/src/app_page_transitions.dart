@@ -8,25 +8,31 @@
 //    退让且在原生预测返回卡片期间锁止零位移，彻底杜绝黑边与松手跳变；
 // 4. 除 zoomFade 新页局部透明度外，其余风格全程零整页 saveLayer，保障 120Hz。
 
-import 'package:cupertino_ui/cupertino_ui.dart' show CupertinoPageTransition;
+import 'package:cupertino_ui/cupertino_ui.dart'
+    show CupertinoPageTransitionsBuilder;
+import 'package:flutter/physics.dart';
 import 'package:material_ui/material_ui.dart';
 
 import 'page_transition_style.dart';
 import 'predictive_back_coordinator.dart';
+import 'ui_shapes.dart';
+
+part 'parallax_transition.dart';
 
 /// 根据 [PageTransitionStyle] 返回对应的正向入场时长。
-Duration pageTransitionDurationFor(PageTransitionStyle style) => switch (style) {
-  PageTransitionStyle.slideParallax => const Duration(milliseconds: 400),
-  PageTransitionStyle.depthCard => const Duration(milliseconds: 340),
-  PageTransitionStyle.coverSlide => const Duration(milliseconds: 320),
-  PageTransitionStyle.zoomFade => const Duration(milliseconds: 280),
-  PageTransitionStyle.none => Duration.zero,
-};
+Duration pageTransitionDurationFor(PageTransitionStyle style) =>
+    switch (style) {
+      PageTransitionStyle.slideParallax => _parallaxDuration,
+      PageTransitionStyle.depthCard => const Duration(milliseconds: 340),
+      PageTransitionStyle.coverSlide => const Duration(milliseconds: 320),
+      PageTransitionStyle.zoomFade => const Duration(milliseconds: 280),
+      PageTransitionStyle.none => Duration.zero,
+    };
 
 /// 根据 [PageTransitionStyle] 返回对应的反向退场时长。
 Duration pageReverseTransitionDurationFor(PageTransitionStyle style) =>
     switch (style) {
-      PageTransitionStyle.slideParallax => const Duration(milliseconds: 400),
+      PageTransitionStyle.slideParallax => _parallaxDuration,
       PageTransitionStyle.depthCard => const Duration(milliseconds: 300),
       PageTransitionStyle.coverSlide => const Duration(milliseconds: 280),
       PageTransitionStyle.zoomFade => const Duration(milliseconds: 240),
@@ -121,7 +127,7 @@ class AppPageTransitionsBuilder extends PageTransitionsBuilder {
     Animation<double> secondaryAnimation,
     Widget child,
   ) {
-    return AppPageTransitionShell(
+    final shell = AppPageTransitionShell(
       route: route,
       style: style,
       primaryAnimation: animation,
@@ -129,6 +135,19 @@ class AppPageTransitionsBuilder extends PageTransitionsBuilder {
       suppressPrimary: false,
       suppressSecondary: false,
       child: child,
+    );
+    if (style != PageTransitionStyle.slideParallax ||
+        Theme.of(context).platform != TargetPlatform.iOS) {
+      return shell;
+    }
+    // 保留系统边缘手势的命中优先级（包括 WebView 区域）。普通页只让
+    // 内层执行位移，竖向全屏弹窗仍交给原构建器完整处理。
+    return const CupertinoPageTransitionsBuilder().buildTransitions<T>(
+      route,
+      context,
+      route.fullscreenDialog ? animation : kAlwaysCompleteAnimation,
+      route.fullscreenDialog ? secondaryAnimation : kAlwaysDismissedAnimation,
+      route.fullscreenDialog ? child : shell,
     );
   }
 
@@ -211,6 +230,8 @@ class _AppPageTransitionShellState extends State<AppPageTransitionShell> {
         primaryForward = Curves.easeOutCubic;
         primaryReverse = Curves.easeInCubic;
       case PageTransitionStyle.slideParallax:
+        primaryForward = _parallaxCurve;
+        primaryReverse = _parallaxCurve.flipped;
       case PageTransitionStyle.depthCard:
       case PageTransitionStyle.coverSlide:
       case PageTransitionStyle.none:
@@ -222,10 +243,9 @@ class _AppPageTransitionShellState extends State<AppPageTransitionShell> {
       curve: primaryForward,
       reverseCurve: primaryReverse,
     );
-    _secondaryCurve = CurvedAnimation(
-      parent: widget.secondaryAnimation,
-      curve: Curves.linearToEaseOut,
-      reverseCurve: Curves.easeInToLinear,
+    _secondaryCurve = _buildSecondaryCurve(
+      widget.style,
+      widget.secondaryAnimation,
     );
   }
 
@@ -258,26 +278,20 @@ class _AppPageTransitionShellState extends State<AppPageTransitionShell> {
   }) {
     final innerChild = content ?? widget.child;
 
-    // 默认「横向视差」直接复用 CupertinoPageTransition（完整保留原生边缘渐变影）。
-    if (widget.style == PageTransitionStyle.slideParallax) {
-      return CupertinoPageTransition(
-        primaryRouteAnimation: widget.suppressPrimary
-            ? kAlwaysCompleteAnimation
-            : widget.primaryAnimation,
-        secondaryRouteAnimation: widget.suppressSecondary
-            ? kAlwaysDismissedAnimation
-            : widget.secondaryAnimation,
-        linearTransition: inGesture,
-        child: innerChild,
-      );
-    }
-
     final primary = widget.suppressPrimary
         ? kAlwaysCompleteAnimation
         : (inGesture ? widget.primaryAnimation : _primaryCurve!);
     final secondary = widget.suppressSecondary
         ? kAlwaysDismissedAnimation
         : (inGesture ? widget.secondaryAnimation : _secondaryCurve!);
+
+    if (widget.style == PageTransitionStyle.slideParallax) {
+      return _ParallaxTransition(
+        primary: primary,
+        secondary: secondary,
+        child: innerChild,
+      );
+    }
 
     final Widget withSecondary = _buildSecondaryLayer(
       context: context,
@@ -444,6 +458,18 @@ class _SlideWithScrim extends StatelessWidget {
   }
 }
 
+CurvedAnimation _buildSecondaryCurve(
+  PageTransitionStyle style,
+  Animation<double> parent,
+) {
+  final parallax = style == PageTransitionStyle.slideParallax;
+  return CurvedAnimation(
+    parent: parent,
+    curve: parallax ? _parallaxCurve : Curves.linearToEaseOut,
+    reverseCurve: parallax ? _parallaxCurve.flipped : Curves.easeInToLinear,
+  );
+}
+
 /// 根据风格渲染下层页面退让视觉（被 [AppPageTransitionShell] 与
 /// [_DelegatedSecondaryTransition] 共用，保证同构与非同构下层页完全一致）。
 Widget _buildSecondaryLayer({
@@ -492,9 +518,15 @@ Widget _buildSecondaryLayer({
         },
       );
 
+    case PageTransitionStyle.slideParallax:
+      return _ParallaxTransition(
+        primary: kAlwaysCompleteAnimation,
+        secondary: secondary,
+        child: child,
+      );
+
     case PageTransitionStyle.coverSlide:
     case PageTransitionStyle.none:
-    case PageTransitionStyle.slideParallax:
       return child;
   }
 }
@@ -525,52 +557,34 @@ class _DelegatedSecondaryTransition extends StatefulWidget {
 
 class _DelegatedSecondaryTransitionState
     extends State<_DelegatedSecondaryTransition> {
-  static final Animatable<Offset> _kMiddleLeftTween = Tween<Offset>(
-    begin: Offset.zero,
-    end: const Offset(-1.0 / 3.0, 0.0),
-  );
-  static const Animation<Offset> _kZeroOffset = AlwaysStoppedAnimation<Offset>(
-    Offset.zero,
-  );
-
-  CurvedAnimation? _curvedSecondary;
-  late Animation<Offset> _curvedSlidePosition;
-  late Animation<Offset> _linearSlidePosition;
+  late CurvedAnimation _curvedSecondary;
 
   @override
   void initState() {
     super.initState();
-    _setupAnimations();
+    _curvedSecondary = _buildSecondaryCurve(
+      widget.style,
+      widget.secondaryAnimation,
+    );
   }
 
   @override
   void didUpdateWidget(_DelegatedSecondaryTransition oldWidget) {
     super.didUpdateWidget(oldWidget);
-    if (oldWidget.secondaryAnimation != widget.secondaryAnimation) {
-      _disposeAnimations();
-      _setupAnimations();
+    if (oldWidget.secondaryAnimation != widget.secondaryAnimation ||
+        oldWidget.style != widget.style) {
+      _curvedSecondary.dispose();
+      _curvedSecondary = _buildSecondaryCurve(
+        widget.style,
+        widget.secondaryAnimation,
+      );
     }
   }
 
   @override
   void dispose() {
-    _disposeAnimations();
+    _curvedSecondary.dispose();
     super.dispose();
-  }
-
-  void _setupAnimations() {
-    _curvedSecondary = CurvedAnimation(
-      parent: widget.secondaryAnimation,
-      curve: Curves.linearToEaseOut,
-      reverseCurve: Curves.easeInToLinear,
-    );
-    _curvedSlidePosition = _curvedSecondary!.drive(_kMiddleLeftTween);
-    _linearSlidePosition = widget.secondaryAnimation.drive(_kMiddleLeftTween);
-  }
-
-  void _disposeAnimations() {
-    _curvedSecondary?.dispose();
-    _curvedSecondary = null;
   }
 
   @override
@@ -578,28 +592,10 @@ class _DelegatedSecondaryTransitionState
     final coordinator = PredictiveBackCoordinator.instance;
     final route = widget.route;
     final gestureNotifier = route?.navigator?.userGestureInProgressNotifier;
-    final textDirection = Directionality.of(context);
 
     Widget buildContent(bool inGesture, Widget content) {
       final underPredictiveBack =
           route != null && coordinator.isUnderPredictiveBack(route);
-
-      if (widget.style == PageTransitionStyle.slideParallax) {
-        final Animation<Offset> position;
-        if (underPredictiveBack) {
-          position = _kZeroOffset;
-        } else if (inGesture) {
-          position = _linearSlidePosition;
-        } else {
-          position = _curvedSlidePosition;
-        }
-        return SlideTransition(
-          position: position,
-          textDirection: textDirection,
-          transformHitTests: false,
-          child: content,
-        );
-      }
 
       final Animation<double> effectiveSecondary;
       if (underPredictiveBack) {
@@ -607,7 +603,7 @@ class _DelegatedSecondaryTransitionState
       } else if (inGesture) {
         effectiveSecondary = widget.secondaryAnimation;
       } else {
-        effectiveSecondary = _curvedSecondary!;
+        effectiveSecondary = _curvedSecondary;
       }
 
       return _buildSecondaryLayer(

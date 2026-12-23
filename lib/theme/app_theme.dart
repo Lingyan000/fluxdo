@@ -52,19 +52,15 @@ PageTransitionsTheme _buildPageTransitionsTheme({
       ? const CupertinoPageTransitionsBuilder()
       : AppPageTransitionsBuilder(style: pageTransitionStyle);
 
-  final PageTransitionsBuilder iosBuilder;
-  if (pageTransitionStyle == PageTransitionStyle.slideParallax) {
-    iosBuilder = fullscreenSwipeBack
-        ? const FullscreenSwipeBackTransitionsBuilder(
-            CupertinoPageTransitionsBuilder(),
-          )
-        : const CupertinoPageTransitionsBuilder();
-  } else {
-    iosBuilder = FullscreenSwipeBackTransitionsBuilder(
-      AppPageTransitionsBuilder(style: pageTransitionStyle),
-      edgeOnly: !fullscreenSwipeBack,
-    );
-  }
+  final iosInner = AppPageTransitionsBuilder(style: pageTransitionStyle);
+  final hasSystemEdge = pageTransitionStyle == PageTransitionStyle.slideParallax;
+  final PageTransitionsBuilder iosBuilder =
+      !fullscreenSwipeBack && hasSystemEdge
+      ? iosInner
+      : FullscreenSwipeBackTransitionsBuilder(
+          iosInner,
+          edgeOnly: !fullscreenSwipeBack,
+        );
 
   return PageTransitionsTheme(
     builders: <TargetPlatform, PageTransitionsBuilder>{
