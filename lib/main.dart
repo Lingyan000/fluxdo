@@ -48,6 +48,7 @@ import 'services/network/cookie/cookie_devtools_extension.dart';
 import 'services/network/cookie/cookie_jar_service.dart';
 import 'services/network/cookie/cookie_store_observer.dart';
 import 'services/network/adapters/core_fallback_service.dart';
+import 'services/network/core/net_core_bindings.dart';
 import 'services/local_notification_service.dart';
 import 'services/data_management/cache_size_service.dart';
 import 'services/discourse_cache_manager.dart';
@@ -678,6 +679,9 @@ Future<void> main(List<String> arguments) async {
       // 日志落盘与启动日志（LogWriter 初始化前的日志已自动缓存在内存中，init 后自动 flush）
       () async {
         await LogWriter.init();
+        // 网络核心在首帧前就初始化了，那时日志还没就绪、核心日志回调没有绑上。
+        // 这里补绑，否则核心的建连、选址、DNS 日志只进系统日志，导出的应用日志里没有。
+        NetCoreBindings.instance.ensureLoggingBound();
         LogWriter.instance.write({
           'timestamp': DateTime.now().toIso8601String(),
           'level': 'info',
