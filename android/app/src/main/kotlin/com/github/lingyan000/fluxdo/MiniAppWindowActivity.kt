@@ -115,6 +115,7 @@ class MiniAppWindowActivity : FlutterActivity() {
     private val id: String? get() = intent.data?.lastPathSegment
     private var bridge: MethodChannel? = null
     private var webViewSurfaceChannel: WebViewSurfaceChannel? = null
+    private var publicFileChannel: PublicFileChannel? = null
     private var controls: MethodChannel? = null
     private var ownsProvidedFlutterEngine = false
     private var taskColor = 0
@@ -139,6 +140,9 @@ class MiniAppWindowActivity : FlutterActivity() {
         HcppOverlayWorkaroundFlutterJNI.bindHost(this, engine)
         webViewSurfaceChannel?.dispose()
         webViewSurfaceChannel = WebViewSurfaceChannel(engine)
+        // 让当前窗口直接把临时文件复制到用户选择的位置，避免回退到整文件传参。
+        publicFileChannel?.unbind(activity = this)
+        publicFileChannel = PublicFileChannel.bind(this, engine)
         bridge = MethodChannel(engine.dartExecutor.binaryMessenger, "com.fluxdo/mini_app_windows").also { child ->
             child.setMethodCallHandler { call, reply ->
                 val entry = MiniAppWindows.entries[id]
@@ -205,7 +209,16 @@ class MiniAppWindowActivity : FlutterActivity() {
         }
         super.onStop()
     }
+    @Suppress("DEPRECATION")
+    override fun onActivityResult(requestCode: Int, resultCode: Int, data: Intent?) {
+        if (publicFileChannel?.handleActivityResult(requestCode, resultCode, data) == true) return
+        if (PublicFileChannel.isOwnedSafRequestCode(requestCode)) return
+        super.onActivityResult(requestCode, resultCode, data)
+    }
+
     override fun cleanUpFlutterEngine(engine: FlutterEngine) {
+        publicFileChannel?.unbind(this, engine, engineDestroying = shouldDestroyEngineWithHost())
+        publicFileChannel = null
         HcppOverlayWorkaroundFlutterJNI.unbindHost(engine)
         bridge?.setMethodCallHandler(null)
         webViewSurfaceChannel?.dispose()
@@ -214,6 +227,8 @@ class MiniAppWindowActivity : FlutterActivity() {
         super.cleanUpFlutterEngine(engine)
     }
     override fun onDestroy() {
+        publicFileChannel?.unbind(activity = this, engineDestroying = shouldDestroyEngineWithHost())
+        publicFileChannel = null
         id?.let { key ->
             if (MiniAppWindows.activities[key]?.get() === this) MiniAppWindows.activities.remove(key)
         }

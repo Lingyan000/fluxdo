@@ -6,6 +6,9 @@ import 'mini_app_host_adapter.dart';
 abstract final class MiniAppHostEvents {
   static const handler = 'fluxdoMiniAppState';
 
+  // 每次只传一块，编码后最多 256 KiB。
+  static const fileChunkBytes = 192 * 1024;
+
   static String install(Uri entry, String token) =>
       '''(() => {
     if (window !== window.top || location.origin !== ${jsonEncode(entry.origin)} ||
@@ -46,6 +49,73 @@ abstract final class MiniAppHostEvents {
       dirty = true;
       if (!timer && !sending) timer = setTimeout(flush, 16);
     }
+    // 官方 files.save 获准后在主文档插入隐藏链接，点击后立即移除。
+    // 在 URL 有效时就打开流，按点击顺序排队。只有队首可被领取和分块读取。
+    const files = [];
+    let answering;
+    function removeFile(file) {
+      const index = files.indexOf(file);
+      if (index < 0) return;
+      files.splice(index, 1);
+      file.reader?.cancel().catch(() => {});
+      if (index === 0) notify();
+    }
+    function clearFile(id) {
+      if (!id || files[0]?.id !== id) return false;
+      removeFile(files[0]);
+      return files.length > 0;
+    }
+    document.addEventListener('click', async event => {
+      const link = event.target;
+      if (lifetime.signal.aborted || event.defaultPrevented ||
+          location.pathname !== ${jsonEncode(entry.path)} || !(link instanceof HTMLAnchorElement) ||
+          !link.hidden || !link.download || link.protocol !== 'blob:' ||
+          link.origin !== location.origin) return;
+      event.preventDefault();
+      const url = link.href;
+      if (files.some(file => file.url === url)) return;
+      const pending = {url, name:link.download, permission:answering, offset:0, size:0};
+      files.push(pending);
+      try {
+        const response = await fetch(url, {signal:lifetime.signal});
+        if (!response.ok || !files.includes(pending)) {
+          await response.body?.cancel();
+          return;
+        }
+        const length = response.headers.get('Content-Length');
+        pending.reader = response.body.getReader();
+        pending.size = length == null ? null : Number(length);
+      } catch { /* 保留大小 0，由原生层统一提示读取失败。 */ }
+      finally {
+        if (files.includes(pending)) {
+          pending.id = crypto.randomUUID();
+          if (files[0] === pending) notify();
+        }
+      }
+    }, {capture:true, signal:lifetime.signal});
+    async function readFileChunk(id, offset) {
+      const current = files[0];
+      if (!current?.claimed || current.id !== id || current.offset !== offset) return null;
+      let bytes = current.rest;
+      while (!bytes?.length) {
+        const part = await current.reader.read();
+        if (files[0] !== current) return null;
+        if (part.done) return {done:true, offset};
+        bytes = part.value;
+      }
+      // 浏览器给出的块长不固定，保留未传输部分的视图，不复制整块。
+      const chunk = bytes.subarray(0, $fileChunkBytes);
+      current.rest = bytes.length > chunk.length ? bytes.subarray(chunk.length) : null;
+      const base64 = await new Promise((resolve, reject) => {
+        const reader = new FileReader();
+        reader.onload = () => resolve(reader.result.split(',')[1]);
+        reader.onerror = reader.onabort = reject;
+        reader.readAsDataURL(new Blob([chunk]));
+      });
+      if (files[0] !== current) return null;
+      current.offset += chunk.length;
+      return {done:false, offset, base64};
+    }
     async function flush() {
       timer = undefined;
       if (lifetime.signal.aborted || sending) return;
@@ -80,12 +150,34 @@ abstract final class MiniAppHostEvents {
     }
     function dispose() {
       lifetime.abort();
+      for (const file of files) file.reader?.cancel().catch(() => {});
+      files.length = 0;
       clearTimeout(timer);
       cancelAnimationFrame(renderRequest);
       observer.disconnect();
       performanceObserver?.disconnect();
     }
     globalThis.fluxdoMiniAppEvents = Object.freeze({notify, dispose,
+      // 官方按钮在 click 内同步发起下载或打开链接，授权结果可能稍后才返回原生。
+      get answering() { return answering; },
+      answerPermission(signature, click) {
+        answering = signature;
+        try { click(); } finally { answering = undefined; }
+      },
+      cancelPermission(signature) {
+        if (!signature) return;
+        for (const file of files.filter(f => f.permission === signature && !f.claimed)) {
+          removeFile(file);
+        }
+      },
+      get fileSaveId() { return files[0]?.claimed ? null : files[0]?.id; },
+      takeFile(id) {
+        const file = files[0];
+        if (!id || file?.id !== id || file.claimed) return null;
+        file.claimed = true;
+        return {name:file.name, size:file.size};
+      },
+      readFileChunk, clearFile,
       get renderedFrame() { return renderedFrame; },
     });
     for (const name of ['fullscreenchange', 'visibilitychange']) {

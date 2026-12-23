@@ -138,7 +138,7 @@ void main() {
         Uri.parse('https://linux.do/apps/example?embed_mode=true'),
       ),
       'snapshot': MiniAppHostAdapter.snapshot,
-      'clear': MiniAppHostAdapter.clearExternalLinks,
+      'clear': MiniAppHostAdapter.clearPendingActions(signature),
       'allow': MiniAppHostAdapter.permissionOperation(signature, allow: true),
       'deny': MiniAppHostAdapter.permissionOperation(signature, allow: false),
     });

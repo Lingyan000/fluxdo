@@ -46,6 +46,7 @@ import '../../widgets/browser/browser_dock_motion.dart';
 import 'mini_app.dart';
 import 'mini_app_detail_page.dart';
 import 'mini_app_feedback_dialog.dart';
+import 'mini_app_file_save.dart';
 import 'mini_app_host_adapter.dart';
 import 'mini_app_host_events.dart';
 import 'mini_app_runtime_cache.dart';
@@ -1248,20 +1249,25 @@ class _MiniAppRunnerPageState extends ConsumerState<MiniAppRunnerPage>
           ref.read(miniAppRecentsProvider).record(_details.app);
         }
       }
+      final fileSaveId = raw['fileSaveId'];
       final externalLink = raw['externalLink'];
       if (raw['webPermission'] != true &&
           _permission == null &&
           !_permissionBusy &&
           !_openingLink &&
-          _nativeOverlays == 0 &&
-          externalLink is Map) {
-        final id = externalLink['id'];
-        final url = externalLink['url'];
-        if (id is String &&
-            id.length < 256 &&
-            url is String &&
-            url.length <= 8192) {
-          unawaited(_openHostLink(id, url, epoch, permissionRevision));
+          !_savingHostFile &&
+          _nativeOverlays == 0) {
+        if (fileSaveId is String && fileSaveId.length < 256) {
+          unawaited(_saveHostFile(fileSaveId, epoch));
+        } else if (externalLink is Map) {
+          final id = externalLink['id'];
+          final url = externalLink['url'];
+          if (id is String &&
+              id.length < 256 &&
+              url is String &&
+              url.length <= 8192) {
+            unawaited(_openHostLink(id, url, epoch, permissionRevision));
+          }
         }
       }
     } catch (error) {
@@ -1329,9 +1335,9 @@ class _MiniAppRunnerPageState extends ConsumerState<MiniAppRunnerPage>
       ).timeout(const Duration(seconds: 1)).catchError((_) => null);
     } finally {
       if (mounted && epoch == _documentEpoch && !granted) {
-        await _evaluate(MiniAppHostAdapter.clearExternalLinks)
-            .timeout(const Duration(seconds: 1))
-            .catchError((_) => null);
+        await _evaluate(
+          MiniAppHostAdapter.clearPendingActions(request.signature),
+        ).timeout(const Duration(seconds: 1)).catchError((_) => null);
       }
       if (mounted && epoch == _documentEpoch) {
         _permissionRevision++;
@@ -1577,6 +1583,64 @@ class _MiniAppRunnerPageState extends ConsumerState<MiniAppRunnerPage>
   bool _visualCapturePending = false;
   bool _openingLink = false;
   bool _takingHostLink = false;
+  bool _savingHostFile = false;
+
+  Future<void> _saveHostFile(String id, int epoch) async {
+    final controller = _controller;
+    bool isCurrent() =>
+        mounted &&
+        controller == _controller &&
+        epoch == _documentEpoch &&
+        _active &&
+        widget.visible &&
+        !_minimized &&
+        !_covered &&
+        !_backgrounded &&
+        AuthSession().isValid(_generation);
+
+    if (controller == null || !isCurrent()) return;
+    final l10n = context.l10n;
+    _savingHostFile = true;
+    try {
+      final payload = await _evaluate(MiniAppHostAdapter.takeFile(id))
+          .timeout(const Duration(seconds: 5));
+      // 轮询和通知可能携带相同的标识，只有第一次能取到文件。
+      if (payload == null || !isCurrent()) return;
+      final saved = await saveMiniAppFile(
+        payload,
+        isCurrent: isCurrent,
+        readChunk: (offset) async {
+          final result = await controller
+              .callAsyncJavaScript(
+                functionBody: MiniAppHostAdapter.readFileChunk,
+                arguments: {'id': id, 'offset': offset},
+              )
+              .timeout(const Duration(seconds: 5));
+          return result?.value;
+        },
+      );
+      if (saved && isCurrent()) {
+        _notice(l10n.share_fileSaved, type: ToastType.success);
+      }
+    } catch (error) {
+      if (isCurrent()) {
+        debugPrint('[MiniApp] 文件导出失败：${error.runtimeType}');
+        _notice(l10n.share_saveFailed, type: ToastType.error);
+      }
+    } finally {
+      var hasNext = false;
+      if (mounted && epoch == _documentEpoch && controller == _controller) {
+        hasNext =
+            await _evaluate(MiniAppHostAdapter.finishFile(id))
+                .timeout(const Duration(seconds: 1))
+                .catchError((_) => null) ==
+            true;
+      }
+      _savingHostFile = false;
+      // 队首变化的通知可能早于清理回调抵达，不要等到下一轮兜底轮询。
+      if (hasNext && isCurrent()) unawaited(_readState());
+    }
+  }
 
   Future<void> _openHostLink(
     String id,

@@ -85,7 +85,7 @@ abstract final class MiniAppHostAdapter {
         location.origin !== ${jsonEncode(entry.origin)} ||
         location.pathname !== ${jsonEncode(entry.path)} ||
         globalThis.fluxdoMiniAppLinks) return;
-    let pending = null, claimed = false, sequence = 0;
+    let pending = null, permission, claimed = false, sequence = 0;
     const documentId = Date.now().toString(36) + Math.random().toString(36);
     Object.defineProperty(globalThis, 'fluxdoMiniAppLinks', {value: Object.freeze({
       peek: () => claimed ? null : pending,
@@ -97,7 +97,9 @@ abstract final class MiniAppHostAdapter {
       finish: id => {
         if (pending?.id === id) { pending = null; claimed = false; }
       },
-      clear: () => { pending = null; claimed = false; }
+      clear: signature => {
+        if (!claimed && (!permission || permission === signature)) pending = null;
+      }
     })});
     window.open = function(url) {
       if (typeof url !== 'string' || !url.trim() || url.length > 8192) return null;
@@ -107,7 +109,10 @@ abstract final class MiniAppHostAdapter {
           (['https:', 'http:'].includes(target.protocol) &&
            !target.href.startsWith(target.origin + '/'))) return null;
       // 一个确认周期只接受一个请求，重复回调不排队轰炸用户。
-      if (!pending) pending = Object.freeze({id: documentId + ':' + (++sequence), url: target.href});
+      if (!pending) {
+        permission = globalThis.fluxdoMiniAppEvents?.answering;
+        pending = Object.freeze({id: documentId + ':' + (++sequence), url: target.href});
+      }
       globalThis.fluxdoMiniAppEvents?.notify();
       // 官方使用 noopener,noreferrer，本就不依赖返回窗口句柄。
       return null;
@@ -120,7 +125,20 @@ abstract final class MiniAppHostAdapter {
   static String finishExternalLink(String id) =>
       'globalThis.fluxdoMiniAppLinks?.finish(${jsonEncode(id)});';
 
-  static const clearExternalLinks = 'globalThis.fluxdoMiniAppLinks?.clear();';
+  static String clearPendingActions(String signature) =>
+      '''
+    globalThis.fluxdoMiniAppLinks?.clear(${jsonEncode(signature)});
+    globalThis.fluxdoMiniAppEvents?.cancelPermission(${jsonEncode(signature)});
+  ''';
+
+  static String takeFile(String id) =>
+      'globalThis.fluxdoMiniAppEvents?.takeFile(${jsonEncode(id)})';
+
+  static const readFileChunk =
+      'return await globalThis.fluxdoMiniAppEvents?.readFileChunk(id, offset);';
+
+  static String finishFile(String id) =>
+      'globalThis.fluxdoMiniAppEvents?.clearFile(${jsonEncode(id)})';
 
   static const css = '''
     .mini-app-page__header { display: none !important; }
@@ -228,6 +246,7 @@ abstract final class MiniAppHostAdapter {
     const measure = measures[measures.length - 1];
     return { compatible: !!header,
       externalLink: globalThis.fluxdoMiniAppLinks?.peek() || null,
+      fileSaveId: events?.fileSaveId || null,
       release,
       bootFailure,
       performance: measure && !waitingForRender ? {startTime:measure.startTime, ...measure.detail} : null,
@@ -261,7 +280,13 @@ abstract final class MiniAppHostAdapter {
           ? "dialog.removeAttribute('data-fluxdo-native-prompt');"
           : allow == null
           ? "dialog.setAttribute('data-fluxdo-native-prompt', '');"
-          : "dialog.removeAttribute('data-fluxdo-native-prompt'); dialog.querySelectorAll('button')[${allow ? 1 : 0}].click();"}
+          : '''
+    dialog.removeAttribute('data-fluxdo-native-prompt');
+    const click = () => dialog.querySelectorAll('button')[${allow ? 1 : 0}].click();
+    const events = globalThis.fluxdoMiniAppEvents;
+    if (events) events.answerPermission(state.permission.signature, click);
+    else click();
+    '''}
     return true;
   })()''';
 

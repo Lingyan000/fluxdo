@@ -150,6 +150,10 @@ class _Controller extends CfTestController {
   bool nativeSuspended = false, hostSuspended = false;
   Map<String, dynamic>? permission;
   Map<String, dynamic>? externalLink;
+  String? fileSaveId;
+  String? filePermission, lastAnswer;
+  final fileTakes = <String>[];
+  Completer<void>? fileGate;
   bool linkClaimed = false;
   Completer<bool>? permissionGate;
   void Function(bool)? onPermissionAnswer;
@@ -222,10 +226,23 @@ class _Controller extends CfTestController {
       destroyed = true;
       return null;
     }
-    if (source == MiniAppHostAdapter.clearExternalLinks) {
+    if (lastAnswer != null &&
+        source == MiniAppHostAdapter.clearPendingActions(lastAnswer!)) {
       externalLink = null;
+      if (filePermission == lastAnswer) fileSaveId = null;
       linkClaimed = false;
       return null;
+    }
+    if (fileSaveId != null &&
+        source == MiniAppHostAdapter.takeFile(fileSaveId!)) {
+      fileTakes.add(fileSaveId!);
+      fileSaveId = null;
+      await fileGate?.future;
+      return null;
+    }
+    if (fileTakes.isNotEmpty &&
+        source == MiniAppHostAdapter.finishFile(fileTakes.last)) {
+      return fileSaveId != null;
     }
     if (externalLink case final link?) {
       if (source == MiniAppHostAdapter.takeExternalLink(link['id'] as String)) {
@@ -247,6 +264,7 @@ class _Controller extends CfTestController {
       for (final allow in [false, true]) {
         if (source ==
             MiniAppHostAdapter.permissionOperation(signature, allow: allow)) {
+          lastAnswer = signature;
           onPermissionAnswer?.call(allow);
           return permissionGate == null ? true : permissionGate!.future;
         }
@@ -265,6 +283,7 @@ class _Controller extends CfTestController {
       'webPermission': permission != null,
       'permission': permission,
       'externalLink': linkClaimed ? null : externalLink,
+      'fileSaveId': fileSaveId,
     };
   }
 
@@ -349,7 +368,7 @@ void main() {
         );
   });
   for (final engine in MiniAppEngine.values) {
-    testWidgets('官方授权后外链接续、导航竞态与过期取消 (${engine.name})', (tester) async {
+    testWidgets('官方授权后文件导出、外链接续与过期取消 (${engine.name})', (tester) async {
       final platform = _Platform();
       final previous = InAppWebViewPlatform.instance;
       final previousLauncher = UrlLauncherPlatform.instance;
@@ -435,16 +454,17 @@ void main() {
       const url = 'https://hb.lafi.sh/tips';
       var serial = 0;
       Future<void> prompt({
+        bool saveFile = false,
         bool navigation = false,
         bool staleRead = false,
       }) async {
         controller.permission = {
           'signature': 'link-${++serial}',
           'title': '软块合成 请求操作',
-          'action': '打开外部链接',
-          'notice': url,
-          'allow': '允许打开',
-          'reject': '拒绝打开',
+          'action': saveFile ? '保存文件' : '打开外部链接',
+          'notice': saveFile ? '动态头像.svg' : url,
+          'allow': saveFile ? '允许保存' : '允许打开',
+          'reject': saveFile ? '拒绝保存' : '拒绝打开',
         };
         controller.permissionGate = Completer<bool>();
         controller.onPermissionAnswer = (allow) {
@@ -462,6 +482,9 @@ void main() {
                 );
               }),
             );
+          } else if (saveFile && allow) {
+            controller.fileSaveId = 'file-$serial';
+            controller.filePermission = controller.lastAnswer;
           } else if (allow) {
             controller.externalLink = {'id': 'link-$serial', 'url': url};
           }
@@ -477,12 +500,14 @@ void main() {
 
       Future<void> answer(bool allow, {bool accepted = true}) async {
         final oldPermission = controller.permission;
+        final takes = controller.fileTakes.length;
         await tester.tap(
           find.byKey(
             ValueKey('mini-app-permission-${allow ? 'allow' : 'reject'}'),
           ),
         );
         await tester.pump();
+        expect(controller.fileTakes.length, takes, reason: '网页授权尚未完成，不能提前读取文件');
         expect(
           find.text(t.externalLink_openInSystemBrowser),
           findsNothing,
@@ -512,6 +537,25 @@ void main() {
         await tester.pumpAndSettle();
         expect(controller.url, details.embedUrl);
       }
+
+      await prompt(saveFile: true);
+      await answer(true, accepted: false);
+      expect(controller.fileSaveId, isNull);
+      expect(controller.fileTakes, isEmpty);
+      final fileGate = controller.fileGate = Completer<void>();
+      await prompt(saveFile: true);
+      await answer(true);
+      expect(controller.fileTakes, ['file-2']);
+      await prompt(saveFile: true);
+      await answer(true);
+      await prompt();
+      await answer(false);
+      expect(controller.fileTakes, ['file-2'], reason: '第一份导出结束前不并发领取');
+      expect(controller.fileSaveId, 'file-3', reason: '拒绝外链不撤销已获准的文件');
+      controller.fileGate = null;
+      fileGate.complete();
+      await tester.pump();
+      expect(controller.fileTakes, ['file-2', 'file-3'], reason: '无需等下一次轮询');
 
       await prompt(staleRead: true);
       await answer(true);

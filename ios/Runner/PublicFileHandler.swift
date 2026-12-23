@@ -21,7 +21,7 @@ final class PublicFileHandler: NSObject {
   private var pendingFileName: String?
 
   /// 导出用的临时副本：用户可能改名，先拷一份带目标名的文件再交给系统。
-  private var pendingTempURL: URL?
+  private var pendingTempDirectory: URL?
 
   private weak var viewController: UIViewController?
 
@@ -92,25 +92,23 @@ final class PublicFileHandler: NSObject {
       return
     }
 
-    // 导出面板用文件本身的名字，所以先拷成目标名（源文件是 temp/outbox 里的
-    // 中转件，名字可能已经是对的，拷贝仍然是最省心的做法）
+    // 各窗口可以同时导出同名文件，给每次导出独立目录，保留面板显示的文件名。
     let tempDir = URL(fileURLWithPath: NSTemporaryDirectory())
       .appendingPathComponent("outbox-export", isDirectory: true)
+      .appendingPathComponent(UUID().uuidString, isDirectory: true)
     let target = tempDir.appendingPathComponent(fileName)
     do {
       try FileManager.default.createDirectory(at: tempDir, withIntermediateDirectories: true)
-      if FileManager.default.fileExists(atPath: target.path) {
-        try FileManager.default.removeItem(at: target)
-      }
       try FileManager.default.copyItem(at: URL(fileURLWithPath: sourcePath), to: target)
     } catch {
+      try? FileManager.default.removeItem(at: tempDir)
       result(FlutterError(code: "SAVE_FAILED", message: error.localizedDescription, details: nil))
       return
     }
 
     pendingResult = result
     pendingFileName = fileName
-    pendingTempURL = target
+    pendingTempDirectory = tempDir
 
     let picker = UIDocumentPickerViewController(forExporting: [target], asCopy: true)
     picker.delegate = self
@@ -120,10 +118,10 @@ final class PublicFileHandler: NSObject {
 
   private func finish(_ payload: Any?) {
     let reply = pendingResult
-    let temp = pendingTempURL
+    let temp = pendingTempDirectory
     pendingResult = nil
     pendingFileName = nil
-    pendingTempURL = nil
+    pendingTempDirectory = nil
     reply?(payload)
     if let temp {
       try? FileManager.default.removeItem(at: temp)

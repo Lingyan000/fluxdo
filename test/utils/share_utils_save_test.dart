@@ -207,6 +207,29 @@ void main() {
     expect(warning['stackTrace'], isNotEmpty);
   });
 
+  testWidgets('关闭内存回退后，原生面板不可用时提示失败且不传整份文件', (tester) async {
+    nativeError = PlatformException(code: 'NO_PICKER');
+    await tester.pumpWidget(
+      TranslationProvider(
+        child: MaterialApp(
+          navigatorKey: navigatorKey,
+          home: const Scaffold(body: SizedBox.shrink()),
+        ),
+      ),
+    );
+    final outcome = await tester.runAsync(
+      () => ShareUtils.saveFileAs(
+        XFile(source.path),
+        allowInMemoryFallback: false,
+      ),
+    );
+    expect(outcome!.shared, isFalse);
+    expect(nativeCalls, ['saveAs']);
+    expect(picker.calls, 0);
+    await tester.pumpAndSettle();
+    expect(find.text(S.current.share_saveFailed), findsOneWidget);
+  });
+
   testWidgets('原生及备用面板都失败时显示错误，异常进入正式版日志', (tester) async {
     nativeError = PlatformException(code: 'NO_VIEW_CONTROLLER');
     picker.error = PlatformException(code: 'SAVE_FAILED');

@@ -1396,6 +1396,7 @@ private final class MiniAppScenes {
 private final class MiniAppFlutterHost {
   let engine: FlutterEngine
   let controller: FlutterViewController
+  private let publicFiles = PublicFileHandler()
   let bridge: FlutterMethodChannel
   private let controls: FlutterMethodChannel
   let id: String
@@ -1418,6 +1419,8 @@ private final class MiniAppFlutterHost {
     controller = FlutterViewController(engine: engine, nibName: nil, bundle: nil)
     bridge = FlutterMethodChannel(name: "com.fluxdo/mini_app_windows", binaryMessenger: engine.binaryMessenger)
     controls = FlutterMethodChannel(name: "com.fluxdo/mini_app_window_controls", binaryMessenger: engine.binaryMessenger)
+    publicFiles.attach(viewController: controller)
+    publicFiles.register(messenger: engine.binaryMessenger)
     bridge.setMethodCallHandler { [weak self] call, reply in
       guard self != nil, MiniAppScenes.shared.entries[id]?.key == entry.key,
             let parent = MiniAppScenes.shared.channel else {
