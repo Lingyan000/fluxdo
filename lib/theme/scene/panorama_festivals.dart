@@ -1,7 +1,7 @@
 part of 'theme_scene.dart';
 
-/// 话题页的节日远景，沿用各自节日的色阶。
-extension _TopicFestivals on _Sky {
+/// 普通页面的节日远景，沿用各自节日的色阶。
+extension _PanoramaFestivals on _Sky {
   void _festiveSky(double top) {
     final gild = tone(0xffffd381, 0xffc74615);
     final gold = tone(0xffffedbb, 0xfffff8c4);

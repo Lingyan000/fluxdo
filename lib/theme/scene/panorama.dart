@@ -1,9 +1,9 @@
 part of 'theme_scene.dart';
 
-/// 手机话题页的背景只跟随画布与安全区变化。图案一直延伸到两侧，
-/// 不根据按钮位置留空，以免 AI 入口切换或标题变化时出现缺口。
-extension _TopicSky on _Sky {
-  void paintTopic(Color surface, double top) {
+/// 手机普通页面的背景只跟随画布与安全区变化。图案一直延伸到两侧，
+/// 不根据按钮位置留空，以免切换搜索或操作入口时出现缺口。
+extension _Panorama on _Sky {
+  void paintPanorama(Color surface, double top) {
     void panorama(void Function(double) draw) {
       final sky = Color(palette.sky);
       _wash(

@@ -1608,7 +1608,6 @@ class _TopicDetailPageState extends ConsumerState<TopicDetailPage>
     required TopicDetail? detail,
     required TopicDetailNotifier notifier,
     required Color? sceneSurface,
-    required bool hasTopicBackdrop,
   }) {
     final searchState = ref.watch(topicSearchProvider(widget.topicId));
 
@@ -1684,15 +1683,14 @@ class _TopicDetailPageState extends ConsumerState<TopicDetailPage>
                 );
               }
 
-              // 分栏右侧透出远景，手机单栏只透出适合阅读的整幅背景。
+              // 手机单栏直接透出路由的全宽远景，分栏右侧透出共享背景。
               // 首帧还没有滚动信息，直接进入中途楼层时先遮住标题背后。
-              final sharedScene =
-                  sceneSurface != null &&
-                  widget.embeddedMode &&
-                  !widget.truncateOnPush &&
-                  ThemeSceneLayout.maybeOf(context)?.masterWidth != null;
+              final hasScene = widget.embeddedMode
+                  ? !widget.truncateOnPush &&
+                        ThemeSceneLayout.maybeOf(context)?.masterWidth != null
+                  : Responsive.isMobile(context);
               final revealScene =
-                  (hasTopicBackdrop || sharedScene) &&
+                  hasScene &&
                   (_hasFirstPost || (widget.scrollToPostNumber ?? 1) <= 1);
               final transparent =
                   !isScrolledUnder &&
@@ -1719,10 +1717,6 @@ class _TopicDetailPageState extends ConsumerState<TopicDetailPage>
                 backgroundColor: transparent
                     ? Colors.transparent
                     : sceneSurface ?? surface,
-                // 透明色本身无法反映底下场景的明暗。
-                systemOverlayStyle: transparent && sceneSurface != null
-                    ? AdaptiveSurfaceColors.overlay(surface, surface)
-                    : null,
                 title: _buildAppBarTitle(
                   theme: theme,
                   detail: detail,
@@ -3588,13 +3582,6 @@ class _TopicDetailPageState extends ConsumerState<TopicDetailPage>
     }
 
     final scene = ref.watch(themeProvider.select((state) => state.pageScene));
-    final topicScene =
-        scene != null &&
-            !widget.embeddedMode &&
-            PageBackgroundScope.isActive(context) &&
-            Responsive.isMobile(context)
-        ? scene
-        : null;
 
     // AppBar 两个分支高度恒为 kToolbarHeight(搜索 AppBar 无 bottom,
     // 正常分支自身就是 PreferredSize(kToolbarHeight)),外层声明恒定
@@ -3609,7 +3596,6 @@ class _TopicDetailPageState extends ConsumerState<TopicDetailPage>
               theme: theme,
               detail: detail,
               notifier: notifier,
-              hasTopicBackdrop: topicScene != null,
               sceneSurface: scene != null
                   ? theme.colorScheme.surfaceContainerLow
                   : null,
@@ -3642,7 +3628,6 @@ class _TopicDetailPageState extends ConsumerState<TopicDetailPage>
     // 快捷回复层挂在 Scaffold 之外：遮罩盖住整页（含顶栏），而不只是 body
     final topicPage = Stack(
       children: [
-        if (topicScene != null) TopicSceneBackground(scene: topicScene),
         ValueListenableBuilder<bool>(
           valueListenable: _replySession.presentedNotifier,
           child: topicScaffold,

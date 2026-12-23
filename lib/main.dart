@@ -1114,7 +1114,8 @@ class _MainAppState extends ConsumerState<MainApp> {
                 ),
               ),
               builder: (context, child) {
-                final brightness = Theme.of(context).brightness;
+                final theme = Theme.of(context);
+                final brightness = theme.brightness;
                 // 用户背景图优先，场景只装饰顶栏，卡片和正文保留底色。
                 final scene = themeState.pageScene;
                 final tile = themeState.tiledTexture;
@@ -1163,10 +1164,14 @@ class _MainAppState extends ConsumerState<MainApp> {
                     }
                   }
                 }
+                // 自绘顶栏没有 AppBar，沿用主题为普通页面选定的状态栏明暗。
+                final overlay = theme.appBarTheme.systemOverlayStyle;
                 Widget result = AnnotatedRegion<SystemUiOverlayStyle>(
                   value: SystemUiOverlayStyle(
                     statusBarColor: Colors.transparent,
-                    statusBarIconBrightness: iconBrightness,
+                    statusBarIconBrightness:
+                        overlay?.statusBarIconBrightness ?? iconBrightness,
+                    statusBarBrightness: overlay?.statusBarBrightness,
                     systemNavigationBarIconBrightness: iconBrightness,
                     systemNavigationBarColor: Colors.transparent,
                     // Android 28 上 dividerColor 不能完全透明，用 withAlpha(1) 兼容
@@ -2258,7 +2263,10 @@ class _MainPageState extends ConsumerState<MainPage>
       page = Focus(autofocus: true, child: page);
     }
 
-    return page;
+    return HomeSceneScope(
+      active: _currentEntryId == NavEntryIds.home,
+      child: page,
+    );
   }
 
   /// 按偏好的顺序解析 entry 列表（含所有 kind）

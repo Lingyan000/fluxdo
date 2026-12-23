@@ -1,8 +1,32 @@
 import 'dart:math' as math;
 
+import 'package:common_ui/common_ui.dart' show PageBackgroundScope;
 import 'package:material_ui/material_ui.dart';
 
 import '../../theme/scene/theme_scene.dart';
+import '../../utils/platform_utils.dart';
+import '../../utils/responsive.dart';
+
+/// 首页与其他底栏页面共用一个路由，以当前入口区分它们。
+/// 新推入的路由在此作用域之外，首页还在栈内时也能独立绘制远景。
+class HomeSceneScope extends InheritedWidget {
+  const HomeSceneScope({super.key, required this.active, required super.child});
+
+  final bool active;
+
+  static bool isActive(BuildContext context) {
+    // 桌面没有手机的独立前景层，侧栏由根路由铺底。缩窄时两处仍要共用原画。
+    if (PlatformUtils.isDesktop && ModalRoute.isFirstOf(context) == true) {
+      return true;
+    }
+    final scope = context.dependOnInheritedWidgetOfExactType<HomeSceneScope>();
+    return scope?.active ?? false;
+  }
+
+  @override
+  bool updateShouldNotify(HomeSceneScope oldWidget) =>
+      active != oldWidget.active;
+}
 
 /// 分栏共用一幅顶栏。保留实际栏宽，拖动分隔线时图案也会让开分隔线。
 class ThemeSceneLayout extends InheritedWidget {
@@ -44,6 +68,18 @@ class ThemeSceneBackground extends StatelessWidget {
         ? 0.0
         : MediaQuery.maybeViewPaddingOf(context)?.top ?? 0.0;
     final layout = thumbnail ? null : ThemeSceneLayout.maybeOf(context);
+    // 仅普通手机页面使用全宽远景。路由背景和吸顶条的背景副本共用同一构图。
+    final ThemeSceneView view;
+    if (thumbnail) {
+      view = ThemeSceneView.thumbnail;
+    } else if (layout?.masterWidth == null &&
+        PageBackgroundScope.isActive(context) &&
+        Responsive.isMobile(context) &&
+        !HomeSceneScope.isActive(context)) {
+      view = ThemeSceneView.panorama;
+    } else {
+      view = ThemeSceneView.home;
+    }
     return ColoredBox(
       color: surface,
       child: LayoutBuilder(
@@ -62,49 +98,13 @@ class ThemeSceneBackground extends StatelessWidget {
                 surface: surface,
                 dark: scheme.brightness == Brightness.dark,
                 top: top,
-                thumbnail: thumbnail,
+                view: view,
                 leading: leading,
                 masterEnd: master == null ? null : leading + master,
               ),
             ),
           );
         },
-      ),
-    );
-  }
-}
-
-/// 话题页 Stack 的背景层。整幅图以页面为基准，按钮和标题的变动不参与布局。
-class TopicSceneBackground extends StatelessWidget {
-  const TopicSceneBackground({super.key, required this.scene});
-
-  final ThemeScene scene;
-
-  @override
-  Widget build(BuildContext context) {
-    final top = MediaQuery.viewPaddingOf(context).top;
-    final scheme = Theme.of(context).colorScheme;
-    final surface = scheme.surface.withValues(alpha: 1);
-    return Positioned(
-      top: 0,
-      left: 0,
-      right: 0,
-      height: top + ThemeScenePainter.height,
-      child: IgnorePointer(
-        child: RepaintBoundary(
-          // 边缘的抗锯齿像素也只与话题页底色混合，不透出原来的主景。
-          child: ColoredBox(
-            color: surface,
-            child: CustomPaint(
-              painter: ThemeScenePainter.topic(
-                scene: scene,
-                surface: surface,
-                dark: scheme.brightness == Brightness.dark,
-                top: top,
-              ),
-            ),
-          ),
-        ),
       ),
     );
   }

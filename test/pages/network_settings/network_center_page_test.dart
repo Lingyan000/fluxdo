@@ -1,3 +1,7 @@
+import 'dart:convert';
+import 'dart:io';
+
+import 'package:common_ui/common_ui.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:flutter_test/flutter_test.dart';
@@ -21,6 +25,14 @@ import 'package:fluxdo/services/network/core/net_core_transport_error.dart';
 import 'package:fluxdo/services/network/core/network_health_monitor.dart';
 import 'package:fluxdo/services/network/doh/network_settings_service.dart';
 import 'package:fluxdo/settings/definitions/network_defs.dart';
+import 'package:fluxdo/theme/app_theme.dart';
+import 'package:fluxdo/theme/festival_calendar.dart';
+import 'package:fluxdo/theme/scene/theme_scene.dart';
+import 'package:fluxdo/theme/theme_registry.dart';
+import 'package:fluxdo/theme/theme_resolver.dart';
+import 'package:fluxdo/theme/theme_spec.dart';
+import 'package:fluxdo/utils/platform_utils.dart';
+import 'package:fluxdo/widgets/common/theme_scene_background.dart';
 import 'package:fluxdo/widgets/settings/settings_group_page.dart';
 
 import 'ech_settings_card_test.dart' show host;
@@ -273,6 +285,129 @@ void main() {
     expect(copiedText, contains('[ExitTrace]'));
     expect(copiedText, isNot(contains('212.107.30.206')));
     expect(copiedText, isNot(contains('104.28.198.12')));
+  });
+
+  testWidgets('从首页进入连接页使用全宽雪景，切换搜索和明暗主题时状态栏保持可读', (tester) async {
+    PlatformUtils.debugDesktopOverride = false;
+    addTearDown(() => PlatformUtils.debugDesktopOverride = null);
+    tester.view.devicePixelRatio = 1;
+    tester.view.physicalSize = const Size(398, 866);
+    tester.view.viewPadding = tester.view.padding = const FakeViewPadding(
+      top: 47,
+    );
+    addTearDown(tester.view.reset);
+    FestivalCalendar.setAll(
+      FestivalCalendar.parse(
+        File(FestivalCalendar.assetPath).readAsStringSync(),
+      ),
+    );
+    final winter = FestivalCalendar.all.firstWhere((f) => f.id == 'winter');
+    ThemeRegistry.setFixed([
+      ThemeSpec.fromJson(
+        jsonDecode(
+          File('assets/themes/${winter.themeId}.json').readAsStringSync(),
+        ),
+      ),
+    ]);
+    addTearDown(() {
+      ThemeRegistry.setFixed(const []);
+      FestivalCalendar.setAll(const []);
+    });
+    final state = ThemeState(
+      mode: ThemeMode.system,
+      seedColor: Colors.blue,
+      debugFestivalId: winter.id,
+    );
+    final colors = ThemeResolver.resolve(
+      spec: state.effectiveColorSpec,
+      mode: state.mode,
+      black: false,
+      seed: state.effectiveSeedColor,
+      variant: state.schemeVariant,
+    );
+    ThemeData theme(bool dark) => buildAppTheme(
+      dark ? colors.dark : colors.light,
+      dark ? colors.darkColors : colors.lightColors,
+      state.effectiveShapes,
+      state,
+      fullscreenSwipeBack: false,
+      pageBackground: state.hasPageBackground,
+      style: state.effectiveStyle,
+    );
+    final nav = GlobalKey<NavigatorState>();
+    final home = ValueNotifier(true);
+    addTearDown(home.dispose);
+    await tester.pumpWidget(
+      TranslationProvider(
+        child: MaterialApp(
+          navigatorKey: nav,
+          theme: theme(false),
+          darkTheme: theme(true),
+          builder: (context, child) => PageBackgroundScope(
+            backgroundBuilder: (context) => ThemeSceneBackground(
+              scene: state.pageScene!,
+              scheme: Theme.of(context).colorScheme,
+            ),
+            transparentContent: state.transparentContent,
+            child: child!,
+          ),
+          home: ValueListenableBuilder(
+            valueListenable: home,
+            builder: (_, active, child) => HomeSceneScope(
+              active: active,
+              child: const RoutePageBackground(
+                independent: true,
+                child: PageBackdrop(),
+              ),
+            ),
+          ),
+        ),
+      ),
+    );
+    await tester.pumpAndSettle();
+    Iterable<ThemeSceneView> views() => tester
+        .widgetList<CustomPaint>(find.byType(CustomPaint))
+        .map((w) => w.painter)
+        .whereType<ThemeScenePainter>()
+        .map((p) => p.view);
+    // 首页前景和吸顶条都沿用原画，底栏其他入口使用远景。
+    expect(views().where((view) => view == ThemeSceneView.home), hasLength(2));
+    home.value = false;
+    await tester.pumpAndSettle();
+    expect(views(), isNotEmpty);
+    expect(views(), everyElement(ThemeSceneView.panorama));
+    home.value = true;
+    await tester.pumpAndSettle();
+    nav.currentState!.push(
+      InteractionPageRoute<void>(
+        builder: (_) => const NetworkConnectionsPage(),
+      ),
+    );
+    await tester.pumpAndSettle();
+    void checkBar(Brightness brightness) {
+      expect(views(), [ThemeSceneView.panorama]);
+      final overlay = SystemChrome.latestStyle!;
+      expect(overlay.statusBarColor, Colors.transparent);
+      expect(overlay.statusBarBrightness, brightness);
+      expect(
+        overlay.statusBarIconBrightness,
+        brightness == Brightness.light ? Brightness.dark : Brightness.light,
+      );
+    }
+
+    checkBar(Brightness.light);
+    final context = tester.element(find.byType(NetworkConnectionsPage));
+    await tester.tap(find.byTooltip(context.l10n.networkCenter_connSearchHint));
+    await tester.pumpAndSettle();
+    expect(find.byType(TextField), findsOneWidget);
+    checkBar(Brightness.light);
+    tester.platformDispatcher.platformBrightnessTestValue = Brightness.dark;
+    addTearDown(tester.platformDispatcher.clearPlatformBrightnessTestValue);
+    await tester.pumpAndSettle();
+    checkBar(Brightness.dark);
+    nav.currentState!.pop();
+    await tester.pumpAndSettle();
+    expect(views().where((view) => view == ThemeSceneView.home), hasLength(2));
   });
 
   testWidgets('NetworkConnectionsPage 展示在途与已完成请求，支持筛选与点击查看连接详情', (

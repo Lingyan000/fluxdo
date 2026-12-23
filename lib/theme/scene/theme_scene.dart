@@ -5,8 +5,8 @@ import 'package:material_ui/material_ui.dart';
 
 part 'sky.dart';
 part 'festivals.dart';
-part 'topic.dart';
-part 'topic_festivals.dart';
+part 'panorama.dart';
+part 'panorama_festivals.dart';
 part 'snowfall.dart';
 
 /// 顶栏原画的四个色阶。底色始终由当前主题提供，原画只在顶部渐显。
@@ -72,7 +72,8 @@ enum ThemeScene {
   static final festivals = values.where((s) => s.isFestival).asNameMap();
 }
 
-enum _SceneView { page, thumbnail, topic }
+/// 首页和分栏有主景锚点，手机普通页面使用贯穿整个顶栏的远景。
+enum ThemeSceneView { home, panorama, thumbnail }
 
 /// 顶栏只绘制一次静态画面。缩略图缩放整个画布，正常窗口只扩展留白和远景。
 class ThemeScenePainter extends CustomPainter {
@@ -81,26 +82,16 @@ class ThemeScenePainter extends CustomPainter {
     required this.surface,
     required this.dark,
     required this.top,
-    required bool thumbnail,
+    required this.view,
     this.masterEnd,
     this.leading = 0,
-  }) : _view = thumbnail ? _SceneView.thumbnail : _SceneView.page;
-
-  /// 手机话题页有独立的全宽构图，不使用首页的主景锚点和分栏坐标。
-  const ThemeScenePainter.topic({
-    required this.scene,
-    required this.surface,
-    required this.dark,
-    required this.top,
-  }) : _view = _SceneView.topic,
-       masterEnd = null,
-       leading = 0;
+  });
 
   final ThemeScene scene;
   final Color surface;
   final bool dark;
   final double top;
-  final _SceneView _view;
+  final ThemeSceneView view;
   final double? masterEnd;
   final double leading;
 
@@ -109,7 +100,7 @@ class ThemeScenePainter extends CustomPainter {
   @override
   void paint(Canvas canvas, Size size) {
     if (size.isEmpty) return;
-    final scale = _view == _SceneView.thumbnail
+    final scale = view == ThemeSceneView.thumbnail
         ? math.min(size.width / 390, size.height / height)
         : 1.0;
     final width = size.width / scale;
@@ -118,8 +109,8 @@ class ThemeScenePainter extends CustomPainter {
     canvas.translate(0, top);
     canvas.scale(scale);
     final sky = _Sky(canvas, width, dark, scene, masterEnd, leading);
-    if (_view == _SceneView.topic) {
-      sky.paintTopic(surface, top);
+    if (view == ThemeSceneView.panorama) {
+      sky.paintPanorama(surface, top);
     } else {
       sky.paint(surface, top);
     }
@@ -132,7 +123,7 @@ class ThemeScenePainter extends CustomPainter {
       surface != old.surface ||
       dark != old.dark ||
       top != old.top ||
-      _view != old._view ||
+      view != old.view ||
       masterEnd != old.masterEnd ||
       leading != old.leading;
 }

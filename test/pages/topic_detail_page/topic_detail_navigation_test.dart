@@ -39,11 +39,13 @@ import 'package:fluxdo/providers/topic_detail_provider.dart';
 import 'package:fluxdo/providers/user_content_providers.dart';
 import 'package:fluxdo/services/local_notification_service.dart';
 import 'package:fluxdo/services/discourse/discourse_service.dart';
+import 'package:fluxdo/theme/app_theme.dart';
 import 'package:fluxdo/theme/festival_calendar.dart';
 import 'package:fluxdo/theme/scene/theme_scene.dart';
 import 'package:fluxdo/theme/theme_registry.dart';
 import 'package:fluxdo/theme/theme_resolver.dart';
 import 'package:fluxdo/theme/theme_spec.dart';
+import 'package:fluxdo/utils/platform_utils.dart';
 import 'package:fluxdo/widgets/common/fullscreen_swipe_back.dart';
 import 'package:fluxdo/widgets/common/smart_avatar.dart';
 import 'package:fluxdo/widgets/common/theme_scene_background.dart';
@@ -432,6 +434,8 @@ void main() {
       ) async {
         const wide = Size(1144, 760);
         const narrow = Size(390, 812);
+        PlatformUtils.debugDesktopOverride = false;
+        addTearDown(() => PlatformUtils.debugDesktopOverride = null);
         tester.view.devicePixelRatio = 1;
         tester.view.physicalSize = split ? wide : narrow;
         const padding = FakeViewPadding(top: 46, bottom: 19);
@@ -469,18 +473,29 @@ void main() {
           seed: state.effectiveSeedColor,
           variant: state.schemeVariant,
         );
-        final theme = ThemeData(
-          colorScheme: brightness == Brightness.dark
-              ? colors.dark
-              : colors.light,
-          scaffoldBackgroundColor: Colors.transparent,
+        final dark = brightness == Brightness.dark;
+        final theme = buildAppTheme(
+          dark ? colors.dark : colors.light,
+          dark ? colors.darkColors : colors.lightColors,
+          state.effectiveShapes,
+          state,
+          fullscreenSwipeBack: false,
+          pageBackground: state.hasPageBackground,
+          style: state.effectiveStyle,
         );
         await tester.pumpWidget(
           PageBackgroundScope(
-            transparentContent: false,
-            backgroundBuilder: (_) => ThemeSceneBackground(
-              scene: state.pageScene!,
-              scheme: theme.colorScheme,
+            transparentContent: state.transparentContent,
+            backgroundBuilder: (_) => Consumer(
+              builder: (context, ref, _) {
+                final active = ref.watch(themeProvider).pageScene;
+                return active == null
+                    ? ColoredBox(color: theme.colorScheme.surface)
+                    : ThemeSceneBackground(
+                        scene: active,
+                        scheme: theme.colorScheme,
+                      );
+              },
             ),
             child: app(
               initialFloor: target,
@@ -508,9 +523,17 @@ void main() {
             overlay.value.statusBarIconBrightness,
             brightness == Brightness.light ? Brightness.dark : Brightness.light,
           );
+          expect(overlay.value.statusBarBrightness, brightness);
         }
 
-        final backdrop = find.byType(TopicSceneBackground);
+        // 贴底回复栏也会用 PageBackdrop 画一份对齐的背景，只检查路由本身。
+        final backdrop = find.byElementPredicate((element) {
+          final widget = element.widget;
+          final painter = widget is CustomPaint ? widget.painter : null;
+          return painter is ThemeScenePainter &&
+              painter.view == ThemeSceneView.panorama &&
+              element.findAncestorWidgetOfExactType<PageBackdrop>() == null;
+        });
         final showScene = target == 1;
         checkBar(transparent: showScene);
         await tester.pumpAndSettle();
@@ -518,7 +541,8 @@ void main() {
         checkBar(transparent: showScene);
         expect(backdrop, split ? findsNothing : findsOneWidget);
         if (!split && showScene) {
-          expect(tester.widget<TopicSceneBackground>(backdrop).scene, scene);
+          final painter = tester.widget<CustomPaint>(backdrop).painter;
+          expect((painter! as ThemeScenePainter).scene, scene);
           final sky = Rect.fromLTWH(
             0,
             0,
@@ -549,7 +573,7 @@ void main() {
           tester.view.physicalSize = split ? narrow : wide;
           await tester.pumpAndSettle();
           checkBar(transparent: false);
-          expect(backdrop, findsNothing);
+          expect(backdrop, split ? findsOneWidget : findsNothing);
           tester.view.physicalSize = split ? wide : narrow;
           await tester.pumpAndSettle();
           checkBar(transparent: true);

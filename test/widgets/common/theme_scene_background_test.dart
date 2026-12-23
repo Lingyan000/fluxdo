@@ -7,8 +7,10 @@ import 'package:flutter/foundation.dart' show listEquals;
 import 'package:flutter/rendering.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:fluxdo/theme/festival_calendar.dart';
-import 'package:fluxdo/theme/scene/theme_scene.dart' show ThemeScenePainter;
+import 'package:fluxdo/theme/scene/theme_scene.dart'
+    show ThemeScenePainter, ThemeSceneView;
 import 'package:fluxdo/theme/theme_style.dart';
+import 'package:fluxdo/utils/platform_utils.dart';
 import 'package:fluxdo/widgets/common/paper_texture.dart';
 import 'package:fluxdo/widgets/common/theme_scene_background.dart';
 import 'package:fluxdo/widgets/layout/master_detail_layout.dart';
@@ -117,26 +119,23 @@ void main() {
         size,
       );
       final results = <Uint32List>[];
-      final theme = ThemeData(colorScheme: scheme);
       for (final scene in ThemeScene.values) {
-        for (final (name, child) in [
-          ('首页', ThemeSceneBackground(scene: scene, scheme: scheme)),
-          (
-            '手机话题页',
-            Theme(
-              data: theme,
-              child: Stack(
-                fit: StackFit.expand,
-                children: [
-                  ColoredBox(color: scheme.surface),
-                  TopicSceneBackground(scene: scene),
-                ],
+        for (final home in [true, false]) {
+          final label = '${scene.name} 首页=$home ${scheme.brightness}';
+          final pixels = await _capture(
+            tester,
+            PageBackgroundScope(
+              transparentContent: false,
+              backgroundBuilder: (_) =>
+                  ThemeSceneBackground(scene: scene, scheme: scheme),
+              child: HomeSceneScope(
+                active: home,
+                child: const RoutePageBackground(child: SizedBox.expand()),
               ),
             ),
-          ),
-        ]) {
-          final label = '${scene.name} $name ${scheme.brightness}';
-          final pixels = await _capture(tester, child, size, inset: top);
+            size,
+            inset: top,
+          );
           final start =
               (top + ThemeScenePainter.height).toInt() * size.width.toInt();
           expect(
@@ -160,6 +159,35 @@ void main() {
         }
       }
     }
+  });
+
+  testWidgets('桌面首页缩窄时侧栏下的路由背景与标题栏仍共用原画', (tester) async {
+    PlatformUtils.debugDesktopOverride = true;
+    addTearDown(() => PlatformUtils.debugDesktopOverride = null);
+    tester.view.devicePixelRatio = 1;
+    tester.view.physicalSize = const Size(500, 720);
+    addTearDown(tester.view.reset);
+    await tester.pumpWidget(
+      MaterialApp(
+        builder: (_, child) => PageBackgroundScope(
+          transparentContent: false,
+          backgroundBuilder: (_) => const ThemeSceneBackground(
+            scene: ThemeScene.winter,
+            scheme: ColorScheme.light(),
+          ),
+          child: child!,
+        ),
+        home: const RoutePageBackground(
+          child: HomeSceneScope(active: true, child: PageBackdrop()),
+        ),
+      ),
+    );
+    final views = tester
+        .widgetList<CustomPaint>(find.byType(CustomPaint))
+        .map((w) => w.painter)
+        .whereType<ThemeScenePainter>()
+        .map((p) => p.view);
+    expect(views, [ThemeSceneView.home, ThemeSceneView.home]);
   });
 
   testWidgets('缩略图按自身宽度缩放，不沿用窗口的安全区或分栏', (tester) async {

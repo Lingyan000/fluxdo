@@ -1,6 +1,6 @@
 part of 'theme_scene.dart';
 
-/// 冬至话题页的雪景以整页为坐标系。状态栏下沿为纵向原点，
+/// 冬至的雪景以整页为坐标系。状态栏下沿为纵向原点，
 /// 与首页共用主题表面色，单独绘制延伸到屏幕边缘的霜花。
 extension _Snowfall on _Sky {
   void _snowfall(Color surface, double top) {

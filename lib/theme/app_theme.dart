@@ -356,6 +356,11 @@ ThemeData buildAppTheme(
     primaryIconTheme: appIconThemeDefaults.copyWith(color: scheme.onPrimary),
     // 操作入口使用强调色；正文辅助图标仍继承 onSurface，业务状态可显式覆写。
     appBarTheme: AppBarThemeData(
+      // 透明顶栏的颜色无法表示下方插画或纹理的明暗。内置背景沿用主题底色
+      // 选择状态栏图标，用户壁纸仍保留原本的处理。
+      systemOverlayStyle: pageBackground && !themeState.isTransparentActive
+          ? AdaptiveSurfaceColors.overlay(scheme.surface, scheme.surface)
+          : null,
       iconTheme: appIconThemeDefaults.copyWith(color: emphasis.accent),
       actionsIconTheme: appIconThemeDefaults.copyWith(color: emphasis.accent),
     ),
