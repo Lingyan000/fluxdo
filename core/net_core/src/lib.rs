@@ -182,6 +182,13 @@ pub struct NetConfig {
     /// ECH 配置（HTTPS 记录）专用的 DoH 服务器，缺省与 [`Self::doh_server`] 相同
     #[serde(default)]
     pub doh_server_ech: Option<String>,
+    /// [`Self::doh_server`] 域名的备用 IP。配了就直接连这些地址，不经系统 DNS 解析
+    /// 该域名；全部连不上才回到系统 DNS。不是 IP 的条目被忽略
+    #[serde(default)]
+    pub doh_server_bootstrap_ips: Vec<String>,
+    /// [`Self::doh_server_ech`] 域名的备用 IP，规则同上
+    #[serde(default)]
+    pub doh_server_ech_bootstrap_ips: Vec<String>,
     /// 公共 ECH 入口开关与自定义域名
     #[serde(default)]
     pub ech_dns_policy: ech_dns_policy::EchDnsPolicy,
@@ -253,6 +260,8 @@ impl Default for NetConfig {
             enable_doh: false,
             doh_server: None,
             doh_server_ech: None,
+            doh_server_bootstrap_ips: Vec::new(),
+            doh_server_ech_bootstrap_ips: Vec::new(),
             ech_dns_policy: Default::default(),
             prefer_ipv6: false,
             ip_preference: None,

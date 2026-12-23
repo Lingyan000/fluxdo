@@ -63,6 +63,79 @@ fn has_ipv4_answer(result: &Result<Option<hickory_proto::op::Message>>) -> bool 
 }
 
 /// 一次 DoH GET 的响应。
+/// DoH 服务器自身域名的备用 IP。
+///
+/// DoH 域名本身只能靠系统 DNS 解析；系统 DNS 被污染时它会被指到错误地址，DoH 整个
+/// 不可用。配了备用 IP 就直接连这些地址（SNI 与证书校验的主机名仍是 DoH 域名），
+/// 全部连不上才回到系统 DNS。
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct DohBootstrap {
+    /// A / AAAA 查询用的 DoH 服务器
+    pub server: Vec<IpAddr>,
+    /// ECH 配置查询用的 DoH 服务器
+    pub ech: Vec<IpAddr>,
+}
+
+impl DohBootstrap {
+    /// 解析宿主下发的字符串列表：不是 IP 的条目忽略，重复的只留一个。
+    pub fn parse(server: &[String], ech: &[String]) -> Self {
+        fn ips(kind: &str, values: &[String]) -> Vec<IpAddr> {
+            let mut out = Vec::with_capacity(values.len());
+            let mut ignored = 0usize;
+            for value in values {
+                match value.trim().parse::<IpAddr>() {
+                    Ok(ip) if !out.contains(&ip) => out.push(ip),
+                    Ok(_) => {}
+                    Err(_) => ignored += 1,
+                }
+            }
+            if ignored > 0 {
+                // 只记数量：条目内容来自用户输入，不进日志。
+                warn!("Ignoring {ignored} invalid {kind} DoH bootstrap address(es)");
+            }
+            out
+        }
+        Self {
+            server: ips("server", server),
+            ech: ips("ECH", ech),
+        }
+    }
+
+    pub fn is_empty(&self) -> bool {
+        self.server.is_empty() && self.ech.is_empty()
+    }
+
+    /// 进共享解析器的键：换了备用 IP 就不能复用旧解析器的连接器。
+    fn cache_key(&self) -> String {
+        let join = |ips: &[IpAddr]| {
+            ips.iter()
+                .map(IpAddr::to_string)
+                .collect::<Vec<_>>()
+                .join(",")
+        };
+        format!("{}/{}", join(&self.server), join(&self.ech))
+    }
+
+    /// 按 DoH 域名归并成连接器用的表。两台服务器同域名时合并两组地址。
+    fn hosts(&self, server: &Uri, ech: &Uri) -> HashMap<String, Vec<IpAddr>> {
+        let mut hosts: HashMap<String, Vec<IpAddr>> = HashMap::new();
+        for (uri, ips) in [(server, &self.server), (ech, &self.ech)] {
+            let Some(host) = uri.host() else { continue };
+            if ips.is_empty() {
+                continue;
+            }
+            // 与客户端传给连接器的主机名同一种写法（`authority.host().to_string()`）。
+            let entry = hosts.entry(host.to_string().to_ascii_lowercase()).or_default();
+            for ip in ips {
+                if !entry.contains(ip) {
+                    entry.push(*ip);
+                }
+            }
+        }
+        hosts
+    }
+}
+
 pub(crate) struct DohResponse {
     pub status: u16,
     pub content_type: Option<String>,
@@ -1902,6 +1975,29 @@ impl DnsResolver {
         .await
     }
 
+    /// 同 [`Self::shared_with_policy`]，另带 DoH 域名的备用 IP。
+    pub async fn shared_with_bootstrap(
+        doh_url: &str,
+        doh_url_ech: Option<&str>,
+        ip_preference: impl Into<IpPreference>,
+        upstream_proxy: Option<UpstreamProxyConfig>,
+        system_proxy: Option<UpstreamProxyConfig>,
+        ech_dns_policy: EchDnsPolicy,
+        bootstrap: DohBootstrap,
+    ) -> Result<Arc<Self>> {
+        Self::shared_in_with_bootstrap(
+            Self::shared_registry(),
+            doh_url,
+            doh_url_ech,
+            ip_preference,
+            upstream_proxy,
+            system_proxy,
+            Some(ech_dns_policy),
+            bootstrap,
+        )
+        .await
+    }
+
     #[cfg(test)]
     async fn shared_with_policy_in(
         registry: &FlightMutex<SharedResolverRegistry>,
@@ -1933,6 +2029,30 @@ impl DnsResolver {
         system_proxy: Option<UpstreamProxyConfig>,
         explicit_policy: Option<EchDnsPolicy>,
     ) -> Result<Arc<Self>> {
+        Self::shared_in_with_bootstrap(
+            registry,
+            doh_url,
+            doh_url_ech,
+            ip_preference,
+            upstream_proxy,
+            system_proxy,
+            explicit_policy,
+            DohBootstrap::default(),
+        )
+        .await
+    }
+
+    #[allow(clippy::too_many_arguments)]
+    async fn shared_in_with_bootstrap(
+        registry: &FlightMutex<SharedResolverRegistry>,
+        doh_url: &str,
+        doh_url_ech: Option<&str>,
+        ip_preference: impl Into<IpPreference>,
+        upstream_proxy: Option<UpstreamProxyConfig>,
+        system_proxy: Option<UpstreamProxyConfig>,
+        explicit_policy: Option<EchDnsPolicy>,
+        bootstrap: DohBootstrap,
+    ) -> Result<Arc<Self>> {
         let ip_preference = ip_preference.into();
         let normalized_doh_url_ech = doh_url_ech.filter(|value| *value != doh_url);
 
@@ -1943,7 +2063,7 @@ impl DnsResolver {
             let ech_dns_policy = explicit_policy
                 .unwrap_or_else(|| guard.shared_policy.clone())
                 .normalized();
-            let cache_key = Self::shared_cache_key(
+            let mut cache_key = Self::shared_cache_key(
                 doh_url,
                 normalized_doh_url_ech,
                 ip_preference,
@@ -1951,6 +2071,11 @@ impl DnsResolver {
                 system_proxy.as_ref(),
                 &ech_dns_policy,
             );
+            // 没配备用 IP 时键与以前完全一样。
+            if !bootstrap.is_empty() {
+                cache_key.push_str("|bootstrap=");
+                cache_key.push_str(&bootstrap.cache_key());
+            }
             let (hit, policy_gen, evicted) = guard.lookup(&cache_key);
             drop(guard);
             drop(evicted);
@@ -1960,12 +2085,13 @@ impl DnsResolver {
             (ech_dns_policy, cache_key, policy_gen)
         };
 
-        let mut resolver = Self::new(
+        let mut resolver = Self::new_with_bootstrap(
             doh_url,
             normalized_doh_url_ech,
             ip_preference,
             upstream_proxy.clone(),
             system_proxy.clone(),
+            &bootstrap,
         )
         .await?;
         resolver.ech_dns_policy = ech_dns_policy;
@@ -2148,15 +2274,37 @@ impl DnsResolver {
         upstream_proxy: Option<UpstreamProxyConfig>,
         system_proxy: Option<UpstreamProxyConfig>,
     ) -> Result<Self> {
+        Self::new_with_bootstrap(
+            doh_url,
+            doh_url_ech,
+            ip_preference,
+            upstream_proxy,
+            system_proxy,
+            &DohBootstrap::default(),
+        )
+        .await
+    }
+
+    /// 同 [`Self::new`]，另带 DoH 域名的备用 IP。
+    pub async fn new_with_bootstrap(
+        doh_url: &str,
+        doh_url_ech: Option<&str>,
+        ip_preference: impl Into<IpPreference>,
+        upstream_proxy: Option<UpstreamProxyConfig>,
+        system_proxy: Option<UpstreamProxyConfig>,
+        bootstrap: &DohBootstrap,
+    ) -> Result<Self> {
         let mut resolver = Self::empty(ip_preference);
         let uri = Self::parse_doh_url(doh_url)?;
-        resolver.doh_uri_ip = Some(uri.clone());
-        resolver.doh_uri_ech = match doh_url_ech {
-            Some(ech_url) => Some(Self::parse_doh_url(ech_url)?),
-            None => Some(uri),
+        let ech_uri = match doh_url_ech {
+            Some(ech_url) => Self::parse_doh_url(ech_url)?,
+            None => uri.clone(),
         };
-        // DoH 服务器自身的地址用系统 DNS 解析（dns=None），否则会递归回自己；
-        // 代理照常跟随，两台 DoH 服务器共用一个客户端（按站点分连接池）。
+        let bootstrap_hosts = bootstrap.hosts(&uri, &ech_uri);
+        resolver.doh_uri_ip = Some(uri);
+        resolver.doh_uri_ech = Some(ech_uri);
+        // DoH 服务器自身的地址用系统 DNS 解析（dns=None），否则会递归回自己；配了备用 IP
+        // 时先连备用 IP。代理照常跟随，两台 DoH 服务器共用一个客户端（按站点分连接池）。
         resolver.proxied = upstream_proxy
             .as_ref()
             .is_some_and(UpstreamProxyConfig::is_valid)
@@ -2172,7 +2320,8 @@ impl DnsResolver {
                     None,
                     resolver.resolve_timeout,
                 )
-                .with_ip_policy(resolver.ip_preference, resolver.ipv6.clone()),
+                .with_ip_policy(resolver.ip_preference, resolver.ipv6.clone())
+                .with_bootstrap_ips(bootstrap_hosts),
             ),
             None,
         )));
@@ -3294,5 +3443,120 @@ impl DnsResolver {
             )));
         }
         Ok(message)
+    }
+}
+
+#[cfg(test)]
+mod bootstrap_tests {
+    use super::*;
+
+    fn ip(value: &str) -> IpAddr {
+        value.parse().unwrap()
+    }
+
+    fn strings(values: &[&str]) -> Vec<String> {
+        values.iter().map(|value| (*value).to_owned()).collect()
+    }
+
+    #[test]
+    fn bootstrap_config_reads_both_lists_and_defaults_to_empty() {
+        let config: crate::NetConfig = serde_json::from_str(
+            r#"{"doh_server_bootstrap_ips":["1.1.1.1","2606:4700:4700::1111"],
+                "doh_server_ech_bootstrap_ips":["223.5.5.5"]}"#,
+        )
+        .unwrap();
+        assert_eq!(
+            DohBootstrap::parse(
+                &config.doh_server_bootstrap_ips,
+                &config.doh_server_ech_bootstrap_ips
+            ),
+            DohBootstrap {
+                server: vec![ip("1.1.1.1"), ip("2606:4700:4700::1111")],
+                ech: vec![ip("223.5.5.5")],
+            }
+        );
+
+        let absent: crate::NetConfig = serde_json::from_str("{}").unwrap();
+        assert!(
+            DohBootstrap::parse(
+                &absent.doh_server_bootstrap_ips,
+                &absent.doh_server_ech_bootstrap_ips
+            )
+            .is_empty()
+        );
+    }
+
+    #[test]
+    fn bootstrap_parse_ignores_invalid_and_duplicate_entries() {
+        let parsed = DohBootstrap::parse(
+            &strings(&[" 1.1.1.1 ", "dns.example", "", "1.1.1.1", "1.0.0.1:443"]),
+            &strings(&["not-an-ip"]),
+        );
+        assert_eq!(parsed.server, vec![ip("1.1.1.1")]);
+        assert!(parsed.ech.is_empty());
+    }
+
+    #[test]
+    fn bootstrap_hosts_are_keyed_by_doh_domain() {
+        let bootstrap = DohBootstrap {
+            server: vec![ip("1.1.1.1")],
+            ech: vec![ip("1.1.1.1"), ip("1.0.0.1")],
+        };
+        let same = DnsResolver::parse_doh_url("https://DNS.Example/dns-query").unwrap();
+        let hosts = bootstrap.hosts(&same, &same);
+        assert_eq!(hosts.len(), 1);
+        assert_eq!(hosts["dns.example"], vec![ip("1.1.1.1"), ip("1.0.0.1")]);
+
+        let other = DnsResolver::parse_doh_url("https://ech.example/dns-query").unwrap();
+        let hosts = bootstrap.hosts(&same, &other);
+        assert_eq!(hosts["dns.example"], vec![ip("1.1.1.1")]);
+        assert_eq!(hosts["ech.example"], vec![ip("1.1.1.1"), ip("1.0.0.1")]);
+
+        assert!(DohBootstrap::default().hosts(&same, &other).is_empty());
+    }
+
+    /// 换了备用 IP 要换解析器（连接器里带着旧地址）；没配时与原来的共享实例是同一个。
+    #[tokio::test]
+    async fn shared_resolver_is_keyed_by_bootstrap_addresses() {
+        let registry = FlightMutex::new(SharedResolverRegistry::new(4));
+        let url = "https://bootstrap-key.example/dns-query";
+        let shared = |bootstrap: DohBootstrap| {
+            DnsResolver::shared_in_with_bootstrap(
+                &registry,
+                url,
+                None,
+                false,
+                None,
+                None,
+                Some(EchDnsPolicy::default()),
+                bootstrap,
+            )
+        };
+        let one = DohBootstrap {
+            server: vec![ip("192.0.2.1")],
+            ech: Vec::new(),
+        };
+        let two = DohBootstrap {
+            server: vec![ip("192.0.2.2")],
+            ech: Vec::new(),
+        };
+        let first = shared(one.clone()).await.unwrap();
+        assert!(Arc::ptr_eq(&first, &shared(one).await.unwrap()));
+        assert!(!Arc::ptr_eq(&first, &shared(two).await.unwrap()));
+
+        let plain = shared(DohBootstrap::default()).await.unwrap();
+        assert!(!Arc::ptr_eq(&first, &plain));
+        let legacy = DnsResolver::shared_in(
+            &registry,
+            url,
+            None,
+            false,
+            None,
+            None,
+            Some(EchDnsPolicy::default()),
+        )
+        .await
+        .unwrap();
+        assert!(Arc::ptr_eq(&plain, &legacy));
     }
 }

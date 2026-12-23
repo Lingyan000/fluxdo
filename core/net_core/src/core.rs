@@ -63,13 +63,17 @@ impl Core {
         // DoH 开启时才建解析器；关闭时出站走系统 DNS
         let dns = match (config.enable_doh, config.doh_server.as_deref()) {
             (true, Some(server)) => Some(
-                DnsResolver::shared_with_policy(
+                DnsResolver::shared_with_bootstrap(
                     server,
                     config.doh_server_ech.as_deref(),
                     config.effective_ip_preference(),
                     config.upstream_proxy.clone(),
                     config.system_proxy.clone(),
                     config.ech_dns_policy.clone(),
+                    crate::dns::DohBootstrap::parse(
+                        &config.doh_server_bootstrap_ips,
+                        &config.doh_server_ech_bootstrap_ips,
+                    ),
                 )
                 .await?,
             ),
