@@ -1047,6 +1047,8 @@ class CfChallengeService {
     final abandonedQuietly =
         !result.reachedOrigin &&
         presentationNotifier.value == CfVerifyPresentation.hidden;
+    // 页面根本没打开（加载失败或从未进入可验证状态）：不计入连续失败次数、不触发冷却。
+    final failedBeforeReady = result.failedBeforeReady;
 
     // 验证成功后重置冷却期
     if (result.reachedOrigin) {
@@ -1067,6 +1069,14 @@ class CfChallengeService {
       if (abandonedQuietly) {
         CfChallengeLogger.log(
           '[VERIFY] Hidden verify abandoned, defer to next blocking request',
+        );
+        return result;
+      }
+      if (failedBeforeReady) {
+        CfChallengeLogger.log(
+          '[VERIFY] Verification page never opened '
+          '(stage=${result.stage.name}, pageReady=${result.pageReady}), '
+          'not counting toward cooldown',
         );
         return result;
       }
@@ -1178,8 +1188,21 @@ class _CfChallengePageState extends State<CfChallengePage> {
   Timer? _noChallengeCheckTimer;
   Timer? _loadStopFallbackTimer;
   Timer? _pageReadyFallbackTimer;
+  Timer? _mainDocumentCommitTimer;
+  Timer? _mainDocumentRetryTimer;
   Timer? _pillRevealTimer;
   Timer? _pillAttentionTimer;
+
+  /// 主文档超时未提交与主框架加载出错两种自动重载合计每个验证页最多一次。
+  bool _autoReloadUsed = false;
+
+  /// 自动重载已发出、新文档还没提交。重新打开入口会取消在途的加载，WebView 为被取消
+  /// 的那次补发一个 onLoadStop；这期间的 onLoadStop 不能当成「页面已打开」。
+  bool _awaitingCommitAfterAutoReload = false;
+
+  /// 已按「加载失败」收场、等用户重新加载或退出。这之后 WebView 自带的错误页还会
+  /// 回调提交与加载结束，不能把它当成验证页已打开。
+  bool _mainDocumentLoadFailed = false;
 
   /// 设置开启「自动点击验证勾选框」时，Turnstile 要人工操作后先替用户点一下
   /// （见 [CfAutoTapper]），点不成再按原路径交给用户。
@@ -1231,6 +1254,8 @@ class _CfChallengePageState extends State<CfChallengePage> {
   static const _revealStateWatchInterval = Duration(milliseconds: 150);
   static const _loadStopFallbackDelay = Duration(milliseconds: 1200);
   static const _pageReadyFallbackDelay = Duration(seconds: 4);
+  static const _mainDocumentCommitTimeout = Duration(seconds: 10);
+  static const _mainDocumentErrorRetryDelay = Duration(seconds: 2);
   static const _completionProbeTimeout = Duration(seconds: 8);
   static const _noChallengeProbeTimeout = Duration(milliseconds: 1800);
 
@@ -1273,6 +1298,131 @@ class _CfChallengePageState extends State<CfChallengePage> {
       });
     }
     _snapshotInitialClearance();
+    // 从验证页创建起就计时，避免弱网或连接卡死导致主文档一直不提交时无超时兜底。
+    _startMainDocumentCommitTimer();
+  }
+
+  void _markPageReady() {
+    _awaitingCommitAfterAutoReload = false;
+    _mainDocumentCommitTimer?.cancel();
+    _mainDocumentCommitTimer = null;
+    if (_mainDocumentLoadFailed || _observation.pageReady) return;
+    _observation = _observation.withStage(_observation.stage, pageReady: true);
+  }
+
+  void _startMainDocumentCommitTimer() {
+    _mainDocumentCommitTimer?.cancel();
+    _mainDocumentCommitTimer = Timer(
+      _mainDocumentCommitTimeout,
+      _onMainDocumentCommitTimeout,
+    );
+  }
+
+  void _onMainDocumentCommitTimeout() {
+    _mainDocumentCommitTimer = null;
+    if (!mounted ||
+        _hasPopped ||
+        _finishingFromVerifyResponse ||
+        _hasMarkedPageReady ||
+        _mainDocumentRetryTimer != null) {
+      return;
+    }
+    if (!_autoReloadUsed) {
+      _performAutoReload(
+        reason:
+            'main document not committed after '
+            '${_mainDocumentCommitTimeout.inSeconds}s',
+      );
+      return;
+    }
+    CfChallengeLogger.log(
+      '[VERIFY] Main document still not committed after auto reload '
+      '(${_mainDocumentCommitTimeout.inSeconds}s)',
+      level: 'warning',
+    );
+    _enterMainDocumentLoadFailed();
+  }
+
+  void _scheduleMainDocumentErrorRetry(String detail) {
+    _mainDocumentCommitTimer?.cancel();
+    _mainDocumentCommitTimer = null;
+    _pageReadyFallbackTimer?.cancel();
+    _loadStopFallbackTimer?.cancel();
+    _noChallengeCheckTimer?.cancel();
+    CfChallengeLogger.log(
+      '[VERIFY] Main frame load error ($detail), '
+      'scheduling auto reload in ${_mainDocumentErrorRetryDelay.inSeconds}s',
+      level: 'warning',
+    );
+    _mainDocumentRetryTimer = Timer(_mainDocumentErrorRetryDelay, () {
+      _mainDocumentRetryTimer = null;
+      _performAutoReload(reason: 'main frame load error: $detail');
+    });
+  }
+
+  void _performAutoReload({required String reason}) {
+    if (!mounted || _hasPopped || _finishingFromVerifyResponse) return;
+    if (_autoReloadUsed) return;
+    _autoReloadUsed = true;
+    CfChallengeLogger.log('[VERIFY] Auto reload: $reason', level: 'warning');
+    _timeoutTimer?.cancel();
+    _noChallengeCheckTimer?.cancel();
+    _loadStopFallbackTimer?.cancel();
+    _pageReadyFallbackTimer?.cancel();
+    _mainDocumentCommitTimer?.cancel();
+    _mainDocumentCommitTimer = null;
+    _mainDocumentRetryTimer?.cancel();
+    _mainDocumentRetryTimer = null;
+    _challengeRevealProbeGeneration++;
+    _startDocument();
+    _checkCount = 0;
+    _hasTimedOut = false;
+    _challengeWebViewVisible = false;
+    _hideOriginFallbackPage = false;
+    _originProbeGeneration = null;
+    // 自动重载期间保持「打开中/检查中」，不闪错误态；不递增 attempt（用户主动重载才递增）。
+    if (_observation.stage == CfVerificationStage.loadFailed) {
+      _report(CfVerificationStage.checking);
+    }
+    setState(() {
+      _progress = 0;
+    });
+    _startMainDocumentCommitTimer();
+    final controller = _controller;
+    if (controller == null) return;
+    _awaitingCommitAfterAutoReload = true;
+    // 重新打开入口地址而不是 reload()：主文档从没提交过时不一定有可重载的页面。
+    unawaited(
+      controller
+          .loadUrl(urlRequest: URLRequest(url: WebUri(widget.verifyUrl)))
+          .catchError((Object e) {
+            debugPrint('[CfChallenge] 自动重载验证页失败: $e');
+          }),
+    );
+  }
+
+  void _enterMainDocumentLoadFailed({String? description}) {
+    _awaitingCommitAfterAutoReload = false;
+    _mainDocumentLoadFailed = true;
+    _mainDocumentCommitTimer?.cancel();
+    _mainDocumentCommitTimer = null;
+    _mainDocumentRetryTimer?.cancel();
+    _mainDocumentRetryTimer = null;
+    _pageReadyFallbackTimer?.cancel();
+    _loadStopFallbackTimer?.cancel();
+    _noChallengeCheckTimer?.cancel();
+    _documentResponseBlocked = true;
+    _report(
+      CfVerificationStage.loadFailed,
+      loadErrorDescription: description,
+    );
+    if (_isBackground) {
+      _finish(CfVerificationStage.loadFailed);
+      return;
+    }
+    _timeoutTimer?.cancel();
+    setState(() => _hideOriginFallbackPage = true);
+    _syncStartupPage();
   }
 
   void _report(
@@ -1440,6 +1590,7 @@ class _CfChallengePageState extends State<CfChallengePage> {
       return;
     }
     _currentDocumentChallenged = true;
+    _markPageReady();
     final current = _interaction;
     if (event == 'interactiveEnd') {
       if (current == null || current.ended) return;
@@ -1717,6 +1868,10 @@ class _CfChallengePageState extends State<CfChallengePage> {
     _noChallengeCheckTimer?.cancel();
     _loadStopFallbackTimer?.cancel();
     _pageReadyFallbackTimer?.cancel();
+    _mainDocumentCommitTimer?.cancel();
+    _mainDocumentCommitTimer = null;
+    _mainDocumentRetryTimer?.cancel();
+    _mainDocumentRetryTimer = null;
     _pillRevealTimer?.cancel();
     _pillAttentionTimer?.cancel();
     _resetInteraction();
@@ -2475,6 +2630,10 @@ class _CfChallengePageState extends State<CfChallengePage> {
     _noChallengeCheckTimer?.cancel();
     _loadStopFallbackTimer?.cancel();
     _pageReadyFallbackTimer?.cancel();
+    _mainDocumentCommitTimer?.cancel();
+    _mainDocumentCommitTimer = null;
+    _mainDocumentRetryTimer?.cancel();
+    _mainDocumentRetryTimer = null;
     _challengeRevealProbeGeneration++;
     _startDocument();
     _checkCount = 0;
@@ -2493,6 +2652,10 @@ class _CfChallengePageState extends State<CfChallengePage> {
     setState(() {
       _progress = 0;
     });
+    // 用户主动重载不占用自动重载名额，但重新开始主文档 10 秒提交计时。
+    _awaitingCommitAfterAutoReload = false;
+    _mainDocumentLoadFailed = false;
+    _startMainDocumentCommitTimer();
     _controller?.reload();
   }
 
@@ -2522,6 +2685,10 @@ class _CfChallengePageState extends State<CfChallengePage> {
     setState(() => _hasPopped = true);
     _releaseStartupHost();
     _timeoutTimer?.cancel();
+    _mainDocumentCommitTimer?.cancel();
+    _mainDocumentCommitTimer = null;
+    _mainDocumentRetryTimer?.cancel();
+    _mainDocumentRetryTimer = null;
     _logPageResult();
     widget.onPageResult?.call(_observation);
     widget.onResult?.call(_observation.reachedOrigin);
@@ -2732,6 +2899,10 @@ class _CfChallengePageState extends State<CfChallengePage> {
     _noChallengeCheckTimer?.cancel();
     _loadStopFallbackTimer?.cancel();
     _pageReadyFallbackTimer?.cancel();
+    _mainDocumentCommitTimer?.cancel();
+    _mainDocumentCommitTimer = null;
+    _mainDocumentRetryTimer?.cancel();
+    _mainDocumentRetryTimer = null;
     _challengeRevealProbeGeneration++;
     _revealStateWatchGeneration++;
 
@@ -2878,6 +3049,7 @@ JSON.stringify({url: location.href, ready: document.readyState === 'complete',
     }
     final html = snapshot['html'];
     if (html is! String || html.isEmpty) return _VerificationDocument.unknown;
+    _markPageReady();
     // 普通 Discourse 页面也可能嵌 Turnstile 或加载 Cloudflare 资源。
     // 仅有控件时保留真实页面交互，不能据此报告 WAF 挑战。
     final isOrigin =
@@ -3041,14 +3213,27 @@ JSON.stringify({url: location.href, ready: document.readyState === 'complete',
     }());
   }
 
-  void _handlePageReady(InAppWebViewController controller, {String? reason}) {
-    if (_hasMarkedPageReady || _hasPopped || _finishingFromVerifyResponse) {
+  void _handlePageReady(
+    InAppWebViewController controller, {
+    String? reason,
+    bool documentCommitted = true,
+  }) {
+    if (_hasMarkedPageReady ||
+        _hasPopped ||
+        _finishingFromVerifyResponse ||
+        _mainDocumentRetryTimer != null) {
       return;
     }
     _hasMarkedPageReady = true;
     final generation = _loadGeneration;
     _loadStopFallbackTimer?.cancel();
     _pageReadyFallbackTimer?.cancel();
+    _mainDocumentCommitTimer?.cancel();
+    _mainDocumentCommitTimer = null;
+    _awaitingCommitAfterAutoReload = false;
+    if (documentCommitted) {
+      _markPageReady();
+    }
 
     if (reason != null) {
       debugPrint('[CfChallenge] 页面进入可验证状态: $reason');
@@ -3108,7 +3293,11 @@ JSON.stringify({url: location.href, ready: document.readyState === 'complete',
       if (_hasMarkedPageReady || _hasPopped || _finishingFromVerifyResponse) {
         return;
       }
-      _handlePageReady(controller, reason: 'timed fallback');
+      _handlePageReady(
+        controller,
+        reason: 'timed fallback',
+        documentCommitted: false,
+      );
     });
   }
 
@@ -3129,7 +3318,11 @@ JSON.stringify({url: location.href, ready: document.readyState === 'complete',
           _progress < 0.95) {
         return;
       }
-      _handlePageReady(controller, reason: 'progress fallback');
+      _handlePageReady(
+        controller,
+        reason: 'progress fallback',
+        documentCommitted: false,
+      );
     });
   }
 
@@ -3173,7 +3366,11 @@ JSON.stringify({url: location.href, ready: document.readyState === 'complete',
           );
         },
         onLoadStart: (controller, url) {
-          if (_hasPopped || _finishingFromVerifyResponse) return;
+          if (_hasPopped ||
+              _finishingFromVerifyResponse ||
+              _mainDocumentRetryTimer != null) {
+            return;
+          }
           final isCompletionNavigation = _hasSeenChallenge;
           _startDocument(url: url);
           if (_observation.stage == CfVerificationStage.widgetError) {
@@ -3204,16 +3401,25 @@ JSON.stringify({url: location.href, ready: document.readyState === 'complete',
           }
         },
         onPageCommitVisible: (controller, url) {
-          if (_finishingFromVerifyResponse) return;
+          if (_finishingFromVerifyResponse || _mainDocumentRetryTimer != null) {
+            return;
+          }
+          _awaitingCommitAfterAutoReload = false;
           _handlePageReady(controller, reason: 'onPageCommitVisible');
         },
         onProgressChanged: (controller, progress) {
-          if (_finishingFromVerifyResponse) return;
+          if (_finishingFromVerifyResponse || _mainDocumentRetryTimer != null) {
+            return;
+          }
           _progress = progress / 100;
           _scheduleLoadStopFallback(controller, progress);
         },
         onLoadStop: (controller, url) {
-          if (_finishingFromVerifyResponse) return;
+          if (_finishingFromVerifyResponse ||
+              _mainDocumentRetryTimer != null ||
+              _awaitingCommitAfterAutoReload) {
+            return;
+          }
           WebViewSettings.injectScrollFix(controller);
           _handlePageReady(controller, reason: 'onLoadStop');
         },
@@ -3258,21 +3464,20 @@ JSON.stringify({url: location.href, ready: document.readyState === 'complete',
           if (isExpectedCompletionAbort) return;
 
           if (_isVerifyUrl(request.url)) {
-            _documentResponseBlocked = true;
+            // 已经安排了主文档出错后的延迟自动重试，忽略同一次失败导航重复上报的错误。
+            if (_mainDocumentRetryTimer != null) return;
             final description = error.description.trim();
-            _report(
-              CfVerificationStage.loadFailed,
-              loadErrorDescription: description.isEmpty
-                  ? error.type.toString()
-                  : description,
-            );
-            if (_isBackground) {
-              _finish(CfVerificationStage.loadFailed);
+            final errorDetail = description.isEmpty
+                ? error.type.toString()
+                : description;
+            if (!_autoReloadUsed &&
+                (!_hasMarkedPageReady || !_hasSeenChallenge) &&
+                !_checkingOriginFallback &&
+                _interaction?.returningToOrigin != true) {
+              _scheduleMainDocumentErrorRetry(errorDetail);
               return;
             }
-            _timeoutTimer?.cancel();
-            setState(() => _hideOriginFallbackPage = true);
-            _syncStartupPage();
+            _enterMainDocumentLoadFailed(description: errorDetail);
           } else if (!_isBackground && !_startupActive) {
             ToastService.showError(
               context.l10n.cf_loadFailed(error.description),
