@@ -1,5 +1,7 @@
 import 'dart:math' as math;
 
+import 'package:flutter/foundation.dart';
+
 /// 验证页「替用户点 Turnstile 勾选框」的规则（纯函数，便于单测）。
 ///
 /// - 只在 Turnstile 明确要人工操作（`interactiveBegin` / `interactiveTimeout`）后点；
@@ -29,6 +31,13 @@ class CfTapPolicy {
   static const locateAttempts = 12;
   static const locateRetryDelay = Duration(milliseconds: 100);
 
+  /// 勾选框出现后模拟人类视觉反应的等待区间（避免瞬时点击触发风控）
+  static const reactionDelayMin = Duration(milliseconds: 420);
+  static const reactionDelayMax = Duration(milliseconds: 850);
+
+  @visibleForTesting
+  static Duration? debugReactionDelayOverride;
+
   /// 点了没效果，隔这么久再点
   static const retryDelay = Duration(milliseconds: 600);
 
@@ -36,14 +45,18 @@ class CfTapPolicy {
   static const maxAttemptsPerRound = 2;
 
   /// 同一文档最多点几次（`interactiveTimeout` 会开新回合，这里兜住总数）
-  static const maxAttemptsPerDocument = 3;
+  static const maxAttemptsPerDocument = 2;
 
   /// 同一个验证页（含点中后 Cloudflare 重发挑战换的新文档）最多点几次。
   ///
-  /// 点中、提交后 Cloudflare 不认会重发一轮挑战；文档额度每次换文档都清零，
-  /// 没有这个上限就会在每轮新挑战上一直点下去，直到 Cloudflare 显示
-  /// 「Stuck looping」也不交给用户。
-  static const maxAttemptsPerPage = 4;
+  /// 点中、提交后 Cloudflare 不认会重发一轮挑战；结合 [maxEffectivePerPage]，
+  /// 一旦已经点中提交过但被重发挑战，立即交回用户手动处理，避免连续重击把
+  /// Cloudflare 打进「陷入循环？」。
+  static const maxAttemptsPerPage = 2;
+
+  /// 同一个验证页最多自动点中（收到 `interactiveEnd`）几次。
+  /// 点中 1 次后若仍未回跳而被 CF 重发挑战，不再继续自动点按。
+  static const maxEffectivePerPage = 1;
 
   /// 勾选框位置（定位脚本按这几个数算点击点）：标准控件宽 ≥ [checkboxMinWidth]、
   /// 高 ≤ [checkboxMaxHeight]，勾选框在左侧 [checkboxLeft] 处（窄一点按
@@ -52,6 +65,21 @@ class CfTapPolicy {
   static const checkboxMaxHeight = 120.0;
   static const checkboxLeft = 32.0;
   static const checkboxLeftRatio = 0.12;
+
+  /// closed shadow root 宿主 div 兜底的最小高度（过滤细条布局占位 div）
+  static const shadowHostMinHeight = 40.0;
+
+  /// 勾选框中心允许的随机点击微偏移半径（CSS 像素）
+  static const checkboxJitter = 3.5;
+
+  /// 本回合首次点击前的随机人类反应延迟
+  static Duration reactionDelay(math.Random random) {
+    final override = debugReactionDelayOverride;
+    if (override != null) return override;
+    final minMs = reactionDelayMin.inMilliseconds;
+    final spanMs = reactionDelayMax.inMilliseconds - minMs;
+    return Duration(milliseconds: minMs + random.nextInt(spanMs + 1));
+  }
 
   /// 本页当前状态下该不该替用户点
   static bool shouldAttempt({
@@ -65,10 +93,12 @@ class CfTapPolicy {
     required int roundAttempts,
     required int documentAttempts,
     int pageAttempts = 0,
+    int pageEffectiveCount = 0,
   }) =>
       roundAttempts < maxAttemptsPerRound &&
       documentAttempts < maxAttemptsPerDocument &&
-      pageAttempts < maxAttemptsPerPage;
+      pageAttempts < maxAttemptsPerPage &&
+      pageEffectiveCount < maxEffectivePerPage;
 
   /// 控件内勾选框的偏移；不是标准尺寸返回 null（不点）
   static ({double dx, double dy})? checkboxOffset(double width, double height) {

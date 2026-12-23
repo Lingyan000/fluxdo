@@ -1,4 +1,5 @@
 import 'dart:async';
+import 'dart:math' as math;
 
 import 'cf_tap_policy.dart';
 
@@ -67,9 +68,11 @@ class CfAutoTapper {
     void Function(String message)? log,
     Future<void> Function(Duration duration)? delay,
     DateTime Function()? clock,
+    math.Random? random,
   }) : _log = log ?? _noLog,
        _delay = delay ?? Future<void>.delayed,
-       _clock = clock ?? DateTime.now;
+       _clock = clock ?? DateTime.now,
+       _random = random ?? math.Random();
 
   final Future<CfTapLocation> Function() _locate;
   final Future<CfTapDispatch> Function(double nx, double ny) _dispatch;
@@ -78,6 +81,7 @@ class CfAutoTapper {
   final void Function(String message) _log;
   final Future<void> Function(Duration duration) _delay;
   final DateTime Function() _clock;
+  final math.Random _random;
 
   static void _noLog(String _) {}
 
@@ -87,6 +91,9 @@ class CfAutoTapper {
 
   /// 整个验证页点过几次，换文档也不清零（见 [CfTapPolicy.maxAttemptsPerPage]）
   int _pageAttempts = 0;
+
+  /// 整个验证页已经点中提交过几次（收到 `interactiveEnd`），换文档不清零
+  int _pageEffectiveCount = 0;
   bool _roundEnded = false;
   Completer<void>? _effect;
   Future<CfTapOutcome>? _inFlight;
@@ -150,6 +157,7 @@ class CfAutoTapper {
       roundAttempts: _roundAttempts,
       documentAttempts: _documentAttempts,
       pageAttempts: _pageAttempts,
+      pageEffectiveCount: _pageEffectiveCount,
     );
 
     // 定位可以作废，已经发出的原生点按要等抬手。沿用它原来的超时，
@@ -165,6 +173,16 @@ class CfAutoTapper {
 
     int? deliveredAttempt;
     while (alive() && hasBudget()) {
+      // 本回合首次定位前先等待模拟人类视觉反应时间，既避免刚出框就瞬时点按，
+      // 也让页面布局撑开稳定后再取坐标。等待期间允许被交互结束或换页中止。
+      if (_roundAttempts == 0) {
+        final reaction = CfTapPolicy.reactionDelay(_random);
+        if (reaction > Duration.zero) {
+          await _delay(reaction);
+          if (!alive()) break;
+        }
+      }
+
       final location = await _locateWithRetry(alive);
       if (location == null || !alive()) break;
       if (!location.found) {
@@ -215,6 +233,7 @@ class CfAutoTapper {
       return CfTapOutcome.skipped;
     }
     _effectiveAt = _clock();
+    _pageEffectiveCount++;
     _log('[VERIFY][TAP] #$deliveredAttempt Turnstile 已响应');
     return CfTapOutcome.effective;
   }
@@ -224,7 +243,15 @@ class CfAutoTapper {
     CfTapLocation? last;
     final misses = <String>[];
     for (var i = 0; i < CfTapPolicy.locateAttempts; i++) {
-      if (i > 0) await _delay(CfTapPolicy.locateRetryDelay);
+      if (i > 0) {
+        final effect = _effect;
+        await (effect == null
+            ? _delay(CfTapPolicy.locateRetryDelay)
+            : Future.any<void>([
+                effect.future,
+                _delay(CfTapPolicy.locateRetryDelay),
+              ]));
+      }
       if (!alive()) return null;
       try {
         last = await _locate().timeout(CfTapPolicy.platformTimeout);

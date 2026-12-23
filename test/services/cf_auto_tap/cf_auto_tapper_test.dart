@@ -106,27 +106,28 @@ void main() {
       expect(h.taps, hasLength(CfTapPolicy.maxAttemptsPerDocument));
     });
 
-    test('点中后 Cloudflare 一直重发挑战：整页点满上限就不再点', () async {
+    test('点中后 Cloudflare 重发挑战：点中达到上限就不再继续自动点', () async {
       final h = _Harness()..turnstileReacts = true;
-      for (var i = 0; i < CfTapPolicy.maxAttemptsPerPage; i++) {
+      for (var i = 0; i < CfTapPolicy.maxEffectivePerPage; i++) {
         h.tapper.newDocument();
         expect(await h.tapper.run(), CfTapOutcome.effective);
       }
       h.tapper.newDocument();
       expect(await h.tapper.run(), CfTapOutcome.skipped);
-      expect(h.taps, hasLength(CfTapPolicy.maxAttemptsPerPage));
+      expect(h.taps, hasLength(CfTapPolicy.maxEffectivePerPage));
     });
 
-    test('新文档：额度清零', () async {
+    test('新文档：文档额度清零（未耗尽整页上限时可继续点）', () async {
       final h = _Harness();
-      var future = h.tapper.run();
-      await h.elapseEffectWindows();
-      await future;
-      expect(h.tapper.documentAttempts, 2);
+      final pending = h.tapper.run();
+      await pumpEventQueue();
+      expect(h.tapper.documentAttempts, 1);
       h.tapper.newDocument();
+      await h.elapseEffectWindows();
+      await pending;
       expect(h.tapper.documentAttempts, 0);
       h.turnstileReacts = true;
-      future = h.tapper.run();
+      final future = h.tapper.run();
       expect(await future, CfTapOutcome.effective);
     });
 
@@ -211,6 +212,36 @@ void main() {
       expect(results, everyElement(CfTapOutcome.effective));
       expect(h.taps.length, 1);
     });
+
+    test('首次点击前等待反应延迟，期间取消或交互结束时不派发点按', () async {
+      final reaction = Completer<void>();
+      final delays = <Duration>[];
+      final taps = <(double, double)>[];
+      late CfAutoTapper tapper;
+      tapper = CfAutoTapper(
+        locate: () async => _point,
+        dispatch: (nx, ny) async {
+          taps.add((nx, ny));
+          return const CfTapDispatch.ok();
+        },
+        canTap: () => true,
+        delay: (duration) {
+          delays.add(duration);
+          return reaction.future;
+        },
+      );
+      final pending = tapper.run();
+      await pumpEventQueue();
+      expect(delays, hasLength(1));
+      expect(delays.single >= CfTapPolicy.reactionDelayMin, isTrue);
+      expect(delays.single <= CfTapPolicy.reactionDelayMax, isTrue);
+      expect(taps, isEmpty);
+
+      tapper.interactionEnded();
+      reaction.complete();
+      expect(await pending, CfTapOutcome.skipped);
+      expect(taps, isEmpty);
+    });
   });
 
   group('CfNativeClick.decodeLocation', () {
@@ -286,7 +317,7 @@ void main() {
     });
   });
 
-  test('只认发出交互消息的 iframe，同尺寸的空 div、其他 iframe 和遮挡都不能通过', () async {
+  test('优先精确匹配交互 iframe，closed shadow root 时回退到宿主 div 并过滤干扰元素', () async {
     final result = await Process.run('node', [
       '-e',
       '''
@@ -295,26 +326,119 @@ const sender = {};
 const window = {_cf_chl_opt: {}, __fluxdoCfInteractionSource: sender};
 const innerWidth = 400, innerHeight = 800;
 const getComputedStyle = () => ({});
-const div = {
+const rect = () => ({left: 0, top: 0, width: 300, height: 65});
+const thinRect = () => ({left: 0, top: 0, width: 300, height: 20});
+const thinSpacerDiv = {
   children: [],
-  getBoundingClientRect: () => ({left: 0, top: 0, width: 300, height: 65}),
+  textContent: '',
+  getBoundingClientRect: thinRect,
   contains: () => false,
 };
-const frames = [];
-let hit = div;
+const textDiv = {
+  children: [],
+  textContent: '请完成验证',
+  getBoundingClientRect: rect,
+  contains: () => false,
+};
+const pageDiv = {
+  children: [],
+  textContent: '',
+  getBoundingClientRect: rect,
+  contains: () => false,
+};
+const stageHostDiv = {
+  children: [],
+  textContent: '',
+  getBoundingClientRect: rect,
+  contains: () => false,
+};
+const otherFrame = {
+  contentWindow: {},
+  getBoundingClientRect: rect,
+  contains: () => false,
+};
+const nestedFrame = {
+  contentWindow: {},
+  getBoundingClientRect: rect,
+  contains: () => false,
+};
+let challengeFrames = [];
+let fallbackFrames = [];
+let stageDivs = [];
+let divs = [];
+let hit = null;
 const document = {
-  querySelectorAll: selector => selector === 'div' ? [div] : frames,
+  querySelectorAll: selector => {
+    if (selector === 'iframe[src^="https://challenges.cloudflare.com/"]') {
+      return challengeFrames;
+    }
+    if (selector === '#challenge-stage div, #challenge-form div, #challenge-running div, .cf-turnstile div') {
+      return stageDivs;
+    }
+    if (selector === 'div') return divs;
+    return fallbackFrames;
+  },
   elementFromPoint: () => hit,
 };
 function locate() { return JSON.parse(${CfNativeClick.locatorScript}); }
+
+// 1. 没有本轮交互源时一律不点
+window.__fluxdoCfInteractionSource = null;
+divs = [stageHostDiv];
+hit = stageHostDiv;
 assert.equal(locate().ok, false);
-hit = {...div, contentWindow: {}};
-frames.push(hit);
+window.__fluxdoCfInteractionSource = sender;
+
+// 2. closed shadow root 场景：过滤无关 iframe、细条占位 div 和带文本 div，优先挑战容器内宿主 div
+challengeFrames = [otherFrame];
+fallbackFrames = [otherFrame];
+stageDivs = [stageHostDiv];
+divs = [thinSpacerDiv, textDiv, pageDiv, stageHostDiv];
+hit = otherFrame;
 assert.equal(locate().ok, false);
-hit.contentWindow = sender;
-assert.equal(locate().ok, true);
-hit = div;
+hit = thinSpacerDiv;
 assert.equal(locate().ok, false);
+hit = textDiv;
+assert.equal(locate().ok, false);
+hit = stageHostDiv;
+const shadowHit = locate();
+assert.equal(shadowHit.ok, true);
+assert.equal(shadowHit.source, 'shadow-host');
+assert.ok(shadowHit.x >= 32 - 3.5 && shadowHit.x <= 32 + 3.5);
+assert.ok(shadowHit.y >= 32.5 - 3.5 && shadowHit.y <= 32.5 + 3.5);
+
+// 3. 容器类名变动时回退到全页空 div
+stageDivs = [];
+hit = pageDiv;
+const pageHostHit = locate();
+assert.equal(pageHostHit.ok, true);
+assert.equal(pageHostHit.source, 'shadow-host');
+
+// 4. 嵌套 iframe 兜底（非 challenges.cloudflare.com 直出）可命中
+fallbackFrames = [otherFrame, nestedFrame];
+hit = nestedFrame;
+const nestedHit = locate();
+assert.equal(nestedHit.ok, true);
+assert.equal(nestedHit.source, 'iframe');
+
+// 5. light DOM 精确匹配到交互 iframe：只认它，被遮挡时不回退到宿主 div
+const matchedFrame = {
+  contentWindow: sender,
+  getBoundingClientRect: rect,
+  contains: () => false,
+};
+challengeFrames = [otherFrame, matchedFrame];
+fallbackFrames = [otherFrame, matchedFrame];
+stageDivs = [stageHostDiv];
+divs = [stageHostDiv];
+hit = matchedFrame;
+const exactHit = locate();
+assert.equal(exactHit.ok, true);
+assert.equal(exactHit.source, 'iframe');
+hit = stageHostDiv;
+const exactOccluded = locate();
+assert.equal(exactOccluded.ok, false);
+assert.equal(exactOccluded.reason, 'occluded');
 ''',
     ]);
     expect(result.exitCode, 0, reason: '${result.stdout}\n${result.stderr}');

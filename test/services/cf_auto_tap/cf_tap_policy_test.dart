@@ -1,3 +1,5 @@
+import 'dart:math' as math;
+
 import 'package:flutter_test/flutter_test.dart';
 import 'package:fluxdo/services/cf_auto_tap/cf_tap_policy.dart';
 
@@ -24,12 +26,13 @@ void main() {
     });
   });
 
-  test('整个验证页最多点 4 次', () {
+  test('整个验证页最多点 2 次，且最多自动点中 1 次', () {
     expect(
       CfTapPolicy.hasBudget(
         roundAttempts: 0,
         documentAttempts: 0,
-        pageAttempts: 3,
+        pageAttempts: 1,
+        pageEffectiveCount: 0,
       ),
       isTrue,
     );
@@ -37,27 +40,37 @@ void main() {
       CfTapPolicy.hasBudget(
         roundAttempts: 0,
         documentAttempts: 0,
-        pageAttempts: 4,
+        pageAttempts: 2,
+        pageEffectiveCount: 0,
+      ),
+      isFalse,
+    );
+    expect(
+      CfTapPolicy.hasBudget(
+        roundAttempts: 0,
+        documentAttempts: 0,
+        pageAttempts: 1,
+        pageEffectiveCount: 1,
       ),
       isFalse,
     );
   });
 
-  test('点击额度：每回合 2 次、每文档 3 次', () {
+  test('点击额度：每回合 2 次、每文档 2 次', () {
     expect(
       CfTapPolicy.hasBudget(roundAttempts: 0, documentAttempts: 0),
       isTrue,
     );
     expect(
-      CfTapPolicy.hasBudget(roundAttempts: 1, documentAttempts: 2),
+      CfTapPolicy.hasBudget(roundAttempts: 1, documentAttempts: 1),
       isTrue,
     );
     expect(
-      CfTapPolicy.hasBudget(roundAttempts: 2, documentAttempts: 2),
+      CfTapPolicy.hasBudget(roundAttempts: 2, documentAttempts: 1),
       isFalse,
     );
     expect(
-      CfTapPolicy.hasBudget(roundAttempts: 0, documentAttempts: 3),
+      CfTapPolicy.hasBudget(roundAttempts: 0, documentAttempts: 2),
       isFalse,
     );
   });
@@ -79,5 +92,14 @@ void main() {
       expect(CfTapPolicy.checkboxOffset(400, 400), isNull);
       expect(CfTapPolicy.checkboxOffset(120, 65), isNull);
     });
+  });
+
+  test('reactionDelay 落在设定的反应时间区间内', () {
+    final random = math.Random(42);
+    for (var i = 0; i < 30; i++) {
+      final delay = CfTapPolicy.reactionDelay(random);
+      expect(delay >= CfTapPolicy.reactionDelayMin, isTrue);
+      expect(delay <= CfTapPolicy.reactionDelayMax, isTrue);
+    }
   });
 }

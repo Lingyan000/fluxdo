@@ -1597,7 +1597,9 @@ class _CfChallengePageState extends State<CfChallengePage> {
     unawaited(_finishOnFreshClearance(interaction));
   }
 
-  /// 仅在本轮勾选结束后检查，避免普通续期误关验证页。回源可以随时抢先结束。
+  /// 仅在本轮勾选结束且页面已开始回跳（beforeunload / onLoadStart）时按新
+  /// Cookie 提前结束，避免回跳响应慢；页面未回跳前不抢关，防止拿到过不了
+  /// POST 校验的过渡态 Cookie，也防止后台恢复误关验证页。回源随时可抢先结束。
   Future<void> _finishOnFreshClearance(
     _VerificationInteraction interaction,
   ) async {
@@ -1607,6 +1609,10 @@ class _CfChallengePageState extends State<CfChallengePage> {
         (!interaction.automatic || _autoTapEnabled);
     if (await interaction.prepared != true) return;
     while (waiting()) {
+      if (!interaction.returningToOrigin) {
+        await Future<void>.delayed(CfTapPolicy.clearancePollInterval);
+        continue;
+      }
       Set<String> values = const {};
       try {
         final snapshot = await _readVerificationClearances();
@@ -1651,7 +1657,7 @@ class _CfChallengePageState extends State<CfChallengePage> {
     _autoTapper.newDocument();
     final interaction = _interaction;
     if (interaction != null &&
-        interaction.clearanceTimer?.isActive == true &&
+        (interaction.clearanceTimer?.isActive == true || interaction.ended) &&
         _isVerifyUrl(url)) {
       interaction.returningToOrigin = true;
       return;
@@ -2084,6 +2090,13 @@ class _CfChallengePageState extends State<CfChallengePage> {
   Future<void> _onChallengeNavigation(List<dynamic> args) async {
     if (_hasPopped || !mounted || _finishingFromVerifyResponse) return;
     final reason = args.isNotEmpty ? args.first.toString() : 'unknown';
+    if (reason == 'beforeunload' || reason == 'pagehide') {
+      final interaction = _interaction;
+      if (interaction != null &&
+          (interaction.clearanceTimer?.isActive == true || interaction.ended)) {
+        interaction.returningToOrigin = true;
+      }
+    }
     if (!_challengeWebViewVisible && _hideOriginFallbackPage) {
       // 已经覆盖中，不必重复触发 fallback 流程
       return;
