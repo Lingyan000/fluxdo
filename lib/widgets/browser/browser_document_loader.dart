@@ -4,10 +4,12 @@ import 'package:material_ui/material_ui.dart';
 import 'package:flutter_inappwebview/flutter_inappwebview.dart';
 
 import '../../constants.dart';
+import '../../l10n/s.dart';
 import '../../services/auth_session.dart';
 import '../../services/cf_challenge_service.dart';
 import '../../services/network/cookie/cookie_store_observer.dart';
 import '../../services/network/cookie/webview_cookie_priming.dart';
+import '../../services/webview_render_gone.dart';
 import '../../services/webview_settings.dart';
 import '../../services/windows_webview_environment_service.dart';
 
@@ -32,6 +34,7 @@ class _BrowserDocumentLoaderState extends State<BrowserDocumentLoader> {
   InAppWebViewController? _controller;
   bool _ready = false;
   bool _finished = false;
+  bool _renderGone = false;
   int _navigation = 0;
   late final int _authGeneration;
   late String _currentUrl;
@@ -106,8 +109,17 @@ JSON.stringify({url: location.href,
     }
   }
 
+  void _onRenderProcessGone() {
+    _controller = null;
+    if (mounted && !_renderGone) {
+      setState(() => _renderGone = true);
+    }
+    _fail(StateError(S.current.webview_renderGoneTitle), StackTrace.current);
+  }
+
   @override
   Widget build(BuildContext context) {
+    if (_renderGone) return const SizedBox.shrink();
     if (!_ready) return const Center(child: CircularProgressIndicator());
     return WebViewSettings.wrapWithScrollFix(
       InAppWebView(
@@ -124,6 +136,10 @@ JSON.stringify({url: location.href,
         onLoadStop: (controller, _) => _readDocument(controller),
         onReceivedServerTrustAuthRequest: (_, challenge) =>
             WebViewSettings.handleServerTrustAuthRequest(challenge),
+        onRenderProcessGone: WebViewRenderGone.onGone(
+          'browser_document_loader',
+          _onRenderProcessGone,
+        ),
         onReceivedError: (_, request, error) {
           if (request.isForMainFrame == true &&
               request.url.toString() == _currentUrl &&

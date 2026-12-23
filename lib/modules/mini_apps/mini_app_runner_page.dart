@@ -34,6 +34,7 @@ import '../../services/log/log_writer.dart';
 import '../../services/embedded_browser_controller_pool.dart';
 import '../../services/network/cookie/webview_cookie_priming.dart';
 import '../../services/navigation/app_route_observer.dart';
+import '../../services/webview_render_gone.dart';
 import '../../services/webview_settings.dart';
 import '../../services/webview_surface_capture.dart';
 import '../../services/windows_webview_environment_service.dart';
@@ -614,7 +615,7 @@ class _MiniAppRunnerPageState extends ConsumerState<MiniAppRunnerPage>
     });
   }
 
-  void _revoked() {
+  void _revoked({Object? error}) {
     if (!mounted) return;
     _modalBlur.reset();
     _viewEpoch++;
@@ -631,7 +632,7 @@ class _MiniAppRunnerPageState extends ConsumerState<MiniAppRunnerPage>
     setState(() {
       _active = false;
       _permission = null;
-      _error = StateError(context.l10n.miniApp_browserBusy);
+      _error = error ?? StateError(context.l10n.miniApp_browserBusy);
     });
     unawaited(_discardInactiveTabView());
   }
@@ -2527,10 +2528,25 @@ class _MiniAppRunnerPageState extends ConsumerState<MiniAppRunnerPage>
                                           );
                                         }
                                       },
-                                      onRenderProcessGone: (_, _) {
-                                        _traceWindowsLaunch('renderer-gone');
-                                        if (viewEpoch == _viewEpoch) _revoked();
-                                      },
+                                      onRenderProcessGone:
+                                          WebViewRenderGone.onGone(
+                                            'mini_app_runner',
+                                            () {
+                                              _traceWindowsLaunch(
+                                                'renderer-gone',
+                                              );
+                                              if (mounted &&
+                                                  viewEpoch == _viewEpoch) {
+                                                _revoked(
+                                                  error: StateError(
+                                                    context
+                                                        .l10n
+                                                        .webview_renderGoneTitle,
+                                                  ),
+                                                );
+                                              }
+                                            },
+                                          ),
                                       onWebContentProcessDidTerminate: (_) {
                                         if (viewEpoch == _viewEpoch) _revoked();
                                       },

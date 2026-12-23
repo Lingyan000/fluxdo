@@ -19,6 +19,7 @@ import '../../services/network/cookie/webview_cookie_priming.dart';
 import '../../services/preloaded_data_service.dart';
 import '../../services/toast_service.dart';
 import '../../services/webview_session_cookie_refresh_service.dart';
+import '../../services/webview_render_gone.dart';
 import '../../services/webview_settings.dart';
 import '../../services/windows_webview_environment_service.dart';
 import '../common/captcha_panel.dart';
@@ -246,6 +247,7 @@ class _WebViewLoginDialogState extends State<_WebViewLoginDialog> {
   Timer? _loadTimeout;
   int _attempt = 0;
   bool _expired = false;
+  bool _renderGone = false;
   final _abandonment = Completer<void>();
   bool get _abandoned => _abandonment.isCompleted;
   bool _finished = false; // 防止重复 pop / 回调重入
@@ -302,11 +304,12 @@ class _WebViewLoginDialogState extends State<_WebViewLoginDialog> {
       _phase != CaptchaPanelPhase.failed &&
       _phase != CaptchaPanelPhase.submitting;
 
-  void _failVerification({bool expired = false}) {
+  void _failVerification({bool expired = false, bool renderGone = false}) {
     if (!_verifying) return;
     _loadTimeout?.cancel();
     setState(() {
       _expired = expired;
+      _renderGone = renderGone;
       _phase = CaptchaPanelPhase.failed;
       _attemptWebView = null;
       _controller = null;
@@ -314,11 +317,26 @@ class _WebViewLoginDialogState extends State<_WebViewLoginDialog> {
     widget.onChallengeChanged(false);
   }
 
+  void _onRenderProcessGone(int attempt) {
+    if (!mounted || _finished || attempt != _attempt) return;
+    if (_verifying) {
+      _failVerification(renderGone: true);
+      return;
+    }
+    setState(() {
+      _attemptWebView = null;
+      _controller = null;
+    });
+    _finishFailure(LoginErrorKind.unknown, S.current.webview_renderGoneTitle);
+  }
+
   void _retryVerification() {
     if (_finished || _phase != CaptchaPanelPhase.failed) return;
     final ready = WebViewSettings.isWebViewReady();
     setState(() {
       _attempt++;
+      _expired = false;
+      _renderGone = false;
       _checkboxHeight = null;
       _challengeHeight = null;
       _controller = null;
@@ -1192,8 +1210,9 @@ document.close();
       CaptchaPanelPhase.checkbox => l.login_captchaCheckbox,
       CaptchaPanelPhase.challenge => l.captcha_challengeHint,
       CaptchaPanelPhase.submitting => l.login_captchaSubmitting,
-      CaptchaPanelPhase.failed =>
-        _expired ? l.captcha_expired : l.captcha_unavailable,
+      CaptchaPanelPhase.failed => _renderGone
+          ? l.webview_renderGoneTitle
+          : (_expired ? l.captcha_expired : l.captcha_unavailable),
     };
     return CaptchaPanel(
       phase: _phase,
@@ -1235,21 +1254,27 @@ document.close();
             mimeType: 'text/html',
             encoding: 'utf-8',
           ),
-    initialSettings: InAppWebViewSettings(
-      javaScriptEnabled: true,
-      transparentBackground: true,
-      supportZoom: false,
-      sharedCookiesEnabled: true,
-      thirdPartyCookiesEnabled: true,
-      userAgent: AppConstants.webViewUserAgentOverride,
-      javaScriptHandlersForMainFrameOnly: true,
-      javaScriptHandlersOriginAllowList: {
-        '^${RegExp.escape(AppConstants.baseUrl)}\$',
-      },
+    initialSettings: WebViewRenderGone.enable(
+      InAppWebViewSettings(
+        javaScriptEnabled: true,
+        transparentBackground: true,
+        supportZoom: false,
+        sharedCookiesEnabled: true,
+        thirdPartyCookiesEnabled: true,
+        userAgent: AppConstants.webViewUserAgentOverride,
+        javaScriptHandlersForMainFrameOnly: true,
+        javaScriptHandlersOriginAllowList: {
+          '^${RegExp.escape(AppConstants.baseUrl)}\$',
+        },
+      ),
     ),
     initialUserScripts: WebViewSettings.initialScripts(),
     onReceivedServerTrustAuthRequest: (_, challenge) =>
         WebViewSettings.handleServerTrustAuthRequest(challenge),
+    onRenderProcessGone: WebViewRenderGone.onGone(
+      'webview_login_dialog',
+      () => _onRenderProcessGone(attempt),
+    ),
     onWebViewCreated: (controller) {
       if (attempt != _attempt || !_verifying) return;
       _controller = controller;

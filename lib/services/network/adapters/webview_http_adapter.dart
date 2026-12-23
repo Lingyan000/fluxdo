@@ -175,7 +175,12 @@ class WebViewHttpAdapter implements HttpClientAdapter {
         exclusive: isHtmlSyncRequest,
         cancelled: cancelled,
       );
-      _controller = lease.value.controller;
+      final siteView = lease.value;
+      if (siteView.isRenderGone) {
+        lease.invalidate(failWaiters: false);
+        throw _renderGoneError(options);
+      }
+      _controller = siteView.controller;
       _throwIfSessionExpired(options);
       if (_forceClosed.isCompleted) throw StateError('WebView adapter closed');
 
@@ -323,6 +328,8 @@ class WebViewHttpAdapter implements HttpClientAdapter {
           fetchCacheMode: fetchCacheMode,
           prepareAppCookies: prepareAppCookies,
           cancelFuture: cancelFuture,
+          renderGoneFuture: siteView.renderGone,
+          isRenderGone: () => siteView.isRenderGone,
           totalWatch: totalWatch,
           cookiePrepElapsed: cookiePrepElapsed,
           retainUntil: (done) => streamDone = done,
@@ -413,6 +420,7 @@ class WebViewHttpAdapter implements HttpClientAdapter {
       debugPrint('[WebViewAdapter] Fetching: $method $url (id: $requestId)');
 
       final cancelFutureForRequest = cancelFuture;
+      final renderGoneFuture = siteView.renderGone;
       {
         unawaited(
           cancelFutureForRequest.then<void>((_) async {
@@ -427,8 +435,17 @@ class WebViewHttpAdapter implements HttpClientAdapter {
                 ),
               );
             }
-            if (cancelOptions != null) {
+            if (cancelOptions != null && !siteView.isRenderGone) {
               await _abortWebViewFetch(requestId);
+            }
+          }, onError: (_) {}),
+        );
+        unawaited(
+          renderGoneFuture.then<void>((_) {
+            final pending = _pendingRequests.remove(requestId);
+            final cancelOptions = activeCancelOptions;
+            if (pending != null && !pending.isCompleted && cancelOptions != null) {
+              pending.completeError(_renderGoneError(cancelOptions));
             }
           }, onError: (_) {}),
         );
@@ -471,13 +488,18 @@ class WebViewHttpAdapter implements HttpClientAdapter {
         unawaited(evalFuture.then<void>((_) {}, onError: (Object _) {}));
         await _awaitWithCancelAndTimeout(
           evalFuture,
-          cancelFuture: cancelFutureForRequest,
+          cancelFuture: Future.any<void>([
+            cancelFutureForRequest,
+            renderGoneFuture,
+          ]),
           timeout: timeout,
-          cancelError: () => DioException(
-            requestOptions: options,
-            type: DioExceptionType.cancel,
-            error: 'WebView request canceled',
-          ),
+          cancelError: () => siteView.isRenderGone
+              ? _renderGoneError(options)
+              : DioException(
+                  requestOptions: options,
+                  type: DioExceptionType.cancel,
+                  error: 'WebView request canceled',
+                ),
           timeoutError: () => DioException(
             requestOptions: options,
             type: DioExceptionType.receiveTimeout,
@@ -690,6 +712,7 @@ class WebViewHttpAdapter implements HttpClientAdapter {
         error is DioException ? error.type.name : error.runtimeType.toString(),
       );
       if (bodyRequestId != null &&
+          lease?.value.isRenderGone != true &&
           options.extra[resourceKindExtraKey] == resourceKindUpload) {
         await _collectUploadDiagnostics(options, bodyRequestId);
       }
@@ -720,10 +743,15 @@ class WebViewHttpAdapter implements HttpClientAdapter {
           if (id != null) {
             _runtime.removeResponse(id);
             _pendingRequests.remove(id);
-            // 合并请求收尾清理为单次 JS IPC，先终止浏览器任务并释放缓存，再允许独占任务导航；
-            // 清理超时或流式端口未确认即退出时淘汰当前无响应实例，但保留排队请求
-            // （failWaiters: false），待析构重建后在新实例上继续派发。
-            if (hasBrowserTask || hasStreamedBody || hasUploadDiagnostics) {
+            if (acquired?.value.isRenderGone == true) {
+              // 渲染进程已退出，跳过失效实例上的 JS 清理，直接淘汰等待重建。
+              acquired?.invalidate(failWaiters: false);
+            } else if (hasBrowserTask ||
+                hasStreamedBody ||
+                hasUploadDiagnostics) {
+              // 合并请求收尾清理为单次 JS IPC，先终止浏览器任务并释放缓存，再允许独占任务导航；
+              // 清理超时或流式端口未确认即退出时淘汰当前无响应实例，但保留排队请求
+              // （failWaiters: false），待析构重建后在新实例上继续派发。
               final cleaned = await _cleanupWebViewRequest(
                 id,
                 clearBody: hasStreamedBody,
@@ -749,6 +777,12 @@ class WebViewHttpAdapter implements HttpClientAdapter {
     }
   }
 
+  DioException _renderGoneError(RequestOptions options) => DioException(
+    requestOptions: options,
+    type: DioExceptionType.unknown,
+    error: StateError('WebView render process gone'),
+  );
+
   Future<ResponseBody> _fetchBinaryStreamResponse(
     RequestOptions options, {
     required String requestId,
@@ -759,6 +793,8 @@ class WebViewHttpAdapter implements HttpClientAdapter {
     required String? fetchCacheMode,
     required bool prepareAppCookies,
     required Future<void>? cancelFuture,
+    required Future<void> renderGoneFuture,
+    required bool Function() isRenderGone,
     required Stopwatch totalWatch,
     required Duration? cookiePrepElapsed,
     required void Function(Future<void>) retainUntil,
@@ -882,16 +918,48 @@ class WebViewHttpAdapter implements HttpClientAdapter {
               error: 'WebView request canceled',
             ),
           );
-          await _abortWebViewFetch(requestId);
+          if (!isRenderGone()) {
+            await _abortWebViewFetch(requestId);
+          }
         }, onError: (_) {}),
       );
     }
+    unawaited(
+      renderGoneFuture.then<void>((_) {
+        bridge.completeError(_renderGoneError(options));
+      }, onError: (_) {}),
+    );
 
+    final timeout =
+        options.receiveTimeout ??
+        options.connectTimeout ??
+        const Duration(seconds: 30);
     final headerWatch = Stopwatch()..start();
     Duration? jsEvalElapsed;
     try {
       final jsEvalWatch = Stopwatch()..start();
-      await _controller!.evaluateJavascript(source: script);
+      final evalFuture = _controller!.evaluateJavascript(source: script);
+      unawaited(evalFuture.then<void>((_) {}, onError: (Object _) {}));
+      await _awaitWithCancelAndTimeout(
+        evalFuture,
+        cancelFuture: Future.any<void>([
+          ?cancelFutureForRequest,
+          renderGoneFuture,
+        ]),
+        timeout: timeout,
+        cancelError: () => isRenderGone()
+            ? _renderGoneError(options)
+            : DioException(
+                requestOptions: options,
+                type: DioExceptionType.cancel,
+                error: 'WebView request canceled',
+              ),
+        timeoutError: () => DioException(
+          requestOptions: options,
+          type: DioExceptionType.receiveTimeout,
+          error: 'WebView request timeout',
+        ),
+      );
       jsEvalWatch.stop();
       jsEvalElapsed = jsEvalWatch.elapsed;
     } catch (e) {
@@ -899,10 +967,6 @@ class WebViewHttpAdapter implements HttpClientAdapter {
       rethrow;
     }
 
-    final timeout =
-        options.receiveTimeout ??
-        options.connectTimeout ??
-        const Duration(seconds: 30);
     final headers = await bridge.headersCompleter.future.timeout(
       timeout,
       onTimeout: () {

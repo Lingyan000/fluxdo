@@ -8,6 +8,7 @@ import 'package:flutter_inappwebview/flutter_inappwebview.dart';
 import '../../../constants.dart';
 import '../../log/log_writer.dart';
 import '../../network_logger.dart';
+import '../../webview_render_gone.dart';
 import '../../windows_webview_environment_service.dart';
 import 'h3_calibration_status.dart';
 import 'windows_h3_probe_environment.dart';
@@ -206,6 +207,7 @@ class FingerprintTemplateService {
   /// 隐藏 WebView 访问探针页，等页面内 fetch 完成（标题变化）或超时。
   Future<void> _probe(int port, Future<void> cancelled, {String path = _probePath, String? spki}) async {
     final done = Completer<void>();
+    unawaited(done.future.then<void>((_) {}, onError: (Object _) {}));
     HeadlessInAppWebView? webView;
     Future<void>? started;
     WindowsH3ProbeEnvironment? h3Environment;
@@ -234,11 +236,18 @@ class FingerprintTemplateService {
         initialUrlRequest: URLRequest(
           url: WebUri('https://localhost:$port$path'),
         ),
-        initialSettings: InAppWebViewSettings(
-          userAgent: AppConstants.webViewUserAgentOverride,
-          cacheEnabled: false,
-          useShouldOverrideUrlLoading: true,
+        initialSettings: WebViewRenderGone.enable(
+          InAppWebViewSettings(
+            userAgent: AppConstants.webViewUserAgentOverride,
+            cacheEnabled: false,
+            useShouldOverrideUrlLoading: true,
+          ),
         ),
+        onRenderProcessGone: WebViewRenderGone.onGone('fingerprint_probe', () {
+          if (!done.isCompleted) {
+            done.completeError(StateError('WebView render process gone'));
+          }
+        }),
         shouldOverrideUrlLoading: (controller, action) async {
           final uri = action.request.url;
           return uri != null && uri.scheme == 'https' && uri.host == 'localhost' &&
@@ -265,7 +274,7 @@ class FingerprintTemplateService {
         },
       );
       started = webView.run();
-      await Future.any([started, cancelled]).timeout(_probeTimeout);
+      await Future.any([started, done.future, cancelled]).timeout(_probeTimeout);
       if (stopped) return;
       await Future.any([done.future, cancelled]).timeout(_probeTimeout);
     } on TimeoutException {

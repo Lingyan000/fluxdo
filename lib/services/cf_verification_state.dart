@@ -58,6 +58,7 @@ class CfVerificationState {
     this.originEvidence,
     this.lastWidgetErrorCode,
     this.loadErrorDescription,
+    this.renderProcessGone = false,
   });
 
   final int round;
@@ -72,6 +73,9 @@ class CfVerificationState {
   /// 控件最近一次报告的公开错误码，仅在该错误仍是当前状态时显示。
   final String? lastWidgetErrorCode;
   final String? loadErrorDescription;
+
+  /// 本轮因 WebView 渲染进程崩溃或被系统回收而收场（不计入验证失败冷却）。
+  final bool renderProcessGone;
 
   /// 验证已完成，包含尚未跳回源站就已确认本轮新 Cookie 的情况。
   bool get reachedOrigin => originEvidence != null;
@@ -98,6 +102,7 @@ class CfVerificationState {
     CfOriginEvidence? origin,
     String? widgetErrorCode,
     String? loadErrorDescription,
+    bool? renderProcessGone,
   }) {
     final sources = observed != null && !evidence.contains(observed)
         ? Set<CfChallengeEvidence>.unmodifiable({...evidence, observed})
@@ -109,11 +114,15 @@ class CfVerificationState {
     final loadError = next == CfVerificationStage.loadFailed
         ? loadErrorDescription ?? this.loadErrorDescription
         : null;
+    final gone =
+        renderProcessGone ??
+        (next == CfVerificationStage.loadFailed && this.renderProcessGone);
     if (stage == next &&
         identical(sources, evidence) &&
         lastStatus == lastHttpStatus &&
         lastCode == lastWidgetErrorCode &&
         loadError == this.loadErrorDescription &&
+        gone == this.renderProcessGone &&
         origin == originEvidence) {
       return this;
     }
@@ -126,6 +135,7 @@ class CfVerificationState {
       originEvidence: origin,
       lastWidgetErrorCode: lastCode,
       loadErrorDescription: loadError,
+      renderProcessGone: gone,
     );
   }
 }

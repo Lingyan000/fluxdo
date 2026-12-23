@@ -6,6 +6,7 @@ import 'package:flutter_inappwebview/flutter_inappwebview.dart';
 import 'package:material_ui/material_ui.dart';
 
 import '../../../../l10n/s.dart';
+import '../../../../services/webview_render_gone.dart';
 import '../../../../services/webview_settings.dart';
 import '../../../../services/windows_webview_environment_service.dart';
 import '../../../../widgets/common/captcha_panel.dart';
@@ -52,6 +53,7 @@ class _MetaverseCaptchaContentState extends State<MetaverseCaptchaContent> {
   Timer? _timeout;
   int _attempt = 0;
   bool _done = false;
+  bool _renderGone = false;
   late final _lifecycle = AppLifecycleListener(
     onStateChange: (state) {
       if (state == AppLifecycleState.paused ||
@@ -71,16 +73,18 @@ class _MetaverseCaptchaContentState extends State<MetaverseCaptchaContent> {
   void _start() {
     _attempt++;
     _phase = CaptchaPanelPhase.loading;
+    _renderGone = false;
     _height = null;
     _timeout?.cancel();
     _timeout = Timer(const Duration(seconds: 45), _fail);
   }
 
-  void _fail() {
+  void _fail({bool renderGone = false}) {
     if (!mounted || _done) return;
     _timeout?.cancel();
     setState(() {
       _attempt++;
+      _renderGone = renderGone;
       _phase = CaptchaPanelPhase.failed;
     });
   }
@@ -120,7 +124,7 @@ class _MetaverseCaptchaContentState extends State<MetaverseCaptchaContent> {
         setState(() => _height = height);
       }
     } else if (type == 'error') {
-      _fail();
+      _fail(renderGone: value == 'render_gone');
     }
   }
 
@@ -151,7 +155,9 @@ class _MetaverseCaptchaContentState extends State<MetaverseCaptchaContent> {
             phase: _phase,
             contentHeight: _height,
             message: _phase == CaptchaPanelPhase.failed
-                ? context.l10n.captcha_expired
+                ? (_renderGone
+                      ? context.l10n.webview_renderGoneTitle
+                      : context.l10n.captcha_expired)
                 : context.l10n.metaverse_captchaHint,
             onRetry: () => setState(_start),
             child: _phase == CaptchaPanelPhase.failed
@@ -231,6 +237,10 @@ class _CaptchaWebView extends StatelessWidget {
       },
       onReceivedServerTrustAuthRequest: (_, challenge) =>
           WebViewSettings.handleServerTrustAuthRequest(challenge),
+      onRenderProcessGone: WebViewRenderGone.onGone(
+        'metaverse_captcha',
+        () => onEvent('error', 'render_gone'),
+      ),
     );
   }
 }

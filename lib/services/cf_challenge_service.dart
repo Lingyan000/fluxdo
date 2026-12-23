@@ -30,6 +30,7 @@ import 'cf_verification_state.dart';
 import 'cf_clearance_refresh_service.dart';
 import 'embedded_browser_controller_pool.dart';
 import 'toast_service.dart';
+import 'webview_render_gone.dart';
 import 'webview_settings.dart';
 import 'windows_webview_environment_service.dart';
 import '../l10n/s.dart';
@@ -1064,9 +1065,11 @@ class CfChallengeService {
         await cookieJarService.restoreCfClearance(backupCfClearance);
         debugPrint('[CfChallenge] 验证失败，已恢复备份 cf_clearance');
       }
-      if (abandonedQuietly) {
+      if (abandonedQuietly || result.renderProcessGone) {
         CfChallengeLogger.log(
-          '[VERIFY] Hidden verify abandoned, defer to next blocking request',
+          result.renderProcessGone
+              ? '[VERIFY] Render process gone, skip failure count and cooldown'
+              : '[VERIFY] Hidden verify abandoned, defer to next blocking request',
         );
         return result;
       }
@@ -1170,6 +1173,7 @@ class _CfChallengePageState extends State<CfChallengePage> {
   int? _originProbeGeneration;
   bool get _checkingOriginFallback => _originProbeGeneration != null;
   bool _finishingFromVerifyResponse = false;
+  bool _renderGone = false;
   int _loadGeneration = 0;
   int _challengeRevealProbeGeneration = 0;
   bool _hasTimedOut = false;
@@ -1282,6 +1286,7 @@ class _CfChallengePageState extends State<CfChallengePage> {
     CfOriginEvidence? origin,
     String? widgetErrorCode,
     String? loadErrorDescription,
+    bool? renderProcessGone,
   }) {
     if (!mounted || _hasPopped) return;
     // 控件可能在原文档内恢复，不能让报错前的任务继续处理下一轮信号。
@@ -1296,6 +1301,7 @@ class _CfChallengePageState extends State<CfChallengePage> {
       origin: origin,
       widgetErrorCode: widgetErrorCode,
       loadErrorDescription: loadErrorDescription,
+      renderProcessGone: renderProcessGone,
     );
     if (identical(next, _observation)) return;
     setState(() => _observation = next);
@@ -2502,10 +2508,18 @@ class _CfChallengePageState extends State<CfChallengePage> {
     CfVerificationStage stage, {
     CfOriginEvidence? origin,
     int? status,
+    String? loadErrorDescription,
+    bool renderProcessGone = false,
   }) {
     if (_hasPopped) return;
     _resetInteraction();
-    _report(stage, origin: origin, status: status);
+    _report(
+      stage,
+      origin: origin,
+      status: status,
+      loadErrorDescription: loadErrorDescription,
+      renderProcessGone: renderProcessGone,
+    );
     setState(() => _hasPopped = true);
     _releaseStartupHost();
     _timeoutTimer?.cancel();
@@ -2517,6 +2531,28 @@ class _CfChallengePageState extends State<CfChallengePage> {
     }
   }
 
+  /// 验证页渲染进程退出时，立即卸载失效 WebView 并以一次加载失败收场：
+  /// 及时唤醒等待中的请求、保留备份 cf_clearance，且不计入失败冷却。
+  void _onRenderProcessGone() {
+    if (!mounted ||
+        _hasPopped ||
+        _finishingFromVerifyResponse ||
+        _renderGone) {
+      return;
+    }
+    _renderGone = true;
+    _webView = null;
+    _controller = null;
+    _noChallengeCheckTimer?.cancel();
+    _loadStopFallbackTimer?.cancel();
+    _pageReadyFallbackTimer?.cancel();
+    _finish(
+      CfVerificationStage.loadFailed,
+      loadErrorDescription: S.current.webview_renderGoneTitle,
+      renderProcessGone: true,
+    );
+  }
+
   void _logPageResult({bool reloaded = false}) {
     CfChallengeLogger.log(
       '[VERIFY] /challenge: ${_observation.stage.name}',
@@ -2525,6 +2561,7 @@ class _CfChallengePageState extends State<CfChallengePage> {
         'verificationRound': widget.round,
         'attempt': _observation.attempt,
         if (reloaded) 'reloaded': true,
+        if (_observation.renderProcessGone) 'renderProcessGone': true,
         'stage': _observation.stage.name,
         'challengeEvidence': _observation.evidence
             .map((source) => source.name)
@@ -3121,25 +3158,32 @@ JSON.stringify({url: location.href, ready: document.readyState === 'complete',
   }
 
   Widget _buildChallengeWebView() {
+    if (_renderGone) return const SizedBox.expand();
     return WebViewSettings.wrapWithScrollFix(
       _webView ??= InAppWebView(
         key: _webViewKey,
         webViewEnvironment:
             WindowsWebViewEnvironmentService.instance.environment,
         initialUrlRequest: URLRequest(url: WebUri(widget.verifyUrl)),
-        initialSettings: InAppWebViewSettings(
-          javaScriptEnabled: true,
-          transparentBackground: true,
-          userAgent: AppConstants.webViewUserAgentOverride,
-          mediaPlaybackRequiresUserGesture: false,
-          useShouldOverrideUrlLoading: true,
-          useOnNavigationResponse: true,
+        initialSettings: WebViewRenderGone.enable(
+          InAppWebViewSettings(
+            javaScriptEnabled: true,
+            transparentBackground: true,
+            userAgent: AppConstants.webViewUserAgentOverride,
+            mediaPlaybackRequiresUserGesture: false,
+            useShouldOverrideUrlLoading: true,
+            useOnNavigationResponse: true,
+          ),
         ),
         initialUserScripts: _initialChallengeScripts(),
         shouldOverrideUrlLoading: _shouldOverrideVerifyNavigation,
         onNavigationResponse: _handleVerifyNavigationResponse,
         onReceivedServerTrustAuthRequest: (_, challenge) =>
             WebViewSettings.handleServerTrustAuthRequest(challenge),
+        onRenderProcessGone: WebViewRenderGone.onGone(
+          'cf_challenge',
+          _onRenderProcessGone,
+        ),
         onWebViewCreated: (controller) {
           _controller = controller;
           WebViewSettings.registerJsErrorReporter(controller);

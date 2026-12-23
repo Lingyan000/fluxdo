@@ -20,6 +20,7 @@ import '../services/network/cookie/cookie_jar_service.dart';
 import '../services/network/cookie/csrf_token_service.dart';
 import '../services/network/cookie/webview_cookie_priming.dart';
 import '../services/toast_service.dart';
+import '../services/webview_render_gone.dart';
 import '../services/webview_settings.dart';
 import '../services/webview_session_cookie_refresh_service.dart';
 import '../services/windows_webview_environment_service.dart';
@@ -204,7 +205,8 @@ class WebViewLoginPage extends ConsumerStatefulWidget {
   ConsumerState<WebViewLoginPage> createState() => _WebViewLoginPageState();
 }
 
-class _WebViewLoginPageState extends ConsumerState<WebViewLoginPage> {
+class _WebViewLoginPageState extends ConsumerState<WebViewLoginPage>
+    with WebViewRenderGoneState<WebViewLoginPage> {
   static const Set<String> _runtimeCookieNames = {'_rt'};
 
   final _service = DiscourseService();
@@ -284,6 +286,15 @@ class _WebViewLoginPageState extends ConsumerState<WebViewLoginPage> {
   }
 
   @override
+  void onWebViewDiscarded() {
+    _controller = null;
+    _isLoading = false;
+    _webViewSnapshot = null;
+    final completer = _fingerprintCompleter;
+    if (completer != null && !completer.isCompleted) completer.complete();
+  }
+
+  @override
   void dispose() {
     _controller?.dispose();
     super.dispose();
@@ -334,7 +345,9 @@ class _WebViewLoginPageState extends ConsumerState<WebViewLoginPage> {
             ),
           IconButton(
             icon: const Icon(Symbols.refresh_rounded),
-            onPressed: () => _controller?.reload(),
+            onPressed: () => webViewRenderGone
+                ? reloadAfterRenderGone()
+                : _controller?.reload(),
             tooltip: context.l10n.common_refresh,
           ),
         ],
@@ -385,11 +398,14 @@ class _WebViewLoginPageState extends ConsumerState<WebViewLoginPage> {
                   )
                 else if (!_webViewReady)
                   const Center(child: CircularProgressIndicator())
+                else if (webViewRenderGone)
+                  WebViewRenderGoneView(onReload: reloadAfterRenderGone)
                 else
                   Offstage(
                     offstage: _webViewSnapshot != null,
                     child: WebViewSettings.wrapWithScrollFix(
                       InAppWebView(
+                      key: ValueKey(webViewGeneration),
                       webViewEnvironment: windowsWebViewEnvironment,
                       initialSettings: WebViewSettings.visible,
                       initialUserScripts: UnmodifiableListView([
@@ -405,6 +421,10 @@ class _WebViewLoginPageState extends ConsumerState<WebViewLoginPage> {
                           WebViewSettings.handleServerTrustAuthRequest(
                             challenge,
                           ),
+                      onRenderProcessGone: WebViewRenderGone.onGone(
+                        'webview_login_page',
+                        markWebViewRenderGone,
+                      ),
                       onWebViewCreated: (controller) async {
                         _controller = controller;
                         // 老 WKWebView 的 JS 运行时错误回传到 LogWriter，
@@ -445,12 +465,14 @@ class _WebViewLoginPageState extends ConsumerState<WebViewLoginPage> {
                         // 等待 cookie flush 完成再加载 URL，
                         // 确保 WebView 引擎初始化后 cookie 已就位
                         await _awaitInitialCookieFlush();
+                        final targetUrl =
+                            webViewGeneration > 0 && _url.isNotEmpty
+                            ? _url
+                            : (widget.initialUrl ??
+                                  '${AppConstants.baseUrl}/login');
                         await controller.loadUrl(
                           urlRequest: URLRequest(
-                            url: WebUri(
-                              widget.initialUrl ??
-                                  '${AppConstants.baseUrl}/login',
-                            ),
+                            url: WebUri(targetUrl),
                           ),
                         );
                         // Android: 启用 WebAuthn/PassKey 支持

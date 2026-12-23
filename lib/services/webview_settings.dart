@@ -134,6 +134,8 @@ class WebViewSettings {
     useShouldInterceptRequest: false,
     useOnLoadResource: false,
     useOnDownloadStart: false,
+    // Android 渲染进程退出时由应用接管处理，避免系统连带终止整个 App（见 WebViewRenderGone）
+    useOnRenderProcessGone: true,
 
     // 其他优化
     transparentBackground: true,
@@ -162,6 +164,7 @@ class WebViewSettings {
     useShouldInterceptRequest: false,
     useOnLoadResource: false,
     useOnDownloadStart: false,
+    useOnRenderProcessGone: true,
 
     transparentBackground: true,
     disableContextMenu: true,
@@ -466,6 +469,7 @@ class WebViewSettings {
 
     // 启用下载拦截
     useOnDownloadStart: true,
+    useOnRenderProcessGone: true,
 
     // 安全相关
     thirdPartyCookiesEnabled: true,

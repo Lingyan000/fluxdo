@@ -19,6 +19,7 @@ import '../../../../l10n/s.dart';
 import '../../../../services/navigation/app_route_observer.dart';
 import '../../../../services/embedded_browser_controller_pool.dart';
 import '../../../../services/dynamic_content_suspension_service.dart';
+import '../../../../services/webview_render_gone.dart';
 import '../../../../services/webview_settings.dart';
 import '../../../../services/auth_session.dart';
 import '../../../../services/network/cookie/cookie_jar_service.dart';
@@ -180,7 +181,8 @@ class IframeWidget extends StatefulWidget {
   State<IframeWidget> createState() => _IframeWidgetState();
 }
 
-class _IframeWidgetState extends State<IframeWidget> with RouteAware {
+class _IframeWidgetState extends State<IframeWidget>
+    with RouteAware, WebViewRenderGoneState<IframeWidget> {
   bool _isLoaded = false;
   bool _hasError = false;
   bool _didLockLayout = false;
@@ -477,12 +479,29 @@ class _IframeWidgetState extends State<IframeWidget> with RouteAware {
   }
 
   @override
+  void onWebViewDiscarded() {
+    _webView = null;
+    _webViewEpoch++;
+    _interacting = false;
+    _isLoaded = false;
+    _hasError = false;
+  }
+
+  void _onRenderProcessGone() {
+    if (!mounted || webViewRenderGone) return;
+    _removeOverlay();
+    _unlockLayoutIfNeeded();
+    _discardPendingHeight();
+    markWebViewRenderGone();
+  }
+
+  @override
   Widget build(BuildContext context) {
     final attrs = widget.attributes;
     final url = attrs.fullUrl;
     final config = _config;
     final reddit = config.isRedditEmbed;
-    final viewKey = ValueKey((url, reddit));
+    final viewKey = ValueKey((url, reddit, webViewGeneration));
     if (_webView?.key != viewKey) {
       _webView = null;
       _embedHeight = null;
@@ -490,7 +509,8 @@ class _IframeWidgetState extends State<IframeWidget> with RouteAware {
     final theme = Theme.of(context);
     final deferWindowsWebView = _deferWindowsWebView;
     final showWebView = !deferWindowsWebView || _webViewActivated;
-    final canMountWebView = showWebView && _webViewReady && !_webViewInitFailed;
+    final canMountWebView =
+        showWebView && _webViewReady && !_webViewInitFailed && !webViewRenderGone;
 
     // 构建内容 Widget
     Widget content = ClipRSuperellipse(
@@ -560,6 +580,10 @@ class _IframeWidgetState extends State<IframeWidget> with RouteAware {
                   },
                   onReceivedServerTrustAuthRequest: (_, challenge) =>
                       WebViewSettings.handleServerTrustAuthRequest(challenge),
+                  onRenderProcessGone: WebViewRenderGone.onGone(
+                    'iframe',
+                    _onRenderProcessGone,
+                  ),
                   // 允许 WebView 接收水平滑动手势
                   gestureRecognizers: {
                     Factory<HorizontalDragGestureRecognizer>(
@@ -673,8 +697,23 @@ class _IframeWidgetState extends State<IframeWidget> with RouteAware {
                 ),
               ),
             ),
+          // 渲染进程退出占位
+          if (showWebView && webViewRenderGone)
+            Positioned.fill(
+              child: ColoredBox(
+                color: theme.colorScheme.surfaceContainerHighest,
+                child: WebViewRenderGoneView(
+                  compact: true,
+                  onReload: reloadAfterRenderGone,
+                ),
+              ),
+            ),
           // 加载指示器
-          if (showWebView && !_isLoaded && !_hasError && !_webViewInitFailed)
+          if (showWebView &&
+              !webViewRenderGone &&
+              !_isLoaded &&
+              !_hasError &&
+              !_webViewInitFailed)
             Container(
               color: theme.colorScheme.surfaceContainerHighest,
               child: const Center(child: LoadingSpinner()),
@@ -803,7 +842,8 @@ class _IframeWidgetState extends State<IframeWidget> with RouteAware {
       : builder(context);
 
   InAppWebViewSettings _buildSettings(IframeAttributes attrs) {
-    return InAppWebViewSettings(
+    return WebViewRenderGone.enable(
+      InAppWebViewSettings(
       // User-Agent
       userAgent: AppConstants.webViewUserAgentOverride,
 
@@ -832,6 +872,7 @@ class _IframeWidgetState extends State<IframeWidget> with RouteAware {
       // 允许混合内容和第三方 cookies
       mixedContentMode: MixedContentMode.MIXED_CONTENT_ALWAYS_ALLOW,
       thirdPartyCookiesEnabled: true,
+      ),
     );
   }
 

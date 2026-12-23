@@ -9,6 +9,7 @@ import 'package:material_ui/material_ui.dart';
 
 import '../../../l10n/s.dart';
 import '../../../services/network/cookie/webview_cookie_priming.dart';
+import '../../../services/webview_render_gone.dart';
 import '../../../services/webview_settings.dart';
 import '../../../services/windows_webview_environment_service.dart';
 import '../../../utils/link_launcher.dart';
@@ -205,6 +206,7 @@ class _CdkClaimContentState extends State<CdkClaimContent> {
       'expired' => l.captcha_expired,
       'closed' => l.cdk_verifyClosed,
       'interrupted' => l.cdk_verifyInterrupted,
+      'render_gone' => l.webview_renderGoneTitle,
       _ => l.cdk_verifyFailed,
     };
     return PopScope<String>(
@@ -514,6 +516,10 @@ class _CdkChallengeState extends State<_CdkChallenge> {
         },
         onReceivedServerTrustAuthRequest: (_, challenge) =>
             WebViewSettings.handleServerTrustAuthRequest(challenge),
+        onRenderProcessGone: WebViewRenderGone.onGone('cdk_verification', () {
+          _controller = null;
+          _send(const CdkVerificationEvent('error', 'render_gone'));
+        }),
       ),
       getController: () => _controller,
     );

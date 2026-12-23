@@ -11,6 +11,7 @@ import 'config/site_customization.dart';
 import 'config/sites/linuxdo.dart';
 import 'services/network/apple_user_agent.dart';
 import 'services/network/client_hints.dart';
+import 'services/webview_render_gone.dart';
 import 'services/windows_webview_environment_service.dart';
 
 /// 桌面端 Headless WebView UA 采样的最小可控抽象（用于测试注入与统一超时释放）。
@@ -378,10 +379,15 @@ class AppConstants {
     final completer = Completer<String?>();
     final headlessWebView = HeadlessInAppWebView(
       webViewEnvironment: WindowsWebViewEnvironmentService.instance.environment,
-      initialSettings: InAppWebViewSettings(
-        javaScriptEnabled: false,
-        isInspectable: false,
+      initialSettings: WebViewRenderGone.enable(
+        InAppWebViewSettings(
+          javaScriptEnabled: false,
+          isInspectable: false,
+        ),
       ),
+      onRenderProcessGone: WebViewRenderGone.onGone('ua_probe', () {
+        if (!completer.isCompleted) completer.complete(null);
+      }),
       onWebViewCreated: (controller) async {
         if (completer.isCompleted) return;
         try {

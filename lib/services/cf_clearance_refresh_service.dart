@@ -15,6 +15,7 @@ import 'cf_clearance_authority.dart';
 import 'network/cookie/boundary_sync_service.dart';
 import 'network/cookie/cookie_jar_service.dart';
 import 'network/cookie/webview_cookie_priming.dart';
+import 'webview_render_gone.dart';
 import 'webview_settings.dart';
 import 'windows_webview_environment_service.dart';
 
@@ -395,6 +396,7 @@ class CfClearanceRefreshService {
     }
 
     final originLoadCompleter = Completer<void>();
+    var renderGone = false;
     final html = _buildTurnstileHtml(sitekey);
     late final HeadlessInAppWebView webView;
     webView = HeadlessInAppWebView(
@@ -405,6 +407,21 @@ class CfClearanceRefreshService {
       initialUserScripts: WebViewSettings.initialScripts(),
       onReceivedServerTrustAuthRequest: (_, challenge) =>
           WebViewSettings.handleServerTrustAuthRequest(challenge),
+      // 渲染进程退出后实例不可复用：停止定时器、清空控制器，按既有失败退避重建
+      // （连续失败达上限后自动停止，避免弱机型反复崩死）。
+      onRenderProcessGone: WebViewRenderGone.onGone(
+        'cf_clearance_refresh',
+        () {
+          renderGone = true;
+          if (!originLoadCompleter.isCompleted) {
+            originLoadCompleter.complete();
+          }
+          if (!_isActiveWebView(gen, webView)) return;
+          _cancelRuntimeTimers();
+          _webViewController = null;
+          _recordFailure('render_process_gone', gen: gen, restart: true);
+        },
+      ),
       onWebViewCreated: (controller) {
         if (!_isActiveWebView(gen, webView)) {
           CfChallengeLogger.log(
@@ -519,13 +536,14 @@ class CfClearanceRefreshService {
         await _disposeOrphanedWebView(webView, reason: 'stale_after_load');
         return;
       }
+      if (renderGone) return;
       _startTimers(gen);
     } catch (e, stackTrace) {
       debugPrint('[CfRefresh] WebView 启动失败: $e');
       debugPrintStack(label: '[CfRefresh] start stack', stackTrace: stackTrace);
       CfChallengeLogger.log('[CfRefresh] WebView 启动失败: $e');
       await _disposeOrphanedWebView(webView, reason: 'start_failed');
-      if (gen == _generation && _shouldBeRunning) {
+      if (!renderGone && gen == _generation && _shouldBeRunning) {
         _recordFailure('start_failed', gen: gen, restart: true);
       }
     }

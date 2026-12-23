@@ -328,8 +328,10 @@ class WebViewSessionCookieRefreshService {
         cancelled: cancelled,
       );
       final c = lease.value.controller;
-      if (!lease.isCurrent) {
-        return const SessionBootstrapResult.failure(phase: 'cancelled');
+      if (!lease.isCurrent || lease.value.isRenderGone) {
+        return SessionBootstrapResult.failure(
+          phase: lease.value.isRenderGone ? 'render_gone' : 'cancelled',
+        );
       }
       WebViewCookiePriming.instance.invalidate();
       try {
@@ -338,8 +340,10 @@ class WebViewSessionCookieRefreshService {
         debugPrint('[WebViewSessionSync] Cookie priming 失败，等待下次同步: $error');
         return const SessionBootstrapResult.failure(phase: 'cookie_priming');
       }
-      if (!lease.isCurrent) {
-        return const SessionBootstrapResult.failure(phase: 'cancelled');
+      if (!lease.isCurrent || lease.value.isRenderGone) {
+        return SessionBootstrapResult.failure(
+          phase: lease.value.isRenderGone ? 'render_gone' : 'cancelled',
+        );
       }
       Future<void> syncCookies() =>
           BoundarySyncService.instance.syncFromWebView(
@@ -351,13 +355,20 @@ class WebViewSessionCookieRefreshService {
             requestGeneration: generation,
           );
 
+      final sessionCancelled = Future.any<void>([
+        cancelled,
+        lease.value.renderGone,
+      ]);
       final bootstrap = await runOnController(
         c,
         reason: reason,
         pluginCandidates: PreloadedDataService().pluginCandidatesSync,
-        isCancelled: () => !lease!.isCurrent,
-        cancellationSignal: cancelled,
+        isCancelled: () => !lease!.isCurrent || lease.value.isRenderGone,
+        cancellationSignal: sessionCancelled,
       );
+      if (lease.value.isRenderGone) {
+        return const SessionBootstrapResult.failure(phase: 'render_gone');
+      }
       if (!lease.isCurrent) {
         return const SessionBootstrapResult.failure(phase: 'cancelled');
       }
@@ -390,8 +401,10 @@ class WebViewSessionCookieRefreshService {
     } finally {
       if (lease != null) {
         try {
-          // 超时的 JS 也可能仍在运行，必须更换文档后才交还实例。
-          if (lease.isCurrent) await lease.value.resetDocument();
+          // 超时的 JS 也可能仍在运行，必须更换文档后才交还实例；渲染进程已退出时跳过重置。
+          if (lease.isCurrent && !lease.value.isRenderGone) {
+            await lease.value.resetDocument();
+          }
         } catch (_) {
           lease.invalidate();
         } finally {
