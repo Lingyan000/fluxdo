@@ -352,9 +352,10 @@ class SearchCapsuleEditor extends StatelessWidget {
                   top: 8,
                   bottom: 8,
                 ),
-                suffixIconConstraints: const BoxConstraints(
+                // 清空按钮隐藏时仍撑满胶囊高度，避免输入首字时光标上下跳动。
+                suffixIconConstraints: BoxConstraints(
                   maxWidth: 44,
-                  maxHeight: SearchCapsule.editHeight,
+                  minHeight: height,
                 ),
                 suffixIcon: clear,
               ).withoutBorder(),

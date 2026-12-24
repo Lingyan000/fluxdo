@@ -1609,6 +1609,32 @@ void main() {
     expect(find.byType(ActiveSearchFiltersBar), findsNothing);
   });
 
+  testWidgets('搜索框空白、输入和清空后光标始终垂直居中', (tester) async {
+    _seedSite();
+    await _pumpSearch(tester, _SearchService(), onClose: () {});
+    await tester.pumpAndSettle();
+    final centerY = tester.getCenter(find.byType(InputFieldShell)).dy;
+
+    double caretY() {
+      final editable = tester.state<EditableTextState>(
+        find.byType(EditableText),
+      );
+      final render = editable.renderEditable;
+      final caret = render.getLocalRectForCaret(
+        editable.widget.controller.selection.extent,
+      );
+      return render.localToGlobal(caret.center).dy;
+    }
+
+    final empty = caretY();
+    await tester.enterText(find.byType(TextField), '搜');
+    await tester.pump();
+    final filled = caretY();
+    await tester.tap(find.byTooltip(S.current.common_clear));
+    await tester.pumpAndSettle();
+    expect([empty, filled, caretY()], everyElement(closeTo(centerY, 0.5)));
+  }, variant: TargetPlatformVariant.all());
+
   testWidgets('左上返回始终退出，只有输入后才出现框内清空且点后继续输入', (tester) async {
     await openCapsule(tester);
     await tester.pumpAndSettle();
