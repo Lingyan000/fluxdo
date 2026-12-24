@@ -372,7 +372,7 @@ const document = {
     if (selector === 'iframe[src^="https://challenges.cloudflare.com/"]') {
       return challengeFrames;
     }
-    if (selector === '#challenge-stage div, #challenge-form div, #challenge-running div, .cf-turnstile div') {
+    if (selector === '.cf-turnstile div') {
       return stageDivs;
     }
     if (selector === 'div') return divs;
@@ -442,6 +442,12 @@ assert.equal(exactOccluded.reason, 'occluded');
 ''',
     ]);
     expect(result.exitCode, 0, reason: '${result.stdout}\n${result.stderr}');
+  });
+
+  test('定位脚本不查询会触发 Cloudflare 重发挑战的 #challenge-* 选择器', () {
+    expect(CfNativeClick.locatorScript, isNot(contains('#challenge-stage')));
+    expect(CfNativeClick.locatorScript, isNot(contains('#challenge-form')));
+    expect(CfNativeClick.locatorScript, isNot(contains('#challenge-running')));
   });
 
   test('定位脚本认的 DOM 遮罩与验证页注入的一致', () {

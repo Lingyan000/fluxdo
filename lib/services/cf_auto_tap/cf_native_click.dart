@@ -117,6 +117,10 @@ class CfNativeClick {
   /// 优先精确匹配发送本轮交互消息的验证 iframe；若 Turnstile iframe 位于
   /// closed shadow root 或嵌套 iframe 中导致查不到，则回退到挑战区 iframe
   /// 及标准尺寸、无 light DOM 子节点与文本的宿主 div。
+  ///
+  /// 注意：不要在脚本内用 `querySelector*` 查询 `#challenge-stage`、
+  /// `#challenge-form`、`#challenge-running`，Cloudflare 挑战页会监控这几个
+  /// 选择器，命中后即使后续手动点按也会被重发挑战。
   static final String locatorScript =
       '''
 (function () {
@@ -124,9 +128,8 @@ class CfNativeClick {
   var MIN_HOST_H = ${CfTapPolicy.shadowHostMinHeight};
   var LEFT = ${CfTapPolicy.checkboxLeft}, LEFT_RATIO = ${CfTapPolicy.checkboxLeftRatio};
   var JITTER = ${CfTapPolicy.checkboxJitter};
-  var CHALLENGE = '#challenge-form, #challenge-running, #challenge-stage';
   function fail(reason) { return JSON.stringify({ok: false, reason: reason}); }
-  if (typeof window._cf_chl_opt === 'undefined' && !document.querySelector(CHALLENGE)) {
+  if (typeof window._cf_chl_opt === 'undefined') {
     return fail('not_challenge');
   }
   var source = window.__fluxdoCfInteractionSource;
@@ -207,7 +210,6 @@ class CfNativeClick {
 
   var candidates = [];
   var iframes = document.querySelectorAll(
-    '#challenge-stage iframe, #challenge-form iframe, #challenge-running iframe, ' +
     'iframe[src*="challenges.cloudflare.com"], iframe[src*="challenge-platform"], ' +
     '.cf-turnstile iframe');
   for (var i = 0; i < iframes.length; i++) {
@@ -215,7 +217,7 @@ class CfNativeClick {
     candidates.push([iframes[i], 'iframe']);
   }
   // closed shadow root 的宿主：没有 light DOM 子节点与文本、尺寸是标准控件。
-  // 优先挑战容器内的宿主 div，再回退扫整页兼容容器类名变动。
+  // 优先 .cf-turnstile 内的宿主 div，再回退扫整页；避免查询 #challenge-* 选择器。
   var seenHosts = [];
   function addHosts(list) {
     for (var j = 0; j < list.length; j++) {
@@ -226,8 +228,7 @@ class CfNativeClick {
       candidates.push([host, 'shadow-host']);
     }
   }
-  addHosts(document.querySelectorAll(
-    '#challenge-stage div, #challenge-form div, #challenge-running div, .cf-turnstile div'));
+  addHosts(document.querySelectorAll('.cf-turnstile div'));
   addHosts(document.querySelectorAll('div'));
   var sawWidget = false, lastReason = 'not_found';
   for (var k = 0; k < candidates.length; k++) {
