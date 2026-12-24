@@ -99,6 +99,7 @@ class ThemeSceneBackground extends StatelessWidget {
                 dark: scheme.brightness == Brightness.dark,
                 top: top,
                 view: view,
+                devicePixelRatio: MediaQuery.maybeDevicePixelRatioOf(context),
                 leading: leading,
                 masterEnd: master == null ? null : leading + master,
               ),

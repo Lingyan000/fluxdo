@@ -8,6 +8,7 @@ part 'festivals.dart';
 part 'panorama.dart';
 part 'panorama_festivals.dart';
 part 'snowfall.dart';
+part 'scene_cache.dart';
 
 /// 顶栏原画的四个色阶。底色始终由当前主题提供，原画只在顶部渐显。
 class _Palette {
@@ -83,6 +84,7 @@ class ThemeScenePainter extends CustomPainter {
     required this.dark,
     required this.top,
     required this.view,
+    this.devicePixelRatio,
     this.masterEnd,
     this.leading = 0,
   });
@@ -92,10 +94,17 @@ class ThemeScenePainter extends CustomPainter {
   final bool dark;
   final double top;
   final ThemeSceneView view;
+
+  /// 屏幕按实际像素缓存。未指定输出密度的画布保持矢量绘制。
+  final double? devicePixelRatio;
   final double? masterEnd;
   final double leading;
 
   static const double height = 72;
+
+  // 重绘判断与跨页面复用必须依赖同一组参数，尺寸另外由布局决定。
+  Record get _configuration =>
+      (scene, surface, dark, top, view, masterEnd, leading, devicePixelRatio);
 
   @override
   void paint(Canvas canvas, Size size) {
@@ -103,9 +112,20 @@ class ThemeScenePainter extends CustomPainter {
     final scale = view == ThemeSceneView.thumbnail
         ? math.min(size.width / 390, size.height / height)
         : 1.0;
-    final width = size.width / scale;
+    final band = Rect.fromLTWH(0, 0, size.width, top + height * scale);
+    // 底栏等遮挡层也会拿到整页画布，裁剪区之外无需生成顶栏。
+    if (!canvas.getLocalClipBounds().overlaps(band)) return;
+    if (devicePixelRatio != null &&
+        _SceneCache.instance.draw(canvas, this, band, scale)) {
+      return;
+    }
+    _paintBand(canvas, band, scale);
+  }
+
+  void _paintBand(Canvas canvas, Rect band, double scale) {
+    final width = band.width / scale;
     canvas.save();
-    canvas.clipRect(Rect.fromLTWH(0, 0, size.width, top + height * scale));
+    canvas.clipRect(band);
     canvas.translate(0, top);
     canvas.scale(scale);
     final sky = _Sky(canvas, width, dark, scene, masterEnd, leading);
@@ -119,11 +139,5 @@ class ThemeScenePainter extends CustomPainter {
 
   @override
   bool shouldRepaint(ThemeScenePainter old) =>
-      scene != old.scene ||
-      surface != old.surface ||
-      dark != old.dark ||
-      top != old.top ||
-      view != old.view ||
-      masterEnd != old.masterEnd ||
-      leading != old.leading;
+      _configuration != old._configuration;
 }
