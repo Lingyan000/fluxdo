@@ -5,6 +5,8 @@ import 'package:dio/dio.dart';
 import 'package:dio/io.dart';
 
 import 'flux_request_spec.dart';
+import 'interceptors/session_guard_interceptor.dart';
+import 'request_cancel_token.dart';
 import 'request_coalescer.dart';
 
 /// 与 OkHttp callTimeout 一样，以逻辑调用而非单次传输为边界。
@@ -21,6 +23,7 @@ class DeadlineDio extends DioForNative {
 
   final Duration? defaultCallTimeout;
   final RequestCoalescer? coalescer;
+  final _untimedRequests = Set<RequestOptions>.identity();
 
   /// 启用瞬态重试且有逻辑总时限的普通有限读取，若调用方未显式覆写超时，
   /// 单次尝试的建连与接收超时会被收紧到此上限，为总预算内至少留出一次重试机会。
@@ -66,11 +69,15 @@ class DeadlineDio extends DioForNative {
     ProgressCallback? onSendProgress,
     ProgressCallback? onReceiveProgress,
   }) {
+    // Dio 在执行第一个拦截器之前就会监听令牌，合并请求也有各自的等待者。
+    // 必须在 compose 之前隔离调用方的共享令牌，以免保留每次调用的返回值。
     return super.request<T>(
       path,
       data: data,
       queryParameters: queryParameters,
-      cancelToken: cancelToken,
+      cancelToken: cancelToken == null || cancelToken.isCancelled
+          ? cancelToken
+          : RequestCancelToken(cancelToken),
       options: _markExplicitTimeouts(options),
       onSendProgress: onSendProgress,
       onReceiveProgress: onReceiveProgress,
@@ -172,6 +179,22 @@ class DeadlineDio extends DioForNative {
 
   @override
   Future<Response<T>> fetch<T>(RequestOptions requestOptions) async {
+    // 直接 fetch 会绕过 request，外部共享令牌也要隔离。内部重放沿用已有的
+    // 独立令牌和配置，保证适配器实际派发信息能写回原请求。
+    final token = requestOptions.cancelToken;
+    final inherited = requestOptions.extra[_contextKey];
+    if (token != null &&
+        token is! RequestCancelToken &&
+        !token.isCancelled &&
+        (inherited is! _CallDeadline || !identical(inherited.token, token))) {
+      final child = RequestCancelToken(token);
+      requestOptions = requestOptions.copyWith(cancelToken: child);
+      child.requestOptions = requestOptions;
+    }
+    // Dio 用异步任务执行拦截器，必须在第一次让出执行权前确定请求所属的会话。
+    if (interceptors.any((i) => i is SessionGuardInterceptor)) {
+      SessionGuardInterceptor.captureSession(requestOptions);
+    }
     // 先解析有效单次尝试超时，再进入合并器，保证合并键反映真实生效的超时配置。
     final preparedOptions = _prepareRequestOptions(requestOptions);
     final activeCoalescer = coalescer;
@@ -210,7 +233,14 @@ class DeadlineDio extends DioForNative {
       final limit =
           override ?? (eligibleOrdinaryRead ? defaultCallTimeout : null);
       if (limit == null || limit <= Duration.zero) {
-        return await super.fetch<T>(requestOptions);
+        // 没有总时限计时器时，适配器可能只在等待取消。保留在途请求到
+        // fetch 结束，避免会话的弱引用提前失效。之后由响应流自行持有令牌。
+        _untimedRequests.add(requestOptions);
+        try {
+          return await super.fetch<T>(requestOptions);
+        } finally {
+          _untimedRequests.remove(requestOptions);
+        }
       }
       return await withDeadline(
         requestOptions,
@@ -335,7 +365,8 @@ class CallDeadlineExceeded implements Exception {
 }
 
 class _CallDeadline {
-  _CallDeadline(this.limit, CancelToken? parent, this.allowCfWait) {
+  _CallDeadline(this.limit, this._parent, this.allowCfWait) {
+    final parent = _parent;
     if (parent?.isCancelled == true) {
       token.cancel(parent!.cancelError?.error);
     } else if (parent != null) {
@@ -357,6 +388,8 @@ class _CallDeadline {
   final Duration limit;
   final bool allowCfWait;
   final CancelToken token = CancelToken();
+  // 请求入口的子令牌只由本次调用持有，计时期间不能提前丢弃。
+  CancelToken? _parent;
   late Timer _networkTimer;
   Timer? _cfWindow;
   int _cfWaiters = 0;
@@ -414,6 +447,7 @@ class _CallDeadline {
 
   void finish() {
     finished = true;
+    _parent = null;
     _networkTimer.cancel();
     _cfWindow?.cancel();
   }
