@@ -136,5 +136,8 @@
   "webview_collapseEditor": "Shrink input field",
   "webview_findInPageShort": "Find",
   "webview_openExternalShort": "External",
-  "webview_removeBookmark": "Remove bookmark"
+  "webview_removeBookmark": "Remove bookmark",
+  "webview_renderGoneTitle": "The page stopped unexpectedly",
+  "webview_renderGoneMessage": "The browser engine crashed or was stopped by the system to free memory. Reload to continue.",
+  "webview_renderGoneReload": "Reload"
 }

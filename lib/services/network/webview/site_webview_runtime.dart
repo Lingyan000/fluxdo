@@ -9,6 +9,7 @@ import 'package:flutter_inappwebview/flutter_inappwebview.dart';
 import '../../../constants.dart';
 import '../../../utils/frame_jank_monitor.dart';
 import '../../auth_session.dart';
+import '../../webview_render_gone.dart';
 import '../../webview_settings.dart';
 import '../../windows_webview_environment_service.dart';
 import '../cookie/webview_cookie_priming.dart';
@@ -19,13 +20,17 @@ class SiteWebViewRuntime {
   SiteWebViewRuntime._() {
     _resources = SharedBrowserResource<SiteWebView>(
       create: _create,
-      destroy: (view) => view.dispose(),
+      destroy: (view) {
+        if (identical(_currentView, view)) _currentView = null;
+        return view.dispose();
+      },
     );
     AuthSession().generationChanges.addListener(_resources.invalidate);
   }
 
   static final instance = SiteWebViewRuntime._();
   late final SharedBrowserResource<SiteWebView> _resources;
+  SiteWebView? _currentView;
   final _responses = <String, void Function(String)>{};
   int _nextRequestId = 0;
   int _created = 0;
@@ -80,15 +85,28 @@ class SiteWebViewRuntime {
     );
   }
 
+  void _handleRenderProcessGone(SiteWebView view) {
+    view.didRenderProcessGone();
+    if (identical(_currentView, view)) {
+      // 淘汰失效实例但保留排队等待的新请求，待释放完成后自动重建。
+      _resources.invalidate(failWaiters: false);
+    }
+  }
+
   Future<SiteWebView> _create() async {
     final prepared = await prepareCreateResourcesForTesting();
     final view = SiteWebView();
+    _currentView = view;
     view.webView = HeadlessInAppWebView(
       webViewEnvironment: prepared.environment,
       initialSettings: WebViewSettings.headless,
       initialUserScripts: prepared.userScripts,
       onReceivedServerTrustAuthRequest: (_, challenge) =>
           WebViewSettings.handleServerTrustAuthRequest(challenge),
+      onRenderProcessGone: WebViewRenderGone.onGone(
+        'site_webview_runtime',
+        () => _handleRenderProcessGone(view),
+      ),
       onWebViewCreated: (controller) {
         view.controller = controller;
         WebViewSettings.applyWindowsHeadlessMemoryTarget(controller);
@@ -124,6 +142,7 @@ class SiteWebViewRuntime {
       await view.resetDocument();
       return view;
     } catch (_) {
+      if (identical(_currentView, view)) _currentView = null;
       await view.dispose();
       rethrow;
     }
@@ -135,6 +154,15 @@ class SiteWebView {
   late final HeadlessInAppWebView webView;
   late final InAppWebViewController controller;
   Completer<void>? _load;
+  final _renderGone = Completer<void>();
+
+  Future<void> get renderGone => _renderGone.future;
+  bool get isRenderGone => _renderGone.isCompleted;
+
+  void didRenderProcessGone() {
+    if (!_renderGone.isCompleted) _renderGone.complete();
+    didFail(StateError('WebView render process gone'));
+  }
 
   void didLoad(WebUri? url) {
     // run() 的初始 about:blank 事件不能完成后续同源页面的加载等待。
@@ -192,6 +220,9 @@ class SiteWebView {
   Future<void> dispose() async {
     try {
       await webView.dispose();
+    } catch (error) {
+      if (!isRenderGone) rethrow;
+      debugPrint('[SiteRuntime] 渲染进程退出后释放实例失败（忽略）: $error');
     } finally {
       if (Platform.isWindows) {
         await Future<void>.delayed(const Duration(milliseconds: 1200));

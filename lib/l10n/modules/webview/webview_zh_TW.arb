@@ -98,5 +98,8 @@
         "type": "String"
       }
     }
-  }
+  },
+  "webview_renderGoneTitle": "頁面意外結束了",
+  "webview_renderGoneMessage": "瀏覽器核心當機或被系統回收了記憶體，重新載入即可繼續",
+  "webview_renderGoneReload": "重新載入"
 }

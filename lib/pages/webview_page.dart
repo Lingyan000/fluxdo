@@ -43,6 +43,7 @@ import '../services/toast_service.dart';
 import '../services/app_link_service.dart';
 import '../services/network/cookie/cookie_store_observer.dart';
 import '../services/network/cookie/webview_cookie_priming.dart';
+import '../services/webview_render_gone.dart';
 import '../services/webview_settings.dart';
 import '../services/windows_webview_environment_service.dart';
 import '../widgets/common/app_link_confirm_dialog.dart';
@@ -282,7 +283,7 @@ class _BrowserPage extends ConsumerStatefulWidget {
 }
 
 class _BrowserPageState extends ConsumerState<_BrowserPage>
-    with TickerProviderStateMixin {
+    with TickerProviderStateMixin, WebViewRenderGoneState<_BrowserPage> {
   late final bool _desktop = PlatformUtils.isDesktop;
   bool _desktopSuggestions = false;
   final _suggestionsKey = GlobalKey<BrowserAddressPanelState>();
@@ -309,6 +310,7 @@ class _BrowserPageState extends ConsumerState<_BrowserPage>
   bool _tabGesture = false;
   bool _tabSettling = false;
   bool _detachWebView = false;
+  Future<void>? _renderGoneDiscard;
   bool _webViewReady = WebViewSettings.isWebViewReady();
   bool _webViewInitFailed = false;
   BrowserTabSession? _handoffTarget;
@@ -1738,6 +1740,7 @@ class _BrowserPageState extends ConsumerState<_BrowserPage>
                                           !_webViewReady ||
                                               _webViewInitFailed ||
                                               _detachWebView ||
+                                              webViewRenderGone ||
                                               (_currentUrl.isEmpty &&
                                                   !_session.hasWebView &&
                                                   _session.windowId == null)
@@ -1770,7 +1773,8 @@ class _BrowserPageState extends ConsumerState<_BrowserPage>
                                                     ),
                                                   )
                                                 : const SizedBox.expand())
-                                          : _nativeWebView,
+                                          : (_nativeWebView ??=
+                                                _createNativeWebView()),
                                     ),
                                   ),
                                   if (_tabGesture && _session.preview != null)
@@ -1823,9 +1827,26 @@ class _BrowserPageState extends ConsumerState<_BrowserPage>
                               ),
                             ),
                             if (_loadError != null &&
+                                (!webViewRenderGone) &&
                                 (!_addressEditing || _desktop) &&
                                 !_showStart)
                               _buildLoadError(),
+                            if (webViewRenderGone &&
+                                (!_addressEditing || _desktop) &&
+                                !_showStart)
+                              Positioned.fill(
+                                child: ColoredBox(
+                                  color: Theme.of(context).colorScheme.surface,
+                                  child: WebViewRenderGoneView(
+                                    // 网页打开的新窗口依赖原 opener，无法单独重建
+                                    onReload: _session.windowId == null
+                                        ? () => unawaited(
+                                            _reloadAfterRenderGone(),
+                                          )
+                                        : null,
+                                  ),
+                                ),
+                              ),
                             Positioned.fill(
                               child: Stack(
                                 fit: StackFit.expand,
@@ -1918,8 +1939,52 @@ class _BrowserPageState extends ConsumerState<_BrowserPage>
     );
   }
 
-  // 平台视图配置只随页面实例创建一次，工具栏和手势动画独立更新。
-  late final Widget _nativeWebView = _createNativeWebView();
+  @override
+  void onWebViewDiscarded() {
+    _controller = null;
+    _nativeWebView = null;
+    _isLoading = false;
+    _loadError = null;
+    _canGoBack = false;
+    _canGoForward = false;
+    _historyStateSettled = true;
+    _webViewSnapshot = null;
+    _searchTimeout?.cancel();
+    _previewIdle?.cancel();
+  }
+
+  void _onRenderProcessGone() {
+    if (!mounted || _closing || _minimized || _detachWebView) return;
+    markWebViewRenderGone();
+    _renderGoneDiscard ??= _discardRenderGoneWebView();
+  }
+
+  Future<void> _discardRenderGoneWebView() async {
+    try {
+      await WidgetsBinding.instance.endOfFrame;
+      if (webViewRenderGone && !_minimized && !_closing) {
+        await _session.discardWebView();
+      }
+    } finally {
+      _renderGoneDiscard = null;
+    }
+  }
+
+  Future<void> _reloadAfterRenderGone() async {
+    if (!mounted || _session.windowId != null) return;
+    await _renderGoneDiscard;
+    if (!mounted || !webViewRenderGone) return;
+    if (_currentUrl.isNotEmpty) {
+      _session.url = _currentUrl;
+    }
+    _stopped = false;
+    _isLoading = _currentUrl.isNotEmpty;
+    _progress = 0;
+    reloadAfterRenderGone();
+  }
+
+  // 平台视图配置只随页面实例创建一次，工具栏和手势动画独立更新；渲染进程退出后可重建。
+  Widget? _nativeWebView;
 
   Widget _createNativeWebView() {
     final newWindow = !_session.hasWebView && _session.windowId != null;
@@ -1927,6 +1992,7 @@ class _BrowserPageState extends ConsumerState<_BrowserPage>
     if (newWindow) _session.initialLoadRequested = true;
     return WebViewSettings.wrapWithScrollFix(
       InAppWebView(
+        key: ValueKey(webViewGeneration),
         keepAlive: _session.keepAlive,
         windowId: newWindow ? _session.windowId : null,
         findInteractionController: _findController,
@@ -1971,6 +2037,10 @@ class _BrowserPageState extends ConsumerState<_BrowserPage>
         },
         onReceivedServerTrustAuthRequest: (_, challenge) =>
             WebViewSettings.handleServerTrustAuthRequest(challenge),
+        onRenderProcessGone: WebViewRenderGone.onGone(
+          'in_app_browser',
+          _onRenderProcessGone,
+        ),
         onWebViewCreated: (controller) async {
           if (!mounted || _detachWebView) return;
           _controller = controller;
@@ -2579,6 +2649,10 @@ class _BrowserPageState extends ConsumerState<_BrowserPage>
       _navigationRevision++;
     });
     _watchSearch(url);
+    if (webViewRenderGone) {
+      unawaited(_reloadAfterRenderGone());
+      return;
+    }
     final controller = _controller;
     if (controller != null) {
       unawaited(_loadAddress(controller, url, _navigationRevision));
@@ -2637,6 +2711,10 @@ class _BrowserPageState extends ConsumerState<_BrowserPage>
   }
 
   void _reloadOrStop({bool forceReload = false}) {
+    if (webViewRenderGone) {
+      unawaited(_reloadAfterRenderGone());
+      return;
+    }
     final controller = _controller;
     if (controller == null) return;
     if (_isLoading && !forceReload) {
