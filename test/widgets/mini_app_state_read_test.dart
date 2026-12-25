@@ -228,7 +228,6 @@ void main() {
         ],
         child: TranslationProvider(
           child: MaterialApp(
-            theme: ThemeData(extensions: const [M3eFlags()]),
             localizationsDelegates: GlobalMaterialLocalizations.delegates,
             supportedLocales: AppLocaleUtils.supportedLocales,
             home: MiniAppRunnerPage(
