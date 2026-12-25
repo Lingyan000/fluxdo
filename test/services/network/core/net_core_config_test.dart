@@ -23,6 +23,45 @@ void main() {
     expect((config.toJson()['upstream_proxy'] as Map)['host'], 'private-proxy.example');
   });
 
+  test('DoH 备用 IP 随对应的服务器下发，没配或服务器未启用时不带', () {
+    const config = NetCoreConfig(
+      enableDoh: true,
+      dohServer: 'https://resolver.example/dns-query',
+      dohServerEch: 'https://ech.example/dns-query',
+      dohServerBootstrapIps: ['1.1.1.1', '2606:4700:4700::1111'],
+      dohServerEchBootstrapIps: ['223.5.5.5'],
+    );
+    final json = config.toJson();
+    expect(json['doh_server_bootstrap_ips'], ['1.1.1.1', '2606:4700:4700::1111']);
+    expect(json['doh_server_ech_bootstrap_ips'], ['223.5.5.5']);
+    // 复制配置（补系统代理）不能把备用 IP 弄丢。
+    final copied = config.copyWith(
+      systemProxy: const NetCoreProxy(host: 'localhost', port: 7890),
+    );
+    expect(copied.toJson()['doh_server_bootstrap_ips'], json['doh_server_bootstrap_ips']);
+    expect(
+      copied.toJson()['doh_server_ech_bootstrap_ips'],
+      json['doh_server_ech_bootstrap_ips'],
+    );
+    // 日志摘要不带地址。
+    expect(config.describe(), isNot(contains('1.1.1.1')));
+
+    final plain = const NetCoreConfig(
+      enableDoh: true,
+      dohServer: 'https://resolver.example/dns-query',
+    ).toJson();
+    expect(plain.containsKey('doh_server_bootstrap_ips'), false);
+    expect(plain.containsKey('doh_server_ech_bootstrap_ips'), false);
+
+    // 没有对应的服务器时，残留的备用 IP 不下发。
+    final orphan = const NetCoreConfig(
+      dohServerBootstrapIps: ['1.1.1.1'],
+      dohServerEchBootstrapIps: ['223.5.5.5'],
+    ).toJson();
+    expect(orphan.containsKey('doh_server_bootstrap_ips'), false);
+    expect(orphan.containsKey('doh_server_ech_bootstrap_ips'), false);
+  });
+
   test('配置复制保留实际 UA 并传递平台身份', () {
     const config = NetCoreConfig(
       fingerprintUserAgent: 'actual WebView UA',

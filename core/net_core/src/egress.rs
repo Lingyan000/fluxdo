@@ -195,6 +195,9 @@ pub struct EgressConnector {
     route_history: RouteHistory,
     edge_select: Option<Arc<EdgeSelect>>,
     probe_timeouts: Option<(Duration, Duration)>,
+    /// 指定域名的备用 IP（小写域名 → 地址）。只在没有解析器、原本要问系统 DNS 的
+    /// 路径上生效，目前用于 DoH 服务器自身的域名。
+    bootstrap: HashMap<String, Vec<IpAddr>>,
 }
 
 #[derive(Default)]
@@ -532,7 +535,33 @@ impl EgressConnector {
             timeout,
             edge_select: None,
             probe_timeouts: None,
+            bootstrap: HashMap::new(),
         }
+    }
+
+    /// 给指定域名配备用 IP：连接这些域名时直接拨备用 IP，全部失败才回到系统 DNS。
+    /// TLS 的 SNI 与证书校验仍按域名进行。
+    pub(crate) fn with_bootstrap_ips(mut self, hosts: HashMap<String, Vec<IpAddr>>) -> Self {
+        self.bootstrap = hosts
+            .into_iter()
+            .filter(|(_, ips)| !ips.is_empty())
+            .map(|(host, ips)| (host.to_ascii_lowercase(), ips))
+            .collect();
+        self
+    }
+
+    fn bootstrap_ips(&self, host: &str) -> Option<&[IpAddr]> {
+        if self.bootstrap.is_empty() {
+            return None;
+        }
+        self.bootstrap
+            .get(&host.to_ascii_lowercase())
+            .map(Vec::as_slice)
+    }
+
+    fn is_bootstrap_target(&self, host: &str, target: &EgressTarget) -> bool {
+        matches!(target, EgressTarget::Addr { addr, .. }
+            if self.bootstrap_ips(host).is_some_and(|ips| ips.contains(&addr.ip())))
     }
 
     pub(crate) fn with_edge_select(mut self, edge_select: Arc<EdgeSelect>) -> Self {
@@ -1100,10 +1129,12 @@ impl EgressConnector {
                                     },
                                 });
                             }
-                            // 优选地址仍须通过证书校验。拒绝该地址后，用同一校验策略尝试 DNS 候选。
+                            // 优选地址和备用 IP 仍须通过证书校验。拒绝该地址后，用同一校验策略
+                            // 尝试其余候选。
                             Err(failure)
                                 if !failure.retryable
-                                    && !(matches!(target, EgressTarget::Edge(_))
+                                    && !((matches!(target, EgressTarget::Edge(_))
+                                        || self.is_bootstrap_target(host, target))
                                         && matches!(&failure.error, NetError::Certificate(_))) =>
                             {
                                 if matches!(&failure.error, NetError::Certificate(_)) {
@@ -1209,7 +1240,18 @@ impl EgressConnector {
             port,
             has_alternative: has_route_alternative(&targets),
             fallback: match targets.first() {
-                Some(EgressTarget::Edge(edge)) => Some(edge.addr.ip()),
+                Some(EgressTarget::Edge(edge)) => Some(RaceFallback::Edge(edge.addr.ip())),
+                // 候选全部来自备用 IP 时，失败后才去问系统 DNS。
+                Some(EgressTarget::Addr { .. })
+                    if !targets.is_empty()
+                        && targets
+                            .iter()
+                            .all(|target| self.is_bootstrap_target(host, target)) =>
+                {
+                    Some(RaceFallback::SystemDns(
+                        targets.iter().filter_map(EgressTarget::direct_ip).collect(),
+                    ))
+                }
                 _ => None,
             },
             pending: targets.into(),
@@ -1309,6 +1351,15 @@ impl EgressConnector {
 
     async fn dns_egress_targets(&self, host: &str, port: u16) -> Result<Vec<EgressTarget>> {
         let Some(resolver) = self.dns.as_ref() else {
+            if let Some(ips) = self.bootstrap_ips(host) {
+                let targets = self
+                    .route_history
+                    .order_system_targets(host, port, ips.to_vec());
+                // 当前网络下一个备用 IP 都用不了（例如全是 IPv6 而没有 IPv6 路由）时照旧问系统 DNS。
+                if !targets.is_empty() {
+                    return Ok(targets);
+                }
+            }
             let ips = self.system_dns(host, port).await?;
             return Ok(self.route_history.order_system_targets(host, port, ips));
         };
@@ -1329,6 +1380,19 @@ impl EgressConnector {
         Ok(self
             .route_history
             .demote_failed(host, dns_targets(resolver, host, port, ips)))
+    }
+
+    /// 备用 IP 全部失败后的候选：系统 DNS 的结果里去掉已经试过的地址。
+    async fn bootstrap_fallback_targets(
+        &self,
+        host: &str,
+        port: u16,
+        tried: &[IpAddr],
+    ) -> Result<Vec<EgressTarget>> {
+        warn!("Bootstrap addresses for {host} all failed, falling back to system DNS");
+        let mut ips = self.system_dns(host, port).await?;
+        ips.retain(|ip| !tried.contains(ip));
+        Ok(self.route_history.order_system_targets(host, port, ips))
     }
 
     async fn system_dns(&self, host: &str, port: u16) -> Result<Vec<IpAddr>> {
@@ -1603,11 +1667,19 @@ fn attach_last_peer(error: NetError, last_peer: &Mutex<Option<PeerEndpoint>>) ->
 }
 
 /// 每次成功交付时只保留待选地址，TLS 重试再启动下一轮。
+/// 首批候选全部失败后再取的后备候选。
+enum RaceFallback {
+    /// 优选地址失败后查 DNS，结果里排除该地址
+    Edge(IpAddr),
+    /// 备用 IP 全部失败后问系统 DNS，结果里排除已经试过的地址
+    SystemDns(Vec<IpAddr>),
+}
+
 struct ConnectRace {
     host: String,
     port: u16,
     has_alternative: bool,
-    fallback: Option<IpAddr>,
+    fallback: Option<RaceFallback>,
     pending: VecDeque<EgressTarget>,
 }
 
@@ -1618,12 +1690,21 @@ impl ConnectRace {
         epoch: RouteEpoch,
     ) -> Option<(EgressTarget, Result<(BoxStream, PeerEndpoint)>)> {
         if self.pending.is_empty()
-            && let Some(edge_ip) = self.fallback.take()
+            && let Some(fallback) = self.fallback.take()
         {
-            let targets = connector
-                .edge_fallback_targets(&self.host, self.port, edge_ip)
-                .await
-                .ok()?;
+            let targets = match fallback {
+                RaceFallback::Edge(edge_ip) => {
+                    connector
+                        .edge_fallback_targets(&self.host, self.port, edge_ip)
+                        .await
+                }
+                RaceFallback::SystemDns(tried) => {
+                    connector
+                        .bootstrap_fallback_targets(&self.host, self.port, &tried)
+                        .await
+                }
+            }
+            .ok()?;
             self.has_alternative = has_route_alternative(&targets);
             self.pending = targets.into();
         }
@@ -1768,6 +1849,134 @@ mod tests {
             .await
             .unwrap();
         servers.await.unwrap();
+    }
+
+    fn bootstrap(host: &str, ips: &[&str]) -> HashMap<String, Vec<IpAddr>> {
+        HashMap::from([(
+            host.to_owned(),
+            ips.iter().map(|ip| ip.parse().unwrap()).collect(),
+        )])
+    }
+
+    fn direct_ips(targets: &[EgressTarget]) -> Vec<IpAddr> {
+        targets.iter().filter_map(EgressTarget::direct_ip).collect()
+    }
+
+    /// 配了备用 IP 的域名不问系统 DNS：这个域名系统 DNS 根本解析不了，仍能拿到候选。
+    #[tokio::test]
+    async fn bootstrap_addresses_replace_system_dns_for_their_host_only() {
+        let host = "doh-bootstrap.invalid";
+        let egress =
+            connector().with_bootstrap_ips(bootstrap("DoH-Bootstrap.Invalid", &["192.0.2.1", "192.0.2.2"]));
+        let targets = egress.egress_targets(host, 443).await.unwrap();
+        assert!(
+            targets
+                .iter()
+                .all(|target| matches!(target, EgressTarget::Addr { addr, .. } if addr.port() == 443))
+        );
+        let expected: Vec<IpAddr> = vec!["192.0.2.1".parse().unwrap(), "192.0.2.2".parse().unwrap()];
+        assert_eq!(direct_ips(&targets), expected);
+
+        // 没配的域名照旧走系统 DNS。
+        let other = egress.egress_targets("localhost", 443).await.unwrap();
+        assert!(!other.is_empty());
+        assert!(direct_ips(&other).iter().all(|ip| !expected.contains(ip)));
+        assert!(connector().egress_targets(host, 443).await.is_err());
+    }
+
+    /// 备用 IP 的选用沿用线路记忆：失败过的排到后面，网络切换清掉记忆后恢复原顺序。
+    #[tokio::test]
+    async fn bootstrap_order_follows_route_history_and_resets_on_network_switch() {
+        let host = "doh-bootstrap.invalid";
+        let first: IpAddr = "192.0.2.1".parse().unwrap();
+        let second: IpAddr = "192.0.2.2".parse().unwrap();
+        let egress = connector().with_bootstrap_ips(bootstrap(host, &["192.0.2.1", "192.0.2.2"]));
+        assert_eq!(
+            direct_ips(&egress.egress_targets(host, 443).await.unwrap()),
+            [first, second]
+        );
+
+        egress.route_history.record_failure(host, first);
+        assert_eq!(
+            direct_ips(&egress.egress_targets(host, 443).await.unwrap()),
+            [second, first]
+        );
+
+        egress.clear_route_history();
+        assert_eq!(
+            direct_ips(&egress.egress_targets(host, 443).await.unwrap()),
+            [first, second]
+        );
+    }
+
+    /// 备用 IP 仍按域名校验证书；被拒后不终止，回到系统 DNS 给出的其余地址。
+    #[tokio::test]
+    async fn bootstrap_rejection_falls_back_to_system_dns_without_retrying_tried_addresses() {
+        let bootstrap_peer = TcpListener::bind(("127.0.0.1", 0)).await.unwrap();
+        let addr = bootstrap_peer.local_addr().unwrap();
+        let system_peer = TcpListener::bind(("::1", addr.port())).await.unwrap();
+        let egress = connector().with_bootstrap_ips(bootstrap("localhost", &["127.0.0.1"]));
+        let targets = egress
+            .egress_targets("localhost", addr.port())
+            .await
+            .unwrap();
+        assert_eq!(direct_ips(&targets), [addr.ip()]);
+
+        let servers = tokio::spawn(async move {
+            let (mut first, _) = bootstrap_peer.accept().await.unwrap();
+            first.write_all(b"x").await.unwrap();
+            let (mut second, _) = system_peer.accept().await.unwrap();
+            second.write_all(b"!").await.unwrap();
+            // 已经试过的备用地址不会被系统 DNS 的结果带回来再连一次。
+            assert!(
+                tokio::time::timeout(Duration::from_millis(200), bootstrap_peer.accept())
+                    .await
+                    .is_err()
+            );
+        });
+        egress
+            .connect_targets(
+                "localhost",
+                addr.port(),
+                targets,
+                None,
+                |mut stream, _| async move {
+                    let byte = stream.read_u8().await.unwrap();
+                    if byte == b'!' {
+                        Ok(())
+                    } else {
+                        Err(HandshakeFailure::abort(NetError::Certificate(
+                            "synthetic bootstrap certificate mismatch".into(),
+                        )))
+                    }
+                },
+            )
+            .await
+            .unwrap();
+        servers.await.unwrap();
+    }
+
+    /// 没配备用 IP 的普通地址被证书拒绝时仍然立即终止，不因为这次改动变松。
+    #[tokio::test]
+    async fn certificate_rejection_without_bootstrap_still_aborts() {
+        let peer = TcpListener::bind(("127.0.0.1", 0)).await.unwrap();
+        let addr = peer.local_addr().unwrap();
+        let egress = connector();
+        let targets = vec![EgressTarget::Addr { addr, sticky: false }];
+        let server = tokio::spawn(async move {
+            let (mut stream, _) = peer.accept().await.unwrap();
+            stream.write_all(b"x").await.unwrap();
+        });
+        let result = egress
+            .connect_targets("localhost", addr.port(), targets, None, |mut stream, _| async move {
+                stream.read_u8().await.unwrap();
+                Err::<(), _>(HandshakeFailure::abort(NetError::Certificate(
+                    "synthetic certificate mismatch".into(),
+                )))
+            })
+            .await;
+        assert!(matches!(result, Err(NetError::Certificate(_))));
+        server.await.unwrap();
     }
 
     #[tokio::test]

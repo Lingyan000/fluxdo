@@ -627,7 +627,15 @@ class NetworkSettingsService {
       customServers: updated,
       selectedServerUrl: newSelected,
     );
-    if (newSelected != selectedUrl) {
+    // 正在使用的服务器只改了备用 IP 时也要重新下发，否则核心还拿着旧地址。
+    final inUse =
+        selectedUrl == oldServer.url ||
+        notifier.value.echServerUrl == oldServer.url;
+    final bootstrapChanged = !listEquals(
+      oldServer.bootstrapIps,
+      newServer.bootstrapIps,
+    );
+    if (newSelected != selectedUrl || (inUse && bootstrapChanged)) {
       _resolver.updateServer(
         newSelected,
         bootstrapIps: _getBootstrapIps(newSelected),
@@ -805,6 +813,15 @@ class NetworkSettingsService {
           enableDoh: current.dohEnabled,
           dohServer: current.dohEnabled ? current.selectedServerUrl : null,
           dohServerEch: current.dohEnabled ? current.echServerUrl : null,
+          // 设置里给 DoH 服务器配的备用 IP 也交给核心：系统 DNS 被污染时
+          // DoH 域名自己就解析不对，核心靠这些地址才连得上 DoH。
+          dohServerBootstrapIps: current.dohEnabled
+              ? _getBootstrapIps(current.selectedServerUrl)
+              : const [],
+          dohServerEchBootstrapIps:
+              current.dohEnabled && current.echServerUrl != null
+              ? _getBootstrapIps(current.echServerUrl!)
+              : const [],
           echDnsPolicy: current.echDnsPolicy,
           ipPreference: current.ipPreference,
           upstreamProxy: _proxyService.current,
