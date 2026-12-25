@@ -5,6 +5,8 @@ import 'package:fluxdo/l10n/s.dart';
 import 'package:fluxdo/services/local_notification_service.dart';
 import 'package:fluxdo/widgets/markdown_editor/composer_view_mode_switcher.dart';
 import 'package:fluxdo/widgets/markdown_editor/composer_header_actions.dart';
+import '../../helpers/app_icon_finder.dart';
+import '../../support/material_ui_finders.dart';
 
 void main() {
   testWidgets('图标提交保留动作说明，加载时尺寸稳定且不可重复提交', (tester) async {
@@ -22,7 +24,7 @@ void main() {
                   ComposerHeaderActions(
                     availableWidth: 390,
                     submitLabel: '保存',
-                    submitIcon: Symbols.check_rounded,
+                    submitIcon: AppIcons.check,
                     submitting: submitting,
                     onSubmit: () => setState(() {
                       calls++;
@@ -40,8 +42,11 @@ void main() {
     );
     final button = find.byKey(const ValueKey('composer-header-submit'));
     final bounds = tester.getRect(button);
-    expect(find.byTooltip('保存'), findsOneWidget);
-    expect(find.byIcon(Symbols.check_rounded), findsOneWidget);
+    expect(
+      find.ancestor(of: button, matching: findMaterialTooltip('保存')),
+      findsOneWidget,
+    );
+    expect(findAppIcon(AppIcons.check), findsOneWidget);
     expect(tester.getSemantics(button).label, '保存');
     await tester.tap(button);
     await tester.pump();
@@ -104,8 +109,17 @@ void main() {
       );
       expect(tester.getSize(send).height, 48, reason: '视觉变轻仍保留触控高度');
       expect(tester.getSize(surface), const Size.square(40));
-      expect(tester.widget<Material>(surface).shape, isA<CircleBorder>());
-      expect(find.byTooltip('发送'), findsOneWidget);
+      final shape = tester.widget<Material>(surface).shape;
+      expect(shape, isA<RoundedSuperellipseBorder>());
+      final radius = (shape as RoundedSuperellipseBorder).borderRadius.resolve(
+        Directionality.of(tester.element(surface)),
+      );
+      expect(radius, BorderRadius.circular(radius.topLeft.x));
+      expect(radius.topLeft.x, greaterThanOrEqualTo(20));
+      expect(
+        find.ancestor(of: send, matching: findMaterialTooltip('发送')),
+        findsOneWidget,
+      );
       expect(
         find.byWidgetPredicate(
           (w) => w is AppIcon && w.icon == AppIcons.paperPlane,
@@ -165,15 +179,14 @@ void main() {
       ),
       findsNothing,
     );
-    expect(
-      find.byWidgetPredicate(
-        (w) => w is AppIcon && w.icon == AppIcons.openBook,
-      ),
-      findsOneWidget,
-    );
+    Finder glyph(AppCustomIcon icon) =>
+        find.byWidgetPredicate((w) => w is AppIcon && w.icon == icon);
+    expect(glyph(AppIcons.preview), findsOneWidget);
+    expect(glyph(AppIcons.richText), findsOneWidget);
     await tester.tap(find.byType(ComposerPreviewButton));
     await tester.pump();
     expect(preview, isTrue);
+    expect(glyph(AppIcons.compose), findsOneWidget);
     expect(
       tester
           .widget<ComposerModeButton>(find.byType(ComposerModeButton))
@@ -183,8 +196,45 @@ void main() {
     await tester.tap(find.byType(ComposerPreviewButton));
     await tester.pump();
     expect(rich, isFalse);
+    expect(glyph(AppIcons.richText), findsOneWidget);
     await tester.tap(find.byType(ComposerModeButton));
-    await tester.pump();
+    await tester.pumpAndSettle();
     expect(rich, isTrue);
+    expect(glyph(AppIcons.markdownMode), findsOneWidget);
+    expect(glyph(AppIcons.richText), findsNothing);
+  });
+
+  testWidgets('工具栏没有上下文信息时，预览和模式图标仍等大', (tester) async {
+    await tester.pumpWidget(
+      TranslationProvider(
+        child: MaterialApp(
+          navigatorKey: navigatorKey,
+          home: Scaffold(
+            body: SizedBox(
+              height: 32,
+              child: Row(
+                children: [
+                  ComposerModeButton(rich: false, onPressed: () {}),
+                  ComposerPreviewButton(
+                    inToolbar: true,
+                    previewing: false,
+                    onPressed: () {},
+                  ),
+                ],
+              ),
+            ),
+          ),
+        ),
+      ),
+    );
+    final icons = find.byType(AppIcon);
+    expect(icons, findsNWidgets(2));
+    for (final icon in [icons.first, icons.last]) {
+      final paint = find.descendant(
+        of: icon,
+        matching: find.byType(CustomPaint),
+      );
+      expect(tester.getSize(paint), const Size.square(19));
+    }
   });
 }

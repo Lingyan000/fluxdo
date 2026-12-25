@@ -1380,7 +1380,7 @@ class _TopicReaderPageState extends ConsumerState<TopicReaderPage> {
               _markInteractiveTap();
               Navigator.of(context).pop();
             },
-            icon: const Icon(Symbols.forum_rounded, size: 18),
+            icon: AppIcon(AppIcons.chat, size: 18),
             label: Text(
               item.replyCount > 0
                   ? l10n.reader_backToDiscussionCount(item.replyCount)

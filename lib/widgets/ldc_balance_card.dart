@@ -100,8 +100,8 @@ class LdcBalanceCard extends ConsumerWidget {
                         color: theme.colorScheme.primaryContainer,
                         shape: context.shapes.circle(),
                       ),
-                      child: Icon(
-                        Symbols.account_balance_wallet_rounded,
+                      child: AppIcon(
+                        AppIcons.walletBalance,
                         size: 20,
                         color: theme.colorScheme.onPrimaryContainer,
                       ),
@@ -143,8 +143,8 @@ class LdcBalanceCard extends ConsumerWidget {
                         child: Row(
                           mainAxisSize: MainAxisSize.min,
                           children: [
-                            Icon(
-                              Symbols.trending_up_rounded,
+                            AppIcon(
+                              AppIcons.trend,
                               size: 14,
                               color: context.emphasis.accent,
                             ),
@@ -163,8 +163,8 @@ class LdcBalanceCard extends ConsumerWidget {
                     if (isRefreshing)
                       LoadingSpinner(size: 20, color: context.emphasis.accent)
                     else
-                      Icon(
-                        Symbols.chevron_right_rounded,
+                      AppIcon(
+                        AppIcons.chevronRight,
                         color: theme.colorScheme.outline.withValues(alpha: 0.4),
                         size: 20,
                       ),
@@ -201,8 +201,8 @@ class LdcBalanceCard extends ConsumerWidget {
                     color: theme.colorScheme.primaryContainer,
                     shape: context.shapes.circle(),
                   ),
-                  child: Icon(
-                    Symbols.account_balance_wallet_rounded,
+                  child: AppIcon(
+                    AppIcons.walletBalance,
                     size: 20,
                     color: theme.colorScheme.onPrimaryContainer,
                   ),
@@ -244,8 +244,8 @@ class LdcBalanceCard extends ConsumerWidget {
                     child: Row(
                       mainAxisSize: MainAxisSize.min,
                       children: [
-                        Icon(
-                          Symbols.trending_up_rounded,
+                        AppIcon(
+                          AppIcons.trend,
                           size: 14,
                           color: context.emphasis.accent,
                         ),
@@ -298,8 +298,8 @@ class LdcBalanceCard extends ConsumerWidget {
                 Positioned(
                   right: -20,
                   top: -20,
-                  child: Icon(
-                    Symbols.account_balance_wallet_rounded,
+                  child: AppIcon(
+                    AppIcons.walletBalance,
                     size: 150,
                     color: Colors.white.withValues(alpha: 0.1),
                   ),
@@ -319,8 +319,8 @@ class LdcBalanceCard extends ConsumerWidget {
                                 borderRadius: context.shapes.borderRadius(12),
                               ),
                             ),
-                            child: const Icon(
-                              Symbols.auto_awesome_rounded,
+                            child: AppIcon(
+                              AppIcons.assistant,
                               color: Colors.white,
                               size: 20,
                             ),
@@ -349,8 +349,8 @@ class LdcBalanceCard extends ConsumerWidget {
                                   color: Colors.white.withValues(alpha: 0.15),
                                   shape: context.shapes.circle(),
                                 ),
-                                child: Icon(
-                                  Symbols.power_settings_new_rounded,
+                                child: AppIcon(
+                                  AppIcons.power,
                                   color: Colors.white.withValues(alpha: 0.7),
                                   size: 18,
                                 ),
@@ -383,8 +383,8 @@ class LdcBalanceCard extends ConsumerWidget {
                           child: Row(
                             mainAxisSize: MainAxisSize.min,
                             children: [
-                              Icon(
-                                Symbols.trending_up_rounded,
+                              AppIcon(
+                                AppIcons.trend,
                                 color: context.appColors.greenAccent,
                                 size: 16,
                               ),
@@ -467,12 +467,12 @@ class LdcBalanceCard extends ConsumerWidget {
                           : theme.colorScheme.primaryContainer,
                       shape: context.shapes.circle(),
                     ),
-                    child: Icon(
+                    child: AppIcon(
                       isCfChallenge
-                          ? Symbols.shield_rounded
+                          ? AppIcons.shield
                           : isExpired
-                          ? Symbols.lock_clock_rounded
-                          : Symbols.error_rounded,
+                          ? AppIcons.balanceLocked
+                          : AppIcons.error,
                       size: 20,
                       color: isExpired
                           ? theme.colorScheme.error
@@ -538,12 +538,12 @@ class LdcBalanceCard extends ConsumerWidget {
                       : theme.colorScheme.primaryContainer,
                   shape: context.shapes.circle(),
                 ),
-                child: Icon(
+                child: AppIcon(
                   isCfChallenge
-                      ? Symbols.shield_rounded
+                      ? AppIcons.shield
                       : isExpired
-                      ? Symbols.lock_clock_rounded
-                      : Symbols.error_rounded,
+                      ? AppIcons.balanceLocked
+                      : AppIcons.error,
                   size: 20,
                   color: isExpired
                       ? theme.colorScheme.error
@@ -611,12 +611,12 @@ class LdcBalanceCard extends ConsumerWidget {
               Positioned(
                 right: -20,
                 top: -20,
-                child: Icon(
+                child: AppIcon(
                   isCfChallenge
-                      ? Symbols.shield_rounded
+                      ? AppIcons.shield
                       : isExpired
-                      ? Symbols.lock_clock_rounded
-                      : Symbols.error_rounded,
+                      ? AppIcons.balanceLocked
+                      : AppIcons.error,
                   size: 150,
                   color: Colors.white.withValues(alpha: 0.1),
                 ),
@@ -636,12 +636,12 @@ class LdcBalanceCard extends ConsumerWidget {
                               borderRadius: context.shapes.borderRadius(12),
                             ),
                           ),
-                          child: Icon(
+                          child: AppIcon(
                             isCfChallenge
-                                ? Symbols.shield_rounded
+                                ? AppIcons.shield
                                 : isExpired
-                                ? Symbols.lock_clock_rounded
-                                : Symbols.error_rounded,
+                                ? AppIcons.balanceLocked
+                                : AppIcons.error,
                             color: Colors.white,
                             size: 20,
                           ),
@@ -665,8 +665,8 @@ class LdcBalanceCard extends ConsumerWidget {
                                 color: Colors.white.withValues(alpha: 0.15),
                                 shape: context.shapes.circle(),
                               ),
-                              child: Icon(
-                                Symbols.power_settings_new_rounded,
+                              child: AppIcon(
+                                AppIcons.power,
                                 color: Colors.white.withValues(alpha: 0.7),
                                 size: 18,
                               ),
@@ -722,8 +722,8 @@ class LdcBalanceCard extends ConsumerWidget {
                     color: theme.colorScheme.primaryContainer,
                     shape: context.shapes.circle(),
                   ),
-                  child: Icon(
-                    Symbols.account_balance_wallet_rounded,
+                  child: AppIcon(
+                    AppIcons.walletBalance,
                     size: 20,
                     color: theme.colorScheme.onPrimaryContainer,
                   ),
@@ -781,8 +781,8 @@ class LdcBalanceCard extends ConsumerWidget {
                   color: theme.colorScheme.primaryContainer,
                   shape: context.shapes.circle(),
                 ),
-                child: Icon(
-                  Symbols.account_balance_wallet_rounded,
+                child: AppIcon(
+                  AppIcons.walletBalance,
                   size: 20,
                   color: theme.colorScheme.onPrimaryContainer,
                 ),
@@ -832,8 +832,8 @@ class LdcBalanceCard extends ConsumerWidget {
                     borderRadius: context.shapes.borderRadius(12),
                   ),
                 ),
-                child: const Icon(
-                  Symbols.auto_awesome_rounded,
+                child: AppIcon(
+                  AppIcons.assistant,
                   color: Colors.white,
                   size: 20,
                 ),

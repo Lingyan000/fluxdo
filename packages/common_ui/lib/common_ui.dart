@@ -11,6 +11,7 @@
 ///   后台键盘隔离、转场期间延后展示更新、短加载防闪烁。
 library;
 
+export 'src/anchored_panel.dart';
 export 'src/app_content_state.dart' show AppEmptyState, AppLoadingSwitcher;
 export 'src/app_dropdown.dart';
 export 'src/app_page_transitions.dart';
@@ -23,6 +24,7 @@ export 'src/dismissible_popup_menu.dart';
 export 'src/desktop_scroll_interaction.dart';
 export 'src/directional_horizontal_drag.dart';
 export 'src/directional_paging.dart';
+export 'src/flux_theme_bridge.dart';
 export 'src/glass_capture.dart' show GlassCaptureHost, GlassBackdrop;
 export 'src/glass_settings.dart';
 export 'src/glass_surface.dart';

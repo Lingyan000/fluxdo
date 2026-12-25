@@ -498,8 +498,8 @@ class _CategoryDrawerState extends ConsumerState<CategoryDrawer> {
           value: #togglePin,
           child: Row(
             children: [
-              Icon(
-                Symbols.star_rounded,
+              AppIcon(
+                AppIcons.star,
                 size: 18,
                 fill: pinned ? 1 : 0,
                 color: pinned ? context.emphasis.selected : null,
@@ -518,9 +518,12 @@ class _CategoryDrawerState extends ConsumerState<CategoryDrawer> {
             value: #subscription,
             child: Row(
               children: [
-                Icon(
+                AppIcon(
                   getCategoryNotificationIcon(level),
                   size: 18,
+                  fill: level.value >= CategoryNotificationLevel.tracking.value
+                      ? 1
+                      : 0,
                   color: level != CategoryNotificationLevel.regular
                       ? colorScheme.primary
                       : null,
@@ -613,7 +616,7 @@ class _CategoryDrawerState extends ConsumerState<CategoryDrawer> {
               scrolledUnder: _scrolledUnder,
               borderRadius: 9999,
               child: IconButton(
-                icon: const Icon(Symbols.edit_rounded, size: 19),
+                icon: AppIcon(AppIcons.compose, size: 19),
                 tooltip: S.current.common_edit,
                 constraints: const BoxConstraints.tightFor(
                   width: 40,
@@ -1027,14 +1030,14 @@ class _CategoryDrawerState extends ConsumerState<CategoryDrawer> {
                         alpha: 0.7,
                       ),
                     ),
-                    prefixIcon: Icon(
-                      Symbols.search_rounded,
+                    prefixIcon: AppIcon(
+                      AppIcons.magnifier,
                       size: 20,
                       color: colorScheme.onSurfaceVariant,
                     ),
                     suffixIcon: _tagQuery.isNotEmpty
                         ? IconButton(
-                            icon: const Icon(Symbols.close_rounded, size: 18),
+                            icon: AppIcon(AppIcons.close, size: 18),
                             color: colorScheme.onSurfaceVariant,
                             visualDensity: VisualDensity.compact,
                             onPressed: () {
@@ -1211,8 +1214,8 @@ class _CategoryRow extends StatelessWidget {
                     ),
                     // 收藏态：小 ★ 状态点缀（非按钮，长按菜单里操作）
                     if (pinned)
-                      Icon(
-                        Symbols.star_rounded,
+                      AppIcon(
+                        AppIcons.star,
                         size: 16,
                         fill: 1,
                         color: context.emphasis.selected.withValues(alpha: 0.75),
@@ -1223,8 +1226,8 @@ class _CategoryRow extends StatelessWidget {
                       AnimatedRotation(
                         turns: expanded ? 0.5 : 0,
                         duration: const Duration(milliseconds: 180),
-                        child: Icon(
-                          Symbols.keyboard_arrow_down_rounded,
+                        child: AppIcon(
+                          AppIcons.chevronDown,
                           size: 20,
                           color: colorScheme.onSurfaceVariant,
                         ),
@@ -1279,8 +1282,8 @@ class _AllTopicsRow extends StatelessWidget {
                       ),
                     ),
                     child: Center(
-                      child: Icon(
-                        Symbols.clear_all_rounded,
+                      child: AppIcon(
+                        AppIcons.clearList,
                         size: 18,
                         color: parentColor,
                       ),
@@ -1406,7 +1409,7 @@ class _TagRow extends StatelessWidget {
                     child: Center(
                       child: tagInfo != null
                           ? FaIcon(tagInfo.icon, size: 15, color: accent)
-                          : Icon(Symbols.tag_rounded, size: 17, color: accent),
+                          : AppIcon(AppIcons.tag, size: 17, color: accent),
                     ),
                   ),
                   const SizedBox(width: 12),
@@ -1680,8 +1683,8 @@ class _CategoryIconBlock extends StatelessWidget {
               color: colorScheme.surface,
               shape: BoxShape.circle,
             ),
-            child: Icon(
-              Symbols.lock_rounded,
+            child: AppIcon(
+              AppIcons.topicClosed,
               size: 9,
               color: colorScheme.onSurfaceVariant,
             ),

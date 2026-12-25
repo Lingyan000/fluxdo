@@ -229,7 +229,7 @@ class _LinkChooserState extends State<_LinkChooser> {
                 )),
               ),
             ListTile(
-              leading: const Icon(Symbols.language_rounded),
+              leading: AppIcon(AppIcons.network),
               title: Text(context.l10n.metaverse_linkBrowser),
               onTap: () => Navigator.pop(context, (
                 id: MetaverseLinkDefaults.browser,

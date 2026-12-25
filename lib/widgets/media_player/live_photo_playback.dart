@@ -637,7 +637,7 @@ class LivePhotoPlayButton extends StatelessWidget {
                           )
                         : AppIcon(
                             playback.failed
-                                ? AppIcons.refresh
+                                ? AppIcons.reload
                                 : AppIcons.livePhoto,
                             size: iconSize,
                             color: foreground,

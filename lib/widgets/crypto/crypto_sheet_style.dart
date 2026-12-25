@@ -3,6 +3,7 @@
 /// 解密/加密弹窗共用，避免两个文件重复同一份 decoration。
 library;
 
+import 'package:app_icons/app_icons.dart';
 import 'package:common_ui/common_ui.dart';
 import 'package:material_ui/material_ui.dart';
 
@@ -31,7 +32,7 @@ class CryptoSheetMessageCard extends StatelessWidget {
     required this.text,
   });
 
-  final IconData icon;
+  final AppIconSpec icon;
   final Color color;
   final String text;
 
@@ -50,7 +51,7 @@ class CryptoSheetMessageCard extends StatelessWidget {
       child: Row(
         crossAxisAlignment: CrossAxisAlignment.start,
         children: [
-          Icon(icon, color: color, size: 20),
+          AppIcon(icon, color: color, size: 20),
           const SizedBox(width: 8),
           Expanded(child: Text(text, style: theme.textTheme.bodySmall)),
         ],

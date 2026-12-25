@@ -496,10 +496,10 @@ class _BookmarksPageState extends ConsumerState<BookmarksPage>
                             horizontal: 12,
                             vertical: 4,
                           ),
-                          leading: Icon(
+                          leading: AppIcon(
                             selected
-                                ? Symbols.radio_button_checked_rounded
-                                : Symbols.radio_button_unchecked_rounded,
+                                ? AppIcons.radioButton
+                                : AppIcons.radioButtonOff,
                             color: selected
                                 ? theme.colorScheme.primary
                                 : theme.colorScheme.outline,
@@ -529,7 +529,7 @@ class _BookmarksPageState extends ConsumerState<BookmarksPage>
                               });
                               Navigator.pop(sheetContext);
                             },
-                            icon: const Icon(Symbols.close_rounded),
+                            icon: AppIcon(AppIcons.close),
                           ),
                         );
                       },
@@ -551,11 +551,11 @@ class _BookmarksPageState extends ConsumerState<BookmarksPage>
       items: [
         MenuTabItem<void>(
           label: context.l10n.cloudBookmark_tabOfficial,
-          icon: Symbols.bookmark_rounded,
+          icon: AppIcons.bookmark,
         ),
         MenuTabItem<void>(
           label: context.l10n.bookmarkSync_localTab,
-          icon: Symbols.bookmarks_rounded,
+          icon: AppIcons.bookmarks,
         ),
       ],
     );
@@ -650,13 +650,13 @@ class _BookmarksPageState extends ConsumerState<BookmarksPage>
               key: const ValueKey('bookmark-workspace-mobile-back'),
               tooltip: MaterialLocalizations.of(context).backButtonTooltip,
               onPressed: _activateBookmarksTab,
-              icon: const Icon(Symbols.arrow_back_rounded),
+              icon: AppIcon(AppIcons.back),
             ),
             IconButton(
               key: const ValueKey('bookmark-workspace-mobile-close'),
               tooltip: context.l10n.common_close,
               onPressed: _closeActiveWorkspaceTab,
-              icon: const Icon(Symbols.close_rounded),
+              icon: AppIcon(AppIcons.close),
             ),
             Expanded(
               child: EmojiText(
@@ -689,7 +689,7 @@ class _BookmarksPageState extends ConsumerState<BookmarksPage>
       bottom: _buildLibraryTabBar(context),
       actions: [
         IconButton(
-          icon: const Icon(Symbols.search_rounded),
+          icon: AppIcon(AppIcons.magnifier),
           onPressed: _showCloudLibrary
               ? _enterLocalSearch
               : () => _onSearchPressed(true),
@@ -719,7 +719,7 @@ class _BookmarksPageState extends ConsumerState<BookmarksPage>
         tooltip: context.l10n.common_more,
         icon: isSyncing
             ? const LoadingSpinner(size: 18)
-            : const Icon(Symbols.more_vert_rounded),
+            : AppIcon(AppIcons.moreVert),
         onSelected: (action) {
           switch (action) {
             case 'sync':
@@ -745,7 +745,7 @@ class _BookmarksPageState extends ConsumerState<BookmarksPage>
               enabled: !isSyncing,
               child: Row(
                 children: [
-                  const Icon(Symbols.sync_rounded, size: 18),
+                  AppIcon(AppIcons.sync, size: 18),
                   const SizedBox(width: 10),
                   Text(ctx.l10n.bookmarkSync_syncNow),
                 ],
@@ -755,7 +755,7 @@ class _BookmarksPageState extends ConsumerState<BookmarksPage>
             value: 'import',
             child: Row(
               children: [
-                const Icon(Symbols.move_to_inbox_rounded, size: 18),
+                AppIcon(AppIcons.inbox, size: 18),
                 const SizedBox(width: 10),
                 Text(ctx.l10n.bookmarkSync_importFromForum),
               ],
@@ -765,7 +765,7 @@ class _BookmarksPageState extends ConsumerState<BookmarksPage>
             value: 'settings',
             child: Row(
               children: [
-                const Icon(Symbols.settings_rounded, size: 18),
+                AppIcon(AppIcons.settings, size: 18),
                 const SizedBox(width: 10),
                 Text(ctx.l10n.bookmarkSync_settingsTitle),
               ],

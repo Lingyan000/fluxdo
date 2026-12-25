@@ -54,12 +54,12 @@ class BrowserEntryScope extends InheritedWidget {
       items: [
         AdaptiveMenuItem(
           value: false,
-          icon: Symbols.open_in_new_rounded,
+          icon: AppIcons.openInNew,
           label: context.l10n.webview_openNewTab,
         ),
         AdaptiveMenuItem(
           value: true,
-          icon: Symbols.tab_rounded,
+          icon: AppIcons.tab,
           label: context.l10n.webview_openBackgroundTab,
         ),
       ],

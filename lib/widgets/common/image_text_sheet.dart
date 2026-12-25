@@ -291,8 +291,8 @@ class _ImageTextSheetState extends ConsumerState<ImageTextSheet> {
                         borderRadius: context.shapes.borderRadius(12),
                       ),
                     ),
-                    child: Icon(
-                      Symbols.document_scanner_rounded,
+                    child: AppIcon(
+                      AppIcons.scanText,
                       color: theme.colorScheme.onPrimaryContainer,
                       size: 22,
                     ),
@@ -309,8 +309,8 @@ class _ImageTextSheetState extends ConsumerState<ImageTextSheet> {
               const SizedBox(height: 12),
               Row(
                 children: [
-                  Icon(
-                    Symbols.shield_lock_rounded,
+                  AppIcon(
+                    AppIcons.privacy,
                     size: 16,
                     color: context.emphasis.accent,
                   ),
@@ -339,7 +339,7 @@ class _ImageTextSheetState extends ConsumerState<ImageTextSheet> {
         const SizedBox(height: 16),
         FilledButton.icon(
           onPressed: () => _recognize(download: true),
-          icon: const Icon(Symbols.download_rounded),
+          icon: AppIcon(AppIcons.download),
           label: Text(l10n.imageViewer_downloadOcr),
         ),
       ],
@@ -567,7 +567,7 @@ class _ImageTextSheetState extends ConsumerState<ImageTextSheet> {
               ),
             ),
             const SizedBox(width: 2),
-            Icon(Symbols.expand_more_rounded, size: 16, color: labelColor),
+            AppIcon(AppIcons.chevronDown, size: 16, color: labelColor),
           ],
         ),
       ),
@@ -583,8 +583,8 @@ class _ImageTextSheetState extends ConsumerState<ImageTextSheet> {
         padding: const EdgeInsets.symmetric(vertical: 12),
         child: AppEmptyState(
           animate: false,
-          icon: Icon(
-            Symbols.text_fields_rounded,
+          icon: AppIcon(
+            AppIcons.scanText,
             size: 40,
             color: theme.colorScheme.onSurfaceVariant,
           ),
@@ -703,7 +703,7 @@ class _ImageTextSheetState extends ConsumerState<ImageTextSheet> {
             Expanded(
               child: OutlinedButton.icon(
                 onPressed: _copyActiveText,
-                icon: const Icon(Symbols.content_copy_rounded, size: 18),
+                icon: AppIcon(AppIcons.copy, size: 18),
                 label: Text(
                   _hasSelection
                       ? l10n.imageViewer_copySelected
@@ -715,7 +715,7 @@ class _ImageTextSheetState extends ConsumerState<ImageTextSheet> {
             Expanded(
               child: FilledButton.tonalIcon(
                 onPressed: _translateActiveText,
-                icon: const Icon(Symbols.translate_rounded, size: 18),
+                icon: AppIcon(AppIcons.translate, size: 18),
                 label: Text(
                   _hasSelection
                       ? l10n.imageViewer_translateSelected

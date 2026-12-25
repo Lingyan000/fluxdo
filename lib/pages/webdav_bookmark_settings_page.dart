@@ -5,6 +5,7 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:m3e_ui/m3e_ui.dart';
 import 'package:material_ui/material_ui.dart';
 
+import '../widgets/settings/settings_presentation.dart';
 import '../l10n/s.dart';
 import '../providers/cloud_bookmark_providers.dart';
 import '../services/toast_service.dart';
@@ -169,7 +170,10 @@ class _WebDavBookmarkSettingsPageState
     final busy = _testing || _syncing;
 
     return Scaffold(
-      appBar: AppBar(title: Text(l10n.bookmarkSync_webdavTitle)),
+      appBar: SettingsPresentation.appBar(
+        context,
+        title: l10n.bookmarkSync_webdavTitle,
+      ),
       body: ListView(
         padding: const EdgeInsets.fromLTRB(16, 12, 16, 36),
         children: [
@@ -182,8 +186,8 @@ class _WebDavBookmarkSettingsPageState
             child: Row(
               crossAxisAlignment: CrossAxisAlignment.start,
               children: [
-                Icon(
-                  Symbols.cloud_sync_rounded,
+                AppIcon(
+                  AppIcons.sync,
                   size: 24,
                   color: context.emphasis.accent,
                 ),
@@ -229,10 +233,8 @@ class _WebDavBookmarkSettingsPageState
               labelText: l10n.bookmarkSync_webdavPasswordLabel,
               helperText: l10n.bookmarkSync_webdavPasswordHint,
               suffixIcon: IconButton(
-                icon: Icon(
-                  _obscurePassword
-                      ? Symbols.visibility_off_rounded
-                      : Symbols.visibility_rounded,
+                icon: AppIcon(
+                  _obscurePassword ? AppIcons.visibilityOff : AppIcons.preview,
                   size: 18,
                 ),
                 onPressed: () =>
@@ -272,7 +274,7 @@ class _WebDavBookmarkSettingsPageState
                   onPressed: busy ? null : _testAndSave,
                   icon: _testing
                       ? const LoadingSpinner(size: 16)
-                      : const Icon(Symbols.check_circle_rounded, size: 18),
+                      : AppIcon(AppIcons.checkCircle, size: 18),
                   label: Text(l10n.bookmarkSync_webdavTestAndSave),
                 ),
               ),
@@ -282,7 +284,7 @@ class _WebDavBookmarkSettingsPageState
                   onPressed: busy ? null : _syncNow,
                   icon: _syncing
                       ? const LoadingSpinner(size: 16)
-                      : const Icon(Symbols.sync_rounded, size: 18),
+                      : AppIcon(AppIcons.sync, size: 18),
                   label: Text(l10n.bookmarkSync_syncNow),
                 ),
               ),
@@ -295,8 +297,8 @@ class _WebDavBookmarkSettingsPageState
               alignment: Alignment.centerRight,
               child: TextButton.icon(
                 onPressed: busy ? null : _confirmClear,
-                icon: Icon(
-                  Symbols.delete_outline_rounded,
+                icon: AppIcon(
+                  AppIcons.trash,
                   size: 18,
                   color: theme.colorScheme.error,
                 ),

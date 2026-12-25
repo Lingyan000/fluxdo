@@ -768,7 +768,7 @@ class _EditTopicPageState extends ConsumerState<EditTopicPage> {
                 floating: true,
                 endInset: grid.end,
                 submitLabel: context.l10n.common_save,
-                submitIcon: Symbols.check_rounded,
+                submitIcon: AppIcons.check,
                 onSubmit: (_isSubmitting || _isLoadingContent) ? null : _submit,
                 submitting: _isSubmitting,
                 previewing: _showPreview,

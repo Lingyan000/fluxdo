@@ -283,8 +283,8 @@ class _CommentInputSheetState extends State<_CommentInputSheet> {
             padding: const EdgeInsets.symmetric(horizontal: 20),
             child: Row(
               children: [
-                Icon(
-                  Symbols.mode_comment_rounded,
+                AppIcon(
+                  AppIcons.comment,
                   size: 14,
                   color: theme.colorScheme.onSurfaceVariant,
                 ),
@@ -323,10 +323,10 @@ class _CommentInputSheetState extends State<_CommentInputSheet> {
               children: [
                 IconButton(
                   onPressed: _toggleEmojiPanel,
-                  icon: Icon(
+                  icon: AppIcon(
                     _showEmojiPanel
-                        ? Symbols.keyboard_rounded
-                        : Symbols.emoji_emotions_rounded,
+                        ? AppIcons.keyboard
+                        : AppIcons.smile,
                     color: theme.colorScheme.onSurfaceVariant,
                   ),
                   visualDensity: VisualDensity.compact,
@@ -385,8 +385,8 @@ class _CommentInputSheetState extends State<_CommentInputSheet> {
                           height: 20,
                           child: CircularProgressIndicator(strokeWidth: 2),
                         )
-                      : Icon(
-                          Symbols.send_rounded,
+                      : AppIcon(
+                          AppIcons.paperPlane,
                           color: _canSubmit
                               ? theme.colorScheme.primary
                               : theme.colorScheme.onSurfaceVariant.withValues(
@@ -433,8 +433,8 @@ class _CommentInputSheetState extends State<_CommentInputSheet> {
                             child: Center(
                               child: Transform.translate(
                                 offset: const Offset(-1, 0),
-                                child: Icon(
-                                  Symbols.backspace_rounded,
+                                child: AppIcon(
+                                  AppIcons.backspace,
                                   size: 20,
                                   color: _controller.text.isEmpty
                                       ? theme.colorScheme.onSurfaceVariant

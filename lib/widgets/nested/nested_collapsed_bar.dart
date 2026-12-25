@@ -37,8 +37,8 @@ class NestedCollapsedBar extends StatelessWidget {
         child: Row(
           mainAxisSize: MainAxisSize.min,
           children: [
-            Icon(
-              Symbols.add_circle_rounded,
+            AppIcon(
+              AppIcons.plusCircle,
               size: 16,
               color: theme.colorScheme.onSurfaceVariant,
             ),
@@ -156,8 +156,8 @@ class NestedRepliesCapsule extends StatelessWidget {
                       ),
                     )
                   else
-                    Icon(
-                      Symbols.expand_more_rounded,
+                    AppIcon(
+                      AppIcons.chevronDown,
                       size: 16,
                       color: theme.colorScheme.onSurfaceVariant,
                     ),

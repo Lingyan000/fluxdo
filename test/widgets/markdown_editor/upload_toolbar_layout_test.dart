@@ -1,5 +1,6 @@
 import 'dart:async';
 
+import 'package:app_icons/app_icons.dart';
 import 'package:material_ui/material_ui.dart';
 import 'package:common_ui/common_ui.dart';
 import 'package:fluxdo/widgets/markdown_editor/uploads/upload_task_panel.dart';
@@ -10,6 +11,7 @@ import 'package:fluxdo/widgets/markdown_editor/markdown_toolbar.dart';
 import 'package:fluxdo/widgets/markdown_editor/composer_desktop_layout.dart';
 
 import 'composer_interaction_test.dart' show pumpApp;
+import '../../helpers/app_icon_finder.dart';
 
 void main() {
   for (final width in [320.0, 1000.0]) {
@@ -39,11 +41,11 @@ void main() {
       await tester.pump();
       expect(find.byType(GlassSurfaceFrame), findsOneWidget);
       expect(find.byType(Card), findsNothing);
-      expect(find.byIcon(Icons.cleaning_services_outlined), findsNothing);
+      expect(findAppIcon(AppIcons.clean), findsNothing);
       final surface = find.byKey(const ValueKey('source-upload-glass'));
       expect(tester.getSize(surface).width, lessThanOrEqualTo(520));
       expect(tester.takeException(), isNull);
-      await tester.tap(find.byIcon(Icons.keyboard_arrow_up_rounded));
+      await tester.tap(findAppIcon(AppIcons.chevronUp));
       await tester.pump();
       expect(tester.getSize(surface).height, lessThan(70));
       completer.complete(

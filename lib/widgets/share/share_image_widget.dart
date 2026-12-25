@@ -333,7 +333,7 @@ class _ShareImageWidgetState extends State<ShareImageWidget> {
             mainAxisAlignment: MainAxisAlignment.spaceBetween,
             children: [
               _caption('№ $id', color: c.accent),
-              Icon(Symbols.star_rounded, size: 13, color: c.accent),
+              AppIcon(AppIcons.star, size: 13, color: c.accent),
               _caption(date),
             ],
           ),
@@ -458,7 +458,7 @@ class _ShareImageWidgetState extends State<ShareImageWidget> {
         ),
         if (post.replyToPostNumber > 0) ...[
           const SizedBox(width: 6),
-          Icon(Symbols.reply_rounded, size: 14, color: c.muted),
+          AppIcon(AppIcons.reply, size: 14, color: c.muted),
           Text('#${post.replyToPostNumber}', style: secondary),
         ],
         if (showFloor) ...[
@@ -677,7 +677,7 @@ class _ShareImageWidgetState extends State<ShareImageWidget> {
           child: stack([
             Row(
               children: [
-                Icon(Symbols.play_arrow_rounded, size: 15, color: c.accent),
+                AppIcon(AppIcons.play, size: 15, color: c.accent),
                 const SizedBox(width: 4),
                 _caption(
                   '${(index + 1).toString().padLeft(2, '0')} / ${widget.posts.length.toString().padLeft(2, '0')}',

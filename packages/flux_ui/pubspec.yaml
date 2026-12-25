@@ -1,0 +1,17 @@
+name: flux_ui
+description: FluxDO 的基础组件、主题和交互约定。
+version: 1.0.0
+publish_to: none
+
+environment:
+  sdk: ^3.10.4
+
+resolution: workspace
+
+dependencies:
+  flutter:
+    sdk: flutter
+
+dev_dependencies:
+  flutter_test:
+    sdk: flutter

@@ -203,7 +203,7 @@ class _FollowingFeedPageState extends ConsumerState<FollowingFeedPage> {
         body: Padding(
           padding: EdgeInsets.only(bottom: bottomInset),
           child: AppEmptyState(
-            icon: const Icon(Symbols.rss_feed_rounded),
+            icon: AppIcon(AppIcons.feed),
             title: context.l10n.followingFeed_login,
           ),
         ),
@@ -295,7 +295,7 @@ class _FollowingFeedPageState extends ConsumerState<FollowingFeedPage> {
       body = _buildScrollableState(
         bottomInset: bottomInset,
         child: AppEmptyState(
-          icon: const AppEmptyIcon(Symbols.group_rounded),
+          icon: AppEmptyIcon(AppIcons.people),
           title: context.l10n.followingFeed_empty,
           message: context.l10n.followingFeed_emptyHint,
         ),
@@ -332,9 +332,7 @@ class _FollowingFeedPageState extends ConsumerState<FollowingFeedPage> {
               actionLabel: isNewTopic
                   ? context.l10n.followingFeed_posted
                   : context.l10n.followingFeed_replied,
-              actionIcon: isNewTopic
-                  ? Symbols.article_rounded
-                  : Symbols.reply_rounded,
+              actionIcon: isNewTopic ? AppIcons.article : AppIcons.reply,
               bodyFirst: !isNewTopic,
               author: post.author,
               occurredAt: post.createdAt,
@@ -355,7 +353,7 @@ class _FollowingFeedPageState extends ConsumerState<FollowingFeedPage> {
         actions: [
           IconButton(
             tooltip: context.l10n.followingFeed_following,
-            icon: const Icon(Symbols.group_rounded),
+            icon: AppIcon(AppIcons.people),
             onPressed: () => Navigator.of(context).push(
               InteractionPageRoute(
                 builder: (_) =>

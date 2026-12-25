@@ -116,25 +116,25 @@ class DownloadProgressDialog extends ConsumerWidget {
         status == ApkDownloadStatus.idle) {
       return LoadingSpinner(size: 60, color: color);
     } else {
-      IconData icon;
+      AppIconSpec icon;
       Color iconColor = color;
 
       switch (status) {
         case ApkDownloadStatus.installing:
-          icon = Symbols.install_mobile_rounded;
+          icon = AppIcons.install;
           break;
         case ApkDownloadStatus.completed:
-          icon = Symbols.check_circle_rounded;
+          icon = AppIcons.checkCircle;
           break;
         case ApkDownloadStatus.error:
-          icon = Symbols.error_rounded;
+          icon = AppIcons.error;
           iconColor = Theme.of(context).colorScheme.error;
           break;
         default:
-          icon = Symbols.download_rounded;
+          icon = AppIcons.download;
       }
 
-      return Icon(icon, size: 72, color: iconColor);
+      return AppIcon(icon, size: 72, color: iconColor);
     }
   }
 

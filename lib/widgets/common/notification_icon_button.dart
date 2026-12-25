@@ -7,7 +7,9 @@ import '../../providers/message_bus/notification_providers.dart';
 import '../notification/notification_quick_panel.dart';
 
 class NotificationIconButton extends ConsumerWidget {
-  const NotificationIconButton({super.key, this.compact = false});
+  const NotificationIconButton({super.key, this.compact = false, this.icon});
+
+  final Widget? icon;
 
   /// 紧凑模式：只收缩触控目标/密度，glyph 保持默认 24
   /// （缩 glyph 会与同行其他图标失调，显小）
@@ -31,7 +33,7 @@ class NotificationIconButton extends ConsumerWidget {
       icon: Badge(
         isLabelVisible: unreadCount > 0,
         label: Text(unreadCount > 99 ? '99+' : '$unreadCount'),
-        child: const Icon(Symbols.notifications_rounded),
+        child: icon ?? AppIcon(AppIcons.notification),
       ),
       tooltip: context.l10n.common_notification,
     );

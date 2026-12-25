@@ -3,6 +3,7 @@ import 'package:app_icons/app_icons.dart';
 import 'package:material_ui/material_ui.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:flutter_test/flutter_test.dart';
+import 'package:flux_ui/flux_ui.dart';
 import 'package:fluxdo/l10n/app_localizations.dart';
 import 'package:fluxdo/providers/message_bus/models.dart';
 import 'package:fluxdo/providers/message_bus/notification_providers.dart';
@@ -14,15 +15,13 @@ import 'package:fluxdo/widgets/common/skeleton.dart';
 import 'package:fluxdo/widgets/common/notification_icon_button.dart';
 import 'package:m3e_ui/m3e_ui.dart';
 
-ThemeData _theme(
-  ShapePreset preset,
-  Brightness brightness, {
-  bool m3e = true,
-}) => buildAppTheme(
+import '../helpers/app_icon_finder.dart';
+
+ThemeData _theme(ShapePreset preset, Brightness brightness) => buildAppTheme(
   ColorScheme.fromSeed(seedColor: Colors.teal, brightness: brightness),
   AppColors.material(brightness),
   preset.shapes,
-  ThemeState(mode: ThemeMode.light, seedColor: Colors.teal, m3eEnabled: m3e),
+  ThemeState(mode: ThemeMode.light, seedColor: Colors.teal),
   fullscreenSwipeBack: false,
   pageBackground: false,
 );
@@ -38,6 +37,31 @@ class _NotificationCounts extends NotificationCountNotifier {
 }
 
 void main() {
+  testWidgets('顶栏返回按钮使用自绘图标并保留返回操作', (tester) async {
+    var taps = 0;
+    await tester.pumpWidget(
+      MaterialApp(
+        theme: _theme(ShapePreset.standard, Brightness.light),
+        builder: (context, child) => AppThemeBridge(child: child!),
+        home: Scaffold(
+          appBar: AppBar(leading: BackButton(onPressed: () => taps++)),
+          body: FluxAppBar(
+            leading: BackButton(onPressed: () => taps++),
+            title: const Text('设置'),
+          ),
+        ),
+      ),
+    );
+    final back = find.descendant(
+      of: find.byType(BackButton),
+      matching: findAppIcon(AppIcons.back),
+    );
+    expect(back, findsNWidgets(2));
+    await tester.tap(back.first);
+    await tester.tap(back.last);
+    expect(taps, 2);
+  });
+
   testWidgets('首页、AppBar 和侧栏的通知图标继承相同字形，保留区域颜色和徽标', (tester) async {
     const appBarButton = NotificationIconButton();
     const homeButton = NotificationIconButton(compact: true);
@@ -47,7 +71,9 @@ void main() {
       await tester.pumpWidget(
         ProviderScope(
           overrides: [
-            notificationCountStateProvider.overrideWith(_NotificationCounts.new),
+            notificationCountStateProvider.overrideWith(
+              _NotificationCounts.new,
+            ),
           ],
           child: TranslationProvider(
             child: MaterialApp(
@@ -56,7 +82,10 @@ void main() {
               home: Scaffold(
                 appBar: AppBar(actions: const [appBarButton]),
                 body: const Column(
-                  children: [TopBarIconScope(child: homeButton), sidebarButton],
+                  children: [
+                    TopBarIconScope(child: homeButton),
+                    sidebarButton,
+                  ],
                 ),
               ),
             ),
@@ -71,20 +100,19 @@ void main() {
       ]) {
         final bell = find.descendant(
           of: find.byWidget(button),
-          matching: find.byIcon(Symbols.notifications_rounded),
+          matching: findAppIcon(AppIcons.notification),
         );
-        final glyph = tester.widget<RichText>(
-          find.descendant(of: bell, matching: find.byType(RichText)),
+        final icon = tester.widget<AppIcon>(bell);
+        final inherited = IconTheme.of(tester.element(bell));
+        expect(icon.color ?? inherited.color, color);
+        expect(icon.size ?? inherited.size, 24);
+        expect(icon.fill ?? inherited.fill, 0);
+        expect(
+          tester.getSize(
+            find.descendant(of: bell, matching: find.byType(CustomPaint)),
+          ),
+          const Size.square(24),
         );
-        final style = glyph.text.style!;
-        expect(style.color, color);
-        expect(style.fontSize, 24);
-        expect(style.fontVariations, const [
-          FontVariation('FILL', 0),
-          FontVariation('wght', 400),
-          FontVariation('GRAD', 0),
-          FontVariation('opsz', 24),
-        ]);
       }
       expect(find.text('3'), findsNWidgets(3));
     }
@@ -244,27 +272,23 @@ void main() {
   }
 
   test('已构建主题的按钮状态不被其他主题的全局圆角污染', () {
-    for (final m3e in [true, false]) {
-      final standard = _theme(ShapePreset.standard, Brightness.light, m3e: m3e);
-      final sharp = _theme(ShapePreset.sharp, Brightness.dark, m3e: m3e);
-      for (final states in [
-        <WidgetState>{},
-        {WidgetState.pressed},
-        {WidgetState.selected},
-      ]) {
-        expect(
-          _radius(sharp.iconButtonTheme.style!.shape!.resolve(states))
-              .topLeft
-              .x,
-          lessThanOrEqualTo(3),
-        );
-        expect(
-          _radius(standard.iconButtonTheme.style!.shape!.resolve(states))
-              .topLeft
-              .x,
-          greaterThan(3),
-        );
-      }
+    final standard = _theme(ShapePreset.standard, Brightness.light);
+    final sharp = _theme(ShapePreset.sharp, Brightness.dark);
+    for (final states in [
+      <WidgetState>{},
+      {WidgetState.pressed},
+      {WidgetState.selected},
+    ]) {
+      expect(
+        _radius(sharp.iconButtonTheme.style!.shape!.resolve(states)).topLeft.x,
+        lessThanOrEqualTo(3),
+      );
+      expect(
+        _radius(standard.iconButtonTheme.style!.shape!.resolve(states))
+            .topLeft
+            .x,
+        greaterThan(3),
+      );
     }
   });
 }

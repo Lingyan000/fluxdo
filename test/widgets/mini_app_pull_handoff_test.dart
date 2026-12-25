@@ -7,9 +7,10 @@ import 'package:fluxdo/modules/mini_apps/home_mini_apps_layer.dart';
 import 'package:m3e_ui/m3e_ui.dart';
 
 void main() {
-  for (final expressive in [true, false]) {
-    for (final bouncing in [true, false]) {
-      testWidgets('关闭途中接回刷新、取消、再深拉 ($expressive/$bouncing)', (tester) async {
+  for (final bouncing in [true, false]) {
+    testWidgets(
+      '关闭途中接回刷新、取消、再深拉 (bouncing=$bouncing)',
+      (tester) async {
         tester.view.devicePixelRatio = 1;
         tester.view.physicalSize = const Size(390, 844);
         tester.view.padding = const FakeViewPadding(top: 52, bottom: 24);
@@ -29,7 +30,6 @@ void main() {
         await tester.pumpWidget(
           TranslationProvider(
             child: MaterialApp(
-              theme: ThemeData(extensions: [M3eFlags(enabled: expressive)]),
               home: HomeMiniAppsLayer(
                 key: layer,
                 gallery: ColoredBox(key: gallery, color: Colors.blue),
@@ -165,7 +165,7 @@ void main() {
         await tester.pumpAndSettle();
         expect(refreshes, 1);
         expect(tester.takeException(), isNull);
-      });
-    }
+      },
+    );
   }
 }

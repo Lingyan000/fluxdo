@@ -42,10 +42,15 @@ void main() {
                     value: selected,
                     isExpanded: true,
                     items: const [
-                      AppDropdownItem(value: 'a', label: '选项 A'),
+                      AppDropdownItem(
+                        value: 'a',
+                        label: '选项 A',
+                        leading: SizedBox(key: Key('icon-a')),
+                      ),
                       AppDropdownItem(
                         value: 'b',
                         label: '选项 B',
+                        leading: SizedBox(key: Key('icon-b')),
                         subtitle: '辅助说明',
                       ),
                       AppDropdownItem(
@@ -67,6 +72,13 @@ void main() {
       await tester.tap(find.text('选项 A'));
       await tester.pumpAndSettle();
 
+      Iterable<double?> fills(String key) => find
+          .byKey(Key(key))
+          .evaluate()
+          .map((element) => IconTheme.of(element).fill);
+      expect(fills('icon-a'), [1, 1]);
+      expect(fills('icon-b'), [0]);
+
       // 菜单已展开，包含禁用项与副标题
       expect(find.text('选项 B'), findsOneWidget);
       expect(find.text('辅助说明'), findsOneWidget);
@@ -82,6 +94,7 @@ void main() {
       await tester.tap(find.text('选项 B'));
       await tester.pumpAndSettle();
       expect(selected, 'b');
+      expect(fills('icon-b'), [1]);
       expect(find.text('辅助说明'), findsNothing);
     });
 

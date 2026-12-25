@@ -262,7 +262,7 @@ class _SmartAvatarState extends State<SmartAvatar> {
       );
     }
     return Center(
-      child: Icon(Symbols.person_rounded, size: radius, color: fgColor),
+      child: AppIcon(AppIcons.profile, size: radius, color: fgColor),
     );
   }
 }

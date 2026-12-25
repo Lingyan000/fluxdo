@@ -572,7 +572,7 @@ class _InviteLinksPageState extends ConsumerState<InviteLinksPage> {
                   onPressed: _isSubmitting ? null : () => _createInviteLink(),
                   icon: _isSubmitting
                       ? const LoadingSpinner(size: 18)
-                      : const Icon(Symbols.link_rounded),
+                      : AppIcon(AppIcons.link),
                   label: Text(
                     _isSubmitting
                         ? context.l10n.invite_creating
@@ -658,7 +658,7 @@ class _InviteLinksPageState extends ConsumerState<InviteLinksPage> {
                     : () => _createInviteLink(useAdvancedOptions: true),
                 icon: _isSubmitting
                     ? const LoadingSpinner(size: 18)
-                    : const Icon(Symbols.link_rounded),
+                    : AppIcon(AppIcons.link),
                 label: Text(
                   _isSubmitting
                       ? context.l10n.invite_creating
@@ -733,7 +733,7 @@ class _InviteLinksPageState extends ConsumerState<InviteLinksPage> {
               runSpacing: 8,
               children: [
                 _MetaChip(
-                  icon: Symbols.repeat_rounded,
+                  icon: AppIcons.repeat,
                   label: context.l10n.invite_usableCount(
                     invite.invite?.maxRedemptionsAllowed ??
                         _maxRedemptionsAllowed,
@@ -741,14 +741,14 @@ class _InviteLinksPageState extends ConsumerState<InviteLinksPage> {
                 ),
                 if (invite.invite?.expiresAt != null)
                   _MetaChip(
-                    icon: Symbols.schedule_rounded,
+                    icon: AppIcons.clock,
                     label: context.l10n.invite_expiryDate(
                       TimeUtils.formatDetailTime(invite.invite!.expiresAt),
                     ),
                   )
                 else
                   _MetaChip(
-                    icon: Symbols.all_inclusive_rounded,
+                    icon: AppIcons.infinity,
                     label: context.l10n.invite_noExpiry,
                   ),
               ],
@@ -759,7 +759,7 @@ class _InviteLinksPageState extends ConsumerState<InviteLinksPage> {
                 Expanded(
                   child: OutlinedButton.icon(
                     onPressed: _copyInviteLink,
-                    icon: const Icon(Symbols.content_copy_rounded),
+                    icon: AppIcon(AppIcons.copy),
                     label: Text(context.l10n.common_copyLink),
                   ),
                 ),
@@ -767,7 +767,7 @@ class _InviteLinksPageState extends ConsumerState<InviteLinksPage> {
                 Expanded(
                   child: FilledButton.icon(
                     onPressed: _shareInviteLink,
-                    icon: const Icon(Symbols.share_rounded),
+                    icon: AppIcon(AppIcons.share),
                     label: Text(context.l10n.common_share),
                   ),
                 ),
@@ -798,7 +798,7 @@ class _InviteLinksPageState extends ConsumerState<InviteLinksPage> {
 }
 
 class _MetaChip extends StatelessWidget {
-  final IconData icon;
+  final AppIconSpec icon;
   final String label;
 
   const _MetaChip({required this.icon, required this.label});
@@ -819,7 +819,7 @@ class _MetaChip extends StatelessWidget {
       child: Row(
         mainAxisSize: MainAxisSize.min,
         children: [
-          Icon(icon, size: 16, color: theme.colorScheme.onSurfaceVariant),
+          AppIcon(icon, size: 16, color: theme.colorScheme.onSurfaceVariant),
           const SizedBox(width: 6),
           Text(
             label,

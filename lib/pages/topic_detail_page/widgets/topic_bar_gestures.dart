@@ -1,6 +1,7 @@
 import 'dart:async';
 import 'dart:math' as math;
 
+import 'package:app_icons/app_icons.dart';
 import 'package:common_ui/common_ui.dart';
 import 'package:flutter/foundation.dart';
 import 'package:flutter/gestures.dart';
@@ -775,7 +776,7 @@ class _SwipePreviewOverlay extends StatelessWidget {
                     child: Row(
                       mainAxisSize: MainAxisSize.min,
                       children: [
-                        Icon(meta.icon, size: 18, color: fgColor),
+                        AppIcon(meta.icon, size: 18, color: fgColor),
                         const SizedBox(width: 6),
                         Text(
                           meta.label,

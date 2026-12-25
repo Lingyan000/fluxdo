@@ -1,3 +1,4 @@
+import 'package:app_icons/app_icons.dart';
 import 'package:common_ui/common_ui.dart';
 import 'package:fluxdo_render/editor.dart' show serializeLocalDate;
 import 'package:fluxdo_render/fluxdo_render.dart'
@@ -261,10 +262,10 @@ class _CalendarViewState extends State<CalendarView> {
             if (agenda.length > 4)
               TextButton.icon(
                 onPressed: () => setState(() => _expanded = !_expanded),
-                icon: Icon(
+                icon: AppIcon(
                   _expanded
-                      ? Icons.expand_less_rounded
-                      : Icons.expand_more_rounded,
+                      ? AppIcons.chevronUp
+                      : AppIcons.chevronDown,
                 ),
                 label: Text(
                   _expanded
@@ -298,7 +299,7 @@ class _CalendarViewState extends State<CalendarView> {
     final navigation = [
       _button(
         s.editor_calendarPrevious,
-        Icons.chevron_left_rounded,
+        AppIcons.chevronLeft,
         () => _move(-1),
       ),
       TextButton(
@@ -312,7 +313,7 @@ class _CalendarViewState extends State<CalendarView> {
       ),
       _button(
         s.editor_calendarNext,
-        Icons.chevron_right_rounded,
+        AppIcons.chevronRight,
         () => _move(1),
       ),
     ];
@@ -320,7 +321,6 @@ class _CalendarViewState extends State<CalendarView> {
       value: _view,
       compact: true,
       isDense: true,
-      icon: Icons.expand_more_rounded,
       items: [
         for (final view in views.entries)
           AppDropdownItem(value: view.key, label: view.value),
@@ -350,13 +350,13 @@ class _CalendarViewState extends State<CalendarView> {
       if (edit != null)
         _button(
           s.editor_calendarEdit,
-          Icons.edit_outlined,
+          AppIcons.compose,
           _busy ? null : () => _run(() => edit(null)),
         ),
       if (add != null)
         _button(
           s.editor_calendarAddEvent,
-          Icons.add_rounded,
+          AppIcons.add,
           _busy ? null : add,
         ),
     ];
@@ -403,7 +403,7 @@ class _CalendarViewState extends State<CalendarView> {
     );
   }
 
-  Widget _button(String label, IconData icon, VoidCallback? onTap) =>
+  Widget _button(String label, AppIconSpec icon, VoidCallback? onTap) =>
       IconButton(
         tooltip: label,
         constraints: const BoxConstraints.tightFor(width: 36, height: 36),
@@ -414,7 +414,7 @@ class _CalendarViewState extends State<CalendarView> {
         visualDensity: VisualDensity.standard,
         iconSize: 19,
         onPressed: onTap,
-        icon: Icon(icon),
+        icon: AppIcon(icon),
       );
 
   Widget _entry(
@@ -484,13 +484,13 @@ class _CalendarViewState extends State<CalendarView> {
             if (canEditReply)
               _button(
                 s.editor_calendarEditEvent,
-                Icons.edit_outlined,
+                AppIcons.compose,
                 () => actions!.onEdit!(source!),
               ),
             if (number != null && actions != null)
               _button(
                 s.editor_calendarViewPost,
-                Icons.arrow_outward_rounded,
+                AppIcons.arrowOut,
                 () => actions.onJump(number),
               ),
           ],

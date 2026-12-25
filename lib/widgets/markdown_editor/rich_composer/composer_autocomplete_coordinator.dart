@@ -296,7 +296,7 @@ class SlashBlockCommand {
   final String? glyph;
   final String? description;
   final String label;
-  final IconData icon;
+  final AppIconSpec icon;
   final Future<void> Function() run;
 
   /// 同步块级变换动作（如正文/标题/列表/引用），与斜杠触发清理合并为单步原子历史。
@@ -1534,8 +1534,8 @@ class _EmojiMoreRow extends StatelessWidget {
             padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 6),
             child: Row(
               children: [
-                Icon(
-                  Symbols.more_horiz_rounded,
+                AppIcon(
+                  AppIcons.moreHoriz,
                   size: 20,
                   color: context.emphasis.accent,
                 ),

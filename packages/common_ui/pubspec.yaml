@@ -13,6 +13,8 @@ dependencies:
   material_ui: ^1.11.1
   flutter:
     sdk: flutter
+  flux_ui:
+    path: ../flux_ui
   app_icons:
     path: ../app_icons
   jovial_svg: ^1.1.31

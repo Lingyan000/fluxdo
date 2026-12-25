@@ -160,8 +160,7 @@ class SearchPostCard extends ConsumerWidget {
       titleSpans: [
         if (hit?.archived == true)
           iconGlyphSpan(
-            context,
-            Symbols.archive_rounded,
+            AppIcons.archive,
             size: 15,
             color: theme.colorScheme.onSurfaceVariant,
             gap: 4,
@@ -178,8 +177,8 @@ class SearchPostCard extends ConsumerWidget {
                 if (post.isAiGenerated)
                   Padding(
                     padding: const EdgeInsets.only(top: 2),
-                    child: Icon(
-                      Symbols.auto_awesome_rounded,
+                    child: AppIcon(
+                      AppIcons.assistant,
                       size: 14,
                       color: theme.colorScheme.tertiary,
                     ),

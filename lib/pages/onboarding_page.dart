@@ -119,7 +119,7 @@ class _OnboardingPageState extends State<OnboardingPage>
       child: FadeTransition(
         opacity: _fadeAnimations[0],
         child: AmbientIconButton(
-          icon: Symbols.network_check_rounded,
+          icon: AppIcons.diagnose,
           tooltip: context.l10n.onboarding_networkSettings,
           onPressed: () => Navigator.push(
             context,

@@ -126,7 +126,7 @@ class _ChatFlagSheetState extends State<_ChatFlagSheet> {
       contentPadding: EdgeInsets.zero,
       titleWidget: Row(
         children: [
-          Icon(Symbols.flag_rounded, color: theme.colorScheme.error),
+          AppIcon(AppIcons.report, color: theme.colorScheme.error),
           const SizedBox(width: 8),
           Text(
             context.l10n.chat_flagTitle,
@@ -256,10 +256,8 @@ class _ChatFlagSheetState extends State<_ChatFlagSheet> {
             child: Row(
               crossAxisAlignment: CrossAxisAlignment.start,
               children: [
-                Icon(
-                  isSelected
-                      ? Symbols.radio_button_checked_rounded
-                      : Symbols.radio_button_unchecked_rounded,
+                AppIcon(
+                  isSelected ? AppIcons.radioButton : AppIcons.radioButtonOff,
                   size: 20,
                   color: isSelected
                       ? theme.colorScheme.primary

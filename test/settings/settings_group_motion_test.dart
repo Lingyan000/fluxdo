@@ -1,3 +1,4 @@
+import 'package:app_icons/app_icons.dart';
 import 'package:material_ui/material_ui.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:flutter_test/flutter_test.dart';
@@ -24,19 +25,19 @@ void main() {
             groupsBuilder: (_) => [
               SettingsGroup(
                 title: 'group',
-                icon: Icons.settings,
+                icon: AppIcons.settings,
                 items: [
                   SwitchModel(
                     id: 'main',
                     title: 'main',
-                    icon: Icons.toggle_on,
+                    icon: AppIcons.power,
                     getValue: (ref) => ref.watch(_enabled),
                     onChanged: (ref, _) => ref.read(_enabled.notifier).toggle(),
                   ),
                   SwitchModel(
                     id: 'child',
                     title: 'child',
-                    icon: Icons.auto_fix_high,
+                    icon: AppIcons.magicWand,
                     enabledWhen: (ref) => ref.watch(_enabled),
                     getValue: (_) => true,
                     onChanged: (_, _) => childCalls++,

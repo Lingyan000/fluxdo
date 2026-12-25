@@ -66,7 +66,7 @@ class TopicTocSidePanel extends StatelessWidget {
                               borderRadius: context.shapes.borderRadius(8),
                             ),
                             title: _TocTitle(controller: controller),
-                            trailing: Icon(
+                            trailing: AppIcon(
                               AppIcons.chevronLeft,
                               size: 20,
                               color: scheme.onSurfaceVariant,
@@ -91,7 +91,7 @@ class TopicTocSidePanel extends StatelessWidget {
                     child: IconButton(
                       tooltip: context.l10n.topicDetail_tocExpand,
                       onPressed: onToggleVisible,
-                      icon: const Icon(Symbols.toc_rounded),
+                      icon: AppIcon(AppIcons.tableOfContents),
                     ),
                   ),
                 ),
@@ -117,7 +117,7 @@ class _TocTitle extends StatelessWidget {
     final theme = Theme.of(context);
     return Row(
       children: [
-        Icon(Symbols.toc_rounded, size: 20, color: context.emphasis.accent),
+        AppIcon(AppIcons.tableOfContents, size: 20, color: context.emphasis.accent),
         const SizedBox(width: 8),
         Flexible(
           child: Text(
@@ -164,7 +164,7 @@ class TopicTocFab extends StatelessWidget {
       controller: controller,
       onEntryTap: onEntryTap,
     ),
-    child: const Icon(Symbols.toc_rounded, size: 22),
+    child: AppIcon(AppIcons.tableOfContents, size: 22),
   );
 }
 

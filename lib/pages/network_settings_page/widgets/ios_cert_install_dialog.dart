@@ -7,7 +7,6 @@ import '../../../l10n/s.dart';
 import '../../../services/network/doh_proxy/per_device_cert_service.dart';
 import '../../../services/toast_service.dart';
 import '../../../utils/dialog_utils.dart';
-import '../../../widgets/common/app_bottom_sheet.dart';
 
 /// 打开 iOS CA 证书安装引导对话框
 ///
@@ -100,7 +99,7 @@ class _IosCertInstallSheetState extends State<_IosCertInstallSheet> {
       contentPadding: EdgeInsets.zero,
       titleWidget: Row(
         children: [
-          Icon(Symbols.security_rounded, color: context.emphasis.accent),
+          AppIcon(AppIcons.privacy, color: context.emphasis.accent),
           const SizedBox(width: 8),
           Text(
             l10n.dohSettings_certDialogTitle,
@@ -190,8 +189,8 @@ class _IosCertInstallSheetState extends State<_IosCertInstallSheet> {
                   ),
                   alignment: Alignment.center,
                   child: isDone
-                      ? Icon(
-                          Symbols.check_rounded,
+                      ? AppIcon(
+                          AppIcons.check,
                           size: 16,
                           color: theme.colorScheme.onPrimary,
                         )
@@ -244,7 +243,7 @@ class _IosCertInstallSheetState extends State<_IosCertInstallSheet> {
       children: [
         _infoCard(
           theme,
-          icon: Symbols.info_rounded,
+          icon: AppIcons.about,
           text: l10n.dohSettings_certDownloadHint,
         ),
         const SizedBox(height: 16),
@@ -254,7 +253,7 @@ class _IosCertInstallSheetState extends State<_IosCertInstallSheet> {
             onPressed: _installing || _regenerating ? null : _downloadProfile,
             icon: _installing
                 ? const _MiniSpinner()
-                : const Icon(Symbols.download_rounded, size: 18),
+                : AppIcon(AppIcons.download, size: 18),
             label: Text(
               _installing
                   ? l10n.dohSettings_certPreparing
@@ -270,7 +269,7 @@ class _IosCertInstallSheetState extends State<_IosCertInstallSheet> {
                 : _regenerateAndDownload,
             icon: _regenerating
                 ? const _MiniSpinner()
-                : const Icon(Symbols.refresh_rounded, size: 16),
+                : AppIcon(AppIcons.reload, size: 16),
             label: Text(
               l10n.dohSettings_certRegenerate,
               style: TextStyle(
@@ -292,7 +291,7 @@ class _IosCertInstallSheetState extends State<_IosCertInstallSheet> {
       children: [
         _infoCard(
           theme,
-          icon: Symbols.smartphone_rounded,
+          icon: AppIcons.phone,
           text: l10n.dohSettings_certInstallProfileHint,
         ),
         const SizedBox(height: 16),
@@ -300,7 +299,7 @@ class _IosCertInstallSheetState extends State<_IosCertInstallSheet> {
           width: double.infinity,
           child: FilledButton.icon(
             onPressed: _openSettings,
-            icon: const Icon(Symbols.settings_rounded, size: 18),
+            icon: AppIcon(AppIcons.settings, size: 18),
             label: Text(l10n.dohSettings_certOpenSettings),
           ),
         ),
@@ -324,7 +323,7 @@ class _IosCertInstallSheetState extends State<_IosCertInstallSheet> {
       children: [
         _infoCard(
           theme,
-          icon: Symbols.verified_user_rounded,
+          icon: AppIcons.verifiedUser,
           text: l10n.dohSettings_certTrustHint,
         ),
         const SizedBox(height: 16),
@@ -332,7 +331,7 @@ class _IosCertInstallSheetState extends State<_IosCertInstallSheet> {
           width: double.infinity,
           child: FilledButton.icon(
             onPressed: _openSettings,
-            icon: const Icon(Symbols.settings_rounded, size: 18),
+            icon: AppIcon(AppIcons.settings, size: 18),
             label: Text(l10n.dohSettings_certOpenSettings),
           ),
         ),
@@ -350,7 +349,7 @@ class _IosCertInstallSheetState extends State<_IosCertInstallSheet> {
 
   Widget _infoCard(
     ThemeData theme, {
-    required IconData icon,
+    required AppIconSpec icon,
     required String text,
   }) {
     return Container(
@@ -364,7 +363,7 @@ class _IosCertInstallSheetState extends State<_IosCertInstallSheet> {
       child: Row(
         crossAxisAlignment: CrossAxisAlignment.start,
         children: [
-          Icon(icon, size: 20, color: context.emphasis.accent),
+          AppIcon(icon, size: 20, color: context.emphasis.accent),
           const SizedBox(width: 10),
           Expanded(
             child: Text(

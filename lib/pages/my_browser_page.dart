@@ -28,7 +28,7 @@ class WebBookmarkListPage extends ConsumerWidget {
         title: Text(context.l10n.myBrowser_bookmarks),
         actions: [
           IconButton(
-            icon: const Icon(Symbols.add_rounded),
+            icon: AppIcon(AppIcons.add),
             tooltip: context.l10n.myBrowser_addManually,
             onPressed: () => _showAddDialog(context, ref),
           ),
@@ -39,8 +39,8 @@ class WebBookmarkListPage extends ConsumerWidget {
               child: Column(
                 mainAxisAlignment: MainAxisAlignment.center,
                 children: [
-                  Icon(
-                    Symbols.star_rounded,
+                  AppIcon(
+                    AppIcons.star,
                     size: 64,
                     color: theme.colorScheme.onSurfaceVariant.withValues(
                       alpha: 0.4,
@@ -70,13 +70,13 @@ class WebBookmarkListPage extends ConsumerWidget {
                       key: ValueKey(item.url),
                       trailingActions: [
                         SwipeAction(
-                          icon: Symbols.edit_rounded,
+                          icon: AppIcons.compose,
                           color: context.appColors.blue,
                           label: S.current.myBrowser_edit,
                           onPressed: () => _showEditDialog(context, ref, item),
                         ),
                         SwipeAction(
-                          icon: Symbols.delete_rounded,
+                          icon: AppIcons.trash,
                           color: context.appColors.red,
                           label: S.current.myBrowser_delete,
                           onPressed: () => _confirmDelete(context, ref, item),
@@ -237,7 +237,7 @@ class WebHistoryPage extends ConsumerWidget {
         actions: [
           if (history.isNotEmpty)
             IconButton(
-              icon: const Icon(Symbols.delete_sweep_rounded),
+              icon: AppIcon(AppIcons.clearList),
               tooltip: context.l10n.myBrowser_clearHistory,
               onPressed: () => _confirmClear(context, ref),
             ),
@@ -248,8 +248,8 @@ class WebHistoryPage extends ConsumerWidget {
               child: Column(
                 mainAxisAlignment: MainAxisAlignment.center,
                 children: [
-                  Icon(
-                    Symbols.history_rounded,
+                  AppIcon(
+                    AppIcons.history,
                     size: 64,
                     color: theme.colorScheme.onSurfaceVariant.withValues(
                       alpha: 0.4,
@@ -281,7 +281,7 @@ class WebHistoryPage extends ConsumerWidget {
                       ),
                       trailingActions: [
                         SwipeAction(
-                          icon: Symbols.delete_rounded,
+                          icon: AppIcons.trash,
                           color: context.appColors.red,
                           label: S.current.myBrowser_delete,
                           onPressed: () => ref
@@ -355,8 +355,8 @@ class _HistoryCard extends StatelessWidget {
                   borderRadius: context.shapes.borderRadius(12),
                 ),
               ),
-              child: Icon(
-                Symbols.history_rounded,
+              child: AppIcon(
+                AppIcons.history,
                 color: context.appColors.purple,
                 size: 24,
               ),
@@ -400,8 +400,8 @@ class _HistoryCard extends StatelessWidget {
                 ],
               ),
             ),
-            Icon(
-              Symbols.chevron_right_rounded,
+            AppIcon(
+              AppIcons.chevronRight,
               color: theme.colorScheme.outline.withValues(alpha: 0.4),
               size: 20,
             ),
@@ -439,8 +439,8 @@ class _BookmarkCard extends StatelessWidget {
                   borderRadius: context.shapes.borderRadius(12),
                 ),
               ),
-              child: Icon(
-                Symbols.language_rounded,
+              child: AppIcon(
+                AppIcons.network,
                 color: context.emphasis.accent,
                 size: 24,
               ),
@@ -484,8 +484,8 @@ class _BookmarkCard extends StatelessWidget {
                 ],
               ),
             ),
-            Icon(
-              Symbols.chevron_right_rounded,
+            AppIcon(
+              AppIcons.chevronRight,
               color: theme.colorScheme.outline.withValues(alpha: 0.4),
               size: 20,
             ),

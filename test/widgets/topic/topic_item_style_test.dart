@@ -9,6 +9,7 @@ import 'package:fluxdo/utils/responsive.dart';
 import 'package:fluxdo/widgets/topic/painted_topic_card.dart';
 import 'package:fluxdo/widgets/topic/topic_card.dart';
 import 'package:fluxdo/widgets/topic/topic_item_builder.dart';
+import '../../helpers/app_icon_finder.dart';
 
 void main() {
   testWidgets('分类图标内联标题，换行后从段落左侧开始且保留未读数', (tester) async {
@@ -185,7 +186,7 @@ void main() {
       } else {
         expect(find.byType(CompactTopicCard), findsOneWidget);
         expect(find.text('5'), findsOneWidget, reason: '卡片继续显示未读帖子数');
-        expect(find.byIcon(Symbols.push_pin_rounded), findsNothing);
+        expect(findAppIcon(AppIcons.pin), findsNothing);
         expect(find.byType(PaintedTopicCard), findsNothing);
       }
       expect(tester.takeException(), isNull);

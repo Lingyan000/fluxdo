@@ -10,8 +10,11 @@ import '../services/toast_service.dart';
 import '../services/update_checker_helper.dart';
 import '../services/update_service.dart';
 import '../l10n/s.dart';
+import '../widgets/settings/settings_presentation.dart';
 import '../utils/dialog_utils.dart';
+
 import 'package:m3e_ui/m3e_ui.dart';
+
 import '../widgets/update_dialog.dart';
 import 'app_logs_page.dart';
 import 'perf_diagnostics_page.dart';
@@ -79,7 +82,11 @@ class _AboutPageState extends State<AboutPage> {
       setState(() => _developerMode = enabled);
     }
     if (!mounted) return;
-    ToastService.showSuccess(enabled ? S.current.about_developerModeEnabled : S.current.about_developerModeClosed);
+    ToastService.showSuccess(
+      enabled
+          ? S.current.about_developerModeEnabled
+          : S.current.about_developerModeClosed,
+    );
   }
 
   Future<void> _loadVersion() async {
@@ -189,17 +196,18 @@ class _AboutPageState extends State<AboutPage> {
 
   /// 在浏览器中打开
   void _openInBrowser(String url) {
-    launchUrl(
-      Uri.parse(url),
-      mode: LaunchMode.externalApplication,
-    );
+    launchUrl(Uri.parse(url), mode: LaunchMode.externalApplication);
   }
 
   void _showNoUpdateDialog(String currentVersion) {
     showAppDialog(
       context: context,
       builder: (context) => AlertDialog(
-        icon: Icon(Symbols.check_circle_rounded, size: 48, color: context.appColors.green),
+        icon: AppIcon(
+          AppIcons.checkCircle,
+          size: 48,
+          color: context.appColors.green,
+        ),
         title: Text(context.l10n.about_latestVersion),
         content: Text(context.l10n.about_noUpdateContent(currentVersion)),
         actions: [
@@ -216,7 +224,7 @@ class _AboutPageState extends State<AboutPage> {
     showAppDialog(
       context: context,
       builder: (context) => AlertDialog(
-        icon: Icon(Symbols.error_rounded, size: 48, color: context.appColors.red),
+        icon: AppIcon(AppIcons.error, size: 48, color: context.appColors.red),
         title: Text(context.l10n.about_checkUpdateFailed),
         content: Text(context.l10n.about_checkUpdateError(error)),
         actions: [
@@ -234,8 +242,9 @@ class _AboutPageState extends State<AboutPage> {
     final theme = Theme.of(context);
 
     return Scaffold(
-      appBar: AppBar(
-        title: Text(context.l10n.about_title),
+      appBar: SettingsPresentation.appBar(
+        context,
+        title: context.l10n.about_title,
         centerTitle: true,
       ),
       body: ListView(
@@ -283,12 +292,12 @@ class _AboutPageState extends State<AboutPage> {
               children: [
                 _buildListTile(
                   context,
-                  icon: Symbols.update_rounded,
+                  icon: AppIcons.reload,
                   title: context.l10n.about_checkUpdate,
                   onTap: _checkForUpdate,
                 ),
                 M3eSwitchListTile(
-                  secondary: const Icon(Icons.science_outlined),
+                  secondary: AppIcon(AppIcons.lab),
                   title: Text(context.l10n.about_checkBetaUpdates),
                   value: _checkBetaUpdates ?? false,
                   onChanged: _checkBetaUpdates == null
@@ -297,7 +306,7 @@ class _AboutPageState extends State<AboutPage> {
                 ),
                 _buildListTile(
                   context,
-                  icon: Symbols.swap_horiz_rounded,
+                  icon: AppIcons.swap,
                   title: context.l10n.update_githubProxy,
                   subtitle: _githubProxy.isEmpty
                       ? context.l10n.update_githubProxyDirect
@@ -306,7 +315,7 @@ class _AboutPageState extends State<AboutPage> {
                 ),
                 _buildListTile(
                   context,
-                  icon: Symbols.description_rounded,
+                  icon: AppIcons.article,
                   title: context.l10n.about_openSourceLicense,
                   onTap: () => showLicensePage(
                     context: context,
@@ -329,7 +338,9 @@ class _AboutPageState extends State<AboutPage> {
                 if (_developerMode)
                   M3eSwitchListTile(
                     title: Text(context.l10n.about_developerMode),
-                    subtitle: Text(context.l10n.about_tapToDisableDeveloperMode),
+                    subtitle: Text(
+                      context.l10n.about_tapToDisableDeveloperMode,
+                    ),
                     value: true,
                     onChanged: (value) {
                       if (!value) {
@@ -339,7 +350,7 @@ class _AboutPageState extends State<AboutPage> {
                   ),
                 _buildListTile(
                   context,
-                  icon: Symbols.code_rounded,
+                  icon: AppIcons.sourceCode,
                   title: context.l10n.about_sourceCode,
                   subtitle: 'GitHub',
                   onTap: () => launchUrl(
@@ -349,7 +360,7 @@ class _AboutPageState extends State<AboutPage> {
                 ),
                 _buildListTile(
                   context,
-                  icon: Symbols.article_rounded,
+                  icon: AppIcons.article,
                   title: context.l10n.about_appLogs,
                   onTap: () => Navigator.push(
                     context,
@@ -359,7 +370,7 @@ class _AboutPageState extends State<AboutPage> {
                 // 性能诊断(开发者向工具,文案暂不接入 l10n)
                 _buildListTile(
                   context,
-                  icon: Symbols.speed_rounded,
+                  icon: AppIcons.speed,
                   title: '性能诊断',
                   onTap: () => Navigator.push(
                     context,
@@ -370,7 +381,7 @@ class _AboutPageState extends State<AboutPage> {
                 ),
                 _buildListTile(
                   context,
-                  icon: Symbols.bug_report_rounded,
+                  icon: AppIcons.debug,
                   title: context.l10n.about_feedback,
                   onTap: () => launchUrl(
                     Uri.parse('https://github.com/Lingyan000/fluxdo/issues'),
@@ -402,7 +413,7 @@ class _AboutPageState extends State<AboutPage> {
       child: Text(
         title,
         style: Theme.of(context).textTheme.labelLarge?.copyWith(
-          color: Theme.of(context).colorScheme.primary,
+          color: Theme.of(context).colorScheme.onSurface,
           fontWeight: FontWeight.w600,
         ),
       ),
@@ -411,17 +422,24 @@ class _AboutPageState extends State<AboutPage> {
 
   Widget _buildListTile(
     BuildContext context, {
-    required IconData icon,
+    required AppIconSpec icon,
     required String title,
     String? subtitle,
     required VoidCallback onTap,
   }) {
     return ListTile(
       contentPadding: const EdgeInsets.symmetric(horizontal: 16, vertical: 4),
-      leading: Icon(icon, color: Theme.of(context).colorScheme.onSurfaceVariant),
+      leading: AppIcon(
+        icon,
+        color: Theme.of(context).colorScheme.onSurfaceVariant,
+      ),
       title: Text(title),
       subtitle: subtitle != null ? Text(subtitle) : null,
-      trailing: Icon(Symbols.chevron_right_rounded, size: 20, color: context.appColors.grey),
+      trailing: AppIcon(
+        AppIcons.chevronRight,
+        size: 20,
+        color: context.appColors.grey,
+      ),
       onTap: onTap,
     );
   }

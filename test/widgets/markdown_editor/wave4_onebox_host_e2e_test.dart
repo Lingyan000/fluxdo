@@ -1,5 +1,6 @@
 import 'dart:convert';
 
+import 'package:app_icons/app_icons.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:flutter_test/flutter_test.dart';
@@ -259,7 +260,7 @@ void main() {
         after: () {},
         onMenuVisibilityChanged: openChanges.add,
         actions: [
-          ComposerObjectAction('测试项', Icons.check, () {}),
+          ComposerObjectAction('测试项', AppIcons.check, () {}),
         ],
       );
 

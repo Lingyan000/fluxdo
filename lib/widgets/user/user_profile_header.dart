@@ -546,13 +546,13 @@ class UserProfileDetails extends StatelessWidget {
                 if (user.location?.isNotEmpty == true)
                   _metadata(
                     context,
-                    Symbols.location_on_rounded,
+                    AppIcons.location,
                     Text(user.location!, style: muted),
                   ),
                 if (user.createdAt != null)
                   _metadata(
                     context,
-                    Symbols.calendar_month_rounded,
+                    AppIcons.calendar,
                     Text(
                       '${context.l10n.userProfile_joinDate} ${TimeUtils.formatFullDate(user.createdAt)}',
                       style: muted,
@@ -561,7 +561,7 @@ class UserProfileDetails extends StatelessWidget {
                 if (user.lastSeenAt != null)
                   _metadata(
                     context,
-                    Symbols.schedule_rounded,
+                    AppIcons.clock,
                     RelativeTimeText(dateTime: user.lastSeenAt!, style: muted),
                   ),
               ],
@@ -592,11 +592,11 @@ class UserProfileDetails extends StatelessWidget {
     );
   }
 
-  Widget _metadata(BuildContext context, IconData icon, Widget child) => Row(
+  Widget _metadata(BuildContext context, AppIconSpec icon, Widget child) => Row(
     mainAxisSize: MainAxisSize.min,
     children: [
       ExcludeSemantics(
-        child: Icon(
+        child: AppIcon(
           icon,
           size: 16,
           color: Theme.of(context).colorScheme.onSurfaceVariant,

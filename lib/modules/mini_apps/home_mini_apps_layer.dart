@@ -1,5 +1,5 @@
 import 'package:common_ui/common_ui.dart'
-    show RoutePageBackground, UiDecor, UiShapesContext;
+    show RoutePageBackground, UiDecor, UiShapesContext, isReducedMotionEnabled;
 import 'package:flutter/gestures.dart';
 import 'package:material_ui/material_ui.dart';
 import 'package:flutter/services.dart';
@@ -285,10 +285,7 @@ class HomeMiniAppsLayerState extends State<HomeMiniAppsLayer>
           0.0,
           returnExtent,
         );
-    _sheet.reduceMotion =
-        (MediaQuery.disableAnimationsOf(context) ||
-        MediaQuery.reduceMotionOf(context));
-    _sheet.expressive = M3eFlags.of(context).enabled;
+    _sheet.reduceMotion = isReducedMotionEnabled(context);
     _sheet.refreshExtent = topInset + feedbackExtent;
     return NotificationListener<RefreshRevealNotification>(
       onNotification: (event) {
@@ -568,7 +565,7 @@ class _PullFeedback extends StatelessWidget {
     final l = context.l10n;
     final theme = Theme.of(context);
     // 与松手动作共用同一判定，深拉后反向拖回也跟随原有的阈值回差。
-    final indicator = sheet.expressive && !sheet.armed
+    final indicator = !sheet.armed
         ? UiDecor.maybeOf(context)?.expandedRefreshIndicator
         : null;
     final topInset = sheet.refreshExtent - extent;

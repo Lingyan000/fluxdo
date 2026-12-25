@@ -1,5 +1,6 @@
 import 'dart:math' as math;
 
+import 'package:app_icons/app_icons.dart';
 import 'package:flutter/foundation.dart' show listEquals;
 import 'package:material_ui/material_ui.dart';
 import 'package:common_ui/common_ui.dart' show showInteractionDialog;
@@ -336,16 +337,8 @@ class ComposerObjectController extends ValueNotifier<ComposerObjectSelection?> {
       after: () => beside(true),
       primary: primary,
       actions: [
-        ComposerObjectAction(
-          '在前面输入',
-          Icons.vertical_align_top_rounded,
-          () => beside(false),
-        ),
-        ComposerObjectAction(
-          '在后面输入',
-          Icons.keyboard_return_rounded,
-          () => beside(true),
-        ),
+        ComposerObjectAction('在前面输入', AppIcons.toTop, () => beside(false)),
+        ComposerObjectAction('在后面输入', AppIcons.enter, () => beside(true)),
         ?primary,
         for (final operation in adapter.commands)
           if (showBlockMove ||
@@ -355,22 +348,22 @@ class ComposerObjectController extends ValueNotifier<ComposerObjectSelection?> {
         for (final parent in parents)
           ComposerObjectAction(
             parent.$1,
-            Icons.select_all_rounded,
+            AppIcons.selectAll,
             () => contentActions.selectObject(parent.$2, showMenu: true),
           ),
         ComposerObjectAction(
           '复制',
-          Icons.content_copy_rounded,
+          AppIcons.copy,
           copyable ? () => _copy(target, cut: false) : null,
         ),
         ComposerObjectAction(
           '剪切',
-          Icons.content_cut_rounded,
+          AppIcons.scissors,
           copyable ? () => _copy(target, cut: true) : null,
         ),
         ComposerObjectAction(
           '删除${object.image == null ? adapter.label : '图片'}',
-          Icons.delete_outline_rounded,
+          AppIcons.trash,
           () {
             if (_resolve(target) == null) return;
             dismiss();
@@ -406,63 +399,51 @@ class ComposerObjectController extends ValueNotifier<ComposerObjectSelection?> {
     }
   }
 
-  (String, IconData) _commandDescription(
+  (String, AppIconSpec) _commandDescription(
     ComposerObjectCommand command,
     ResolvedEditorObject object,
   ) {
     final l10n = _tryL10n();
     return switch (command) {
-      ComposerObjectCommand.viewImage => ('查看', Icons.open_in_full_rounded),
+      ComposerObjectCommand.viewImage => ('查看', AppIcons.expand),
       ComposerObjectCommand.previewLivePhoto => (
         l10n?.common_preview ?? '预览',
-        Icons.play_circle_outline_rounded,
+        AppIcons.playCircle,
       ),
-      ComposerObjectCommand.imageSize => (
-        '图片尺寸',
-        Icons.photo_size_select_large_rounded,
-      ),
+      ComposerObjectCommand.imageSize => ('图片尺寸', AppIcons.imageSize),
       ComposerObjectCommand.imageAlt => (
         l10n?.editor_imageAlt ?? '替代文本',
-        Icons.text_fields_rounded,
+        AppIcons.textSize,
       ),
-      ComposerObjectCommand.joinGrid => ('加入网格', Icons.grid_view_rounded),
-      ComposerObjectCommand.moveOutOfGrid => ('移出网格', Icons.grid_off_rounded),
-      ComposerObjectCommand.gridMovePrevious => (
-        '前移一张',
-        Icons.arrow_back_rounded,
-      ),
-      ComposerObjectCommand.gridMoveNext => (
-        '后移一张',
-        Icons.arrow_forward_rounded,
-      ),
+      ComposerObjectCommand.joinGrid => ('加入网格', AppIcons.grid),
+      ComposerObjectCommand.moveOutOfGrid => ('移出网格', AppIcons.gridOff),
+      ComposerObjectCommand.gridMovePrevious => ('前移一张', AppIcons.back),
+      ComposerObjectCommand.gridMoveNext => ('后移一张', AppIcons.forward),
       ComposerObjectCommand.gridLayout => (
         ((object.block as IslandBlock).node as ImageGridNode).mode ==
                 ImageGridMode.grid
             ? '切换为轮播'
             : '切换为网格',
-        Icons.view_carousel_outlined,
+        AppIcons.carousel,
       ),
-      ComposerObjectCommand.splitGrid => ('拆分图片网格', Icons.grid_off_rounded),
-      ComposerObjectCommand.openLink => ('打开', Icons.open_in_new_rounded),
-      ComposerObjectCommand.copyLink => ('复制链接', Icons.link_rounded),
-      ComposerObjectCommand.removePreview => (
-        '移除预览',
-        Icons.close_fullscreen_rounded,
-      ),
-      ComposerObjectCommand.editSource => ('编辑', Icons.edit_outlined),
-      ComposerObjectCommand.editText => ('编辑', Icons.edit_outlined),
-      ComposerObjectCommand.editContainer => ('编辑标题', Icons.edit_outlined),
+      ComposerObjectCommand.splitGrid => ('拆分图片网格', AppIcons.gridOff),
+      ComposerObjectCommand.openLink => ('打开', AppIcons.openInNew),
+      ComposerObjectCommand.copyLink => ('复制链接', AppIcons.link),
+      ComposerObjectCommand.removePreview => ('移除预览', AppIcons.collapse),
+      ComposerObjectCommand.editSource => ('编辑', AppIcons.compose),
+      ComposerObjectCommand.editText => ('编辑', AppIcons.compose),
+      ComposerObjectCommand.editContainer => ('编辑标题', AppIcons.compose),
       ComposerObjectCommand.unwrapContainer => (
         '移除外框，保留内容',
-        Icons.layers_clear_outlined,
+        AppIcons.layersOff,
       ),
       ComposerObjectCommand.moveBlockUp => (
         l10n?.editor_moveBlockUp ?? '上移',
-        Icons.arrow_upward_rounded,
+        AppIcons.up,
       ),
       ComposerObjectCommand.moveBlockDown => (
         l10n?.editor_moveBlockDown ?? '下移',
-        Icons.arrow_downward_rounded,
+        AppIcons.down,
       ),
     };
   }
@@ -655,7 +636,7 @@ class ComposerObjectController extends ValueNotifier<ComposerObjectSelection?> {
                   children: [
                     Expanded(child: Text('$size%')),
                     if ((before!.image!.scale ?? 100).round() == size)
-                      const Icon(Icons.check_rounded),
+                      AppIcon(AppIcons.check),
                   ],
                 ),
               ),

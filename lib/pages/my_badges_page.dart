@@ -2,7 +2,6 @@ import 'package:common_ui/common_ui.dart';
 import 'package:material_ui/material_ui.dart';
 import 'package:app_icons/app_icons.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
-import 'package:font_awesome_flutter/font_awesome_flutter.dart';
 import 'package:m3e_ui/m3e_ui.dart';
 
 import '../models/badge.dart';
@@ -11,7 +10,6 @@ import '../services/discourse_cache_manager.dart';
 import '../utils/url_helper.dart';
 import '../widgets/badge/my_badges_skeleton.dart';
 import '../widgets/common/error_view.dart';
-import '../utils/font_awesome_helper.dart';
 import '../widgets/badge/badge_ui_utils.dart';
 import 'badge_page.dart';
 import '../l10n/s.dart';
@@ -114,8 +112,8 @@ class _MyBadgesPageState extends ConsumerState<MyBadgesPage> {
                         child: Column(
                           mainAxisAlignment: MainAxisAlignment.center,
                           children: [
-                            Icon(
-                              Symbols.military_tech_rounded,
+                            AppIcon(
+                              AppIcons.medal,
                               size: 64,
                               color: context.appColors.grey[400],
                             ),
@@ -166,8 +164,8 @@ class _MyBadgesPageState extends ConsumerState<MyBadgesPage> {
               Positioned(
                 right: -20,
                 top: -20,
-                child: FaIcon(
-                  FontAwesomeIcons.medal,
+                child: AppIcon(
+                  AppIcons.medal,
                   size: 200,
                   color: context.emphasis.accent.withValues(alpha: 0.05),
                 ),
@@ -221,7 +219,6 @@ class _MyBadgesPageState extends ConsumerState<MyBadgesPage> {
 
     final sectionColor = BadgeUIUtils.getSectionColor(context, type);
     final sectionTitle = BadgeUIUtils.getBadgeTypeName(type);
-    final sectionIcon = BadgeUIUtils.getBadgeIcon(type);
 
     return SliverMainAxisGroup(
       slivers: [
@@ -230,7 +227,7 @@ class _MyBadgesPageState extends ConsumerState<MyBadgesPage> {
           sliver: SliverToBoxAdapter(
             child: Row(
               children: [
-                FaIcon(sectionIcon, size: 20, color: sectionColor),
+                AppIcon(AppIcons.medal, size: 20, color: sectionColor),
                 const SizedBox(width: 12),
                 Text(
                   sectionTitle,
@@ -287,6 +284,8 @@ class _MyBadgesPageState extends ConsumerState<MyBadgesPage> {
     final badge = userBadge.badge!;
     final theme = Theme.of(context);
     final iconColor = BadgeUIUtils.getBadgeColor(context, type);
+    Widget fallback() =>
+        BadgeUIUtils.buildBadgeIcon(badge.icon, size: 24, color: iconColor);
 
     return InkWell(
       onTap: () {
@@ -374,26 +373,9 @@ class _MyBadgesPageState extends ConsumerState<MyBadgesPage> {
                                 UrlHelper.resolveUrlWithCdn(badge.imageUrl!),
                               ),
                               fit: BoxFit.contain,
-                              errorBuilder: (context, error, stackTrace) =>
-                                  FaIcon(
-                                    badge.icon != null && badge.icon!.isNotEmpty
-                                        ? (FontAwesomeHelper.getIcon(
-                                                badge.icon!,
-                                              ) ??
-                                              BadgeUIUtils.getBadgeIcon(type))
-                                        : BadgeUIUtils.getBadgeIcon(type),
-                                    size: 24,
-                                    color: iconColor,
-                                  ),
+                              errorBuilder: (_, _, _) => fallback(),
                             )
-                          : FaIcon(
-                              badge.icon != null && badge.icon!.isNotEmpty
-                                  ? (FontAwesomeHelper.getIcon(badge.icon!) ??
-                                        BadgeUIUtils.getBadgeIcon(type))
-                                  : BadgeUIUtils.getBadgeIcon(type),
-                              size: 24,
-                              color: iconColor,
-                            ),
+                          : fallback(),
                     ),
                   ),
                   const SizedBox(height: 4), // Minimal gap

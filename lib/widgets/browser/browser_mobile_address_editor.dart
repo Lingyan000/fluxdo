@@ -376,19 +376,13 @@ class _BrowserMobileAddressEditorState extends State<BrowserMobileAddressEditor>
                                                           l10n.common_cancel,
                                                       onPressed:
                                                           widget.onCancel,
-                                                      icon: const Icon(
-                                                        Symbols
-                                                            .arrow_back_rounded,
-                                                      ),
+                                                      icon: AppIcon(AppIcons.back),
                                                     ),
                                                     const Spacer(),
                                                     IconButton(
                                                       tooltip: l10n.webview_go,
                                                       onPressed: send,
-                                                      icon: const Icon(
-                                                        Symbols
-                                                            .arrow_forward_rounded,
-                                                      ),
+                                                      icon: AppIcon(AppIcons.forward),
                                                     ),
                                                   ],
                                                 ),
@@ -434,7 +428,7 @@ class _BrowserMobileAddressEditorState extends State<BrowserMobileAddressEditor>
                 onPressed: widget.controller.text.isEmpty
                     ? null
                     : widget.controller.clear,
-                icon: const Icon(Symbols.close_rounded),
+                icon: AppIcon(AppIcons.close),
               ),
             ],
           ),
@@ -468,12 +462,7 @@ class _BrowserMobileAddressEditorState extends State<BrowserMobileAddressEditor>
           ? l10n.webview_collapseEditor
           : l10n.webview_expandEditor,
       onPressed: widget.onToggleExpanded,
-      icon: Icon(
-        expanded
-            ? Symbols.close_fullscreen_rounded
-            : Symbols.open_in_full_rounded,
-        size: 20,
-      ),
+      icon: AppIcon(expanded ? AppIcons.collapse : AppIcons.expand, size: 20),
     );
   }
 }

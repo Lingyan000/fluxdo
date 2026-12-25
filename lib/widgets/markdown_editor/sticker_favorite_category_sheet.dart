@@ -115,8 +115,8 @@ class _StickerFavoriteCategorySheetState
         children: [
           for (final c in targets)
             ListTile(
-              leading: Icon(
-                c.isDefault ? Symbols.star_rounded : Symbols.folder_rounded,
+              leading: AppIcon(
+                c.isDefault ? AppIcons.star : AppIcons.folder,
                 fill: c.isDefault ? 1 : 0,
               ),
               title: Text(stickerFavoriteCategoryLabel(c)),
@@ -282,8 +282,8 @@ class _StickerFavoriteCategorySheetState
             Positioned(
               top: 4,
               right: 4,
-              child: Icon(
-                Symbols.check_circle_rounded,
+              child: AppIcon(
+                AppIcons.checkCircle,
                 size: 20,
                 fill: 1,
                 color: context.emphasis.selected,
@@ -340,7 +340,7 @@ class _StickerFavoriteCategorySheetState
     } else if (_selected.isEmpty) {
       child = FilledButton.icon(
         onPressed: _addImages,
-        icon: const Icon(Symbols.add_photo_alternate_rounded, size: 18),
+        icon: AppIcon(AppIcons.addPhoto, size: 18),
         label: Text(S.current.sticker_addImages),
       );
     } else {
@@ -354,13 +354,13 @@ class _StickerFavoriteCategorySheetState
           ),
           OutlinedButton.icon(
             onPressed: () => _moveSelected(categories),
-            icon: const Icon(Symbols.drive_file_move_rounded, size: 18),
+            icon: AppIcon(AppIcons.moveFile, size: 18),
             label: Text(S.current.sticker_moveTo),
           ),
           const SizedBox(width: 8),
           FilledButton.tonalIcon(
             onPressed: _deleteSelected,
-            icon: const Icon(Symbols.delete_rounded, size: 18),
+            icon: AppIcon(AppIcons.trash, size: 18),
             label: Text(S.current.common_delete),
           ),
         ],

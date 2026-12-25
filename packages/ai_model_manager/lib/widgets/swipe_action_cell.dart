@@ -1,3 +1,4 @@
+import 'package:app_icons/app_icons.dart';
 import 'package:flutter/gestures.dart';
 import 'package:material_ui/material_ui.dart';
 import 'package:flutter/services.dart';
@@ -6,7 +7,7 @@ import '../utils/dialog_utils.dart';
 
 /// 滑动操作按钮数据
 class SwipeAction {
-  final IconData icon;
+  final Object icon;
   final Color color;
   final String? label;
   final Color foregroundColor;
@@ -301,7 +302,7 @@ class _SwipeActionCellState extends State<SwipeActionCell>
             children: [
               ...actions.map((action) {
                 return ListTile(
-                  leading: Icon(action.icon, color: action.color),
+                  leading: AppIcon(action.icon, color: action.color),
                   title: Text(
                     action.label ?? '',
                     style: TextStyle(color: action.color),
@@ -415,7 +416,7 @@ class _SwipeActionCellState extends State<SwipeActionCell>
   /// 扩展模式下最后一个按钮的图标抖一下
   Widget _buildActionIcon(
       SwipeAction action, bool isLast, double expandProgress) {
-    final icon = Icon(action.icon, color: action.foregroundColor, size: 22);
+    final icon = AppIcon(action.icon, color: action.foregroundColor, size: 22);
     if (!isLast || expandProgress <= 0) return icon;
 
     return AnimatedBuilder(

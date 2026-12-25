@@ -75,7 +75,7 @@ class _DevelopmentScanState extends State<DevelopmentScanPage>
               controller: controller,
               onDetect: detect,
               errorBuilder: (_, _) => AppEmptyState(
-                icon: const Icon(Symbols.no_photography_rounded),
+                icon: AppIcon(AppIcons.cameraOff),
                 title: context.l10n.metaverse_cameraUnavailable,
                 message: context.l10n.metaverse_pairingPasteFallback,
               ),

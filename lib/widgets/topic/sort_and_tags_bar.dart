@@ -158,14 +158,14 @@ class _AddTagButton extends StatelessWidget {
         child: Row(
           mainAxisSize: MainAxisSize.min,
           children: [
-            Icon(
-              Symbols.add_rounded,
+            AppIcon(
+              AppIcons.add,
               size: 14,
               color: colorScheme.onSurfaceVariant,
             ),
             const SizedBox(width: 2),
-            Icon(
-              Symbols.label_rounded,
+            AppIcon(
+              AppIcons.tag,
               size: 14,
               color: colorScheme.onSurfaceVariant,
             ),

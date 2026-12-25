@@ -221,7 +221,7 @@ class MetaversePluginPageFrame extends StatelessWidget {
       if (sourceUrl != null && actions == null)
         IconButton(
           tooltip: context.l10n.metaverse_pluginOpen,
-          icon: const Icon(Symbols.open_in_new_rounded),
+          icon: AppIcon(AppIcons.openInNew),
           onPressed: () => launchExternalLink(context, sourceUrl!),
         ),
     ];

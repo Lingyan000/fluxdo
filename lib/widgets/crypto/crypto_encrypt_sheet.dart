@@ -4,6 +4,7 @@
 /// 对称算法输出 ENC1（默认）或 OpenSSL 兼容格式；编码/哈希/经典直接输出。
 library;
 
+import 'package:app_icons/app_icons.dart';
 import 'package:common_ui/common_ui.dart';
 import 'package:m3e_ui/m3e_ui.dart';
 import 'package:material_ui/material_ui.dart';
@@ -176,7 +177,7 @@ class _CryptoEncryptSheetState extends ConsumerState<CryptoEncryptSheet> {
             decoration: cryptoSheetInputDecoration(
               theme,
               labelText: s.crypto_plaintext,
-              prefixIcon: const Icon(Icons.edit_note_rounded, size: 20),
+              prefixIcon: AppIcon(AppIcons.editNote, size: 20),
             ),
           ),
           const SizedBox(height: 12),
@@ -200,7 +201,7 @@ class _CryptoEncryptSheetState extends ConsumerState<CryptoEncryptSheet> {
             child: FilledButton.icon(
               key: const ValueKey('crypto-encrypt-action'),
               onPressed: _encrypt,
-              icon: const Icon(Icons.key_rounded, size: 18),
+              icon: AppIcon(AppIcons.key, size: 18),
               label: Text(s.crypto_encrypt),
               style: FilledButton.styleFrom(
                 padding: const EdgeInsets.symmetric(
@@ -264,12 +265,12 @@ class _CryptoEncryptSheetState extends ConsumerState<CryptoEncryptSheet> {
               decoration: cryptoSheetInputDecoration(
                 theme,
                 labelText: s.crypto_password,
-                prefixIcon: const Icon(Icons.key_rounded, size: 18),
+                prefixIcon: AppIcon(AppIcons.key, size: 18),
                 suffixIcon: IconButton(
-                  icon: Icon(
+                  icon: AppIcon(
                     _obscurePassword
-                        ? Icons.visibility_outlined
-                        : Icons.visibility_off_outlined,
+                        ? AppIcons.preview
+                        : AppIcons.visibilityOff,
                   ),
                   onPressed: () =>
                       setState(() => _obscurePassword = !_obscurePassword),
@@ -367,9 +368,10 @@ class _CryptoEncryptSheetState extends ConsumerState<CryptoEncryptSheet> {
                 mainAxisAlignment: MainAxisAlignment.center,
                 children: [
                   if (selected) ...[
-                    Icon(
-                      Icons.check_circle_rounded,
+                    AppIcon(
+                      AppIcons.checkCircle,
                       size: 16,
+                      fill: 1,
                       color: context.emphasis.selected,
                     ),
                     const SizedBox(width: 6),
@@ -464,13 +466,13 @@ class _CryptoEncryptSheetState extends ConsumerState<CryptoEncryptSheet> {
             Clipboard.setData(ClipboardData(text: result));
             ToastService.showSuccess(s.common_copiedToClipboard);
           },
-          icon: const Icon(Icons.copy_rounded, size: 18),
+          icon: AppIcon(AppIcons.copy, size: 18),
           label: Text(s.common_copy),
         ),
         FilledButton.icon(
           key: const ValueKey('crypto-encrypt-use'),
           onPressed: () => Navigator.of(context).pop(result),
-          icon: const Icon(Icons.check_rounded, size: 18),
+          icon: AppIcon(AppIcons.check, size: 18),
           label: Text(s.crypto_insertToEditor),
         ),
       ],
@@ -479,7 +481,7 @@ class _CryptoEncryptSheetState extends ConsumerState<CryptoEncryptSheet> {
 
   Widget _buildErrorCard(ThemeData theme, String text) {
     return CryptoSheetMessageCard(
-      icon: Icons.error_outline_rounded,
+      icon: AppIcons.error,
       color: theme.colorScheme.error,
       text: text,
     );

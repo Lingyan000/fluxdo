@@ -446,20 +446,24 @@ class _FadeOutOnly extends AnimatedWidget {
 
 /// 启动页等待状态，同一时刻只展示优先级最高的一个
 enum _PreheatStatus {
-  connecting(Symbols.cloud_sync_rounded),
-  slow(Symbols.hourglass_top_rounded),
-  browser(Symbols.language_rounded),
-  fallback(Symbols.alt_route_rounded),
-  verifying(null),
-  offline(Symbols.wifi_off_rounded, alert: true);
+  connecting,
+  slow,
+  browser,
+  fallback,
+  verifying,
+  offline;
 
-  const _PreheatStatus(this.icon, {this.alert = false});
+  /// 验证时角标使用 Cloudflare 标志。
+  AppIconSpec? get icon => switch (this) {
+    connecting => AppIcons.sync,
+    slow => AppIcons.hourglass,
+    browser => AppIcons.network,
+    fallback => AppIcons.routeSplit,
+    verifying => null,
+    offline => AppIcons.wifiOff,
+  };
 
-  /// 为 null 时角标改用品牌标志（CF 验证显示 Cloudflare 云朵）
-  final IconData? icon;
-
-  /// 需要用户介入的状态，角标用错误色；其余一律常规色
-  final bool alert;
+  bool get alert => this == offline;
 
   String label(BuildContext context, CfVerificationState? cfPage) =>
       switch (this) {
@@ -856,8 +860,8 @@ class _PreheatLoadingState extends State<_PreheatLoading> {
                                                 key: ValueKey(status),
                                                 width: 19,
                                               )
-                                            : Icon(
-                                                status.icon,
+                                            : AppIcon(
+                                                status.icon!,
                                                 key: ValueKey(status),
                                                 size: 16,
                                                 color: iconColor,
@@ -1069,13 +1073,13 @@ class _PreheatFailed extends StatelessWidget {
                 mainAxisSize: MainAxisSize.min,
                 children: [
                   AmbientIconButton(
-                    icon: Symbols.info_rounded,
+                    icon: AppIcons.about,
                     tooltip: context.l10n.common_about,
                     onPressed: () => _openAbout(context),
                   ),
                   const SizedBox(width: 8),
                   AmbientIconButton(
-                    icon: Symbols.network_check_rounded,
+                    icon: AppIcons.diagnose,
                     tooltip: context.l10n.preheat_networkSettings,
                     onPressed: () => _openNetworkSettings(context),
                   ),
@@ -1097,7 +1101,7 @@ class _PreheatFailed extends StatelessWidget {
               child: Center(
                 child: TextButton.icon(
                   onPressed: () => _confirmLogout(context),
-                  icon: const Icon(Symbols.logout_rounded, size: 18),
+                  icon: AppIcon(AppIcons.logout, size: 18),
                   label: Text(context.l10n.common_logout),
                   style: TextButton.styleFrom(
                     foregroundColor: colorScheme.onSurfaceVariant,

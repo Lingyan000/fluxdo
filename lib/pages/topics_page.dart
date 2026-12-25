@@ -1342,7 +1342,7 @@ class _TopicsPageState extends ConsumerState<TopicsPage>
             // ☰ 全平台常显：分类侧栏的显性入口（侧栏走根 Navigator
             // 路由，rail/底栏任何布局形态下都可用）
             IconButton(
-              icon: const Icon(Symbols.menu_rounded),
+              icon: AppIcon(AppIcons.menu),
               onPressed: _openCategoryDrawer,
               tooltip: context.l10n.topics_browseCategories,
               visualDensity: VisualDensity.compact,
@@ -1365,7 +1365,7 @@ class _TopicsPageState extends ConsumerState<TopicsPage>
               const NotificationIconButton(compact: true),
             if (kDebugMode)
               IconButton(
-                icon: const Icon(Symbols.bug_report_rounded),
+                icon: AppIcon(AppIcons.debug),
                 visualDensity: VisualDensity.compact,
                 onPressed: () => _showTopicIdDialog(context),
                 tooltip: context.l10n.topics_debugJump,
@@ -1482,8 +1482,8 @@ class _TopicsPageState extends ConsumerState<TopicsPage>
                       ),
                     ),
                   ),
-                  child: Icon(
-                    Symbols.add_rounded,
+                  child: AppIcon(
+                    AppIcons.add,
                     size: 14,
                     color: colorScheme.onSurfaceVariant,
                   ),

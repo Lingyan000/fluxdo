@@ -517,6 +517,7 @@ void main() {
         FluxdoRenderStyle.standard.copyWith(
           tableStyle: defaults.tableStyle,
           tableWidthMode: defaults.tableWidthMode,
+          tableScrollPhysics: directionalHorizontalScrollPhysics,
         ),
       );
       expect(style!.quoteBarWidth, 3.0);

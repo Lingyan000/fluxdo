@@ -94,8 +94,8 @@ class SearchSuggestionsList extends ConsumerWidget {
         ...rows,
         if (rows.isEmpty && allowRemote && result?.isLoading != true)
           SearchListRow(
-            leading: Icon(
-              Symbols.search_rounded,
+            leading: AppIcon(
+              AppIcons.magnifier,
               size: 20,
               color: Theme.of(context).colorScheme.onSurfaceVariant,
             ),
@@ -142,8 +142,8 @@ class SearchSuggestionsList extends ConsumerWidget {
               SearchChip(
                 label: category.name,
                 accent: true,
-                icon: Icon(
-                  Symbols.folder_rounded,
+                icon: AppIcon(
+                  AppIcons.folder,
                   semanticLabel: l10n.search_category,
                 ),
                 onTap: () {
@@ -155,10 +155,7 @@ class SearchSuggestionsList extends ConsumerWidget {
               for (final tag in tags)
                 SearchChip(
                   label: tag.name,
-                  icon: Icon(
-                    Symbols.tag_rounded,
-                    semanticLabel: l10n.search_tags,
-                  ),
+                  icon: AppIcon(AppIcons.tag, semanticLabel: l10n.search_tags),
                   onTap: () => open((_) => TagTopicsPage(tagName: tag.name)),
                 ),
           ],
@@ -200,8 +197,8 @@ class SearchSuggestionsList extends ConsumerWidget {
             color: Theme.of(context).colorScheme.primaryContainer
                 .withValues(alpha: 0.55),
           ),
-          child: Icon(
-            Symbols.group_rounded,
+          child: AppIcon(
+            AppIcons.people,
             color: context.emphasis.accent,
             size: 22,
           ),
@@ -256,8 +253,8 @@ class SearchUserSuggestion extends StatelessWidget {
       subtitle: hasName ? completion ?? '@$username' : null,
       trailing: completion == null
           ? null
-          : Icon(
-              Symbols.north_west_rounded,
+          : AppIcon(
+              AppIcons.useSearchTerm,
               size: 18,
               color: colors.onSurfaceVariant,
             ),

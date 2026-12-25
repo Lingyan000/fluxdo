@@ -49,7 +49,7 @@ class _AiChatHistoryPageState extends ConsumerState<AiChatHistoryPage> {
         actions: [
           if (_groups.isNotEmpty)
             IconButton(
-              icon: const Icon(Symbols.delete_sweep_rounded),
+              icon: AppIcon(AppIcons.clearList),
               tooltip: AiL10n.current.clearAllConversations,
               onPressed: () => _confirmDeleteAll(context),
             ),
@@ -57,7 +57,7 @@ class _AiChatHistoryPageState extends ConsumerState<AiChatHistoryPage> {
       ),
       body: _groups.isEmpty
           ? AppEmptyState(
-              icon: const Icon(Symbols.chat_bubble_rounded),
+              icon: AppIcon(AppIcons.comment),
               title: AiL10n.current.noSessionHistory,
             )
           : ListView.builder(
@@ -155,8 +155,8 @@ class _TopicGroupTile extends StatelessWidget {
         group.topicTitle ?? AiL10n.current.topicWithId(group.topicId);
 
     return ExpansionTile(
-      leading: Icon(
-        Symbols.topic_rounded,
+      leading: AppIcon(
+        AppIcons.article,
         size: 20,
         color: theme.colorScheme.primary,
       ),
@@ -176,22 +176,22 @@ class _TopicGroupTile extends StatelessWidget {
         mainAxisSize: MainAxisSize.min,
         children: [
           IconButton(
-            icon: Icon(
-              Symbols.delete_rounded,
+            icon: AppIcon(
+              AppIcons.trash,
               size: 18,
               color: theme.colorScheme.error,
             ),
             tooltip: AiL10n.current.deleteAllTopicSessions,
             onPressed: () => _confirmDeleteTopic(context, topicTitle),
           ),
-          const Icon(Symbols.expand_more_rounded, size: 20),
+          AppIcon(AppIcons.chevronDown, size: 20),
         ],
       ),
       children: group.sessions.map((session) {
         return ListTile(
           contentPadding: const EdgeInsets.only(left: 56, right: 16),
-          leading: Icon(
-            Symbols.chat_bubble_rounded,
+          leading: AppIcon(
+            AppIcons.comment,
             size: 16,
             color: theme.colorScheme.onSurfaceVariant,
           ),
@@ -208,8 +208,8 @@ class _TopicGroupTile extends StatelessWidget {
             ),
           ),
           trailing: IconButton(
-            icon: Icon(
-              Symbols.close_rounded,
+            icon: AppIcon(
+              AppIcons.close,
               size: 16,
               color: theme.colorScheme.onSurfaceVariant,
             ),
@@ -287,7 +287,7 @@ class _MaxSessionsRow extends StatelessWidget {
           ),
           child: Row(
             children: [
-              Icon(Symbols.storage_rounded,
+              AppIcon(AppIcons.storage,
                   size: 20, color: theme.colorScheme.onSurfaceVariant),
               const SizedBox(width: 12),
               Expanded(
@@ -338,13 +338,13 @@ class _MaxSessionsRow extends StatelessWidget {
           shrinkWrap: true,
           padding: EdgeInsets.zero,
           children: options
-              .map((v) => ListTile(
-                    title: Text('$v'),
-                    trailing: v == currentValue
-                        ? const Icon(Symbols.check_rounded)
-                        : null,
-                    onTap: () => Navigator.pop(ctx, v),
-                  ))
+              .map(
+                (v) => ListTile(
+                  title: Text('$v'),
+                  trailing: v == currentValue ? AppIcon(AppIcons.check) : null,
+                  onTap: () => Navigator.pop(ctx, v),
+                ),
+              )
               .toList(),
         ),
       ),

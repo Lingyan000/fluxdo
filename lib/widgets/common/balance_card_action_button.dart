@@ -22,7 +22,7 @@ class BalanceCardActionButton extends StatelessWidget {
     final color = filled ? Colors.white : Theme.of(context).colorScheme.primary;
     final icon = isLoading
         ? LoadingSpinner(size: 18, color: color)
-        : const Icon(Symbols.refresh_rounded, size: 18);
+        : AppIcon(AppIcons.reload, size: 18);
 
     if (filled) {
       return M3eElasticPress(

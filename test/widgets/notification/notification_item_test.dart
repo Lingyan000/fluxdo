@@ -12,6 +12,8 @@ import 'package:fluxdo/widgets/notification/notification_item.dart';
 import 'package:m3e_ui/m3e_ui.dart';
 import 'package:material_ui/material_ui.dart';
 
+import '../../helpers/app_icon_finder.dart';
+
 void main() {
   setUpAll(() {
     LocaleSettings.setLocaleSync(AppLocale.zh);
@@ -94,12 +96,8 @@ void main() {
 
     // 角标统一走当前主题单色体系：未读取主题选中色，已读退回中性次要色，不引入杂色
     expect(find.textContaining('回应了你的帖子'), findsOneWidget);
-    final unreadBadgeIcon = tester.widget<Icon>(
-      find.byIcon(Symbols.mail_rounded),
-    );
-    final readBadgeIcon = tester.widget<Icon>(
-      find.byIcon(Symbols.add_reaction_rounded),
-    );
+    final unreadBadgeIcon = tester.widget<AppIcon>(findAppIcon(AppIcons.mail));
+    final readBadgeIcon = tester.widget<AppIcon>(findAppIcon(AppIcons.react));
     expect(unreadBadgeIcon.fill, isNull);
     expect(unreadBadgeIcon.color, context.emphasis.selected);
     expect(readBadgeIcon.fill, isNull);
@@ -111,6 +109,23 @@ void main() {
         .toList();
     expect(emojiTexts[0].style?.fontWeight, FontWeight.w500);
     expect(emojiTexts[1].style?.fontWeight, FontWeight.w400);
+  });
+
+  testWidgets('关注、关注用户发帖和回帖使用不同的 12 dp 角标', (tester) async {
+    for (final (type, icon) in [
+      (NotificationType.following, AppIcons.addUser),
+      (NotificationType.followingCreatedTopic, AppIcons.followedUserTopic),
+      (NotificationType.followingReplied, AppIcons.followedUserReply),
+    ]) {
+      await tester.pumpWidget(
+        wrap(
+          NotificationAvatar(
+            notification: buildNotification(id: 1, type: type, read: false),
+          ),
+        ),
+      );
+      expect(tester.getSize(findAppIcon(icon)), const Size.square(12));
+    }
   });
 
   testWidgets('通知列表页 NotificationCard 同步高亮未读状态', (tester) async {

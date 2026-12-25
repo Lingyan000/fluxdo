@@ -71,10 +71,10 @@ extension _PostFooterMenuActions on _PostFooterSectionState {
             children: [
               if (widget.onShowPostDetail != null)
                 ListTile(
-                  leading: Icon(
+                  leading: AppIcon(
                     widget.postDetailLabel != null
-                        ? Symbols.open_in_new_rounded
-                        : Symbols.article_rounded,
+                        ? AppIcons.openInNew
+                        : AppIcons.article,
                     color: theme.colorScheme.onSurface,
                   ),
                   title: Text(
@@ -87,8 +87,8 @@ extension _PostFooterMenuActions on _PostFooterSectionState {
                 ),
               if (widget.onReply != null)
                 ListTile(
-                  leading: Icon(
-                    Symbols.reply_rounded,
+                  leading: AppIcon(
+                    AppIcons.reply,
                     color: theme.colorScheme.onSurface,
                   ),
                   title: Text(context.l10n.common_reply),
@@ -99,8 +99,8 @@ extension _PostFooterMenuActions on _PostFooterSectionState {
                 ),
               if (widget.post.canEdit && widget.onEdit != null)
                 ListTile(
-                  leading: Icon(
-                    Symbols.edit_rounded,
+                  leading: AppIcon(
+                    AppIcons.compose,
                     color: context.emphasis.accent,
                   ),
                   title: Text(
@@ -115,8 +115,8 @@ extension _PostFooterMenuActions on _PostFooterSectionState {
               // 菜单点击后才构建，用 read 避免给楼层常驻树增加监听。
               if (ref.read(preferencesProvider).aiTranslationEnabled)
                 ListTile(
-                  leading: Icon(
-                    Symbols.translate_rounded,
+                  leading: AppIcon(
+                    AppIcons.translate,
                     color: theme.colorScheme.onSurface,
                   ),
                   title: Text(context.l10n.ai_translationMenuLabel),
@@ -129,8 +129,8 @@ extension _PostFooterMenuActions on _PostFooterSectionState {
                   },
                 ),
               ListTile(
-                leading: Icon(
-                  Symbols.share_rounded,
+                leading: AppIcon(
+                  AppIcons.share,
                   color: theme.colorScheme.onSurface,
                 ),
                 title: Text(context.l10n.common_shareLink),
@@ -141,8 +141,8 @@ extension _PostFooterMenuActions on _PostFooterSectionState {
               ),
               if (widget.onShareAsImage != null)
                 ListTile(
-                  leading: Icon(
-                    Symbols.image_rounded,
+                  leading: AppIcon(
+                    AppIcons.photo,
                     color: theme.colorScheme.onSurface,
                   ),
                   title: Text(context.l10n.post_generateShareImage),
@@ -162,8 +162,8 @@ extension _PostFooterMenuActions on _PostFooterSectionState {
                       return const SizedBox.shrink();
                     }
                     return ListTile(
-                      leading: Icon(
-                        Symbols.volunteer_activism_rounded,
+                      leading: AppIcon(
+                        AppIcons.tip,
                         color: theme.colorScheme.onSurface,
                       ),
                       title: Text(context.l10n.post_tipLdc),
@@ -207,10 +207,8 @@ extension _PostFooterMenuActions on _PostFooterSectionState {
                   (widget.post.canAcceptAnswer ||
                       widget.post.canUnacceptAnswer))
                 ListTile(
-                  leading: Icon(
-                    _isAcceptedAnswer
-                        ? Symbols.check_box_rounded
-                        : Symbols.check_box_outline_blank_rounded,
+                  leading: AppIcon(
+                    _isAcceptedAnswer ? AppIcons.solved : AppIcons.unanswered,
                     color: _isAcceptedAnswer
                         ? context.appColors.green
                         : theme.colorScheme.onSurface,
@@ -234,8 +232,8 @@ extension _PostFooterMenuActions on _PostFooterSectionState {
                 ),
               if (!isGuest)
                 ListTile(
-                  leading: Icon(
-                    Symbols.bookmark_rounded,
+                  leading: AppIcon(
+                    AppIcons.bookmark,
                     fill: _isBookmarked ? 1 : 0,
                     color: _isBookmarked
                         ? theme.colorScheme.primary
@@ -257,8 +255,8 @@ extension _PostFooterMenuActions on _PostFooterSectionState {
                 ),
               if (widget.canAssignPost && widget.onAssignPost != null)
                 ListTile(
-                  leading: Icon(
-                    Icons.assignment_ind_outlined,
+                  leading: AppIcon(
+                    AppIcons.assignUser,
                     color: theme.colorScheme.onSurface,
                   ),
                   title: const Text('指定帖子'),
@@ -269,8 +267,8 @@ extension _PostFooterMenuActions on _PostFooterSectionState {
                 ),
               if (!isGuest)
                 ListTile(
-                  leading: Icon(
-                    Symbols.flag_rounded,
+                  leading: AppIcon(
+                    AppIcons.report,
                     color: theme.colorScheme.error,
                   ),
                   title: Text(
@@ -284,8 +282,8 @@ extension _PostFooterMenuActions on _PostFooterSectionState {
                 ),
               if (!isGuest && widget.post.canRecover)
                 ListTile(
-                  leading: Icon(
-                    Symbols.restore_rounded,
+                  leading: AppIcon(
+                    AppIcons.history,
                     color: context.emphasis.accent,
                   ),
                   title: Text(
@@ -301,8 +299,8 @@ extension _PostFooterMenuActions on _PostFooterSectionState {
                 ),
               if (!isGuest && widget.post.canDelete && !widget.post.isDeleted)
                 ListTile(
-                  leading: Icon(
-                    Symbols.delete_rounded,
+                  leading: AppIcon(
+                    AppIcons.trash,
                     color: theme.colorScheme.error,
                   ),
                   title: Text(
@@ -320,8 +318,8 @@ extension _PostFooterMenuActions on _PostFooterSectionState {
               if (kDebugMode) ...[
                 const Divider(height: 1, indent: 16, endIndent: 16),
                 ListTile(
-                  leading: Icon(
-                    Symbols.bug_report_rounded,
+                  leading: AppIcon(
+                    AppIcons.debug,
                     color: theme.colorScheme.tertiary,
                   ),
                   title: Text(
@@ -348,8 +346,8 @@ extension _PostFooterMenuActions on _PostFooterSectionState {
                 // 复制签名(user_signature:advanced 模式为 HTML,否则为图片 URL)
                 if (widget.post.effectiveSignature != null)
                   ListTile(
-                    leading: Icon(
-                      Symbols.bug_report_rounded,
+                    leading: AppIcon(
+                      AppIcons.debug,
                       color: theme.colorScheme.tertiary,
                     ),
                     title: Text(

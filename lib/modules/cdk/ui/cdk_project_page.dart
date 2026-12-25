@@ -44,7 +44,7 @@ class CdkProjectPage extends StatelessWidget {
             '${CdkClient.origin}/receive/${Uri.encodeComponent(projectId)}',
             mode: LinkOpenMode.inApp,
           ),
-          icon: const Icon(Symbols.open_in_browser_rounded),
+          icon: AppIcon(AppIcons.webView),
         ),
       ],
     ),
@@ -263,10 +263,10 @@ class _CdkProjectContentState extends ConsumerState<CdkProjectContent> {
                             child: SegmentedCardGroup(
                               children: [
                                 ListTile(
-                                  leading: Icon(
+                                  leading: AppIcon(
                                     r.delivered
-                                        ? Symbols.check_circle_rounded
-                                        : Symbols.info_rounded,
+                                        ? AppIcons.checkCircle
+                                        : AppIcons.about,
                                     color: context.emphasis.accent,
                                   ),
                                   title: Text(message),
@@ -351,7 +351,7 @@ class _CdkProjectContentState extends ConsumerState<CdkProjectContent> {
                                   setState(() => _flowError = null);
                                   unawaited(r.load());
                                 },
-                          icon: const Icon(Symbols.refresh_rounded),
+                          icon: AppIcon(AppIcons.reload),
                         );
                         final price = Column(
                           crossAxisAlignment: CrossAxisAlignment.start,

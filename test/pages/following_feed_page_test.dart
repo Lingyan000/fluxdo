@@ -40,6 +40,7 @@ import 'package:fluxdo/widgets/user/activity_card_layout.dart';
 import 'package:fluxdo/widgets/user/activity_post_card.dart';
 import 'package:fluxdo/widgets/user/user_profile_skeleton.dart';
 
+import '../helpers/app_icon_finder.dart';
 import '../helpers/preview_fonts.dart';
 
 class _User extends CurrentUserNotifier {
@@ -88,7 +89,7 @@ void main() {
     await tester.pumpAndSettle();
     expect(find.text('从追觅到关注动态'), findsOneWidget);
     expect(find.byType(AppSheetScaffold), findsOneWidget);
-    expect(find.byIcon(Symbols.info_rounded), findsNothing);
+    expect(findAppIcon(AppIcons.about), findsNothing);
     expect(container.read(followingFeedMigrationProvider).showGuide, false);
 
     await tester.tap(find.text('查看旧名单'));
@@ -96,7 +97,7 @@ void main() {
     expect(find.text('旧追觅名单'), findsOneWidget);
     expect(find.text('bob'), findsOneWidget);
     expect(find.text('从追觅到关注动态'), findsNothing);
-    await tester.tap(find.byIcon(Symbols.close_rounded));
+    await tester.tap(findAppIcon(AppIcons.close));
     await tester.pumpAndSettle();
     expect(find.text('暂无关注动态'), findsOneWidget);
 
@@ -156,7 +157,7 @@ void main() {
         case '开始浏览':
           await tester.tap(find.text(close));
         case '关闭':
-          await tester.tap(find.byIcon(Symbols.close_rounded));
+          await tester.tap(findAppIcon(AppIcons.close));
         case '返回':
           await tester.binding.handlePopRoute();
         case '遮罩':
@@ -170,7 +171,7 @@ void main() {
       active.value = true;
       await tester.pumpAndSettle();
       expect(find.byType(AppSheetScaffold), findsNothing);
-      expect(find.byIcon(Symbols.info_rounded), findsNothing);
+      expect(findAppIcon(AppIcons.about), findsNothing);
       expect(
         container
             .read(sharedPreferencesProvider)
@@ -295,7 +296,7 @@ void main() {
       expect(find.text('member_39').hitTestable(), findsOneWidget);
       expect(tester.takeException(), isNull);
       await capture('legacy_end');
-      await tester.tap(find.byIcon(Symbols.close_rounded));
+      await tester.tap(findAppIcon(AppIcons.close));
       await tester.pumpAndSettle();
       expect(find.byType(AppSheetScaffold), findsNothing);
       await capture('feed');
@@ -315,7 +316,7 @@ void main() {
       await _pumpFeed(tester, preferences: preferences);
       await tester.pumpAndSettle();
       expect(find.byType(AppSheetScaffold), findsNothing);
-      expect(find.byIcon(Symbols.info_rounded), findsNothing);
+      expect(findAppIcon(AppIcons.about), findsNothing);
       expect(find.text('暂无关注动态'), findsOneWidget);
       expect(tester.takeException(), isNull);
       await tester.pumpWidget(const SizedBox.shrink());
@@ -406,11 +407,10 @@ void main() {
     await tester.pumpWidget(const SizedBox.shrink());
   });
 
-  for (final expressive in [true, false]) {
-    for (final hasPosts in [true, false]) {
-      testWidgets('首屏骨架屏、刷新单指示器并保留内容 M3E=$expressive 有动态=$hasPosts', (
-        tester,
-      ) async {
+  for (final hasPosts in [true, false]) {
+    testWidgets(
+      '首屏骨架屏、刷新单指示器并保留内容 有动态=$hasPosts',
+      (tester) async {
         var pending = Completer<FollowingFeedResponse>();
         var requests = 0;
         final response = FollowingFeedResponse(
@@ -430,7 +430,6 @@ void main() {
         );
         final container = await _pumpFeed(
           tester,
-          expressive: expressive,
           load: (_) {
             requests++;
             return pending.future;
@@ -455,14 +454,8 @@ void main() {
         void expectSingleRefresh({bool retrying = false}) {
           expect(container.read(followingFeedProvider('alice')).loading, true);
           expect(find.byType(UserActionListSkeleton), findsNothing);
-          expect(
-            find.byType(LoadingSpinner),
-            expressive ? findsOneWidget : findsNothing,
-          );
-          expect(
-            find.byType(RefreshProgressIndicator),
-            expressive ? findsNothing : findsOneWidget,
-          );
+          expect(find.byType(LoadingSpinner), findsOneWidget);
+          expect(find.byType(RefreshProgressIndicator), findsNothing);
           if (!hasPosts) {
             expect(
               find.text('暂无关注动态'),
@@ -555,8 +548,8 @@ void main() {
         expect(find.byType(ErrorView), findsNothing);
         expect(tester.takeException(), isNull);
         await tester.pumpWidget(const SizedBox.shrink());
-      });
-    }
+      },
+    );
   }
 
   testWidgets('卡片展示动作图标、回复正文优先、分类、屏蔽过滤、滚动进度与底部留白', (
@@ -631,9 +624,9 @@ void main() {
     final cards = tester
         .widgetList<ActivityPostCard>(find.byType(ActivityPostCard))
         .toList();
-    expect(cards[0].actionIcon, Symbols.article_rounded);
+    expect(cards[0].actionIcon, AppIcons.article);
     expect(cards[0].bodyFirst, false);
-    expect(cards[1].actionIcon, Symbols.reply_rounded);
+    expect(cards[1].actionIcon, AppIcons.reply);
     expect(cards[1].bodyFirst, true);
 
     // 滚动上报进度到 navScrollProgressProvider
@@ -725,7 +718,6 @@ class _NullUser extends CurrentUserNotifier {
 Future<ProviderContainer> _pumpFeed(
   WidgetTester tester, {
   FollowingFeedLoader? load,
-  bool expressive = true,
   bool loggedIn = true,
   double bottomPadding = 0,
   Map<int, Category> categories = const {},
@@ -773,8 +765,7 @@ Future<ProviderContainer> _pumpFeed(
       child: TranslationProvider(
         child: MaterialApp(
           navigatorKey: navigatorKey,
-          theme:
-              theme ?? ThemeData(extensions: [M3eFlags(enabled: expressive)]),
+          theme: theme,
           locale: locale,
           debugShowCheckedModeBanner: false,
           builder: (context, child) {

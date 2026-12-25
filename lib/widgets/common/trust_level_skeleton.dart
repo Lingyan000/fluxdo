@@ -40,8 +40,8 @@ class TrustLevelSkeleton extends StatelessWidget {
                     Positioned(
                       right: -20,
                       top: -20,
-                      child: Icon(
-                        Symbols.verified_user_rounded,
+                      child: AppIcon(
+                        AppIcons.verifiedUser,
                         size: 200,
                         color: context.emphasis.accent.withValues(alpha: 0.05),
                       ),

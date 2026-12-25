@@ -1,5 +1,6 @@
 import 'dart:math' as math;
 
+import 'package:app_icons/app_icons.dart';
 import 'package:common_ui/common_ui.dart';
 import 'package:material_ui/material_ui.dart';
 
@@ -61,11 +62,8 @@ class _SceneBuilders {
 
   final ThemeScene scene;
 
-  Widget emptyIcon(
-    BuildContext context,
-    IconData icon, {
-    required bool detail,
-  }) => ThemeEmptyIcon(scene: scene, icon: icon, detail: detail);
+  Widget emptyIcon(BuildContext context, Object icon, {required bool detail}) =>
+      ThemeEmptyIcon(scene: scene, icon: icon, detail: detail);
 
   Widget refresh(
     BuildContext context,

@@ -162,8 +162,8 @@ class _PostLinksState extends State<PostLinks>
               padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 10),
               child: Row(
                 children: [
-                  Icon(
-                    Symbols.link_rounded,
+                  AppIcon(
+                    AppIcons.link,
                     size: 16,
                     color: theme.colorScheme.primary,
                   ),
@@ -201,8 +201,8 @@ class _PostLinksState extends State<PostLinks>
                   AnimatedRotation(
                     turns: _expanded ? 0.5 : 0,
                     duration: const Duration(milliseconds: 200),
-                    child: Icon(
-                      Symbols.expand_more_rounded,
+                    child: AppIcon(
+                      AppIcons.chevronDown,
                       size: 20,
                       color: theme.colorScheme.onSurfaceVariant,
                     ),
@@ -248,8 +248,8 @@ class _PostLinksState extends State<PostLinks>
                             child: Row(
                               mainAxisAlignment: MainAxisAlignment.center,
                               children: [
-                                Icon(
-                                  Symbols.more_horiz_rounded,
+                                AppIcon(
+                                  AppIcons.moreHoriz,
                                   size: 16,
                                   color: context.emphasis.accent,
                                 ),
@@ -279,8 +279,8 @@ class _PostLinksState extends State<PostLinks>
         padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 10),
         child: Row(
           children: [
-            Icon(
-              Symbols.subdirectory_arrow_right_rounded,
+            AppIcon(
+              AppIcons.nestedReply,
               size: 16,
               color: theme.colorScheme.onSurfaceVariant.withValues(alpha: 0.6),
             ),
@@ -315,8 +315,8 @@ class _PostLinksState extends State<PostLinks>
               ),
             ],
             const SizedBox(width: 4),
-            Icon(
-              Symbols.arrow_outward_rounded,
+            AppIcon(
+              AppIcons.arrowOut,
               size: 14,
               color: theme.colorScheme.onSurfaceVariant.withValues(alpha: 0.5),
             ),

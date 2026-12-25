@@ -252,10 +252,10 @@ class _InteractiveQuoteCardState extends State<InteractiveQuoteCard> {
                         child: Center(
                           child: loading
                               ? const LoadingSpinner(size: 13)
-                              : Icon(
+                              : AppIcon(
                                   _expanded
-                                      ? Symbols.expand_less_rounded
-                                      : Symbols.expand_more_rounded,
+                                      ? AppIcons.chevronUp
+                                      : AppIcons.chevronDown,
                                   size: 17,
                                   color: scheme.onSurfaceVariant,
                                 ),

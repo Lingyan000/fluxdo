@@ -66,18 +66,18 @@ class CfVerificationDialog extends StatelessWidget {
 
   Widget _indicator(BuildContext context, double size) {
     final icon = switch (section) {
-      CfVerificationDialogSection.help => Symbols.help_outline_rounded,
-      CfVerificationDialogSection.confirmExit => Symbols.logout_rounded,
+      CfVerificationDialogSection.help => AppIcons.help,
+      CfVerificationDialogSection.confirmExit => AppIcons.logout,
       _ => switch (verification.stage) {
-        CfVerificationStage.interactionRequired => Symbols.touch_app_rounded,
+        CfVerificationStage.interactionRequired => AppIcons.fingerTap,
         CfVerificationStage.widgetError ||
-        CfVerificationStage.loadFailed => Symbols.error_outline_rounded,
+        CfVerificationStage.loadFailed => AppIcons.error,
         CfVerificationStage.timedOut ||
-        CfVerificationStage.interactionExpired => Symbols.schedule_rounded,
-        CfVerificationStage.unconfirmed => Symbols.help_outline_rounded,
+        CfVerificationStage.interactionExpired => AppIcons.clock,
+        CfVerificationStage.unconfirmed => AppIcons.help,
         CfVerificationStage.noChallengeObserved ||
-        CfVerificationStage.challengeCleared => Symbols.check_rounded,
-        CfVerificationStage.cancelled => Symbols.close_rounded,
+        CfVerificationStage.challengeCleared => AppIcons.check,
+        CfVerificationStage.cancelled => AppIcons.close,
         _ => null,
       },
     };
@@ -93,8 +93,8 @@ class CfVerificationDialog extends StatelessWidget {
         MediaQuery.reduceMotionOf(context);
     return ExcludeSemantics(
       child: icon != null || reduceMotion
-          ? Icon(
-              icon ?? Symbols.hourglass_empty_rounded,
+          ? AppIcon(
+              icon ?? AppIcons.hourglass,
               color: color,
               size: size,
             )
@@ -128,7 +128,7 @@ class CfVerificationDialog extends StatelessWidget {
               tooltip: context.l10n.common_exit,
               onPressed: () =>
                   onSectionChanged(CfVerificationDialogSection.confirmExit),
-              icon: const Icon(Symbols.close_rounded, size: 20),
+              icon: AppIcon(AppIcons.close, size: 20),
             ),
         ],
       ),
@@ -245,8 +245,8 @@ class CfVerificationDialog extends StatelessWidget {
                     dimension: 70,
                     child: Center(
                       child: checking
-                          ? Icon(
-                              Symbols.shield_rounded,
+                          ? AppIcon(
+                              AppIcons.shield,
                               size: 34,
                               color: scheme.onPrimaryContainer,
                             )
@@ -325,7 +325,7 @@ class CfVerificationDialog extends StatelessWidget {
           message: l10n.common_help,
           child: TextButton.icon(
             onPressed: () => onSectionChanged(CfVerificationDialogSection.help),
-            icon: const Icon(Symbols.help_outline_rounded, size: 18),
+            icon: AppIcon(AppIcons.help, size: 18),
             label: Text(l10n.common_help),
           ),
         ),
@@ -335,12 +335,12 @@ class CfVerificationDialog extends StatelessWidget {
             child: _retrySuggested
                 ? FilledButton.tonalIcon(
                     onPressed: onReload,
-                    icon: const Icon(Symbols.refresh_rounded, size: 18),
+                    icon: AppIcon(AppIcons.reload, size: 18),
                     label: Text(l10n.cf_retryVerify),
                   )
                 : TextButton.icon(
                     onPressed: onReload,
-                    icon: const Icon(Symbols.refresh_rounded, size: 18),
+                    icon: AppIcon(AppIcons.reload, size: 18),
                     label: Text(l10n.cf_retryVerify),
                   ),
           ),

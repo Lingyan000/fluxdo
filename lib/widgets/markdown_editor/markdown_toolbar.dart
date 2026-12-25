@@ -1515,7 +1515,10 @@ class MarkdownToolbarState extends State<MarkdownToolbar> {
       final enabled = redo ? value.canRedo : value.canUndo;
       return IconButton(
         tooltip: redo ? S.current.toolbar_redo : S.current.toolbar_undo,
-        icon: Icon(redo ? AppIcons.redo : AppIcons.undo, size: 19),
+        icon: AppIcon(
+          redo ? AppIcons.redoAction : AppIcons.undoAction,
+          size: 19,
+        ),
         style: composerToolButtonStyle(context),
         onPressed: enabled ? (redo ? undo.redo : undo.undo) : null,
       );
@@ -1563,12 +1566,12 @@ class MarkdownToolbarState extends State<MarkdownToolbar> {
   }
 
   Widget _buildEmojiButton(ThemeData theme, {bool compact = false}) {
-    final showKeyboard = widget.isEmojiPanelVisible && widget.emojiPopover == null;
+    final showKeyboard =
+        widget.isEmojiPanelVisible && widget.emojiPopover == null;
     final button = IconButton(
-      icon: Icon(
-        showKeyboard
-            ? Symbols.keyboard_rounded
-            : Symbols.sentiment_satisfied_rounded,
+      icon: AppIcon(
+        showKeyboard ? AppIcons.keyboard : AppIcons.smile,
+        fill: widget.isEmojiPanelVisible ? 1 : 0,
         size: 20,
       ),
       tooltip: showKeyboard
@@ -1683,7 +1686,10 @@ class MarkdownToolbarState extends State<MarkdownToolbar> {
                 builder: (context, value, _) => IconButton(
                   tooltip:
                       '${redo ? S.current.toolbar_redo : S.current.toolbar_undo}${composerShortcutHint(redo ? 'redo' : 'undo') ?? ''}',
-                  icon: Icon(redo ? AppIcons.redo : AppIcons.undo, size: 19),
+                  icon: AppIcon(
+                    redo ? AppIcons.redoAction : AppIcons.undoAction,
+                    size: 19,
+                  ),
                   onPressed: (redo ? value.canRedo : value.canUndo)
                       ? () => _desktopAction(redo ? undo.redo : undo.undo)
                       : null,
@@ -1695,6 +1701,7 @@ class MarkdownToolbarState extends State<MarkdownToolbar> {
             ComposerModeButton(rich: false, onPressed: _handleSwitchToRich),
           if (widget.showPreviewButton)
             ComposerPreviewButton(
+              inToolbar: true,
               previewing: widget.isPreview,
               onPressed: widget.onTogglePreview,
             ),
@@ -1721,6 +1728,7 @@ class MarkdownToolbarState extends State<MarkdownToolbar> {
           ComposerModeButton(rich: false, onPressed: _handleSwitchToRich),
         if (widget.showPreviewButton)
           ComposerPreviewButton(
+            inToolbar: true,
             previewing: widget.isPreview,
             onPressed: widget.onTogglePreview,
           ),

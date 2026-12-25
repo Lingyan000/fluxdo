@@ -1,6 +1,5 @@
 import 'package:common_ui/common_ui.dart';
 import 'package:material_ui/material_ui.dart';
-import 'package:m3e_ui/m3e_ui.dart';
 
 import 'composer_tools_anchor.dart';
 
@@ -11,10 +10,7 @@ ButtonStyle composerToolButtonStyle(
   bool compact = false,
 }) {
   final colors = Theme.of(context).colorScheme;
-  final motion =
-      M3eFlags.of(context).enabled &&
-      !(MediaQuery.disableAnimationsOf(context) ||
-          MediaQuery.reduceMotionOf(context));
+  final motion = !isReducedMotionEnabled(context);
   final size = compact ? const Size(36, 36) : const Size(38, 36);
   return IconButton.styleFrom(
     minimumSize: size,

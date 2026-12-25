@@ -66,7 +66,7 @@ class AppDropdown<T> extends StatefulWidget {
     this.focusNode,
     this.tooltip,
     this.icon,
-  });
+  }) : assert(icon == null || icon is IconData || icon is AppIconSpec);
 
   final List<AppDropdownItem<T>> items;
   final T? value;
@@ -95,7 +95,8 @@ class AppDropdown<T> extends StatefulWidget {
   selectedItemBuilder;
   final FocusNode? focusNode;
   final String? tooltip;
-  final IconData? icon;
+  /// 与 AppIcon 一致，接受自绘图标和已有字体图标。
+  final Object? icon;
 
   @override
   State<AppDropdown<T>> createState() => _AppDropdownState<T>();
@@ -265,6 +266,7 @@ class _AppDropdownState<T> extends State<AppDropdown<T>> {
         IconTheme.merge(
           data: IconThemeData(
             size: 18,
+            fill: 1,
             color: _isInteractive
                 ? cs.onSurfaceVariant
                 : cs.onSurface.withValues(alpha: 0.38),
@@ -282,8 +284,8 @@ class _AppDropdownState<T> extends State<AppDropdown<T>> {
     final reduceMotion =
         MediaQuery.disableAnimationsOf(context) ||
         MediaQuery.reduceMotionOf(context);
-    final icon = Icon(
-      widget.icon ?? Symbols.keyboard_arrow_down_rounded,
+    final icon = AppIcon(
+      widget.icon ?? AppIcons.chevronDown,
       size: widget.compact ? 18 : 20,
       color: !_isInteractive
           ? cs.onSurface.withValues(alpha: 0.38)
@@ -1115,6 +1117,7 @@ class _AppDropdownOptionTile<T> extends StatelessWidget {
                   IconTheme.merge(
                     data: IconThemeData(
                       size: 18,
+                      fill: selected ? 1 : 0,
                       color: !enabled
                           ? cs.onSurface.withValues(alpha: 0.38)
                           : selected
@@ -1162,8 +1165,8 @@ class _AppDropdownOptionTile<T> extends StatelessWidget {
                 SizedBox(
                   width: 18,
                   child: selected
-                      ? Icon(
-                          Symbols.check_rounded,
+                      ? AppIcon(
+                          AppIcons.check,
                           size: 18,
                           color: emphasis.selected,
                         )

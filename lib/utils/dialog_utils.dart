@@ -227,8 +227,13 @@ Future<T?> showAppGeneralDialog<T extends Object?>({
 }) {
   final enableBlur = blur && _isBlurEnabled(context);
   final navigator = Navigator.of(context, rootNavigator: useRootNavigator);
+  final themes = InheritedTheme.capture(from: context, to: navigator.context);
   final route = _BlurRawDialogRoute<T>(
-    pageBuilder: pageBuilder,
+    pageBuilder: (_, animation, secondaryAnimation) => themes.wrap(
+      Builder(
+        builder: (context) => pageBuilder(context, animation, secondaryAnimation),
+      ),
+    ),
     barrierDismissible: barrierDismissible,
     barrierLabel: barrierLabel,
     barrierColor:
@@ -266,23 +271,16 @@ Widget _buildMaterialDialogTransitions(
   Animation<double> secondaryAnimation,
   Widget child,
 ) {
-  // M3E:入场淡入 + 从 0.92 弹性放大(defaultSpatial 解析解,带轻微
-  // 过冲的"落座感");常规退场及预测返回 commit 退场纯淡出(预演微缩由外层容器负责)。
-  // 关闭 M3E 时维持经典纯淡入。
-  if (M3eFlags.of(context).enabled) {
-    final scale = animation.status == AnimationStatus.reverse
-        ? const AlwaysStoppedAnimation(1.0)
-        : Tween<double>(begin: 0.92, end: 1.0).animate(
-            CurvedAnimation(parent: animation, curve: _kDialogEnterCurve),
-          );
-    return FadeTransition(
-      opacity: CurvedAnimation(parent: animation, curve: Curves.easeOut),
-      child: ScaleTransition(scale: scale, child: child),
-    );
-  }
+  // 退场或减弱动态效果时只改变透明度，预测返回的缩放由外层容器负责。
+  final scale = animation.status == AnimationStatus.reverse ||
+          isReducedMotionEnabled(context)
+      ? const AlwaysStoppedAnimation(1.0)
+      : Tween<double>(begin: 0.92, end: 1.0).animate(
+          CurvedAnimation(parent: animation, curve: _kDialogEnterCurve),
+        );
   return FadeTransition(
     opacity: CurvedAnimation(parent: animation, curve: Curves.easeOut),
-    child: child,
+    child: ScaleTransition(scale: scale, child: child),
   );
 }
 
@@ -324,6 +322,7 @@ Future<T?> showAppMorphSheet<T>({
 }) {
   final navigator = Navigator.of(context);
   final theme = Theme.of(context);
+  final themes = InheritedTheme.capture(from: context, to: navigator.context);
   final sheetConstraints =
       theme.bottomSheetTheme.constraints ?? const BoxConstraints(maxWidth: 640);
   // 路由内容按导航器自身坐标布局（嵌套导航器原点不在屏幕原点）
@@ -348,7 +347,7 @@ Future<T?> showAppMorphSheet<T>({
     snapshot: fromSnapshot,
     barrierColor: theme.bottomSheetTheme.modalBarrierColor ?? Colors.black54,
     barrierLabel: MaterialLocalizations.of(context).modalBarrierDismissLabel,
-    pageBuilder: (context, _, _) => builder(context),
+    pageBuilder: (_, _, _) => themes.wrap(Builder(builder: builder)),
     transitionsBuilder: (context, animation, _, child) => _MorphSheetTransition(
       animation: animation,
       anchor: () {

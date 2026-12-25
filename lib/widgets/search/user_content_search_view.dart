@@ -192,8 +192,8 @@ class _UserContentSearchViewState extends ConsumerState<UserContentSearchView> {
               child: Column(
                 mainAxisAlignment: MainAxisAlignment.center,
                 children: [
-                  Icon(
-                    Symbols.search_rounded,
+                  AppIcon(
+                    AppIcons.magnifier,
                     size: 64,
                     color: theme.colorScheme.outline,
                   ),
@@ -236,8 +236,8 @@ class _UserContentSearchViewState extends ConsumerState<UserContentSearchView> {
               child: Column(
                 mainAxisAlignment: MainAxisAlignment.center,
                 children: [
-                  Icon(
-                    Symbols.error_rounded,
+                  AppIcon(
+                    AppIcons.error,
                     size: 48,
                     color: theme.colorScheme.error,
                   ),
@@ -272,8 +272,8 @@ class _UserContentSearchViewState extends ConsumerState<UserContentSearchView> {
               child: Column(
                 mainAxisAlignment: MainAxisAlignment.center,
                 children: [
-                  Icon(
-                    Symbols.search_off_rounded,
+                  AppIcon(
+                    AppIcons.searchEmpty,
                     size: 64,
                     color: theme.colorScheme.outline,
                   ),

@@ -79,8 +79,8 @@ class CdkBalanceCard extends ConsumerWidget {
                         color: theme.colorScheme.tertiaryContainer,
                         shape: context.shapes.circle(),
                       ),
-                      child: Icon(
-                        Symbols.token_rounded,
+                      child: AppIcon(
+                        AppIcons.coin,
                         size: 20,
                         color: theme.colorScheme.onTertiaryContainer,
                       ),
@@ -112,8 +112,8 @@ class CdkBalanceCard extends ConsumerWidget {
                         color: theme.colorScheme.tertiary,
                       )
                     else
-                      Icon(
-                        Symbols.chevron_right_rounded,
+                      AppIcon(
+                        AppIcons.chevronRight,
                         color: theme.colorScheme.outline.withValues(alpha: 0.4),
                         size: 20,
                       ),
@@ -149,8 +149,8 @@ class CdkBalanceCard extends ConsumerWidget {
                     color: theme.colorScheme.tertiaryContainer,
                     shape: context.shapes.circle(),
                   ),
-                  child: Icon(
-                    Symbols.token_rounded,
+                  child: AppIcon(
+                    AppIcons.coin,
                     size: 20,
                     color: theme.colorScheme.onTertiaryContainer,
                   ),
@@ -209,8 +209,8 @@ class CdkBalanceCard extends ConsumerWidget {
               Positioned(
                 right: -20,
                 top: -20,
-                child: Icon(
-                  Symbols.token_rounded,
+                child: AppIcon(
+                  AppIcons.coin,
                   size: 150,
                   color: Colors.white.withValues(alpha: 0.1),
                 ),
@@ -230,8 +230,8 @@ class CdkBalanceCard extends ConsumerWidget {
                               borderRadius: context.shapes.borderRadius(12),
                             ),
                           ),
-                          child: const Icon(
-                            Symbols.token_rounded,
+                          child: AppIcon(
+                            AppIcons.coin,
                             color: Colors.white,
                             size: 20,
                           ),
@@ -257,8 +257,8 @@ class CdkBalanceCard extends ConsumerWidget {
                                 color: Colors.white.withValues(alpha: 0.15),
                                 shape: context.shapes.circle(),
                               ),
-                              child: Icon(
-                                Symbols.power_settings_new_rounded,
+                              child: AppIcon(
+                                AppIcons.power,
                                 color: Colors.white.withValues(alpha: 0.7),
                                 size: 18,
                               ),
@@ -346,12 +346,12 @@ class CdkBalanceCard extends ConsumerWidget {
                           : theme.colorScheme.tertiaryContainer,
                       shape: context.shapes.circle(),
                     ),
-                    child: Icon(
+                    child: AppIcon(
                       isCfChallenge
-                          ? Symbols.shield_rounded
+                          ? AppIcons.shield
                           : isExpired
-                          ? Symbols.lock_clock_rounded
-                          : Symbols.error_rounded,
+                          ? AppIcons.balanceLocked
+                          : AppIcons.error,
                       size: 20,
                       color: isExpired
                           ? theme.colorScheme.error
@@ -417,12 +417,12 @@ class CdkBalanceCard extends ConsumerWidget {
                       : theme.colorScheme.tertiaryContainer,
                   shape: context.shapes.circle(),
                 ),
-                child: Icon(
+                child: AppIcon(
                   isCfChallenge
-                      ? Symbols.shield_rounded
+                      ? AppIcons.shield
                       : isExpired
-                      ? Symbols.lock_clock_rounded
-                      : Symbols.error_rounded,
+                      ? AppIcons.balanceLocked
+                      : AppIcons.error,
                   size: 20,
                   color: isExpired
                       ? theme.colorScheme.error
@@ -488,12 +488,12 @@ class CdkBalanceCard extends ConsumerWidget {
             Positioned(
               right: -20,
               top: -20,
-              child: Icon(
+              child: AppIcon(
                 isCfChallenge
-                    ? Symbols.shield_rounded
+                    ? AppIcons.shield
                     : isExpired
-                    ? Symbols.lock_clock_rounded
-                    : Symbols.error_rounded,
+                    ? AppIcons.balanceLocked
+                    : AppIcons.error,
                 size: 150,
                 color: Colors.white.withValues(alpha: 0.1),
               ),
@@ -513,12 +513,12 @@ class CdkBalanceCard extends ConsumerWidget {
                             borderRadius: context.shapes.borderRadius(12),
                           ),
                         ),
-                        child: Icon(
+                        child: AppIcon(
                           isCfChallenge
-                              ? Symbols.shield_rounded
+                              ? AppIcons.shield
                               : isExpired
-                              ? Symbols.lock_clock_rounded
-                              : Symbols.error_rounded,
+                              ? AppIcons.balanceLocked
+                              : AppIcons.error,
                           color: Colors.white,
                           size: 20,
                         ),
@@ -542,8 +542,8 @@ class CdkBalanceCard extends ConsumerWidget {
                               color: Colors.white.withValues(alpha: 0.15),
                               shape: context.shapes.circle(),
                             ),
-                            child: Icon(
-                              Symbols.power_settings_new_rounded,
+                            child: AppIcon(
+                              AppIcons.power,
                               color: Colors.white.withValues(alpha: 0.7),
                               size: 18,
                             ),
@@ -598,8 +598,8 @@ class CdkBalanceCard extends ConsumerWidget {
                     color: theme.colorScheme.tertiaryContainer,
                     shape: context.shapes.circle(),
                   ),
-                  child: Icon(
-                    Symbols.token_rounded,
+                  child: AppIcon(
+                    AppIcons.coin,
                     size: 20,
                     color: theme.colorScheme.onTertiaryContainer,
                   ),
@@ -656,8 +656,8 @@ class CdkBalanceCard extends ConsumerWidget {
                   color: theme.colorScheme.tertiaryContainer,
                   shape: context.shapes.circle(),
                 ),
-                child: Icon(
-                  Symbols.token_rounded,
+                child: AppIcon(
+                  AppIcons.coin,
                   size: 20,
                   color: theme.colorScheme.onTertiaryContainer,
                 ),
@@ -705,8 +705,8 @@ class CdkBalanceCard extends ConsumerWidget {
                   borderRadius: context.shapes.borderRadius(12),
                 ),
               ),
-              child: const Icon(
-                Symbols.token_rounded,
+              child: AppIcon(
+                AppIcons.coin,
                 color: Colors.white,
                 size: 20,
               ),

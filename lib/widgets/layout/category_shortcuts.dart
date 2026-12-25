@@ -147,7 +147,7 @@ Widget _buildCategoryIcon(Category category, Color color, double size) {
   }
 
   if (category.readRestricted) {
-    return Icon(Symbols.lock_rounded, size: size * 0.8, color: color);
+    return AppIcon(AppIcons.topicClosed, size: size * 0.8, color: color);
   }
 
   return _buildColorDot(color, size * 0.5);

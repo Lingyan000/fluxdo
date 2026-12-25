@@ -1,7 +1,7 @@
 import 'package:material_ui/material_ui.dart';
-import 'package:common_ui/common_ui.dart' show UiShapesContext;
+import 'package:common_ui/common_ui.dart'
+    show UiShapesContext, isReducedMotionEnabled;
 
-import 'm3e_flags.dart';
 import 'segmented_card_style.dart';
 
 /// M3 Expressive 风格分段卡片组
@@ -79,10 +79,7 @@ class _SegmentedCardGroupState extends State<SegmentedCardGroup> {
   @override
   void didChangeDependencies() {
     super.didChangeDependencies();
-    _motionEnabled =
-        M3eFlags.of(context).enabled &&
-        !(MediaQuery.disableAnimationsOf(context) ||
-            MediaQuery.reduceMotionOf(context));
+    _motionEnabled = !isReducedMotionEnabled(context);
     if (!_animate) _replace();
   }
 

@@ -92,8 +92,8 @@ class _DohSettingsCardInner extends StatelessWidget {
                 ? context.l10n.dohSettings_enabledDesc
                 : context.l10n.dohSettings_disabledDesc,
           ),
-          secondary: Icon(
-            Symbols.shield_rounded,
+          secondary: AppIcon(
+            AppIcons.privacy,
             color: (vpnLocked ? isSuppressedByVpn : settings.dohEnabled)
                 ? context.emphasis.selected
                 : theme.colorScheme.onSurfaceVariant,
@@ -122,8 +122,8 @@ class _DohSettingsCardInner extends StatelessWidget {
             child: Row(
               crossAxisAlignment: CrossAxisAlignment.start,
               children: [
-                Icon(
-                  Symbols.restart_alt_rounded,
+                AppIcon(
+                  AppIcons.reset,
                   size: 18,
                   color: theme.colorScheme.tertiary,
                 ),
@@ -147,10 +147,10 @@ class _DohSettingsCardInner extends StatelessWidget {
 
           // 更多设置入口
           ListTile(
-            leading: const Icon(Symbols.tune_rounded),
+            leading: AppIcon(AppIcons.tune),
             title: Text(context.l10n.dohSettings_moreSettings),
             subtitle: Text(context.l10n.dohSettings_moreSettingsDesc),
-            trailing: const Icon(Symbols.chevron_right_rounded, size: 20),
+            trailing: AppIcon(AppIcons.chevronRight, size: 20),
             onTap: () {
               Navigator.push(
                 context,
@@ -306,8 +306,8 @@ class _CertGuideState extends State<_CertGuide> {
     // iOS: 强制 per-device，显示安装引导
     if (Platform.isIOS) {
       return ListTile(
-        leading: Icon(
-          _installed ? Symbols.verified_user_rounded : Symbols.security_rounded,
+        leading: AppIcon(
+          _installed ? AppIcons.verifiedUser : AppIcons.privacy,
           color: _installed ? context.appColors.green : theme.colorScheme.error,
         ),
         title: Text(
@@ -337,8 +337,8 @@ class _CertGuideState extends State<_CertGuide> {
     // (certutil 用户级安装,系统弹框确认)
     if (Platform.isWindows) {
       return ListTile(
-        leading: Icon(
-          _installed ? Symbols.verified_user_rounded : Symbols.security_rounded,
+        leading: AppIcon(
+          _installed ? AppIcons.verifiedUser : AppIcons.privacy,
           color: _installed ? context.appColors.green : theme.colorScheme.error,
         ),
         title: Text(
@@ -365,10 +365,10 @@ class _CertGuideState extends State<_CertGuide> {
 
     // 其他平台: per-device 证书开关
     return M3eSwitchListTile(
-      secondary: Icon(
+      secondary: AppIcon(
         _perDeviceEnabled
-            ? Symbols.verified_user_rounded
-            : Symbols.security_rounded,
+            ? AppIcons.verifiedUser
+            : AppIcons.privacy,
         color: _perDeviceEnabled
             ? context.emphasis.selected
             : theme.colorScheme.onSurfaceVariant,

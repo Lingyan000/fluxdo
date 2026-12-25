@@ -296,12 +296,22 @@ class _RenderTopicCard extends RenderBox
   @override
   bool get isRepaintBoundary => true;
 
-  /// 段落内嵌 emoji:占位矩形相对段落原点,[origin] 为段落绘制原点
-  void _paintEmojis(
+  void _paintIcons(
     Canvas canvas,
-    List<(Rect, String)> emojis,
+    List<(Rect, CustomPainter)> icons,
     Offset origin,
   ) {
+    for (final (rect, painter) in icons) {
+      // 占位符的宽度可能包含尾间距，高度才是图标的边长。
+      canvas.save();
+      canvas.translate(origin.dx + rect.left, origin.dy + rect.top);
+      painter.paint(canvas, Size.square(rect.height));
+      canvas.restore();
+    }
+  }
+
+  /// 段落内嵌 emoji:占位矩形相对段落原点,[origin] 为段落绘制原点
+  void _paintEmojis(Canvas canvas, List<(Rect, String)> emojis, Offset origin) {
     for (final (rect, url) in emojis) {
       final img = TopicCardImages.lookup(
         url,
@@ -331,16 +341,12 @@ class _RenderTopicCard extends RenderBox
         Paint()..color = l.bandColor,
       );
       canvas.drawParagraph(l.band!, offset + l.bandTextOffset);
-      for (final (rect, icon) in l.bandIcons) {
-        canvas.drawParagraph(icon, rect.topLeft + offset + l.bandTextOffset);
-      }
+      _paintIcons(canvas, l.bandIcons, offset + l.bandTextOffset);
     }
 
     // 标题 + 内嵌状态图标 + 内嵌 emoji
     canvas.drawParagraph(l.title!, offset + l.titleOffset);
-    for (final (rect, icon) in l.titleIcons) {
-      canvas.drawParagraph(icon, rect.topLeft + offset + l.titleOffset);
-    }
+    _paintIcons(canvas, l.titleIcons, offset + l.titleOffset);
     _paintEmojis(canvas, l.titleEmojis, offset + l.titleOffset);
 
     if (l.excerpt != null) {
@@ -411,9 +417,7 @@ class _RenderTopicCard extends RenderBox
     }
     if (l.stats != null) {
       canvas.drawParagraph(l.stats!, offset + l.statsOffset);
-      for (final (rect, icon) in l.statsIcons) {
-        canvas.drawParagraph(icon, rect.topLeft + offset + l.statsOffset);
-      }
+      _paintIcons(canvas, l.statsIcons, offset + l.statsOffset);
     }
 
     // 通用装饰通道:徽章/蓝点/楼层 chip 底 + 徽章数字/AI 图标
@@ -432,6 +436,7 @@ class _RenderTopicCard extends RenderBox
         Paint()..color = color,
       );
     }
+    _paintIcons(canvas, l.extraIcons, offset);
     for (final (pos, p) in l.extraTexts) {
       canvas.drawParagraph(p, pos + offset);
     }

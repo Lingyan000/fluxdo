@@ -99,7 +99,7 @@ class _TemplateInsertDialogState extends State<TemplateInsertDialog> {
                   controller: _searchController,
                   decoration: InputDecoration(
                     hintText: S.current.template_searchHint,
-                    prefixIcon: const Icon(Symbols.search_rounded, size: 20),
+                    prefixIcon: AppIcon(AppIcons.magnifier, size: 20),
                     border: OutlineInputBorder(
                       borderRadius: context.shapes.borderRadius(8),
                     ),
@@ -182,10 +182,8 @@ class _TemplateInsertDialogState extends State<TemplateInsertDialog> {
               trailing: Row(
                 mainAxisSize: MainAxisSize.min,
                 children: [
-                  Icon(
-                    isExpanded
-                        ? Symbols.expand_less_rounded
-                        : Symbols.expand_more_rounded,
+                  AppIcon(
+                    isExpanded ? AppIcons.chevronUp : AppIcons.chevronDown,
                     size: 20,
                     color: theme.colorScheme.onSurfaceVariant,
                   ),

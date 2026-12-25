@@ -544,13 +544,13 @@ class _ReplySheetState extends ConsumerState<ReplySheet>
     final target = widget.replyToPost;
     final title = widget.topicTitle?.trim();
     final (label, icon) = _isEditMode
-        ? ('#${widget.editPost!.postNumber}', Symbols.edit_rounded)
+        ? ('#${widget.editPost!.postNumber}', AppIcons.compose)
         : _isPrivateMessage && _recipients.isNotEmpty
-        ? (_recipients.map((name) => '@$name').join(', '), Symbols.mail_rounded)
+        ? (_recipients.map((name) => '@$name').join(', '), AppIcons.mail)
         : target != null
-        ? ('@${target.username} · #${target.postNumber}', Symbols.reply_rounded)
+        ? ('@${target.username} · #${target.postNumber}', AppIcons.reply)
         : title != null && title.isNotEmpty
-        ? (title, Symbols.reply_rounded)
+        ? (title, AppIcons.reply)
         : (_viewMode.label, _viewMode.icon);
     return Tooltip(
       message: label,
@@ -652,8 +652,8 @@ class _ReplySheetState extends ConsumerState<ReplySheet>
       turns: _replyModeMenuOpen ? 0.5 : 0,
       duration: animate ? const Duration(milliseconds: 180) : Duration.zero,
       curve: Curves.easeOutCubic,
-      child: Icon(
-        AppIcons.expandMore,
+      child: AppIcon(
+        AppIcons.chevronDown,
         size: 18,
         color: theme.colorScheme.onSurfaceVariant,
       ),
@@ -710,7 +710,7 @@ class _ReplySheetState extends ConsumerState<ReplySheet>
           child: Row(
             mainAxisSize: MainAxisSize.min,
             children: [
-              Icon(
+              AppIcon(
                 AppIcons.openInNew,
                 size: 18,
                 color: colors.onSurfaceVariant,
@@ -796,7 +796,7 @@ class _ReplySheetState extends ConsumerState<ReplySheet>
           ),
           const SizedBox(width: 8),
         ] else if (canSwitch) ...[
-          Icon(
+          AppIcon(
             AppIcons.reply,
             size: 18,
             color: theme.colorScheme.onSurfaceVariant,
@@ -917,7 +917,7 @@ class _ReplySheetState extends ConsumerState<ReplySheet>
             child: Row(
               mainAxisSize: MainAxisSize.min,
               children: [
-                Icon(
+                AppIcon(
                   AppIcons.reply,
                   size: 18,
                   color: theme.colorScheme.onSurfaceVariant,

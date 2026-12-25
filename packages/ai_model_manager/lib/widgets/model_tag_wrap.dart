@@ -27,7 +27,7 @@ class ModelTagWrap extends StatelessWidget {
     if (model.abilities.contains(ModelAbility.tool)) {
       chips.add(_buildAbilityPill(
         context,
-        icon: Symbols.handyman_rounded,
+        icon: AppIcons.wrench,
         label: AiL10n.current.modelDetailToolAbility,
         color: cs.primary,
         isDark: isDark,
@@ -36,7 +36,7 @@ class ModelTagWrap extends StatelessWidget {
     if (model.abilities.contains(ModelAbility.reasoning)) {
       chips.add(_buildAbilityPill(
         context,
-        icon: Symbols.psychology_rounded,
+        icon: AppIcons.thinking,
         label: AiL10n.current.modelDetailReasoningAbility,
         color: cs.secondary,
         isDark: isDark,
@@ -96,26 +96,26 @@ class ModelTagWrap extends StatelessWidget {
                 for (final mod in inputMods)
                   Padding(
                     padding: const EdgeInsets.only(right: 2),
-                    child: Icon(
+                    child: AppIcon(
                       mod == Modality.text
-                          ? Symbols.text_fields_rounded
-                          : Symbols.image_rounded,
+                          ? AppIcons.textSize
+                          : AppIcons.photo,
                       size: 12,
                       color: isDark ? color : color.withValues(alpha: 0.9),
                     ),
                   ),
-                Icon(
-                  Symbols.chevron_right_rounded,
+                AppIcon(
+                  AppIcons.chevronRight,
                   size: 12,
                   color: isDark ? color : color.withValues(alpha: 0.9),
                 ),
                 for (final mod in outputMods)
                   Padding(
                     padding: const EdgeInsets.only(left: 2),
-                    child: Icon(
+                    child: AppIcon(
                       mod == Modality.text
-                          ? Symbols.text_fields_rounded
-                          : Symbols.image_rounded,
+                          ? AppIcons.textSize
+                          : AppIcons.photo,
                       size: 12,
                       color: isDark ? color : color.withValues(alpha: 0.9),
                     ),
@@ -130,7 +130,7 @@ class ModelTagWrap extends StatelessWidget {
 
   Widget _buildAbilityPill(
     BuildContext context, {
-    required IconData icon,
+    required AppIconSpec icon,
     required String label,
     required Color color,
     required bool isDark,
@@ -154,7 +154,7 @@ class ModelTagWrap extends StatelessWidget {
                 ),
               ),
             ),
-            child: Icon(
+            child: AppIcon(
               icon,
               size: 12,
               color: isDark ? color : color.withValues(alpha: 0.9),

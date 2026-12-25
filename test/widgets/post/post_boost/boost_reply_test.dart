@@ -103,7 +103,14 @@ void main() {
     const text = '12345678901234567';
     await tester.enterText(find.byType(TextField), text);
     await tester.pump();
-    await tester.tap(find.widgetWithIcon(IconButton, Symbols.reply_rounded));
+    await tester.tap(
+      find.ancestor(
+        of: find.byWidgetPredicate(
+          (w) => w is AppIcon && w.icon == AppIcons.reply,
+        ),
+        matching: find.byType(IconButton),
+      ),
+    );
     await tester.pumpAndSettle();
     expect(calls, [(post, null, false), (post, '$text\n\n', true)]);
   });

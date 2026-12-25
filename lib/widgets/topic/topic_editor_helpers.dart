@@ -302,8 +302,8 @@ class CategoryTrigger extends StatelessWidget {
             child: Row(
               mainAxisSize: MainAxisSize.min,
               children: [
-                Icon(
-                  Symbols.category_rounded,
+                AppIcon(
+                  AppIcons.layers,
                   size: 18,
                   color: theme.colorScheme.onSurfaceVariant,
                 ),
@@ -322,8 +322,8 @@ class CategoryTrigger extends StatelessWidget {
                   ),
                 ),
                 const SizedBox(width: 4),
-                Icon(
-                  Symbols.arrow_drop_down_rounded,
+                AppIcon(
+                  AppIcons.chevronDown,
                   size: 18,
                   color: theme.colorScheme.onSurfaceVariant,
                 ),
@@ -386,7 +386,7 @@ class CategoryTrigger extends StatelessWidget {
                 ),
               ),
               const SizedBox(width: 4),
-              Icon(Symbols.arrow_drop_down_rounded, size: 18, color: color),
+              AppIcon(AppIcons.chevronDown, size: 18, color: color),
             ],
           ),
         ),
@@ -491,8 +491,8 @@ class TagsArea extends StatelessWidget {
             child: Row(
               mainAxisSize: MainAxisSize.min,
               children: [
-                Icon(
-                  Symbols.tag_rounded,
+                AppIcon(
+                  AppIcons.tag,
                   size: 14,
                   color: theme.colorScheme.onSurfaceVariant,
                 ),
@@ -508,8 +508,8 @@ class TagsArea extends StatelessWidget {
                       ..remove(tag);
                     onTagsChanged(newTags);
                   },
-                  child: Icon(
-                    Symbols.close_rounded,
+                  child: AppIcon(
+                    AppIcons.close,
                     size: 14,
                     color: theme.colorScheme.onSurfaceVariant,
                   ),
@@ -546,10 +546,8 @@ class TagsArea extends StatelessWidget {
               child: Row(
                 mainAxisSize: MainAxisSize.min,
                 children: [
-                  Icon(
-                    selectedTags.isEmpty
-                        ? Symbols.add_rounded
-                        : Symbols.edit_rounded,
+                  AppIcon(
+                    selectedTags.isEmpty ? AppIcons.add : AppIcons.compose,
                     size: 16,
                     color: isSatisfied
                         ? theme.colorScheme.primary
@@ -822,8 +820,8 @@ class ComposerMetaBar extends StatelessWidget {
               ),
             ),
           ),
-          Icon(
-            Symbols.arrow_drop_down_rounded,
+          AppIcon(
+            AppIcons.chevronDown,
             size: 16,
             color: context.emphasis.accent,
           ),
@@ -851,8 +849,8 @@ class ComposerMetaBar extends StatelessWidget {
           ),
         ),
         const SizedBox(width: 2),
-        Icon(
-          Symbols.arrow_drop_down_rounded,
+        AppIcon(
+          AppIcons.chevronDown,
           size: 16,
           color: theme.colorScheme.onSurfaceVariant,
         ),
@@ -907,11 +905,11 @@ class ComposerMetaBar extends StatelessWidget {
           : theme.colorScheme.error.withValues(alpha: 0.5),
       children: [
         if (desktop) ...[
-          Icon(Symbols.sell_rounded, size: 14, color: color),
+          AppIcon(AppIcons.tag, size: 14, color: color),
           const SizedBox(width: 6),
         ] else ...[
-          Icon(
-            selectedTags.isEmpty ? Symbols.add_rounded : Symbols.sell_rounded,
+          AppIcon(
+            selectedTags.isEmpty ? AppIcons.add : AppIcons.tag,
             size: 14,
             color: color,
           ),
@@ -934,7 +932,7 @@ class ComposerMetaBar extends StatelessWidget {
         ],
         if (desktop) ...[
           const SizedBox(width: 6),
-          Icon(Symbols.expand_more_rounded, size: 16, color: color),
+          AppIcon(AppIcons.chevronDown, size: 16, color: color),
         ],
       ],
     );
@@ -1060,7 +1058,7 @@ class ComposerMetaBar extends StatelessWidget {
           ? theme.colorScheme.primary.withValues(alpha: 0.5)
           : null,
       children: [
-        Icon(Symbols.thumbs_up_down_rounded, size: 14, color: color),
+        AppIcon(AppIcons.votes, size: 14, color: color),
         const SizedBox(width: 4),
         Text(
           S.current.createTopic_postVoting,
@@ -1073,7 +1071,7 @@ class ComposerMetaBar extends StatelessWidget {
         ),
         if (postVotingLocked) ...[
           const SizedBox(width: 2),
-          Icon(Symbols.lock_rounded, size: 12, color: color),
+          AppIcon(AppIcons.topicClosed, size: 12, color: color),
         ],
       ],
     );

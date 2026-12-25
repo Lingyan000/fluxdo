@@ -259,8 +259,18 @@ void main() {
       );
       await tester.pumpAndSettle();
       expect(tester.takeException(), isNull);
-      expect(find.byIcon(Symbols.account_circle_rounded), findsOneWidget);
-      expect(find.byIcon(Symbols.shield_rounded), findsOneWidget);
+      expect(
+        find.byWidgetPredicate(
+          (w) => w is AppIcon && w.icon == AppIcons.account,
+        ),
+        findsOneWidget,
+      );
+      expect(
+        find.byWidgetPredicate(
+          (w) => w is AppIcon && w.icon == AppIcons.privacy,
+        ),
+        findsOneWidget,
+      );
       expect(find.text('论坛界面'), findsNothing);
       expect(find.text('论坛导航'), findsNothing);
       await _capture(tester, captureDir, 'preferences-navigation-$width');
@@ -438,16 +448,16 @@ void main() {
       await tester.pumpAndSettle();
       expect(payloads.last, {'date_of_birth': '2000-02-29'});
       await tester.scrollUntilVisible(
-        find.widgetWithText(M3eSwitchListTile, '隐藏公开资料与活动'),
+        find.text('隐藏公开资料与活动'),
         200,
         scrollable: settingsScroll,
       );
       await Scrollable.ensureVisible(
-        tester.element(find.widgetWithText(M3eSwitchListTile, '隐藏公开资料与活动')),
+        tester.element(find.text('隐藏公开资料与活动')),
         alignment: 0.5,
       );
       await tester.pumpAndSettle();
-      await tester.tap(find.widgetWithText(M3eSwitchListTile, '隐藏公开资料与活动'));
+      await tester.tap(find.text('隐藏公开资料与活动'));
       await tester.pumpAndSettle();
       await tester.tap(find.widgetWithText(FilledButton, '保存'));
       await tester.pumpAndSettle();

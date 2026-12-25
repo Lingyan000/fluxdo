@@ -299,7 +299,6 @@ class _ScenePhone extends StatelessWidget {
                     child: Center(
                       child: M3eRefreshProgress(
                         progress: 1,
-                        armed: false,
                         refreshing: true,
                         size: 38,
                       ),

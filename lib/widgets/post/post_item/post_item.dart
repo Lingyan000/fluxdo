@@ -462,8 +462,8 @@ class _PostItemState extends ConsumerState<PostItem> {
                       child: Row(
                         mainAxisSize: MainAxisSize.min,
                         children: [
-                          Icon(
-                            Symbols.visibility_rounded,
+                          AppIcon(
+                            AppIcons.preview,
                             size: 15,
                             color: context.emphasis.accent,
                           ),
@@ -576,8 +576,8 @@ class _PostAssignmentBadge extends ConsumerWidget {
           child: Row(
             mainAxisSize: MainAxisSize.min,
             children: [
-              Icon(
-                Icons.assignment_ind_rounded,
+              AppIcon(
+                AppIcons.assignUser,
                 size: 16,
                 color: context.emphasis.accent,
               ),
@@ -595,8 +595,8 @@ class _PostAssignmentBadge extends ConsumerWidget {
               const SizedBox(width: 4),
               PopupMenuButton<String>(
                 padding: EdgeInsets.zero,
-                icon: Icon(
-                  Icons.more_vert_rounded,
+                icon: AppIcon(
+                  AppIcons.moreVert,
                   size: 16,
                   color: context.emphasis.accent,
                 ),

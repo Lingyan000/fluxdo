@@ -23,6 +23,8 @@ import 'package:fluxdo/services/uploads/upload_progress.dart';
 import 'package:fluxdo/widgets/post/image_reply_scope.dart';
 import 'package:fluxdo/widgets/post/quote_image_scope.dart';
 
+import '../helpers/app_icon_finder.dart';
+
 class _UploadService extends Fake implements DiscourseService {
   _UploadService({required this.failFirst});
   final bool failFirst;
@@ -142,7 +144,7 @@ void main() {
         await tester.tap(find.text('打开图片'));
         await tester.pumpAndSettle();
         expect(tester.takeException(), isNull);
-        await tester.tap(find.byIcon(Symbols.more_vert_rounded));
+        await tester.tap(findAppIcon(AppIcons.moreVert));
         await tester.pumpAndSettle();
         expect(find.text('编辑图片并回复'), findsOneWidget);
         await tester.tap(find.text('编辑图片并回复'));
@@ -178,7 +180,7 @@ void main() {
               await Future<void>.delayed(const Duration(milliseconds: 25));
             });
             await tester.pump(const Duration(milliseconds: 50));
-            if (find.byIcon(Symbols.edit_rounded).evaluate().isNotEmpty) {
+            if (findAppIcon(AppIcons.compose).evaluate().isNotEmpty) {
               break;
             }
           }
@@ -186,7 +188,7 @@ void main() {
           await tester.pumpAndSettle();
           expect(replies, isEmpty);
           expect(find.byType(ImageViewerPage), findsOneWidget);
-          await tester.tap(find.byIcon(Symbols.more_vert_rounded));
+          await tester.tap(findAppIcon(AppIcons.moreVert));
           await tester.pumpAndSettle();
           await tester.tap(find.text('编辑图片并回复'));
           await tester.pump();

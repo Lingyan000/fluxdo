@@ -1,5 +1,6 @@
 import 'dart:async';
 
+import 'package:app_icons/app_icons.dart';
 import 'package:material_ui/material_ui.dart';
 import 'package:common_ui/common_ui.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
@@ -386,7 +387,7 @@ class _AssignSheetState extends ConsumerState<_AssignSheet> {
                         runSpacing: 4,
                         children: [
                           OutlinedButton.icon(
-                            icon: const Icon(Icons.edit_outlined, size: 18),
+                            icon: AppIcon(AppIcons.compose, size: 18),
                             label: Text(l10n.common_edit),
                             onPressed: _busy
                                 ? null
@@ -422,8 +423,8 @@ class _AssignSheetState extends ConsumerState<_AssignSheet> {
           SegmentedCardGroup(
             children: [
               ListTile(
-                leading: Icon(
-                  Icons.person_pin_circle_outlined,
+                leading: AppIcon(
+                  AppIcons.assignUser,
                   color: context.emphasis.accent,
                 ),
                 title: Text(l10n.topicAssign_toMe),
@@ -431,9 +432,9 @@ class _AssignSheetState extends ConsumerState<_AssignSheet> {
                 onTap: _assignToMe,
               ),
               ListTile(
-                leading: const Icon(Icons.person_search_outlined),
+                leading: AppIcon(AppIcons.searchUser),
                 title: Text(l10n.topicAssign_toOther),
-                trailing: const Icon(Icons.chevron_right_rounded),
+                trailing: AppIcon(AppIcons.chevronRight),
                 enabled: !_busy,
                 onTap: () => _showAssignDetailsDialog(),
               ),
@@ -449,7 +450,7 @@ class _AssignSheetState extends ConsumerState<_AssignSheet> {
               padding: const EdgeInsets.only(top: 12),
               child: TextButton.icon(
                 onPressed: _busy ? null : _loadSuggestions,
-                icon: const Icon(Icons.refresh_rounded),
+                icon: AppIcon(AppIcons.reload),
                 label: Text(l10n.common_loadFailedTapRetry),
               ),
             ),
@@ -527,8 +528,8 @@ class _AssigneeIdentity extends StatelessWidget {
               color: theme.colorScheme.secondaryContainer,
               shape: context.shapes.circle(),
             ),
-            child: Icon(
-              Icons.group_outlined,
+            child: AppIcon(
+              AppIcons.people,
               size: 22,
               color: theme.colorScheme.onSecondaryContainer,
             ),
@@ -698,15 +699,15 @@ class _AssignDetailsDialogState extends State<_AssignDetailsDialog> {
                       onChanged: (_) => setState(() => _selectedUser = null),
                       decoration: InputDecoration(
                         hintText: l10n.topicAssign_searchHint,
-                        prefixIcon: const Icon(Icons.search_rounded),
+                        prefixIcon: AppIcon(AppIcons.magnifier),
                         suffixIcon: _searching
                             ? const Padding(
                                 padding: EdgeInsets.all(14),
                                 child: LoadingSpinner(size: 20),
                               )
                             : _selectedUser != null
-                            ? Icon(
-                                Icons.check_circle_rounded,
+                            ? AppIcon(
+                                AppIcons.checkCircle,
                                 color: context.emphasis.selected,
                               )
                             : null,
@@ -825,7 +826,7 @@ class _AssignDetailsDialogState extends State<_AssignDetailsDialog> {
                       overflow: TextOverflow.ellipsis,
                     ),
                   ),
-                  trailing: const Icon(Icons.edit_note_rounded),
+                  trailing: AppIcon(AppIcons.draft),
                   onTap: _editNote,
                 ),
               ],
@@ -896,7 +897,7 @@ class _AssignNoteEditorPageState extends State<_AssignNoteEditorPage> {
       appBar: AppBar(
         title: Text(context.l10n.topicAssign_editNote),
         leading: IconButton(
-          icon: const Icon(Icons.close_rounded),
+          icon: AppIcon(AppIcons.close),
           tooltip: context.l10n.common_close,
           onPressed: () => Navigator.of(context).pop(),
         ),

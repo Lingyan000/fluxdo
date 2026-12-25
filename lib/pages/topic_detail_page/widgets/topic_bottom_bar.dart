@@ -258,8 +258,8 @@ class _TopicBottomBarState extends ConsumerState<TopicBottomBar> {
             IconButton(
               onPressed: widget.onBookmark,
               visualDensity: VisualDensity.compact,
-              icon: Icon(
-                Symbols.bookmark_rounded,
+              icon: AppIcon(
+                AppIcons.bookmark,
                 fill: widget.bookmarked ? 1 : 0,
                 color: widget.bookmarked ? context.emphasis.selected : null,
               ),
@@ -396,30 +396,30 @@ class TopicReplyEntry extends StatelessWidget {
   static const double _iconSize = 18;
   static const double _iconGap = 8;
 
-  static (IconData, String) _content(
+  static (AppIconSpec, String) _content(
     BuildContext context,
     TopicReplyEntryState state,
   ) {
     final l10n = context.l10n;
     return switch (state) {
       TopicReplyEntryState.reply => (
-        Symbols.edit_rounded,
+        AppIcons.compose,
         l10n.topicDetail_replyEntryHint,
       ),
       TopicReplyEntryState.replyPrivateMessage => (
-        Symbols.edit_rounded,
+        AppIcons.compose,
         l10n.topicDetail_replyEntryPrivateHint,
       ),
       TopicReplyEntryState.login => (
-        Symbols.login_rounded,
+        AppIcons.login,
         l10n.topicDetail_replyEntryLogin,
       ),
       TopicReplyEntryState.closed => (
-        Symbols.lock_rounded,
+        AppIcons.topicClosed,
         l10n.topicDetail_replyEntryClosed,
       ),
       TopicReplyEntryState.noPermission => (
-        Symbols.block_rounded,
+        AppIcons.block,
         l10n.topicDetail_replyEntryNoPermission,
       ),
     };
@@ -504,7 +504,7 @@ class TopicReplyEntry extends StatelessWidget {
             padding: const EdgeInsets.symmetric(horizontal: _horizontalPadding),
             child: Row(
               children: [
-                Icon(icon, size: _iconSize, color: foreground),
+                AppIcon(icon, size: _iconSize, color: foreground),
                 const SizedBox(width: _iconGap),
                 Expanded(child: _buildLabel(context, theme, label, foreground)),
               ],

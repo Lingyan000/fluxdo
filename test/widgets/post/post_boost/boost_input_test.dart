@@ -49,9 +49,16 @@ void main() {
     await tester.enterText(find.byType(TextField), text);
     await tester.pump();
     final expectedIcon = visibleLengthWithEmojiShortcodes(text) > 16
-        ? Symbols.reply_rounded
-        : Symbols.send_rounded;
-    await tester.tap(find.widgetWithIcon(IconButton, expectedIcon));
+        ? AppIcons.reply
+        : AppIcons.paperPlane;
+    await tester.tap(
+      find.ancestor(
+        of: find.byWidgetPredicate(
+          (w) => w is AppIcon && w.icon == expectedIcon,
+        ),
+        matching: find.byType(IconButton),
+      ),
+    );
     await tester.pump();
     await tester.pump(const Duration(milliseconds: 350));
 

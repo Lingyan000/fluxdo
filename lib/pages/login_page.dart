@@ -308,7 +308,7 @@ class _LoginPageState extends State<LoginPage> with TickerProviderStateMixin {
                   child: _entry(
                     0,
                     AmbientIconButton(
-                      icon: Symbols.arrow_back_rounded,
+                      icon: AppIcons.back,
                       tooltip: context.l10n.common_back,
                       onPressed: () => Navigator.of(context).maybePop(),
                     ),
@@ -322,7 +322,7 @@ class _LoginPageState extends State<LoginPage> with TickerProviderStateMixin {
                     child: _entry(
                       0,
                       AmbientIconButton(
-                        icon: Symbols.delete_rounded,
+                        icon: AppIcons.trash,
                         tooltip: context.l10n.login_clearSavedCredentials,
                         onPressed: _passwordSubmitting
                             ? null
@@ -469,7 +469,7 @@ class _LoginPageState extends State<LoginPage> with TickerProviderStateMixin {
         const SizedBox(height: 16),
         OutlinedButton.icon(
           onPressed: _passwordSubmitting ? null : _loginWithQrScan,
-          icon: const Icon(Symbols.qr_code_scanner_rounded, size: 20),
+          icon: AppIcon(AppIcons.scan, size: 20),
           label: Text(context.l10n.login_scanToLogin),
           style: OutlinedButton.styleFrom(
             minimumSize: const Size(double.infinity, 52),
@@ -492,7 +492,7 @@ class _LoginPageState extends State<LoginPage> with TickerProviderStateMixin {
                   height: 20,
                   child: LoadingSpinner(size: 20),
                 )
-              : const Icon(Symbols.verified_user_rounded, size: 20),
+              : AppIcon(AppIcons.verifiedUser, size: 20),
           label: Text(context.l10n.login_browserAuth),
           style: OutlinedButton.styleFrom(
             minimumSize: const Size(double.infinity, 52),
@@ -507,7 +507,7 @@ class _LoginPageState extends State<LoginPage> with TickerProviderStateMixin {
         const SizedBox(height: 10),
         OutlinedButton.icon(
           onPressed: _passwordSubmitting ? null : () => _loginWithWebView(),
-          icon: const Icon(Symbols.open_in_browser_rounded, size: 20),
+          icon: AppIcon(AppIcons.openInNew, size: 20),
           label: Text(context.l10n.login_otherMethods),
           style: OutlinedButton.styleFrom(
             minimumSize: const Size(double.infinity, 52),

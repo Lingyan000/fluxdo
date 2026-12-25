@@ -8,14 +8,15 @@ import 'package:m3e_ui/m3e_ui.dart';
 
 Widget _host(
   Widget child, {
-  bool enabled = true,
+  bool reducedMotion = false,
   TextDirection direction = TextDirection.ltr,
   double textScale = 1,
 }) => MaterialApp(
-  theme: ThemeData(extensions: [M3eFlags(enabled: enabled)]),
   builder: (context, child) => MediaQuery(
-    data: MediaQuery.of(context)
-        .copyWith(textScaler: TextScaler.linear(textScale)),
+    data: MediaQuery.of(context).copyWith(
+      textScaler: TextScaler.linear(textScale),
+      reduceMotion: reducedMotion,
+    ),
     child: Directionality(textDirection: direction, child: child!),
   ),
   home: Scaffold(body: Center(child: child)),
@@ -62,12 +63,12 @@ void main() {
     addTearDown(
       () => messenger.setMockMethodCallHandler(SystemChannels.platform, null),
     );
-    for (final enabled in [true, false]) {
+    for (final reducedMotion in [true, false]) {
       for (final scrollable in [false, true]) {
         feedback.clear();
         await tester.pumpWidget(
           ProviderScope(
-            key: ValueKey('$enabled-$scrollable'),
+            key: ValueKey('$reducedMotion-$scrollable'),
             child: _host(
               Consumer(
                 builder: (context, ref, child) => SizedBox(
@@ -80,7 +81,7 @@ void main() {
                   ),
                 ),
               ),
-              enabled: enabled,
+              reducedMotion: reducedMotion,
             ),
           ),
         );
@@ -110,7 +111,7 @@ void main() {
     addTearDown(
       () => messenger.setMockMethodCallHandler(SystemChannels.platform, null),
     );
-    for (final enabled in [true, false]) {
+    for (final reducedMotion in [true, false]) {
       var selected = 0;
       var accept = true;
       Completer<void>? pending;
@@ -119,7 +120,7 @@ void main() {
       await tester.pumpWidget(
         _host(
           StatefulBuilder(
-            key: ValueKey(enabled),
+            key: ValueKey(reducedMotion),
             builder: (context, setState) {
               update = setState;
               return SizedBox(
@@ -136,7 +137,7 @@ void main() {
               );
             },
           ),
-          enabled: enabled,
+          reducedMotion: reducedMotion,
         ),
       );
       await tester.pumpAndSettle();
@@ -295,15 +296,15 @@ void main() {
     expect(tester.takeException(), isNull);
   });
 
-  testWidgets('大字体、RTL 和经典样式下初始选中项可见，宽度变化后仍可用', (tester) async {
-    for (final enabled in [true, false]) {
+  testWidgets('大字体、RTL 和减少动态时初始选中项可见，宽度变化后仍可用', (tester) async {
+    for (final reducedMotion in [true, false]) {
       for (final direction in TextDirection.values) {
         var width = 360.0;
         late StateSetter update;
         await tester.pumpWidget(
           _host(
             StatefulBuilder(
-              key: ValueKey('$enabled-$direction'),
+              key: ValueKey('$reducedMotion-$direction'),
               builder: (context, setState) {
                 update = setState;
                 return SizedBox(
@@ -317,7 +318,7 @@ void main() {
                 );
               },
             ),
-            enabled: enabled,
+            reducedMotion: reducedMotion,
             direction: direction,
             textScale: 1.6,
           ),

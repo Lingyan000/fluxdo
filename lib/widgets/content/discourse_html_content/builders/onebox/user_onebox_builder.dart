@@ -80,8 +80,8 @@ Widget buildUserOnebox({
                 const SizedBox(height: 4),
                 Row(
                   children: [
-                    Icon(
-                      Symbols.location_on_rounded,
+                    AppIcon(
+                      AppIcons.location,
                       size: 14,
                       color: theme.colorScheme.onSurfaceVariant,
                     ),

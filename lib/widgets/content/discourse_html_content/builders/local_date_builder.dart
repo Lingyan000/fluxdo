@@ -179,10 +179,10 @@ class _LocalDateChipState extends State<_LocalDateChip> {
             mainAxisSize: MainAxisSize.min,
             crossAxisAlignment: CrossAxisAlignment.center,
             children: [
-              Icon(
+              AppIcon(
                 widget.opts.countdown
-                    ? Symbols.schedule_rounded
-                    : Symbols.public_rounded,
+                    ? AppIcons.clock
+                    : AppIcons.network,
                 size: fontSize * 0.95,
                 color: color,
               ),

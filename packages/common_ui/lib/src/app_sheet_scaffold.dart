@@ -197,7 +197,7 @@ class AppSheetScaffold extends StatelessWidget {
           ...actions,
           if (showCloseButton)
             IconButton(
-              icon: const Icon(Symbols.close_rounded),
+              icon: AppIcon(AppIcons.close),
               visualDensity: VisualDensity.compact,
               tooltip: MaterialLocalizations.of(
                 context,

@@ -16,7 +16,7 @@ class RadialMenuItem {
     this.enabled = true,
   });
 
-  final IconData icon;
+  final Object icon;
   final String label;
   final VoidCallback onSelected;
   final bool enabled;
@@ -587,7 +587,7 @@ class _RadialMenuOverlayState extends State<RadialMenuOverlay>
       child: Opacity(
         opacity: p.clamp(0.0, 1.0) * (item.enabled ? 1 : 0.38),
         child: Center(
-          child: Icon(
+          child: AppIcon(
             item.icon,
             size: 24 * _revealScale(p) * (1 + 0.06 * coverage),
             color: Color.lerp(
@@ -681,8 +681,8 @@ class _RadialMenuOverlayState extends State<RadialMenuOverlay>
             elevation: 4,
             shadowColor: theme.colorScheme.primary.withValues(alpha: 0.4),
             child: Center(
-              child: Icon(
-                Symbols.touch_app_rounded,
+              child: AppIcon(
+                AppIcons.fingerTap,
                 size: 20,
                 color: theme.colorScheme.onPrimary,
               ),

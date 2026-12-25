@@ -1,7 +1,7 @@
-import 'package:common_ui/common_ui.dart' show UiShapesContext;
-
 import 'dart:async';
 
+import 'package:app_icons/app_icons.dart';
+import 'package:common_ui/common_ui.dart' show UiShapesContext;
 import 'package:flutter/gestures.dart';
 import 'package:material_ui/material_ui.dart';
 import 'package:m3e_ui/m3e_ui.dart';
@@ -399,7 +399,6 @@ class _MediaControlsOverlayState extends State<MediaControlsOverlay>
             if (!showLoading && _stablyPaused && !value.isPlaying)
               _CenterPlayButton(
                 isCompleted: value.isCompleted,
-                expressive: M3eFlags.of(context).enabled,
                 onTap: _togglePlay,
               ),
             // 竖滑/滚轮 HUD
@@ -424,8 +423,8 @@ class _MediaControlsOverlayState extends State<MediaControlsOverlay>
                         ? Row(
                             mainAxisSize: MainAxisSize.min,
                             children: [
-                              const Icon(
-                                Icons.close_rounded,
+                              AppIcon(
+                                AppIcons.close,
                                 color: MediaOverlayStyle.foreground,
                                 size: 18,
                               ),
@@ -443,10 +442,10 @@ class _MediaControlsOverlayState extends State<MediaControlsOverlay>
                         : Row(
                             mainAxisSize: MainAxisSize.min,
                             children: [
-                              Icon(
+                              AppIcon(
                                 _seekPreviewForward
-                                    ? Icons.fast_forward_rounded
-                                    : Icons.fast_rewind_rounded,
+                                    ? AppIcons.fastForward
+                                    : AppIcons.fastRewind,
                                 color: MediaOverlayStyle.foreground,
                                 size: 18,
                               ),
@@ -511,8 +510,8 @@ class _MediaControlsOverlayState extends State<MediaControlsOverlay>
                       child: Row(
                         mainAxisSize: MainAxisSize.min,
                         children: [
-                          const Icon(
-                            Icons.history_rounded,
+                          AppIcon(
+                            AppIcons.history,
                             color: Colors.white70,
                             size: 15,
                           ),
@@ -533,8 +532,7 @@ class _MediaControlsOverlayState extends State<MediaControlsOverlay>
                 ),
               ),
             // 加载中指示(圆底衬,初始化后 buffering 也显示)。
-            // LoadingSpinner 自适应 M3E 开关,与帖内其他加载态同款,
-            // 避免同一次加载先后出现两种风格的指示器
+            // 与帖内加载态复用同款指示器，避免加载途中切换风格。
             if (showLoading)
               IgnorePointer(
                 child: Center(
@@ -659,8 +657,8 @@ class _MediaControlsOverlayState extends State<MediaControlsOverlay>
                   onTap: _toggleLock,
                   child: Padding(
                     padding: const EdgeInsets.all(11),
-                    child: Icon(
-                      _locked ? Icons.lock_rounded : Icons.lock_open_rounded,
+                    child: AppIcon(
+                      _locked ? AppIcons.topicClosed : AppIcons.lockOpen,
                       color: MediaOverlayStyle.foreground,
                       size: 22,
                       semanticLabel: _locked
@@ -685,7 +683,7 @@ class _MediaControlsOverlayState extends State<MediaControlsOverlay>
         child: Row(
           children: [
             IconButton(
-              icon: const Icon(Icons.arrow_back_rounded),
+              icon: AppIcon(AppIcons.back),
               color: MediaOverlayStyle.foreground,
               tooltip: S.current.mediaPlayer_exitFullscreen,
               onPressed: widget.onFullscreenToggle,
@@ -718,7 +716,7 @@ class _MediaControlsOverlayState extends State<MediaControlsOverlay>
           children: [
             _CompactIconButton(
               icon: value.isCompleted && !value.isPlaying
-                  ? const Icon(Icons.replay_rounded)
+                  ? AppIcon(AppIcons.replay)
                   : AnimatedIcon(
                       icon: AnimatedIcons.play_pause,
                       progress: _playPauseIcon,
@@ -756,7 +754,7 @@ class _MediaControlsOverlayState extends State<MediaControlsOverlay>
             ],
             const SizedBox(width: 4),
             _CompactIconButton(
-              icon: const Icon(Icons.fullscreen_rounded),
+              icon: AppIcon(AppIcons.expand),
               size: 22,
               tooltip: S.current.mediaPlayer_fullscreen,
               onTap: widget.onFullscreenToggle,
@@ -819,8 +817,6 @@ class _MediaControlsOverlayState extends State<MediaControlsOverlay>
       // 控制条隐藏时禁用悬停预览,并让进度条清掉悬停残留
       // (IgnorePointer 下 onExit 不会派发,否则气泡卡死)
       hoverPreviewEnabled: _controlsVisible,
-      // M3E 开启时进度条走 Expressive 媒体形态(波浪已播段+竖条把手)
-      expressive: M3eFlags.of(context).enabled,
       onSeek: (target) {
         // 手动 seek 视为用户已知位置,静默消费续播提示
         widget.session.resumedPosition = null;
@@ -840,7 +836,7 @@ class _MediaControlsOverlayState extends State<MediaControlsOverlay>
   Widget _buildPlayButton(VideoPlayerValue value, {required double iconSize}) {
     return IconButton(
       icon: value.isCompleted && !value.isPlaying
-          ? const Icon(Icons.replay_rounded)
+          ? AppIcon(AppIcons.replay)
           : AnimatedIcon(
               icon: AnimatedIcons.play_pause,
               progress: _playPauseIcon,
@@ -885,10 +881,8 @@ class _MediaControlsOverlayState extends State<MediaControlsOverlay>
         mainAxisSize: MainAxisSize.min,
         children: [
           IconButton(
-            icon: Icon(
-              value.volume > 0
-                  ? Icons.volume_up_rounded
-                  : Icons.volume_off_rounded,
+            icon: AppIcon(
+              value.volume > 0 ? AppIcons.volumeHigh : AppIcons.volumeOff,
             ),
             color: MediaOverlayStyle.foreground,
             iconSize: 22,
@@ -927,11 +921,7 @@ class _MediaControlsOverlayState extends State<MediaControlsOverlay>
 
   Widget _buildFullscreenButton({required double iconSize}) {
     return IconButton(
-      icon: Icon(
-        widget.isFullscreen
-            ? Icons.fullscreen_exit_rounded
-            : Icons.fullscreen_rounded,
-      ),
+      icon: AppIcon(widget.isFullscreen ? AppIcons.collapse : AppIcons.expand),
       color: MediaOverlayStyle.foreground,
       iconSize: iconSize,
       visualDensity: VisualDensity.compact,
@@ -1016,21 +1006,12 @@ class _CompactIconButton extends StatelessWidget {
 
 /// 中央播放大按钮:出入场缩放 + 按压反馈。
 /// 仅在暂停/播完时挂载(播放中不遮挡画面)。
-///
-/// 形态两档:
-/// - expressive(M3E):圆角方钮,按压时圆角收紧 + 缩放 —— M3
-///   Expressive 媒体控件的 shape-morph 签名;
-/// - 经典:圆形 scrim 钮。
+/// 按压时收紧圆角并缩小按钮。
 class _CenterPlayButton extends StatefulWidget {
-  const _CenterPlayButton({
-    required this.isCompleted,
-    required this.onTap,
-    this.expressive = false,
-  });
+  const _CenterPlayButton({required this.isCompleted, required this.onTap});
 
   final bool isCompleted;
   final VoidCallback onTap;
-  final bool expressive;
 
   @override
   State<_CenterPlayButton> createState() => _CenterPlayButtonState();
@@ -1041,10 +1022,8 @@ class _CenterPlayButtonState extends State<_CenterPlayButton> {
 
   @override
   Widget build(BuildContext context) {
-    // M3E:56dp 圆角方(radius 18↔12 按压形变);经典:64dp 圆
-    final expressive = widget.expressive;
-    final radius = expressive ? (_pressed ? 12.0 : 18.0) : 32.0;
-    final side = expressive ? 56.0 : 64.0;
+    final radius = _pressed ? 12.0 : 18.0;
+    const side = 56.0;
     return Center(
       child: TweenAnimationBuilder<double>(
         tween: Tween(begin: 0, end: 1),
@@ -1076,12 +1055,11 @@ class _CenterPlayButtonState extends State<_CenterPlayButton> {
                   side: BorderSide(color: const Color(0x24FFFFFF)),
                 ),
               ),
-              child: Icon(
-                widget.isCompleted
-                    ? Icons.replay_rounded
-                    : Icons.play_arrow_rounded,
+              child: AppIcon(
+                widget.isCompleted ? AppIcons.replay : AppIcons.play,
+                fill: 1,
                 color: MediaOverlayStyle.foreground,
-                size: expressive ? 32 : 36,
+                size: 32,
               ),
             ),
           ),
@@ -1207,10 +1185,10 @@ class _FastForwardBadge extends StatelessWidget {
                   vertical: 4,
                 ),
                 decoration: MediaOverlayStyle.pill(context, radius: 14),
-                child: const Row(
+                child: Row(
                   mainAxisSize: MainAxisSize.min,
                   children: [
-                    Text(
+                    const Text(
                       '2x ',
                       style: TextStyle(
                         color: MediaOverlayStyle.foreground,
@@ -1218,8 +1196,8 @@ class _FastForwardBadge extends StatelessWidget {
                         fontWeight: FontWeight.w700,
                       ),
                     ),
-                    Icon(
-                      Icons.fast_forward_rounded,
+                    AppIcon(
+                      AppIcons.fastForward,
                       color: MediaOverlayStyle.foreground,
                       size: 16,
                     ),

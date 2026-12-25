@@ -244,10 +244,8 @@ class _BoostInputSheetState extends ConsumerState<_BoostInputSheet> {
                 // 表情按钮
                 IconButton(
                   onPressed: _toggleEmojiPanel,
-                  icon: Icon(
-                    _showEmojiPanel
-                        ? Symbols.keyboard_rounded
-                        : Symbols.emoji_emotions_rounded,
+                  icon: AppIcon(
+                    _showEmojiPanel ? AppIcons.keyboard : AppIcons.smile,
                     color: theme.colorScheme.onSurfaceVariant,
                   ),
                   visualDensity: VisualDensity.compact,
@@ -308,10 +306,8 @@ class _BoostInputSheetState extends ConsumerState<_BoostInputSheet> {
                   tooltip: isReplyIntent
                       ? context.l10n.common_reply
                       : context.l10n.boost_send,
-                  icon: Icon(
-                    isReplyIntent
-                        ? Symbols.reply_rounded
-                        : Symbols.send_rounded,
+                  icon: AppIcon(
+                    isReplyIntent ? AppIcons.reply : AppIcons.paperPlane,
                     color: _canSubmit
                         ? theme.colorScheme.primary
                         : theme.colorScheme.onSurfaceVariant.withValues(
@@ -364,8 +360,8 @@ class _BoostInputSheetState extends ConsumerState<_BoostInputSheet> {
                               // 字形视觉重心偏右,向左 1px 光学补偿
                               child: Transform.translate(
                                 offset: const Offset(-1, 0),
-                                child: Icon(
-                                  Symbols.backspace_rounded,
+                                child: AppIcon(
+                                  AppIcons.backspace,
                                   size: 20,
                                   color: _controller.text.isEmpty
                                       ? theme.colorScheme.onSurfaceVariant

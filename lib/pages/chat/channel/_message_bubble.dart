@@ -540,8 +540,8 @@ class _MessageBubbleState extends State<_MessageBubble> {
               child: Row(
                 mainAxisSize: MainAxisSize.min,
                 children: [
-                  Icon(
-                    Symbols.reply_rounded,
+                  AppIcon(
+                    AppIcons.reply,
                     size: 13,
                     color: theme.colorScheme.outline,
                   ),
@@ -788,7 +788,7 @@ class _MessageBubbleState extends State<_MessageBubble> {
       child: Row(
         mainAxisSize: MainAxisSize.min,
         children: [
-          Icon(Symbols.error_rounded, size: 14, color: theme.colorScheme.error),
+          AppIcon(AppIcons.error, size: 14, color: theme.colorScheme.error),
           const SizedBox(width: 4),
           TextButton(
             onPressed: widget.onRetry,
@@ -903,15 +903,15 @@ class _HoverActionBar extends StatelessWidget {
                 ),
               ),
               _HoverBarButton(
-                icon: Symbols.add_reaction_rounded,
+                icon: AppIcons.react,
                 tooltip: context.l10n.chat_moreReactions,
                 onTap: onPickReaction,
               ),
             ],
             _HoverBarButton(
               icon: bookmarked
-                  ? Symbols.bookmark_remove_rounded
-                  : Symbols.bookmark_rounded,
+                  ? AppIcons.bookmarkRemove
+                  : AppIcons.bookmark,
               tooltip: bookmarked
                   ? context.l10n.chat_menuRemoveBookmark
                   : context.l10n.chat_menuBookmark,
@@ -919,13 +919,13 @@ class _HoverActionBar extends StatelessWidget {
             ),
             if (interactive)
               _HoverBarButton(
-                icon: Symbols.reply_rounded,
+                icon: AppIcons.reply,
                 tooltip: context.l10n.chat_menuReply,
                 onTap: onReply,
               ),
             Builder(
               builder: (buttonContext) => _HoverBarButton(
-                icon: Symbols.more_horiz_rounded,
+                icon: AppIcons.moreHoriz,
                 tooltip: MaterialLocalizations.of(context).moreButtonTooltip,
                 onTap: () => onMore(buttonContext),
               ),
@@ -938,7 +938,7 @@ class _HoverActionBar extends StatelessWidget {
 }
 
 class _HoverBarButton extends StatelessWidget {
-  final IconData icon;
+  final AppIconSpec icon;
   final String tooltip;
   final VoidCallback onTap;
 
@@ -962,7 +962,7 @@ class _HoverBarButton extends StatelessWidget {
             .withValues(alpha: 0.08),
         child: Padding(
           padding: const EdgeInsets.all(6),
-          child: Icon(
+          child: AppIcon(
             icon,
             size: 18,
             color: Theme.of(context).colorScheme.onSurfaceVariant,

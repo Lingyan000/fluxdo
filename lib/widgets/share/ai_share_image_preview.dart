@@ -6,6 +6,7 @@ import 'package:flutter/foundation.dart';
 import 'package:material_ui/material_ui.dart';
 import 'package:app_icons/app_icons.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
+import 'package:fluxdo_render/fluxdo_render.dart' show FluxdoRenderIcons;
 import 'package:path_provider/path_provider.dart';
 import 'package:super_clipboard/super_clipboard.dart';
 import 'package:m3e_ui/m3e_ui.dart';
@@ -121,6 +122,7 @@ class _AiShareImagePreviewState extends ConsumerState<AiShareImagePreview> {
     return ThemeData(
       useMaterial3: true,
       brightness: brightness,
+      extensions: [?currentTheme.extension<FluxdoRenderIcons>()],
       colorScheme: ColorScheme.fromSeed(
         seedColor: currentTheme.colorScheme.primary,
         brightness: brightness,
@@ -274,7 +276,7 @@ class _AiShareImagePreviewState extends ConsumerState<AiShareImagePreview> {
               children: [
                 IconButton(
                   onPressed: () => Navigator.pop(context),
-                  icon: const Icon(Symbols.close_rounded),
+                  icon: AppIcon(AppIcons.close),
                 ),
                 Expanded(
                   child: Text(
@@ -373,8 +375,8 @@ class _AiShareImagePreviewState extends ConsumerState<AiShareImagePreview> {
                               : null,
                         ),
                         child: isSelected
-                            ? Icon(
-                                Symbols.check_rounded,
+                            ? AppIcon(
+                                AppIcons.check,
                                 size: 18,
                                 color: t.isDark ? Colors.white : Colors.black87,
                               )
@@ -430,10 +432,7 @@ class _AiShareImagePreviewState extends ConsumerState<AiShareImagePreview> {
                         onPressed: _anyLoading ? null : _copyImage,
                         icon: _isCopying
                             ? const LoadingSpinner(size: 18)
-                            : const Icon(
-                                Symbols.content_copy_rounded,
-                                size: 18,
-                              ),
+                            : AppIcon(AppIcons.copy, size: 18),
                         label: Text(context.l10n.common_copy),
                         style: OutlinedButton.styleFrom(
                           padding: const EdgeInsets.symmetric(vertical: 12),
@@ -447,7 +446,7 @@ class _AiShareImagePreviewState extends ConsumerState<AiShareImagePreview> {
                         onPressed: _anyLoading ? null : _saveImage,
                         icon: _isSaving
                             ? const LoadingSpinner(size: 18)
-                            : const Icon(Symbols.save_alt_rounded, size: 18),
+                            : AppIcon(AppIcons.download, size: 18),
                         label: Text(ImageSaveUtils.actionLabel),
                         style: OutlinedButton.styleFrom(
                           padding: const EdgeInsets.symmetric(vertical: 12),
@@ -464,7 +463,7 @@ class _AiShareImagePreviewState extends ConsumerState<AiShareImagePreview> {
                                 size: 18,
                                 color: Colors.white,
                               )
-                            : const Icon(Symbols.share_rounded, size: 18),
+                            : AppIcon(AppIcons.share, size: 18),
                         label: Text(context.l10n.common_share),
                         style: FilledButton.styleFrom(
                           padding: const EdgeInsets.symmetric(vertical: 12),
@@ -482,7 +481,7 @@ class _AiShareImagePreviewState extends ConsumerState<AiShareImagePreview> {
                       onPressed: _anyLoading ? null : _replyToTopic,
                       icon: _isReplying
                           ? const LoadingSpinner(size: 18)
-                          : const Icon(Symbols.reply_rounded, size: 18),
+                          : AppIcon(AppIcons.reply, size: 18),
                       label: Text(
                         _isReplying
                             ? context.l10n.share_uploading

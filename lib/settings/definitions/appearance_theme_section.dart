@@ -551,7 +551,7 @@ class _ThemeGallery extends ConsumerWidget {
                         TextButton.icon(
                           onPressed: () =>
                               _importThemeFromClipboard(context, ref),
-                          icon: const Icon(Symbols.content_paste_rounded),
+                          icon: AppIcon(AppIcons.clipboard),
                           label: Text(
                             context.l10n.appearance_customThemeImport,
                           ),
@@ -807,7 +807,7 @@ class _AccentDot extends StatelessWidget {
             value: #edit,
             child: Row(
               children: [
-                const Icon(Symbols.edit_rounded, size: 18),
+                AppIcon(AppIcons.compose, size: 18),
                 const SizedBox(width: 10),
                 Text(l10n.common_edit),
               ],
@@ -818,7 +818,7 @@ class _AccentDot extends StatelessWidget {
             value: #delete,
             child: Row(
               children: [
-                Icon(Symbols.delete_rounded, size: 18, color: cs.error),
+                AppIcon(AppIcons.trash, size: 18, color: cs.error),
                 const SizedBox(width: 10),
                 Text(l10n.common_delete, style: TextStyle(color: cs.error)),
               ],
@@ -889,11 +889,11 @@ class _AccentDot extends StatelessWidget {
                     scale: selected ? 1 : 0,
                     duration: _duration,
                     curve: Curves.easeOutBack,
-                    child: Icon(
-                      Symbols.check_rounded,
+                    child: AppIcon(
+                      AppIcons.check,
                       size: 18,
                       fill: 1,
-                      weight: 600,
+                      strokeWidth: 2.2,
                       color: check,
                     ),
                   ),
@@ -927,7 +927,7 @@ class _EyedropperBadge extends StatelessWidget {
           color: cs.surfaceContainerHighest,
           shape: BoxShape.circle,
         ),
-        child: Icon(Symbols.colorize_rounded, size: 10, color: cs.onSurface),
+        child: AppIcon(AppIcons.colorPicker, size: 10, color: cs.onSurface),
       ),
     );
   }
@@ -958,8 +958,8 @@ class _AccentAddButton extends StatelessWidget {
                 color: cs.surfaceContainerHighest,
                 shape: BoxShape.circle,
               ),
-              child: Icon(
-                Symbols.add_rounded,
+              child: AppIcon(
+                AppIcons.add,
                 size: 20,
                 color: cs.onSurfaceVariant,
               ),
@@ -1179,7 +1179,7 @@ void _showFestivalDebugPicker(BuildContext context, WidgetRef ref) {
         leading: SizedBox.square(dimension: 24, child: Center(child: leading)),
         title: Text(label),
         trailing: selected == id
-            ? Icon(Symbols.check_rounded, color: sheetContext.emphasis.selected)
+            ? AppIcon(AppIcons.check, color: sheetContext.emphasis.selected)
             : null,
         onTap: () {
           notifier.setDebugFestival(id);
@@ -1191,7 +1191,7 @@ void _showFestivalDebugPicker(BuildContext context, WidgetRef ref) {
           mainAxisSize: MainAxisSize.min,
           children: [
             option(
-              leading: const Icon(Symbols.calendar_month_rounded),
+              leading: AppIcon(AppIcons.calendar),
               label: l10n.appearance_festivalDebugFollowDate,
               id: null,
             ),

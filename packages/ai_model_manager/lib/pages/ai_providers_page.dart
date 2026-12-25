@@ -32,7 +32,7 @@ class AiProvidersPage extends ConsumerWidget {
             children: [
               // 供应商管理
               _SettingsEntry(
-                icon: Symbols.dns_rounded,
+                icon: AppIcons.nodes,
                 title: AiL10n.current.addProvider.replaceAll('添加', '').trim().isEmpty
                     ? 'Providers'
                     : AiL10n.current.addProvider.replaceAll('添加', '').trim(),
@@ -47,7 +47,7 @@ class AiProvidersPage extends ConsumerWidget {
               // 模型配置
               if (hasModels)
                 _SettingsEntry(
-                  icon: Symbols.tune_rounded,
+                  icon: AppIcons.tune,
                   title: AiL10n.current.modelConfig,
                   onTap: () => Navigator.push(
                     context,
@@ -57,7 +57,7 @@ class AiProvidersPage extends ConsumerWidget {
                 ),
               // 聊天记录
               _SettingsEntry(
-                icon: Symbols.history_rounded,
+                icon: AppIcons.history,
                 title: AiL10n.current.chatHistory,
                 onTap: () => Navigator.push(
                   context,
@@ -69,7 +69,7 @@ class AiProvidersPage extends ConsumerWidget {
               ),
               // 快捷词管理
               _SettingsEntry(
-                icon: Symbols.flash_on_rounded,
+                icon: AppIcons.lightning,
                 title: AiL10n.current.quickPromptsManageTitle,
                 subtitle: AiL10n.current.quickPromptsManageHint,
                 onTap: () => Navigator.push(
@@ -80,7 +80,7 @@ class AiProvidersPage extends ConsumerWidget {
               ),
               // 高级设置
               _SettingsEntry(
-                icon: Symbols.settings_rounded,
+                icon: AppIcons.settings,
                 title: AiL10n.current.advancedSettings,
                 onTap: () => Navigator.push(
                   context,
@@ -97,7 +97,7 @@ class AiProvidersPage extends ConsumerWidget {
 }
 
 class _SettingsEntry extends StatelessWidget {
-  final IconData icon;
+  final AppIconSpec icon;
   final String title;
   final String? subtitle;
   final VoidCallback onTap;
@@ -113,7 +113,7 @@ class _SettingsEntry extends StatelessWidget {
   Widget build(BuildContext context) {
     final theme = Theme.of(context);
     return ListTile(
-      leading: Icon(icon, color: theme.colorScheme.onSurfaceVariant),
+      leading: AppIcon(icon, color: theme.colorScheme.onSurfaceVariant),
       title: Text(title),
       subtitle: subtitle != null
           ? Text(
@@ -126,8 +126,8 @@ class _SettingsEntry extends StatelessWidget {
               ),
             )
           : null,
-      trailing: Icon(
-        Symbols.chevron_right_rounded,
+      trailing: AppIcon(
+        AppIcons.chevronRight,
         color: theme.colorScheme.outline.withValues(alpha: 0.4),
         size: 20,
       ),

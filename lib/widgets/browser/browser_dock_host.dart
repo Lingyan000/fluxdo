@@ -418,7 +418,7 @@ class _BrowserDockHostState extends State<BrowserDockHost>
                   type: MaterialType.transparency,
                   child: ActionChip(
                     key: const ValueKey('browser-desktop-resume'),
-                    avatar: const Icon(Symbols.language_rounded, size: 18),
+                    avatar: AppIcon(AppIcons.network, size: 18),
                     label: Text(context.l10n.webview_continueBrowsing),
                     onPressed: () => _restore(resume),
                   ),
@@ -584,7 +584,7 @@ class _BrowserDockHostState extends State<BrowserDockHost>
                   padding: const EdgeInsets.symmetric(horizontal: 14),
                   child:
                       widget.iconBuilder?.call(context, tab, 28) ??
-                      const Icon(Symbols.language_rounded),
+                      AppIcon(AppIcons.network),
                 ),
                 Expanded(
                   child: Text(
@@ -599,13 +599,13 @@ class _BrowserDockHostState extends State<BrowserDockHost>
                 IconButton(
                   tooltip: context.l10n.webview_minimizedPages,
                   onPressed: () => _setExpanded(true),
-                  icon: const Icon(Symbols.expand_less_rounded),
+                  icon: AppIcon(AppIcons.chevronUp),
                 ),
                 if (tabs.length == 1)
                   IconButton(
                     tooltip: context.l10n.common_close,
                     onPressed: () => widget.controller.close(tab),
-                    icon: const Icon(Symbols.close_rounded),
+                    icon: AppIcon(AppIcons.close),
                   ),
               ],
             ),

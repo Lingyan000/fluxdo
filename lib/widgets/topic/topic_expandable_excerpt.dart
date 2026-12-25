@@ -198,10 +198,8 @@ class _TopicExpandableExcerptState
                             : context.l10n.topicCardStyle_expandExcerpt,
                       ),
                       const SizedBox(width: 2),
-                      Icon(
-                        _isExpanded
-                            ? Symbols.expand_less_rounded
-                            : Symbols.expand_more_rounded,
+                      AppIcon(
+                        _isExpanded ? AppIcons.chevronUp : AppIcons.chevronDown,
                         size: 16,
                       ),
                     ],

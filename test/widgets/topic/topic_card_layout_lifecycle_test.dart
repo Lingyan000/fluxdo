@@ -79,11 +79,18 @@ List<ui.Paragraph> _collectParagraphs(TopicCardLayout layout) {
     if (layout.time != null) layout.time!,
     if (layout.catTags != null) layout.catTags!,
     if (layout.stats != null) layout.stats!,
-    for (final (_, p) in layout.titleIcons) p,
-    for (final (_, p) in layout.bandIcons) p,
-    for (final (_, p) in layout.statsIcons) p,
     for (final (_, p) in layout.extraTexts) p,
   ];
+}
+
+void _expectRichIcons(TopicCardLayout layout) {
+  // 标题中关闭和已解决、色带三枚、统计三枚，均独立于文字段落。
+  expect(layout.titleIcons, hasLength(2));
+  expect(layout.bandIcons, hasLength(3));
+  expect(layout.statsIcons, hasLength(3));
+  for (final (rect, _) in layout.statsIcons) {
+    expect(rect.size, const Size(16, 13));
+  }
 }
 
 void main() {
@@ -206,8 +213,8 @@ void main() {
       category: category,
     );
     final firstParagraphs = _collectParagraphs(first);
-    // 覆盖全部主要段落槽位与图标/装饰段落
-    expect(firstParagraphs.length, greaterThanOrEqualTo(11));
+    _expectRichIcons(first);
+    expect(firstParagraphs, hasLength(7 + first.extraTexts.length));
     expect(firstParagraphs.every((p) => !p.debugDisposed), isTrue);
 
     final second = _obtainRichLayout(
@@ -218,6 +225,9 @@ void main() {
     );
     expect(identical(first, second), isFalse);
     expect(first.isDisposed, isTrue);
+    expect(first.titleIcons, isEmpty);
+    expect(first.bandIcons, isEmpty);
+    expect(first.statsIcons, isEmpty);
     expect(
       firstParagraphs.every((p) => p.debugDisposed),
       isTrue,
@@ -408,7 +418,8 @@ void main() {
       category: category,
     );
     final originalParagraphs = _collectParagraphs(layout);
-    expect(originalParagraphs.length, greaterThanOrEqualTo(11));
+    _expectRichIcons(layout);
+    expect(originalParagraphs, hasLength(7 + layout.extraTexts.length));
 
     // 模拟列表页 _topicItemCache / bookmarks 缓存复用同一个 Widget 实例
     final cachedCard = PaintedTopicCard(layout: layout);
@@ -461,7 +472,8 @@ void main() {
     );
 
     final revivedParagraphs = _collectParagraphs(layout);
-    expect(revivedParagraphs.length, greaterThanOrEqualTo(11));
+    _expectRichIcons(layout);
+    expect(revivedParagraphs, hasLength(7 + layout.extraTexts.length));
     expect(revivedParagraphs.every((p) => !p.debugDisposed), isTrue);
 
     // 触发真实离屏光栅化确认整卡绘制零异常、尺寸非空

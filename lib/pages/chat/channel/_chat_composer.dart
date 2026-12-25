@@ -654,10 +654,10 @@ class _ChatComposerState extends ConsumerState<_ChatComposer> {
                       ),
                       child: Row(
                         children: [
-                          Icon(
+                          AppIcon(
                             editing != null
-                                ? Symbols.edit_rounded
-                                : Symbols.reply_rounded,
+                                ? AppIcons.compose
+                                : AppIcons.reply,
                             size: 18,
                             color: context.emphasis.accent,
                           ),
@@ -694,7 +694,7 @@ class _ChatComposerState extends ConsumerState<_ChatComposer> {
                             ),
                           ),
                           IconButton(
-                            icon: const Icon(Symbols.close_rounded, size: 18),
+                            icon: AppIcon(AppIcons.close, size: 18),
                             visualDensity: VisualDensity.compact,
                             onPressed: widget.onCancelContext,
                           ),
@@ -718,10 +718,10 @@ class _ChatComposerState extends ConsumerState<_ChatComposer> {
                                   _intendedPanel == _ComposerPanel.emoji;
                               return IconButton(
                                 onPressed: _pickEmoji,
-                                icon: Icon(
+                                icon: AppIcon(
                                   panelOpen && !PlatformUtils.isDesktop
-                                      ? Symbols.keyboard_alt_rounded
-                                      : Symbols.sentiment_satisfied_rounded,
+                                      ? AppIcons.keyboard
+                                      : AppIcons.smile,
                                   size: 22,
                                   fill: panelOpen ? 1 : 0,
                                 ),
@@ -755,10 +755,7 @@ class _ChatComposerState extends ConsumerState<_ChatComposer> {
                             builder: (buttonContext) => IconButton(
                               onPressed: () =>
                                   _showAttachmentMenu(buttonContext),
-                              icon: const Icon(
-                                Symbols.attach_file_rounded,
-                                size: 22,
-                              ),
+                              icon: AppIcon(AppIcons.attachment, size: 22),
                               style: actionStyle,
                               color: theme.colorScheme.onSurfaceVariant,
                               tooltip: context.l10n.chat_attach,
@@ -775,7 +772,7 @@ class _ChatComposerState extends ConsumerState<_ChatComposer> {
                         busy: _sending || _hasUploading,
                         animateFlight: _sending,
                         icon: (_sending ? _sendingEdit : editing != null)
-                            ? Symbols.check_rounded
+                            ? AppIcons.check
                             : null,
                       ),
                     ),
@@ -850,28 +847,28 @@ class _ChatComposerState extends ConsumerState<_ChatComposer> {
         if (!PlatformUtils.isDesktop)
           AdaptiveMenuItem(
             value: 'camera',
-            icon: Symbols.photo_camera_rounded,
+            icon: AppIcons.camera,
             label: l10n.chat_attachCamera,
           ),
         AdaptiveMenuItem(
           value: 'gallery',
-          icon: Symbols.photo_library_rounded,
+          icon: AppIcons.gallery,
           label: l10n.chat_attachGallery,
         ),
         AdaptiveMenuItem(
           value: 'file',
-          icon: Symbols.attach_file_rounded,
+          icon: AppIcons.attachment,
           label: l10n.chat_attachFile,
         ),
-        const AdaptiveMenuDivider(),
+        AdaptiveMenuDivider(),
         AdaptiveMenuItem(
           value: 'template',
-          icon: Symbols.description_rounded,
+          icon: AppIcons.article,
           label: l10n.chat_insertTemplate,
         ),
         AdaptiveMenuItem(
           value: 'datetime',
-          icon: Symbols.calendar_clock_rounded,
+          icon: AppIcons.dateTime,
           label: l10n.chat_insertDateTime,
         ),
       ],

@@ -293,9 +293,9 @@ class _ReaderTypesettingSheet extends ConsumerWidget {
         dimension: 15,
         child: LoadingSpinner(size: 14),
       ),
-      FontNotInstalled() || FontFailed() => const SizedBox.square(
+      FontNotInstalled() || FontFailed() => SizedBox.square(
         dimension: 15,
-        child: Icon(Symbols.download_rounded, size: 15),
+        child: AppIcon(AppIcons.download, size: 15),
       ),
     };
 
@@ -442,11 +442,7 @@ class _PaperSwatch extends StatelessWidget {
         mainAxisSize: MainAxisSize.min,
         children: [
           if (selected) ...[
-            Icon(
-              Symbols.check_rounded,
-              size: 15,
-              color: selectedAccent,
-            ),
+            AppIcon(AppIcons.check, size: 15, color: selectedAccent),
             const SizedBox(width: 4),
           ],
           Text(

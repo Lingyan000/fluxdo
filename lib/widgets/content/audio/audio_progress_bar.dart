@@ -1,15 +1,14 @@
 import 'dart:async';
 import 'dart:math' as math;
 
+import 'package:common_ui/common_ui.dart' show isReducedMotionEnabled;
 import 'package:flutter/gestures.dart';
 import 'package:material_ui/material_ui.dart';
 
 /// 自绘音频进度条：背景轨 / 缓冲段 / 已播段三层 + 拖动把手。
 ///
-/// 视觉与视频控制条 [MediaProgressBar] 保持同一套语言，并适配亮/暗主题表面：
-/// - [expressive] = true（M3 Expressive）：已播段为流动细波浪线（播放中流动、
-///   暂停或拖动时抚平）、精致竖条把手、把手两侧轨道留缺口、末端停止点；
-/// - false：经典细圆角直轨 + 实心圆点把手（悬停/拖动时微放大带轻光晕）。
+/// 与视频进度条保持一致，已播段在播放中呈流动波浪，暂停或拖动时抚平。
+/// 竖条把手两侧轨道留出缺口，末端显示停止点。
 ///
 /// 交互细节：
 /// - 拖动期间仅通过 [onPreviewPositionChanged] 预览位置，松手再触发 [onSeek]，
@@ -26,7 +25,6 @@ class AudioProgressBar extends StatefulWidget {
     required this.bufferColor,
     this.bufferedPosition = Duration.zero,
     this.enabled = true,
-    this.expressive = false,
     this.onSeek,
     this.onPreviewPositionChanged,
   });
@@ -36,7 +34,6 @@ class AudioProgressBar extends StatefulWidget {
   final Duration? duration;
   final bool isPlaying;
   final bool enabled;
-  final bool expressive;
   final Color activeColor;
   final Color trackColor;
   final Color bufferColor;
@@ -65,7 +62,7 @@ class _AudioProgressBarState extends State<AudioProgressBar>
     duration: const Duration(milliseconds: 140),
   );
 
-  /// 波浪相位（0 -> 1 循环），仅在 expressive 且播放中运行。
+  /// 波浪相位（0 -> 1 循环），仅在播放中且未拖动时运行。
   late final AnimationController _wavePhase = AnimationController(
     vsync: this,
     duration: const Duration(milliseconds: 900),
@@ -95,18 +92,17 @@ class _AudioProgressBarState extends State<AudioProgressBar>
   Duration _fractionToPosition(double fraction) =>
       Duration(milliseconds: (_totalMs * fraction).round());
 
-  double get _edgeInset => widget.expressive ? 2.5 : 5.0;
+  static const double _edgeInset = 2.5;
 
   double _localDxToFraction(double dx, double width) {
-    final inset = _edgeInset;
-    final usable = width - inset * 2;
+    final usable = width - _edgeInset * 2;
     if (usable <= 0) return 0;
-    return ((dx - inset) / usable).clamp(0.0, 1.0);
+    return ((dx - _edgeInset) / usable).clamp(0.0, 1.0);
   }
 
   @override
-  void initState() {
-    super.initState();
+  void didChangeDependencies() {
+    super.didChangeDependencies();
     _syncWave();
   }
 
@@ -141,11 +137,12 @@ class _AudioProgressBarState extends State<AudioProgressBar>
   }
 
   void _syncWave() {
-    final animate =
-        widget.expressive &&
-        widget.enabled &&
-        widget.isPlaying &&
-        _dragFraction == null;
+    if (isReducedMotionEnabled(context)) {
+      _wavePhase.stop();
+      _waveAmp.value = 0;
+      return;
+    }
+    final animate = widget.enabled && widget.isPlaying && _dragFraction == null;
     if (animate) {
       if (!_wavePhase.isAnimating) _wavePhase.repeat();
       _waveAmp.forward();
@@ -261,7 +258,6 @@ class _AudioProgressBarState extends State<AudioProgressBar>
                       played: fraction,
                       buffered: buffered,
                       emphasis: Curves.easeOut.transform(_emphasis.value),
-                      expressive: widget.expressive,
                       wavePhase: _wavePhase.value,
                       waveAmp: Curves.easeOut.transform(_waveAmp.value),
                       activeColor: effectiveActive,
@@ -285,7 +281,6 @@ class _AudioProgressPainter extends CustomPainter {
     required this.played,
     required this.buffered,
     required this.emphasis,
-    required this.expressive,
     required this.wavePhase,
     required this.waveAmp,
     required this.activeColor,
@@ -297,7 +292,6 @@ class _AudioProgressPainter extends CustomPainter {
   final double played;
   final double buffered;
   final double emphasis;
-  final bool expressive;
   final double wavePhase;
   final double waveAmp;
   final Color activeColor;
@@ -311,15 +305,6 @@ class _AudioProgressPainter extends CustomPainter {
   @override
   void paint(Canvas canvas, Size size) {
     if (size.width <= edgeInset * 2) return;
-    if (expressive) {
-      _paintExpressive(canvas, size);
-    } else {
-      _paintClassic(canvas, size);
-    }
-  }
-
-  /// M3 Expressive：已播波浪线 + 竖条把手（两侧留缺口）+ 直线余轨 + 末端停止点。
-  void _paintExpressive(Canvas canvas, Size size) {
     final centerY = size.height / 2;
     final startX = edgeInset;
     final endX = size.width - edgeInset;
@@ -408,59 +393,11 @@ class _AudioProgressPainter extends CustomPainter {
     );
   }
 
-  /// 经典形态：圆角细轨三层 + 圆点把手（悬停/拖动带柔光环）。
-  void _paintClassic(Canvas canvas, Size size) {
-    final centerY = size.height / 2;
-    final startX = edgeInset;
-    final endX = size.width - edgeInset;
-    final usableW = endX - startX;
-    final playedX = startX + usableW * played;
-    final bufferedX = startX + usableW * buffered;
-    final trackHeight = 3.0 + 1.0 * emphasis;
-    final radius = Radius.circular(trackHeight / 2);
-    final paint = Paint();
-
-    RSuperellipse trackRect(double left, double right) =>
-        RSuperellipse.fromLTRBR(
-          left,
-          centerY - trackHeight / 2,
-          right,
-          centerY + trackHeight / 2,
-          radius,
-        );
-
-    // 轨道底
-    paint.color = trackColor;
-    canvas.drawRSuperellipse(trackRect(startX, endX), paint);
-
-    // 缓冲段
-    if (bufferedX > startX + 0.5) {
-      paint.color = bufferColor;
-      canvas.drawRSuperellipse(trackRect(startX, bufferedX), paint);
-    }
-
-    // 已播段
-    if (playedX > startX + 0.5) {
-      paint.color = activeColor;
-      canvas.drawRSuperellipse(trackRect(startX, playedX), paint);
-    }
-
-    // 悬停/拖动柔光环 + 实心圆把手
-    final thumbCenter = Offset(playedX, centerY);
-    if (emphasis > 0) {
-      paint.color = activeColor.withValues(alpha: 0.16 * emphasis);
-      canvas.drawCircle(thumbCenter, 10.0 * emphasis, paint);
-    }
-    paint.color = activeColor;
-    canvas.drawCircle(thumbCenter, 5.0 + 1.5 * emphasis, paint);
-  }
-
   @override
   bool shouldRepaint(_AudioProgressPainter old) =>
       old.played != played ||
       old.buffered != buffered ||
       old.emphasis != emphasis ||
-      old.expressive != expressive ||
       old.wavePhase != wavePhase ||
       old.waveAmp != waveAmp ||
       old.activeColor != activeColor ||

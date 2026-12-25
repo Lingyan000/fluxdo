@@ -1,3 +1,4 @@
+import 'package:app_icons/app_icons.dart';
 import 'package:common_ui/common_ui.dart';
 import 'package:material_ui/material_ui.dart';
 
@@ -97,7 +98,7 @@ Future<void> showComposerObjectMenu(
                       ? colors.error
                       : colors.onSurface,
                 ),
-                icon: Icon(allItems[i].icon, size: 19),
+                icon: AppIcon(allItems[i].icon, size: 19),
                 label: Text(allItems[i].label),
               ),
             ],
@@ -199,7 +200,7 @@ class _ComposerObjectToolbarState extends State<ComposerObjectToolbar> {
                   IconButton(
                     tooltip: l10n.editor_exitSelection,
                     onPressed: selection.dismiss,
-                    icon: const Icon(Icons.chevron_left_rounded, size: 22),
+                    icon: AppIcon(AppIcons.chevronLeft, size: 22),
                   ),
                 if (!widget.showDismissButton) const SizedBox(width: 6),
                 Expanded(
@@ -213,7 +214,7 @@ class _ComposerObjectToolbarState extends State<ComposerObjectToolbar> {
                 if (selection.primary case final action?)
                   TextButton.icon(
                     onPressed: action.run,
-                    icon: Icon(action.icon, size: 18),
+                    icon: AppIcon(action.icon, size: 18),
                     label: Text(action.label),
                     style: TextButton.styleFrom(
                       minimumSize: const Size(44, 44),
@@ -225,7 +226,7 @@ class _ComposerObjectToolbarState extends State<ComposerObjectToolbar> {
                   message: l10n.editor_typeAfterObject,
                   child: TextButton.icon(
                     onPressed: selection.after,
-                    icon: const Icon(Icons.keyboard_return_rounded, size: 18),
+                    icon: AppIcon(AppIcons.enter, size: 18),
                     label: Text(l10n.editor_continueWriting),
                     style: TextButton.styleFrom(
                       minimumSize: const Size(44, 44),
@@ -240,7 +241,7 @@ class _ComposerObjectToolbarState extends State<ComposerObjectToolbar> {
                     key: const ValueKey('composer-object-more'),
                     onPressed: () =>
                         showComposerObjectMenu(buttonContext, selection),
-                    icon: const Icon(Icons.more_horiz_rounded, size: 18),
+                    icon: AppIcon(AppIcons.moreHoriz, size: 18),
                     label: Text(l10n.common_more),
                     style: TextButton.styleFrom(
                       minimumSize: const Size(44, 44),

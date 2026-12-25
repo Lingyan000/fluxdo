@@ -187,8 +187,9 @@ void main() {
     enabled.dispose();
   });
 
-  for (final expressive in [true, false]) {
-    testWidgets('真实广场连续显露、即时操作；前景能反向接管 ($expressive)', (tester) async {
+  testWidgets(
+    '真实广场连续显露、即时操作；前景能反向接管',
+    (tester) async {
       tester.view.devicePixelRatio = 1;
       tester.view.physicalSize = const Size(390, 844);
       tester.view.padding = const FakeViewPadding(top: 52, bottom: 24);
@@ -206,7 +207,6 @@ void main() {
       await tester.pumpWidget(
         TranslationProvider(
           child: MaterialApp(
-            theme: ThemeData(extensions: [M3eFlags(enabled: expressive)]),
             home: HomeMiniAppsLayer(
               key: layer,
               gallery: Scaffold(
@@ -389,8 +389,8 @@ void main() {
       await tester.pumpWidget(const SizedBox());
       galleryScroll.dispose();
       search.dispose();
-    });
-  }
+    },
+  );
 
   for (final bouncing in [false, true]) {
     testWidgets(

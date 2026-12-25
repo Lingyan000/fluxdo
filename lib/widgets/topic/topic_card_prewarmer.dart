@@ -242,15 +242,6 @@ class _CardPrewarmScopeState<T> extends State<CardPrewarmScope<T>> {
       ]) {
         if (p != null) paragraphs.add(p);
       }
-      for (final (_, p) in l.titleIcons) {
-        paragraphs.add(p);
-      }
-      for (final (_, p) in l.bandIcons) {
-        paragraphs.add(p);
-      }
-      for (final (_, p) in l.statsIcons) {
-        paragraphs.add(p);
-      }
       for (final (_, p) in l.extraTexts) {
         paragraphs.add(p);
       }

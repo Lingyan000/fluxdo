@@ -1,9 +1,9 @@
 import 'dart:convert';
 
+import 'package:app_icons/app_icons.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:flutter_test/flutter_test.dart';
-import 'package:font_awesome_flutter/font_awesome_flutter.dart';
 import 'package:material_ui/material_ui.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 
@@ -129,7 +129,7 @@ void main() {
       expect(kDefaultRichVisibleTools, isNot(contains('clearFormatting')));
 
       final tool = richEditorTools.firstWhere((t) => t.id == 'clearFormatting');
-      expect(tool.icon, FontAwesomeIcons.eraser);
+      expect(tool.icon, AppIcons.clearFormat);
       expect(tool.hasMenu, isFalse);
     });
 

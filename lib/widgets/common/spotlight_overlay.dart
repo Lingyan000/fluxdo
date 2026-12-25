@@ -174,8 +174,8 @@ class _SpotlightWidgetState extends State<_SpotlightWidget>
                     if (!showBelow)
                       Padding(
                         padding: const EdgeInsets.only(bottom: 8),
-                        child: Icon(
-                          Symbols.arrow_downward_rounded,
+                        child: AppIcon(
+                          AppIcons.down,
                           color: Colors.white.withValues(alpha: 0.8),
                           size: 20,
                         ),

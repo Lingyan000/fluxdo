@@ -224,8 +224,8 @@ class _ComposerQuickPanelState extends State<_ComposerQuickPanel> {
                         onSubmitted: (_) => _choose(),
                         decoration: InputDecoration(
                           hintText: S.current.composer_searchTools,
-                          prefixIcon: Icon(
-                            Symbols.search_rounded,
+                          prefixIcon: AppIcon(
+                            AppIcons.magnifier,
                             size: 19,
                             color: colors.onSurfaceVariant,
                           ),
@@ -266,8 +266,8 @@ class _ComposerQuickPanelState extends State<_ComposerQuickPanel> {
                             ),
                           );
                         },
-                        icon: Icon(
-                          Symbols.backspace_rounded,
+                        icon: AppIcon(
+                          AppIcons.backspace,
                           size: 16,
                           color: colors.onSurfaceVariant,
                         ),
@@ -281,8 +281,8 @@ class _ComposerQuickPanelState extends State<_ComposerQuickPanel> {
                         tapTargetSize: MaterialTapTargetSize.shrinkWrap,
                       ),
                       onPressed: () => Navigator.pop(context),
-                      icon: Icon(
-                        Symbols.close_rounded,
+                      icon: AppIcon(
+                        AppIcons.close,
                         size: 18,
                         color: colors.onSurfaceVariant,
                       ),
@@ -369,8 +369,8 @@ class _ComposerQuickPanelState extends State<_ComposerQuickPanel> {
                                           padding: const EdgeInsets.only(
                                             right: 6,
                                           ),
-                                          child: Icon(
-                                            Symbols.check_rounded,
+                                          child: AppIcon(
+                                            AppIcons.check,
                                             size: 16,
                                             color: context.emphasis.accent,
                                           ),

@@ -1,3 +1,4 @@
+import 'package:app_icons/app_icons.dart';
 import 'package:fluxdo_render/editor.dart' show TextBlock, serializeLocalDate;
 import 'package:fluxdo_render/fluxdo_render.dart'
     show LocalDateRun, PluginBlockNode;
@@ -153,7 +154,7 @@ class _CalendarDatesFieldState extends State<CalendarDatesField> {
                           _rows.remove(row);
                           _sync();
                         }),
-                        icon: const Icon(Icons.delete_outline_rounded),
+                        icon: AppIcon(AppIcons.trash),
                       ),
                     ],
                   ),
@@ -165,7 +166,7 @@ class _CalendarDatesFieldState extends State<CalendarDatesField> {
                   for (final token in row.dates)
                     TextButton.icon(
                       onPressed: () => _edit(row: row, token: token),
-                      icon: const Icon(Icons.calendar_today_outlined),
+                      icon: AppIcon(AppIcons.calendar),
                       label: Text(_calendarDateLabel(token[0]!, s)),
                     ),
                 ],
@@ -173,7 +174,7 @@ class _CalendarDatesFieldState extends State<CalendarDatesField> {
             ),
         TextButton.icon(
           onPressed: () => _edit(),
-          icon: const Icon(Icons.add_rounded),
+          icon: AppIcon(AppIcons.add),
           label: Text(s.editor_calendarAddDate),
         ),
       ],

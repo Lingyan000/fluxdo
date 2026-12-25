@@ -242,13 +242,13 @@ class _PostVotingCommentsViewState
                   onTap: () => _toggleCommentVote(index),
                   child: Padding(
                     padding: const EdgeInsets.all(2),
-                    child: Icon(
-                      Symbols.arrow_upward_rounded,
+                    child: AppIcon(
+                      AppIcons.up,
                       size: 14,
                       color: comment.userVoted
                           ? context.appColors.green
                           : muted,
-                      weight: comment.userVoted ? 700 : null,
+                      strokeWidth: comment.userVoted ? 2.4 : 2,
                     ),
                   ),
                 ),
@@ -359,7 +359,7 @@ class _PostVotingCommentsViewState
                         height: 14,
                         child: CircularProgressIndicator(strokeWidth: 2),
                       )
-                    : const Icon(Symbols.reply_rounded, size: 16),
+                    : AppIcon(AppIcons.reply, size: 16),
                 label: Text(S.current.postVoting_commentSubmit),
               ),
               const SizedBox(width: 4),

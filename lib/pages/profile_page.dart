@@ -471,23 +471,23 @@ class _ProfilePageState extends ConsumerState<ProfilePage> {
                           key: const ValueKey('offline'),
                           width: 48,
                           height: 48,
-                          child: Icon(
-                            Symbols.cloud_off_rounded,
+                          child: AppIcon(
+                            AppIcons.cloudOff,
                             color: theme.colorScheme.outline,
                           ),
                         )
                       : const SizedBox(key: ValueKey('idle'), width: 0),
                 ),
                 IconButton(
-                  icon: const Icon(Symbols.manage_accounts_rounded),
+                  icon: AppIcon(AppIcons.manageAccount),
                   tooltip: context.l10n.profile_editProfile,
                   onPressed: _openProfileEdit,
                 ),
                 // 侧栏模式下通知角标已在侧栏头像上显示
                 if (!Responsive.showNavigationRail(context))
-                  const Padding(
-                    padding: EdgeInsets.only(right: 8.0),
-                    child: NotificationIconButton(),
+                  Padding(
+                    padding: const EdgeInsets.only(right: 8.0),
+                    child: NotificationIconButton(icon:AppIcon(AppIcons.notification)),
                   ),
               ]
             : null,
@@ -691,7 +691,7 @@ class _ProfilePageState extends ConsumerState<ProfilePage> {
         padding: const EdgeInsets.all(16),
         child: Row(
           children: [
-            Icon(Symbols.error_rounded, color: theme.colorScheme.error),
+            AppIcon(AppIcons.error, color: theme.colorScheme.error),
             const SizedBox(width: 12),
             Expanded(
               child: Text(
@@ -738,7 +738,7 @@ class _ProfilePageState extends ConsumerState<ProfilePage> {
   Widget _buildContentCard(ThemeData theme) {
     final actions = [
       (
-        icon: Symbols.article_rounded,
+        icon: AppIcons.article,
         iconColor: context.appColors.blue,
         title: context.l10n.profile_myTopics,
         onTap: () => Navigator.push(
@@ -747,7 +747,7 @@ class _ProfilePageState extends ConsumerState<ProfilePage> {
         ),
       ),
       (
-        icon: Symbols.bookmark_rounded,
+        icon: AppIcons.bookmark,
         iconColor: context.appColors.orange,
         title: context.l10n.profile_myBookmarks,
         onTap: () => Navigator.push(
@@ -756,13 +756,13 @@ class _ProfilePageState extends ConsumerState<ProfilePage> {
         ),
       ),
       (
-        icon: Symbols.drafts_rounded,
+        icon: AppIcons.draft,
         iconColor: context.appColors.teal,
         title: context.l10n.profile_myDrafts,
         onTap: _openDrafts,
       ),
       (
-        icon: Symbols.history_rounded,
+        icon: AppIcons.history,
         iconColor: context.appColors.purple,
         title: context.l10n.profile_browsingHistory,
         onTap: () => Navigator.push(
@@ -813,7 +813,7 @@ class _ProfilePageState extends ConsumerState<ProfilePage> {
 
   Widget _buildCompactActionItem(
     ThemeData theme,
-    IconData icon,
+    AppIconSpec icon,
     Color iconColor,
     String title,
     VoidCallback onTap,
@@ -838,7 +838,7 @@ class _ProfilePageState extends ConsumerState<ProfilePage> {
                     borderRadius: context.shapes.borderRadius(12),
                   ),
                 ),
-                child: Icon(icon, color: iconColor, size: 22),
+                child: AppIcon(icon, color: iconColor, size: 22),
               ),
               const SizedBox(height: 6),
               Text(
@@ -865,7 +865,7 @@ class _ProfilePageState extends ConsumerState<ProfilePage> {
     return SegmentedCardGroup(
       children: [
         _buildOptionTile(
-          icon: Symbols.mail_rounded,
+          icon: AppIcons.mail,
           iconColor: context.appColors.indigo,
           title: context.l10n.profile_privateMessages,
           onTap: () => Navigator.push(
@@ -874,7 +874,7 @@ class _ProfilePageState extends ConsumerState<ProfilePage> {
           ),
         ),
         _buildOptionTile(
-          icon: Symbols.forum_rounded,
+          icon: AppIcons.chat,
           iconColor: context.appColors.teal,
           title: context.l10n.chat_title,
           onTap: () => Navigator.push(
@@ -883,7 +883,7 @@ class _ProfilePageState extends ConsumerState<ProfilePage> {
           ),
         ),
         _buildOptionTile(
-          icon: Symbols.rss_feed_rounded,
+          icon: AppIcons.followingFeed,
           title: context.l10n.followingFeed_profileEntry,
           onTap: () => Navigator.push(
             context,
@@ -891,7 +891,7 @@ class _ProfilePageState extends ConsumerState<ProfilePage> {
           ),
         ),
         _buildOptionTile(
-          icon: Symbols.groups_rounded,
+          icon: AppIcons.people,
           title: context.l10n.userProfile_groups,
           onTap: () => Navigator.push(
             context,
@@ -899,7 +899,7 @@ class _ProfilePageState extends ConsumerState<ProfilePage> {
           ),
         ),
         _buildOptionTile(
-          icon: Symbols.pending_actions_rounded,
+          icon: AppIcons.pending,
           iconColor: context.appColors.amber,
           title: context.l10n.review_myPending,
           onTap: () => Navigator.push(
@@ -908,7 +908,7 @@ class _ProfilePageState extends ConsumerState<ProfilePage> {
           ),
         ),
         _buildOptionTile(
-          icon: Symbols.military_tech_rounded,
+          icon: AppIcons.medal,
           iconColor: context.appColors.amber[700]!,
           title: context.l10n.profile_myBadges,
           onTap: () => Navigator.push(
@@ -917,7 +917,7 @@ class _ProfilePageState extends ConsumerState<ProfilePage> {
           ),
         ),
         _buildOptionTile(
-          icon: Symbols.verified_user_rounded,
+          icon: AppIcons.verifiedUser,
           iconColor: context.appColors.green,
           title: context.l10n.profile_trustRequirements,
           onTap: () => Navigator.push(
@@ -929,7 +929,7 @@ class _ProfilePageState extends ConsumerState<ProfilePage> {
         ),
         if (canAccessInviteLinks)
           _buildOptionTile(
-            icon: Symbols.link_rounded,
+            icon: AppIcons.link,
             iconColor: context.appColors.cyan,
             title: context.l10n.profile_inviteLinks,
             onTap: () => Navigator.push(
@@ -938,7 +938,7 @@ class _ProfilePageState extends ConsumerState<ProfilePage> {
             ),
           ),
         _buildOptionTile(
-          icon: Symbols.history_edu_rounded,
+          icon: AppIcons.exportHistory,
           iconColor: context.appColors.pink,
           title: context.l10n.exportHistory_title,
           onTap: () => Navigator.push(
@@ -947,7 +947,7 @@ class _ProfilePageState extends ConsumerState<ProfilePage> {
           ),
         ),
         _buildOptionTile(
-          icon: Symbols.explore_rounded,
+          icon: AppIcons.metaverse,
           iconColor: context.appColors.deepOrange,
           title: context.l10n.profile_metaverse,
           onTap: () => Navigator.push(
@@ -971,7 +971,7 @@ class _ProfilePageState extends ConsumerState<ProfilePage> {
     return SegmentedCardGroup(
       children: [
         _buildOptionTile(
-          icon: Symbols.apps_rounded,
+          icon: AppIcons.miniApps,
           title: context.l10n.miniApp_title,
           onTap: () => openMiniAppGallery(context),
         ),
@@ -980,7 +980,7 @@ class _ProfilePageState extends ConsumerState<ProfilePage> {
           builder: (context, _) {
             final count = browserTabs.minimizedBrowserPageCount;
             return _buildOptionTile(
-              icon: Symbols.language_rounded,
+              icon: AppIcons.webView,
               iconColor: context.appColors.blue,
               title: context.l10n.profile_myBrowser,
               subtitle: count > 0
@@ -996,7 +996,7 @@ class _ProfilePageState extends ConsumerState<ProfilePage> {
           },
         ),
         _buildOptionTile(
-          icon: Symbols.download_rounded,
+          icon: AppIcons.download,
           iconColor: context.appColors.teal,
           title: context.l10n.webview_downloadEntry,
           status: activeDownloads > 0
@@ -1008,7 +1008,7 @@ class _ProfilePageState extends ConsumerState<ProfilePage> {
           ),
         ),
         _buildOptionTile(
-          icon: Symbols.smart_toy_rounded,
+          icon: AppIcons.assistant,
           iconColor: context.appColors.cyan,
           title: context.l10n.profile_aiModelService,
           onTap: () => Navigator.push(
@@ -1032,7 +1032,7 @@ class _ProfilePageState extends ConsumerState<ProfilePage> {
           ),
         ),
         _buildOptionTile(
-          icon: Symbols.settings_rounded,
+          icon: AppIcons.settings,
           iconColor: context.appColors.blueGrey,
           title: context.l10n.profile_settings,
           // 导航枢纽语义:开新页面(本页无 EmbeddedStackScope,
@@ -1044,7 +1044,7 @@ class _ProfilePageState extends ConsumerState<ProfilePage> {
   }
 
   Widget _buildOptionTile({
-    required IconData icon,
+    required AppIconSpec icon,
     Color? iconColor,
     required String title,
     String? subtitle,
@@ -1069,7 +1069,7 @@ class _ProfilePageState extends ConsumerState<ProfilePage> {
                   borderRadius: context.shapes.borderRadius(10),
                 ),
               ),
-              child: Icon(icon, color: finalIconColor, size: 20),
+              child: AppIcon(icon, color: finalIconColor, size: 20),
             ),
             const SizedBox(width: 16),
             Expanded(
@@ -1108,8 +1108,8 @@ class _ProfilePageState extends ConsumerState<ProfilePage> {
                   ),
                 ),
               ),
-            Icon(
-              Symbols.chevron_right_rounded,
+            AppIcon(
+              AppIcons.chevronRight,
               color: theme.colorScheme.outline.withValues(alpha: 0.4),
               size: 20,
             ),
@@ -1124,8 +1124,8 @@ class _ProfilePageState extends ConsumerState<ProfilePage> {
       return Center(
         child: TextButton.icon(
           onPressed: _logout,
-          icon: Icon(
-            Symbols.logout_rounded,
+          icon: AppIcon(
+            AppIcons.logout,
             size: 18,
             color: theme.colorScheme.error.withValues(alpha: 0.8),
           ),
@@ -1152,7 +1152,7 @@ class _ProfilePageState extends ConsumerState<ProfilePage> {
         padding: const EdgeInsets.symmetric(horizontal: 16),
         child: FilledButton.icon(
           onPressed: _goToLogin,
-          icon: const Icon(Symbols.login_rounded, size: 20),
+          icon: AppIcon(AppIcons.login, size: 20),
           label: Text(
             context.l10n.profile_loginLinuxDo,
             style: const TextStyle(fontWeight: FontWeight.w600, fontSize: 16),
@@ -1206,10 +1206,10 @@ class _ProfileHeader extends ConsumerWidget {
             IconButton(
               tooltip: context.l10n.login_qrShowCode,
               onPressed: () => showQrLoginSheet(context, username: username),
-              icon: const Icon(Symbols.qr_code_rounded, size: 20),
+              icon: AppIcon(AppIcons.qrCode, size: 20),
             ),
-            Icon(
-              Symbols.chevron_right_rounded,
+            AppIcon(
+              AppIcons.chevronRight,
               size: 16,
               color: Theme.of(context).colorScheme.onSurfaceVariant,
             ),

@@ -31,6 +31,7 @@ import 'package:material_ui/material_ui.dart';
 import 'package:path_provider_platform_interface/path_provider_platform_interface.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 
+import '../../helpers/app_icon_finder.dart';
 import '../../helpers/discourse_cook_node.dart';
 
 class _TestTempPathProvider extends PathProviderPlatform {
@@ -1113,10 +1114,10 @@ void main() {
       }
 
       // 删除第 0 张同名图，仅保留第 1 张并压缩改路径后提交。
-      expect(find.byIcon(Symbols.close_rounded), findsNWidgets(2));
-      await tester.tap(find.byIcon(Symbols.close_rounded).first);
+      expect(findAppIcon(AppIcons.close), findsNWidgets(2));
+      await tester.tap(findAppIcon(AppIcons.close).first);
       await tester.pumpAndSettle();
-      expect(find.byIcon(Symbols.close_rounded), findsOneWidget);
+      expect(findAppIcon(AppIcons.close), findsOneWidget);
 
       await tester.tap(
         find.descendant(

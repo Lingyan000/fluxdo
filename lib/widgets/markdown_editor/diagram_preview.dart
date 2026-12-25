@@ -1,5 +1,6 @@
 import 'dart:async';
 
+import 'package:app_icons/app_icons.dart';
 import 'package:common_ui/common_ui.dart';
 import 'package:fluxdo_render/fluxdo_render.dart' show CodeBlockNode;
 import 'package:fluxdo_render/editor.dart' show IslandBlock;
@@ -66,8 +67,12 @@ class _DiagramPreviewState extends State<DiagramPreview> {
                     ),
                   ),
                   IconButton(
-                    icon: Icon(
-                      source ? Icons.account_tree_outlined : Icons.code_rounded,
+                    icon: AppIcon(
+                      !source
+                          ? AppIcons.sourceCode
+                          : widget.engine == null
+                          ? AppIcons.flowchart
+                          : AppIcons.graphviz,
                     ),
                     tooltip: source ? s.common_preview : s.editor_showSource,
                     onPressed: () => setState(() => _sourceVisible = !source),
@@ -100,7 +105,7 @@ class _DiagramPreviewState extends State<DiagramPreview> {
                               if (error.isNotEmpty)
                                 Text(error, style: theme.textTheme.bodySmall),
                               TextButton.icon(
-                                icon: const Icon(Icons.refresh_rounded),
+                                icon: AppIcon(AppIcons.reload),
                                 label: Text(s.common_retry),
                                 onPressed: retry,
                               ),

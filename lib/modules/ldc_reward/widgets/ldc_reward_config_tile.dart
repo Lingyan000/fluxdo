@@ -26,8 +26,8 @@ class LdcRewardConfigTile extends ConsumerWidget {
     if (embedded) {
       return ListTile(
         contentPadding: const EdgeInsets.symmetric(horizontal: 24, vertical: 4),
-        leading: Icon(
-          Symbols.volunteer_activism_rounded,
+        leading: AppIcon(
+          AppIcons.tip,
           color: context.emphasis.accent,
         ),
         title: Text(context.l10n.reward_title),
@@ -39,7 +39,7 @@ class LdcRewardConfigTile extends ConsumerWidget {
             color: theme.colorScheme.onSurfaceVariant,
           ),
         ),
-        trailing: const Icon(Symbols.chevron_right_rounded, size: 20),
+        trailing: AppIcon(AppIcons.chevronRight, size: 20),
         onTap: () => _showConfigDialog(context, ref, isConfigured),
       );
     }
@@ -72,8 +72,8 @@ class LdcRewardConfigTile extends ConsumerWidget {
                     borderRadius: context.shapes.borderRadius(16),
                   ),
                 ),
-                child: Icon(
-                  Symbols.volunteer_activism_rounded,
+                child: AppIcon(
+                  AppIcons.tip,
                   size: 32,
                   color: theme.colorScheme.onSecondaryContainer,
                 ),
@@ -102,10 +102,8 @@ class LdcRewardConfigTile extends ConsumerWidget {
                 ),
               ),
               const SizedBox(width: 8),
-              Icon(
-                isConfigured
-                    ? Symbols.check_circle_rounded
-                    : Symbols.settings_rounded,
+              AppIcon(
+                isConfigured ? AppIcons.checkCircle : AppIcons.settings,
                 color: isConfigured
                     ? context.appColors.green
                     : theme.colorScheme.onSurfaceVariant,

@@ -180,8 +180,8 @@ class _MyTopicsPageState extends ConsumerState<MyTopicsPage> {
               child: Column(
                 mainAxisAlignment: MainAxisAlignment.center,
                 children: [
-                  Icon(
-                    Symbols.article_rounded,
+                  AppIcon(
+                    AppIcons.article,
                     size: 64,
                     color: context.appColors.grey,
                   ),

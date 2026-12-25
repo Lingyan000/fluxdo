@@ -30,7 +30,7 @@ class AiModelConfigPage extends ConsumerWidget {
         padding: const EdgeInsets.fromLTRB(16, 16, 16, 32),
         children: [
           _ModelCard(
-            icon: Symbols.chat_rounded,
+            icon: AppIcons.chat,
             title: AiL10n.current.defaultChatModel,
             current: textDefault,
             onPick: () => _showPicker(
@@ -49,7 +49,7 @@ class AiModelConfigPage extends ConsumerWidget {
           ),
           const SizedBox(height: 12),
           _ModelCard(
-            icon: Symbols.image_rounded,
+            icon: AppIcons.photo,
             title: AiL10n.current.defaultImageModel,
             current: imageDefault,
             onPick: () => _showPicker(
@@ -68,7 +68,7 @@ class AiModelConfigPage extends ConsumerWidget {
           ),
           const SizedBox(height: 12),
           _ModelCard(
-            icon: Symbols.title_rounded,
+            icon: AppIcons.heading,
             title: AiL10n.current.titleGenerationModel,
             subtitle: AiL10n.current.autoGenerateTitleSubtitle,
             current: titleModel,
@@ -86,7 +86,7 @@ class AiModelConfigPage extends ConsumerWidget {
           ),
           const SizedBox(height: 12),
           _ModelCard(
-            icon: Symbols.auto_fix_high_rounded,
+            icon: AppIcons.magicWand,
             title: AiL10n.current.imagePromptOptimizerModel,
             subtitle: AiL10n.current.imagePromptOptimizerSubtitle,
             current: optimizer,
@@ -144,7 +144,7 @@ class AiModelConfigPage extends ConsumerWidget {
             ListTile(
               title: Text(clearLabel ?? AiL10n.current.notSet),
               trailing: (currentKey == null && current == null)
-                  ? const Icon(Symbols.check_rounded)
+                  ? AppIcon(AppIcons.check)
                   : null,
               onTap: () {
                 onClear();
@@ -169,7 +169,7 @@ class AiModelConfigPage extends ConsumerWidget {
                 ),
                 title: Text(item.model.name ?? item.model.id),
                 subtitle: Text(item.provider.name),
-                trailing: isCurrent ? const Icon(Symbols.check_rounded) : null,
+                trailing: isCurrent ? AppIcon(AppIcons.check) : null,
                 onTap: () {
                   onSelect(item.provider.id, item.model.id);
                   Navigator.pop(ctx);
@@ -185,7 +185,7 @@ class AiModelConfigPage extends ConsumerWidget {
 
 /// 参考 Kelivo _ModelCard：圆角卡片，标题行 + 描述 + 模型选择行
 class _ModelCard extends StatelessWidget {
-  final IconData icon;
+  final AppIconSpec icon;
   final String title;
   final String? subtitle;
   final ({AiProvider provider, AiModel model})? current;
@@ -224,7 +224,7 @@ class _ModelCard extends StatelessWidget {
           // 标题行
           Row(
             children: [
-              Icon(icon, size: 18, color: cs.onSurface),
+              AppIcon(icon, size: 18, color: cs.onSurface),
               const SizedBox(width: 8),
               Expanded(
                 child: Text(
@@ -242,7 +242,7 @@ class _ModelCard extends StatelessWidget {
                 height: 32,
                 child: onReset != null
                     ? IconButton(
-                        icon: Icon(Symbols.restart_alt_rounded,
+                        icon: AppIcon(AppIcons.reset,
                             size: 18, color: cs.onSurfaceVariant),
                         tooltip: AiL10n.current.modelDetailResetAuto,
                         padding: EdgeInsets.zero,
@@ -318,8 +318,11 @@ class _ModelCard extends StatelessWidget {
                               ),
                             ),
                     ),
-                    Icon(Symbols.chevron_right_rounded,
-                        size: 18, color: cs.onSurfaceVariant),
+                    AppIcon(
+                      AppIcons.chevronRight,
+                      size: 18,
+                      color: cs.onSurfaceVariant,
+                    ),
                   ],
                 ),
               ),

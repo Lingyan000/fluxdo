@@ -79,9 +79,9 @@ class VideoOneboxBuilder {
                           errorBuilder: (context, error, stackTrace) {
                             return Container(
                               color: Colors.black,
-                              child: const Center(
-                                child: Icon(
-                                  Symbols.video_library_rounded,
+                              child: Center(
+                                child: AppIcon(
+                                  AppIcons.video,
                                   size: 48,
                                   color: Colors.white54,
                                 ),
@@ -91,9 +91,9 @@ class VideoOneboxBuilder {
                         )
                       : Container(
                           color: Colors.black,
-                          child: const Center(
-                            child: Icon(
-                              Symbols.video_library_rounded,
+                          child: Center(
+                            child: AppIcon(
+                              AppIcons.video,
                               size: 48,
                               color: Colors.white54,
                             ),
@@ -111,8 +111,8 @@ class VideoOneboxBuilder {
                     borderRadius: context.shapes.borderRadius(8),
                   ),
                 ),
-                child: const Icon(
-                  Symbols.play_arrow_rounded,
+                child: AppIcon(
+                  AppIcons.play,
                   color: Colors.white,
                   size: 32,
                 ),
@@ -166,8 +166,8 @@ class VideoOneboxBuilder {
                 Row(
                   children: [
                     // YouTube 图标
-                    const Icon(
-                      Symbols.play_circle_rounded,
+                    AppIcon(
+                      AppIcons.playCircle,
                       size: 16,
                       color: Color(0xFFFF0000),
                     ),
@@ -271,9 +271,9 @@ class VideoOneboxBuilder {
                           errorBuilder: (context, error, stackTrace) {
                             return Container(
                               color: const Color(0xFF1ab7ea),
-                              child: const Center(
-                                child: Icon(
-                                  Symbols.play_circle_rounded,
+                              child: Center(
+                                child: AppIcon(
+                                  AppIcons.playCircle,
                                   size: 48,
                                   color: Colors.white,
                                 ),
@@ -283,9 +283,9 @@ class VideoOneboxBuilder {
                         )
                       : Container(
                           color: const Color(0xFF1ab7ea),
-                          child: const Center(
-                            child: Icon(
-                              Symbols.play_circle_rounded,
+                          child: Center(
+                            child: AppIcon(
+                              AppIcons.playCircle,
                               size: 48,
                               color: Colors.white,
                             ),
@@ -301,8 +301,8 @@ class VideoOneboxBuilder {
                   color: Color(0xFF1ab7ea),
                   shape: BoxShape.circle,
                 ),
-                child: const Icon(
-                  Symbols.play_arrow_rounded,
+                child: AppIcon(
+                  AppIcons.play,
                   color: Colors.white,
                   size: 32,
                 ),
@@ -337,8 +337,8 @@ class VideoOneboxBuilder {
                         color: Color(0xFF1ab7ea),
                         shape: BoxShape.circle,
                       ),
-                      child: const Icon(
-                        Symbols.play_arrow_rounded,
+                      child: AppIcon(
+                        AppIcons.play,
                         size: 10,
                         color: Colors.white,
                       ),
@@ -430,9 +430,9 @@ class VideoOneboxBuilder {
                           errorBuilder: (context, error, stackTrace) {
                             return Container(
                               color: const Color(0xFF625DF5),
-                              child: const Center(
-                                child: Icon(
-                                  Symbols.videocam_rounded,
+                              child: Center(
+                                child: AppIcon(
+                                  AppIcons.video,
                                   size: 48,
                                   color: Colors.white,
                                 ),
@@ -442,9 +442,9 @@ class VideoOneboxBuilder {
                         )
                       : Container(
                           color: const Color(0xFF625DF5),
-                          child: const Center(
-                            child: Icon(
-                              Symbols.videocam_rounded,
+                          child: Center(
+                            child: AppIcon(
+                              AppIcons.video,
                               size: 48,
                               color: Colors.white,
                             ),
@@ -460,8 +460,8 @@ class VideoOneboxBuilder {
                   color: Color(0xFF625DF5),
                   shape: BoxShape.circle,
                 ),
-                child: const Icon(
-                  Symbols.play_arrow_rounded,
+                child: AppIcon(
+                  AppIcons.play,
                   color: Colors.white,
                   size: 32,
                 ),

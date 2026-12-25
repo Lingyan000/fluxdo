@@ -23,6 +23,8 @@ import 'package:fluxdo/widgets/layout/immersive_insets_hold.dart';
 import 'package:image/image.dart' as img;
 import 'package:shared_preferences/shared_preferences.dart';
 
+import '../helpers/app_icon_finder.dart';
+
 void main() {
   final imageBytes = base64Decode(
     'iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAAC0lEQVR4nGNgAAIAAAUAAXpeqz8AAAAASUVORK5CYII=',
@@ -201,7 +203,7 @@ void main() {
 
   testWidgets('普通查看后点关闭，不重新切换系统栏模式', (tester) async {
     await openViewer(tester);
-    await tester.tap(find.byIcon(Symbols.close_rounded));
+    await tester.tap(findAppIcon(AppIcons.close));
     await tester.pumpAndSettle();
 
     expect(find.byType(ImageViewerPage), findsNothing);
@@ -224,8 +226,8 @@ void main() {
     final controller = tester
         .widget<GestureImageView>(find.byType(GestureImageView))
         .controller;
-    final close = find.byIcon(Symbols.close_rounded);
-    final save = find.byIcon(Symbols.save_alt_rounded);
+    final close = findAppIcon(AppIcons.close);
+    final save = findAppIcon(AppIcons.download);
 
     await doubleTapImage(tester);
     expect(controller.details!.totalScale, greaterThan(1));
@@ -289,8 +291,8 @@ void main() {
       for (final control in [
         find.text('2 / 2'),
         find.text('b.png'),
-        find.byIcon(Symbols.close_rounded),
-        find.byIcon(Symbols.save_alt_rounded),
+        findAppIcon(AppIcons.close),
+        findAppIcon(AppIcons.download),
       ]) {
         expect(controlsOpacity(tester, control), visible ? 1 : 0);
       }
@@ -306,7 +308,7 @@ void main() {
     expect(controller.details!.totalScale, 1);
     expectControls(true);
     expectSingleRestore();
-    await tester.tap(find.byIcon(Symbols.close_rounded));
+    await tester.tap(findAppIcon(AppIcons.close));
     await tester.pumpAndSettle();
     expect(find.byType(ImageViewerPage), findsNothing);
   });
@@ -407,7 +409,7 @@ void main() {
     expect(controller.slideOffset, Offset.zero);
     expect(systemUiCalls, isEmpty);
     expect(find.byType(ImageViewerPage), findsOneWidget);
-    expect(find.byIcon(Symbols.save_alt_rounded).hitTestable(), findsOneWidget);
+    expect(findAppIcon(AppIcons.download).hitTestable(), findsOneWidget);
   });
 
   testWidgets('正文内嵌 PNG 可以点击查看原图，关闭后仍正常显示', (tester) async {
@@ -638,7 +640,7 @@ void main() {
       find.byType(GestureImageView),
     );
     final controller = image.controller;
-    final close = find.byIcon(Symbols.close_rounded);
+    final close = findAppIcon(AppIcons.close);
     const drag = Offset(0, 75);
     slide.slide(drag, controller: controller);
     await tester.pump();
@@ -1156,8 +1158,8 @@ void main() {
 
     final counter = find.text('1 / 2');
     final caption = find.text(filename);
-    final close = find.byIcon(Symbols.close_rounded);
-    final save = find.byIcon(Symbols.save_alt_rounded);
+    final close = findAppIcon(AppIcons.close);
+    final save = findAppIcon(AppIcons.download);
     final slide = tester.state<ExtendedImageSlidePageState>(
       find.byType(ExtendedImageSlidePage),
     );
@@ -1244,7 +1246,7 @@ void main() {
           find.byType(ExtendedImageGesturePageView),
         )
         .controller;
-    final close = find.byIcon(Symbols.close_rounded);
+    final close = findAppIcon(AppIcons.close);
     for (final index in [1, 2]) {
       if (index == 2) {
         await tester.flingFrom(
@@ -1307,8 +1309,8 @@ void main() {
     tester.view.padding = const FakeViewPadding(left: 52, right: 40);
     tester.view.viewPadding = const FakeViewPadding(left: 52, right: 40);
     await tester.pumpAndSettle();
-    final close = find.widgetWithIcon(IconButton, Symbols.close_rounded);
-    final save = find.widgetWithIcon(IconButton, Symbols.save_alt_rounded);
+    final close = findAppIconButton(AppIcons.close);
+    final save = findAppIconButton(AppIcons.download);
     final closeRect = tester.getRect(close);
     expect(closeRect.width, greaterThanOrEqualTo(48));
     expect(closeRect.height, greaterThanOrEqualTo(48));
@@ -1349,7 +1351,7 @@ void main() {
     await toggleControls(tester);
     expectSingleRestore();
 
-    await tester.tap(find.byIcon(Symbols.close_rounded));
+    await tester.tap(findAppIcon(AppIcons.close));
     await tester.pumpAndSettle();
     expect(find.byType(ImageViewerPage), findsNothing);
     expectSingleRestore();

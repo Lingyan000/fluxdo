@@ -1743,12 +1743,12 @@ class ImageLiveOverlayState extends ConsumerState<ImageLiveOverlay>
               mainAxisSize: MainAxisSize.min,
               children: [
                 _DockTextAction(
-                  icon: Symbols.content_copy_rounded,
+                  icon: AppIcons.copy,
                   label: l10n.common_copy,
                   onTap: _copySelection,
                 ),
                 _DockTextAction(
-                  icon: Symbols.translate_rounded,
+                  icon: AppIcons.translate,
                   label: l10n.ai_translationMenuLabel,
                   onTap: _translateSelection,
                 ),
@@ -1806,7 +1806,7 @@ class ImageLiveOverlayState extends ConsumerState<ImageLiveOverlay>
               ),
               const SizedBox(width: 6),
               _DockIconAction(
-                icon: Symbols.close_rounded,
+                icon: AppIcons.close,
                 tooltip: l10n.common_close,
                 onTap: widget.onClose,
                 compact: true,
@@ -1824,11 +1824,7 @@ class ImageLiveOverlayState extends ConsumerState<ImageLiveOverlay>
           child: Row(
             mainAxisSize: MainAxisSize.min,
             children: [
-              const Icon(
-                Symbols.error_outline_rounded,
-                size: 16,
-                color: Color(0xFFFF8A80),
-              ),
+              AppIcon(AppIcons.error, size: 16, color: Color(0xFFFF8A80)),
               const SizedBox(width: 8),
               Flexible(
                 child: Text(
@@ -1848,7 +1844,7 @@ class ImageLiveOverlayState extends ConsumerState<ImageLiveOverlay>
                 onTap: () => _startFlow(download: _needsDownload),
               ),
               _DockIconAction(
-                icon: Symbols.close_rounded,
+                icon: AppIcons.close,
                 tooltip: l10n.common_close,
                 onTap: widget.onClose,
                 compact: true,
@@ -1879,7 +1875,7 @@ class ImageLiveOverlayState extends ConsumerState<ImageLiveOverlay>
                 onTap: () => _startFlow(download: true),
               ),
               _DockIconAction(
-                icon: Symbols.close_rounded,
+                icon: AppIcons.close,
                 tooltip: l10n.common_close,
                 onTap: widget.onClose,
                 compact: true,
@@ -1921,7 +1917,7 @@ class ImageLiveOverlayState extends ConsumerState<ImageLiveOverlay>
               ),
               const SizedBox(width: 6),
               _DockIconAction(
-                icon: Symbols.close_rounded,
+                icon: AppIcons.close,
                 tooltip: l10n.common_close,
                 onTap: widget.onClose,
                 compact: true,
@@ -1946,9 +1942,7 @@ class ImageLiveOverlayState extends ConsumerState<ImageLiveOverlay>
                 onLongPressEnd: (_) =>
                     setState(() => _showOriginalPeek = false),
                 child: _DockTextAction(
-                  icon: _showOriginalPeek
-                      ? Symbols.visibility_rounded
-                      : Symbols.compare_rounded,
+                  icon: _showOriginalPeek ? AppIcons.preview : AppIcons.compare,
                   label: _showOriginalPeek
                       ? l10n.imageViewer_showTranslated
                       : l10n.imageViewer_showOriginal,
@@ -1960,8 +1954,8 @@ class ImageLiveOverlayState extends ConsumerState<ImageLiveOverlay>
                   icon:
                       _groupingMode ==
                           ImageTranslationGroupingMode.smartParagraph
-                      ? Symbols.view_agenda_rounded
-                      : Symbols.format_align_left_rounded,
+                      ? AppIcons.cards
+                      : AppIcons.alignLeft,
                   tooltip:
                       _groupingMode ==
                           ImageTranslationGroupingMode.smartParagraph
@@ -1970,26 +1964,26 @@ class ImageLiveOverlayState extends ConsumerState<ImageLiveOverlay>
                   onTap: _toggleGroupingMode,
                 ),
               _DockIconAction(
-                icon: Symbols.tune_rounded,
+                icon: AppIcons.tune,
                 tooltip:
                     '${aiTranslationLanguageLabel(_targetCode)} · ${translationEngineLabel(_engine)}',
                 onTap: _showTranslateSettingsSheet,
               ),
               if (_translatedBlocks.isNotEmpty)
                 _DockIconAction(
-                  icon: Symbols.save_alt_rounded,
+                  icon: AppIcons.download,
                   tooltip: l10n.imageViewer_saveTranslated,
                   busy: _savingTranslated,
                   onTap: _saveTranslatedImage,
                 ),
               _DockIconAction(
-                icon: Symbols.document_scanner_rounded,
+                icon: AppIcons.scanText,
                 tooltip: l10n.imageViewer_recognizeText,
                 onTap: () =>
                     widget.onModeChanged(ImageLiveOverlayMode.liveText),
               ),
               _DockIconAction(
-                icon: Symbols.close_rounded,
+                icon: AppIcons.close,
                 tooltip: l10n.common_close,
                 onTap: widget.onClose,
               ),
@@ -2007,22 +2001,22 @@ class ImageLiveOverlayState extends ConsumerState<ImageLiveOverlay>
           mainAxisSize: MainAxisSize.min,
           children: [
             _DockTextAction(
-              icon: Symbols.select_all_rounded,
+              icon: AppIcons.selectAll,
               label: l10n.imageViewer_selectAll,
               onTap: _selectAll,
             ),
             _DockIconAction(
-              icon: Symbols.subject_rounded,
+              icon: AppIcons.article,
               tooltip: l10n.imageViewer_fullText,
               onTap: _openFullTextSheet,
             ),
             _DockIconAction(
-              icon: Symbols.translate_rounded,
+              icon: AppIcons.translate,
               tooltip: l10n.imageViewer_translateImage,
               onTap: () => widget.onModeChanged(ImageLiveOverlayMode.translate),
             ),
             _DockIconAction(
-              icon: Symbols.close_rounded,
+              icon: AppIcons.close,
               tooltip: l10n.common_close,
               onTap: widget.onClose,
             ),
@@ -2173,7 +2167,7 @@ class _DockTextAction extends StatelessWidget {
     this.emphasize = false,
   });
 
-  final IconData? icon;
+  final AppIconSpec? icon;
   final String label;
   final VoidCallback onTap;
   final bool emphasize;
@@ -2189,10 +2183,10 @@ class _DockTextAction extends StatelessWidget {
         child: Row(
           mainAxisSize: MainAxisSize.min,
           children: [
-            if (icon != null)
+            if (icon case final icon?)
               Padding(
                 padding: const EdgeInsets.only(right: 5),
-                child: Icon(icon, size: 17, color: fg),
+                child: AppIcon(icon, size: 17, color: fg),
               ),
             Text(
               label,
@@ -2218,7 +2212,7 @@ class _DockIconAction extends StatelessWidget {
     this.compact = false,
   });
 
-  final IconData icon;
+  final AppIconSpec icon;
   final String tooltip;
   final VoidCallback onTap;
   final bool busy;
@@ -2236,7 +2230,7 @@ class _DockIconAction extends StatelessWidget {
           onPressed: busy ? null : onTap,
           icon: busy
               ? const LoadingSpinner(size: 15, color: Colors.white)
-              : Icon(icon, size: compact ? 18 : 20, color: Colors.white),
+              : AppIcon(icon, size: compact ? 18 : 20, color: Colors.white),
         ),
       ),
     );

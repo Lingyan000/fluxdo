@@ -245,8 +245,8 @@ class _ChatChannelInfoPageState extends ConsumerState<ChatChannelInfoPage> {
             ListTile(
               title: Text(_levelLabel(sheetContext, level)),
               trailing: current == level
-                  ? Icon(
-                      Symbols.check_rounded,
+                  ? AppIcon(
+                      AppIcons.check,
                       color: sheetContext.emphasis.selected,
                     )
                   : null,
@@ -352,7 +352,7 @@ class _ChatChannelInfoPageState extends ConsumerState<ChatChannelInfoPage> {
                     if (channel.isGroupDm) ...[
                       const SizedBox(width: 4),
                       IconButton(
-                        icon: const Icon(Symbols.edit_rounded, size: 18),
+                        icon: AppIcon(AppIcons.compose, size: 18),
                         visualDensity: VisualDensity.compact,
                         onPressed: _rename,
                         tooltip: context.l10n.chat_renameGroup,
@@ -393,7 +393,7 @@ class _ChatChannelInfoPageState extends ConsumerState<ChatChannelInfoPage> {
               if (channel.isPublicChannel &&
                   channel.categoryName?.isNotEmpty == true)
                 ListTile(
-                  leading: const Icon(Symbols.category_rounded),
+                  leading: AppIcon(AppIcons.layers),
                   title: Text(context.l10n.chat_infoCategory),
                   trailing: Text(
                     channel.categoryName!,
@@ -403,7 +403,7 @@ class _ChatChannelInfoPageState extends ConsumerState<ChatChannelInfoPage> {
                   ),
                 ),
               ListTile(
-                leading: const Icon(Symbols.history_rounded),
+                leading: AppIcon(AppIcons.history),
                 title: Text(context.l10n.chat_infoRetention),
                 trailing: Text(
                   _retentionLabel(context, channel),
@@ -422,7 +422,7 @@ class _ChatChannelInfoPageState extends ConsumerState<ChatChannelInfoPage> {
             SegmentedCardGroup(
               children: [
                 ListTile(
-                  leading: const Icon(Symbols.group_rounded),
+                  leading: AppIcon(AppIcons.people),
                   title: Text(context.l10n.chat_viewMembers),
                   subtitle: Text(
                     context.l10n.chat_memberCount(
@@ -464,7 +464,7 @@ class _ChatChannelInfoPageState extends ConsumerState<ChatChannelInfoPage> {
                             ],
                           ),
                         ),
-                      const Icon(Symbols.chevron_right_rounded, size: 20),
+                      AppIcon(AppIcons.chevronRight, size: 20),
                     ],
                   ),
                   onTap: () => Navigator.push(
@@ -480,7 +480,7 @@ class _ChatChannelInfoPageState extends ConsumerState<ChatChannelInfoPage> {
                 ),
                 if (channel.isGroupDm)
                   ListTile(
-                    leading: const Icon(Symbols.person_add_rounded),
+                    leading: AppIcon(AppIcons.addUser),
                     title: Text(context.l10n.chat_addMembers),
                     onTap: _addMembers,
                   ),
@@ -500,7 +500,7 @@ class _ChatChannelInfoPageState extends ConsumerState<ChatChannelInfoPage> {
                   subtitle: channel.dmUsers.first.name?.isNotEmpty == true
                       ? Text(channel.dmUsers.first.name!)
                       : null,
-                  trailing: const Icon(Symbols.chevron_right_rounded),
+                  trailing: AppIcon(AppIcons.chevronRight),
                   onTap: () => Navigator.push(
                     context,
                     InteractionPageRoute(
@@ -511,7 +511,7 @@ class _ChatChannelInfoPageState extends ConsumerState<ChatChannelInfoPage> {
                   ),
                 ),
                 ListTile(
-                  leading: const Icon(Symbols.group_add_rounded),
+                  leading: AppIcon(AppIcons.groupAdd),
                   title: Text(context.l10n.chat_upgradeToGroup),
                   subtitle: Text(
                     context.l10n.chat_upgradeToGroupHint,
@@ -539,14 +539,14 @@ class _ChatChannelInfoPageState extends ConsumerState<ChatChannelInfoPage> {
           SegmentedCardGroup(
             children: [
               M3eSwitchListTile(
-                secondary: const Icon(Symbols.notifications_off_rounded),
+                secondary: AppIcon(AppIcons.notificationOff),
                 title: Text(context.l10n.chat_muteChannel),
                 value: channel.currentUserMembership?.muted == true,
                 onChanged: (v) => _setMuted(v),
               ),
               // 消息串开关(DM 成员可改;公共频道需管理权限,失败弹错)
               M3eSwitchListTile(
-                secondary: const Icon(Symbols.forum_rounded),
+                secondary: AppIcon(AppIcons.chat),
                 title: Text(context.l10n.chat_threadingEnabled),
                 subtitle: Text(
                   context.l10n.chat_threadingHint,
@@ -558,7 +558,7 @@ class _ChatChannelInfoPageState extends ConsumerState<ChatChannelInfoPage> {
                 onChanged: (v) => _setThreading(v),
               ),
               ListTile(
-                leading: const Icon(Symbols.notifications_rounded),
+                leading: AppIcon(AppIcons.notification),
                 title: Text(context.l10n.chat_notificationLevel),
                 trailing: Row(
                   mainAxisSize: MainAxisSize.min,
@@ -572,7 +572,7 @@ class _ChatChannelInfoPageState extends ConsumerState<ChatChannelInfoPage> {
                         color: theme.colorScheme.onSurfaceVariant,
                       ),
                     ),
-                    const Icon(Symbols.chevron_right_rounded, size: 20),
+                    AppIcon(AppIcons.chevronRight, size: 20),
                   ],
                 ),
                 onTap: _pickNotificationLevel,
@@ -584,8 +584,8 @@ class _ChatChannelInfoPageState extends ConsumerState<ChatChannelInfoPage> {
           SegmentedCardGroup(
             children: [
               ListTile(
-                leading: Icon(
-                  Symbols.logout_rounded,
+                leading: AppIcon(
+                  AppIcons.logout,
                   color: theme.colorScheme.error,
                 ),
                 title: Text(

@@ -172,7 +172,7 @@ class _PostVotingControlState extends ConsumerState<PostVotingControl> {
     final vertical = widget.axis == Axis.vertical;
 
     Widget arrow({
-      required IconData icon,
+      required AppIconSpec icon,
       required Color color,
       required bool active,
       required VoidCallback onTap,
@@ -184,12 +184,12 @@ class _PostVotingControlState extends ConsumerState<PostVotingControl> {
           padding: vertical
               ? const EdgeInsets.symmetric(vertical: 6, horizontal: 10)
               : const EdgeInsets.symmetric(horizontal: 8),
-          child: Icon(
+          child: AppIcon(
             icon,
             size: vertical ? 22 : 18,
             color: color,
             fill: active ? 1 : 0,
-            weight: active ? 700 : null,
+            strokeWidth: active ? 2.4 : 2,
           ),
         ),
       );
@@ -221,13 +221,13 @@ class _PostVotingControlState extends ConsumerState<PostVotingControl> {
     );
 
     final upArrow = arrow(
-      icon: Symbols.arrow_upward_rounded,
+      icon: AppIcons.up,
       color: upColor,
       active: upActive,
       onTap: () => _handleTap('up'),
     );
     final downArrow = arrow(
-      icon: Symbols.arrow_downward_rounded,
+      icon: AppIcons.down,
       color: downColor,
       active: downActive,
       onTap: () => _handleTap('down'),
@@ -345,10 +345,10 @@ class _PostVotingVotersSheetState extends State<PostVotingVotersSheet> {
                   overflow: TextOverflow.ellipsis,
                 ),
               ),
-              Icon(
+              AppIcon(
                 voter.direction == 'up'
-                    ? Symbols.arrow_upward_rounded
-                    : Symbols.arrow_downward_rounded,
+                    ? AppIcons.up
+                    : AppIcons.down,
                 size: 16,
                 color: voter.direction == 'up'
                     ? theme.colorScheme.primary
@@ -442,8 +442,8 @@ class _PostVotingVotersSheetState extends State<PostVotingVotersSheet> {
       contentPadding: EdgeInsets.zero,
       titleWidget: Row(
         children: [
-          Icon(
-            Symbols.thumbs_up_down_rounded,
+          AppIcon(
+            AppIcons.votes,
             color: context.emphasis.accent,
           ),
           const SizedBox(width: 8),

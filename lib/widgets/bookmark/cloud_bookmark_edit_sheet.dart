@@ -167,7 +167,7 @@ class _CloudBookmarkEditBodyState extends State<_CloudBookmarkEditBody> {
             decoration: InputDecoration(
               labelText: context.l10n.cloudBookmark_categoryLabel,
               hintText: context.l10n.cloudBookmark_categoryHint,
-              prefixIcon: const Icon(Symbols.folder_rounded, size: 18),
+              prefixIcon: AppIcon(AppIcons.folder, size: 18),
             ),
           ),
           if (widget.suggestedCategories.isNotEmpty) ...[
@@ -198,9 +198,9 @@ class _CloudBookmarkEditBodyState extends State<_CloudBookmarkEditBody> {
             decoration: InputDecoration(
               labelText: context.l10n.cloudBookmark_tagsLabel,
               hintText: context.l10n.cloudBookmark_tagsHint,
-              prefixIcon: const Icon(Symbols.sell_rounded, size: 18),
+              prefixIcon: AppIcon(AppIcons.tag, size: 18),
               suffixIcon: IconButton(
-                icon: const Icon(Symbols.add_rounded, size: 20),
+                icon: AppIcon(AppIcons.add, size: 20),
                 onPressed: () => _addTag(_tagInputController.text),
               ),
             ),
@@ -227,7 +227,7 @@ class _CloudBookmarkEditBodyState extends State<_CloudBookmarkEditBody> {
               children: [
                 for (final tag in quickTags)
                   ActionChip(
-                    avatar: const Icon(Symbols.add_rounded, size: 14),
+                    avatar: AppIcon(AppIcons.add, size: 14),
                     label: Text(tag),
                     onPressed: () => _addTag(tag),
                   ),
@@ -279,8 +279,8 @@ class _CloudBookmarkEditBodyState extends State<_CloudBookmarkEditBody> {
                       ),
                     );
                   },
-                  icon: Icon(
-                    Symbols.delete_outline_rounded,
+                  icon: AppIcon(
+                    AppIcons.trash,
                     size: 18,
                     color: theme.colorScheme.error,
                   ),

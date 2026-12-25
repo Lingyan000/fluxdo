@@ -1,14 +1,19 @@
+import 'package:app_icons/app_icons.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:fluxdo/l10n/s.dart';
 import 'package:fluxdo/models/topic.dart';
+import 'package:fluxdo/pages/topic_detail_page/widgets/progress_gesture_action_meta.dart';
 import 'package:fluxdo/pages/topic_detail_page/widgets/topic_bottom_bar.dart';
 import 'package:fluxdo/pages/topic_detail_page/widgets/topic_bottom_menu_layer.dart';
 import 'package:fluxdo/pages/topic_detail_page/widgets/topic_filter_controls.dart';
+import 'package:fluxdo/providers/preferences_provider.dart';
 import 'package:fluxdo/providers/theme_provider.dart';
 import 'package:fluxdo/services/local_notification_service.dart';
 import 'package:material_ui/material_ui.dart';
 import 'package:shared_preferences/shared_preferences.dart';
+
+import '../../helpers/app_icon_finder.dart';
 
 void main() {
   late SharedPreferences prefs;
@@ -141,16 +146,36 @@ void main() {
 
     expect(session.active, isTrue);
     expect(session.presented, isTrue);
+    final context = tester.element(find.byType(TopicFilterButton));
+    final nested = progressGestureActionMeta(
+      context,
+      ProgressGestureAction.toggleNestedView,
+    ).icon;
+    final topLevel = const TopicFilterControls(isTopLevelMode: true)
+        .active(context)
+        .$1;
+    expect(nested, same(AppIcons.nestedView));
+    expect(
+      nested,
+      same(const TopicFilterControls(isNestedMode: true).active(context).$1),
+    );
+    expect(nested, isNot(same(topLevel)));
     expect(
       find.byKey(const ValueKey('bottom_menu_tile_author')),
       findsOneWidget,
     );
     expect(
-      find.byKey(const ValueKey('bottom_menu_tile_top_level')),
+      find.descendant(
+        of: find.byKey(const ValueKey('bottom_menu_tile_top_level')),
+        matching: findAppIcon(topLevel),
+      ),
       findsOneWidget,
     );
     expect(
-      find.byKey(const ValueKey('bottom_menu_tile_nested')),
+      find.descendant(
+        of: find.byKey(const ValueKey('bottom_menu_tile_nested')),
+        matching: findAppIcon(nested),
+      ),
       findsOneWidget,
     );
     expect(
@@ -563,7 +588,25 @@ void main() {
     final readerButton = find.byKey(
       const ValueKey('bottom_menu_footer_reader_mode'),
     );
-    expect(readerButton, findsOneWidget);
+    final settings = progressGestureActionMeta(
+      tester.element(readerButton),
+      ProgressGestureAction.readingSettings,
+    ).icon;
+    expect(settings, isNot(same(AppIcons.readerMode)));
+    expect(
+      find.descendant(
+        of: readerButton,
+        matching: findAppIcon(AppIcons.readerMode),
+      ),
+      findsOneWidget,
+    );
+    expect(
+      find.descendant(
+        of: find.byKey(const ValueKey('bottom_menu_footer_reading')),
+        matching: findAppIcon(settings),
+      ),
+      findsOneWidget,
+    );
 
     await tester.tap(readerButton);
     await tester.pumpAndSettle();

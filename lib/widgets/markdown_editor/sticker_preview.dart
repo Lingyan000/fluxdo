@@ -17,12 +17,14 @@ class StickerPreviewAction {
     required this.label,
     required this.onSelected,
     this.destructive = false,
+    this.selected = false,
   });
 
-  final IconData icon;
+  final AppIconSpec icon;
   final String label;
   final VoidCallback onSelected;
   final bool destructive;
+  final bool selected;
 }
 
 /// 网格格子携带的预览目标:表情本身 + 它所在的分区(由宿主定义,
@@ -319,8 +321,8 @@ class StickerThumbnail extends StatelessWidget {
           ),
         ),
       ),
-      errorBuilder: (_, _, _) => Icon(
-        Symbols.broken_image_rounded,
+      errorBuilder: (_, _, _) => AppIcon(
+        AppIcons.imageBroken,
         size: 24,
         color: Theme.of(context).colorScheme.outline,
       ),
@@ -464,8 +466,8 @@ class _StickerPreviewPopup extends StatelessWidget {
                 fit: BoxFit.contain,
                 // 不传 memCacheWidth → AVIF 完整解码（含动画）
                 bucket: BlobImageCache.stickerOriginalBucket,
-                errorBuilder: (_, _, _) => Icon(
-                  Symbols.broken_image_rounded,
+                errorBuilder: (_, _, _) => AppIcon(
+                  AppIcons.imageBroken,
                   size: 48,
                   color: theme.colorScheme.outline,
                 ),
@@ -581,9 +583,10 @@ class _ActionMenu extends StatelessWidget {
                         padding: const EdgeInsets.symmetric(horizontal: 14),
                         child: Row(
                           children: [
-                            Icon(
+                            AppIcon(
                               action.icon,
                               size: 20,
+                              fill: action.selected ? 1 : 0,
                               color: action.destructive
                                   ? theme.colorScheme.error
                                   : theme.colorScheme.onSurfaceVariant,

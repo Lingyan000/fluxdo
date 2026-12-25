@@ -93,8 +93,8 @@ Widget buildChatTranscript({
             padding: const EdgeInsets.fromLTRB(12, 8, 12, 0),
             child: Row(
               children: [
-                Icon(
-                  Symbols.tag_rounded,
+                AppIcon(
+                  AppIcons.hash,
                   size: 14,
                   color: theme.colorScheme.onSurfaceVariant,
                 ),
@@ -239,8 +239,8 @@ Widget _buildThreadHeader(ThemeData theme, dynamic detailsElement) {
     child: Row(
       mainAxisSize: MainAxisSize.min,
       children: [
-        Icon(
-          Symbols.forum_rounded,
+        AppIcon(
+          AppIcons.discussion,
           size: 14,
           color: theme.colorScheme.onSurfaceVariant,
         ),

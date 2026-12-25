@@ -4,7 +4,6 @@ import 'package:app_icons/app_icons.dart';
 import 'package:common_ui/common_ui.dart';
 import 'package:material_ui/material_ui.dart';
 import 'package:flutter/services.dart';
-import 'package:m3e_ui/m3e_ui.dart';
 
 import '../../l10n/s.dart';
 import '../common/fading_edge_scroll_view.dart';
@@ -89,10 +88,7 @@ class _ComposerDesktopWorkbenchState extends State<ComposerDesktopWorkbench>
   @override
   void didChangeDependencies() {
     super.didChangeDependencies();
-    _reduced =
-        (MediaQuery.disableAnimationsOf(context) ||
-            MediaQuery.reduceMotionOf(context)) ||
-        !M3eFlags.of(context).enabled;
+    _reduced = isReducedMotionEnabled(context);
     if (_presenting && !TickerMode.valuesOf(context).enabled) {
       // 切换预览时编辑器会 Offstage。结束被暂停的退场，不能留下
       // 未完成的工具会话，等回到编辑页才突然继续播放。
@@ -371,8 +367,8 @@ class _ComposerDesktopWorkbenchState extends State<ComposerDesktopWorkbench>
                                     contentPadding: const EdgeInsets.symmetric(
                                       vertical: 8,
                                     ),
-                                    prefixIcon: Icon(
-                                      Symbols.search_rounded,
+                                    prefixIcon: AppIcon(
+                                      AppIcons.magnifier,
                                       size: 16,
                                       color: colors.onSurfaceVariant,
                                     ),
@@ -388,8 +384,8 @@ class _ComposerDesktopWorkbenchState extends State<ComposerDesktopWorkbench>
                                               _filterController.clear();
                                               setState(() {});
                                             },
-                                            icon: const Icon(
-                                              Symbols.close_rounded,
+                                            icon: AppIcon(
+                                              AppIcons.close,
                                               size: 15,
                                             ),
                                           )
@@ -445,10 +441,10 @@ class _ComposerDesktopWorkbenchState extends State<ComposerDesktopWorkbench>
                                 horizontal: 10,
                               ),
                             ),
-                            icon: Icon(
+                            icon: AppIcon(
                               widget.anchor!.customizing
                                   ? AppIcons.check
-                                  : AppIcons.edit,
+                                  : AppIcons.compose,
                               size: 16,
                             ),
                             label: Text(
@@ -496,9 +492,7 @@ class _ComposerDesktopWorkbenchState extends State<ComposerDesktopWorkbench>
     final fadeSurface = PageBackgroundScope.isActive(context)
         ? null
         : theme.colorScheme.surface;
-    final reduceMotion =
-        MediaQuery.disableAnimationsOf(context) ||
-        MediaQuery.reduceMotionOf(context);
+    final reduceMotion = isReducedMotionEnabled(context);
 
     final normalHeight = math.min(
       height - 48,

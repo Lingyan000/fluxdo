@@ -25,6 +25,7 @@ import 'package:fluxdo/theme/app_theme.dart';
 import '../../helpers/preview_fonts.dart';
 import 'metaverse_auto_update_test.dart'
     show updatePackage, updateSource, updateEntry;
+import '../../helpers/app_icon_finder.dart';
 
 class _UpdateUiState extends MetaverseUpdatesController {
   @override
@@ -178,7 +179,7 @@ void main() {
         await tester.tap(find.text(S.current.metaverse_updateFrequency));
         await tester.pumpAndSettle();
         expect(find.text(S.current.metaverse_updateWeekly), findsOneWidget);
-        expect(find.byIcon(Symbols.check_rounded), findsOneWidget);
+        expect(findAppIcon(AppIcons.check), findsOneWidget);
         await capture('frequency-$dark-$scale');
         await tester.tap(find.text(S.current.metaverse_updateWeekly));
         await tester.pumpAndSettle();

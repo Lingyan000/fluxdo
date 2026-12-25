@@ -1,6 +1,7 @@
 import 'dart:async';
 import 'dart:math' as math;
 
+import 'package:common_ui/common_ui.dart' show isReducedMotionEnabled;
 import 'package:flutter/gestures.dart';
 import 'package:material_ui/material_ui.dart';
 import 'package:video_player/video_player.dart';
@@ -9,15 +10,11 @@ import 'media_overlay_style.dart';
 
 /// 自绘视频进度条:轨道 / 缓冲段(可能多段)/ 已播三层 + 拖动把手。
 ///
-/// 两档形态(跟随 M3eFlags):
-/// - [expressive] = true:M3 Expressive 媒体形态 —— 已播段为流动波浪线
-///   (播放中相位流动、暂停时抚平)、竖条把手、把手两侧轨道留缺口、
-///   轨道末端停止点。波浪动画只在「播放中且控制条可见」时跑,
-///   隐藏即停表,不给滚动/静息帧添负担。
-/// - false:经典细条(圆点把手)。
+/// 已播段在播放中呈流动波浪，暂停或隐藏时抚平并停表。
+/// 竖条把手两侧轨道留出缺口，末端显示停止点。
 ///
 /// 质感细节:
-/// - 悬停(桌面)/拖动时轨道平滑变粗、把手放大(经典档带柔光晕);
+/// - 悬停(桌面)/拖动时轨道平滑变粗、把手放大;
 /// - 拖动中显示时间气泡;桌面端纯悬停也显示落点预览气泡;
 /// - 所有形变走 [AnimationController] 插值,无状态硬切。
 ///
@@ -35,7 +32,6 @@ class MediaProgressBar extends StatefulWidget {
     required this.onSeek,
     this.onDragActive,
     this.hoverPreviewEnabled = true,
-    this.expressive = false,
   });
 
   final VideoPlayerValue value;
@@ -49,9 +45,6 @@ class MediaProgressBar extends StatefulWidget {
   /// onExit,悬停态会卡死残留 —— 控制层在隐藏时传 false,本组件借
   /// didUpdateWidget 强制清理。
   final bool hoverPreviewEnabled;
-
-  /// M3 Expressive 形态开关(M3eFlags.enabled)。
-  final bool expressive;
 
   @override
   State<MediaProgressBar> createState() => _MediaProgressBarState();
@@ -75,7 +68,7 @@ class _MediaProgressBarState extends State<MediaProgressBar>
     duration: const Duration(milliseconds: 140),
   );
 
-  /// 波浪相位(循环 0→1),仅 expressive && 播放中 && 可见时 repeat。
+  /// 波浪相位(循环 0→1),仅在播放中且控制条可见时运行。
   late final AnimationController _wavePhase = AnimationController(
     vsync: this,
     duration: const Duration(milliseconds: 900),
@@ -106,8 +99,8 @@ class _MediaProgressBarState extends State<MediaProgressBar>
   }
 
   @override
-  void initState() {
-    super.initState();
+  void didChangeDependencies() {
+    super.didChangeDependencies();
     _syncWave();
   }
 
@@ -144,7 +137,11 @@ class _MediaProgressBarState extends State<MediaProgressBar>
 
   /// 波浪动画启停:播放中且可见才流动,暂停/隐藏时抚平并停表。
   void _syncWave() {
-    if (!widget.expressive) return;
+    if (isReducedMotionEnabled(context)) {
+      _wavePhase.stop();
+      _waveAmp.value = 0;
+      return;
+    }
     final animate = widget.value.isPlaying && widget.hoverPreviewEnabled;
     if (animate) {
       if (!_wavePhase.isAnimating) _wavePhase.repeat();
@@ -265,7 +262,6 @@ class _MediaProgressBarState extends State<MediaProgressBar>
                         buffered: widget.value.buffered,
                         duration: _duration,
                         emphasis: Curves.easeOut.transform(_emphasis.value),
-                        expressive: widget.expressive,
                         wavePhase: _wavePhase.value,
                         waveAmp: Curves.easeOut.transform(_waveAmp.value),
                       ),
@@ -298,7 +294,6 @@ class _ProgressPainter extends CustomPainter {
     required this.buffered,
     required this.duration,
     required this.emphasis,
-    this.expressive = false,
     this.wavePhase = 0,
     this.waveAmp = 0,
   });
@@ -309,9 +304,6 @@ class _ProgressPainter extends CustomPainter {
 
   /// 0 = 静息,1 = 悬停/拖动强调态,中间值为过渡帧。
   final double emphasis;
-
-  /// M3 Expressive 形态(波浪已播段 + 竖条把手 + 轨道缺口 + 尾点)。
-  final bool expressive;
 
   /// 波浪相位(0-1 循环)与振幅系数(0=平,1=满)。
   final double wavePhase;
@@ -326,15 +318,6 @@ class _ProgressPainter extends CustomPainter {
 
   @override
   void paint(Canvas canvas, Size size) {
-    if (expressive) {
-      _paintExpressive(canvas, size);
-    } else {
-      _paintClassic(canvas, size);
-    }
-  }
-
-  /// M3 Expressive:已播波浪线 + 竖条把手(两侧留缺口)+ 直线余轨 + 尾点。
-  void _paintExpressive(Canvas canvas, Size size) {
     final centerY = size.height / 2;
     final strokeWidth = 3.5 + 1.0 * emphasis;
     final playedX = size.width * played;
@@ -422,63 +405,12 @@ class _ProgressPainter extends CustomPainter {
     );
   }
 
-  /// 经典形态:圆角矩形三层 + 圆点把手(M3E 关闭时)。
-  void _paintClassic(Canvas canvas, Size size) {
-    final trackHeight = 2.5 + 1.5 * emphasis;
-    final centerY = size.height / 2;
-    final radius = Radius.circular(trackHeight / 2);
-    final paint = Paint();
-
-    RSuperellipse trackRect(double startFraction, double endFraction) =>
-        RSuperellipse.fromLTRBR(
-          size.width * startFraction,
-          centerY - trackHeight / 2,
-          size.width * endFraction,
-          centerY + trackHeight / 2,
-          radius,
-        );
-
-    // 轨道
-    paint.color = _trackColor;
-    canvas.drawRSuperellipse(trackRect(0, 1), paint);
-
-    // 缓冲段(可能多段)
-    final totalMs = duration.inMilliseconds;
-    if (totalMs > 0) {
-      paint.color = _bufferColor;
-      for (final range in buffered) {
-        final start = (range.start.inMilliseconds / totalMs).clamp(0.0, 1.0);
-        final end = (range.end.inMilliseconds / totalMs).clamp(0.0, 1.0);
-        if (end > start) {
-          canvas.drawRSuperellipse(trackRect(start, end), paint);
-        }
-      }
-    }
-
-    // 已播
-    paint.color = _playedColor;
-    canvas.drawRSuperellipse(trackRect(0, played), paint);
-
-    // 把手:柔光晕(强调态渐显)+ 实心圆
-    final thumbCenter = Offset(size.width * played, centerY);
-    if (emphasis > 0) {
-      paint
-        ..color = Colors.white.withValues(alpha: 0.22 * emphasis)
-        ..maskFilter = const MaskFilter.blur(BlurStyle.normal, 6);
-      canvas.drawCircle(thumbCenter, 10 * emphasis, paint);
-      paint.maskFilter = null;
-    }
-    paint.color = _playedColor;
-    canvas.drawCircle(thumbCenter, 5 + 2.5 * emphasis, paint);
-  }
-
   @override
   bool shouldRepaint(_ProgressPainter old) =>
       old.played != played ||
       old.buffered != buffered ||
       old.duration != duration ||
       old.emphasis != emphasis ||
-      old.expressive != expressive ||
       old.wavePhase != wavePhase ||
       old.waveAmp != waveAmp;
 }

@@ -587,7 +587,7 @@ class _CategoryTopicsPageState extends ConsumerState<CategoryTopicsPage>
               onChanged: _setCategoryNotificationLevel,
             ),
           IconButton(
-            icon: const Icon(Symbols.search_rounded),
+            icon: AppIcon(AppIcons.magnifier),
             onPressed: () => Navigator.push(
               context,
               InteractionPageRoute(
@@ -704,8 +704,8 @@ class _CategoryTopicsPageState extends ConsumerState<CategoryTopicsPage>
                     child: Column(
                       mainAxisSize: MainAxisSize.min,
                       children: [
-                        Icon(
-                          Symbols.inbox_rounded,
+                        AppIcon(
+                          AppIcons.inbox,
                           size: 48,
                           color: Theme.of(context).colorScheme.outline,
                         ),
@@ -779,7 +779,7 @@ class _CreateTopicButton extends StatelessWidget {
           child: Row(
             mainAxisSize: MainAxisSize.min,
             children: [
-              Icon(Symbols.edit_rounded, size: 14, color: fgColor),
+              AppIcon(AppIcons.compose, size: 14, color: fgColor),
               const SizedBox(width: 4),
               Text(
                 context.l10n.categoryTopics_createPost,

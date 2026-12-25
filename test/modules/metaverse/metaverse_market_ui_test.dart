@@ -31,6 +31,7 @@ import 'package:fluxdo/theme/app_theme.dart';
 import 'package:fluxdo/widgets/common/skeleton.dart';
 
 import '../../helpers/preview_fonts.dart';
+import '../../helpers/app_icon_finder.dart';
 
 class _Catalog extends MetaverseMarketController {
   void show(MetaverseMarketState value) => state = value;
@@ -308,7 +309,7 @@ void main() {
         final hintY = tester
             .getCenter(find.text(S.current.metaverse_marketSearch))
             .dy;
-        final iconY = tester.getCenter(find.byIcon(Symbols.search_rounded)).dy;
+        final iconY = tester.getCenter(findAppIcon(AppIcons.magnifier)).dy;
         expect(
           (hintY - iconY).abs(),
           lessThanOrEqualTo(2),
@@ -319,8 +320,8 @@ void main() {
         await tester.pump();
         expect(find.text('LD士多'), findsNothing);
         expect(
-          tester.getCenter(find.byIcon(Symbols.search_rounded)).dy,
-          tester.getCenter(find.byIcon(Symbols.close_rounded)).dy,
+          tester.getCenter(findAppIcon(AppIcons.magnifier)).dy,
+          tester.getCenter(findAppIcon(AppIcons.close)).dy,
         );
         await tester.tap(findMaterialTooltip(S.current.common_clear));
         await tester.pump();
@@ -392,7 +393,7 @@ void main() {
         final hint = find.text('https://github.com/owner/repo');
         expect(
           (tester.getCenter(hint).dy -
-                  tester.getCenter(find.byIcon(Symbols.link_rounded)).dy)
+                  tester.getCenter(findAppIcon(AppIcons.link)).dy)
               .abs(),
           lessThanOrEqualTo(2),
         );

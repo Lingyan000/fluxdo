@@ -99,8 +99,8 @@ class ParentPostCard extends StatelessWidget {
             children: [
               Row(
                 children: [
-                  Icon(
-                    Symbols.reply_rounded,
+                  AppIcon(
+                    AppIcons.reply,
                     size: 14,
                     color: context.emphasis.accent,
                   ),
@@ -350,8 +350,8 @@ class EmbeddedReplyCollapseButton extends StatelessWidget {
         customBorder: shape,
         child: SizedBox.square(
           dimension: EmbeddedReplyMetrics.buttonSize,
-          child: Icon(
-            Symbols.keyboard_arrow_up_rounded,
+          child: AppIcon(
+            AppIcons.chevronUp,
             size: 18,
             color: theme.colorScheme.onSurfaceVariant,
           ),
@@ -457,10 +457,10 @@ class _FoldableContentState extends State<_FoldableContent> {
                       : context.l10n.post_unfoldFullText,
                 ),
                 const SizedBox(width: 2),
-                Icon(
+                AppIcon(
                   widget.unfolded
-                      ? Symbols.keyboard_arrow_up_rounded
-                      : Symbols.keyboard_arrow_down_rounded,
+                      ? AppIcons.chevronUp
+                      : AppIcons.chevronDown,
                   size: 16,
                 ),
               ],

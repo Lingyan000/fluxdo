@@ -45,13 +45,14 @@ abstract final class AppBottomSheet {
     Widget? footer,
     required WidgetBuilder builder,
   }) {
+    // 固定表单禁止下滑关闭，拖柄和手势共用同一判断。
+    final draggable = enableDrag && style == AppSheetStyle.edge;
     return showAppBottomSheet<T>(
       context: context,
       isScrollControlled: true,
       backgroundColor: Colors.transparent,
       isDismissible: isDismissible,
-      // 表单卡片式禁止下滑关闭,避免误关丢失输入(列表式保留下滑关闭)
-      enableDrag: style == AppSheetStyle.card ? false : enableDrag,
+      enableDrag: draggable,
       blur: blur,
       onBlurSigmaChanged: onBlurSigmaChanged,
       blurReady: blurReady,
@@ -63,7 +64,7 @@ abstract final class AppBottomSheet {
         titleWidget: titleWidget,
         actions: actions,
         showCloseButton: showCloseButton,
-        showDragHandle: showDragHandle,
+        showDragHandle: draggable ? showDragHandle : false,
         showTitleDivider: showTitleDivider,
         contentPadding: contentPadding,
         maxHeightFactor: maxHeightFactor,

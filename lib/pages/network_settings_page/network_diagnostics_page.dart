@@ -7,6 +7,7 @@ import 'package:flutter/services.dart';
 import 'package:material_ui/material_ui.dart';
 
 import '../../constants.dart';
+import '../../widgets/settings/settings_presentation.dart';
 import '../../l10n/s.dart';
 import '../../services/network/adapters/platform_adapter.dart';
 import '../../services/network/cf_channel_trace_probe.dart';
@@ -223,18 +224,19 @@ class _NetworkDiagnosticsPageState extends State<NetworkDiagnosticsPage> {
     final probe = CfChannelTraceProbe.instance;
 
     return Scaffold(
-      appBar: AppBar(
-        title: Text(l10n.networkHub_toolsTitle),
+      appBar: SettingsPresentation.appBar(
+        context,
+        title: l10n.networkHub_toolsTitle,
         actions: [
           IconButton(
             tooltip: l10n.networkTools_copySanitized,
             onPressed: () => _copyUnifiedSanitizedReport(context),
-            icon: const Icon(Symbols.content_copy_rounded, size: 20),
+            icon: AppIcon(AppIcons.copy, size: 20),
           ),
           IconButton(
             tooltip: l10n.common_refresh,
             onPressed: _refreshInfo,
-            icon: const Icon(Symbols.refresh_rounded, size: 20),
+            icon: AppIcon(AppIcons.reload, size: 20),
           ),
         ],
       ),
@@ -325,10 +327,10 @@ class _NetworkDiagnosticsPageState extends State<NetworkDiagnosticsPage> {
             children: [
               NetworkIconBadge(
                 icon: hasAlert
-                    ? Symbols.warning_rounded
+                    ? AppIcons.warning
                     : report != null
-                    ? Symbols.check_circle_rounded
-                    : Symbols.troubleshoot_rounded,
+                    ? AppIcons.checkCircle
+                    : AppIcons.diagnose,
                 tone: hasExitMismatch || failed
                     ? NetworkTone.error
                     : hasProtocolMismatch
@@ -439,7 +441,7 @@ class _NetworkDiagnosticsPageState extends State<NetworkDiagnosticsPage> {
                       },
                     ),
                   NetworkCompactAction(
-                    icon: Symbols.refresh_rounded,
+                    icon: AppIcons.reload,
                     label: l10n.networkTools_resetAndRecheck,
                     onPressed: _probing ? null : _resetAndRecheck,
                   ),
@@ -485,7 +487,7 @@ class _NetworkDiagnosticsPageState extends State<NetworkDiagnosticsPage> {
         children: [
           Row(
             children: [
-              const NetworkIconBadge(icon: Symbols.info_rounded),
+              NetworkIconBadge(icon: AppIcons.about),
               const SizedBox(width: 10),
               Expanded(
                 child: Column(

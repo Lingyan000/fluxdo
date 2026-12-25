@@ -1,9 +1,11 @@
 import 'dart:async';
 import 'dart:ui' as ui;
 
-import 'package:material_ui/material_ui.dart';
+import 'package:flux_ui/flux_ui.dart';
+import 'package:flutter/widgets.dart';
 
 import 'blur_transition.dart';
+import 'flux_theme_bridge.dart';
 import 'route_motion_hold.dart';
 
 /// 短请求不闪加载占位；同一份内容刷新时保留原子树和滚动位置。
@@ -117,8 +119,7 @@ class _AppEmptyStateState extends State<AppEmptyState>
     final route = ModalRoute.of(context);
     final skip =
         !widget.animate ||
-        (MediaQuery.disableAnimationsOf(context) ||
-            MediaQuery.reduceMotionOf(context)) ||
+        isReducedMotionEnabled(context) ||
         !TickerMode.valuesOf(context).enabled ||
         PageMotionScope.of(context) ||
         (route?.animation?.isAnimating ?? false) ||
@@ -185,10 +186,10 @@ class _AppEmptyStateState extends State<AppEmptyState>
 
   @override
   Widget build(BuildContext context) {
-    final theme = Theme.of(context);
+    final theme = FluxThemeBridge.of(context);
     return Center(
       child: SingleChildScrollView(
-        padding: const EdgeInsets.all(24),
+        padding: const EdgeInsets.all(FluxSpacing.large),
         child: ConstrainedBox(
           constraints: const BoxConstraints(maxWidth: 360),
           child: Column(
@@ -197,37 +198,34 @@ class _AppEmptyStateState extends State<AppEmptyState>
               _enter(
                 0,
                 IconTheme.merge(
-                  data: IconThemeData(
-                    size: 48,
-                    color: theme.colorScheme.onSurfaceVariant,
-                  ),
+                  data: IconThemeData(size: 48, color: theme.colors.secondary),
                   child: widget.icon,
                 ),
               ),
-              const SizedBox(height: 16),
+              const SizedBox(height: FluxSpacing.medium),
               _enter(
                 1,
                 Text(
                   widget.title,
                   textAlign: TextAlign.center,
-                  style: theme.textTheme.titleMedium,
+                  style: theme.text.title,
                 ),
               ),
               if (widget.message != null) ...[
-                const SizedBox(height: 8),
+                const SizedBox(height: FluxSpacing.small),
                 _enter(
                   2,
                   Text(
                     widget.message!,
                     textAlign: TextAlign.center,
-                    style: theme.textTheme.bodyMedium?.copyWith(
-                      color: theme.colorScheme.onSurfaceVariant,
+                    style: theme.text.body.copyWith(
+                      color: theme.colors.secondary,
                     ),
                   ),
                 ),
               ],
               if (widget.action != null) ...[
-                const SizedBox(height: 16),
+                const SizedBox(height: FluxSpacing.medium),
                 _enter(3, widget.action!),
               ],
             ],

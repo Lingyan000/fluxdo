@@ -71,7 +71,7 @@ class ReactionEmoji extends StatefulWidget {
     required this.size,
     this.loop = false,
     this.playToken = 0,
-    this.fallbackIcon = Symbols.emoji_emotions_rounded,
+    this.fallbackIcon,
   });
 
   final String reactionId;
@@ -80,7 +80,7 @@ class ReactionEmoji extends StatefulWidget {
   final int playToken;
 
   /// 静态图加载失败时的占位图标
-  final IconData fallbackIcon;
+  final AppIconSpec? fallbackIcon;
 
   @override
   State<ReactionEmoji> createState() => _ReactionEmojiState();
@@ -329,7 +329,7 @@ class _ReactionEmojiState extends State<ReactionEmoji>
       key: _staticKey,
       reactionId: widget.reactionId,
       size: widget.size,
-      fallbackIcon: widget.fallbackIcon,
+      fallbackIcon: widget.fallbackIcon ?? AppIcons.smile,
     );
     if (_stream == null) return staticImage;
 
@@ -378,7 +378,7 @@ class _StaticReactionEmoji extends StatelessWidget {
 
   final String reactionId;
   final double size;
-  final IconData fallbackIcon;
+  final AppIconSpec fallbackIcon;
 
   @override
   Widget build(BuildContext context) {
@@ -388,7 +388,7 @@ class _StaticReactionEmoji extends StatelessWidget {
       width: size,
       height: size,
       gaplessPlayback: true,
-      errorBuilder: (_, _, _) => Icon(fallbackIcon, size: size * 0.9),
+      errorBuilder: (_, _, _) => AppIcon(fallbackIcon, size: size * 0.9),
     );
   }
 }

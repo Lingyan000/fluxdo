@@ -133,14 +133,14 @@ class _PreferenceActionsState extends ConsumerState<PreferenceActions> {
     String title,
     VoidCallback action, {
     String? subtitle,
-    IconData? icon,
+    AppIconSpec? icon,
     Widget? leading,
     bool destructive = false,
   }) => ListTile(
     contentPadding: const EdgeInsets.symmetric(horizontal: 16),
     leading:
         leading ??
-        Icon(
+        AppIcon(
           icon ?? preferenceSectionIcon(widget.section),
           color: destructive
               ? Theme.of(context).colorScheme.error
@@ -153,7 +153,7 @@ class _PreferenceActionsState extends ConsumerState<PreferenceActions> {
           : null,
     ),
     subtitle: subtitle == null ? null : Text(subtitle),
-    trailing: const Icon(Symbols.chevron_right_rounded),
+    trailing: AppIcon(AppIcons.chevronRight),
     onTap: _busy ? null : action,
   );
 
@@ -312,7 +312,7 @@ class _PreferenceActionsState extends ConsumerState<PreferenceActions> {
                         onPressed: _busy ? null : _avatar,
                         icon: _avatarBusy
                             ? const LoadingSpinner(size: 18)
-                            : const Icon(Symbols.edit_rounded, size: 18),
+                            : AppIcon(AppIcons.compose, size: 18),
                         label: Text(
                           _avatarBusy
                               ? l.common_loading
@@ -346,7 +346,7 @@ class _PreferenceActionsState extends ConsumerState<PreferenceActions> {
         _action(
           l.forumPrefs_title,
           _chooseTitle,
-          icon: Symbols.badge_rounded,
+          icon: AppIcons.idCard,
           subtitle: user['title'] as String?,
         ),
         if (user['can_edit_username'] == true)
@@ -354,7 +354,7 @@ class _PreferenceActionsState extends ConsumerState<PreferenceActions> {
             l.forumPrefs_username,
             _changeUsername,
             subtitle: _username,
-            icon: Symbols.alternate_email_rounded,
+            icon: AppIcons.mention,
           ),
       ]),
       _group(l.forumPrefs_email, [
@@ -366,7 +366,7 @@ class _PreferenceActionsState extends ConsumerState<PreferenceActions> {
             trailing: user['can_edit_email'] == true
                 ? IconButton(
                     tooltip: l.common_edit,
-                    icon: const Icon(Symbols.edit_rounded),
+                    icon: AppIcon(AppIcons.compose),
                     onPressed: _busy ? null : _changeEmail,
                   )
                 : null,
@@ -383,13 +383,13 @@ class _PreferenceActionsState extends ConsumerState<PreferenceActions> {
                       onPressed: _busy
                           ? null
                           : () => _emailAction('$email', primary: true),
-                      icon: const Icon(Symbols.star_rounded),
+                      icon: AppIcon(AppIcons.star),
                     ),
                   if (user['can_edit_email'] == true)
                     IconButton(
                       tooltip: l.common_remove,
                       onPressed: _busy ? null : () => _emailAction('$email'),
-                      icon: const Icon(Symbols.delete_rounded),
+                      icon: AppIcon(AppIcons.trash),
                     ),
                 ],
               ),
@@ -403,7 +403,7 @@ class _PreferenceActionsState extends ConsumerState<PreferenceActions> {
                   ? IconButton(
                       tooltip: l.common_remove,
                       onPressed: _busy ? null : () => _emailAction('$email'),
-                      icon: const Icon(Symbols.delete_rounded),
+                      icon: AppIcon(AppIcons.trash),
                     )
                   : null,
             ),
@@ -415,7 +415,7 @@ class _PreferenceActionsState extends ConsumerState<PreferenceActions> {
           _action(
             l.forumPrefs_addEmail,
             () => _changeEmail(add: true),
-            icon: Symbols.add_rounded,
+            icon: AppIcons.add,
           ),
       ]),
       if (widget.data.records('associated_accounts').isNotEmpty ||
@@ -463,7 +463,7 @@ class _PreferenceActionsState extends ConsumerState<PreferenceActions> {
       _group(l.forumPrefs_accountData, [
         _action(
           l.forumPrefs_exportArchive,
-          icon: Symbols.download_rounded,
+          icon: AppIcons.download,
           () => _run(() async {
             if (!await confirmPreferenceAction(
               context,
@@ -484,7 +484,7 @@ class _PreferenceActionsState extends ConsumerState<PreferenceActions> {
           _action(
             l.forumPrefs_deleteAccount,
             destructive: true,
-            icon: Symbols.delete_outline_rounded,
+            icon: AppIcons.trash,
             () => _run(() async {
               final deleted = await editPreferenceValue(
                 context,
@@ -564,7 +564,7 @@ class _PreferenceActionsState extends ConsumerState<PreferenceActions> {
             );
             if (saved) await widget.onChanged();
           }),
-          icon: Symbols.push_pin_rounded,
+          icon: AppIcons.pin,
           subtitle:
               (widget.data.user['featured_topic'] as Map?)?['title'] as String?,
         ),
@@ -576,7 +576,7 @@ class _PreferenceActionsState extends ConsumerState<PreferenceActions> {
                     await _service.featureProfileTopic(_username, null);
                     await widget.onChanged();
                   }),
-            icon: const Icon(Symbols.delete_outline_rounded),
+            icon: AppIcon(AppIcons.trash),
             label: Text(context.l10n.common_remove),
           ),
       ],
@@ -766,14 +766,14 @@ class _PreferenceActionsState extends ConsumerState<PreferenceActions> {
                       onPressed: _busy
                           ? null
                           : () => _factorAction(factor as Map),
-                      icon: const Icon(Symbols.edit_rounded),
+                      icon: AppIcon(AppIcons.compose),
                     ),
                     IconButton(
                       tooltip: l.common_delete,
                       onPressed: _busy
                           ? null
                           : () => _factorAction(factor as Map, remove: true),
-                      icon: const Icon(Symbols.delete_rounded),
+                      icon: AppIcon(AppIcons.trash),
                     ),
                   ],
                 ),
@@ -790,7 +790,7 @@ class _PreferenceActionsState extends ConsumerState<PreferenceActions> {
                           ? null
                           : () =>
                                 _factorAction(factor as Map, securityKey: true),
-                      icon: const Icon(Symbols.edit_rounded),
+                      icon: AppIcon(AppIcons.compose),
                     ),
                     IconButton(
                       tooltip: l.common_delete,
@@ -801,7 +801,7 @@ class _PreferenceActionsState extends ConsumerState<PreferenceActions> {
                               securityKey: true,
                               remove: true,
                             ),
-                      icon: const Icon(Symbols.delete_rounded),
+                      icon: AppIcon(AppIcons.trash),
                     ),
                   ],
                 ),
@@ -822,14 +822,14 @@ class _PreferenceActionsState extends ConsumerState<PreferenceActions> {
                     IconButton(
                       tooltip: l.common_edit,
                       onPressed: _busy ? null : () => _passkeyAction(passkey),
-                      icon: const Icon(Symbols.edit_rounded),
+                      icon: AppIcon(AppIcons.compose),
                     ),
                     IconButton(
                       tooltip: l.common_delete,
                       onPressed: _busy
                           ? null
                           : () => _passkeyAction(passkey, remove: true),
-                      icon: const Icon(Symbols.delete_rounded),
+                      icon: AppIcon(AppIcons.trash),
                     ),
                   ],
                 ),
@@ -838,7 +838,7 @@ class _PreferenceActionsState extends ConsumerState<PreferenceActions> {
         _group('', [
           _action(
             l.forumPrefs_browserSecurity,
-            icon: Symbols.open_in_browser_rounded,
+            icon: AppIcons.webView,
             () => _run(() async {
               await WebViewPage.open(
                 context,
@@ -890,7 +890,7 @@ class _PreferenceActionsState extends ConsumerState<PreferenceActions> {
                         signedOut: session['is_active'] == true,
                       );
                     }),
-              icon: const Icon(Symbols.logout_rounded),
+              icon: AppIcon(AppIcons.logout),
             ),
           ),
       ]),
@@ -916,7 +916,7 @@ class _PreferenceActionsState extends ConsumerState<PreferenceActions> {
                       );
                       await widget.onChanged();
                     }),
-              icon: const Icon(Symbols.remove_circle_outline_rounded),
+              icon: AppIcon(AppIcons.minusCircle),
             ),
           ),
         _action(
@@ -951,7 +951,7 @@ class _PreferenceActionsState extends ConsumerState<PreferenceActions> {
     return [
       if (apps.isEmpty)
         AppEmptyState(
-          icon: const Icon(Symbols.apps_rounded),
+          icon: AppIcon(AppIcons.miniApps),
           title: context.l10n.forumPrefs_empty,
           message: context.l10n.forumPrefs_appsDescription,
         ),
@@ -1007,7 +1007,7 @@ class _PreferenceActionsState extends ConsumerState<PreferenceActions> {
     return [
       _group('', [
         ListTile(
-          leading: const Icon(Symbols.calendar_month_rounded),
+          leading: AppIcon(AppIcons.calendar),
           title: Text(
             active
                 ? context.l10n.forumPrefs_calendarActive
@@ -1037,7 +1037,7 @@ class _PreferenceActionsState extends ConsumerState<PreferenceActions> {
                     );
                   }
                 },
-                icon: const Icon(Symbols.content_copy_rounded),
+                icon: AppIcon(AppIcons.copy),
               ),
             ),
         ]),
@@ -1107,7 +1107,7 @@ class _PreferenceActionsState extends ConsumerState<PreferenceActions> {
                 IconButton(
                   tooltip: context.l10n.common_retry,
                   onPressed: _busy ? null : _load,
-                  icon: const Icon(Symbols.refresh_rounded),
+                  icon: AppIcon(AppIcons.reload),
                 ),
             ],
           ),

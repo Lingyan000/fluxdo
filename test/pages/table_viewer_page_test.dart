@@ -14,6 +14,8 @@ import 'package:fluxdo_render/fluxdo_render.dart'
         TextRun;
 import 'package:material_ui/material_ui.dart';
 
+import '../helpers/app_icon_finder.dart';
+
 void main() {
   Finder findCellText(String text) => find.byWidgetPredicate(
     (w) =>
@@ -104,20 +106,20 @@ void main() {
     // 2. 点击数值列单元格选中：底部玻璃卡显示坐标、复制行按钮与数值列自动汇总，再次点击取消
     await tester.tap(findCellText('+50'));
     await tester.pumpAndSettle();
-    expect(find.byIcon(Symbols.table_rows_rounded), findsOneWidget);
+    expect(findAppIcon(AppIcons.tableRows), findsOneWidget);
     expect(find.text('+50'), findsOneWidget);
     // 合计 62（10+50+2）应出现在数值汇总行中
     expect(find.textContaining('62'), findsOneWidget);
 
     await tester.tap(findCellText('+50'));
     await tester.pumpAndSettle();
-    expect(find.byIcon(Symbols.table_rows_rounded), findsNothing);
+    expect(findAppIcon(AppIcons.tableRows), findsNothing);
 
     // 3. 一键切换至卡片视图，再切回网格视图
-    await tester.tap(find.byIcon(Symbols.view_agenda_rounded));
+    await tester.tap(findAppIcon(AppIcons.cards));
     await tester.pumpAndSettle();
     expect(find.text('#1'), findsOneWidget);
-    await tester.tap(find.byIcon(Symbols.table_chart_rounded));
+    await tester.tap(findAppIcon(AppIcons.table));
     await tester.pumpAndSettle();
     expect(tester.takeException(), isNull);
 
@@ -128,7 +130,7 @@ void main() {
     expect(tester.takeException(), isNull);
 
     // 5. 打开表内搜索并过滤「项目A」，再输入不匹配词触发公共 AppEmptyState
-    await tester.tap(find.byIcon(Symbols.search_rounded));
+    await tester.tap(findAppIcon(AppIcons.magnifier));
     await tester.pumpAndSettle();
     await tester.enterText(find.byType(TextField), '项目A');
     await tester.pumpAndSettle();
@@ -182,7 +184,7 @@ void main() {
     await tester.tap(findCellText('项目A'));
     await tester.pump(const Duration(milliseconds: 60));
     expect(find.byType(GlassSurfaceFrame), findsOneWidget);
-    expect(find.byIcon(Symbols.table_rows_rounded), findsOneWidget);
+    expect(findAppIcon(AppIcons.tableRows), findsOneWidget);
     expect(tester.getRect(findCellText('名称')), equals(headerRectBefore));
     expect(tester.getRect(findCellText('项目A')), equals(rowARectBefore));
     expect(tester.getRect(findCellText('项目C')), equals(rowCRectBefore));
@@ -194,7 +196,7 @@ void main() {
 
     await tester.pumpAndSettle();
     expect(find.byType(GlassSurfaceFrame), findsOneWidget);
-    expect(find.byIcon(Symbols.table_rows_rounded), findsOneWidget);
+    expect(findAppIcon(AppIcons.tableRows), findsOneWidget);
     expect(find.text('项目A'), findsOneWidget);
     expect(tester.getRect(findCellText('名称')), equals(headerRectBefore));
     expect(tester.getRect(findCellText('项目A')), equals(rowARectBefore));
@@ -214,7 +216,7 @@ void main() {
     await tester.pumpAndSettle();
 
     // 3. 点击底部详情卡关闭按钮取消选中，验证动画过程和结束后零回弹跳动
-    await tester.tap(find.byIcon(Symbols.close_rounded));
+    await tester.tap(findAppIcon(AppIcons.close));
     await tester.pump(const Duration(milliseconds: 60));
     expect(find.byType(GlassSurfaceFrame), findsOneWidget);
     expect(tester.getRect(findCellText('名称')), equals(headerRectBefore));
@@ -227,7 +229,7 @@ void main() {
 
     await tester.pumpAndSettle();
     expect(find.byType(GlassSurfaceFrame), findsOneWidget);
-    expect(find.byIcon(Symbols.table_rows_rounded), findsNothing);
+    expect(findAppIcon(AppIcons.tableRows), findsNothing);
     expect(tester.getRect(findCellText('名称')), equals(headerRectBefore));
     expect(tester.getRect(findCellText('项目A')), equals(rowARectBefore));
     expect(hScrollWidget.controller!.offset, equals(initialHOffset));

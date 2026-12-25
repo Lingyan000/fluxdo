@@ -1,3 +1,4 @@
+import 'package:app_icons/app_icons.dart';
 import 'package:material_ui/material_ui.dart';
 
 class ComposerObjectAction {
@@ -8,7 +9,7 @@ class ComposerObjectAction {
     this.destructive = false,
   });
   final String label;
-  final IconData icon;
+  final AppIconSpec icon;
   final VoidCallback? run;
   final bool destructive;
 }

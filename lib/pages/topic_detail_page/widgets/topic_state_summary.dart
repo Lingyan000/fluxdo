@@ -13,13 +13,13 @@ class TopicStateSummary extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     final l10n = context.l10n;
-    final entries = <(IconData, String)>[
+    final entries = <(AppIconSpec, String)>[
       if (detail.archived)
-        (Symbols.inventory_2_rounded, l10n.topicDetail_archivedNotice),
+        (AppIcons.archive, l10n.topicDetail_archivedNotice),
       if (!detail.visible)
-        (Symbols.visibility_off_rounded, _visibilityText(context)),
+        (AppIcons.visibilityOff, _visibilityText(context)),
       if (detail.isWarning)
-        (Symbols.warning_rounded, l10n.topicDetail_officialWarningNotice),
+        (AppIcons.warning, l10n.topicDetail_officialWarningNotice),
     ];
     if (entries.isEmpty) return const SizedBox.shrink();
     final theme = Theme.of(context);
@@ -34,7 +34,7 @@ class TopicStateSummary extends StatelessWidget {
                 crossAxisAlignment: CrossAxisAlignment.start,
                 children: [
                   ExcludeSemantics(
-                    child: Icon(
+                    child: AppIcon(
                       icon,
                       size: 18,
                       color: theme.colorScheme.onSurfaceVariant,

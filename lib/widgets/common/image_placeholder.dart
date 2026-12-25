@@ -38,10 +38,8 @@ class ImagePlaceholder extends StatelessWidget {
                   Flexible(
                     child: FittedBox(
                       fit: BoxFit.scaleDown,
-                      child: Icon(
-                        loading
-                            ? Symbols.image_rounded
-                            : Symbols.broken_image_rounded,
+                      child: AppIcon(
+                        loading ? AppIcons.photo : AppIcons.imageBroken,
                         size: showLabel ? 32 : 24,
                         color: colors.outline,
                       ),
@@ -62,8 +60,8 @@ class ImagePlaceholder extends StatelessWidget {
                       Row(
                         mainAxisSize: MainAxisSize.min,
                         children: [
-                          Icon(
-                            Symbols.refresh_rounded,
+                          AppIcon(
+                            AppIcons.reload,
                             size: 14,
                             color: colors.onSurfaceVariant,
                           ),

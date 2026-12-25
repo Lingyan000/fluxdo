@@ -1,3 +1,4 @@
+import 'package:app_icons/app_icons.dart';
 import 'package:material_ui/material_ui.dart';
 import 'package:flutter/foundation.dart' show ValueListenable;
 import 'package:common_ui/common_ui.dart';
@@ -8,7 +9,8 @@ import 'platform_utils.dart';
 /// 双模式菜单项:动作用数据描述一次,展示层按端自动分流
 class AdaptiveMenuItem<T> {
   final T value;
-  final IconData icon;
+  final Object icon;
+  final double? iconFill;
   final String label;
   final String? subtitle;
   final bool destructive;
@@ -16,16 +18,20 @@ class AdaptiveMenuItem<T> {
   const AdaptiveMenuItem({
     required this.value,
     required this.icon,
+    this.iconFill,
     required this.label,
     this.subtitle,
     this.destructive = false,
   });
+
+  AppIcon buildIcon({double? size, Color? color}) =>
+      AppIcon(icon, size: size, color: color, fill: iconFill);
 }
 
 /// 分隔线占位(两个平台各自渲染合适的分隔形态)
 class AdaptiveMenuDivider<T> extends AdaptiveMenuItem<T?> {
-  const AdaptiveMenuDivider()
-    : super(value: null, icon: Icons.remove, label: '');
+  AdaptiveMenuDivider()
+    : super(value: null, icon: AppIcons.remove, label: '');
 }
 
 /// 声明式按钮和按坐标打开的菜单共用同一套菜单行。
@@ -44,8 +50,7 @@ List<PopupMenuEntry<T>> adaptivePopupMenuEntries<T>(
           height: 42,
           child: Row(
             children: [
-              Icon(
-                item.icon,
+              item.buildIcon(
                 size: 20,
                 color: item.destructive
                     ? colors.error
@@ -160,8 +165,7 @@ Future<T?> showAdaptiveMenu<T>({
                   )
                 else
                   ListTile(
-                    leading: Icon(
-                      item.icon,
+                    leading: item.buildIcon(
                       color: item.destructive
                           ? Theme.of(sheetContext).colorScheme.error
                           : null,

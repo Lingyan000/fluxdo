@@ -115,12 +115,12 @@ class _PageDialogScaffoldState extends State<PageDialogScaffold> {
                   if (widget.fullscreenBuilder != null)
                     _PageDialogTopButton(
                       tooltip: context.l10n.common_fullscreenOpen,
-                      icon: Symbols.open_in_full_rounded,
+                      icon: AppIcons.expand,
                       onPressed: _openFullscreen,
                     ),
                   _PageDialogTopButton(
                     tooltip: context.l10n.common_close,
-                    icon: Symbols.close_rounded,
+                    icon: AppIcons.close,
                     onPressed: () => Navigator.of(context).pop(),
                   ),
                 ],
@@ -182,7 +182,7 @@ class _PageDialogTopButton extends StatelessWidget {
   });
 
   final String tooltip;
-  final IconData icon;
+  final AppIconSpec icon;
   final VoidCallback? onPressed;
 
   @override
@@ -198,7 +198,7 @@ class _PageDialogTopButton extends StatelessWidget {
         clipBehavior: Clip.antiAlias,
         child: IconButton(
           tooltip: tooltip,
-          icon: Icon(
+          icon: AppIcon(
             icon,
             color: onPressed == null
                 ? theme.colorScheme.onSurfaceVariant.withValues(alpha: 0.38)
@@ -214,7 +214,7 @@ class _PageDialogTopButton extends StatelessWidget {
 /// 供调用方以统一观感往 [PageDialogScaffold.topBar] 里放按钮
 Widget pageDialogTopButton({
   required String tooltip,
-  required IconData icon,
+  required AppIconSpec icon,
   required VoidCallback? onPressed,
 }) {
   return _PageDialogTopButton(

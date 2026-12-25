@@ -1,7 +1,7 @@
-import 'package:common_ui/common_ui.dart' show UiShapesContext;
+import 'package:common_ui/common_ui.dart'
+    show UiShapesContext, isReducedMotionEnabled;
 import 'package:app_icons/app_icons.dart';
 import 'package:material_ui/material_ui.dart';
-import 'package:m3e_ui/m3e_ui.dart';
 
 /// 正圆提交按钮。进入提交状态后起飞，不等待动效才发请求。
 class ComposerSubmitButton extends StatefulWidget {
@@ -26,7 +26,7 @@ class ComposerSubmitButton extends StatefulWidget {
   final bool animateFlight;
 
   /// 保存编辑等动作可提供自己的图标；默认纸飞机才播放起飞。
-  final IconData? icon;
+  final AppIconSpec? icon;
 
   @override
   State<ComposerSubmitButton> createState() => _ComposerSubmitButtonState();
@@ -44,10 +44,7 @@ class _ComposerSubmitButtonState extends State<ComposerSubmitButton>
   @override
   void didChangeDependencies() {
     super.didChangeDependencies();
-    _animate =
-        !(MediaQuery.disableAnimationsOf(context) ||
-            MediaQuery.reduceMotionOf(context)) &&
-        M3eFlags.of(context).enabled;
+    _animate = !isReducedMotionEnabled(context);
     if (!_animate) _flight.value = widget.busy ? 1 : 0;
   }
 

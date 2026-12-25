@@ -38,9 +38,9 @@ class _ConfirmationState extends State<MetaverseConfirmationContent> {
         if (agreement != null) ...[
           const SizedBox(height: 20),
           SegmentedCardGroup(children: [ListTile(
-            leading: Icon(Symbols.description_rounded, color: context.emphasis.accent),
+            leading: AppIcon(AppIcons.article, color: context.emphasis.accent),
             title: Text(agreement['label'] as String),
-            trailing: const Icon(Symbols.open_in_new_rounded),
+            trailing: AppIcon(AppIcons.openInNew),
             onTap: () => launchExternalLink(context, agreement['url'] as String, mode: LinkOpenMode.inApp),
           )]),
           CheckboxListTile(

@@ -120,10 +120,10 @@ class _PluginPageStatus extends StatelessWidget {
     child: loading
         ? const Center(child: LoadingSpinner())
         : AppEmptyState(
-            icon: Icon(
+            icon: AppIcon(
               error.isEmpty
-                  ? Symbols.inbox_rounded
-                  : Symbols.error_outline_rounded,
+                  ? AppIcons.inbox
+                  : AppIcons.error,
             ),
             title: error.isEmpty
                 ? emptyTitle ?? context.l10n.common_noData
@@ -131,7 +131,7 @@ class _PluginPageStatus extends StatelessWidget {
             action: error.isNotEmpty && onRetry != null
                 ? OutlinedButton.icon(
                     onPressed: onRetry,
-                    icon: const Icon(Symbols.refresh_rounded),
+                    icon: AppIcon(AppIcons.reload),
                     label: Text(context.l10n.common_retry),
                   )
                 : null,

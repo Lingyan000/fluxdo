@@ -408,7 +408,7 @@ class _TagTopicsPageState extends ConsumerState<TagTopicsPage>
               tagName: widget.tagName,
             ),
           IconButton(
-            icon: const Icon(Symbols.search_rounded),
+            icon: AppIcon(AppIcons.magnifier),
             onPressed: () => Navigator.push(
               context,
               InteractionPageRoute(
@@ -516,7 +516,7 @@ class _TagTopicsPageState extends ConsumerState<TagTopicsPage>
                 child: Center(child: Column(
                   mainAxisSize: MainAxisSize.min,
                   children: [
-                    Icon(Symbols.inbox_rounded, size: 48,
+                    AppIcon(AppIcons.inbox, size: 48,
                       color: Theme.of(context).colorScheme.outline),
                     const SizedBox(height: 12),
                     Text(context.l10n.tagTopics_empty),

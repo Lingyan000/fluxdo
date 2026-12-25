@@ -40,12 +40,14 @@ void main() {
       ),
     );
     expect(find.text('适用域名'), findsOneWidget);
-    await tester.tap(find.byType(Switch));
+    final l10n = tester.element(find.byType(EchSettingsCard)).l10n;
+    final toggle = find.text(l10n.dohDetail_publicEch);
+    await tester.tap(toggle);
     await tester.pumpAndSettle();
     expect(find.text('适用域名'), findsNothing);
     expect(find.text('ECH 配置服务器'), findsOneWidget);
     expect(policy.customDomains, ['example.com']);
-    await tester.tap(find.byType(Switch));
+    await tester.tap(toggle);
     await tester.pumpAndSettle();
     expect(find.text('适用域名'), findsOneWidget);
   });

@@ -19,6 +19,7 @@ import 'package:fluxdo/widgets/read_later/read_later_overlay.dart';
 import 'package:fluxdo/widgets/topic/topic_preview_dialog.dart';
 import 'package:material_ui/material_ui.dart';
 import 'package:shared_preferences/shared_preferences.dart';
+import '../helpers/app_icon_finder.dart';
 
 void main() {
   late ProviderContainer container;
@@ -172,7 +173,7 @@ void main() {
     );
     expect(tester.getCenter(arrow).dy, tester.getCenter(close).dy);
     expect(tester.getRect(arrow).right, lessThan(tester.getRect(close).left));
-    expect(find.byIcon(Symbols.swap_horiz_rounded), findsOneWidget);
+    expect(findAppIcon(AppIcons.swap), findsOneWidget);
     final target = find.text('切换到首页内嵌', findRichText: true);
     expect(target, findsNothing);
     await tester.pump(const Duration(seconds: 4));
@@ -310,8 +311,11 @@ void main() {
     expect(tester.getCenter(save).dx, greaterThan(tester.getCenter(share).dx));
     expect(tester.getCenter(save).dy, tester.getCenter(share).dy);
     expect(tester.getSize(save), tester.getSize(share));
-    final icon = find.byIcon(Symbols.book_ribbon_rounded);
-    expect(tester.widget<Icon>(icon).fill, 0);
+    final icon = find.descendant(
+      of: find.byType(TopicPreviewDialog),
+      matching: findAppIcon(AppIcons.readLater),
+    );
+    expect(tester.widget<AppIcon>(icon).fill, 0);
     await tester.tap(save);
     await tester.pumpAndSettle();
     final item = container.read(readLaterProvider).single;
@@ -320,7 +324,7 @@ void main() {
     expect(find.byType(TopicPreviewDialog), findsNothing);
 
     await openPreview(tester);
-    expect(tester.widget<Icon>(icon).fill, 1);
+    expect(tester.widget<AppIcon>(icon).fill, 1);
     await tester.tap(find.byTooltip('移出稍后阅读'));
     await tester.pumpAndSettle();
     expect(store.contains(42), isFalse);
@@ -408,11 +412,8 @@ void main() {
     await pumpApp(tester);
     final closed = ReadLaterOverlay.show();
     await tester.pumpAndSettle();
-    final left = find.widgetWithIcon(IconButton, Symbols.chevron_left_rounded);
-    final right = find.widgetWithIcon(
-      IconButton,
-      Symbols.chevron_right_rounded,
-    );
+    final left = findAppIconButton(AppIcons.chevronLeft);
+    final right = findAppIconButton(AppIcons.chevronRight);
     bool enabled(Finder button) =>
         tester.widget<IconButton>(button).onPressed != null;
     final start = tester.getRect(card(5)).left;
@@ -713,7 +714,7 @@ void main() {
       expect(
         find.descendant(
           of: quickCard(id),
-          matching: find.byIcon(Symbols.check_rounded),
+          matching: findAppIcon(AppIcons.check),
         ),
         findsNothing,
       );
@@ -989,7 +990,7 @@ void main() {
     }
     container.read(appReadyProvider.notifier).state = true;
     await pumpApp(tester);
-    final book = find.byIcon(Symbols.book_ribbon_rounded);
+    final book = findAppIcon(AppIcons.readLater);
     final count = find.text('$maxReadLaterItems');
     expect(tester.getRect(book).right, lessThanOrEqualTo(390));
     expect(tester.getCenter(count).dx, lessThan(tester.getCenter(book).dx));

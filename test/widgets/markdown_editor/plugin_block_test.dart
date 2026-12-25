@@ -12,6 +12,8 @@ import 'package:material_ui/material_ui.dart';
 
 import 'composer_interaction_test.dart' show pumpApp;
 
+import '../../helpers/app_icon_finder.dart';
+
 Future<void> choose(WidgetTester tester, int index, String label) async {
   final field = find.byType(AppDropdown<String>).at(index);
   await tester.ensureVisible(field);
@@ -255,7 +257,7 @@ void main() {
         ),
       ),
     );
-    expect(find.byIcon(AppIcons.chevronRight), findsNWidgets(4));
+    expect(findAppIcon(AppIcons.chevronRight), findsNWidgets(4));
     expect(find.text('Asia/Shanghai'), findsOneWidget);
     expect(find.text('Pacific/Auckland'), findsNothing);
     await tester.tap(find.textContaining(S.current.common_viewAll));

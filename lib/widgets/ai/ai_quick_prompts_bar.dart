@@ -49,7 +49,7 @@ class AiQuickPromptsBar extends ConsumerWidget {
           onPressed: () => _handlePick(context, p),
         ),
       ActionChip(
-        avatar: const Icon(Symbols.more_horiz_rounded, size: 16),
+        avatar: AppIcon(AppIcons.moreHoriz, size: 16),
         label: Text(S.current.ai_quickPromptsMore),
         onPressed: () => _openSheet(context),
       ),

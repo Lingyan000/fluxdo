@@ -9,7 +9,7 @@ import '../../../utils/time_utils.dart';
 /// 帖子编辑指示器：铅笔图标 + 编辑次数,紧贴时间右侧。
 ///
 /// 对齐 discourse 网页版 `post/meta-data/edits-indicator.gjs`：
-/// - 图标：普通帖 [Symbols.edit_rounded]，wiki 帖 [Symbols.auto_stories_rounded]
+/// - 图标：普通帖 [AppIcons.compose]，wiki 帖 [AppIcons.reading]
 /// - 数字：[Post.editsCount]（首次发布不显示数字）
 /// - tooltip：显示最后编辑时间(wiki / 普通文案不同)
 /// - 点击三分支：
@@ -44,13 +44,13 @@ class EditsIndicator extends StatelessWidget {
 
     final tooltip = _buildTooltip(context, enabled: enabled);
     final iconData = post.wiki
-        ? Symbols.auto_stories_rounded
-        : Symbols.edit_rounded;
+        ? AppIcons.reading
+        : AppIcons.compose;
 
     final content = Row(
       mainAxisSize: MainAxisSize.min,
       children: [
-        Icon(iconData, size: 12, color: enabled ? color : disabledColor),
+        AppIcon(iconData, size: 12, color: enabled ? color : disabledColor),
         if (post.editsCount > 0) ...[
           const SizedBox(width: 2),
           Text(

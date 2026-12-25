@@ -29,6 +29,7 @@ import 'package:pro_image_editor/pro_image_editor.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 
 import '../helpers/preview_fonts.dart';
+import '../helpers/app_icon_finder.dart';
 
 class _UnavailableOcrModels extends Fake implements OcrModelStore {
   @override
@@ -219,14 +220,14 @@ void main() {
   Future<void> save(WidgetTester tester) async {
     savedBytes = null;
     await tester.runAsync(() async {
-      await tester.tap(find.byIcon(Symbols.save_alt_rounded));
+      await tester.tap(findAppIcon(AppIcons.download));
       for (var i = 0; i < 100 && savedBytes == null; i++) {
         await Future<void>.delayed(const Duration(milliseconds: 10));
       }
     });
     await tester.pump(const Duration(milliseconds: 400));
     // 相册收到图片后，临时目录仍在异步清理。等保存按钮从忙碌状态恢复。
-    final button = find.byIcon(Symbols.save_alt_rounded);
+    final button = findAppIcon(AppIcons.download);
     for (var i = 0; i < 100 && button.evaluate().isEmpty; i++) {
       await tester.runAsync(
         () => Future<void>.delayed(const Duration(milliseconds: 10)),
@@ -260,7 +261,7 @@ void main() {
     expect((png.width, png.height), (120, 80));
     expect(png.getPixel(5, 5).b, 0x99);
     expect(savedPath, endsWith('.png'));
-    await tester.tap(find.byIcon(Symbols.close_rounded));
+    await tester.tap(findAppIcon(AppIcons.close));
     await tester.pump();
     await tester.pump(const Duration(milliseconds: 60));
     expect(handle.debugDisposed, isFalse);
@@ -336,7 +337,7 @@ void main() {
         },
       ),
     );
-    await tester.tap(find.byIcon(Symbols.save_alt_rounded));
+    await tester.tap(findAppIcon(AppIcons.download));
     await tester.pumpAndSettle();
     expect(attempts, 1);
     expect(savedBytes, isNull);
@@ -355,9 +356,9 @@ void main() {
       size: const Size(1000, 700), closeWhen: revoked.future);
     expect(find.byType(ExtendedImageSlidePage), findsNothing);
     expect(find.text('200 × 400'), findsOneWidget);
-    expect(find.byIcon(Symbols.rotate_right_rounded), findsOneWidget);
-    expect(find.byIcon(Symbols.document_scanner_rounded), findsOneWidget);
-    await tester.tap(find.byIcon(Symbols.add_rounded));
+    expect(findAppIcon(AppIcons.rotateRight), findsOneWidget);
+    expect(findAppIcon(AppIcons.scanText), findsOneWidget);
+    await tester.tap(findAppIcon(AppIcons.add));
     await tester.pumpAndSettle();
     expect(find.text('150%'), findsOneWidget);
     expect(loads, 1);
@@ -384,7 +385,7 @@ void main() {
     await show(tester, () async => bytes);
     final cookieRevision = SvgImageCookies.revision;
     final routeRevision = appRouteObserver.topRouteRevision.value;
-    await tester.tap(find.byIcon(Symbols.close_rounded));
+    await tester.tap(findAppIcon(AppIcons.close));
     await tester.pumpAndSettle();
     expect(find.byType(ImageViewerPage), findsNothing);
     expect(appRouteObserver.topRouteRevision.value, greaterThan(routeRevision));
@@ -411,7 +412,7 @@ void main() {
       await show(tester, () async => bytes, animated: animated);
       if (ShareUtils.canShareFiles) {
         await tester.runAsync(() async {
-          await tester.tap(find.byIcon(Symbols.share_rounded));
+          await tester.tap(findAppIcon(AppIcons.share));
           for (var i = 0; i < 100 && sharedBytes == null; i++) {
             await Future<void>.delayed(const Duration(milliseconds: 10));
           }
@@ -421,14 +422,14 @@ void main() {
         final share = platformCalls.singleWhere((call) => call.method == 'share');
         expect((share.arguments as Map)['mimeTypes'], ['image/$format']);
       } else {
-        expect(find.byIcon(Symbols.share_rounded), findsNothing);
+        expect(findAppIcon(AppIcons.share), findsNothing);
       }
       await save(tester);
       expect(savedBytes, bytes);
       if (animated) expect(img.decodeGif(savedBytes!)!.numFrames, 2);
       expect(savedPath, endsWith(animated ? '.gif' : '.jpg'));
       expect(loads, 1);
-      await tester.tap(find.byIcon(Symbols.close_rounded));
+      await tester.tap(findAppIcon(AppIcons.close));
       await tester.pumpAndSettle();
       expect(tester.takeException(), isNull);
     });
@@ -480,9 +481,13 @@ void main() {
           size: svg ? const Size(320, 700) : const Size(360, 800),
           scale: svg ? 1.6 : 1,
         );
-        await tester.tap(find.byIcon(mode == ImageLiveOverlayMode.liveText
-            ? Symbols.document_scanner_rounded
-            : Symbols.translate_rounded));
+        await tester.tap(
+          findAppIcon(
+            mode == ImageLiveOverlayMode.liveText
+                ? AppIcons.scanText
+                : AppIcons.translate,
+          ),
+        );
         await tester.pumpAndSettle();
         final overlay = tester.widget<ImageLiveOverlay>(find.byType(ImageLiveOverlay));
         expect(overlay.mode, mode);
@@ -502,7 +507,7 @@ void main() {
 
   testWidgets('受控读取器的图片可直接进入编辑器且不重复加载', (tester) async {
     await show(tester, () async => img.encodeJpg(img.Image(width: 24, height: 32)));
-    await tester.tap(find.byIcon(Symbols.more_vert_rounded));
+    await tester.tap(findAppIcon(AppIcons.moreVert));
     await tester.pumpAndSettle();
     await tester.tap(find.text(S.current.imageUpload_editImage));
     for (var i = 0; i < 100 && find.byType(ProImageEditor).evaluate().isEmpty; i++) {
@@ -526,26 +531,22 @@ void main() {
     );
     expect(find.text(S.current.common_retry), findsOneWidget);
     expect(
-      tester
-          .widget<IconButton>(
-            find.widgetWithIcon(IconButton, Symbols.save_alt_rounded),
-          )
-          .onPressed,
+      tester.widget<IconButton>(findAppIconButton(AppIcons.download)).onPressed,
       isNull,
     );
     for (final icon in [
-      Symbols.more_vert_rounded,
-      Symbols.edit_rounded,
-      Symbols.document_scanner_rounded,
-      Symbols.translate_rounded,
+      AppIcons.moreVert,
+      AppIcons.compose,
+      AppIcons.scanText,
+      AppIcons.translate,
     ]) {
       expect(
-        tester.widget<IconButton>(find.widgetWithIcon(IconButton, icon)).onPressed,
+        tester.widget<IconButton>(findAppIconButton(icon)).onPressed,
         isNull,
       );
     }
     await snapshot(tester, 'error-light');
-    await tester.tap(find.byIcon(Symbols.close_rounded));
+    await tester.tap(findAppIcon(AppIcons.close));
     await tester.pumpAndSettle();
     expect(tester.takeException(), isNull);
   });

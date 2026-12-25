@@ -33,8 +33,8 @@ Future<MiniAppEngine?> showMiniAppEnginePicker(
       AdaptiveMenuItem(
         value: engine,
         icon: engine == current
-            ? Symbols.check_circle_rounded
-            : Symbols.radio_button_unchecked_rounded,
+            ? AppIcons.checkCircle
+            : AppIcons.radioButtonOff,
         label: miniAppEngineLabel(context, engine),
         subtitle: engine == MiniAppEngine.web
             ? context.l10n.miniApp_engineWebDescription

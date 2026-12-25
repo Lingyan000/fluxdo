@@ -362,7 +362,7 @@ class _LazyImageState extends State<LazyImage> {
       SizedBox(
         width: width,
         height: height ?? 200,
-        child: const Center(child: Icon(Symbols.broken_image_rounded)),
+        child: Center(child: AppIcon(AppIcons.imageBroken)),
       ),
       failed: true,
     );
@@ -443,8 +443,8 @@ class _LazyImageState extends State<LazyImage> {
                     borderRadius: context.shapes.borderRadius(8),
                   ),
                 ),
-                child: Icon(
-                  Symbols.broken_image_rounded,
+                child: AppIcon(
+                  AppIcons.imageBroken,
                   color: theme.colorScheme.outline,
                   size: 32,
                 ),

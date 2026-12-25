@@ -7,6 +7,8 @@ import 'package:material_ui/material_ui.dart';
 import 'package:flutter/rendering.dart';
 import 'package:flutter_test/flutter_test.dart';
 
+import '../../helpers/app_icon_finder.dart';
+
 Future<Color> _pixelAt(
   WidgetTester tester,
   GlobalKey boundaryKey,
@@ -320,7 +322,7 @@ void main() {
     double chevronTurns() => tester
         .widget<RotationTransition>(
           find.ancestor(
-            of: find.byIcon(Symbols.keyboard_arrow_right_rounded).last,
+            of: findAppIcon(AppIcons.chevronRight).last,
             matching: find.byType(RotationTransition),
           ),
         )

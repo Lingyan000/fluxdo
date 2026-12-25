@@ -1,4 +1,5 @@
 import 'package:app_icons/app_icons.dart';
+import 'package:common_ui/common_ui.dart' show isReducedMotionEnabled;
 import 'package:material_ui/material_ui.dart';
 import 'package:m3e_ui/m3e_ui.dart';
 import 'package:flutter/services.dart';
@@ -87,10 +88,7 @@ class _TopicsFabState extends ConsumerState<TopicsFab>
     // isCurrentOf 会在 push/pop 时通知，普通重建和滚动不会重播入场。
     final routeVisible = ModalRoute.isCurrentOf(context) ?? true;
     final present = widget.isActive && routeVisible;
-    final reduceMotion =
-        !M3eFlags.of(context).enabled ||
-        MediaQuery.disableAnimationsOf(context) ||
-        MediaQuery.reduceMotionOf(context);
+    final reduceMotion = isReducedMotionEnabled(context);
     // IndexedStack 非活跃 tab 会禁用 ticker，反向动画无法推进。
     // 回来时从零入场，不能沿用冻结在 1 的旧进度而跳过 Appearing。
     if (!present && !TickerMode.valuesOf(context).enabled) {
@@ -265,7 +263,7 @@ class _TopicsFabState extends ConsumerState<TopicsFab>
                                     ?.merge(refreshStyle) ??
                                 refreshStyle,
                             onPressed: widget.onRefresh,
-                            icon: const Icon(Symbols.refresh_rounded),
+                            icon: AppIcon(AppIcons.reload),
                           ),
                         ),
                       ),
@@ -293,8 +291,8 @@ class _TopicsFabState extends ConsumerState<TopicsFab>
                       tooltip: _expanded
                           ? context.l10n.common_close
                           : context.l10n.topicsScreen_createTopic,
-                      icon: const Icon(Symbols.add_rounded),
-                      closeIcon: const Icon(Symbols.close_rounded),
+                      icon: AppIcon(AppIcons.add),
+                      closeIcon: AppIcon(AppIcons.close),
                       onPressed: _toggle,
                     ),
                   ),
@@ -395,12 +393,12 @@ class _TopicsFabState extends ConsumerState<TopicsFab>
                         items: [
                           M3eFabMenuItem(
                             label: Text(context.l10n.topicsScreen_myDrafts),
-                            icon: const Icon(Symbols.drafts_rounded, size: 24),
+                            icon: AppIcon(AppIcons.draft, size: 24),
                             onPressed: () => _select(widget.onOpenDrafts),
                           ),
                           M3eFabMenuItem(
                             label: Text(context.l10n.topicsScreen_createTopic),
-                            icon: const Icon(Symbols.edit_rounded, size: 24),
+                            icon: AppIcon(AppIcons.compose, size: 24),
                             onPressed: () => _select(widget.onCreateTopic),
                           ),
                         ],

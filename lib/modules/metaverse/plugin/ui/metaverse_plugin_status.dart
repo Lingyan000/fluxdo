@@ -30,7 +30,7 @@ class MetaversePluginStatus extends ConsumerWidget {
                 ?.copyWith(color: Theme.of(context).colorScheme.error),
           ),
           TextButton.icon(
-            icon: const Icon(Symbols.receipt_long_rounded, size: 18),
+            icon: AppIcon(AppIcons.receipt, size: 18),
             label: Text(l.metaverse_pluginLogs),
             onPressed: () => Navigator.of(context).push(
               InteractionPageRoute(
@@ -42,7 +42,7 @@ class MetaversePluginStatus extends ConsumerWidget {
             ),
           ),
           TextButton.icon(
-            icon: const Icon(Symbols.play_arrow_rounded, size: 18),
+            icon: AppIcon(AppIcons.play, size: 18),
             label: Text(l.metaverse_resumePlugin),
             onPressed: () async {
               try {
@@ -72,7 +72,7 @@ class MetaversePluginStatus extends ConsumerWidget {
     if (label != null) {
       return ActionChip(
         label: Text(label),
-        avatar: const Icon(Symbols.system_update_rounded, size: 18),
+        avatar: AppIcon(AppIcons.install, size: 18),
         onPressed: () => Navigator.of(context).push(
           InteractionPageRoute(builder: (_) => const MetaverseUpdatePage()),
         ),

@@ -1,5 +1,6 @@
 import 'dart:async';
 
+import 'package:app_icons/app_icons.dart';
 import 'package:common_ui/common_ui.dart'
     show UiEmphasisContext, UiShapesContext;
 import 'package:flutter/services.dart';
@@ -621,8 +622,8 @@ class _HashtagLeadingBadge extends StatelessWidget {
         child: Center(
           child: customIcon != null
               ? FaIcon(customIcon, size: 13, color: scheme.onSurfaceVariant)
-              : Icon(
-                  Icons.folder_outlined,
+              : AppIcon(
+                  AppIcons.folder,
                   size: 15,
                   color: scheme.onSurfaceVariant,
                 ),
@@ -646,11 +647,7 @@ class _HashtagLeadingBadge extends StatelessWidget {
         child: Center(
           child: faIcon != null
               ? FaIcon(faIcon, size: 13, color: iconColor)
-              : Icon(
-                  Icons.local_offer_outlined,
-                  size: 15,
-                  color: scheme.onSurfaceVariant,
-                ),
+              : AppIcon(AppIcons.tag, size: 15, color: scheme.onSurfaceVariant),
         ),
       );
     }
@@ -664,7 +661,7 @@ class _HashtagLeadingBadge extends StatelessWidget {
       child: Center(
         child: fallbackIcon != null
             ? FaIcon(fallbackIcon, size: 13, color: scheme.onSurfaceVariant)
-            : Icon(Icons.tag_rounded, size: 15, color: scheme.onSurfaceVariant),
+            : AppIcon(AppIcons.hash, size: 15, color: scheme.onSurfaceVariant),
       ),
     );
   }

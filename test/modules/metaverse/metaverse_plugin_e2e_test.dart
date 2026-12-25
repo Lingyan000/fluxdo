@@ -32,6 +32,7 @@ import 'package:fluxdo/modules/metaverse/plugin/ui/metaverse_plugin_page.dart';
 import 'package:fluxdo/l10n/s.dart';
 import 'package:fluxdo/services/storage/secret_store.dart';
 import 'package:shared_preferences/shared_preferences.dart';
+import '../../helpers/app_icon_finder.dart';
 
 /// 用真实 JS 引擎跑 docs/examples/metaverse-plugin 里的示例插件。
 ///
@@ -1114,8 +1115,8 @@ fluxdo.on('increase',async ctx=>{ctx.setData('count','2');ctx.setData('title','�
         tester,
         () => service.requests.where((r) => r.method == 'POST').length == 2,
       );
-      await tester.ensureVisible(find.byIcon(Symbols.add_rounded));
-      await tester.tap(find.byIcon(Symbols.add_rounded));
+      await tester.ensureVisible(findAppIcon(AppIcons.add));
+      await tester.tap(findAppIcon(AppIcons.add));
       await settle(tester, () => find.text('24.00 LDC').evaluate().isNotEmpty);
       delayed.complete();
       // 改数量后重新查价，保留用户主动选择的「不用券」。
@@ -1175,8 +1176,8 @@ fluxdo.on('increase',async ctx=>{ctx.setData('count','2');ctx.setData('title','�
           ),
         ),
       );
-      await settle(tester, () => find.byIcon(Symbols.add_rounded).evaluate().isNotEmpty);
-      await tester.tap(find.byIcon(Symbols.add_rounded));
+      await settle(tester, () => findAppIcon(AppIcons.add).evaluate().isNotEmpty);
+      await tester.tap(findAppIcon(AppIcons.add));
       await settle(tester, () => find.text('24.00 LDC').evaluate().isNotEmpty);
       void resume() {
         tester.binding.handleAppLifecycleStateChanged(
@@ -1206,9 +1207,7 @@ fluxdo.on('increase',async ctx=>{ctx.setData('count','2');ctx.setData('title','�
       await tester.pumpAndSettle();
       expect(find.text('2'), findsOneWidget);
       expect(
-        tester
-            .widget<IconButton>(find.ancestor(of:find.byIcon(Symbols.add_rounded),matching:find.byType(IconButton)))
-            .onPressed,
+        tester.widget<IconButton>(findAppIconButton(AppIcons.add)).onPressed,
         isNotNull,
       );
       expect(service.requests, hasLength(1));

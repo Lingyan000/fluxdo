@@ -61,8 +61,8 @@ class CdkProjectTile extends StatelessWidget {
           children: [
             Row(
               children: [
-                Icon(
-                  Symbols.key_rounded,
+                AppIcon(
+                  AppIcons.key,
                   size: 20,
                   color: context.emphasis.accent,
                 ),
@@ -149,8 +149,8 @@ class CdkProjectHero extends StatelessWidget {
             children: [
               Row(
                 children: [
-                  Icon(
-                    Symbols.key_rounded,
+                  AppIcon(
+                    AppIcons.key,
                     color: cs.onPrimaryContainer,
                     size: 22,
                   ),
@@ -314,11 +314,11 @@ class CdkEligibility extends StatelessWidget {
     padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 14),
     child: Row(
       children: [
-        Icon(
+        AppIcon(
           switch (meets) {
-            true => Symbols.check_circle_rounded,
-            false => Symbols.lock_outline_rounded,
-            null => Symbols.info_rounded,
+            true => AppIcons.checkCircle,
+            false => AppIcons.topicClosed,
+            null => AppIcons.about,
           },
           size: 22,
           color: meets == true ? context.emphasis.accent : null,

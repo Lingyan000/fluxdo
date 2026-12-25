@@ -3,7 +3,7 @@ import 'dart:async';
 import 'package:material_ui/material_ui.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:flutter_test/flutter_test.dart';
-import 'package:fluxdo/l10n/slang/strings.g.dart';
+import 'package:fluxdo/l10n/s.dart';
 import 'package:fluxdo/models/topic.dart';
 import 'package:fluxdo/models/topic_card_style.dart';
 import 'package:fluxdo/pages/topic_card_style_settings_page.dart';
@@ -13,6 +13,7 @@ import 'package:fluxdo/services/discourse/discourse_service.dart';
 import 'package:fluxdo/services/local_notification_service.dart';
 import 'package:fluxdo/services/topic_excerpt_service.dart';
 import 'package:fluxdo/utils/relative_time_clock.dart';
+import 'package:fluxdo/widgets/settings/settings_tiles.dart';
 import 'package:fluxdo/widgets/topic/painted_topic_card.dart';
 import 'package:fluxdo/widgets/common/cached_image.dart';
 import 'package:fluxdo/widgets/topic/topic_expandable_excerpt.dart';
@@ -326,25 +327,25 @@ void main() {
     expect(find.byType(PaintedTopicCard), findsOneWidget);
     expect(find.byType(TopicExpandableExcerpt), findsNothing);
     for (final label in ['显示摘要', '显示图片', '允许额外请求']) {
-      final toggle = find.widgetWithText(SwitchListTile, label);
+      final toggle = find.widgetWithText(SettingsSwitchTile, label);
       await revealSetting(tester, toggle);
-      expect(tester.widget<SwitchListTile>(toggle).value, isFalse);
+      expect(tester.widget<SettingsSwitchTile>(toggle).value, isFalse);
     }
-    final display = find.widgetWithText(SwitchListTile, '显示摘要');
+    final display = find.widgetWithText(SettingsSwitchTile, '显示摘要');
     await revealSetting(tester, display);
     await tester.pumpAndSettle();
     await tester.tap(display);
     await tester.pumpAndSettle();
-    expect(tester.widget<SwitchListTile>(display).value, isTrue);
+    expect(tester.widget<SettingsSwitchTile>(display).value, isTrue);
     expect(
       tester
-          .widget<SwitchListTile>(find.widgetWithText(SwitchListTile, '显示图片'))
+          .widget<SettingsSwitchTile>(find.widgetWithText(SettingsSwitchTile, '显示图片'))
           .value,
       isFalse,
     );
     expect(
       tester
-          .widget<SwitchListTile>(find.widgetWithText(SwitchListTile, '允许额外请求'))
+          .widget<SettingsSwitchTile>(find.widgetWithText(SettingsSwitchTile, '允许额外请求'))
           .value,
       isFalse,
     );
@@ -356,18 +357,23 @@ void main() {
       app(const SizedBox(height: 500, child: TopicCardStyleSettingsPage())),
     );
     await tester.pumpAndSettle();
-    final toggle = find.widgetWithText(SwitchListTile, '允许额外请求');
+    final toggle = find.widgetWithText(SettingsSwitchTile, '允许额外请求');
     bool savedValue() =>
         TopicCardStyle.fromJsonString(prefs.getString('pref_topic_card_style'))
             .allowExcerptFetch;
 
     await revealSetting(tester, toggle);
     await tester.pumpAndSettle();
+    final l10n = tester.element(toggle).l10n;
+    expect(
+      find.text(l10n.topicCardStyle_allowExcerptFetchDesc),
+      findsOneWidget,
+    );
     await tester.tap(toggle);
     await tester.pumpAndSettle();
     expect(find.text('开启额外请求？'), findsOneWidget);
     expect(find.textContaining('服务器负载'), findsOneWidget);
-    expect(tester.widget<SwitchListTile>(toggle).value, isFalse);
+    expect(tester.widget<SettingsSwitchTile>(toggle).value, isFalse);
     expect(savedValue(), isFalse);
     await tester.tap(find.widgetWithText(TextButton, '取消'));
     await tester.pumpAndSettle();
@@ -385,7 +391,7 @@ void main() {
     await tester.tap(find.widgetWithText(FilledButton, '确认开启'));
     await tester.pumpAndSettle();
     expect(savedValue(), isTrue);
-    expect(tester.widget<SwitchListTile>(toggle).value, isTrue);
+    expect(tester.widget<SettingsSwitchTile>(toggle).value, isTrue);
     expect(api.pending, isEmpty);
 
     await tester.tap(toggle);

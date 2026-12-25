@@ -3,6 +3,7 @@ import 'dart:io';
 
 import 'modules/mini_apps/mini_app_window_app.dart';
 
+import 'package:app_icons/app_icons.dart';
 import 'package:catcher_2/catcher_2.dart';
 import 'package:chinese_font_library/chinese_font_library.dart';
 import 'package:flutter/foundation.dart';
@@ -268,13 +269,12 @@ Future<void> _initializeDesktopWindow(SharedPreferences prefs) async {
   WindowStateService.instance.startListening();
   if (isVisible) {
     // 窗口已可见（热重启，或原生隐藏启动未生效的兜底路径）：
-    // macOS 走 restore() 读取并应用保存的窗口状态——attach() 只刷新
-    // 最大化缓存不读状态文件，曾导致 macOS 冷启动永远回到 XIB 默认
-    // 位置；Windows/Linux 可见说明状态已恢复过，attach 即可。
+    // macOS 冷启动可能已可见，仍须恢复存档，否则会回到 XIB 默认位置。
+    // Windows/Linux 已可见时只更新窗口约束和最大化缓存。
     if (Platform.isMacOS) {
       await WindowStateService.instance.restore(prefs);
     } else {
-      await WindowStateService.instance.attach(prefs);
+      await WindowStateService.instance.attach();
     }
     if (Platform.isLinux) {
       await _desktopWindowManager.focus();
@@ -1190,7 +1190,7 @@ class _MainAppState extends ConsumerState<MainApp> {
                     iconBuilder: (context, session, size) =>
                         session is MiniAppTabSession
                         ? MiniAppIcon(session.details.app, size: size)
-                        : const Icon(Icons.language_rounded),
+                        : AppIcon(AppIcons.network),
                     subtitleBuilder: (context, session) =>
                         session is MiniAppTabSession
                         ? [
@@ -2114,26 +2114,7 @@ class _MainPageState extends ConsumerState<MainPage>
     });
 
     final destinations = [
-      for (final e in entries)
-        AdaptiveDestination(
-          id: e.id,
-          // 自定义图标内部会 watch 未读数/用户头像，下沉到局部 Consumer 隔离订阅，
-          // 防止未读数或用户字段变动触发整棵 MainPage 重建。
-          icon: e.customIconBuilder != null
-              ? Consumer(
-                  builder: (context, ref, _) =>
-                      e.customIconBuilder!(context, ref),
-                )
-              : Icon(e.iconData),
-          selectedIcon: e.customSelectedIconBuilder != null
-              ? Consumer(
-                  builder: (context, ref, _) =>
-                      e.customSelectedIconBuilder!(context, ref),
-                )
-              // 同一 IconData 用 fill:1 表达选中态，避免不同字形错位
-              : Icon(e.selectedIconData, fill: 1),
-          label: e.label(context),
-        ),
+      for (final e in entries) AdaptiveDestination.fromEntry(context, e),
     ];
 
     // 通知入口在桌面侧栏可能出现两处：
@@ -2211,7 +2192,7 @@ class _MainPageState extends ConsumerState<MainPage>
                 onDestinationSelected: _onDestinationSelected,
                 destinations: destinations,
                 railBottomLeading: (isLoggedIn && !hasNotificationEntry)
-                    ? const NotificationIconButton()
+                    ? NotificationIconButton(icon: AppIcon(AppIcons.notification))
                     : null,
                 hideNavigationRail: hideNavigationRail,
                 // 投影态底栏隐藏:详情全宽盖在 tab 体内,底栏还留着会像

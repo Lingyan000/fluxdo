@@ -174,16 +174,14 @@ class ComposerToolsToggle extends StatelessWidget {
     final done = compact && anchor?.customizing == true;
     final expanded = anchor?.expanded ?? active;
     return IconButton(
-      icon: Icon(
-        done
-            ? Symbols.check_rounded
-            : axis == Axis.vertical
-            ? (expanded ? AppIcons.chevronRight : AppIcons.chevronLeft)
-            : expanded
-            ? Symbols.expand_more_rounded
-            : Symbols.expand_less_rounded,
-        size: 20,
-      ),
+      icon: done
+          ? AppIcon(AppIcons.check, size: 20)
+          : RotatedBox(
+              quarterTurns: axis == Axis.vertical
+                  ? (expanded ? 3 : 1)
+                  : (expanded ? 0 : 2),
+              child: AppIcon(AppIcons.chevronDown, size: 20),
+            ),
       tooltip: done
           ? S.current.common_done
           : expanded
@@ -290,10 +288,10 @@ class ComposerCompactTools extends StatelessWidget {
                                 ),
                                 tapTargetSize: MaterialTapTargetSize.shrinkWrap,
                               ),
-                              icon: Icon(
+                              icon: AppIcon(
                                 controller.customizing
-                                    ? Icons.check
-                                    : Icons.edit_outlined,
+                                    ? AppIcons.check
+                                    : AppIcons.compose,
                                 size: 16,
                               ),
                               label: Text(
@@ -302,8 +300,7 @@ class ComposerCompactTools extends StatelessWidget {
                                     : S.current.toolPanel_customize,
                               ),
                             ),
-                            if (controller.customizing &&
-                                onResetPinned != null)
+                            if (controller.customizing && onResetPinned != null)
                               TextButton(
                                 onPressed: onResetPinned,
                                 style: TextButton.styleFrom(
@@ -324,10 +321,7 @@ class ComposerCompactTools extends StatelessWidget {
                                 ),
                                 tooltip: S.current.composer_searchTools,
                                 onPressed: () => controller.setSearching(true),
-                                icon: const Icon(
-                                  Symbols.search_rounded,
-                                  size: 19,
-                                ),
+                                icon: AppIcon(AppIcons.magnifier, size: 19),
                               ),
                           ],
                         ),
@@ -426,8 +420,8 @@ class _InlineToolsSearchFieldState extends State<_InlineToolsSearchField> {
         child: Row(
           children: [
             const SizedBox(width: 10),
-            Icon(
-              Symbols.search_rounded,
+            AppIcon(
+              AppIcons.magnifier,
               size: 16,
               color: colors.onSurfaceVariant,
             ),
@@ -465,8 +459,8 @@ class _InlineToolsSearchFieldState extends State<_InlineToolsSearchField> {
                 widget.anchor.setSearching(false);
                 _focusNode.unfocus();
               },
-              icon: Icon(
-                Symbols.close_rounded,
+              icon: AppIcon(
+                AppIcons.close,
                 size: 16,
                 color: colors.onSurfaceVariant,
               ),

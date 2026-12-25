@@ -351,8 +351,8 @@ class _GridImageTileState extends State<_GridImageTile> {
               errorBuilder: (context, error, stackTrace) {
                 return Container(
                   color: widget.theme.colorScheme.surfaceContainerHighest,
-                  child: Icon(
-                    Symbols.broken_image_rounded,
+                  child: AppIcon(
+                    AppIcons.imageBroken,
                     color: widget.theme.colorScheme.outline,
                   ),
                 );
@@ -421,8 +421,8 @@ class _GridImageTileState extends State<_GridImageTile> {
         borderRadius: context.shapes.borderRadius(4),
         child: Container(
           color: widget.theme.colorScheme.surfaceContainerHighest,
-          child: Icon(
-            Symbols.broken_image_rounded,
+          child: AppIcon(
+            AppIcons.imageBroken,
             color: widget.theme.colorScheme.outline,
           ),
         ),

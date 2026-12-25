@@ -1,3 +1,4 @@
+import 'package:app_icons/app_icons.dart';
 import 'package:flutter/rendering.dart';
 import 'package:flutter/widgets.dart';
 
@@ -17,7 +18,7 @@ const double _iconCenterAboveBaseline = 0.28;
 ///
 /// [textStyle] 传所在文字的样式（未经系统缩放；WidgetSpan 会整体随字号缩放）。
 InlineSpan inlineIconSpan(
-  IconData icon, {
+  Object icon, {
   required double size,
   Color? color,
   double? fill,
@@ -29,7 +30,7 @@ InlineSpan inlineIconSpan(
     baseline: TextBaseline.alphabetic,
     child: _BaselineAt(
       baseline: size / 2 + fontSize * _iconCenterAboveBaseline,
-      child: Icon(icon, size: size, color: color, fill: fill),
+      child: AppIcon(icon, size: size, color: color, fill: fill),
     ),
   );
 }

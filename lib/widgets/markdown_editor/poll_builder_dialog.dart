@@ -9,6 +9,7 @@
 /// 见 local_date_edit_dialog 同款注释)。
 library;
 
+import 'package:app_icons/app_icons.dart';
 import 'package:common_ui/common_ui.dart'
     show AppDropdownFormField, AppDropdownItem;
 
@@ -481,7 +482,7 @@ class _PollBuilderDialogState extends State<_PollBuilderDialog> {
                         ),
                         IconButton(
                           tooltip: '删除选项',
-                          icon: const Icon(Icons.close, size: 16),
+                          icon: AppIcon(AppIcons.close, size: 16),
                           onPressed: _options.length <= 1
                               ? null
                               : () => setState(
@@ -494,7 +495,7 @@ class _PollBuilderDialogState extends State<_PollBuilderDialog> {
                 Align(
                   alignment: Alignment.centerLeft,
                   child: TextButton.icon(
-                    icon: const Icon(Icons.add, size: 16),
+                    icon: AppIcon(AppIcons.add, size: 16),
                     label: const Text('添加选项'),
                     onPressed: () =>
                         setState(() => _options.add(TextEditingController())),
@@ -530,10 +531,10 @@ class _PollBuilderDialogState extends State<_PollBuilderDialog> {
                   padding: const EdgeInsets.symmetric(vertical: 8),
                   child: Row(
                     children: [
-                      Icon(
+                      AppIcon(
                         _showAdvanced
-                            ? Icons.expand_less_rounded
-                            : Icons.expand_more_rounded,
+                            ? AppIcons.chevronUp
+                            : AppIcons.chevronDown,
                         size: 18,
                         color: scheme.onSurfaceVariant,
                       ),
@@ -615,7 +616,7 @@ class _PollBuilderDialogState extends State<_PollBuilderDialog> {
                   children: [
                     Expanded(
                       child: OutlinedButton.icon(
-                        icon: const Icon(Icons.schedule_outlined, size: 16),
+                        icon: AppIcon(AppIcons.clock, size: 16),
                         label: Text(_closeLabel),
                         onPressed: _pickClose,
                       ),
@@ -623,7 +624,7 @@ class _PollBuilderDialogState extends State<_PollBuilderDialog> {
                     if (_close != null)
                       IconButton(
                         tooltip: '清除自动关闭',
-                        icon: const Icon(Icons.close, size: 16),
+                        icon: AppIcon(AppIcons.close, size: 16),
                         onPressed: () => setState(() => _close = null),
                       ),
                   ],

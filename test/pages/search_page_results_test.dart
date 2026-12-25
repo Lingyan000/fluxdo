@@ -46,6 +46,8 @@ import 'package:fluxdo/widgets/topic/topic_expandable_excerpt.dart';
 import 'package:m3e_ui/m3e_ui.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 
+import '../helpers/app_icon_finder.dart';
+
 class _TestCurrentUserNotifier extends CurrentUserNotifier {
   _TestCurrentUserNotifier(this._user);
 
@@ -303,7 +305,7 @@ Future<void> _chooseTip(WidgetTester tester, String label) async {
 
 Finder get _closeFilter => find.descendant(
   of: find.byType(SearchFilterPanel),
-  matching: find.byIcon(Symbols.close_rounded),
+  matching: findAppIcon(AppIcons.close),
 );
 
 Future<void> _expandAdvanced(WidgetTester tester, Finder option) async {
@@ -525,7 +527,7 @@ void main() {
     expect(find.text(S.current.search_emptyHint), findsOneWidget);
     expect(
       tester.widget<ThemeEmptyIcon>(find.byType(ThemeEmptyIcon)).icon,
-      Symbols.search_rounded,
+      AppIcons.magnifier,
     );
     await _submit(tester, '查询');
     service.pending.single.complete(_result());
@@ -533,7 +535,7 @@ void main() {
     expect(find.text(S.current.search_noResults), findsOneWidget);
     expect(
       tester.widget<ThemeEmptyIcon>(find.byType(ThemeEmptyIcon)).icon,
-      Symbols.search_off_rounded,
+      AppIcons.searchEmpty,
     );
     await tester.tap(find.text(S.current.search_clearKeyword));
     await tester.pumpAndSettle();
@@ -714,7 +716,7 @@ void main() {
     final recentHeading = find.text(S.current.search_recentSearches);
     final viewedHeading = find.text(S.current.search_recentlyViewed);
     final left = tester.getTopLeft(title).dx;
-    expect(find.byIcon(Symbols.history_rounded), findsNothing);
+    expect(findAppIcon(AppIcons.history), findsNothing);
     expect(tester.getTopLeft(chip).dx, left);
     expect(tester.getTopLeft(recentHeading).dx, left);
     expect(tester.getTopLeft(viewedHeading).dx, left);
@@ -1658,11 +1660,11 @@ void main() {
     );
     expect(clear, findsNothing);
     expect(
-      find.descendant(of: bar, matching: find.byIcon(Symbols.search_rounded)),
+      find.descendant(of: bar, matching: findAppIcon(AppIcons.magnifier)),
       findsNothing,
     );
     expect(
-      find.descendant(of: bar, matching: find.byIcon(Symbols.tune_rounded)),
+      find.descendant(of: bar, matching: findAppIcon(AppIcons.tune)),
       findsNothing,
     );
     final before = tester.getCenter(back);
@@ -1707,7 +1709,7 @@ void main() {
     final recent = find.text(S.current.search_recentSearches);
     expect(tester.getCenter(edit).dy, greaterThan(tester.getCenter(recent).dy));
     expect(find.byType(SearchChip), findsNWidgets(3));
-    expect(find.byIcon(Symbols.north_west_rounded), findsNothing);
+    expect(findAppIcon(AppIcons.useSearchTerm), findsNothing);
     expect(
       find.descendant(
         of: find.byKey(const ValueKey('recent_searches_list')),
@@ -1727,8 +1729,8 @@ void main() {
     expect(service.queries, isEmpty);
     expect(find.text('dart'), findsNothing);
     expect(find.text('Flutter web'), findsOneWidget);
-    expect(find.byIcon(Symbols.history_rounded), findsOneWidget);
-    await tester.tap(find.byIcon(Symbols.north_west_rounded));
+    expect(findAppIcon(AppIcons.history), findsOneWidget);
+    await tester.tap(findAppIcon(AppIcons.useSearchTerm));
     await tester.pump();
     expect(field.controller!.text, 'Flutter web');
     expect(service.queries, isEmpty);
@@ -2060,7 +2062,7 @@ void main() {
     for (final type in [S.current.search_category, S.current.search_tags]) {
       expect(find.text(type), findsNothing);
       expect(
-        find.byWidgetPredicate((w) => w is Icon && w.semanticLabel == type),
+        find.byWidgetPredicate((w) => w is AppIcon && w.semanticLabel == type),
         findsWidgets,
       );
     }

@@ -132,7 +132,7 @@ class _FontEntryTile extends StatelessWidget {
 
     final Widget action = switch (state) {
       FontInstalled() => SwipeDismissiblePopupMenuButton<void>(
-        icon: const Icon(Symbols.more_vert_rounded),
+        icon: AppIcon(AppIcons.moreVert),
         itemBuilder: (_) => [
           PopupMenuItem(
             onTap: () => service.uninstall(entry),
@@ -157,8 +157,8 @@ class _FontEntryTile extends StatelessWidget {
             ? l10n.appearance_fontRetry
             : l10n.appearance_fontDownload,
         onPressed: () => service.install(entry),
-        icon: Icon(
-          failed ? Symbols.refresh_rounded : Symbols.download_rounded,
+        icon: AppIcon(
+          failed ? AppIcons.reload : AppIcons.download,
           color: failed ? cs.error : context.emphasis.accent,
         ),
       ),
@@ -203,13 +203,13 @@ class _FontSourceTile extends ConsumerWidget {
   Widget build(BuildContext context, WidgetRef ref) {
     final service = ref.watch(fontDownloadProvider);
     return ListTile(
-      leading: Icon(
-        Symbols.cloud_download_rounded,
+      leading: AppIcon(
+        AppIcons.cloudDownload,
         color: context.emphasis.accent,
       ),
       title: Text(context.l10n.appearance_fontSource),
       subtitle: Text(_fontSourceLabel(context, service.sourceKind)),
-      trailing: const Icon(Symbols.chevron_right_rounded),
+      trailing: AppIcon(AppIcons.chevronRight),
       onTap: () => showAppBottomSheet<void>(
         context: context,
         showDragHandle: true,
@@ -294,7 +294,7 @@ class _FontSourceSheetState extends ConsumerState<_FontSourceSheet> {
                               height: 16,
                               child: CircularProgressIndicator(strokeWidth: 2),
                             )
-                          : const Icon(Symbols.speed_rounded),
+                          : AppIcon(AppIcons.speed),
                       label: Text(l10n.appearance_fontSourceTest),
                     ),
                   ],

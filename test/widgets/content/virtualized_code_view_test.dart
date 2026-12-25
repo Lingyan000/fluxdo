@@ -9,6 +9,7 @@ import 'package:fluxdo/widgets/content/code_block_card.dart';
 import 'package:fluxdo/widgets/content/virtualized_code_view.dart';
 import 'package:fluxdo_render/fluxdo_render.dart';
 import 'package:material_ui/material_ui.dart';
+import '../../helpers/app_icon_finder.dart';
 
 Widget _wrapApp(Widget child, {ScrollController? outerController}) {
   LocaleSettings.setLocaleRawSync('zh');
@@ -262,7 +263,7 @@ void main() {
       expect(gutterBefore.lastPaintedLineCountForTesting, greaterThan(0));
 
       // 开启自动换行：行号栏不消失、数字正常绘制，且折行后内容总高度大于非换行高度
-      await tester.tap(find.byIcon(Symbols.wrap_text_rounded));
+      await tester.tap(findAppIcon(AppIcons.wrapText));
       await tester.pumpAndSettle();
       expect(find.byType(VirtualizedLineNumberGutter), findsOneWidget);
       final gutterWrapped = tester
@@ -281,7 +282,7 @@ void main() {
       expect(wrapBoxes.length, greaterThan(1));
 
       // 关闭自动换行：无需滚动，行号数字当帧立即恢复绘制且无 ScrollController 异常
-      await tester.tap(find.byIcon(Symbols.wrap_text_rounded));
+      await tester.tap(findAppIcon(AppIcons.wrapText));
       await tester.pumpAndSettle();
       expect(tester.takeException(), isNull);
       final gutterRestored = tester

@@ -367,16 +367,21 @@ void main() {
         'local:badge': {'svg': _multicolorSvg, 'monochrome': false},
       });
 
-      // 1. 未命中图标回退 Symbols.extension_rounded
+      // 1. 未命中图标回退 AppIcons.plugin
       await tester.pumpWidget(
         MaterialApp(
           home: Scaffold(
-            body: MetaversePluginIcon(icons: icons, name: 'missing_icon'),
+            body: IconTheme(
+              data: const IconThemeData(color: Color(0x80426282), opacity: .38),
+              child: MetaversePluginIcon(icons: icons, name: 'missing_icon'),
+            ),
           ),
         ),
       );
-      final fallback = tester.widget<Icon>(find.byType(Icon));
-      expect(fallback.icon, Symbols.extension_rounded);
+      final fallback = tester.widget<AppIcon>(find.byType(AppIcon));
+      expect(fallback.icon, AppIcons.plugin);
+      // 透明度交由 AppIcon 合成，插件回退只传原始颜色。
+      expect(fallback.color, const Color(0x80426282));
 
       // 2. 位于 tight 44x44 容器内仍保持 size: 22 居中，不被撑满
       await tester.pumpWidget(

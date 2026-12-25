@@ -1,4 +1,4 @@
-import 'package:material_ui/material_ui.dart';
+import 'package:app_icons/app_icons.dart';
 
 import '../../l10n/s.dart';
 import '../../services/preloaded_data_service.dart';
@@ -20,10 +20,10 @@ enum AiContentBlock {
     details => s.editor_aiDetails,
   };
 
-  IconData get icon => switch (this) {
-    code => Icons.code_rounded,
-    quote => Icons.format_quote_rounded,
-    details => Icons.expand_circle_down_outlined,
+  AppIconSpec get icon => switch (this) {
+    code => AppIcons.codeBlock,
+    quote => AppIcons.quote,
+    details => AppIcons.details,
   };
 
   String markdown(AppLocalizations s, String selected) {

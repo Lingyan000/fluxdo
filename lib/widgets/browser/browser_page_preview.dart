@@ -67,8 +67,8 @@ class BrowserPagePreview extends StatelessWidget {
   Widget build(BuildContext context) {
     final colors = Theme.of(context).colorScheme;
     final start = session.isStartPage;
-    final icon = Icon(
-      start ? Symbols.explore_rounded : Symbols.language_rounded,
+    final icon = AppIcon(
+      start ? AppIcons.compass : AppIcons.network,
       size: 40,
       color: context.emphasis.accent,
     );

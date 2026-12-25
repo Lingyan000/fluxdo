@@ -144,7 +144,7 @@ class MiniAppDetailPage extends ConsumerWidget {
                   IconButton(
                     tooltip: context.l10n.common_close,
                     onPressed: () => Navigator.pop(context),
-                    icon: const Icon(Symbols.close_rounded),
+                    icon: AppIcon(AppIcons.close),
                   ),
                 ],
               ),
@@ -196,7 +196,7 @@ class _OpenButton extends StatelessWidget {
     padding: const EdgeInsets.fromLTRB(16, 12, 16, 16),
     child: FilledButton.icon(
       onPressed: onPressed,
-      icon: const Icon(Symbols.play_arrow_rounded),
+      icon: AppIcon(AppIcons.play),
       label: Text(context.l10n.miniApp_open),
     ),
   );
@@ -282,9 +282,9 @@ class MiniAppDetailsContent extends StatelessWidget {
           const SizedBox(height: 16),
           ListTile(
             contentPadding: EdgeInsets.zero,
-            leading: const Icon(Symbols.forum_rounded),
+            leading: AppIcon(AppIcons.chat),
             title: Text(l.miniApp_discussion),
-            trailing: const Icon(Symbols.chevron_right_rounded),
+            trailing: AppIcon(AppIcons.chevronRight),
             onTap: () => MiniAppWindowSession.current != null
                 ? MiniAppWindowSession.current!.community('/t/$topicId')
                 : Navigator.of(context).push(

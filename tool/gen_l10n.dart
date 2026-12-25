@@ -4,6 +4,7 @@ import 'package:slang/src/builder/builder/slang_file_collection_builder.dart';
 import 'package:slang/src/runner/generate.dart';
 
 import '_workspace_cli.dart';
+import 'gen_settings.dart';
 import 'gen_slang_compat.dart' as compat;
 
 // slang 暂无稳定的公开生成 API，这里直接调用其内部 runner。
@@ -38,6 +39,7 @@ Future<bool> runGenL10n({bool checkOnly = false, bool force = false}) async {
         : '==> 生成 AppLocalizations 兼容层...',
   );
   compat.main(checkOnly ? ['--check'] : const []);
+  generateSettings(checkOnly: checkOnly);
 
   if (!checkOnly) {
     writeL10nStamp();

@@ -22,6 +22,7 @@ workspace:
   - packages/common_ui
   - packages/enhanced_cookie_jar
   - packages/extended_image_lite
+  - packages/flux_ui
   - packages/fluxdo_webview
   - packages/fluxdo_js_runtime
   - packages/fluxdo_ocr
@@ -85,7 +86,7 @@ dependencies:
   intl: ^0.20.3
   url_launcher: ^6.3.3
   font_awesome_flutter: ^11.0.0
-  # 全局统一图标库。详见 packages/app_icons/README 与 lib/src/app_icons.dart。
+  # 界面图标的使用与绘制规范见 docs/icon-guidelines.md。
   app_icons:
     path: packages/app_icons
   # NOTE: If updating font_awesome_flutter, run:
@@ -110,6 +111,8 @@ dependencies:
     path: packages/pangutext
   ai_model_manager:
     path: packages/ai_model_manager
+  flux_ui:
+    path: packages/flux_ui
   common_ui:
     path: packages/common_ui
   m3e_ui:

@@ -188,9 +188,9 @@ class _LazyVideoWidgetState extends State<_LazyVideoWidget> {
                                 );
                               },
                             )
-                          : const Center(
-                              child: Icon(
-                                Symbols.video_library_rounded,
+                          : Center(
+                              child: AppIcon(
+                                AppIcons.video,
                                 size: 48,
                                 color: Colors.white54,
                               ),
@@ -206,8 +206,9 @@ class _LazyVideoWidgetState extends State<_LazyVideoWidget> {
                           borderRadius: context.shapes.borderRadius(8),
                         ),
                       ),
-                      child: const Icon(
-                        Symbols.play_arrow_rounded,
+                      child: AppIcon(
+                        AppIcons.play,
+                        fill: 1,
                         color: Colors.white,
                         size: 32,
                       ),
@@ -334,12 +335,8 @@ class _VideoThumbnailState extends State<_VideoThumbnail> {
     },
     errorBuilder: (context, error, stackTrace) => Container(
       color: Colors.black,
-      child: const Center(
-        child: Icon(
-          Symbols.video_library_rounded,
-          size: 48,
-          color: Colors.white54,
-        ),
+      child: Center(
+        child: AppIcon(AppIcons.video, size: 48, color: Colors.white54),
       ),
     ),
   );

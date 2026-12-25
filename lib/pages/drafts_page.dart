@@ -195,7 +195,7 @@ class _DraftsPageState extends ConsumerState<DraftsPage> {
                   mainAxisAlignment: MainAxisAlignment.center,
                   children: [
                     AppEmptyIcon(
-                      Symbols.drafts_rounded,
+                      AppIcons.draft,
                       size: 64,
                       color: context.appColors.grey,
                     ),
@@ -245,7 +245,7 @@ class _DraftsPageState extends ConsumerState<DraftsPage> {
       isActive: widget.isActive,
       master: list,
       emptyDetail: MasterDetailEmptyState(
-        icon: Symbols.drafts_rounded,
+        icon: AppIcons.draft,
         message: context.l10n.drafts_selectHint,
       ),
     );
@@ -421,14 +421,14 @@ class _DraftCard extends StatelessWidget {
 
     // 确定草稿类型
     String typeLabel;
-    IconData typeIcon;
+    AppIconSpec typeIcon;
 
     if (draft.isNewTopicDraft) {
       typeLabel = context.l10n.drafts_newTopic;
-      typeIcon = Symbols.add_circle_rounded;
+      typeIcon = AppIcons.plusCircle;
     } else if (Draft.isNewPrivateMessageKey(draft.draftKey)) {
       typeLabel = context.l10n.drafts_privateMessage;
-      typeIcon = Symbols.mail_rounded;
+      typeIcon = AppIcons.mail;
     } else if (draft.draftKey.startsWith('topic_')) {
       // 区分回复话题和回复帖子
       if (data.replyToPostNumber != null && data.replyToPostNumber! > 0) {
@@ -436,10 +436,10 @@ class _DraftCard extends StatelessWidget {
       } else {
         typeLabel = context.l10n.common_reply;
       }
-      typeIcon = Symbols.reply_rounded;
+      typeIcon = AppIcons.reply;
     } else {
       typeLabel = context.l10n.drafts_draft;
-      typeIcon = Symbols.drafts_rounded;
+      typeIcon = AppIcons.draft;
     }
 
     // 使用 displayTitle 获取标题
@@ -475,7 +475,7 @@ class _DraftCard extends StatelessWidget {
                     child: Row(
                       mainAxisSize: MainAxisSize.min,
                       children: [
-                        Icon(
+                        AppIcon(
                           typeIcon,
                           size: 14,
                           color: theme.colorScheme.onPrimaryContainer,
@@ -502,8 +502,8 @@ class _DraftCard extends StatelessWidget {
                     ),
                   const Spacer(),
                   IconButton(
-                    icon: Icon(
-                      Symbols.delete_rounded,
+                    icon: AppIcon(
+                      AppIcons.trash,
                       size: 20,
                       color: theme.colorScheme.error,
                     ),

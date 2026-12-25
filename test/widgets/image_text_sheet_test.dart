@@ -1,5 +1,6 @@
 import 'dart:async';
 
+import 'package:app_icons/app_icons.dart';
 import 'package:dio/dio.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
@@ -15,6 +16,8 @@ import 'package:fluxdo/services/ocr/local_ocr_service.dart';
 import 'package:fluxdo/services/ocr/ocr_model_store.dart';
 import 'package:fluxdo/widgets/common/error_view.dart';
 import 'package:fluxdo/widgets/common/image_text_sheet.dart';
+
+import '../helpers/app_icon_finder.dart';
 
 class _ModelStore extends Fake implements OcrModelStore {
   bool ready = false;
@@ -119,7 +122,12 @@ void main() {
         );
         await tester.pumpAndSettle();
         expect(find.text('下载文字识别模型'), findsOneWidget);
-        expect(find.textContaining('29.7 MiB'), findsOneWidget);
+        final sizeMiB = (OcrModelStore.downloadBytes / 1048576).toStringAsFixed(
+          1,
+        );
+        expect(find.textContaining('$sizeMiB MiB'), findsOneWidget);
+        expect(findAppIcon(AppIcons.scanText), findsOneWidget);
+        expect(findAppIcon(AppIcons.privacy), findsOneWidget);
         expect(store.downloads, 0);
         expect(imageLoads, 0);
         await tester.tap(find.text('下载文字识别模型'));

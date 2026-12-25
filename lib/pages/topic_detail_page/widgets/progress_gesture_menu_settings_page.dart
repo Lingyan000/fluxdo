@@ -6,6 +6,7 @@ import 'package:material_ui/material_ui.dart';
 import 'package:app_icons/app_icons.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 
+import '../../../widgets/settings/settings_presentation.dart';
 import '../../../l10n/s.dart';
 import '../../../providers/preferences_provider.dart';
 import 'progress_gesture_action_meta.dart';
@@ -89,12 +90,14 @@ class _ProgressGestureMenuSettingsPageState
     final canEdit = longPressEnabled;
 
     return Scaffold(
-      appBar: AppBar(
-        title: Text(l10n.progressGesture_longPressMenu),
+      appBar: SettingsPresentation.appBar(
+        context,
+        title: l10n.progressGesture_longPressMenu,
         actions: [
-          TextButton(
+          SettingsPresentation.restoreAction(
+            context,
             onPressed: canEdit ? _resetDefault : null,
-            child: Text(l10n.progressGesture_resetDefault),
+            label: l10n.progressGesture_resetDefault,
           ),
         ],
       ),
@@ -105,8 +108,8 @@ class _ProgressGestureMenuSettingsPageState
             value: longPressEnabled,
             title: Text(l10n.progressGesture_longPressEnable),
             subtitle: Text(l10n.progressGesture_longPressEnableDesc),
-            secondary: Icon(
-              Symbols.fingerprint_rounded,
+            secondary: AppIcon(
+              AppIcons.fingerprint,
               color: context.emphasis.accent,
             ),
             onChanged: (v) => ref
@@ -430,7 +433,7 @@ class _PreviewAreaState extends State<_PreviewArea> {
       child: SizedBox(
         width: 48,
         height: 48,
-        child: Icon(
+        child: AppIcon(
           meta.icon,
           size: 22,
           color: dragging
@@ -523,8 +526,8 @@ class _PreviewAreaState extends State<_PreviewArea> {
         child: Row(
           mainAxisAlignment: MainAxisAlignment.center,
           children: [
-            Icon(
-              Symbols.delete_rounded,
+            AppIcon(
+              AppIcons.trash,
               size: 22,
               color: active
                   ? theme.colorScheme.onError
@@ -559,8 +562,8 @@ class _EmptyPreview extends StatelessWidget {
           child: Row(
             mainAxisSize: MainAxisSize.min,
             children: [
-              Icon(
-                Symbols.touch_app_rounded,
+              AppIcon(
+                AppIcons.fingerTap,
                 size: 20,
                 color: theme.colorScheme.onSurfaceVariant,
               ),
@@ -606,7 +609,7 @@ class _AvailableTile extends StatelessWidget {
           shape: context.shapes.circle(),
         ),
         alignment: Alignment.center,
-        child: Icon(
+        child: AppIcon(
           meta.icon,
           size: 20,
           color: enabled
@@ -615,8 +618,8 @@ class _AvailableTile extends StatelessWidget {
         ),
       ),
       title: Text(meta.label),
-      trailing: Icon(
-        Symbols.add_circle_rounded,
+      trailing: AppIcon(
+        AppIcons.plusCircle,
         color: enabled ? context.emphasis.selected : theme.colorScheme.outline,
       ),
       onTap: enabled ? onTap : null,

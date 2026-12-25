@@ -1,5 +1,6 @@
 import 'dart:async';
 
+import 'package:app_icons/app_icons.dart';
 import 'package:common_ui/common_ui.dart';
 import 'package:material_ui/material_ui.dart';
 import 'package:flutter/services.dart';
@@ -185,7 +186,7 @@ class _PerfPanelState extends State<_PerfPanel> {
         child: Row(
           mainAxisSize: MainAxisSize.min,
           children: [
-            Icon(Icons.circle, size: 8, color: _dotColor),
+            AppIcon(AppIcons.dot, size: 8, color: _dotColor),
             const SizedBox(width: 6),
             Text(
               FrameJankMonitor.isRunning ? _rateText : '暂停',
@@ -224,7 +225,7 @@ class _PerfPanelState extends State<_PerfPanel> {
           Row(
             mainAxisSize: MainAxisSize.min,
             children: [
-              Icon(Icons.circle, size: 8, color: _dotColor),
+              AppIcon(AppIcons.dot, size: 8, color: _dotColor),
               const SizedBox(width: 6),
               Text(
                 FrameJankMonitor.isRunning
@@ -243,8 +244,8 @@ class _PerfPanelState extends State<_PerfPanel> {
                   });
                   _reclampAfterLayout();
                 },
-                child: const Icon(
-                  Icons.unfold_less,
+                child: AppIcon(
+                  AppIcons.fold,
                   size: 14,
                   color: Colors.white54,
                 ),

@@ -284,21 +284,21 @@ class _SearchActions extends StatelessWidget {
     final actions = [
       if (onAuthor != null)
         (
-          icon: Symbols.alternate_email_rounded,
+          icon: AppIcons.mention,
           label: l10n.search_author,
           tooltip: l10n.search_byAuthor,
           tap: onAuthor!,
           selected: active == SearchOperator.author,
         ),
       (
-        icon: Symbols.tag_rounded,
+        icon: AppIcons.hash,
         label: l10n.search_category,
         tooltip: l10n.search_byCategory,
         tap: onCategory,
         selected: active == SearchOperator.category,
       ),
       (
-        icon: Symbols.tune_rounded,
+        icon: AppIcons.tune,
         label: l10n.common_filter,
         tooltip: l10n.search_advancedSearch,
         tap: onFilter,
@@ -360,7 +360,7 @@ class _SearchActions extends StatelessWidget {
                                 child: Row(
                                   mainAxisSize: MainAxisSize.min,
                                   children: [
-                                    Icon(
+                                    AppIcon(
                                       action.icon,
                                       size: compact ? 20 : iconSize,
                                     ),
@@ -440,7 +440,7 @@ class _FilterButton extends StatelessWidget {
         child: Row(
           mainAxisSize: MainAxisSize.min,
           children: [
-            const Icon(Symbols.tune_rounded, size: 18),
+            AppIcon(AppIcons.tune, size: 18),
             if (!compact) ...[
               const SizedBox(width: 6),
               Text(context.l10n.common_filter),
@@ -658,8 +658,8 @@ class _SearchOptions extends StatelessWidget {
         final entry = entries[index];
         final key = entry.key;
         final icon = switch (shrinkWrap ? null : SearchOperator.of(key)) {
-          SearchOperator.category => Symbols.folder_rounded,
-          SearchOperator.tag => Symbols.tag_rounded,
+          SearchOperator.category => AppIcons.folder,
+          SearchOperator.tag => AppIcons.hash,
           _ => null,
         };
         return InkWell(
@@ -669,7 +669,7 @@ class _SearchOptions extends StatelessWidget {
             child: Row(
               children: [
                 if (icon != null) ...[
-                  Icon(
+                  AppIcon(
                     icon,
                     size: 19,
                     color: theme.colorScheme.onSurfaceVariant,

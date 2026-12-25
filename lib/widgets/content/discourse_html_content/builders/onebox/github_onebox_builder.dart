@@ -62,7 +62,7 @@ class GithubOneboxBuilder {
               imageUrl: imageUrl,
               size: 48,
               borderRadius: 8,
-              fallbackIcon: Symbols.folder_rounded,
+              fallbackIcon: AppIcons.folder,
             ),
             const SizedBox(width: 12),
           ],
@@ -74,7 +74,7 @@ class GithubOneboxBuilder {
                 // 仓库名称（带 GitHub 图标）
                 Row(
                   children: [
-                    const Icon(Symbols.code_rounded, size: 16),
+                    AppIcon(AppIcons.sourceCode, size: 16),
                     const SizedBox(width: 6),
                     Expanded(
                       child: Text(
@@ -111,25 +111,25 @@ class GithubOneboxBuilder {
                   children: [
                     if (language.isNotEmpty)
                       OneboxStatItem(
-                        icon: Symbols.circle_rounded,
+                        icon: AppIcons.dot,
                         iconSize: 10,
                         iconColor: _getLanguageColor(language),
                         value: language,
                       ),
                     if (stats.stars != null)
                       OneboxStatItem(
-                        icon: Symbols.star_rounded,
+                        icon: AppIcons.star,
                         value: stats.stars!,
                         iconColor: const Color(0xFFf1c40f),
                       ),
                     if (stats.forks != null)
                       OneboxStatItem(
-                        icon: Symbols.call_split_rounded,
+                        icon: AppIcons.routeSplit,
                         value: stats.forks!,
                       ),
                     if (stats.watchers != null)
                       OneboxStatItem(
-                        icon: Symbols.visibility_rounded,
+                        icon: AppIcons.preview,
                         value: stats.watchers!,
                       ),
                   ],
@@ -230,7 +230,7 @@ class GithubOneboxBuilder {
                   ),
                   child: Row(
                     children: [
-                      const Icon(Symbols.description_rounded, size: 16),
+                      AppIcon(AppIcons.article, size: 16),
                       const SizedBox(width: 8),
                       Expanded(
                         child: Column(
@@ -247,8 +247,8 @@ class GithubOneboxBuilder {
                             if (branch.isNotEmpty)
                               Row(
                                 children: [
-                                  Icon(
-                                    Symbols.call_split_rounded,
+                                  AppIcon(
+                                    AppIcons.routeSplit,
                                     size: 12,
                                     color: theme.colorScheme.onSurfaceVariant,
                                   ),
@@ -285,8 +285,8 @@ class GithubOneboxBuilder {
                           ),
                           child: Padding(
                             padding: const EdgeInsets.all(4),
-                            child: Icon(
-                              Symbols.content_copy_rounded,
+                            child: AppIcon(
+                              AppIcons.copy,
                               size: 16,
                               color: theme.colorScheme.onSurfaceVariant,
                             ),
@@ -324,8 +324,8 @@ class GithubOneboxBuilder {
                     child: Row(
                       mainAxisAlignment: MainAxisAlignment.center,
                       children: [
-                        Icon(
-                          Symbols.open_in_new_rounded,
+                        AppIcon(
+                          AppIcons.openInNew,
                           size: 14,
                           color: theme.colorScheme.primary,
                         ),
@@ -387,7 +387,7 @@ class GithubOneboxBuilder {
         children: [
           Row(
             children: [
-              const Icon(Symbols.description_rounded, size: 18),
+              AppIcon(AppIcons.article, size: 18),
               const SizedBox(width: 8),
               Expanded(
                 child: Text(
@@ -537,10 +537,10 @@ class GithubOneboxBuilder {
               else if (isClosed)
                 OneboxStatusIndicator.issueClosed()
               else
-                const OneboxStatusIndicator(
+                OneboxStatusIndicator(
                   status: 'Issue',
                   color: Color(0xFF238636),
-                  icon: Symbols.circle_rounded,
+                  icon: AppIcons.dot,
                 ),
               const SizedBox(width: 8),
               if (issueNumber != null)
@@ -557,7 +557,7 @@ class GithubOneboxBuilder {
               ],
               if (comments != null && comments.isNotEmpty)
                 OneboxStatItem(
-                  icon: Symbols.chat_bubble_rounded,
+                  icon: AppIcons.comment,
                   value: comments,
                 ),
             ],
@@ -685,10 +685,10 @@ class GithubOneboxBuilder {
               else if (isClosed)
                 OneboxStatusIndicator.prClosed()
               else
-                const OneboxStatusIndicator(
+                OneboxStatusIndicator(
                   status: 'PR',
                   color: Color(0xFF238636),
-                  icon: Symbols.call_merge_rounded,
+                  icon: AppIcons.joinBranches,
                 ),
               const SizedBox(width: 8),
               if (prNumber != null)
@@ -746,8 +746,8 @@ class GithubOneboxBuilder {
             const SizedBox(height: 6),
             Row(
               children: [
-                Icon(
-                  Symbols.call_split_rounded,
+                AppIcon(
+                  AppIcons.routeSplit,
                   size: 14,
                   color: theme.colorScheme.onSurfaceVariant,
                 ),
@@ -886,8 +886,8 @@ class GithubOneboxBuilder {
             const SizedBox(height: 6),
             Row(
               children: [
-                Icon(
-                  Symbols.call_split_rounded,
+                AppIcon(
+                  AppIcons.routeSplit,
                   size: 14,
                   color: theme.colorScheme.onSurfaceVariant,
                 ),
@@ -1102,7 +1102,7 @@ class GithubOneboxBuilder {
                 ),
                 child: Row(
                   children: [
-                    const Icon(Symbols.code_rounded, size: 16),
+                    AppIcon(AppIcons.sourceCode, size: 16),
                     const SizedBox(width: 8),
                     Expanded(
                       child: Column(
@@ -1200,8 +1200,8 @@ class GithubOneboxBuilder {
           // 文件夹名
           Row(
             children: [
-              const Icon(
-                Symbols.folder_rounded,
+              AppIcon(
+                AppIcons.folder,
                 size: 20,
                 color: Color(0xFF54aeff),
               ),
@@ -1242,10 +1242,10 @@ class GithubOneboxBuilder {
                     padding: const EdgeInsets.only(bottom: 2),
                     child: Row(
                       children: [
-                        Icon(
+                        AppIcon(
                           file.endsWith('/')
-                              ? Symbols.folder_rounded
-                              : Symbols.description_rounded,
+                              ? AppIcons.folder
+                              : AppIcons.article,
                           size: 14,
                           color: theme.colorScheme.onSurfaceVariant,
                         ),
@@ -1319,24 +1319,24 @@ class GithubOneboxBuilder {
     final runDetails = runInfo?.text?.trim() ?? '';
 
     Color statusColor;
-    IconData statusIcon;
+    AppIconSpec statusIcon;
     String statusLabel;
 
     if (isSuccess) {
       statusColor = const Color(0xFF238636);
-      statusIcon = Symbols.check_circle_rounded;
+      statusIcon = AppIcons.checkCircle;
       statusLabel = 'Success';
     } else if (isFailed) {
       statusColor = const Color(0xFFda3633);
-      statusIcon = Symbols.cancel_rounded;
+      statusIcon = AppIcons.cancelCircle;
       statusLabel = 'Failed';
     } else if (isRunning) {
       statusColor = const Color(0xFFf1c40f);
-      statusIcon = Symbols.refresh_rounded;
+      statusIcon = AppIcons.reload;
       statusLabel = 'Running';
     } else {
       statusColor = theme.colorScheme.onSurfaceVariant;
-      statusIcon = Symbols.pending_rounded;
+      statusIcon = AppIcons.pending;
       statusLabel = 'Pending';
     }
 
@@ -1348,7 +1348,7 @@ class GithubOneboxBuilder {
           // 状态和名称
           Row(
             children: [
-              Icon(statusIcon, size: 20, color: statusColor),
+              AppIcon(statusIcon, size: 20, color: statusColor),
               const SizedBox(width: 8),
               Expanded(
                 child: Column(

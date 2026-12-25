@@ -1,4 +1,3 @@
-import 'package:material_ui/material_ui.dart';
 import 'package:app_icons/app_icons.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 // ignore: depend_on_referenced_packages
@@ -38,14 +37,14 @@ extension NavTapActionX on NavTapAction {
 
   /// 对应的反馈图标。用于底栏已选中 tab 滚离顶部时做图标替换。
   /// [none] 没有图标，因为不会切换。
-  IconData? get icon {
+  AppIconSpec? get icon {
     switch (this) {
       case NavTapAction.none:
         return null;
       case NavTapAction.scrollToTop:
-        return Symbols.keyboard_double_arrow_up_rounded;
+        return AppIcons.doubleUp;
       case NavTapAction.refresh:
-        return Symbols.refresh_rounded;
+        return AppIcons.reload;
     }
   }
 

@@ -5,6 +5,7 @@ import 'package:material_ui/material_ui.dart';
 import 'package:app_icons/app_icons.dart';
 import 'package:flutter/services.dart';
 
+import '../../widgets/settings/settings_presentation.dart';
 import '../../l10n/s.dart';
 import '../../services/network/doh/doh_resolver.dart';
 import '../../utils/dialog_utils.dart';
@@ -53,14 +54,17 @@ class _DohDetailSettingsPageState extends State<DohDetailSettingsPage> {
         final settings = _service.current;
 
         return Scaffold(
-          appBar: AppBar(title: Text(context.l10n.dohDetail_title)),
+          appBar: SettingsPresentation.appBar(
+            context,
+            title: context.l10n.dohDetail_title,
+          ),
           body: ListView(
             padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 12),
             children: [
               SegmentedCardGroup(
                 children: [
                   ListTile(
-                    leading: const Icon(Symbols.dns_rounded),
+                    leading: AppIcon(AppIcons.storage),
                     title: Text(context.l10n.dohDetail_serverIp),
                     subtitle: Text(
                       settings.serverIp != null && settings.serverIp!.isNotEmpty
@@ -74,7 +78,7 @@ class _DohDetailSettingsPageState extends State<DohDetailSettingsPage> {
                         settings.serverIp != null &&
                             settings.serverIp!.isNotEmpty
                         ? IconButton(
-                            icon: const Icon(Symbols.clear_rounded, size: 20),
+                            icon: AppIcon(AppIcons.close, size: 20),
                             tooltip: context.l10n.common_clear,
                             onPressed: () => _service.setServerIp(null),
                           )
@@ -146,7 +150,7 @@ class _DohDetailSettingsPageState extends State<DohDetailSettingsPage> {
                           height: 14,
                           child: CircularProgressIndicator(strokeWidth: 2),
                         )
-                      : const Icon(Symbols.speed_rounded, size: 16),
+                      : AppIcon(AppIcons.speed, size: 16),
                   label: Text(
                     _testingAll
                         ? context.l10n.dohDetail_testingSpeed
@@ -159,7 +163,7 @@ class _DohDetailSettingsPageState extends State<DohDetailSettingsPage> {
                 ),
                 TextButton.icon(
                   onPressed: _showAddServerDialog,
-                  icon: const Icon(Symbols.add_rounded, size: 16),
+                  icon: AppIcon(AppIcons.add, size: 16),
                   label: Text(context.l10n.common_add),
                   style: TextButton.styleFrom(
                     padding: const EdgeInsets.symmetric(horizontal: 8),
@@ -254,15 +258,15 @@ class _DohDetailSettingsPageState extends State<DohDetailSettingsPage> {
             SizedBox(
               width: 48,
               child: IconButton(
-                icon: const Icon(Symbols.speed_rounded, size: 20),
+                icon: AppIcon(AppIcons.speed, size: 20),
                 tooltip: S.current.dohDetail_testSpeed,
                 onPressed: () => _testServer(server),
                 visualDensity: VisualDensity.compact,
               ),
             ),
           SwipeDismissiblePopupMenuButton<String>(
-            icon: Icon(
-              Symbols.more_vert_rounded,
+            icon: AppIcon(
+              AppIcons.moreVert,
               size: 20,
               color: theme.colorScheme.onSurfaceVariant,
             ),
@@ -283,7 +287,7 @@ class _DohDetailSettingsPageState extends State<DohDetailSettingsPage> {
               PopupMenuItem(
                 value: 'copy',
                 child: ListTile(
-                  leading: const Icon(Symbols.content_copy_rounded, size: 20),
+                  leading: AppIcon(AppIcons.copy, size: 20),
                   title: Text(S.current.dohDetail_copyAddress),
                   dense: true,
                   contentPadding: EdgeInsets.zero,
@@ -293,7 +297,7 @@ class _DohDetailSettingsPageState extends State<DohDetailSettingsPage> {
                 PopupMenuItem(
                   value: 'edit',
                   child: ListTile(
-                    leading: const Icon(Symbols.edit_rounded, size: 20),
+                    leading: AppIcon(AppIcons.compose, size: 20),
                     title: Text(S.current.common_edit),
                     dense: true,
                     contentPadding: EdgeInsets.zero,
@@ -302,8 +306,8 @@ class _DohDetailSettingsPageState extends State<DohDetailSettingsPage> {
                 PopupMenuItem(
                   value: 'delete',
                   child: ListTile(
-                    leading: Icon(
-                      Symbols.delete_rounded,
+                    leading: AppIcon(
+                      AppIcons.trash,
                       size: 20,
                       color: theme.colorScheme.error,
                     ),
@@ -387,7 +391,7 @@ class _DohDetailSettingsPageState extends State<DohDetailSettingsPage> {
     }
 
     return ListTile(
-      leading: const Icon(Symbols.security_rounded),
+      leading: AppIcon(AppIcons.privacy),
       title: Text(S.current.dohDetail_echServer),
       subtitle: Text(
         echLabel,
@@ -395,7 +399,7 @@ class _DohDetailSettingsPageState extends State<DohDetailSettingsPage> {
           color: theme.colorScheme.onSurfaceVariant,
         ),
       ),
-      trailing: const Icon(Symbols.chevron_right_rounded),
+      trailing: AppIcon(AppIcons.chevronRight),
       onTap: () => _showEchServerDialog(servers, currentEch),
     );
   }
@@ -405,10 +409,10 @@ class _DohDetailSettingsPageState extends State<DohDetailSettingsPage> {
     return SegmentedCardGroup(
       children: [
         ListTile(
-          leading: const Icon(Symbols.storage_rounded),
+          leading: AppIcon(AppIcons.storage),
           title: Text(S.current.dohDetail_localDnsCache),
           trailing: IconButton(
-            icon: const Icon(Symbols.list_alt_rounded),
+            icon: AppIcon(AppIcons.listView),
             tooltip: S.current.dohDetail_viewDnsRecords,
             onPressed: _showDnsCacheRecords,
           ),
@@ -432,7 +436,7 @@ class _DohDetailSettingsPageState extends State<DohDetailSettingsPage> {
                           height: 16,
                           child: CircularProgressIndicator(strokeWidth: 2),
                         )
-                      : const Icon(Symbols.delete_rounded),
+                      : AppIcon(AppIcons.trash),
                   label: Text(
                     _dnsCacheBusy
                         ? S.current.dohDetail_processing
@@ -450,7 +454,7 @@ class _DohDetailSettingsPageState extends State<DohDetailSettingsPage> {
                           height: 16,
                           child: CircularProgressIndicator(strokeWidth: 2),
                         )
-                      : const Icon(Symbols.refresh_rounded),
+                      : AppIcon(AppIcons.reload),
                   label: Text(
                     _dnsCacheBusy
                         ? S.current.dohDetail_processing
@@ -1016,7 +1020,7 @@ class _DnsRecordsSheetState extends State<_DnsRecordsSheet> {
           TextField(
             controller: _searchController,
             decoration: InputDecoration(
-              prefixIcon: const Icon(Symbols.search_rounded, size: 20),
+              prefixIcon: AppIcon(AppIcons.magnifier, size: 20),
               hintText: l10n.dohDetail_searchHosts,
               isDense: true,
               border: OutlineInputBorder(
@@ -1042,7 +1046,7 @@ class _DnsRecordsSheetState extends State<_DnsRecordsSheet> {
               suffixIcon: _query.isEmpty
                   ? null
                   : IconButton(
-                      icon: const Icon(Symbols.close_rounded, size: 18),
+                      icon: AppIcon(AppIcons.close, size: 18),
                       onPressed: () => _searchController.clear(),
                     ),
             ),
@@ -1148,8 +1152,8 @@ class _DnsRecordGroupCardState extends State<_DnsRecordGroupCard> {
                         },
                         child: Padding(
                           padding: const EdgeInsets.all(6),
-                          child: Icon(
-                            Symbols.content_copy_rounded,
+                          child: AppIcon(
+                            AppIcons.copy,
                             size: 16,
                             color: theme.colorScheme.onSurfaceVariant,
                           ),
@@ -1159,8 +1163,8 @@ class _DnsRecordGroupCardState extends State<_DnsRecordGroupCard> {
                         AnimatedRotation(
                           turns: _expanded ? 0.5 : 0,
                           duration: const Duration(milliseconds: 180),
-                          child: Icon(
-                            Symbols.expand_more_rounded,
+                          child: AppIcon(
+                            AppIcons.chevronDown,
                             size: 20,
                             color: theme.colorScheme.onSurfaceVariant,
                           ),
@@ -1175,29 +1179,29 @@ class _DnsRecordGroupCardState extends State<_DnsRecordGroupCard> {
                     children: [
                       if (group.ips.isNotEmpty)
                         _StatusChip(
-                          icon: Symbols.public_rounded,
+                          icon: AppIcons.network,
                           label: '${group.ips.length} IP',
                         ),
                       if (group.maxTtl > Duration.zero)
                         _StatusChip(
-                          icon: Symbols.timer_rounded,
+                          icon: AppIcons.timer,
                           label: 'TTL ${_formatDnsRecordTtl(group.maxTtl)}',
                         ),
                       if (group.hasEch)
                         _StatusChip(
-                          icon: Symbols.shield_rounded,
+                          icon: AppIcons.privacy,
                           label: l10n.dohDetail_echAvailable,
                           tone: _ChipTone.success,
                         )
                       else if (group.hasEchNegative)
                         _StatusChip(
-                          icon: Symbols.shield_rounded,
+                          icon: AppIcons.privacy,
                           label: l10n.dohDetail_echUnavailable,
                           tone: _ChipTone.muted,
                         ),
                       if (group.stickyIp != null)
                         _StatusChip(
-                          icon: Symbols.push_pin_rounded,
+                          icon: AppIcons.pin,
                           label: '${l10n.dohDetail_stickyIp} ${group.stickyIp}',
                         ),
                     ],
@@ -1215,7 +1219,7 @@ class _DnsRecordGroupCardState extends State<_DnsRecordGroupCard> {
                 children: [
                   if (group.ips.isNotEmpty)
                     _RecordSection(
-                      icon: Symbols.public_rounded,
+                      icon: AppIcons.network,
                       label: l10n.dohDetail_ipAddresses,
                       values: group.ips,
                       copyText: group.ips.join('\n'),
@@ -1223,7 +1227,7 @@ class _DnsRecordGroupCardState extends State<_DnsRecordGroupCard> {
                   if (group.echConfig != null) ...[
                     if (group.ips.isNotEmpty) const SizedBox(height: 10),
                     _RecordSection(
-                      icon: Symbols.security_rounded,
+                      icon: AppIcons.privacy,
                       label: l10n.dohDetail_echConfig,
                       values: [group.echConfig!],
                       copyText: group.echConfig!,
@@ -1254,7 +1258,7 @@ class _StatusChip extends StatelessWidget {
     this.tone = _ChipTone.neutral,
   });
 
-  final IconData icon;
+  final AppIconSpec icon;
   final String label;
   final _ChipTone tone;
 
@@ -1286,7 +1290,7 @@ class _StatusChip extends StatelessWidget {
       child: Row(
         mainAxisSize: MainAxisSize.min,
         children: [
-          Icon(icon, size: 13, color: fg),
+          AppIcon(icon, size: 13, color: fg),
           const SizedBox(width: 4),
           Text(label, style: theme.textTheme.labelSmall?.copyWith(color: fg)),
         ],
@@ -1304,7 +1308,7 @@ class _RecordSection extends StatelessWidget {
     this.ellipsisLong = false,
   });
 
-  final IconData icon;
+  final AppIconSpec icon;
   final String label;
   final List<String> values;
   final String copyText;
@@ -1318,7 +1322,7 @@ class _RecordSection extends StatelessWidget {
       children: [
         Row(
           children: [
-            Icon(icon, size: 14, color: theme.colorScheme.onSurfaceVariant),
+            AppIcon(icon, size: 14, color: theme.colorScheme.onSurfaceVariant),
             const SizedBox(width: 6),
             Text(
               label,
@@ -1339,8 +1343,8 @@ class _RecordSection extends StatelessWidget {
               },
               child: Padding(
                 padding: const EdgeInsets.all(4),
-                child: Icon(
-                  Symbols.content_copy_rounded,
+                child: AppIcon(
+                  AppIcons.copy,
                   size: 14,
                   color: theme.colorScheme.onSurfaceVariant,
                 ),

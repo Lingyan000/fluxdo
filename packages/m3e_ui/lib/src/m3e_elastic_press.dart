@@ -1,13 +1,12 @@
 import 'dart:math' as math;
-import 'package:flutter/gestures.dart' show kPrimaryButton;
 
+import 'package:common_ui/common_ui.dart' show isReducedMotionEnabled;
+import 'package:flutter/gestures.dart' show kPrimaryButton;
 import 'package:material_ui/material_ui.dart';
 import 'package:flutter/physics.dart';
 import 'package:flutter/rendering.dart';
 import 'package:flutter/scheduler.dart';
 import 'package:flutter/services.dart';
-
-import 'm3e_flags.dart';
 
 /// 只负责绘制弹性反馈；点击、长按和滚动仍由原控件处理。
 /// 嵌套时由最外层统一绘制，避免按钮组和组内按钮重复形变。
@@ -62,9 +61,7 @@ class _ElasticPressState extends State<M3eElasticPress>
   void didChangeDependencies() {
     super.didChangeDependencies();
     _reduceMotion =
-        !M3eFlags.of(context).enabled ||
-        (MediaQuery.disableAnimationsOf(context) ||
-            MediaQuery.reduceMotionOf(context)) ||
+        isReducedMotionEnabled(context) ||
         !TickerMode.valuesOf(context).enabled ||
         context.dependOnInheritedWidgetOfExactType<_PressScope>() != null;
     _resetIfDisabled();

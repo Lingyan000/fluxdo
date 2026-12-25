@@ -451,14 +451,14 @@ class _AiPostReviewPopover extends StatelessWidget {
             if (isStaleForCurrentInput) ...[
               const SizedBox(height: 10),
               _NoticeBox(
-                icon: Symbols.history_rounded,
+                icon: AppIcons.history,
                 text: context.l10n.aiPostReview_previousResultNotice,
               ),
             ],
             if (result.usedCachedGuidelines) ...[
               const SizedBox(height: 12),
               _NoticeBox(
-                icon: Symbols.info_rounded,
+                icon: AppIcons.about,
                 text: context.l10n.aiPostReview_cachedGuidelines,
               ),
             ],
@@ -469,7 +469,7 @@ class _AiPostReviewPopover extends StatelessWidget {
               alignment: Alignment.centerRight,
               child: FilledButton.tonalIcon(
                 onPressed: onReviewAgain,
-                icon: const Icon(Symbols.refresh_rounded, size: 18),
+                icon: AppIcon(AppIcons.reload, size: 18),
                 label: Text(context.l10n.aiPostReview_reviewAgain),
               ),
             ),
@@ -481,17 +481,17 @@ class _AiPostReviewPopover extends StatelessWidget {
 
   _ReviewTone _toneFor(AiPostReviewLevel level) {
     return switch (level) {
-      AiPostReviewLevel.low => const _ReviewTone(
-        color: Color(0xFF2E7D32),
-        icon: Symbols.check_circle_rounded,
+      AiPostReviewLevel.low => _ReviewTone(
+        color: const Color(0xFF2E7D32),
+        icon: AppIcons.checkCircle,
       ),
-      AiPostReviewLevel.medium => const _ReviewTone(
-        color: Color(0xFFF57C00),
-        icon: Symbols.error_rounded,
+      AiPostReviewLevel.medium => _ReviewTone(
+        color: const Color(0xFFF57C00),
+        icon: AppIcons.error,
       ),
-      AiPostReviewLevel.high => const _ReviewTone(
-        color: Color(0xFFC62828),
-        icon: Symbols.warning_amber_rounded,
+      AiPostReviewLevel.high => _ReviewTone(
+        color: const Color(0xFFC62828),
+        icon: AppIcons.warning,
       ),
     };
   }
@@ -516,8 +516,8 @@ class _ModelInfoRow extends StatelessWidget {
     final theme = Theme.of(context);
     return Row(
       children: [
-        Icon(
-          Symbols.smart_toy_rounded,
+        AppIcon(
+          AppIcons.robot,
           size: 16,
           color: theme.colorScheme.onSurfaceVariant,
         ),
@@ -549,7 +549,7 @@ class _ReviewTone {
   const _ReviewTone({required this.color, required this.icon});
 
   final Color color;
-  final IconData icon;
+  final AppIconSpec icon;
 }
 
 class _LevelHeader extends StatelessWidget {
@@ -573,7 +573,7 @@ class _LevelHeader extends StatelessWidget {
       ),
       child: Row(
         children: [
-          Icon(tone.icon, size: 20, color: tone.color),
+          AppIcon(tone.icon, size: 20, color: tone.color),
           const SizedBox(width: 8),
           Text(
             context.l10n.aiPostReview_levelLabel,
@@ -662,7 +662,7 @@ class _SuggestionList extends StatelessWidget {
 class _NoticeBox extends StatelessWidget {
   const _NoticeBox({required this.icon, required this.text});
 
-  final IconData icon;
+  final AppIconSpec icon;
   final String text;
 
   @override
@@ -680,7 +680,7 @@ class _NoticeBox extends StatelessWidget {
       child: Row(
         crossAxisAlignment: CrossAxisAlignment.start,
         children: [
-          Icon(icon, size: 16, color: theme.colorScheme.onSecondaryContainer),
+          AppIcon(icon, size: 16, color: theme.colorScheme.onSecondaryContainer),
           const SizedBox(width: 8),
           Expanded(
             child: Text(

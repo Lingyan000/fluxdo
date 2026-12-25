@@ -286,7 +286,7 @@ class _TopicDetailOverlayState extends ConsumerState<TopicDetailOverlay> {
                           heroTag: null,
                           onPressed: nextRoot,
                           tooltip: context.l10n.nested_nextRoot,
-                          child: const Icon(Symbols.skip_next_rounded),
+                          child: AppIcon(AppIcons.skipNext),
                         ),
                       ),
                     ),
@@ -307,7 +307,7 @@ class _TopicDetailOverlayState extends ConsumerState<TopicDetailOverlay> {
                       heroTag: null,
                       onPressed: widget.onScrollToTop,
                       tooltip: context.l10n.topicDetail_scrollToTop,
-                      child: const Icon(Symbols.vertical_align_top_rounded),
+                      child: AppIcon(AppIcons.toTop),
                     ),
                     builder: (context, child) => _FloatingButtonSlot(
                       visible: TopicDetailOverlay.backToTopVisible(
@@ -522,7 +522,7 @@ class _GestureHintBubble extends StatelessWidget {
         child: Row(
           mainAxisSize: MainAxisSize.min,
           children: [
-            Icon(Symbols.swap_horiz_rounded, size: 18, color: foreground),
+            AppIcon(AppIcons.swap, size: 18, color: foreground),
             const SizedBox(width: 8),
             Flexible(
               child: Text(
@@ -532,7 +532,7 @@ class _GestureHintBubble extends StatelessWidget {
             ),
             IconButton(
               onPressed: onClose,
-              icon: Icon(Symbols.close_rounded, size: 18, color: foreground),
+              icon: AppIcon(AppIcons.close, size: 18, color: foreground),
               tooltip: context.l10n.common_close,
               visualDensity: VisualDensity.compact,
             ),

@@ -1,3 +1,4 @@
+import 'package:app_icons/app_icons.dart';
 import 'package:material_ui/material_ui.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 
@@ -46,11 +47,11 @@ abstract class MetaverseService {
 
   String description(BuildContext context);
 
-  IconData get icon;
+  AppIconSpec get icon;
 
   /// 构建服务图标。官方服务使用 [icon]，第三方插件可覆写为随包静态 SVG 渲染。
   Widget buildIcon(BuildContext context, {double? size, Color? color}) =>
-      Icon(icon, size: size, color: color);
+      AppIcon(icon, size: size, color: color);
 
   /// 未开启卡片上图标底色用主色系还是第三色系，仅用于区分相邻服务。
   bool get useTertiaryTone => false;

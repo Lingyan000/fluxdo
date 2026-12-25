@@ -42,8 +42,7 @@ class MiniAppMenuContent<T> extends StatelessWidget {
                 children: [
                   Row(
                     children: [
-                      Icon(
-                        item.icon,
+                      item.buildIcon(
                         size: prominent ? 26 : 21,
                         color: item.destructive ? colors.error : context.emphasis.accent,
                       ),
@@ -148,8 +147,7 @@ class MiniAppMenuContent<T> extends StatelessWidget {
                             child: Column(
                               mainAxisSize: MainAxisSize.min,
                               children: [
-                                Icon(
-                                  item.icon,
+                                item.buildIcon(
                                   size: 25,
                                   color: context.emphasis.accent,
                                 ),

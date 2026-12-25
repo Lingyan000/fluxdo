@@ -47,6 +47,7 @@ import 'package:fluxdo/utils/platform_utils.dart';
 import 'package:m3e_ui/m3e_ui.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 
+import '../helpers/app_icon_finder.dart';
 import '../helpers/preview_fonts.dart';
 
 const _captureDir = String.fromEnvironment('GROUP_CAPTURE_DIR');
@@ -489,14 +490,14 @@ void _expectSearchAlignment(WidgetTester tester, Finder field) {
   final center = tester.getCenter(shell).dy;
   final searchIcon = find.descendant(
     of: field,
-    matching: find.byIcon(Symbols.search_rounded),
+    matching: findAppIcon(AppIcons.magnifier),
   );
   final input = find.descendant(of: field, matching: find.byType(EditableText));
   final hint = tester.widget<TextField>(field).decoration!.hintText!;
   expect(tester.getCenter(searchIcon).dy, closeTo(center, 0.5));
   final clearIcon = find.descendant(
     of: field,
-    matching: find.byIcon(Symbols.close_rounded),
+    matching: findAppIcon(AppIcons.close),
   );
   if (clearIcon.evaluate().isNotEmpty) {
     expect(tester.getCenter(clearIcon).dy, closeTo(center, 0.5));
@@ -1308,6 +1309,8 @@ void main() {
     await tester.pumpAndSettle();
     expect(service.postRequests.map((item) => item.$1), [false, true, true]);
     expect(service.memberRequests, isEmpty);
+    final filterIcon = findAppIcon(AppIcons.filter);
+    expect(tester.widget<AppIcon>(filterIcon).fill, 0);
     await tester.tap(find.widgetWithText(TextButton, '全部分类'));
     await tester.pumpAndSettle();
     final picker = find.byType(CategorySelectionSheet);
@@ -1321,6 +1324,7 @@ void main() {
     await tester.tap(find.descendant(of: picker, matching: find.text('开发调优')));
     await tester.pumpAndSettle();
     expect(service.postRequests.last.$3, 42);
+    expect(tester.widget<AppIcon>(filterIcon).fill, 1);
     await tester.tap(find.text('话题'));
     await tester.pumpAndSettle();
     expect(service.topicRequests, [(0, 42)]);
@@ -1342,6 +1346,7 @@ void main() {
     await tester.pumpAndSettle();
     expect(service.topicRequests, [(0, 42), (0, null)]);
     expect(find.widgetWithText(TextButton, '全部分类'), findsOneWidget);
+    expect(tester.widget<AppIcon>(filterIcon).fill, 0);
     expect(tester.takeException(), isNull);
   });
 

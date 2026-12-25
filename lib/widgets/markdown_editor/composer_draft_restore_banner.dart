@@ -177,8 +177,8 @@ class ComposerDraftRestoreBanner extends StatelessWidget {
               ),
               child: SizedBox.square(
                 dimension: 34,
-                child: Icon(
-                  Symbols.history_rounded,
+                child: AppIcon(
+                  AppIcons.history,
                   size: 18,
                   color: context.emphasis.accent,
                 ),

@@ -59,8 +59,8 @@ class TopicListUpdateBanner extends StatelessWidget {
                       crossAxisAlignment: CrossAxisAlignment.center,
                       mainAxisSize: MainAxisSize.min,
                       children: [
-                        Icon(
-                          Symbols.arrow_upward_rounded,
+                        AppIcon(
+                          AppIcons.up,
                           size: 14,
                           color: context.emphasis.accent,
                         ),

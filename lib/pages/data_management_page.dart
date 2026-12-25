@@ -2,8 +2,11 @@ import 'package:common_ui/common_ui.dart';
 import 'package:file_picker/file_picker.dart';
 import 'package:material_ui/material_ui.dart';
 import 'package:app_icons/app_icons.dart';
+
+import '../widgets/settings/settings_tiles.dart';
 import '../modules/metaverse/plugin/providers/metaverse_plugin_providers.dart';
 import '../modules/metaverse/plugin/metaverse_plugin_backup.dart';
+
 import 'package:dynamic_color/dynamic_color.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:cross_file/cross_file.dart';
@@ -364,7 +367,7 @@ class _CacheManagementSectionState
           children: [
             _buildLocalDataTile(
               theme: theme,
-              icon: Symbols.document_scanner_rounded,
+              icon: AppIcons.scan,
               title: context.l10n.dataManagement_ocrModel,
               size: _ocrModelSize,
               emptyLabel: context.l10n.dataManagement_ocrModelNotDownloaded,
@@ -372,14 +375,14 @@ class _CacheManagementSectionState
             ),
             _buildLocalDataTile(
               theme: theme,
-              icon: Symbols.smart_toy_rounded,
+              icon: AppIcons.assistant,
               title: context.l10n.dataManagement_aiChatData,
               size: _aiChatDataSize,
               onClear: _isClearing ? null : _clearAiChatData,
             ),
             _buildLocalDataTile(
               theme: theme,
-              icon: Symbols.cookie_rounded,
+              icon: AppIcons.cookie,
               title: context.l10n.dataManagement_cookieCache,
               size: _cookieCacheSize,
               onClear: _isClearing ? null : _clearCookieCache,
@@ -461,7 +464,7 @@ class _CacheManagementSectionState
 
   Widget _buildLocalDataTile({
     required ThemeData theme,
-    required IconData icon,
+    required AppIconSpec icon,
     required String title,
     required int size,
     String? emptyLabel,
@@ -471,7 +474,7 @@ class _CacheManagementSectionState
         ? emptyLabel
         : _formatCacheSize(size);
     return ListTile(
-      leading: Icon(icon),
+      leading: AppIcon(icon),
       title: Text(title),
       subtitle: Text(subtitle),
       trailing: TextButton(
@@ -721,29 +724,16 @@ class DataBackupSection extends ConsumerWidget {
 
   @override
   Widget build(BuildContext context, WidgetRef ref) {
-    final theme = Theme.of(context);
     return SegmentedCardGroup(
       children: [
-        ListTile(
-          leading: const Icon(Symbols.save_alt_rounded),
-          title: Text(context.l10n.dataManagement_exportData),
-          subtitle: Text(context.l10n.dataManagement_exportDesc),
-          trailing: Icon(
-            Symbols.chevron_right_rounded,
-            color: theme.colorScheme.outline.withValues(alpha: 0.4),
-            size: 20,
-          ),
+        SettingsActionTile(
+          title: context.l10n.dataManagement_exportData,
+          description: context.l10n.dataManagement_exportDesc,
           onTap: () => _exportData(context, ref),
         ),
-        ListTile(
-          leading: const Icon(Symbols.folder_open_rounded),
-          title: Text(context.l10n.dataManagement_importData),
-          subtitle: Text(context.l10n.dataManagement_importDesc),
-          trailing: Icon(
-            Symbols.chevron_right_rounded,
-            color: theme.colorScheme.outline.withValues(alpha: 0.4),
-            size: 20,
-          ),
+        SettingsActionTile(
+          title: context.l10n.dataManagement_importData,
+          description: context.l10n.dataManagement_importDesc,
           onTap: () => _importData(context, ref),
         ),
       ],

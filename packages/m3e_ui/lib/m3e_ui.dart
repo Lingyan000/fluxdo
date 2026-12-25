@@ -1,7 +1,6 @@
 /// Material 3 Expressive 组件库。
 ///
 /// 收口应用内所有 M3E 风格控件与运动规格:
-/// - [M3eFlags]:全局开关(ThemeExtension),关闭时组件回退经典形态;
 /// - [M3eMotion]:M3E motion scheme 的六档弹簧 token 与解析解曲线工具;
 /// - [LoadingSpinner]:LoadingIndicator(不定态)的 1:1 复刻;
 /// - [M3eLinearProgress]:wavy 线性进度条(确定态 + 不定态);
@@ -18,7 +17,6 @@ export 'src/m3e_button_group.dart';
 export 'src/m3e_circular_progress.dart';
 export 'src/m3e_elastic_press.dart';
 export 'src/m3e_fab_menu.dart';
-export 'src/m3e_flags.dart';
 export 'src/m3e_linear_progress.dart';
 export 'src/m3e_motion.dart';
 export 'src/m3e_navigation_bar.dart';

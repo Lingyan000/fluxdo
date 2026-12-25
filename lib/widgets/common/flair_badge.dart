@@ -138,8 +138,8 @@ class FlairBadge extends StatelessWidget {
         : BlobImageCache.contentBucket;
     Widget fallback() {
       if (_isSvg) {
-        return Icon(
-          Symbols.broken_image_rounded,
+        return AppIcon(
+          AppIcons.imageBroken,
           size: imageSize * 0.8,
           color: Theme.of(context).colorScheme.outline,
         );

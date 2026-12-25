@@ -667,7 +667,7 @@ class _NestedPostListState extends ConsumerState<NestedPostList> {
               alignment: AlignmentDirectional.centerStart,
               child: TextButton.icon(
                 key: const ValueKey('nested-resume-reading'),
-                icon: const Icon(Icons.history_rounded),
+                icon: AppIcon(AppIcons.history),
                 onPressed: widget.onResume,
                 label: Text(
                   context.l10n.nested_resumeReading(
@@ -931,8 +931,8 @@ class _NestedPostListState extends ConsumerState<NestedPostList> {
         children: [
           Row(
             children: [
-              Icon(
-                Symbols.account_tree_rounded,
+              AppIcon(
+                AppIcons.nestedView,
                 size: 16,
                 color: theme.colorScheme.onSurfaceVariant,
               ),
@@ -953,7 +953,7 @@ class _NestedPostListState extends ConsumerState<NestedPostList> {
             children: [
               if (widget.onViewFullTopic != null)
                 ActionChip(
-                  avatar: const Icon(Symbols.arrow_back_rounded, size: 16),
+                  avatar: AppIcon(AppIcons.back, size: 16),
                   label: Text(context.l10n.nested_contextViewFullTopic),
                   onPressed: widget.onViewFullTopic,
                 ),
@@ -961,7 +961,7 @@ class _NestedPostListState extends ConsumerState<NestedPostList> {
                   ns.topAncestorPostNumber != null &&
                   widget.onViewParentContext != null)
                 ActionChip(
-                  avatar: const Icon(Symbols.arrow_upward_rounded, size: 16),
+                  avatar: AppIcon(AppIcons.up, size: 16),
                   label: Text(context.l10n.nested_contextViewParent),
                   onPressed: () =>
                       widget.onViewParentContext!(ns.topAncestorPostNumber!),
@@ -986,8 +986,8 @@ class _NestedPostListState extends ConsumerState<NestedPostList> {
             child: Row(
               mainAxisSize: MainAxisSize.min,
               children: [
-                Icon(
-                  Symbols.refresh_rounded,
+                AppIcon(
+                  AppIcons.reload,
                   size: 16,
                   color: context.emphasis.accent,
                 ),

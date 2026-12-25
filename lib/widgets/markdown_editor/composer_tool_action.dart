@@ -31,7 +31,6 @@ class ComposerToolAction {
     required this.run,
     this.id = '',
     this.pinId,
-    this.menuSymbol,
     this.quickLabel,
     this.children = const [],
     this.searchText = '',
@@ -58,7 +57,6 @@ class ComposerToolAction {
 
   String get keyId => pinId ?? (id.isEmpty ? label : id);
   final String? pinId;
-  final IconData? menuSymbol;
   final String id;
 
   /// 快捷搜索面板展平展示时使用的完整名称（例如「标注 · Note」），

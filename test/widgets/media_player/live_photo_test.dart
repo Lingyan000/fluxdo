@@ -27,6 +27,8 @@ import 'package:fluxdo/services/navigation/app_route_observer.dart';
 import 'package:fluxdo/utils/url_helper.dart';
 import 'package:fluxdo/widgets/content/discourse_html_content/image_utils.dart';
 
+import '../../helpers/app_icon_finder.dart';
+
 class _Player extends VideoPlayerPlatform {
   final events = <int, StreamController<VideoEvent>>{};
   final calls = <String>[];
@@ -397,7 +399,7 @@ void main() {
     );
     expect(tester.getSize(visual).height, lessThan(size.height));
     expect(size.height, greaterThanOrEqualTo(44));
-    expect(find.byIcon(AppIcons.play), findsNothing);
+    expect(findAppIcon(AppIcons.play), findsNothing);
     await tester.tap(find.byType(LivePhotoPlayButton));
     await tester.pump();
     await tester.pump(const Duration(milliseconds: 120));
@@ -539,9 +541,9 @@ void main() {
         'https://example.test/motion.mp4',
       );
       expect(find.byType(LivePhotoViewerOverlay), findsOneWidget);
-      expect(find.byIcon(Symbols.edit_rounded), findsOneWidget);
-      expect(find.byIcon(Symbols.save_alt_rounded), findsOneWidget);
-      expect(find.byIcon(Symbols.close_rounded), findsOneWidget);
+      expect(findAppIcon(AppIcons.compose), findsOneWidget);
+      expect(findAppIcon(AppIcons.download), findsOneWidget);
+      expect(findAppIcon(AppIcons.close), findsOneWidget);
       await tester.pump(const Duration(milliseconds: 250));
       expect(player.calls.where((call) => call == 'create'), hasLength(1));
       expect(player.calls, isNot(contains('play')));
@@ -569,11 +571,11 @@ void main() {
       image.controller.reset();
       await tester.pump();
       if (desktop) {
-        await tester.tap(find.byIcon(Symbols.rotate_right_rounded));
+        await tester.tap(findAppIcon(AppIcons.rotateRight));
         await tester.pump();
         final rotated = tester.getRect(find.byType(LivePhotoVideoSurface));
         expect(rotated.width / rotated.height, closeTo(3 / 2, .01));
-        await tester.tap(find.byIcon(Symbols.rotate_left_rounded));
+        await tester.tap(findAppIcon(AppIcons.rotateLeft));
         await tester.pump();
       } else {
         final drag = await tester.startGesture(surfaceBefore.center);
@@ -589,7 +591,7 @@ void main() {
             )
             .fold(1, (result, widget) => result * widget.opacity);
         final liveOpacity = opacityAbove(button);
-        final toolbarOpacity = opacityAbove(find.byIcon(Symbols.close_rounded));
+        final toolbarOpacity = opacityAbove(findAppIcon(AppIcons.close));
         expect(liveOpacity, lessThan(1));
         expect(
           liveOpacity,
@@ -600,7 +602,7 @@ void main() {
         await drag.cancel();
         await tester.pumpAndSettle();
       }
-      await tester.tap(find.byIcon(Symbols.close_rounded));
+      await tester.tap(findAppIcon(AppIcons.close));
       await tester.pumpAndSettle();
       expect(
         tester.widget<LivePhoto>(find.byType(LivePhoto)).expandOnTap,
@@ -676,7 +678,7 @@ void main() {
     await tester.tap(button);
     await tester.pump();
     expect(cache.requests, hasLength(1), reason: '点击复用正在准备的任务');
-    await tester.tap(find.byIcon(Symbols.close_rounded));
+    await tester.tap(findAppIcon(AppIcons.close));
     await tester.pump();
     expect(cache.consumers.single.isCancelled, isTrue);
     player.initialized(0);

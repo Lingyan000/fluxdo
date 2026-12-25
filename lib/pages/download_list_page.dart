@@ -95,7 +95,7 @@ class _DownloadListPageState extends ConsumerState<DownloadListPage> {
         actions: [
           if (downloads.any((e) => e.status == DownloadItemStatus.completed))
             IconButton(
-              icon: const Icon(Symbols.delete_sweep_rounded),
+              icon: AppIcon(AppIcons.clearList),
               tooltip: context.l10n.myBrowser_clearCompleted,
               onPressed: () => _confirmClear(context),
             ),
@@ -107,7 +107,7 @@ class _DownloadListPageState extends ConsumerState<DownloadListPage> {
                 mainAxisAlignment: MainAxisAlignment.center,
                 children: [
                   AppEmptyIcon(
-                    Symbols.download_rounded,
+                    AppIcons.download,
                     size: 64,
                     color: theme.colorScheme.onSurfaceVariant.withValues(
                       alpha: 0.4,
@@ -143,13 +143,13 @@ class _DownloadListPageState extends ConsumerState<DownloadListPage> {
                         if (item.status == DownloadItemStatus.completed &&
                             ShareUtils.canShareFiles)
                           SwipeAction(
-                            icon: Symbols.share_rounded,
+                            icon: AppIcons.share,
                             color: context.appColors.blue,
                             label: S.current.common_share,
                             onPressed: () => _shareFile(item),
                           ),
                         SwipeAction(
-                          icon: Symbols.delete_rounded,
+                          icon: AppIcons.trash,
                           color: context.appColors.red,
                           label: S.current.myBrowser_delete,
                           onPressed: () => ref
@@ -209,20 +209,16 @@ class _DownloadListPageState extends ConsumerState<DownloadListPage> {
       return;
     }
 
-    final actions = <(String, IconData, String)>[
-      ('open', Symbols.file_open_rounded, S.current.exportHistory_openFile),
+    final actions = <(String, AppIconSpec, String)>[
+      ('open', AppIcons.fileOpen, S.current.exportHistory_openFile),
       // 桌面端「保存」本身就是另存为对话框，不重复给两行
       if (PlatformUtils.isDesktop || PublicFileChannel.hasPublicDownloads)
-        ('save', Symbols.save_alt_rounded, S.current.export_deliverSave),
+        ('save', AppIcons.download, S.current.export_deliverSave),
       if (!PlatformUtils.isDesktop)
-        (
-          'saveAs',
-          Symbols.drive_folder_upload_rounded,
-          S.current.export_deliverSaveAs,
-        ),
+        ('saveAs', AppIcons.upload, S.current.export_deliverSaveAs),
       if (ShareUtils.canShareFiles)
-        ('share', Symbols.share_rounded, S.current.common_share),
-      ('delete', Symbols.delete_rounded, S.current.myBrowser_delete),
+        ('share', AppIcons.share, S.current.common_share),
+      ('delete', AppIcons.trash, S.current.myBrowser_delete),
     ];
 
     await AppBottomSheet.show<void>(
@@ -234,7 +230,7 @@ class _DownloadListPageState extends ConsumerState<DownloadListPage> {
         children: [
           for (final (id, icon, label) in actions)
             ListTile(
-              leading: Icon(
+              leading: AppIcon(
                 icon,
                 color: id == 'delete' ? Theme.of(ctx).colorScheme.error : null,
               ),
@@ -364,7 +360,11 @@ class _DownloadCard extends StatelessWidget {
                   borderRadius: context.shapes.borderRadius(12),
                 ),
               ),
-              child: Icon(_statusIcon, color: _statusColor(context), size: 24),
+              child: AppIcon(
+                _statusIcon,
+                color: _statusColor(context),
+                size: 24,
+              ),
             ),
             const SizedBox(width: 16),
             Expanded(
@@ -419,7 +419,7 @@ class _DownloadCard extends StatelessWidget {
               ),
             ),
             const SizedBox(width: 8),
-            Icon(
+            AppIcon(
               _trailingIcon,
               color: theme.colorScheme.outline.withValues(alpha: 0.4),
               size: 20,
@@ -441,25 +441,25 @@ class _DownloadCard extends StatelessWidget {
     }
   }
 
-  IconData get _statusIcon {
+  AppIconSpec get _statusIcon {
     switch (item.status) {
       case DownloadItemStatus.downloading:
-        return Symbols.downloading_rounded;
+        return AppIcons.downloading;
       case DownloadItemStatus.completed:
-        return Symbols.download_done_rounded;
+        return AppIcons.downloadDone;
       case DownloadItemStatus.failed:
-        return Symbols.error_rounded;
+        return AppIcons.error;
     }
   }
 
-  IconData get _trailingIcon {
+  AppIconSpec get _trailingIcon {
     switch (item.status) {
       case DownloadItemStatus.downloading:
-        return Symbols.close_rounded;
+        return AppIcons.close;
       case DownloadItemStatus.completed:
-        return Symbols.open_in_new_rounded;
+        return AppIcons.openInNew;
       case DownloadItemStatus.failed:
-        return Symbols.refresh_rounded;
+        return AppIcons.reload;
     }
   }
 

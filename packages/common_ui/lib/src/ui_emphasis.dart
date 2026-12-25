@@ -1,3 +1,4 @@
+import 'package:flux_ui/flux_ui.dart';
 import 'package:material_ui/material_ui.dart';
 
 /// 强调色的两种用途 token：调用方声明意图，取值由主题决定。
@@ -24,6 +25,34 @@ class UiEmphasis extends ThemeExtension<UiEmphasis> {
   /// 从 [theme] 取 token（只有 ThemeData、没有 context 的地方用）。
   static UiEmphasis of(ThemeData theme) =>
       theme.extension<UiEmphasis>() ?? UiEmphasis.fallback(theme.colorScheme);
+
+  /// 配色只在宿主转换一次。墨色控件与文字链接保留各自的颜色。
+  FluxColors colorsFor(ColorScheme scheme) => (
+    surface: scheme.surface,
+    panel: scheme.surfaceContainerLow,
+    panelHighest: scheme.surfaceContainerHighest,
+    outline: scheme.outline,
+    shadow: scheme.shadow,
+    tonal: scheme.secondaryContainer,
+    onTonal: scheme.onSecondaryContainer,
+    foreground: scheme.onSurface,
+    secondary: scheme.onSurfaceVariant,
+    border: scheme.outlineVariant,
+    accent: accent,
+    onAccent: _onControl(accent, scheme),
+    selected: selected,
+    onSelected: _onControl(selected, scheme),
+    link: scheme.primary,
+    danger: scheme.error,
+    disabled: scheme.onSurface.withValues(alpha: 0.38),
+  );
+
+  // 优先沿用宿主已校准的色对。局部指定独立强调色时取对比度更高的一端。
+  static Color _onControl(Color color, ColorScheme scheme) {
+    if (color == scheme.primary) return scheme.onPrimary;
+    if (color == scheme.onSurface) return scheme.surface;
+    return color.computeLuminance() > 0.179 ? Colors.black : Colors.white;
+  }
 
   @override
   UiEmphasis copyWith({Color? accent, Color? selected}) => UiEmphasis(
@@ -69,13 +98,12 @@ class TopBarIconScope extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     final theme = Theme.of(context);
-    final emphasis = context.emphasis;
-    final disabled = theme.colorScheme.onSurface.withValues(alpha: 0.38);
-    final foreground = WidgetStateProperty.resolveWith<Color?>((states) {
-      if (states.contains(WidgetState.disabled)) return disabled;
-      if (states.contains(WidgetState.selected)) return emphasis.selected;
-      return emphasis.accent;
-    });
+    final colors =
+        FluxTheme.maybeOf(context)?.colors ??
+        UiEmphasis.of(theme).colorsFor(theme.colorScheme);
+    final foreground = WidgetStateProperty.resolveWith<Color?>(
+      (states) => colors.iconColor(states, prominent: true),
+    );
     final base = theme.iconButtonTheme.style ?? const ButtonStyle();
     return IconButtonTheme(
       data: IconButtonThemeData(

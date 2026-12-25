@@ -90,15 +90,15 @@ class _AiModelSelectSheetState extends ConsumerState<_AiModelSelectSheet> {
                 textAlignVertical: TextAlignVertical.center,
                 decoration: InputDecoration(
                   hintText: context.l10n.ai_modelSearchHint,
-                  prefixIcon: Icon(
-                    Symbols.search_rounded,
+                  prefixIcon: AppIcon(
+                    AppIcons.magnifier,
                     size: 20,
                     color: theme.colorScheme.onSurfaceVariant,
                   ),
                   suffixIcon: _query.isEmpty
                       ? null
                       : IconButton(
-                          icon: const Icon(Symbols.close_rounded, size: 18),
+                          icon: AppIcon(AppIcons.close, size: 18),
                           visualDensity: VisualDensity.compact,
                           onPressed: () {
                             _searchController.clear();
@@ -185,8 +185,8 @@ class _AiModelSelectSheetState extends ConsumerState<_AiModelSelectSheet> {
       child: Column(
         mainAxisSize: MainAxisSize.min,
         children: [
-          Icon(
-            Symbols.search_off_rounded,
+          AppIcon(
+            AppIcons.searchEmpty,
             size: 40,
             color: theme.colorScheme.onSurfaceVariant.withValues(alpha: 0.4),
           ),
@@ -426,8 +426,8 @@ class _AiModelSelectSheetState extends ConsumerState<_AiModelSelectSheet> {
                     mainAxisSize: MainAxisSize.min,
                     children: [
                       if (section.isFavorites)
-                        Icon(
-                          Symbols.favorite_rounded,
+                        AppIcon(
+                          AppIcons.heart,
                           size: 18,
                           color: theme.colorScheme.error,
                         )
@@ -568,13 +568,13 @@ class _ModelRow extends StatelessWidget {
                                 children: [
                                   if (isImageOut)
                                     _CapabilityBadge(
-                                      icon: Symbols.image_rounded,
+                                      icon: AppIcons.photo,
                                       label: 'image',
                                       color: context.appColors.orange,
                                     ),
                                   if (item.model.input.contains(Modality.image))
                                     _CapabilityBadge(
-                                      icon: Symbols.visibility_rounded,
+                                      icon: AppIcons.preview,
                                       label: 'vision',
                                       color: theme.colorScheme.tertiary,
                                     ),
@@ -582,7 +582,7 @@ class _ModelRow extends StatelessWidget {
                                     ModelAbility.reasoning,
                                   ))
                                     _CapabilityBadge(
-                                      icon: Symbols.psychology_alt_rounded,
+                                      icon: AppIcons.thinking,
                                       label: 'reasoning',
                                       color: theme.colorScheme.secondary,
                                     ),
@@ -590,7 +590,7 @@ class _ModelRow extends StatelessWidget {
                                     ModelAbility.tool,
                                   ))
                                     _CapabilityBadge(
-                                      icon: Symbols.build_rounded,
+                                      icon: AppIcons.wrench,
                                       label: 'tool',
                                       color: theme.colorScheme.primary,
                                     ),
@@ -612,8 +612,8 @@ class _ModelRow extends StatelessWidget {
                   ? context.l10n.ai_modelFavoriteRemove
                   : context.l10n.ai_modelFavoriteAdd,
               onPressed: onToggleFavorite,
-              icon: Icon(
-                Symbols.favorite_rounded,
+              icon: AppIcon(
+                AppIcons.heart,
                 fill: isFavorite ? 1 : 0,
                 size: 20,
                 color: isFavorite
@@ -622,8 +622,8 @@ class _ModelRow extends StatelessWidget {
               ),
             ),
             if (isCurrent) ...[
-              Icon(
-                Symbols.check_circle_rounded,
+              AppIcon(
+                AppIcons.checkCircle,
                 size: 20,
                 color: context.emphasis.selected,
               ),
@@ -642,7 +642,7 @@ class _CapabilityBadge extends StatelessWidget {
     required this.color,
   });
 
-  final IconData icon;
+  final AppIconSpec icon;
   final String label;
   final Color color;
 
@@ -659,7 +659,7 @@ class _CapabilityBadge extends StatelessWidget {
       child: Row(
         mainAxisSize: MainAxisSize.min,
         children: [
-          Icon(icon, size: 10, color: color),
+          AppIcon(icon, size: 10, color: color),
           const SizedBox(width: 3),
           Text(
             label,

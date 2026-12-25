@@ -52,7 +52,7 @@ class ActivityPostCard extends StatelessWidget {
   final ({int index, int count}) position;
   final String title;
   final String actionLabel;
-  final IconData? actionIcon;
+  final Object? actionIcon;
   final VoidCallback onTap;
   final VoidCallback? onLongPress;
   final VoidCallback? onPreviewIntent;
@@ -100,8 +100,8 @@ class ActivityPostCard extends StatelessWidget {
           crossAxisAlignment: WrapCrossAlignment.center,
           children: [
             if (actionIcon != null)
-              Icon(
-                actionIcon,
+              AppIcon(
+                actionIcon!,
                 size: 15,
                 color: accepted ? context.emphasis.selected : secondary,
               ),
@@ -181,8 +181,8 @@ class ActivityPostCard extends StatelessWidget {
                 if (showBodyFirst) ...[
                   Padding(
                     padding: const EdgeInsets.only(top: 2),
-                    child: Icon(
-                      Symbols.chat_bubble_outline_rounded,
+                    child: AppIcon(
+                      AppIcons.comment,
                       size: 15,
                       color: secondary,
                     ),
@@ -232,8 +232,8 @@ class ActivityPostCard extends StatelessWidget {
               child: Row(
                 mainAxisSize: MainAxisSize.min,
                 children: [
-                  Icon(
-                    Symbols.circle,
+                  AppIcon(
+                    AppIcons.dot,
                     size: 8,
                     color: ColorUtils.category(category.color, theme),
                   ),
@@ -293,7 +293,7 @@ class ActivityTopicCard extends StatelessWidget {
       author: topic.posters.firstOrNull?.user,
       title: topic.title,
       actionLabel: context.l10n.userProfile_tabVotes,
-      actionIcon: Symbols.how_to_vote_rounded,
+      actionIcon: AppIcons.poll,
       excerpt: topic.excerpt,
       categoryId: int.tryParse(topic.categoryId),
       categories: categories,
@@ -313,12 +313,12 @@ class ActivityTopicCard extends StatelessWidget {
             crossAxisAlignment: WrapCrossAlignment.center,
             children: [
               if (topic.closed)
-                Icon(Symbols.lock_rounded, size: 16, color: color),
+                AppIcon(AppIcons.topicClosed, size: 16, color: color),
               if (topic.hasAcceptedAnswer || topic.canHaveAnswer)
-                Icon(
+                AppIcon(
                   topic.hasAcceptedAnswer
-                      ? Symbols.check_box_rounded
-                      : Symbols.check_box_outline_blank_rounded,
+                      ? AppIcons.solved
+                      : AppIcons.unanswered,
                   size: 16,
                   color: topic.hasAcceptedAnswer
                       ? context.emphasis.selected
@@ -326,17 +326,17 @@ class ActivityTopicCard extends StatelessWidget {
                 ),
               for (final (icon, count, label) in [
                 (
-                  Symbols.chat_bubble_rounded,
+                  AppIcons.comment,
                   replies,
                   context.l10n.topic_replyCount(replies),
                 ),
                 (
-                  Symbols.visibility_rounded,
+                  AppIcons.preview,
                   topic.views,
                   context.l10n.topic_viewCount('${topic.views}'),
                 ),
                 (
-                  Symbols.favorite_border_rounded,
+                  AppIcons.heart,
                   topic.likeCount,
                   context.l10n.topic_likeCount('${topic.likeCount}'),
                 ),
@@ -346,7 +346,7 @@ class ActivityTopicCard extends StatelessWidget {
                   child: Row(
                     mainAxisSize: MainAxisSize.min,
                     children: [
-                      Icon(icon, size: 14, color: color),
+                      AppIcon(icon, size: 14, color: color),
                       const SizedBox(width: 4),
                       Text(NumberUtils.formatCount(count), style: style),
                     ],

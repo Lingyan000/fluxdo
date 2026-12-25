@@ -1,8 +1,9 @@
 import 'package:app_icons/app_icons.dart';
 import 'package:common_ui/common_ui.dart';
 import 'package:cupertino_ui/cupertino_ui.dart' show CupertinoPageTransitionsBuilder;
+import 'package:flux_ui/flux_ui.dart';
 import 'package:material_ui/material_ui.dart';
-import 'package:fluxdo_render/fluxdo_render.dart' show FluxdoRenderStyle;
+import 'package:fluxdo_render/fluxdo_render.dart' show FluxdoRenderGlyph, FluxdoRenderIcons, FluxdoRenderStyle;
 import 'package:m3e_ui/m3e_ui.dart';
 
 import '../models/content_display_style.dart';
@@ -25,7 +26,7 @@ class AppThemeBridge extends StatelessWidget {
     final icons = appIconThemeDefaults.merge(Theme.of(context).iconTheme);
     // ignore: deprecated_member_use
     return MaterialUiCompatibilityBridge(
-      child: IconTheme(data: icons, child: child),
+      child: FluxThemeBridge(child: IconTheme(data: icons, child: child)),
     );
   }
 }
@@ -118,15 +119,9 @@ ButtonStyle _m3eIconButtonShapeStyle(UiShapes shapes) => ButtonStyle(
 /// 不设这一层时，Flutter 会把全局 `iconTheme`（正文图标的 onSurface）
 /// 灌给没显式设色的图标按钮，与显式写次要色的按钮同处一行时深浅不一。
 /// 顶栏图标由 AppBar 的图标主题覆盖，仍是强调色。
-ButtonStyle _iconButtonColors(ColorScheme scheme, UiEmphasis emphasis) =>
-    IconButton.styleFrom(foregroundColor: scheme.onSurfaceVariant).copyWith(
-      foregroundColor: WidgetStateProperty.resolveWith((states) {
-        if (states.contains(WidgetState.disabled)) {
-          return scheme.onSurface.withValues(alpha: 0.38);
-        }
-        if (states.contains(WidgetState.selected)) return emphasis.selected;
-        return scheme.onSurfaceVariant;
-      }),
+ButtonStyle _iconButtonColors(FluxColors colors) =>
+    IconButton.styleFrom(foregroundColor: colors.secondary).copyWith(
+      foregroundColor: WidgetStateProperty.resolveWith(colors.iconColor),
     );
 
 /// 统一构建三档输入框风格（填充 / 描边 / 下划线），保证 TextField 与
@@ -303,8 +298,7 @@ DropdownMenuThemeData _buildDropdownMenuTheme(
   ),
 );
 
-/// light/dark 共用的 ThemeData 装配(两侧必须对称,尤其 M3eFlags ——
-/// ThemeData.lerp 对单边缺失的 extension 不插值而是瞬时并入)。
+/// 明暗两侧须注入相同的扩展类型，保证主题切换时可插值。
 ThemeData buildAppTheme(
   ColorScheme scheme,
   AppColors colors,
@@ -317,14 +311,13 @@ ThemeData buildAppTheme(
   ThemeStyle style = ThemeStyle.material,
   ContentDisplayStyle contentDisplayStyle = ContentDisplayStyle.defaults,
 }) {
-  final m3e = themeState.m3eEnabled;
   final fullShape = RoundedSuperellipseBorder(
     borderRadius: BorderRadius.all(shapes.radius(9999)),
   );
   final roundButtonStyle = ButtonStyle(
     shape: WidgetStatePropertyAll(fullShape),
   );
-  final buttonStyle = m3e ? _m3ePressedShapeStyle(shapes) : roundButtonStyle;
+  final buttonStyle = _m3ePressedShapeStyle(shapes);
   // 强调 token：墨色控件的主题里，入口图标与选中标记一起换成墨色
   final inkControls = style.controls == ControlStyle.ink;
   final emphasisColor = inkControls ? scheme.onSurface : scheme.primary;
@@ -350,6 +343,9 @@ ThemeData buildAppTheme(
     ),
     iconTheme: appIconThemeDefaults.copyWith(color: scheme.onSurface),
     primaryIconTheme: appIconThemeDefaults.copyWith(color: scheme.onPrimary),
+    actionIconTheme: const ActionIconThemeData(
+      backButtonIconBuilder: _buildBackIcon,
+    ),
     // 操作入口使用强调色；正文辅助图标仍继承 onSurface，业务状态可显式覆写。
     appBarTheme: AppBarThemeData(
       // 透明顶栏的颜色无法表示下方插画或纹理的明暗。内置背景沿用主题底色
@@ -362,9 +358,9 @@ ThemeData buildAppTheme(
     ),
     listTileTheme: ListTileThemeData(iconColor: emphasis.accent),
     extensions: [
-      M3eFlags(enabled: m3e),
       colors,
       colors.render,
+      const FluxdoRenderIcons(builder: _buildRenderIcon),
       shapes,
       shapes.render,
       emphasis,
@@ -383,26 +379,21 @@ ThemeData buildAppTheme(
             : null,
       ),
     ],
-    // year2023: false 启用进度条/滑块的 M3E 翻新(圆角端点/track gap/
-    // stop indicator/16dp 滑轨+竖条 thumb)。字段虽标记 deprecated,但
-    // trackGap 等新样式只由它驱动,官方 M3E 独立包落地前只能走这里。
-    // circularTrackPadding 归零:新样式默认 4dp 内边距会把存量
-    // SizedBox(20) 小圈的可画区吃掉 8dp。
-    // ignore: deprecated_member_use
-    progressIndicatorTheme: ProgressIndicatorThemeData(
+    // 保留圆角轨道与竖条滑块，去掉小尺寸进度环的默认内边距。
+    progressIndicatorTheme: const ProgressIndicatorThemeData(
       // ignore: deprecated_member_use
-      year2023: !m3e,
+      year2023: false,
       circularTrackPadding: EdgeInsets.zero,
     ),
     // ignore: deprecated_member_use
-    sliderTheme: SliderThemeData(year2023: !m3e),
+    sliderTheme: const SliderThemeData(year2023: false),
     filledButtonTheme: FilledButtonThemeData(style: buttonStyle),
     elevatedButtonTheme: ElevatedButtonThemeData(style: buttonStyle),
     outlinedButtonTheme: OutlinedButtonThemeData(style: buttonStyle),
     textButtonTheme: TextButtonThemeData(style: buttonStyle),
     iconButtonTheme: IconButtonThemeData(
-      style: (m3e ? _m3eIconButtonShapeStyle(shapes) : roundButtonStyle).merge(
-        _iconButtonColors(scheme, emphasis),
+      style: _m3eIconButtonShapeStyle(shapes).merge(
+        _iconButtonColors(emphasis.colorsFor(scheme)),
       ),
     ),
     navigationBarTheme: NavigationBarThemeData(indicatorShape: fullShape),
@@ -549,6 +540,74 @@ TextStyle? _titleFont(TextStyle? style, String? titleFont) {
       ?generic,
     ],
   );
+}
+
+Widget _buildBackIcon(BuildContext context) => AppIcon(AppIcons.back);
+
+/// 阅读与编辑共用同一组图标。渲染包新增语义时由穷尽匹配提示宿主接入。
+Widget _buildRenderIcon(FluxdoRenderGlyph glyph, {double? size, Color? color}) {
+  final icon = switch (glyph) {
+    FluxdoRenderGlyph.about => AppIcons.about,
+    FluxdoRenderGlyph.add => AppIcons.add,
+    FluxdoRenderGlyph.addPhoto => AppIcons.addPhoto,
+    FluxdoRenderGlyph.alignCenter => AppIcons.alignCenter,
+    FluxdoRenderGlyph.alignLeft => AppIcons.alignLeft,
+    FluxdoRenderGlyph.alignRight => AppIcons.alignRight,
+    FluxdoRenderGlyph.article => AppIcons.article,
+    FluxdoRenderGlyph.audio => AppIcons.audio,
+    FluxdoRenderGlyph.back => AppIcons.back,
+    FluxdoRenderGlyph.blockSpoiler => AppIcons.blockSpoiler,
+    FluxdoRenderGlyph.bold => AppIcons.bold,
+    FluxdoRenderGlyph.boxChecked || FluxdoRenderGlyph.todo => AppIcons.boxChecked,
+    FluxdoRenderGlyph.boxUnchecked => AppIcons.boxUnchecked,
+    FluxdoRenderGlyph.cancelCircle => AppIcons.cancelCircle,
+    FluxdoRenderGlyph.carousel => AppIcons.carousel,
+    FluxdoRenderGlyph.check => AppIcons.check,
+    FluxdoRenderGlyph.checkCircle => AppIcons.checkCircle,
+    FluxdoRenderGlyph.chevronDown => AppIcons.chevronDown,
+    FluxdoRenderGlyph.chevronLeft => AppIcons.chevronLeft,
+    FluxdoRenderGlyph.chevronRight => AppIcons.chevronRight,
+    FluxdoRenderGlyph.clock => AppIcons.clock,
+    FluxdoRenderGlyph.compose => AppIcons.compose,
+    FluxdoRenderGlyph.copy => AppIcons.copy,
+    FluxdoRenderGlyph.debug => AppIcons.debug,
+    FluxdoRenderGlyph.down => AppIcons.down,
+    FluxdoRenderGlyph.download => AppIcons.download,
+    FluxdoRenderGlyph.dragHandle => AppIcons.dragHandle,
+    FluxdoRenderGlyph.expand => AppIcons.expand,
+    FluxdoRenderGlyph.film => AppIcons.film,
+    FluxdoRenderGlyph.folder => AppIcons.folder,
+    FluxdoRenderGlyph.forward => AppIcons.forward,
+    FluxdoRenderGlyph.grid => AppIcons.grid,
+    FluxdoRenderGlyph.hash => AppIcons.hash,
+    FluxdoRenderGlyph.help => AppIcons.help,
+    FluxdoRenderGlyph.idea => AppIcons.idea,
+    FluxdoRenderGlyph.imageBroken => AppIcons.imageBroken,
+    FluxdoRenderGlyph.italic => AppIcons.italic,
+    FluxdoRenderGlyph.lab => AppIcons.lab,
+    FluxdoRenderGlyph.lightning => AppIcons.lightning,
+    FluxdoRenderGlyph.listView => AppIcons.listView,
+    FluxdoRenderGlyph.moreHoriz => AppIcons.moreHoriz,
+    FluxdoRenderGlyph.network => AppIcons.network,
+    FluxdoRenderGlyph.note => AppIcons.note,
+    FluxdoRenderGlyph.numberedList => AppIcons.numberedList,
+    FluxdoRenderGlyph.openInNew => AppIcons.openInNew,
+    FluxdoRenderGlyph.photo => AppIcons.photo,
+    FluxdoRenderGlyph.play => AppIcons.play,
+    FluxdoRenderGlyph.playCircle => AppIcons.playCircle,
+    FluxdoRenderGlyph.poll => AppIcons.poll,
+    FluxdoRenderGlyph.quote => AppIcons.quote,
+    FluxdoRenderGlyph.sourceCode => AppIcons.sourceCode,
+    FluxdoRenderGlyph.strikethrough => AppIcons.strikethrough,
+    FluxdoRenderGlyph.tableOfContents => AppIcons.tableOfContents,
+    FluxdoRenderGlyph.tag => AppIcons.tag,
+    FluxdoRenderGlyph.textLines => AppIcons.textLines,
+    FluxdoRenderGlyph.trash => AppIcons.trash,
+    FluxdoRenderGlyph.up => AppIcons.up,
+    FluxdoRenderGlyph.video => AppIcons.video,
+    FluxdoRenderGlyph.warning => AppIcons.warning,
+  };
+  return AppIcon(icon, size: size, color: color);
 }
 
 /// 帖子正文的排版风格（标题字体、引用块外观、内容展示偏好）。

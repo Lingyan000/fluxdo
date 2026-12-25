@@ -374,10 +374,10 @@ class _ReadLaterBubbleState extends ConsumerState<ReadLaterBubble>
               1 + (0.135 * lift - 0.095 * squeeze) * (1 - open) * (1 - out);
           final ring = (1 - open).clamp(0.0, 1.0) * (1 - out);
           final icon = !_picking
-              ? Symbols.book_ribbon_rounded
+              ? AppIcons.readLater
               : _selection == null
-              ? Symbols.close_rounded
-              : Symbols.check_rounded;
+              ? AppIcons.close
+              : AppIcons.check;
           return Transform.scale(
             alignment: edge,
             scale: reduced ? 1 : scale,
@@ -407,7 +407,7 @@ class _ReadLaterBubbleState extends ConsumerState<ReadLaterBubble>
                                 backgroundColor: colors.inverseSurface,
                               ),
                             ),
-                          Icon(
+                          AppIcon(
                             icon,
                             fill: hold * (1 - Curves.easeOut.transform(out)),
                             size: 24,

@@ -18,7 +18,6 @@ import 'package:fluxdo/providers/theme_provider.dart';
 import 'package:fluxdo/providers/core_providers.dart';
 import 'package:fluxdo/models/user.dart';
 import 'package:fluxdo/utils/platform_utils.dart';
-import 'package:m3e_ui/m3e_ui.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 
 import '../support/cf_test_platform.dart';
@@ -229,7 +228,6 @@ void main() {
         ],
         child: TranslationProvider(
           child: MaterialApp(
-            theme: ThemeData(extensions: const [M3eFlags()]),
             localizationsDelegates: GlobalMaterialLocalizations.delegates,
             supportedLocales: AppLocaleUtils.supportedLocales,
             home: MiniAppRunnerPage(
@@ -314,7 +312,6 @@ void main() {
             ],
             child: TranslationProvider(
               child: MaterialApp(
-                theme: ThemeData(extensions: const [M3eFlags()]),
                 localizationsDelegates: GlobalMaterialLocalizations.delegates,
                 supportedLocales: AppLocaleUtils.supportedLocales,
                 home: MiniAppRunnerPage(
@@ -407,7 +404,6 @@ void main() {
           ],
           child: TranslationProvider(
             child: MaterialApp(
-              theme: ThemeData(extensions: const [M3eFlags()]),
               localizationsDelegates: GlobalMaterialLocalizations.delegates,
               supportedLocales: AppLocaleUtils.supportedLocales,
               home: MiniAppRunnerPage(
@@ -535,7 +531,6 @@ void main() {
             ],
             child: TranslationProvider(
               child: MaterialApp(
-                theme: ThemeData(extensions: const [M3eFlags()]),
                 localizationsDelegates: GlobalMaterialLocalizations.delegates,
                 supportedLocales: AppLocaleUtils.supportedLocales,
                 home: MiniAppRunnerPage(

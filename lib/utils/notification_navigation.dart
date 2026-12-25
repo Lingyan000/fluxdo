@@ -289,7 +289,7 @@ class _NotificationPagerDialogState extends State<_NotificationPagerDialog>
           if (!useSidebar)
             pageDialogTopButton(
               tooltip: context.l10n.notification_showList,
-              icon: Symbols.list_rounded,
+              icon: AppIcons.listView,
               onPressed: () {
                 if (_drawerController.isForwardOrCompleted) {
                   _drawerController.reverse();
@@ -300,12 +300,12 @@ class _NotificationPagerDialogState extends State<_NotificationPagerDialog>
             ),
           pageDialogTopButton(
             tooltip: context.l10n.notification_previous,
-            icon: Symbols.keyboard_arrow_up_rounded,
+            icon: AppIcons.chevronUp,
             onPressed: _index > 0 ? () => _goTo(_index - 1) : null,
           ),
           pageDialogTopButton(
             tooltip: context.l10n.notification_next,
-            icon: Symbols.keyboard_arrow_down_rounded,
+            icon: AppIcons.chevronDown,
             onPressed: _index < widget.playlist.length - 1
                 ? () => _goTo(_index + 1)
                 : null,

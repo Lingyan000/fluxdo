@@ -40,8 +40,8 @@ class ReaderTocPanel extends StatelessWidget {
             padding: const EdgeInsets.fromLTRB(16, 12, 8, 8),
             child: Row(
               children: [
-                Icon(
-                  Symbols.toc_rounded,
+                AppIcon(
+                  AppIcons.tableOfContents,
                   size: 20,
                   color: context.emphasis.accent,
                 ),
@@ -61,7 +61,7 @@ class ReaderTocPanel extends StatelessWidget {
                     onPressed: onClose,
                     visualDensity: VisualDensity.compact,
                     tooltip: l10n.topicDetail_tocCollapse,
-                    icon: const Icon(AppIcons.chevronLeft, size: 20),
+                    icon: AppIcon(AppIcons.chevronLeft, size: 20),
                   ),
               ],
             ),
@@ -75,7 +75,7 @@ class ReaderTocPanel extends StatelessWidget {
         Expanded(
           child: headings.isEmpty
               ? AppEmptyState(
-                  icon: const Icon(Symbols.toc_rounded),
+                  icon: AppIcon(AppIcons.tableOfContents),
                   title: l10n.reader_emptyToc,
                 )
               : _buildHeadingList(context),

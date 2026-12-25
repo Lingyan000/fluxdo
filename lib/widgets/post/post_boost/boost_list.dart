@@ -50,6 +50,7 @@ class _BoostListState extends State<BoostList>
   static const double _chipSpacing = 6;
   static const double _controlChipWidth = 28;
 
+  int _boostPlayToken = 0;
   bool _showAllRows = false;
   String? _activeGroupKey;
   BuildContext? _activePopoverContext;
@@ -339,8 +340,8 @@ class _BoostListState extends State<BoostList>
   Widget _buildToggleChip(bool expanded) {
     return _InlineControlChip(
       icon: expanded
-          ? Symbols.chevron_left_rounded
-          : Symbols.chevron_right_rounded,
+          ? AppIcons.chevronLeft
+          : AppIcons.chevronRight,
       onTap: _toggleRows,
     );
   }
@@ -350,7 +351,12 @@ class _BoostListState extends State<BoostList>
     return Tooltip(
       message: 'Boost',
       child: GestureDetector(
-        onTap: widget.onAddBoost,
+        onTap: widget.onAddBoost == null
+            ? null
+            : () {
+                setState(() => _boostPlayToken++);
+                widget.onAddBoost!();
+              },
         child: Container(
           height: 28,
           width: 28,
@@ -360,8 +366,8 @@ class _BoostListState extends State<BoostList>
             ),
             shape: context.shapes.circle(),
           ),
-          child: Icon(
-            Symbols.rocket_launch_rounded,
+          child: AppActionIcon.boost(
+            playToken: _boostPlayToken,
             size: 14,
             color: theme.colorScheme.onSurfaceVariant,
           ),
@@ -536,7 +542,7 @@ class _BoostListState extends State<BoostList>
 }
 
 class _InlineControlChip extends StatelessWidget {
-  final IconData icon;
+  final AppIconSpec icon;
   final VoidCallback? onTap;
 
   const _InlineControlChip({required this.icon, this.onTap});
@@ -546,7 +552,7 @@ class _InlineControlChip extends StatelessWidget {
     final theme = Theme.of(context);
     return Semantics(
       button: true,
-      label: icon == Symbols.chevron_left_rounded ? '收起' : '展开',
+      label: icon == AppIcons.chevronLeft ? '收起' : '展开',
       child: GestureDetector(
         onTap: onTap,
         child: Container(
@@ -561,7 +567,7 @@ class _InlineControlChip extends StatelessWidget {
               borderRadius: context.shapes.borderRadius(16),
             ),
           ),
-          child: Icon(
+          child: AppIcon(
             icon,
             size: 16,
             color: theme.colorScheme.onSurfaceVariant,

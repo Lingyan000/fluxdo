@@ -159,8 +159,8 @@ class SearchPreviewDialog extends ConsumerWidget {
               alignment: PlaceholderAlignment.middle,
               child: Padding(
                 padding: const EdgeInsets.only(right: 5),
-                child: Icon(
-                  Symbols.lock_rounded,
+                child: AppIcon(
+                  AppIcons.topicClosed,
                   size: 17,
                   color: theme.colorScheme.onSurfaceVariant,
                 ),
@@ -171,8 +171,8 @@ class SearchPreviewDialog extends ConsumerWidget {
               alignment: PlaceholderAlignment.middle,
               child: Padding(
                 padding: const EdgeInsets.only(right: 5),
-                child: Icon(
-                  Symbols.archive_rounded,
+                child: AppIcon(
+                  AppIcons.archive,
                   size: 17,
                   color: theme.colorScheme.onSurfaceVariant,
                 ),
@@ -376,10 +376,10 @@ class SearchPreviewDialog extends ConsumerWidget {
       fontWeight: FontWeight.w500,
     );
 
-    Widget stat(IconData icon, int count) => Row(
+    Widget stat(AppIconSpec icon, int count) => Row(
       mainAxisSize: MainAxisSize.min,
       children: [
-        Icon(icon, size: 14, color: metaColor),
+        AppIcon(icon, size: 14, color: metaColor),
         const SizedBox(width: 3),
         Text(NumberUtils.formatCount(count), style: statStyle),
       ],
@@ -399,15 +399,15 @@ class SearchPreviewDialog extends ConsumerWidget {
         children: [
           if (topic != null) ...[
             stat(
-              Symbols.chat_bubble_rounded,
+              AppIcons.comment,
               (topic.postsCount - 1).clamp(0, 999999),
             ),
             const SizedBox(width: 14),
           ],
-          stat(Symbols.favorite_border_rounded, post.likeCount),
+          stat(AppIcons.heart, post.likeCount),
           if (topic != null) ...[
             const SizedBox(width: 14),
-            stat(Symbols.visibility_rounded, topic.views),
+            stat(AppIcons.preview, topic.views),
           ],
           const Spacer(),
           // 分享
@@ -423,7 +423,7 @@ class SearchPreviewDialog extends ConsumerWidget {
                 );
                 SharePlus.instance.share(ShareParams(text: url));
               },
-              icon: const Icon(Symbols.share_rounded, size: 20),
+              icon: AppIcon(AppIcons.share, size: 20),
               tooltip: context.l10n.common_share,
               visualDensity: VisualDensity.compact,
             ),
@@ -434,7 +434,7 @@ class SearchPreviewDialog extends ConsumerWidget {
               Navigator.of(context).pop();
               onOpen?.call();
             },
-            icon: const Icon(Symbols.open_in_new_rounded, size: 18),
+            icon: AppIcon(AppIcons.openInNew, size: 18),
             label: Text(context.l10n.common_viewDetails),
           ),
         ],

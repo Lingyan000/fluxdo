@@ -22,6 +22,8 @@ import 'package:material_ui/material_ui.dart';
 import 'package:rfw/formats.dart';
 import 'package:rfw/rfw.dart';
 
+import '../../helpers/app_icon_finder.dart';
+
 void main() {
   late Runtime runtime;
   late DynamicContent data;
@@ -158,7 +160,7 @@ void main() {
     await show(tester, 'Image(url:"https://images.example.org/cover.png",width:180,height:140)');
     await tester.runAsync(() => precacheImage(ResizeImage(MemoryImage(imageBytes),
       width: 1024, height: 1024, policy: ResizeImagePolicy.fit), tester.element(find.byType(RemoteWidget))));
-    await tester.tap(find.byIcon(Symbols.broken_image_rounded));
+    await tester.tap(findAppIcon(AppIcons.imageBroken));
     await tester.pumpAndSettle();
     expect([reads, retries], [1, 1]);
     expect(tester.widget<RawImage>(find.byType(RawImage)).image, isNotNull);
@@ -323,7 +325,7 @@ void main() {
     expect(viewer.imageLoader, isNotNull);
     expect(find.byType(Dialog), findsNothing);
     expect(requests.map((u) => u.toString()), ['https://images.example/p.png']);
-    expect(find.byIcon(Symbols.save_alt_rounded), findsOneWidget);
+    expect(findAppIcon(AppIcons.download), findsOneWidget);
     final image = tester.widget<GestureImageView>(
       find.byType(GestureImageView),
     );
@@ -353,9 +355,9 @@ void main() {
     await tester.pump();
     await tester.pump(const Duration(milliseconds: 350));
     expect(find.byType(ImageViewerPage), findsOneWidget);
-    final save = find.widgetWithIcon(IconButton, Symbols.save_alt_rounded);
+    final save = findAppIconButton(AppIcons.download);
     expect(tester.widget<IconButton>(save).onPressed, isNull);
-    await tester.tap(find.byIcon(Symbols.close_rounded));
+    await tester.tap(findAppIcon(AppIcons.close));
     await tester.pumpAndSettle();
     pending.complete(imageBytes);
     await tester.pumpAndSettle();
@@ -410,12 +412,12 @@ void main() {
     expect(
       tester
           .widget<IconButton>(
-            find.widgetWithIcon(IconButton, Symbols.save_alt_rounded),
+            findAppIconButton(AppIcons.download),
           )
           .onPressed,
       isNotNull,
     );
-    await tester.tap(find.byIcon(Symbols.close_rounded));
+    await tester.tap(findAppIcon(AppIcons.close));
     await tester.pumpAndSettle();
     expect(tester.takeException(), isNull);
   });
@@ -429,7 +431,7 @@ void main() {
     await tester.pumpAndSettle();
     expect(find.byType(ImageViewerPage), findsOneWidget);
     expect(requests, hasLength(1));
-    await tester.tap(find.byIcon(Symbols.close_rounded));
+    await tester.tap(findAppIcon(AppIcons.close));
     await tester.pumpAndSettle();
     await show(
       tester,
@@ -449,7 +451,7 @@ void main() {
     await tester.tap(previewButton());
     await tester.pumpAndSettle();
     expect(find.byType(ImageViewerPage), findsOneWidget);
-    await tester.tap(find.byIcon(Symbols.close_rounded));
+    await tester.tap(findAppIcon(AppIcons.close));
     await tester.pumpAndSettle();
     expect(find.byType(ImageViewerPage), findsNothing);
     expect(find.byType(Dialog), findsOneWidget);

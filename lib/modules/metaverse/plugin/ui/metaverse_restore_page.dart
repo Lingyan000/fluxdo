@@ -104,7 +104,7 @@ class _RestoreState extends ConsumerState<MetaverseRestorePage> {
         .when(
           loading: () => const Center(child: LoadingSpinner()),
           error: (_, _) => AppEmptyState(
-            icon: const Icon(Symbols.error_outline_rounded),
+            icon: AppIcon(AppIcons.error),
             title: context.l10n.metaverse_restoreFailed,
           ),
           data: (items) => ListView(
@@ -114,7 +114,7 @@ class _RestoreState extends ConsumerState<MetaverseRestorePage> {
               const SizedBox(height: 16),
               if (items.isEmpty)
                 AppEmptyState(
-                  icon: const Icon(Symbols.restore_rounded),
+                  icon: AppIcon(AppIcons.history),
                   title: context.l10n.metaverse_restoreEmpty,
                 ),
               SegmentedCardGroup(
@@ -125,10 +125,10 @@ class _RestoreState extends ConsumerState<MetaverseRestorePage> {
                       subtitle: Text(item['source'] as String),
                       leading: _busy == item['manifest']['id']
                           ? const LoadingSpinner(size: 24)
-                          : const Icon(Symbols.restore_rounded),
+                          : AppIcon(AppIcons.history),
                       onTap: _busy == null ? () => _restore(item) : null,
                       trailing: IconButton(
-                        icon: const Icon(Symbols.close_rounded),
+                        icon: AppIcon(AppIcons.close),
                         tooltip: context.l10n.common_remove,
                         onPressed: _busy != null
                             ? null

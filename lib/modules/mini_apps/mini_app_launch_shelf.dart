@@ -65,17 +65,13 @@ class MiniAppGalleryHeader extends StatelessWidget {
               onPressed: refreshing ? null : onRefresh,
               icon: refreshing
                   ? const LoadingSpinner(size: 20)
-                  : const Icon(Symbols.refresh_rounded),
+                  : AppIcon(AppIcons.reload),
             ),
           if (onClose != null)
             IconButton.filledTonal(
               tooltip: l.miniApp_backToCommunity,
               onPressed: onClose,
-              icon: Icon(
-                isLayer
-                    ? Symbols.keyboard_arrow_up_rounded
-                    : Symbols.arrow_back_rounded,
-              ),
+              icon: AppIcon(isLayer ? AppIcons.chevronUp : AppIcons.back),
             ),
         ],
       ),
@@ -154,8 +150,8 @@ class MiniAppRecentSection extends StatelessWidget {
                   style: theme.textTheme.titleSmall,
                 ),
                 const Spacer(),
-                Icon(
-                  Symbols.history_rounded,
+                AppIcon(
+                  AppIcons.history,
                   size: 18,
                   color: theme.colorScheme.onSurfaceVariant,
                 ),
@@ -221,8 +217,8 @@ class MiniAppRecentSection extends StatelessWidget {
                                     ],
                                   ),
                                   if (featured)
-                                    Icon(
-                                      Symbols.arrow_outward_rounded,
+                                    AppIcon(
+                                      AppIcons.arrowOut,
                                       size: 24,
                                       color: theme.colorScheme.onSurface,
                                     ),

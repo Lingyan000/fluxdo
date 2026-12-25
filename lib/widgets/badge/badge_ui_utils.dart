@@ -1,8 +1,10 @@
+import 'package:app_icons/app_icons.dart';
 import 'package:common_ui/common_ui.dart';
 import 'package:material_ui/material_ui.dart';
 import 'package:font_awesome_flutter/font_awesome_flutter.dart';
 
 import '../../models/badge.dart';
+import '../../utils/font_awesome_helper.dart';
 import '../../../../../l10n/s.dart';
 
 class BadgeUIUtils {
@@ -119,16 +121,16 @@ class BadgeUIUtils {
   // Icons & Text
   // ---------------------------------------------------------------------------
 
-  static FaIconData getBadgeIcon(BadgeType type) {
-    // Can differentiate icons if needed, currently uniform
-    switch (type) {
-      case BadgeType.gold:
-        return FontAwesomeIcons.medal;
-      case BadgeType.silver:
-        return FontAwesomeIcons.medal;
-      case BadgeType.bronze:
-        return FontAwesomeIcons.medal;
-    }
+  /// 优先展示站点指定的字形，未指定或无法识别时使用应用的奖章。
+  static Widget buildBadgeIcon(
+    String? name, {
+    required double size,
+    required Color color,
+  }) {
+    final icon = FontAwesomeHelper.getIcon(name);
+    return icon == null
+        ? AppIcon(AppIcons.medal, size: size, color: color)
+        : FaIcon(icon, size: size, color: color);
   }
 
   static String getBadgeTypeName(BadgeType type) {

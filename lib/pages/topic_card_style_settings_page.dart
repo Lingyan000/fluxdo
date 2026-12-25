@@ -9,6 +9,10 @@ import 'package:app_icons/app_icons.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:m3e_ui/m3e_ui.dart';
 
+import '../widgets/settings/settings_list_style.dart';
+import '../widgets/settings/settings_tiles.dart';
+import '../widgets/settings/settings_presentation.dart';
+import '../widgets/settings/settings_section_header.dart';
 import '../l10n/s.dart';
 import '../models/category.dart';
 import '../models/topic.dart';
@@ -127,19 +131,17 @@ class _TopicCardStyleSettingsPageState
     final listView = ListView(
       padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 12),
       children: [
-        _buildSectionHeader(
-          theme,
-          l10n.topicCardStyle_preview,
-          Symbols.preview_rounded,
+        SettingsSectionHeader(
+          title: l10n.topicCardStyle_preview,
+          icon: AppIcons.preview,
         ),
         const SizedBox(height: 12),
         _buildPreviewCard(context, style),
         const SizedBox(height: 24),
 
-        _buildSectionHeader(
-          theme,
-          l10n.topicCardStyle_titleFontSize,
-          Symbols.format_size_rounded,
+        SettingsSectionHeader(
+          title: l10n.topicCardStyle_titleFontSize,
+          icon: AppIcons.textSize,
         ),
         const SizedBox(height: 12),
         SegmentedCardGroup(
@@ -147,10 +149,9 @@ class _TopicCardStyleSettingsPageState
         ),
         const SizedBox(height: 24),
 
-        _buildSectionHeader(
-          theme,
-          l10n.topicCardStyle_avatarGroup,
-          Symbols.account_circle_rounded,
+        SettingsSectionHeader(
+          title: l10n.topicCardStyle_avatarGroup,
+          icon: AppIcons.account,
         ),
         const SizedBox(height: 12),
         SegmentedCardGroup(
@@ -162,28 +163,22 @@ class _TopicCardStyleSettingsPageState
               },
               child: Column(
                 children: [
-                  RadioListTile<TopicCardAvatarLayout>(
-                    title: Text(l10n.topicCardStyle_avatarLayoutInline),
-                    subtitle: Text(l10n.topicCardStyle_avatarLayoutInlineDesc),
+                  SettingsRadioTile<TopicCardAvatarLayout>(
+                    title: l10n.topicCardStyle_avatarLayoutInline,
+                    description: l10n.topicCardStyle_avatarLayoutInlineDesc,
                     value: TopicCardAvatarLayout.inline,
                   ),
-                  RadioListTile<TopicCardAvatarLayout>(
-                    title: Text(l10n.topicCardStyle_avatarLayoutColumn),
-                    subtitle: Text(l10n.topicCardStyle_avatarLayoutColumnDesc),
+                  SettingsRadioTile<TopicCardAvatarLayout>(
+                    title: l10n.topicCardStyle_avatarLayoutColumn,
+                    description: l10n.topicCardStyle_avatarLayoutColumnDesc,
                     value: TopicCardAvatarLayout.column,
                   ),
                 ],
               ),
             ),
-            M3eSwitchListTile(
-              title: Text(l10n.topicCardStyle_animatedAvatar),
-              subtitle: Text(l10n.topicCardStyle_animatedAvatarDesc),
-              secondary: Icon(
-                Symbols.gif_box_rounded,
-                color: style.animatedAvatar
-                    ? theme.colorScheme.primary
-                    : theme.colorScheme.onSurfaceVariant,
-              ),
+            SettingsSwitchTile(
+              title: l10n.topicCardStyle_animatedAvatar,
+              description: l10n.topicCardStyle_animatedAvatarDesc,
               value: style.animatedAvatar,
               onChanged: (v) => _update(style.copyWith(animatedAvatar: v)),
             ),
@@ -191,10 +186,9 @@ class _TopicCardStyleSettingsPageState
         ),
         const SizedBox(height: 24),
 
-        _buildSectionHeader(
-          theme,
-          l10n.topicCardStyle_fieldsGroup,
-          Symbols.checklist_rounded,
+        SettingsSectionHeader(
+          title: l10n.topicCardStyle_fieldsGroup,
+          icon: AppIcons.checklist,
         ),
         const SizedBox(height: 4),
         // 骨架字段说明:分类/标题/时间/未读/头像恒定显示
@@ -210,63 +204,48 @@ class _TopicCardStyleSettingsPageState
         const SizedBox(height: 12),
         SegmentedCardGroup(
           children: [
-            _fieldSwitch(
-              theme,
-              icon: Symbols.person_rounded,
+            SettingsSwitchTile(
               title: l10n.topicCardStyle_showAuthor,
               value: style.showAuthor,
               onChanged: (v) => _update(style.copyWith(showAuthor: v)),
             ),
-            _fieldSwitch(
-              theme,
-              icon: Symbols.tag_rounded,
+            SettingsSwitchTile(
               title: l10n.topicCardStyle_showTags,
               value: style.showTags,
               onChanged: (v) => _update(style.copyWith(showTags: v)),
             ),
-            _fieldSwitch(
-              theme,
-              icon: Symbols.chat_bubble_rounded,
+            SettingsSwitchTile(
               title: l10n.topicCardStyle_showReplies,
               value: style.showReplies,
               onChanged: (v) => _update(style.copyWith(showReplies: v)),
             ),
-            _fieldSwitch(
-              theme,
-              icon: Symbols.favorite_rounded,
+            SettingsSwitchTile(
               title: l10n.topicCardStyle_showLikes,
               value: style.showLikes,
               onChanged: (v) => _update(style.copyWith(showLikes: v)),
             ),
-            _fieldSwitch(
-              theme,
-              icon: Symbols.visibility_rounded,
+            SettingsSwitchTile(
               title: l10n.topicCardStyle_showViews,
-              subtitle: l10n.topicCardStyle_showViewsDesc,
+              description: l10n.topicCardStyle_showViewsDesc,
               value: style.showViews,
               onChanged: (v) => _update(style.copyWith(showViews: v)),
             ),
-            _fieldSwitch(
-              theme,
-              icon: Symbols.subject_rounded,
+            SettingsSwitchTile(
               title: l10n.topicCardStyle_showExcerpt,
-              subtitle: l10n.topicCardStyle_showExcerptDesc,
+              description: l10n.topicCardStyle_showExcerptDesc,
               value: style.showExcerpt,
               onChanged: (v) => _update(style.copyWith(showExcerpt: v)),
             ),
-            _fieldSwitch(
-              theme,
-              icon: Symbols.image_rounded,
+            SettingsSwitchTile(
               title: l10n.topicCardStyle_showImages,
-              subtitle: l10n.topicCardStyle_showImagesDesc,
+              description: l10n.topicCardStyle_showImagesDesc,
               value: style.showImages,
               onChanged: (v) => _update(style.copyWith(showImages: v)),
             ),
-            _fieldSwitch(
-              theme,
-              icon: Symbols.cloud_download_rounded,
+            SettingsSwitchTile(
               title: l10n.topicCardStyle_allowExcerptFetch,
-              subtitle: l10n.topicCardStyle_allowExcerptFetchDesc,
+              description: l10n.topicCardStyle_allowExcerptFetchDesc,
+              compactDescription: l10n.topicCardStyle_allowExcerptFetchDesc,
               value: style.allowExcerptFetch,
               onChanged: _setAllowExcerptFetch,
             ),
@@ -279,7 +258,7 @@ class _TopicCardStyleSettingsPageState
             onPressed: style.isDefault
                 ? null
                 : () => _update(TopicCardStyle.defaults),
-            icon: const Icon(Symbols.restart_alt_rounded),
+            icon: AppIcon(AppIcons.reset),
             label: Text(l10n.topicCardStyle_resetDefault),
           ),
         ),
@@ -288,14 +267,18 @@ class _TopicCardStyleSettingsPageState
     );
 
     return Scaffold(
-      appBar: AppBar(title: Text(l10n.topicCardStyle_title)),
+      appBar: SettingsPresentation.appBar(
+        context,
+        title: l10n.topicCardStyle_title,
+        actions: const [SettingsListStyleButton()],
+      ),
       body: Align(
         alignment: Alignment.topCenter,
         child: ConstrainedBox(
           constraints: const BoxConstraints(
             maxWidth: Breakpoints.maxContentWidth,
           ),
-          child: listView,
+          child: SettingsListBody(child: listView),
         ),
       ),
     );
@@ -388,10 +371,7 @@ class _TopicCardStyleSettingsPageState
         children: [
           Row(
             children: [
-              Icon(
-                Symbols.format_size_rounded,
-                color: context.emphasis.accent,
-              ),
+              AppIcon(AppIcons.textSize, color: context.emphasis.accent),
               const SizedBox(width: 16),
               Expanded(
                 child: Column(
@@ -420,7 +400,6 @@ class _TopicCardStyleSettingsPageState
             ],
           ),
           const SizedBox(height: 8),
-          // 滑块样式走全局主题(M3E 开 = year2023 新样式),不再本地覆盖
           Slider(
             value: value,
             min: 13,
@@ -433,43 +412,6 @@ class _TopicCardStyleSettingsPageState
           ),
         ],
       ),
-    );
-  }
-
-  Widget _fieldSwitch(
-    ThemeData theme, {
-    required IconData icon,
-    required String title,
-    String? subtitle,
-    required bool value,
-    required ValueChanged<bool> onChanged,
-  }) {
-    return M3eSwitchListTile(
-      title: Text(title),
-      subtitle: subtitle != null ? Text(subtitle) : null,
-      secondary: Icon(
-        icon,
-        color: value
-            ? context.emphasis.accent
-            : theme.colorScheme.onSurfaceVariant,
-      ),
-      value: value,
-      onChanged: onChanged,
-    );
-  }
-
-  Widget _buildSectionHeader(ThemeData theme, String title, IconData icon) {
-    return Row(
-      children: [
-        Icon(icon, size: 18, color: context.emphasis.accent),
-        const SizedBox(width: 8),
-        Text(
-          title,
-          style: theme.textTheme.titleSmall?.copyWith(
-            fontWeight: FontWeight.w500,
-          ),
-        ),
-      ],
     );
   }
 }

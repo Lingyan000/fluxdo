@@ -59,46 +59,46 @@ class PostTypes {
 }
 
 /// action_code 对应的图标映射
-const Map<String, IconData> _actionCodeIcons = {
-  'closed.enabled': Symbols.lock_rounded,
-  'closed.disabled': Symbols.lock_open_rounded,
-  'autoclosed.enabled': Symbols.lock_rounded,
-  'autoclosed.disabled': Symbols.lock_open_rounded,
-  'archived.enabled': Symbols.folder_rounded,
-  'archived.disabled': Symbols.folder_open_rounded,
-  'pinned.enabled': Symbols.push_pin_rounded,
-  'pinned.disabled': Symbols.push_pin_rounded,
-  'pinned_globally.enabled': Symbols.push_pin_rounded,
-  'pinned_globally.disabled': Symbols.push_pin_rounded,
-  'banner.enabled': Symbols.push_pin_rounded,
-  'banner.disabled': Symbols.push_pin_rounded,
-  'visible.enabled': Symbols.visibility_rounded,
-  'visible.disabled': Symbols.visibility_off_rounded,
-  'split_topic': Symbols.call_split_rounded,
-  'invited_user': Symbols.person_add_rounded,
-  'invited_group': Symbols.group_add_rounded,
-  'user_left': Symbols.person_remove_rounded,
-  'removed_user': Symbols.person_remove_rounded,
-  'removed_group': Symbols.group_remove_rounded,
-  'public_topic': Symbols.forum_rounded,
-  'open_topic': Symbols.forum_rounded,
-  'private_topic': Symbols.mail_rounded,
-  'autobumped': Symbols.arrow_upward_rounded,
-  'tags_changed': Symbols.label_rounded,
-  'category_changed': Symbols.category_rounded,
-  'assigned': Symbols.assignment_ind_rounded,
-  'reassigned': Symbols.assignment_ind_rounded,
-  'assigned_group': Symbols.assignment_ind_rounded,
-  'reassigned_group': Symbols.assignment_ind_rounded,
-  'unassigned': Symbols.assignment_late_rounded,
-  'unassigned_group': Symbols.assignment_late_rounded,
-  'assigned_to_post': Symbols.assignment_ind_rounded,
-  'assigned_group_to_post': Symbols.assignment_ind_rounded,
-  'unassigned_from_post': Symbols.assignment_late_rounded,
-  'unassigned_group_from_post': Symbols.assignment_late_rounded,
-  'note_change': Symbols.edit_note_rounded,
-  'status_change': Symbols.edit_note_rounded,
-  'details_change': Symbols.edit_note_rounded,
+final Map<String, AppIconSpec> _actionCodeIcons = {
+  'closed.enabled': AppIcons.topicClosed,
+  'closed.disabled': AppIcons.lockOpen,
+  'autoclosed.enabled': AppIcons.topicClosed,
+  'autoclosed.disabled': AppIcons.lockOpen,
+  'archived.enabled': AppIcons.folder,
+  'archived.disabled': AppIcons.folderOpen,
+  'pinned.enabled': AppIcons.pin,
+  'pinned.disabled': AppIcons.unpin,
+  'pinned_globally.enabled': AppIcons.pin,
+  'pinned_globally.disabled': AppIcons.unpin,
+  'banner.enabled': AppIcons.pin,
+  'banner.disabled': AppIcons.unpin,
+  'visible.enabled': AppIcons.preview,
+  'visible.disabled': AppIcons.visibilityOff,
+  'split_topic': AppIcons.routeSplit,
+  'invited_user': AppIcons.addUser,
+  'invited_group': AppIcons.groupAdd,
+  'user_left': AppIcons.removeUser,
+  'removed_user': AppIcons.removeUser,
+  'removed_group': AppIcons.groupRemove,
+  'public_topic': AppIcons.discussion,
+  'open_topic': AppIcons.discussion,
+  'private_topic': AppIcons.mail,
+  'autobumped': AppIcons.up,
+  'tags_changed': AppIcons.tag,
+  'category_changed': AppIcons.categories,
+  'assigned': AppIcons.assignUser,
+  'reassigned': AppIcons.assignUser,
+  'assigned_group': AppIcons.assignUser,
+  'reassigned_group': AppIcons.assignUser,
+  'unassigned': AppIcons.unassignUser,
+  'unassigned_group': AppIcons.unassignUser,
+  'assigned_to_post': AppIcons.assignUser,
+  'assigned_group_to_post': AppIcons.assignUser,
+  'unassigned_from_post': AppIcons.unassignUser,
+  'unassigned_group_from_post': AppIcons.unassignUser,
+  'note_change': AppIcons.editNote,
+  'status_change': AppIcons.editNote,
+  'details_change': AppIcons.editNote,
 };
 
 /// action_code 对应的本地化描述
@@ -271,9 +271,9 @@ class SmallActionItem extends ConsumerWidget {
     }
   }
 
-  IconData get _icon {
+  AppIconSpec get _icon {
     final code = post.actionCode ?? '';
-    return _actionCodeIcons[code] ?? Symbols.info_rounded;
+    return _actionCodeIcons[code] ?? AppIcons.about;
   }
 
   String get _description {
@@ -375,7 +375,7 @@ class SmallActionItem extends ConsumerWidget {
                           ),
                           shape: context.shapes.circle(),
                         ),
-                        child: Icon(
+                        child: AppIcon(
                           _icon,
                           size: 16,
                           color: context.emphasis.accent,
@@ -412,15 +412,15 @@ class SmallActionItem extends ConsumerWidget {
                       // Discourse 核心的 post.canEdit。
                       if (post.canEdit && onEdit != null)
                         IconButton(
-                          icon: const Icon(Icons.edit_outlined, size: 16),
+                          icon: AppIcon(AppIcons.compose, size: 16),
                           tooltip: '编辑',
                           visualDensity: VisualDensity.compact,
                           onPressed: onEdit,
                         ),
                       if (post.canDelete)
                         IconButton(
-                          icon: Icon(
-                            Icons.delete_outline_rounded,
+                          icon: AppIcon(
+                            AppIcons.trash,
                             size: 16,
                             color: theme.colorScheme.error,
                           ),

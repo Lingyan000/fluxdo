@@ -185,7 +185,7 @@ class _GroupsPageState extends ConsumerState<GroupsPage> {
       decoration: InputDecoration(
         visualDensity: VisualDensity.standard,
         hintText: context.l10n.group_searchGroups,
-        prefixIcon: const Icon(Symbols.search_rounded),
+        prefixIcon: AppIcon(AppIcons.magnifier),
         suffixIcon: _filter.isEmpty
             ? null
             : IconButton(
@@ -194,7 +194,7 @@ class _GroupsPageState extends ConsumerState<GroupsPage> {
                   _searchController.clear();
                   _search('');
                 },
-                icon: const Icon(Symbols.close_rounded),
+                icon: AppIcon(AppIcons.close),
               ),
       ),
     ),
@@ -230,7 +230,7 @@ class _GroupsPageState extends ConsumerState<GroupsPage> {
             ),
           ),
           const SizedBox(width: 4),
-          const Icon(Symbols.expand_more_rounded, size: 18),
+          AppIcon(AppIcons.chevronDown, size: 18),
         ],
       ),
     ),
@@ -239,7 +239,7 @@ class _GroupsPageState extends ConsumerState<GroupsPage> {
   Widget _buildSort() =>
       SwipeDismissiblePopupMenuButton<({GroupDirectoryOrder? order})>(
         tooltip: context.l10n.group_sortGroups,
-        icon: const Icon(Symbols.sort_rounded),
+        icon: AppIcon(AppIcons.sort),
         onSelected: (selection) {
           _order = selection.order;
           _ascending = _order != GroupDirectoryOrder.members;
@@ -270,11 +270,7 @@ class _GroupsPageState extends ConsumerState<GroupsPage> {
             tooltip: _ascending
                 ? context.l10n.group_ascending
                 : context.l10n.group_descending,
-            icon: Icon(
-              _ascending
-                  ? Symbols.arrow_upward_rounded
-                  : Symbols.arrow_downward_rounded,
-            ),
+            icon: AppIcon(_ascending ? AppIcons.up : AppIcons.down),
             onPressed: () {
               _ascending = !_ascending;
               _resetResults();
@@ -366,9 +362,7 @@ class _GroupsPageState extends ConsumerState<GroupsPage> {
                                 : _error != null
                                 ? ErrorView(error: _error!, onRetry: _load)
                                 : AppEmptyState(
-                                    icon: const AppEmptyIcon(
-                                      Symbols.groups_rounded,
-                                    ),
+                                    icon: AppEmptyIcon(AppIcons.people),
                                     title: context.l10n.group_noGroups,
                                   ),
                           ),
@@ -506,7 +500,7 @@ class _GroupDirectoryTile extends StatelessWidget {
                   ),
                 ),
                 const SizedBox(width: 8),
-                const Icon(Symbols.chevron_right_rounded, size: 18),
+                AppIcon(AppIcons.chevronRight, size: 18),
               ],
             ),
             if (description?.isNotEmpty == true) ...[

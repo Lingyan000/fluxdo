@@ -1,5 +1,7 @@
 import 'dart:io';
+import 'dart:ui' show ImageFilter;
 
+import 'package:app_icons/app_icons.dart';
 import 'package:material_ui/material_ui.dart';
 import 'package:common_ui/common_ui.dart';
 
@@ -65,8 +67,8 @@ class _UploadTaskPanelState extends State<UploadTaskPanel> {
           children: [
             ListTile(
               dense: true,
-              leading: Icon(
-                failed > 0 ? Icons.error_outline : Icons.cloud_upload_outlined,
+              leading: AppIcon(
+                failed > 0 ? AppIcons.error : AppIcons.cloudUpload,
               ),
               title: Text('${labels.title} · $done/${tasks.length}'),
               subtitle: failed > 0 ? Text('${labels.failed} · $failed') : null,
@@ -77,9 +79,11 @@ class _UploadTaskPanelState extends State<UploadTaskPanel> {
                     IconButton(
                       tooltip: context.l10n.common_clear,
                       onPressed: widget.controller.clearSucceeded,
-                      icon: const Icon(Icons.cleaning_services_outlined),
+                      icon: AppIcon(AppIcons.clean),
                     ),
-                  Icon(_expanded ? Icons.expand_less : Icons.expand_more),
+                  AppIcon(
+                    _expanded ? AppIcons.chevronUp : AppIcons.chevronDown,
+                  ),
                 ],
               ),
               onTap: () => setState(() => _expanded = !_expanded),
@@ -151,11 +155,10 @@ class UploadTaskCard extends StatelessWidget {
                       fit: BoxFit.cover,
                       cacheWidth: 96,
                       cacheHeight: 96,
-                      errorBuilder: (_, _, _) =>
-                          const Icon(Icons.image_outlined),
+                      errorBuilder: (_, _, _) => AppIcon(AppIcons.photo),
                     ),
                   )
-                : const Icon(Icons.insert_drive_file_outlined),
+                : AppIcon(AppIcons.file),
           ),
           const SizedBox(width: 10),
           Expanded(
@@ -185,7 +188,7 @@ class UploadTaskCard extends StatelessWidget {
             IconButton(
               tooltip: context.l10n.common_retry,
               onPressed: () => controller.retry(task.id),
-              icon: const Icon(Icons.refresh),
+              icon: AppIcon(AppIcons.reload),
             ),
           IconButton(
             tooltip: active
@@ -194,9 +197,7 @@ class UploadTaskCard extends StatelessWidget {
             onPressed: () => active
                 ? controller.cancel(task.id)
                 : controller.remove(task.id),
-            icon: Icon(
-              active || flat ? Icons.close_rounded : Icons.delete_outline,
-            ),
+            icon: AppIcon(active || flat ? AppIcons.close : AppIcons.trash),
           ),
         ],
       ),
@@ -239,6 +240,12 @@ class ChatUploadStrip extends StatelessWidget {
 
 class _ChatUploadTile extends StatelessWidget {
   const _ChatUploadTile({required this.task, required this.controller});
+
+  static final _retryShadow = ImageFilter.blur(
+    sigmaX: const Shadow(blurRadius: 4).blurSigma,
+    sigmaY: const Shadow(blurRadius: 4).blurSigma,
+  );
+
   final UploadTask task;
   final UploadTaskController controller;
 
@@ -290,8 +297,8 @@ class _ChatUploadTile extends StatelessWidget {
                   fit: BoxFit.cover,
                   cacheWidth: 192,
                   cacheHeight: 192,
-                  errorBuilder: (_, _, _) => Icon(
-                    Icons.image_outlined,
+                  errorBuilder: (_, _, _) => AppIcon(
+                    AppIcons.photo,
                     color: theme.colorScheme.onSurfaceVariant,
                   ),
                 )
@@ -300,8 +307,8 @@ class _ChatUploadTile extends StatelessWidget {
                   padding: const EdgeInsets.fromLTRB(10, 10, 32, 24),
                   child: Row(
                     children: [
-                      Icon(
-                        Icons.insert_drive_file_outlined,
+                      AppIcon(
+                        AppIcons.file,
                         size: 25,
                         color: context.emphasis.accent,
                       ),
@@ -357,11 +364,18 @@ class _ChatUploadTile extends StatelessWidget {
                     color: Colors.transparent,
                     child: InkWell(
                       onTap: () => controller.retry(task.id),
-                      child: const Center(
-                        child: Icon(
-                          Icons.refresh_rounded,
-                          color: Colors.white,
-                          shadows: [Shadow(blurRadius: 4)],
+                      child: Center(
+                        child: Stack(
+                          children: [
+                            ImageFiltered(
+                              imageFilter: _retryShadow,
+                              child: AppIcon(
+                                AppIcons.reload,
+                                color: Colors.black,
+                              ),
+                            ),
+                            AppIcon(AppIcons.reload, color: Colors.white),
+                          ],
                         ),
                       ),
                     ),
@@ -378,8 +392,8 @@ class _ChatUploadTile extends StatelessWidget {
                     ),
                     child: Padding(
                       padding: const EdgeInsets.all(3),
-                      child: Icon(
-                        Icons.check_rounded,
+                      child: AppIcon(
+                        AppIcons.check,
                         size: 13,
                         color: theme.colorScheme.onPrimary,
                       ),
@@ -406,8 +420,8 @@ class _ChatUploadTile extends StatelessWidget {
                       color: Colors.black.withValues(alpha: 0.6),
                       shape: context.shapes.circle(),
                     ),
-                    child: const Icon(
-                      Icons.close_rounded,
+                    child: AppIcon(
+                      AppIcons.close,
                       size: 14,
                       color: Colors.white,
                     ),
@@ -507,10 +521,8 @@ class _SourceUploadPanelState extends State<SourceUploadPanel> {
                                 borderRadius: context.shapes.borderRadius(10),
                               ),
                             ),
-                            child: Icon(
-                              failed
-                                  ? Icons.error_outline_rounded
-                                  : Icons.cloud_upload_outlined,
+                            child: AppIcon(
+                              failed ? AppIcons.error : AppIcons.cloudUpload,
                               size: 18,
                               color: failed
                                   ? colors.error
@@ -537,10 +549,10 @@ class _SourceUploadPanelState extends State<SourceUploadPanel> {
                           SizedBox(
                             width: 32,
                             height: 32,
-                            child: Icon(
+                            child: AppIcon(
                               _expanded
-                                  ? Icons.keyboard_arrow_up_rounded
-                                  : Icons.keyboard_arrow_down_rounded,
+                                  ? AppIcons.chevronUp
+                                  : AppIcons.chevronDown,
                               size: 20,
                               color: colors.onSurfaceVariant,
                             ),

@@ -7,13 +7,20 @@ description: 新增或调整 FluxDO 主题，处理主题下的颜色、圆角�
 
 主题由配色、形状（圆角）、界面风格（组件长什么样）三部分组成。同一块区域里的颜色、圆角要保持一致，一律通过主题 token 取值，不在组件里写死。
 
+## 自研组件的主题
+
+[组件规范](../../../docs/component-guidelines.md)定义了主题边界。基础组件用 `FluxTheme.of(context)`，从 `colors`、`text`、`shapes` 与 `density` 取值。新增语义角色时同步修改[宿主映射](../../../packages/common_ui/lib/src/flux_theme_bridge.dart)，颜色映射见 [UiEmphasis.colorsFor](../../../packages/common_ui/lib/src/ui_emphasis.dart)。明暗、主题插值和局部覆盖以消费位置为准，避免在应用入口缓存整棵树的配色。用 [flux_theme_bridge_test.dart](../../../test/theme/flux_theme_bridge_test.dart) 验证。
+
+主按钮用 `accent / onAccent`，次按钮用 `tonal / onTonal`，选中控件用 `selected / onSelected`。优先使用宿主提供的色对，同时核对浅色、深色和墨色控件下的前景对比度。保留[基础控件的尺寸与状态区分](../../../docs/component-guidelines.md#设计基准)，局部反馈不改变布局。
+
 ## 写界面时
 
 | 要什么 | 用什么 | 不要用 |
 |---|---|---|
 | 圆角 | `context.shapes.borderRadius(N)` / `radius(N)`；无 context 时用 `UiShapes.current` | `BorderRadius.circular(12)` |
 | 圆形按钮、图标底座 | `context.shapes.circle()`（方正风格下会收成圆角方） | `BoxShape.circle`、`CircleBorder()` |
-| 入口、区块图标 | `context.emphasis.accent` | `colorScheme.primary` |
+| 入口、需要强调的区块图标 | `context.emphasis.accent` | `colorScheme.primary` |
+| 设置分组标题和配图 | `SettingsSectionHeader`，文字用 `foreground`，图标用 `secondary` | 将普通标题和配图设为强调色 |
 | 选中、已开启、当前排序 | `context.emphasis.selected` | `colorScheme.primary` |
 | 普通操作图标按钮 | 不写颜色（图标按钮主题统一为次要色） | 显式写 `onSurface` |
 | 自绘的顶栏工具条 | 用 `TopBarIconScope` 包住，里面的按钮和 AppBar 同色 | 逐个按钮写强调色 |
@@ -152,7 +159,7 @@ AppBar、底部导航与侧栏的背景由 `buildAppTheme` 统一处理。AppBar
 | 加载环 | `LoadingSpinner` 通过 `UiDecor.loadingIndicator` 接入页面和行内的不定进度 |
 | 下拉刷新 | `M3eRefreshProgress` 通过 `UiDecor.refreshIndicator` 复用同一加载环。下拉和收起时传入 `pullProgress`，等待刷新时传入 `null` |
 
-[ThemeDecor](../../../lib/widgets/common/theme_decor.dart) 按 `ThemeState.pageScene` 注入稳定的构建器。无场景时默认沿用基础组件。`ThemeState.useDialLoading` 仅在无用户背景图、无节日的日常刻度风格下接管加载和刷新。局部提示、权限、错误和自定义内容直接传原图标。加载环保留调用方的尺寸与颜色，减少动态效果时静止。下拉进度、确定进度和 M3E 关闭时的回退由组件库处理。`FestivalMotif` 用于外观设置中的节日图案。
+[ThemeDecor](../../../lib/widgets/common/theme_decor.dart) 按 `ThemeState.pageScene` 注入稳定的构建器。无场景时默认沿用基础组件。`ThemeState.useDialLoading` 仅在无用户背景图、无节日的日常刻度风格下接管加载和刷新。局部提示、权限、错误和自定义内容直接传原图标。加载环保留调用方的尺寸与颜色，减少动态效果时静止。下拉进度和确定进度由组件库处理。`FestivalMotif` 用于外观设置中的节日图案。
 
 ### 调试与验证
 

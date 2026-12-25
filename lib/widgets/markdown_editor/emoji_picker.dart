@@ -291,8 +291,8 @@ class _EmojiPickerState extends ConsumerState<EmojiPicker>
               child: Column(
                 mainAxisAlignment: MainAxisAlignment.center,
                 children: [
-                  Icon(
-                    Symbols.error_rounded,
+                  AppIcon(
+                    AppIcons.error,
                     size: 48,
                     color: Theme.of(context).colorScheme.outline,
                   ),
@@ -404,7 +404,7 @@ class _EmojiPickerState extends ConsumerState<EmojiPicker>
       child: Row(
         children: [
           IconButton(
-            icon: const Icon(Symbols.search_rounded, size: 20),
+            icon: AppIcon(AppIcons.magnifier, size: 20),
             visualDensity: compact ? VisualDensity.compact : null,
             onPressed: () => _onSearchPressed(context, emojiGroups),
             tooltip: S.current.emoji_searchTooltip,
@@ -459,8 +459,8 @@ class _EmojiPickerState extends ConsumerState<EmojiPicker>
                               valueListenable: _activeGroupIndex,
                               builder: (_, raw, _) {
                                 final activeIndex = raw.clamp(0, totalTabs - 1);
-                                return Icon(
-                                  Symbols.access_time_rounded,
+                                return AppIcon(
+                                  AppIcons.clock,
                                   size: 20,
                                   color: activeIndex == index
                                       ? theme.colorScheme.primary
@@ -869,8 +869,8 @@ class _EmojiSearchSheetState extends State<_EmojiSearchSheet> {
                     child: Column(
                       mainAxisAlignment: MainAxisAlignment.center,
                       children: [
-                        Icon(
-                          Symbols.emoji_emotions_rounded,
+                        AppIcon(
+                          AppIcons.smile,
                           size: 48,
                           color: theme.colorScheme.outline.withValues(
                             alpha: 0.5,

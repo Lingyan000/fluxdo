@@ -183,10 +183,9 @@ class _TopicVoteButtonState extends ConsumerState<TopicVoteButton> {
                   ),
                 )
               else
-                Icon(
-                  _userVoted
-                      ? Symbols.check_circle_rounded
-                      : Symbols.arrow_upward_rounded,
+                AppIcon(
+                  _userVoted ? AppIcons.checkCircle : AppIcons.up,
+                  fill: _userVoted ? 1 : 0,
                   size: 20,
                   color: _userVoted
                       ? theme.colorScheme.onPrimary

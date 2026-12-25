@@ -1872,8 +1872,8 @@ class _GapIndicatorState extends State<_GapIndicator> {
             else
               Padding(
                 padding: const EdgeInsets.only(right: 6),
-                child: Icon(
-                  Symbols.unfold_more_rounded,
+                child: AppIcon(
+                  AppIcons.unfold,
                   size: 16,
                   color: context.emphasis.accent,
                 ),
@@ -1909,8 +1909,8 @@ class _LoadFailedRetry extends StatelessWidget {
           child: Row(
             mainAxisSize: MainAxisSize.min,
             children: [
-              Icon(
-                Symbols.refresh_rounded,
+              AppIcon(
+                AppIcons.reload,
                 size: 16,
                 color: context.emphasis.accent,
               ),

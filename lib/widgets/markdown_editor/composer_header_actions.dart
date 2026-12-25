@@ -45,7 +45,7 @@ class ComposerHeaderActions extends StatelessWidget {
   /// Measured title content, including decorations such as a reply avatar.
   final double? minimumTitleWidth;
   final String submitLabel;
-  final IconData? submitIcon;
+  final AppIconSpec? submitIcon;
   final VoidCallback? onSubmit;
   final bool submitting;
   final bool previewing;
@@ -102,8 +102,7 @@ class ComposerHeaderActions extends StatelessWidget {
     assert(draftStatus != null || overflow.length != 1);
 
     String label(_HeaderAction action, bool reviewing) => switch (action) {
-      _HeaderAction.preview =>
-        previewing ? S.current.common_exitPreview : S.current.common_preview,
+      _HeaderAction.preview => ComposerPreviewButton.labelFor(previewing),
       _HeaderAction.review =>
         reviewing
             ? S.current.aiPostReview_reviewing
@@ -114,11 +113,11 @@ class ComposerHeaderActions extends StatelessWidget {
         draftStatus!.value,
       ),
     };
-    Object icon(_HeaderAction action) => switch (action) {
-      _HeaderAction.preview => previewing ? AppIcons.edit : AppIcons.openBook,
-      _HeaderAction.review => Symbols.auto_awesome_rounded,
-      _HeaderAction.discard => Symbols.delete_rounded,
-      _HeaderAction.draft => Symbols.cloud_upload_rounded,
+    AppIconSpec icon(_HeaderAction action) => switch (action) {
+      _HeaderAction.preview => ComposerPreviewButton.iconFor(previewing),
+      _HeaderAction.review => AppIcons.assistant,
+      _HeaderAction.discard => AppIcons.trash,
+      _HeaderAction.draft => AppIcons.cloudUpload,
     };
     VoidCallback? callback(_HeaderAction action, VoidCallback? onReview) =>
         switch (action) {
@@ -145,10 +144,10 @@ class ComposerHeaderActions extends StatelessWidget {
       position: PopupMenuPosition.under,
       offset: const Offset(0, 4),
       icon: draftStatus == null
-          ? const Icon(Symbols.more_horiz_rounded, size: 21)
+          ? AppIcon(AppIcons.moreHoriz, size: 21)
           : ComposerDraftAttention(
               status: draftStatus!,
-              child: const Icon(Symbols.more_horiz_rounded, size: 21),
+              child: AppIcon(AppIcons.moreHoriz, size: 21),
             ),
       style: ComposerActionButton.buttonStyle,
       onSelected: (action) => callback(action, onReview)?.call(),
@@ -210,7 +209,7 @@ class ComposerHeaderActions extends StatelessWidget {
             ? more(reviewing, trigger)
             : ComposerActionButton(
                 key: const ValueKey('composer-header-review-inline'),
-                icon: Symbols.auto_awesome_rounded,
+                icon: AppIcons.assistant,
                 label: label(_HeaderAction.review, reviewing),
                 busy: reviewing,
                 onPressed: trigger,
@@ -229,7 +228,7 @@ class ComposerHeaderActions extends StatelessWidget {
           _HeaderAction.review => reviewHost(folded: false),
           _HeaderAction.discard => ComposerActionButton(
             key: const ValueKey('composer-header-discard-inline'),
-            icon: Symbols.delete_rounded,
+            icon: AppIcons.trash,
             label: S.current.common_discard,
             onPressed: onDiscard,
           ),

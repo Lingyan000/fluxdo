@@ -32,6 +32,8 @@ import 'package:fluxdo/widgets/content/svg_view.dart';
 import 'package:jovial_svg/jovial_svg.dart';
 import 'package:material_ui/material_ui.dart';
 
+import '../helpers/app_icon_finder.dart';
+
 class _SvgServer implements HttpClientAdapter {
   int requests = 0;
   int version = 0;
@@ -8415,12 +8417,12 @@ void main() {
               reason: () =>
                   'reqCount=$reqCount, raw=${find.byType(RawImage).evaluate().length}, '
                   'svg=${image().evaluate().length}, '
-                  'err=${find.byIcon(Symbols.broken_image_rounded).evaluate().length}, '
+                  'err=${findAppIcon(AppIcons.imageBroken).evaluate().length}, '
                   'known=${DiscourseSvgView.isKnownSvg(svgToPngSwitchUrl)}',
             );
             expect(image(), findsNothing, reason: '首次收到 PNG 切换时不得再渲染 SVG');
             expect(
-              find.byIcon(Symbols.broken_image_rounded),
+              findAppIcon(AppIcons.imageBroken),
               findsNothing,
               reason: '重挂本身首次发现 SVG 切为 PNG 时绝不得破图',
             );
@@ -8460,7 +8462,7 @@ void main() {
                   find.byType(RawImage).evaluate().isNotEmpty,
             );
             expect(image(), findsNothing);
-            expect(find.byIcon(Symbols.broken_image_rounded), findsNothing);
+            expect(findAppIcon(AppIcons.imageBroken), findsNothing);
             final secondRaw = tester.widget<RawImage>(find.byType(RawImage));
             expect(secondRaw.image?.width, 2);
 

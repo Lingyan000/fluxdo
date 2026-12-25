@@ -6,10 +6,11 @@ import 'package:fluxdo/providers/preferences_provider.dart';
 import 'package:fluxdo/providers/theme_provider.dart';
 import 'package:fluxdo/settings/definitions/reading_defs.dart';
 import 'package:fluxdo/settings/settings_model.dart';
+import 'package:fluxdo/settings/settings_renderer.dart';
 import 'package:fluxdo/utils/platform_utils.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 
-Future<List<SettingsModel>> _pumpAndCollectBasicItems(
+Future<List<SettingsModel>> _pumpAndCollectReadingItems(
   WidgetTester tester, {
   required Size size,
   bool? desktopOverride,
@@ -31,15 +32,17 @@ Future<List<SettingsModel>> _pumpAndCollectBasicItems(
           child: Builder(
             builder: (context) {
               items = buildReadingGroups(context)
-                  .firstWhere((group) => group.title == context.l10n.preferences_basic)
-                  .items
+                  .expand((group) => group.items)
                   .where((item) {
                     if (item is PlatformConditionalModel) {
                       return item.shouldShow;
                     }
                     return true;
                   })
-                  .map((item) => item is PlatformConditionalModel ? item.inner : item)
+                  .map(
+                    (item) =>
+                        item is PlatformConditionalModel ? item.inner : item,
+                  )
                   .toList();
               return const SizedBox.shrink();
             },
@@ -58,14 +61,12 @@ void main() {
     tester.view.physicalSize = const Size(320, 568);
     addTearDown(tester.view.reset);
     LocaleSettings.setLocale(AppLocale.zh);
-    final items = await _pumpAndCollectBasicItems(
+    final items = await _pumpAndCollectReadingItems(
       tester,
       size: tester.view.physicalSize,
       desktopOverride: false,
     );
-    final entry = items.singleWhere(
-      (item) => item.id == 'readLaterInFeed',
-    ) as CustomModel;
+    final entry = items.singleWhere((item) => item.id == 'readLaterInFeed');
     expect(entry.matchesQuery('悬浮球'), isTrue);
     expect(entry.matchesQuery('首页内嵌'), isTrue);
     SharedPreferences.setMockInitialValues({});
@@ -79,25 +80,25 @@ void main() {
         container: container,
         child: TranslationProvider(
           child: MaterialApp(
-            home: Scaffold(
-              body: Consumer(
-                builder: (context, ref, _) => entry.builder(context, ref),
-              ),
-            ),
+            home: Scaffold(body: SettingsRenderer(model: entry)),
           ),
         ),
       ),
     );
-    await tester.tap(find.text('首页内嵌'));
+    await tester.tap(find.text('稍后阅读入口'));
+    await tester.pumpAndSettle();
+    await tester.tap(find.text('首页内嵌').last);
     await tester.pumpAndSettle();
     expect(container.read(preferencesProvider).readLaterInFeed, isTrue);
-    await tester.tap(find.text('悬浮球'));
+    await tester.tap(find.text('稍后阅读入口'));
+    await tester.pumpAndSettle();
+    await tester.tap(find.text('悬浮球').last);
     await tester.pumpAndSettle();
     expect(container.read(preferencesProvider).readLaterInFeed, isFalse);
   });
 
   testWidgets('桌面宽屏显示默认打开标签页方式设置', (tester) async {
-    final items = await _pumpAndCollectBasicItems(
+    final items = await _pumpAndCollectReadingItems(
       tester,
       size: const Size(1400, 900),
       desktopOverride: true,
@@ -107,7 +108,7 @@ void main() {
   });
 
   testWidgets('桌面窄屏显示默认打开标签页方式设置', (tester) async {
-    final items = await _pumpAndCollectBasicItems(
+    final items = await _pumpAndCollectReadingItems(
       tester,
       size: const Size(900, 900),
       desktopOverride: true,
@@ -117,7 +118,7 @@ void main() {
   });
 
   testWidgets('手机端显示默认打开标签页方式设置', (tester) async {
-    final items = await _pumpAndCollectBasicItems(
+    final items = await _pumpAndCollectReadingItems(
       tester,
       size: const Size(390, 844),
       desktopOverride: false,

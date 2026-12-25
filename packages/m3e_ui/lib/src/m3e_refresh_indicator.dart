@@ -7,8 +7,6 @@ import 'package:flutter/gestures.dart';
 import 'package:flutter/services.dart';
 
 import 'loading_spinner.dart';
-import 'm3e_flags.dart';
-import 'm3e_circular_progress.dart';
 import 'm3e_motion.dart';
 
 /// Lets a containing home surface move as one sheet, including its toolbar.
@@ -134,13 +132,8 @@ class RefreshRevealScrollPhysics extends ScrollPhysics {
 
 /// Material 3 Expressive 风格下拉刷新。
 ///
-/// 架构:状态机整体移植自 Flutter SDK 的 refresh_indicator.dart
-/// (与 pub 上 expressive_refresh 的做法相同,MIT),只替换展示层 ——
-/// 拖拽/armed/snap/refresh/done 的全部状态转移、位移(SizeTransition
-/// 裁剪式滑出)、退场(缩放消失)都在同一个 State 里闭环。此前
-/// 「RefreshIndicator.noSpinner + onStatusChange 外挂表现层」两版
-/// 均翻车:SDK 的 onStatusChange 不通知 snap→refresh 与收尾→null
-/// 两个转移,外挂层必然漏状态(卡半截/闪现),该路线已废弃。
+/// 状态机移植自 Flutter SDK 的 refresh_indicator.dart，统一管理下拉、
+/// 达到阈值、吸附、刷新与退场。完成或取消时指示器均滑回顶缘。
 ///
 /// 宿主可通过 [UiDecor.refreshIndicator] 为整个刷新过程提供同一图案。
 /// 默认展示层对照 Compose PullToRefreshDefaults.LoadingIndicator:
@@ -148,9 +141,6 @@ class RefreshRevealScrollPhysics extends ScrollPhysics {
 /// LoadingSpinner 由圆形 morph 到 SoftBurst,越过阈值继续拉则整体旋转;
 /// 松手后渐变为不定态循环 morph;结束或取消时容器滑回顶缘,形状随之
 /// 退回圆形。容器随下拉从顶缘裁剪滑出,轻拉只露一条边。
-///
-/// M3E 开关关闭时回退原生 [RefreshIndicator];需要定制参数而走本组件时,
-/// 展示层回退经典圆片 + 进度环,完成后缩放收没。
 class M3eRefreshIndicator extends StatefulWidget {
   final Widget child;
   final RefreshCallback onRefresh;
@@ -203,73 +193,11 @@ class M3eRefreshIndicator extends StatefulWidget {
   State<M3eRefreshIndicator> createState() => M3eRefreshIndicatorState();
 }
 
-/// 对外状态:`GlobalKey<M3eRefreshIndicatorState>` + [show] 编程式触发,
-/// 开关开/关两个分支都可用。
-class M3eRefreshIndicatorState extends State<M3eRefreshIndicator> {
-  final GlobalKey<RefreshIndicatorState> _fallbackKey =
-      GlobalKey<RefreshIndicatorState>();
-  final GlobalKey<_M3eRefreshCoreState> _coreKey =
-      GlobalKey<_M3eRefreshCoreState>();
-
-  bool get isRevealing => _coreKey.currentState?._ownsLeadingEdge ?? false;
-
-  /// 编程式触发刷新(桌面端快捷键等)。
-  Future<void> show({bool atTop = true}) {
-    final core = _coreKey.currentState;
-    if (core != null) return core.show(atTop: atTop);
-    final fallback = _fallbackKey.currentState;
-    if (fallback != null) return fallback.show(atTop: atTop);
-    return widget.onRefresh();
-  }
-
-  @override
-  Widget build(BuildContext context) {
-    if (!M3eFlags.of(context).enabled &&
-        widget.onSecondaryAction == null &&
-        widget.onPullExtentChanged == null &&
-        widget.indicatorBuilder == null &&
-        widget.triggerDistance == null &&
-        widget.edgePredicate == null) {
-      return RefreshIndicator(
-        key: _fallbackKey,
-        onRefresh: widget.onRefresh,
-        edgeOffset: widget.edgeOffset,
-        displacement: widget.displacement,
-        notificationPredicate: widget.notificationPredicate,
-        triggerMode: widget.triggerMode,
-        child: widget.child,
-      );
-    }
-    return _M3eRefreshCore(
-      key: _coreKey,
-      onRefresh: widget.onRefresh,
-      edgeOffset: widget.edgeOffset,
-      displacement: widget.displacement,
-      triggerDistance: widget.triggerDistance,
-      onPullExtentChanged: widget.onPullExtentChanged,
-      indicatorBuilder: widget.indicatorBuilder,
-      notificationPredicate: widget.notificationPredicate,
-      triggerMode: widget.triggerMode,
-      edgePredicate: widget.edgePredicate,
-      onSecondaryAction: widget.onSecondaryAction,
-      externalReveal: widget.externalReveal,
-      revealOffset: widget.revealOffset,
-      secondaryActionBuilder: widget.secondaryActionBuilder,
-      child: widget.child,
-    );
-  }
-}
-
-// ---- 以下为 SDK refresh_indicator.dart 的状态机移植(展示层已替换)----
-
 /// 拖满(positionController=1)所需下拉距离占视口比例,同 SDK。
 const double _kDragContainerExtentPercentage = 0.25;
 
 /// 位移因子上限:滑出行程 = (displacement+圆片) × position × 1.5,同 SDK。
 const double _kDragSizeFactorLimit = 1.5;
-
-const Duration _kIndicatorSnapDuration = Duration(milliseconds: 150);
-const Duration _kIndicatorScaleDuration = Duration(milliseconds: 200);
 
 /// M3E 吸附与收起对照 Compose PullToRefreshState 的 animateTo:
 /// Animatable 默认弹簧(临界阻尼、StiffnessMedium 1500,阈值 0.01),
@@ -280,67 +208,16 @@ final Curve _kM3ePositionCurve = const M3eSpring(
   stiffness: 1500,
 ).curveFor(_kM3ePositionDuration, visibilityThreshold: 0.01);
 
-/// 经典圆片直径。
-const double _kBadgeSize = 44;
-
 /// M3E 容器与形状尺寸,对照 LoadingIndicatorTokens:容器 48、形状 38。
 const double _kContainedSize = 48;
 const double _kContainedIndicatorSize = 38;
 
-/// 圆片四周的阴影留白。elevation 阴影画在布局边界之外,而入场用的
-/// SizeTransition 内部是 ClipRect,按布局尺寸硬裁——悬停态 sizeFactor
-/// 恰好为 1.0,裁剪框底边压在圆片底边上,不留白阴影会被切出一条直线。
-/// 同原生 RefreshProgressIndicator.indicatorMargin(4dp)的用途,
-/// 这里 elevation 3 阴影更重,留 6dp。
-const double _kBadgeShadowMargin = 6;
-
-class _M3eRefreshCore extends StatefulWidget {
-  final bool externalReveal;
-  final double Function()? revealOffset;
-  final Widget child;
-  final RefreshCallback onRefresh;
-  final double edgeOffset;
-  final double displacement;
-  final double? triggerDistance;
-
-  final ValueChanged<double>? onPullExtentChanged;
-  final Widget Function(BuildContext, Widget)? indicatorBuilder;
-  final ScrollNotificationPredicate notificationPredicate;
-  final RefreshIndicatorTriggerMode triggerMode;
-  final ScrollNotificationPredicate? edgePredicate;
-  final RefreshCallback? onSecondaryAction;
-  final Widget Function(BuildContext, double, bool, bool)?
-  secondaryActionBuilder;
-
-  const _M3eRefreshCore({
-    super.key,
-    required this.child,
-    required this.onRefresh,
-    required this.edgeOffset,
-    required this.displacement,
-    this.triggerDistance,
-    this.onPullExtentChanged,
-    this.indicatorBuilder,
-    required this.notificationPredicate,
-    required this.triggerMode,
-    this.edgePredicate,
-    this.onSecondaryAction,
-    this.externalReveal = false,
-    this.revealOffset,
-    this.secondaryActionBuilder,
-  });
-
-  @override
-  State<_M3eRefreshCore> createState() => _M3eRefreshCoreState();
-}
-
-class _M3eRefreshCoreState extends State<_M3eRefreshCore>
-    with TickerProviderStateMixin
+/// 通过 `GlobalKey<M3eRefreshIndicatorState>` 调用 [show] 触发刷新。
+class M3eRefreshIndicatorState extends State<M3eRefreshIndicator>
+    with SingleTickerProviderStateMixin
     implements RefreshRevealHandle {
   late final AnimationController _positionController;
-  late final AnimationController _scaleController;
   late final Animation<double> _positionFactor;
-  late final Animation<double> _scaleFactor;
   late final Animation<double> _opacity;
 
   RefreshIndicatorStatus? _status;
@@ -359,11 +236,15 @@ class _M3eRefreshCoreState extends State<_M3eRefreshCore>
   int _secondarySession = 0;
   Completer<void>? _refreshCompleter;
   bool _resettingMode = false;
-  bool get _ownsLeadingEdge =>
+
+  /// 外层下拉区域仍在展示或接管手势。
+  bool get isRevealing =>
+      mounted &&
       widget.externalReveal &&
       (widget.revealOffset != null
           ? widget.revealOffset!() > 0
           : (_dragOffset ?? 0) > 0 || _secondaryOpening);
+
   RefreshRevealGeometry? get _revealGeometry => widget.externalReveal
       ? RefreshRevealGeometry(
           viewportExtent: MediaQuery.sizeOf(context).height,
@@ -409,7 +290,6 @@ class _M3eRefreshCoreState extends State<_M3eRefreshCore>
     _secondarySession++;
     _transition++;
     _positionController.stop();
-    _scaleController.stop();
     _secondaryOpening = false;
     _secondaryArmed = false;
     _resumedDrag = true;
@@ -420,7 +300,6 @@ class _M3eRefreshCoreState extends State<_M3eRefreshCore>
     _nativeOverscroll = 0;
     _isIndicatorAtTop = true;
     _status = RefreshIndicatorStatus.drag;
-    _scaleController.value = 0;
     _updateTwoStageOffset(_revealGeometry!.distanceFor(visibleOffset));
   }
 
@@ -603,7 +482,7 @@ class _M3eRefreshCoreState extends State<_M3eRefreshCore>
     super.initState();
     _positionController = AnimationController(
       vsync: this,
-      // 预留二楼行程，开关变化时无需重建控制器或列表子树。
+      // 预留二楼行程，切换单双阶段刷新时无需重建控制器或列表子树。
       upperBound: 4,
     );
     _positionController.addListener(_notifyReveal);
@@ -616,20 +495,17 @@ class _M3eRefreshCoreState extends State<_M3eRefreshCore>
       _positionController,
       transformer: (value) => (value * _kDragSizeFactorLimit).clamp(0.0, 1.0),
     );
-    _scaleController = AnimationController(vsync: this);
-    _scaleFactor = _scaleController.drive(Tween<double>(begin: 1.0, end: 0.0));
     _positionController.addListener(_notifyPullExtent);
-    _scaleController.addListener(_notifyPullExtent);
   }
 
   void _notifyPullExtent() {
     widget.onPullExtentChanged?.call(
-      _positionFactor.value * widget.displacement * _scaleFactor.value,
+      _positionFactor.value * widget.displacement,
     );
   }
 
   @override
-  void didUpdateWidget(_M3eRefreshCore oldWidget) {
+  void didUpdateWidget(M3eRefreshIndicator oldWidget) {
     super.didUpdateWidget(oldWidget);
     if (widget.externalReveal == oldWidget.externalReveal &&
         (widget.onSecondaryAction == null) ==
@@ -643,7 +519,6 @@ class _M3eRefreshCoreState extends State<_M3eRefreshCore>
     _resumedDrag = false;
     _resumedVelocity = null;
     _positionController.stop();
-    _scaleController.stop();
     _status = null;
     _dragOffset = null;
     _isIndicatorAtTop = null;
@@ -653,7 +528,6 @@ class _M3eRefreshCoreState extends State<_M3eRefreshCore>
     _primaryPointer = null;
     _velocityTracker = null;
     _positionController.value = 0;
-    _scaleController.value = 0;
     if (_refreshCompleter?.isCompleted == false) _refreshCompleter!.complete();
     _refreshCompleter = null;
     _resettingMode = false;
@@ -663,7 +537,6 @@ class _M3eRefreshCoreState extends State<_M3eRefreshCore>
   void dispose() {
     if (_refreshCompleter?.isCompleted == false) _refreshCompleter!.complete();
     _positionController.dispose();
-    _scaleController.dispose();
     super.dispose();
   }
 
@@ -773,7 +646,7 @@ class _M3eRefreshCoreState extends State<_M3eRefreshCore>
     // edge. Suppress both platform stretch directions while the sheet owns it.
     if ((widget.externalReveal &&
             widget.onSecondaryAction != null &&
-            (notification.leading || _ownsLeadingEdge)) ||
+            (notification.leading || isRevealing)) ||
         (notification.leading && _status == RefreshIndicatorStatus.drag)) {
       notification.disallowIndicator();
       return true;
@@ -796,7 +669,6 @@ class _M3eRefreshCoreState extends State<_M3eRefreshCore>
     }
     _dragOffset =
         _revealGeometry?.distanceFor(widget.revealOffset?.call() ?? 0) ?? 0;
-    _scaleController.value = 0.0;
     _positionController.value = 0.0;
     return true;
   }
@@ -844,27 +716,12 @@ class _M3eRefreshCoreState extends State<_M3eRefreshCore>
     setState(() => _status = newMode);
     _notifyReveal();
     try {
-      final expressive = M3eFlags.of(context).enabled;
-      // M3E 完成与取消同样滑回顶缘,经典样式完成时缩放收没。
-      final scaleOut =
-          newMode == RefreshIndicatorStatus.done &&
-          !widget.externalReveal &&
-          !expressive;
-      await (scaleOut
-              ? _scaleController.animateTo(
-                  1,
-                  duration: _kIndicatorScaleDuration,
-                )
-              : expressive
-              ? _positionController.animateTo(
-                  0,
-                  duration: _kM3ePositionDuration,
-                  curve: _kM3ePositionCurve,
-                )
-              : _positionController.animateTo(
-                  0,
-                  duration: _kIndicatorScaleDuration,
-                ))
+      await _positionController
+          .animateTo(
+            0,
+            duration: _kM3ePositionDuration,
+            curve: _kM3ePositionCurve,
+          )
           .orCancel;
     } on TickerCanceled {
       return;
@@ -893,14 +750,11 @@ class _M3eRefreshCoreState extends State<_M3eRefreshCore>
     _pendingRefreshFuture = completer.future;
     _status = RefreshIndicatorStatus.snap;
     _notifyReveal();
-    final expressive = M3eFlags.of(context).enabled;
     _positionController
         .animateTo(
           1.0 / _kDragSizeFactorLimit,
-          duration: expressive
-              ? _kM3ePositionDuration
-              : _kIndicatorSnapDuration,
-          curve: expressive ? _kM3ePositionCurve : Curves.linear,
+          duration: _kM3ePositionDuration,
+          curve: _kM3ePositionCurve,
         )
         .then<void>((void value) {
           if (mounted &&
@@ -920,6 +774,7 @@ class _M3eRefreshCoreState extends State<_M3eRefreshCore>
         });
   }
 
+  /// 编程式触发刷新。吸附或刷新期间再次调用时共用同一个 Future。
   Future<void> show({bool atTop = true}) {
     // A committed secondary action owns this gesture until its route returns.
     // Do not interrupt its dismissal animation with a shortcut refresh.
@@ -1051,8 +906,6 @@ class _M3eRefreshCoreState extends State<_M3eRefreshCore>
               ),
               sizeFactor: _positionFactor,
               child: Padding(
-                // 扣掉圆片自带的阴影留白,保持"圆片顶边距 edgeOffset 为
-                // displacement"的语义不变。
                 padding: _isIndicatorAtTop!
                     ? EdgeInsets.only(top: _indicatorInset)
                     : EdgeInsets.only(bottom: _indicatorInset),
@@ -1069,71 +922,41 @@ class _M3eRefreshCoreState extends State<_M3eRefreshCore>
     );
   }
 
-  /// M3E 容器无阴影,不需要扣除阴影留白。
-  double get _indicatorInset =>
-      (widget.displacement -
-              (M3eFlags.of(context).enabled ? 0 : _kBadgeShadowMargin))
-          .clamp(0.0, double.infinity);
+  double get _indicatorInset => widget.displacement.clamp(0.0, double.infinity);
 
   Widget _buildIndicator() {
-    if (M3eFlags.of(context).enabled) {
-      final Widget indicator = AnimatedBuilder(
-        animation: _positionController,
-        builder: (context, _) => _ContainedRefreshIndicator(
-          progress: _positionFactor.value,
-          // 松手即进入加载形态,完成后在收起过程中退回确定态。
-          refreshing:
-              _status == RefreshIndicatorStatus.snap ||
-              _status == RefreshIndicatorStatus.refresh,
-        ),
-      );
-      // 默认位置靠顶缘裁剪揭示;自定义容器不保证裁剪方式,保留淡入,
-      // 避免浅拉时露出容器中段。
-      return widget.indicatorBuilder == null
-          ? indicator
-          : FadeTransition(opacity: _opacity, child: indicator);
-    }
-    return ScaleTransition(
-      scale: _scaleFactor,
-      child: FadeTransition(
-        opacity: _opacity,
-        child: AnimatedBuilder(
-          animation: _positionController,
-          builder: (context, _) {
-            final dragging =
-                _dragging || _status == RefreshIndicatorStatus.canceled;
-            return _SpinnerBadge(
-              size: _kBadgeSize,
-              child: M3eRefreshProgress(
-                progress: _positionFactor.value,
-                armed: _status == RefreshIndicatorStatus.armed,
-                refreshing: !dragging,
-              ),
-            );
-          },
-        ),
+    final Widget indicator = AnimatedBuilder(
+      animation: _positionController,
+      builder: (context, _) => _ContainedRefreshIndicator(
+        progress: _positionFactor.value,
+        // 松手即进入加载形态,完成后在收起过程中退回确定态。
+        refreshing:
+            _status == RefreshIndicatorStatus.snap ||
+            _status == RefreshIndicatorStatus.refresh,
       ),
     );
+    // 默认位置靠顶缘裁剪揭示;自定义容器不保证裁剪方式,保留淡入,
+    // 避免浅拉时露出容器中段。
+    return widget.indicatorBuilder == null
+        ? indicator
+        : FadeTransition(opacity: _opacity, child: indicator);
   }
 }
 
 /// 刷新阶段的统一图案，供普通圆片和自定义下拉容器共同使用。
 ///
-/// M3E 开启时下拉进度由手势驱动，超过阈值的部分转换为整体旋转。
+/// 下拉进度由手势驱动，超过阈值的部分转换为整体旋转。
 /// 宿主图案直接从手势切换为循环，默认 [LoadingSpinner] 在两种形状间渐变。
-/// 关闭时为经典进度环,到达阈值轻微放大。
 class M3eRefreshProgress extends StatelessWidget {
   const M3eRefreshProgress({
     super.key,
     required this.progress,
-    required this.armed,
     required this.refreshing,
     this.size = 26,
     this.color,
   });
 
   final double progress;
-  final bool armed;
   final bool refreshing;
   final double size;
 
@@ -1150,7 +973,6 @@ class M3eRefreshProgress extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
-    if (!M3eFlags.of(context).enabled) return _buildClassic(context);
     final decor = UiDecor.maybeOf(context);
     final indicator = decor?.refreshIndicator;
     final Widget child;
@@ -1196,28 +1018,6 @@ class M3eRefreshProgress extends StatelessWidget {
       ),
     );
   }
-
-  Widget _buildClassic(BuildContext context) {
-    if (refreshing) {
-      return LoadingSpinner(size: size, color: color);
-    }
-    const transition = Duration(milliseconds: 160);
-    return AnimatedScale(
-      scale: armed ? 1.12 : 1,
-      duration: transition,
-      curve: M3eMotion.fastSpatial.curveFor(transition),
-      child: Semantics(
-        label: MaterialLocalizations.of(context).refreshIndicatorSemanticLabel,
-        child: M3eCircularProgress(
-          key: const ValueKey('refresh-pull-progress'),
-          value: progress.clamp(0.0, 1.0),
-          size: size,
-          strokeWidth: size * 2.5 / 26,
-          color: color,
-        ),
-      ),
-    );
-  }
 }
 
 /// M3E 刷新容器,对照 ContainedLoadingIndicator:primaryContainer 圆形、
@@ -1244,40 +1044,10 @@ class _ContainedRefreshIndicator extends StatelessWidget {
         child: Center(
           child: M3eRefreshProgress(
             progress: progress,
-            armed: progress >= 1,
             refreshing: refreshing,
             size: _kContainedIndicatorSize,
             color: scheme.onPrimaryContainer,
           ),
-        ),
-      ),
-    );
-  }
-}
-
-/// 加载器托底容器:surfaceContainerHigh 圆片 + 阴影,任意内容上可读。
-/// 四周留 [_kBadgeShadowMargin] 吸收阴影,布局尺寸为
-/// size + 2 × [_kBadgeShadowMargin]。
-class _SpinnerBadge extends StatelessWidget {
-  final double size;
-  final Widget child;
-
-  const _SpinnerBadge({required this.size, required this.child});
-
-  @override
-  Widget build(BuildContext context) {
-    final scheme = Theme.of(context).colorScheme;
-    return Padding(
-      padding: const EdgeInsets.all(_kBadgeShadowMargin),
-      child: Material(
-        elevation: 3,
-        shape: context.shapes.circle(),
-        color: scheme.surfaceContainerHigh,
-        shadowColor: scheme.shadow.withValues(alpha: 0.6),
-        child: SizedBox(
-          width: size,
-          height: size,
-          child: Center(child: child),
         ),
       ),
     );

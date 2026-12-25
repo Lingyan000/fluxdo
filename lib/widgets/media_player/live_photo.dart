@@ -321,8 +321,8 @@ class _LivePhotoFrameState extends State<_LivePhotoFrame> {
                   ? child
                   : const Center(child: LoadingSpinner(size: 24)),
               errorBuilder: (context, error, stack) => Center(
-                child: Icon(
-                  Symbols.broken_image_rounded,
+                child: AppIcon(
+                  AppIcons.imageBroken,
                   color: Theme.of(context).colorScheme.onSurfaceVariant,
                 ),
               ),

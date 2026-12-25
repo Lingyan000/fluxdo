@@ -128,8 +128,8 @@ class _PostReactionUsersSheetState extends State<PostReactionUsersSheet> {
         child: Column(
           mainAxisSize: MainAxisSize.min,
           children: [
-            Icon(
-              Symbols.error_rounded,
+            AppIcon(
+              AppIcons.error,
               color: theme.colorScheme.error,
               size: 32,
             ),
@@ -156,8 +156,8 @@ class _PostReactionUsersSheetState extends State<PostReactionUsersSheet> {
       contentPadding: EdgeInsets.zero,
       titleWidget: Row(
         children: [
-          Icon(
-            Symbols.emoji_emotions_rounded,
+          AppIcon(
+            AppIcons.smile,
             color: context.emphasis.accent,
           ),
           const SizedBox(width: 8),

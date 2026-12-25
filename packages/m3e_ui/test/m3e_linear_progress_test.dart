@@ -20,28 +20,22 @@ void main() {
     for (final v in [0.0, 0.05, 0.3, 0.7, 0.96, 1.0]) {
       await tester.pumpWidget(
         MaterialApp(
-          home: Scaffold(body: Center(child: M3eLinearProgress(value: v))),
+          home: Scaffold(
+            body: Center(child: M3eLinearProgress(value: v)),
+          ),
         ),
+      );
+      expect(
+        tester.getSemantics(find.byType(M3eLinearProgress)).value,
+        '${(v * 100).round()}%',
       );
       // 覆盖振幅 500ms 过渡与波形滚动。
       for (var i = 0; i < 8; i++) {
         await tester.pump(const Duration(milliseconds: 100));
       }
+      // 无需再更新进度，振幅归零后就应停止驱动帧。
+      expect(tester.hasRunningAnimations, v > 0.1 && v < 0.95);
     }
     expect(tester.takeException(), isNull);
-  });
-
-  testWidgets('M3E 关闭时回退 LinearProgressIndicator', (tester) async {
-    final theme = ThemeData(
-      extensions: const [M3eFlags(enabled: false)],
-    );
-    await tester.pumpWidget(
-      MaterialApp(
-        theme: theme,
-        home: const Scaffold(body: M3eLinearProgress(value: 0.5)),
-      ),
-    );
-    expect(find.byType(LinearProgressIndicator), findsOneWidget);
-    expect(find.byType(CustomPaint), findsWidgets);
   });
 }

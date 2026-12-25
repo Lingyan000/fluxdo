@@ -1552,8 +1552,6 @@ class _CreateTopicPageState extends ConsumerState<CreateTopicPage> {
               ),
               // 正在解析标题里的链接。官方是把整个 composer 置 loading 态，这里
               // 不阻断输入，只在标题右上角提示「在拿网页标题」。
-              // 用 LoadingSpinner：它内部跟随 M3eFlags，M3E 开启走 Expressive
-              // 形变环，关闭自动回退经典转圈（线宽按 size 等比缩放）。
               if (_isResolvingFeaturedLink)
                 const Positioned(
                   right: 0,

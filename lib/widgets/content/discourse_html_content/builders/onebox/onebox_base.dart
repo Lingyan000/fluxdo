@@ -103,7 +103,7 @@ class OneboxContainerWithHeader extends StatelessWidget {
 
 /// 统计项组件（star、fork、issue 数等）
 class OneboxStatItem extends StatelessWidget {
-  final IconData icon;
+  final AppIconSpec icon;
   final String value;
   final Color? iconColor;
   final double iconSize;
@@ -124,7 +124,7 @@ class OneboxStatItem extends StatelessWidget {
     return Row(
       mainAxisSize: MainAxisSize.min,
       children: [
-        Icon(
+        AppIcon(
           icon,
           size: iconSize,
           color: iconColor ?? theme.colorScheme.onSurfaceVariant,
@@ -183,7 +183,7 @@ class OneboxLabel extends StatelessWidget {
 class OneboxStatusIndicator extends StatelessWidget {
   final String status;
   final Color color;
-  final IconData? icon;
+  final AppIconSpec? icon;
 
   const OneboxStatusIndicator({
     super.key,
@@ -194,46 +194,46 @@ class OneboxStatusIndicator extends StatelessWidget {
 
   /// GitHub Issue 开启状态
   factory OneboxStatusIndicator.issueOpen() {
-    return const OneboxStatusIndicator(
+    return OneboxStatusIndicator(
       status: 'Open',
       color: Color(0xFF238636),
-      icon: Symbols.circle_rounded,
+      icon: AppIcons.dot,
     );
   }
 
   /// GitHub Issue 关闭状态
   factory OneboxStatusIndicator.issueClosed() {
-    return const OneboxStatusIndicator(
+    return OneboxStatusIndicator(
       status: 'Closed',
       color: Color(0xFF8957e5),
-      icon: Symbols.check_circle_rounded,
+      icon: AppIcons.checkCircle,
     );
   }
 
   /// GitHub PR 开启状态
   factory OneboxStatusIndicator.prOpen() {
-    return const OneboxStatusIndicator(
+    return OneboxStatusIndicator(
       status: 'Open',
       color: Color(0xFF238636),
-      icon: Symbols.call_merge_rounded,
+      icon: AppIcons.routeSplit,
     );
   }
 
   /// GitHub PR 合并状态
   factory OneboxStatusIndicator.prMerged() {
-    return const OneboxStatusIndicator(
+    return OneboxStatusIndicator(
       status: 'Merged',
       color: Color(0xFF8957e5),
-      icon: Symbols.merge_rounded,
+      icon: AppIcons.joinBranches,
     );
   }
 
   /// GitHub PR 关闭状态
   factory OneboxStatusIndicator.prClosed() {
-    return const OneboxStatusIndicator(
+    return OneboxStatusIndicator(
       status: 'Closed',
       color: Color(0xFFda3633),
-      icon: Symbols.close_rounded,
+      icon: AppIcons.close,
     );
   }
 
@@ -252,7 +252,7 @@ class OneboxStatusIndicator extends StatelessWidget {
         mainAxisSize: MainAxisSize.min,
         children: [
           if (icon != null) ...[
-            Icon(icon, size: 14, color: color),
+            AppIcon(icon!, size: 14, color: color),
             const SizedBox(width: 4),
           ],
           Text(
@@ -289,8 +289,8 @@ class OneboxClickCount extends StatelessWidget {
       child: Row(
         mainAxisSize: MainAxisSize.min,
         children: [
-          Icon(
-            Symbols.visibility_rounded,
+          AppIcon(
+            AppIcons.preview,
             size: 10,
             color: theme.colorScheme.onSurfaceVariant,
           ),
@@ -333,7 +333,7 @@ class OneboxSourceHeader extends StatelessWidget {
             width: 16,
             height: 16,
             errorBuilder: (context, error, stackTrace) {
-              return const Icon(Symbols.link_rounded, size: 16);
+              return AppIcon(AppIcons.link, size: 16);
             },
           ),
           const SizedBox(width: 8),
@@ -361,14 +361,14 @@ class OneboxAvatar extends StatelessWidget {
   final String? imageUrl;
   final double size;
   final double borderRadius;
-  final IconData fallbackIcon;
+  final AppIconSpec? fallbackIcon;
 
   const OneboxAvatar({
     super.key,
     this.imageUrl,
     this.size = 40,
     this.borderRadius = 20,
-    this.fallbackIcon = Symbols.person_rounded,
+    this.fallbackIcon,
   });
 
   @override
@@ -401,8 +401,8 @@ class OneboxAvatar extends StatelessWidget {
           borderRadius: BorderRadius.circular(borderRadius),
         ),
       ),
-      child: Icon(
-        fallbackIcon,
+      child: AppIcon(
+        fallbackIcon ?? AppIcons.profile,
         color: theme.colorScheme.onPrimaryContainer,
         size: size * 0.5,
       ),

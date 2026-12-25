@@ -40,7 +40,7 @@ List<SlashBlockCommand> buildRichBlockCommands(
           id: slash.id ?? item.id,
           keywords: [...item.keywords, name],
           label: slash.title?.call(s) ?? item.quickLabel?.call(s) ?? name,
-          icon: slash.icon ?? item.symbol ?? Icons.text_fields,
+          icon: item.icon,
           priority: slash.order,
           description: slash.description?.call(s),
           glyph: item.glyph,

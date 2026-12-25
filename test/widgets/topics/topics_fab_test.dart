@@ -4,7 +4,7 @@ import 'package:material_ui/material_ui.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:flutter_test/flutter_test.dart';
-import 'package:m3e_ui/m3e_ui.dart' show M3eFlags;
+import 'package:m3e_ui/m3e_ui.dart' show M3eFabMenuButton;
 import 'package:fluxdo/l10n/s.dart';
 import 'package:fluxdo/models/shortcut_binding.dart';
 import 'package:fluxdo/providers/shortcut_provider.dart';
@@ -18,6 +18,8 @@ import 'package:fluxdo/widgets/keyboard_shortcut_handler.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 import 'package:fluxdo/pages/topics_page.dart' show barVisibilityProvider;
 import 'package:fluxdo/widgets/topics/topics_fab.dart';
+
+import '../../helpers/app_icon_finder.dart';
 
 void main() {
   final trigger = find.byKey(const ValueKey('topics-create-menu'));
@@ -46,6 +48,7 @@ void main() {
     bool isActive = true,
     double textScale = 1,
     bool disableAnimations = false,
+    bool reduceMotion = false,
     ThemeData? theme,
     Size screen = const Size(390, 844),
     double? paneWidth,
@@ -71,6 +74,7 @@ void main() {
                   viewPadding: const EdgeInsets.only(bottom: 24),
                   textScaler: TextScaler.linear(textScale),
                   disableAnimations: disableAnimations,
+                  reduceMotion: reduceMotion,
                 ),
                 child: Scaffold(
                   body: SizedBox(
@@ -157,8 +161,8 @@ void main() {
     Material surface(Finder widget) => tester.widget<Material>(
       find.descendant(of: widget, matching: find.byType(Material)).first,
     );
-    Color? iconColor(IconData icon) =>
-        IconTheme.of(tester.element(find.byIcon(icon))).color;
+    Color? iconColor(AppIconSpec icon) =>
+        IconTheme.of(tester.element(findAppIcon(icon))).color;
 
     await pumpFab(tester);
     final material = Theme.of(tester.element(trigger)).colorScheme;
@@ -186,7 +190,7 @@ void main() {
       await pumpFab(tester, theme: theme);
       expect(surface(trigger).color, scheme.onSurface);
       expect(surface(trigger).elevation, 0);
-      expect(iconColor(Symbols.close_rounded), scheme.surface);
+      expect(iconColor(AppIcons.close), scheme.surface);
       for (final item in [items.first, items.last]) {
         expect(surface(item).color, scheme.onSurface);
         final text = find.descendant(of: item, matching: find.byType(Text));
@@ -195,12 +199,12 @@ void main() {
           scheme.surface,
         );
       }
-      expect(iconColor(Symbols.edit_rounded), scheme.surface);
+      expect(iconColor(AppIcons.compose), scheme.surface);
       await tester.tap(trigger);
       await tester.pumpAndSettle();
       expect(surface(trigger).color, scheme.onSurface);
-      expect(iconColor(Symbols.add_rounded), scheme.surface);
-      expect(iconColor(Symbols.refresh_rounded), scheme.onSurfaceVariant);
+      expect(iconColor(AppIcons.add), scheme.surface);
+      expect(iconColor(AppIcons.reload), scheme.onSurfaceVariant);
       await tester.tap(trigger);
       await tester.pumpAndSettle();
     }
@@ -228,10 +232,7 @@ void main() {
     expect(tester.getSize(label).width, labelWidth);
     expect(tester.getRect(trigger), anchor);
     expect(tester.getSize(trigger), const Size.square(56));
-    expect(
-      IconTheme.of(tester.element(find.byIcon(Symbols.close_rounded))).size,
-      20,
-    );
+    expect(IconTheme.of(tester.element(findAppIcon(AppIcons.close))).size, 20);
 
     await tester.tap(trigger);
     await tester.pump();
@@ -303,12 +304,9 @@ void main() {
     expect(tester.takeException(), isNull);
   });
 
-  testWidgets('关闭表现动效仍可立即展开菜单并发帖', (tester) async {
-    await pumpFab(
-      tester,
-      theme: ThemeData(extensions: const [M3eFlags(enabled: false)]),
-    );
-    expect(find.byType(FloatingActionButton), findsOneWidget);
+  testWidgets('系统减弱动态效果时仍可立即展开菜单并发帖', (tester) async {
+    await pumpFab(tester, reduceMotion: true, settle: false);
+    expect(find.byType(M3eFabMenuButton), findsOneWidget);
     await tester.tap(trigger);
     await tester.pump();
     expect(items.hitTestable(), findsNWidgets(2));

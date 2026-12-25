@@ -34,9 +34,9 @@ Future<PluginInstallChoice?> showMetaversePluginPicker(
       SegmentedCardGroup(
         children: [
           ListTile(
-            leading: Icon(Symbols.link_rounded, color: ctx.emphasis.accent),
+            leading: AppIcon(AppIcons.link, color: ctx.emphasis.accent),
             title: Text(ctx.l10n.metaverse_installFromUrl),
-            trailing: const Icon(Symbols.chevron_right_rounded, size: 20),
+            trailing: AppIcon(AppIcons.chevronRight, size: 20),
             onTap: () async {
               final address = await showAppDialog<String>(
                 context: ctx,
@@ -49,12 +49,12 @@ Future<PluginInstallChoice?> showMetaversePluginPicker(
             },
           ),
           ListTile(
-            leading: Icon(
-              Symbols.file_open_rounded,
+            leading: AppIcon(
+              AppIcons.fileOpen,
               color: ctx.emphasis.accent,
             ),
             title: Text(ctx.l10n.metaverse_importFile),
-            trailing: const Icon(Symbols.chevron_right_rounded, size: 20),
+            trailing: AppIcon(AppIcons.chevronRight, size: 20),
             onTap: () =>
                 Navigator.of(ctx)
                     .pop<PluginInstallChoice>((url: null)),
@@ -166,10 +166,10 @@ Future<Map<MetaversePluginPermission, bool>?> showMetaversePluginInstallSheet(
               Expanded(
                 child: FilledButton.icon(
                   onPressed: () => Navigator.of(ctx).pop(Map.of(choices)),
-                  icon: Icon(
+                  icon: AppIcon(
                     isUpdate
-                        ? Symbols.update_rounded
-                        : Symbols.download_rounded,
+                        ? AppIcons.update
+                        : AppIcons.download,
                   ),
                   label: Text(
                     confirmLabel ?? (isUpdate
@@ -262,7 +262,7 @@ class _InstallReview extends StatelessWidget {
               IconButton(
                 tooltip: l.metaverse_pluginSource,
                 onPressed: () => launchExternalLink(context, homepage),
-                icon: const Icon(Symbols.open_in_new_rounded),
+                icon: AppIcon(AppIcons.openInNew),
               ),
           ],
         ),
@@ -274,7 +274,7 @@ class _InstallReview extends StatelessWidget {
         if (publisherWarning case final warning?) ...[
           _ReviewNotice(
             title: l.metaverse_publisherChangedTitle, message: warning,
-            icon: Symbols.warning_rounded, color: theme.colorScheme.errorContainer,
+            icon: AppIcons.warning, color: theme.colorScheme.errorContainer,
             foreground: theme.colorScheme.onErrorContainer,
           ),
           const SizedBox(height: 12),
@@ -282,7 +282,7 @@ class _InstallReview extends StatelessWidget {
         if (changes.isNotEmpty) ...[
           _ReviewNotice(
             title: l.metaverse_updateChanges, message: changes.join(' · '),
-            icon: Symbols.security_rounded, color: theme.colorScheme.secondaryContainer,
+            icon: AppIcons.shield, color: theme.colorScheme.secondaryContainer,
             foreground: theme.colorScheme.onSecondaryContainer,
           ),
           const SizedBox(height: 12),
@@ -292,14 +292,14 @@ class _InstallReview extends StatelessWidget {
             color: PageBackgroundScope.contentColor(context, theme.colorScheme.surfaceContainerLow),
             children: [
               if (notice?.isNotEmpty == true)
-                ListTile(leading: const Icon(Symbols.info_rounded), title: Text(notice!)),
+                ListTile(leading: AppIcon(AppIcons.about), title: Text(notice!)),
               if (publisherKnown && fingerprint == null)
-                ListTile(leading: const Icon(Symbols.info_rounded),
+                ListTile(leading: AppIcon(AppIcons.about),
                   title: Text(l.metaverse_publisherUnsignedTitle),
                   subtitle: Text(l.metaverse_publisherUnsigned)),
               if (fingerprint case final fp?)
                 MetaverseExpansionTile(
-                  leading: const Icon(Symbols.key_rounded),
+                  leading: AppIcon(AppIcons.key),
                   title: Text(l.metaverse_publisherKey),
                   subtitle: Text(fp.length > 8 ? '${fp.substring(0, 4)}…${fp.substring(fp.length - 4)}' : fp),
                   children: [Padding(padding: const EdgeInsets.fromLTRB(16, 0, 16, 16),
@@ -330,7 +330,7 @@ class _ReviewNotice extends StatelessWidget {
   const _ReviewNotice({required this.title, required this.message,
     required this.icon, required this.color, required this.foreground});
   final String title, message;
-  final IconData icon;
+  final AppIconSpec icon;
   final Color color, foreground;
 
   @override
@@ -338,7 +338,7 @@ class _ReviewNotice extends StatelessWidget {
     ListTile(
       contentPadding: const EdgeInsets.symmetric(horizontal: 16, vertical: 8),
       titleAlignment: ListTileTitleAlignment.top,
-      leading: Icon(icon, color: foreground),
+      leading: AppIcon(icon, color: foreground),
       title: Text(title, style: Theme.of(context).textTheme.titleSmall?.copyWith(color: foreground)),
       subtitle: Padding(padding: const EdgeInsets.only(top: 4),
         child: Text(message, style: Theme.of(context).textTheme.bodyMedium?.copyWith(color: foreground))),

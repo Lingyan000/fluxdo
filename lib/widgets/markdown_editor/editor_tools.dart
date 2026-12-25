@@ -12,7 +12,7 @@ class EditorTool {
   const EditorTool(this.definition);
   final ComposerTool definition;
   String get id => definition.id;
-  Widget get icon => definition.leading(richMode: false);
+  Widget get icon => definition.leading();
   ToolLabel get label => definition.title;
   SourceCommand? get action => definition.source;
   bool get hasMenu => action == null;

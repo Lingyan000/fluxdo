@@ -66,7 +66,7 @@ class _PromptPresetsSheet extends ConsumerWidget {
       maxHeightFactor: 0.75,
       actions: [
         TextButton.icon(
-          icon: const Icon(Symbols.tune_rounded, size: 16),
+          icon: AppIcon(AppIcons.tune, size: 16),
           label: Text(S.current.ai_quickPromptsManage),
           onPressed: () {
             Navigator.of(context).pop();
@@ -210,8 +210,8 @@ class _PresetTile extends ConsumerWidget {
               tooltip: preset.pinned
                   ? S.current.ai_quickPromptsUnpin
                   : S.current.ai_quickPromptsPin,
-              icon: Icon(
-                Symbols.push_pin_rounded,
+              icon: AppIcon(
+                AppIcons.pin,
                 fill: preset.pinned ? 1 : 0,
                 size: 18,
                 color: preset.pinned
@@ -262,10 +262,7 @@ class _PresetTile extends ConsumerWidget {
           mainAxisSize: MainAxisSize.min,
           children: [
             ListTile(
-              leading: Icon(
-                Symbols.push_pin_rounded,
-                fill: preset.pinned ? 1 : 0,
-              ),
+              leading: AppIcon(AppIcons.pin, fill: preset.pinned ? 1 : 0),
               title: Text(
                 preset.pinned
                     ? S.current.ai_quickPromptsUnpin
@@ -280,7 +277,7 @@ class _PresetTile extends ConsumerWidget {
             ),
             if (!preset.builtIn)
               ListTile(
-                leading: const Icon(Symbols.edit_rounded),
+                leading: AppIcon(AppIcons.compose),
                 title: Text(S.current.common_edit),
                 onTap: () {
                   Navigator.of(ctx).pop();
@@ -293,8 +290,8 @@ class _PresetTile extends ConsumerWidget {
               ),
             if (!preset.builtIn)
               ListTile(
-                leading: Icon(
-                  Symbols.delete_rounded,
+                leading: AppIcon(
+                  AppIcons.trash,
                   color: Theme.of(context).colorScheme.error,
                 ),
                 title: Text(
@@ -313,10 +310,8 @@ class _PresetTile extends ConsumerWidget {
               ),
             if (preset.builtIn)
               ListTile(
-                leading: Icon(
-                  preset.hidden
-                      ? Symbols.visibility_rounded
-                      : Symbols.visibility_off_rounded,
+                leading: AppIcon(
+                  preset.hidden ? AppIcons.preview : AppIcons.visibilityOff,
                 ),
                 title: Text(
                   preset.hidden

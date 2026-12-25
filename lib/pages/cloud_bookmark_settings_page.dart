@@ -5,7 +5,10 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:m3e_ui/m3e_ui.dart';
 import 'package:material_ui/material_ui.dart';
 
+import '../widgets/settings/settings_list_style.dart';
+import '../widgets/settings/settings_tiles.dart';
 import '../l10n/s.dart';
+import '../widgets/settings/settings_presentation.dart';
 import '../providers/cloud_bookmark_providers.dart';
 import '../providers/notion_config_provider.dart';
 import '../services/bookmarks/bookmark_export_import_service.dart';
@@ -98,8 +101,7 @@ class _CloudBookmarkSettingsPageState
     if (_busy) return;
     setState(() => _busy = true);
     try {
-      final decoded =
-          await BookmarkExportImportService.pickAndDecodeJsonFile();
+      final decoded = await BookmarkExportImportService.pickAndDecodeJsonFile();
       if (decoded == null || !mounted) return;
       final total = await ref
           .read(cloudBookmarksProvider.notifier)
@@ -139,7 +141,9 @@ class _CloudBookmarkSettingsPageState
     } catch (e) {
       if (mounted) {
         ToastService.showError(
-          S.current.bookmarkSync_webdavSyncFailed(formatBookmarkErrorMessage(e)),
+          S.current.bookmarkSync_webdavSyncFailed(
+            formatBookmarkErrorMessage(e),
+          ),
         );
       }
     } finally {
@@ -186,8 +190,12 @@ class _CloudBookmarkSettingsPageState
       cloudBookmarksProvider.select((s) => s.items.length),
     );
 
-    return Scaffold(
-      appBar: AppBar(title: Text(l10n.bookmarkSync_settingsTitle)),
+    final page = Scaffold(
+      appBar: SettingsPresentation.appBar(
+        context,
+        title: l10n.bookmarkSync_settingsTitle,
+        actions: const [SettingsListStyleButton()],
+      ),
       body: ListView(
         padding: const EdgeInsets.fromLTRB(16, 12, 16, 36),
         children: [
@@ -201,8 +209,8 @@ class _CloudBookmarkSettingsPageState
             child: Row(
               crossAxisAlignment: CrossAxisAlignment.start,
               children: [
-                Icon(
-                  Symbols.bookmarks_rounded,
+                AppIcon(
+                  AppIcons.bookmarkSync,
                   size: 26,
                   color: context.emphasis.accent,
                 ),
@@ -242,17 +250,17 @@ class _CloudBookmarkSettingsPageState
           const SizedBox(height: 8),
           SegmentedCardGroup(
             children: [
-              SwitchListTile(
-                title: Text(l10n.bookmarkSync_autoCollectTitle),
-                subtitle: Text(l10n.bookmarkSync_autoCollectDesc),
+              SettingsSwitchTile(
+                title: l10n.bookmarkSync_autoCollectTitle,
+                description: l10n.bookmarkSync_autoCollectDesc,
                 value: autoCollect,
                 onChanged: (val) => ref
                     .read(autoCollectOfficialBookmarkProvider.notifier)
                     .setEnabled(val),
               ),
-              SwitchListTile(
-                title: Text(l10n.bookmarkSync_autoCollectSaveArticleTitle),
-                subtitle: Text(l10n.bookmarkSync_autoCollectSaveArticleDesc),
+              SettingsSwitchTile(
+                title: l10n.bookmarkSync_autoCollectSaveArticleTitle,
+                description: l10n.bookmarkSync_autoCollectSaveArticleDesc,
                 value: autoCollectSaveArticle,
                 onChanged: autoCollect
                     ? (val) => ref
@@ -274,7 +282,7 @@ class _CloudBookmarkSettingsPageState
           SegmentedCardGroup(
             children: [
               _ServiceEntryTile(
-                icon: Symbols.cloud_sync_rounded,
+                icon: AppIcons.sync,
                 iconColor: context.appColors.teal,
                 title: l10n.bookmarkSync_webdavTitle,
                 subtitle: webDavCfg.isComplete
@@ -287,7 +295,7 @@ class _CloudBookmarkSettingsPageState
                         onPressed: _busy ? null : _syncWebDav,
                         icon: _busy
                             ? const LoadingSpinner(size: 18)
-                            : const Icon(Symbols.sync_rounded, size: 20),
+                            : AppIcon(AppIcons.sync, size: 20),
                       )
                     : null,
                 onTap: () {
@@ -299,11 +307,12 @@ class _CloudBookmarkSettingsPageState
                 },
               ),
               _ServiceEntryTile(
-                icon: Symbols.database_rounded,
+                icon: AppIcons.database,
                 iconColor: context.appColors.deepPurple,
                 title: l10n.cloudBookmark_notionName,
                 subtitle: notionCfg.isComplete
-                    ? (notionCfg.databaseId ?? l10n.cloudBookmark_statusConnected)
+                    ? (notionCfg.databaseId ??
+                          l10n.cloudBookmark_statusConnected)
                     : l10n.cloudBookmark_notionSubtitle,
                 connected: notionCfg.isComplete,
                 trailingAction: notionCfg.isComplete
@@ -312,7 +321,7 @@ class _CloudBookmarkSettingsPageState
                         onPressed: _busy ? null : _syncNotion,
                         icon: _busy
                             ? const LoadingSpinner(size: 18)
-                            : const Icon(Symbols.sync_rounded, size: 20),
+                            : AppIcon(AppIcons.sync, size: 20),
                       )
                     : null,
                 onTap: () {
@@ -336,14 +345,9 @@ class _CloudBookmarkSettingsPageState
           const SizedBox(height: 8),
           SegmentedCardGroup(
             children: [
-              ListTile(
-                leading: Icon(
-                  Symbols.move_to_inbox_rounded,
-                  color: context.emphasis.accent,
-                ),
-                title: Text(l10n.bookmarkSync_importFromForum),
-                subtitle: Text(l10n.bookmarkSync_importFromForumDesc),
-                trailing: const Icon(Symbols.chevron_right_rounded, size: 20),
+              SettingsActionTile(
+                title: l10n.bookmarkSync_importFromForum,
+                description: l10n.bookmarkSync_importFromForumDesc,
                 onTap: () {
                   Navigator.of(context).push(
                     InteractionPageRoute(
@@ -352,25 +356,22 @@ class _CloudBookmarkSettingsPageState
                   );
                 },
               ),
-              ListTile(
-                leading: const Icon(Symbols.data_object_rounded),
-                title: Text(l10n.bookmarkSync_exportJson),
-                subtitle: Text(l10n.bookmarkSync_exportJsonDesc),
-                trailing: const Icon(Symbols.chevron_right_rounded, size: 20),
+              SettingsActionTile(
+                title: l10n.bookmarkSync_exportJson,
+                description: l10n.bookmarkSync_exportJsonDesc,
+                enabled: !_busy,
                 onTap: _busy ? null : _exportJson,
               ),
-              ListTile(
-                leading: const Icon(Symbols.description_rounded),
-                title: Text(l10n.bookmarkSync_exportMarkdown),
-                subtitle: Text(l10n.bookmarkSync_exportMarkdownDesc),
-                trailing: const Icon(Symbols.chevron_right_rounded, size: 20),
+              SettingsActionTile(
+                title: l10n.bookmarkSync_exportMarkdown,
+                description: l10n.bookmarkSync_exportMarkdownDesc,
+                enabled: !_busy,
                 onTap: _busy ? null : _exportMarkdown,
               ),
-              ListTile(
-                leading: const Icon(Symbols.upload_file_rounded),
-                title: Text(l10n.bookmarkSync_importJson),
-                subtitle: Text(l10n.bookmarkSync_importJsonDesc),
-                trailing: const Icon(Symbols.chevron_right_rounded, size: 20),
+              SettingsActionTile(
+                title: l10n.bookmarkSync_importJson,
+                description: l10n.bookmarkSync_importJsonDesc,
+                enabled: !_busy,
                 onTap: _busy ? null : _importJson,
               ),
             ],
@@ -378,6 +379,7 @@ class _CloudBookmarkSettingsPageState
         ],
       ),
     );
+    return SettingsListBody(child: page);
   }
 }
 
@@ -392,7 +394,7 @@ class _ServiceEntryTile extends StatelessWidget {
     this.trailingAction,
   });
 
-  final IconData icon;
+  final AppIconSpec icon;
   final Color iconColor;
   final String title;
   final String subtitle;
@@ -418,7 +420,7 @@ class _ServiceEntryTile extends StatelessWidget {
                   borderRadius: context.shapes.borderRadius(10),
                 ),
               ),
-              child: Icon(icon, color: iconColor, size: 20),
+              child: AppIcon(icon, color: iconColor, size: 20),
             ),
             const SizedBox(width: 14),
             Expanded(
@@ -471,8 +473,8 @@ class _ServiceEntryTile extends StatelessWidget {
               ),
             ),
             ?trailingAction,
-            Icon(
-              Symbols.chevron_right_rounded,
+            AppIcon(
+              AppIcons.chevronRight,
               color: theme.colorScheme.outline.withValues(alpha: 0.5),
               size: 20,
             ),

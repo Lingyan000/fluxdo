@@ -12,6 +12,7 @@ import 'package:flutter/rendering.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:flutter_test/flutter_test.dart';
+import '../../helpers/app_icon_finder.dart';
 import '../../support/material_ui_finders.dart';
 import 'package:fluxdo/l10n/s.dart';
 import 'package:fluxdo/pages/metaverse_page.dart';
@@ -991,7 +992,7 @@ widget Search = SearchInput(hint: "搜索", value: data.query,
     );
     expect(
       (tester.getCenter(find.text('搜索')).dy -
-              tester.getCenter(find.byIcon(Symbols.search_rounded)).dy).abs(),
+              tester.getCenter(findAppIcon(AppIcons.magnifier)).dy).abs(),
       lessThanOrEqualTo(2),
     );
     await tester.enterText(find.byType(TextField), '卡密');
@@ -1000,8 +1001,8 @@ widget Search = SearchInput(hint: "搜索", value: data.query,
     expect(find.byType(InputFieldShell), findsOneWidget);
     expect(events, ['change:卡密', 'submit:卡密']);
     expect(
-      tester.getCenter(find.byIcon(Symbols.search_rounded)).dy,
-      tester.getCenter(find.byIcon(Symbols.close_rounded)).dy,
+      tester.getCenter(findAppIcon(AppIcons.magnifier)).dy,
+      tester.getCenter(findAppIcon(AppIcons.close)).dy,
     );
     await tester.tap(
       findMaterialTooltip(
@@ -1358,7 +1359,7 @@ fluxdo.on('card.refresh',ctx=>{ctx.setData('stats',[{value:'3',label:'待付款'
         await tester.runAsync(()=>Future<void>.delayed(const Duration(milliseconds:25))); await tester.pump();
       }
       expect(find.byType(SkeletonBox),findsWidgets);
-      expect(find.byIcon(Symbols.chevron_right_rounded),findsNothing);
+      expect(findAppIcon(AppIcons.chevronRight),findsNothing);
       await snapshot(tester,'service-card-loading-${brightness.name}',settle:false);
       final container = ProviderScope.containerOf(tester.element(find.byType(MetaversePluginCard)));
       container.read(metaversePluginHostsProvider).refreshVisibleCards();
@@ -1411,7 +1412,7 @@ fluxdo.on('card.refresh',ctx=>{ctx.setData('stats',[{value:'3',label:'待付款'
       await tester.tap(findMaterialTooltip('操作 7').hitTestable());
       expect(invoked, isTrue);
       expect(tester.takeException(), isNull);
-      await tester.tap(find.byIcon(Symbols.close_rounded));
+      await tester.tap(findAppIcon(AppIcons.close));
       await tester.pumpAndSettle();
       expect(find.text('弹层正文'), findsNothing);
       expect(find.text('打开测试弹层'), findsOneWidget);
@@ -1877,7 +1878,7 @@ fluxdo.on('card.refresh',ctx=>{ctx.setData('stats',[{value:'3',label:'待付款'
           expect(tester.takeException(), isNull);
         }
         noEmptyRows();
-        expect(find.byIcon(Symbols.info_rounded), findsNothing);
+        expect(findAppIcon(AppIcons.about), findsNothing);
         expect(find.byType(SkeletonBox), findsNWidgets(4));
         expect(find.text('待付款'), findsOneWidget);
         final menuTop = tester.getTopLeft(find.text('我的订单')).dy;
@@ -1900,7 +1901,7 @@ fluxdo.on('card.refresh',ctx=>{ctx.setData('stats',[{value:'3',label:'待付款'
         content.updateAll({'hasRefundAttention': false, 'refundHint': '',
           'stats': initial['stats'], 'overviewError': '暂时无法更新统计，仍可进入浏览'});
         await tester.pumpAndSettle();
-        expect(find.byIcon(Symbols.info_rounded), findsNothing);
+        expect(findAppIcon(AppIcons.about), findsNothing);
         expect(find.byType(SkeletonBox), findsNothing);
         noEmptyRows();
         await snapshot(tester, 'account-error-${brightness.name}-${width.toInt()}');

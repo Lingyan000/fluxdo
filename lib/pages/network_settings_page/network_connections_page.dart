@@ -8,6 +8,7 @@ import 'package:m3e_ui/m3e_ui.dart';
 import 'package:material_ui/material_ui.dart';
 
 import '../../l10n/s.dart';
+import '../../widgets/settings/settings_presentation.dart';
 import '../../services/network/core/net_core_service.dart';
 import '../../services/network/core/network_health_monitor.dart';
 import '../../services/network/doh/network_settings_service.dart';
@@ -204,7 +205,7 @@ class _NetworkConnectionsPageState extends State<NetworkConnectionsPage>
             IconButton(
               tooltip: l10n.common_copy,
               onPressed: copyDetail,
-              icon: const Icon(Symbols.content_copy_rounded, size: 18),
+              icon: AppIcon(AppIcons.copy, size: 18),
             ),
           ],
         ),
@@ -263,48 +264,31 @@ class _NetworkConnectionsPageState extends State<NetworkConnectionsPage>
     );
 
     if (_searching) {
-      return AppBar(
-        leading: IconButton(
-          icon: const Icon(Symbols.arrow_back_rounded),
-          onPressed: _stopSearch,
-        ),
-        title: TextField(
-          controller: _searchController,
-          autofocus: true,
-          decoration: InputDecoration(
-            hintText: l10n.networkCenter_connSearchHint,
-          ).withoutBorder(),
-          textInputAction: TextInputAction.search,
-          onChanged: (_) => setState(() {}),
-        ),
-        actions: [
-          if (_searchController.text.isNotEmpty)
-            IconButton(
-              icon: const Icon(Symbols.clear_rounded),
-              onPressed: () {
-                _searchController.clear();
-                setState(() {});
-              },
-            ),
-        ],
+      return SettingsPresentation.searchBar(
+        context,
+        controller: _searchController,
+        hint: l10n.networkCenter_connSearchHint,
+        onBack: _stopSearch,
+        onChanged: () => setState(() {}),
         bottom: tabBar,
       );
     }
 
-    return AppBar(
-      title: Text(l10n.networkCenter_tabConnections),
+    return SettingsPresentation.appBar(
+      context,
+      title: l10n.networkCenter_tabConnections,
       actions: [
         IconButton(
           tooltip: l10n.networkCenter_connSearchHint,
           onPressed: _startSearch,
-          icon: const Icon(Symbols.search_rounded),
+          icon: AppIcon(AppIcons.magnifier),
         ),
         if (_tabIndex == 0)
           IconButton(
             tooltip: _paused ? '继续刷新' : '暂停刷新',
             onPressed: _togglePause,
-            icon: Icon(
-              _paused ? Symbols.play_arrow_rounded : Symbols.pause_rounded,
+            icon: AppIcon(
+              _paused ? AppIcons.play : AppIcons.pause,
               color: _paused ? context.emphasis.selected : null,
             ),
           )
@@ -312,7 +296,7 @@ class _NetworkConnectionsPageState extends State<NetworkConnectionsPage>
           IconButton(
             tooltip: l10n.common_refresh,
             onPressed: _refreshAll,
-            icon: const Icon(Symbols.refresh_rounded),
+            icon: AppIcon(AppIcons.reload),
           ),
         SwipeDismissiblePopupMenuButton<String>(
           onSelected: (value) {
@@ -331,7 +315,7 @@ class _NetworkConnectionsPageState extends State<NetworkConnectionsPage>
             PopupMenuItem(
               value: 'refresh',
               child: ListTile(
-                leading: const Icon(Symbols.refresh_rounded),
+                leading: AppIcon(AppIcons.reload),
                 title: Text(l10n.common_refresh),
                 dense: true,
                 contentPadding: EdgeInsets.zero,
@@ -339,8 +323,8 @@ class _NetworkConnectionsPageState extends State<NetworkConnectionsPage>
             ),
             PopupMenuItem(
               value: 'clearHistory',
-              child: const ListTile(
-                leading: Icon(Symbols.delete_sweep_rounded),
+              child: ListTile(
+                leading: AppIcon(AppIcons.clearList),
                 title: Text('清空请求记录'),
                 dense: true,
                 contentPadding: EdgeInsets.zero,
@@ -350,7 +334,7 @@ class _NetworkConnectionsPageState extends State<NetworkConnectionsPage>
               value: 'resetPool',
               enabled: coreRunning,
               child: ListTile(
-                leading: const Icon(Symbols.link_off_rounded),
+                leading: AppIcon(AppIcons.linkOff),
                 title: Text(l10n.networkHub_quickResetConnections),
                 dense: true,
                 contentPadding: EdgeInsets.zero,
@@ -359,7 +343,7 @@ class _NetworkConnectionsPageState extends State<NetworkConnectionsPage>
             PopupMenuItem(
               value: 'clearDns',
               child: ListTile(
-                leading: const Icon(Symbols.cleaning_services_rounded),
+                leading: AppIcon(AppIcons.clean),
                 title: Text(l10n.networkService_clearDnsCache),
                 dense: true,
                 contentPadding: EdgeInsets.zero,
@@ -627,8 +611,8 @@ class _NetworkConnectionsPageState extends State<NetworkConnectionsPage>
                       SliverFillRemaining(
                         hasScrollBody: false,
                         child: AppEmptyState(
-                          icon: Icon(
-                            Symbols.hub_rounded,
+                          icon: AppIcon(
+                            AppIcons.nodes,
                             size: 48,
                             color: colors.outline,
                           ),
@@ -810,8 +794,8 @@ class _NetworkConnectionsPageState extends State<NetworkConnectionsPage>
                     const Spacer(),
                     TextButton.icon(
                       onPressed: _clearDns,
-                      icon: const Icon(
-                        Symbols.cleaning_services_rounded,
+                      icon: AppIcon(
+                        AppIcons.clean,
                         size: 16,
                       ),
                       label: Text(l10n.networkService_clearDnsCache),
@@ -843,8 +827,8 @@ class _NetworkConnectionsPageState extends State<NetworkConnectionsPage>
                       SliverFillRemaining(
                         hasScrollBody: false,
                         child: AppEmptyState(
-                          icon: Icon(
-                            Symbols.dns_rounded,
+                          icon: AppIcon(
+                            AppIcons.storage,
                             size: 48,
                             color: colors.outline,
                           ),

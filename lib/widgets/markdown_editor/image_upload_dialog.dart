@@ -626,8 +626,8 @@ class _ImageUploadDialogState extends State<ImageUploadDialog> {
                           fit: BoxFit.contain,
                           errorBuilder: (context, error, stackTrace) {
                             return Center(
-                              child: Icon(
-                                Symbols.broken_image_rounded,
+                              child: AppIcon(
+                                AppIcons.imageBroken,
                                 size: 48,
                                 color: theme.colorScheme.outline,
                               ),
@@ -732,8 +732,8 @@ class _ImageUploadDialogState extends State<ImageUploadDialog> {
                       runSpacing: 4,
                       crossAxisAlignment: WrapCrossAlignment.center,
                       children: [
-                        Icon(
-                          Symbols.photo_size_select_large_rounded,
+                        AppIcon(
+                          AppIcons.imageSize,
                           size: 16,
                           color: theme.colorScheme.outline,
                         ),
@@ -748,8 +748,8 @@ class _ImageUploadDialogState extends State<ImageUploadDialog> {
                         if (_compressionStrategy.supportsCompression &&
                             _quality < 100 &&
                             _estimatedSize != null) ...[
-                          Icon(
-                            Symbols.arrow_forward_rounded,
+                          AppIcon(
+                            AppIcons.forward,
                             size: 14,
                             color: theme.colorScheme.outline,
                           ),
@@ -779,10 +779,7 @@ class _ImageUploadDialogState extends State<ImageUploadDialog> {
                           style: FilledButton.styleFrom(
                             padding: const EdgeInsets.symmetric(horizontal: 12),
                           ),
-                          icon: const Icon(
-                            Symbols.shield_lock_rounded,
-                            size: 18,
-                          ),
+                          icon: AppIcon(AppIcons.privacy, size: 18),
                           label: Text(S.current.imageMask_entryButton),
                         ),
                       ),
@@ -793,7 +790,7 @@ class _ImageUploadDialogState extends State<ImageUploadDialog> {
                           style: OutlinedButton.styleFrom(
                             padding: const EdgeInsets.symmetric(horizontal: 12),
                           ),
-                          icon: const Icon(Symbols.edit_rounded, size: 18),
+                          icon: AppIcon(AppIcons.compose, size: 18),
                           label: Text(S.current.imageUpload_editImage),
                         ),
                       ),
@@ -802,7 +799,7 @@ class _ImageUploadDialogState extends State<ImageUploadDialog> {
                 else
                   OutlinedButton.icon(
                     onPressed: null,
-                    icon: const Icon(Symbols.edit_rounded),
+                    icon: AppIcon(AppIcons.compose),
                     label: Text(S.current.imageUpload_editNotSupportedLabel),
                   ),
               ],
@@ -1047,12 +1044,12 @@ class _MultiImageUploadDialogState extends State<MultiImageUploadDialog> {
         mainAxisSize: MainAxisSize.min,
         children: [
           ListTile(
-            leading: const Icon(Symbols.shield_lock_rounded),
+            leading: AppIcon(AppIcons.privacy),
             title: Text(S.current.imageMask_entryButton),
             onTap: () => Navigator.pop(ctx, 'mask'),
           ),
           ListTile(
-            leading: const Icon(Symbols.edit_rounded),
+            leading: AppIcon(AppIcons.compose),
             title: Text(S.current.imageUpload_editImage),
             onTap: () => Navigator.pop(ctx, 'edit'),
           ),
@@ -1285,8 +1282,8 @@ class _MultiImageUploadDialogState extends State<MultiImageUploadDialog> {
                                   fit: BoxFit.cover,
                                   errorBuilder: (context, error, stackTrace) {
                                     return Center(
-                                      child: Icon(
-                                        Symbols.broken_image_rounded,
+                                      child: AppIcon(
+                                        AppIcons.imageBroken,
                                         size: 24,
                                         color: theme.colorScheme.outline,
                                       ),
@@ -1310,8 +1307,8 @@ class _MultiImageUploadDialogState extends State<MultiImageUploadDialog> {
                                       ),
                                     ),
                                   ),
-                                  child: Icon(
-                                    Symbols.shield_lock_rounded,
+                                  child: AppIcon(
+                                    AppIcons.privacy,
                                     size: 12,
                                     color: theme.colorScheme.onPrimary,
                                   ),
@@ -1335,8 +1332,8 @@ class _MultiImageUploadDialogState extends State<MultiImageUploadDialog> {
                                       ),
                                     ),
                                   ),
-                                  child: const Icon(
-                                    Symbols.close_rounded,
+                                  child: AppIcon(
+                                    AppIcons.close,
                                     size: 16,
                                     color: Colors.white,
                                   ),
@@ -1448,8 +1445,8 @@ class _MultiImageUploadDialogState extends State<MultiImageUploadDialog> {
                                   runSpacing: 4,
                                   crossAxisAlignment: WrapCrossAlignment.center,
                                   children: [
-                                    Icon(
-                                      Symbols.photo_size_select_large_rounded,
+                                    AppIcon(
+                                      AppIcons.imageSize,
                                       size: 16,
                                       color: theme.colorScheme.outline,
                                     ),
@@ -1463,8 +1460,8 @@ class _MultiImageUploadDialogState extends State<MultiImageUploadDialog> {
                                           ),
                                     ),
                                     if (_quality < 100) ...[
-                                      Icon(
-                                        Symbols.arrow_forward_rounded,
+                                      AppIcon(
+                                        AppIcons.forward,
                                         size: 14,
                                         color: theme.colorScheme.outline,
                                       ),
@@ -1492,8 +1489,8 @@ class _MultiImageUploadDialogState extends State<MultiImageUploadDialog> {
                                 padding: const EdgeInsets.only(top: 4),
                                 child: Row(
                                   children: [
-                                    Icon(
-                                      Symbols.grid_view_rounded,
+                                    AppIcon(
+                                      AppIcons.grid,
                                       size: 16,
                                       color: context.emphasis.accent,
                                     ),

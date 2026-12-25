@@ -242,7 +242,7 @@ class _BoostFlagSheetState extends State<BoostFlagSheet> {
       contentPadding: EdgeInsets.zero,
       titleWidget: Row(
         children: [
-          Icon(Symbols.flag_rounded, color: theme.colorScheme.error),
+          AppIcon(AppIcons.report, color: theme.colorScheme.error),
           const SizedBox(width: 8),
           Text(
             context.l10n.boost_flagTitle,
@@ -377,10 +377,10 @@ class _BoostFlagSheetState extends State<BoostFlagSheet> {
         child: Row(
           crossAxisAlignment: CrossAxisAlignment.start,
           children: [
-            Icon(
+            AppIcon(
               isSelected
-                  ? Symbols.radio_button_checked_rounded
-                  : Symbols.radio_button_unchecked_rounded,
+                  ? AppIcons.radioButton
+                  : AppIcons.radioButtonOff,
               size: 20,
               color: isSelected
                   ? theme.colorScheme.primary

@@ -1,0 +1,43 @@
+{
+  "switchGroups": {
+    "networkUpload": [
+      {
+        "id": "forceDisableMultipartUpload",
+        "icon": "cloudUpload",
+        "title": "networkSettings_forceDisableMultipart",
+        "subtitle": "networkSettings_forceDisableMultipartDescription",
+        "compactSubtitle": "networkSettings_uploadHint"
+      }
+    ],
+    "readingTypography": [
+      {
+        "id": "displayPanguSpacing",
+        "icon": "textSize",
+        "title": "appearance_panguSpacing",
+        "subtitle": "appearance_panguSpacingDesc"
+      }
+    ]
+  },
+  "help": {
+    "edgeSelect": {
+      "summary": "edgeSelect_helpSummary",
+      "items": [
+        { "icon": "speed", "title": "edgeSelect_helpWhenTitle", "body": "edgeSelect_helpWhenBody" },
+        { "icon": "nodes", "title": "edgeSelect_helpBypassTitle", "body": "edgeSelect_helpBypassBody" },
+        { "icon": "layers", "title": "edgeSelect_helpSourcesTitle", "body": "edgeSelect_helpSourcesBody" },
+        { "icon": "privacy", "title": "edgeSelect_helpPrivacyTitle", "body": "edgeSelect_helpPrivacyBody" },
+        { "icon": "traffic", "title": "edgeSelect_helpTrafficTitle", "body": "edgeSelect_helpTrafficBody" }
+      ]
+    },
+    "displayPanguSpacing": {
+      "items": [
+        {
+          "icon": "reading",
+          "title": "reading_spacingExampleTitle",
+          "body": "reading_spacingExample",
+          "note": "reading_spacingNote"
+        }
+      ]
+    }
+  }
+}

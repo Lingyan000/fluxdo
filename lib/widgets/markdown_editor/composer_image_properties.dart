@@ -1,3 +1,4 @@
+import 'package:app_icons/app_icons.dart';
 import 'package:common_ui/common_ui.dart'
     show
         InputDecorationWithoutBorder,
@@ -183,7 +184,7 @@ class _ComposerInlineAltEditorBarState
                     width: fieldHeight,
                     height: fieldHeight,
                   ),
-                  icon: const Icon(Icons.close_rounded, size: 18),
+                  icon: AppIcon(AppIcons.close, size: 18),
                 ),
             ],
           ),

@@ -207,7 +207,7 @@ class MiniAppEmbedCard extends ConsumerWidget {
                                     context,
                                     details,
                                   ),
-                            icon: const Icon(Symbols.info_rounded, size: 20),
+                            icon: AppIcon(AppIcons.about, size: 20),
                           ),
                         ],
                       ),
@@ -279,10 +279,10 @@ class MiniAppEmbedCard extends ConsumerWidget {
                                 ? () =>
                                       ref.invalidate(miniAppDetailsProvider(id))
                                 : open,
-                            icon: Icon(
+                            icon: AppIcon(
                               isErrorWithoutDetails
-                                  ? Symbols.refresh_rounded
-                                  : Symbols.play_arrow_rounded,
+                                  ? AppIcons.reload
+                                  : AppIcons.play,
                               size: 18,
                             ),
                             label: Text(
@@ -404,8 +404,8 @@ class _CompactMeta extends StatelessWidget {
           alignment: PlaceholderAlignment.middle,
           child: Padding(
             padding: const EdgeInsets.only(right: 2),
-            child: Icon(
-              Symbols.star_rounded,
+            child: AppIcon(
+              AppIcons.star,
               size: 13,
               fill: 1,
               color: context.emphasis.selected,

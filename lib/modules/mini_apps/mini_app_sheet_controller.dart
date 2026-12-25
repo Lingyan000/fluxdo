@@ -17,7 +17,7 @@ class MiniAppSheetController extends ChangeNotifier {
   Completer<void>? _opened;
   double extent = 1;
   double refreshExtent = 116;
-  bool reduceMotion = false, expressive = true;
+  bool reduceMotion = false;
   bool visited = false,
       dragging = false,
       armed = false,
@@ -203,14 +203,6 @@ class MiniAppSheetController extends ChangeNotifier {
     try {
       if (reduceMotion || (target == 0 && offset == 0)) {
         _animation.value = target;
-      } else if (!expressive) {
-        final animation = _animation.animateTo(
-          target,
-          duration: const Duration(milliseconds: 200),
-          curve: Curves.easeOutCubic,
-        );
-        notifyListeners();
-        await animation.orCancel;
       } else {
         final animation = _animation.animateWith(
           SpringSimulation(

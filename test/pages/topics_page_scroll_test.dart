@@ -42,6 +42,8 @@ import 'package:fluxdo/widgets/layout/adaptive_navigation.dart';
 import 'package:m3e_ui/m3e_ui.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 
+import '../helpers/app_icon_finder.dart';
+
 Topic topic(
   int id, {
   String? title,
@@ -266,7 +268,7 @@ void main() {
   final allSaved = find.byKey(const ValueKey('read-later-all'));
   final toolbarBook = find.descendant(
     of: find.byType(TopBarIconScope),
-    matching: find.byIcon(Symbols.book_ribbon_rounded),
+    matching: findAppIcon(AppIcons.readLater),
   );
 
   testWidgets('直接点搜索栏立即聚焦，右缘固定，首页菜单保持原位和尺寸', (tester) async {
@@ -279,7 +281,7 @@ void main() {
       () => PreloadedDataService().debugSeed(siteSettings: null, loaded: false),
     );
     await mount(tester, size: const Size(390, 844));
-    final menu = find.byIcon(Symbols.menu_rounded);
+    final menu = findAppIcon(AppIcons.menu);
     final field = find.byType(InputFieldShell);
     final origin = tester.getRect(field);
     final menuOrigin = tester.getCenter(menu);

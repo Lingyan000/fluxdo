@@ -2,7 +2,6 @@ import 'dart:ui' show lerpDouble;
 
 import 'package:app_icons/app_icons.dart';
 import 'package:common_ui/common_ui.dart';
-import 'package:m3e_ui/m3e_ui.dart';
 import 'package:material_ui/material_ui.dart';
 
 import '../../l10n/s.dart';
@@ -74,8 +73,8 @@ class SearchCapsule extends StatelessWidget {
                   child: Opacity(
                     opacity:
                         1 - const Interval(0.12, 0.7).transform(editProgress),
-                    child: Icon(
-                      Symbols.search_rounded,
+                    child: AppIcon(
+                      AppIcons.magnifier,
                       size: iconSize,
                       color: context.emphasis.accent,
                     ),
@@ -190,7 +189,7 @@ class _SearchCapsuleSourceState extends State<SearchCapsuleSource> {
   @override
   Widget build(BuildContext context) {
     final home = widget.capsule;
-    final quietPress = !home.isIcon && M3eFlags.of(context).enabled;
+    final quietPress = !home.isIcon;
     final source = Semantics(
       label: context.l10n.common_search,
       button: true,
@@ -283,8 +282,8 @@ class SearchCapsuleEditor extends StatelessWidget {
                 : IconButton(
                     tooltip: context.l10n.common_clear,
                     onPressed: onClear,
-                    icon: Icon(
-                      Icons.cancel,
+                    icon: AppIcon(
+                      AppIcons.cancelCircle,
                       color: theme.colorScheme.onSurfaceVariant,
                       size: 21,
                     ),

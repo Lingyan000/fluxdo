@@ -21,6 +21,7 @@ import 'package:fluxdo_render/fluxdo_render.dart' show FluxdoRender;
 import 'package:material_ui/material_ui.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 
+import '../../helpers/app_icon_finder.dart';
 import '../../helpers/memory_draft_store.dart';
 
 Future<void> _pumpHost(WidgetTester tester, Widget home) async {
@@ -213,7 +214,7 @@ void main() {
     );
     expect(find.text('此话题即将关闭'), findsOneWidget);
     expect(find.text(S.current.composer_flaggedPostWarning), findsNothing);
-    expect(find.byIcon(Symbols.warning_rounded), findsOneWidget);
+    expect(findAppIcon(AppIcons.warning), findsOneWidget);
     expect(find.byTooltip(S.current.post_unfoldFullText), findsNothing);
     session.close();
     await tester.pumpWidget(const SizedBox());
@@ -300,12 +301,12 @@ void main() {
   testWidgets('快捷回复切换面板时保持输入连接，收键盘时不重建表情网格', (tester) async {
     final session = await _openQuickReply(tester);
     final field = tester.state(find.byType(EditableText));
-    await tester.tap(find.byIcon(Symbols.mood_rounded));
+    await tester.tap(findAppIcon(AppIcons.smile));
     await tester.pumpAndSettle();
     expect(tester.testTextInput.isVisible, isFalse);
     await _checkKeyboardDismiss(tester);
 
-    await tester.tap(find.byIcon(Symbols.keyboard_rounded));
+    await tester.tap(findAppIcon(AppIcons.keyboard));
     await tester.pump();
     for (final height in [80.0, 200.0, 320.0]) {
       await _keyboardFrame(tester, height);
@@ -324,14 +325,14 @@ void main() {
     final expanded = inputTop();
     final collapsed = expanded + 44;
 
-    await tester.tap(find.byIcon(Symbols.mood_rounded));
+    await tester.tap(findAppIcon(AppIcons.smile));
     await tester.pump();
     expect(inputTop(), expanded);
     await _keyboardFrame(tester, 240);
     final partial = inputTop();
     expect(partial, allOf(greaterThan(expanded), lessThan(collapsed)));
 
-    await tester.tap(find.byIcon(Symbols.keyboard_rounded));
+    await tester.tap(findAppIcon(AppIcons.keyboard));
     await tester.pump();
     expect(inputTop(), closeTo(partial, 0.01));
     await _keyboardFrame(tester, 320);
@@ -339,7 +340,7 @@ void main() {
     await tester.pumpAndSettle();
     expect(inputTop(), expanded);
 
-    await tester.tap(find.byIcon(Symbols.mood_rounded));
+    await tester.tap(findAppIcon(AppIcons.smile));
     await tester.pump();
     await _keyboardFrame(tester, 0);
     await tester.pumpAndSettle();
@@ -376,13 +377,13 @@ void main() {
     expect(tester.testTextInput.isVisible, isTrue);
     expect(find.byType(EmojiPicker), findsNothing);
     final inputRect = tester.getRect(find.byType(TextField));
-    await tester.tap(find.byIcon(Symbols.emoji_emotions_rounded));
+    await tester.tap(findAppIcon(AppIcons.smile));
     await tester.pumpAndSettle();
     expect(tester.testTextInput.isVisible, isFalse);
     await _checkKeyboardDismiss(tester);
 
     // 表情 → 键盘：键盘未升起前及升起中途输入栏稳稳停在 320 位不塌底。
-    await tester.tap(find.byIcon(Symbols.keyboard_rounded));
+    await tester.tap(findAppIcon(AppIcons.keyboard));
     await tester.pump();
     expect(find.byType(EmojiPicker), findsNothing);
     for (final height in [0.0, 80.0, 200.0, 320.0]) {
@@ -413,12 +414,12 @@ void main() {
     await _keyboardFrame(tester, 320);
     final inputRect = tester.getRect(find.byType(TextField));
 
-    await tester.tap(find.byIcon(Symbols.emoji_emotions_rounded));
+    await tester.tap(findAppIcon(AppIcons.smile));
     await tester.pumpAndSettle();
     expect(tester.testTextInput.isVisible, isFalse);
     await _checkKeyboardDismiss(tester);
 
-    await tester.tap(find.byIcon(Symbols.keyboard_rounded));
+    await tester.tap(findAppIcon(AppIcons.keyboard));
     await tester.pump();
     expect(find.byType(EmojiPicker), findsNothing);
     for (final height in [0.0, 80.0, 200.0, 320.0]) {

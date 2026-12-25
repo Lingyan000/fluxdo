@@ -126,7 +126,7 @@ class LdcMetaverseService extends _LinuxDoBalanceService {
   String get enabledKey => LdcUserInfoNotifier.enabledKey;
 
   @override
-  IconData get icon => Symbols.storefront_rounded;
+  AppIconSpec get icon => AppIcons.store;
 
   @override
   String title(BuildContext context) => context.l10n.metaverse_ldcService;
@@ -212,7 +212,7 @@ class CdkMetaverseService extends _LinuxDoBalanceService {
   String get enabledKey => CdkUserInfoNotifier.enabledKey;
 
   @override
-  IconData get icon => Symbols.token_rounded;
+  AppIconSpec get icon => AppIcons.coin;
 
   @override
   bool get useTertiaryTone => true;

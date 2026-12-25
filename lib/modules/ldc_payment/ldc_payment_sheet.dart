@@ -342,7 +342,7 @@ class _PaymentContentState extends State<_PaymentContent> {
               leading: IconButton(
                 tooltip: _submitted ? l.common_close : l.common_cancel,
                 onPressed: _paying ? null : _close,
-                icon: const Icon(Symbols.close_rounded),
+                icon: AppIcon(AppIcons.close),
               ),
               middle: Text(
                 l.metaverse_nativePayTitle,
@@ -421,8 +421,8 @@ class _PaymentContentState extends State<_PaymentContent> {
                       padding: const EdgeInsets.symmetric(vertical: 12),
                       child: Row(
                         children: [
-                          Icon(
-                            Symbols.account_balance_wallet_rounded,
+                          AppIcon(
+                            AppIcons.walletBalance,
                             color: context.emphasis.accent,
                             size: 22,
                           ),
@@ -485,8 +485,8 @@ class _PaymentContentState extends State<_PaymentContent> {
                         padding: const EdgeInsets.symmetric(vertical: 16),
                         child: Column(
                           children: [
-                            Icon(
-                              Symbols.fingerprint_rounded,
+                            AppIcon(
+                              AppIcons.fingerprint,
                               size: 44,
                               color: context.emphasis.accent,
                             ),
@@ -611,10 +611,8 @@ class _PaymentContentState extends State<_PaymentContent> {
           : () => _pay(biometric: _useBiometric),
       icon: _paying && !_passwordPaymentPending
           ? const LoadingSpinner(size: 18)
-          : Icon(
-              _useBiometric
-                  ? Symbols.fingerprint_rounded
-                  : Symbols.lock_rounded,
+          : AppIcon(
+              _useBiometric ? AppIcons.fingerprint : AppIcons.topicClosed,
               size: 20,
             ),
       label: Text(
@@ -721,7 +719,7 @@ class _PaymentKeypad extends StatelessWidget {
                   key: const ValueKey('ldc-key-delete'),
                   onPressed: enabled ? onDelete : null,
                   style: style,
-                  child: const Icon(Symbols.backspace_rounded),
+                  child: AppIcon(AppIcons.backspace),
                 ),
               );
             }

@@ -1,5 +1,6 @@
 import 'dart:convert';
 
+import 'package:app_icons/app_icons.dart';
 import 'package:flutter/gestures.dart' show PointerDeviceKind;
 import 'package:flutter/services.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
@@ -625,9 +626,9 @@ void main() {
         dismiss: () => dismissed = true,
         after: () {},
         // 故意置 null 作为禁用主操作按钮，验证 Roving 自动跳过
-        primary: const ComposerObjectAction('已禁用', Icons.block_rounded, null),
+        primary: ComposerObjectAction('已禁用', AppIcons.block, null),
         actions: [
-          ComposerObjectAction('复制链接', Icons.link_rounded, () {}),
+          ComposerObjectAction('复制链接', AppIcons.link, () {}),
         ],
       );
 
@@ -826,6 +827,7 @@ void main() {
         find.byKey(const ValueKey('selection-format-bold')),
       );
       expect(boldBtn.isSelected, isTrue);
+      expect((boldBtn.icon as AppIcon).fill, 1);
 
       // 点击「清除格式」：移除粗体
       await tester.tap(
@@ -838,6 +840,11 @@ void main() {
         blockCleared.content.marks.any((m) => m.kind == MarkKind.strong),
         isFalse,
       );
+
+      final clearedBoldBtn = tester.widget<IconButton>(
+        find.byKey(const ValueKey('selection-format-bold')),
+      );
+      expect((clearedBoldBtn.icon as AppIcon).fill, 0);
 
       // 按 Esc 立即收起气泡条
       await tester.sendKeyEvent(LogicalKeyboardKey.escape);

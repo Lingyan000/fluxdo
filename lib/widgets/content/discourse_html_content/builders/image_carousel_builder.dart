@@ -359,7 +359,7 @@ class _ImageCarouselState extends State<_ImageCarousel> {
                     bottom: 0,
                     child: Center(
                       child: _NavButton(
-                        icon: Symbols.chevron_left_rounded,
+                        icon: AppIcons.chevronLeft,
                         onTap: _currentIndex > 0
                             ? () => _goToPage(_currentIndex - 1)
                             : null,
@@ -373,7 +373,7 @@ class _ImageCarouselState extends State<_ImageCarousel> {
                     bottom: 0,
                     child: Center(
                       child: _NavButton(
-                        icon: Symbols.chevron_right_rounded,
+                        icon: AppIcons.chevronRight,
                         onTap: _currentIndex < widget.images.length - 1
                             ? () => _goToPage(_currentIndex + 1)
                             : null,
@@ -552,8 +552,8 @@ class _CarouselSlideState extends State<_CarouselSlide>
       },
       errorBuilder: (context, error, stackTrace) {
         return Center(
-          child: Icon(
-            Symbols.broken_image_rounded,
+          child: AppIcon(
+            AppIcons.imageBroken,
             color: widget.theme.colorScheme.outline,
           ),
         );
@@ -564,7 +564,7 @@ class _CarouselSlideState extends State<_CarouselSlide>
 
 /// 导航按钮
 class _NavButton extends StatelessWidget {
-  final IconData icon;
+  final AppIconSpec icon;
   final VoidCallback? onTap;
 
   const _NavButton({required this.icon, required this.onTap});
@@ -590,7 +590,7 @@ class _NavButton extends StatelessWidget {
             ],
             shape: context.shapes.circle(),
           ),
-          child: Icon(icon, size: 20, color: theme.colorScheme.onSurface),
+          child: AppIcon(icon, size: 20, color: theme.colorScheme.onSurface),
         ),
       ),
     );

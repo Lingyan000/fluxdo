@@ -113,8 +113,8 @@ class _FloatingReturnPill extends StatelessWidget {
                               child: LoadingSpinner(size: 16),
                             )
                           else
-                            Icon(
-                              Symbols.undo_rounded,
+                            AppIcon(
+                              AppIcons.undoAction,
                               size: 16,
                               color: scheme.onSurfaceVariant,
                             ),
@@ -154,8 +154,8 @@ class _FloatingReturnPill extends StatelessWidget {
                   child: SizedBox(
                     width: 34,
                     height: _height,
-                    child: Icon(
-                      Symbols.close_rounded,
+                    child: AppIcon(
+                      AppIcons.close,
                       size: 16,
                       color: scheme.onSurfaceVariant,
                     ),
@@ -232,8 +232,8 @@ class _RailReturnRowState extends State<_RailReturnRow> {
                                 child: LoadingSpinner(size: 15),
                               )
                             else
-                              Icon(
-                                Symbols.undo_rounded,
+                              AppIcon(
+                                AppIcons.undoAction,
                                 size: 16,
                                 color: foreground,
                               ),
@@ -269,8 +269,8 @@ class _RailReturnRowState extends State<_RailReturnRow> {
                       child: AnimatedOpacity(
                         duration: const Duration(milliseconds: 140),
                         opacity: _hovered ? 1 : 0.55,
-                        child: Icon(
-                          Symbols.close_rounded,
+                        child: AppIcon(
+                          AppIcons.close,
                           size: 15,
                           color: scheme.onSurfaceVariant,
                         ),

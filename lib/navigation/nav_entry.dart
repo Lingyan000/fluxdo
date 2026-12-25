@@ -1,3 +1,4 @@
+import 'package:app_icons/app_icons.dart';
 import 'package:material_ui/material_ui.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 
@@ -21,8 +22,7 @@ class NavEntry {
   const NavEntry({
     required this.id,
     required this.kind,
-    required this.iconData,
-    required this.selectedIconData,
+    required this.icon,
     required this.label,
     this.pageBuilder,
     this.available = true,
@@ -33,8 +33,8 @@ class NavEntry {
     this.requiresLogin = false,
     this.locked = false,
     this.defaultInBottomNav = false,
-    this.customIconBuilder,
-    this.customSelectedIconBuilder,
+    this.customIcon,
+    this.iconBuilder,
   });
 
   /// 稳定 id（home / profile / bookmarks / history / drafts / ...）
@@ -48,11 +48,8 @@ class NavEntry {
   /// 入口类型
   final NavEntryKind kind;
 
-  /// 默认未选中图标
-  final IconData iconData;
-
-  /// 默认选中图标
-  final IconData selectedIconData;
+  /// 导航与编辑器共用一个图形，选中进度由导航控件提供。
+  final AppIconSpec icon;
 
   /// 标签文案（依赖 l10n 所以通过 BuildContext 取）
   final String Function(BuildContext) label;
@@ -76,11 +73,12 @@ class NavEntry {
   /// 首次使用 / 重置时是否自动加入底栏
   final bool defaultInBottomNav;
 
-  /// 可选：自定义未选中图标渲染（如用户头像）。优先于 [iconData]。
-  final Widget Function(BuildContext, WidgetRef)? customIconBuilder;
+  /// 静态资源和默认图形都由导航与编辑器复用，跟随宿主的 IconTheme。
+  final Widget? customIcon;
+  Widget get baseIcon => customIcon ?? AppIcon(icon);
 
-  /// 可选：自定义选中图标渲染
-  final Widget Function(BuildContext, WidgetRef)? customSelectedIconBuilder;
+  /// 仅在实际导航中叠加实时徽章或替换为用户头像。
+  final Widget Function(WidgetRef ref, bool selected, Widget icon)? iconBuilder;
 }
 
 /// 只解析可用入口，不改写偏好。缺失插件可在重新启用后恢复原位置。

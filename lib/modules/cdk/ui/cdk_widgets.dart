@@ -109,7 +109,7 @@ class _CdkErrorState extends ConsumerState<CdkError> {
     child: SingleChildScrollView(
       padding: const EdgeInsets.all(24),
       child: AppEmptyState(
-        icon: const Icon(Symbols.error_outline_rounded),
+        icon: AppIcon(AppIcons.error),
         title: cdkErrorText(context, widget.error),
         action: OAuthErrorPolicy.isCfChallenge(widget.error)
             ? Wrap(
@@ -311,7 +311,7 @@ class _CdkSecretContentState extends State<CdkSecretContent> {
           children: [
             Row(
               children: [
-                Icon(Symbols.key_rounded, color: context.emphasis.accent),
+                AppIcon(AppIcons.key, color: context.emphasis.accent),
                 const SizedBox(width: 10),
                 Expanded(
                   child: Text(
@@ -361,10 +361,10 @@ class _CdkSecretContentState extends State<CdkSecretContent> {
                           ? context.l10n.cdk_hideContent
                           : context.l10n.cdk_showContent,
                     ),
-                    icon: Icon(
+                    icon: AppIcon(
                       _revealed
-                          ? Symbols.visibility_off_rounded
-                          : Symbols.visibility_rounded,
+                          ? AppIcons.visibilityOff
+                          : AppIcons.preview,
                     ),
                   ),
                 ),
@@ -380,7 +380,7 @@ class _CdkSecretContentState extends State<CdkSecretContent> {
                       );
                     }
                   },
-                  icon: const Icon(Symbols.content_copy_rounded),
+                  icon: AppIcon(AppIcons.copy),
                 ),
               ],
             ),

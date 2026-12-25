@@ -1,3 +1,4 @@
+import 'package:app_icons/app_icons.dart';
 import 'package:flutter/gestures.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:fluxdo/models/sticker.dart';
@@ -22,7 +23,7 @@ void main() {
       menuTargets.add(target);
       return [
         StickerPreviewAction(
-          icon: Icons.star,
+          icon: AppIcons.star,
           label: '操作-${target.sticker.id}',
           onSelected: () => selected.add(target.sticker.id),
         ),

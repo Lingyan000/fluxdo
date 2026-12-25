@@ -1,6 +1,7 @@
 import 'dart:convert';
 import 'dart:io';
 
+import 'package:app_icons/app_icons.dart';
 import 'package:material_ui/material_ui.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:fluxdo/l10n/s.dart';
@@ -12,6 +13,8 @@ import 'package:fluxdo/services/network/fingerprint/fingerprint_presets.dart';
 import 'package:fluxdo/services/network/doh/network_settings_service.dart';
 
 import 'ech_settings_card_test.dart' show host;
+
+import '../../helpers/app_icon_finder.dart';
 
 void main() {
   testWidgets('状态卡收到模板选择通知后立即重建，不保留旧档位', (tester) async {
@@ -97,7 +100,7 @@ void main() {
         );
         await tester.tap(find.text('open'));
         await tester.pumpAndSettle();
-        expect(find.byIcon(Icons.radio_button_checked), findsOneWidget);
+        expect(findAppIcon(AppIcons.radioButton), findsOneWidget);
         await tester.ensureVisible(find.text('Windows'));
         await tester.tap(find.text('Windows'));
         await tester.pumpAndSettle();

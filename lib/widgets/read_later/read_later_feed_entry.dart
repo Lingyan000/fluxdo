@@ -61,8 +61,8 @@ class ReadLaterFeedEntry extends ConsumerWidget {
                               Row(
                                 mainAxisSize: MainAxisSize.min,
                                 children: [
-                                  Icon(
-                                    Symbols.book_ribbon_rounded,
+                                  AppIcon(
+                                    AppIcons.readLater,
                                     color: accent,
                                     size: 17,
                                   ),
@@ -119,7 +119,7 @@ class ReadLaterFeedEntry extends ConsumerWidget {
                       Text(l10n.common_all),
                       const SizedBox(width: 5),
                       Text('${items.length}'),
-                      const Icon(Symbols.chevron_right_rounded, size: 18),
+                      AppIcon(AppIcons.chevronRight, size: 18),
                     ],
                   ),
                 ),

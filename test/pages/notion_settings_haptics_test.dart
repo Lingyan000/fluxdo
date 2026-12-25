@@ -58,7 +58,6 @@ void main() {
         ],
         child: TranslationProvider(
           child: MaterialApp(
-            theme: ThemeData(extensions: const [M3eFlags()]),
             locale: const Locale('zh'),
             localizationsDelegates: GlobalMaterialLocalizations.delegates,
             supportedLocales: AppLocaleUtils.supportedLocales,

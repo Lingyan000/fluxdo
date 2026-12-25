@@ -80,8 +80,8 @@ class _TopicSearchViewState extends ConsumerState<TopicSearchView> {
         child: Column(
           mainAxisAlignment: MainAxisAlignment.center,
           children: [
-            Icon(
-              Symbols.search_rounded,
+            AppIcon(
+              AppIcons.magnifier,
               size: 64,
               color: theme.colorScheme.outline,
             ),
@@ -110,11 +110,7 @@ class _TopicSearchViewState extends ConsumerState<TopicSearchView> {
         child: Column(
           mainAxisAlignment: MainAxisAlignment.center,
           children: [
-            Icon(
-              Symbols.error_rounded,
-              size: 48,
-              color: theme.colorScheme.error,
-            ),
+            AppIcon(AppIcons.error, size: 48, color: theme.colorScheme.error),
             const SizedBox(height: 16),
             Text(context.l10n.search_error, style: theme.textTheme.titleMedium),
             const SizedBox(height: 8),
@@ -136,8 +132,8 @@ class _TopicSearchViewState extends ConsumerState<TopicSearchView> {
         child: Column(
           mainAxisAlignment: MainAxisAlignment.center,
           children: [
-            Icon(
-              Symbols.search_off_rounded,
+            AppIcon(
+              AppIcons.searchEmpty,
               size: 64,
               color: theme.colorScheme.outline,
             ),

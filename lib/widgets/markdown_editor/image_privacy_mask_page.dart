@@ -583,7 +583,7 @@ class _ImagePrivacyMaskPageState extends ConsumerState<ImagePrivacyMaskPage> {
           IconButton(
             tooltip: l10n.imageMask_undo,
             onPressed: _undoStack.isEmpty || _applying ? null : _undo,
-            icon: const Icon(Symbols.undo_rounded),
+            icon: AppIcon(AppIcons.undoAction),
           ),
           if (_regions.isNotEmpty)
             IconButton(
@@ -591,10 +591,8 @@ class _ImagePrivacyMaskPageState extends ConsumerState<ImagePrivacyMaskPage> {
                   ? l10n.imageMask_clearAll
                   : l10n.imageMask_selectAll,
               onPressed: _applying ? null : _toggleAllDetected,
-              icon: Icon(
-                enabledCount > 0
-                    ? Symbols.deselect_rounded
-                    : Symbols.select_all_rounded,
+              icon: AppIcon(
+                enabledCount > 0 ? AppIcons.deselect : AppIcons.selectAll,
               ),
             ),
           Padding(
@@ -679,8 +677,8 @@ class _ImagePrivacyMaskPageState extends ConsumerState<ImagePrivacyMaskPage> {
             )
           : Row(
               children: [
-                Icon(
-                  Symbols.info_rounded,
+                AppIcon(
+                  AppIcons.about,
                   size: 18,
                   color: theme.colorScheme.onSecondaryContainer,
                 ),
@@ -898,12 +896,12 @@ class _ImagePrivacyMaskPageState extends ConsumerState<ImagePrivacyMaskPage> {
                     items: [
                       M3eButtonGroupItem(
                         value: _MaskToolMode.auto,
-                        icon: const Icon(Symbols.touch_app_rounded, size: 16),
+                        icon: AppIcon(AppIcons.fingerTap, size: 16),
                         label: Text(l10n.imageMask_modeAuto),
                       ),
                       M3eButtonGroupItem(
                         value: _MaskToolMode.manual,
-                        icon: const Icon(Symbols.crop_free_rounded, size: 16),
+                        icon: AppIcon(AppIcons.scan, size: 16),
                         label: Text(l10n.imageMask_modeManual),
                       ),
                     ],

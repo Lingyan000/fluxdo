@@ -8,7 +8,6 @@ import '../../config/site_customization.dart';
 import '../../l10n/s.dart';
 import '../../services/toast_service.dart';
 import '../../utils/dialog_utils.dart';
-import 'app_bottom_sheet.dart';
 import '../../theme/app_colors.dart';
 
 /// 外部链接本次选择的打开方式。
@@ -87,7 +86,7 @@ class _ExternalLinkConfirmSheet extends StatelessWidget {
                 color: config.color.withValues(alpha: 0.12),
                 shape: context.shapes.circle(),
               ),
-              child: Icon(config.icon, color: config.color, size: 28),
+              child: AppIcon(config.icon, color: config.color, size: 28),
             ),
             const SizedBox(height: 16),
             Text(
@@ -123,8 +122,8 @@ class _ExternalLinkConfirmSheet extends StatelessWidget {
                   // 域名高亮显示
                   Row(
                     children: [
-                      Icon(
-                        Symbols.language_rounded,
+                      AppIcon(
+                        AppIcons.network,
                         size: 16,
                         color: theme.colorScheme.onSurfaceVariant,
                       ),
@@ -150,8 +149,8 @@ class _ExternalLinkConfirmSheet extends StatelessWidget {
                               borderRadius: context.shapes.borderRadius(6),
                             ),
                           ),
-                          child: Icon(
-                            Symbols.content_copy_rounded,
+                          child: AppIcon(
+                            AppIcons.copy,
                             size: 16,
                             color: theme.colorScheme.onSurfaceVariant,
                           ),
@@ -192,11 +191,7 @@ class _ExternalLinkConfirmSheet extends StatelessWidget {
                 ),
                 child: Row(
                   children: [
-                    Icon(
-                      Symbols.warning_amber_rounded,
-                      color: config.color,
-                      size: 20,
-                    ),
+                    AppIcon(AppIcons.warning, color: config.color, size: 20),
                     const SizedBox(width: 10),
                     Expanded(
                       child: Text(
@@ -263,7 +258,7 @@ class _ExternalLinkConfirmSheet extends StatelessWidget {
                       borderRadius: context.shapes.borderRadius(12),
                     ),
                   ),
-                  icon: const Icon(Symbols.open_in_browser_rounded, size: 18),
+                  icon: AppIcon(AppIcons.compass, size: 18),
                   label: Text(context.l10n.externalLink_openInAppBrowser),
                 ),
               ),
@@ -295,7 +290,7 @@ class _ExternalLinkConfirmSheet extends StatelessWidget {
     switch (level) {
       case LinkRiskLevel.normal:
         return _DialogConfig(
-          icon: Symbols.open_in_new_rounded,
+          icon: AppIcons.openInNew,
           color: theme.colorScheme.primary,
           buttonColor: theme.colorScheme.primary,
           title: l10n.externalLink_leavingTitle,
@@ -303,7 +298,7 @@ class _ExternalLinkConfirmSheet extends StatelessWidget {
         );
       case LinkRiskLevel.risky:
         return _DialogConfig(
-          icon: Symbols.link_off_rounded,
+          icon: AppIcons.linkOff,
           color: context.appColors.orange,
           buttonColor: context.appColors.orange,
           title: l10n.externalLink_shortLinkTitle,
@@ -312,7 +307,7 @@ class _ExternalLinkConfirmSheet extends StatelessWidget {
         );
       case LinkRiskLevel.dangerous:
         return _DialogConfig(
-          icon: Symbols.shield_rounded,
+          icon: AppIcons.securityAlert,
           color: context.appColors.red,
           buttonColor: context.appColors.red,
           title: l10n.externalLink_securityWarningTitle,
@@ -321,7 +316,7 @@ class _ExternalLinkConfirmSheet extends StatelessWidget {
         );
       default:
         return _DialogConfig(
-          icon: Symbols.open_in_new_rounded,
+          icon: AppIcons.openInNew,
           color: theme.colorScheme.primary,
           buttonColor: theme.colorScheme.primary,
           title: l10n.externalLink_leavingTitle,
@@ -339,7 +334,7 @@ class _UrlInfo {
 }
 
 class _DialogConfig {
-  final IconData icon;
+  final AppIconSpec icon;
   final Color color;
   final Color buttonColor;
   final String title;
@@ -381,8 +376,8 @@ class _LinkBlockedSheet extends StatelessWidget {
               color: context.appColors.red.withValues(alpha: 0.12),
               shape: context.shapes.circle(),
             ),
-            child: Icon(
-              Symbols.block_rounded,
+            child: AppIcon(
+              AppIcons.block,
               color: context.appColors.red,
               size: 28,
             ),
@@ -421,8 +416,8 @@ class _LinkBlockedSheet extends StatelessWidget {
             child: Row(
               mainAxisAlignment: MainAxisAlignment.center,
               children: [
-                Icon(
-                  Symbols.dangerous_rounded,
+                AppIcon(
+                  AppIcons.warning,
                   size: 18,
                   color: context.appColors.red.shade400,
                 ),
@@ -456,8 +451,8 @@ class _LinkBlockedSheet extends StatelessWidget {
             ),
             child: Row(
               children: [
-                Icon(
-                  Symbols.info_rounded,
+                AppIcon(
+                  AppIcons.about,
                   color: theme.colorScheme.onSurfaceVariant,
                   size: 18,
                 ),

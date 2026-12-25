@@ -10,12 +10,18 @@ class ThemeEmptyIcon extends StatelessWidget {
   });
 
   final ThemeScene scene;
-  final IconData icon;
+  final Object icon;
   final bool detail;
 
   @override
   Widget build(BuildContext context) {
     final scheme = Theme.of(context).colorScheme;
+    // 保留字体图标的字形种子。自绘图标按场景和分栏位置固定星点分布。
+    final seed = switch (icon) {
+      IconData data => data.codePoint,
+      AppFontIcon(:final data) => data.codePoint,
+      _ => scene.index * 2 + (detail ? 1 : 0),
+    };
     final accent = context.emphasis.accent;
     final ink = detail
         ? Color.lerp(scheme.onSurfaceVariant, accent, .48)!
@@ -35,16 +41,14 @@ class ThemeEmptyIcon extends StatelessWidget {
         width: detail ? 164 : 148,
         height: detail ? 88 : 78,
         child: CustomPaint(
-          painter: _EmptyMotif(scene, accent, icon.codePoint),
+          painter: _EmptyMotif(scene, accent, seed),
           child: Center(
             child: ShaderMask(
               blendMode: BlendMode.srcIn,
               shaderCallback: gradient.createShader,
-              child: Icon(
-                icon,
-                size: detail ? 60 : 52,
-                weight: 300,
-                color: ink,
+              child: IconTheme.merge(
+                data: const IconThemeData(weight: 300),
+                child: AppIcon(icon, size: detail ? 60 : 52, color: ink),
               ),
             ),
           ),
@@ -123,7 +127,7 @@ class _EmptyMotif extends CustomPainter {
 
     switch (scene) {
       case ThemeScene.galaxy:
-        // 位置从图标字形推导，重建或切换明暗时星点保持原位。
+        // 重建或切换明暗时星点保持原位。
         canvas.rotate((seed % 9 - 4) * .025);
         if (seed.isEven) {
           line(

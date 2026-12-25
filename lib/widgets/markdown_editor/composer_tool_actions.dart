@@ -5,6 +5,7 @@ import '../../l10n/s.dart';
 import 'composer_shortcuts.dart';
 import 'composer_tool_action.dart';
 import 'composer_tool_registry.dart';
+import 'composer_view_mode_switcher.dart';
 import 'editor_tools.dart';
 import 'markdown_toolbar.dart';
 import 'rich_composer/rich_editor_tools.dart';
@@ -39,6 +40,7 @@ List<ComposerToolAction> buildComposerActions({
         ? null
         : tool.iconLabelBuilder?.call(snapshot) ?? tool.glyph;
     final parentId = parent?.id;
+    final active = snapshot != null && (tool.isActive?.call(snapshot) ?? false);
     return ComposerToolAction(
       id: tool.id,
       pinId: parent == null
@@ -49,18 +51,14 @@ List<ComposerToolAction> buildComposerActions({
       label: richMode ? tool.label : tool.title(s),
       quickLabel: tool.quickLabel?.call(s),
       icon: glyph == null
-          ? tool.leading(
-              richMode: richMode,
-              size: richMode && tool.icon != null ? 19 : null,
-            )
+          ? tool.leading(active: active)
           : ComposerHeadingGlyph(glyph),
-      menuSymbol: tool.menuSymbol,
       searchText: parent == null
           ? tool.searchText
           : '$parentId ${tool.searchText} ${tool.value}',
       group: tool.group,
       shortcut: composerShortcutHint(tool.id),
-      active: snapshot != null && (tool.isActive?.call(snapshot) ?? false),
+      active: active,
       enabled: snapshot == null || (tool.isEnabled?.call(snapshot) ?? true),
       isPinned: parent == null ? () => pinned().contains(key) : null,
       togglePinned: parent == null ? () => togglePin(key) : null,
@@ -81,14 +79,13 @@ List<ComposerToolAction> buildComposerActions({
     );
   }
 
-  final target = richMode ? s.composerView_source : s.composerView_rich;
+  final target = ComposerViewMode.switchTarget(rich: richMode);
   return [
     for (final restore in [false, true])
       ComposerToolAction(
         id: restore ? 'redo' : 'undo',
         label: restore ? s.toolbar_redo : s.toolbar_undo,
-        icon: Icon(restore ? Icons.redo : Icons.undo),
-        menuSymbol: restore ? AppIcons.redo : AppIcons.undo,
+        icon: AppIcon(restore ? AppIcons.redoAction : AppIcons.undoAction),
         enabled: restore ? canRedo : canUndo,
         shortcut: composerShortcutHint(restore ? 'redo' : 'undo'),
         searchText: restore ? 'redo' : 'undo',
@@ -112,7 +109,7 @@ List<ComposerToolAction> buildComposerActions({
       ComposerToolAction(
         id: 'pangu',
         label: s.toolbar_mixOptimize,
-        icon: const Icon(Icons.auto_fix_high),
+        icon: AppIcon(AppIcons.mixOptimize),
         searchText: 'pangu spacing',
         group: ComposerToolGroup.editing,
         run: () => run(pangu),
@@ -120,9 +117,9 @@ List<ComposerToolAction> buildComposerActions({
     if (switchMode != null)
       ComposerToolAction(
         id: 'switch-mode',
-        label: target,
-        quickLabel: '${s.composerView_switch}: $target',
-        icon: const Icon(Icons.swap_horiz_rounded),
+        label: target.label,
+        quickLabel: '${s.composerView_switch}: ${target.label}',
+        icon: AppIcon(target.icon),
         shortcut: composerShortcutHint('switchEditorMode'),
         searchText:
             '${richMode ? "markdown source" : "rich text"} ${s.composerView_switch}',

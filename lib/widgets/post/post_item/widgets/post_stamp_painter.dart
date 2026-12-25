@@ -30,8 +30,8 @@ class PostSolutionStamp extends StatelessWidget {
               child: Row(
                 mainAxisSize: MainAxisSize.min,
                 children: [
-                  Icon(
-                    accepted ? Symbols.verified_rounded : Symbols.help_rounded,
+                  AppIcon(
+                    accepted ? AppIcons.solved : AppIcons.unanswered,
                     color: color,
                     size: 28,
                   ),

@@ -75,6 +75,14 @@ Post _post({
   'current_user_reaction': current,
 });
 
+final _heart = find.byWidgetPredicate(
+  (widget) => widget is AppIcon && widget.icon == AppIcons.heart,
+);
+
+final _liked = find.byWidgetPredicate(
+  (widget) => widget is AppActionIcon && widget.selected,
+);
+
 Finder _buttonEmoji(String id) => find.byWidgetPredicate(
   (widget) => widget is ReactionEmoji && widget.reactionId == id,
 );
@@ -98,77 +106,87 @@ void main() {
     });
   });
 
-  Widget app(Post post) => ProviderScope(
-    overrides: [
-      sharedPreferencesProvider.overrideWithValue(preferences),
-      currentUserProvider.overrideWith(_Me.new),
-    ],
-    child: TranslationProvider(
-      child: MaterialApp(
-        locale: const Locale('zh'),
-        localizationsDelegates: GlobalMaterialLocalizations.delegates,
-        supportedLocales: AppLocaleUtils.supportedLocales,
-        // 关掉动态表情:本用例只看回应状态,不碰 AVIF 解码
-        builder: (context, child) => MediaQuery(
-          data: MediaQuery.of(context).copyWith(disableAnimations: true),
-          child: child!,
-        ),
-        home: Scaffold(
-          body: PostFooterSection(
-            post: post,
-            topicId: 1,
-            topicHasAcceptedAnswer: false,
-            padding: EdgeInsets.zero,
-            onReply: null,
-            onEdit: null,
-            onShareAsImage: null,
-            onRefreshPost: null,
-            onJumpToPost: null,
-            onSolutionChanged: null,
+  Widget app(Post post, {bool compact = false, bool animate = false}) =>
+      ProviderScope(
+        overrides: [
+          sharedPreferencesProvider.overrideWithValue(preferences),
+          currentUserProvider.overrideWith(_Me.new),
+        ],
+        child: TranslationProvider(
+          child: MaterialApp(
+            locale: const Locale('zh'),
+            localizationsDelegates: GlobalMaterialLocalizations.delegates,
+            supportedLocales: AppLocaleUtils.supportedLocales,
+            // 关掉动态表情:本用例只看回应状态,不碰 AVIF 解码
+            builder: (context, child) => MediaQuery(
+              data: MediaQuery.of(context)
+                  .copyWith(disableAnimations: !animate),
+              child: child!,
+            ),
+            home: Scaffold(
+              body: PostFooterSection(
+                post: post,
+                topicId: 1,
+                topicHasAcceptedAnswer: false,
+                compactActions: compact,
+                padding: EdgeInsets.zero,
+                onReply: null,
+                onEdit: null,
+                onShareAsImage: null,
+                onRefreshPost: null,
+                onJumpToPost: null,
+                onSolutionChanged: null,
+              ),
+            ),
           ),
         ),
-      ),
-    ),
-  );
+      );
 
-  testWidgets('回应请求在途时帖子被推送替换,不回闪成旧状态', (tester) async {
-    await tester.pumpWidget(app(_post()));
-    expect(_buttonEmoji('heart'), findsNothing);
+  for (final compact in [false, true]) {
+    testWidgets('回应请求在途时帖子被推送替换,不回闪成旧状态 compact=$compact', (tester) async {
+      await tester.pumpWidget(app(_post(), compact: compact, animate: true));
+      expect(_liked, findsNothing);
 
-    await tester.tap(find.byIcon(Symbols.favorite_rounded));
-    await tester.pump();
-    // 乐观更新:接口未返回,按钮已换成 ❤️
-    expect(_buttonEmoji('heart'), findsOneWidget);
-    // 服务自带的前置拦截器带计时器,推进时钟让请求走到 stub
-    await tester.pump(const Duration(seconds: 1));
-    expect(stub.paths, [
-      '/discourse-reactions/posts/1/custom-reactions/heart/toggle.json',
-    ]);
+      await tester.tap(_heart);
+      await tester.pump();
+      // 乐观更新:接口未返回,按钮已换成 ❤️
+      expect(_liked, findsOneWidget);
+      // 首个回应会在爱心前插入计数，原按钮仍应保留并播放一次填充。
+      await tester.pump(const Duration(milliseconds: 40));
+      expect(tester.widget<AppIcon>(_heart).fill, inExclusiveRange(0, 1));
+      // 服务自带的前置拦截器带计时器,推进时钟让请求走到 stub
+      await tester.pump(const Duration(seconds: 1));
+      expect(stub.paths, [
+        '/discourse-reactions/posts/1/custom-reactions/heart/toggle.json',
+      ]);
 
-    // 服务端切换回应时推送 liked,页面用只改了点赞数的新帖子对象替换本楼
-    await tester.pumpWidget(app(_post(likeCount: 1)));
-    expect(_buttonEmoji('heart'), findsOneWidget);
+      // 服务端切换回应时推送 liked,页面用只改了点赞数的新帖子对象替换本楼
+      await tester.pumpWidget(
+        app(_post(likeCount: 1), compact: compact, animate: true),
+      );
+      expect(_liked, findsOneWidget);
 
-    stub.succeed({
-      'reactions': [
-        {'id': 'heart', 'type': 'emoji', 'count': 1},
-      ],
-      'current_user_reaction': {'id': 'heart', 'type': 'emoji'},
+      stub.succeed({
+        'reactions': [
+          {'id': 'heart', 'type': 'emoji', 'count': 1},
+        ],
+        'current_user_reaction': {'id': 'heart', 'type': 'emoji'},
+      });
+      await tester.pump(const Duration(seconds: 1));
+      expect(_liked, findsOneWidget);
     });
-    await tester.pump(const Duration(seconds: 1));
-    expect(_buttonEmoji('heart'), findsOneWidget);
-  });
+  }
 
   testWidgets('回应提交失败回滚,之后帖子更新照常同步', (tester) async {
     await tester.pumpWidget(app(_post()));
-    await tester.tap(find.byIcon(Symbols.favorite_rounded));
+    await tester.tap(_heart);
     await tester.pump();
-    expect(_buttonEmoji('heart'), findsOneWidget);
+    expect(_liked, findsOneWidget);
     await tester.pump(const Duration(seconds: 1));
 
     stub.fail();
     await tester.pump(const Duration(seconds: 1));
-    expect(_buttonEmoji('heart'), findsNothing);
+    expect(_liked, findsNothing);
 
     // 不再在途:帖子对象带来的新回应状态正常落到按钮上
     await tester.pumpWidget(

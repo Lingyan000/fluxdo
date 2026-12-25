@@ -139,7 +139,7 @@ Widget _buildQuantityInput(BuildContext context, DataSource source) {
           onPressed: enabled && onChanged != null && value > min
               ? () => onChanged(value - 1)
               : null,
-          icon: const Icon(Symbols.remove_rounded, size: 18),
+          icon: AppIcon(AppIcons.remove, size: 18),
         ),
         ConstrainedBox(
           constraints: const BoxConstraints(minWidth: 32),
@@ -154,7 +154,7 @@ Widget _buildQuantityInput(BuildContext context, DataSource source) {
           onPressed: enabled && onChanged != null && value < max
               ? () => onChanged(value + 1)
               : null,
-          icon: const Icon(Symbols.add_rounded, size: 18),
+          icon: AppIcon(AppIcons.add, size: 18),
         ),
       ],
     ),
