@@ -1,5 +1,7 @@
 import 'dart:convert';
 
+import 'package:fluxdo_webview/fluxdo_webview.dart' show WebViewController;
+
 import 'mini_app_host_adapter.dart';
 
 /// 可信宿主主动上报状态，原生层按页面绑定校验，慢速轮询负责恢复遗漏。
@@ -183,7 +185,7 @@ abstract final class MiniAppHostEvents {
     for (const name of ['fullscreenchange', 'visibilitychange']) {
       document.addEventListener(name, notify, {signal: lifetime.signal});
     }
-    window.addEventListener('flutterInAppWebViewPlatformReady', notify, {signal: lifetime.signal});
+    window.addEventListener('${WebViewController.bridgeReadyEvent}', notify, {signal: lifetime.signal});
     window.addEventListener('pagehide', dispose, {once: true, signal: lifetime.signal});
     const initial = read();
     notify();

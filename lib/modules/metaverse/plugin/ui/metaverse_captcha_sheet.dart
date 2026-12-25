@@ -238,7 +238,7 @@ $hCaptchaLayoutScript
 const pending=[];
 function flush(){if(typeof window.flutter_inappwebview?.callHandler!=='function')return;while(pending.length){const event=pending.shift();window.flutter_inappwebview.callHandler('pluginCaptcha',...event);}}
 const send=(type,value='')=>{if(pending.length<16)pending.push([type,value]);flush();};
-window.addEventListener('flutterWebViewPlatformReady',flush);
+window.addEventListener('${WebViewController.bridgeReadyEvent}',flush);
 let settled=false,stop;
 const fail=()=>{if(!settled){settled=true;stop?.();send('error','verification');}};
 function ready(){

@@ -23,6 +23,9 @@ typedef JavaScriptFrameHandler = FutureOr<dynamic> Function(
 
 /// 一个控制器只指向一个原生网页，保活重挂不替换通道。
 class WebViewController {
+  /// 页面桥安装完成后在 window 上派发，名称与已有注入脚本兼容。
+  static const bridgeReadyEvent = 'flutterInAppWebViewPlatformReady';
+
   WebViewController._(WebViewConfig config)
     : _id = ++_nextId,
       _options = config.initialSettings,

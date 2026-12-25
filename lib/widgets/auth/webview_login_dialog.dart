@@ -396,7 +396,7 @@ class _WebViewLoginDialogState extends State<_WebViewLoginDialog> {
     function call(name, payload) {
       const send = () => window.flutter_inappwebview.callHandler(name, payload);
       if (window.flutter_inappwebview && window.flutter_inappwebview.callHandler) send();
-      else window.addEventListener('flutterWebViewPlatformReady', send, { once: true });
+      else window.addEventListener('${WebViewController.bridgeReadyEvent}', send, { once: true });
     }
     function renderCheckbox() {
       try {

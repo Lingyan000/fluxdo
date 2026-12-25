@@ -538,7 +538,7 @@ String cdkVerificationScript({
     if (pending.length < 16) pending.push([type, value]);
     flush();
   };
-  window.addEventListener?.('flutterWebViewPlatformReady', flush);
+  window.addEventListener?.('${WebViewController.bridgeReadyEvent}', flush);
   const panel = document.createElement('div');
   let attempts = 0;
   let started = false;

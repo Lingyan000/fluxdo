@@ -2,7 +2,7 @@ part of '../fluxdo_webview.dart';
 
 // 头部只有标识与方法名。大文本、端口分片直接拼在换行之后，接收者只解析头部。
 // 每个文档独立生成回执前缀，迟到的异步回执不能匹配新文档的同序号调用。
-const _installBridge = r'''
+const _installBridge = '''
 (function(options){
   if(window.__fluxdo || (options.main && window!==top)) return;
   const android=window.fluxdoNative;
@@ -31,7 +31,7 @@ const _installBridge = r'''
   else if(edge) edge.addEventListener('message',e=>receive(e.data));
   function post(type,name,body,key='') {
     const id=type==='call' ? prefix+(++sequence) : '';
-    const wire=encode([options.token,type,id,name,key])+'\n'+body;
+    const wire=encode([options.token,type,id,name,key])+'\\n'+body;
     if(!id) {
       const response=send(wire);
       if(response?.catch) response.catch(()=>{});
@@ -73,7 +73,7 @@ const _installBridge = r'''
     callHandler(name,...args) { return post('call',name,encode(args)); },
     postText(name,id,body) { post('text',name,body,String(id)); }
   };
-  window.dispatchEvent(new Event('flutterInAppWebViewPlatformReady'));
+  window.dispatchEvent(new Event('${WebViewController.bridgeReadyEvent}'));
   if(window!==top) return;
   if(options.resources && window.PerformanceObserver) {
     new PerformanceObserver(list=>{

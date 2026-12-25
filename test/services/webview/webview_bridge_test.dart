@@ -4,14 +4,14 @@ import 'dart:convert';
 import 'package:flutter/foundation.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:fluxdo_webview/fluxdo_webview.dart';
+import 'package:qjs/qjs.dart';
 
 import '../../support/webview_messenger.dart';
 
 extension on WebViewMessenger {
-  String get proof {
-    final source = created[id]!['scripts'].first['source'] as String;
-    return RegExp(r'"token":"([^"]+)"').firstMatch(source)![1]!;
-  }
+  String get bridgeSource => created[id]!['scripts'].first['source'] as String;
+  String get proof =>
+      RegExp(r'"token":"([^"]+)"').firstMatch(bridgeSource)![1]!;
 
   Future<Object?> post(
     String type,
@@ -36,6 +36,30 @@ extension on WebViewMessenger {
 }
 
 void main() {
+  testWidgets('页面桥安装后只通知一次，监听器可立即向原生端发消息', (tester) async {
+    final native = WebViewMessenger(TargetPlatform.android);
+    final page = WebViewPlatform.instance.background(WebViewConfig());
+    await page.start();
+    final source = native.bridgeSource;
+    await page.close();
+    final runtime = JSRuntime.create();
+    addTearDown(runtime.release);
+    runtime.evaluateJavascript('''
+      const window = globalThis, top = window, sent = [];
+      const crypto = {getRandomValues: value => value};
+      class Event { constructor(type) { this.type = type; } }
+      window.fluxdoNative = {postMessage: value => sent.push(value)};
+      window.dispatchEvent = event => {
+        if (event.type === 'flutterInAppWebViewPlatformReady') {
+          window.flutter_inappwebview.postText('ready', 1, 'ok');
+        }
+      };
+      $source
+      $source
+      if (sent.length !== 1 || !sent[0].endsWith('\\nok')) throw Error('bridge not ready');
+    ''').release();
+  });
+
   testWidgets('原生的帧、来源和该页面的凭证共同约束桥调用', (tester) async {
     final native = WebViewMessenger(TargetPlatform.android);
     final page = WebViewPlatform.instance.background(
