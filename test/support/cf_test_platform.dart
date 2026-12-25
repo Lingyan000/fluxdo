@@ -60,6 +60,8 @@ class CfTestPlatform extends InAppWebViewPlatform {
     controller.tapLocation = null;
     controller.viewId = 7;
     controller.locateCalls = 0;
+    controller.reloadCalls = 0;
+    controller.lastLoadedUrl = null;
     webView = null;
     CfClearanceAuthority.instance
       ..debugCookieReader = null
@@ -163,6 +165,7 @@ class CfTestController extends PlatformInAppWebViewController {
   Object? tapLocation;
   Object? viewId = 7;
   int locateCalls = 0;
+  int reloadCalls = 0;
 
   InAppWebViewController get wrapped =>
       InAppWebViewController.fromPlatform(platform: this);
@@ -234,7 +237,23 @@ class CfTestController extends PlatformInAppWebViewController {
   dynamic getViewId() => viewId;
 
   @override
-  Future<void> reload() async {}
+  Future<void> reload() async {
+    reloadCalls++;
+  }
+
+  /// 自动重载走重新打开入口地址，与 reload() 一起计入 [reloadCalls]。
+  String? lastLoadedUrl;
+
+  @override
+  Future<void> loadUrl({
+    required URLRequest urlRequest,
+    @Deprecated('Use allowingReadAccessTo instead')
+    Uri? iosAllowingReadAccessTo,
+    WebUri? allowingReadAccessTo,
+  }) async {
+    reloadCalls++;
+    lastLoadedUrl = urlRequest.url?.toString();
+  }
 
   @override
   Future<dynamic> callDevToolsProtocolMethod({

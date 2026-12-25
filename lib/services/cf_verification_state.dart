@@ -58,6 +58,7 @@ class CfVerificationState {
     this.originEvidence,
     this.lastWidgetErrorCode,
     this.loadErrorDescription,
+    this.pageReady = false,
   });
 
   final int round;
@@ -73,11 +74,20 @@ class CfVerificationState {
   final String? lastWidgetErrorCode;
   final String? loadErrorDescription;
 
+  /// 本次尝试中验证页主文档是否进入过可验证状态。
+  final bool pageReady;
+
   /// 验证已完成，包含尚未跳回源站就已确认本轮新 Cookie 的情况。
   bool get reachedOrigin => originEvidence != null;
   bool get challengeObserved => evidence.isNotEmpty;
   bool get interactionRequested =>
       evidence.contains(CfChallengeEvidence.interactionSignal);
+
+  /// 页面未能打开（加载失败或整轮结束前从未进入可验证状态）的收场，
+  /// 不属于「挑战未通过」，不应计入连续失败次数或触发冷却。
+  bool get failedBeforeReady =>
+      !reachedOrigin &&
+      (stage == CfVerificationStage.loadFailed || !pageReady);
 
   String label(AppLocalizations l10n) {
     if (stage == CfVerificationStage.widgetError &&
@@ -98,6 +108,7 @@ class CfVerificationState {
     CfOriginEvidence? origin,
     String? widgetErrorCode,
     String? loadErrorDescription,
+    bool? pageReady,
   }) {
     final sources = observed != null && !evidence.contains(observed)
         ? Set<CfChallengeEvidence>.unmodifiable({...evidence, observed})
@@ -109,12 +120,14 @@ class CfVerificationState {
     final loadError = next == CfVerificationStage.loadFailed
         ? loadErrorDescription ?? this.loadErrorDescription
         : null;
+    final ready = pageReady ?? this.pageReady;
     if (stage == next &&
         identical(sources, evidence) &&
         lastStatus == lastHttpStatus &&
         lastCode == lastWidgetErrorCode &&
         loadError == this.loadErrorDescription &&
-        origin == originEvidence) {
+        origin == originEvidence &&
+        ready == this.pageReady) {
       return this;
     }
     return CfVerificationState._(
@@ -126,6 +139,7 @@ class CfVerificationState {
       originEvidence: origin,
       lastWidgetErrorCode: lastCode,
       loadErrorDescription: loadError,
+      pageReady: ready,
     );
   }
 }
