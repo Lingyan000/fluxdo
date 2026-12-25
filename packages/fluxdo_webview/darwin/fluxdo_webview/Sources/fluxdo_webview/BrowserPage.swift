@@ -248,7 +248,7 @@ final class BrowserPage: NSObject {
       // WKFindResult 只告知是否命中。计数不修改网页节点，选区和滚动交给 WebKit。
       self.view.callAsyncJavaScript(
         "return (document.body?.innerText || '').toLowerCase().split(q.toLowerCase()).length - 1",
-        arguments: ["q": text], in: nil, contentWorld: .defaultClient
+        arguments: ["q": text], in: nil, in: .defaultClient
       ) { [weak self] value in
         guard let self, self.term == text else { return }
         self.reportMatch(0, count: max(1, (try? value.get()) as? Int ?? 0))
