@@ -70,7 +70,7 @@ abstract final class RedditEmbed {
     queued = true;
     requestAnimationFrame(flush);
   }
-  window.addEventListener('flutterWebViewPlatformReady', flush, {once: true});
+  window.addEventListener('${WebViewController.bridgeReadyEvent}', flush, {once: true});
   window.addEventListener('message', event => {
     if (event.source !== window || event.origin !== location.origin) return;
     let message = event.data;

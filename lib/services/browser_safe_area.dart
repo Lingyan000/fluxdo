@@ -212,7 +212,7 @@ abstract final class BrowserSafeAreaProbe {
     measure: measure,
     report: function () { last = ''; schedule(); }
   };
-  ['resize', 'load', 'pageshow', 'flutterWebViewPlatformReady'].forEach(function (name) {
+  ['resize', 'load', 'pageshow', '${WebViewController.bridgeReadyEvent}'].forEach(function (name) {
     window.addEventListener(name, schedule);
   });
   if (window.MutationObserver) {
