@@ -1,5 +1,5 @@
 import 'package:flutter/foundation.dart';
-import 'package:flutter_inappwebview/flutter_inappwebview.dart';
+import 'package:fluxdo_webview/fluxdo_webview.dart';
 
 import '../constants.dart';
 
@@ -18,8 +18,6 @@ enum WebViewCompat {
   static Future<String?> _readVersion(TargetPlatform platform) async {
     switch (platform) {
       case TargetPlatform.android:
-        return (await InAppWebViewController.getCurrentWebViewPackage())
-            ?.versionName;
       case TargetPlatform.windows:
         return WebViewEnvironment.getAvailableVersion();
       case TargetPlatform.iOS:
@@ -27,7 +25,7 @@ enum WebViewCompat {
         return AppConstants.readSafariProductVersion();
       case TargetPlatform.linux:
       case TargetPlatform.fuchsia:
-        // WebKitGTK 的版本与 Safari 产品版本不能直接对应。
+        // WPE WebKit 的版本与 Safari 产品版本不能直接对应。
         return null;
     }
   }

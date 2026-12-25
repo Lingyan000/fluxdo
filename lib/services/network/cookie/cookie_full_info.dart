@@ -1,6 +1,6 @@
 import 'dart:io' as io;
 
-import 'package:flutter_inappwebview/flutter_inappwebview.dart';
+import 'package:fluxdo_webview/fluxdo_webview.dart';
 
 /// Cookie 完整信息的跨平台抽象。
 ///
@@ -61,17 +61,18 @@ class CookieFullInfo {
   /// 这种情况下无法准确判断是否真为 host-only，需要结合上下文。
   bool get isHostOnly => domain == null || domain!.trim().isEmpty;
 
-  /// 从 `flutter_inappwebview` 的 [Cookie] 转换（iOS / 新 Android）。
+  /// 从网页视图的 [Cookie] 转换（iOS / 新 Android）。
   factory CookieFullInfo.fromWebViewCookie(Cookie cookie) {
     return CookieFullInfo(
       name: cookie.name,
-      value: cookie.value?.toString() ?? '',
+      value: cookie.value,
       domain: cookie.domain,
       path: cookie.path,
       isSecure: cookie.isSecure,
       isHttpOnly: cookie.isHttpOnly,
       expiresMillis: cookie.expiresDate,
-      sameSite: cookie.sameSite?.toNativeValue(),
+      sameSite: cookie.sameSite?.value,
+      isPartitioned: cookie.isPartitioned,
     );
   }
 

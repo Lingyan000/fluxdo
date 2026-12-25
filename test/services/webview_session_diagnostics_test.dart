@@ -1,7 +1,7 @@
 import 'dart:convert';
 import 'dart:io';
 
-import 'package:flutter_inappwebview/flutter_inappwebview.dart';
+import 'package:fluxdo_webview/fluxdo_webview.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:fluxdo/services/log/log_policy.dart';
 import 'package:fluxdo/services/log/log_writer.dart';
@@ -18,7 +18,7 @@ void main() {
     directory = await Directory.systemTemp.createTemp('session-diagnostics-');
     await LogWriter.initForTesting(directory);
     platform = BrowserTestPlatform();
-    InAppWebViewPlatform.instance = platform;
+    WebViewPlatform.instance = platform;
   });
   tearDown(() async {
     WebViewSessionCookieRefreshService.instance.resetPluginCacheForTest();
@@ -34,7 +34,7 @@ void main() {
       }
       final result = await WebViewSessionCookieRefreshService.instance
           .runOnController(
-            platform.controller.wrapped,
+            platform.controller,
             reason: 'diagnostics_test',
             timeout: const Duration(milliseconds: 10),
           );
@@ -79,10 +79,7 @@ void main() {
     };
 
     final result = await WebViewSessionCookieRefreshService.instance
-        .runOnController(
-          platform.controller.wrapped,
-          reason: 'not_logged_in_test',
-        );
+        .runOnController(platform.controller, reason: 'not_logged_in_test');
     expect(result.ok, isFalse);
     expect(result.cfBlocked, isFalse);
     expect(result.status, 403);
@@ -147,7 +144,7 @@ void main() {
 
     final first = await WebViewSessionCookieRefreshService.instance
         .runOnController(
-          platform.controller.wrapped,
+          platform.controller,
           reason: 'cache_hit_first',
           pluginCandidates: const [pluginUrl],
         );
@@ -173,7 +170,7 @@ void main() {
     nextStatus = 404;
     final second = await WebViewSessionCookieRefreshService.instance
         .runOnController(
-          platform.controller.wrapped,
+          platform.controller,
           reason: 'cache_404_invalidate',
           pluginCandidates: const [pluginUrl],
         );

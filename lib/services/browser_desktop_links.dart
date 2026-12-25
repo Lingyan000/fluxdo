@@ -1,4 +1,4 @@
-import 'package:flutter_inappwebview/flutter_inappwebview.dart';
+import 'package:fluxdo_webview/fluxdo_webview.dart';
 import 'package:uuid/uuid.dart';
 
 /// 普通链接的辅助点击只登记地址。表单、下载和网页自行创建的窗口继续走原生交接。
@@ -6,7 +6,7 @@ class BrowserDesktopLinks {
   final handlerName = 'fluxdoOpenLink${const Uuid().v4().replaceAll('-', '')}';
 
   late final script = UserScript(
-    injectionTime: UserScriptInjectionTime.AT_DOCUMENT_START,
+    injectionTime: UserScriptInjectionTime.start,
     forMainFrameOnly: false,
     source:
         '''

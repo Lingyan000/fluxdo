@@ -5,7 +5,7 @@ import 'dart:typed_data';
 
 import 'package:dio/dio.dart';
 import 'package:flutter/foundation.dart';
-import 'package:flutter_inappwebview/flutter_inappwebview.dart';
+import 'package:fluxdo_webview/fluxdo_webview.dart';
 
 import '../../../constants.dart';
 import '../../auth_session.dart';
@@ -19,6 +19,7 @@ import '../cookie/webview_cookie_priming.dart';
 import '../../windows_webview_environment_service.dart';
 import '../webview/site_webview_runtime.dart';
 import '../webview/shared_browser_resource.dart';
+import '../webview/webview_cancellation.dart';
 import 'adapter_log_metadata.dart';
 import 'webview_response_codec.dart';
 import 'webview_request_codec.dart';
@@ -26,12 +27,12 @@ import 'webview_operation_guard.dart';
 
 /// WebView HTTP 适配器
 ///
-/// 使用 InAppWebView 的 JS fetch() 发起 HTTP 请求。
+/// 使用 WebView 的 JS fetch() 发起 HTTP 请求。
 /// 请求经过真正的 Chrome/WebKit 内核，TLS 指纹与浏览器完全一致，
 /// 可绕过 Cloudflare Bot Management 等基于指纹的检测。
 ///
 /// 全平台支持：Android (Chrome WebView)、iOS/macOS (WKWebView)、
-/// Windows (WebView2)、Linux (WebKitGTK)。
+/// Windows (WebView2)、Linux (WPE WebKit)。
 class WebViewHttpAdapter implements HttpClientAdapter {
   WebViewHttpAdapter({SiteWebViewRuntime? runtime})
     : _runtime = runtime ?? SiteWebViewRuntime.instance;
@@ -85,14 +86,9 @@ class WebViewHttpAdapter implements HttpClientAdapter {
   /// 轻量响应帧前缀（非 JSON 起始字节）：`\x1e<metaUtf16Len>:<metaJson><rawBody>`，
   /// 避免在 JS 侧对大文本/JSON 响应体做二次 `JSON.stringify` 转义及在 Dart 主线程二次 `jsonDecode`。
   static const String _framedResultPrefix = '\x1e';
-  final _responseTransport = WebViewResponseTransport(
-    isAndroid: Platform.isAndroid,
-    supportsArrayBuffer: () => WebViewFeature.isFeatureSupported(
-      WebViewFeature.WEB_MESSAGE_ARRAY_BUFFER,
-    ),
-  );
   final SiteWebViewRuntime _runtime;
-  InAppWebViewController? _controller;
+  WebViewController? _controller;
+  int _activeLeases = 0;
   Future<void>? _activeCriticalCookieSync;
   DateTime? _lastCriticalCookieSyncAt;
   final Map<String, Completer<String>> _pendingRequests = {};
@@ -124,16 +120,6 @@ class WebViewHttpAdapter implements HttpClientAdapter {
     if (_closed) throw StateError('WebView adapter closed');
     final generation = AuthSession().generation;
     options.extra.putIfAbsent('_sessionGeneration', () => generation);
-    final cancelSignal = _RequestCancelSignal([
-      _forceClosed.future,
-      _runtime.interrupted,
-      AuthSession().cancelToken.whenCancel.then<void>((_) {}),
-      if (options.cancelToken != null)
-        options.cancelToken!.whenCancel.then<void>((_) {}),
-      ?cancelFuture,
-    ]);
-    final cancelled = cancelSignal.future;
-    cancelFuture = cancelled;
     BrowserResourceLease<SiteWebView>? lease;
     Future<void>? streamDone;
     void Function()? releaseAuthBackSyncWindow;
@@ -170,11 +156,21 @@ class WebViewHttpAdapter implements HttpClientAdapter {
         syncAppCookies &&
         options.extra[resourceKindExtraKey] == resourceKindHtml;
 
+    final cancelSignal = WebViewCancellation([
+      _forceClosed.future,
+      _runtime.interrupted,
+      AuthSession().cancelToken.whenCancel,
+      ?options.cancelToken?.whenCancel,
+      ?cancelFuture,
+    ]);
+    final cancelled = cancelSignal.future;
     try {
       lease = await _runtime.acquire(
         exclusive: isHtmlSyncRequest,
         cancelled: cancelled,
       );
+      _activeLeases++;
+      cancelSignal.add(lease.value.terminated);
       _controller = lease.value.controller;
       _throwIfSessionExpired(options);
       if (_forceClosed.isCompleted) throw StateError('WebView adapter closed');
@@ -246,7 +242,7 @@ class WebViewHttpAdapter implements HttpClientAdapter {
       if (csrfTrace is Map) {
         try {
           final cookies = await _resolveCookieManager()
-              .getCookies(url: WebUri(url))
+              .getCookies(url: Uri.parse(url))
               .timeout(const Duration(seconds: 1));
           CsrfSessionTrace.captureBrowserCookies(
             options,
@@ -274,7 +270,7 @@ class WebViewHttpAdapter implements HttpClientAdapter {
           type: DioExceptionType.sendTimeout,
           error: '上传准备超时',
         ),
-        cancel: cancelFuture,
+        cancel: cancelled,
         cancelError: DioException(
           requestOptions: options,
           type: DioExceptionType.cancel,
@@ -322,7 +318,7 @@ class WebViewHttpAdapter implements HttpClientAdapter {
           bodyScript: bodyScript,
           fetchCacheMode: fetchCacheMode,
           prepareAppCookies: prepareAppCookies,
-          cancelFuture: cancelFuture,
+          cancelFuture: cancelled,
           totalWatch: totalWatch,
           cookiePrepElapsed: cookiePrepElapsed,
           retainUntil: (done) => streamDone = done,
@@ -388,10 +384,7 @@ class WebViewHttpAdapter implements HttpClientAdapter {
           const result = '\\x1e' + meta.length + ':' + meta + bodyData;
 
           uploadTrace('result_dispatch');
-          await window.flutter_inappwebview.callHandler('fetchResult', {
-            requestId: requestId,
-            result: result
-          });
+          window.flutter_inappwebview.postText('fetchResult', requestId, result);
         } catch (e) {
           uploadTrace('javascript_error');
           try {
@@ -412,27 +405,24 @@ class WebViewHttpAdapter implements HttpClientAdapter {
 
       debugPrint('[WebViewAdapter] Fetching: $method $url (id: $requestId)');
 
-      final cancelFutureForRequest = cancelFuture;
-      {
-        unawaited(
-          cancelFutureForRequest.then<void>((_) async {
-            final pending = _pendingRequests.remove(requestId);
-            final cancelOptions = activeCancelOptions;
-            if (pending != null && !pending.isCompleted && cancelOptions != null) {
-              pending.completeError(
-                DioException(
-                  requestOptions: cancelOptions,
-                  type: DioExceptionType.cancel,
-                  error: 'WebView request canceled',
-                ),
-              );
-            }
-            if (cancelOptions != null) {
-              await _abortWebViewFetch(requestId);
-            }
-          }, onError: (_) {}),
-        );
-      }
+      unawaited(
+        cancelled.then<void>((_) async {
+          final pending = _pendingRequests.remove(requestId);
+          final cancelOptions = activeCancelOptions;
+          if (pending != null && !pending.isCompleted && cancelOptions != null) {
+            pending.completeError(
+              DioException(
+                requestOptions: cancelOptions,
+                type: DioExceptionType.cancel,
+                error: 'WebView request canceled',
+              ),
+            );
+          }
+          if (cancelOptions != null) {
+            await _abortWebViewFetch(requestId);
+          }
+        }, onError: (_) {}),
+      );
 
       hasBrowserTask = true;
       if (traceUpload) {
@@ -471,7 +461,7 @@ class WebViewHttpAdapter implements HttpClientAdapter {
         unawaited(evalFuture.then<void>((_) {}, onError: (Object _) {}));
         await _awaitWithCancelAndTimeout(
           evalFuture,
-          cancelFuture: cancelFutureForRequest,
+          cancelFuture: cancelled,
           timeout: timeout,
           cancelError: () => DioException(
             requestOptions: options,
@@ -736,7 +726,11 @@ class WebViewHttpAdapter implements HttpClientAdapter {
           }
         } finally {
           cancelSignal.dispose();
-          acquired?.release();
+          if (acquired != null) {
+            // 流式响应会在返回响应头后继续使用控制器，直到最后一份租约交还。
+            if (--_activeLeases == 0) _controller = null;
+            acquired.release();
+          }
         }
       }
 
@@ -758,18 +752,17 @@ class WebViewHttpAdapter implements HttpClientAdapter {
     required String bodyScript,
     required String? fetchCacheMode,
     required bool prepareAppCookies,
-    required Future<void>? cancelFuture,
+    required Future<void> cancelFuture,
     required Stopwatch totalWatch,
     required Duration? cookiePrepElapsed,
     required void Function(Future<void>) retainUntil,
   }) async {
-    // 与 AndroidX 接收消息时使用同一能力判断，在建立传输前决定编码。
-    final useBase64 = await _responseTransport.usesBase64();
     final bridge = await _createBinaryResponseBridge(
       options,
       requestId: requestId,
     );
     retainUntil(bridge.done);
+    final useBase64 = !bridge.channel.supportsArrayBuffer;
     _setNetworkLogField(
       options,
       'webViewBinaryTransport',
@@ -830,8 +823,6 @@ class WebViewHttpAdapter implements HttpClientAdapter {
               let buffer = value.buffer;
               if (value.byteOffset !== 0 || value.byteLength !== buffer.byteLength) {
                 buffer = value.slice().buffer;
-              } else {
-                buffer = buffer.slice(0);
               }
               sendBuffer(buffer);
             }
@@ -871,21 +862,18 @@ class WebViewHttpAdapter implements HttpClientAdapter {
       '[WebViewAdapter] Fetching binary stream: $method $url (id: $requestId)',
     );
 
-    final cancelFutureForRequest = cancelFuture;
-    if (cancelFutureForRequest != null) {
-      unawaited(
-        cancelFutureForRequest.then<void>((_) async {
-          bridge.completeError(
-            DioException(
-              requestOptions: options,
-              type: DioExceptionType.cancel,
-              error: 'WebView request canceled',
-            ),
-          );
-          await _abortWebViewFetch(requestId);
-        }, onError: (_) {}),
-      );
-    }
+    unawaited(
+      cancelFuture.then<void>((_) async {
+        bridge.completeError(
+          DioException(
+            requestOptions: options,
+            type: DioExceptionType.cancel,
+            error: 'WebView request canceled',
+          ),
+        );
+        await _abortWebViewFetch(requestId);
+      }, onError: (_) {}),
+    );
 
     final headerWatch = Stopwatch()..start();
     Duration? jsEvalElapsed;
@@ -995,7 +983,7 @@ class WebViewHttpAdapter implements HttpClientAdapter {
     try {
       final port = channel.port1;
       await port.setWebMessageCallback((message) async {
-        final payload = message?.data;
+        final payload = message.data;
         final bytes = _binaryMessageBytes(payload);
         if (bytes != null) {
           bridge.addBytes(bytes);
@@ -1038,7 +1026,7 @@ class WebViewHttpAdapter implements HttpClientAdapter {
           data: '__fluxdo:binary-response:$requestId',
           ports: [channel.port2],
         ),
-        targetOrigin: WebUri(Uri.parse(AppConstants.baseUrl).origin),
+        targetOrigin: Uri.parse(Uri.parse(AppConstants.baseUrl).origin),
       );
 
       await readyCompleter.future.timeout(
@@ -1063,7 +1051,7 @@ class WebViewHttpAdapter implements HttpClientAdapter {
   }
 
   Future<void> _installBinaryResponseBridge(
-    InAppWebViewController controller,
+    WebViewController controller,
   ) async {
     await controller.evaluateJavascript(
       source: '''
@@ -1271,7 +1259,7 @@ class WebViewHttpAdapter implements HttpClientAdapter {
   ) async {
     try {
       final cookieManager = _resolveCookieManager();
-      final webUri = WebUri(url);
+      final webUri = Uri.parse(url);
       final cookies = cookieHeader.split('; ');
       for (final cookie in cookies) {
         final parts = cookie.split('=');
@@ -1387,7 +1375,7 @@ class WebViewHttpAdapter implements HttpClientAdapter {
       channel = await guard.run(() async {
         final created = await controller.createWebMessageChannel();
         if (guard.isStopped) {
-          if (created != null) _disposeMessageChannel(created);
+          created?.dispose();
         }
         channel = created;
         return created;
@@ -1403,7 +1391,7 @@ class WebViewHttpAdapter implements HttpClientAdapter {
 
       await guard.run(
         () => port.setWebMessageCallback((message) async {
-          final payload = message?.data;
+          final payload = message.data;
           if (payload is! String || payload.isEmpty) return;
           try {
             final decoded = jsonDecode(payload);
@@ -1433,7 +1421,7 @@ class WebViewHttpAdapter implements HttpClientAdapter {
             data: '__fluxdo:body:$requestId',
             ports: [channel!.port2],
           ),
-          targetOrigin: WebUri(origin),
+          targetOrigin: Uri.parse(origin),
         ),
       );
 
@@ -1446,8 +1434,8 @@ class WebViewHttpAdapter implements HttpClientAdapter {
       );
       onStreamBridgeConfirmed();
 
-      // 上传与下载复用同一原生能力查询，必须在消费流之前决定编码。
-      final useBase64 = await guard.run(_responseTransport.usesBase64);
+      // 消费流之前按本次实际分配到的端口决定编码。
+      final useBase64 = !channel!.supportsArrayBuffer;
       _setNetworkLogField(
         options,
         'webViewUploadTransport',
@@ -1459,14 +1447,7 @@ class WebViewHttpAdapter implements HttpClientAdapter {
         requestStream,
         useBase64: useBase64,
         guard: guard,
-        send: (payload) => port.postMessage(
-          WebMessage(
-            data: payload,
-            type: payload is String
-                ? WebMessageType.STRING
-                : WebMessageType.ARRAY_BUFFER,
-          ),
-        ),
+        send: (payload) => port.postMessage(WebMessage(data: payload)),
       );
 
       await guard.run(
@@ -1514,7 +1495,7 @@ class WebViewHttpAdapter implements HttpClientAdapter {
       }
       rethrow;
     } finally {
-      if (channel != null) _disposeMessageChannel(channel!);
+      channel?.dispose();
     }
   }
 
@@ -1731,9 +1712,7 @@ class WebViewHttpAdapter implements HttpClientAdapter {
         })();
       ''';
 
-  Future<void> _installRequestBodyBridge(
-    InAppWebViewController controller,
-  ) async {
+  Future<void> _installRequestBodyBridge(WebViewController controller) async {
     await controller.evaluateJavascript(
       source: _buildRequestBodyBridgeInstallScript(),
     );
@@ -2193,42 +2172,6 @@ class WebViewHttpAdapter implements HttpClientAdapter {
   }
 }
 
-/// 单次请求的轻量取消桥接器：在请求结束 [dispose] 时立即断开长生命周期取消源
-/// （适配器关闭、运行时中断、会话取消）与本请求下游回调的强引用链，
-/// 使已完成的 `RequestOptions` 与响应对象能被即时回收。
-class _RequestCancelSignal {
-  _RequestCancelSignal(List<Future<void>> sources) {
-    for (final source in sources) {
-      unawaited(
-        source.then<void>(
-          (_) => _trigger(),
-          onError: (Object _) => _trigger(),
-        ),
-      );
-    }
-  }
-
-  Completer<void>? _completer = Completer<void>();
-  bool _cancelled = false;
-
-  bool get isCancelled => _cancelled;
-  Future<void> get future => _completer?.future ?? Future<void>.value();
-
-  void _trigger() {
-    if (_cancelled) return;
-    _cancelled = true;
-    final completer = _completer;
-    _completer = null;
-    if (completer != null && !completer.isCompleted) {
-      completer.complete();
-    }
-  }
-
-  void dispose() {
-    _completer = null;
-  }
-}
-
 /// WebView 已收到登录态响应，但将浏览器认证 Cookie 回写到 CookieJar 失败。
 ///
 /// 此时服务端可能已轮换会话，不能按传输层超时继续自动重试或回退原生通道，
@@ -2281,19 +2224,6 @@ class WebViewBinaryResponseHeaders {
   final Map<String, List<String>> headers;
 }
 
-/// 原生端口与 Dart MethodChannel 需要分别释放；清理不能阻塞请求结束。
-void _disposeMessageChannel(WebMessageChannel channel) {
-  for (final port in [channel.port1, channel.port2]) {
-    unawaited(
-      port
-          .close()
-          .timeout(const Duration(seconds: 1))
-          .catchError((Object _) {}),
-    );
-  }
-  channel.dispose();
-}
-
 @visibleForTesting
 class WebViewBinaryResponseBridge {
   WebViewBinaryResponseBridge({
@@ -2324,13 +2254,6 @@ class WebViewBinaryResponseBridge {
 
   int bytesReceived = 0;
   int chunksReceived = 0;
-  /// 清理阶段（中止 JS fetch、释放请求体缓存）的单次等待上限，
-  /// 避免平台回调永久挂起时阻塞独占/共享租约释放。
-  static const Duration defaultCleanupTimeout = Duration(seconds: 2);
-
-  @visibleForTesting
-  Duration cleanupTimeout = defaultCleanupTimeout;
-
   bool _closed = false;
   Timer? _idleTimer;
 
@@ -2375,7 +2298,7 @@ class WebViewBinaryResponseBridge {
     _closed = true;
     _idleTimer?.cancel();
     _streamController.close();
-    _disposeMessageChannel(channel);
+    channel.dispose();
     if (!_doneCompleter.isCompleted) {
       _doneCompleter.complete();
     }
@@ -2390,7 +2313,7 @@ class WebViewBinaryResponseBridge {
       _idleTimer?.cancel();
       _streamController.addError(error);
       _streamController.close();
-      _disposeMessageChannel(channel);
+      channel.dispose();
     }
     if (!_doneCompleter.isCompleted) {
       _doneCompleter.complete();

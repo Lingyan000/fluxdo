@@ -1,7 +1,7 @@
 import 'dart:convert';
 
 import 'package:material_ui/material_ui.dart';
-import 'package:flutter_inappwebview/flutter_inappwebview.dart';
+import 'package:fluxdo_webview/fluxdo_webview.dart';
 
 import '../../constants.dart';
 import '../../services/auth_session.dart';
@@ -9,7 +9,7 @@ import '../../services/cf_challenge_service.dart';
 import '../../services/network/cookie/cookie_store_observer.dart';
 import '../../services/network/cookie/webview_cookie_priming.dart';
 import '../../services/webview_settings.dart';
-import '../../services/windows_webview_environment_service.dart';
+import 'app_webview.dart';
 
 /// 通过可见浏览器导航读取页面，跨站 SSO 与验证全程留在同一浏览器。
 class BrowserDocumentLoader extends StatefulWidget {
@@ -29,7 +29,7 @@ class BrowserDocumentLoader extends StatefulWidget {
 }
 
 class _BrowserDocumentLoaderState extends State<BrowserDocumentLoader> {
-  InAppWebViewController? _controller;
+  WebViewController? _controller;
   bool _ready = false;
   bool _finished = false;
   int _navigation = 0;
@@ -68,7 +68,7 @@ class _BrowserDocumentLoaderState extends State<BrowserDocumentLoader> {
     widget.onError(error, stack);
   }
 
-  Future<void> _readDocument(InAppWebViewController controller) async {
+  Future<void> _readDocument(WebViewController controller) async {
     final navigation = _navigation;
     try {
       await WebViewSettings.injectScrollFix(controller);
@@ -110,24 +110,20 @@ JSON.stringify({url: location.href,
   Widget build(BuildContext context) {
     if (!_ready) return const Center(child: CircularProgressIndicator());
     return WebViewSettings.wrapWithScrollFix(
-      InAppWebView(
-        webViewEnvironment:
-            WindowsWebViewEnvironmentService.instance.environment,
+      buildAppWebView(
         initialSettings: WebViewSettings.visible,
         initialUserScripts: WebViewSettings.initialScripts(reportErrors: false),
-        initialUrlRequest: URLRequest(url: WebUri(widget.url)),
+        initialUrlRequest: URLRequest(url: Uri.parse(widget.url)),
         onWebViewCreated: (controller) => _controller = controller,
         onLoadStart: (_, url) {
           _navigation++;
           if (url != null) _currentUrl = url.toString();
         },
         onLoadStop: (controller, _) => _readDocument(controller),
-        onReceivedServerTrustAuthRequest: (_, challenge) =>
-            WebViewSettings.handleServerTrustAuthRequest(challenge),
         onReceivedError: (_, request, error) {
           if (request.isForMainFrame == true &&
               request.url.toString() == _currentUrl &&
-              error.type != WebResourceErrorType.CANCELLED) {
+              error.type != WebResourceErrorType.cancelled) {
             _fail(StateError(error.description), StackTrace.current);
           }
         },

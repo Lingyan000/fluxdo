@@ -25,13 +25,6 @@ PODS:
     - Flutter
     - SDWebImage
     - SDWebImageWebPCoder
-  - flutter_inappwebview_ios (0.0.1):
-    - Flutter
-    - flutter_inappwebview_ios/Core (= 0.0.1)
-    - swift-collections (~> 1.1.1)
-  - flutter_inappwebview_ios/Core (0.0.1):
-    - Flutter
-    - swift-collections (~> 1.1.1)
   - flutter_local_notifications (0.0.1):
     - Flutter
   - flutter_mailer (0.0.1):
@@ -43,12 +36,13 @@ PODS:
     - Flutter
   - fluttertoast (0.0.2):
     - Flutter
+  - fluxdo_webview (0.1.0):
+    - Flutter
   - gal (3.0.1):
     - Flutter
     - FlutterMacOS
   - image_picker_ios (0.0.1):
     - Flutter
-  - InternalCollectionsUtilities (1.1.1)
   - irondash_engine_context (0.0.1):
     - Flutter
   - just_audio (0.0.1):
@@ -103,22 +97,6 @@ PODS:
     - FlutterMacOS
   - super_native_extensions (0.0.1):
     - Flutter
-  - swift-collections (1.1.1):
-    - swift-collections/BitCollections (= 1.1.1)
-    - swift-collections/DequeModule (= 1.1.1)
-    - swift-collections/HashTreeCollections (= 1.1.1)
-    - swift-collections/HeapModule (= 1.1.1)
-    - swift-collections/OrderedCollections (= 1.1.1)
-  - swift-collections/BitCollections (1.1.1):
-    - InternalCollectionsUtilities (= 1.1.1)
-  - swift-collections/DequeModule (1.1.1):
-    - InternalCollectionsUtilities (= 1.1.1)
-  - swift-collections/HashTreeCollections (1.1.1):
-    - InternalCollectionsUtilities (= 1.1.1)
-  - swift-collections/HeapModule (1.1.1):
-    - InternalCollectionsUtilities (= 1.1.1)
-  - swift-collections/OrderedCollections (1.1.1):
-    - InternalCollectionsUtilities (= 1.1.1)
   - SwiftTryCatch (1.0.0)
   - url_launcher_ios (0.0.1):
     - Flutter
@@ -145,12 +123,12 @@ DEPENDENCIES:
   - flutter_dynamic_icon_plus (from `.symlinks/plugins/flutter_dynamic_icon_plus/ios`)
   - flutter_foreground_task (from `.symlinks/plugins/flutter_foreground_task/ios`)
   - flutter_image_compress_common (from `.symlinks/plugins/flutter_image_compress_common/ios`)
-  - flutter_inappwebview_ios (from `.symlinks/plugins/flutter_inappwebview_ios/ios`)
   - flutter_local_notifications (from `.symlinks/plugins/flutter_local_notifications/ios`)
   - flutter_mailer (from `.symlinks/plugins/flutter_mailer/ios`)
   - flutter_secure_storage_darwin (from `.symlinks/plugins/flutter_secure_storage_darwin/darwin`)
   - flutter_timezone (from `.symlinks/plugins/flutter_timezone/ios`)
   - fluttertoast (from `.symlinks/plugins/fluttertoast/ios`)
+  - fluxdo_webview (from `.symlinks/plugins/fluxdo_webview/darwin`)
   - gal (from `.symlinks/plugins/gal/darwin`)
   - image_picker_ios (from `.symlinks/plugins/image_picker_ios/ios`)
   - irondash_engine_context (from `.symlinks/plugins/irondash_engine_context/ios`)
@@ -177,11 +155,9 @@ DEPENDENCIES:
 
 SPEC REPOS:
   trunk:
-    - InternalCollectionsUtilities
     - libwebp
     - SDWebImage
     - SDWebImageWebPCoder
-    - swift-collections
 
 EXTERNAL SOURCES:
   app_links:
@@ -208,8 +184,6 @@ EXTERNAL SOURCES:
     :path: ".symlinks/plugins/flutter_foreground_task/ios"
   flutter_image_compress_common:
     :path: ".symlinks/plugins/flutter_image_compress_common/ios"
-  flutter_inappwebview_ios:
-    :path: ".symlinks/plugins/flutter_inappwebview_ios/ios"
   flutter_local_notifications:
     :path: ".symlinks/plugins/flutter_local_notifications/ios"
   flutter_mailer:
@@ -220,6 +194,8 @@ EXTERNAL SOURCES:
     :path: ".symlinks/plugins/flutter_timezone/ios"
   fluttertoast:
     :path: ".symlinks/plugins/fluttertoast/ios"
+  fluxdo_webview:
+    :path: ".symlinks/plugins/fluxdo_webview/darwin"
   gal:
     :path: ".symlinks/plugins/gal/darwin"
   image_picker_ios:
@@ -286,15 +262,14 @@ SPEC CHECKSUMS:
   flutter_dynamic_icon_plus: e549440b34e458c2798189d7f1722811037a9119
   flutter_foreground_task: ff24d2fb1aefdcde8ed192e8b0574348aab3a30e
   flutter_image_compress_common: 11d5dcfb36f4ded92320bfa896261813a073240e
-  flutter_inappwebview_ios: 9cde7869829d54b4110df350f3eedd192c5a4aea
   flutter_local_notifications: 643a3eda1ce1c0599413ca31672536d423dee214
   flutter_mailer: 5c481fe3462e71e805db32a8cb024135f5aa2586
   flutter_secure_storage_darwin: 46e401699982ee74142909676535e0f6a7321e58
   flutter_timezone: 7c838e17ffd4645d261e87037e5bebf6d38fe544
   fluttertoast: 1a1c71b9fbdf68f5fef34d2c548d5038ac51c0ea
+  fluxdo_webview: 20ab7b9e3e277c5e049c881d66f8506cef9e917c
   gal: 49b4e48d0ffca13a414561eff9716a990c6260b6
   image_picker_ios: 872ad7b7cb44bf470e7324191b51ee0e26f45cb9
-  InternalCollectionsUtilities: af3f471602c4a67cbcb0bee0a80f6f55a33ae453
   irondash_engine_context: 8e58ca8e0212ee9d1c7dc6a42121849986c88486
   just_audio: 4e391f57b79cad2b0674030a00453ca5ce817eed
   libwebp: 02b23773aedb6ff1fd38cec7a77b81414c6842a8
@@ -313,7 +288,6 @@ SPEC CHECKSUMS:
   shared_preferences_foundation: a7c3904f2dedb3701dd1903cb152ef5e7df92422
   sqflite_darwin: 20b2a3a3b70e43edae938624ce550a3cbf66a3d0
   super_native_extensions: b763c02dc3a8fd078389f410bf15149179020cb4
-  swift-collections: ba248ecaf44ef500b27d5cf94d304218c89892ff
   SwiftTryCatch: 2f4ef36cf5396bdb450006b70633dbce5260d3b3
   url_launcher_ios: 7a95fa5b60cc718a708b8f2966718e93db0cef1b
   video_player_avfoundation: bc5f800d1e1c4f389bc5d51778a4f89dd1bf4a77

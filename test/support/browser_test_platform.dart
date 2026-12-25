@@ -1,13 +1,15 @@
 import 'dart:typed_data';
 
 import 'package:material_ui/material_ui.dart';
-import 'package:flutter_inappwebview/flutter_inappwebview.dart';
+import 'package:fluxdo_webview/fluxdo_webview.dart';
 
-import 'cf_test_platform.dart' show CfTestCookieManager;
+import 'cf_test_platform.dart'
+    show CfTestCookieManager, TestView, TestPlatform, TestController;
 
-class BrowserTestPlatform extends InAppWebViewPlatform {
-  final _controllers = <InAppWebViewKeepAlive, BrowserTestController>{};
+class BrowserTestPlatform extends TestPlatform {
+  final _controllers = <WebViewKeepAlive, BrowserTestController>{};
   final _first = BrowserTestController();
+  @override
   BrowserTestController get controller =>
       _controllers[view?.params.keepAlive] ?? _first;
   BrowserTestView? view;
@@ -18,23 +20,14 @@ class BrowserTestPlatform extends InAppWebViewPlatform {
   int unmounts = 0;
 
   @override
-  PlatformCookieManager createPlatformCookieManager(
-    PlatformCookieManagerCreationParams params,
-  ) => cookies;
+  CookieManager createCookieManager(WebViewEnvironment? environment) => cookies;
 
   @override
-  PlatformFindInteractionController createPlatformFindInteractionController(
-    PlatformFindInteractionControllerCreationParams params,
-  ) => findController = BrowserTestFindController(params);
+  FindInteractionController find(FindResult callback) =>
+      findController = BrowserTestFindController(callback);
 
   @override
-  PlatformInAppWebViewController createPlatformInAppWebViewControllerStatic() =>
-      controller;
-
-  @override
-  PlatformInAppWebViewWidget createPlatformInAppWebViewWidget(
-    PlatformInAppWebViewWidgetCreationParams params,
-  ) {
+  TestView createView(WebViewConfig params) {
     final token = params.keepAlive;
     if (token != null) {
       _controllers.putIfAbsent(
@@ -47,31 +40,17 @@ class BrowserTestPlatform extends InAppWebViewPlatform {
       child: _MountProbe(platform: this, child: content),
     );
   }
-
-  @override
-  PlatformInAppWebViewController createPlatformInAppWebViewController(
-    PlatformInAppWebViewControllerCreationParams params,
-  ) => controller;
 }
 
-class BrowserTestView extends PlatformInAppWebViewWidget {
-  BrowserTestView(super.params, {required this.child}) : super.implementation();
+class BrowserTestView extends TestView {
+  BrowserTestView(super.params, {required this.child});
   final Widget child;
   @override
   Widget build(BuildContext context) => child;
-  @override
-  T controllerFromPlatform<T>(PlatformInAppWebViewController controller) =>
-      InAppWebViewController.fromPlatform(platform: controller) as T;
-  @override
-  void dispose() {}
 }
 
-class BrowserTestController extends PlatformInAppWebViewController {
-  BrowserTestController()
-    : super.implementation(
-        const PlatformInAppWebViewControllerCreationParams(id: 'browser-test'),
-      );
-  final released = <InAppWebViewKeepAlive>[];
+class BrowserTestController extends TestController {
+  final released = <WebViewKeepAlive>[];
   final loadRequests = <String>[];
   int loads = 0;
   int defaultDisposals = 0;
@@ -88,16 +67,34 @@ class BrowserTestController extends PlatformInAppWebViewController {
   final handlers = <String, Function>{};
   final evaluated = <String>[];
   Object? Function(String source)? evaluate;
-  InAppWebViewController get wrapped =>
-      InAppWebViewController.fromPlatform(platform: this);
+
   @override
-  dynamic getViewId() => 'browser-test';
+  Object getViewId() => 'browser-test';
+  @override
+  void addJavaScriptFrameHandler({
+    required String handlerName,
+    required JavaScriptFrameHandler callback,
+  }) {
+    handlers[handlerName] = callback;
+  }
+
   @override
   void addJavaScriptHandler({
     required String handlerName,
     required Function callback,
   }) {
     handlers[handlerName] = callback;
+  }
+
+  final pixelRequests = <({Rect? region, int width, bool unobscured})>[];
+  @override
+  Future<WebViewPixels?> capturePixels({
+    required int width,
+    Rect? region,
+    bool unobscured = false,
+  }) async {
+    pixelRequests.add((region: region, width: width, unobscured: unobscured));
+    return null;
   }
 
   final screenshotRequests = <ScreenshotConfiguration?>[];
@@ -112,7 +109,7 @@ class BrowserTestController extends PlatformInAppWebViewController {
   }
 
   @override
-  Future<WebUri?> getUrl() async => WebUri(currentUrl);
+  Future<Uri?> getUrl() async => Uri.parse(currentUrl);
   @override
   Future<String?> getTitle() async =>
       titleCallback != null ? await titleCallback!() : title;
@@ -125,7 +122,7 @@ class BrowserTestController extends PlatformInAppWebViewController {
   @override
   Future<void> loadUrl({
     required URLRequest urlRequest,
-    WebUri? allowingReadAccessTo,
+    Uri? allowingReadAccessTo,
     Uri? iosAllowingReadAccessTo,
   }) async {
     loads++;
@@ -154,16 +151,13 @@ class BrowserTestController extends PlatformInAppWebViewController {
   }
 
   @override
-  Future<dynamic> evaluateJavascript({
-    required String source,
-    ContentWorld? contentWorld,
-  }) async {
+  Future<dynamic> evaluateJavascript({required String source}) async {
     evaluated.add(source);
     return evaluate?.call(source);
   }
 
   @override
-  Future<void> disposeKeepAlive(InAppWebViewKeepAlive keepAlive) async {
+  Future<void> disposeKeepAlive(WebViewKeepAlive keepAlive) async {
     released.add(keepAlive);
   }
 
@@ -198,8 +192,8 @@ class _MountProbeState extends State<_MountProbe> {
   Widget build(BuildContext context) => widget.child;
 }
 
-class BrowserTestFindController extends PlatformFindInteractionController {
-  BrowserTestFindController(super.params) : super.implementation();
+class BrowserTestFindController extends FindInteractionController {
+  BrowserTestFindController(super.onFindResultReceived) : super.native();
   final queries = <String?>[];
   final directions = <bool>[];
   int clears = 0;
@@ -218,8 +212,6 @@ class BrowserTestFindController extends PlatformFindInteractionController {
     clears++;
   }
 
-  @override
-  void dispose({bool isKeepAlive = false}) {}
   void result(int index, int count) =>
-      onFindResultReceived?.call(this, index, count, true);
+      onFindResultReceived(this, index, count, true);
 }

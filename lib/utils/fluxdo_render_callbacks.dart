@@ -669,7 +669,7 @@ class FluxdoRenderCallbacks {
       };
 
   /// 嵌入 iframe:用 IframeNode 结构化字段直接构造 IframeWidget(webview),
-  /// 不再反构造 DOM。web 平台无 InAppWebView,返回 null 走子包内置占位卡。
+  /// 不再反构造 DOM。网页端不嵌套 WebView，返回 null 走子包内置占位卡。
   static IframeBuilder get _iframeBuilder => (ctx, node) {
     final appUri = MiniAppUrl.parse(node.src, AppConstants.baseUrl);
     if (appUri != null && MiniAppUrl.appId(appUri) != null) {

@@ -3,11 +3,12 @@ import 'dart:convert';
 import 'dart:io';
 
 import 'package:flutter/foundation.dart';
-import 'package:flutter_inappwebview/flutter_inappwebview.dart';
+import 'package:fluxdo_webview/fluxdo_webview.dart';
 
 import '../../../constants.dart';
 import '../../log/log_writer.dart';
 import '../../network_logger.dart';
+import '../../webview/background_webview.dart';
 import '../../windows_webview_environment_service.dart';
 import 'h3_calibration_status.dart';
 import 'windows_h3_probe_environment.dart';
@@ -206,8 +207,7 @@ class FingerprintTemplateService {
   /// 隐藏 WebView 访问探针页，等页面内 fetch 完成（标题变化）或超时。
   Future<void> _probe(int port, Future<void> cancelled, {String path = _probePath, String? spki}) async {
     final done = Completer<void>();
-    HeadlessInAppWebView? webView;
-    Future<void>? started;
+    BackgroundWebView? webView;
     WindowsH3ProbeEnvironment? h3Environment;
     final isolatedH3 = Platform.isWindows && path == '/fluxdo-h3';
     var stopped = false;
@@ -228,35 +228,36 @@ class FingerprintTemplateService {
           return;
         }
       }
-      webView = HeadlessInAppWebView(
+      webView = createBackgroundWebView(
         webViewEnvironment:
             h3Environment?.environment ?? WindowsWebViewEnvironmentService.instance.environment,
         initialUrlRequest: URLRequest(
-          url: WebUri('https://localhost:$port$path'),
+          url: Uri.parse('https://localhost:$port$path'),
         ),
-        initialSettings: InAppWebViewSettings(
+        initialSettings: WebViewOptions(
           userAgent: AppConstants.webViewUserAgentOverride,
           cacheEnabled: false,
-          useShouldOverrideUrlLoading: true,
         ),
         shouldOverrideUrlLoading: (controller, action) async {
           final uri = action.request.url;
-          return uri != null && uri.scheme == 'https' && uri.host == 'localhost' &&
-                  uri.port == port && (uri.path == path || uri.path.startsWith('$path/'))
-              ? NavigationActionPolicy.ALLOW : NavigationActionPolicy.CANCEL;
+          return uri != null &&
+                  uri.scheme == 'https' &&
+                  uri.host == 'localhost' &&
+                  uri.port == port &&
+                  (uri.path == path || uri.path.startsWith('$path/'))
+              ? NavigationActionPolicy.allow
+              : NavigationActionPolicy.cancel;
         },
         // Windows H3 只允许精确 SPKI；证书回调不能兜底放行另一把密钥。
         // 只放行核心的自签证书：限定 localhost（部分平台不提供端口，有端口时再核对）
         onReceivedServerTrustAuthRequest: (controller, challenge) async {
-          final space = challenge.protectionSpace;
+          final space = challenge;
           final trusted =
               !isolatedH3 && space.host == 'localhost' &&
               (space.port == null || space.port == port);
-          return ServerTrustAuthResponse(
-            action: trusted
-                ? ServerTrustAuthResponseAction.PROCEED
-                : ServerTrustAuthResponseAction.CANCEL,
-          );
+          return trusted
+              ? ServerTrustAuthResponse.proceed
+              : ServerTrustAuthResponse.cancel;
         },
         onTitleChanged: (controller, title) {
           if (title == _probeDoneTitle && !done.isCompleted) {
@@ -264,8 +265,7 @@ class FingerprintTemplateService {
           }
         },
       );
-      started = webView.run();
-      await Future.any([started, cancelled]).timeout(_probeTimeout);
+      await Future.any([webView.start(), cancelled]).timeout(_probeTimeout);
       if (stopped) return;
       await Future.any([done.future, cancelled]).timeout(_probeTimeout);
     } on TimeoutException {
@@ -274,8 +274,7 @@ class FingerprintTemplateService {
       NetworkLogger.log('[Fingerprint] 探针采样失败: $e', level: 'warning');
     } finally {
       await disposeProbeResources(
-        started: started,
-        disposeView: () async => webView?.dispose(),
+        disposeView: () async => webView?.close(),
         disposeEnvironment: h3Environment?.dispose,
       );
     }

@@ -5,7 +5,7 @@ import android.view.Gravity
 import android.view.View
 import android.view.ViewGroup
 import android.widget.FrameLayout
-import com.pichillilorenzo.flutter_inappwebview_android.webview.in_app_webview.InAppWebView
+import com.github.lingyan000.fluxdo.webview.FluxWebView
 import io.flutter.embedding.engine.mutatorsstack.FlutterMutatorView
 import io.flutter.embedding.engine.mutatorsstack.FlutterMutatorsStack
 import java.util.WeakHashMap
@@ -108,7 +108,7 @@ internal fun updateWebViewPosition(
 
 private fun ViewGroup.containsWebView(): Boolean {
     for (i in 0 until childCount) {
-        if (getChildAt(i) is InAppWebView) return true
+        if (getChildAt(i) is FluxWebView) return true
     }
     return false
 }

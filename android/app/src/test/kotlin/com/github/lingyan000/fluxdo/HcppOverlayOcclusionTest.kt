@@ -7,9 +7,7 @@ import android.view.Gravity
 import android.view.View
 import android.view.ViewGroup.LayoutParams.MATCH_PARENT
 import android.widget.FrameLayout
-import com.pichillilorenzo.flutter_inappwebview_android.InAppWebViewFlutterPlugin
-import com.pichillilorenzo.flutter_inappwebview_android.webview.in_app_webview.InAppWebView
-import com.pichillilorenzo.flutter_inappwebview_android.webview.in_app_webview.InAppWebViewChromeClient
+import com.github.lingyan000.fluxdo.webview.FluxWebView
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertNull
 import org.junit.Test
@@ -29,7 +27,7 @@ class HcppOverlayOcclusionTest {
 
     private fun observe() = checkNotNull(HcppOverlayOcclusion.observe(flutter) { changes.add(it) })
 
-    // 与 InAppWebViewChromeClient.onShowCustomView 添加的原生视图一致。
+    // 与 FluxWebView 添加的原生全屏视图一致。
     private fun showFullscreen() = FrameLayout(context).apply {
         setBackgroundColor(Color.BLACK)
         content.addView(this, FrameLayout.LayoutParams(MATCH_PARENT, MATCH_PARENT, Gravity.CENTER))
@@ -49,20 +47,23 @@ class HcppOverlayOcclusionTest {
             val activity = controller.get()
             activity.setContentView(flutter)
             val root = checkNotNull(activity.findViewById<View>(android.R.id.content))
-            val plugin = InAppWebViewFlutterPlugin().also { it.activity = activity }
-            val webView = InAppWebView(activity)
-            val chrome = InAppWebViewChromeClient(plugin, webView, null)
+            val webView = FluxWebView(activity)
+            var hidden = 0
             val mask = observe()
             try {
-                chrome.onShowCustomView(FrameLayout(activity)) {}
+                webView.showFullscreen(activity, FrameLayout(activity)) { hidden++ }
+                assertEquals(true, webView.isInFullscreen)
                 draw(root = root)
                 assertEquals(listOf(0f), changes)
-                chrome.onHideCustomView()
+                webView.hideFullscreen()
+                webView.hideFullscreen()
+                assertEquals(1, hidden)
+                assertEquals(false, webView.isInFullscreen)
                 draw(root = root)
                 assertEquals(listOf(0f, 1f), changes)
             } finally {
                 mask.dispose()
-                chrome.dispose()
+                webView.hideFullscreen()
                 webView.destroy()
             }
         }

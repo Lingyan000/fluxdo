@@ -23,6 +23,7 @@ workspace:
   - packages/enhanced_cookie_jar
   - packages/extended_image_lite
   - packages/flux_ui
+  - packages/fluxdo_webview
   - packages/fluxdo_js_runtime
   - packages/fluxdo_ocr
   - packages/fluxdo_render
@@ -61,7 +62,8 @@ dependencies:
   cookie_jar: ^4.0.9
   # Android 旧版曾用 9.x 保存凭据；保留 10.x 的迁移能力，支持跨版本升级。
   flutter_secure_storage: ^10.3.4
-  flutter_inappwebview: ^6.2.0-beta.3
+  fluxdo_webview:
+    path: packages/fluxdo_webview
   fluxdo_js_runtime:
     path: packages/fluxdo_js_runtime
   # 自研:native Rust 解码动图(GIF/APNG/动画 WebP),绕开 Flutter Skia
@@ -233,12 +235,6 @@ dependency_overrides:
     path: third_party/dio
   # super_native_extensions 仅读取 Android SDK 版本，但约束仍停留在 <12。
   device_info_plus: 13.3.0
-  flutter_inappwebview_linux:
-    path: packages/flutter_inappwebview_linux
-  # Windows 插件析构存在悬垂 this 回调 UAF(CF 验证 WebView 销毁时闪退),
-  # vendored 版本带 aliveGuard 修复
-  flutter_inappwebview_windows:
-    path: packages/flutter_inappwebview_windows
   # Android ImageReader 纹理路径补齐 GLES 裁切与旋转过桥，避免走 SurfaceView 穿透模糊层与截断弹框。
   # 详见 third_party/video_player_android/FLUXDO_PATCH.md 与 docs/android-video-crop.md。
   video_player_android:

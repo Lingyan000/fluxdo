@@ -12,7 +12,7 @@
 #include <dynamic_color/dynamic_color_plugin_c_api.h>
 #include <file_selector_windows/file_selector_windows.h>
 #include <flutter_avif_windows/flutter_avif_windows_plugin.h>
-#include <flutter_inappwebview_windows/flutter_inappwebview_windows_plugin_c_api.h>
+#include <fluxdo_webview/fluxdo_webview_plugin_c_api.h>
 #include <flutter_timezone/flutter_timezone_plugin_c_api.h>
 #include <irondash_engine_context/irondash_engine_context_plugin_c_api.h>
 #include <share_plus/share_plus_windows_plugin_c_api.h>
@@ -26,7 +26,7 @@ inline void RegisterMiniAppWindowPlugins(flutter::PluginRegistry* registry) {
   DynamicColorPluginCApiRegisterWithRegistrar(registry->GetRegistrarForPlugin("DynamicColorPluginCApi"));
   FileSelectorWindowsRegisterWithRegistrar(registry->GetRegistrarForPlugin("FileSelectorWindows"));
   FlutterAvifWindowsPluginRegisterWithRegistrar(registry->GetRegistrarForPlugin("FlutterAvifWindowsPlugin"));
-  FlutterInappwebviewWindowsPluginCApiRegisterWithRegistrar(registry->GetRegistrarForPlugin("FlutterInappwebviewWindowsPluginCApi"));
+  FluxdoWebviewPluginCApiRegisterWithRegistrar(registry->GetRegistrarForPlugin("FluxdoWebviewPluginCApi"));
   FlutterTimezonePluginCApiRegisterWithRegistrar(registry->GetRegistrarForPlugin("FlutterTimezonePluginCApi"));
   IrondashEngineContextPluginCApiRegisterWithRegistrar(registry->GetRegistrarForPlugin("IrondashEngineContextPluginCApi"));
   SharePlusWindowsPluginCApiRegisterWithRegistrar(registry->GetRegistrarForPlugin("SharePlusWindowsPluginCApi"));

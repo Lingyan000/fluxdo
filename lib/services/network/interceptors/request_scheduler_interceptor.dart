@@ -200,7 +200,10 @@ class RequestSchedulerInterceptor extends Interceptor {
       // 暂存到本轮验证结束，再走下方正常排队，届时 CookieManager 取到新值。
       // 同时把本轮展示抬到 blocking，让用户知道在等什么。
       cfService.raisePresentation(CfVerifyPresentation.blocking);
-      await DeadlineDio.waitForCfVerification(options, _waitForCfIdle(options));
+      await DeadlineDio.waitForCfVerification(
+        options,
+        cfService.waitUntilIdle(cancelToken: options.cancelToken),
+      );
       if (options.cancelToken?.isCancelled ?? false) {
         handler.reject(options.cancelToken!.cancelError!, true);
         return;
@@ -353,14 +356,6 @@ class RequestSchedulerInterceptor extends Interceptor {
       state.pendingTimer = null;
       _scheduleNext(state);
     });
-  }
-
-  /// 等到当前 CF 验证轮次结束；请求被取消时提前返回。
-  Future<void> _waitForCfIdle(RequestOptions options) {
-    final idle = CfChallengeService().waitUntilIdle();
-    final cancelToken = options.cancelToken;
-    if (cancelToken == null) return idle;
-    return Future.any<void>([idle, cancelToken.whenCancel.then((_) {})]);
   }
 
   Future<void> _waitForBrowserTrustIfNeeded(RequestOptions options) async {

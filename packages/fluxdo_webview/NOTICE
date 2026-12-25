@@ -1,0 +1,7 @@
+FluxDO WebView
+
+桌面平台的图形捕获、键盘映射与输入处理部分源自
+flutter_inappwebview_windows 和 flutter_inappwebview_linux，按 Apache License 2.0 使用。
+原项目 https://github.com/pichillilorenzo/flutter_inappwebview
+FluxDO 对这些部分进行了精简和修改，统一了引擎接口与生命周期管理。
+各文件所带的第三方许可声明继续有效。

@@ -5,7 +5,7 @@ import 'dart:typed_data';
 
 import 'package:dio/dio.dart';
 import 'package:enhanced_cookie_jar/enhanced_cookie_jar.dart';
-import 'package:flutter_inappwebview/flutter_inappwebview.dart' as wv;
+import 'package:fluxdo_webview/fluxdo_webview.dart' as wv;
 import 'package:flutter_test/flutter_test.dart';
 import 'package:fluxdo/services/auth_session.dart';
 import 'package:fluxdo/services/cdk_oauth_service.dart';
@@ -20,7 +20,7 @@ import '../support/cf_test_platform.dart';
 class _BusinessCookies extends CfTestCookieManager {
   @override
   Future<bool> setCookie({
-    required wv.WebUri url,
+    required Uri url,
     required String name,
     required String value,
     String path = '/',
@@ -29,9 +29,7 @@ class _BusinessCookies extends CfTestCookieManager {
     int? maxAge,
     bool? isSecure,
     bool? isHttpOnly,
-    wv.HTTPCookieSameSitePolicy? sameSite,
-    wv.PlatformInAppWebViewController? iosBelow11WebViewController,
-    wv.PlatformInAppWebViewController? webViewController,
+    wv.WebCookieSameSite? sameSite,
   }) async {
     values.removeWhere((cookie) => cookie.name == name);
     values.add(

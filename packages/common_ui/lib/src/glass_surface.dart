@@ -281,6 +281,7 @@ class GlassSurface extends StatefulWidget {
     this.opticalShape,
     this.tintColor,
     this.enabled = true,
+    this.textureBackdrop = false,
     this.drawFallbackBorder = true,
     this.drawOpticalBorder = true,
     this.fallbackBorderRadius,
@@ -328,6 +329,17 @@ class GlassSurface extends StatefulWidget {
   /// 关闭时直接走实色(无模糊无折射),供"省电/低端机/用户关闭"使用
   final bool enabled;
 
+  /// 下层是正在合成的 Flutter 纹理时，在当前帧的局部区域直接应用滤镜。
+  /// 需要完整折射但后端不支持 shader 滤镜时，调用方应继续提供小图。
+  final bool textureBackdrop;
+
+  static bool canFilterTexture(BuildContext context) =>
+      ui.ImageFilter.isShaderFilterSupported ||
+      !GlassSettingsScope.of(context).allowsOptics(
+        shaderSupported: opticalEdgeAvailable,
+        highContrast: MediaQuery.maybeHighContrastOf(context) ?? false,
+      );
+
   /// 外壳自绘边缘光时关闭，避免均匀描边与方向性描边叠加。
   final bool drawFallbackBorder;
 
@@ -351,6 +363,13 @@ class _GlassSurfaceState extends State<GlassSurface> {
   static bool _loggedPath = false;
 
   ui.FragmentProgram? _program;
+  ui.FragmentShader? _textureShader;
+
+  @override
+  void dispose() {
+    _textureShader?.dispose();
+    super.dispose();
+  }
 
   @override
   void didChangeDependencies() {
@@ -478,6 +497,7 @@ class _GlassSurfaceState extends State<GlassSurface> {
     final program = _program;
     final useShader =
         program != null &&
+        (!widget.textureBackdrop || ui.ImageFilter.isShaderFilterSupported) &&
         settings.allowsOptics(
           shaderSupported: GlassSurface.opticalEdgeAvailable,
           highContrast: highContrast,
@@ -548,11 +568,11 @@ class _GlassSurfaceState extends State<GlassSurface> {
     return Stack(
       fit: StackFit.expand,
       children: [
-        GlassBackdrop(
+        _backdrop(
           blurSigma: recipe.blurSigmaPx / dpr,
           program: program,
           bend: recipe.refractionAmount + recipe.chromaticAberration,
-          opticalUniformProvider: _GlassOpticalUniformSpec(
+          optics: _GlassOpticalUniformSpec(
             dpr: dpr,
             cornerRadius: cornerRadius,
             superellipse: superellipse,
@@ -576,6 +596,60 @@ class _GlassSurfaceState extends State<GlassSurface> {
     );
   }
 
+  Widget _backdrop({
+    required double blurSigma,
+    ui.FragmentProgram? program,
+    _GlassOpticalUniformSpec? optics,
+    double bend = 0,
+  }) {
+    if (!widget.textureBackdrop) {
+      return GlassBackdrop(
+        blurSigma: blurSigma,
+        program: program,
+        opticalUniformProvider: optics,
+        bend: bend,
+      );
+    }
+    final blur = ui.ImageFilter.blur(
+      sigmaX: blurSigma,
+      sigmaY: blurSigma,
+      tileMode: TileMode.clamp,
+    );
+    Widget child = const SizedBox.expand();
+    if (program != null && optics != null) {
+      final shader = _textureShader ??= program.fragmentShader();
+      child = LayoutBuilder(
+        builder: (_, constraints) {
+          final size = constraints.biggest;
+          final dpr = optics.dpr;
+          // 滤镜的图像和尺寸由引擎传入。输入与输出共享局部物理像素坐标，
+          // 其余光学参数与截取底图使用同一份配方和轮廓。
+          final values = <double>[
+            0, 0, 1 / dpr, 1 / dpr, // u_frame
+            0, 0, 1 / dpr, 1 / dpr, // u_sample
+            .5, .5, size.width * dpr - .5, size.height * dpr - .5, // u_clamp
+            ...optics.resolve(size),
+          ];
+          for (var i = 0; i < values.length; i++) {
+            shader.setFloat(i + 2, values[i]);
+          }
+          return ClipRect(
+            child: BackdropFilter(
+              filter: ui.ImageFilter.shader(
+                shader,
+                filterQuality: FilterQuality.low,
+              ),
+              child: const SizedBox.expand(),
+            ),
+          );
+        },
+      );
+    }
+    return ClipRect(
+      child: BackdropFilter(filter: blur, child: child),
+    );
+  }
+
   /// 降级:均匀模糊 + 色罩 + 实描边。
   ///
   /// 没有 shader 时用一条描边替代光学边缘光,勾出胶囊轮廓。
@@ -596,7 +670,7 @@ class _GlassSurfaceState extends State<GlassSurface> {
     return Stack(
       fit: StackFit.expand,
       children: [
-        GlassBackdrop(blurSigma: blurLogical),
+        _backdrop(blurSigma: blurLogical),
         DecoratedBox(
           decoration: ShapeDecoration(
             shape:

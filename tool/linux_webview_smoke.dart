@@ -7,7 +7,7 @@ import 'dart:io';
 
 import 'package:flutter/foundation.dart';
 import 'package:material_ui/material_ui.dart';
-import 'package:flutter_inappwebview/flutter_inappwebview.dart' hide Cookie;
+import 'package:fluxdo_webview/fluxdo_webview.dart' hide Cookie;
 
 void require(bool value, String message) {
   if (!value) throw StateError(message);
@@ -23,7 +23,7 @@ Future<void> main() async {
   final checks = <String>[];
   Directory? directory;
   HttpServer? server;
-  HeadlessInAppWebView? view;
+  BackgroundWebView? view;
   var exitCode = 0;
   try {
     directory = await Directory.systemTemp.createTemp('fluxdo-tls-smoke-');
@@ -88,86 +88,80 @@ Future<void> main() async {
       }
       await request.response.close();
     });
-    final url = WebUri('https://127.0.0.1:${server.port}/');
+    final url = Uri.parse('https://127.0.0.1:${server.port}/');
     void validateChallenge(ServerTrustChallenge challenge) {
-      final space = challenge.protectionSpace;
+      final space = challenge;
       require(
         space.host == '127.0.0.1' && space.port == server!.port,
         'Host/port changed',
       );
-      require(space.protocol == 'https', 'Protocol missing');
+      require(space.certificate?.isNotEmpty == true, "TLS certificate missing");
       require(
-        space.sslError?.code == SslErrorType.UNTRUSTED,
-        'SSL code lost: ${space.sslError}',
-      );
-      require(
-        listEquals(space.sslCertificate?.x509Certificate?.encoded, expectedDer),
+        listEquals(space.certificate, expectedDer),
         'DER certificate changed',
       );
     }
 
     final rejected = Completer<void>();
-    view = HeadlessInAppWebView(
-      initialUrlRequest: URLRequest(url: url),
-      onReceivedServerTrustAuthRequest: (_, challenge) async {
-        try {
-          validateChallenge(challenge);
-          if (!rejected.isCompleted) rejected.complete();
-        } catch (e, s) {
-          if (!rejected.isCompleted) rejected.completeError(e, s);
-        }
-        return ServerTrustAuthResponse(
-          action: ServerTrustAuthResponseAction.CANCEL,
-        );
-      },
+    view = WebViewPlatform.instance.background(
+      WebViewConfig(
+        initialUrlRequest: URLRequest(url: url),
+        onReceivedServerTrustAuthRequest: (_, challenge) async {
+          try {
+            validateChallenge(challenge);
+            if (!rejected.isCompleted) rejected.complete();
+          } catch (e, s) {
+            if (!rejected.isCompleted) rejected.completeError(e, s);
+          }
+          return ServerTrustAuthResponse.cancel;
+        },
+      ),
     );
-    await view.run();
+    await view.start();
     await rejected.future.timeout(const Duration(seconds: 20));
     await Future<void>.delayed(const Duration(seconds: 2));
     require(requests == 0, 'CANCEL still sent an HTTP request');
     checks.add('TLS CANCEL prevents HTTPS request');
-    await view.dispose();
+    await view.close();
 
     final accepted = Completer<void>();
-    final loaded = Completer<InAppWebViewController>();
-    view = HeadlessInAppWebView(
-      initialUrlRequest: URLRequest(url: url),
-      initialSettings: InAppWebViewSettings(javaScriptEnabled: true),
-      onLoadStart: (_, url) => stdout.writeln('SMOKE START $url'),
-      onReceivedError: (_, request, error) =>
-          stdout.writeln('SMOKE ERROR ${request.url} $error'),
-      onTitleChanged: (controller, title) {
-        if (title == 'FluxDO TLS smoke' && !loaded.isCompleted) {
-          loaded.complete(controller);
-        }
-      },
-      onReceivedServerTrustAuthRequest: (_, challenge) async {
-        try {
-          validateChallenge(challenge);
-          // Exercise the native callback after its signal-owned URI is gone.
-          await Future<void>.delayed(const Duration(milliseconds: 250));
-          if (!accepted.isCompleted) accepted.complete();
-          return ServerTrustAuthResponse(
-            action: ServerTrustAuthResponseAction.PROCEED,
+    final loaded = Completer<WebViewController>();
+    view = WebViewPlatform.instance.background(
+      WebViewConfig(
+        initialUrlRequest: URLRequest(url: url),
+        initialSettings: WebViewOptions(javaScriptEnabled: true),
+        onLoadStart: (_, url) => stdout.writeln('SMOKE START $url'),
+        onReceivedError: (_, request, error) =>
+            stdout.writeln('SMOKE ERROR ${request.url} $error'),
+        onTitleChanged: (controller, title) {
+          if (title == 'FluxDO TLS smoke' && !loaded.isCompleted) {
+            loaded.complete(controller);
+          }
+        },
+        onReceivedServerTrustAuthRequest: (_, challenge) async {
+          try {
+            validateChallenge(challenge);
+            // Exercise the native callback after its signal-owned URI is gone.
+            await Future<void>.delayed(const Duration(milliseconds: 250));
+            if (!accepted.isCompleted) accepted.complete();
+            return ServerTrustAuthResponse.proceed;
+          } catch (e, s) {
+            if (!accepted.isCompleted) accepted.completeError(e, s);
+            return ServerTrustAuthResponse.cancel;
+          }
+        },
+        onLoadStop: (controller, _) async {
+          stdout.writeln(
+            'SMOKE STOP title=${await controller.getTitle()} requests=$requests',
           );
-        } catch (e, s) {
-          if (!accepted.isCompleted) accepted.completeError(e, s);
-          return ServerTrustAuthResponse(
-            action: ServerTrustAuthResponseAction.CANCEL,
-          );
-        }
-      },
-      onLoadStop: (controller, _) async {
-        stdout.writeln(
-          'SMOKE STOP title=${await controller.getTitle()} requests=$requests',
-        );
-        if (await controller.getTitle() == 'FluxDO TLS smoke' &&
-            !loaded.isCompleted) {
-          loaded.complete(controller);
-        }
-      },
+          if (await controller.getTitle() == 'FluxDO TLS smoke' &&
+              !loaded.isCompleted) {
+            loaded.complete(controller);
+          }
+        },
+      ),
     );
-    await view.run();
+    await view.start();
     await accepted.future.timeout(const Duration(seconds: 20));
     final controller = await loaded.future.timeout(const Duration(seconds: 20));
     require(requests > 0, 'PROCEED did not load HTTPS');
@@ -196,20 +190,21 @@ Future<void> main() async {
     );
     checks.add('Native CookieManager reads JavaScript cookie');
     final visibleLoaded = Completer<void>();
-    final retained = InAppWebViewKeepAlive();
+    final retained = WebViewKeepAlive();
     final frameResponses = <String>[];
     final blockedNavigation = Completer<void>();
-    InAppWebViewController? visibleController;
+    WebViewController? visibleController;
     runApp(
       MaterialApp(
         home: Scaffold(
-          body: InAppWebView(
-            keepAlive: retained,
-            onWebViewCreated: (controller) async {
-              visibleController = controller;
-              try {
-                await controller.loadData(
-                  data: '''<!doctype html><title>FluxDO TLS smoke</title>
+          body: WebView(
+            config: WebViewConfig(
+              keepAlive: retained,
+              onWebViewCreated: (controller) async {
+                visibleController = controller;
+                try {
+                  await controller.loadData(
+                    data: '''<!doctype html><title>FluxDO TLS smoke</title>
 <script>
 window.frameMessages = [];
 addEventListener('message', event => {
@@ -220,53 +215,54 @@ addEventListener('message', event => {
 <iframe src="/frame-unnamed"></iframe>
 <iframe name="named-frame" src="/frame-redirect"></iframe>
 <a id="leave" href="/outside">Leave host</a></body>''',
-                  baseUrl: url,
-                  historyUrl: url,
+                    baseUrl: url,
+                    historyUrl: url,
+                  );
+                } catch (error, stack) {
+                  if (!visibleLoaded.isCompleted) {
+                    visibleLoaded.completeError(error, stack);
+                  }
+                }
+              },
+              // Match the Linux runner: WPE only identifies the frame accurately
+              // at response time, including unnamed and redirected iframes.
+              shouldOverrideUrlLoading: (_, action) async =>
+                  {
+                    'https',
+                    'http',
+                    'about',
+                    'blob',
+                    'data',
+                  }.contains(action.request.url?.scheme)
+                  ? NavigationActionPolicy.allow
+                  : NavigationActionPolicy.cancel,
+              onNavigationResponse: (_, response) async {
+                final path = response.response.url?.path;
+                if (response.isForMainFrame == true) {
+                  if (path == '/outside' && !blockedNavigation.isCompleted) {
+                    blockedNavigation.complete();
+                  }
+                  return NavigationResponseAction.cancel;
+                }
+                if (path != null) frameResponses.add(path);
+                return NavigationResponseAction.allow;
+              },
+              onLoadStop: (controller, _) async {
+                final title = await controller.evaluateJavascript(
+                  source: 'document.title',
                 );
-              } catch (error, stack) {
-                if (!visibleLoaded.isCompleted) {
-                  visibleLoaded.completeError(error, stack);
+                if (title == 'FluxDO TLS smoke' && !visibleLoaded.isCompleted) {
+                  visibleLoaded.complete();
                 }
-              }
-            },
-            // Match the Linux runner: WPE only identifies the frame accurately
-            // at response time, including unnamed and redirected iframes.
-            shouldOverrideUrlLoading: (_, action) async =>
-                {
-                  'https',
-                  'http',
-                  'about',
-                  'blob',
-                  'data',
-                }.contains(action.request.url?.scheme)
-                ? NavigationActionPolicy.ALLOW
-                : NavigationActionPolicy.CANCEL,
-            onNavigationResponse: (_, response) async {
-              final path = response.response?.url?.path;
-              if (response.isForMainFrame == true) {
-                if (path == '/outside' && !blockedNavigation.isCompleted) {
-                  blockedNavigation.complete();
-                }
-                return NavigationResponseAction.CANCEL;
-              }
-              if (path != null) frameResponses.add(path);
-              return NavigationResponseAction.ALLOW;
-            },
-            onLoadStop: (controller, _) async {
-              final title = await controller.evaluateJavascript(
-                source: 'document.title',
-              );
-              if (title == 'FluxDO TLS smoke' && !visibleLoaded.isCompleted) {
-                visibleLoaded.complete();
-              }
-            },
+              },
+            ),
           ),
         ),
       ),
     );
     await visibleLoaded.future.timeout(const Duration(seconds: 20));
     checks.add(
-      'Visible retained InAppWebView loads HTML with HTTPS origin and receives callbacks',
+      'Visible retained WebView loads HTML with HTTPS origin and receives callbacks',
     );
     require(
       await visibleController!.evaluateJavascript(source: 'location.origin') ==
@@ -332,13 +328,15 @@ addEventListener('message', event => {
     await WidgetsBinding.instance.endOfFrame;
     // Let the platform-view dispose message put the native view into its cache.
     await Future<void>.delayed(const Duration(milliseconds: 200));
-    final restored = Completer<InAppWebViewController>();
+    final restored = Completer<WebViewController>();
     runApp(
       MaterialApp(
         home: Scaffold(
-          body: InAppWebView(
-            keepAlive: retained,
-            onWebViewCreated: restored.complete,
+          body: WebView(
+            config: WebViewConfig(
+              keepAlive: retained,
+              onWebViewCreated: restored.complete,
+            ),
           ),
         ),
       ),
@@ -363,16 +361,16 @@ addEventListener('message', event => {
     runApp(const SizedBox.shrink());
     await WidgetsBinding.instance.endOfFrame;
     await Future<void>.delayed(const Duration(milliseconds: 200));
-    await InAppWebViewController.disposeKeepAlive(retained);
+    await retained.close();
     await CookieManager.instance().deleteCookie(url: url, name: 'jsSmoke');
     await CookieManager.instance().deleteCookie(url: url, name: 'serverSmoke');
-    await view.dispose();
+    await view.close();
     view = null;
   } catch (error, stack) {
     exitCode = 1;
     checks.add('FAIL: $error\n$stack');
   } finally {
-    await view?.dispose();
+    await view?.close();
     await server?.close(force: true);
     await directory?.delete(recursive: true);
     final report = jsonEncode({'passed': exitCode == 0, 'checks': checks});

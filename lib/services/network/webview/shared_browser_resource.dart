@@ -1,6 +1,8 @@
 import 'dart:async';
 import 'dart:collection';
 
+import 'webview_cancellation.dart';
+
 /// 单个浏览器资源的公平租约队列。共享任务可并发，切页任务必须独占。
 /// 取消只撤销等待者；已开始的任务必须完成清理后释放租约。
 class SharedBrowserResource<T> {
@@ -50,25 +52,19 @@ class SharedBrowserResource<T> {
     _idleTimer?.cancel();
     final waiter = _Waiter<T>(exclusive, _generation);
     _queue.add(waiter);
-    // 取消信号可能直到退出账号才完成，不能让它一直持有已交付的租约和实例。
-    _Waiter<T>? cancellableWaiter = waiter;
-    void cancelWaiter() {
-      final pending = cancellableWaiter;
-      if (pending != null && !pending.result.isCompleted) {
-        pending.result.completeError(StateError('浏览器任务已取消'));
-        _queue.remove(pending);
+    if (cancelled != null) {
+      final signal = WebViewCancellation([cancelled]);
+      signal.future.then((_) {
+        if (waiter.result.isCompleted) return;
+        waiter.result.completeError(StateError('浏览器任务已取消'));
+        _queue.remove(waiter);
         _pump();
-      }
+      });
+      waiter.result.future.then<void>(
+        (_) => signal.dispose(),
+        onError: (Object _) => signal.dispose(),
+      );
     }
-
-    waiter.result.future.then<void>(
-      (_) => cancellableWaiter = null,
-      onError: (Object _) => cancellableWaiter = null,
-    );
-    cancelled?.then(
-      (_) => cancelWaiter(),
-      onError: (Object _) => cancelWaiter(),
-    );
     _pump();
     return waiter.result.future;
   }

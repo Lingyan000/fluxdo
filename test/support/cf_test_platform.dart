@@ -2,20 +2,21 @@ import 'dart:convert';
 
 import 'package:material_ui/material_ui.dart';
 import 'package:flutter/services.dart';
-import 'package:flutter_inappwebview/flutter_inappwebview.dart';
+import 'package:fluxdo_webview/fluxdo_webview.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:fluxdo/services/cf_challenge_service.dart';
 import 'package:fluxdo/services/cf_clearance_authority.dart';
 import 'package:fluxdo/services/network/cookie/cookie_jar_service.dart';
 
 /// 用内存 Cookie 与可控的平台回调重放验证时序，不访问网站或本机 Cookie。
-class CfTestPlatform extends InAppWebViewPlatform {
+class CfTestPlatform extends TestPlatform {
   final cookies = CfTestCookieManager();
-  late final controller = CfTestController(cookies);
+  @override
+  late final CfTestController controller = CfTestController(cookies);
   CfTestWebView? webView;
 
   Future<void> initialize({String? cookieDirectory}) async {
-    InAppWebViewPlatform.instance = this;
+    WebViewPlatform.instance = this;
     TestDefaultBinaryMessengerBinding.instance.defaultBinaryMessenger
         .setMockMethodCallHandler(
           const MethodChannel('plugins.flutter.io/path_provider'),
@@ -55,6 +56,7 @@ class CfTestPlatform extends InAppWebViewPlatform {
     controller.documentComplete = true;
     controller.documentUrl = 'https://linux.do/challenge';
     controller.documentRead = null;
+    controller.challengeInterceptor = null;
     controller.pagePaletteScripts.clear();
     controller.pointers.clear();
     controller.tapLocation = null;
@@ -68,14 +70,11 @@ class CfTestPlatform extends InAppWebViewPlatform {
   }
 
   @override
-  PlatformCookieManager createPlatformCookieManager(
-    PlatformCookieManagerCreationParams params,
-  ) => cookies;
+  CookieManager createCookieManager(WebViewEnvironment? environment) => cookies;
 
   @override
-  PlatformInAppWebViewWidget createPlatformInAppWebViewWidget(
-    PlatformInAppWebViewWidgetCreationParams params,
-  ) => webView = CfTestWebView(params, controller.pointers.add);
+  TestView createView(WebViewConfig params) =>
+      webView = CfTestWebView(params, controller.pointers.add);
 }
 
 Cookie cfTestCookie(String value) => Cookie(
@@ -90,10 +89,7 @@ Cookie cfTestCookie(String value) => Cookie(
       .millisecondsSinceEpoch,
 );
 
-class CfTestCookieManager extends PlatformCookieManager {
-  CfTestCookieManager()
-    : super.implementation(const PlatformCookieManagerCreationParams());
-
+class CfTestCookieManager extends CookieManager {
   List<Cookie> values = [];
   String? singleValue;
   Future<List<Cookie>> Function()? readSnapshot;
@@ -103,12 +99,7 @@ class CfTestCookieManager extends PlatformCookieManager {
       readSnapshot != null ? await readSnapshot!() : [...values];
 
   @override
-  Future<Cookie?> getCookie({
-    required WebUri url,
-    required String name,
-    PlatformInAppWebViewController? iosBelow11WebViewController,
-    PlatformInAppWebViewController? webViewController,
-  }) async {
+  Future<Cookie?> getCookie({required Uri url, required String name}) async {
     if (readValue != null) return readValue!(name);
     if (name == 'cf_clearance' && singleValue != null) {
       return cfTestCookie(singleValue!);
@@ -120,35 +111,25 @@ class CfTestCookieManager extends PlatformCookieManager {
   }
 
   @override
-  Future<List<Cookie>> getCookies({
-    required WebUri url,
-    PlatformInAppWebViewController? iosBelow11WebViewController,
-    PlatformInAppWebViewController? webViewController,
-  }) => snapshot();
+  Future<List<Cookie>> getCookies({required Uri url}) => snapshot();
 
   @override
   Future<List<Cookie>> getAllCookies() => snapshot();
 
   @override
   Future<bool> deleteCookie({
-    required WebUri url,
+    required Uri url,
     required String name,
     String path = '/',
     String? domain,
-    PlatformInAppWebViewController? iosBelow11WebViewController,
-    PlatformInAppWebViewController? webViewController,
   }) async {
     values.removeWhere((cookie) => cookie.name == name);
     return true;
   }
 }
 
-class CfTestController extends PlatformInAppWebViewController {
-  CfTestController(this.cookies)
-    : super.implementation(
-        const PlatformInAppWebViewControllerCreationParams(id: 'cf-test'),
-      );
-
+class CfTestController extends TestController {
+  CfTestController(this.cookies);
   final CfTestCookieManager cookies;
   final handlers = <String, Function>{};
   String? partitionKey;
@@ -156,6 +137,7 @@ class CfTestController extends PlatformInAppWebViewController {
   bool documentComplete = true;
   String documentUrl = 'https://linux.do/challenge';
   Future<String>? documentRead;
+  String? challengeInterceptor;
   final pagePaletteScripts = <String>[];
   final pointers = <Offset>[];
 
@@ -164,24 +146,29 @@ class CfTestController extends PlatformInAppWebViewController {
   Object? viewId = 7;
   int locateCalls = 0;
 
-  InAppWebViewController get wrapped =>
-      InAppWebViewController.fromPlatform(platform: this);
-
   Future<void> widgetEvent(
     String event, {
     Object? code,
     String? frameUrl,
     bool isMainFrame = true,
   }) async {
-    final url = WebUri(frameUrl ?? documentUrl);
+    final url = Uri.parse(frameUrl ?? documentUrl);
     await handlers['onChallengeWidgetEvent']!(
       JavaScriptHandlerFunctionData(
         isMainFrame: isMainFrame,
-        origin: WebUri(url.origin),
+        origin: Uri.parse(url.origin),
         requestUrl: url,
         args: [event, code],
       ),
     );
+  }
+
+  @override
+  void addJavaScriptFrameHandler({
+    required String handlerName,
+    required JavaScriptFrameHandler callback,
+  }) {
+    handlers[handlerName] = callback;
   }
 
   @override
@@ -193,10 +180,10 @@ class CfTestController extends PlatformInAppWebViewController {
   }
 
   @override
-  Future<dynamic> evaluateJavascript({
-    required String source,
-    ContentWorld? contentWorld,
-  }) async {
+  Future<dynamic> evaluateJavascript({required String source}) async {
+    if (source.contains('onChallengeComplete')) {
+      challengeInterceptor = source;
+    }
     if (source.contains('document.elementFromPoint')) {
       locateCalls++;
       return tapLocation;
@@ -228,10 +215,10 @@ class CfTestController extends PlatformInAppWebViewController {
   }
 
   @override
-  Future<WebUri?> getUrl() async => WebUri(documentUrl);
+  Future<Uri?> getUrl() async => Uri.parse(documentUrl);
 
   @override
-  dynamic getViewId() => viewId;
+  Object? getViewId() => viewId;
 
   @override
   Future<void> reload() async {}
@@ -258,13 +245,10 @@ class CfTestController extends PlatformInAppWebViewController {
       ],
     };
   }
-
-  @override
-  void dispose({bool isKeepAlive = false}) {}
 }
 
-class CfTestWebView extends PlatformInAppWebViewWidget {
-  CfTestWebView(super.params, this.onPointer) : super.implementation();
+class CfTestWebView extends TestView {
+  CfTestWebView(super.params, this.onPointer);
 
   final ValueChanged<Offset> onPointer;
 
@@ -274,11 +258,52 @@ class CfTestWebView extends PlatformInAppWebViewWidget {
     onPointerDown: (event) => onPointer(event.localPosition),
     child: const SizedBox.expand(),
   );
+}
 
+/// 测试替身只模拟一段真实的挂载生命周期，回调仍然来自应用构造的配置。
+abstract class TestPlatform extends WebViewPlatform {
+  TestController get controller;
+  TestView createView(WebViewConfig params);
   @override
-  T controllerFromPlatform<T>(PlatformInAppWebViewController controller) =>
-      InAppWebViewController.fromPlatform(platform: controller) as T;
+  Widget build(WebViewConfig config) => _Host(this, config);
+  @override
+  Future<void> release(WebViewKeepAlive token) =>
+      controller.disposeKeepAlive(token);
+}
 
+abstract class TestController extends WebViewController {
+  TestController() : super.test();
   @override
+  Future<int?> getFrameRevision() async => null;
+  @override
+  Future<void> useLowMemoryTarget() async {}
+  Future<void> disposeKeepAlive(WebViewKeepAlive keepAlive) async {}
+  void dispose({bool isKeepAlive = false}) {}
+}
+
+abstract class TestView {
+  TestView(this.params);
+  final WebViewConfig params;
+  Widget build(BuildContext context);
   void dispose() {}
+}
+
+class _Host extends StatefulWidget {
+  _Host(this.platform, this.config) : super(key: ObjectKey(config.keepAlive));
+  final TestPlatform platform;
+  final WebViewConfig config;
+  @override
+  State<_Host> createState() => _HostState();
+}
+
+class _HostState extends State<_Host> {
+  late final view = widget.platform.createView(widget.config);
+
+  @override
+  Widget build(BuildContext context) => view.build(context);
+  @override
+  void dispose() {
+    view.dispose();
+    super.dispose();
+  }
 }

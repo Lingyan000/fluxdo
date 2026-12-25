@@ -3,7 +3,7 @@ import 'dart:io' as io;
 
 import 'package:flutter/foundation.dart';
 import 'package:flutter/services.dart';
-import 'package:flutter_inappwebview/flutter_inappwebview.dart';
+import 'package:fluxdo_webview/fluxdo_webview.dart';
 
 import 'cf_auto_tapper.dart';
 import 'cf_tap_policy.dart';
@@ -36,7 +36,7 @@ class CfNativeClick {
   static const _channel = MethodChannel('com.fluxdo/cf_native_click');
 
   /// 在挑战页里找勾选框，并确认那个点上没被别的东西盖住
-  static Future<CfTapLocation> locate(InAppWebViewController controller) async {
+  static Future<CfTapLocation> locate(WebViewController controller) async {
     try {
       final raw = await controller.evaluateJavascript(source: locatorScript);
       return decodeLocation(raw);

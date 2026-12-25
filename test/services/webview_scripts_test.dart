@@ -3,7 +3,7 @@ import 'dart:convert';
 import 'dart:io';
 
 import 'package:flutter/foundation.dart';
-import 'package:flutter_inappwebview/flutter_inappwebview.dart';
+import 'package:fluxdo_webview/fluxdo_webview.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:fluxdo/constants.dart';
 import 'package:fluxdo/services/app_logger.dart';
@@ -141,7 +141,7 @@ void main() {
   test('调试开关不启用兼容包，探针先于论坛补丁执行，未注册接收器的页面跳过回传', () async {
     await WebViewSettings.preloadScripts();
     final controller = BrowserTestController();
-    WebViewSettings.registerJsErrorReporter(controller.wrapped);
+    WebViewSettings.registerJsErrorReporter(controller);
     expect(controller.handlers, isEmpty);
     eruda.value = true;
     await WebViewSettings.preloadScripts();
@@ -152,10 +152,10 @@ void main() {
     expect(sources(), [reporter, console]);
     final previous = WebViewSettings.initialScripts();
     for (final script in previous) {
-      expect(script.injectionTime, UserScriptInjectionTime.AT_DOCUMENT_START);
+      expect(script.injectionTime, UserScriptInjectionTime.start);
       expect(script.forMainFrameOnly, isTrue);
     }
-    WebViewSettings.registerJsErrorReporter(controller.wrapped);
+    WebViewSettings.registerJsErrorReporter(controller);
     expect(controller.handlers.keys, ['onWebViewJsError']);
     expect(sources(reportErrors: false), [console]);
     await WebViewSettings.preloadScripts(discourse: true);

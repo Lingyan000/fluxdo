@@ -2,7 +2,7 @@ import 'dart:async';
 import 'dart:convert';
 import 'dart:io';
 
-import 'package:flutter_inappwebview/flutter_inappwebview.dart';
+import 'package:fluxdo_webview/fluxdo_webview.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:flutter_secure_storage/flutter_secure_storage.dart';
 import 'package:flutter_test/flutter_test.dart';
@@ -22,6 +22,7 @@ import 'package:material_ui/material_ui.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 
 import '../support/cf_test_platform.dart';
+import '../support/webview_test_resources.dart';
 
 class _LoginPlatform extends CfTestPlatform {
   late final _login = _LoginController(cookies);
@@ -35,17 +36,9 @@ class _LoginController extends CfTestController {
   String document = '';
 
   @override
-  Future<dynamic> evaluateJavascript({
-    required String source,
-    ContentWorld? contentWorld,
-  }) async {
+  Future<dynamic> evaluateJavascript({required String source}) async {
     if (source.startsWith('window.__fluxdoLogin(')) submissions++;
-    if (source.contains('origin: window.location.origin')) {
-      return {'origin': 'https://linux.do'};
-    }
-    final write = RegExp(r'document\.write\(([^\n]+)\);').firstMatch(source);
-    if (write != null) document = jsonDecode(write.group(1)!) as String;
-    return super.evaluateJavascript(source: source, contentWorld: contentWorld);
+    return super.evaluateJavascript(source: source);
   }
 }
 
@@ -72,6 +65,7 @@ void main() {
   });
   tearDownAll(() => directory.delete(recursive: true));
   setUp(() async {
+    await prepareTestWebViewResources();
     await platform.reset();
     result = null;
     platform.controller.submissions = 0;
@@ -153,16 +147,10 @@ void main() {
     await tester.pump(const Duration(milliseconds: 400));
     l = navigator.currentContext!.l10n;
     final view = platform.webView!.params;
-    view.onWebViewCreated!(platform.controller.wrapped);
-    if (Platform.isWindows) {
-      view.onLoadStop!(
-        platform.controller.wrapped,
-        WebUri('https://linux.do/robots.txt'),
-      );
-      await tester.pump();
-    } else {
-      platform.controller.document = view.initialData!.data;
-    }
+    view.onWebViewCreated!(platform.controller);
+    expect(view.initialUrlRequest, isNull);
+    expect(view.initialData!.baseUrl?.origin, 'https://linux.do');
+    platform.controller.document = view.initialData!.data;
   }
 
   void send(String name, [Object? value]) =>
@@ -217,7 +205,7 @@ void main() {
     await tester.pump();
     expect(tester.getRect(find.byType(CaptchaPanel)), initial);
     expect(
-      tester.getSize(find.byType(InAppWebView)).height,
+      tester.getSize(find.byType(WebView)).height,
       greaterThanOrEqualTo(144),
     );
     expect(tester.takeException(), isNull);
@@ -238,7 +226,7 @@ void main() {
     );
     final position = tester.state<ScrollableState>(scrollable).position;
     expect(
-      tester.getSize(find.byType(InAppWebView)).height,
+      tester.getSize(find.byType(WebView)).height,
       greaterThanOrEqualTo(500),
     );
     expect(position.maxScrollExtent, greaterThan(0));
@@ -261,7 +249,7 @@ void main() {
     expect(find.text(l.captcha_unavailable), findsOneWidget);
     await tester.tap(find.text(l.common_retry));
     await tester.pump();
-    platform.webView!.params.onWebViewCreated!(platform.controller.wrapped);
+    platform.webView!.params.onWebViewCreated!(platform.controller);
     oldReady([]);
     oldPass(['stale']);
     await tester.pump();
@@ -302,7 +290,7 @@ void main() {
     expect(tester.getSize(spinner), const Size.square(24));
     expect(tester.getCenter(spinner), bounds.center);
     send('hcaptcha_ready');
-    final element = tester.element(find.byType(InAppWebView));
+    final element = tester.element(find.byType(WebView));
     send('hcaptcha_pass', 'sample');
     send('hcaptcha_pass', 'duplicate');
     send('hcaptcha_expired');
@@ -346,7 +334,7 @@ void main() {
     expect(platform.controller.submissions, 2);
     expect(platform.webView, same(firstView));
     expect(
-      tester.element(find.byType(InAppWebView, skipOffstage: false)),
+      tester.element(find.byType(WebView, skipOffstage: false)),
       same(element),
     );
     send(
@@ -464,7 +452,7 @@ void main() {
     await tester.pumpAndSettle();
     expect(result?.status, WebViewLoginStatus.canceled);
     expect(platform.controller.submissions, 1);
-    expect(find.byType(InAppWebView, skipOffstage: false), findsNothing);
+    expect(find.byType(WebView, skipOffstage: false), findsNothing);
     expect(tester.takeException(), isNull);
   });
 
@@ -494,7 +482,7 @@ void main() {
     expect(result?.status, WebViewLoginStatus.success);
     expect(find.text(l.login_confirmingVerification), findsNothing);
     expect(find.text(l.login_captchaSubmitting), findsNothing);
-    expect(find.byType(InAppWebView, skipOffstage: false), findsNothing);
+    expect(find.byType(WebView, skipOffstage: false), findsNothing);
     expect(SessionCookieSentinel.instance.isAuthBackSyncSuspended, isFalse);
   });
 

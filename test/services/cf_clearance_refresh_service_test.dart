@@ -3,7 +3,7 @@ import 'dart:collection';
 import 'dart:io';
 
 import 'package:flutter/services.dart';
-import 'package:flutter_inappwebview/flutter_inappwebview.dart';
+import 'package:fluxdo_webview/fluxdo_webview.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:fluxdo/services/cf_clearance_authority.dart';
 import 'package:fluxdo/services/cf_clearance_refresh_service.dart';
@@ -19,60 +19,38 @@ class _HeadlessTestPlatform extends CfTestPlatform {
   void Function(_FakeHeadlessWebView view)? onRunStarted;
   void Function(_FakeHeadlessWebView view)? onDisposeStarted;
   Object? nextRunError;
-  bool registerMethodChannelsOnRun = false;
-  int _nextId = 0;
 
   @override
-  PlatformHeadlessInAppWebView createPlatformHeadlessInAppWebView(
-    PlatformHeadlessInAppWebViewCreationParams params,
-  ) {
-    final view = _FakeHeadlessWebView(params, this, 'fake-headless-${++_nextId}');
+  BackgroundWebView background(WebViewConfig params) {
+    final view = _FakeHeadlessWebView(params, this);
     headlessViews.add(view);
-    return view;
+    final session = WebViewSession<WebViewController>(view);
+    view.session = session;
+    return session;
   }
 }
 
-class _FakeHeadlessWebView extends PlatformHeadlessInAppWebView {
-  _FakeHeadlessWebView(super.params, this.platform, this._id)
-    : super.implementation();
-
+class _FakeHeadlessWebView implements WebViewBackend<WebViewController> {
+  _FakeHeadlessWebView(this.params, this.platform);
+  final WebViewConfig params;
   final _HeadlessTestPlatform platform;
-  final String _id;
+  late final BackgroundWebView session;
   bool _initialized = false;
   bool _running = false;
   bool disposed = false;
   int disposeCalls = 0;
   int disposeSuccessCount = 0;
-  int headlessChannelCalls = 0;
-  int controllerChannelCalls = 0;
   late final _FakeHeadlessController _controller = _FakeHeadlessController(
     platform,
   );
 
   @override
-  String get id => _id;
-
-  @override
-  PlatformInAppWebViewController? get webViewController =>
+  WebViewController? get controller =>
       (_running || _initialized) && !_controller.disposed ? _controller : null;
 
   @override
-  Future<void> run() async {
+  Future<void> start() async {
     _initialized = true;
-    if (platform.registerMethodChannelsOnRun) {
-      MethodChannel(
-        'com.pichillilorenzo/flutter_headless_inappwebview_$_id',
-      ).setMethodCallHandler((_) async {
-        headlessChannelCalls++;
-        return null;
-      });
-      MethodChannel(
-        'com.pichillilorenzo/flutter_inappwebview_$_id',
-      ).setMethodCallHandler((_) async {
-        controllerChannelCalls++;
-        return null;
-      });
-    }
     final gate = platform.runGates.isNotEmpty
         ? platform.runGates.removeFirst()
         : null;
@@ -86,21 +64,19 @@ class _FakeHeadlessWebView extends PlatformHeadlessInAppWebView {
       throw err;
     }
     _running = true;
-    params.onWebViewCreated?.call(
-      InAppWebViewController.fromPlatform(platform: _controller),
-    );
+    if (session.acceptsEvents) params.onWebViewCreated?.call(_controller);
   }
 
-  @override
   bool isRunning() => _running;
 
   @override
-  Future<void> dispose() async {
-    // 复现五端 flutter_inappwebview 真实行为：
-    // 1. !_running 时静默 no-op；
-    // 2. _running 在异步 channel.invokeMethod('dispose') 之后才置 false。
-    if (!_running) return;
+  Future<void> close() async {
     disposeCalls++;
+    if (!_running) {
+      _controller.dispose();
+      disposed = true;
+      return;
+    }
     final gate = platform.disposeGates.isNotEmpty
         ? platform.disposeGates.removeFirst()
         : null;
@@ -111,6 +87,7 @@ class _FakeHeadlessWebView extends PlatformHeadlessInAppWebView {
       await Future<void>.delayed(Duration.zero);
     }
     _running = false;
+    _controller.dispose();
     disposed = true;
     disposeSuccessCount++;
   }
@@ -127,12 +104,12 @@ class _FakeHeadlessController extends CfTestController {
     required String data,
     String mimeType = 'text/html',
     String encoding = 'utf8',
-    WebUri? baseUrl,
+    Uri? baseUrl,
     @Deprecated('Use historyUrl instead') Uri? androidHistoryUrl,
-    WebUri? historyUrl,
+    Uri? historyUrl,
     @Deprecated('Use allowingReadAccessTo instead')
     Uri? iosAllowingReadAccessTo,
-    WebUri? allowingReadAccessTo,
+    Uri? allowingReadAccessTo,
   }) async {
     platform.loadedHtmls.add(data);
   }
@@ -147,14 +124,6 @@ class _FakeHeadlessController extends CfTestController {
     disposed = true;
     super.dispose(isKeepAlive: isKeepAlive);
   }
-}
-
-Future<void> _sendIncomingMethodCall(String channelName) async {
-  final data = const StandardMethodCodec().encodeMethodCall(
-    const MethodCall('ping'),
-  );
-  await TestDefaultBinaryMessengerBinding.instance.defaultBinaryMessenger
-      .handlePlatformMessage(channelName, data, (_) {});
 }
 
 void main() {
@@ -180,7 +149,6 @@ void main() {
       platform.onRunStarted = null;
       platform.onDisposeStarted = null;
       platform.nextRunError = null;
-      platform.registerMethodChannelsOnRun = false;
     });
 
     tearDownAll(() async {
@@ -493,13 +461,12 @@ void main() {
       expect(service.isRunningForTest, isTrue);
     });
 
-    test('run() 在注册通道处理器后抛错时，进入重试前回滚销毁 controller 并解绑平台通道处理器', () async {
+    test('后台网页创建失败，重试前仍关闭半初始化实例并拒绝后续事件', () async {
       final service = CfClearanceRefreshService()
         ..debugIsWindowsOverride = false;
       final runGate = Completer<void>();
       final runStarted = Completer<_FakeHeadlessWebView>();
       platform
-        ..registerMethodChannelsOnRun = true
         ..nextRunError = PlatformException(
           code: 'run_failed',
           message: 'native init failed',
@@ -513,30 +480,15 @@ void main() {
       service.start();
 
       final view = await runStarted.future;
-      final headlessChannel =
-          'com.pichillilorenzo/flutter_headless_inappwebview_${view.id}';
-      final controllerChannel =
-          'com.pichillilorenzo/flutter_inappwebview_${view.id}';
-
-      // 抛错前确认两条平台通道处理器均已挂到 BinaryMessenger
-      await _sendIncomingMethodCall(headlessChannel);
-      await _sendIncomingMethodCall(controllerChannel);
-      expect(view.headlessChannelCalls, 1);
-      expect(view.controllerChannelCalls, 1);
-
-      // 放行 runGate 触发平台 run() 抛错
+      expect(view.session.acceptsEvents, isTrue);
       runGate.complete();
       await Future<void>.delayed(const Duration(milliseconds: 30));
 
       expect(view.isRunning(), isFalse);
-      expect(view.disposeCalls, 0);
+      expect(view.disposeCalls, 1);
       expect(view._controller.disposed, isTrue);
-
-      // 再次向两条通道投递平台消息：处理器已被解绑归零，不再回调旧实例
-      await _sendIncomingMethodCall(headlessChannel);
-      await _sendIncomingMethodCall(controllerChannel);
-      expect(view.headlessChannelCalls, 1);
-      expect(view.controllerChannelCalls, 1);
+      expect(view.session.acceptsEvents, isFalse);
+      expect(view.session.controller, isNull);
     });
 
     test('旧 WebView 基线读取晚返回成功快照时不会覆盖新实例基线', () async {
@@ -927,7 +879,7 @@ void main() {
       final baselineEntered = Completer<void>();
       platform.cookies.readSnapshot = () async {
         // WebViewCookiePriming.prime 在创建 WebView 前也会读一次 cookie；
-        // 只在 HeadlessInAppWebView 创建并运行后拦截 _captureKnownWebViewValues 阶段。
+        // 只在 后台网页创建并运行后拦截 _captureKnownWebViewValues 阶段。
         if (platform.headlessViews.isNotEmpty) {
           if (!baselineEntered.isCompleted) baselineEntered.complete();
           await baselineGate.future;

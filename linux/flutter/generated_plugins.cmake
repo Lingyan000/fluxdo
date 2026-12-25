@@ -10,9 +10,9 @@ list(APPEND FLUTTER_PLUGIN_LIST
   file_selector_linux
   flutter_acrylic
   flutter_avif_linux
-  flutter_inappwebview_linux
   flutter_secure_storage_linux
   flutter_timezone
+  fluxdo_webview
   irondash_engine_context
   media_kit_libs_linux
   quickjs_engine

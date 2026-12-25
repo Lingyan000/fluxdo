@@ -2,39 +2,14 @@ import 'dart:io' as io;
 
 import 'package:enhanced_cookie_jar/enhanced_cookie_jar.dart';
 import 'package:flutter/foundation.dart';
-import 'package:flutter_inappwebview/flutter_inappwebview.dart';
+import 'package:fluxdo_webview/fluxdo_webview.dart';
 
 import '../../windows_webview_environment_service.dart';
 import 'cookie_full_info.dart';
 
-/// Windows / Linux 平台的 RawCookieWriter Dart fallback 实现。
-///
-/// macOS/iOS/Android 走 native method channel `com.fluxdo/raw_cookie`,
-/// 但 Win/Linux 没有 native 实现。这里用 `flutter_inappwebview` 的
-/// CookieManager 接口在 Dart 层等价实现 5 个原语:
-/// - setRawCookie
-/// - nukeAllVariants
-/// - deleteExactCookie
-/// - getAllCookieInfos
-/// - countCookiesByName
-///
-/// **平台兼容性说明**:
-///
-/// - Windows: 走 WebView2 `ICoreWebView2CookieManager`,
-///   `AddOrUpdateCookie` 按 (name, domain, path) 替换,行为符合标准。
-///   `WindowsWebViewEnvironmentService` 提供的 cookieManager 内部绑定
-///   到正确的 `WebViewEnvironment`,与 InAppWebView 共享同一 cookie store。
-///
-/// - Linux: 走 WPE WebKit `WebKitCookieManager` (SoupCookieJar)。
-///   注意 native `deleteCookie` 实现 (packages/flutter_inappwebview_linux/
-///   linux/cookie_manager.cc:440) 中 `path == "/"` 会匹配任意 path 的同名
-///   cookie。对 `nukeAllVariants` (本就想多删) 是 feature, 对 `deleteExactCookie`
-///   传 path="/" 时会误伤 — 但 Sentinel 实际只用 nukeAllVariants 路径,无影响。
-///
-/// **已知局限**:
-/// - Win/Linux 没有 `WKHTTPCookieStoreObserver` 等价物, WV 网络层写入的
-///   cookie 我们感知不到, 只能靠 `InAppWebView.onLoadStop` 触发 sweep
-///   (覆盖页面级 cookie 变化, 不覆盖 XHR/fetch 中的 Set-Cookie)。
+/// Windows 通过指定环境的 WebView2 CookieManager 访问同一份存储。
+/// Linux 通过 WPE WebKit 读取 SoupCookie，按名称、域名和路径精确删除。
+/// 桌面端页面中的 Cookie 变化仍需在加载结束时主动同步。
 class RawCookieWriterFallback {
   RawCookieWriterFallback._();
   static final RawCookieWriterFallback instance = RawCookieWriterFallback._();
@@ -75,7 +50,7 @@ class RawCookieWriterFallback {
       final canonical = SetCookieParser.parse(rawSetCookie, uri: uri);
 
       return await _cookieManager.setCookie(
-        url: WebUri(url),
+        url: Uri.parse(url),
         name: canonical.name,
         value: canonical.value,
         path: canonical.path.isEmpty ? '/' : canonical.path,
@@ -109,7 +84,7 @@ class RawCookieWriterFallback {
     required List<String?> domainCandidates,
     required List<String> pathCandidates,
   }) async {
-    final webUri = WebUri(url);
+    final webUri = Uri.parse(url);
 
     try {
       final cookies = await _cookieManager.getCookies(url: webUri);
@@ -165,9 +140,6 @@ class RawCookieWriterFallback {
   }
 
   /// 精确删除指定 (name, domain, path) 的单条 cookie。
-  ///
-  /// 警告: Linux 上 path="/" 会误删任意 path 的同名 cookie (native 实现细节)。
-  /// Sentinel 当前只走 nukeAllVariants, 暂不踩此坑。
   Future<bool> deleteExactCookie({
     required String url,
     required String name,
@@ -176,7 +148,7 @@ class RawCookieWriterFallback {
   }) async {
     try {
       return await _cookieManager.deleteCookie(
-        url: WebUri(url),
+        url: Uri.parse(url),
         name: name,
         path: path,
         domain: domain,
@@ -192,7 +164,7 @@ class RawCookieWriterFallback {
   Future<({List<CookieFullInfo> cookies, bool failed, Object? error})>
   readAllCookieInfosWithStatus(String url) async {
     try {
-      final cookies = await _cookieManager.getCookies(url: WebUri(url));
+      final cookies = await _cookieManager.getCookies(url: Uri.parse(url));
       return (
         cookies: cookies
             .map(CookieFullInfo.fromWebViewCookie)
@@ -215,7 +187,7 @@ class RawCookieWriterFallback {
   /// 统计指定 url 下 cookie name 的变体数。
   Future<int> countCookiesByName(String url, String name) async {
     try {
-      final cookies = await _cookieManager.getCookies(url: WebUri(url));
+      final cookies = await _cookieManager.getCookies(url: Uri.parse(url));
       return cookies.where((c) => c.name == name).length;
     } catch (e) {
       debugPrint('[RawCookieWriterFallback] countCookiesByName failed: $e');
@@ -234,14 +206,14 @@ class RawCookieWriterFallback {
     return value.startsWith('.') ? value : '.$value';
   }
 
-  HTTPCookieSameSitePolicy? _mapSameSite(CookieSameSite sameSite) {
+  WebCookieSameSite? _mapSameSite(CookieSameSite sameSite) {
     switch (sameSite) {
       case CookieSameSite.lax:
-        return HTTPCookieSameSitePolicy.LAX;
+        return WebCookieSameSite.lax;
       case CookieSameSite.strict:
-        return HTTPCookieSameSitePolicy.STRICT;
+        return WebCookieSameSite.strict;
       case CookieSameSite.none:
-        return HTTPCookieSameSitePolicy.NONE;
+        return WebCookieSameSite.none;
       case CookieSameSite.unspecified:
         return null;
     }

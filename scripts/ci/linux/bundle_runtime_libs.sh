@@ -9,16 +9,15 @@ if [[ -z "${BUNDLE_DIR}" || ! -d "${BUNDLE_DIR}" ]]; then
   exit 1
 fi
 
-BUNDLE_LIB_DIR="${BUNDLE_DIR}/lib"
-PLUGIN_LIB="${BUNDLE_LIB_DIR}/libflutter_inappwebview_linux_plugin.so"
-BUNDLE_REALPATH="$(cd "${BUNDLE_DIR}" && pwd)"
+BUNDLE_LIB_DIR="$(cd "${BUNDLE_DIR}" && pwd -P)/lib"
+PLUGIN_LIB="${BUNDLE_LIB_DIR}/libfluxdo_webview_plugin.so"
 
 if [[ ! -f "${PLUGIN_LIB}" ]]; then
-  echo "No flutter_inappwebview Linux plugin found at ${PLUGIN_LIB}, skipping WPE bundling"
+  echo "No fluxdo_webview Linux plugin found at ${PLUGIN_LIB}, skipping WPE bundling"
   exit 0
 fi
 
-declare -A SEEN=()
+declare -A SEEN=(["${PLUGIN_LIB}"]=1)
 declare -a QUEUE=("${PLUGIN_LIB}")
 
 should_skip_dependency() {
@@ -44,25 +43,23 @@ while [[ "${#QUEUE[@]}" -gt 0 ]]; do
   while read -r resolved_path; do
     [[ -n "${resolved_path}" ]] || continue
 
-    if [[ "${resolved_path}" == "${BUNDLE_REALPATH}"/* ]]; then
-      QUEUE+=("${resolved_path}")
-      continue
-    fi
-
-    base_name="$(basename "${resolved_path}")"
+    base_name="${resolved_path##*/}"
 
     if should_skip_dependency "${base_name}"; then
       continue
     fi
 
-    if [[ -n "${SEEN[${resolved_path}]:-}" ]]; then
+    # 同一个库复制进产物后会从新路径被再次解析，统一按目标路径去重。
+    target="${BUNDLE_LIB_DIR}/${base_name}"
+    if [[ -n "${SEEN[${target}]:-}" ]]; then
       continue
     fi
-
-    SEEN["${resolved_path}"]=1
-    echo "==> Copying ${resolved_path}"
-    cp -L -n "${resolved_path}" "${BUNDLE_LIB_DIR}/"
-    QUEUE+=("${BUNDLE_LIB_DIR}/${base_name}")
+    SEEN["${target}"]=1
+    if [[ ! -e "${target}" ]]; then
+      echo "==> Copying ${resolved_path}"
+      cp -L -n "${resolved_path}" "${BUNDLE_LIB_DIR}/"
+    fi
+    QUEUE+=("${target}")
   done < <(
     LD_LIBRARY_PATH="${BUNDLE_LIB_DIR}${LD_LIBRARY_PATH:+:${LD_LIBRARY_PATH}}" \
       ldd "${CURRENT}" | awk '/=> \// { print $3 }'
