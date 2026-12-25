@@ -2,6 +2,7 @@ import 'dart:io';
 
 import 'package:flutter/foundation.dart';
 import 'package:flutter/services.dart';
+import 'package:fluxdo_webview/fluxdo_webview.dart' show ProxyController;
 
 import 'cert_preference_service.dart';
 import 'per_device_cert_service.dart';
@@ -73,7 +74,7 @@ class ProxyCertificate {
     final certService = PerDeviceCertService.instance;
     final ok = await certService.ensureCaCert();
     if (ok && certService.certPem != null) {
-      // iOS: 将 CA 发送到原生层（swizzle 需要在 WebView 创建前设置）
+      // iOS 由当前网页引擎直接校验证书链。
       if (Platform.isIOS) {
         await _sendCaCertToNative(certService.certPem!);
       }
@@ -88,6 +89,9 @@ class ProxyCertificate {
   /// 将 CA 证书发送到原生层，返回是否信任成功
   static Future<bool> _sendCaCertToNative(String pem) async {
     try {
+      if (Platform.isIOS) {
+        return await ProxyController.instance().setProxyCertificate(pem);
+      }
       final result = await _proxyCertChannel.invokeMethod<bool>('setCaCertPem', pem);
       debugPrint('ProxyCertificate: CA cert sent to native, trusted=$result');
       return result ?? false;

@@ -1,4 +1,4 @@
-import 'package:flutter_inappwebview/flutter_inappwebview.dart';
+import 'package:fluxdo_webview/fluxdo_webview.dart';
 
 /// Reddit 的 onebox 以 CSS 像素上报整个卡片的高度，视频只是其中一部分。
 abstract final class RedditEmbed {
@@ -49,7 +49,7 @@ abstract final class RedditEmbed {
   }
 
   static final resizeScript = UserScript(
-    injectionTime: UserScriptInjectionTime.AT_DOCUMENT_START,
+    injectionTime: UserScriptInjectionTime.start,
     forMainFrameOnly: true,
     source:
         '''
@@ -70,7 +70,7 @@ abstract final class RedditEmbed {
     queued = true;
     requestAnimationFrame(flush);
   }
-  window.addEventListener('flutterInAppWebViewPlatformReady', flush, {once: true});
+  window.addEventListener('flutterWebViewPlatformReady', flush, {once: true});
   window.addEventListener('message', event => {
     if (event.source !== window || event.origin !== location.origin) return;
     let message = event.data;

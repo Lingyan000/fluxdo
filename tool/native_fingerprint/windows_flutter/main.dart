@@ -3,9 +3,9 @@ import 'dart:convert';
 import 'dart:io';
 
 import 'package:material_ui/material_ui.dart';
-import 'package:flutter_inappwebview/flutter_inappwebview.dart';
+import 'package:fluxdo_webview/fluxdo_webview.dart';
 
-import 'windows_h3_probe_environment.dart';
+import 'package:fluxdo/services/network/fingerprint/windows_h3_probe_environment.dart';
 
 // 最小 Flutter 宿主直接使用生产环境管理类，主控制器在探针创建/销毁期间保持存活。
 void main(List<String> arguments) {
@@ -22,13 +22,11 @@ Future<void> runProbe(List<String> arguments) async {
     'full_flutter_app': false,
     'main_survived': false,
   };
-  HeadlessInAppWebView? mainView;
-  HeadlessInAppWebView? probeView;
+  BackgroundWebView? mainView;
+  BackgroundWebView? probeView;
   WebViewEnvironment? mainEnvironment;
   WindowsH3ProbeEnvironment? probeEnvironment;
   Directory? mainDirectory;
-  Future<void>? mainStarted;
-  Future<void>? probeStarted;
   final cancellation = Completer<void>();
   try {
     final uri = Uri.parse(
@@ -62,15 +60,18 @@ Future<void> runProbe(List<String> arguments) async {
     );
     result['environment_kind'] = 'shared_main';
     result['configured_browser_arguments'] = flags ?? '';
-    mainView = HeadlessInAppWebView(
-      webViewEnvironment: mainEnvironment,
-      initialData: InAppWebViewInitialData(data: '<title>main-alive</title>'),
+    mainView = WebViewPlatform.instance.background(
+      WebViewConfig(
+        webViewEnvironment: mainEnvironment,
+        initialData: WebViewDocument(data: '<title>main-alive</title>'),
+      ),
     );
-    mainStarted = mainView.run();
+    final mainStarted = mainView.start();
     await mainStarted.timeout(const Duration(seconds: 20));
     result['version'] = await WebViewEnvironment.getAvailableVersion();
-    result['native_user_agent'] = await mainView.webViewController!
-        .evaluateJavascript(source: 'navigator.userAgent');
+    result['native_user_agent'] = await mainView.controller!.evaluateJavascript(
+      source: 'navigator.userAgent',
+    );
     var spki = Platform.environment['FLUXDO_NATIVE_PROBE_SPKI'];
     final wrongPin = Platform.environment['FLUXDO_PROBE_WRONG_PIN'] == '1';
     result['negative_pin_control'] = wrongPin;
@@ -93,62 +94,60 @@ Future<void> runProbe(List<String> arguments) async {
     result['isolated_h3_environment'] = probeEnvironment != null;
     result['diagnostic_force_quic'] = probeEnvironment != null;
     final done = Completer<void>();
-    probeView = HeadlessInAppWebView(
-      webViewEnvironment: probeEnvironment?.environment ?? mainEnvironment,
-      initialUrlRequest: URLRequest(url: WebUri(uri.toString())),
-      initialSettings: InAppWebViewSettings(
-        cacheEnabled: false,
-        useShouldOverrideUrlLoading: true,
-      ),
-      shouldOverrideUrlLoading: (_, action) async =>
-          action.request.url?.origin == uri.origin
-          ? NavigationActionPolicy.ALLOW
-          : NavigationActionPolicy.CANCEL,
-      onReceivedServerTrustAuthRequest: (_, challenge) async {
-        result['ssl_error_count'] = (result['ssl_error_count'] as int) + 1;
-        final allow =
-            !trusted &&
-            probeEnvironment == null &&
-            challenge.protectionSpace.host == 'localhost' &&
-            (challenge.protectionSpace.port == null ||
-                challenge.protectionSpace.port == uri.port);
-        if (allow) {
-          result['ssl_errors_proceeded'] =
-              (result['ssl_errors_proceeded'] as int) + 1;
-        }
-        if (trusted) {
-          result['certificate_rejected'] = true;
-          if (!done.isCompleted) {
-            done.completeError(StateError('certificate rejected'));
+    probeView = WebViewPlatform.instance.background(
+      WebViewConfig(
+        webViewEnvironment: probeEnvironment?.environment ?? mainEnvironment,
+        initialUrlRequest: URLRequest(url: Uri.parse(uri.toString())),
+        initialSettings: WebViewOptions(cacheEnabled: false),
+        shouldOverrideUrlLoading: (_, action) async =>
+            action.request.url?.origin == uri.origin
+            ? NavigationActionPolicy.allow
+            : NavigationActionPolicy.cancel,
+        onReceivedServerTrustAuthRequest: (_, challenge) async {
+          result['ssl_error_count'] = (result['ssl_error_count'] as int) + 1;
+          final allow =
+              !trusted &&
+              probeEnvironment == null &&
+              challenge.host == 'localhost' &&
+              (challenge.port == null || challenge.port == uri.port);
+          if (allow) {
+            result['ssl_errors_proceeded'] =
+                (result['ssl_errors_proceeded'] as int) + 1;
           }
-        }
-        return ServerTrustAuthResponse(
-          action: allow
-              ? ServerTrustAuthResponseAction.PROCEED
-              : ServerTrustAuthResponseAction.CANCEL,
-        );
-      },
-      onReceivedError: (_, request, error) {
-        if (request.isForMainFrame == true && !done.isCompleted) {
-          done.completeError(StateError(error.description));
-        }
-      },
-      onTitleChanged: (_, title) {
-        if (title == 'fluxdo-probe-done' && !done.isCompleted) done.complete();
-      },
+          if (trusted) {
+            result['certificate_rejected'] = true;
+            if (!done.isCompleted) {
+              done.completeError(StateError('certificate rejected'));
+            }
+          }
+          return allow
+              ? ServerTrustAuthResponse.proceed
+              : ServerTrustAuthResponse.cancel;
+        },
+        onReceivedError: (_, request, error) {
+          if (request.isForMainFrame == true && !done.isCompleted) {
+            done.completeError(StateError(error.description));
+          }
+        },
+        onTitleChanged: (_, title) {
+          if (title == 'fluxdo-probe-done' && !done.isCompleted) {
+            done.complete();
+          }
+        },
+      ),
     );
-    // 先订阅错误，避免原生回调早于 run 返回时成为未处理异常。
-    probeStarted = probeView.run();
+    // 先订阅错误，避免原生回调早于 start 返回时成为未处理异常。
+    final probeStarted = probeView.start();
     final completion = Future.wait([probeStarted, done.future])
         .timeout(const Duration(seconds: 45));
     await completion;
-    await probeView.dispose();
+    await probeView.close();
     probeView = null;
     await probeEnvironment?.dispose();
     result['probe_profile_removed'] =
         probeEnvironment == null || !await probeEnvironment.directory.exists();
     result['main_survived'] =
-        (await mainView.webViewController!.evaluateJavascript(source: '1+1'))
+        (await mainView.controller!.evaluateJavascript(source: '1+1'))
             .toString() ==
         '2';
     result['success'] =
@@ -161,9 +160,9 @@ Future<void> runProbe(List<String> arguments) async {
   } finally {
     cancellation.complete();
     try {
-      if (mainView?.webViewController != null) {
+      if (mainView?.controller != null) {
         result['main_survived'] =
-            (await mainView!.webViewController!
+            (await mainView!.controller!
                     .evaluateJavascript(source: '1+1')
                     .timeout(const Duration(seconds: 5)))
                 .toString() ==
@@ -177,14 +176,12 @@ Future<void> runProbe(List<String> arguments) async {
     try {
       try {
         await disposeProbeResources(
-          started: probeStarted,
-          disposeView: () async => await probeView?.dispose(),
+          disposeView: () async => await probeView?.close(),
           disposeEnvironment: () async => await probeEnvironment?.dispose(),
         );
       } finally {
         await disposeProbeResources(
-          started: mainStarted,
-          disposeView: () async => await mainView?.dispose(),
+          disposeView: () async => await mainView?.close(),
           disposeEnvironment: () async => await mainEnvironment?.dispose(),
         );
       }

@@ -2,7 +2,7 @@ package com.github.lingyan000.fluxdo
 
 import android.graphics.Bitmap
 import android.graphics.Canvas
-import com.pichillilorenzo.flutter_inappwebview_android.InAppWebViewFlutterPlugin
+import com.github.lingyan000.fluxdo.webview.FluxdoWebviewPlugin
 import io.flutter.embedding.engine.FlutterEngine
 import io.flutter.plugin.common.MethodChannel
 import java.nio.ByteBuffer
@@ -31,8 +31,8 @@ class WebViewSurfaceChannel(private val engine: FlutterEngine) {
             }
             val id = call.argument<String>("keepAliveId")
             val width = call.argument<Int>("width") ?: 0
-            val plugin = engine.plugins.get(InAppWebViewFlutterPlugin::class.java) as? InAppWebViewFlutterPlugin
-            val webView = plugin?.inAppWebViewManager?.keepAliveWebViews?.get(id)?.webView
+            val plugin = engine.plugins.get(FluxdoWebviewPlugin::class.java) as? FluxdoWebviewPlugin
+            val webView = plugin?.webView(id)
             if (webView == null || width < 1 || !webView.isAttachedToWindow ||
                 webView.width == 0 || webView.height == 0
             ) {

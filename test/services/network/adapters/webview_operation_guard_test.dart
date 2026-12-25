@@ -4,6 +4,7 @@ import 'dart:io';
 import 'dart:typed_data';
 
 import 'package:flutter_test/flutter_test.dart';
+import 'package:fluxdo/services/network/adapters/webview_http_adapter.dart';
 import 'package:fluxdo/services/network/adapters/webview_operation_guard.dart';
 import 'package:fluxdo/services/network/adapters/webview_request_codec.dart';
 
@@ -109,29 +110,47 @@ void main() {
   });
 
   test('生产页面清理脚本释放块并关闭端口，迟到消息不再写入', () async {
-    final source = File(
-      'lib/services/network/adapters/webview_http_adapter.dart',
-    ).readAsStringSync();
-    final start = source.indexOf(
-      'window.__fluxdoDiscardRequestBody = function',
-    );
-    final end = source.indexOf('          function ensureState', start);
+    // 安装完整的请求体桥，连同取消记录和端口消息处理一起验证。
+    final script = WebViewHttpAdapter.requestBodyBridgeInstallScriptForTesting;
     final process = await Process.start('node', []);
     final out = process.stdout.transform(utf8.decoder).join();
     final err = process.stderr.transform(utf8.decoder).join();
     process.stdin.write('''
-const window = {__fluxdoRequestBodyTransfers: new Map()};
-let closed = 0;
-const state = {chunks: [new Uint8Array(100)], body: new Blob(['data']), port: {close() {closed++;}}};
-window.__fluxdoRequestBodyTransfers.set('x', state);
-${source.substring(start, end)}
-window.__fluxdoDiscardRequestBody('x');
-window.__fluxdoDiscardRequestBody('x');
-if (closed !== 1 || state.chunks.length || state.body !== null || !state.discarded || window.__fluxdoRequestBodyTransfers.size) process.exit(1);
+const assert = require('node:assert/strict');
+let receive;
+const window = {
+  addEventListener(type, handler) {
+    if (type === 'message') receive = handler;
+  }
+};
+$script
+for (const id of ['partial', 'complete']) {
+  let closed = 0;
+  const port = {close() { closed++; }, postMessage() {}};
+  receive({data: '__fluxdo:body:' + id, ports: [port]});
+  const state = window.__fluxdoRequestBodyTransfers.get(id);
+  const chunk = {data: new Uint8Array(100)};
+  const complete = {data: JSON.stringify({kind: 'complete'})};
+  port.onmessage(chunk);
+  assert.equal(state.chunks.length, 1);
+  if (id === 'complete') {
+    port.onmessage(complete);
+    assert.equal(state.body.size, 100);
+  }
+  window.__fluxdoDiscardRequestBody(id);
+  window.__fluxdoDiscardRequestBody(id);
+  port.onmessage(chunk);
+  assert.equal(state.chunks.length, 0);
+  port.onmessage(complete);
+  assert.equal(closed, 1);
+  assert.equal(state.discarded, true);
+  assert.equal(state.chunks.length, 0);
+  assert.equal(state.body, null);
+  assert.equal(window.__fluxdoRequestBodyTransfers.size, 0);
+}
 ''');
     await process.stdin.close();
     expect(await process.exitCode, 0, reason: await err);
     await out;
-    expect(source, contains('if (state.discarded) return;'));
   });
 }

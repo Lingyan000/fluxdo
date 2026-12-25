@@ -7,7 +7,7 @@ import 'package:flutter/gestures.dart';
 import 'package:flutter/scheduler.dart';
 import 'package:flutter/services.dart' show rootBundle;
 import 'package:flutter/widgets.dart';
-import 'package:flutter_inappwebview/flutter_inappwebview.dart';
+import 'package:fluxdo_webview/fluxdo_webview.dart';
 
 import '../constants.dart';
 import 'app_logger.dart';
@@ -23,14 +23,8 @@ import 'windows_webview_environment_service.dart';
 class WebViewSettings {
   WebViewSettings._();
 
-  /// Windows 触摸板/滚轮 workaround（flutter_inappwebview_windows #2783）
-  ///
-  /// C++ 层 sendScroll 把 delta 乘以 6 后通过 SendMouseInput(WHEEL) 发给 WebView2，
-  /// 但触摸板的小 delta（1~5px）乘以 6 仍远小于 WHEEL_DELTA(120)，被 WebView2 忽略。
-  ///
-  /// 方案：JS 完全接管滚动 ——
-  /// 1. 注入 wheel 事件 preventDefault 阻止 C++ 层产生的重复原生滚动
-  /// 2. Flutter Listener 捕获 PointerScrollEvent 后通过 JS 精确设置 scrollTop/scrollLeft
+  /// WebView2 的原生滚轮以刻度为单位，精确触摸板的小位移可能被忽略。
+  /// 文档内接管滚轮事件，同一帧合并位移后按像素滚动指针下的容器。
   static const _scrollFixJs = '''
 (function(){
   if(window.__fluxdoScrollFix) return;
@@ -78,15 +72,15 @@ class WebViewSettings {
 ''';
 
   /// 在 onLoadStop 中调用，为 Windows WebView 注入滚轮补丁
-  static Future<void> injectScrollFix(InAppWebViewController controller) async {
+  static Future<void> injectScrollFix(WebViewController controller) async {
     if (!Platform.isWindows) return;
     await controller.evaluateJavascript(source: _scrollFixJs);
   }
 
-  /// 包裹 InAppWebView，在 Windows 上捕获滚轮事件并通过 JS 转发
+  /// 包裹 WebView，在 Windows 上捕获滚轮事件并通过 JS 转发
   static Widget wrapWithScrollFix(
     Widget child, {
-    required InAppWebViewController? Function() getController,
+    required WebViewController? Function() getController,
   }) {
     if (!Platform.isWindows) return child;
     return _JsonScrollListener(getController: getController, child: child);
@@ -95,44 +89,38 @@ class WebViewSettings {
   /// 只有叶子证书通过当前核心 CA 的签名、有效期和主机名校验才额外信任。
   /// 缺少 DER、核心不可用或校验失败时，交回平台默认处理，绝不按 CN 放行。
   static Future<ServerTrustAuthResponse?> handleServerTrustAuthRequest(
-    URLAuthenticationChallenge challenge,
+    ServerTrustChallenge challenge,
   ) async {
     if (!NetworkSettingsService.instance.webViewUsesCoreMitm) return null;
-    final der =
-        challenge.protectionSpace.sslCertificate?.x509Certificate?.encoded;
+    final der = challenge.certificate;
     if (der == null ||
         !NetCoreBindings.instance.verifyWebViewCertificate(
           der,
-          challenge.protectionSpace.host,
+          challenge.host,
         )) {
       return null;
     }
-    return ServerTrustAuthResponse(
-      action: ServerTrustAuthResponseAction.PROCEED,
-    );
+    return ServerTrustAuthResponse.proceed;
   }
 
   /// Headless WebView 配置（后台同步用，轻量）
   /// 用于 CsrfTokenService、WebViewHttpAdapter、会话 bootstrap 等
-  static InAppWebViewSettings get headless => InAppWebViewSettings(
+  static WebViewOptions get headless => WebViewOptions(
     javaScriptEnabled: true,
     sharedCookiesEnabled: true,
     userAgent: AppConstants.webViewUserAgentOverride,
 
     // 性能优化 - 不加载不必要的资源
     blockNetworkImage: true,
-    loadsImagesAutomatically: false,
     mediaPlaybackRequiresUserGesture: true,
     allowsInlineMediaPlayback: false,
 
     // 缓存优化
     cacheEnabled: true,
-    cacheMode: CacheMode.LOAD_CACHE_ELSE_NETWORK,
+    preferCache: true,
 
     // 禁用不需要的回调以减少开销
-    useShouldOverrideUrlLoading: false,
     useShouldInterceptRequest: false,
-    useOnLoadResource: false,
     useOnDownloadStart: false,
 
     // 其他优化
@@ -152,15 +140,13 @@ class WebViewSettings {
   ///
   /// CF 相关页面更看重浏览器环境接近默认行为，因此这里不禁图片、也不强制
   /// LOAD_CACHE_ELSE_NETWORK；资源占用主要交给 WebView2 memory target 处理。
-  static InAppWebViewSettings get headlessCf => InAppWebViewSettings(
+  static WebViewOptions get headlessCf => WebViewOptions(
     javaScriptEnabled: true,
     sharedCookiesEnabled: true,
     userAgent: AppConstants.webViewUserAgentOverride,
 
     // 这些开关只影响 WebView 插件回调，不改变页面可见能力。
-    useShouldOverrideUrlLoading: false,
     useShouldInterceptRequest: false,
-    useOnLoadResource: false,
     useOnDownloadStart: false,
 
     transparentBackground: true,
@@ -178,13 +164,11 @@ class WebViewSettings {
   ///
   /// 该 API 只在支持 ICoreWebView2_19 的 Runtime 生效；旧 Runtime 会由插件
   /// native 层 no-op。这里异步 fire-and-forget，避免影响 WebView 创建流程。
-  static void applyWindowsHeadlessMemoryTarget(
-    InAppWebViewController controller,
-  ) {
+  static void applyWindowsHeadlessMemoryTarget(WebViewController controller) {
     if (!Platform.isWindows) return;
     unawaited(() async {
       try {
-        await controller.setMemoryUsageTargetLevel(MemoryUsageTargetLevel.LOW);
+        await controller.useLowMemoryTarget();
       } catch (e) {
         debugPrint('[WebViewSettings] 设置 WebView2 低内存目标失败: $e');
       }
@@ -326,7 +310,7 @@ class WebViewSettings {
       }
       return UserScript(
         source: source,
-        injectionTime: UserScriptInjectionTime.AT_DOCUMENT_START,
+        injectionTime: UserScriptInjectionTime.start,
         // es-module-shims 会创建大量临时子帧，禁止在其中重复执行脚本。
         forMainFrameOnly: true,
       );
@@ -377,7 +361,7 @@ class WebViewSettings {
   ///
   /// 这些都是 WebView 诊断信息：日常浏览、贴内嵌入(iframe)、外链页面的 JS 报错
   /// 与 app 自身无关，常态全部丢弃；排查老设备白屏/兼容性时开开发者模式即可收集。
-  static void registerJsErrorReporter(InAppWebViewController controller) {
+  static void registerJsErrorReporter(WebViewController controller) {
     if (!_reportErrors || !_scripts.containsKey(_reporter)) return;
     controller.addJavaScriptHandler(
       handlerName: 'onWebViewJsError',
@@ -446,10 +430,9 @@ class WebViewSettings {
 
   /// 可见 WebView 配置（登录页、CF 手动验证等，完整功能）
   /// 用于 WebViewLoginPage、CF 手动验证页面等
-  static InAppWebViewSettings get visible => InAppWebViewSettings(
+  static WebViewOptions get visible => WebViewOptions(
     javaScriptEnabled: true,
     sharedCookiesEnabled: true,
-    domStorageEnabled: true,
     userAgent: AppConstants.webViewUserAgentOverride,
     isInspectable: true,
 
@@ -462,7 +445,6 @@ class WebViewSettings {
     cacheEnabled: true,
 
     // 保持默认回调（可能需要）
-    useShouldOverrideUrlLoading: false,
 
     // 启用下载拦截
     useOnDownloadStart: true,
@@ -476,7 +458,7 @@ class WebViewSettings {
 class _JsonScrollListener extends StatefulWidget {
   const _JsonScrollListener({required this.getController, required this.child});
 
-  final InAppWebViewController? Function() getController;
+  final WebViewController? Function() getController;
   final Widget child;
 
   @override

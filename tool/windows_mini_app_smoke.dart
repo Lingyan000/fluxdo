@@ -9,7 +9,7 @@ import 'package:common_ui/common_ui.dart';
 import 'package:material_ui/material_ui.dart';
 import 'package:flutter/foundation.dart';
 import 'package:flutter/gestures.dart';
-import 'package:flutter_inappwebview/flutter_inappwebview.dart';
+import 'package:fluxdo_webview/fluxdo_webview.dart';
 import 'package:window_manager/legacy.dart';
 import 'package:fluxdo/modules/mini_apps/mini_app_host_adapter.dart';
 
@@ -67,9 +67,9 @@ class _SmokeState extends State<_Smoke> {
   int _cycle = 0;
   bool _show = true;
   Completer<void>? _pending;
-  InAppWebViewKeepAlive _keepAlive = InAppWebViewKeepAlive();
+  WebViewKeepAlive _keepAlive = WebViewKeepAlive();
 
-  Future<void> _verifyNestedViewport(InAppWebViewController controller) async {
+  Future<void> _verifyNestedViewport(WebViewController controller) async {
     Future<Map> metrics() async =>
         await controller.evaluateJavascript(source: 'window.childMetrics || {}')
             as Map;
@@ -85,15 +85,15 @@ class _SmokeState extends State<_Smoke> {
 
     for (var phase = 0; phase < 3; phase++) {
       final fixed = phase == 1;
-      if (phase == 2) {
-        await controller.removeUserScriptsByGroupName(
-          groupName: 'viewport-fixture',
-        );
-      }
+      // 沙箱文档无法访问 sessionStorage，对照组通过夹具 URL 跳过视口适配。
       await controller.loadUrl(
         urlRequest: URLRequest(
-          url: WebUri(
-            _entry.resolve('/viewport-fixture?adapt=${phase > 0}').toString(),
+          url: Uri.parse(
+            _entry
+                .resolve(
+                  '/viewport-fixture?adapt=${phase > 0}&skip=${phase == 2}',
+                )
+                .toString(),
           ),
         ),
       );
@@ -143,7 +143,7 @@ class _SmokeState extends State<_Smoke> {
     }
   }
 
-  Future<void> _verifyTextureSampling(InAppWebViewController controller) async {
+  Future<void> _verifyTextureSampling(WebViewController controller) async {
     // 两种背景用于验证真实滚动后的纹理，而不只是验证截图字节非空。
     await controller.evaluateJavascript(
       source: '''
@@ -166,7 +166,9 @@ class _SmokeState extends State<_Smoke> {
     await Future<void>.delayed(const Duration(milliseconds: 160));
     for (var step = 0; step < 12; step++) {
       if (step == 4 || step == 8) {
-        await controller.scrollTo(x: 0, y: step == 4 ? 400 : 0);
+        await controller.evaluateJavascript(
+          source: 'window.scrollTo(0, ${step == 4 ? 400 : 0})',
+        );
         await Future<void>.delayed(const Duration(milliseconds: 120));
       }
       if (!mounted) _fail('test disposed before menu');
@@ -260,24 +262,24 @@ class _SmokeState extends State<_Smoke> {
     );
   }
 
-  Future<void> _created(InAppWebViewController controller) async {
+  Future<void> _created(WebViewController controller) async {
     try {
       _record('created $_cycle');
-      controller.addJavaScriptHandler(
+      controller.addJavaScriptFrameHandler(
         handlerName: 'smokeNull',
         callback: (JavaScriptHandlerFunctionData data) => null,
       );
-      controller.addJavaScriptHandler(
+      controller.addJavaScriptFrameHandler(
         handlerName: 'smokeEcho',
         callback: (JavaScriptHandlerFunctionData data) => data.args.first,
       );
-      controller.addJavaScriptHandler(
+      controller.addJavaScriptFrameHandler(
         handlerName: 'smokeError',
         callback: (JavaScriptHandlerFunctionData data) =>
             throw StateError('smoke-handler-error'),
       );
       await controller.loadUrl(
-        urlRequest: URLRequest(url: WebUri(_entry.toString())),
+        urlRequest: URLRequest(url: Uri.parse(_entry.toString())),
       );
       for (var i = 0; i < 100; i++) {
         await Future<void>.delayed(const Duration(milliseconds: 100));
@@ -295,7 +297,7 @@ class _SmokeState extends State<_Smoke> {
       if (_cycle == 0) {
         await _verifyNestedViewport(controller);
         await controller.loadUrl(
-          urlRequest: URLRequest(url: WebUri(_entry.toString())),
+          urlRequest: URLRequest(url: Uri.parse(_entry.toString())),
         );
         for (var i = 0; i < 100; i++) {
           await Future<void>.delayed(const Duration(milliseconds: 50));
@@ -330,13 +332,14 @@ class _SmokeState extends State<_Smoke> {
         }
         let rejected = false;
         try { await call('smokeError'); }
-        catch (error) { rejected = String(error).includes('smoke-handler-error'); }
+        // 拒绝调用，但不把 Dart 异常和调用栈暴露给网页。
+        catch (error) { rejected = error.message === 'Handler failed'; }
         if (!rejected) throw Error('handler error did not reject');
         return 'bridge-ready';
         ''',
       );
       if (bridge?.value != 'bridge-ready') {
-        _fail('JS bridge: ${bridge?.toMap()}');
+        _fail('JS bridge: ${bridge?.error}');
       }
       _record(
         'bridge null, missing, focus, JSON and error replies ready $_cycle',
@@ -364,7 +367,7 @@ class _SmokeState extends State<_Smoke> {
         ''',
       );
       if (sandbox?.value != 'worker-ready,frame-ready') {
-        _fail('sandbox startup: ${sandbox?.toMap()}');
+        _fail('sandbox startup: ${sandbox?.error}');
       }
       _record('worker and sandbox ready $_cycle');
       await controller.injectCSSCode(source: MiniAppHostAdapter.css);
@@ -376,9 +379,9 @@ class _SmokeState extends State<_Smoke> {
       }
       final preview = await controller.takeScreenshot(
         screenshotConfiguration: ScreenshotConfiguration(
-          compressFormat: CompressFormat.JPEG,
+          compressFormat: CompressFormat.jpeg,
           quality: 70,
-          rect: InAppWebViewRect(x: 0, y: 0, width: 48, height: 24),
+          rect: Rect.fromLTWH(0, 0, 48, 24),
         ),
       );
       if (preview == null || preview.isEmpty) _fail('empty viewport capture');
@@ -411,14 +414,9 @@ class _SmokeState extends State<_Smoke> {
       for (final width in [viewport['width'] as num, 2400, 3840]) {
         final edge = await controller.takeScreenshot(
           screenshotConfiguration: ScreenshotConfiguration(
-            compressFormat: CompressFormat.JPEG,
+            compressFormat: CompressFormat.jpeg,
             quality: 65,
-            rect: InAppWebViewRect(
-              x: 0,
-              y: 0,
-              width: width.toDouble(),
-              height: 24,
-            ),
+            rect: Rect.fromLTWH(0, 0, width.toDouble(), 24),
           ),
         );
         if (edge == null || edge.isEmpty) _fail('empty edge capture');
@@ -462,12 +460,12 @@ class _SmokeState extends State<_Smoke> {
       final keepAlive = _keepAlive;
       setState(() => _show = false);
       await WidgetsBinding.instance.endOfFrame;
-      await InAppWebViewController.disposeKeepAlive(keepAlive);
+      await keepAlive.close();
       await Future<void>.delayed(const Duration(milliseconds: 350));
       _record('disposed $_cycle with pending response');
       setState(() {
         _cycle++;
-        _keepAlive = InAppWebViewKeepAlive();
+        _keepAlive = WebViewKeepAlive();
         _show = true;
       });
     } catch (e) {
@@ -480,105 +478,102 @@ class _SmokeState extends State<_Smoke> {
     body: _show
         ? TextureCaptureBoundary(
             key: _textureKey,
-            child: InAppWebView(
+            child: WebView(
               key: ValueKey(_cycle),
-              keepAlive: _keepAlive,
-              webViewEnvironment: widget.environment,
-              initialSettings: InAppWebViewSettings(
-                useShouldInterceptRequest: true,
-                useShouldOverrideUrlLoading: true,
-                javaScriptBridgeForMainFrameOnly: true,
-                javaScriptHandlersForMainFrameOnly: true,
-              ),
-              shouldOverrideUrlLoading: (_, action) async {
-                _record('navigation $_cycle ${action.request.url?.path}');
-                return NavigationActionPolicy.ALLOW;
-              },
-              onWebViewCreated: _created,
-              initialUserScripts: UnmodifiableListView([
-                UserScript(
-                  groupName: 'viewport-fixture',
-                  source: MiniAppHostAdapter.frameViewportScript(
-                    _entry.resolve('/'),
+              config: WebViewConfig(
+                keepAlive: _keepAlive,
+                webViewEnvironment: widget.environment,
+                initialSettings: WebViewOptions(
+                  useShouldInterceptRequest: true,
+                  javaScriptBridgeForMainFrameOnly: true,
+                  javaScriptHandlersForMainFrameOnly: true,
+                ),
+                shouldOverrideUrlLoading: (_, action) async {
+                  _record('navigation $_cycle ${action.request.url?.path}');
+                  return NavigationActionPolicy.allow;
+                },
+                onWebViewCreated: _created,
+                initialUserScripts: UnmodifiableListView([
+                  UserScript(
+                    source:
+                        "if (!new URLSearchParams(location.search).has('skipViewport')) {\n${MiniAppHostAdapter.frameViewportScript(_entry.resolve('/'))}\n}",
+                    injectionTime: UserScriptInjectionTime.start,
+                    forMainFrameOnly: false,
                   ),
-                  injectionTime: UserScriptInjectionTime.AT_DOCUMENT_START,
-                  forMainFrameOnly: false,
-                ),
-                UserScript(
-                  source: MiniAppHostAdapter.navigationScript(_entry),
-                  injectionTime: UserScriptInjectionTime.AT_DOCUMENT_START,
-                  forMainFrameOnly: true,
-                ),
-              ]),
-              onReceivedServerTrustAuthRequest: (_, challenge) async {
-                _record('certificate $_cycle');
-                await Future<void>.delayed(const Duration(milliseconds: 80));
-                final der = challenge
-                    .protectionSpace
-                    .sslCertificate
-                    ?.x509Certificate
-                    ?.encoded;
-                // 不安装根证书、不改变客户端信任策略，仅接受本次本地测试证书。
-                return ServerTrustAuthResponse(
-                  action:
-                      challenge.protectionSpace.host == '127.0.0.1' &&
+                  UserScript(
+                    source: MiniAppHostAdapter.navigationScript(_entry),
+                    injectionTime: UserScriptInjectionTime.start,
+                    forMainFrameOnly: true,
+                  ),
+                ]),
+                onReceivedServerTrustAuthRequest: (_, challenge) async {
+                  _record('certificate $_cycle');
+                  await Future<void>.delayed(const Duration(milliseconds: 80));
+                  final der = challenge.certificate;
+                  // 不安装根证书、不改变客户端信任策略，仅接受本次本地测试证书。
+                  return challenge.host == '127.0.0.1' &&
                           listEquals(der, _serverCertificate)
-                      ? ServerTrustAuthResponseAction.PROCEED
-                      : ServerTrustAuthResponseAction.CANCEL,
-                );
-              },
-              shouldInterceptRequest: (_, request) async {
-                final path = request.url.path;
-                _record('request $_cycle $path');
-                final fixture = _nestedFixture(
-                  path,
-                  request.url.queryParameters['adapt'] == 'true',
-                );
-                if (fixture != null) {
-                  return WebResourceResponse(
-                    data: Uint8List.fromList(utf8.encode(fixture)),
-                    contentType: path.endsWith('.css')
-                        ? 'text/css'
-                        : 'text/html',
-                    contentEncoding: 'utf-8',
-                    statusCode: 200,
-                    reasonPhrase: 'OK',
-                    headers: {
-                      'Cache-Control': 'no-store',
-                      if (path.endsWith('frame-host'))
-                        'Content-Security-Policy':
-                            "sandbox allow-scripts; style-src 'self'",
-                    },
+                      ? ServerTrustAuthResponse.proceed
+                      : ServerTrustAuthResponse.cancel;
+                },
+                shouldInterceptRequest: (_, request) async {
+                  final path = request.url.path;
+                  _record('request $_cycle $path');
+                  final fixture = _nestedFixture(
+                    path,
+                    request.url.queryParameters['adapt'] == 'true',
+                    request.url.queryParameters['skip'] == 'true',
                   );
-                }
-                if (path == '/payload' || path == '/favicon.ico') return null;
-                if (path == '/delayed') {
-                  if (_pending?.isCompleted == false) _pending!.complete();
-                  await Future<void>.delayed(const Duration(milliseconds: 250));
-                } else {
-                  await Future<void>.delayed(const Duration(milliseconds: 50));
-                }
-                final body = path == '/app'
-                    ? '''<!doctype html><meta charset="utf-8">
+                  if (fixture != null) {
+                    return WebResourceResponse(
+                      data: Uint8List.fromList(utf8.encode(fixture)),
+                      contentType: path.endsWith('.css')
+                          ? 'text/css'
+                          : 'text/html',
+                      contentEncoding: 'utf-8',
+                      statusCode: 200,
+                      reasonPhrase: 'OK',
+                      headers: {
+                        'Cache-Control': 'no-store',
+                        if (path.endsWith('frame-host'))
+                          'Content-Security-Policy':
+                              "sandbox allow-scripts; style-src 'self'",
+                      },
+                    );
+                  }
+                  if (path == '/payload' || path == '/favicon.ico') return null;
+                  if (path == '/delayed') {
+                    if (_pending?.isCompleted == false) _pending!.complete();
+                    await Future<void>.delayed(
+                      const Duration(milliseconds: 250),
+                    );
+                  } else {
+                    await Future<void>.delayed(
+                      const Duration(milliseconds: 50),
+                    );
+                  }
+                  final body = path == '/app'
+                      ? '''<!doctype html><meta charset="utf-8">
           <style>html,body{margin:0;background:#12372a;color:white;}</style><body><script>
           fetch('/payload').then(r => r.text()).then(t => {
             document.body.textContent = t; window.fixtureReady = true;
           });</script></body>'''
-                    : '轻量宿主已就绪';
-                return WebResourceResponse(
-                  data: Uint8List.fromList(utf8.encode(body)),
-                  contentType: path == '/app' ? 'text/html' : 'text/plain',
-                  contentEncoding: 'utf-8',
-                  statusCode: 200,
-                  reasonPhrase: 'OK',
-                  headers: {'Cache-Control': 'no-store'},
-                );
-              },
-              onReceivedError: (_, request, error) {
-                _record(
-                  'resource-error ${request.url.path}: ${error.description}',
-                );
-              },
+                      : '轻量宿主已就绪';
+                  return WebResourceResponse(
+                    data: Uint8List.fromList(utf8.encode(body)),
+                    contentType: path == '/app' ? 'text/html' : 'text/plain',
+                    contentEncoding: 'utf-8',
+                    statusCode: 200,
+                    reasonPhrase: 'OK',
+                    headers: {'Cache-Control': 'no-store'},
+                  );
+                },
+                onReceivedError: (_, request, error) {
+                  _record(
+                    'resource-error ${request.url.path}: ${error.description}',
+                  );
+                },
+              ),
             ),
           )
         : const SizedBox.shrink(),
@@ -587,13 +582,13 @@ class _SmokeState extends State<_Smoke> {
 
 // 三层结构对应真实宿主：原生固定视口 → 隔离 frame-host → 应用文档。
 // 对照组只缩外层，修复组安装生产 frame-host 样式；不修改应用自己的布局。
-String? _nestedFixture(String path, bool fixed) => switch (path) {
+String? _nestedFixture(String path, bool fixed, bool skip) => switch (path) {
   '/viewport-fixture' =>
     '''<!doctype html><meta name="viewport" content="width=device-width,initial-scale=1">
     <style>${MiniAppHostAdapter.css}</style>
     <main class="mini-app-page"><section class="mini-app-loader">
     <div class="mini-app-loader__viewport"><div class="mini-app-loader__frame">
-    <iframe class="mini-app-frame-host" height="1200" src="${fixed ? '/mini-app-api/frame-host' : '/old-frame-host'}"></iframe>
+    <iframe class="mini-app-frame-host" height="1200" src="${fixed ? '/mini-app-api/frame-host' : '/old-frame-host'}${skip ? '?skipViewport' : ''}"></iframe>
     </div></div></section></main><script>
     addEventListener('message', e => {
       if (e.source === document.querySelector('iframe').contentWindow && e.data?.fixture === 'metrics') window.childMetrics = e.data;

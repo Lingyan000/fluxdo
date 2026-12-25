@@ -151,6 +151,11 @@ jobs:
         if: matrix.platform == 'windows'
         working-directory: core
         run: cargo check --locked -p fluxdo_core --lib
+      - uses: subosito/flutter-action@v2
+        if: matrix.platform == 'apple'
+        with:
+          flutter-version: '3.50.3'
+          cache: true
       - name: Check macOS Core and iOS device / simulator SDKs
         if: matrix.platform == 'apple'
         shell: bash
@@ -158,6 +163,16 @@ jobs:
           sudo xcode-select -s /Applications/Xcode_26.3.app/Contents/Developer
           export LIBCLANG_PATH="$(xcode-select -p)/Toolchains/XcodeDefault.xctoolchain/usr/lib"
           command -v cmake || brew install cmake
+          flutter precache --ios --macos
+          engine="$(dirname "$(command -v flutter)")/cache/artifacts/engine"
+          webview=(packages/fluxdo_webview/darwin/fluxdo_webview/Sources/fluxdo_webview/*.swift)
+          check_webview() {
+            xcrun --sdk "$1" swiftc -typecheck -swift-version 5 -parse-as-library -module-name fluxdo_webview \
+              -sdk "$(xcrun --sdk "$1" --show-sdk-path)" -target "$2" -F "$3" "${webview[@]}"
+          }
+          check_webview macosx arm64-apple-macosx12.0 "$engine/darwin-x64/FlutterMacOS.xcframework"/macos-*
+          check_webview iphoneos arm64-apple-ios15.0 "$engine/ios/Flutter.xcframework/ios-arm64"
+          check_webview iphonesimulator arm64-apple-ios15.0-simulator "$engine/ios/Flutter.xcframework"/ios-*-simulator
           xcrun swiftc -typecheck -swift-version 5 macos/Runner/DohProxyCertHandler.swift
           for sdk in iphoneos iphonesimulator; do
             target=arm64-apple-ios15.0

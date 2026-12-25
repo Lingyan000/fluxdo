@@ -2,9 +2,22 @@ import 'dart:async';
 import 'dart:convert';
 import 'dart:io';
 
-import 'package:flutter_inappwebview/flutter_inappwebview.dart';
+import 'package:fluxdo_webview/fluxdo_webview.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:fluxdo/services/network/fingerprint/windows_h3_probe_environment.dart';
+
+class _Probe implements WebViewBackend<Object> {
+  _Probe(this.started, this.release);
+
+  final Future<void> started;
+  final Future<void> Function() release;
+  @override
+  Object? get controller => null;
+  @override
+  Future<void> start() => started;
+  @override
+  Future<void> close() => release();
+}
 
 class _Environment implements WebViewEnvironment {
   int disposals = 0;
@@ -128,20 +141,26 @@ void main() {
   test('原生控制器创建超时后先等迟到结果，再销毁控制器和环境', () async {
     final started = Completer<void>();
     final events = <String>[];
-    await disposeProbeResources(started: started.future,
-        disposeView: () async { events.add('view'); },
+    final session = WebViewSession(_Probe(started.future, () async => events.add('view')));
+    final launch = session.start();
+    await disposeProbeResources(
+        disposeView: session.close,
         disposeEnvironment: () async { events.add('environment'); },
         timeout: const Duration(milliseconds: 10));
     expect(events, isEmpty);
     started.complete();
+    await launch;
     await Future<void>.delayed(const Duration(milliseconds: 10));
     expect(events, ['view', 'environment']);
   });
 
   test('创建失败仍清理控制器，控制器销毁失败仍释放环境', () async {
     final events = <String>[];
-    await expectLater(disposeProbeResources(started: Future<void>.error(StateError('create')),
-        disposeView: () async { events.add('view'); throw StateError('dispose'); },
+    final session = WebViewSession(_Probe(Future<void>.error(StateError('create')),
+        () async { events.add('view'); throw StateError('dispose'); }));
+    await expectLater(session.start(), throwsStateError);
+    await expectLater(disposeProbeResources(
+        disposeView: session.close,
         disposeEnvironment: () async { events.add('environment'); }), throwsStateError);
     expect(events, ['view', 'environment']);
   });

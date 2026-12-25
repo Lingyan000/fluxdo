@@ -1,26 +1,11 @@
 import 'dart:async';
 
 import 'package:dio/dio.dart';
-import 'package:flutter_inappwebview/flutter_inappwebview.dart';
+import 'package:fluxdo_webview/fluxdo_webview.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:fluxdo/services/network/adapters/webview_http_adapter.dart';
 
-class _Port implements WebMessagePort {
-  int closes = 0;
-  @override
-  Future<void> close() async {
-    closes++;
-  }
-
-  @override
-  dynamic noSuchMethod(Invocation invocation) => super.noSuchMethod(invocation);
-}
-
 class _Channel implements WebMessageChannel {
-  @override
-  final _Port port1 = _Port();
-  @override
-  final _Port port2 = _Port();
   int disposals = 0;
   @override
   void dispose() {
@@ -93,8 +78,6 @@ void main() {
     await expectLater(bridge.stream.drain<void>(), throwsA(same(error)));
     await bridge.done;
     expect(channel.disposals, 1);
-    expect(channel.port1.closes, 1);
-    expect(channel.port2.closes, 1);
     bridge.completeError(error);
     bridge.complete();
     expect(channel.disposals, 1);
@@ -115,7 +98,5 @@ void main() {
     await bridge.done;
     expect(aborted, 1);
     expect(channel.disposals, 1);
-    expect(channel.port1.closes, 1);
-    expect(channel.port2.closes, 1);
   });
 }

@@ -31,6 +31,7 @@ import android.webkit.WebView
 import androidx.webkit.CookieManagerCompat
 import androidx.webkit.WebSettingsCompat
 import androidx.webkit.WebViewFeature
+import com.github.lingyan000.fluxdo.webview.WebViewCookies
 import io.flutter.embedding.android.FlutterFragmentActivity
 import io.flutter.embedding.engine.FlutterEngine
 import io.flutter.plugin.common.MethodChannel
@@ -291,9 +292,7 @@ class MainActivity : FlutterFragmentActivity() {
     // Cookie IPC 专用后台线程。CookieManager 的 getCookie / setCookie /
     // getCookieInfo 可从任意线程调用(Chromium cookie store 在自己的 IO
     // 线程上工作,调用线程只是发起+等待),setCookie 的 ValueCallback 只要求
-    // 发起线程带 Looper — HandlerThread 两者都满足(React Native
-    // ForwardingCookieHandler 同款设计,flutter_inappwebview 的注释也确认
-    // "done on a background thread as needed")。
+    // 发起线程带 Looper — HandlerThread 两者都满足。
     //
     // 此前整段跑在平台主线程:cf_clearance 周期轮询 / priming 逐 cookie
     // 三段式 / sweep 的每一次 getCookie/setCookie 都在挤 vsync 分发,
@@ -811,107 +810,13 @@ class MainActivity : FlutterFragmentActivity() {
                     if (url != null) {
                         onCookieThread {
                             try {
-                                val mgr = WebCookieManager.getInstance()
-                                fun parseCookieInfo(line: String): Map<String, Any?>? {
-                                    val params = line.split(";")
-                                    if (params.isEmpty()) return null
-                                    val nv = params[0].split("=", limit = 2)
-                                    val cookieName = nv[0].trim()
-                                    if (cookieName.isEmpty()) return null
-
-                                    var domain: String? = null
-                                    var path: String? = null
-                                    var isSecure: Boolean? = null
-                                    var isHttpOnly: Boolean? = null
-                                    var expiresMillis: Long? = null
-                                    var sameSite: String? = null
-                                    // GET_COOKIE_INFO 返回完整属性；缺少 Partitioned 即明确非分区。
-                                    // 旧 WebView 的 name/value 回退仍不提供此字段。
-                                    var isPartitioned = false
-
-                                    fun parseExpires(value: String): Long? {
-                                        val patterns = listOf(
-                                            "EEE, dd MMM yyyy HH:mm:ss zzz",
-                                            "EEE, dd-MMM-yyyy HH:mm:ss zzz"
-                                        )
-                                        for (pattern in patterns) {
-                                            try {
-                                                val format = java.text.SimpleDateFormat(
-                                                    pattern,
-                                                    java.util.Locale.US
-                                                )
-                                                format.timeZone = java.util.TimeZone.getTimeZone("GMT")
-                                                return format.parse(value)?.time
-                                            } catch (ignored: Exception) {
-                                            }
-                                        }
-                                        return null
-                                    }
-
-                                    for (i in 1 until params.size) {
-                                        val part = params[i].trim()
-                                        if (part.isEmpty()) continue
-                                        val kv = part.split("=", limit = 2)
-                                        val key = kv[0].trim()
-                                        val value = if (kv.size > 1) kv[1].trim() else ""
-                                        when {
-                                            key.equals("Domain", ignoreCase = true) -> domain = value
-                                            key.equals("Path", ignoreCase = true) -> path = value
-                                            key.equals("Secure", ignoreCase = true) -> isSecure = true
-                                            key.equals("HttpOnly", ignoreCase = true) -> isHttpOnly = true
-                                            key.equals("Expires", ignoreCase = true) -> expiresMillis = parseExpires(value)
-                                            key.equals("SameSite", ignoreCase = true) -> sameSite = value
-                                            key.equals("Partitioned", ignoreCase = true) -> isPartitioned = true
-                                        }
-                                    }
-
-                                    // 诊断:cf_clearance 是否被 CF 设为 Partitioned(CHIPS)。
-                                    // 只打属性,绝不打 value——cf_clearance 是有效凭证,不能进 logcat。
-                                    if (cookieName == "cf_clearance") {
-                                        Log.d(
-                                            "RawCookie",
-                                            "cf_clearance attrs: partitioned=$isPartitioned " +
-                                                "secure=$isSecure samesite=$sameSite " +
-                                                "domain=$domain path=$path"
-                                        )
-                                    }
-
-                                    return mapOf<String, Any?>(
-                                        "name" to cookieName,
-                                        "value" to if (nv.size > 1) nv[1].trim() else "",
-                                        "domain" to domain,
-                                        "path" to path,
-                                        "isSecure" to isSecure,
-                                        "isHttpOnly" to isHttpOnly,
-                                        "expiresMillis" to expiresMillis,
-                                        "sameSite" to sameSite,
-                                        "partitioned" to isPartitioned,
-                                    )
-                                }
-
-                                val cookieString = mgr.getCookie(url) ?: ""
-                                val infos = if (WebViewFeature.isFeatureSupported(WebViewFeature.GET_COOKIE_INFO)) {
-                                    CookieManagerCompat.getCookieInfo(mgr, url).mapNotNull { line ->
-                                        parseCookieInfo(line)
-                                    }
-                                } else {
-                                    cookieString.split(";").mapNotNull { entry ->
-                                        val trimmed = entry.trim()
-                                        if (trimmed.isEmpty()) return@mapNotNull null
-                                        val eqIdx = trimmed.indexOf('=')
-                                        if (eqIdx <= 0) return@mapNotNull null
-                                        val cookieName = trimmed.substring(0, eqIdx).trim()
-                                        val cookieValue = trimmed.substring(eqIdx + 1).trim()
-                                        mapOf<String, Any?>(
-                                            "name" to cookieName,
-                                            "value" to cookieValue,
-                                            "domain" to null,
-                                            "path" to null,
-                                            "isSecure" to null,
-                                            "isHttpOnly" to null,
-                                            "expiresMillis" to null,
-                                            "sameSite" to null,
-                                        )
+                                val infos = WebViewCookies.read(url)
+                                for (info in infos) {
+                                    // 只记录分区等属性，不能把凭证值写入日志。
+                                    if (info["name"] == "cf_clearance" && "partitioned" in info) {
+                                        Log.d("RawCookie", "cf_clearance attrs: partitioned=${info["partitioned"]} " +
+                                            "secure=${info["isSecure"]} samesite=${info["sameSite"]} " +
+                                            "domain=${info["domain"]} path=${info["path"]}")
                                     }
                                 }
                                 mainHandler.post { result.success(infos) }
@@ -974,7 +879,7 @@ class MainActivity : FlutterFragmentActivity() {
 
     /**
      * 遍历 View 树找到所有 WebView 实例并启用 WebAuthn 支持。
-     * 依赖 flutter_inappwebview 自带的 androidx.webkit 库。
+     * 使用宿主与插件共享的 AndroidX WebKit。
      */
     private fun enableWebAuthenticationForAllWebViews(): Boolean {
         if (!WebViewFeature.isFeatureSupported(WebViewFeature.WEB_AUTHENTICATION)) {

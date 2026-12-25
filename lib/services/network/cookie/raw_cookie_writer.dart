@@ -34,7 +34,7 @@ typedef CookieStoreReadResult = ({
 /// 平台支持矩阵:
 /// - Android / iOS / macOS: native method channel `com.fluxdo/raw_cookie`
 /// - Windows / Linux: Dart 层 [RawCookieWriterFallback] 包装
-///   flutter_inappwebview 的 CookieManager (无需 native)
+///   同一浏览器环境的 CookieManager
 class RawCookieWriter {
   RawCookieWriter._()
     : _forceNativeChannel = false,
@@ -74,7 +74,7 @@ class RawCookieWriter {
       (!_forceDartFallback &&
           (io.Platform.isAndroid || io.Platform.isIOS || io.Platform.isMacOS));
 
-  /// 当前平台是否走 Dart fallback (flutter_inappwebview CookieManager)。
+  /// 当前平台是否走 桌面 CookieManager。
   bool get _hasDartFallback =>
       _forceDartFallback ||
       (!_forceNativeChannel && (io.Platform.isWindows || io.Platform.isLinux));
@@ -322,10 +322,8 @@ class RawCookieWriter {
   ///
   /// 平台差异：
   /// - iOS / macOS：`WKHTTPCookieStore.getAllCookies()` 返回完整字段
-  /// - Android（新 WebView）：通过 `WebViewCompat.getCookieInfo` 返回完整字段
+  /// - Android（新 WebView）：通过 `CookieManagerCompat.getCookieInfo` 返回完整字段
   /// - Android（旧 WebView）：仅能拿到 name + value，其它字段为 null
-  ///
-  /// 验证项：V12（flutter_inappwebview Android getCookies 实际行为）。
   Future<List<CookieFullInfo>> getAllCookieInfos(String url) async {
     final result = await _getAllCookieInfosShared(url);
     if (result.failed && Zone.current[_throwOnReadFailureKey] == true) {

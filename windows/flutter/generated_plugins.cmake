@@ -10,9 +10,9 @@ list(APPEND FLUTTER_PLUGIN_LIST
   file_selector_windows
   flutter_acrylic
   flutter_avif_windows
-  flutter_inappwebview_windows
   flutter_secure_storage_windows
   flutter_timezone
+  fluxdo_webview
   gal
   irondash_engine_context
   local_auth_windows

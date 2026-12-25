@@ -1,11 +1,9 @@
 import 'dart:async';
-import 'dart:collection';
 import 'dart:convert';
 import 'dart:io' as io;
 
 import 'package:flutter/foundation.dart';
-import 'package:flutter/services.dart';
-import 'package:flutter_inappwebview/flutter_inappwebview.dart';
+import 'package:fluxdo_webview/fluxdo_webview.dart';
 
 import '../constants.dart';
 import '../utils/frame_jank_monitor.dart';
@@ -15,6 +13,7 @@ import 'cf_clearance_authority.dart';
 import 'network/cookie/boundary_sync_service.dart';
 import 'network/cookie/cookie_jar_service.dart';
 import 'network/cookie/webview_cookie_priming.dart';
+import 'webview/background_webview.dart';
 import 'webview_settings.dart';
 import 'windows_webview_environment_service.dart';
 
@@ -50,10 +49,10 @@ class CfClearanceRefreshService {
   String? _sitekey;
 
   /// 持久 HeadlessWebView（保持 Turnstile widget 存活）。
-  HeadlessInAppWebView? _headlessWebView;
+  BackgroundWebView? _headlessWebView;
 
   /// 当前 HeadlessWebView 对应的 controller。
-  InAppWebViewController? _webViewController;
+  WebViewController? _webViewController;
 
   bool _isRunning = false;
   bool _isDisposing = false;
@@ -66,28 +65,10 @@ class CfClearanceRefreshService {
   /// 而不是各自提前返回、让调用方误以为 WebView 已经销毁干净。
   Future<void>? _disposingFuture;
 
-  /// 按实例身份去重的单飞销毁表。
-  ///
-  /// 五端 `flutter_inappwebview` 的 `HeadlessInAppWebView.dispose()` 在 `await channel.invokeMethod('dispose')`
-  /// 返回之后才把 `_running` 置 `false`；单飞表避免 `_disposeWebViewImpl` 与 `_createAndRunWebView`
-  /// 早退路径并发对同一实例发出二次 dispose。
-  final Map<HeadlessInAppWebView, Future<void>> _inFlightWebViewDisposes =
-      Map<HeadlessInAppWebView, Future<void>>.identity();
-
-  /// 按实例身份跟踪正在执行 `webView.run()` 的启动收尾 Future（内部已吞错，供销毁侧安全等待）。
-  final Map<HeadlessInAppWebView, Future<void>> _inFlightWebViewRuns =
-      Map<HeadlessInAppWebView, Future<void>>.identity();
-
-  /// 记录已完成销毁或未启动回滚的实例（弱引用 Expando，不阻止 GC 回收）。
-  final Expando<bool> _cleanedUpWebViews = Expando<bool>(
-    'cfRefreshCleanedUpWebView',
-  );
-
-  /// 记录原生 `dispose()` 抛错、尚未确认清理干净的实例（按引用身份去重）。
-  /// 只要集合非空，`stop()` 不得早退或伪装成功，启动/恢复入口亦不得创建第二个实例，
-  /// 直至重试清理真正成功。
-  final Set<HeadlessInAppWebView> _uncleanedWebViews =
-      LinkedHashSet<HeadlessInAppWebView>.identity();
+  /// 会话自身处理启动和关闭的先后顺序。续期服务只跟踪尚未确认关闭的会话，
+  /// 避免下一次续期或手动验证与旧实例重叠。
+  final _pendingCloses = <Future<void>>{};
+  final _uncleanedWebViews = <BackgroundWebView>{};
 
   /// 仅测试用：覆写 `Platform.isWindows` 判定，使 Windows 宿主机也能覆盖非 Windows 生命周期竞态。
   @visibleForTesting
@@ -235,14 +216,8 @@ class CfClearanceRefreshService {
     _startWebView();
   }
 
-  /// 停止服务。返回的 Future 在真正需要"确保 WebView 已销毁完毕再继续"的
-  /// 调用点（如 [CfChallengeService.showManualVerify] 起自己的验证 WebView
-  /// 之前）应该 await；其余生命周期钩子等不关心时序的调用点可以不 await
-  /// （fire-and-forget，跟之前行为一致）。
-  ///
-  /// 之前这里是同步方法内部 `unawaited(_disposeWebView(...))`：调用方拿不到
-  /// 完成信号，紧接着立刻建自己的验证 WebView，两个 WebView 短暂共存，实测
-  /// 会撞上 flutter_inappwebview_windows_plugin 的一处原生崩溃（0xc0000005）。
+  /// 等待创建和销毁中的页面全部收尾。手动验证须等静默续期彻底停止，
+  /// 再创建自己的页面，避免同一 Cookie 存储被两次验证同时改写。
   Future<void> stop() async {
     _pausedByLifecycle = false;
     if (!_shouldBeRunning &&
@@ -250,8 +225,7 @@ class CfClearanceRefreshService {
         !_isDisposing &&
         _headlessWebView == null &&
         _webViewController == null &&
-        _inFlightWebViewDisposes.isEmpty &&
-        _inFlightWebViewRuns.isEmpty &&
+        _pendingCloses.isEmpty &&
         _uncleanedWebViews.isEmpty) {
       return;
     }
@@ -382,9 +356,7 @@ class CfClearanceRefreshService {
     }
     if (!_canStartGeneration(gen)) return;
 
-    if (_inFlightWebViewDisposes.isNotEmpty ||
-        _inFlightWebViewRuns.isNotEmpty ||
-        _uncleanedWebViews.isNotEmpty) {
+    if (_pendingCloses.isNotEmpty || _uncleanedWebViews.isNotEmpty) {
       try {
         await _waitForAllInFlightCleanup(retryUncleaned: true);
       } catch (e) {
@@ -394,10 +366,9 @@ class CfClearanceRefreshService {
       if (!_canStartGeneration(gen)) return;
     }
 
-    final originLoadCompleter = Completer<void>();
     final html = _buildTurnstileHtml(sitekey);
-    late final HeadlessInAppWebView webView;
-    webView = HeadlessInAppWebView(
+    late final BackgroundWebView webView;
+    webView = createBackgroundWebView(
       webViewEnvironment: _isWindows
           ? WindowsWebViewEnvironmentService.instance.environment
           : null,
@@ -417,10 +388,12 @@ class CfClearanceRefreshService {
         WebViewSettings.registerJsErrorReporter(controller);
         _registerJavaScriptHandlers(controller, gen);
       },
-      onLoadStop: (_, url) {
-        if (!originLoadCompleter.isCompleted) {
-          originLoadCompleter.complete();
+      onProcessTerminated: (_) {
+        if (_isActiveWebView(gen, webView)) {
+          _recordFailure('renderer_gone', gen: gen, restart: true);
         }
+      },
+      onLoadStop: (_, url) {
         if (_isActiveWebView(gen, webView)) {
           _lastSignalAt = DateTime.now();
           unawaited(_syncAndCheckCookies('load_stop', gen));
@@ -442,30 +415,15 @@ class CfClearanceRefreshService {
       // WebView 创建/加载在平台主线程执行重活,与掉帧时间轴对齐归因
       FrameJankMonitor.logEvent('WEBVIEW', 'CfRefresh run() 开始');
 
-      final runFuture = webView.run();
-      // 供 _disposeSingleWebView / stop() 等待启动收尾，异常仍由下方 `await runFuture` 处理。
-      final settledRunFuture = runFuture.then<void>(
-        (_) {},
-        onError: (Object _, StackTrace _) {},
-      );
-      _inFlightWebViewRuns[webView] = settledRunFuture;
-      try {
-        await runFuture;
-      } finally {
-        if (identical(_inFlightWebViewRuns[webView], settledRunFuture)) {
-          _inFlightWebViewRuns.remove(webView);
-        }
-      }
+      await webView.start();
       FrameJankMonitor.logEvent('WEBVIEW', 'CfRefresh run() 完成');
-      // 五端 HeadlessInAppWebView.dispose() 在 run() 返回前（!_running）会静默 no-op；
-      // 若在 run() 期间发生 stop()/restart/pause()，此处必须主动销毁已创建的原生实例，
-      // 防止刚启动完成的 Headless WebView 永久孤儿化。
+      // 创建过程中可能已切换前后台或停止续期。
       if (!_isActiveWebView(gen, webView)) {
         await _disposeOrphanedWebView(webView, reason: 'stale_after_run');
         return;
       }
 
-      final controller = webView.webViewController;
+      final controller = webView.controller;
       if (controller == null) {
         throw StateError('Headless WebView controller is null');
       }
@@ -482,38 +440,10 @@ class CfClearanceRefreshService {
       _knownWebViewValues = baseline.knownValues;
       _baselineCaptured = baseline.captured;
 
-      if (_isWindows) {
-        await controller.loadUrl(
-          urlRequest: URLRequest(url: WebUri(_windowsBootstrapUrl)),
-        );
-        if (!_isActiveWebView(gen, webView)) {
-          await _disposeOrphanedWebView(
-            webView,
-            reason: 'stale_after_bootstrap_load',
-          );
-          return;
-        }
-        try {
-          await originLoadCompleter.future.timeout(const Duration(seconds: 8));
-        } on TimeoutException {
-          debugPrint('[CfRefresh] Windows origin bootstrap load timeout');
-        }
-        if (!_isActiveWebView(gen, webView)) {
-          await _disposeOrphanedWebView(
-            webView,
-            reason: 'stale_after_bootstrap_wait',
-          );
-          return;
-        }
-        await _writeTurnstileHtml(controller, html);
-      } else {
-        await controller.loadData(
-          data: html,
-          baseUrl: WebUri(AppConstants.baseUrl),
-          mimeType: 'text/html',
-          encoding: 'utf-8',
-        );
-      }
+      await controller.loadData(
+        data: html,
+        baseUrl: Uri.parse(AppConstants.baseUrl),
+      );
 
       if (!_isActiveWebView(gen, webView)) {
         await _disposeOrphanedWebView(webView, reason: 'stale_after_load');
@@ -531,7 +461,7 @@ class CfClearanceRefreshService {
     }
   }
 
-  void _registerJavaScriptHandlers(InAppWebViewController controller, int gen) {
+  void _registerJavaScriptHandlers(WebViewController controller, int gen) {
     controller.addJavaScriptHandler(
       handlerName: 'onCfRefreshSignal',
       callback: (args) {
@@ -595,31 +525,8 @@ class CfClearanceRefreshService {
     }
   }
 
-  Future<void> _writeTurnstileHtml(
-    InAppWebViewController controller,
-    String html,
-  ) async {
-    final encodedHtml = jsonEncode(html);
-    await controller.evaluateJavascript(
-      source:
-          '''
-document.open();
-document.write($encodedHtml);
-document.close();
-''',
-    );
-  }
-
-  /// stale_refresh 的轻量恢复:**原地重载** Turnstile 页面,不销毁重建
-  /// WebView 实例。
-  ///
-  /// 旧路径(dispose → priming 逐 cookie 三段式 → HeadlessInAppWebView.run
-  /// → loadData)每一步都是平台主线程的重活,滚动中撞上 = vsyncOverhead
-  /// 型掉帧(诊断实测 ov 50~97ms)。重载只有一次 loadData/loadUrl 调用,
-  /// 平台线程占用降一个量级;cookie 环境未变,无需重新 priming。
-  ///
-  /// 连续多次重载仍无 cookie 更新(说明不是页面卡死而是环境问题)才
-  /// 退回完全重建,由 [_recordFailure] 的既有退避逻辑接管。
+  /// 停滞时先原地重载文档，复用已准备好的 Cookie 和浏览器实例。
+  /// 连续重载仍未更新时再按原退避策略重建。
   static const int _maxReloadsBeforeRestart = 2;
   int _staleReloads = 0;
 
@@ -655,16 +562,10 @@ document.close();
       _baselineCaptured = baseline.captured;
 
       final html = _buildTurnstileHtml(sitekey);
-      if (_isWindows) {
-        await _writeTurnstileHtml(controller, html);
-      } else {
-        await controller.loadData(
-          data: html,
-          baseUrl: WebUri(AppConstants.baseUrl),
-          mimeType: 'text/html',
-          encoding: 'utf-8',
-        );
-      }
+      await controller.loadData(
+        data: html,
+        baseUrl: Uri.parse(AppConstants.baseUrl),
+      );
       if (!_isActiveWebView(gen, webView)) return;
       // 重载视为一次活动,把 stale 窗口锚点前移,避免下个 health tick
       // 立即再次触发
@@ -676,111 +577,34 @@ document.close();
     }
   }
 
-  void _removeJavaScriptHandlers(InAppWebViewController controller) {
+  void _removeJavaScriptHandlers(WebViewController controller) {
     controller.removeJavaScriptHandler(handlerName: 'onCfRefreshSignal');
     controller.removeJavaScriptHandler(handlerName: 'onTurnstileToken');
     controller.removeJavaScriptHandler(handlerName: 'onTurnstileExpired');
     controller.removeJavaScriptHandler(handlerName: 'onTurnstileError');
   }
 
-  /// 回滚未进入 running 态的 [HeadlessInAppWebView]：
-  ///
-  /// 五端 `flutter_inappwebview` 均在 `run()` 内部先 `_init()` 创建 controller 并向
-  /// `BinaryMessenger` 注册 headless 与 controller 两条 `MethodChannel` 处理器，再
-  /// `invokeMethod('run')`。当平台 `run` 抛错时 `_running` 仍为 `false`，插件自身的
-  /// `webView.dispose()` 会直接跳过，此处显式清理 controller 并解绑平台通道处理器，
-  /// 防止旧实例随通道回调永久滞留内存。
-  void _rollbackUnstartedWebView(
-    HeadlessInAppWebView webView, {
+  Future<void> _disposeSingleWebView(
+    BackgroundWebView webView, {
     required String reason,
   }) {
-    try {
-      final controller = webView.webViewController;
-      if (controller != null) {
-        _removeJavaScriptHandlers(controller);
-        controller.dispose();
-      }
-    } catch (e) {
-      CfChallengeLogger.log(
-        '[CfRefresh] 回滚未启动 WebView controller 异常 ($reason): $e',
+    final closing = webView.close();
+    if (_pendingCloses.add(closing)) {
+      unawaited(
+        closing.then<void>(
+          (_) {
+            _pendingCloses.remove(closing);
+            _uncleanedWebViews.remove(webView);
+          },
+          onError: (Object error, StackTrace _) {
+            _pendingCloses.remove(closing);
+            _uncleanedWebViews.add(webView);
+            CfChallengeLogger.log('[CfRefresh] WebView 销毁异常 ($reason): $error');
+          },
+        ),
       );
     }
-
-    final id = webView.id;
-    if (id.isNotEmpty) {
-      try {
-        MethodChannel(
-          'com.pichillilorenzo/flutter_headless_inappwebview_$id',
-        ).setMethodCallHandler(null);
-        MethodChannel(
-          'com.pichillilorenzo/flutter_inappwebview_$id',
-        ).setMethodCallHandler(null);
-      } catch (e) {
-        CfChallengeLogger.log(
-          '[CfRefresh] 解绑未启动 WebView 通道处理器异常 ($reason): $e',
-        );
-      }
-    }
-  }
-
-  /// 对单个 [HeadlessInAppWebView] 执行按引用去重的单飞销毁或未启动回滚。
-  ///
-  /// 若该实例仍在 `run()` 启动中，会先等待其启动收尾，再按最终运行态执行
-  /// `webView.dispose()` 或 `_rollbackUnstartedWebView()`，保证 `await stop()`
-  /// 返回前旧实例已彻底收尾且绝不二次 dispose。
-  Future<void> _disposeSingleWebView(
-    HeadlessInAppWebView webView, {
-    required String reason,
-  }) {
-    final existing = _inFlightWebViewDisposes[webView];
-    if (existing != null) return existing;
-    if (_cleanedUpWebViews[webView] == true) return Future.value();
-
-    final future = () async {
-      final pendingRun = _inFlightWebViewRuns[webView];
-      if (pendingRun != null) {
-        await pendingRun;
-      }
-
-      if (webView.isRunning()) {
-        try {
-          final controller = webView.webViewController;
-          if (controller != null) {
-            _removeJavaScriptHandlers(controller);
-          }
-        } catch (e) {
-          CfChallengeLogger.log('[CfRefresh] 移除 JS handlers 异常 ($reason): $e');
-        }
-        try {
-          await webView.dispose();
-        } catch (e) {
-          // 原生销毁失败时不得标记为已清理，保留到 _uncleanedWebViews 供后续重试并上抛异常。
-          _uncleanedWebViews.add(webView);
-          CfChallengeLogger.log('[CfRefresh] WebView dispose 异常 ($reason): $e');
-          rethrow;
-        }
-      } else {
-        _rollbackUnstartedWebView(webView, reason: reason);
-      }
-      _uncleanedWebViews.remove(webView);
-      _cleanedUpWebViews[webView] = true;
-    }();
-    _inFlightWebViewDisposes[webView] = future;
-    // 在同一个微任务中直接移除登记表并吸收错误，既不向 Zone 泄漏未捕获异常，
-    // 也保留返回给调用方的 future 的原始错误语义。
-    void clearInFlightDispose() {
-      if (identical(_inFlightWebViewDisposes[webView], future)) {
-        _inFlightWebViewDisposes.remove(webView);
-      }
-    }
-
-    unawaited(
-      future.then<void>(
-        (_) => clearInFlightDispose(),
-        onError: (Object _, StackTrace _) => clearInFlightDispose(),
-      ),
-    );
-    return future;
+    return closing;
   }
 
   /// 等待所有在途销毁与启动收尾 Future 全部 settle；必要时对未确认清理的实例重试销毁。
@@ -791,35 +615,20 @@ document.close();
     Object? firstError;
     StackTrace? firstStackTrace;
 
-    Future<void> settleAll(List<Future<void>> futures) async {
-      await Future.wait(
-        futures.map(
-          (future) => future.then<void>(
-            (_) {},
-            onError: (Object error, StackTrace stackTrace) {
-              if (firstError == null) {
-                firstError = error;
-                firstStackTrace = stackTrace;
-              }
-            },
-          ),
-        ),
-      );
+    Future<void> drain() async {
+      while (_disposingFuture != null || _pendingCloses.isNotEmpty) {
+        try {
+          await Future.wait<void>([?_disposingFuture, ..._pendingCloses]);
+        } catch (error, stackTrace) {
+          firstError ??= error;
+          firstStackTrace ??= stackTrace;
+        }
+      }
     }
 
-    while (true) {
-      final pending = <Future<void>>[
-        ?_disposingFuture,
-        ..._inFlightWebViewDisposes.values,
-        ..._inFlightWebViewRuns.values,
-      ];
-      if (pending.isEmpty) break;
-      await settleAll(pending);
-    }
-
+    await drain();
     if (retryUncleaned && firstError == null && _uncleanedWebViews.isNotEmpty) {
-      final snapshot = _uncleanedWebViews.toList(growable: false);
-      for (final webView in snapshot) {
+      for (final webView in _uncleanedWebViews.toList(growable: false)) {
         try {
           await _disposeSingleWebView(webView, reason: 'retry_cleanup');
         } catch (error, stackTrace) {
@@ -827,15 +636,7 @@ document.close();
           firstStackTrace ??= stackTrace;
         }
       }
-      while (true) {
-        final pending = <Future<void>>[
-          ?_disposingFuture,
-          ..._inFlightWebViewDisposes.values,
-          ..._inFlightWebViewRuns.values,
-        ];
-        if (pending.isEmpty) break;
-        await settleAll(pending);
-      }
+      await drain();
     }
 
     if (firstError != null) {
@@ -853,7 +654,7 @@ document.close();
   /// 仅当 `_headlessWebView` 仍指向当前 [webView] 时才清空服务运行态引用，
   /// 防止旧代际早退误杀已经接管的新代际实例；同时确保该半成品 [webView] 一定被释放。
   Future<void> _disposeOrphanedWebView(
-    HeadlessInAppWebView webView, {
+    BackgroundWebView webView, {
     required String reason,
   }) async {
     if (identical(_headlessWebView, webView)) {
@@ -866,7 +667,7 @@ document.close();
     try {
       await _disposeSingleWebView(webView, reason: reason);
     } catch (e) {
-      // 失败已保留在 _inFlightWebViewDisposes[webView] 与 _uncleanedWebViews 供
+      // 失败实例保留在 _uncleanedWebViews，交给
       // stop() / 下次启动重试处理；此处捕获避免后台启动任务向 Zone 泄漏未捕获异常。
       CfChallengeLogger.log('[CfRefresh] 孤儿 WebView 销毁失败 ($reason): $e');
     }
@@ -1045,7 +846,7 @@ document.close();
   /// 调用方须在 `await` 返回并确认当前代际与实例仍有效后再提交共享状态，
   /// 防止旧 WebView 的基线读取晚返回覆盖新实例基线。
   Future<({Set<String> knownValues, bool captured})> _readKnownWebViewBaseline(
-    InAppWebViewController controller, {
+    WebViewController controller, {
     required String? incumbentCookieValue,
   }) async {
     final known = <String>{
@@ -1373,7 +1174,7 @@ document.close();
     return gen == _generation && _isRunning && !_isDisposing && _isForeground;
   }
 
-  bool _isActiveWebView(int gen, HeadlessInAppWebView webView) {
+  bool _isActiveWebView(int gen, BackgroundWebView webView) {
     return _canHandleGeneration(gen) && identical(_headlessWebView, webView);
   }
 
@@ -1459,8 +1260,6 @@ document.close();
     return int.tryParse(value?.toString() ?? '') ?? 0;
   }
 
-  String get _windowsBootstrapUrl => '${AppConstants.baseUrl}/robots.txt';
-
   // ---------------------------------------------------------------------------
   // HTML 模板
   // ---------------------------------------------------------------------------
@@ -1472,6 +1271,7 @@ document.close();
 <html>
 <head>
   <meta charset="utf-8">
+  <link rel="icon" href="data:,">
   <meta name="viewport" content="width=device-width, initial-scale=1">
   <style>
     html, body {

@@ -4,7 +4,7 @@ import 'dart:typed_data';
 
 import 'package:dio/dio.dart';
 import 'package:enhanced_cookie_jar/enhanced_cookie_jar.dart';
-import 'package:flutter_inappwebview/flutter_inappwebview.dart' show Cookie;
+import 'package:fluxdo_webview/fluxdo_webview.dart' show Cookie;
 import 'package:flutter_secure_storage/flutter_secure_storage.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:fluxdo/constants.dart';

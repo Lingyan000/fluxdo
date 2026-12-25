@@ -2,7 +2,7 @@ import 'dart:async';
 import 'dart:convert';
 
 import 'package:flutter/services.dart';
-import 'package:flutter_inappwebview/flutter_inappwebview.dart';
+import 'package:fluxdo_webview/fluxdo_webview.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:fluxdo/l10n/s.dart';
@@ -102,30 +102,30 @@ void main() {
         ),
       ),
     );
-    platform.webView!.params.onWebViewCreated!(platform.controller.wrapped);
+    platform.webView!.params.onWebViewCreated!(platform.controller);
     await tester.pump();
   }
 
   Future<void> startChallenge(WidgetTester tester) async {
     platform.controller.documentHtml = challengeHtml;
     platform.webView!.params.onPageCommitVisible!(
-      platform.controller.wrapped,
-      WebUri(verifyUrl),
+      platform.controller,
+      Uri.parse(verifyUrl),
     );
     await tester.pump();
   }
 
   void startNavigation() {
     platform.webView!.params.onLoadStart!(
-      platform.controller.wrapped,
-      WebUri(verifyUrl),
+      platform.controller,
+      Uri.parse(verifyUrl),
     );
   }
 
   void blockedResponse({bool challengeHeader = true}) {
     platform.webView!.params.onReceivedHttpError!(
-      platform.controller.wrapped,
-      WebResourceRequest(url: WebUri(verifyUrl), isForMainFrame: true),
+      platform.controller,
+      WebResourceRequest(url: Uri.parse(verifyUrl), isForMainFrame: true),
       WebResourceResponse(
         statusCode: 403,
         headers: challengeHeader ? {'cf-mitigated': 'challenge'} : {},
@@ -141,8 +141,8 @@ void main() {
 
   void reachOrigin() {
     platform.webView!.params.onReceivedHttpError!(
-      platform.controller.wrapped,
-      WebResourceRequest(url: WebUri(verifyUrl), isForMainFrame: true),
+      platform.controller,
+      WebResourceRequest(url: Uri.parse(verifyUrl), isForMainFrame: true),
       WebResourceResponse(
         statusCode: 404,
         headers: {'content-type': 'text/html'},
@@ -422,8 +422,8 @@ void main() {
     await platform.controller.widgetEvent('interactiveBegin');
     await tester.pump(const Duration(milliseconds: 300));
     platform.webView!.params.onLoadStart!(
-      platform.controller.wrapped,
-      WebUri(verifyUrl),
+      platform.controller,
+      Uri.parse(verifyUrl),
     );
     await elapse(tester, const Duration(seconds: 2));
     expect(promoted, 0);
@@ -818,11 +818,16 @@ void main() {
       final results = <bool>[];
       await startInteraction(tester, results);
       var reads = 0;
+      var available = false;
+      // 首次探测能看到新值，随后的同步暂时读不到。Windows 的 CDP
+      // 读取为空时还会回退到普通接口，两个入口应看到相同的缺失状态。
       platform.cookies.readSnapshot = () async =>
-          ++reads == 2 ? [] : [cfTestCookie('fresh')];
+          ++reads == 1 || available ? [cfTestCookie('fresh')] : [];
       await endInteraction(tester);
+      expect(reads, greaterThanOrEqualTo(2));
       expect(results, isEmpty);
       expect(await CookieJarService().getCfClearance(), isNull);
+      available = true;
       await elapse(tester, CfTapPolicy.clearancePollInterval);
       expect(results, [true]);
       expect(await CookieJarService().getCfClearance(), 'fresh');

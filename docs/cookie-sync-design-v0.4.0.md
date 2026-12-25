@@ -17,7 +17,7 @@
 | `[RFC]` | IETF RFC / 标准协议规范 | 最高 |
 | `[平台]` | Apple/Google 官方 API 文档或源码 | 最高 |
 | `[BUG]` | 平台官方 issue tracker 已确认 | 高 |
-| `[源码]` | 第三方库源码（flutter_inappwebview / WebKit / Chromium） | 高 |
+| `[源码]` | 插件与浏览器源码（fluxdo_webview / WebKit / Chromium） | 高 |
 | `[社区]` | 多人实测验证的社区结论 | 中 |
 | `[项目]` | 本项目代码或运行时实测 | 高（本项目内） |
 | `[内部]` | 项目内部经验 / 团队约定 | 中 |
@@ -154,7 +154,7 @@
 
 **依据**：
 - `[平台]` [Android Developer: CookieManager](https://developer.android.com/reference/android/webkit/CookieManager) 只提供 `getCookie(url) → String`，返回拼接字符串如 `"_t=xxx; _t=yyy"`
-- `[源码]` `flutter_inappwebview` 的 Android 实现在旧设备上就是包装这个 API（详见 [docs/cookie-sync-status.md §平台 cookie 属性获取能力](./cookie-sync-status.md)）
+- `[源码]` Android 插件在旧版 WebView 上使用这个 API（详见 [平台 Cookie 属性获取能力](./cookie-sync-status.md)）
 - `[项目]` `lib/services/network/cookie/boundary_sync_service.dart:128-165` 整段 domain 兜底逻辑就是在补救这个缺陷
 
 **设计含义**：
@@ -562,7 +562,7 @@ class WebViewCookiePriming {
 |----|------|
 | jar 初始化 | `CookieJarService.initialize()` 必须在 `runApp` 之前 `await` 完成 |
 | Priming 容忍 jar 未就绪 | `prime()` 入口必须 `await jar.initialize()` 兜底 |
-| Priming 等 WV ready | 通过 `WindowsWebViewEnvironmentService` / inappwebview 的 ready 信号 |
+| Priming 等 WV ready | 通过 `WindowsWebViewEnvironmentService` 和网页会话的启动信号 |
 | 同 url 并发 prime 去重 | 所有调用进入同一个 `_primingFuture<url>` 等待 |
 | 路径 A 第一个请求 | 不需要等 WV ready（路径 A 不依赖 WV） |
 | 路径 B 第一个请求 | 必须等 priming 完成 |
@@ -1088,7 +1088,7 @@ grep -rn "RawSetCookieQueue\|_repairDuplicatedSessionCookies\|flushToWebView" li
 | iOS (`AppDelegate.swift`) | 新增 `nukeAllVariants` / `deleteExactCookie` / `getAllCookieInfos` / `countCookiesByName` 通道；保留现有 `setRawCookie` |
 | Android (`MainActivity.kt`) | 同上，但用 `CookieManager` 实现（不依赖 CDP） |
 | Windows | 复用现有 CDP 通道（CDP 在 Windows 上稳定可用） |
-| Linux | 待补，可暂用现有 `flutter_inappwebview` 兜底 |
+| Linux | 通过 `fluxdo_webview` 调用 WPE 的 Cookie 管理器 |
 
 ### 8.5 一次性迁移
 
@@ -1167,7 +1167,7 @@ final migrations = <Migration>[
 | V9 | WV 启动 priming 在已有 ~100 条非 critical cookie 的 WV 上是否仍能 < 300ms | 低 |
 | V10 | 自愈 retry 后产生的新 Set-Cookie 会不会触发二次自愈（防递归检验） | 高 |
 | V11 | `package:synchronized` 的 `Lock.synchronized()` 是否支持 `await` 配合 `Future.timeout`，超时后能否安全释放（如不支持，需自己包装 `_TimeoutAwareLock`） | 中 |
-| V12 | `flutter_inappwebview` 在 Android 上 `cookieManager.getCookies(url:)` 的实际实现——是否就是包装 `CookieManager.getCookie()` 拆分字符串；httpOnly cookie 能否返回；返回顺序是否稳定 | 中 |
+| V12 | Android 旧版 WebView 通过 `CookieManager.getCookie()` 拆分字符串时，HttpOnly Cookie 的可见性与返回顺序 | 中 |
 | V13 | iOS WKWebView 网络进程 (com.apple.WebKit.Networking) 与 app 进程的 cookie 操作 IPC 实际延迟——决定 SelfHealing 在 sweep 后 `wait 100ms` 是否够用，Nuclear Reset 后 `wait 200ms` 是否够用 | 中 |
 
 **清单执行约定**：

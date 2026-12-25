@@ -170,6 +170,16 @@ mise l10n -- --force
 - Windows / iOS 平台工程已移除内置 cargo / shell build hook，只消费仓库脚本预先落盘的 native 产物
 - macOS 保留一个轻量级 bundle copy/sign 阶段，只负责拷贝和签名已准备好的 native 产物
 
+## 网页视图
+
+五个平台共用工作区插件 `packages/fluxdo_webview`。新增前台页面通过
+`buildAppWebView` 创建，后台任务使用 `createBackgroundWebView`。
+页面保活、关页和并发请求的约束见[网页会话与后台复用](shared-webview-runtime.md)。
+
+Windows 需要在 PATH 中提供 `nuget.exe`，CMake 会在构建目录还原固定版本的
+WebView2 SDK。运行时使用系统 WebView2。Android 使用系统 WebView，iOS 和
+macOS 共用 `darwin` 下的 WKWebView 实现。
+
 ## Linux 桌面开发（Arch / Omarchy）
 
 通过 `mise install` 安装 `mise.toml` 固定的 Flutter 3.50.3、Rust 1.96.0 与 JDK 21。
@@ -178,7 +188,7 @@ mise l10n -- --force
 
 ```bash
 sudo pacman -S --needed base-devel clang cmake ninja pkgconf python git curl xz \
-  gtk3 libx11 libxi libepoxy libsecret wayland wpewebkit alsa-lib mpv \
+  gtk3 libx11 libxi libepoxy libsecret glib-networking wayland wpewebkit alsa-lib mpv \
   gst-plugins-base gst-plugins-good gst-libav mise
 mise install
 flutter doctor -v
@@ -187,11 +197,12 @@ mise dev linux
 
 `flutter doctor` 的 Linux toolchain 应通过；只开发 Linux 桌面时不需要配置
 Android SDK 或 Chrome。项目启动入口会自动准备依赖、国际化代码、证书和
-`linux/runner/native/libfluxdo_net.so`，不要跳过原生库准备而直接运行 `flutter run`。
+`linux/runner/native/libfluxdo_core.so`，不要跳过原生库准备而直接运行 `flutter run`。
 
 新版 Arch 的 `wpewebkit` 提供 WPEPlatform 和 headless 后端，已不再提供旧的
-`libwpe` / `wpebackend-fdo` 包。项目会优先使用 WPEPlatform；旧发行版使用
-FDO 后端时仍需要这两个旧库。音频依赖 GStreamer，视频依赖系统 `libmpv`，
+`libwpe` / `wpebackend-fdo` 包。CMake 检测到 `wpe_buffer_get_display` 时使用
+WPEPlatform。旧接口中最后一帧与视图会互相持有，因此这类发行版需要安装
+`libwpe` 和 `wpebackend-fdo`。音频依赖 GStreamer，视频依赖系统 `libmpv`，
 仅安装 Flutter 工具链不足以运行完整应用。
 
 在 Try Omarchy 中开发时，建议把 Windows 共享目录中的源码同步到 Linux
@@ -210,14 +221,14 @@ CARGO_BUILD_JOBS=3 CARGO_PROFILE_DEV_DEBUG=0 CARGO_INCREMENTAL=0 mise dev linux
 验证 Linux WebView 的 SSL 回调与本地 HTTPS 加载（需要 `openssl` 和图形会话）：
 
 ```bash
-flutter test packages/flutter_inappwebview_linux/test/server_trust_callback_test.dart
+flutter test test/services/webview/webview_bridge_test.dart
 FLUXDO_LIVE=1 flutter test test/services/network/core/net_core_webview_trust_test.dart
 dart tool/flutterw.dart run -d linux -t tool/linux_webview_smoke.dart
 ```
 
 冒烟入口会创建临时自签名证书和仅监听回环地址的 HTTPS 服务，验证拒绝证书、
 异步允许证书后的首次加载重试、DER 证书传递、JavaScript 和 Cookie 互通，
-以及可见 `InAppWebView` 的 HTTPS origin、keepAlive 卸载恢复、iframe 重定向与
+以及可见 `WebView` 的 HTTPS origin、保活页面卸载恢复、iframe 重定向与
 消息交互、主页面离站拦截。
 WPE 的导航动作只提供目标窗口名称，无法可靠区分主页面和无名 iframe；Linux
 小程序使用 `onNavigationResponse` 的主框架标记处理离站，避免把 `frame-host`
@@ -225,6 +236,15 @@ WPE 的导航动作只提供目标窗口名称，无法可靠区分主页面和�
 它不会安装系统证书或使用论坛账号，结束时清理临时文件并退出；结果输出为
 `FLUXDO_WEBVIEW_SMOKE` JSON，可用环境变量 `FLUXDO_SMOKE_REPORT` 指定报告路径。
 完成后使用 `mise dev linux` 恢复正常应用入口。
+
+Linux 的原生回收测试会在临时会话中加载本地 HTML，检查关页后上下文和网页
+能否释放。WPEPlatform 还会等到首帧绘制，检查底层视图和显示设备的弱引用。
+在已经配置过的 Linux 构建目录下执行，以下用 x64 调试构建举例。
+
+```bash
+cmake --build build/linux/x64/debug --target fluxdo_webview_lifetime_test
+build/linux/x64/debug/plugins/fluxdo_webview/fluxdo_webview_lifetime_test
+```
 
 ## macOS 代码签名
 

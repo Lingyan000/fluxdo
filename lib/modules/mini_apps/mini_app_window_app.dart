@@ -3,6 +3,7 @@ import 'dart:convert';
 import 'dart:io';
 
 import 'package:desktop_multi_window/desktop_multi_window.dart';
+import 'package:flutter/foundation.dart' show BindingBase, kDebugMode;
 import 'package:material_ui/material_ui.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
@@ -37,7 +38,10 @@ Future<void> _closeWindow() async {
 /// 移动端自建引擎使用此入口，桌面子窗口由 main 分流至同一启动链。
 @pragma('vm:entry-point')
 Future<void> miniAppWindowMain() async {
-  FluxdoWidgetsBinding.ensureInitialized();
+  // 调试宿主可能已安装自己的绑定，独立子引擎仍需初始化应用绑定。
+  if (!kDebugMode || BindingBase.debugBindingType() == null) {
+    FluxdoWidgetsBinding.ensureInitialized();
+  }
   // 不等待 getLaunch、偏好或 bootstrap 才 runApp，否则异常发生在首帧之前。
   runApp(
     MiniAppWindowStartup(

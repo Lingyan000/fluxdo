@@ -1,7 +1,9 @@
 import 'dart:async';
 
 import 'package:flutter/foundation.dart';
-import 'package:flutter_inappwebview/flutter_inappwebview.dart';
+import 'package:flutter/painting.dart';
+import 'package:flutter/scheduler.dart';
+import 'package:fluxdo_webview/fluxdo_webview.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 
 import 'auth_session.dart';
@@ -16,10 +18,10 @@ class BrowserTabSession {
     this.injectCss,
     this.windowId,
     this.accountGeneration,
-    Future<void> Function(InAppWebViewKeepAlive)? release,
-  }) : _release = release ?? InAppWebViewController.disposeKeepAlive;
+    Future<void> Function(WebViewKeepAlive)? release,
+  }) : _release = release ?? WebViewPlatform.instance.release;
 
-  var keepAlive = InAppWebViewKeepAlive();
+  var keepAlive = WebViewKeepAlive();
   final String? injectCss;
   late final desktopLinks = BrowserDesktopLinks();
 
@@ -28,10 +30,29 @@ class BrowserTabSession {
 
   /// 普通网页不绑定账号；带身份的小程序在账号变化时立即关闭。
   final int? accountGeneration;
-  final Future<void> Function(InAppWebViewKeepAlive) _release;
+  final Future<void> Function(WebViewKeepAlive) _release;
   String url;
   String title;
-  Uint8List? preview;
+  Uint8List? _preview;
+  Uint8List? get preview => _preview;
+
+  set preview(Uint8List? value) {
+    final previous = _preview;
+    _preview = _closed ? null : value;
+    releaseUnusedPreview(previous);
+    if (_closed) releaseUnusedPreview(value);
+  }
+
+  /// 页面和收起后的标签会共用同一张预览。只移除已不再保留的那张图，
+  /// 仍在显示它的转场由 Flutter 在最后一个监听者离开时释放。
+  void releaseUnusedPreview(Uint8List? bytes) {
+    if (bytes == null || identical(bytes, _preview)) return;
+    final cache = PaintingBinding.instance.imageCache;
+    if (cache.evict(MemoryImage(bytes), includeLive: false)) {
+      // ImageCache 在帧末释放解码资源，撤销超时后可能没有其他绘制请求。
+      SchedulerBinding.instance.ensureVisualUpdate();
+    }
+  }
 
   /// 最近一次网页上报的安全区声明；恢复时先按它布局，避免接回后跳动。
   BrowserPageSafeArea? safeArea;
@@ -63,6 +84,13 @@ class BrowserTabSession {
     _detached = Completer<void>();
   }
 
+  /// 从申请创建起就负责释放，退出页面时可能还没收到创建成功的回调。
+  WebViewKeepAlive acquireWebView() {
+    if (keepAlive.needsReload) initialLoadRequested = false;
+    hasWebView = true;
+    return keepAlive;
+  }
+
   /// 必须在旧路由的 WebView 从组件树卸载之后调用。
   void detach() {
     _detached?.complete();
@@ -86,7 +114,7 @@ class BrowserTabSession {
       final token = keepAlive;
       hasWebView = false;
       initialLoadRequested = false;
-      keepAlive = InAppWebViewKeepAlive();
+      keepAlive = WebViewKeepAlive();
       try {
         await _release(token);
       } catch (error, stack) {

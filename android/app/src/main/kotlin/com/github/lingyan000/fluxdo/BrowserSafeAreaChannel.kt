@@ -5,8 +5,8 @@ import android.os.Build
 import android.view.View
 import android.view.ViewTreeObserver
 import androidx.core.view.ViewCompat
-import com.pichillilorenzo.flutter_inappwebview_android.InAppWebViewFlutterPlugin
-import com.pichillilorenzo.flutter_inappwebview_android.webview.in_app_webview.InAppWebView
+import com.github.lingyan000.fluxdo.webview.FluxdoWebviewPlugin
+import com.github.lingyan000.fluxdo.webview.FluxWebView
 import io.flutter.embedding.engine.FlutterEngine
 import io.flutter.plugin.common.MethodChannel
 import java.lang.ref.WeakReference
@@ -24,10 +24,9 @@ class BrowserSafeAreaChannel(private val engine: FlutterEngine) {
                 return@setMethodCallHandler
             }
             val id = call.argument<String>("keepAliveId")
-            val plugin = engine.plugins.get(InAppWebViewFlutterPlugin::class.java) as? InAppWebViewFlutterPlugin
-            val instance = plugin?.inAppWebViewManager?.keepAliveWebViews?.get(id)
-            val webView = instance?.webView
-            val container = instance?.view
+            val plugin = engine.plugins.get(FluxdoWebviewPlugin::class.java) as? FluxdoWebviewPlugin
+            val webView = plugin?.webView(id)
+            val container = webView?.parent as? View
             if (webView == null || container == null) {
                 result.error("WEBVIEW_NOT_FOUND", "浏览器原生实例不存在", null)
                 return@setMethodCallHandler
@@ -50,7 +49,7 @@ class BrowserSafeAreaChannel(private val engine: FlutterEngine) {
 
 private data class BrowserNativeGeometry(val viewport: Rect, val window: Rect, val fullscreen: Boolean)
 
-private class BrowserInsetsBinding(target: View, webView: InAppWebView) :
+private class BrowserInsetsBinding(target: View, webView: FluxWebView) :
     View.OnAttachStateChangeListener, ViewTreeObserver.OnPreDrawListener {
     private val targetRef = WeakReference(target)
     private val webViewRef = WeakReference(webView)

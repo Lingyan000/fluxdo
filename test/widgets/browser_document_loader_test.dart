@@ -2,7 +2,6 @@ import 'dart:async';
 import 'dart:convert';
 
 import 'package:material_ui/material_ui.dart';
-import 'package:flutter_inappwebview/flutter_inappwebview.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:fluxdo/services/app_logger.dart';
 import 'package:fluxdo/services/network/cookie/cookie_store_observer.dart';
@@ -49,7 +48,7 @@ void main() {
     expect(platform.webView, isNotNull);
     // 读取文档的 WebView 没有错误接收器，开发者模式下也不注入回传脚本。
     expect(platform.webView!.params.initialUserScripts, isEmpty);
-    platform.webView!.params.onWebViewCreated!(platform.controller.wrapped);
+    platform.webView!.params.onWebViewCreated!(platform.controller);
     expect(platform.webView!.params.initialUrlRequest!.url.toString(), target);
   }
 
@@ -57,8 +56,8 @@ void main() {
     platform.controller.documentUrl = url;
     platform.controller.documentHtml = html;
     final callbacks = platform.webView!.params;
-    callbacks.onLoadStart!(platform.controller.wrapped, WebUri(url));
-    callbacks.onLoadStop!(platform.controller.wrapped, WebUri(url));
+    callbacks.onLoadStart!(platform.controller, Uri.parse(url));
+    callbacks.onLoadStop!(platform.controller, Uri.parse(url));
     await tester.pump();
     CookieStoreObserver.instance.resetForTest();
   }

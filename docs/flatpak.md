@@ -22,9 +22,7 @@ CI 分成三部分：
 1. `flatpak_prepare_sources`
    - 用固定版本 Flutter 下载 Linux desktop artifacts。
    - 用仓库内 `.pub-cache` 执行 `flutter pub get`，把 Dart/pub 依赖固化到源码树里。
-   - 对 Linux 插件应用补丁：
-     - `flutter_secure_storage_linux` 的 `json.hpp` 字面量操作符兼容修复。
-     - `flutter_inappwebview_linux` 通过仓库内 vendored `nlohmann_json` 走离线 CMake 配置。
+   - 对 `flutter_secure_storage_linux` 应用 `json.hpp` 字面量操作符兼容补丁。
    - 对 staged Flutter SDK 应用离线补丁，把 `bin/flutter` 改成直接走 `flutter_tools.snapshot`，避免 Linux desktop 内层 `tool_backend.dart -> bin/flutter assemble` 再次触发联网逻辑。
    - 刷新 staged `.pub-cache` 中的 advisory cache 时间戳，避免 Flatpak sandbox 内部的隐藏 pub 校验因为 advisory 刷新而访问 `pub.dev`。
    - 保留 `.flutter-plugins-dependencies`，在 Flatpak 容器内根据它重建 Linux `.plugin_symlinks`，避免 prepare 阶段宿主机的绝对路径在容器里失效。
@@ -44,7 +42,7 @@ CI 分成三部分：
      - `cmake -G Ninja ...`
      - `ninja -C build/linux/x64/release install`
    - 这里不再调用外层 `flutter build linux`，因为它在当前 Flutter 版本里仍会触发一条隐藏的 `pub get` 校验链，对 Flatpak sandbox 来说不可靠。
-   - `flutter_inappwebview_linux` 继续使用真实 WPE 后端，但主应用 CI 不再自己源码编 `wpewebkit`。
+   - `fluxdo_webview` 直接链接 WPE 依赖层。CMake 检测到 `wpe_buffer_get_display` 时使用 WPEPlatform。当前层的 WPE 2.48.7 使用 WPEBackend-FDO，避免最后一帧和视图相互持有。
    - Linux bundle 的 Dart/Flutter 资源仍然通过 CMake 自定义命令里的 `tool_backend.sh -> flutter assemble` 生成；前面已经对 staged SDK 的 `bin/flutter` 做了离线补丁，避免这条链回退到原始 wrapper。
    - `flutter assemble` 会运行 Dart build hooks；`sqlite3` 包（经 `sqflite_common_ffi` 引入）的 hook 默认在构建期从 GitHub 下载预编译库，在离线沙箱内必然失败。根级 `pubspec.yaml` 通过 `hooks.user_defines.sqlite3` 把它切换为编译仓库内 vendored 的 `third_party/sqlite3/sqlite3.c`（amalgamation），保持全程离线，详见 `third_party/sqlite3/README.md`。
    - 最终把生成的 Linux bundle 安装到 `/app/fluxdo`，输出 `.flatpak`。

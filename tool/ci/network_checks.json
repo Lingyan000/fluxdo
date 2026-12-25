@@ -19,11 +19,25 @@
     "test/services/network/proxy_certificate_test.dart",
     "test/services/log/log_policy_test.dart",
     "test/services/webview_session_diagnostics_test.dart",
+    "test/services/webview",
+    "test/services/network/adapters/webview_response_codec_test.dart",
+    "test/services/network/adapters/webview_request_codec_test.dart",
+    "test/services/network/adapters/webview_bridge_cleanup_test.dart",
+    "test/services/network/adapters/webview_shared_runtime_test.dart",
+    "test/services/network/webview",
+    "test/widgets/webview_creation_lifecycle_test.dart",
+    "test/widgets/windows_webview_initial_navigation_test.dart",
+    "test/widgets/windows_webview_surface_test.dart",
     "test/tool/flutter_sdk_patch_test.dart",
     "test/widgets/common/directional_paging_test.dart",
     "test/architecture"
   ],
   "dart_analyze": [
+    "packages/fluxdo_webview/lib",
+    "lib/services/network/adapters/webview_http_adapter.dart",
+    "lib/services/network/adapters/webview_response_codec.dart",
+    "lib/services/network/adapters/webview_request_codec.dart",
+    "lib/services/network/webview",
     "lib/constants.dart",
     "lib/services/data_management/data_backup_service.dart",
     "lib/services/message_bus_service.dart",
@@ -48,7 +62,7 @@
   "python_suites": ["tool", "tool/apple_fingerprint", "tool/native_fingerprint", "tool/ci"],
   "platforms": [
     {"platform": "windows", "os": "windows-2022", "paths": ["windows/", "tool/native_fingerprint/windows/", "tool/native_fingerprint/windows_flutter/"]},
-    {"platform": "apple", "os": "macos-15", "paths": ["ios/", "macos/", "tool/apple_fingerprint/"]},
+    {"platform": "apple", "os": "macos-15", "paths": ["ios/", "macos/", "packages/fluxdo_webview/darwin/", "tool/apple_fingerprint/"]},
     {"platform": "android", "os": "ubuntu-24.04", "paths": ["android/", "tool/native_fingerprint/android/"]}
   ]
 }

@@ -4,7 +4,7 @@ import 'dart:convert';
 import 'package:dio/dio.dart';
 import 'package:enhanced_cookie_jar/enhanced_cookie_jar.dart';
 import 'package:flutter/services.dart';
-import 'package:flutter_inappwebview/flutter_inappwebview.dart';
+import 'package:fluxdo_webview/fluxdo_webview.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:fluxdo/constants.dart';
 import 'package:fluxdo/services/auth_session.dart';
@@ -19,6 +19,7 @@ import 'package:fluxdo/services/network/webview/shared_browser_resource.dart';
 import 'package:fluxdo/services/network/webview/site_webview_runtime.dart';
 import 'package:fluxdo/services/preloaded_html_parser.dart';
 
+import '../../../support/browser_test_platform.dart';
 import '../../../support/cookie_sync_fakes.dart';
 
 void main() {
@@ -2184,6 +2185,10 @@ void main() {
 
 class _HungCleanupRuntime implements SiteWebViewRuntime {
   _HungCleanupRuntime() {
+    // 请求结束也会触发边界同步，和脚本回执一样只访问内存中的浏览器。
+    final previous = WebViewPlatform.instance;
+    WebViewPlatform.instance = BrowserTestPlatform();
+    addTearDown(() => WebViewPlatform.instance = previous);
     pool = SharedBrowserResource<SiteWebView>(
       create: () async {
         creations++;
@@ -2238,17 +2243,23 @@ class _HungCleanupRuntime implements SiteWebViewRuntime {
   dynamic noSuchMethod(Invocation invocation) => super.noSuchMethod(invocation);
 }
 
-class _HungCleanupController implements InAppWebViewController {
+class _HungCleanupController implements WebViewController {
   _HungCleanupController(this.runtime);
 
   final _HungCleanupRuntime runtime;
   bool hangCleanup = false;
 
   @override
-  Future<dynamic> evaluateJavascript({
-    required String source,
-    ContentWorld? contentWorld,
+  Future<dynamic> callDevToolsProtocolMethod({
+    required String methodName,
+    Map<String, dynamic>? parameters,
   }) async {
+    expect(methodName, 'Network.getCookies');
+    return <String, dynamic>{'cookies': []};
+  }
+
+  @override
+  Future<dynamic> evaluateJavascript({required String source}) async {
     final request = RegExp(r'const requestId = "(req_\d+)"').firstMatch(source);
     if (request != null) {
       final id = request.group(1)!;

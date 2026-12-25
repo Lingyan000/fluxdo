@@ -1,9 +1,8 @@
 import 'dart:async';
 import 'dart:convert';
-import 'dart:io';
 
 import 'package:material_ui/material_ui.dart';
-import 'package:flutter_inappwebview/flutter_inappwebview.dart';
+import 'package:fluxdo_webview/fluxdo_webview.dart';
 
 import '../../constants.dart';
 import '../../l10n/s.dart';
@@ -20,7 +19,7 @@ import '../../services/preloaded_data_service.dart';
 import '../../services/toast_service.dart';
 import '../../services/webview_session_cookie_refresh_service.dart';
 import '../../services/webview_settings.dart';
-import '../../services/windows_webview_environment_service.dart';
+import '../browser/app_webview.dart';
 import '../common/captcha_panel.dart';
 import '../common/hcaptcha_layout_script.dart';
 
@@ -238,7 +237,7 @@ class _WebViewLoginDialog extends StatefulWidget {
 }
 
 class _WebViewLoginDialogState extends State<_WebViewLoginDialog> {
-  InAppWebViewController? _controller;
+  WebViewController? _controller;
   Widget? _attemptWebView;
   CaptchaPanelPhase _phase = CaptchaPanelPhase.loading;
   double? _checkboxHeight;
@@ -250,7 +249,6 @@ class _WebViewLoginDialogState extends State<_WebViewLoginDialog> {
   bool get _abandoned => _abandonment.isCompleted;
   bool _finished = false; // 防止重复 pop / 回调重入
   bool _cookiesPrimed = false; // 方案 A: 是否已从 jar 预灌 cookie
-  bool _windowsInlineHtmlInjected = false;
   bool _cfRetryUsed = false; // CF 拦截自动重验证只做一次, 避免死循环
   bool _badCsrfRetryUsed = false; // BAD CSRF 同 WebView 重取 CSRF 重试只做一次
   bool _webViewReady = WebViewSettings.isWebViewReady();
@@ -322,7 +320,6 @@ class _WebViewLoginDialogState extends State<_WebViewLoginDialog> {
       _checkboxHeight = null;
       _challengeHeight = null;
       _controller = null;
-      _windowsInlineHtmlInjected = false;
       _webViewReady = ready;
       _phase = CaptchaPanelPhase.loading;
     });
@@ -335,9 +332,7 @@ class _WebViewLoginDialogState extends State<_WebViewLoginDialog> {
   @override
   void dispose() {
     _abandon();
-    // 对话框关闭后立即释放 WebView2 原生控制器，避免不可见的平台视图
-    // 继续参与外部视图合成并长期占用资源。
-    _controller?.dispose();
+    _controller = null;
     super.dispose();
   }
 
@@ -366,9 +361,6 @@ class _WebViewLoginDialogState extends State<_WebViewLoginDialog> {
     return list.toSet().toList(); // 去重保序
   }
 
-  WebUri get _windowsBootstrapUrl =>
-      WebUri('${AppConstants.baseUrl}/robots.txt');
-
   String _inlineHtml({required bool compact}) {
     final dark = Theme.of(context).brightness == Brightness.dark;
     final surface = Theme.of(context).colorScheme.surface
@@ -390,6 +382,7 @@ class _WebViewLoginDialogState extends State<_WebViewLoginDialog> {
 <html>
 <head>
   <meta charset="utf-8">
+  <link rel="icon" href="data:,">
   <meta name="viewport" content="width=device-width, initial-scale=1">
   <style>
     html, body { margin: 0; min-height: 100%; background: #$surface; color-scheme: ${dark ? 'dark' : 'light'}; }
@@ -403,7 +396,7 @@ class _WebViewLoginDialogState extends State<_WebViewLoginDialog> {
     function call(name, payload) {
       const send = () => window.flutter_inappwebview.callHandler(name, payload);
       if (window.flutter_inappwebview && window.flutter_inappwebview.callHandler) send();
-      else window.addEventListener('flutterInAppWebViewPlatformReady', send, { once: true });
+      else window.addEventListener('flutterWebViewPlatformReady', send, { once: true });
     }
     function renderCheckbox() {
       try {
@@ -620,7 +613,7 @@ class _WebViewLoginDialogState extends State<_WebViewLoginDialog> {
 ''';
   }
 
-  void _setupHandlers(InAppWebViewController controller, int attempt) {
+  void _setupHandlers(WebViewController controller, int attempt) {
     bool current() => attempt == _attempt && _verifying;
     void onCaptcha(String name, VoidCallback accept) {
       controller.addJavaScriptHandler(
@@ -651,7 +644,7 @@ class _WebViewLoginDialogState extends State<_WebViewLoginDialog> {
                 _phase != CaptchaPanelPhase.checkbox)) {
           return null;
         }
-        final height = args is List && args.isNotEmpty ? args.first : null;
+        final height = args.isNotEmpty ? args.first : null;
         final measured = height is num && height.isFinite && height > 0
             ? height.toDouble()
             : null;
@@ -670,7 +663,7 @@ class _WebViewLoginDialogState extends State<_WebViewLoginDialog> {
     controller.addJavaScriptHandler(
       handlerName: 'hcaptcha_height',
       callback: (args) {
-        final height = args is List && args.isNotEmpty ? args.first : null;
+        final height = args.isNotEmpty ? args.first : null;
         if (current() &&
             _phase == CaptchaPanelPhase.challenge &&
             height is num &&
@@ -745,54 +738,6 @@ class _WebViewLoginDialogState extends State<_WebViewLoginDialog> {
       debugPrint('[WebViewLogin] 已从 jar 预灌非认证 cookie 到登录 WebView store');
     } catch (e) {
       debugPrint('[WebViewLogin] 预灌 cookie 失败 (继续, 依赖共享 store): $e');
-    }
-  }
-
-  /// Windows flutter_inappwebview 0.7.x 会用 WebView2 NavigateToString()
-  /// 加载 initialData, 原生层忽略 baseUrl, 导致文档不是 linux.do origin。
-  /// hCaptcha 会把 about:blank/opaque origin 判成 invalid-data。这里先导航到
-  /// linux.do 的轻量静态资源拿真实 origin, 再写入同一份内嵌登录页。
-  Future<void> _injectWindowsInlineHtml(
-    InAppWebViewController controller,
-    int attempt,
-    String document,
-  ) async {
-    if (!_verifying || attempt != _attempt || _windowsInlineHtmlInjected) {
-      return;
-    }
-    try {
-      final probe = await controller.evaluateJavascript(
-        source: '''
-({
-  href: window.location.href,
-  origin: window.location.origin,
-  contentType: document.contentType,
-  readyState: document.readyState
-})
-''',
-      );
-      final origin = probe is Map ? probe['origin']?.toString() : null;
-      if (!_verifying || attempt != _attempt || _windowsInlineHtmlInjected) {
-        return;
-      }
-      if (origin != AppConstants.baseUrl) {
-        debugPrint('[WebViewLogin] Windows bootstrap origin not ready: $probe');
-        return;
-      }
-
-      final html = jsonEncode(document);
-      _windowsInlineHtmlInjected = true;
-      await controller.evaluateJavascript(
-        source:
-            '''
-document.open();
-document.write($html);
-document.close();
-''',
-      );
-    } catch (e) {
-      debugPrint('[WebViewLogin] Windows hcaptcha bootstrap 失败: $e');
-      if (attempt == _attempt) _failVerification();
     }
   }
 
@@ -1219,23 +1164,13 @@ document.close();
     );
   }
 
-  Widget _webView(int attempt, String document) => InAppWebView(
+  Widget _webView(int attempt, String document) => buildAppWebView(
     key: ValueKey(attempt),
-    webViewEnvironment: WindowsWebViewEnvironmentService.instance.isSupported
-        ? WindowsWebViewEnvironmentService.instance.environment
-        : null,
-    initialUrlRequest: Platform.isWindows
-        ? URLRequest(url: _windowsBootstrapUrl)
-        : null,
-    initialData: Platform.isWindows
-        ? null
-        : InAppWebViewInitialData(
-            data: document,
-            baseUrl: WebUri(AppConstants.baseUrl),
-            mimeType: 'text/html',
-            encoding: 'utf-8',
-          ),
-    initialSettings: InAppWebViewSettings(
+    initialData: WebViewDocument(
+      data: document,
+      baseUrl: Uri.parse(AppConstants.baseUrl),
+    ),
+    initialSettings: WebViewOptions(
       javaScriptEnabled: true,
       transparentBackground: true,
       supportZoom: false,
@@ -1248,29 +1183,14 @@ document.close();
       },
     ),
     initialUserScripts: WebViewSettings.initialScripts(),
-    onReceivedServerTrustAuthRequest: (_, challenge) =>
-        WebViewSettings.handleServerTrustAuthRequest(challenge),
     onWebViewCreated: (controller) {
       if (attempt != _attempt || !_verifying) return;
       _controller = controller;
       WebViewSettings.registerJsErrorReporter(controller);
       _setupHandlers(controller, attempt);
     },
-    onLoadStop: (controller, _) async {
-      if (Platform.isWindows) {
-        await _injectWindowsInlineHtml(controller, attempt, document);
-      }
-    },
-    onProgressChanged: (controller, progress) async {
-      if (Platform.isWindows && progress >= 100) {
-        await _injectWindowsInlineHtml(controller, attempt, document);
-      }
-    },
-    onReceivedError: (controller, request, _) async {
-      if (request.isForMainFrame != true || attempt != _attempt) return;
-      if (Platform.isWindows) {
-        await _injectWindowsInlineHtml(controller, attempt, document);
-      } else {
+    onReceivedError: (_, request, _) {
+      if (request.isForMainFrame == true && attempt == _attempt) {
         _failVerification();
       }
     },

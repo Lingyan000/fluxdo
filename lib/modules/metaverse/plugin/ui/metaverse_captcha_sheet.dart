@@ -2,12 +2,12 @@ import 'dart:async';
 import 'dart:convert';
 import 'dart:io';
 
-import 'package:flutter_inappwebview/flutter_inappwebview.dart';
+import 'package:fluxdo_webview/fluxdo_webview.dart';
 import 'package:material_ui/material_ui.dart';
 
 import '../../../../l10n/s.dart';
 import '../../../../services/webview_settings.dart';
-import '../../../../services/windows_webview_environment_service.dart';
+import '../../../../widgets/browser/app_webview.dart';
 import '../../../../widgets/common/captcha_panel.dart';
 import '../../../../widgets/common/hcaptcha_layout_script.dart';
 import '../metaverse_captcha_request.dart';
@@ -188,25 +188,21 @@ class _CaptchaWebView extends StatelessWidget {
       ..isInspectable = false
       ..supportZoom = false
       ..useOnDownloadStart = false
-      ..useShouldOverrideUrlLoading = true
       ..javaScriptHandlersForMainFrameOnly = true
       ..javaScriptHandlersOriginAllowList = {'^${RegExp.escape(origin)}\$'};
     final color = Theme.of(context).colorScheme.surface
         .toARGB32()
         .toRadixString(16)
         .substring(2);
-    return InAppWebView(
-      webViewEnvironment: Platform.isWindows
-          ? WindowsWebViewEnvironmentService.instance.environment
-          : null,
+    return buildAppWebView(
       initialSettings: settings,
-      initialData: InAppWebViewInitialData(
+      initialData: WebViewDocument(
         data: metaverseCaptchaHtml(
           request,
           background: '#$color',
           dark: Theme.of(context).brightness == Brightness.dark,
         ),
-        baseUrl: WebUri('$origin/'),
+        baseUrl: Uri.parse('$origin/'),
       ),
       onWebViewCreated: (controller) => controller.addJavaScriptHandler(
         handlerName: 'pluginCaptcha',
@@ -219,18 +215,12 @@ class _CaptchaWebView extends StatelessWidget {
       ),
       shouldOverrideUrlLoading: (_, action) async =>
           action.isForMainFrame == true
-          ? NavigationActionPolicy.CANCEL
-          : NavigationActionPolicy.ALLOW,
+          ? NavigationActionPolicy.cancel
+          : NavigationActionPolicy.allow,
       onCreateWindow: (_, _) async => false,
-      onPermissionRequest: (_, request) async => PermissionResponse(
-        resources: request.resources,
-        action: PermissionResponseAction.DENY,
-      ),
       onReceivedError: (_, request, _) {
         if (request.isForMainFrame == true) onEvent('error', 'network');
       },
-      onReceivedServerTrustAuthRequest: (_, challenge) =>
-          WebViewSettings.handleServerTrustAuthRequest(challenge),
     );
   }
 }
@@ -248,7 +238,7 @@ $hCaptchaLayoutScript
 const pending=[];
 function flush(){if(typeof window.flutter_inappwebview?.callHandler!=='function')return;while(pending.length){const event=pending.shift();window.flutter_inappwebview.callHandler('pluginCaptcha',...event);}}
 const send=(type,value='')=>{if(pending.length<16)pending.push([type,value]);flush();};
-window.addEventListener('flutterInAppWebViewPlatformReady',flush);
+window.addEventListener('flutterWebViewPlatformReady',flush);
 let settled=false,stop;
 const fail=()=>{if(!settled){settled=true;stop?.();send('error','verification');}};
 function ready(){

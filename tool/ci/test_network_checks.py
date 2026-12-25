@@ -18,6 +18,7 @@ class SelectionTest(unittest.TestCase):
 
     def test_platform_only_changes_do_not_build_other_platforms(self):
         for file, platform in [('ios/Runner/BrowserIdentity.swift', 'apple'),
+                               ('packages/fluxdo_webview/darwin/fluxdo_webview/Package.swift', 'apple'),
                                ('android/app/build.gradle', 'android'),
                                ('windows/runner/main.cpp', 'windows')]:
             self.assertEqual([p['platform'] for p in plan([file])['platforms']['include']], [platform])

@@ -4,7 +4,7 @@ import android.graphics.RectF
 import android.view.Gravity
 import android.view.View
 import android.widget.FrameLayout
-import com.pichillilorenzo.flutter_inappwebview_android.webview.in_app_webview.InAppWebView
+import com.github.lingyan000.fluxdo.webview.FluxWebView
 import io.flutter.embedding.engine.mutatorsstack.FlutterMutatorView
 import io.flutter.embedding.engine.mutatorsstack.FlutterMutatorsStack
 import org.junit.After
@@ -33,7 +33,7 @@ class HcppWebViewLayoutTest {
             super.readyToDisplay(stack, x, y, width, height)
         }
     }
-    private val webView = InAppWebView(context)
+    private val webView = FluxWebView(context)
     private val scrollPositions = listOf(270, 100, -20, 10, 200)
     private var measures = 0
     private var layouts = 0

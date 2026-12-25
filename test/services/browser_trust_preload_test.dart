@@ -5,7 +5,7 @@ import 'dart:typed_data';
 
 import 'package:dio/dio.dart';
 import 'package:enhanced_cookie_jar/enhanced_cookie_jar.dart';
-import 'package:flutter_inappwebview/flutter_inappwebview.dart';
+import 'package:fluxdo_webview/fluxdo_webview.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:fluxdo/constants.dart';
 import 'package:fluxdo/pages/webview_login_page.dart';
@@ -152,15 +152,23 @@ void main() {
     });
   }
 
-  test('未登录首页预加载提取到 sitekey 后自动启动静默续期预热', () async {
-    http.body =
-        '$_home<div class="cf-turnstile" data-sitekey="0x4AAAAAAAc2BQjPEms9tKlM"></div>';
-    await startup.ensurePreloaded(reason: 'startup_anon');
+  for (final windows in [false, true]) {
+    final expected = windows ? 'Windows 不启动常驻续期' : '其他平台请求续期预热';
+    test('未登录首页预加载提取到 sitekey 后，$expected', () async {
+      // 只验证预加载是否请求启动，避免测试中真正创建后台网页。
+      final refresh = CfClearanceRefreshService()
+        ..debugIsWindowsOverride = windows
+        ..setForeground(false);
+      const sitekey = '0x-test-sitekey';
+      http.body =
+          '$_home<div class="cf-turnstile" data-sitekey="$sitekey"></div>';
+      await startup.ensurePreloaded(reason: 'startup_anon');
 
-    expect(preload.currentUserSync, isNull);
-    expect(CfClearanceRefreshService().sitekey, '0x4AAAAAAAc2BQjPEms9tKlM');
-    expect(CfClearanceRefreshService().shouldBeRunningForTest, isTrue);
-  });
+      expect(preload.currentUserSync, isNull);
+      expect(refresh.sitekey, sitekey);
+      expect(refresh.shouldBeRunningForTest, !windows);
+    });
+  }
 
   test('首页权限 403 保留响应并可由用户重新加载', () async {
     http.status = 403;
@@ -878,14 +886,15 @@ void main() {
         '{"currentUser":"{\\"id\\":42,\\"username\\":\\"alice\\"}",'
         '"siteSettings":"{\\"title\\":\\"FluxDO\\"}"}</script>';
 
-    final runtime = _ImmediateHtmlRuntime(body: loggedInHtml);
+    final runtime = _ImmediateHtmlRuntime(
+      platform.cookies,
+      body: loggedInHtml,
+      stallCookieBackSync: true,
+    );
     final realWebViewAdapter = WebViewHttpAdapter(runtime: runtime);
     addTearDown(() => realWebViewAdapter.close(force: true));
     final nativeTransport = _HomeAdapter(adapterName: AdapterType.core.name)
       ..body = _home;
-
-    // 模拟登录态首页已返回，但回读浏览器 Cookie 挂起触发超时。
-    platform.cookies.readSnapshot = () => Completer<List<Cookie>>().future;
 
     final dio = preload.dioForTesting;
     final originalInterceptors = List<Interceptor>.of(dio.interceptors);
@@ -923,6 +932,7 @@ void main() {
     );
     // 响应已到达浏览器后，TransientRetryPolicy 不得重放 4 次，也不得回退原生拿匿名页。
     expect(runtime.dispatchCount, 1);
+    expect(runtime.didReadCookiesAfterResponse, isTrue);
     expect(nativeTransport.requests, isEmpty);
     expect(preload.isLoaded, isFalse);
     expect(preload.currentUserSync, isNull);
@@ -946,14 +956,15 @@ void main() {
         '{"currentUser":"{\\"id\\":42,\\"username\\":\\"alice\\"}",'
         '"siteSettings":"{\\"title\\":\\"FluxDO\\"}"}</script>';
 
-    final runtime = _ImmediateHtmlRuntime(body: loggedInHtml);
+    final runtime = _ImmediateHtmlRuntime(
+      platform.cookies,
+      body: loggedInHtml,
+      stallCookieBackSync: true,
+    );
     final realWebViewAdapter = WebViewHttpAdapter(runtime: runtime);
     addTearDown(() => realWebViewAdapter.close(force: true));
     final nativeTransport = _HomeAdapter(adapterName: AdapterType.core.name)
       ..body = _home;
-
-    // 模拟回读浏览器 Cookie 长期挂起，使整次请求 150ms 总时限先于 Cookie 读取超时触发。
-    platform.cookies.readSnapshot = () => Completer<List<Cookie>>().future;
 
     final dio = preload.dioForTesting;
     final previousCallTimeout =
@@ -983,6 +994,7 @@ void main() {
       ),
     );
     expect(runtime.dispatchCount, 1);
+    expect(runtime.didReadCookiesAfterResponse, isTrue);
     expect(nativeTransport.requests, isEmpty);
     expect(preload.isLoaded, isFalse);
     expect(preload.currentUserSync, isNull);
@@ -1031,7 +1043,11 @@ void main() {
 
     // 模拟首页 JS fetch 已派发（响应头可能已轮换 _t），但 response.text() 迟迟未返回，
     // 在 150ms 总时限到期时仍未回调 fetchResult。
-    final runtime = _ImmediateHtmlRuntime(body: '', autoRespond: false);
+    final runtime = _ImmediateHtmlRuntime(
+      platform.cookies,
+      body: '',
+      autoRespond: false,
+    );
     final realWebViewAdapter = WebViewHttpAdapter(runtime: runtime);
     addTearDown(() => realWebViewAdapter.close(force: true));
     final nativeTransport = _HomeAdapter(adapterName: AdapterType.core.name)
@@ -1113,7 +1129,11 @@ void main() {
 
     // 首次 WebView 首页派发后 40ms 触发单次 receiveTimeout 进入恢复重放，
     // 第二次重放期间 120ms 逻辑总时限到期；重试不得清除 authBackSyncPendingExtraKey。
-    final runtime = _ImmediateHtmlRuntime(body: '', autoRespond: false);
+    final runtime = _ImmediateHtmlRuntime(
+      platform.cookies,
+      body: '',
+      autoRespond: false,
+    );
     final realWebViewAdapter = WebViewHttpAdapter(runtime: runtime);
     addTearDown(() => realWebViewAdapter.close(force: true));
     final nativeTransport = _HomeAdapter(adapterName: AdapterType.core.name)
@@ -1179,7 +1199,7 @@ void main() {
         '{"currentUser":"{\\"id\\":42,\\"username\\":\\"alice\\"}",'
         '"siteSettings":"{\\"title\\":\\"FluxDO\\"}"}</script>';
 
-    final runtime = _ImmediateHtmlRuntime(body: loggedInHtml);
+    final runtime = _ImmediateHtmlRuntime(platform.cookies, body: loggedInHtml);
     final realWebViewAdapter = WebViewHttpAdapter(runtime: runtime);
     addTearDown(() => realWebViewAdapter.close(force: true));
 
@@ -1203,6 +1223,7 @@ void main() {
       ),
     );
     expect(runtime.dispatchCount, 1);
+    expect(runtime.didReadCookiesAfterResponse, isTrue);
     expect(nativeTransport.requests, isEmpty);
     expect(preload.isLoaded, isFalse);
     expect(WebViewCookiePriming.instance.isAuthForwardSyncBlocked, isTrue);
@@ -1238,19 +1259,27 @@ void main() {
 }
 
 class _ImmediateHtmlRuntime implements SiteWebViewRuntime {
-  _ImmediateHtmlRuntime({required this.body, this.autoRespond = true}) {
+  _ImmediateHtmlRuntime(
+    CfTestCookieManager cookies, {
+    required this.body,
+    this.autoRespond = true,
+    this.stallCookieBackSync = false,
+  }) {
     pool = SharedBrowserResource<SiteWebView>(
-      create: () async => SiteWebView()..controller = _ImmediateHtmlController(this),
+      create: () async =>
+          SiteWebView()..controller = _ImmediateHtmlController(this, cookies),
       destroy: (_) async {},
     );
   }
 
   final String body;
   final bool autoRespond;
+  final bool stallCookieBackSync;
   late final SharedBrowserResource<SiteWebView> pool;
   final callbacks = <String, void Function(String)>{};
   final _interrupted = Completer<void>();
   int dispatchCount = 0;
+  bool didReadCookiesAfterResponse = false;
   int _id = 0;
 
   @override
@@ -1277,24 +1306,29 @@ class _ImmediateHtmlRuntime implements SiteWebViewRuntime {
   dynamic noSuchMethod(Invocation invocation) => super.noSuchMethod(invocation);
 }
 
-class _ImmediateHtmlController implements InAppWebViewController {
-  _ImmediateHtmlController(this.runtime);
+// Windows 通过控制器读取浏览器 Cookie，其他平台通过 CookieManager 读取。
+class _ImmediateHtmlController extends CfTestController {
+  _ImmediateHtmlController(this.runtime, super.cookies);
 
   final _ImmediateHtmlRuntime runtime;
 
   @override
-  Future<dynamic> evaluateJavascript({
-    required String source,
-    ContentWorld? contentWorld,
-  }) async {
-    final match = RegExp(r'const requestId = "(html_req_\d+)"').firstMatch(
-      source,
-    );
+  Future<dynamic> evaluateJavascript({required String source}) async {
+    final match = RegExp(r'const requestId = "(html_req_\d+)"')
+        .firstMatch(source);
     if (match != null) {
       final id = match.group(1)!;
       runtime.dispatchCount++;
       if (runtime.autoRespond) {
         scheduleMicrotask(() {
+          // 请求前的预热照常读取，响应返回后才记录回读并按需模拟挂起。
+          cookies.readSnapshot = () async {
+            runtime.didReadCookiesAfterResponse = true;
+            if (runtime.stallCookieBackSync) {
+              return Completer<List<Cookie>>().future;
+            }
+            return [...cookies.values];
+          };
           runtime.callbacks[id]?.call(
             jsonEncode({
               'ok': true,
@@ -1308,9 +1342,6 @@ class _ImmediateHtmlController implements InAppWebViewController {
     }
     return null;
   }
-
-  @override
-  dynamic noSuchMethod(Invocation invocation) => super.noSuchMethod(invocation);
 }
 
 class _SingleRetryPolicy implements RecoveryPolicy {

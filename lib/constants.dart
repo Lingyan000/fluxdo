@@ -4,13 +4,14 @@ import 'dart:io';
 import 'package:dio/dio.dart' show Dio;
 import 'package:flutter/foundation.dart';
 import 'package:flutter/services.dart';
-import 'package:flutter_inappwebview/flutter_inappwebview.dart';
+import 'package:fluxdo_webview/fluxdo_webview.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 
 import 'config/site_customization.dart';
 import 'config/sites/linuxdo.dart';
 import 'services/network/apple_user_agent.dart';
 import 'services/network/client_hints.dart';
+import 'services/webview/background_webview.dart';
 import 'services/windows_webview_environment_service.dart';
 
 /// 桌面端 Headless WebView UA 采样的最小可控抽象（用于测试注入与统一超时释放）。
@@ -208,7 +209,7 @@ class AppConstants {
   ///
   /// 若获取到的真实 UA 与缓存或当前环境键不一致，则持久化新 UA 并同步更新
   /// [userAgent]、[clientHints]、[userAgentNotifier] 与已登记 Dio 的默认 headers。
-  /// 异常与超时全部静默兜底，绝不留下未释放的 [HeadlessInAppWebView] 孤儿实例。
+  /// 异常与超时全部静默兜底，绝不留下未释放的 [BackgroundWebView] 孤儿实例。
   static Future<String?> refreshUserAgentInBackground({
     SharedPreferences? prefs,
   }) {
@@ -295,7 +296,7 @@ class AppConstants {
           );
         }
         final Future<String?> webViewFuture = () async {
-          return await InAppWebViewController.getDefaultUserAgent();
+          return await WebViewController.getDefaultUserAgent();
         }();
         final webViewUA = await webViewFuture.timeout(
           remainingTimeout(),
@@ -376,9 +377,9 @@ class AppConstants {
 
   static DesktopUaRunner _createDefaultDesktopUaRunner() {
     final completer = Completer<String?>();
-    final headlessWebView = HeadlessInAppWebView(
+    final headlessWebView = createBackgroundWebView(
       webViewEnvironment: WindowsWebViewEnvironmentService.instance.environment,
-      initialSettings: InAppWebViewSettings(
+      initialSettings: WebViewOptions(
         javaScriptEnabled: false,
         isInspectable: false,
       ),
@@ -402,9 +403,9 @@ class AppConstants {
       },
     );
     return (
-      run: headlessWebView.run,
+      run: headlessWebView.start,
       userAgentFuture: completer.future,
-      dispose: headlessWebView.dispose,
+      dispose: headlessWebView.close,
     );
   }
 
@@ -462,7 +463,7 @@ class AppConstants {
         try {
           await runner.dispose();
         } catch (e) {
-          debugPrint('[AppConstants] 释放 HeadlessInAppWebView 失败（忽略）: $e');
+          debugPrint('[AppConstants] 释放 后台网页 失败（忽略）: $e');
         }
       }();
     }
@@ -476,9 +477,7 @@ class AppConstants {
       );
       await settled.timeout(remainingTimeout(), onTimeout: () {});
       if (!finished) {
-        debugPrint(
-          '[AppConstants] HeadlessInAppWebView.dispose() 超时，挂入后台独占清理槽',
-        );
+        debugPrint('[AppConstants] 后台网页 close() 超时，挂入后台独占清理槽');
         late final Future<void> cleanupTask;
         cleanupTask = settled.whenComplete(() {
           if (identical(_pendingNativeDesktopUaCleanup, cleanupTask)) {
@@ -500,13 +499,13 @@ class AppConstants {
       onError: (Object e, StackTrace _) {
         runFinished = true;
         runFailed = true;
-        debugPrint('[AppConstants] 启动 HeadlessInAppWebView 获取 UA 失败: $e');
+        debugPrint('[AppConstants] 启动 后台网页 获取 UA 失败: $e');
       },
     );
 
     await runSettled.timeout(remainingTimeout(), onTimeout: () {});
     if (!runFinished) {
-      debugPrint('[AppConstants] 启动 HeadlessInAppWebView.run() 超时，等待迟到结束后释放');
+      debugPrint('[AppConstants] 启动 后台网页 start() 超时，等待迟到结束后释放');
       late final Future<void> cleanupTask;
       cleanupTask = runSettled.whenComplete(() async {
         await disposeOnce();

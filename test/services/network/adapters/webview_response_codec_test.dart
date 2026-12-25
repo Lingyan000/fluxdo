@@ -1,10 +1,13 @@
-import 'dart:async';
 import 'dart:convert';
 import 'dart:io';
 import 'dart:typed_data';
 
+import 'package:flutter/foundation.dart' show TargetPlatform;
 import 'package:flutter_test/flutter_test.dart';
+import 'package:fluxdo_webview/fluxdo_webview.dart';
 import 'package:fluxdo/services/network/adapters/webview_response_codec.dart';
+
+import '../../../support/webview_messenger.dart';
 
 /// 运行生产代码生成的 JS，而非另写一份编码器，验证真实发送格式。
 Future<Map<String, dynamic>> runSender({
@@ -24,7 +27,7 @@ const responsePort = {
       if ($rejectTransfer) throw new Error('不支持转移');
     }
     if ($useBase64 && typeof payload !== 'string') {
-      throw new Error('Android 原生桥禁止接收 ArrayBuffer');
+      throw new Error('当前端口不支持 ArrayBuffer');
     }
     messages.push(typeof payload === 'string'
       ? JSON.parse(payload)
@@ -51,100 +54,38 @@ console.log(JSON.stringify({messages, transferAttempts}));
 }
 
 void main() {
-  group('WebView 下载响应兼容策略', () {
-    for (final supported in [true, false]) {
-      test('Android 能力为 $supported 时选择对应编码并缓存', () async {
-        var calls = 0;
-        final transport = WebViewResponseTransport(
-          isAndroid: true,
-          supportsArrayBuffer: () async {
-            calls++;
-            return supported;
-          },
-        );
-        final useBase64 = await transport.usesBase64();
-        expect(useBase64, !supported);
-        expect(await transport.usesBase64(), !supported);
-        expect(calls, 1);
+  TestWidgetsFlutterBinding.ensureInitialized();
+
+  // 运行插件真正分配的端口与下载脚本。仅 Android 原生端口可声明支持二进制。
+  for (final platform in TargetPlatform.values.where(
+    (p) => p != TargetPlatform.fuchsia,
+  )) {
+    final android = platform == TargetPlatform.android;
+    for (final capability in android ? [true, false, null] : [null]) {
+      test('${platform.name} 端口能力 $capability 决定二进制传输格式', () async {
+        final native = WebViewMessenger(platform);
+        native.respond = (_, call) =>
+            call.method == 'createPort' ? capability : null;
+        final page = WebViewPlatform.instance.background(WebViewConfig());
+        await page.start();
+        addTearDown(page.close);
+        final channel = (await page.controller!.createWebMessageChannel())!;
+        expect(native.calls('createPort'), hasLength(android ? 1 : 0));
+        expect(channel.supportsArrayBuffer, capability == true);
         final sent = await runSender(
-          useBase64: useBase64,
+          useBase64: !channel.supportsArrayBuffer,
           buffers: [
-            [0, 128, 255],
+            [0, 255],
           ],
         );
         final message = (sent['messages'] as List).single as Map;
-        expect(message['kind'], supported ? 'binary' : 'chunk');
+        expect(message['kind'], capability == true ? 'binary' : 'chunk');
+        channel.dispose();
+        await channel.port2.close();
+        expect(native.calls('port'), hasLength(capability == null ? 0 : 1));
       });
     }
-
-    test('非 Android 不调用原生能力查询', () async {
-      final transport = WebViewResponseTransport(
-        isAndroid: false,
-        supportsArrayBuffer: () => throw StateError('不应查询'),
-      );
-      expect(await transport.usesBase64(), isFalse);
-    });
-
-    test('并发图片共享同一个未完成的能力查询', () async {
-      var calls = 0;
-      final capability = Completer<bool>();
-      final transport = WebViewResponseTransport(
-        isAndroid: true,
-        supportsArrayBuffer: () {
-          calls++;
-          return capability.future;
-        },
-      );
-      final first = transport.usesBase64();
-      final second = transport.usesBase64();
-      expect(identical(first, second), isTrue);
-      capability.complete(true);
-      expect(await Future.wait([first, second]), [false, false]);
-      expect(calls, 1);
-    });
-
-    for (final synchronous in [true, false]) {
-      test('能力查询异常安全降级并缓存（同步=$synchronous）', () async {
-        var calls = 0;
-        final transport = WebViewResponseTransport(
-          isAndroid: true,
-          supportsArrayBuffer: () {
-            calls++;
-            if (synchronous) throw StateError('查询失败');
-            return Future<bool>.error(StateError('查询失败'));
-          },
-        );
-        expect(await transport.usesBase64(), isTrue);
-        expect(await transport.usesBase64(), isTrue);
-        expect(calls, 1);
-      });
-    }
-
-    test('能力查询超时后不等待或切回危险的传输方式', () async {
-      final capability = Completer<bool>();
-      final transport = WebViewResponseTransport(
-        isAndroid: true,
-        supportsArrayBuffer: () => capability.future,
-        queryTimeout: Duration.zero,
-      );
-      expect(await transport.usesBase64(), isTrue);
-      capability.complete(true);
-      expect(await transport.usesBase64(), isTrue);
-    });
-
-    test('新适配器的策略实例重新查询，旧实例降级不污染新实例', () async {
-      final failed = WebViewResponseTransport(
-        isAndroid: true,
-        supportsArrayBuffer: () => Future<bool>.error(StateError('查询失败')),
-      );
-      final supported = WebViewResponseTransport(
-        isAndroid: true,
-        supportsArrayBuffer: () async => true,
-      );
-      expect(await failed.usesBase64(), isTrue);
-      expect(await supported.usesBase64(), isFalse);
-    });
-  });
+  }
 
   group('真实 JS 发送器与 Dart 接收器往返', () {
     for (final length in [

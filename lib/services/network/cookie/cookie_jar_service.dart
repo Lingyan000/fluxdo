@@ -4,7 +4,7 @@ import 'dart:io' as io;
 import 'package:cookie_jar/cookie_jar.dart';
 import 'package:enhanced_cookie_jar/enhanced_cookie_jar.dart';
 import 'package:flutter/foundation.dart';
-import 'package:flutter_inappwebview/flutter_inappwebview.dart';
+import 'package:fluxdo_webview/fluxdo_webview.dart';
 import 'package:path_provider/path_provider.dart';
 import 'package:path/path.dart' as path;
 
@@ -795,7 +795,7 @@ class CookieJarService {
           );
         }
       }
-      final webUri = WebUri(url);
+      final webUri = Uri.parse(url);
       for (final domain in domainCandidates) {
         try {
           await webViewCookieManager.deleteCookie(
@@ -1064,7 +1064,7 @@ class CookieJarService {
     return trimmed.startsWith('.') ? trimmed.substring(1) : trimmed;
   }
 
-  /// flutter_inappwebview 的 expires 兼容处理
+  /// 原生 Cookie 时间使用毫秒，兼容旧数据中的秒级时间戳。
   static DateTime? parseWebViewCookieExpires(int? rawExpiresDate) {
     if (rawExpiresDate == null || rawExpiresDate <= 0) return null;
     final normalizedMillis = rawExpiresDate < 100000000000
@@ -1092,7 +1092,7 @@ class CookieJarService {
 
   /// Windows：通过页面级 controller 的 CDP 读取实时 cookie 值。
   Future<Set<String>> readCookieValuesFromController(
-    InAppWebViewController controller,
+    WebViewController controller,
     String name, {
     String? currentUrl,
   }) async {
@@ -1110,7 +1110,7 @@ class CookieJarService {
 
   /// Windows：读取单个候选值，失败时由调用方决定回退行为。
   Future<String?> readCookieValueFromController(
-    InAppWebViewController controller,
+    WebViewController controller,
     String name, {
     String? currentUrl,
   }) async {
@@ -1144,7 +1144,7 @@ class CookieJarService {
   /// 若传入 [verifiedAuthNames]，仅在对应认证 Cookie 实际落库完成后才记入其名称，
   /// 供调用方区分“仅同步了非认证 Cookie”与“已核实并同步认证 Cookie”。
   Future<int> syncCriticalCookiesFromController(
-    InAppWebViewController controller, {
+    WebViewController controller, {
     String? currentUrl,
     Set<String>? cookieNames,
     Set<String>? excludeCookieNames,
@@ -1371,7 +1371,7 @@ class CookieJarService {
   }
 
   Future<List<Map<String, dynamic>>> _readWindowsCookiesFromController(
-    InAppWebViewController controller, {
+    WebViewController controller, {
     String? currentUrl,
   }) async {
     final baseUri = Uri.parse(AppConstants.baseUrl);

@@ -5,7 +5,7 @@ library;
 import 'dart:io' hide X509Certificate;
 import 'dart:typed_data';
 
-import 'package:flutter_inappwebview/flutter_inappwebview.dart';
+import 'package:fluxdo_webview/fluxdo_webview.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:fluxdo/services/network/core/net_core_bindings.dart';
 import 'package:fluxdo/services/network/core/net_core_service.dart';
@@ -62,19 +62,7 @@ void main() {
     Uint8List? der,
     String host = 'image.example',
   }) => WebViewSettings.handleServerTrustAuthRequest(
-    ServerTrustChallenge(
-      protectionSpace: URLProtectionSpace(
-        host: host,
-        protocol: 'https',
-        sslCertificate: SslCertificate(
-          // 这个 CN 即使正确也不能替代 DER 验证。
-          issuedBy: SslCertificateDName(CName: 'DOH Proxy CA'),
-          x509Certificate: der == null
-              ? null
-              : X509Certificate.fromDerData(der: der),
-        ),
-      ),
-    ),
+    ServerTrustChallenge(host: host, certificate: der),
   );
 
   setUpAll(() async {
@@ -120,10 +108,7 @@ void main() {
   });
 
   test('当前核心 CA 签发且主机匹配才允许额外信任', () async {
-    expect(
-      (await check(der: validDer))?.action,
-      ServerTrustAuthResponseAction.PROCEED,
-    );
+    expect(await check(der: validDer), ServerTrustAuthResponse.proceed);
     expect(await check(der: validDer, host: 'wrong.example'), isNull);
     expect(await check(der: otherDer), isNull);
   }, skip: skip);

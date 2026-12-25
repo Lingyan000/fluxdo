@@ -1,6 +1,6 @@
 import 'package:flutter/foundation.dart';
 import 'package:flutter/painting.dart';
-import 'package:flutter_inappwebview/flutter_inappwebview.dart';
+import 'package:fluxdo_webview/fluxdo_webview.dart';
 
 /// 网页对安全区的声明与实测：是否 `viewport-fit=cover`、原生 `env()` 值、页面底色。
 ///
@@ -148,7 +148,7 @@ abstract final class BrowserSafeAreaProbe {
 
   static final userScript = UserScript(
     source: _source,
-    injectionTime: UserScriptInjectionTime.AT_DOCUMENT_END,
+    injectionTime: UserScriptInjectionTime.end,
     forMainFrameOnly: true,
   );
 
@@ -212,7 +212,7 @@ abstract final class BrowserSafeAreaProbe {
     measure: measure,
     report: function () { last = ''; schedule(); }
   };
-  ['resize', 'load', 'pageshow', 'flutterInAppWebViewPlatformReady'].forEach(function (name) {
+  ['resize', 'load', 'pageshow', 'flutterWebViewPlatformReady'].forEach(function (name) {
     window.addEventListener(name, schedule);
   });
   if (window.MutationObserver) {

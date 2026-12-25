@@ -92,28 +92,12 @@ WebView `CookieManager.getCookies()` 在各平台返回的字段：
 | **Android (新 WebView)** | `CookieManagerCompat.getCookieInfo()` | ✅ | ✅ | ✅ | ✅ | ✅ | ✅ |
 | **Android (旧 WebView)** | `CookieManager.getCookie()` | ❌ | ❌ | ❌ | ❌ | ❌ | ❌ |
 | **iOS / macOS** | `WKHTTPCookieStore.getAllCookies()` | ✅ | ✅ | ✅ | ✅ | ✅ | ✅ |
-| **Windows** | CDP `Network.getCookies` | ✅ | ✅ | ✅ | ✅ | ✅ | ✅ |
-| **Linux** | WPE `getAllCookies()` | 待验证 | 待验证 | 待验证 | 待验证 | 待验证 | 待验证 |
+| **Windows** | WebView2 `ICoreWebView2CookieManager` | ✅ | ✅ | ✅ | ✅ | ✅ | ✅ |
+| **Linux** | WPE `WebKitCookieManager` / `SoupCookie` | ✅ | ✅ | ✅ | ✅ | ✅ | ✅ |
 
-### Android 详细说明
+### Android 属性读取
 
-Android 的 `flutter_inappwebview` (`MyCookieManager.java`) 有两条路径：
-
-```java
-if (WebViewFeature.isFeatureSupported(WebViewFeature.GET_COOKIE_INFO)) {
-    // 新路径：返回完整 Set-Cookie 格式字符串
-    // Domain=, HttpOnly, Secure, Path, SameSite, Expires 全部包含
-    cookies = CookieManagerCompat.getCookieInfo(cookieManager, url);
-} else {
-    // 旧路径：只返回 "name1=value1; name2=value2"
-    cookiesString = cookieManager.getCookie(url);
-}
-```
-
-- `GET_COOKIE_INFO` 在 `androidx.webkit 1.6.0`（2023 年 1 月）引入
-- 对应 Chrome WebView ~114+（2023 年 5 月）
-- 运行时通过 `WebViewFeature.isFeatureSupported()` 检测
-- 2026 年绝大多数设备已支持（WebView 通过 Play Store 自动更新）
+插件与应用的批量读取都调用 `WebViewCookies.read`，在工作线程查询 Cookie。支持 `GET_COOKIE_INFO` 时，按原生返回的属性解析每条记录。缺少 `Partitioned` 表示该条记录未分区。旧 WebView 只返回名称和值，分区信息保留为未知。
 
 ### 旧 Android 兜底策略
 

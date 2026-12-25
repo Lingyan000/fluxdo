@@ -5,7 +5,7 @@ import 'dart:typed_data';
 
 import 'package:dio/dio.dart';
 import 'package:material_ui/material_ui.dart';
-import 'package:flutter_inappwebview/flutter_inappwebview.dart';
+import 'package:fluxdo_webview/fluxdo_webview.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:fluxdo/l10n/s.dart';
@@ -151,7 +151,7 @@ void main() {
       await tester.pump(const Duration(milliseconds: 10));
     }
     expect(platform.webView, isNotNull);
-    platform.webView!.params.onWebViewCreated!(platform.controller.wrapped);
+    platform.webView!.params.onWebViewCreated!(platform.controller);
     await tester.pump();
 
     final duringVerification = dio.get<dynamic>('/during-verification');
@@ -162,9 +162,9 @@ void main() {
     platform.cookies.readSnapshot = () => pendingCookie.future;
     platform.cookies.values = [cfTestCookie('fresh-clearance')];
     platform.webView!.params.onReceivedHttpError!(
-      platform.controller.wrapped,
+      platform.controller,
       WebResourceRequest(
-        url: WebUri('https://linux.do/challenge'),
+        url: Uri.parse('https://linux.do/challenge'),
         isForMainFrame: true,
       ),
       WebResourceResponse(
