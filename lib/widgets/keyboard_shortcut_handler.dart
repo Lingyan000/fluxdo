@@ -337,20 +337,8 @@ class _KeyboardShortcutHandlerState
           ),
         );
       case ShortcutAction.openSettings:
-        return _pushOrRevealRoute(
-          context: navContext,
-          route: InteractionPageRoute(
-            settings: const RouteSettings(name: 'settings'),
-            builder: (_) => const SettingsPage(),
-          ),
-          shortcutSurface: const ShortcutSurfaceConfig(
-            id: ShortcutSurfaceIds.settings,
-            triggerAction: ShortcutAction.openSettings,
-            repeatBehavior: ShortcutSurfaceRepeatBehavior.reveal,
-            passthroughActions:
-                ShortcutSurfaceActionSets.globalRoutePassthrough,
-          ),
-        );
+        SettingsPage.showDesktopDialog(navContext);
+        return true;
       case ShortcutAction.refresh:
         final activePane = ref.read(activePaneProvider);
         if (activePane == ActivePane.detail) {

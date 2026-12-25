@@ -5,13 +5,14 @@ import 'package:material_ui/material_ui.dart';
 import 'package:common_ui/common_ui.dart';
 import 'package:app_icons/app_icons.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
-import 'package:m3e_ui/m3e_ui.dart';
 
 import '../../l10n/s.dart';
 import '../../pages/topic_detail_page/widgets/progress_gesture_action_meta.dart';
 import '../../pages/topic_detail_page/widgets/progress_gesture_menu_settings_page.dart';
 import '../../providers/preferences_provider.dart';
 import '../../services/preloaded_data_service.dart';
+import '../../widgets/settings/settings_tiles.dart';
+import '../settings_catalog.g.dart' as settings;
 import '../settings_model.dart';
 
 /// 阅读设置数据声明
@@ -19,12 +20,15 @@ List<SettingsGroup> buildReadingGroups(BuildContext context) {
   final l10n = context.l10n;
   return [
     SettingsGroup(
-      title: l10n.appearance_reading,
+      title: '',
+      wrapInCard: false,
       icon: AppIcons.reading,
       items: [
         DoubleSliderModel(
           id: 'contentFontScale',
           title: l10n.appearance_contentFontSize,
+          subtitle: l10n.reading_fontPreview,
+          previewText: l10n.reading_fontPreviewText,
           icon: AppIcons.textSize,
           min: 0.8,
           max: 1.4,
@@ -36,15 +40,24 @@ List<SettingsGroup> buildReadingGroups(BuildContext context) {
           onReset: (ref) =>
               ref.read(preferencesProvider.notifier).setContentFontScale(1.0),
         ),
-        SwitchModel(
-          id: 'displayPanguSpacing',
-          title: l10n.appearance_panguSpacing,
-          subtitle: l10n.appearance_panguSpacingDesc,
-          icon: AppIcons.textSize,
-          getValue: (ref) => ref.watch(preferencesProvider).displayPanguSpacing,
-          onChanged: (ref, v) =>
-              ref.read(preferencesProvider.notifier).setDisplayPanguSpacing(v),
-        ),
+      ],
+    ),
+    SettingsGroup(
+      title: l10n.reading_contentGroup,
+      icon: AppIcons.reading,
+      items: [
+        ...settings.readingTypography(l10n),
+        // 服务端未启用签名插件时隐藏该开关
+        if (PreloadedDataService().signaturesEnabled)
+          SwitchModel(
+            id: 'showSignatures',
+            title: l10n.reading_showSignatures,
+            subtitle: l10n.reading_showSignaturesDesc,
+            icon: AppIcons.pen,
+            getValue: (ref) => ref.watch(preferencesProvider).showSignatures,
+            onChanged: (ref, v) =>
+                ref.read(preferencesProvider.notifier).setShowSignatures(v),
+          ),
         SwitchModel(
           id: 'boostDanmaku',
           title: l10n.reading_boostDanmaku,
@@ -55,18 +68,19 @@ List<SettingsGroup> buildReadingGroups(BuildContext context) {
               ref.read(preferencesProvider.notifier).setBoostDanmaku(v),
         ),
         SwitchModel(
-          id: 'showSuggestedTopics',
-          title: l10n.reading_showSuggestedTopics,
-          subtitle: l10n.reading_showSuggestedTopicsDesc,
-          icon: AppIcons.chat,
-          getValue: (ref) => ref.watch(preferencesProvider).showSuggestedTopics,
+          id: 'autoPlayAnimatedSvg',
+          title: l10n.reading_autoPlayAnimatedSvg,
+          subtitle: l10n.reading_autoPlayAnimatedSvgDesc,
+          compactSubtitle: l10n.reading_svgPauseHint,
+          icon: AppIcons.motion,
+          getValue: (ref) => ref.watch(preferencesProvider).autoPlayAnimatedSvg,
           onChanged: (ref, v) =>
-              ref.read(preferencesProvider.notifier).setShowSuggestedTopics(v),
+              ref.read(preferencesProvider.notifier).setAutoPlayAnimatedSvg(v),
         ),
       ],
     ),
     SettingsGroup(
-      title: l10n.preferences_basic,
+      title: l10n.reading_browsingGroup,
       icon: AppIcons.fingerTap,
       items: [
         SwitchModel(
@@ -78,49 +92,23 @@ List<SettingsGroup> buildReadingGroups(BuildContext context) {
           onChanged: (ref, v) =>
               ref.read(preferencesProvider.notifier).setLongPressPreview(v),
         ),
-        CustomModel(
-          id: 'readLaterInFeed',
-          title: l10n.readLater_entry,
-          subtitle:
-              '${l10n.readLater_floatingButton} ${l10n.readLater_homeFeed}',
-          builder: (context, ref) => ListTile(
-            leading: AppIcon(
-              AppIcons.readLater,
-              color: context.emphasis.accent,
-            ),
-            title: Text(l10n.readLater_entry),
-            subtitle: Padding(
-              padding: const EdgeInsets.only(top: 8),
-              child: M3eButtonGroup<bool>(
-                scrollable: true,
-                selected: ref.watch(
-                  preferencesProvider.select((p) => p.readLaterInFeed),
-                ),
-                onSelected: ref
-                    .read(preferencesProvider.notifier)
-                    .setReadLaterInFeed,
-                items: [
-                  M3eButtonGroupItem(
-                    value: false,
-                    label: Text(l10n.readLater_floatingButton),
-                  ),
-                  M3eButtonGroupItem(
-                    value: true,
-                    label: Text(l10n.readLater_homeFeed),
-                  ),
-                ],
-              ),
-            ),
-          ),
+        SwitchModel(
+          id: 'showSuggestedTopics',
+          title: l10n.reading_showSuggestedTopics,
+          subtitle: l10n.reading_showSuggestedTopicsDesc,
+          icon: AppIcons.chat,
+          getValue: (ref) => ref.watch(preferencesProvider).showSuggestedTopics,
+          onChanged: (ref, v) =>
+              ref.read(preferencesProvider.notifier).setShowSuggestedTopics(v),
         ),
         SwitchModel(
-          id: 'hideBarOnScroll',
-          title: l10n.preferences_hideBarOnScroll,
-          subtitle: l10n.preferences_hideBarOnScrollDesc,
-          icon: AppIcons.traffic,
-          getValue: (ref) => ref.watch(preferencesProvider).hideBarOnScroll,
+          id: 'expandRelatedLinks',
+          title: l10n.reading_expandRelatedLinks,
+          subtitle: l10n.reading_expandRelatedLinksDesc,
+          icon: AppIcons.link,
+          getValue: (ref) => ref.watch(preferencesProvider).expandRelatedLinks,
           onChanged: (ref, v) =>
-              ref.read(preferencesProvider.notifier).setHideBarOnScroll(v),
+              ref.read(preferencesProvider.notifier).setExpandRelatedLinks(v),
         ),
         SwitchModel(
           id: 'openExternalLinksInAppBrowser',
@@ -133,36 +121,35 @@ List<SettingsGroup> buildReadingGroups(BuildContext context) {
               .read(preferencesProvider.notifier)
               .setOpenExternalLinksInAppBrowser(v),
         ),
-        SwitchModel(
-          id: 'expandRelatedLinks',
-          title: l10n.reading_expandRelatedLinks,
-          subtitle: l10n.reading_expandRelatedLinksDesc,
-          icon: AppIcons.link,
-          getValue: (ref) => ref.watch(preferencesProvider).expandRelatedLinks,
+        ChoiceModel<bool>(
+          id: 'readLaterInFeed',
+          title: l10n.readLater_entry,
+          icon: AppIcons.readLater,
+          subtitle: l10n.reading_laterDescription,
+          options: {
+            false: l10n.readLater_floatingButton,
+            true: l10n.readLater_homeFeed,
+          },
+          getValue: (ref) =>
+              ref.watch(preferencesProvider.select((p) => p.readLaterInFeed)),
           onChanged: (ref, v) =>
-              ref.read(preferencesProvider.notifier).setExpandRelatedLinks(v),
+              ref.read(preferencesProvider.notifier).setReadLaterInFeed(v),
         ),
+      ],
+    ),
+    SettingsGroup(
+      title: l10n.reading_moreGroup,
+      icon: AppIcons.chat,
+      items: [
         SwitchModel(
-          id: 'autoPlayAnimatedSvg',
-          title: l10n.reading_autoPlayAnimatedSvg,
-          subtitle: l10n.reading_autoPlayAnimatedSvgDesc,
-          icon: AppIcons.motion,
-          getValue: (ref) => ref.watch(preferencesProvider).autoPlayAnimatedSvg,
-          onChanged: (ref, v) => ref
-              .read(preferencesProvider.notifier)
-              .setAutoPlayAnimatedSvg(v),
+          id: 'hideBarOnScroll',
+          title: l10n.preferences_hideBarOnScroll,
+          subtitle: l10n.preferences_hideBarOnScrollDesc,
+          icon: AppIcons.traffic,
+          getValue: (ref) => ref.watch(preferencesProvider).hideBarOnScroll,
+          onChanged: (ref, v) =>
+              ref.read(preferencesProvider.notifier).setHideBarOnScroll(v),
         ),
-        // 服务端未启用签名插件时隐藏该开关
-        if (PreloadedDataService().signaturesEnabled)
-          SwitchModel(
-            id: 'showSignatures',
-            title: l10n.reading_showSignatures,
-            subtitle: l10n.reading_showSignaturesDesc,
-            icon: AppIcons.pen,
-            getValue: (ref) => ref.watch(preferencesProvider).showSignatures,
-            onChanged: (ref, v) =>
-                ref.read(preferencesProvider.notifier).setShowSignatures(v),
-          ),
         if (PreloadedDataService().signaturesEnabled)
           SwitchModel(
             id: 'adaptiveSignatureFrameRate',
@@ -175,51 +162,36 @@ List<SettingsGroup> buildReadingGroups(BuildContext context) {
                 .read(preferencesProvider.notifier)
                 .setAdaptiveSignatureFrameRate(v),
           ),
-        CustomModel(
+        ChoiceModel<BookmarksOpenMode>(
           id: 'bookmarksOpenMode',
+          icon: AppIcons.tab,
           title: l10n.reading_bookmarksOpenMode,
-          builder: (context, ref) {
-            final currentMode = ref
-                .watch(preferencesProvider)
-                .bookmarksOpenMode;
-            final l = context.l10n;
-            return ListTile(
-              leading: AppIcon(
-                AppIcons.tab,
-                color: context.emphasis.accent,
-              ),
-              title: Text(l.reading_bookmarksOpenMode),
-              subtitle: Text(switch (currentMode) {
-                BookmarksOpenMode.defaultRoute =>
-                  l.reading_bookmarksOpenModeDefault,
-                BookmarksOpenMode.tabbedWorkspace =>
-                  l.reading_bookmarksOpenModeTabbedWorkspace,
-              }),
-              trailing: AppIcon(AppIcons.chevronRight),
-              onTap: () =>
-                  _showBookmarksOpenModePicker(context, ref, currentMode),
-            );
+          options: {
+            BookmarksOpenMode.defaultRoute:
+                l10n.reading_bookmarksOpenModeDefault,
+            BookmarksOpenMode.tabbedWorkspace:
+                l10n.reading_bookmarksOpenModeTabbedWorkspace,
           },
+          getValue: (ref) =>
+              ref.watch(preferencesProvider.select((p) => p.bookmarksOpenMode)),
+          onChanged: (ref, v) =>
+              ref.read(preferencesProvider.notifier).setBookmarksOpenMode(v),
         ),
-        CustomModel(
+        ChoiceModel<ReplyComposerMode>(
           id: 'replyComposerMode',
           title: l10n.reading_replyComposerMode,
-          builder: (context, ref) {
-            final current = ref.watch(
-              preferencesProvider.select((p) => p.replyComposerMode),
-            );
-            final l = context.l10n;
-            return ListTile(
-              leading: AppIcon(
-                AppIcons.draft,
-                color: context.emphasis.accent,
-              ),
-              title: Text(l.reading_replyComposerMode),
-              subtitle: Text(_replyComposerModeLabel(l, current)),
-              trailing: AppIcon(AppIcons.chevronRight),
-              onTap: () => _showReplyComposerModePicker(context, ref, current),
-            );
+          icon: AppIcons.draft,
+          subtitle: l10n.reading_replyComposerModeAuto,
+          options: {
+            ReplyComposerMode.auto: l10n.reading_replyComposerModeAuto,
+            ReplyComposerMode.quick: l10n.reading_replyComposerModeQuick,
+            ReplyComposerMode.full: l10n.reading_replyComposerModeFull,
           },
+          compactLabels: {ReplyComposerMode.auto: l10n.appearance_modeAuto},
+          getValue: (ref) =>
+              ref.watch(preferencesProvider.select((p) => p.replyComposerMode)),
+          onChanged: (ref, v) =>
+              ref.read(preferencesProvider.notifier).setReplyComposerMode(v),
         ),
         PlatformConditionalModel(
           inner: SwitchModel(
@@ -267,11 +239,11 @@ List<SettingsGroup> buildReadingGroups(BuildContext context) {
             final enabled = ref.watch(
               preferencesProvider.select((p) => p.progressGesturesEnabled),
             );
-            return ListTile(
+            return SettingsActionTile(
               enabled: enabled,
-              leading: AppIcon(AppIcons.swap),
-              title: Text(context.l10n.progressGesture_dragToLocate),
-              subtitle: Text(context.l10n.progressGesture_dragToLocateDesc),
+              title: l10n.progressGesture_dragToLocate,
+              description: l10n.progressGesture_dragToLocateDesc,
+              onTap: null,
             );
           },
         ),
@@ -286,12 +258,10 @@ List<SettingsGroup> buildReadingGroups(BuildContext context) {
               preferencesProvider.select((p) => p.progressGestureSwipeUp),
             );
             final meta = progressGestureActionMeta(context, current);
-            return ListTile(
+            return SettingsActionTile(
               enabled: enabled,
-              leading: AppIcon(AppIcons.up),
-              title: Text(context.l10n.progressGesture_swipeUp),
-              subtitle: Text(meta.label),
-              trailing: AppIcon(AppIcons.chevronRight),
+              title: l10n.progressGesture_swipeUp,
+              value: meta.label,
               onTap: enabled
                   ? () => _showGestureActionPicker(
                       context,
@@ -316,17 +286,13 @@ List<SettingsGroup> buildReadingGroups(BuildContext context) {
             final items = ref.watch(
               preferencesProvider.select((p) => p.progressGestureMenuActions),
             );
-            return ListTile(
+            return SettingsActionTile(
               enabled: enabled,
-              leading: AppIcon(AppIcons.fingerprint),
-              title: Text(context.l10n.progressGesture_longPressMenu),
-              subtitle: Text(
-                '${items.length}/$kProgressGestureMenuMax · '
-                '${items.map((a) => progressGestureActionMeta(context, a).label).join(' · ')}',
-                maxLines: 2,
-                overflow: TextOverflow.ellipsis,
-              ),
-              trailing: AppIcon(AppIcons.chevronRight),
+              title: l10n.progressGesture_longPressMenu,
+              description: l10n.progressGesture_longPressMenuDesc,
+              value:
+                  '${items.length}/$kProgressGestureMenuMax · '
+                  '${items.map((a) => progressGestureActionMeta(context, a).label).join(' · ')}',
               onTap: enabled
                   ? () => Navigator.of(context).push(
                       InteractionPageRoute(
@@ -352,28 +318,22 @@ List<SettingsGroup> buildReadingGroups(BuildContext context) {
           onChanged: (ref, v) =>
               ref.read(preferencesProvider.notifier).setDefaultNestedView(v),
         ),
-        CustomModel(
+        ActionModel(
           id: 'nestedLineStyle',
           title: l10n.nested_lineStyle,
-          builder: (context, ref) {
-            final currentStyle = ref.watch(preferencesProvider).nestedLineStyle;
-            final l = context.l10n;
-            return ListTile(
-              leading: AppIcon(
-                AppIcons.steps,
-                color: context.emphasis.accent,
-              ),
-              title: Text(l.nested_lineStyle),
-              subtitle: Text(switch (currentStyle) {
-                NestedLineStyle.auto => l.nested_lineStyleAuto,
-                NestedLineStyle.timeline => l.nested_lineStyleTimeline,
-                NestedLineStyle.lLine => l.nested_lineStyleL,
-                NestedLineStyle.straight => l.nested_lineStyleStraight,
-              }),
-              trailing: AppIcon(AppIcons.chevronRight),
-              onTap: () => _showLineStylePicker(context, ref, currentStyle),
-            );
-          },
+          icon: AppIcons.steps,
+          getDynamicSubtitle: (ref) =>
+              switch (ref.watch(preferencesProvider).nestedLineStyle) {
+                NestedLineStyle.auto => l10n.nested_lineStyleAuto,
+                NestedLineStyle.timeline => l10n.nested_lineStyleTimeline,
+                NestedLineStyle.lLine => l10n.nested_lineStyleL,
+                NestedLineStyle.straight => l10n.nested_lineStyleStraight,
+              },
+          onTap: (context, ref) => _showLineStylePicker(
+            context,
+            ref,
+            ref.read(preferencesProvider).nestedLineStyle,
+          ),
         ),
       ],
     ),
@@ -398,11 +358,7 @@ void _showLineStylePicker(
       l10n.nested_lineStyleTimeline,
       l10n.nested_lineStyleTimelineDesc,
     ),
-    (
-      NestedLineStyle.lLine,
-      l10n.nested_lineStyleL,
-      l10n.nested_lineStyleLDesc,
-    ),
+    (NestedLineStyle.lLine, l10n.nested_lineStyleL, l10n.nested_lineStyleLDesc),
     (
       NestedLineStyle.straight,
       l10n.nested_lineStyleStraight,
@@ -456,100 +412,6 @@ void _showLineStylePicker(
   ).then((selected) {
     if (selected != null) {
       ref.read(preferencesProvider.notifier).setNestedLineStyle(selected);
-    }
-  });
-}
-
-void _showBookmarksOpenModePicker(
-  BuildContext context,
-  WidgetRef ref,
-  BookmarksOpenMode current,
-) {
-  final l10n = context.l10n;
-  final options = [
-    (BookmarksOpenMode.defaultRoute, l10n.reading_bookmarksOpenModeDefault),
-    (
-      BookmarksOpenMode.tabbedWorkspace,
-      l10n.reading_bookmarksOpenModeTabbedWorkspace,
-    ),
-  ];
-
-  showInteractionDialog<BookmarksOpenMode>(
-    context: context,
-    builder: (context) => SimpleDialog(
-      title: Text(l10n.reading_bookmarksOpenMode),
-      children: [
-        for (final (mode, label) in options)
-          SimpleDialogOption(
-            onPressed: () => Navigator.pop(context, mode),
-            child: Row(
-              children: [
-                AppIcon(
-                  mode == current
-                      ? AppIcons.radioButton
-                      : AppIcons.radioButtonOff,
-                  color: mode == current
-                      ? Theme.of(context).colorScheme.primary
-                      : null,
-                  size: 20,
-                ),
-                const SizedBox(width: 12),
-                Text(label),
-              ],
-            ),
-          ),
-      ],
-    ),
-  ).then((selected) {
-    if (selected != null) {
-      ref.read(preferencesProvider.notifier).setBookmarksOpenMode(selected);
-    }
-  });
-}
-
-String _replyComposerModeLabel(AppLocalizations l, ReplyComposerMode mode) {
-  return switch (mode) {
-    ReplyComposerMode.auto => l.reading_replyComposerModeAuto,
-    ReplyComposerMode.quick => l.reading_replyComposerModeQuick,
-    ReplyComposerMode.full => l.reading_replyComposerModeFull,
-  };
-}
-
-void _showReplyComposerModePicker(
-  BuildContext context,
-  WidgetRef ref,
-  ReplyComposerMode current,
-) {
-  final l10n = context.l10n;
-  showInteractionDialog<ReplyComposerMode>(
-    context: context,
-    builder: (context) => SimpleDialog(
-      title: Text(l10n.reading_replyComposerMode),
-      children: [
-        for (final mode in ReplyComposerMode.values)
-          SimpleDialogOption(
-            onPressed: () => Navigator.pop(context, mode),
-            child: Row(
-              children: [
-                AppIcon(
-                  mode == current
-                      ? AppIcons.radioButton
-                      : AppIcons.radioButtonOff,
-                  color: mode == current
-                      ? Theme.of(context).colorScheme.primary
-                      : null,
-                  size: 20,
-                ),
-                const SizedBox(width: 12),
-                Expanded(child: Text(_replyComposerModeLabel(l10n, mode))),
-              ],
-            ),
-          ),
-      ],
-    ),
-  ).then((selected) {
-    if (selected != null) {
-      ref.read(preferencesProvider.notifier).setReplyComposerMode(selected);
     }
   });
 }

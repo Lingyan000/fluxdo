@@ -6,6 +6,7 @@ import 'package:material_ui/material_ui.dart';
 import 'package:app_icons/app_icons.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 
+import '../../../widgets/settings/settings_presentation.dart';
 import '../../../l10n/s.dart';
 import '../../../providers/preferences_provider.dart';
 import 'progress_gesture_action_meta.dart';
@@ -89,12 +90,14 @@ class _ProgressGestureMenuSettingsPageState
     final canEdit = longPressEnabled;
 
     return Scaffold(
-      appBar: AppBar(
-        title: Text(l10n.progressGesture_longPressMenu),
+      appBar: SettingsPresentation.appBar(
+        context,
+        title: l10n.progressGesture_longPressMenu,
         actions: [
-          TextButton(
+          SettingsPresentation.restoreAction(
+            context,
             onPressed: canEdit ? _resetDefault : null,
-            child: Text(l10n.progressGesture_resetDefault),
+            label: l10n.progressGesture_resetDefault,
           ),
         ],
       ),

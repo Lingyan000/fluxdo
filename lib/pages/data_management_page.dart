@@ -2,8 +2,11 @@ import 'package:common_ui/common_ui.dart';
 import 'package:file_picker/file_picker.dart';
 import 'package:material_ui/material_ui.dart';
 import 'package:app_icons/app_icons.dart';
+
+import '../widgets/settings/settings_tiles.dart';
 import '../modules/metaverse/plugin/providers/metaverse_plugin_providers.dart';
 import '../modules/metaverse/plugin/metaverse_plugin_backup.dart';
+
 import 'package:dynamic_color/dynamic_color.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:cross_file/cross_file.dart';
@@ -721,29 +724,16 @@ class DataBackupSection extends ConsumerWidget {
 
   @override
   Widget build(BuildContext context, WidgetRef ref) {
-    final theme = Theme.of(context);
     return SegmentedCardGroup(
       children: [
-        ListTile(
-          leading: AppIcon(AppIcons.download),
-          title: Text(context.l10n.dataManagement_exportData),
-          subtitle: Text(context.l10n.dataManagement_exportDesc),
-          trailing: AppIcon(
-            AppIcons.chevronRight,
-            color: theme.colorScheme.outline.withValues(alpha: 0.4),
-            size: 20,
-          ),
+        SettingsActionTile(
+          title: context.l10n.dataManagement_exportData,
+          description: context.l10n.dataManagement_exportDesc,
           onTap: () => _exportData(context, ref),
         ),
-        ListTile(
-          leading: AppIcon(AppIcons.folderOpen),
-          title: Text(context.l10n.dataManagement_importData),
-          subtitle: Text(context.l10n.dataManagement_importDesc),
-          trailing: AppIcon(
-            AppIcons.chevronRight,
-            color: theme.colorScheme.outline.withValues(alpha: 0.4),
-            size: 20,
-          ),
+        SettingsActionTile(
+          title: context.l10n.dataManagement_importData,
+          description: context.l10n.dataManagement_importDesc,
           onTap: () => _importData(context, ref),
         ),
       ],

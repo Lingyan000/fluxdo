@@ -298,8 +298,9 @@ class _CustomThemeEditorPageState
     );
 
     return Scaffold(
-      appBar: AppBar(
-        title: Text(l10n.appearance_themeEditorTitle),
+      appBar: SettingsPresentation.appBar(
+        context,
+        title: l10n.appearance_themeEditorTitle,
         actions: [
           TextButton(onPressed: _save, child: Text(l10n.common_save)),
           const SizedBox(width: 8),

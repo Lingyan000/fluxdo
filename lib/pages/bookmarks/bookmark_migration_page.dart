@@ -6,6 +6,7 @@ import 'package:m3e_ui/m3e_ui.dart';
 import 'package:material_ui/material_ui.dart';
 
 import '../../l10n/s.dart';
+import '../../widgets/settings/settings_presentation.dart';
 import '../../models/topic.dart';
 import '../../providers/cloud_bookmark_providers.dart';
 import '../../providers/discourse_providers.dart';
@@ -331,8 +332,9 @@ class _BookmarkMigrationPageState extends ConsumerState<BookmarkMigrationPage> {
         .length;
 
     return Scaffold(
-      appBar: AppBar(
-        title: Text(context.l10n.bookmarkSync_importFromForum),
+      appBar: SettingsPresentation.appBar(
+        context,
+        title: context.l10n.bookmarkSync_importFromForum,
         actions: [
           IconButton(
             tooltip: context.l10n.cloudBookmark_migrateBatchOptions,

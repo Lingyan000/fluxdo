@@ -2,16 +2,19 @@ import 'dart:async';
 import 'dart:convert';
 import 'dart:io';
 import 'dart:math' as math;
+
 import 'package:flutter/widgets.dart';
 import 'package:path_provider/path_provider.dart';
 import 'package:screen_retriever/legacy.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 import 'package:window_manager/legacy.dart';
 
-/// 桌面窗口状态持久化服务
+/// 桌面主窗口的尺寸约束与状态持久化。
 ///
 /// 保存/恢复窗口的大小、位置和最大化状态。
 /// 通过 [startListening] 监听窗口变化并自动保存（防抖 500ms）。
+/// 与 main.dart 共用已绑定主窗口的兼容接口，避免多窗口下重新定位活动窗口。
+// ignore: deprecated_member_use
 class WindowStateService with WindowListener {
   WindowStateService._();
   static final WindowStateService instance = WindowStateService._();
@@ -24,62 +27,82 @@ class WindowStateService with WindowListener {
   static const _kStateFileName = 'window_state.json';
   static const _kMinVisibleExtent = 64.0;
   static const _kWindowsMinimizedPlaceholder = -30000.0;
+  static const minimumSize = Size(800, 600);
+  // ignore: deprecated_member_use
+  static final _window = windowManager;
 
-  SharedPreferences? _prefs;
   Timer? _saveTimer;
   File? _stateFile;
   bool? _isMaximizedCache;
+  Size? _appliedMinimum;
+  bool _checkWorkArea = false;
   bool _isListening = false;
 
-  Future<void> attach(SharedPreferences prefs) async {
-    _prefs = prefs;
-    _isMaximizedCache = await windowManager.isMaximized();
-  }
+  /// 可见窗口（如热重启）沿用当前几何信息，不再读取上次保存的位置。
+  Future<void> attach() => _configureBounds();
 
   /// 恢复上次保存的窗口状态并显示窗口
   Future<void> restore(SharedPreferences prefs) async {
-    await attach(prefs);
-
-    final state = await _loadState();
-    final bounds = await _getRestorableBounds(state?.bounds);
-    _isMaximizedCache = state?.isMaximized ?? false;
-
-    if (bounds != null) {
-      await windowManager.setBounds(bounds);
-    }
+    final state = await _loadState(prefs);
+    await _configureBounds(saved: state?.bounds);
     if (state?.isMaximized == true) {
-      await windowManager.maximize();
+      _isMaximizedCache = true;
+      await _window.maximize();
     }
-    await windowManager.show();
+    await _window.show();
+  }
+
+  Future<void> _configureBounds({Rect? saved, bool afterMove = false}) async {
+    final maximized = await _window.isMaximized();
+    _isMaximizedCache = maximized;
+    final normal =
+        !maximized &&
+        !await _window.isMinimized() &&
+        !await _window.isFullScreen();
+    if (afterMove && !normal) return;
+    final current = await _window.getBounds();
+    final layout = resolveLayout(
+      current: current,
+      saved: normal ? saved : null,
+      visibleAreas: await _loadVisibleDisplayAreas(),
+    );
+    // 跨屏后只在下限确实改变时干预，保留用户的跨屏摆放和贴边位置。
+    if (afterMove && _appliedMinimum == layout.minimumSize) return;
+    // 系统的拖拽下限不一定会主动修正旧窗口或程序传入的 setBounds。
+    await _window.setMinimumSize(layout.minimumSize);
+    _appliedMinimum = layout.minimumSize;
+    final bounds = layout.bounds;
+    if (normal && bounds != null && bounds != current) {
+      await _window.setBounds(bounds);
+    }
   }
 
   /// 开始监听窗口变化
   void startListening() {
     if (_isListening) return;
     _isListening = true;
-    windowManager.addListener(this);
+    _window.addListener(this);
   }
 
   /// 停止监听并清理资源
   void stopListening() {
     _saveTimer?.cancel();
     _isListening = false;
-    windowManager.removeListener(this);
+    _window.removeListener(this);
   }
 
   /// 立即保存当前窗口状态
   Future<void> save() async {
     try {
       final file = await _getStateFile();
-      final isMaximized =
-          _isMaximizedCache ?? await windowManager.isMaximized();
-      final isMinimized = await windowManager.isMinimized();
+      final isMaximized = _isMaximizedCache ?? await _window.isMaximized();
+      final isMinimized = await _window.isMinimized();
       Rect? bounds;
       _isMaximizedCache = isMaximized;
 
       // 最大化/最小化时不覆盖尺寸和位置，避免持久化不可恢复的窗口坐标
       if (!isMaximized && !isMinimized) {
-        final currentBounds = await windowManager.getBounds();
+        final currentBounds = await _window.getBounds();
         if (isBoundsRestorable(currentBounds, const <Rect>[])) {
           bounds = currentBounds;
         } else {
@@ -102,14 +125,23 @@ class WindowStateService with WindowListener {
   /// 防抖保存
   void _scheduleSave() {
     _saveTimer?.cancel();
-    _saveTimer = Timer(const Duration(milliseconds: 500), save);
+    _saveTimer = Timer(const Duration(milliseconds: 500), () async {
+      if (_checkWorkArea) {
+        _checkWorkArea = false;
+        await _configureBounds(afterMove: true);
+      }
+      await save();
+    });
   }
 
   @override
   void onWindowResized() => _scheduleSave();
 
   @override
-  void onWindowMoved() => _scheduleSave();
+  void onWindowMoved() {
+    _checkWorkArea = true;
+    _scheduleSave();
+  }
 
   @override
   void onWindowMaximize() {
@@ -120,6 +152,7 @@ class WindowStateService with WindowListener {
   @override
   void onWindowUnmaximize() {
     _isMaximizedCache = false;
+    _checkWorkArea = true;
     _scheduleSave();
   }
 
@@ -127,18 +160,18 @@ class WindowStateService with WindowListener {
   void onWindowClose() async {
     _saveTimer?.cancel();
     // 先隐藏窗口，让用户感知上立即关闭，再执行耗时的保存和清理
-    await windowManager.hide();
+    await _window.hide();
     try {
       await save();
     } finally {
       if (!Platform.isMacOS) {
         // macOS: 隐藏即可，Dock 图标可以重新唤起；其他平台需要销毁
-        await windowManager.destroy();
+        await _window.destroy();
       }
     }
   }
 
-  Future<_StoredWindowState?> _loadState() async {
+  Future<_StoredWindowState?> _loadState(SharedPreferences prefs) async {
     final file = await _getStateFile();
     if (await file.exists()) {
       try {
@@ -154,9 +187,6 @@ class WindowStateService with WindowListener {
         }
       } catch (_) {}
     }
-
-    final prefs = _prefs;
-    if (prefs == null) return null;
 
     final legacyState = _loadLegacyState(prefs);
     if (legacyState != null) {
@@ -185,39 +215,72 @@ class WindowStateService with WindowListener {
     return _StoredWindowState(isMaximized: isMaximized, bounds: bounds);
   }
 
-  Future<Rect?> _getRestorableBounds(Rect? bounds) async {
-    if (bounds == null) return null;
-
-    if (!isBoundsRestorable(bounds, const <Rect>[])) {
-      debugPrint('[WindowStateService] 忽略无效窗口位置: $bounds');
-      return null;
-    }
-
+  Future<List<Rect>> _loadVisibleDisplayAreas() async {
     try {
-      final visibleAreas = await _loadVisibleDisplayAreas();
-      if (!isBoundsRestorable(bounds, visibleAreas)) {
-        debugPrint('[WindowStateService] 忽略屏幕外窗口位置: $bounds');
-        return null;
-      }
+      // ignore: deprecated_member_use
+      final displays = await screenRetriever.getAllDisplays();
+      return displays
+          .map(_visibleAreaOf)
+          .where(_isFinitePositiveRect)
+          .toList(growable: false);
     } catch (e) {
       debugPrint('[WindowStateService] 校验屏幕位置失败: $e');
+      return const [];
     }
-
-    return bounds;
   }
 
-  Future<List<Rect>> _loadVisibleDisplayAreas() async {
-    final displays = await screenRetriever.getAllDisplays();
-    return displays
-        .map(_visibleAreaOf)
-        .where(_isFinitePositiveRect)
-        .toList(growable: false);
-  }
-
+  // ignore: deprecated_member_use
   static Rect _visibleAreaOf(Display display) {
     final position = display.visiblePosition ?? Offset.zero;
     final size = display.visibleSize ?? display.size;
     return position & size;
+  }
+
+  /// 窗口外框、显示器工作区都使用逻辑像素。先排除旧的无效坐标，再按
+  /// 重叠面积最大的屏幕修正宽高和位置，避免放大后标题栏或右下角越界。
+  @visibleForTesting
+  static ({Size minimumSize, Rect? bounds}) resolveLayout({
+    required Rect current,
+    required List<Rect> visibleAreas,
+    Rect? saved,
+  }) {
+    final bounds = saved != null && isBoundsRestorable(saved, visibleAreas)
+        ? saved
+        : current;
+    final valid = isBoundsRestorable(bounds, const []);
+    Rect? area;
+    var largest = 0.0;
+    for (final candidate in visibleAreas.where(_isFinitePositiveRect)) {
+      area ??= candidate;
+      if (!valid || !candidate.overlaps(bounds)) continue;
+      final overlap = candidate.intersect(bounds);
+      final pixels = overlap.width * overlap.height;
+      if (pixels > largest) {
+        largest = pixels;
+        area = candidate;
+      }
+    }
+    final limit = area?.size ?? Size.infinite;
+    final minimum = Size(
+      math.min(minimumSize.width, limit.width),
+      math.min(minimumSize.height, limit.height),
+    );
+    if (!valid) return (minimumSize: minimum, bounds: null);
+    final width = bounds.width.clamp(minimum.width, limit.width).toDouble();
+    final height = bounds.height.clamp(minimum.height, limit.height).toDouble();
+    double fit(double position, double start, double end) =>
+        position.clamp(start, math.max(start, end)).toDouble();
+    final adjusted = Rect.fromLTWH(
+      area == null
+          ? bounds.left
+          : fit(bounds.left, area.left, area.right - width),
+      area == null
+          ? bounds.top
+          : fit(bounds.top, area.top, area.bottom - height),
+      width,
+      height,
+    );
+    return (minimumSize: minimum, bounds: adjusted);
   }
 
   @visibleForTesting

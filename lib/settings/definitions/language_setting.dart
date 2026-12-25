@@ -9,27 +9,19 @@ import '../../providers/locale_provider.dart';
 import '../../widgets/common/app_bottom_sheet.dart';
 import '../settings_model.dart';
 
-SettingsModel buildLanguageSetting(BuildContext context) => CustomModel(
-  id: 'language',
-  title: '${context.l10n.appearance_language} / Language',
-  builder: (context, ref) {
-    final locale = ref.watch(localeProvider);
-    return ListTile(
-      leading: AppIcon(
-        AppIcons.translate,
-        color: Theme.of(context).colorScheme.onSurfaceVariant,
-      ),
-      title: Text(
-        context.l10n.appearance_language == 'Language'
-            ? 'Language'
-            : '${context.l10n.appearance_language} / Language',
-      ),
-      subtitle: Text(_localeLabel(context.l10n, locale)),
-      trailing: AppIcon(AppIcons.chevronRight),
-      onTap: () => _showLanguagePicker(context, ref, locale),
-    );
-  },
-);
+SettingsModel buildLanguageSetting(BuildContext context) {
+  final l10n = context.l10n;
+  return ActionModel(
+    id: 'language',
+    title: l10n.appearance_language == 'Language'
+        ? 'Language'
+        : '${l10n.appearance_language} / Language',
+    icon: AppIcons.translate,
+    getDynamicSubtitle: (ref) => _localeLabel(l10n, ref.watch(localeProvider)),
+    onTap: (context, ref) =>
+        _showLanguagePicker(context, ref, ref.read(localeProvider)),
+  );
+}
 
 void _showLanguagePicker(
   BuildContext context,

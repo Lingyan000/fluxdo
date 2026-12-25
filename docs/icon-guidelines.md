@@ -91,6 +91,8 @@
 4. 字体图标沿用 `appIconThemeDefaults`。局部只改颜色或尺寸时用 `IconTheme.merge`，段落绘制用 `appIconFontVariations` 保留字体轴。自绘使用传入的颜色、尺寸和状态，在画布内缩放。线宽按设计比例换算，保持公共 `strokeWidth` 默认值。静态路径可复用，重绘条件覆盖所有影响外观的参数。
 5. 底栏、操作栏、设置列表等公共组件统一选择[动效层级](#动效层级)和触发时机。图标层复用静态轮廓和通用状态过渡，按需提供专属动作。设置配置只存图标名，页面无需逐项指定动画、时长或曲线。
 
+图标包直接使用 Flutter Widgets。宿主按[组件规范](component-guidelines.md)解析语义颜色与状态，再通过 `IconTheme` 传入。图标绘制层不读取应用偏好或具体 UI 包的主题。
+
 独立图标可用 [AppIcon](../packages/app_icons/lib/src/app_icon.dart) 的 `semanticLabel` 提供读屏名称。按钮已有提示时避免重复标注。返回、前进等跟随阅读方向的轮廓在定义时设置 `matchTextDirection: true`，使用处无需再次翻转。字体和自绘图标都会将 `IconTheme.opacity` 与图标颜色的透明度相乘。宿主提供禁用态后，传给 `AppIcon` 的颜色不再预乘主题透明度。
 
 ## 正文与编辑器

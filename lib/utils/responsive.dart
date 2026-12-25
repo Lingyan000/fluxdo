@@ -32,8 +32,13 @@ class PaneBreakpoints {
   static const double wideMasterWidth = 440;
   static const double wideMinDetailWidth = 480;
 
-  /// 设置(目录 380 + 内容页 480)。
+  /// 非桌面设置目录宽度。
   static const double settingsMasterWidth = 380;
+
+  /// 桌面设置弹窗使用定宽目录，宽度变化由详情区吸收。
+  static const double desktopSettingsMasterWidth = 240;
+
+  /// 设置内容页最小宽度。
   static const double settingsMinDetailWidth = 480;
 }
 

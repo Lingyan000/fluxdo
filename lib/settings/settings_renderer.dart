@@ -1,11 +1,13 @@
 import 'package:material_ui/material_ui.dart';
+import 'package:app_icons/app_icons.dart';
 import 'package:common_ui/common_ui.dart';
 import 'package:flutter/services.dart';
-import 'package:app_icons/app_icons.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
-import 'package:m3e_ui/m3e_ui.dart';
 
-import '../l10n/s.dart';
+import '../widgets/settings/settings_double_slider.dart';
+import '../widgets/settings/settings_list_style.dart';
+import '../widgets/settings/settings_presentation.dart';
+import '../widgets/settings/settings_tiles.dart';
 import 'settings_model.dart';
 
 /// 根据 SettingsModel 类型分派到对应的 Widget
@@ -26,10 +28,11 @@ class SettingsRenderer extends ConsumerWidget {
     final theme = Theme.of(context);
 
     return switch (model) {
-      SwitchModel m => _buildSwitch(context, ref, theme, m),
-      DoubleSliderModel m => _buildDoubleSlider(context, ref, theme, m),
+      SwitchModel m => _buildSwitch(ref, m),
+      DoubleSliderModel m => SettingsDoubleSlider(model: m),
       IntSliderModel m => _buildIntSlider(context, ref, theme, m),
-      ActionModel m => _buildAction(context, ref, theme, m),
+      ChoiceModel m => _buildChoice(context, ref, m),
+      ActionModel m => _buildAction(context, ref, m),
       CustomModel m => m.builder(context, ref),
       PlatformConditionalModel m =>
         m.shouldShow
@@ -38,87 +41,23 @@ class SettingsRenderer extends ConsumerWidget {
     };
   }
 
-  Widget _buildSwitch(
-    BuildContext context,
-    WidgetRef ref,
-    ThemeData theme,
-    SwitchModel m,
-  ) {
+  Widget _buildSwitch(WidgetRef ref, SwitchModel m) {
     // 依赖的前置开关关闭时整行隐藏(展示无意义;前置开启当场出现)
     if (!visibilityChecked && !(m.enabledWhen?.call(ref) ?? true)) {
       return const SizedBox.shrink();
     }
     final value = m.getValue(ref);
     final subtitle = m.subtitleBuilder?.call(ref) ?? m.subtitle;
-    return M3eSwitchListTile(
-      title: Text(m.title),
-      subtitle: subtitle != null ? Text(subtitle) : null,
-      secondary: AppIcon(
-        m.icon,
-        color: value
-            ? context.emphasis.selected
-            : theme.colorScheme.onSurfaceVariant,
-      ),
+    return SettingsSwitchTile(
+      settingId: m.id,
+      title: m.title,
+      description: subtitle,
+      compactDescription: m.alwaysShowSubtitle ? subtitle : m.compactSubtitle,
       value: value,
       onChanged: (v) {
         HapticFeedback.selectionClick();
         m.onChanged(ref, v);
       },
-    );
-  }
-
-  Widget _buildDoubleSlider(
-    BuildContext context,
-    WidgetRef ref,
-    ThemeData theme,
-    DoubleSliderModel m,
-  ) {
-    final value = m.getValue(ref);
-    return Padding(
-      padding: const EdgeInsets.all(16),
-      child: Column(
-        crossAxisAlignment: CrossAxisAlignment.start,
-        children: [
-          Row(
-            children: [
-              AppIcon(m.icon, color: context.emphasis.accent),
-              const SizedBox(width: 16),
-              Expanded(
-                child: Column(
-                  crossAxisAlignment: CrossAxisAlignment.start,
-                  children: [
-                    Text(m.title),
-                    Text(
-                      m.labelBuilder(value),
-                      style: theme.textTheme.bodySmall?.copyWith(
-                        color: theme.colorScheme.onSurfaceVariant,
-                      ),
-                    ),
-                  ],
-                ),
-              ),
-              if (m.onReset != null)
-                TextButton(
-                  onPressed: value != ((m.min + m.max) / 2).roundToDouble()
-                      ? () => m.onReset!(ref)
-                      : null,
-                  child: Text(context.l10n.common_reset),
-                ),
-            ],
-          ),
-          const SizedBox(height: 8),
-          // 不再本地覆盖 SliderTheme:滑块样式统一走全局主题
-          // (M3E 开 = year2023:false 新样式,关 = M3 经典)。
-          Slider(
-            value: value,
-            min: m.min,
-            max: m.max,
-            divisions: m.divisions,
-            label: m.labelBuilder(value),
-            onChanged: (v) => m.onChanged(ref, v),
-          ),
-        ],
-      ),
     );
   }
 
@@ -130,80 +69,80 @@ class SettingsRenderer extends ConsumerWidget {
   ) {
     final value = m.getValue(ref);
     final suffix = m.valueSuffix ?? '';
-    return Padding(
-      padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 8),
-      child: Row(
-        children: [
-          AppIcon(m.icon, size: 22, color: theme.colorScheme.onSurfaceVariant),
-          const SizedBox(width: 16),
-          Expanded(
-            child: Column(
-              crossAxisAlignment: CrossAxisAlignment.start,
+    return SettingsHelp(
+      settingId: m.id,
+      title: m.title,
+      description: m.subtitle,
+      child: Padding(
+        padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 8),
+        child: Column(
+          crossAxisAlignment: CrossAxisAlignment.start,
+          children: [
+            Row(
               children: [
-                Text(m.title, style: theme.textTheme.bodyMedium),
-                if (m.subtitle != null)
-                  Text(
-                    m.subtitle!,
-                    style: theme.textTheme.bodySmall?.copyWith(
-                      color: theme.colorScheme.onSurfaceVariant,
-                    ),
+                Expanded(
+                  child: Text(m.title, style: theme.textTheme.bodyLarge),
+                ),
+                Text(
+                  '$value$suffix',
+                  style: theme.textTheme.labelLarge?.copyWith(
+                    color: context.emphasis.selected,
                   ),
-                Slider(
-                  value: value.toDouble(),
-                  min: m.min.toDouble(),
-                  max: m.max.toDouble(),
-                  divisions: m.max - m.min,
-                  label: '$value$suffix',
-                  onChanged: (v) => m.onChanged(ref, v.round()),
                 ),
               ],
             ),
-          ),
-          SizedBox(
-            width: 40,
-            child: Text(
-              '$value$suffix',
-              style: theme.textTheme.bodyMedium?.copyWith(
-                fontWeight: FontWeight.w500,
-                color: theme.colorScheme.primary,
-              ),
-              textAlign: TextAlign.end,
+            if (m.subtitle != null && SettingsListScope.detailed(context))
+              SettingsNote(m.subtitle!),
+            Slider(
+              value: value.toDouble(),
+              min: m.min.toDouble(),
+              max: m.max.toDouble(),
+              divisions: m.max - m.min,
+              label: '$value$suffix',
+              onChanged: (v) => m.onChanged(ref, v.round()),
             ),
-          ),
-        ],
+          ],
+        ),
       ),
     );
   }
 
-  Widget _buildAction(
+  Widget _buildChoice<T extends Object>(
     BuildContext context,
     WidgetRef ref,
-    ThemeData theme,
-    ActionModel m,
+    ChoiceModel<T> model,
   ) {
-    final dynamicSub = m.getDynamicSubtitle?.call(ref);
-    final displaySub = dynamicSub ?? m.subtitle;
-
-    return ListTile(
-      leading: AppIcon(m.icon, color: theme.colorScheme.onSurfaceVariant),
-      title: Text(m.title),
-      subtitle: displaySub != null
-          ? Text(
-              displaySub,
-              maxLines: m.wrapSubtitle ? null : 1,
-              overflow: m.wrapSubtitle
-                  ? TextOverflow.visible
-                  : TextOverflow.ellipsis,
-              style: TextStyle(
-                fontSize: 12,
-                color: theme.colorScheme.onSurfaceVariant,
-              ),
-            )
+    final current = model.getValue(ref);
+    return SettingsActionTile(
+      settingId: model.id,
+      title: model.title,
+      description: model.subtitle,
+      value: model.compactLabels[current] ?? model.options[current],
+      trailing: SettingsPresentation.of(context).useAnchoredPanel
+          ? AppIcon(AppIcons.chevronDown, size: 18)
           : null,
-      trailing: AppIcon(
-        AppIcons.chevronRight,
-        color: theme.colorScheme.onSurfaceVariant,
-      ),
+      onTap: () async {
+        final selected = await SettingsPresentation.choose<T>(
+          context: context,
+          title: model.title,
+          options: model.options,
+          value: current,
+        );
+        if (context.mounted && selected != null && selected != current) {
+          model.onChanged(ref, selected);
+        }
+      },
+    );
+  }
+
+  Widget _buildAction(BuildContext context, WidgetRef ref, ActionModel m) {
+    return SettingsActionTile(
+      settingId: m.id,
+      title: m.title,
+      value: m.getDynamicSubtitle?.call(ref),
+      description: m.subtitle,
+      wrapDescription:
+          m.wrapSubtitle || SettingsListScope.maybeOf(context) != null,
       onTap: () => m.onTap(context, ref),
     );
   }

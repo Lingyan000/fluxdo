@@ -93,22 +93,25 @@ run = "dart tool/cli.dart native"
 # ============================================================================
 
 [tasks.l10n]
-description = "生成国际化代码（有增量缓存；加 --force 强制重跑）"
+description = "生成国际化和设置项代码（有增量缓存；加 --force 强制重跑）"
 sources = [
   "slang.yaml",
   "lib/l10n/modules/**/*.arb",
+  "lib/settings/settings.json",
   "tool/gen_l10n.dart",
+  "tool/gen_settings.dart",
   "tool/gen_slang_compat.dart",
 ]
 outputs = [
   "lib/l10n/slang/strings.g.dart",
   "lib/l10n/generated/app_localizations_compat.g.dart",
+  "lib/settings/settings_catalog.g.dart",
 ]
 raw = true
 run = "dart tool/cli.dart l10n"
 
 [tasks."l10n:check"]
-description = "严格校验国际化生成结果是否最新"
+description = "严格校验国际化和设置项生成结果是否最新"
 raw = true
 run = "dart tool/cli.dart l10n --check"
 

@@ -269,13 +269,12 @@ Future<void> _initializeDesktopWindow(SharedPreferences prefs) async {
   WindowStateService.instance.startListening();
   if (isVisible) {
     // 窗口已可见（热重启，或原生隐藏启动未生效的兜底路径）：
-    // macOS 走 restore() 读取并应用保存的窗口状态——attach() 只刷新
-    // 最大化缓存不读状态文件，曾导致 macOS 冷启动永远回到 XIB 默认
-    // 位置；Windows/Linux 可见说明状态已恢复过，attach 即可。
+    // macOS 冷启动可能已可见，仍须恢复存档，否则会回到 XIB 默认位置。
+    // Windows/Linux 已可见时只更新窗口约束和最大化缓存。
     if (Platform.isMacOS) {
       await WindowStateService.instance.restore(prefs);
     } else {
-      await WindowStateService.instance.attach(prefs);
+      await WindowStateService.instance.attach();
     }
     if (Platform.isLinux) {
       await _desktopWindowManager.focus();

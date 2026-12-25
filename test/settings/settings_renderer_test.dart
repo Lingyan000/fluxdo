@@ -3,6 +3,7 @@ import 'package:material_ui/material_ui.dart';
 import 'package:flutter/rendering.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:flutter_test/flutter_test.dart';
+import 'package:fluxdo/l10n/s.dart';
 import 'package:fluxdo/settings/settings_model.dart';
 import 'package:fluxdo/settings/settings_renderer.dart';
 
@@ -17,18 +18,20 @@ void main() {
     }) async {
       await tester.pumpWidget(
         ProviderScope(
-          child: MaterialApp(
-            home: Scaffold(
-              body: SizedBox(
-                width: 280,
-                child: SettingsRenderer(
-                  model: ActionModel(
-                    id: 'wrapping-action',
-                    title: '长说明功能',
-                    subtitle: subtitle,
-                    icon: AppIcons.about,
-                    wrapSubtitle: wrap,
-                    onTap: (_, _) {},
+          child: TranslationProvider(
+            child: MaterialApp(
+              home: Scaffold(
+                body: SizedBox(
+                  width: 280,
+                  child: SettingsRenderer(
+                    model: ActionModel(
+                      id: 'wrapping-action',
+                      title: '长说明功能',
+                      subtitle: subtitle,
+                      icon: AppIcons.about,
+                      wrapSubtitle: wrap,
+                      onTap: (_, _) {},
+                    ),
                   ),
                 ),
               ),

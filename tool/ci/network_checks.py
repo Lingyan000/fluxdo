@@ -18,7 +18,8 @@ def plan(paths, all_platforms=False):
     dart = ci or any(p.startswith(('lib/', 'test/', 'packages/', '.agents/', 'tool/flutter_patches/')) or
                      p in ('pubspec.yaml', 'pubspec.lock', 'AGENTS.md', '.gitmodules',
                            'analysis_options.yaml', 'mise.toml', 'tool/cli.dart',
-                           'tool/_workspace_cli.dart', 'tool/gen_l10n.dart', 'tool/project_prep.dart',
+                           'tool/_workspace_cli.dart', 'tool/gen_l10n.dart', 'tool/gen_settings.dart',
+                           'tool/project_prep.dart',
                            'tool/flutter_sdk_patch.dart', 'tool/sync_ide_sdk.dart')
                      for p in paths)
     python = ci or core or any(p.startswith('tool/') for p in paths)

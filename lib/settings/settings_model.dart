@@ -2,6 +2,15 @@ import 'package:app_icons/app_icons.dart';
 import 'package:material_ui/material_ui.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 
+/// 长按说明只携带内容，统一由设置页排版。未指定概述时沿用列表说明。
+typedef SettingsHelpData = ({String? summary, List<SettingsHelpItem> items});
+typedef SettingsHelpItem = ({
+  AppIconSpec icon,
+  String title,
+  String body,
+  String? note,
+});
+
 /// 设置项分组
 class SettingsGroup {
   final String title;
@@ -58,6 +67,12 @@ final class SwitchModel extends SettingsModel {
   final bool Function(WidgetRef ref) getValue;
   final void Function(WidgetRef ref, bool value) onChanged;
 
+  /// 精简模式仍要显示的必要信息，例如副作用、隐私或状态提示。
+  final String? compactSubtitle;
+
+  /// 动态风险和操作条件等在两种模式下都要完整显示。
+  final bool alwaysShowSubtitle;
+
   /// 依赖前置开关:返回 false 时本项整行隐藏(如「即时渲染」依赖
   /// 「富文本编辑器」开启才有意义,前置关闭时展示无意义)。null = 恒显示。
   final bool Function(WidgetRef ref)? enabledWhen;
@@ -74,6 +89,8 @@ final class SwitchModel extends SettingsModel {
     required this.icon,
     required this.getValue,
     required this.onChanged,
+    this.compactSubtitle,
+    this.alwaysShowSubtitle = false,
     this.enabledWhen,
     this.subtitleBuilder,
   });
@@ -92,6 +109,7 @@ final class DoubleSliderModel extends SettingsModel {
   final double Function(WidgetRef ref) getValue;
   final void Function(WidgetRef ref, double value) onChanged;
   final void Function(WidgetRef ref)? onReset;
+  final String? previewText;
 
   const DoubleSliderModel({
     required super.id,
@@ -105,6 +123,7 @@ final class DoubleSliderModel extends SettingsModel {
     required this.getValue,
     required this.onChanged,
     this.onReset,
+    this.previewText,
   });
 }
 
@@ -128,6 +147,29 @@ final class IntSliderModel extends SettingsModel {
     required this.getValue,
     required this.onChanged,
   });
+}
+
+/// 少量互斥选项。选项、当前值和更新行为共用同一个值类型。
+final class ChoiceModel<T extends Object> extends SettingsModel {
+  const ChoiceModel({
+    required super.id,
+    required super.title,
+    super.subtitle,
+    required this.icon,
+    required this.options,
+    required this.getValue,
+    required this._onChanged,
+    this.compactLabels = const {},
+  });
+
+  final AppIconSpec icon;
+  final Map<T, String> options;
+  final Map<T, String> compactLabels;
+  final T Function(WidgetRef ref) getValue;
+  final void Function(WidgetRef ref, T value) _onChanged;
+
+  // 从异构设置列表取出后，以选项模型自身的值类型调用回调。
+  void onChanged(WidgetRef ref, T value) => _onChanged(ref, value);
 }
 
 /// 点击项（导航/弹出 Dialog）
@@ -158,6 +200,9 @@ final class ActionModel extends SettingsModel {
 
 /// 自定义 Widget（复杂 UI）
 final class CustomModel extends SettingsModel {
+  /// 组合控件内部的设置名称，供页内和全局搜索匹配。
+  final List<String> searchTerms;
+
   final Widget Function(BuildContext context, WidgetRef ref) builder;
 
   const CustomModel({
@@ -165,7 +210,15 @@ final class CustomModel extends SettingsModel {
     required super.title,
     super.subtitle,
     required this.builder,
+    this.searchTerms = const [],
   });
+
+  @override
+  bool matchesQuery(String query) =>
+      super.matchesQuery(query) ||
+      searchTerms.any(
+        (term) => term.toLowerCase().contains(query.toLowerCase()),
+      );
 }
 
 /// 平台条件包装

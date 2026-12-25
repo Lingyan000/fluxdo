@@ -64,8 +64,19 @@ void main() {
       ),
     );
     await tester.pumpAndSettle();
-    expect(find.byType(RadioListTile<GlassEffectLevel>), findsNWidgets(3));
-    await tester.tap(find.text('基础磨砂'));
+    final l10n = tester.element(find.byType(Scaffold)).l10n;
+    final labels = [
+      l10n.appearance_glassAuto,
+      l10n.appearance_glassBasic,
+      l10n.appearance_glassFull,
+    ];
+    for (final label in labels) {
+      expect(
+        tester.getSemantics(find.text(label)),
+        isSemantics(isInMutuallyExclusiveGroup: true, hasTapAction: true),
+      );
+    }
+    await tester.tap(find.text(l10n.appearance_glassBasic));
     await tester.pumpAndSettle();
     expect(
       container.read(preferencesProvider).glassEffectLevel,
@@ -73,14 +84,18 @@ void main() {
     );
     await container.read(preferencesProvider.notifier).setGlassEnabled(false);
     await tester.pumpAndSettle();
-    expect(
-      tester
-          .widgetList<RadioListTile<GlassEffectLevel>>(
-            find.byType(RadioListTile<GlassEffectLevel>),
-          )
-          .every((tile) => tile.enabled == false),
-      isTrue,
-    );
+    for (final label in labels) {
+      expect(
+        tester.getSemantics(find.text(label)),
+        isSemantics(
+          isEnabled: false,
+          hasTapAction: false,
+          isChecked: label == l10n.appearance_glassBasic,
+        ),
+      );
+    }
+    await tester.tap(find.text(l10n.appearance_glassFull));
+    await tester.pumpAndSettle();
     expect(
       container.read(preferencesProvider).glassEffectLevel,
       GlassEffectLevel.basic,

@@ -8,6 +8,7 @@ import 'package:app_icons/app_icons.dart';
 import 'package:cross_file/cross_file.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 
+import '../widgets/settings/settings_presentation.dart';
 import '../services/toast_service.dart';
 import '../utils/frame_jank_monitor.dart';
 import '../utils/jank_profiler.dart';
@@ -103,8 +104,9 @@ class _PerfDiagnosticsPageState extends State<PerfDiagnosticsPage> {
   Widget build(BuildContext context) {
     final theme = Theme.of(context);
     return Scaffold(
-      appBar: AppBar(
-        title: const Text('性能诊断'),
+      appBar: SettingsPresentation.appBar(
+        context,
+        title: '性能诊断',
         actions: [
           IconButton(
             tooltip: '复制报告',

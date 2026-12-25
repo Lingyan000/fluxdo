@@ -5,6 +5,7 @@ import 'package:flutter_riverpod/flutter_riverpod.dart' show ProviderScope;
 import 'package:flutter_riverpod/legacy.dart';
 import 'package:uuid/uuid.dart';
 import '../pages/settings_page.dart';
+import '../utils/platform_utils.dart';
 import '../pages/user_profile_page.dart';
 import '../widgets/layout/auto_restore_master_detail_route.dart';
 
@@ -655,8 +656,12 @@ class EmbeddedStackScope extends InheritedWidget {
     );
   }
 
-  /// 打开设置的统一入口：嵌入面板里压栈显示平行视界，不在就全屏 push。
+  /// 桌面统一在主窗口上方打开设置，触控端保留原有的嵌入与整页导航。
   static void openSettings(BuildContext context) {
+    if (PlatformUtils.isDesktop) {
+      SettingsPage.showDesktopDialog(context);
+      return;
+    }
     final scope = _maybeScopeOf(context);
     if (scope != null) {
       final container = ProviderScope.containerOf(context, listen: false);

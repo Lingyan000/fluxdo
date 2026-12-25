@@ -9,6 +9,7 @@ import 'package:flutter/services.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:url_launcher/url_launcher.dart';
 
+import '../widgets/settings/settings_presentation.dart';
 import '../l10n/s.dart';
 import '../providers/cloud_bookmark_providers.dart';
 import '../providers/notion_config_provider.dart';
@@ -294,8 +295,9 @@ class _NotionSettingsPageState extends ConsumerState<NotionSettingsPage> {
     final showSteps = !cfg.isComplete || _editing;
 
     return Scaffold(
-      appBar: AppBar(
-        title: Text(context.l10n.notion_title),
+      appBar: SettingsPresentation.appBar(
+        context,
+        title: context.l10n.notion_title,
         actions: [
           if (cfg.isComplete)
             TextButton.icon(
@@ -1031,7 +1033,7 @@ class _SectionTitle extends StatelessWidget {
       child: Text(
         text,
         style: theme.textTheme.titleSmall?.copyWith(
-          color: theme.colorScheme.primary,
+          color: theme.colorScheme.onSurface,
           fontWeight: FontWeight.w600,
         ),
       ),

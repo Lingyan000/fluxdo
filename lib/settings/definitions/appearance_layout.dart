@@ -62,6 +62,7 @@ class AppearanceSectionPage extends StatelessWidget {
   @override
   Widget build(BuildContext context) => SettingsGroupPage(
     title: section.title(context.l10n),
+    isSubpage: true,
     groupsBuilder: (context) => buildAppearanceSectionGroups(context, section),
     highlightId: highlightId,
     maxContentWidth: section == AppearanceSection.themes ? 960 : 720,

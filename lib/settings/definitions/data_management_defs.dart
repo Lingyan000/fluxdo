@@ -34,6 +34,7 @@ List<SettingsGroup> buildDataManagementGroups(BuildContext context) {
           id: 'clearOnExit',
           title: l10n.dataManagement_clearOnExit,
           subtitle: l10n.dataManagement_clearOnExitDesc,
+          alwaysShowSubtitle: true,
           icon: AppIcons.timer,
           getValue: (ref) => ref.watch(preferencesProvider).clearCacheOnExit,
           onChanged: (ref, value) =>

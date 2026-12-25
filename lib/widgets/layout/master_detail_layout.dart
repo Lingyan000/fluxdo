@@ -78,6 +78,7 @@ class MasterDetailLayout extends StatefulWidget {
     this.maxMasterRatio = defaultMaxMasterRatio,
     this.preferredMasterRatio,
     this.resizableMaster = true,
+    this.showBothPanes,
     this.projectDetailWhenNarrow = false,
     this.animatePanes = true,
   }) : assert(
@@ -140,6 +141,10 @@ class MasterDetailLayout extends StatefulWidget {
   /// 卡、不存在"列表想看宽点"诉求的宿主。
   final bool resizableMaster;
 
+  /// 宿主已结合局部约束决定分栏时，投影、布局与路由复用同一结果。
+  /// 未传入时按窗口断点和导航栏的预留宽度判断。
+  final bool? showBothPanes;
+
   /// 窄屏投影态开关：true 时窄屏且层格非空 = 栈顶格全宽顶替宿主区域
   /// （master 收进带外保状态），不 push 合成路由。
   /// false（默认）保持旧语义：窄屏只显示 master，层格不渲染。
@@ -169,6 +174,7 @@ class MasterDetailLayout extends StatefulWidget {
 
   /// 是否显示双栏布局
   bool canShowBothPanes(BuildContext context) {
+    if (showBothPanes case final resolved?) return resolved;
     return canShowBothPanesFor(
       context,
       masterWidth: masterWidth,

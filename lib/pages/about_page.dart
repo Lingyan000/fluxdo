@@ -10,8 +10,11 @@ import '../services/toast_service.dart';
 import '../services/update_checker_helper.dart';
 import '../services/update_service.dart';
 import '../l10n/s.dart';
+import '../widgets/settings/settings_presentation.dart';
 import '../utils/dialog_utils.dart';
+
 import 'package:m3e_ui/m3e_ui.dart';
+
 import '../widgets/update_dialog.dart';
 import 'app_logs_page.dart';
 import 'perf_diagnostics_page.dart';
@@ -79,7 +82,11 @@ class _AboutPageState extends State<AboutPage> {
       setState(() => _developerMode = enabled);
     }
     if (!mounted) return;
-    ToastService.showSuccess(enabled ? S.current.about_developerModeEnabled : S.current.about_developerModeClosed);
+    ToastService.showSuccess(
+      enabled
+          ? S.current.about_developerModeEnabled
+          : S.current.about_developerModeClosed,
+    );
   }
 
   Future<void> _loadVersion() async {
@@ -189,10 +196,7 @@ class _AboutPageState extends State<AboutPage> {
 
   /// 在浏览器中打开
   void _openInBrowser(String url) {
-    launchUrl(
-      Uri.parse(url),
-      mode: LaunchMode.externalApplication,
-    );
+    launchUrl(Uri.parse(url), mode: LaunchMode.externalApplication);
   }
 
   void _showNoUpdateDialog(String currentVersion) {
@@ -238,8 +242,9 @@ class _AboutPageState extends State<AboutPage> {
     final theme = Theme.of(context);
 
     return Scaffold(
-      appBar: AppBar(
-        title: Text(context.l10n.about_title),
+      appBar: SettingsPresentation.appBar(
+        context,
+        title: context.l10n.about_title,
         centerTitle: true,
       ),
       body: ListView(
@@ -333,7 +338,9 @@ class _AboutPageState extends State<AboutPage> {
                 if (_developerMode)
                   M3eSwitchListTile(
                     title: Text(context.l10n.about_developerMode),
-                    subtitle: Text(context.l10n.about_tapToDisableDeveloperMode),
+                    subtitle: Text(
+                      context.l10n.about_tapToDisableDeveloperMode,
+                    ),
                     value: true,
                     onChanged: (value) {
                       if (!value) {
@@ -406,7 +413,7 @@ class _AboutPageState extends State<AboutPage> {
       child: Text(
         title,
         style: Theme.of(context).textTheme.labelLarge?.copyWith(
-          color: Theme.of(context).colorScheme.primary,
+          color: Theme.of(context).colorScheme.onSurface,
           fontWeight: FontWeight.w600,
         ),
       ),

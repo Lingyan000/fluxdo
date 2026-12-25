@@ -5,6 +5,7 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:m3e_ui/m3e_ui.dart';
 import 'package:material_ui/material_ui.dart';
 
+import '../widgets/settings/settings_presentation.dart';
 import '../l10n/s.dart';
 import '../providers/cloud_bookmark_providers.dart';
 import '../services/toast_service.dart';
@@ -169,7 +170,10 @@ class _WebDavBookmarkSettingsPageState
     final busy = _testing || _syncing;
 
     return Scaffold(
-      appBar: AppBar(title: Text(l10n.bookmarkSync_webdavTitle)),
+      appBar: SettingsPresentation.appBar(
+        context,
+        title: l10n.bookmarkSync_webdavTitle,
+      ),
       body: ListView(
         padding: const EdgeInsets.fromLTRB(16, 12, 16, 36),
         children: [

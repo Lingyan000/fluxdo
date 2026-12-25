@@ -1,3 +1,4 @@
+import 'dart:async';
 import 'dart:convert';
 import 'dart:io';
 import 'dart:ui' as ui;
@@ -21,7 +22,6 @@ import 'package:fluxdo/theme/theme_resolver.dart';
 import 'package:fluxdo/theme/theme_spec.dart';
 import 'package:fluxdo/theme/shape_presets.dart';
 import 'package:fluxdo/widgets/common/app_background_layer.dart';
-import 'package:m3e_ui/m3e_ui.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 
 import '../helpers/preview_fonts.dart';
@@ -437,8 +437,8 @@ void main() {
     expect(find.text('背景与效果'), findsOneWidget);
     final l10n = tester.element(find.byType(AppearanceSectionPage)).l10n;
     expect(
-      find.widgetWithText(M3eSwitchListTile, l10n.appearance_glassEnabled),
-      findsOneWidget,
+      tester.getSemantics(find.text(l10n.appearance_glassEnabled)),
+      isSemantics(hasToggledState: true),
     );
     final transition = results.singleWhere(
       (item) => item.model.id == 'pageTransition',
@@ -473,18 +473,33 @@ void main() {
       },
     );
     expect(find.byType(AppBackgroundLayer), findsNWidgets(2));
-    final tile = find.widgetWithText(M3eSwitchListTile, '显示背景图');
+    final tile = find.text('显示背景图');
     expect(tile, findsOneWidget);
     expect(
-      find.descendant(of: tile, matching: find.byType(M3eSwitch)),
-      findsOneWidget,
+      tester.getSemantics(tile),
+      isSemantics(hasToggledState: true, isToggled: true),
     );
     await tester.ensureVisible(tile);
     await tester.tap(tile);
     await tester.pumpAndSettle();
     expect(container.read(themeProvider).transparentEnabled, isFalse);
     expect(find.byType(AppBackgroundLayer), findsNothing);
-    await tester.tap(tile);
+    // 重新开启需要等待真实的文件存在性检查，pumpAndSettle 只等待帧。
+    await tester.runAsync(() async {
+      final enabled = Completer<void>();
+      final subscription = container.listen(
+        themeProvider.select((state) => state.transparentEnabled),
+        (_, value) {
+          if (value && !enabled.isCompleted) enabled.complete();
+        },
+      );
+      try {
+        await tester.tap(tile);
+        await enabled.future.timeout(const Duration(seconds: 5));
+      } finally {
+        subscription.close();
+      }
+    });
     await tester.pumpAndSettle();
     final state = container.read(themeProvider);
     expect(state.transparentEnabled, isTrue);

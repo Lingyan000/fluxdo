@@ -1,6 +1,6 @@
 import 'package:app_icons/app_icons.dart';
 import 'package:common_ui/common_ui.dart'
-    show BlurReplaceSwitcher, BlurTransitionPreset, UiEmphasisContext;
+    show BlurReplaceSwitcher, BlurTransitionPreset;
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:fluxdo_render/fluxdo_render.dart'
     show
@@ -15,6 +15,10 @@ import 'package:fluxdo_render/fluxdo_render.dart'
 import 'package:m3e_ui/m3e_ui.dart';
 import 'package:material_ui/material_ui.dart';
 
+import '../widgets/settings/settings_list_style.dart';
+import '../widgets/settings/settings_tiles.dart';
+import '../widgets/settings/settings_presentation.dart';
+import '../widgets/settings/settings_section_header.dart';
 import '../l10n/s.dart';
 import '../models/content_display_style.dart';
 import '../providers/preferences_provider.dart';
@@ -88,10 +92,7 @@ class _ContentDisplayStyleSettingsPageState
           ),
           TableCellData(
             children: [
-              ParagraphNode(
-                id: 'p_r0c1',
-                inlines: const [TextRun('✓')],
-              ),
+              ParagraphNode(id: 'p_r0c1', inlines: const [TextRun('✓')]),
             ],
           ),
           TableCellData(
@@ -114,10 +115,7 @@ class _ContentDisplayStyleSettingsPageState
           ),
           TableCellData(
             children: [
-              ParagraphNode(
-                id: 'p_r1c1',
-                inlines: const [TextRun('✓')],
-              ),
+              ParagraphNode(id: 'p_r1c1', inlines: const [TextRun('✓')]),
             ],
           ),
           TableCellData(
@@ -149,19 +147,17 @@ class _ContentDisplayStyleSettingsPageState
     final listView = ListView(
       padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 12),
       children: [
-        _buildSectionHeader(
-          theme,
-          l10n.contentDisplayStyle_preview,
-          AppIcons.preview,
+        SettingsSectionHeader(
+          title: l10n.contentDisplayStyle_preview,
+          icon: AppIcons.preview,
         ),
         const SizedBox(height: 12),
         _buildPreviewCard(context, theme, style),
         const SizedBox(height: 24),
 
-        _buildSectionHeader(
-          theme,
-          l10n.contentDisplayStyle_tableGroup,
-          AppIcons.cards,
+        SettingsSectionHeader(
+          title: l10n.contentDisplayStyle_tableGroup,
+          icon: AppIcons.cards,
         ),
         const SizedBox(height: 12),
         SegmentedCardGroup(
@@ -173,16 +169,14 @@ class _ContentDisplayStyleSettingsPageState
               },
               child: Column(
                 children: [
-                  RadioListTile<FluxdoTableStyle>(
-                    title: Text(l10n.contentDisplayStyle_tableStyleCard),
-                    subtitle: Text(l10n.contentDisplayStyle_tableStyleCardDesc),
+                  SettingsRadioTile<FluxdoTableStyle>(
+                    title: l10n.contentDisplayStyle_tableStyleCard,
+                    description: l10n.contentDisplayStyle_tableStyleCardDesc,
                     value: FluxdoTableStyle.card,
                   ),
-                  RadioListTile<FluxdoTableStyle>(
-                    title: Text(l10n.contentDisplayStyle_tableStyleMinimal),
-                    subtitle: Text(
-                      l10n.contentDisplayStyle_tableStyleMinimalDesc,
-                    ),
+                  SettingsRadioTile<FluxdoTableStyle>(
+                    title: l10n.contentDisplayStyle_tableStyleMinimal,
+                    description: l10n.contentDisplayStyle_tableStyleMinimalDesc,
                     value: FluxdoTableStyle.minimal,
                   ),
                 ],
@@ -202,16 +196,14 @@ class _ContentDisplayStyleSettingsPageState
               },
               child: Column(
                 children: [
-                  RadioListTile<FluxdoTableWidthMode>(
-                    title: Text(l10n.contentDisplayStyle_tableWidthFixed),
-                    subtitle: Text(
-                      l10n.contentDisplayStyle_tableWidthFixedDesc,
-                    ),
+                  SettingsRadioTile<FluxdoTableWidthMode>(
+                    title: l10n.contentDisplayStyle_tableWidthFixed,
+                    description: l10n.contentDisplayStyle_tableWidthFixedDesc,
                     value: FluxdoTableWidthMode.fixed,
                   ),
-                  RadioListTile<FluxdoTableWidthMode>(
-                    title: Text(l10n.contentDisplayStyle_tableWidthAuto),
-                    subtitle: Text(l10n.contentDisplayStyle_tableWidthAutoDesc),
+                  SettingsRadioTile<FluxdoTableWidthMode>(
+                    title: l10n.contentDisplayStyle_tableWidthAuto,
+                    description: l10n.contentDisplayStyle_tableWidthAutoDesc,
                     value: FluxdoTableWidthMode.auto,
                   ),
                 ],
@@ -235,14 +227,18 @@ class _ContentDisplayStyleSettingsPageState
     );
 
     return Scaffold(
-      appBar: AppBar(title: Text(l10n.contentDisplayStyle_title)),
+      appBar: SettingsPresentation.appBar(
+        context,
+        title: l10n.contentDisplayStyle_title,
+        actions: const [SettingsListStyleButton()],
+      ),
       body: Align(
         alignment: Alignment.topCenter,
         child: ConstrainedBox(
           constraints: const BoxConstraints(
             maxWidth: Breakpoints.maxContentWidth,
           ),
-          child: listView,
+          child: SettingsListBody(child: listView),
         ),
       ),
     );
@@ -286,21 +282,6 @@ class _ContentDisplayStyleSettingsPageState
                 ),
               ),
             ),
-          ),
-        ),
-      ],
-    );
-  }
-
-  Widget _buildSectionHeader(ThemeData theme, String title, AppIconSpec icon) {
-    return Row(
-      children: [
-        AppIcon(icon, size: 18, color: context.emphasis.accent),
-        const SizedBox(width: 8),
-        Text(
-          title,
-          style: theme.textTheme.titleSmall?.copyWith(
-            fontWeight: FontWeight.w500,
           ),
         ),
       ],

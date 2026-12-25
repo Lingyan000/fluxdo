@@ -49,6 +49,7 @@ List<SettingsGroup> buildPreferencesGroups(BuildContext context) {
         SwitchModel(
           id: 'autoFillLogin',
           title: l10n.preferences_autoFillLogin,
+          alwaysShowSubtitle: true,
           subtitle: l10n.preferences_autoFillLoginDesc,
           icon: AppIcons.password,
           getValue: (ref) => ref.watch(preferencesProvider).autoFillLogin,
@@ -67,6 +68,7 @@ List<SettingsGroup> buildPreferencesGroups(BuildContext context) {
         SwitchModel(
           id: 'clipboardTopicLinkDetection',
           title: l10n.preferences_clipboardTopicLinkDetection,
+          alwaysShowSubtitle: true,
           subtitle: l10n.preferences_clipboardTopicLinkDetectionDesc,
           icon: AppIcons.clipboard,
           getValue: (ref) =>
@@ -511,6 +513,7 @@ List<SettingsGroup> buildPreferencesGroups(BuildContext context) {
           SwitchModel(
             id: 'crashlytics',
             title: l10n.preferences_crashlytics,
+            alwaysShowSubtitle: true,
             subtitle: l10n.preferences_crashlyticsDesc,
             icon: AppIcons.debug,
             getValue: (ref) => ref.watch(preferencesProvider).crashlytics,
@@ -524,6 +527,7 @@ List<SettingsGroup> buildPreferencesGroups(BuildContext context) {
           SwitchModel(
             id: 'renderGlesBackend',
             title: l10n.preferences_renderGlesBackend,
+            alwaysShowSubtitle: true,
             subtitle: l10n.preferences_renderGlesBackendDesc,
             icon: AppIcons.layers,
             // 检测到过渲染崩溃时追加「建议开启」，让点过「暂不开启」
@@ -555,6 +559,7 @@ List<SettingsGroup> buildPreferencesGroups(BuildContext context) {
         SwitchModel(
           id: 'cryptoRememberPassword',
           title: l10n.crypto_settingsRememberPassword,
+          alwaysShowSubtitle: true,
           subtitle: l10n.crypto_settingsRememberPasswordDesc,
           icon: AppIcons.password,
           getValue: (ref) =>

@@ -46,6 +46,8 @@ import '../../widgets/common/theme_scene_background.dart';
 import '../../widgets/markdown_editor/image_upload_dialog.dart'
     show AdaptiveFileImage, AdaptiveImageDownsampleMode;
 import '../../widgets/settings/settings_group_page.dart';
+import '../../widgets/settings/settings_presentation.dart';
+import '../../widgets/settings/settings_tiles.dart';
 import '../../widgets/common/emoji_text.dart';
 import '../../widgets/festival/festival_motif.dart';
 import '../../utils/seed_color_scheme.dart';
@@ -531,10 +533,10 @@ List<SettingsGroup> buildAppearanceSearchGroups(BuildContext context) {
                   child: Column(
                     children: [
                       for (final (level, title, description) in options)
-                        RadioListTile<GlassEffectLevel>(
+                        SettingsRadioTile<GlassEffectLevel>(
                           value: level,
-                          title: Text(title),
-                          subtitle: Text(description),
+                          title: title,
+                          description: description,
                           enabled: preferences.glassEnabled,
                         ),
                     ],
@@ -1425,13 +1427,9 @@ class _BackgroundSectionState extends ConsumerState<BackgroundSection> {
       ),
       child: Column(
         children: [
-          M3eSwitchListTile(
-            secondary: AppIcon(
-              AppIcons.photo,
-              color: transparent ? context.emphasis.selected : cs.onSurfaceVariant,
-            ),
-            title: Text(l10n.appearance_styleTransparent),
-            subtitle: Text(l10n.appearance_transparentDesc),
+          SettingsSwitchTile(
+            title: l10n.appearance_styleTransparent,
+            description: l10n.appearance_transparentDesc,
             value: transparent,
             onChanged: _changing
                 ? null

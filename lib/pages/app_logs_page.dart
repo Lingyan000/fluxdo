@@ -19,6 +19,7 @@ import 'package:m3e_ui/m3e_ui.dart';
 
 import '../widgets/post/reply_sheet.dart';
 import '../l10n/s.dart';
+import '../widgets/settings/settings_presentation.dart';
 import '../utils/dialog_utils.dart';
 import '../theme/app_colors.dart';
 
@@ -834,37 +835,20 @@ class _AppLogsPageState extends State<AppLogsPage> {
 
   PreferredSizeWidget _buildAppBar() {
     if (_searching) {
-      return AppBar(
-        leading: IconButton(
-          icon: AppIcon(AppIcons.back),
-          onPressed: _stopSearch,
-        ),
-        title: TextField(
-          controller: _searchController,
-          autofocus: true,
-          decoration: InputDecoration(
-            hintText: context.l10n.appLogs_search,
-          ).withoutBorder(),
-          textInputAction: TextInputAction.search,
-          onChanged: (_) => setState(_applyFilters),
-        ),
-        actions: [
-          if (_searchController.text.isNotEmpty)
-            IconButton(
-              icon: AppIcon(AppIcons.close),
-              onPressed: () {
-                _searchController.clear();
-                setState(_applyFilters);
-              },
-            ),
-        ],
+      return SettingsPresentation.searchBar(
+        context,
+        controller: _searchController,
+        hint: context.l10n.appLogs_search,
+        onBack: _stopSearch,
+        onChanged: () => setState(_applyFilters),
       );
     }
 
-    return AppBar(
-      title: Text(widget.pluginId == null
+    return SettingsPresentation.appBar(
+      context,
+      title: widget.pluginId == null
           ? context.l10n.appLogs_title
-          : '${widget.pluginName ?? widget.pluginId} · ${context.l10n.appLogs_title}'),
+          : '${widget.pluginName ?? widget.pluginId} · ${context.l10n.appLogs_title}',
       centerTitle: true,
       actions: [
         IconButton(
