@@ -571,7 +571,8 @@ impl EdgeSelect {
             return false;
         }
         let delayed = trigger == RaceTrigger::ConfigurationChanged;
-        if !delayed && !state.budget.begin(started, trigger) {
+        let validate = !delayed && trigger == RaceTrigger::Automatic && state.last_good.is_some();
+        if !validate && !delayed && !state.budget.begin(started, trigger) {
             return false;
         }
         state.phase = Phase::Racing;
@@ -606,7 +607,7 @@ impl EdgeSelect {
             } else {
                 started
             };
-            let result = network.run(&config, sticky, &mut atlas, &public_dns).await;
+            let result = network.run(&config, sticky, validate, &mut atlas, &public_dns).await;
             let Some(selector) = weak.upgrade() else {
                 return;
             };
@@ -619,7 +620,7 @@ impl EdgeSelect {
             state.tested = result.tested;
             state.passed = result.passed;
             state.last_error = result.error;
-            if result.offline {
+            if result.offline && !validate {
                 state.budget.offline(started, trigger);
             }
             if let Some((ip, rtt)) = result.winner {
@@ -632,6 +633,20 @@ impl EdgeSelect {
                 state.phase = Phase::Ready;
                 state.retry_at = None;
                 selector.publish(&mut state, Some(winner), &config.hosts);
+            } else if validate && result.offline {
+                // 设备此刻连不出去，说明不了上次赢家的好坏：留着它，稍后有请求时再校验。
+                state.phase = Phase::Failed;
+                state.retry_at = Some(Instant::now() + OFFLINE_RETRY);
+                selector.publish(&mut state, None, &config.hosts);
+            } else if validate {
+                // 上次赢家确实不通：丢掉它，回到原有的自动竞速，额度在这里才消耗。
+                // 额度不够时停在空闲，等后续请求在额度允许时触发，与没有上次赢家时一致。
+                state.last_good = None;
+                selector.publish(&mut state, None, &config.hosts);
+                state.phase = Phase::Idle;
+                state.last_error = None;
+                state.retry_at = None;
+                selector.start(&mut state, RaceTrigger::Automatic);
             } else {
                 state.phase = Phase::Failed;
                 state.retry_at = Some(
@@ -700,6 +715,9 @@ pub(crate) struct ProbeNetwork {
     server_ip: bool,
     #[cfg(test)]
     test_race: Option<TestRace>,
+    /// 只在校验上次赢家时使用；不设则沿用 `test_race`。
+    #[cfg(test)]
+    test_validate: Option<TestRace>,
 }
 
 impl ProbeNetwork {
@@ -728,6 +746,8 @@ impl ProbeNetwork {
                 .is_some_and(|ip| ip.trim().parse::<IpAddr>().is_ok()),
             #[cfg(test)]
             test_race: None,
+            #[cfg(test)]
+            test_validate: None,
         }
     }
 
@@ -739,11 +759,16 @@ impl ProbeNetwork {
         self: &Arc<Self>,
         config: &Config,
         sticky: Option<IpAddr>,
+        validate: bool,
         atlas: &mut AtlasCache,
         public_dns: &OnceCell<DnsResolver>,
     ) -> RaceResult {
         #[cfg(test)]
-        if let Some(test_race) = &self.test_race {
+        if let Some(test_race) = validate
+            .then_some(self.test_validate.as_ref())
+            .flatten()
+            .or(self.test_race.as_ref())
+        {
             return test_race(config).await;
         }
         if matches!(
@@ -776,9 +801,19 @@ impl ProbeNetwork {
             preference: self.preference,
             ipv6: self.preference == IpPreference::PreferIpv6 || self.ipv6.available(),
         };
-        let atlas_client = self.client(None, false);
-        let ips =
-            candidates::gather(config, sticky, family, &atlas_client, public_dns, atlas).await;
+        let ips = if validate {
+            sticky
+                .into_iter()
+                .filter(|ip| match family.preference {
+                    IpPreference::PreferIpv4 => ip.is_ipv4(),
+                    IpPreference::PreferIpv6 => ip.is_ipv6() && family.ipv6,
+                    IpPreference::Auto => family.ipv6 || ip.is_ipv4(),
+                })
+                .collect()
+        } else {
+            let atlas_client = self.client(None, false);
+            candidates::gather(config, sticky, family, &atlas_client, public_dns, atlas).await
+        };
         let host: Arc<str> = config.probe_host.as_str().into();
         race::run(ips, family, |ip, patient| {
             let network = self.clone();
@@ -1183,25 +1218,165 @@ mod tests {
         assert!(races.try_recv().is_err());
     }
 
-    #[tokio::test]
-    async fn first_enabled_config_on_a_rebuilt_core_uses_the_restored_automatic_budget() {
+    /// 跑一轮真竞速，取出宿主会回传的状态：带赢家 104.18.0.1，自动额度刚用过一次。
+    async fn persisted_state_after_one_race() -> (Config, Value) {
         let (initial, mut races) = selector_with_test_races();
-        let mut enabled =
+        let enabled =
             Config::parse(r#"{"enabled":true,"hosts":["a.test"],"probeHost":"a.test"}"#).unwrap();
         initial.configure(enabled.clone());
         assert_eq!(races.recv().await, Some(()));
-        enabled.state = Some(initial.status()["state"].clone());
-        let (rebuilt, mut races) = selector_with_test_races();
+        (enabled, initial.status()["state"].clone())
+    }
+
+    /// 校验与整轮竞速分开给结果、分开计数。整轮竞速固定选出 104.18.0.2。
+    fn selector_with_validation(
+        validation: impl Fn() -> RaceResult + Send + Sync + 'static,
+    ) -> (
+        Arc<EdgeSelect>,
+        tokio::sync::mpsc::UnboundedReceiver<&'static str>,
+    ) {
+        let mut network = test_network(&crate::NetConfig::default());
+        let (events, received) = tokio::sync::mpsc::unbounded_channel();
+        let validated = events.clone();
+        network.test_validate = Some(Box::new(move |_| {
+            let result = validation();
+            let validated = validated.clone();
+            Box::pin(async move {
+                validated.send("validate").unwrap();
+                result
+            })
+        }));
+        network.test_race = Some(Box::new(move |_| {
+            let events = events.clone();
+            Box::pin(async move {
+                events.send("race").unwrap();
+                RaceResult {
+                    winner: Some(("104.18.0.2".parse().unwrap(), Duration::from_millis(4))),
+                    ..Default::default()
+                }
+            })
+        }));
+        (EdgeSelect::new(network), received)
+    }
+
+    fn passing_validation() -> RaceResult {
+        RaceResult {
+            winner: Some(("104.18.0.1".parse().unwrap(), Duration::from_millis(4))),
+            tested: 1,
+            passed: 1,
+            ..Default::default()
+        }
+    }
+
+    #[tokio::test]
+    async fn first_enabled_config_on_a_rebuilt_core_uses_the_restored_automatic_budget() {
+        let (mut enabled, state) = persisted_state_after_one_race().await;
+        enabled.state = Some(state);
+        let (rebuilt, mut events) = selector_with_validation(passing_validation);
         rebuilt.configure(enabled.clone());
         rebuilt.configure(enabled);
-        tokio::task::yield_now().await;
-        assert!(races.try_recv().is_err());
-        assert_eq!(rebuilt.status()["phase"], "idle");
-        assert!(rebuilt.target("a.test", 443).is_none());
+        // 额度刚用过，整轮竞速发不了车；上次的赢家只校验一次就恢复可用。
+        assert_eq!(events.recv().await, Some("validate"));
+        assert!(events.try_recv().is_err());
+        assert_eq!(rebuilt.status()["phase"], "ready");
+        assert_eq!(
+            rebuilt.target("a.test", 443).unwrap().addr.ip(),
+            "104.18.0.1".parse::<IpAddr>().unwrap()
+        );
         let state = rebuilt.state.lock();
         assert_eq!(state.budget.auto.len(), 1);
         assert!(state.last_good.is_some());
         assert!(state.job.is_none());
+    }
+
+    #[tokio::test]
+    async fn stale_restored_winner_waits_for_the_automatic_budget_when_it_is_spent() {
+        let (mut enabled, state) = persisted_state_after_one_race().await;
+        enabled.state = Some(state);
+        let (rebuilt, mut events) = selector_with_validation(RaceResult::default);
+        rebuilt.configure(enabled);
+        assert_eq!(events.recv().await, Some("validate"));
+        tokio::task::yield_now().await;
+        // 上次的赢家不通，额度又没到：和没有上次赢家时一样停在空闲，不再反复校验。
+        assert!(events.try_recv().is_err());
+        assert_eq!(rebuilt.status()["phase"], "idle");
+        assert!(rebuilt.status()["lastError"].is_null());
+        assert!(rebuilt.target("a.test", 443).is_none());
+        rebuilt.touch("a.test");
+        tokio::task::yield_now().await;
+        assert!(events.try_recv().is_err());
+        let state = rebuilt.state.lock();
+        assert_eq!(state.budget.auto.len(), 1);
+        assert!(state.last_good.is_none());
+        assert!(state.retry_at.is_none());
+        assert!(state.job.is_none());
+    }
+
+    #[tokio::test]
+    async fn stale_restored_winner_falls_back_to_a_budgeted_automatic_race() {
+        let (mut enabled, mut state) = persisted_state_after_one_race().await;
+        // 上一轮竞速发生在两分钟前，自动额度的间隔已过。
+        let budget = &mut state["budget"];
+        let earlier = budget["last_attempt"].as_i64().unwrap() - 120;
+        budget["last_attempt"] = json!(earlier);
+        budget["auto"] = json!([earlier]);
+        enabled.state = Some(state);
+        let (rebuilt, mut events) = selector_with_validation(RaceResult::default);
+        rebuilt.configure(enabled);
+        assert_eq!(events.recv().await, Some("validate"));
+        assert_eq!(events.recv().await, Some("race"));
+        assert_eq!(rebuilt.status()["phase"], "ready");
+        assert_eq!(
+            rebuilt.target("a.test", 443).unwrap().addr.ip(),
+            "104.18.0.2".parse::<IpAddr>().unwrap()
+        );
+        // 校验没占额度，随后的整轮竞速占了一次。
+        assert_eq!(rebuilt.state.lock().budget.auto.len(), 2);
+        assert!(events.try_recv().is_err());
+    }
+
+    #[tokio::test]
+    async fn network_reset_revalidates_the_previous_winner_before_racing() {
+        let (selector, mut events) = selector_with_validation(passing_validation);
+        selector.configure(
+            Config::parse(r#"{"enabled":true,"hosts":["a.test"],"probeHost":"a.test"}"#).unwrap(),
+        );
+        assert_eq!(events.recv().await, Some("race"));
+        assert!(selector.target("a.test", 443).is_some());
+
+        selector.reset_network();
+        // 重置时先撤赢家，校验通过后才恢复；不等额度，也不整轮重测。
+        assert!(selector.target("a.test", 443).is_none());
+        assert_eq!(events.recv().await, Some("validate"));
+        assert!(events.try_recv().is_err());
+        assert_eq!(selector.status()["phase"], "ready");
+        assert!(selector.target("a.test", 443).is_some());
+        assert_eq!(selector.state.lock().budget.auto.len(), 1);
+    }
+
+    #[tokio::test]
+    async fn offline_validation_keeps_the_previous_winner_for_a_later_retry() {
+        let (mut enabled, state) = persisted_state_after_one_race().await;
+        enabled.state = Some(state);
+        let (rebuilt, mut events) = selector_with_validation(|| RaceResult {
+            error: Some("no candidate passed"),
+            offline: true,
+            tested: 1,
+            ..Default::default()
+        });
+        rebuilt.configure(enabled);
+        assert_eq!(events.recv().await, Some("validate"));
+        // 设备自己断网时不丢上次的赢家，按断网的间隔稍后重新校验。
+        assert_eq!(rebuilt.status()["phase"], "failed");
+        assert!(rebuilt.target("a.test", 443).is_none());
+        rebuilt.touch("a.test");
+        tokio::task::yield_now().await;
+        assert!(events.try_recv().is_err());
+        let state = rebuilt.state.lock();
+        assert!(state.last_good.is_some());
+        assert_eq!(state.budget.auto.len(), 1);
+        let retry = state.retry_at.unwrap().duration_since(Instant::now());
+        assert!(retry <= OFFLINE_RETRY && retry > OFFLINE_RETRY / 2);
     }
 
     fn selector_with_test_races() -> (Arc<EdgeSelect>, tokio::sync::mpsc::UnboundedReceiver<()>) {
