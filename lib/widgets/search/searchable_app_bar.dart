@@ -232,7 +232,7 @@ class _SearchableAppBarState extends State<SearchableAppBar>
     return Stack(
       children: [
         IconButton(
-          icon: AppIcon(AppIcons.tune),
+          icon: AppIcon(AppIcons.tune, fill: widget.filterActive ? 1 : 0),
           onPressed: widget.onFilterPressed,
           tooltip: context.l10n.common_filter,
         ),

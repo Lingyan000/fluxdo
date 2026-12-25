@@ -40,6 +40,26 @@ class _NotificationCounts extends NotificationCountNotifier {
 }
 
 void main() {
+  testWidgets('顶栏返回按钮使用自绘图标并保留返回操作', (tester) async {
+    var taps = 0;
+    await tester.pumpWidget(
+      MaterialApp(
+        theme: _theme(ShapePreset.standard, Brightness.light),
+        builder: (context, child) => AppThemeBridge(child: child!),
+        home: Scaffold(
+          appBar: AppBar(leading: BackButton(onPressed: () => taps++)),
+        ),
+      ),
+    );
+    final back = find.descendant(
+      of: find.byType(BackButton),
+      matching: findAppIcon(AppIcons.back),
+    );
+    expect(back, findsOneWidget);
+    await tester.tap(back);
+    expect(taps, 1);
+  });
+
   testWidgets('首页、AppBar 和侧栏的通知图标继承相同字形，保留区域颜色和徽标', (tester) async {
     const appBarButton = NotificationIconButton();
     const homeButton = NotificationIconButton(compact: true);

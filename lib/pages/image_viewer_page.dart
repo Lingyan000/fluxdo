@@ -3345,6 +3345,7 @@ class _ImageViewerPageState extends ConsumerState<ImageViewerPage>
             ? const LoadingSpinner(size: 15, color: Colors.white)
             : AppIcon(
                 icon,
+                fill: active ? 1 : 0,
                 size: iconSize,
                 color: Colors.white.withValues(alpha: enabled ? 1.0 : 0.28),
               ),

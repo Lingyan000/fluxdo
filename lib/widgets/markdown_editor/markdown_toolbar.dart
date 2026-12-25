@@ -1571,6 +1571,7 @@ class MarkdownToolbarState extends State<MarkdownToolbar> {
     final button = IconButton(
       icon: AppIcon(
         showKeyboard ? AppIcons.keyboard : AppIcons.smile,
+        fill: widget.isEmojiPanelVisible ? 1 : 0,
         size: 20,
       ),
       tooltip: showKeyboard

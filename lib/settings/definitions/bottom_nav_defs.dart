@@ -142,12 +142,14 @@ class _ActionOptionTile extends StatelessWidget {
       leading: icon != null
           ? AppIcon(
               icon,
+              fill: selected ? 1 : 0,
               color: selected
                   ? context.emphasis.selected
                   : theme.colorScheme.onSurfaceVariant,
             )
           : AppIcon(
               AppIcons.block,
+              fill: selected ? 1 : 0,
               color: theme.colorScheme.onSurfaceVariant,
             ),
       title: Text(action.label),

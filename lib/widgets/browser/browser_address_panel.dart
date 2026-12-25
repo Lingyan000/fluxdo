@@ -208,6 +208,7 @@ class BrowserAddressPanelState extends State<BrowserAddressPanel> {
                         target?.isSearch == true
                             ? AppIcons.magnifier
                             : AppIcons.network,
+                        fill: _selected == 'input' ? 1 : 0,
                       ),
                       title: Text(
                         text,
@@ -238,7 +239,10 @@ class BrowserAddressPanelState extends State<BrowserAddressPanel> {
                       ),
                       minLeadingWidth: 24,
                       horizontalTitleGap: 12,
-                      leading: AppIcon(AppIcons.link),
+                      leading: AppIcon(
+                        AppIcons.link,
+                        fill: _selected == 'current' ? 1 : 0,
+                      ),
                       onTap: onReturnToPage,
                       title: Text(
                         currentTitle.isEmpty
@@ -401,7 +405,7 @@ class BrowserAddressPanelState extends State<BrowserAddressPanel> {
     shape: RoundedRectangleBorder(
       borderRadius: context.shapes.borderRadius(16),
     ),
-    leading: AppIcon(icon, size: 22),
+    leading: AppIcon(icon, size: 22, fill: _selected == url ? 1 : 0),
     title: Text(
       title.isEmpty ? browserDisplayHost(url) : title,
       maxLines: 1,

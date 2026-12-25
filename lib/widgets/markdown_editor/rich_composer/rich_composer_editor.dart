@@ -5089,6 +5089,7 @@ class _RichToolbarState extends State<_RichToolbar> {
     final button = IconButton(
       icon: AppIcon(
         showKeyboard ? AppIcons.keyboard : AppIcons.smile,
+        fill: widget.isEmojiPanelVisible ? 1 : 0,
         size: 20,
       ),
       tooltip: showKeyboard
@@ -5398,7 +5399,7 @@ class _RichToolbarState extends State<_RichToolbar> {
         ),
         icon: label != null
             ? ComposerHeadingGlyph(label)
-            : tool.leading(size: 19),
+            : tool.leading(size: 19, active: active),
         itemBuilder: (context) {
           final colors = Theme.of(context).colorScheme;
           return [
@@ -5455,7 +5456,7 @@ class _RichToolbarState extends State<_RichToolbar> {
       isSelected: active,
       icon: label != null
           ? ComposerHeadingGlyph(label)
-          : tool.leading(size: 19),
+          : tool.leading(size: 19, active: active),
       onPressed: !enabled
           ? null
           : (anchored ? exec : () => _desktopAction(exec)),

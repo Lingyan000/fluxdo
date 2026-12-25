@@ -40,6 +40,7 @@ List<ComposerToolAction> buildComposerActions({
         ? null
         : tool.iconLabelBuilder?.call(snapshot) ?? tool.glyph;
     final parentId = parent?.id;
+    final active = snapshot != null && (tool.isActive?.call(snapshot) ?? false);
     return ComposerToolAction(
       id: tool.id,
       pinId: parent == null
@@ -49,13 +50,15 @@ List<ComposerToolAction> buildComposerActions({
           : '$parentId.${tool.value}',
       label: richMode ? tool.label : tool.title(s),
       quickLabel: tool.quickLabel?.call(s),
-      icon: glyph == null ? tool.leading() : ComposerHeadingGlyph(glyph),
+      icon: glyph == null
+          ? tool.leading(active: active)
+          : ComposerHeadingGlyph(glyph),
       searchText: parent == null
           ? tool.searchText
           : '$parentId ${tool.searchText} ${tool.value}',
       group: tool.group,
       shortcut: composerShortcutHint(tool.id),
-      active: snapshot != null && (tool.isActive?.call(snapshot) ?? false),
+      active: active,
       enabled: snapshot == null || (tool.isEnabled?.call(snapshot) ?? true),
       isPinned: parent == null ? () => pinned().contains(key) : null,
       togglePinned: parent == null ? () => togglePin(key) : null,

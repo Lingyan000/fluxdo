@@ -11,8 +11,16 @@ void main() {
           body: StatefulBuilder(
             builder: (context, setState) => M3eButtonGroup<String>(
               items: const [
-                M3eButtonGroupItem(value: 'a', label: Text('A')),
-                M3eButtonGroupItem(value: 'b', label: Text('B')),
+                M3eButtonGroupItem(
+                  value: 'a',
+                  label: Text('A'),
+                  icon: SizedBox(key: Key('icon-a')),
+                ),
+                M3eButtonGroupItem(
+                  value: 'b',
+                  label: Text('B'),
+                  icon: SizedBox(key: Key('icon-b')),
+                ),
                 M3eButtonGroupItem(value: 'c', label: Text('C')),
               ],
               selected: selected,
@@ -22,13 +30,42 @@ void main() {
         ),
       ),
     );
+    double? fill(String key) =>
+        IconTheme.of(tester.element(find.byKey(Key(key)))).fill;
+    expect(fill('icon-a'), 1);
+    expect(fill('icon-b'), 0);
     // 按下 B:按住期间展宽动画运行。
     final gesture = await tester.startGesture(tester.getCenter(find.text('B')));
     await tester.pump(const Duration(milliseconds: 80));
     await gesture.up();
     await tester.pumpAndSettle();
     expect(selected, 'b');
+    expect(fill('icon-a'), 0);
+    expect(fill('icon-b'), 1);
     expect(tester.takeException(), isNull);
+  });
+
+  testWidgets('M3eSwitchListTile 附图跟随开关状态，不受控件位置影响', (tester) async {
+    const iconKey = Key('secondary');
+    for (final affinity in ListTileControlAffinity.values) {
+      for (final enabled in [false, true]) {
+        await tester.pumpWidget(
+          MaterialApp(
+            home: Scaffold(
+              body: M3eSwitchListTile(
+                value: enabled,
+                title: const Text('A'),
+                secondary: const SizedBox(key: iconKey, width: 20, height: 20),
+                controlAffinity: affinity,
+                onChanged: (_) {},
+              ),
+            ),
+          ),
+        );
+        final icon = tester.element(find.byKey(iconKey));
+        expect(IconTheme.of(icon).fill, enabled ? 1 : 0);
+      }
+    }
   });
 
   testWidgets('M3eButtonGroup 关闭态回退 SegmentedButton', (tester) async {

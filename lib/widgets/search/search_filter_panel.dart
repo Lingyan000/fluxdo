@@ -201,7 +201,7 @@ class _SearchFilterPanelState extends ConsumerState<SearchFilterPanel> {
       bool value,
       VoidCallback toggle,
     ) => CheckboxListTile(
-      secondary: AppIcon(icon, size: 20),
+      secondary: AppIcon(icon, size: 20, fill: value ? 1 : 0),
       contentPadding: const EdgeInsets.symmetric(horizontal: 12),
       title: Text(label),
       value: value,
@@ -919,6 +919,7 @@ class _FilterChip extends StatelessWidget {
               if (icon != null) ...[
                 AppIcon(
                   icon!,
+                  fill: isSelected ? 1 : 0,
                   size: 14,
                   color: isSelected
                       ? colorScheme.primary

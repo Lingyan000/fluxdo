@@ -266,6 +266,7 @@ class _AppDropdownState<T> extends State<AppDropdown<T>> {
         IconTheme.merge(
           data: IconThemeData(
             size: 18,
+            fill: 1,
             color: _isInteractive
                 ? cs.onSurfaceVariant
                 : cs.onSurface.withValues(alpha: 0.38),
@@ -1116,6 +1117,7 @@ class _AppDropdownOptionTile<T> extends StatelessWidget {
                   IconTheme.merge(
                     data: IconThemeData(
                       size: 18,
+                      fill: selected ? 1 : 0,
                       color: !enabled
                           ? cs.onSurface.withValues(alpha: 0.38)
                           : selected

@@ -1208,7 +1208,7 @@ class _UserCardContentState extends ConsumerState<_UserCardContent> {
         _isFollowed
             ? OutlinedButton.icon(
                 onPressed: _followLoading ? null : _toggleFollow,
-                icon: AppIcon(AppIcons.followedUser, size: 18),
+                icon: AppIcon(AppIcons.followedUser, size: 18, fill: 1),
                 label: Text(S.current.userProfile_followed),
               )
             : FilledButton.tonalIcon(

@@ -59,7 +59,7 @@ abstract final class CommunityGlyph {
       ..lineTo(15.74, 2.83),
   );
 
-  static final discussion = IconGlyph.outline(
+  static final discussion = IconGlyph.figure(
     Path()
       ..moveTo(2.44, 15.9)
       ..lineTo(2.44, 6.82)
@@ -71,7 +71,8 @@ abstract final class CommunityGlyph {
       ..lineTo(6.62, 13.52)
       ..lineTo(3.14, 16.21)
       ..quadraticBezierTo(2.44, 16.73, 2.44, 15.9)
-      ..close()
+      ..close(),
+    line: Path()
       ..moveTo(8.65, 16.33)
       ..quadraticBezierTo(9.25, 18.01, 11.68, 18.01)
       ..lineTo(17.38, 18.01)
@@ -120,11 +121,13 @@ abstract final class CommunityGlyph {
   static Path _lens() => _disc(16.96, 14.82, 3.48)
     ..moveTo(19.45, 17.31)
     ..lineTo(22.06, 19.92);
-  static final searchUser = IconGlyph.outline(
-    _group([InterfaceGlyph._userWithBadge, _lens()]),
+  static final searchUser = IconGlyph.figure(
+    InterfaceGlyph._head,
+    line: _group([InterfaceGlyph._shoulder, _lens()]),
   );
-  static final searchList = IconGlyph.outline(
-    _lens()
+  static final searchList = IconGlyph.figure(
+    _lens(),
+    line: Path()
       ..moveTo(2.43, 5.61)
       ..lineTo(19.1, 5.61)
       ..moveTo(2.43, 11.49)
@@ -134,8 +137,8 @@ abstract final class CommunityGlyph {
     width: 1.78,
   );
 
-  static final assignUser = IconGlyph.outline(
-    _group([_box(8.52, 2.41, 15.48, 5.9, 1.35), _disc(12, 11.06, 2.13)])
+  static final assignUser = IconGlyph.figure(
+    Path()
       ..moveTo(8.52, 4.14)
       ..lineTo(6.94, 4.14)
       ..quadraticBezierTo(4.52, 4.14, 4.52, 6.56)
@@ -145,14 +148,17 @@ abstract final class CommunityGlyph {
       ..quadraticBezierTo(19.48, 21.38, 19.48, 18.96)
       ..lineTo(19.48, 6.56)
       ..quadraticBezierTo(19.48, 4.14, 17.06, 4.14)
-      ..lineTo(15.48, 4.14)
+      ..lineTo(15.48, 4.14),
+    line: _box(8.52, 2.41, 15.48, 5.9, 1.35),
+    detail: _disc(12, 11.06, 2.13)
       ..moveTo(8.19, 17.83)
       ..cubicTo(8.66, 14.66, 15.34, 14.66, 15.81, 17.83),
     width: 1.59,
   );
   static final unassignUser = assignUser.slashed(inset: 2.93);
-  static final idCard = IconGlyph.outline(
-    _group([_box(2.29, 4.75, 21.71, 19.25, 2.4), _disc(8.28, 10.12, 1.95)])
+  static final idCard = IconGlyph.figure(
+    _box(2.29, 4.75, 21.71, 19.25, 2.4),
+    detail: _disc(8.28, 10.12, 1.95)
       ..moveTo(5.15, 15.78)
       ..cubicTo(5.52, 13.15, 11.04, 13.15, 11.41, 15.78)
       ..moveTo(14.19, 10.3)
@@ -194,23 +200,39 @@ abstract final class CommunityGlyph {
     ]),
     stroke: 1.62,
   );
-  static final feed = IconGlyph.outline(
-    Path()
+  static final feed = IconGlyph._(
+    null,
+    line: Path()
       ..moveTo(3.89, 3.64)
       ..cubicTo(12.99, 3.64, 20.36, 11.01, 20.36, 20.11)
       ..moveTo(3.89, 10.01)
       ..cubicTo(9.47, 10.01, 13.99, 14.53, 13.99, 20.11),
+    // 用向内收拢的弧带保留波纹间隙。
+    fillShape: Path()
+      ..moveTo(3.89, 3.64)
+      ..cubicTo(12.99, 3.64, 20.36, 11.01, 20.36, 20.11)
+      ..lineTo(17.68, 20.11)
+      ..cubicTo(17.68, 12.5, 11.5, 6.32, 3.89, 6.32)
+      ..close()
+      ..moveTo(3.89, 10.01)
+      ..cubicTo(9.47, 10.01, 13.99, 14.53, 13.99, 20.11)
+      ..lineTo(11.31, 20.11)
+      ..cubicTo(11.31, 16.02, 7.98, 12.69, 3.89, 12.69)
+      ..close(),
     solid: _disc(5.45, 18.55, 2.31),
-    width: 2.03,
+    lineWeight: 2.03,
+    selectedLineWeight: 2.03,
   );
 
-  static final cake = IconGlyph.outline(
-    _box(3.6, 9.17, 20.4, 20.53, 2.03)
+  static final cake = IconGlyph.figure(
+    _box(3.6, 9.17, 20.4, 20.53, 2.03),
+    detail: Path()
       ..moveTo(3.6, 13.14)
       ..quadraticBezierTo(5.7, 16.81, 7.8, 13.14)
       ..quadraticBezierTo(9.9, 16.81, 12, 13.14)
       ..quadraticBezierTo(14.1, 16.81, 16.2, 13.14)
-      ..quadraticBezierTo(18.3, 16.81, 20.4, 13.14)
+      ..quadraticBezierTo(18.3, 16.81, 20.4, 13.14),
+    line: Path()
       ..moveTo(2.06, 20.53)
       ..lineTo(21.94, 20.53)
       ..moveTo(7.05, 9.17)
@@ -264,21 +286,25 @@ abstract final class CommunityGlyph {
     stroke: 1.7,
   );
 
-  static final thinking = IconGlyph.outline(
+  static final _thoughtDots = _group([
+    for (final x in [8.33, 12.0, 15.67]) _disc(x, 10.11, .98),
+  ]);
+  static final thinking = IconGlyph.figure(
     Path()
       ..moveTo(6.71, 15.92)
       ..cubicTo(1.01, 15.72, .88, 8.1, 5.93, 7.24)
       ..cubicTo(6.74, 1.52, 15, .82, 17.2, 6.26)
       ..cubicTo(23.3, 6.65, 23.53, 15.92, 17, 15.92)
       ..close(),
+    cutout: _thoughtDots,
     solid: _group([
-      for (final x in [8.33, 12.0, 15.67]) _disc(x, 10.11, .98),
+      _thoughtDots,
       _disc(8.04, 19.4, 1.36),
       _disc(4.58, 21.64, .93),
     ]),
   );
 
-  static final map = IconGlyph.outline(
+  static final map = IconGlyph.figure(
     Path()
       ..moveTo(2.59, 6.25)
       ..lineTo(8.98, 3.57)
@@ -288,7 +314,8 @@ abstract final class CommunityGlyph {
       ..lineTo(15.02, 20.43)
       ..lineTo(8.98, 17.75)
       ..lineTo(2.59, 20.43)
-      ..close()
+      ..close(),
+    detail: Path()
       ..moveTo(8.98, 3.57)
       ..lineTo(8.98, 17.75)
       ..moveTo(15.02, 6.25)
@@ -331,7 +358,7 @@ abstract final class CommunityGlyph {
   );
 
   // 投票列表同时显示支持和反对，沿用列表的上下方向。
-  static final votes = IconGlyph.outline(
+  static final votes = IconGlyph.figure(
     Path()
       ..moveTo(3.01, 8.36)
       ..lineTo(6.66, 4.71)
@@ -346,22 +373,24 @@ abstract final class CommunityGlyph {
     width: 1.86,
   );
 
-  static final tip = IconGlyph.outline(
+  static final tip = IconGlyph.figure(
     Path()
       ..moveTo(2.49, 12.86)
       ..lineTo(6.68, 12.86)
       ..quadraticBezierTo(8.33, 12.86, 9.29, 13.78)
       ..lineTo(10.09, 14.55)
       ..lineTo(13.83, 14.55)
-      ..cubicTo(16.23, 14.55, 16.23, 17.74, 13.83, 17.74)
-      ..lineTo(9.81, 17.74)
-      ..moveTo(15.38, 15.68)
+      ..quadraticBezierTo(15.12, 14.55, 15.38, 15.68)
       ..lineTo(19.14, 13.62)
       ..cubicTo(21.45, 12.37, 22.8, 15.02, 20.92, 16.38)
       ..lineTo(15.41, 20.35)
       ..quadraticBezierTo(13.79, 21.49, 11.84, 21.02)
       ..lineTo(4.38, 19.16)
       ..lineTo(2.49, 19.16),
+    detail: Path()
+      ..moveTo(15.38, 15.68)
+      ..quadraticBezierTo(15.98, 17.74, 13.83, 17.74)
+      ..lineTo(9.81, 17.74),
     solid: ContentGlyph.heart._shape!.transform(
       (Matrix4.identity()
             ..translateByDouble(6.25, .56, 0, 1)
@@ -393,24 +422,27 @@ abstract final class CommunityGlyph {
     );
   }
 
-  static final applause = IconGlyph.outline(
+  static final applause = IconGlyph.figure(
     Path()
       ..moveTo(7.99, 12.23)
       ..lineTo(14.83, 5.39)
       ..cubicTo(16.51, 3.71, 18.33, 5.6, 16.77, 7.16)
-      ..lineTo(12.84, 11.09)
-      ..moveTo(16.77, 7.16)
       ..cubicTo(18.31, 5.62, 20.17, 7.48, 18.55, 9.1)
-      ..lineTo(14.76, 12.89)
-      ..moveTo(18.55, 9.1)
       ..cubicTo(20, 7.65, 21.91, 9.4, 20.26, 11.05)
-      ..lineTo(16.7, 14.61)
-      ..moveTo(19.2, 12.11)
+      ..lineTo(19.2, 12.11)
       ..cubicTo(20.64, 10.67, 22.47, 12.47, 20.92, 14.02)
       ..lineTo(15.8, 19.14)
       ..cubicTo(11.02, 23.92, 4.78, 20.12, 5.62, 14.68)
       ..lineTo(6.44, 9.62)
-      ..cubicTo(6.79, 7.49, 9.52, 7.98, 9.23, 10.9)
+      ..cubicTo(6.79, 7.49, 9.52, 7.98, 9.23, 10.9),
+    detail: Path()
+      ..moveTo(16.77, 7.16)
+      ..lineTo(12.84, 11.09)
+      ..moveTo(18.55, 9.1)
+      ..lineTo(14.76, 12.89)
+      ..moveTo(19.2, 12.11)
+      ..lineTo(16.7, 14.61),
+    line: Path()
       ..moveTo(3.5, 17.95)
       ..quadraticBezierTo(1.31, 15.43, 3.65, 9.04)
       ..moveTo(8.1, 5.09)

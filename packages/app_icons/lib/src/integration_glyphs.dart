@@ -42,29 +42,32 @@ abstract final class IntegrationGlyph {
       ..lineTo(12, 21.2),
   );
 
-  static final power = IconGlyph.outline(
-    Path()
-      ..addArc(
-        const Rect.fromLTRB(3.7, 4.62, 20.3, 21.22),
-        -.96,
-        math.pi + 1.92,
-      )
-      ..moveTo(12, 2.75)
-      ..lineTo(12, 11.55),
+  static final _powerLine = Path()
+    ..moveTo(12, 2.75)
+    ..lineTo(12, 11.55);
+  static final power = IconGlyph.figure(
+    Path()..addArc(
+      const Rect.fromLTRB(3.7, 4.62, 20.3, 21.22),
+      -.96,
+      math.pi + 1.92,
+    ),
+    line: _powerLine,
+    reveal: _powerLine,
     width: 1.8,
   );
 
-  static final cloudDownload = IconGlyph.outline(
-    Path.from(SettingsGlyph._cloud)
+  static final cloudDownload = SettingsGlyph._crossingArrow(
+    SettingsGlyph._cloud,
+    Path()
       ..moveTo(12, 10.7)
       ..lineTo(12, 20.82)
       ..moveTo(8.27, 17.09)
       ..lineTo(12, 20.82)
       ..lineTo(15.73, 17.09),
   );
-  static final cloudDone = IconGlyph.outline(
-    Path.from(SettingsGlyph._cloud)
-      ..close()
+  static final cloudDone = IconGlyph.figure(
+    SettingsGlyph.cloud._shape!,
+    detail: Path()
       ..moveTo(8.48, 12.08)
       ..lineTo(10.91, 14.51)
       ..lineTo(15.66, 9.76),
@@ -75,29 +78,35 @@ abstract final class IntegrationGlyph {
       ..lineTo(12, 12.28),
     solid: _disc(12, 15.49, 1.04),
   );
-  static final update = IconGlyph.outline(
-    Path()
-      ..addArc(const Rect.fromLTRB(3.1, 3.1, 20.9, 20.9), .25, 5.58)
-      ..moveTo(14.85, 8.1)
-      ..lineTo(20, 8.1)
-      ..lineTo(20, 2.95)
+  static final _updateArrow = Path()
+    ..moveTo(14.85, 8.1)
+    ..lineTo(20, 8.1)
+    ..lineTo(20, 2.95);
+  static final update = IconGlyph.figure(
+    Path()..addArc(const Rect.fromLTRB(3.1, 3.1, 20.9, 20.9), .25, 5.58),
+    line: _updateArrow,
+    reveal: _updateArrow,
+    detail: Path()
       ..moveTo(12, 8.39)
       ..lineTo(12, 12)
       ..lineTo(15.2, 13.94),
   );
 
   // 手机上的动作和状态沿用设置页的机身、底线和边距。
-  static Path _phone() => Path.from(SettingsGlyph.phone._line!);
-  static final install = IconGlyph.outline(
-    _phone()
+  static final _phone = SettingsGlyph.phone._shape!;
+  static final _phoneBar = SettingsGlyph.phone._detail!;
+  static final install = IconGlyph.figure(
+    _phone,
+    detail: Path.from(_phoneBar)
       ..moveTo(12, 6.48)
       ..lineTo(12, 14)
       ..moveTo(8.85, 10.85)
       ..lineTo(12, 14)
       ..lineTo(15.15, 10.85),
   );
-  static final developer = IconGlyph.outline(
-    _phone()
+  static final developer = IconGlyph.figure(
+    _phone,
+    detail: Path.from(_phoneBar)
       ..moveTo(10.5, 7.75)
       ..lineTo(8.12, 10.4)
       ..lineTo(10.5, 13.05)
@@ -108,7 +117,7 @@ abstract final class IntegrationGlyph {
   );
   static final screenLock = IconGlyph._(
     _box(8.9, 9.7, 15.1, 14.36, 1.02),
-    line: _phone()
+    line: _group([_phone, _phoneBar])
       ..moveTo(10.1, 9.7)
       ..lineTo(10.1, 8.54)
       ..cubicTo(10.1, 5.73, 13.9, 5.73, 13.9, 8.54)
@@ -116,8 +125,9 @@ abstract final class IntegrationGlyph {
     stroke: 1.47,
     lineWeight: 1.61,
   );
-  static final devices = IconGlyph.outline(
-    _box(14.09, 8.4, 21.62, 20.42, 1.75)
+  static final devices = IconGlyph.figure(
+    _box(14.09, 8.4, 21.62, 20.42, 1.75),
+    line: Path()
       ..moveTo(11.12, 16.3)
       ..lineTo(4.47, 16.3)
       ..quadraticBezierTo(2.38, 16.3, 2.38, 14.2)
@@ -128,7 +138,8 @@ abstract final class IntegrationGlyph {
       ..moveTo(8.03, 16.3)
       ..lineTo(8.03, 20.04)
       ..moveTo(5.06, 20.04)
-      ..lineTo(11, 20.04)
+      ..lineTo(11, 20.04),
+    detail: Path()
       ..moveTo(17.14, 17.76)
       ..lineTo(18.57, 17.76),
     width: 1.58,
@@ -246,20 +257,23 @@ abstract final class IntegrationGlyph {
         width: 1.44,
       );
 
-  static final walletBalance = IconGlyph.outline(
+  static final walletBalance = IconGlyph.figure(
     Path()
-      ..moveTo(18.46, 7.18)
-      ..lineTo(18.46, 4.94)
-      ..quadraticBezierTo(18.46, 3.02, 16.47, 3.35)
-      ..lineTo(5.02, 5.29)
-      ..quadraticBezierTo(2.81, 5.64, 2.81, 8.28)
+      ..moveTo(2.81, 8.28)
       ..lineTo(2.81, 17.72)
       ..quadraticBezierTo(2.81, 20.5, 5.58, 20.5)
       ..lineTo(18.42, 20.5)
       ..quadraticBezierTo(21.19, 20.5, 21.19, 17.72)
       ..lineTo(21.19, 10.22)
       ..quadraticBezierTo(21.19, 7.45, 18.42, 7.45)
-      ..lineTo(3.07, 7.45)
+      ..lineTo(3.07, 7.45),
+    line: Path()
+      ..moveTo(18.46, 7.18)
+      ..lineTo(18.46, 4.94)
+      ..quadraticBezierTo(18.46, 3.02, 16.47, 3.35)
+      ..lineTo(5.02, 5.29)
+      ..quadraticBezierTo(2.81, 5.64, 2.81, 8.28),
+    detail: Path()
       ..moveTo(21.19, 11.61)
       ..lineTo(16.27, 11.61)
       ..cubicTo(13.01, 11.61, 13.01, 16.36, 16.27, 16.36)

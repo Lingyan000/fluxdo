@@ -1721,7 +1721,16 @@ class _CapsuleIconAction extends StatelessWidget {
         child: InkWell(
           onTap: onTap,
           customBorder: RoundedSuperellipseBorder(borderRadius: radius),
-          child: SizedBox(width: 40, height: 40, child: Center(child: child)),
+          child: SizedBox(
+            width: 40,
+            height: 40,
+            child: Center(
+              child: IconTheme.merge(
+                data: IconThemeData(fill: active ? 1 : 0),
+                child: child,
+              ),
+            ),
+          ),
         ),
       ),
     );

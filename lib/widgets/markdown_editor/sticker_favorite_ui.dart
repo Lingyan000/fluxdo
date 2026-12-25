@@ -79,7 +79,7 @@ class _CategoryPickerBody extends ConsumerWidget {
           ListTile(
             leading: AppIcon(
               category.isDefault ? AppIcons.star : AppIcons.folder,
-              fill: category.isDefault ? 1 : 0,
+              fill: category.id == current ? 1 : 0,
             ),
             title: Text(stickerFavoriteCategoryLabel(category)),
             subtitle: Text(

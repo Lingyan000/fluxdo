@@ -50,8 +50,11 @@ Path _shield() => Path()
 
 IconGlyph _privacy() {
   final shield = _shield();
-  return IconGlyph.outline(
+  return IconGlyph.figure(
     shield,
+    reveal: Path()
+      ..moveTo(12, 5.48)
+      ..lineTo(12, 18.12),
     solid: Path.combine(
       ui.PathOperation.intersect,
       shield,
@@ -65,15 +68,16 @@ IconGlyph _privacy() {
 abstract final class SettingsGlyph {
   static final privacy = _privacy();
 
-  static final anonymousShare = IconGlyph.outline(
+  static final anonymousShare = IconGlyph.figure(
     Path()
-      ..moveTo(2.39, 10.93)
-      ..lineTo(21.61, 10.93)
       ..moveTo(5.28, 10.88)
       ..lineTo(7.14, 5.69)
       ..cubicTo(8.08, 2.91, 9.67, 4.86, 12, 4.86)
       ..cubicTo(14.33, 4.86, 15.92, 2.91, 16.86, 5.69)
-      ..lineTo(18.72, 10.88)
+      ..lineTo(18.72, 10.88),
+    line: Path()
+      ..moveTo(2.39, 10.93)
+      ..lineTo(21.61, 10.93)
       ..addPath(_disc(7.5, 17.22, 2.71), Offset.zero)
       ..addPath(_disc(16.5, 17.22, 2.71), Offset.zero)
       ..moveTo(10.21, 16.92)
@@ -85,10 +89,14 @@ abstract final class SettingsGlyph {
     stroke: 1.53,
   );
 
-  static final magnifier = IconGlyph.outline(
-    _disc(10.37, 10.39, 7.54)
+  static final magnifier = IconGlyph.figure(
+    _disc(10.37, 10.39, 7.54),
+    line: Path()
       ..moveTo(15.77, 15.79)
       ..lineTo(21.1, 21.12),
+    reveal: Path()
+      ..moveTo(6.06, 10.39)
+      ..cubicTo(6.06, 8.01, 7.99, 6.08, 10.37, 6.08),
     width: 1.75,
   );
 
@@ -137,7 +145,7 @@ abstract final class SettingsGlyph {
       ..lineTo(8.04, 9.89)
       ..moveTo(12, 7.17)
       ..lineTo(12, 8.21),
-    solid: _disc(12, 14.22, 1.53),
+    inlay: _disc(12, 14.22, 1.53),
     inside: 1.47,
   );
 
@@ -180,7 +188,7 @@ abstract final class SettingsGlyph {
     inside: 1.43,
   );
 
-  static final traffic = IconGlyph.outline(
+  static final traffic = IconGlyph.figure(
     Path()
       ..moveTo(7.62, 20.88)
       ..lineTo(7.62, 3.12)
@@ -207,7 +215,7 @@ abstract final class SettingsGlyph {
   );
 
   // 设置首页与个人中心
-  static final palette = IconGlyph.outline(
+  static final palette = IconGlyph.figure(
     Path()
       ..moveTo(12.4, 21.35)
       ..cubicTo(6.76, 21.35, 2.35, 17.38, 2.35, 12.07)
@@ -218,7 +226,7 @@ abstract final class SettingsGlyph {
       ..cubicTo(13.55, 15.42, 13.13, 16.72, 14.06, 18.03)
       ..cubicTo(15.52, 20.08, 14.42, 21.35, 12.4, 21.35)
       ..close(),
-    solid: _group([
+    inlay: _group([
       _disc(6.85, 12.58, 1.26),
       _disc(9.01, 8.02, 1.26),
       _disc(14.04, 7.05, 1.26),
@@ -226,24 +234,25 @@ abstract final class SettingsGlyph {
     ]),
   );
 
-  static final bottomBar = IconGlyph.outline(
-    _box(2.45, 3.75, 21.55, 20.25, 3.6)
+  static final bottomBar = IconGlyph.figure(
+    _box(2.45, 3.75, 21.55, 20.25, 3.6),
+    detail: Path()
       ..moveTo(2.45, 13)
       ..lineTo(21.55, 13),
-    solid: _group([
+    inlay: _group([
       for (final x in [6.7, 12.0, 17.3]) _disc(x, 16.62, 1.12),
     ]),
   );
 
-  static final storage = IconGlyph.outline(
+  static final storage = IconGlyph.figure(
     _group([
       _box(2.75, 3.34, 21.25, 10.3, 2.38),
       _box(2.75, 13.7, 21.25, 20.66, 2.38),
     ]),
-    solid: _group([_disc(6.71, 6.82, 1.15), _disc(6.71, 17.18, 1.15)]),
+    inlay: _group([_disc(6.71, 6.82, 1.15), _disc(6.71, 17.18, 1.15)]),
   );
 
-  static final bookmarkSync = IconGlyph.outline(
+  static final bookmarkSync = IconGlyph.figure(
     Path()
       ..moveTo(4.06, 20.52)
       ..lineTo(4.06, 8.71)
@@ -255,34 +264,38 @@ abstract final class SettingsGlyph {
       ..lineTo(9.79, 17.97)
       ..lineTo(5.07, 21.03)
       ..quadraticBezierTo(4.06, 21.65, 4.06, 20.52)
-      ..close()
+      ..close(),
+    line: Path()
       ..moveTo(7.94, 2.84)
       ..lineTo(17.03, 2.84)
       ..quadraticBezierTo(19.93, 2.84, 19.93, 5.68)
       ..lineTo(19.93, 16.54),
   );
 
-  static final keyboard = IconGlyph.outline(
-    _box(1.85, 4.82, 22.15, 19.18, 3)
+  static final keyboard = IconGlyph.figure(
+    _box(1.85, 4.82, 22.15, 19.18, 3),
+    detail: Path()
       ..moveTo(8.16, 15.8)
       ..lineTo(15.84, 15.8),
-    solid: _group([
+    inlay: _group([
       for (final y in [8.58, 12.1])
         for (final x in [5.47, 9.82, 14.18, 18.53]) _disc(x, y, .93),
     ]),
     width: 1.56,
   );
 
-  static final about = IconGlyph.outline(
-    _disc(12, 12, 9.32)
+  static final about = IconGlyph.figure(
+    _disc(12, 12, 9.32),
+    detail: Path()
       ..moveTo(11.02, 11.25)
       ..lineTo(12.18, 11.25)
       ..lineTo(12.18, 16.72),
-    solid: _disc(12, 7.42, 1.34),
+    inlay: _disc(12, 7.42, 1.34),
   );
 
-  static final article = IconGlyph.outline(
-    _box(4.43, 2.87, 19.57, 21.13, 2.47)
+  static final article = IconGlyph.figure(
+    _box(4.43, 2.87, 19.57, 21.13, 2.47),
+    detail: Path()
       ..moveTo(8.36, 7.97)
       ..lineTo(15.64, 7.97)
       ..moveTo(8.36, 12)
@@ -292,12 +305,13 @@ abstract final class SettingsGlyph {
     width: 1.57,
   );
 
-  static final manageAccount = IconGlyph.outline(
-    _group([_disc(9.32, 7.11, 3.93), _disc(17.75, 16.27, 3.28)])
+  static final manageAccount = IconGlyph.figure(
+    _disc(9.32, 7.11, 3.93)
       ..moveTo(10.55, 20.12)
       ..lineTo(4.17, 20.12)
       ..cubicTo(1.56, 20.12, 1.72, 17.87, 3.23, 16.14)
-      ..quadraticBezierTo(6.01, 12.97, 11.42, 13.97)
+      ..quadraticBezierTo(6.01, 12.97, 11.42, 13.97),
+    line: _disc(17.75, 16.27, 3.28)
       ..moveTo(17.75, 11.52)
       ..lineTo(17.75, 12.98)
       ..moveTo(17.75, 19.55)
@@ -313,22 +327,24 @@ abstract final class SettingsGlyph {
     width: 1.61,
   );
 
-  static final people = IconGlyph.outline(
+  static final people = IconGlyph.figure(
     _disc(8.95, 7.57, 3.75)
-      ..moveTo(14.87, 4.46)
-      ..cubicTo(19.21, 4.49, 19.18, 10.73, 15.27, 11.15)
       ..moveTo(4.03, 20.05)
       ..cubicTo(1.53, 20.05, 1.91, 17.23, 3.69, 15.84)
       ..cubicTo(6.29, 13.74, 11.61, 13.74, 14.21, 15.84)
       ..cubicTo(15.99, 17.23, 16.37, 20.05, 13.87, 20.05)
-      ..close()
+      ..close(),
+    line: Path()
+      ..moveTo(14.87, 4.46)
+      ..cubicTo(19.21, 4.49, 19.18, 10.73, 15.27, 11.15)
       ..moveTo(17.67, 14.71)
       ..cubicTo(21.32, 15.36, 23.6, 20.05, 19.53, 20.05)
       ..lineTo(18.7, 20.05),
   );
 
-  static final pending = IconGlyph.outline(
-    _group([_box(7.99, 2.5, 15.02, 6.13, 1.45), _disc(16.77, 16.62, 4.92)])
+  static final pending = IconGlyph.figure(
+    _group([_box(7.99, 2.5, 15.02, 6.13, 1.45), _disc(16.77, 16.62, 4.92)]),
+    line: Path()
       ..moveTo(8, 4.27)
       ..lineTo(6.11, 4.27)
       ..quadraticBezierTo(3.51, 4.27, 3.51, 6.93)
@@ -338,15 +354,17 @@ abstract final class SettingsGlyph {
       ..moveTo(15, 4.27)
       ..lineTo(16.87, 4.27)
       ..quadraticBezierTo(19.48, 4.27, 19.48, 6.93)
-      ..lineTo(19.48, 8.79)
+      ..lineTo(19.48, 8.79),
+    detail: Path()
       ..moveTo(16.77, 14.3)
       ..lineTo(16.77, 16.62)
       ..lineTo(18.28, 17.7),
     width: 1.57,
   );
 
-  static final medal = IconGlyph.outline(
-    _disc(12, 9.06, 6.58)
+  static final medal = IconGlyph.figure(
+    _disc(12, 9.06, 6.58),
+    line: Path()
       ..moveTo(7.35, 13.75)
       ..lineTo(5.6, 20.53)
       ..quadraticBezierTo(5.3, 21.98, 6.65, 21.23)
@@ -354,7 +372,7 @@ abstract final class SettingsGlyph {
       ..lineTo(17.35, 21.23)
       ..quadraticBezierTo(18.7, 21.98, 18.4, 20.53)
       ..lineTo(16.65, 13.75),
-    solid: Path()
+    inlay: Path()
       ..moveTo(12, 5.44)
       ..lineTo(13.14, 7.75)
       ..lineTo(15.71, 8.14)
@@ -368,8 +386,9 @@ abstract final class SettingsGlyph {
       ..close(),
   );
 
-  static final verifiedUser = IconGlyph.outline(
-    _shield()
+  static final verifiedUser = IconGlyph.figure(
+    _shield(),
+    detail: Path()
       ..moveTo(8.34, 11.47)
       ..lineTo(10.97, 14.11)
       ..lineTo(15.99, 9.11),
@@ -378,8 +397,8 @@ abstract final class SettingsGlyph {
   static final link = _chain();
 
   // 斜线穿过的两个短端收回到弧顶，避免切出两个孤立的小点。
-  static IconGlyph _chain({bool trimTips = false}) => IconGlyph.outline(
-    Path()
+  static IconGlyph _chain({bool trimTips = false}) {
+    final ends = Path()
       ..moveTo(trimTips ? 7.21 : 9.56, 7.38)
       ..lineTo(7.21, 7.38)
       ..cubicTo(.92, 7.38, .92, 16.62, 7.21, 16.62)
@@ -387,12 +406,29 @@ abstract final class SettingsGlyph {
       ..moveTo(14.44, 7.38)
       ..lineTo(16.79, 7.38)
       ..cubicTo(23.08, 7.38, 23.08, 16.62, 16.79, 16.62)
-      ..lineTo(trimTips ? 16.79 : 14.44, 16.62)
-      ..moveTo(8, 12)
-      ..lineTo(16, 12),
-  );
+      ..lineTo(trimTips ? 16.79 : 14.44, 16.62);
+    // 保留两端的开口，中间连接线两侧要能透出背景。
+    final sides = Path.combine(
+      ui.PathOperation.difference,
+      ends,
+      _box(6.04, 9.85, 17.96, 14.15, 2.15),
+    );
+    return IconGlyph._(
+      null,
+      line: ends
+        ..moveTo(8, 12)
+        ..lineTo(16, 12),
+      fillShape: sides,
+      stroke: 1.68,
+      selectedLineWeight: 1.68,
+    );
+  }
 
-  static final exportHistory = IconGlyph.outline(
+  // 箭头穿过开口时，外侧保留实线，落在主体内的部分透出背景。
+  static IconGlyph _crossingArrow(Path body, Path arrow) =>
+      IconGlyph.figure(body, line: arrow, reveal: arrow);
+
+  static final exportHistory = _crossingArrow(
     Path()
       ..moveTo(8.2, 4.62)
       ..lineTo(6.43, 4.62)
@@ -401,7 +437,8 @@ abstract final class SettingsGlyph {
       ..quadraticBezierTo(3.18, 21, 6.43, 21)
       ..lineTo(16.3, 21)
       ..quadraticBezierTo(19.54, 21, 19.54, 17.74)
-      ..lineTo(19.54, 15.93)
+      ..lineTo(19.54, 15.93),
+    Path()
       ..moveTo(11, 13)
       ..lineTo(21.02, 2.98)
       ..moveTo(13.55, 2.98)
@@ -409,22 +446,35 @@ abstract final class SettingsGlyph {
       ..lineTo(21.02, 10.45),
   );
 
-  static final download = IconGlyph.outline(
+  // 上传和下载只填到托盘圆角的起点，箭尖与托盘之间留空。
+  static final _transferTray = Path()
+    ..moveTo(3.16, 17.86)
+    ..quadraticBezierTo(3.16, 20.94, 6.21, 20.94)
+    ..lineTo(17.79, 20.94)
+    ..quadraticBezierTo(20.84, 20.94, 20.84, 17.86);
+  static final _transferSides = Path()
+    ..moveTo(3.16, 14.91)
+    ..lineTo(3.16, 17.86)
+    ..moveTo(20.84, 17.86)
+    ..lineTo(20.84, 14.91);
+
+  static IconGlyph _transfer(Path arrow, {double width = 1.68}) =>
+      IconGlyph.figure(
+        _group([arrow, _transferTray]),
+        line: _transferSides,
+        width: width,
+      );
+
+  static final download = _transfer(
     Path()
       ..moveTo(12, 2.84)
       ..lineTo(12, 15.15)
       ..moveTo(6.98, 10.23)
       ..lineTo(12, 15.25)
-      ..lineTo(17.02, 10.23)
-      ..moveTo(3.16, 14.91)
-      ..lineTo(3.16, 17.86)
-      ..quadraticBezierTo(3.16, 20.94, 6.21, 20.94)
-      ..lineTo(17.79, 20.94)
-      ..quadraticBezierTo(20.84, 20.94, 20.84, 17.86)
-      ..lineTo(20.84, 14.91),
+      ..lineTo(17.02, 10.23),
   );
 
-  static final assistant = IconGlyph.outline(
+  static final assistant = IconGlyph.figure(
     _spark(10.17, 13.58, 7.93),
     solid: _spark(18.5, 5.67, 3.96),
   );
@@ -437,14 +487,15 @@ abstract final class SettingsGlyph {
     ..cubicTo(x - r * .28, y - r * .15, x - r * .15, y - r * .28, x, y - r)
     ..close();
 
-  static final logout = IconGlyph.outline(
+  static final logout = _crossingArrow(
     Path()
       ..moveTo(11.44, 3.23)
       ..lineTo(6.12, 3.23)
       ..quadraticBezierTo(3.05, 3.23, 3.05, 6.3)
       ..lineTo(3.05, 17.7)
       ..quadraticBezierTo(3.05, 20.77, 6.12, 20.77)
-      ..lineTo(11.44, 20.77)
+      ..lineTo(11.44, 20.77),
+    Path()
       ..moveTo(9.41, 12)
       ..lineTo(21.08, 12)
       ..moveTo(16.62, 7.54)
@@ -476,15 +527,14 @@ abstract final class SettingsGlyph {
       ..moveTo(3.5, 19.63)
       ..lineTo(13.16, 19.63),
   );
-  static final mouse = IconGlyph.outline(
-    _box(5.14, 2.4, 18.86, 21.6, 6.86)
+  static final mouse = IconGlyph.figure(
+    _box(5.14, 2.4, 18.86, 21.6, 6.86),
+    detail: Path()
       ..moveTo(12, 6.47)
       ..lineTo(12, 9.54),
   );
-  static final fingerTap = IconGlyph.outline(
+  static final fingerTap = IconGlyph.figure(
     Path()
-      ..moveTo(6.26, 10.74)
-      ..cubicTo(2.51, 3.62, 13.33, -.93, 15.36, 6.66)
       ..moveTo(10.27, 21.2)
       ..lineTo(4.65, 15.42)
       ..cubicTo(3.18, 13.77, 5.13, 11.9, 6.8, 12.96)
@@ -496,6 +546,9 @@ abstract final class SettingsGlyph {
       ..quadraticBezierTo(20.65, 12.89, 19.66, 16.27)
       ..lineTo(18.29, 21.2)
       ..close(),
+    line: Path()
+      ..moveTo(6.26, 10.74)
+      ..cubicTo(2.51, 3.62, 13.33, -.93, 15.36, 6.66),
     width: 1.59,
   );
   static final gesture = IconGlyph.outline(
@@ -507,7 +560,7 @@ abstract final class SettingsGlyph {
       ..cubicTo(11.71, 8.75, 10.3, 19.74, 16.44, 17.31)
       ..lineTo(21.57, 15.18),
   );
-  static final themeMode = IconGlyph.outline(
+  static final themeMode = IconGlyph.figure(
     Path()
       ..moveTo(9.12, 3.09)
       ..cubicTo(4.23, 4.68, 1.56, 9.91, 3.17, 14.88)
@@ -516,12 +569,13 @@ abstract final class SettingsGlyph {
       ..close(),
     solid: _spark(16.4, 7.54, 4.89),
   );
-  static final corner = IconGlyph.outline(
+  static final corner = IconGlyph.figure(
     Path()
       ..moveTo(3.21, 3.21)
       ..lineTo(11.62, 3.21)
       ..cubicTo(17.44, 3.21, 20.79, 6.56, 20.79, 12.38)
-      ..lineTo(20.79, 20.79)
+      ..lineTo(20.79, 20.79),
+    line: Path()
       ..moveTo(3.21, 8.55)
       ..lineTo(3.21, 10.72)
       ..moveTo(3.21, 14.81)
@@ -533,13 +587,21 @@ abstract final class SettingsGlyph {
       ..moveTo(14.81, 20.79)
       ..lineTo(15.8, 20.79),
   );
-  static final contrast = IconGlyph.outline(
+  static final contrast = IconGlyph.figure(
     _disc(12, 12, 9.28),
     solid: Path()
       ..arcTo(
         const Rect.fromLTRB(2.72, 2.72, 21.28, 21.28),
         -math.pi / 2,
         math.pi,
+        true,
+      )
+      ..close(),
+    cutout: Path()
+      ..arcTo(
+        const Rect.fromLTRB(5.56, 5.56, 18.44, 18.44),
+        -math.pi / 2,
+        -math.pi,
         true,
       )
       ..close(),
@@ -572,8 +634,9 @@ abstract final class SettingsGlyph {
   }
 
   static final _photoSun = _disc(8.15, 8.84, 1.78);
-  static final photo = IconGlyph.outline(
-    _photoFrame()
+  static final photo = IconGlyph.figure(
+    _photoFrame(),
+    detail: Path()
       ..moveTo(2.95, 18.49)
       ..lineTo(7.28, 14.1)
       ..quadraticBezierTo(8.38, 13, 9.47, 14.09)
@@ -581,10 +644,11 @@ abstract final class SettingsGlyph {
       ..lineTo(16.03, 10.9)
       ..quadraticBezierTo(17.25, 9.67, 18.5, 10.9)
       ..lineTo(21.37, 13.82),
-    solid: _photoSun,
+    inlay: _photoSun,
   );
-  static final appBadge = IconGlyph.outline(
-    _group([_box(2.56, 2.56, 21.44, 21.44, 5.5), _disc(12, 12, 4.59)]),
+  static final appBadge = IconGlyph.figure(
+    _group([_box(2.56, 2.56, 21.44, 21.44, 5.5), _disc(12, 12, 4.59)])
+      ..fillType = PathFillType.evenOdd,
   );
   static final textSize = IconGlyph.outline(
     Path()
@@ -618,14 +682,15 @@ abstract final class SettingsGlyph {
     inside: 1.77,
   );
 
-  static final display = IconGlyph.outline(
-    _box(2.27, 3.66, 21.73, 16.68, 2.7)
+  static final display = IconGlyph.figure(
+    _box(2.27, 3.66, 21.73, 16.68, 2.7),
+    line: Path()
       ..moveTo(12, 16.68)
       ..lineTo(12, 20.49)
       ..moveTo(7.75, 20.49)
       ..lineTo(16.25, 20.49),
   );
-  static final cards = IconGlyph.outline(
+  static final cards = IconGlyph.figure(
     _group([
       _box(2.88, 3.03, 21.12, 8.88, 1.87),
       _box(2.88, 12.33, 21.12, 20.97, 1.87),
@@ -640,8 +705,9 @@ abstract final class SettingsGlyph {
       ..lineTo(15.5, 12.68),
     solid: _disc(3.3, 18.27, 1.84),
   );
-  static final motion = IconGlyph.outline(
-    _disc(15.13, 12, 6.53)
+  static final motion = IconGlyph.figure(
+    _disc(15.13, 12, 6.53),
+    line: Path()
       ..moveTo(9.32, 4.19)
       ..cubicTo(4.04, 7.94, 4.04, 16.06, 9.32, 19.81)
       ..moveTo(4.04, 5.34)
@@ -660,12 +726,13 @@ abstract final class SettingsGlyph {
             ),
     ]),
   );
-  static final preview = IconGlyph.outline(
-    _disc(12, 12, 3.17)
+  static final preview = IconGlyph.figure(
+    Path()
       ..moveTo(2, 12)
       ..cubicTo(6.3, 3, 17.7, 3, 22, 12)
       ..cubicTo(17.7, 21, 6.3, 21, 2, 12)
       ..close(),
+    detail: _disc(12, 12, 3.17),
   );
   static final _funnel = Path()
     ..moveTo(3.79, 3.72)
@@ -694,7 +761,7 @@ abstract final class SettingsGlyph {
       ..addPath(_box(14.68, 16.12, 20.22, 17.72, .8), Offset.zero),
   );
 
-  static final key = IconGlyph.outline(
+  static final key = IconGlyph.figure(
     Path()
       ..moveTo(10.97, 15.15)
       ..lineTo(10.97, 17.92)
@@ -707,17 +774,18 @@ abstract final class SettingsGlyph {
       ..cubicTo(22.42, 10.86, 18.45, 15.19, 14.16, 13.96)
       ..lineTo(12.96, 15.15)
       ..close(),
-    solid: _disc(16.8, 7.08, 1.32),
+    inlay: _disc(16.8, 7.08, 1.32),
   );
-  static final compass = IconGlyph.outline(
-    _disc(12, 12, 9.3)
+  static final compass = IconGlyph.figure(
+    _disc(12, 12, 9.3),
+    detail: Path()
       ..moveTo(16.58, 7.42)
       ..lineTo(13.69, 13.69)
       ..lineTo(7.42, 16.58)
       ..lineTo(10.31, 10.31)
       ..close(),
   );
-  static final folder = IconGlyph.outline(
+  static final folder = IconGlyph.figure(
     Path()
       ..moveTo(2.44, 6.46)
       ..quadraticBezierTo(2.44, 3.59, 5.31, 3.59)
@@ -731,15 +799,24 @@ abstract final class SettingsGlyph {
       ..quadraticBezierTo(2.44, 20.41, 2.44, 17.54)
       ..close(),
   );
-  static final calendar = IconGlyph.outline(
-    _box(3.12, 4.68, 20.88, 21.14, 3.19)
-      ..moveTo(3.12, 9.45)
-      ..lineTo(20.88, 9.45)
+  static IconGlyph _calendar({Path? mark, Path? dots}) => IconGlyph.figure(
+    _box(3.12, 4.68, 20.88, 21.14, 3.19),
+    line: Path()
       ..moveTo(7.82, 2.47)
       ..lineTo(7.82, 6.34)
       ..moveTo(16.18, 2.47)
       ..lineTo(16.18, 6.34),
-    solid: _group([
+    detail: _group([
+      Path()
+        ..moveTo(3.12, 9.45)
+        ..lineTo(20.88, 9.45),
+      ?mark,
+    ]),
+    inlay: dots,
+  );
+
+  static final calendar = _calendar(
+    dots: _group([
       for (final y in [13.25, 17.25])
         for (final x in [7.67, 12.0, 16.33]) _disc(x, y, .96),
     ]),
@@ -770,11 +847,12 @@ abstract final class SettingsGlyph {
   );
   static Path _browserFrame() => _box(2.41, 3.73, 21.59, 20.27, 3.04);
 
-  static final webView = IconGlyph.outline(
-    _browserFrame()
+  static final webView = IconGlyph.figure(
+    _browserFrame(),
+    detail: Path()
       ..moveTo(2.41, 9.92)
       ..lineTo(21.59, 9.92),
-    solid: _group([_disc(6.16, 6.89, .96), _disc(9.57, 6.89, .96)]),
+    inlay: _group([_disc(6.16, 6.89, .96), _disc(9.57, 6.89, .96)]),
   );
   static final fingerprint = IconGlyph.outline(
     Path()
@@ -800,12 +878,14 @@ abstract final class SettingsGlyph {
       ..lineTo(3.03, 16.54)
       ..lineTo(7.19, 20.69),
   );
-  static final timer = IconGlyph.outline(
-    _disc(12, 13.45, 8.03)
+  static final timer = IconGlyph.figure(
+    _disc(12, 13.45, 8.03),
+    line: Path()
       ..moveTo(9.42, 2.23)
       ..lineTo(14.58, 2.23)
       ..moveTo(17.99, 7.91)
-      ..lineTo(19.87, 6.03)
+      ..lineTo(19.87, 6.03),
+    detail: Path()
       ..moveTo(12, 13.45)
       ..lineTo(15.2, 10.25),
   );
@@ -814,19 +894,22 @@ abstract final class SettingsGlyph {
     ..cubicTo(.96, 18.51, .18, 11.07, 5.55, 9.81)
     ..cubicTo(5.87, 1.58, 17.63, 1.13, 18.24, 9.67)
     ..cubicTo(23.7, 10.39, 23.48, 18.51, 17.86, 18.51);
-  static final cloud = IconGlyph.outline(Path.from(_cloud)..close());
-  static final cloudUpload = IconGlyph.outline(
-    Path.from(_cloud)
+  static final cloud = IconGlyph.figure(Path.from(_cloud)..close());
+  static final cloudUpload = _crossingArrow(
+    _cloud,
+    Path()
       ..moveTo(12, 20.82)
       ..lineTo(12, 10.7)
       ..moveTo(8.27, 14.43)
       ..lineTo(12, 10.7)
       ..lineTo(15.73, 14.43),
   );
-  static final diagnose = IconGlyph.outline(
-    _disc(10.44, 10.44, 7.75)
+  static final diagnose = IconGlyph.figure(
+    _disc(10.44, 10.44, 7.75),
+    line: Path()
       ..moveTo(16.11, 16.11)
-      ..lineTo(21.32, 21.32)
+      ..lineTo(21.32, 21.32),
+    detail: Path()
       ..moveTo(5.77, 10.59)
       ..lineTo(8.04, 10.59)
       ..lineTo(9.4, 7.33)
@@ -835,16 +918,13 @@ abstract final class SettingsGlyph {
       ..lineTo(15.21, 10.59),
     width: 1.59,
   );
-  static final debug = IconGlyph.outline(
-    _box(6.43, 5.19, 17.57, 21.18, 5.57)
+  static final debug = IconGlyph.figure(
+    _box(6.43, 5.19, 17.57, 21.18, 5.57),
+    line: Path()
       ..moveTo(9.3, 5.72)
       ..lineTo(6.97, 2.74)
       ..moveTo(14.7, 5.72)
       ..lineTo(17.03, 2.74)
-      ..moveTo(6.6, 10.8)
-      ..lineTo(17.4, 10.8)
-      ..moveTo(12, 10.8)
-      ..lineTo(12, 16.47)
       ..moveTo(3.17, 7.77)
       ..lineTo(6.55, 10.8)
       ..moveTo(20.83, 7.77)
@@ -857,12 +937,15 @@ abstract final class SettingsGlyph {
       ..lineTo(6.91, 17.71)
       ..moveTo(20.83, 20.05)
       ..lineTo(17.09, 17.71),
+    detail: Path()
+      ..moveTo(6.6, 10.8)
+      ..lineTo(17.4, 10.8)
+      ..moveTo(12, 10.8)
+      ..lineTo(12, 16.47),
     width: 1.56,
   );
-  static final clean = IconGlyph.outline(
+  static final clean = IconGlyph.figure(
     Path()
-      ..moveTo(12.16, 7.28)
-      ..lineTo(17.16, 2.42)
       ..moveTo(17.61, 12.12)
       ..lineTo(10.86, 5.37)
       ..quadraticBezierTo(9.98, 4.49, 9.05, 5.42)
@@ -871,21 +954,33 @@ abstract final class SettingsGlyph {
       ..quadraticBezierTo(4.67, 19.73, 14.39, 21.47)
       ..quadraticBezierTo(14.89, 18.37, 17.66, 15.21)
       ..quadraticBezierTo(19.16, 13.67, 17.61, 12.12)
-      ..close()
+      ..close(),
+    detail: Path()
       ..moveTo(6.47, 8)
       ..lineTo(15.92, 17.45)
       ..moveTo(6.14, 17.38)
       ..lineTo(8.44, 15.08),
+    line: Path()
+      ..moveTo(12.16, 7.28)
+      ..lineTo(17.16, 2.42),
   );
-  static final database = IconGlyph.outline(
+  static final _databaseTop = Path()
+    ..addOval(const Rect.fromLTRB(3.84, 2.72, 20.16, 9.97));
+  static final database = IconGlyph._(
     Path()
-      ..addOval(const Rect.fromLTRB(3.84, 2.72, 20.16, 9.97))
       ..moveTo(3.84, 6.34)
       ..lineTo(3.84, 17.68)
       ..cubicTo(3.84, 22.51, 20.16, 22.51, 20.16, 17.68)
-      ..lineTo(20.16, 6.34)
+      ..lineTo(20.16, 6.34),
+    line: _databaseTop,
+    fillShape: _databaseTop,
+    reveal: _databaseTop,
+    detail: Path()
       ..moveTo(3.84, 12)
       ..cubicTo(3.84, 16.83, 20.16, 16.83, 20.16, 12),
+    stroke: 1.68,
+    inside: 1.68,
+    selectedLineWeight: 1.68,
   );
   static final sourceCode = IconGlyph.outline(
     Path()
@@ -898,7 +993,7 @@ abstract final class SettingsGlyph {
       ..moveTo(14.2, 3.72)
       ..lineTo(9.8, 20.28),
   );
-  static final cookie = IconGlyph.outline(
+  static final cookie = IconGlyph.figure(
     Path()
       ..moveTo(13.94, 2.78)
       ..cubicTo(6.91, 1.34, 1.88, 7.14, 2.77, 13.43)
@@ -906,14 +1001,15 @@ abstract final class SettingsGlyph {
       ..quadraticBezierTo(17.21, 12.76, 17.27, 8.63)
       ..quadraticBezierTo(12.94, 7.44, 13.94, 2.78)
       ..close(),
-    solid: _group([
+    inlay: _group([
       _disc(8.38, 9.14, 1.41),
       _disc(8.79, 15.36, 1.11),
       _disc(14.49, 14.26, 1.46),
     ]),
   );
-  static final scan = IconGlyph.outline(
-    _box(7.08, 6.34, 16.92, 17.66, 1.56)
+  static final scan = IconGlyph.figure(
+    _box(7.08, 6.34, 16.92, 17.66, 1.56),
+    line: Path()
       ..moveTo(3, 7)
       ..lineTo(3, 4.64)
       ..quadraticBezierTo(3, 2.91, 4.77, 2.91)
@@ -932,26 +1028,33 @@ abstract final class SettingsGlyph {
       ..lineTo(16.87, 21.09),
   );
 
-  static final login = IconGlyph.outline(
+  static final login = _crossingArrow(
     Path()
       ..moveTo(12.56, 3.23)
       ..lineTo(17.88, 3.23)
       ..quadraticBezierTo(20.95, 3.23, 20.95, 6.3)
       ..lineTo(20.95, 17.7)
       ..quadraticBezierTo(20.95, 20.77, 17.88, 20.77)
-      ..lineTo(12.56, 20.77)
+      ..lineTo(12.56, 20.77),
+    Path()
       ..moveTo(2.92, 12)
       ..lineTo(14.59, 12)
       ..moveTo(10.13, 7.54)
       ..lineTo(14.59, 12)
       ..lineTo(10.13, 16.46),
   );
-  static final qrCode = IconGlyph.outline(
+  static final _qrCenters = _group([
+    _disc(6.5, 6.5, 1.04),
+    _disc(17.5, 6.5, 1.04),
+    _disc(6.5, 17.5, 1.04),
+  ]);
+  static final qrCode = IconGlyph.figure(
     _group([
-        _box(3.1, 3.1, 9.9, 9.9, 1.35),
-        _box(14.1, 3.1, 20.9, 9.9, 1.35),
-        _box(3.1, 14.1, 9.9, 20.9, 1.35),
-      ])
+      _box(3.1, 3.1, 9.9, 9.9, 1.35),
+      _box(14.1, 3.1, 20.9, 9.9, 1.35),
+      _box(3.1, 14.1, 9.9, 20.9, 1.35),
+    ]),
+    line: Path()
       ..moveTo(14.1, 17.02)
       ..lineTo(14.1, 14.1)
       ..lineTo(17.1, 14.1)
@@ -960,16 +1063,13 @@ abstract final class SettingsGlyph {
       ..lineTo(17.92, 16.94)
       ..lineTo(17.92, 20.9)
       ..lineTo(20.9, 20.9),
-    solid: _group([
-      _disc(6.5, 6.5, 1.04),
-      _disc(17.5, 6.5, 1.04),
-      _disc(6.5, 17.5, 1.04),
-      _disc(14.1, 20.9, 1.04),
-    ]),
+    solid: _group([_qrCenters, _disc(14.1, 20.9, 1.04)]),
+    cutout: _qrCenters,
     width: 1.56,
   );
-  static final account = IconGlyph.outline(
-    _group([_disc(12, 12, 9.36), _disc(12, 9.34, 3.11)])
+  static final account = IconGlyph.figure(
+    _disc(12, 12, 9.36),
+    detail: _disc(12, 9.34, 3.11)
       ..moveTo(5.61, 18.49)
       ..cubicTo(7.45, 13.42, 16.55, 13.42, 18.39, 18.49),
   );
@@ -986,14 +1086,16 @@ abstract final class SettingsGlyph {
       ..lineTo(3.45, 15.71)
       ..lineTo(3.45, 20.93),
   );
-  static final backup = IconGlyph.outline(
-    _box(2.92, 7.53, 21.08, 21.09, 2.93)
+  static final backup = IconGlyph.figure(
+    _box(2.92, 7.53, 21.08, 21.09, 2.93),
+    line: Path()
       ..moveTo(4.87, 3.08)
-      ..lineTo(19.13, 3.08)
+      ..lineTo(19.13, 3.08),
+    detail: Path()
       ..moveTo(9.3, 12.32)
       ..lineTo(14.7, 12.32),
   );
-  static final festival = IconGlyph.outline(
+  static final festival = IconGlyph.figure(
     Path()
       ..moveTo(3.1, 19.94)
       ..lineTo(7.21, 7.74)
@@ -1001,9 +1103,11 @@ abstract final class SettingsGlyph {
       ..lineTo(16.63, 15.13)
       ..quadraticBezierTo(17.76, 16.26, 16.24, 16.77)
       ..lineTo(4.05, 20.9)
-      ..quadraticBezierTo(2.51, 21.47, 3.1, 19.94)
+      ..quadraticBezierTo(2.51, 21.47, 3.1, 19.94),
+    detail: Path()
       ..moveTo(6.2, 11.69)
-      ..lineTo(12.31, 17.8)
+      ..lineTo(12.31, 17.8),
+    line: Path()
       ..moveTo(12.24, 5.7)
       ..lineTo(12.85, 2.69)
       ..moveTo(15.75, 8.25)
@@ -1012,8 +1116,9 @@ abstract final class SettingsGlyph {
       ..lineTo(21.31, 11.15),
   );
 
-  static final lightMode = IconGlyph.outline(
-    _disc(12, 12, 5.47)
+  static final lightMode = IconGlyph.figure(
+    _disc(12, 12, 5.47),
+    line: Path()
       ..moveTo(12, 1.88)
       ..lineTo(12, 3.58)
       ..moveTo(12, 20.42)
@@ -1048,8 +1153,9 @@ abstract final class SettingsGlyph {
       ..lineTo(19.72, 2.78)
       ..lineTo(22.52, 5.58),
   );
-  static final phone = IconGlyph.outline(
-    _box(5.4, 2.34, 18.6, 21.66, 2.98)
+  static final phone = IconGlyph.figure(
+    _box(5.4, 2.34, 18.6, 21.66, 2.98),
+    detail: Path()
       ..moveTo(10.15, 18.23)
       ..lineTo(13.85, 18.23),
   );

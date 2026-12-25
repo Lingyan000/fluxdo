@@ -395,7 +395,11 @@ class _RevisionToolbar extends StatelessWidget {
                     value: mode,
                     child: Row(
                       children: [
-                        AppIcon(_modeIcon(mode), size: 18),
+                        AppIcon(
+                          _modeIcon(mode),
+                          size: 18,
+                          fill: mode == diffMode ? 1 : 0,
+                        ),
                         const SizedBox(width: 8),
                         Text(_modeLabel(l10n, mode)),
                         if (mode == diffMode) ...[

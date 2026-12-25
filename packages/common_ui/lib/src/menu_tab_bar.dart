@@ -163,12 +163,6 @@ class _MenuTabBarState<T> extends State<MenuTabBar<T>> {
       builder: (context, _) {
         // 横滑过程中 index 尚未更新，展开程度直接跟随页面位置。
         final position = widget.controller.animation!.value;
-        final progress = [
-          for (var index = 0; index < widget.items.length; index++)
-            widget.showAllLabels
-                ? 1.0
-                : (1 - (position - index).abs()).clamp(0.0, 1.0),
-        ];
         return LayoutBuilder(
           builder: (context, constraints) {
             final totalWidth = widths.fold<double>(
@@ -214,7 +208,7 @@ class _MenuTabBarState<T> extends State<MenuTabBar<T>> {
                     index,
                     equalSlots ? slotWidth : widths[index] + extra,
                     widths[index] - 44,
-                    progress[index],
+                    (1 - (position - index).abs()).clamp(0.0, 1.0),
                     countStyle,
                   ),
               ],
@@ -280,9 +274,10 @@ class _MenuTabBarState<T> extends State<MenuTabBar<T>> {
     int index,
     double width,
     double labelWidth,
-    double progress,
+    double selection,
     TextStyle countStyle,
   ) {
+    final progress = widget.showAllLabels ? 1.0 : selection;
     final active = index == _selected;
     final direction = Directionality.of(context);
     final labelMode = widget.mode == MenuTabMode.label;
@@ -291,7 +286,7 @@ class _MenuTabBarState<T> extends State<MenuTabBar<T>> {
       child: Badge(
         isLabelVisible: !labelMode && _countText(item) != null,
         label: Text(_countText(item) ?? ''),
-        child: AppIcon(item.icon, size: 22),
+        child: AppIcon(item.icon, size: 22, fill: selection),
       ),
     );
     final label = Row(

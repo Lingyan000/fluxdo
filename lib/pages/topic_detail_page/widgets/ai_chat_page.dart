@@ -1645,6 +1645,7 @@ class _ThinkingButton extends StatelessWidget {
     return ListTile(
       leading: AppIcon(
         AppIcons.tune,
+        fill: isSelected ? 1 : 0,
         size: 22,
         color: isSelected ? context.emphasis.selected : cs.onSurfaceVariant,
       ),

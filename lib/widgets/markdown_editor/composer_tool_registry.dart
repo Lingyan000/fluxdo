@@ -158,7 +158,8 @@ class ComposerTool {
     return options(richMode: richMode).any((child) => child.visible(context));
   }
 
-  Widget leading({double? size}) => AppIcon(icon, size: size, fill: 0);
+  Widget leading({double? size, bool active = false}) =>
+      AppIcon(icon, size: size, fill: active ? 1 : 0);
 
   /// 标题在工具栏是切换，斜杠替换时是直接设定，后者与删除触发词合在一个撤销步骤内。
   FutureOr<void> run(RichToolContext context) {

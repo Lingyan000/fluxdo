@@ -2053,6 +2053,7 @@ class _UserProfilePageState extends ConsumerState<UserProfilePage>
                 : context.l10n.userProfile_follow,
             child: AppIcon(
               _isFollowed ? AppIcons.followedUser : AppIcons.addUser,
+              fill: _isFollowed ? 1 : 0,
               size: 18,
             ),
           )
@@ -2300,6 +2301,7 @@ class _UserProfilePageState extends ConsumerState<UserProfilePage>
                   children: [
                     AppIcon(
                       AppIcons.notification,
+                      fill: _notificationLevel == 'normal' ? 1 : 0,
                       size: 20,
                       color: theme.colorScheme.onSurface,
                     ),
@@ -2321,6 +2323,7 @@ class _UserProfilePageState extends ConsumerState<UserProfilePage>
                     children: [
                       AppIcon(
                         AppIcons.notificationOff,
+                        fill: _notificationLevel == 'mute' ? 1 : 0,
                         size: 20,
                         color: theme.colorScheme.onSurface,
                       ),
@@ -2342,6 +2345,7 @@ class _UserProfilePageState extends ConsumerState<UserProfilePage>
                     children: [
                       AppIcon(
                         AppIcons.ignoreUser,
+                        fill: _notificationLevel == 'ignore' ? 1 : 0,
                         size: 20,
                         color: theme.colorScheme.onSurface,
                       ),

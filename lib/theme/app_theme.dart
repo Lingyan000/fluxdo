@@ -350,6 +350,9 @@ ThemeData buildAppTheme(
     ),
     iconTheme: appIconThemeDefaults.copyWith(color: scheme.onSurface),
     primaryIconTheme: appIconThemeDefaults.copyWith(color: scheme.onPrimary),
+    actionIconTheme: const ActionIconThemeData(
+      backButtonIconBuilder: _buildBackIcon,
+    ),
     // 操作入口使用强调色；正文辅助图标仍继承 onSurface，业务状态可显式覆写。
     appBarTheme: AppBarThemeData(
       // 透明顶栏的颜色无法表示下方插画或纹理的明暗。内置背景沿用主题底色
@@ -551,6 +554,8 @@ TextStyle? _titleFont(TextStyle? style, String? titleFont) {
     ],
   );
 }
+
+Widget _buildBackIcon(BuildContext context) => AppIcon(AppIcons.back);
 
 /// 阅读与编辑共用同一组图标。渲染包新增语义时由穷尽匹配提示宿主接入。
 Widget _buildRenderIcon(FluxdoRenderGlyph glyph, {double? size, Color? color}) {

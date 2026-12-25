@@ -266,6 +266,7 @@ class _SideNav extends StatelessWidget {
       key: ValueKey(label),
       leading: AppIcon(
         icon,
+        fill: selected ? 1 : 0,
         color: selected ? context.emphasis.selected : context.emphasis.accent,
       ),
       title: Text(

@@ -153,10 +153,7 @@ abstract final class ContentGlyph {
   );
   static final _checkBox = _box(3.05, 3.05, 20.95, 20.95, 3.83);
   static const _checkBoxStroke = 1.71;
-  static final unanswered = IconGlyph.outline(
-    _checkBox,
-    width: _checkBoxStroke,
-  );
+  static final unanswered = IconGlyph.symbol(_checkBox, width: _checkBoxStroke);
   static final solved = _checked(
     Path()
       ..moveTo(7.36, 11.91)
@@ -174,16 +171,18 @@ abstract final class ContentGlyph {
     stroke: _checkBoxStroke,
     inside: 1.87,
   );
-  static final archive = IconGlyph.outline(
-    _box(2.51, 3.51, 21.49, 8.21, 1.52)
+  static final archive = IconGlyph.figure(
+    Path()
       ..moveTo(4.06, 8.21)
       ..lineTo(4.06, 17.85)
       ..quadraticBezierTo(4.06, 20.49, 6.63, 20.49)
       ..lineTo(17.37, 20.49)
       ..quadraticBezierTo(19.94, 20.49, 19.94, 17.85)
-      ..lineTo(19.94, 8.21)
+      ..lineTo(19.94, 8.21),
+    detail: Path()
       ..moveTo(9.32, 12.42)
       ..lineTo(14.68, 12.42),
+    line: _box(2.51, 3.51, 21.49, 8.21, 1.52),
   );
   static final pin = IconGlyph._(
     Path()
@@ -201,17 +200,20 @@ abstract final class ContentGlyph {
       ..lineTo(12, 21.54),
     stroke: 1.74,
   );
-  static final clock = IconGlyph.outline(
-    _disc(12, 12, 9.11)
+  static final clock = IconGlyph.figure(
+    _disc(12, 12, 9.11),
+    detail: Path()
       ..moveTo(12, 6.72)
       ..lineTo(12, 12)
       ..lineTo(15.76, 14.49),
   );
-  static final reminder = IconGlyph.outline(
-    _disc(12, 13.04, 8.14)
+  static final reminder = IconGlyph.figure(
+    _disc(12, 13.04, 8.14),
+    detail: Path()
       ..moveTo(12, 8.38)
       ..lineTo(12, 13.04)
-      ..lineTo(15.18, 15.02)
+      ..lineTo(15.18, 15.02),
+    line: Path()
       ..moveTo(2.67, 6.21)
       ..lineTo(6.59, 2.73)
       ..moveTo(17.41, 2.73)
@@ -222,7 +224,7 @@ abstract final class ContentGlyph {
     ..lineTo(12, 14.97)
     ..lineTo(18.01, 8.96);
   static final chevronDown = IconGlyph.outline(_chevron, width: 1.88);
-  static final report = IconGlyph.outline(
+  static final report = IconGlyph.figure(
     Path()
       ..moveTo(4.31, 21.55)
       ..lineTo(4.31, 4.23)
@@ -230,21 +232,23 @@ abstract final class ContentGlyph {
       ..lineTo(20.19, 14.44)
       ..cubicTo(13.49, 18.89, 10.94, 10.25, 4.31, 15),
   );
-  static final trash = IconGlyph.outline(
+  static final trash = IconGlyph.figure(
     Path()
-      ..moveTo(2.94, 5.8)
-      ..lineTo(21.06, 5.8)
-      ..moveTo(9, 2.62)
-      ..lineTo(15, 2.62)
       ..moveTo(5.27, 5.8)
       ..lineTo(6.05, 18.97)
       ..quadraticBezierTo(6.22, 21.25, 8.67, 21.25)
       ..lineTo(15.33, 21.25)
       ..quadraticBezierTo(17.78, 21.25, 17.95, 18.97)
-      ..lineTo(18.73, 5.8)
+      ..lineTo(18.73, 5.8),
+    detail: Path()
       ..moveTo(10.02, 10.1)
       ..lineTo(10.22, 16.94)
       ..moveTo(13.98, 10.1)
       ..lineTo(13.78, 16.94),
+    line: Path()
+      ..moveTo(2.94, 5.8)
+      ..lineTo(21.06, 5.8)
+      ..moveTo(9, 2.62)
+      ..lineTo(15, 2.62),
   );
 }

@@ -307,6 +307,7 @@ class _PinnedBanner extends StatelessWidget {
               const SizedBox(width: 8),
               AppIcon(
                 AppIcons.pin,
+                fill: 1,
                 size: 18,
                 color: theme.colorScheme.onSurfaceVariant,
               ),

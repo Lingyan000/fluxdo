@@ -204,6 +204,7 @@ class MiniAppDiscoveryRow extends StatelessWidget {
                   if (app.favorited)
                     AppIcon(
                       AppIcons.bookmark,
+                      fill: 1,
                       size: 16,
                       color: context.emphasis.selected,
                     ),

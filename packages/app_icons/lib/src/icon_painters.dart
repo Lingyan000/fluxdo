@@ -63,28 +63,19 @@ class LivePhotoPainter extends CustomPainter {
       strokeWidth != oldDelegate.strokeWidth;
 }
 
-/// 对称的摊开书本；中间书脊和左右书页使用同一套线宽。
-class OpenBookPainter extends CustomPainter {
-  const OpenBookPainter({required this.color, required this.strokeWidth});
-  final Color color;
-  final double strokeWidth;
+/// 摊开的书本，选中后书脊分隔左右页。
+class OpenBookPainter extends _BaseGlyphPainter {
+  const OpenBookPainter({
+    required Color color,
+    required double strokeWidth,
+    double fill = 0,
+  }) : super(color, fill, strokeWidth);
 
   @override
-  void paint(Canvas canvas, Size size) {
-    final scale = size.shortestSide / 24;
-    canvas.save();
-    canvas.translate(
-      (size.width - 24 * scale) / 2,
-      (size.height - 24 * scale) / 2,
-    );
-    canvas.scale(scale);
-    final stroke = Paint()
-      ..color = color
-      ..style = PaintingStyle.stroke
-      ..strokeWidth = strokeWidth
-      ..strokeCap = StrokeCap.round
-      ..strokeJoin = StrokeJoin.round;
-    final pages = Path()
+  IconGlyph get glyph => _shape;
+
+  static final _shape = IconGlyph.figure(
+    Path()
       ..moveTo(12, 7)
       ..cubicTo(12, 4.8, 10.2, 3, 8, 3)
       ..lineTo(3, 3)
@@ -99,101 +90,79 @@ class OpenBookPainter extends CustomPainter {
       ..lineTo(22, 4)
       ..quadraticBezierTo(22, 3, 21, 3)
       ..lineTo(16, 3)
-      ..cubicTo(13.8, 3, 12, 4.8, 12, 7)
-      ..lineTo(12, 21);
-    canvas.drawPath(pages, stroke);
-    canvas.restore();
-  }
-
-  @override
-  bool shouldRepaint(covariant OpenBookPainter oldDelegate) =>
-      color != oldDelegate.color || strokeWidth != oldDelegate.strokeWidth;
+      ..cubicTo(13.8, 3, 12, 4.8, 12, 7),
+    detail: Path()
+      ..moveTo(12, 7)
+      ..lineTo(12, 21),
+    width: 2,
+  );
 }
 
-/// 朝右上方的纸飞机；折线与飞行动画使用同一个方向。
-class PaperPlanePainter extends CustomPainter {
-  const PaperPlanePainter({required this.color, required this.strokeWidth});
-  final Color color;
-  final double strokeWidth;
+/// 朝右上方的纸飞机，折线与飞行动画使用同一个方向。
+class PaperPlanePainter extends _BaseGlyphPainter {
+  const PaperPlanePainter({
+    required Color color,
+    required double strokeWidth,
+    double fill = 0,
+  }) : super(color, fill, strokeWidth);
 
   @override
-  void paint(Canvas canvas, Size size) {
-    final scale = size.shortestSide / 24;
-    canvas.save();
-    canvas.translate(
-      (size.width - 24 * scale) / 2,
-      (size.height - 24 * scale) / 2,
-    );
-    canvas.scale(scale);
-    final stroke = Paint()
-      ..color = color
-      ..style = PaintingStyle.stroke
-      ..strokeWidth = strokeWidth
-      ..strokeCap = StrokeCap.round
-      ..strokeJoin = StrokeJoin.round;
-    final plane = Path()
+  IconGlyph get glyph => _shape;
+
+  static final _crease = Path()
+    ..moveTo(10.5, 13.5)
+    ..lineTo(21, 3);
+  static final _shape = IconGlyph.figure(
+    Path()
       ..moveTo(21, 3)
       ..lineTo(14, 21)
       ..lineTo(10.5, 13.5)
       ..lineTo(3, 10)
-      ..close()
-      ..moveTo(10.5, 13.5)
-      ..lineTo(21, 3);
-    canvas.drawPath(plane, stroke);
-    canvas.restore();
-  }
-
-  @override
-  bool shouldRepaint(covariant PaperPlanePainter oldDelegate) =>
-      color != oldDelegate.color || strokeWidth != oldDelegate.strokeWidth;
+      ..close(),
+    line: _crease,
+    reveal: _crease,
+    width: 2,
+  );
 }
 
-/// 文本框与省略号：文字内容的操作菜单，保持线框以匹配操作类图标。
-class ContentActionsPainter extends CustomPainter {
-  const ContentActionsPainter({required this.color, required this.strokeWidth});
-
-  final Color color;
-  final double strokeWidth;
-
-  @override
-  void paint(Canvas canvas, Size size) {
-    final scale = size.shortestSide / 24;
-    canvas.save();
-    canvas.translate(
-      (size.width - 24 * scale) / 2,
-      (size.height - 24 * scale) / 2,
-    );
-    canvas.scale(scale);
-    final stroke = Paint()
-      ..color = color
-      ..style = PaintingStyle.stroke
-      ..strokeWidth = strokeWidth
-      ..strokeCap = StrokeCap.round
-      ..strokeJoin = StrokeJoin.round;
-    final path = Path()
-      ..moveTo(8, 21)
-      ..lineTo(6.5, 21)
-      ..quadraticBezierTo(4, 21, 4, 18.5)
-      ..lineTo(4, 5.5)
-      ..quadraticBezierTo(4, 3, 6.5, 3)
-      ..lineTo(17.5, 3)
-      ..quadraticBezierTo(20, 3, 20, 5.5)
-      ..lineTo(20, 12.5)
-      ..moveTo(7.5, 8)
-      ..lineTo(16.5, 8)
-      ..moveTo(7.5, 12)
-      ..lineTo(13.5, 12);
-    canvas.drawPath(path, stroke);
-    final dot = Paint()..color = color;
-    for (final x in [11.5, 15.5, 19.5]) {
-      canvas.drawCircle(Offset(x, 19.5), strokeWidth * .55, dot);
-    }
-    canvas.restore();
-  }
+/// 文本操作菜单，省略号保持在纸张开口外。
+class ContentActionsPainter extends _BaseGlyphPainter {
+  const ContentActionsPainter({
+    required Color color,
+    required double strokeWidth,
+    double fill = 0,
+  }) : super(color, fill, strokeWidth);
 
   @override
-  bool shouldRepaint(covariant ContentActionsPainter oldDelegate) =>
-      color != oldDelegate.color || strokeWidth != oldDelegate.strokeWidth;
+  IconGlyph get glyph => _shape;
+
+  static final _shape =
+      IconGlyph.figure(
+        Path()
+          ..moveTo(8, 21)
+          ..lineTo(6.5, 21)
+          ..quadraticBezierTo(4, 21, 4, 18.5)
+          ..lineTo(4, 5.5)
+          ..quadraticBezierTo(4, 3, 6.5, 3)
+          ..lineTo(17.5, 3)
+          ..quadraticBezierTo(20, 3, 20, 5.5)
+          ..lineTo(20, 12.5),
+        detail: Path()
+          ..moveTo(7.5, 8)
+          ..lineTo(16.5, 8)
+          ..moveTo(7.5, 12)
+          ..lineTo(13.5, 12),
+        width: 2,
+      ).withBadge(
+        _group([
+          for (final x in [11.5, 15.5, 19.5])
+            Path()
+              ..moveTo(x, 19.5)
+              ..lineTo(x, 19.5),
+        ]),
+        cutout: _box(9.25, 17.22, 24, 24, 1.98),
+        width: 2.2,
+      );
 }
 
 /// 表情标签复用工具栏笑脸，选中后圆内的五官透出标签底色。

@@ -494,7 +494,7 @@ class BrowserBottomToolbar extends StatelessWidget {
                   ),
                   item(
                     l10n.webview_startPage,
-                    AppIcon(AppIcons.home),
+                    AppIcon(AppIcons.home, fill: startPage ? 1 : 0),
                     onHome,
                     selected: startPage,
                   ),

@@ -827,6 +827,7 @@ void main() {
         find.byKey(const ValueKey('selection-format-bold')),
       );
       expect(boldBtn.isSelected, isTrue);
+      expect((boldBtn.icon as AppIcon).fill, 1);
 
       // 点击「清除格式」：移除粗体
       await tester.tap(
@@ -839,6 +840,11 @@ void main() {
         blockCleared.content.marks.any((m) => m.kind == MarkKind.strong),
         isFalse,
       );
+
+      final clearedBoldBtn = tester.widget<IconButton>(
+        find.byKey(const ValueKey('selection-format-bold')),
+      );
+      expect((clearedBoldBtn.icon as AppIcon).fill, 0);
 
       // 按 Esc 立即收起气泡条
       await tester.sendKeyEvent(LogicalKeyboardKey.escape);

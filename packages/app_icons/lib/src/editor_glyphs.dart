@@ -87,7 +87,7 @@ abstract final class EditorGlyph {
       ..lineTo(18.63, 12),
     width: 2.08,
   );
-  static final quote = IconGlyph.outline(
+  static final quote = IconGlyph.figure(
     _group([
       for (final x in [3.04, 13.67])
         Path()
@@ -105,7 +105,7 @@ abstract final class EditorGlyph {
     ]),
     width: 1.72,
   );
-  static final clearFormat = IconGlyph.outline(
+  static final clearFormat = IconGlyph.figure(
     Path()
       ..moveTo(8.21, 20.12)
       ..lineTo(3.1, 15.01)
@@ -114,15 +114,17 @@ abstract final class EditorGlyph {
       ..quadraticBezierTo(13.28, 2.19, 14.6, 3.51)
       ..lineTo(20.03, 8.94)
       ..quadraticBezierTo(21.35, 10.26, 20.03, 11.58)
-      ..lineTo(11.49, 20.12)
+      ..lineTo(11.49, 20.12),
+    detail: Path()
       ..moveTo(6.54, 8.93)
-      ..lineTo(14.61, 17)
+      ..lineTo(14.61, 17),
+    line: Path()
       ..moveTo(8.21, 20.12)
       ..lineTo(21.38, 20.12),
   );
   // 同一组斜纹放在文字行内或边框里，区分遮住几个字和遮住整块内容。
   static final inlineSpoiler = _spoiler(
-    Path()
+    text: Path()
       ..moveTo(3.2, 5.36)
       ..lineTo(20.8, 5.36)
       ..moveTo(3.2, 12)
@@ -133,15 +135,10 @@ abstract final class EditorGlyph {
     height: 4.19,
     spacing: 3.96,
   );
-  static final blockSpoiler = _spoiler(
-    _box(2.35, 4.08, 21.65, 19.92, 3.52),
-    centerX: 12,
-    height: 6.11,
-    spacing: 4,
-  );
+  static final blockSpoiler = _spoiler(centerX: 12, height: 6.11, spacing: 4);
 
-  static IconGlyph _spoiler(
-    Path outline, {
+  static IconGlyph _spoiler({
+    Path? text,
     required double centerX,
     required double height,
     required double spacing,
@@ -153,17 +150,19 @@ abstract final class EditorGlyph {
         ..moveTo(x - height / 4, 12 + height / 2)
         ..lineTo(x + height / 4, 12 - height / 2);
     }
-    // 工具格用底色表示选中，外框保持空心，避免盖住斜纹。
+    // 行内只填充遮挡文字的部分，整块剧透填满外框。两种状态都保留斜纹。
     return IconGlyph._(
-      stripes,
-      stroke: 1.69,
-      line: outline,
-      lineWeight: 1.68,
+      text == null ? _box(2.35, 4.08, 21.65, 19.92, 3.52) : null,
+      stroke: 1.68,
+      line: text,
       selectedLineWeight: 1.68,
+      fillShape: text == null ? null : _box(9.02, 8.12, 22.8, 15.88, 1.8),
+      detail: stripes,
+      inside: 1.69,
     );
   }
 
-  static final highlight = IconGlyph.outline(
+  static final highlight = IconGlyph.figure(
     Path()
       ..moveTo(4.86, 14.09)
       ..lineTo(15.92, 3.03)
@@ -171,9 +170,11 @@ abstract final class EditorGlyph {
       ..lineTo(21, 5.83)
       ..quadraticBezierTo(22.14, 6.97, 21, 8.11)
       ..lineTo(9.94, 19.17)
-      ..close()
+      ..close(),
+    detail: Path()
       ..moveTo(7.61, 11.34)
-      ..lineTo(12.69, 16.42)
+      ..lineTo(12.69, 16.42),
+    line: Path()
       ..moveTo(6.07, 15.3)
       ..lineTo(2.69, 18.68)
       ..lineTo(5.34, 21.33)
@@ -192,8 +193,9 @@ abstract final class EditorGlyph {
       ..cubicTo(8.36, 18.69, 5.59, 15.92, 7.56, 13.95)
       ..lineTo(14.86, 6.65),
   );
-  static final video = IconGlyph.outline(
-    _box(2.27, 5.05, 15.82, 18.95, 3.12)
+  static final video = IconGlyph.figure(
+    _box(2.27, 5.05, 15.82, 18.95, 3.12),
+    line: Path()
       ..moveTo(15.82, 9.81)
       ..lineTo(20.34, 6.75)
       ..quadraticBezierTo(21.74, 5.8, 21.74, 7.49)
@@ -215,8 +217,9 @@ abstract final class EditorGlyph {
       ..lineTo(21.03, 13.98),
     width: 2.06,
   );
-  static final microphone = IconGlyph.outline(
-    _box(8.49, 2.26, 15.51, 14.49, 3.51)
+  static final microphone = IconGlyph.figure(
+    _box(8.49, 2.26, 15.51, 14.49, 3.51),
+    line: Path()
       ..moveTo(4.92, 10.66)
       ..cubicTo(4.92, 20.09, 19.08, 20.09, 19.08, 10.66)
       ..moveTo(12, 17.75)
@@ -284,7 +287,7 @@ abstract final class EditorGlyph {
     return IconGlyph.outline(path, width: 1.8);
   }
 
-  static final note = IconGlyph.outline(
+  static final note = IconGlyph.figure(
     Path()
       ..moveTo(3.22, 6.24)
       ..quadraticBezierTo(3.22, 3.22, 6.24, 3.22)
@@ -294,7 +297,8 @@ abstract final class EditorGlyph {
       ..lineTo(14.12, 20.78)
       ..lineTo(6.24, 20.78)
       ..quadraticBezierTo(3.22, 20.78, 3.22, 17.76)
-      ..close()
+      ..close(),
+    detail: Path()
       ..moveTo(14.12, 20.78)
       ..lineTo(14.12, 16.26)
       ..quadraticBezierTo(14.12, 14.12, 16.26, 14.12)
@@ -304,8 +308,8 @@ abstract final class EditorGlyph {
       ..moveTo(7.41, 12.36)
       ..lineTo(11.42, 12.36),
   );
-  static final clipboard = IconGlyph.outline(
-    _box(8.25, 2.23, 15.75, 6.48, 1.95)
+  static final clipboard = IconGlyph.figure(
+    Path()
       ..moveTo(8.25, 4.35)
       ..lineTo(6.67, 4.35)
       ..quadraticBezierTo(4.12, 4.35, 4.12, 6.9)
@@ -315,14 +319,17 @@ abstract final class EditorGlyph {
       ..quadraticBezierTo(19.88, 21.52, 19.88, 18.97)
       ..lineTo(19.88, 6.9)
       ..quadraticBezierTo(19.88, 4.35, 17.33, 4.35)
-      ..lineTo(15.75, 4.35)
+      ..lineTo(15.75, 4.35),
+    detail: Path()
       ..moveTo(8.45, 11.27)
       ..lineTo(15.55, 11.27)
       ..moveTo(8.45, 15.55)
       ..lineTo(13.6, 15.55),
+    line: _box(8.25, 2.23, 15.75, 6.48, 1.95),
   );
-  static final poll = IconGlyph.outline(
-    _box(2.87, 2.87, 21.13, 21.13, 3.92)
+  static final poll = IconGlyph.figure(
+    _box(2.87, 2.87, 21.13, 21.13, 3.92),
+    detail: Path()
       ..moveTo(7.69, 16.23)
       ..lineTo(7.69, 12.23)
       ..moveTo(12, 16.23)
@@ -331,15 +338,17 @@ abstract final class EditorGlyph {
       ..lineTo(16.31, 10.06),
     width: 1.76,
   );
-  static final insertBlock = IconGlyph.outline(
-    _box(2.87, 2.87, 21.13, 21.13, 3.92)
+  static final insertBlock = IconGlyph.figure(
+    _box(2.87, 2.87, 21.13, 21.13, 3.92),
+    detail: Path()
       ..moveTo(7.56, 12)
       ..lineTo(16.44, 12)
       ..moveTo(12, 7.56)
       ..lineTo(12, 16.44),
   );
-  static final table = IconGlyph.outline(
-    _box(2.54, 3.76, 21.46, 20.24, 2.82)
+  static final table = IconGlyph.figure(
+    _box(2.54, 3.76, 21.46, 20.24, 2.82),
+    detail: Path()
       ..moveTo(2.54, 9.03)
       ..lineTo(21.46, 9.03)
       ..moveTo(8.85, 9.03)
@@ -347,8 +356,9 @@ abstract final class EditorGlyph {
       ..moveTo(15.15, 9.03)
       ..lineTo(15.15, 20.24),
   );
-  static final tableRows = IconGlyph.outline(
-    _box(2.54, 3.76, 21.46, 20.24, 2.82)
+  static final tableRows = IconGlyph.figure(
+    _box(2.54, 3.76, 21.46, 20.24, 2.82),
+    detail: Path()
       ..moveTo(2.54, 9.24)
       ..lineTo(21.46, 9.24)
       ..moveTo(2.54, 14.76)
@@ -391,18 +401,20 @@ abstract final class EditorGlyph {
       ..moveTo(5.65, 18.8)
       ..lineTo(18.35, 18.8),
   );
-  static final details = IconGlyph.outline(
-    _disc(12, 12, 9.11)
+  static final details = IconGlyph.figure(
+    _disc(12, 12, 9.11),
+    detail: Path()
       ..moveTo(8.15, 10.79)
       ..lineTo(12, 14.52)
       ..lineTo(15.85, 10.79),
   );
-  static final flowchart = IconGlyph.outline(
+  static final flowchart = IconGlyph.figure(
     _group([
-        _box(2.28, 3.61, 9.31, 10.05, 1.56),
-        _box(14.69, 3.61, 21.72, 10.05, 1.56),
-        _box(14.69, 13.95, 21.72, 20.39, 1.56),
-      ])
+      _box(2.28, 3.61, 9.31, 10.05, 1.56),
+      _box(14.69, 3.61, 21.72, 10.05, 1.56),
+      _box(14.69, 13.95, 21.72, 20.39, 1.56),
+    ]),
+    line: Path()
       ..moveTo(9.31, 6.83)
       ..lineTo(14.69, 6.83)
       ..moveTo(5.8, 10.05)
@@ -414,8 +426,9 @@ abstract final class EditorGlyph {
   // 代码块、引用卡和公式块共用外框，在固定工具栏中与行内操作区分。
   static Path _blockFrame() => _box(2.19, 4.14, 21.81, 19.86, 3.02);
 
-  static final codeBlock = IconGlyph.outline(
-    _blockFrame()
+  static final codeBlock = IconGlyph.figure(
+    _blockFrame(),
+    detail: Path()
       ..moveTo(9.7, 8.95)
       ..lineTo(6.63, 12)
       ..lineTo(9.7, 15.05)
@@ -425,10 +438,10 @@ abstract final class EditorGlyph {
     width: 1.64,
   );
 
-  static final quoteCard = IconGlyph.outline(
+  static final quoteCard = IconGlyph.figure(
     _blockFrame(),
     width: 1.64,
-    solid: _group([
+    inlay: _group([
       for (final x in [6.64, 12.84])
         Path()
           ..moveTo(x + 1.1, 8.19)
@@ -446,8 +459,9 @@ abstract final class EditorGlyph {
     ]),
   );
 
-  static final formulaBlock = IconGlyph.outline(
-    _blockFrame()
+  static final formulaBlock = IconGlyph.figure(
+    _blockFrame(),
+    detail: Path()
       ..moveTo(15.65, 7.99)
       ..lineTo(8.37, 7.99)
       ..lineTo(12.23, 12)
@@ -495,10 +509,12 @@ abstract final class EditorGlyph {
   );
 
   static final dateTime =
-      IconGlyph.outline(
-        _box(2.54, 4.53, 19.72, 20.18, 3.05)
+      IconGlyph.figure(
+        _box(2.54, 4.53, 19.72, 20.18, 3.05),
+        detail: Path()
           ..moveTo(2.54, 9.21)
-          ..lineTo(19.72, 9.21)
+          ..lineTo(19.72, 9.21),
+        line: Path()
           ..moveTo(7.3, 2.31)
           ..lineTo(7.3, 5.85)
           ..moveTo(15.16, 2.31)
@@ -513,12 +529,13 @@ abstract final class EditorGlyph {
         cutout: _disc(16.72, 16.89, 6.95),
       );
 
-  static final graphviz = IconGlyph.outline(
+  static final graphviz = IconGlyph.figure(
     _group([
-        _disc(5.08, 11.94, 2.89),
-        _disc(17.46, 5.35, 2.95),
-        _disc(18.86, 18.16, 2.96),
-      ])
+      _disc(5.08, 11.94, 2.89),
+      _disc(17.46, 5.35, 2.95),
+      _disc(18.86, 18.16, 2.96),
+    ]),
+    line: Path()
       ..moveTo(7.66, 10.61)
       ..lineTo(14.82, 6.78)
       ..moveTo(7.74, 13.1)
@@ -528,7 +545,7 @@ abstract final class EditorGlyph {
     width: 1.67,
   );
 
-  static final markdownSnippet = IconGlyph.outline(
+  static final markdownSnippet = IconGlyph.figure(
     Path()
       ..moveTo(13.38, 2.63)
       ..lineTo(6.92, 2.63)
@@ -541,7 +558,8 @@ abstract final class EditorGlyph {
       ..quadraticBezierTo(19.99, 8.04, 19.27, 7.32)
       ..lineTo(15.24, 3.31)
       ..quadraticBezierTo(14.56, 2.63, 13.38, 2.63)
-      ..close()
+      ..close(),
+    detail: Path()
       ..moveTo(13.91, 2.96)
       ..lineTo(13.91, 7.11)
       ..quadraticBezierTo(13.91, 8.64, 15.44, 8.64)

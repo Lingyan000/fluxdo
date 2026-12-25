@@ -62,7 +62,7 @@ abstract final class EditingGlyph {
   );
 
   static final _boxFrame = _box(3.84, 3.84, 20.16, 20.16, 2.92);
-  static final boxUnchecked = IconGlyph.outline(_boxFrame);
+  static final boxUnchecked = IconGlyph.symbol(_boxFrame);
   static final boxChecked = IconGlyph._(
     _boxFrame,
     stroke: 1.68,
@@ -72,14 +72,15 @@ abstract final class EditingGlyph {
       ..lineTo(16.52, 8.85),
     inside: 1.85,
   );
-  static final calendarDone = IconGlyph.outline(
-    Path.from(SettingsGlyph.calendar._line!)
+  static final calendarDone = SettingsGlyph._calendar(
+    mark: Path()
       ..moveTo(8.45, 15.31)
       ..lineTo(10.94, 17.8)
       ..lineTo(15.83, 12.91),
   );
-  static final carousel = IconGlyph.outline(
-    _box(6.41, 4.04, 17.59, 19.96, 2.52)
+  static final carousel = IconGlyph.figure(
+    _box(6.41, 4.04, 17.59, 19.96, 2.52),
+    line: Path()
       ..moveTo(2.49, 6.52)
       ..lineTo(2.49, 17.48)
       ..moveTo(21.51, 6.52)
@@ -96,8 +97,13 @@ abstract final class EditingGlyph {
     width: 1.78,
   );
 
-  static final colorPicker = IconGlyph.outline(
+  static final colorPicker = IconGlyph.figure(
     Path()
+      ..moveTo(12.06, 9.72)
+      ..lineTo(16.36, 3.96)
+      ..cubicTo(18.94, .58, 23.32, 4.96, 19.94, 7.54)
+      ..lineTo(14.18, 11.84),
+    line: Path()
       ..moveTo(11.38, 9.04)
       ..lineTo(4.45, 15.97)
       ..quadraticBezierTo(3.69, 16.73, 3.69, 18.1)
@@ -108,14 +114,11 @@ abstract final class EditingGlyph {
       ..quadraticBezierTo(7.17, 20.21, 7.93, 19.45)
       ..lineTo(14.86, 12.52)
       ..moveTo(10.09, 7.75)
-      ..lineTo(16.15, 13.81)
-      ..moveTo(12.06, 9.72)
-      ..lineTo(16.36, 3.96)
-      ..cubicTo(18.94, .58, 23.32, 4.96, 19.94, 7.54)
-      ..lineTo(14.18, 11.84),
+      ..lineTo(16.15, 13.81),
   );
-  static final columns = IconGlyph.outline(
-    _box(2.54, 3.76, 21.46, 20.24, 2.82)
+  static final columns = IconGlyph.figure(
+    _box(2.54, 3.76, 21.46, 20.24, 2.82),
+    detail: Path()
       ..moveTo(8.85, 3.76)
       ..lineTo(8.85, 20.24)
       ..moveTo(15.15, 3.76)
@@ -156,14 +159,8 @@ abstract final class EditingGlyph {
       ..quadraticBezierTo(8.98, 17.2, 11.72, 17.66),
   );
 
-  static final editNote = IconGlyph.outline(
+  static final editNote = IconGlyph.figure(
     Path()
-      ..moveTo(3.06, 5.16)
-      ..lineTo(17.09, 5.16)
-      ..moveTo(3.06, 10.09)
-      ..lineTo(12.11, 10.09)
-      ..moveTo(3.06, 15.02)
-      ..lineTo(7.2, 15.02)
       ..moveTo(10.84, 16.84)
       ..lineTo(18.03, 9.65)
       ..quadraticBezierTo(18.98, 8.7, 19.96, 9.65)
@@ -172,6 +169,13 @@ abstract final class EditingGlyph {
       ..lineTo(13.65, 19.62)
       ..lineTo(10.12, 20.35)
       ..close(),
+    line: Path()
+      ..moveTo(3.06, 5.16)
+      ..lineTo(17.09, 5.16)
+      ..moveTo(3.06, 10.09)
+      ..lineTo(12.11, 10.09)
+      ..moveTo(3.06, 15.02)
+      ..lineTo(7.2, 15.02),
   );
   static final enter = IconGlyph.outline(
     Path()
@@ -185,7 +189,7 @@ abstract final class EditingGlyph {
     width: 1.82,
   );
 
-  static final file = IconGlyph.outline(
+  static final file = IconGlyph.figure(
     Path()
       ..moveTo(20.11, 9.08)
       ..lineTo(13.7, 2.65)
@@ -195,14 +199,16 @@ abstract final class EditingGlyph {
       ..quadraticBezierTo(3.89, 21.35, 6.78, 21.35)
       ..lineTo(17.22, 21.35)
       ..quadraticBezierTo(20.11, 21.35, 20.11, 18.46)
-      ..close()
+      ..close(),
+    detail: Path()
       ..moveTo(13.43, 2.85)
       ..lineTo(13.43, 7.18)
       ..quadraticBezierTo(13.43, 9.36, 15.61, 9.36)
       ..lineTo(19.93, 9.36),
   );
-  static final film = IconGlyph.outline(
-    _box(2.74, 4.05, 21.26, 19.95, 2.65)
+  static final film = IconGlyph.figure(
+    _box(2.74, 4.05, 21.26, 19.95, 2.65),
+    detail: Path()
       ..moveTo(2.74, 9.22)
       ..lineTo(21.26, 9.22)
       ..moveTo(6.05, 9.22)
@@ -270,7 +276,7 @@ abstract final class EditingGlyph {
     cutout: _box(11.68, -1, 25, 10.29, 1.5),
     width: 1.72,
   );
-  static final magicWand = IconGlyph.outline(
+  static final magicWand = IconGlyph.figure(
     Path()
       ..moveTo(3.12, 17.88)
       ..lineTo(13.34, 7.66)
@@ -281,7 +287,8 @@ abstract final class EditingGlyph {
       ..quadraticBezierTo(5.26, 21.74, 4.4, 20.88)
       ..lineTo(3.12, 19.6)
       ..quadraticBezierTo(2.26, 18.74, 3.12, 17.88)
-      ..close()
+      ..close(),
+    detail: Path()
       ..moveTo(10.18, 10.82)
       ..lineTo(13.18, 13.82),
     solid: _group([
@@ -331,7 +338,7 @@ abstract final class EditingGlyph {
       ..moveTo(14.9, 5.22)
       ..lineTo(18.78, 9.1),
   );
-  static final pointRight = IconGlyph.outline(
+  static final pointRight = IconGlyph.figure(
     Path()
       ..moveTo(9.97, 8.89)
       ..lineTo(19.84, 8.89)
@@ -349,7 +356,7 @@ abstract final class EditingGlyph {
       ..lineTo(9.97, 8.89),
     width: 1.63,
   );
-  static final saveFile = IconGlyph.outline(
+  static final saveFile = IconGlyph.figure(
     Path()
       ..moveTo(16.05, 3.41)
       ..lineTo(6.14, 3.41)
@@ -359,7 +366,8 @@ abstract final class EditingGlyph {
       ..lineTo(17.86, 20.59)
       ..quadraticBezierTo(20.59, 20.59, 20.59, 17.86)
       ..lineTo(20.59, 7.95)
-      ..close()
+      ..close(),
+    detail: Path()
       ..moveTo(7.44, 3.41)
       ..lineTo(7.44, 7.93)
       ..lineTo(14.91, 7.93)
@@ -371,8 +379,9 @@ abstract final class EditingGlyph {
       ..quadraticBezierTo(16.63, 12.78, 16.63, 14.39)
       ..lineTo(16.63, 20.59),
   );
-  static final scissors = IconGlyph.outline(
-    _group([_disc(5.97, 6.33, 3.1), _disc(5.97, 17.67, 3.1)])
+  static final scissors = IconGlyph.figure(
+    _group([_disc(5.97, 6.33, 3.1), _disc(5.97, 17.67, 3.1)]),
+    line: Path()
       ..moveTo(8.24, 8.44)
       ..lineTo(20.81, 20.12)
       ..moveTo(8.24, 15.56)

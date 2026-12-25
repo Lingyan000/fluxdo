@@ -640,19 +640,12 @@ abstract final class AppIcons {
   static const callSplit = Symbols.call_split_rounded;
 
   // ─── 自绘图标 ───────────────────────────────────────────────────
-  static final AppCustomIcon openBook = AppCustomIcon(
-    ({required color, required fill, required strokeWidth}) =>
-        OpenBookPainter(color: color, strokeWidth: strokeWidth),
-  );
+  static final AppCustomIcon openBook = AppCustomIcon(OpenBookPainter.new);
 
-  static final AppCustomIcon paperPlane = AppCustomIcon(
-    ({required color, required fill, required strokeWidth}) =>
-        PaperPlanePainter(color: color, strokeWidth: strokeWidth),
-  );
+  static final AppCustomIcon paperPlane = AppCustomIcon(PaperPlanePainter.new);
 
   static final AppCustomIcon contentActions = AppCustomIcon(
-    ({required color, required fill, required strokeWidth}) =>
-        ContentActionsPainter(color: color, strokeWidth: strokeWidth),
+    ContentActionsPainter.new,
   );
 
   // 保留旧版表情标签的导出名，和聊天工具栏共用填充轮廓。

@@ -671,6 +671,7 @@ class _CodeBlockCardState extends State<CodeBlockCard> {
                               preset: BlurTransitionPreset.micro,
                               child: AppIcon(
                                 AppIcons.wrapText,
+                                fill: _wrap ? 1 : 0,
                                 key: ValueKey(_wrap),
                                 size: 15,
                                 color: _wrap

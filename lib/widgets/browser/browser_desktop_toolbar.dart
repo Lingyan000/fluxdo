@@ -190,6 +190,7 @@ class BrowserDesktopToolbar extends StatelessWidget
                               l10n.webview_startPage,
                               AppIcons.home,
                               onHome,
+                              fill: startPage ? 1 : 0,
                             ),
                           const SizedBox(width: 6),
                           Expanded(
@@ -402,6 +403,7 @@ class _DesktopTabsState extends State<_DesktopTabs> {
                                                   : tab.isStartPage)
                                               ? AppIcons.compass
                                               : AppIcons.network,
+                                          fill: tab == widget.active ? 1 : 0,
                                           size: 16,
                                           color: tab == widget.active
                                               ? context.emphasis.selected

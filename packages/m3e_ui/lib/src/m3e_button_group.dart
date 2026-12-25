@@ -349,7 +349,11 @@ class _ConnectedButton extends StatelessWidget {
                   children: [
                     if (icon != null) ...[
                       IconTheme.merge(
-                        data: IconThemeData(size: 18, color: foreground),
+                        data: IconThemeData(
+                          size: 18,
+                          color: foreground,
+                          fill: amount,
+                        ),
                         child: icon!,
                       ),
                       const SizedBox(width: 6),

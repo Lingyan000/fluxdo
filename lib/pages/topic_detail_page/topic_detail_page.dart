@@ -2393,6 +2393,7 @@ class _TopicDetailPageState extends ConsumerState<TopicDetailPage>
               children: [
                 AppIcon(
                   AppIcons.assignUser,
+                  fill: detail.isAssigned ? 1 : 0,
                   size: 20,
                   color: detail.isAssigned
                       ? context.emphasis.selected

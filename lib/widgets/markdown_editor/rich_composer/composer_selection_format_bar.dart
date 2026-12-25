@@ -122,7 +122,7 @@ class ComposerSelectionFormatBar extends StatelessWidget {
                 onAfterAction?.call();
               }
             : null,
-        icon: tool.leading(size: 14),
+        icon: tool.leading(size: 14, active: active),
       );
     }
 

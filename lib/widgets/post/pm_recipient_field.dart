@@ -240,7 +240,11 @@ class _PmRecipientFieldState extends State<PmRecipientField> {
                       ),
                       leading: CircleAvatar(
                         radius: 14,
-                        child: AppIcon(AppIcons.people, size: 16),
+                        child: AppIcon(
+                          AppIcons.people,
+                          size: 16,
+                          fill: _users.length + gi == _highlighted ? 1 : 0,
+                        ),
                       ),
                       title: Text(g.name),
                       subtitle: (g.fullName == null || g.fullName!.isEmpty)

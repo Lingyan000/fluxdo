@@ -23,7 +23,7 @@ description: 编写或修改 FluxDO 页面、弹窗、列表、设置项和原�
 1. **先找可复用的图标。** 查 [AppIcons](../../../packages/app_icons/lib/src/app_icons.dart) 和同一操作的现有用法，复用名称和轮廓。跨页功能用统一的业务语义名，替换前按功能、文案键和图标名交叉检查菜单、手势、设置与搜索入口。接受 `Widget` 的位置用 `AppIcon`，仅接受 `IconData` 的接口、段落字形和生成代码保留可用的字体映射。
 2. **从正常态派生[同一主体的不同状态](../../../docs/icon-guidelines.md#同一主体的不同状态)。** 先查控件的每个状态分支，留意自绘和字体混用。共用基础路径，保留轮廓、内纹、中心和线宽。斜线用 [IconGlyph.slashed](../../../packages/app_icons/lib/src/icon_glyph.dart) 从原图生成，按主体调整两端缩进。斜线和角标先用规范的默认留白，必要时只调整相交处。对照正常态检查裁切后是否保留关键细节。
 3. **新增业务图标优先自绘。** 在 [icon_painters.dart](../../../packages/app_icons/lib/src/icon_painters.dart) 及其分文件实现，用 `AppCustomIcon` 注册到 `AppIcons`。[元宇宙插件](../../../docs/icon-guidelines.md#元宇宙插件)继续随包提供静态 SVG。
-   - 静态线框的局部实心细节用 `IconGlyph.outline` 的 `solid` 绘制。需要随 `fill` 切换整枚图标时，参考 [NavigationGlyph.bookmark](../../../packages/app_icons/lib/src/navigation_icon_painter.dart) 的闭合轮廓。
+   - 有可填充主体就实现两态，当前只用作操作的图标也一样。等宽图形用 [IconGlyph.figure](../../../packages/app_icons/lib/src/icon_glyph.dart)，外线用 `line`，镂空内纹用 `detail`，实心转镂空用 `inlay`。纯线符号用 `IconGlyph.outline`，空复选框等填充会改变含义的闭合符号用 `IconGlyph.symbol`。检查宿主是否把选中值或过渡进度传给图标槽，连同斜线、角标变体一起验收。
    - 按[全库几何基准](../../../docs/icon-guidelines.md#全库几何基准)选圆、方、横矩形或竖矩形参考线。在 24 格画布上按描边外缘定位普通态主体，允许为比例和重心微调。角标、斜线单独叠加。
    - 按[视觉校准](../../../docs/icon-guidelines.md#视觉校准)画出固定的空心圆和圆角方框，与图标等大同色并排。一起轻微模糊看深浅，恢复清晰后横排、竖排看重心。保留物体本身的宽窄差异。
    - 各尺寸默认共用一份路径。按[实际使用尺寸](../../../docs/icon-guidelines.md#实际使用尺寸)确认有辨认困难且共用路径无法兼顾时，才在画笔内按尺寸局部修正。页面沿用同一语义名和默认线宽。

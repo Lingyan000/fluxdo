@@ -784,6 +784,7 @@ class _PollWidgetState extends State<_PollWidget> {
               if (isUserVoted) ...[
                 AppIcon(
                   AppIcons.checkCircle,
+                  fill: 1,
                   size: 14,
                   color: context.emphasis.selected,
                 ),
@@ -876,6 +877,7 @@ class _PollWidgetState extends State<_PollWidget> {
                         if (isUserVoted) ...[
                           AppIcon(
                             AppIcons.checkCircle,
+                            fill: 1,
                             size: 16,
                             color: context.emphasis.selected,
                           ),

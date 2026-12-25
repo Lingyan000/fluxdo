@@ -25,6 +25,11 @@ void main() {
         find.ancestor(of: find.text('概览'), matching: find.byType(Opacity)),
       );
       expect(opacity.opacity, progress);
+      expect(tester.widget<Icon>(find.byIcon(Icons.bar_chart)).fill, progress);
+      expect(
+        tester.widget<Icon>(find.byIcon(Icons.article_outlined)).fill,
+        1 - progress,
+      );
       final textWidth = tester.getSize(find.text('概览')).width;
       labelWidth ??= textWidth;
       expect(textWidth, labelWidth);
@@ -67,10 +72,15 @@ void main() {
     expect(find.text('动态'), findsOneWidget);
     expect(find.text('概览'), findsOneWidget);
     expect(find.text('关于'), findsOneWidget);
+    double? fill(IconData icon) => tester.widget<Icon>(find.byIcon(icon)).fill;
+    expect(fill(Icons.article_outlined), 1);
+    expect(fill(Icons.person_outline), 0);
     final position = tester.getCenter(find.byTooltip('关于'));
     await tester.tap(find.byTooltip('关于'));
     await tester.pumpAndSettle();
     expect(controller.index, 2);
+    expect(fill(Icons.article_outlined), 0);
+    expect(fill(Icons.person_outline), 1);
     expect(
       (tester.getCenter(find.byTooltip('关于')) - position).distance,
       lessThan(0.01),
@@ -133,9 +143,7 @@ void main() {
     await tester.pumpWidget(const SizedBox.shrink());
   });
 
-  testWidgets('常驻文字：未选中只显示文字与未读数，横滑时图标原位显现、文字让位', (
-    tester,
-  ) async {
+  testWidgets('常驻文字：未选中只显示文字与未读数，横滑时图标原位显现、文字让位', (tester) async {
     final controller = TabController(length: 3, vsync: tester);
     addTearDown(controller.dispose);
     await tester.pumpWidget(_labelHost(controller));
@@ -164,6 +172,7 @@ void main() {
         find.ancestor(of: icon, matching: find.byType(Opacity)).first,
       );
       expect(opacity.opacity, progress);
+      expect(tester.widget<Icon>(icon).fill, progress);
       // 图标停在最终位置，由遮罩逐渐露出；文字向末端让位
       iconPosition ??= tester.getTopLeft(icon);
       expect(tester.getTopLeft(icon), iconPosition);
@@ -175,16 +184,11 @@ void main() {
       expect(tester.takeException(), isNull);
     }
 
-    // 选中后保持原有线框图标并在文字前，间隔固定，激活前景跟随主题选中强调色
+    // 常驻文字和常驻图标使用相同的选中进度，图文间隔与激活前景保持不变。
     controller.index = 1;
     await tester.pumpAndSettle();
     expect(find.byType(ShaderMask), findsNothing);
-    final replyIcon = tester.widget<Icon>(find.byIcon(Icons.reply));
-    expect(
-      replyIcon.fill ??
-          IconTheme.of(tester.element(find.byIcon(Icons.reply))).fill,
-      0,
-    );
+    expect(tester.widget<Icon>(find.byIcon(Icons.reply)).fill, 1);
     final tabBar = tester.widget<TabBar>(find.byType(TabBar));
     final hostContext = tester.element(find.byType(TabBar));
     expect(tabBar.labelColor, hostContext.emphasis.selected);

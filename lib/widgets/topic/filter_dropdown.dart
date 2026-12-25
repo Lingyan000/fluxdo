@@ -327,6 +327,7 @@ class OrderDropdown extends StatelessWidget {
         children: [
           AppIcon(
             AppIcons.sort,
+            fill: isActive ? 1 : 0,
             size: 18,
             color: isActive
                 ? context.emphasis.selected

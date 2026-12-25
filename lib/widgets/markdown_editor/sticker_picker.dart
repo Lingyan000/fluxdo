@@ -842,14 +842,17 @@ class _StickerPickerState extends ConsumerState<StickerPicker>
       final theme = Theme.of(context);
       return ValueListenableBuilder<int>(
         valueListenable: _activeGroupIndex,
-        builder: (_, raw, _) => AppIcon(
-          AppIcons.star,
-          size: 20,
-          fill: 1,
-          color: raw.clamp(0, totalTabs - 1) == index
-              ? theme.colorScheme.primary
-              : theme.colorScheme.onSurfaceVariant,
-        ),
+        builder: (_, raw, _) {
+          final selected = raw.clamp(0, totalTabs - 1) == index;
+          return AppIcon(
+            AppIcons.star,
+            size: 20,
+            fill: selected ? 1 : 0,
+            color: selected
+                ? theme.colorScheme.primary
+                : theme.colorScheme.onSurfaceVariant,
+          );
+        },
       );
     }
     return SizedBox.square(

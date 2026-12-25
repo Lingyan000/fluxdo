@@ -434,6 +434,7 @@ class _TopicPreviewDialogState extends ConsumerState<TopicPreviewDialog> {
                 padding: const EdgeInsets.only(right: 5),
                 child: AppIcon(
                   AppIcons.pin,
+                  fill: 1,
                   size: 17,
                   color: context.emphasis.selected,
                 ),

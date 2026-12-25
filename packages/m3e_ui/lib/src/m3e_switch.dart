@@ -377,10 +377,16 @@ class M3eSwitchListTile extends StatelessWidget {
     final effectiveAffinity =
         controlAffinity ?? ListTileTheme.of(context).controlAffinity;
     final leading = effectiveAffinity == ListTileControlAffinity.leading;
+    final icon = secondary == null
+        ? null
+        : IconTheme.merge(
+            data: IconThemeData(fill: value ? 1 : 0),
+            child: secondary!,
+          );
     return MergeSemantics(
       child: ListTile(
-        leading: leading ? control : secondary,
-        trailing: leading ? secondary : control,
+        leading: leading ? control : icon,
+        trailing: leading ? icon : control,
         title: title,
         subtitle: subtitle,
         dense: dense,

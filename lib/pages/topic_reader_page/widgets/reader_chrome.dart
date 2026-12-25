@@ -323,7 +323,7 @@ class _CapsuleAction extends StatelessWidget {
             child: Row(
               mainAxisSize: MainAxisSize.min,
               children: [
-                AppIcon(icon, size: 19, color: iconColor),
+                AppIcon(icon, size: 19, fill: active ? 1 : 0, color: iconColor),
                 const SizedBox(width: 7),
                 Text(
                   label,

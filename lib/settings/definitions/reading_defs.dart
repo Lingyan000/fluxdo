@@ -628,6 +628,7 @@ void _showGestureActionPicker(
                             const SizedBox(width: 10),
                             AppIcon(
                               meta.icon,
+                              fill: isCurrent ? 1 : 0,
                               size: 18,
                               color: theme.colorScheme.onSurfaceVariant,
                             ),

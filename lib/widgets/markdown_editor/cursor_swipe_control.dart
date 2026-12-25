@@ -369,6 +369,7 @@ class _CursorSwipeControlState extends State<CursorSwipeControl> {
           child: _selecting
               ? AppIcon(
                   AppIcons.selectText,
+                  fill: 1,
                   size: 18,
                   color: context.emphasis.accent,
                 )

@@ -574,6 +574,7 @@ class _TopicQuickReplyLayerState extends State<TopicQuickReplyLayer>
                         : l10n.topicDetail_quickReplyEmoji,
                     icon: AppIcon(
                       _emojiMode ? AppIcons.keyboard : AppIcons.smile,
+                      fill: _emojiMode ? 1 : 0,
                     ),
                     color: _emojiMode
                         ? context.emphasis.selected

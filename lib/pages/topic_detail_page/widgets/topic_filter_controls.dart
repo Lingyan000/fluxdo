@@ -108,6 +108,7 @@ class TopicFilterButton extends StatelessWidget {
             : context.l10n.topicDetail_moreOptions,
         icon: AppIcon(
           icon,
+          fill: c.hasActiveFilter ? 1 : 0,
           color: c.hasActiveFilter ? context.emphasis.accent : null,
         ),
         style: c.hasActiveFilter
@@ -124,7 +125,7 @@ class TopicFilterButton extends StatelessWidget {
       if (showLabel) {
         return FilledButton.tonalIcon(
           onPressed: onPressed,
-          icon: AppIcon(icon, size: 18),
+          icon: AppIcon(icon, size: 18, fill: 1),
           label: Row(
             mainAxisSize: MainAxisSize.min,
             children: [
@@ -138,7 +139,7 @@ class TopicFilterButton extends StatelessWidget {
       return IconButton(
         onPressed: onPressed,
         tooltip: label,
-        icon: AppIcon(icon, color: context.emphasis.accent),
+        icon: AppIcon(icon, fill: 1, color: context.emphasis.accent),
         style: IconButton.styleFrom(
           backgroundColor: theme.colorScheme.primaryContainer,
         ),

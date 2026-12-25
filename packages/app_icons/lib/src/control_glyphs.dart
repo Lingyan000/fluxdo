@@ -102,7 +102,7 @@ abstract final class ControlGlyph {
   static final repeat = IconGlyph.outline(
     _group([_loop, InterfaceGlyph._turn(_loop, 2)]),
   );
-  static final infinity = IconGlyph.outline(
+  static final infinity = IconGlyph.symbol(
     Path()
       ..moveTo(12, 12)
       ..cubicTo(14.43, 8.71, 15.79, 6.97, 17.96, 6.97)
@@ -113,13 +113,13 @@ abstract final class ControlGlyph {
       ..close(),
     width: 1.83,
   );
-  static final steps = IconGlyph.outline(
-    Path()
+  static final steps = IconGlyph.figure(
+    _disc(12, 12, 3.1),
+    line: Path()
       ..moveTo(4, 12)
       ..lineTo(8.9, 12)
       ..moveTo(15.1, 12)
-      ..lineTo(20, 12)
-      ..addPath(_disc(12, 12, 3.1), Offset.zero),
+      ..lineTo(20, 12),
     solid: _group([_disc(3.6, 12, 1.85), _disc(20.4, 12, 1.85)]),
   );
 
@@ -142,16 +142,8 @@ abstract final class ControlGlyph {
     cutout: _box(13.05, 13.0, 24, 24, 2.3),
     width: 1.75,
   );
-  static final folderOpen = IconGlyph.outline(
+  static final folderOpen = IconGlyph.figure(
     Path()
-      ..moveTo(2.44, 18.27)
-      ..lineTo(2.44, 6.46)
-      ..quadraticBezierTo(2.44, 3.59, 5.31, 3.59)
-      ..lineTo(9.18, 3.59)
-      ..lineTo(12.26, 6.68)
-      ..lineTo(18.36, 6.68)
-      ..quadraticBezierTo(20.75, 6.68, 20.75, 9.07)
-      ..lineTo(20.75, 10.54)
       ..moveTo(2.44, 18.27)
       ..lineTo(4.52, 12.26)
       ..quadraticBezierTo(5.12, 10.54, 7.14, 10.54)
@@ -162,6 +154,15 @@ abstract final class ControlGlyph {
       ..lineTo(4.1, 20.41)
       ..quadraticBezierTo(1.7, 20.41, 2.44, 18.27)
       ..close(),
+    line: Path()
+      ..moveTo(2.44, 18.27)
+      ..lineTo(2.44, 6.46)
+      ..quadraticBezierTo(2.44, 3.59, 5.31, 3.59)
+      ..lineTo(9.18, 3.59)
+      ..lineTo(12.26, 6.68)
+      ..lineTo(18.36, 6.68)
+      ..quadraticBezierTo(20.75, 6.68, 20.75, 9.07)
+      ..lineTo(20.75, 10.54),
   );
   static final restoreTrash = ContentGlyph.trash.withBadge(
     Path()
@@ -174,14 +175,16 @@ abstract final class ControlGlyph {
     width: 1.58,
   );
 
-  static final tab = IconGlyph.outline(
-    SettingsGlyph._browserFrame()
+  static final tab = IconGlyph.figure(
+    SettingsGlyph._browserFrame(),
+    detail: Path()
       ..moveTo(12.7, 3.73)
       ..lineTo(12.7, 9.74)
       ..lineTo(21.59, 9.74),
   );
-  static final tabs = IconGlyph.outline(
-    _box(2.46, 7.88, 17.83, 20.98, 2.64)
+  static final tabs = IconGlyph.figure(
+    _box(2.46, 7.88, 17.83, 20.98, 2.64),
+    line: Path()
       ..moveTo(6.43, 4.54)
       ..quadraticBezierTo(7.22, 3.02, 9.27, 3.02)
       ..lineTo(18.18, 3.02)
@@ -195,37 +198,38 @@ abstract final class ControlGlyph {
     ..moveTo(6.94, 1.24)
     ..lineTo(9.48, 2.55)
     ..lineTo(8.2, 5.14);
-  static final rotateScreen = IconGlyph.outline(
-    _group([
-      _box(6.94, 3.35, 17.06, 20.65, 2.16).transform(
-        (Matrix4.identity()
-              ..translateByDouble(12, 12, 0, 1)
-              ..rotateZ(math.pi / 4)
-              ..translateByDouble(-12, -12, 0, 1))
-            .storage,
-      ),
-      _rotateCorner,
-      InterfaceGlyph._turn(_rotateCorner, 2),
-    ]),
+  static final rotateScreen = IconGlyph.figure(
+    _box(6.94, 3.35, 17.06, 20.65, 2.16).transform(
+      (Matrix4.identity()
+            ..translateByDouble(12, 12, 0, 1)
+            ..rotateZ(math.pi / 4)
+            ..translateByDouble(-12, -12, 0, 1))
+          .storage,
+    ),
+    line: _group([_rotateCorner, InterfaceGlyph._turn(_rotateCorner, 2)]),
     width: 1.56,
   );
-  static final _glass = Path()
+  static final _cap = Path()
     ..moveTo(4.91, 2.86)
-    ..lineTo(19.09, 2.86)
+    ..lineTo(19.09, 2.86);
+  static final _glassSide = Path()
     ..moveTo(6.18, 2.86)
     ..lineTo(6.18, 5.95)
     ..cubicTo(6.18, 9.21, 10.91, 10.2, 10.91, 12)
     ..cubicTo(10.91, 13.8, 6.18, 14.79, 6.18, 18.05)
     ..lineTo(6.18, 21.14);
-  static final hourglass = IconGlyph.outline(
-    _group([_glass, InterfaceGlyph._turn(_glass, 2)]),
-    solid: Path()
+  static final hourglass = IconGlyph.figure(
+    Path.from(_glassSide)
+      ..extendWithPath(InterfaceGlyph._turn(_glassSide, 2), Offset.zero)
+      ..close(),
+    line: _group([_cap, InterfaceGlyph._turn(_cap, 2)]),
+    inlay: Path()
       ..moveTo(8.46, 19.24)
       ..lineTo(12, 16.1)
       ..lineTo(15.54, 19.24)
       ..close(),
   );
-  static final skipNext = IconGlyph.outline(
+  static final skipNext = IconGlyph.figure(
     Path()
       ..moveTo(4.46, 5.68)
       ..quadraticBezierTo(4.46, 4.02, 5.88, 4.96)
@@ -233,7 +237,8 @@ abstract final class ControlGlyph {
       ..quadraticBezierTo(16.55, 12, 15.65, 12.64)
       ..lineTo(5.88, 19.04)
       ..quadraticBezierTo(4.46, 19.98, 4.46, 18.32)
-      ..close()
+      ..close(),
+    line: Path()
       ..moveTo(19.56, 4.89)
       ..lineTo(19.56, 19.11),
     width: 1.8,

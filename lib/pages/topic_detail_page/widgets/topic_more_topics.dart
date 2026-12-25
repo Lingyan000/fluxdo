@@ -210,7 +210,7 @@ class _MoreTopicsTab extends StatelessWidget {
             mainAxisSize: MainAxisSize.min,
             children: [
               if (icon != null) ...[
-                AppIcon(icon!, size: 14, color: fg),
+                AppIcon(icon!, size: 14, fill: selected ? 1 : 0, color: fg),
                 const SizedBox(width: 4),
               ],
               Text(

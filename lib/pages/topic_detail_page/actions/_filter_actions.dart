@@ -196,7 +196,10 @@ extension _FilterActions on _TopicDetailPageState {
             // 问答话题:默认按票排序,可切按活动(时间流)
             if (detail?.isPostVoting ?? false)
               ListTile(
-                leading: AppIcon(AppIcons.history),
+                leading: AppIcon(
+                  AppIcons.history,
+                  fill: notifier.isActivityMode ? 1 : 0,
+                ),
                 title: Text(context.l10n.topicDetail_sortByActivity),
                 trailing: notifier.isActivityMode
                     ? AppIcon(AppIcons.check, color: context.emphasis.selected)

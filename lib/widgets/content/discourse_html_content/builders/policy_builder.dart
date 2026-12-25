@@ -499,6 +499,7 @@ class _PolicyWidgetState extends ConsumerState<_PolicyWidget> {
           children: [
             AppIcon(
               icon,
+              fill: active ? 1 : 0,
               size: 16,
               color: active ? color : theme.colorScheme.onSurfaceVariant,
             ),

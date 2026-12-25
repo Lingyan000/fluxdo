@@ -300,6 +300,7 @@ class _ForumPreferencesPageState extends ConsumerState<ForumPreferencesPage> {
                 key: ValueKey(section),
                 leading: AppIcon(
                   preferenceSectionIcon(section),
+                  fill: _section == section ? 1 : 0,
                   color: context.emphasis.accent,
                 ),
                 selected: _section == section,

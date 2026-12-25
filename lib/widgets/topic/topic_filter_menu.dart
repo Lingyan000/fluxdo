@@ -264,6 +264,7 @@ class _TopicFilterMenuButtonState extends ConsumerState<TopicFilterMenuButton> {
                 children: [
                   AppIcon(
                     AppIcons.tag,
+                    fill: widget.selectedTagCount > 0 ? 1 : 0,
                     size: 16,
                     color: widget.selectedTagCount > 0
                         ? colorScheme.primary
