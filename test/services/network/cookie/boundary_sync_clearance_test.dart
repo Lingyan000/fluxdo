@@ -2,7 +2,7 @@ import 'dart:async';
 import 'dart:io' as io;
 
 import 'package:enhanced_cookie_jar/enhanced_cookie_jar.dart';
-import 'package:flutter_inappwebview/flutter_inappwebview.dart';
+import 'package:fluxdo_webview/fluxdo_webview.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:fluxdo/services/auth_session.dart';
 import 'package:fluxdo/services/cf_clearance_authority.dart';
@@ -173,7 +173,7 @@ void main() {
         if (viaCdp) platform.controller.partitionKey = 'new-partition';
 
         await sync.syncFromWebView(
-          controller: viaCdp ? platform.controller.wrapped : null,
+          controller: viaCdp ? platform.controller : null,
           cookieNames: {'cf_clearance'},
           trusted: true,
           acceptValues: {'cf_clearance': 'fresh'},
@@ -194,7 +194,7 @@ void main() {
     platform.cookies.values = [cfTestCookie('cdp-residue')];
 
     await sync.syncFromWebView(
-      controller: platform.controller.wrapped,
+      controller: platform.controller,
       cookieNames: {'cf_clearance'},
       trusted: true,
     );
@@ -207,7 +207,7 @@ void main() {
     platform.cookies.values = [cfTestCookie('residue'), cfTestCookie('fresh')];
 
     await sync.syncFromWebView(
-      controller: platform.controller.wrapped,
+      controller: platform.controller,
       cookieNames: {'cf_clearance'},
       trusted: true,
       acceptValues: {'cf_clearance': 'fresh'},

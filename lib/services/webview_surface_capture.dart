@@ -5,7 +5,7 @@ import 'dart:ui' as ui;
 import 'package:common_ui/common_ui.dart';
 import 'package:flutter/foundation.dart';
 import 'package:flutter/services.dart';
-import 'package:flutter_inappwebview/flutter_inappwebview.dart';
+import 'package:fluxdo_webview/fluxdo_webview.dart';
 
 /// 读取原生 WebView 的可视画面，消费者负责释放返回的图片。
 /// Windows 应直接使用 TextureCaptureBoundary，避免 CDP 截图改变视口。
@@ -51,7 +51,7 @@ abstract final class WebViewSurfaceCapture {
 
   /// Android 保活实例的 id（插件对保活实例的 `getViewId()` 返回字符串）；
   /// 其他平台或拿不到时为 null，取样退回插件截图
-  static String? keepAliveIdOf(InAppWebViewController controller) {
+  static String? keepAliveIdOf(WebViewController controller) {
     if (defaultTargetPlatform != TargetPlatform.android) return null;
     try {
       final id = controller.getViewId();
@@ -135,16 +135,9 @@ abstract final class WebViewSurfaceCapture {
   }) async {
     final bytes = await takeScreenshot(
       ScreenshotConfiguration(
-        rect: android
-            ? null
-            : InAppWebViewRect(
-                x: local.left,
-                y: local.top,
-                width: local.width,
-                height: local.height,
-              ),
+        rect: android ? null : local,
         snapshotWidth: captureWidth / devicePixelRatio,
-        compressFormat: CompressFormat.PNG,
+        compressFormat: CompressFormat.png,
       ),
     );
     if (bytes == null) return null;

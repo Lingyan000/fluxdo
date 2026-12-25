@@ -2,12 +2,13 @@ import 'dart:async';
 import 'dart:convert';
 
 import 'package:flutter/foundation.dart';
-import 'package:flutter_inappwebview/flutter_inappwebview.dart';
+import 'package:fluxdo_webview/fluxdo_webview.dart';
 
 import '../constants.dart';
 import 'auth_session.dart';
 import 'network/webview/site_webview_runtime.dart';
 import 'network/webview/shared_browser_resource.dart';
+import 'network/webview/webview_cancellation.dart';
 import 'log/log_writer.dart';
 import 'network/cookie/boundary_sync_service.dart';
 import 'network/cookie/cookie_jar_service.dart';
@@ -317,16 +318,18 @@ class WebViewSessionCookieRefreshService {
     debugPrint('[WebViewSessionSync] 开始运行轻量会话 bootstrap: reason=$reason');
 
     final generation = AuthSession().generation;
-    final cancelled = Future.any<void>([
-      AuthSession().cancelToken.whenCancel.then<void>((_) {}),
+    final cancellation = WebViewCancellation([
+      AuthSession().cancelToken.whenCancel,
       SiteWebViewRuntime.instance.interrupted,
     ]);
+    final cancelled = cancellation.future;
     BrowserResourceLease<SiteWebView>? lease;
     try {
       lease = await SiteWebViewRuntime.instance.acquire(
         exclusive: true,
         cancelled: cancelled,
       );
+      cancellation.add(lease.value.terminated);
       final c = lease.value.controller;
       if (!lease.isCurrent) {
         return const SessionBootstrapResult.failure(phase: 'cancelled');
@@ -388,6 +391,7 @@ class WebViewSessionCookieRefreshService {
       debugPrint('[WebViewSessionSync] 刷新浏览器会话 cookie 失败: $e');
       return const SessionBootstrapResult.failure(phase: 'exception');
     } finally {
+      cancellation.dispose();
       if (lease != null) {
         try {
           // 超时的 JS 也可能仍在运行，必须更换文档后才交还实例。
@@ -467,7 +471,7 @@ class WebViewSessionCookieRefreshService {
   /// 跳过自己的首页 fetch，直接用这个列表查找 fingerprint 插件。未传或为空
   /// 时降级到脚本内的 discover 流程，行为与历史版本一致。
   Future<SessionBootstrapResult> runOnController(
-    InAppWebViewController controller, {
+    WebViewController controller, {
     String reason = 'unknown',
     List<String>? pluginCandidates,
     Duration timeout = _bootstrapTimeout,
@@ -651,7 +655,7 @@ class WebViewSessionCookieRefreshService {
   /// 把 caller 提供的 plugin url 列表注入到 WebView 全局，bootstrap 脚本会
   /// 优先用它跳过自己的首页 fetch。
   Future<void> _injectPluginCandidates(
-    InAppWebViewController controller,
+    WebViewController controller,
     List<String>? pluginCandidates,
   ) async {
     if (pluginCandidates == null || pluginCandidates.isEmpty) {

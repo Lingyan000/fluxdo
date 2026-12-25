@@ -346,7 +346,7 @@ class MainFlutterWindow: NSWindow {
   /// 把 HTTPCookie.sameSitePolicy 转成 Dart 端可识别的字符串 ("Lax"/"Strict"/"None")。
   /// iOS 13+/macOS 10.15+ 支持; 早期系统返回 nil。
   /// HTTPCookieStringPolicy 的常量原始值是带 "same-site-" 前缀的 raw string,
-  /// 这里规范化成 InAppWebView 的 HTTPCookieSameSitePolicy 一致格式。
+  /// 这里统一使用 WebCookieSameSite 的大小写格式。
   private static func sameSiteString(_ cookie: HTTPCookie) -> String? {
     if #available(macOS 10.15, *) {
       guard let policy = cookie.sameSitePolicy else { return nil }

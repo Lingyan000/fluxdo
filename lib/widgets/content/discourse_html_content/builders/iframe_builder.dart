@@ -8,7 +8,7 @@ import 'package:flutter/foundation.dart';
 import 'package:flutter/gestures.dart';
 import 'package:material_ui/material_ui.dart';
 import 'package:app_icons/app_icons.dart';
-import 'package:flutter_inappwebview/flutter_inappwebview.dart';
+import 'package:fluxdo_webview/fluxdo_webview.dart';
 import 'package:m3e_ui/m3e_ui.dart';
 
 import '../../../../constants.dart';
@@ -20,6 +20,7 @@ import '../../../../services/navigation/app_route_observer.dart';
 import '../../../../services/embedded_browser_controller_pool.dart';
 import '../../../../services/dynamic_content_suspension_service.dart';
 import '../../../../services/webview_settings.dart';
+import '../../../browser/app_webview.dart';
 import '../../../../services/auth_session.dart';
 import '../../../../services/network/cookie/cookie_jar_service.dart';
 import '../../../../services/network/cookie/webview_cookie_priming.dart';
@@ -190,7 +191,7 @@ class _IframeWidgetState extends State<IframeWidget> with RouteAware {
   bool _webViewInitFailed = false;
   int _webViewEpoch = 0;
   // 仅在本次挂载内复用，加载遮罩变化时无需让插件重新构造平台视图参数。
-  InAppWebView? _webView;
+  Widget? _webView;
   double _embedWidth = 0;
   double? _embedHeight;
   double? _pendingHeight;
@@ -504,15 +505,12 @@ class _IframeWidgetState extends State<IframeWidget> with RouteAware {
               viewKey,
               (_) => Offstage(
                 offstage: _routeOverlayed,
-                child: _webView ??= InAppWebView(
+                child: _webView ??= buildAppWebView(
                   key: viewKey,
-                  webViewEnvironment: deferWindowsWebView
-                      ? WindowsWebViewEnvironmentService.instance.environment
-                      : null,
                   initialUrlRequest: config.isAppHost
                       ? null
                       : URLRequest(
-                          url: WebUri(url),
+                          url: Uri.parse(url),
                           headers: {'Referer': AppConstants.baseUrl},
                         ),
                   initialSettings: _buildSettings(attrs),
@@ -522,7 +520,7 @@ class _IframeWidgetState extends State<IframeWidget> with RouteAware {
                     WebViewSettings.registerJsErrorReporter(controller);
                     if (reddit) {
                       final source = Uri.parse(url);
-                      controller.addJavaScriptHandler(
+                      controller.addJavaScriptFrameHandler(
                         handlerName: RedditEmbed.handler,
                         callback: (JavaScriptHandlerFunctionData data) {
                           if (!mounted ||
@@ -547,7 +545,7 @@ class _IframeWidgetState extends State<IframeWidget> with RouteAware {
                       }
                       await controller.loadUrl(
                         urlRequest: URLRequest(
-                          url: WebUri(url),
+                          url: Uri.parse(url),
                           headers: {'Referer': AppConstants.baseUrl},
                         ),
                       );
@@ -558,8 +556,6 @@ class _IframeWidgetState extends State<IframeWidget> with RouteAware {
                       }
                     }
                   },
-                  onReceivedServerTrustAuthRequest: (_, challenge) =>
-                      WebViewSettings.handleServerTrustAuthRequest(challenge),
                   // 允许 WebView 接收水平滑动手势
                   gestureRecognizers: {
                     Factory<HorizontalDragGestureRecognizer>(
@@ -622,20 +618,20 @@ class _IframeWidgetState extends State<IframeWidget> with RouteAware {
                       (controller, navigationAction) async {
                         // 只拦截用户主动点击的链接
                         if (navigationAction.navigationType !=
-                            NavigationType.LINK_ACTIVATED) {
-                          return NavigationActionPolicy.ALLOW;
+                            NavigationType.link) {
+                          return NavigationActionPolicy.allow;
                         }
 
                         final url = navigationAction.request.url?.toString();
                         if (url == null) {
-                          return NavigationActionPolicy.ALLOW;
+                          return NavigationActionPolicy.allow;
                         }
 
                         // 使用 WebViewPage 打开
                         if (mounted) {
                           WebViewPage.open(context, url);
                         }
-                        return NavigationActionPolicy.CANCEL;
+                        return NavigationActionPolicy.cancel;
                       },
                 ),
               ),
@@ -802,8 +798,8 @@ class _IframeWidgetState extends State<IframeWidget> with RouteAware {
       ? AndroidIframeMount(key: key, builder: builder)
       : builder(context);
 
-  InAppWebViewSettings _buildSettings(IframeAttributes attrs) {
-    return InAppWebViewSettings(
+  WebViewOptions _buildSettings(IframeAttributes attrs) {
+    return WebViewOptions(
       // User-Agent
       userAgent: AppConstants.webViewUserAgentOverride,
 
@@ -824,13 +820,11 @@ class _IframeWidgetState extends State<IframeWidget> with RouteAware {
       javaScriptCanOpenWindowsAutomatically: false,
 
       // 性能
-      useHybridComposition: true,
 
       // 内容模式
-      preferredContentMode: UserPreferredContentMode.RECOMMENDED,
 
       // 允许混合内容和第三方 cookies
-      mixedContentMode: MixedContentMode.MIXED_CONTENT_ALWAYS_ALLOW,
+      allowMixedContent: true,
       thirdPartyCookiesEnabled: true,
     );
   }

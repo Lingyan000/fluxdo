@@ -1,20 +1,20 @@
 import 'dart:async';
 import 'dart:collection';
-import 'dart:convert';
-import 'dart:io';
 
 import 'package:flutter/foundation.dart';
-import 'package:flutter_inappwebview/flutter_inappwebview.dart';
+import 'package:fluxdo_webview/fluxdo_webview.dart';
 
 import '../../../constants.dart';
 import '../../../utils/frame_jank_monitor.dart';
 import '../../auth_session.dart';
+import '../../webview/background_webview.dart';
 import '../../webview_settings.dart';
 import '../../windows_webview_environment_service.dart';
 import '../cookie/webview_cookie_priming.dart';
 import 'shared_browser_resource.dart';
 
 /// 同源后台任务的唯一实例所有者。业务服务仅持有任务租约。
+/// 设计依据: docs/shared-webview-runtime.md §接入规则。
 class SiteWebViewRuntime {
   SiteWebViewRuntime._() {
     _resources = SharedBrowserResource<SiteWebView>(
@@ -82,8 +82,10 @@ class SiteWebViewRuntime {
 
   Future<SiteWebView> _create() async {
     final prepared = await prepareCreateResourcesForTesting();
-    final view = SiteWebView();
-    view.webView = HeadlessInAppWebView(
+    final view = SiteWebView(
+      onTerminated: () => _resources.invalidate(failWaiters: false),
+    );
+    view._session = createBackgroundWebView(
       webViewEnvironment: prepared.environment,
       initialSettings: WebViewSettings.headless,
       initialUserScripts: prepared.userScripts,
@@ -93,6 +95,10 @@ class SiteWebViewRuntime {
         view.controller = controller;
         WebViewSettings.applyWindowsHeadlessMemoryTarget(controller);
         WebViewSettings.registerJsErrorReporter(controller);
+        controller.addJavaScriptTextHandler(
+          handlerName: 'fetchResult',
+          callback: (id, body) => _responses[id]?.call(body),
+        );
         controller.addJavaScriptHandler(
           handlerName: 'fetchResult',
           callback: (args) {
@@ -107,6 +113,7 @@ class SiteWebViewRuntime {
         );
       },
       onLoadStop: (_, url) => view.didLoad(url),
+      onProcessTerminated: (_) => view.didTerminate(),
       onReceivedError: (_, request, error) {
         if (request.isForMainFrame == true) {
           view.didFail(StateError('后台页面加载失败: ${error.type}'));
@@ -115,7 +122,7 @@ class SiteWebViewRuntime {
     );
     try {
       FrameJankMonitor.logEvent('WEBVIEW', 'SiteRuntime create #${++_created}');
-      await view.webView.run();
+      await view._session.start();
       try {
         await WebViewCookiePriming.instance.prime(AppConstants.baseUrl);
       } catch (error) {
@@ -132,11 +139,23 @@ class SiteWebViewRuntime {
 
 /// 仅独占租约可以导航；共享租约只允许在既有文档内执行脚本。
 class SiteWebView {
-  late final HeadlessInAppWebView webView;
-  late final InAppWebViewController controller;
+  SiteWebView({this._onTerminated});
+  final VoidCallback? _onTerminated;
+  final _terminated = Completer<void>();
+  Future<void> get terminated => _terminated.future;
+
+  late final BackgroundWebView _session;
+  late final WebViewController controller;
   Completer<void>? _load;
 
-  void didLoad(WebUri? url) {
+  void didTerminate() {
+    if (_terminated.isCompleted) return;
+    _terminated.complete();
+    didFail(StateError('后台网页进程已退出'));
+    _onTerminated?.call();
+  }
+
+  void didLoad(Uri? url) {
     // run() 的初始 about:blank 事件不能完成后续同源页面的加载等待。
     if (url == null || url.host != Uri.parse(AppConstants.baseUrl).host) return;
     final load = _load;
@@ -149,6 +168,7 @@ class SiteWebView {
   }
 
   Future<void> load(Future<void> Function() navigate) async {
+    if (_terminated.isCompleted) throw StateError('后台网页进程已退出');
     final load = Completer<void>();
     _load = load;
     unawaited(load.future.then<void>((_) {}, onError: (Object _) {}));
@@ -163,41 +183,20 @@ class SiteWebView {
   /// 建立新的同源文档，清掉旧定时器、脚本和桥状态，保留原生实例与 Cookie。
   Future<void> resetDocument() async {
     const html =
-        '<!DOCTYPE html><html><head><meta charset="utf-8"></head>'
+        '<!DOCTYPE html><html><head><meta charset="utf-8">'
+        '<link rel="icon" href="data:,"></head>'
         '<body></body></html>';
-    if (Platform.isWindows) {
-      await load(
-        () => controller.loadUrl(
-          urlRequest: URLRequest(
-            url: WebUri('${AppConstants.baseUrl}/robots.txt'),
-          ),
-        ),
-      );
-      await controller.evaluateJavascript(
-        source:
-            'document.open();document.write(${jsonEncode(html)});document.close();',
-      );
-    } else {
-      await load(
-        () => controller.loadData(
-          data: html,
-          baseUrl: WebUri(AppConstants.baseUrl),
-          mimeType: 'text/html',
-          encoding: 'utf-8',
-        ),
-      );
-    }
+    await load(
+      () => controller.loadData(
+        data: html,
+        baseUrl: Uri.parse(AppConstants.baseUrl),
+      ),
+    );
   }
 
   Future<void> dispose() async {
-    try {
-      await webView.dispose();
-    } finally {
-      if (Platform.isWindows) {
-        await Future<void>.delayed(const Duration(milliseconds: 1200));
-      }
-      FrameJankMonitor.logEvent('WEBVIEW', 'SiteRuntime dispose');
-      debugPrint('[SiteRuntime] 后台实例已回收');
-    }
+    await _session.close();
+    FrameJankMonitor.logEvent('WEBVIEW', 'SiteRuntime dispose');
+    debugPrint('[SiteRuntime] 后台实例已回收');
   }
 }

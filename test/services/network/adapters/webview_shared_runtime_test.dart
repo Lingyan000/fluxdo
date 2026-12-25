@@ -2,12 +2,13 @@ import 'dart:async';
 import 'dart:convert';
 
 import 'package:dio/dio.dart';
-import 'package:flutter_inappwebview/flutter_inappwebview.dart';
+import 'package:fluxdo_webview/fluxdo_webview.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:fluxdo/services/auth_session.dart';
 import 'package:fluxdo/services/network/adapters/webview_http_adapter.dart';
 import 'package:fluxdo/services/network/webview/shared_browser_resource.dart';
 import 'package:fluxdo/services/network/webview/site_webview_runtime.dart';
+import 'package:fluxdo/services/network/webview/webview_cancellation.dart';
 
 class _Runtime implements SiteWebViewRuntime {
   _Runtime() {
@@ -15,12 +16,16 @@ class _Runtime implements SiteWebViewRuntime {
     pool = SharedBrowserResource(
       create: () async {
         creations++;
-        return SiteWebView()..controller = controller;
+        page = SiteWebView(
+          onTerminated: () => pool.invalidate(failWaiters: false),
+        );
+        return page..controller = controller;
       },
       destroy: (_) async {},
     );
   }
   late final _Controller controller;
+  late SiteWebView page;
   late final SharedBrowserResource<SiteWebView> pool;
   final callbacks = <String, void Function(String)>{};
   final started = <String>[];
@@ -56,7 +61,7 @@ class _Runtime implements SiteWebViewRuntime {
   dynamic noSuchMethod(Invocation invocation) => super.noSuchMethod(invocation);
 }
 
-class _Controller implements InAppWebViewController {
+class _Controller implements WebViewController {
   _Controller(this.runtime);
   final _Runtime runtime;
   final channels = <String, _Channel>{};
@@ -69,7 +74,7 @@ class _Controller implements InAppWebViewController {
   @override
   Future<void> postWebMessage({
     required WebMessage message,
-    WebUri? targetOrigin,
+    Uri? targetOrigin,
   }) async {
     final id = (message.data as String).split(':').last;
     final channel = _newChannel!;
@@ -78,10 +83,7 @@ class _Controller implements InAppWebViewController {
   }
 
   @override
-  Future<dynamic> evaluateJavascript({
-    required String source,
-    ContentWorld? contentWorld,
-  }) async {
+  Future<dynamic> evaluateJavascript({required String source}) async {
     final request = RegExp(r'const requestId = "(test_\d+)"')
         .firstMatch(source);
     if (request != null) {
@@ -120,6 +122,9 @@ class _Port implements WebMessagePort {
 
 class _Channel implements WebMessageChannel {
   @override
+  bool get supportsArrayBuffer => false;
+
+  @override
   final _Port port1 = _Port();
   @override
   final _Port port2 = _Port();
@@ -148,6 +153,54 @@ void main() {
     await tick();
   });
 
+  test('同一会话重复请求，结束后不在共享取消源累积监听', () async {
+    final shared = CancelToken();
+    final sources = [
+      runtime.interrupted,
+      AuthSession().cancelToken.whenCancel,
+      shared.whenCancel,
+    ];
+    for (var i = 1; i <= 50; i++) {
+      final result = first.fetch(
+        request()..cancelToken = shared,
+        null,
+        shared.whenCancel,
+      );
+      await tick();
+      for (final source in sources) {
+        expect(WebViewCancellation.listenerCount(source), 1);
+      }
+      runtime.respond('test_$i', 'ok');
+      await result;
+      for (final source in sources) {
+        expect(WebViewCancellation.listenerCount(source), 0);
+      }
+    }
+    expect(runtime.callbacks, isEmpty);
+    expect(runtime.pool.activeCount, 0);
+  });
+
+  test('同一适配器并行请求，先完成的请求不会清掉另一条流的控制器', () async {
+    final response = await first.fetch(
+      request()..responseType = ResponseType.stream,
+      null,
+      null,
+    );
+    final stream = response.stream.drain<void>();
+    final normal = first.fetch(request(), null, null);
+    await tick();
+    runtime.respond('test_2', 'ok');
+    await normal;
+    expect(WebViewCancellation.listenerCount(runtime.interrupted), 1);
+    expect(runtime.pool.activeCount, 1);
+    runtime.controller.channels['test_1']!.port1.send({'kind': 'complete'});
+    await stream;
+    await tick();
+    expect(runtime.aborted, containsAll(['test_1', 'test_2']));
+    expect(WebViewCancellation.listenerCount(runtime.interrupted), 0);
+    expect(runtime.pool.activeCount, 0);
+  });
+
   test('多个适配器共享实例，乱序响应按全局请求 ID 正确分发', () async {
     final a = first.fetch(request(), null, null);
     final b = second.fetch(request(), null, null);
@@ -160,6 +213,40 @@ void main() {
     expect(await utf8.decodeStream((await b).stream), 'second');
     expect(runtime.callbacks, isEmpty);
     expect(runtime.pool.activeCount, 0);
+  });
+
+  test('网页进程退出只中断使用旧页面的任务，排队任务等新实例', () async {
+    final result = expectLater(
+      first.fetch(request(), null, null),
+      throwsA(isA<DioException>()),
+    );
+    await tick();
+    final old = runtime.page;
+    expect(WebViewCancellation.listenerCount(old.terminated), 1);
+    final queued = runtime.acquire(exclusive: true);
+    old.didTerminate();
+    old.didTerminate();
+    await result;
+    final next = await queued;
+    expect(runtime.creations, 2);
+    expect(next.isCurrent, isTrue);
+    expect(next.value, isNot(same(old)));
+    expect(runtime.callbacks, isEmpty);
+    expect(WebViewCancellation.listenerCount(old.terminated), 0);
+    next.release();
+    final remaining = second.fetch(request(), null, null);
+    await tick();
+    runtime.respond('test_2', 'recovered');
+    expect(await utf8.decodeStream((await remaining).stream), 'recovered');
+    expect(WebViewCancellation.listenerCount(runtime.page.terminated), 0);
+  });
+
+  test('同源文档加载中退出，及时结束等待并禁止再次导航', () async {
+    final page = SiteWebView();
+    final loading = page.load(() async {});
+    page.didTerminate();
+    await expectLater(loading, throwsStateError);
+    await expectLater(page.load(() async => fail('失效后不能导航')), throwsStateError);
   });
 
   test('强制关闭只取消自己的请求，不中断另一个适配器', () async {

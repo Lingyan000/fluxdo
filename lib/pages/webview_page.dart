@@ -9,7 +9,7 @@ import 'package:flutter/gestures.dart' show DragStartBehavior;
 import 'package:material_ui/material_ui.dart';
 import 'package:app_icons/app_icons.dart';
 import 'package:flutter/services.dart';
-import 'package:flutter_inappwebview/flutter_inappwebview.dart';
+import 'package:fluxdo_webview/fluxdo_webview.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:share_plus/share_plus.dart';
 
@@ -44,7 +44,7 @@ import '../services/app_link_service.dart';
 import '../services/network/cookie/cookie_store_observer.dart';
 import '../services/network/cookie/webview_cookie_priming.dart';
 import '../services/webview_settings.dart';
-import '../services/windows_webview_environment_service.dart';
+import '../widgets/browser/app_webview.dart';
 import '../widgets/common/app_link_confirm_dialog.dart';
 import '../providers/web_bookmark_provider.dart';
 import '../providers/web_history_provider.dart';
@@ -537,7 +537,7 @@ class _BrowserPageState extends ConsumerState<_BrowserPage>
       MediaQuery.reduceMotionOf(context);
   bool _minimized = false;
   bool _minimizing = false;
-  InAppWebViewController? _controller;
+  WebViewController? _controller;
   bool _isLoading = true;
   String _currentUrl = '';
   String _currentTitle = '';
@@ -684,7 +684,14 @@ class _BrowserPageState extends ConsumerState<_BrowserPage>
   void _invalidatePreview() {
     _previewIdle?.cancel();
     _previewRevision++;
-    _preparedPreview = null;
+    _replacePreparedPreview(null);
+  }
+
+  void _replacePreparedPreview(Uint8List? next) {
+    final previous = _preparedPreview;
+    if (identical(previous, next)) return;
+    _preparedPreview = next;
+    _session.releaseUnusedPreview(previous);
   }
 
   void _schedulePreview() {
@@ -713,6 +720,7 @@ class _BrowserPageState extends ConsumerState<_BrowserPage>
     final revision = _previewRevision;
     _capturingPreview = true;
     final watch = Stopwatch()..start();
+    Uint8List? decoding;
     try {
       // Android 会把 snapshotWidth 再乘像素密度；预览限制为约 640 物理像素。
       final size = MediaQuery.sizeOf(context);
@@ -720,7 +728,7 @@ class _BrowserPageState extends ConsumerState<_BrowserPage>
       final preview = await _controller!.takeScreenshot(
         screenshotConfiguration: ScreenshotConfiguration(
           snapshotWidth: size.width.clamp(0.0, 640 / pixelRatio),
-          compressFormat: CompressFormat.JPEG,
+          compressFormat: CompressFormat.jpeg,
           quality: 75,
         ),
       );
@@ -731,6 +739,7 @@ class _BrowserPageState extends ConsumerState<_BrowserPage>
           _closing) {
         return;
       }
+      decoding = preview;
       var decoded = true;
       await precacheImage(
         MemoryImage(preview),
@@ -739,14 +748,19 @@ class _BrowserPageState extends ConsumerState<_BrowserPage>
       );
       if (decoded &&
           mounted &&
+          !_session.isClosed &&
           revision == _previewRevision &&
           !_minimizing &&
           !_closing) {
-        _preparedPreview = preview;
+        _replacePreparedPreview(preview);
       }
     } catch (_) {
       // 预览失败不影响交互，也不在点击时重试或等待。
     } finally {
+      // 解码期间页面可能已滚动、跳转或退出，过期结果也已进入图片缓存。
+      if (!identical(decoding, _preparedPreview)) {
+        _session.releaseUnusedPreview(decoding);
+      }
       _capturingPreview = false;
       FrameJankMonitor.logEvent(
         'BROWSER_MOTION',
@@ -792,7 +806,7 @@ class _BrowserPageState extends ConsumerState<_BrowserPage>
     _startPageDrag.dispose();
     _tabMotion.dispose();
     _overviewMotion.dispose();
-    _previewIdle?.cancel();
+    _invalidatePreview();
     _searchTimeout?.cancel();
     _findDebounce?.cancel();
     _safeAreaCheck?.cancel();
@@ -803,7 +817,7 @@ class _BrowserPageState extends ConsumerState<_BrowserPage>
     _findText.dispose();
     _findFocus.dispose();
     FrameJankMonitor.logEvent('WEBVIEW', 'WebViewPage dispose');
-    // InAppWebView 自己负责解绑 Dart 控制器；此处不能用默认 dispose
+    // WebView 自己负责解绑 Dart 控制器；此处不能用默认 dispose
     // 销毁共享实例。帧末确认子树卸载后，才允许重新挂载或释放原生实例。
     WidgetsBinding.instance.addPostFrameCallback((_) => _session.detach());
     if (!_minimized) {
@@ -944,7 +958,7 @@ class _BrowserPageState extends ConsumerState<_BrowserPage>
     Navigator.of(context).pop();
   }
 
-  Future<void> _syncRestoredState(InAppWebViewController controller) async {
+  Future<void> _syncRestoredState(WebViewController controller) async {
     final revision = _navigationRevision;
     final (url, title, canGoBack, canGoForward, rawProgress) = await (
       controller.getUrl(),
@@ -1036,6 +1050,11 @@ class _BrowserPageState extends ConsumerState<_BrowserPage>
     });
     await WidgetsBinding.instance.endOfFrame;
     if (!mounted) {
+      // 尚未交接的新窗口由 onCreateWindow 拒绝，不能留下可恢复的空标签。
+      if (next.windowId != null && !next.hasWebView) {
+        await next.close();
+        return;
+      }
       _tabs.registerBrowserPage(next);
       _tabs.minimize(next);
       return;
@@ -1923,18 +1942,13 @@ class _BrowserPageState extends ConsumerState<_BrowserPage>
 
   Widget _createNativeWebView() {
     final newWindow = !_session.hasWebView && _session.windowId != null;
-    _session.hasWebView = true;
     if (newWindow) _session.initialLoadRequested = true;
     return WebViewSettings.wrapWithScrollFix(
-      InAppWebView(
-        keepAlive: _session.keepAlive,
+      buildAppWebView(
+        tab: _session,
         windowId: newWindow ? _session.windowId : null,
         findInteractionController: _findController,
-        webViewEnvironment:
-            WindowsWebViewEnvironmentService.instance.environment,
-        initialSettings: WebViewSettings.visible
-          ..useShouldOverrideUrlLoading = true
-          ..supportMultipleWindows = true,
+        initialSettings: WebViewSettings.visible..supportMultipleWindows = true,
         initialUserScripts: UnmodifiableListView([
           ...WebViewSettings.initialScripts(),
           BrowserSafeAreaProbe.userScript,
@@ -1958,8 +1972,12 @@ class _BrowserPageState extends ConsumerState<_BrowserPage>
             url: action.request.url?.toString() ?? '',
             windowId: action.windowId,
           );
-          unawaited(_switchPage(popup));
-          return true;
+          // 原生层会为 windowId 保留待接管的窗口。等新宿主真正申请平台视图
+          // 再确认接管；交接途中退出则返回 false，让插件回收待接管窗口。
+          await _switchPage(popup);
+          if (popup.isClosed) return false;
+          await WidgetsBinding.instance.endOfFrame;
+          return popup.hasWebView;
         },
         onCloseWindow: (_) {
           if (mounted &&
@@ -1969,8 +1987,6 @@ class _BrowserPageState extends ConsumerState<_BrowserPage>
             _closePage(_session);
           }
         },
-        onReceivedServerTrustAuthRequest: (_, challenge) =>
-            WebViewSettings.handleServerTrustAuthRequest(challenge),
         onWebViewCreated: (controller) async {
           if (!mounted || _detachWebView) return;
           _controller = controller;
@@ -2151,7 +2167,7 @@ class _BrowserPageState extends ConsumerState<_BrowserPage>
           }
         },
         onReceivedError: (controller, request, error) {
-          if (error.type == WebResourceErrorType.CANCELLED) {
+          if (error.type == WebResourceErrorType.cancelled) {
             return;
           }
           if (request.isForMainFrame == false ||
@@ -2174,7 +2190,7 @@ class _BrowserPageState extends ConsumerState<_BrowserPage>
           }
         },
         onDownloadStarting: (controller, request) {
-          if (!mounted) return null;
+          if (!mounted) return;
           final url = request.url.toString();
           ref
               .read(downloadProvider.notifier)
@@ -2184,14 +2200,13 @@ class _BrowserPageState extends ConsumerState<_BrowserPage>
                 mimeType: request.mimeType,
                 contentLength: request.contentLength,
               );
-          return null;
         },
       ),
       getController: () => _controller,
     );
   }
 
-  bool _ignoreInitialBlank(WebUri? url) =>
+  bool _ignoreInitialBlank(Uri? url) =>
       (url == null || url.toString() == 'about:blank') &&
       _session.windowId == null &&
       _currentUrl.isNotEmpty &&
@@ -2586,7 +2601,7 @@ class _BrowserPageState extends ConsumerState<_BrowserPage>
   }
 
   Future<void> _loadAddress(
-    InAppWebViewController controller,
+    WebViewController controller,
     String url,
     int revision,
   ) async {
@@ -2600,7 +2615,7 @@ class _BrowserPageState extends ConsumerState<_BrowserPage>
       }
       _session.initialLoadRequested = true;
       _session.pendingNavigation = null;
-      await controller.loadUrl(urlRequest: URLRequest(url: WebUri(url)));
+      await controller.loadUrl(urlRequest: URLRequest(url: Uri.parse(url)));
     } catch (error) {
       if (mounted && revision == _navigationRevision) {
         _showLoadError(error.toString());
@@ -2944,39 +2959,39 @@ class _BrowserPageState extends ConsumerState<_BrowserPage>
 
   /// 拦截 URL 加载：对非 HTTP(S) 的应用链接弹出确认对话框
   Future<NavigationActionPolicy> _shouldOverrideUrlLoading(
-    InAppWebViewController controller,
+    WebViewController controller,
     NavigationAction navigationAction,
   ) async {
     final url = navigationAction.request.url;
-    if (url == null) return NavigationActionPolicy.ALLOW;
+    if (url == null) return NavigationActionPolicy.allow;
 
     final scheme = url.scheme.toLowerCase();
 
     // HTTP(S) 和内部 scheme 正常加载
     if (_allowedSchemes.contains(scheme)) {
-      return NavigationActionPolicy.ALLOW;
+      return NavigationActionPolicy.allow;
     }
 
     // javascript: 静默阻止
     if (scheme == 'javascript') {
-      return NavigationActionPolicy.CANCEL;
+      return NavigationActionPolicy.cancel;
     }
 
     // 应用自有 scheme 直接交给深链服务，避免授权回调被当成外部应用
     // 链接弹出确认框，或在 WebView 内导航失败。
     if (scheme == 'fluxdo' || scheme == 'discourse') {
       DeepLinkService.instance.handleUri(url);
-      return NavigationActionPolicy.CANCEL;
+      return NavigationActionPolicy.cancel;
     }
 
     // 其他 scheme（应用链接）：解析目标应用并弹出确认对话框
     final urlString = url.toString();
-    if (!mounted) return NavigationActionPolicy.CANCEL;
+    if (!mounted) return NavigationActionPolicy.cancel;
 
     // 通过原生代码解析目标应用信息
     final appInfo = await AppLinkService.resolveAppLink(urlString);
 
-    if (!mounted) return NavigationActionPolicy.CANCEL;
+    if (!mounted) return NavigationActionPolicy.cancel;
 
     final confirmed = await showAppLinkConfirmDialog(
       context,
@@ -2993,7 +3008,7 @@ class _BrowserPageState extends ConsumerState<_BrowserPage>
     }
 
     // 无论用户选择如何，都不让 WebView 加载此 URL
-    return NavigationActionPolicy.CANCEL;
+    return NavigationActionPolicy.cancel;
   }
 
   void _handleMenuAction(String action) {

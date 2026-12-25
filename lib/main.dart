@@ -41,7 +41,7 @@ import 'widgets/common/app_glass_settings.dart';
 
 import 'package:common_ui/common_ui.dart';
 import 'package:flutter_displaymode/flutter_displaymode.dart';
-import 'package:flutter_inappwebview/flutter_inappwebview.dart';
+import 'package:fluxdo_webview/fluxdo_webview.dart';
 
 import 'services/network/cookie/csrf_token_service.dart';
 import 'services/network/system_proxy_service.dart';
@@ -513,7 +513,7 @@ Future<void> main(List<String> arguments) async {
 
   // Android：临时关闭 WebView DevTools 调试，停用原生 CDP 链路
   if (Platform.isAndroid) {
-    InAppWebViewController.setWebContentsDebuggingEnabled(false);
+    WebViewController.setWebContentsDebuggingEnabled(false);
   }
 
   // 阶段 1：仅并行执行首帧必需且无 prefs 依赖的初始化。
@@ -542,7 +542,7 @@ Future<void> main(List<String> arguments) async {
   final prefs = stage1Results[0] as SharedPreferences;
 
   // 同步极速恢复持久化缓存 UA（命中直接用真实 UA，未命中/系统升级用默认 UA），
-  // 绝不在 runApp() 前启动 HeadlessInAppWebView；真实 UA 校验在首帧后后台单飞完成。
+  // 绝不在 runApp() 前启动后台网页。真实 UA 校验在首帧后后台单飞完成。
   AppConstants.initUserAgentFromCache(prefs);
 
   // release 下按设置开关启用性能监控(debug/profile 已在上方无条件启用)

@@ -3,7 +3,7 @@ import 'dart:convert';
 import 'dart:io';
 
 import 'package:flutter/foundation.dart';
-import 'package:flutter_inappwebview/flutter_inappwebview.dart';
+import 'package:fluxdo_webview/fluxdo_webview.dart';
 
 /// 只供本机 H3 探针使用的独立环境，不复用业务 profile 或修改系统根证书。
 class WindowsH3ProbeEnvironment {
@@ -120,16 +120,13 @@ class WindowsH3ProbeEnvironment {
   }
 }
 
-/// 原生控制器在 run 返回前尚未注册，提前 dispose 会直接返回而留下迟到的控制器。
-/// 超时只结束调用方的等待，实际资源仍按创建完成、控制器销毁、环境销毁的顺序回收。
+/// 会话自身负责等待迟到的创建结果。超时只结束调用方的等待，环境必须最后销毁。
 Future<void> disposeProbeResources({
-  required Future<void>? started,
   required Future<void> Function() disposeView,
   Future<void> Function()? disposeEnvironment,
   Duration timeout = const Duration(seconds: 5),
 }) async {
   final cleanup = () async {
-    try { await started; } catch (_) { /* 创建失败也继续回收已分配的资源。 */ }
     try { await disposeView(); }
     finally { await disposeEnvironment?.call(); }
   }();

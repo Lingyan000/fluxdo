@@ -8,7 +8,7 @@ import 'package:dio/dio.dart';
 import 'package:enhanced_cookie_jar/enhanced_cookie_jar.dart'
     show CanonicalCookie;
 import 'package:flutter/services.dart';
-import 'package:flutter_inappwebview/flutter_inappwebview.dart';
+import 'package:fluxdo_webview/fluxdo_webview.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:material_ui/material_ui.dart';
@@ -104,27 +104,15 @@ class _EmptyMarketController extends MetaverseMarketController {
   Future<void> refresh({bool force = false}) async {}
 }
 
-class _FakePlatformWebViewEnvironment extends PlatformWebViewEnvironment {
-  _FakePlatformWebViewEnvironment()
-    : super.implementation(const PlatformWebViewEnvironmentCreationParams());
-}
+class _FakeWebViewEnvironment extends WebViewEnvironment {}
 
-class _FakeWebViewEnvironment extends Fake implements WebViewEnvironment {
-  final PlatformWebViewEnvironment _platform = _FakePlatformWebViewEnvironment();
-
-  @override
-  PlatformWebViewEnvironment get platform => _platform;
-}
-
-class _FakePlatformCookieManager extends PlatformCookieManager {
-  _FakePlatformCookieManager(super.params, this._platform)
-    : super.implementation();
-
-  final _FakeInAppWebViewPlatform _platform;
+class _FakePlatformCookieManager extends CookieManager {
+  _FakePlatformCookieManager(super.webViewEnvironment, this._platform);
+  final _FakeWebViewPlatform _platform;
 
   @override
   Future<bool> setCookie({
-    required WebUri url,
+    required Uri url,
     required String name,
     required String value,
     String path = '/',
@@ -133,14 +121,11 @@ class _FakePlatformCookieManager extends PlatformCookieManager {
     int? maxAge,
     bool? isSecure,
     bool? isHttpOnly,
-    HTTPCookieSameSitePolicy? sameSite,
-    @Deprecated('Use webViewController instead')
-    PlatformInAppWebViewController? iosBelow11WebViewController,
-    PlatformInAppWebViewController? webViewController,
+    WebCookieSameSite? sameSite,
   }) async {
-    _platform.cookieWriteEnvs.add(params.webViewEnvironment);
+    _platform.cookieWriteEnvs.add(webViewEnvironment);
     final bucket = _platform.cookiesByEnv.putIfAbsent(
-      params.webViewEnvironment,
+      webViewEnvironment,
       () => <Cookie>[],
     );
     bucket.removeWhere((c) => c.name == name && (c.path ?? '/') == path);
@@ -159,36 +144,27 @@ class _FakePlatformCookieManager extends PlatformCookieManager {
   }
 
   @override
-  Future<List<Cookie>> getCookies({
-    required WebUri url,
-    @Deprecated('Use webViewController instead')
-    PlatformInAppWebViewController? iosBelow11WebViewController,
-    PlatformInAppWebViewController? webViewController,
-  }) async {
-    _platform.cookieReadEnvs.add(params.webViewEnvironment);
+  Future<List<Cookie>> getCookies({required Uri url}) async {
+    _platform.cookieReadEnvs.add(webViewEnvironment);
     _platform.cookieReadUrls.add(url.toString());
     final snapshot = List<Cookie>.unmodifiable(
-      _platform.cookiesByEnv[params.webViewEnvironment] ?? const <Cookie>[],
+      _platform.cookiesByEnv[webViewEnvironment] ?? const <Cookie>[],
     );
     _platform.cookieReadSnapshots.add((
-      env: params.webViewEnvironment,
+      env: webViewEnvironment,
       cookies: snapshot,
     ));
     return snapshot;
   }
 }
 
-class _FakePlatformWebViewController extends PlatformInAppWebViewController {
-  _FakePlatformWebViewController(this._onLoadStop)
-    : super.implementation(
-        const PlatformInAppWebViewControllerCreationParams(id: 'fake-headless'),
-      );
+class _FakeWebViewController extends WebViewController {
+  _FakeWebViewController(this._onLoadStop) : super.test();
 
-  final void Function(PlatformInAppWebViewController controller, WebUri? url)?
-  _onLoadStop;
+  final void Function(WebViewController controller, Uri? url)? _onLoadStop;
 
   @override
-  Future<void> setMemoryUsageTargetLevel(MemoryUsageTargetLevel level) async {}
+  Future<void> useLowMemoryTarget() async {}
 
   @override
   void addJavaScriptHandler({
@@ -200,7 +176,7 @@ class _FakePlatformWebViewController extends PlatformInAppWebViewController {
   Future<void> loadUrl({
     required URLRequest urlRequest,
     @Deprecated('Use allowingReadAccessTo instead') Uri? iosAllowingReadAccessTo,
-    WebUri? allowingReadAccessTo,
+    Uri? allowingReadAccessTo,
   }) async {
     scheduleMicrotask(() => _onLoadStop?.call(this, urlRequest.url));
   }
@@ -210,97 +186,64 @@ class _FakePlatformWebViewController extends PlatformInAppWebViewController {
     required String data,
     String mimeType = 'text/html',
     String encoding = 'utf8',
-    WebUri? baseUrl,
+    Uri? baseUrl,
     @Deprecated('Use historyUrl instead') Uri? androidHistoryUrl,
-    WebUri? historyUrl,
+    Uri? historyUrl,
     @Deprecated('Use allowingReadAccessTo instead') Uri? iosAllowingReadAccessTo,
-    WebUri? allowingReadAccessTo,
+    Uri? allowingReadAccessTo,
   }) async {
     scheduleMicrotask(() => _onLoadStop?.call(this, baseUrl));
   }
 
   @override
-  Future<dynamic> evaluateJavascript({
-    required String source,
-    ContentWorld? contentWorld,
-  }) async => null;
-
-  @override
-  void dispose({bool isKeepAlive = false}) {}
+  Future<dynamic> evaluateJavascript({required String source}) async => null;
 }
 
-class _FakePlatformWebViewWidget extends PlatformInAppWebViewWidget {
-  _FakePlatformWebViewWidget(super.params) : super.implementation();
-
+class _FakeBackground implements WebViewBackend<WebViewController> {
+  _FakeBackground(this.params);
+  final WebViewConfig params;
   @override
-  Widget build(BuildContext context) => const SizedBox.shrink();
-
+  WebViewController? controller;
   @override
-  T controllerFromPlatform<T>(PlatformInAppWebViewController controller) =>
-      throw UnimplementedError();
-
-  @override
-  void dispose() {}
-}
-
-class _FakePlatformHeadlessInAppWebView extends PlatformHeadlessInAppWebView {
-  _FakePlatformHeadlessInAppWebView(super.params) : super.implementation();
-
-  _FakePlatformWebViewController? _controller;
-
-  @override
-  Future<void> run() async {
-    dynamic wrappedController;
-    final controller = _FakePlatformWebViewController(
-      (_, url) => params.onLoadStop?.call(wrappedController, url),
-    );
-    _controller = controller;
-    wrappedController =
-        params.controllerFromPlatform?.call(controller) ??
-        InAppWebViewController.fromPlatform(platform: controller);
-    params.onWebViewCreated?.call(wrappedController);
+  Future<void> start() async {
+    final current = _FakeWebViewController(params.onLoadStop);
+    controller = current;
+    params.onWebViewCreated?.call(current);
   }
 
   @override
-  Future<void> dispose() async {
-    _controller?.dispose();
-    _controller = null;
+  Future<void> close() async {
+    controller = null;
   }
 }
 
-class _FakeInAppWebViewPlatform extends InAppWebViewPlatform {
-  final createdParams = <PlatformInAppWebViewWidgetCreationParams>[];
-  final createdCookieManagerParams = <PlatformCookieManagerCreationParams>[];
-  final createdHeadlessParams = <PlatformHeadlessInAppWebViewCreationParams>[];
-  final cookieReadEnvs = <PlatformWebViewEnvironment?>[];
+class _FakeWebViewPlatform extends WebViewPlatform {
+  final createdParams = <WebViewConfig>[];
+  final createdCookieManagerParams = <WebViewEnvironment?>[];
+  final createdHeadlessParams = <WebViewConfig>[];
+  final cookieReadEnvs = <WebViewEnvironment?>[];
   final cookieReadUrls = <String>[];
   final cookieReadSnapshots =
-      <({PlatformWebViewEnvironment? env, List<Cookie> cookies})>[];
-  final cookieWriteEnvs = <PlatformWebViewEnvironment?>[];
-  final cookiesByEnv = <PlatformWebViewEnvironment?, List<Cookie>>{};
+      <({WebViewEnvironment? env, List<Cookie> cookies})>[];
+  final cookieWriteEnvs = <WebViewEnvironment?>[];
+  final cookiesByEnv = <WebViewEnvironment?, List<Cookie>>{};
 
   @override
-  PlatformInAppWebViewWidget createPlatformInAppWebViewWidget(
-    PlatformInAppWebViewWidgetCreationParams params,
-  ) {
+  Widget build(WebViewConfig params) {
     createdParams.add(params);
-    return _FakePlatformWebViewWidget(params);
+    return const SizedBox.shrink();
   }
 
   @override
-  PlatformCookieManager createPlatformCookieManager(
-    PlatformCookieManagerCreationParams params,
-  ) {
+  CookieManager createCookieManager(WebViewEnvironment? params) {
     createdCookieManagerParams.add(params);
     return _FakePlatformCookieManager(params, this);
   }
 
   @override
-  PlatformHeadlessInAppWebView createPlatformHeadlessInAppWebView(
-    PlatformHeadlessInAppWebViewCreationParams params,
-  ) {
+  BackgroundWebView background(WebViewConfig params) {
     createdHeadlessParams.add(params);
-    return _FakePlatformHeadlessInAppWebView(params);
+    return WebViewSession(_FakeBackground(params));
   }
 }
 
@@ -2776,9 +2719,9 @@ void main() {
         'doh_enabled': false,
       });
       final prefs = await SharedPreferences.getInstance();
-      final fakePlatform = _FakeInAppWebViewPlatform();
-      final previousPlatform = InAppWebViewPlatform.instance;
-      InAppWebViewPlatform.instance = fakePlatform;
+      final fakePlatform = _FakeWebViewPlatform();
+      final previousPlatform = WebViewPlatform.instance;
+      WebViewPlatform.instance = fakePlatform;
       final envService = WindowsWebViewEnvironmentService.instance;
       envService.resetForTesting();
       FingerprintTemplateService.instance.reset();
@@ -2824,9 +2767,7 @@ void main() {
         vpn.debugNetworkSettingsService = null;
         vpn.debugWindowsVpnActiveOverride = null;
         envService.resetForTesting();
-        if (previousPlatform != null) {
-          InAppWebViewPlatform.instance = previousPlatform;
-        }
+        WebViewPlatform.instance = previousPlatform;
       });
 
       envService.beginStartupProxyDecision();
@@ -3047,9 +2988,9 @@ void main() {
           : false,
       () async {
         SharedPreferences.setMockInitialValues({});
-        final fakePlatform = _FakeInAppWebViewPlatform();
-        final previousPlatform = InAppWebViewPlatform.instance;
-        InAppWebViewPlatform.instance = fakePlatform;
+        final fakePlatform = _FakeWebViewPlatform();
+        final previousPlatform = WebViewPlatform.instance;
+        WebViewPlatform.instance = fakePlatform;
         final envService = WindowsWebViewEnvironmentService.instance;
         envService.resetForTesting();
         final baseUri = Uri.parse(AppConstants.baseUrl);
@@ -3085,9 +3026,7 @@ void main() {
 
         addTearDown(() {
           if (!firstEnvGate.isCompleted) firstEnvGate.complete(null);
-          if (previousPlatform != null) {
-            InAppWebViewPlatform.instance = previousPlatform;
-          }
+          WebViewPlatform.instance = previousPlatform;
           envService.resetForTesting();
           final restoredJar = CookieJarService();
           WebViewCookiePriming.instance.replaceDependenciesForTest(
@@ -3127,18 +3066,18 @@ void main() {
         expect(fakePlatform.cookieReadEnvs, isNotEmpty);
         for (final cmParams in fakePlatform.createdCookieManagerParams) {
           expect(
-            identical(cmParams.webViewEnvironment, fakeEnv.platform),
+            identical(cmParams, fakeEnv),
             isTrue,
           );
         }
         for (final writeEnv in fakePlatform.cookieWriteEnvs) {
-          expect(identical(writeEnv, fakeEnv.platform), isTrue);
+          expect(identical(writeEnv, fakeEnv), isTrue);
         }
         for (final readEnv in fakePlatform.cookieReadEnvs) {
-          expect(identical(readEnv, fakeEnv.platform), isTrue);
+          expect(identical(readEnv, fakeEnv), isTrue);
         }
         final writtenCookies =
-            fakePlatform.cookiesByEnv[fakeEnv.platform] ?? const <Cookie>[];
+            fakePlatform.cookiesByEnv[fakeEnv] ?? const <Cookie>[];
         expect(
           writtenCookies.any(
             (c) => c.name == '_fluxdo_startup_pref' && c.value == 'compact_v1',
@@ -3148,7 +3087,7 @@ void main() {
         expect(
           fakePlatform.cookieReadSnapshots.any(
             (snap) =>
-                identical(snap.env, fakeEnv.platform) &&
+                identical(snap.env, fakeEnv) &&
                 snap.cookies.any(
                   (c) =>
                       c.name == '_fluxdo_startup_pref' &&
@@ -3163,9 +3102,9 @@ void main() {
 
     test('#4/#5(d) 旧论坛脚本失败不阻塞后台请求，Windows 独立环境失败时允许重试', () async {
       SharedPreferences.setMockInitialValues({});
-      final fakePlatform = _FakeInAppWebViewPlatform();
-      final previousPlatform = InAppWebViewPlatform.instance;
-      InAppWebViewPlatform.instance = fakePlatform;
+      final fakePlatform = _FakeWebViewPlatform();
+      final previousPlatform = WebViewPlatform.instance;
+      WebViewPlatform.instance = fakePlatform;
       final envService = WindowsWebViewEnvironmentService.instance;
       envService.resetForTesting();
       WebViewSettings.resetPolyfillForTesting();
@@ -3177,9 +3116,7 @@ void main() {
       addTearDown(() async {
         await SiteWebViewRuntime.instance.suspendAndDrain();
         SiteWebViewRuntime.instance.resume();
-        if (previousPlatform != null) {
-          InAppWebViewPlatform.instance = previousPlatform;
-        }
+        WebViewPlatform.instance = previousPlatform;
         envService.resetForTesting();
         WebViewSettings.resetPolyfillForTesting();
         WebViewCookiePriming.instance.replaceDependenciesForTest(
@@ -3261,7 +3198,7 @@ void main() {
         expect(fakePlatform.createdHeadlessParams, hasLength(1));
         final headlessParams = fakePlatform.createdHeadlessParams.single;
         expect(
-          identical(headlessParams.webViewEnvironment, fakeEnv.platform),
+          identical(headlessParams.webViewEnvironment, fakeEnv),
           isTrue,
         );
         expect(headlessParams.initialUserScripts, isEmpty);
@@ -3283,9 +3220,9 @@ void main() {
           });
       SharedPreferences.setMockInitialValues({});
       final prefs = await SharedPreferences.getInstance();
-      final fakePlatform = _FakeInAppWebViewPlatform();
-      final previousPlatform = InAppWebViewPlatform.instance;
-      InAppWebViewPlatform.instance = fakePlatform;
+      final fakePlatform = _FakeWebViewPlatform();
+      final previousPlatform = WebViewPlatform.instance;
+      WebViewPlatform.instance = fakePlatform;
       WindowsWebViewEnvironmentService.instance.resetForTesting();
       WebViewSettings.resetPolyfillForTesting();
       final baseUri = Uri.parse(AppConstants.baseUrl);
@@ -3309,9 +3246,7 @@ void main() {
       addTearDown(() {
         TestDefaultBinaryMessengerBinding.instance.defaultBinaryMessenger
             .setMockMethodCallHandler(pathProviderChannel, null);
-        if (previousPlatform != null) {
-          InAppWebViewPlatform.instance = previousPlatform;
-        }
+        WebViewPlatform.instance = previousPlatform;
         WindowsWebViewEnvironmentService.instance.resetForTesting();
         WebViewSettings.resetPolyfillForTesting();
         final restoredJar = CookieJarService();
@@ -3359,23 +3294,23 @@ void main() {
       );
       await tester.pump();
 
-      // (a) Environment 与 polyfill 挂起期间：CookieManager 访问数为 0、InAppWebView 为 0！
-      expect(find.byType(InAppWebView), findsNothing);
+      // (a) Environment 与 polyfill 挂起期间：CookieManager 访问数为 0、WebView 为 0！
+      expect(find.byType(WebView), findsNothing);
       expect(fakePlatform.createdParams, isEmpty);
       expect(fakePlatform.createdCookieManagerParams, isEmpty);
 
-      // 释放 polyfill 但 Environment 仍挂起：依然零 CookieManager、零 InAppWebView！
+      // 释放 polyfill 但 Environment 仍挂起：依然零 CookieManager、零 WebView！
       polyfillGate.complete(markerScript);
       await tester.pump();
-      expect(find.byType(InAppWebView), findsNothing);
+      expect(find.byType(WebView), findsNothing);
       expect(fakePlatform.createdParams, isEmpty);
       expect(fakePlatform.createdCookieManagerParams, isEmpty);
 
-      // (b) 首次 Environment 创建抛错：零 InAppWebView、零 CookieManager、getCookieManagerAsync 返回 null、显示重试按钮！
+      // (b) 首次 Environment 创建抛错：零 WebView、零 CookieManager、getCookieManagerAsync 返回 null、显示重试按钮！
       firstEnvGate.completeError(StateError('webview2_runtime_busy'));
       await tester.pump();
       await tester.pump();
-      expect(find.byType(InAppWebView), findsNothing);
+      expect(find.byType(WebView), findsNothing);
       expect(fakePlatform.createdParams, isEmpty);
       expect(fakePlatform.createdCookieManagerParams, isEmpty);
       expect(find.byType(FilledButton), findsOneWidget);
@@ -3388,21 +3323,21 @@ void main() {
       await tester.pump();
       await tester.pump();
 
-      expect(find.byType(InAppWebView), findsOneWidget);
+      expect(find.byType(WebView), findsOneWidget);
       expect(fakePlatform.createdParams, hasLength(1));
       final createdParams = fakePlatform.createdParams.single;
       expect(
-        identical(createdParams.webViewEnvironment, fakeEnv.platform),
+        identical(createdParams.webViewEnvironment, fakeEnv),
         isTrue,
       );
       expect(
-        createdParams.initialUserScripts?.any(
+        createdParams.initialUserScripts.any(
           (s) => s.source.contains(markerScript),
         ),
         isTrue,
       );
       expect(
-        createdParams.initialUserScripts?.any(
+        createdParams.initialUserScripts.any(
           (s) => s.source == loginPreloadedSnapshotScript,
         ),
         isTrue,
@@ -3410,7 +3345,7 @@ void main() {
       // 直接观察登录页自身 Cookie 预热所使用的 CookieManager 与读写环境，
       // 绝不由测试代码提前调用 getCookieManagerAsync() 凑数。
       // RawCookieWriterFallback 仅在 Windows 宿主按 WebView2 profile 路由 CookieManager，
-      // 因此 Windows 宿主严格校验读写全部绑定到 fakeEnv.platform 且写后可读回；
+      // 因此 Windows 宿主严格校验读写全部绑定到 fakeEnv 且写后可读回；
       // 非 Windows 宿主同样校验实际读与写均已执行。
       expect(fakePlatform.createdCookieManagerParams, isNotEmpty);
       expect(fakePlatform.cookieWriteEnvs, isNotEmpty);
@@ -3418,18 +3353,18 @@ void main() {
       if (Platform.isWindows) {
         for (final cmParams in fakePlatform.createdCookieManagerParams) {
           expect(
-            identical(cmParams.webViewEnvironment, fakeEnv.platform),
+            identical(cmParams, fakeEnv),
             isTrue,
           );
         }
         for (final writeEnv in fakePlatform.cookieWriteEnvs) {
-          expect(identical(writeEnv, fakeEnv.platform), isTrue);
+          expect(identical(writeEnv, fakeEnv), isTrue);
         }
         for (final readEnv in fakePlatform.cookieReadEnvs) {
-          expect(identical(readEnv, fakeEnv.platform), isTrue);
+          expect(identical(readEnv, fakeEnv), isTrue);
         }
         final writtenCookies =
-            fakePlatform.cookiesByEnv[fakeEnv.platform] ?? const <Cookie>[];
+            fakePlatform.cookiesByEnv[fakeEnv] ?? const <Cookie>[];
         expect(
           writtenCookies.any(
             (c) => c.name == '_fluxdo_login_pref' && c.value == 'theme_v1',
@@ -3439,7 +3374,7 @@ void main() {
         expect(
           fakePlatform.cookieReadSnapshots.any(
             (snap) =>
-                identical(snap.env, fakeEnv.platform) &&
+                identical(snap.env, fakeEnv) &&
                 snap.cookies.any(
                   (c) =>
                       c.name == '_fluxdo_login_pref' && c.value == 'theme_v1',
@@ -3472,9 +3407,9 @@ void main() {
           .setMockMethodCallHandler(pathProviderChannel, (_) async {
             return supportDir.path;
           });
-      final fakePlatform = _FakeInAppWebViewPlatform();
-      final previousPlatform = InAppWebViewPlatform.instance;
-      InAppWebViewPlatform.instance = fakePlatform;
+      final fakePlatform = _FakeWebViewPlatform();
+      final previousPlatform = WebViewPlatform.instance;
+      WebViewPlatform.instance = fakePlatform;
       final envService = WindowsWebViewEnvironmentService.instance;
       envService.resetForTesting();
       WebViewSettings.resetPolyfillForTesting();
@@ -3486,9 +3421,7 @@ void main() {
       addTearDown(() {
         TestDefaultBinaryMessengerBinding.instance.defaultBinaryMessenger
             .setMockMethodCallHandler(pathProviderChannel, null);
-        if (previousPlatform != null) {
-          InAppWebViewPlatform.instance = previousPlatform;
-        }
+        WebViewPlatform.instance = previousPlatform;
         envService.resetForTesting();
         WebViewSettings.resetPolyfillForTesting();
         WebViewCookiePriming.instance.replaceDependenciesForTest(
@@ -3531,28 +3464,28 @@ void main() {
         ),
       );
       await tester.pump();
-      expect(find.byType(InAppWebView), findsNothing);
+      expect(find.byType(WebView), findsNothing);
 
       // 用户点击展开后仍需等待 Windows 独立环境。
       await tester.tap(find.byType(InkWell));
       await tester.pump();
-      expect(find.byType(InAppWebView), findsNothing);
+      expect(find.byType(WebView), findsNothing);
       expect(fakePlatform.createdParams, isEmpty);
 
       expect(reads, 0);
       iframeEnvGate.complete(fakeEnv1);
       await tester.pump();
       await tester.pump();
-      expect(find.byType(InAppWebView), findsOneWidget);
+      expect(find.byType(WebView), findsOneWidget);
       expect(fakePlatform.createdParams, hasLength(1));
       expect(
         identical(
           fakePlatform.createdParams.single.webViewEnvironment,
-          fakeEnv1.platform,
+          fakeEnv1,
         ),
         isTrue,
       );
-      expect(fakePlatform.createdParams.single.initialUserScripts ?? [], isEmpty);
+      expect(fakePlatform.createdParams.single.initialUserScripts, isEmpty);
       expect(reads, 0);
 
       // 验证页保留交互脚本，环境就绪前不访问 CookieManager。
@@ -3607,7 +3540,7 @@ void main() {
       await tester.tap(find.byType(FilledButton));
       await tester.pump();
       await tester.pump();
-      expect(find.byType(InAppWebView), findsNothing);
+      expect(find.byType(WebView), findsNothing);
       expect(fakePlatform.createdParams, isEmpty);
       expect(fakePlatform.createdCookieManagerParams, isEmpty);
 
@@ -3618,24 +3551,24 @@ void main() {
       );
       await tester.pump();
       await tester.pump();
-      expect(find.byType(InAppWebView), findsOneWidget);
+      expect(find.byType(WebView), findsOneWidget);
       expect(fakePlatform.createdParams, hasLength(1));
       expect(
         identical(
           fakePlatform.createdParams.single.webViewEnvironment,
-          fakeEnv2.platform,
+          fakeEnv2,
         ),
         isTrue,
       );
       expect(reads, 0);
       expect(
-        fakePlatform.createdParams.single.initialUserScripts!.single.source,
+        fakePlatform.createdParams.single.initialUserScripts.single.source,
         contains('cdkCaptcha'),
       );
       expect(fakePlatform.createdCookieManagerParams, isNotEmpty);
       for (final cmParams in fakePlatform.createdCookieManagerParams) {
         expect(
-          identical(cmParams.webViewEnvironment, fakeEnv2.platform),
+          identical(cmParams, fakeEnv2),
           isTrue,
         );
       }

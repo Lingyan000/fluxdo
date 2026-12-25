@@ -10,7 +10,7 @@ import 'package:flutter/gestures.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter/rendering.dart';
 import 'package:common_ui/common_ui.dart';
-import 'package:flutter_inappwebview/flutter_inappwebview.dart';
+import 'package:fluxdo_webview/fluxdo_webview.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:share_plus/share_plus.dart';
 import 'package:uuid/uuid.dart';
@@ -35,8 +35,8 @@ import '../../services/embedded_browser_controller_pool.dart';
 import '../../services/network/cookie/webview_cookie_priming.dart';
 import '../../services/navigation/app_route_observer.dart';
 import '../../services/webview_settings.dart';
+import '../../widgets/browser/app_webview.dart';
 import '../../services/webview_surface_capture.dart';
-import '../../services/windows_webview_environment_service.dart';
 import '../../utils/link_launcher.dart';
 import '../../utils/platform_utils.dart';
 import '../../utils/dialog_utils.dart';
@@ -243,9 +243,9 @@ class MiniAppRunnerPage extends ConsumerStatefulWidget {
 
 class _MiniAppRunnerPageState extends ConsumerState<MiniAppRunnerPage>
     with WidgetsBindingObserver, RouteAware {
-  InAppWebViewController? _controller;
+  WebViewController? _controller;
   // 插件在 Widget 构造时创建平台包装对象，布局变化时复用同一个实例。
-  InAppWebView? _webView;
+  Widget? _webView;
   EmbeddedBrowserLease? _lease;
   Timer? _stateTimer;
   Timer? _restoreUiTimer;
@@ -399,22 +399,22 @@ class _MiniAppRunnerPageState extends ConsumerState<MiniAppRunnerPage>
       _hostScripts = [
         UserScript(
           forMainFrameOnly: false,
-          injectionTime: UserScriptInjectionTime.AT_DOCUMENT_START,
+          injectionTime: UserScriptInjectionTime.start,
           source: MiniAppHostAdapter.abortSignalScript(site, _details.app.id),
         ),
         UserScript(
           forMainFrameOnly: false,
-          injectionTime: UserScriptInjectionTime.AT_DOCUMENT_START,
+          injectionTime: UserScriptInjectionTime.start,
           source: MiniAppHostAdapter.frameViewportScript(site),
         ),
         UserScript(
           forMainFrameOnly: true,
-          injectionTime: UserScriptInjectionTime.AT_DOCUMENT_START,
+          injectionTime: UserScriptInjectionTime.start,
           source: MiniAppHostAdapter.navigationScript(_entry!),
         ),
         UserScript(
           forMainFrameOnly: true,
-          injectionTime: UserScriptInjectionTime.AT_DOCUMENT_START,
+          injectionTime: UserScriptInjectionTime.start,
           source:
               '''(() => {
             if (location.origin !== ${jsonEncode(_entry!.origin)} ||
@@ -764,7 +764,7 @@ class _MiniAppRunnerPageState extends ConsumerState<MiniAppRunnerPage>
             () => _controller?.takeScreenshot(
               screenshotConfiguration: ScreenshotConfiguration(
                 snapshotWidth: 360 / MediaQuery.devicePixelRatioOf(context),
-                compressFormat: CompressFormat.JPEG,
+                compressFormat: CompressFormat.jpeg,
                 quality: 65,
               ),
             ),
@@ -818,7 +818,7 @@ class _MiniAppRunnerPageState extends ConsumerState<MiniAppRunnerPage>
     _tab?.mediaLifecycle.dispose();
   }
 
-  void _bindMediaLifecycle(InAppWebViewController controller) {
+  void _bindMediaLifecycle(WebViewController controller) {
     final lifecycle = _tab?.mediaLifecycle ?? _localMediaLifecycle;
     final platform = defaultTargetPlatform;
     final generation = _generation;
@@ -913,7 +913,7 @@ class _MiniAppRunnerPageState extends ConsumerState<MiniAppRunnerPage>
   }
 
   bool _acceptHostMessage(
-    InAppWebViewController controller,
+    WebViewController controller,
     int viewEpoch,
     JavaScriptHandlerFunctionData data,
   ) =>
@@ -931,8 +931,8 @@ class _MiniAppRunnerPageState extends ConsumerState<MiniAppRunnerPage>
       data.requestUrl.port == _entry?.port &&
       data.requestUrl.path == _entry?.path;
 
-  void _registerHostHandlers(InAppWebViewController controller, int viewEpoch) {
-    controller.addJavaScriptHandler(
+  void _registerHostHandlers(WebViewController controller, int viewEpoch) {
+    controller.addJavaScriptFrameHandler(
       handlerName: MiniAppHostEvents.handler,
       callback: (JavaScriptHandlerFunctionData data) {
         if (!_acceptHostMessage(controller, viewEpoch, data) ||
@@ -962,7 +962,7 @@ class _MiniAppRunnerPageState extends ConsumerState<MiniAppRunnerPage>
         return true;
       },
     );
-    controller.addJavaScriptHandler(
+    controller.addJavaScriptFrameHandler(
       handlerName: MiniAppRuntimeCache.handler,
       callback: (JavaScriptHandlerFunctionData data) async {
         if (_engine != MiniAppEngine.lightweight ||
@@ -1468,14 +1468,11 @@ class _MiniAppRunnerPageState extends ConsumerState<MiniAppRunnerPage>
     _ => context.l10n.miniApp_engineBootFailed,
   };
 
-  Future<void> _loadEntry(
-    InAppWebViewController controller,
-    int viewEpoch,
-  ) async {
+  Future<void> _loadEntry(WebViewController controller, int viewEpoch) async {
     _traceWindowsLaunch('load-entry');
     if (_engine == MiniAppEngine.web) {
       await controller.loadUrl(
-        urlRequest: URLRequest(url: WebUri(_entry.toString())),
+        urlRequest: URLRequest(url: Uri.parse(_entry.toString())),
       );
       return;
     }
@@ -1497,14 +1494,14 @@ class _MiniAppRunnerPageState extends ConsumerState<MiniAppRunnerPage>
     if (Platform.isAndroid || Platform.isWindows) {
       // 替换当前精确入口文档，保留真实源、路径与 HTTP 缓存分区。
       await controller.loadUrl(
-        urlRequest: URLRequest(url: WebUri(_entry.toString())),
+        urlRequest: URLRequest(url: Uri.parse(_entry.toString())),
       );
     } else {
       // WKWebView/WPE 使用 HTTPS baseUrl，宿主启动时还会验证真实源。
       await controller.loadData(
         data: _lightweightHtml!,
-        baseUrl: WebUri(_entry.toString()),
-        historyUrl: WebUri(_entry.toString()),
+        baseUrl: Uri.parse(_entry.toString()),
+        historyUrl: Uri.parse(_entry.toString()),
       );
     }
   }
@@ -1675,23 +1672,23 @@ class _MiniAppRunnerPageState extends ConsumerState<MiniAppRunnerPage>
   }
 
   NavigationActionPolicy _navigationPolicy(
-    WebUri? uri, {
+    Uri? uri, {
     required bool isForMainFrame,
   }) {
-    if (uri == null) return NavigationActionPolicy.ALLOW;
+    if (uri == null) return NavigationActionPolicy.allow;
     if (!{'https', 'http', 'about', 'blob', 'data'}.contains(uri.scheme)) {
-      return NavigationActionPolicy.CANCEL;
+      return NavigationActionPolicy.cancel;
     }
-    if (!isForMainFrame) return NavigationActionPolicy.ALLOW;
+    if (!isForMainFrame) return NavigationActionPolicy.allow;
     final appUri = MiniAppUrl.parse(uri.toString(), AppConstants.baseUrl);
     if (appUri != null && MiniAppUrl.appId(appUri) == _details.app.id) {
-      return NavigationActionPolicy.ALLOW;
+      return NavigationActionPolicy.allow;
     }
-    if (uri.toString() == 'about:blank') return NavigationActionPolicy.ALLOW;
+    if (uri.toString() == 'about:blank') return NavigationActionPolicy.allow;
     if ({'https', 'http'}.contains(uri.scheme)) {
       unawaited(_openLink(uri.toString()));
     }
-    return NavigationActionPolicy.CANCEL;
+    return NavigationActionPolicy.cancel;
   }
 
   Future<void> _openLink(String url) async {
@@ -1882,7 +1879,7 @@ class _MiniAppRunnerPageState extends ConsumerState<MiniAppRunnerPage>
                 screenshotConfiguration: ScreenshotConfiguration(
                   // Android 的 snapshotWidth 是逻辑尺寸，会再次乘 DPR。
                   snapshotWidth: width / density,
-                  compressFormat: CompressFormat.JPEG,
+                  compressFormat: CompressFormat.jpeg,
                   quality: 70,
                 ),
               );
@@ -2271,7 +2268,7 @@ class _MiniAppRunnerPageState extends ConsumerState<MiniAppRunnerPage>
                                   key: _textureCaptureKey,
                                   child: IgnorePointer(
                                     ignoring: _covered || _permission != null,
-                                    child: _webView ??= InAppWebView(
+                                    child: _webView ??= buildAppWebView(
                                       key: ValueKey((_generation, viewEpoch)),
                                       // 内容区从按下开始直接接收触摸，不让外层返回/弹层手势
                                       // 将原生事件拖到抬手才派发；覆盖在上方的按钮仍独立命中。
@@ -2280,19 +2277,13 @@ class _MiniAppRunnerPageState extends ConsumerState<MiniAppRunnerPage>
                                           EagerGestureRecognizer.new,
                                         ),
                                       },
-                                      keepAlive: _tab?.keepAlive,
-                                      webViewEnvironment: Platform.isWindows
-                                          ? WindowsWebViewEnvironmentService
-                                                .instance
-                                                .environment
-                                          : null,
+                                      tab: _tab,
                                       initialSettings: WebViewSettings.visible
                                         ..userAgent =
                                             MiniAppWindowSession
                                                 .current
                                                 ?.userAgent ??
                                             WebViewSettings.visible.userAgent
-                                        ..useShouldOverrideUrlLoading = true
                                         ..useShouldInterceptRequest =
                                             _engine ==
                                                 MiniAppEngine.lightweight &&
@@ -2302,10 +2293,7 @@ class _MiniAppRunnerPageState extends ConsumerState<MiniAppRunnerPage>
                                             true
                                         ..javaScriptHandlersForMainFrameOnly =
                                             true
-                                        ..contentInsetAdjustmentBehavior =
-                                            ScrollViewContentInsetAdjustmentBehavior
-                                                .NEVER
-                                        ..overScrollMode = OverScrollMode.NEVER
+                                        ..automaticInsets = false
                                         ..disallowOverScroll = true
                                         ..iframeAllowFullscreen = true,
                                       initialUserScripts: _userScripts,
@@ -2356,7 +2344,6 @@ class _MiniAppRunnerPageState extends ConsumerState<MiniAppRunnerPage>
                                         _bindMediaLifecycle(controller);
                                         _traceWindowsLaunch('webview-created');
                                         if (_tab case final tab?) {
-                                          tab.hasWebView = true;
                                           if (tab.initialLoadRequested) {
                                             if (_engine ==
                                                 MiniAppEngine.lightweight) {
@@ -2415,36 +2402,29 @@ class _MiniAppRunnerPageState extends ConsumerState<MiniAppRunnerPage>
                                           }
                                         }
                                       },
-                                      onReceivedServerTrustAuthRequest: (_, challenge) async {
-                                        final session =
-                                            MiniAppWindowSession.current;
-                                        if (session == null) {
-                                          return WebViewSettings.handleServerTrustAuthRequest(
-                                            challenge,
-                                          );
-                                        }
-                                        final der = challenge
-                                            .protectionSpace
-                                            .sslCertificate
-                                            ?.x509Certificate
-                                            ?.encoded;
-                                        if (der == null) return null;
-                                        final valid = await session.request(
-                                          'verifyCertificate',
-                                          {
-                                            'der': der,
-                                            'host':
-                                                challenge.protectionSpace.host,
+                                      onReceivedServerTrustAuthRequest:
+                                          (_, challenge) async {
+                                            final session =
+                                                MiniAppWindowSession.current;
+                                            if (session == null) {
+                                              return WebViewSettings.handleServerTrustAuthRequest(
+                                                challenge,
+                                              );
+                                            }
+                                            final der = challenge.certificate;
+                                            if (der == null) return null;
+                                            final valid = await session.request(
+                                              'verifyCertificate',
+                                              {
+                                                'der': der,
+                                                'host': challenge.host,
+                                              },
+                                            );
+                                            return valid == true
+                                                ? ServerTrustAuthResponse
+                                                      .proceed
+                                                : null;
                                           },
-                                        );
-                                        return valid == true
-                                            ? ServerTrustAuthResponse(
-                                                action:
-                                                    ServerTrustAuthResponseAction
-                                                        .PROCEED,
-                                              )
-                                            : null;
-                                      },
                                       onScrollChanged: (_, x, y) {
                                         _pointerActive = true;
                                         _syncSurfaceSampling();
@@ -2527,11 +2507,8 @@ class _MiniAppRunnerPageState extends ConsumerState<MiniAppRunnerPage>
                                           );
                                         }
                                       },
-                                      onRenderProcessGone: (_, _) {
+                                      onProcessTerminated: (_) {
                                         _traceWindowsLaunch('renderer-gone');
-                                        if (viewEpoch == _viewEpoch) _revoked();
-                                      },
-                                      onWebContentProcessDidTerminate: (_) {
                                         if (viewEpoch == _viewEpoch) _revoked();
                                       },
                                       onEnterFullscreen: (_) {
@@ -2582,7 +2559,7 @@ class _MiniAppRunnerPageState extends ConsumerState<MiniAppRunnerPage>
                                             if (!mounted ||
                                                 viewEpoch != _viewEpoch) {
                                               return NavigationActionPolicy
-                                                  .CANCEL;
+                                                  .cancel;
                                             }
                                             // WPE 的 navigation action 只提供 target 名称，
                                             // 无法区分无名 iframe 与主页面。Linux 在响应
@@ -2599,21 +2576,21 @@ class _MiniAppRunnerPageState extends ConsumerState<MiniAppRunnerPage>
                                               if (!mounted ||
                                                   viewEpoch != _viewEpoch) {
                                                 return NavigationResponseAction
-                                                    .CANCEL;
+                                                    .cancel;
                                               }
                                               return _navigationPolicy(
-                                                        response.response?.url,
+                                                        response.response.url,
                                                         isForMainFrame:
                                                             response
                                                                 .isForMainFrame ==
                                                             true,
                                                       ) ==
                                                       NavigationActionPolicy
-                                                          .ALLOW
+                                                          .allow
                                                   ? NavigationResponseAction
-                                                        .ALLOW
+                                                        .allow
                                                   : NavigationResponseAction
-                                                        .CANCEL;
+                                                        .cancel;
                                             }
                                           : null,
                                     ),

@@ -6,7 +6,7 @@ import 'dart:typed_data';
 import 'package:dio/dio.dart';
 import 'package:enhanced_cookie_jar/enhanced_cookie_jar.dart';
 import 'package:flutter/services.dart';
-import 'package:flutter_inappwebview/flutter_inappwebview.dart';
+import 'package:fluxdo_webview/fluxdo_webview.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:fluxdo/models/emoji.dart';
@@ -195,9 +195,9 @@ class _FakeFallbackCookieManager implements CookieManager {
 
   @override
   Future<List<Cookie>> getCookies({
-    required WebUri url,
-    InAppWebViewController? webViewController,
-    InAppWebViewController? iosBelow11WebViewController,
+    required Uri url,
+    WebViewController? webViewController,
+    WebViewController? iosBelow11WebViewController,
   }) async {
     getCookiesCalls++;
     if (errorToThrow != null) {
@@ -233,6 +233,9 @@ class _FakePort implements WebMessagePort {
 
 class _FakeChannel implements WebMessageChannel {
   @override
+  bool get supportsArrayBuffer => true;
+
+  @override
   final _FakePort port1 = _FakePort();
   @override
   final _FakePort port2 = _FakePort();
@@ -244,7 +247,7 @@ class _FakeChannel implements WebMessageChannel {
   dynamic noSuchMethod(Invocation invocation) => super.noSuchMethod(invocation);
 }
 
-class _FakeAdapterController implements InAppWebViewController {
+class _FakeAdapterController implements WebViewController {
   _FakeAdapterController(this.runtime);
 
   final _FakeAdapterRuntime runtime;
@@ -272,15 +275,14 @@ class _FakeAdapterController implements InAppWebViewController {
   @override
   Future<void> postWebMessage({
     required WebMessage message,
-    WebUri? targetOrigin,
+    Uri? targetOrigin,
   }) async {
     final data = message.data.toString();
     final id = data.split(':').last;
     final channel = _lastChannel!;
     channels[id] = channel;
     if (data.startsWith('__fluxdo:body:')) {
-      final transferredPort =
-          (message.ports?.first as WebMessagePort?) ?? channel.port2;
+      final transferredPort = message.ports.firstOrNull ?? channel.port2;
       void deliverToBrowser() {
         if (browserDiscardedBodyTombstones.remove(id)) {
           unawaited(transferredPort.close());
@@ -306,10 +308,7 @@ class _FakeAdapterController implements InAppWebViewController {
   }
 
   @override
-  Future<dynamic> evaluateJavascript({
-    required String source,
-    ContentWorld? contentWorld,
-  }) async {
+  Future<dynamic> evaluateJavascript({required String source}) async {
     if (source.contains('__fluxdoRequestBodyBridgeInstalled')) {
       installedBridgeScripts.add(source);
       return null;

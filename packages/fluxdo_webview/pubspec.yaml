@@ -1,0 +1,34 @@
+name: fluxdo_webview
+description: FluxDO 的系统网页视图、后台会话和浏览器存储。
+version: 0.1.0
+publish_to: none
+resolution: workspace
+
+environment:
+  sdk: ^3.14.0
+  flutter: ">=3.50.0"
+
+dependencies:
+  flutter:
+    sdk: flutter
+
+dev_dependencies:
+  flutter_test:
+    sdk: flutter
+
+flutter:
+  plugin:
+    platforms:
+      android:
+        package: com.github.lingyan000.fluxdo.webview
+        pluginClass: FluxdoWebviewPlugin
+      ios:
+        pluginClass: FluxdoWebviewPlugin
+        sharedDarwinSource: true
+      macos:
+        pluginClass: FluxdoWebviewPlugin
+        sharedDarwinSource: true
+      linux:
+        pluginClass: FluxdoWebviewPlugin
+      windows:
+        pluginClass: FluxdoWebviewPluginCApi

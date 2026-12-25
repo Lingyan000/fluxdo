@@ -3,7 +3,7 @@ import 'dart:ui' as ui;
 import 'package:common_ui/common_ui.dart';
 import 'package:flutter/services.dart';
 import 'package:material_ui/material_ui.dart';
-import 'package:flutter_inappwebview/flutter_inappwebview.dart';
+import 'package:fluxdo_webview/fluxdo_webview.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:fluxdo/services/webview_surface_capture.dart';
 
@@ -109,8 +109,8 @@ void main() {
       final frame = (await WebViewSurfaceCapture.capture(
         takeScreenshot: (config) async {
           calls++;
-          expect(config.rect!.x, 0);
-          expect(config.rect!.y, 776);
+          expect(config.rect!.left, 0);
+          expect(config.rect!.top, 776);
           expect(config.rect!.width, 400);
           expect(config.rect!.height, 24);
           return bytes;

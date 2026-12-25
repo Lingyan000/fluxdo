@@ -93,28 +93,6 @@ import workmanager_apple
     VisionOcrHandler.shared.register(
       messenger: messenger
     )
-    // 注册代理 CA 证书 channel（原生层 SSL challenge 拦截）
-    let proxyCertChannel = FlutterMethodChannel(
-      name: "com.fluxdo/proxy_cert",
-      binaryMessenger: messenger
-    )
-    proxyCertChannel.setMethodCallHandler { (call, result) in
-      switch call.method {
-      case "setCaCertPem":
-        guard let pem = call.arguments as? String else {
-          result(false)
-          return
-        }
-        DohProxyCertHandler.shared.setCaCertPem(pem)
-        result(true)
-      case "clear":
-        DohProxyCertHandler.shared.clearCaCert()
-        result(true)
-      default:
-        result(FlutterMethodNotImplemented)
-      }
-    }
-
     // 注册描述文件安装 channel
     let profileChannel = FlutterMethodChannel(
       name: "com.fluxdo/profile_install",

@@ -1,35 +1,5 @@
-import 'dart:async';
 import 'dart:convert';
 import 'dart:typed_data';
-
-/// 按原生消息桥能力选择下载编码，并合并同一适配器的并发查询。
-/// JS 支持 ArrayBuffer 不代表 AndroidX 消息桥支持，不能发送二进制试探。
-class WebViewResponseTransport {
-  WebViewResponseTransport({
-    required bool isAndroid,
-    required Future<bool> Function() supportsArrayBuffer,
-    Duration queryTimeout = const Duration(seconds: 3),
-  }) : _isAndroid = isAndroid,
-       _supportsArrayBuffer = supportsArrayBuffer,
-       _queryTimeout = queryTimeout;
-
-  final bool _isAndroid;
-  final Future<bool> Function() _supportsArrayBuffer;
-  final Duration _queryTimeout;
-  Future<bool>? _useBase64;
-
-  Future<bool> usesBase64() => _useBase64 ??= _resolve();
-
-  Future<bool> _resolve() async {
-    if (!_isAndroid) return false;
-    try {
-      return !await _supportsArrayBuffer().timeout(_queryTimeout);
-    } catch (_) {
-      // 查询失败或超时不能冒险发送二进制；此实例继续使用安全编码。
-      return true;
-    }
-  }
-}
 
 /// WebView 下载响应的数据编码，不改变 fetch、Cookie 或响应头处理。
 abstract final class WebViewResponseCodec {
@@ -58,15 +28,22 @@ abstract final class WebViewResponseCodec {
             const bytes = new Uint8Array(buffer);
             for (let offset = 0; offset < bytes.length; offset += $chunkSize) {
               const end = Math.min(offset + $chunkSize, bytes.length);
-              let binary = '';
-              for (let index = offset; index < end; index++) {
-                binary += String.fromCharCode(bytes[index]);
+              const part = bytes.subarray(offset, end);
+              let data;
+              if (typeof part.toBase64 === 'function') {
+                data = part.toBase64();
+              } else {
+                let binary = '';
+                for (let i = 0; i < part.length; i++) {
+                  binary += String.fromCharCode(part[i]);
+                }
+                data = btoa(binary);
               }
               responsePort.postMessage(JSON.stringify({
                 kind: 'chunk',
                 requestId: requestId,
                 encoding: 'base64',
-                data: btoa(binary)
+                data: data
               }));
             }
           };

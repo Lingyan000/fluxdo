@@ -4,7 +4,7 @@ import 'dart:io';
 
 import 'package:device_info_plus/device_info_plus.dart';
 import 'package:flutter/foundation.dart';
-import 'package:flutter_inappwebview/flutter_inappwebview.dart' as inappwebview;
+import 'package:fluxdo_webview/fluxdo_webview.dart' as webview;
 import 'package:path_provider/path_provider.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 
@@ -275,7 +275,7 @@ class NetworkSettingsService {
   }
 
   /// 当前平台是否支持仅对主站域名启用零 MITM 的本地 TCP 隧道。
-  /// Windows 已有独立 H3 校准环境；Linux WebKitGTK 默认不启用 H3。
+  /// Windows 已有独立 H3 校准环境；Linux WPE WebKit 默认不启用 H3。
   static bool get supportsWebViewSiteTunnel =>
       Platform.isAndroid || Platform.isIOS || Platform.isMacOS;
 
@@ -1043,12 +1043,12 @@ class NetworkSettingsService {
 
   Future<bool> _isSiteTunnelPlatformSupported() async {
     if (Platform.isAndroid) {
-      final hasOverride = await inappwebview.WebViewFeature.isFeatureSupported(
-        inappwebview.WebViewFeature.PROXY_OVERRIDE,
+      final hasOverride = await webview.WebViewFeature.isFeatureSupported(
+        webview.WebViewFeature.proxyOverride,
       );
       if (!hasOverride) return false;
-      return inappwebview.WebViewFeature.isFeatureSupported(
-        inappwebview.WebViewFeature.PROXY_OVERRIDE_REVERSE_BYPASS,
+      return webview.WebViewFeature.isFeatureSupported(
+        webview.WebViewFeature.reverseBypass,
       );
     }
     if (Platform.isIOS) return _isiOS17OrAbove();
@@ -1063,7 +1063,7 @@ class NetworkSettingsService {
 
   /// 构造仅限主站及 CF 挑战域名的零 MITM TCP 隧道代理规则。
   @visibleForTesting
-  static inappwebview.ProxySettings buildSiteTunnelProxySettings({
+  static webview.ProxySettings buildSiteTunnelProxySettings({
     required int port,
     required String baseHost,
     required bool isAndroid,
@@ -1071,11 +1071,11 @@ class NetworkSettingsService {
     final host = baseHost.toLowerCase();
     final domains = <String>{host, ...siteTunnelExtraDomains}.toList();
     if (isAndroid) {
-      return inappwebview.ProxySettings(
+      return webview.ProxySettings(
         proxyRules: [
-          inappwebview.ProxyRule(
+          webview.ProxyRule(
             url: 'http://127.0.0.1:$port',
-            schemeFilter: inappwebview.ProxySchemeFilter.MATCH_HTTPS,
+            schemeFilter: webview.ProxySchemeFilter.https,
           ),
         ],
         bypassRules: [
@@ -1086,12 +1086,9 @@ class NetworkSettingsService {
         reverseBypassEnabled: true,
       );
     }
-    return inappwebview.ProxySettings(
+    return webview.ProxySettings(
       proxyRules: [
-        inappwebview.ProxyRule(
-          url: 'http://127.0.0.1:$port',
-          matchDomains: domains,
-        ),
+        webview.ProxyRule(url: 'http://127.0.0.1:$port', matchDomains: domains),
       ],
     );
   }
@@ -1127,7 +1124,7 @@ class NetworkSettingsService {
     final baseHost = Uri.parse(AppConstants.baseUrl).host;
     if (baseHost.isEmpty) return;
     try {
-      await inappwebview.ProxyController.instance().setProxyOverride(
+      await webview.ProxyController.instance().setProxyOverride(
         settings: buildSiteTunnelProxySettings(
           port: port,
           baseHost: baseHost,
@@ -1183,9 +1180,9 @@ class NetworkSettingsService {
     }
 
     try {
-      await inappwebview.ProxyController.instance().setProxyOverride(
-        settings: inappwebview.ProxySettings(
-          proxyRules: [inappwebview.ProxyRule(url: 'http://127.0.0.1:$port')],
+      await webview.ProxyController.instance().setProxyOverride(
+        settings: webview.ProxySettings(
+          proxyRules: [webview.ProxyRule(url: 'http://127.0.0.1:$port')],
         ),
       );
       _webViewProxyMode = _WebViewProxyMode.mitm;
@@ -1228,7 +1225,7 @@ class NetworkSettingsService {
       return true;
     }
     try {
-      await inappwebview.ProxyController.instance().clearProxyOverride();
+      await webview.ProxyController.instance().clearProxyOverride();
       _webViewProxyMode = _WebViewProxyMode.none;
       NetworkLogger.log('[WebView] 代理已清除');
       return true;

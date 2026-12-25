@@ -7,7 +7,7 @@ import 'package:material_ui/material_ui.dart';
 import 'package:flutter/rendering.dart';
 import 'package:flutter/foundation.dart';
 import 'package:flutter/services.dart';
-import 'package:flutter_inappwebview/flutter_inappwebview.dart';
+import 'package:fluxdo_webview/fluxdo_webview.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:shared_preferences/shared_preferences.dart';
@@ -64,16 +64,13 @@ class _Platform extends CfTestPlatform {
   late _Controller current;
   int loads = 0;
   bool pendingSound = false;
-  final kept = <InAppWebViewKeepAlive, _Controller>{};
-  final released = <InAppWebViewKeepAlive>[];
+  final kept = <WebViewKeepAlive, _Controller>{};
+  final released = <WebViewKeepAlive>[];
   @override
-  PlatformInAppWebViewController createPlatformInAppWebViewControllerStatic() =>
-      current;
+  _Controller get controller => current;
   @override
-  PlatformInAppWebViewWidget createPlatformInAppWebViewWidget(
-    PlatformInAppWebViewWidgetCreationParams params,
-  ) {
-    expect(params.initialSettings?.cacheEnabled, isTrue);
+  TestView createView(WebViewConfig params) {
+    expect(params.initialSettings.cacheEnabled, isTrue);
     current = params.keepAlive == null
         ? _Controller(this)
         : kept.putIfAbsent(params.keepAlive!, () => _Controller(this));
@@ -85,7 +82,7 @@ class _Platform extends CfTestPlatform {
 }
 
 class _View extends CfTestWebView {
-  _View(PlatformInAppWebViewWidgetCreationParams params, this.controller)
+  _View(WebViewConfig params, this.controller)
     : super(params, controller.pointers.add);
   final _Controller controller;
   bool created = false;
@@ -101,7 +98,7 @@ class _View extends CfTestWebView {
     if (!created) {
       created = true;
       WidgetsBinding.instance.addPostFrameCallback(
-        (_) => params.onWebViewCreated!(controller.wrapped),
+        (_) => params.onWebViewCreated!(controller),
       );
     }
     if (!controller.owner.probeNativeInput) return const SizedBox.expand();
@@ -133,7 +130,7 @@ class _NativeInput extends PlatformViewController {
 class _Controller extends CfTestController {
   _Controller(this.owner) : super(owner.cookies);
   final _Platform owner;
-  late PlatformInAppWebViewWidgetCreationParams viewParams;
+  late WebViewConfig viewParams;
   String url = 'about:blank';
   bool compatible = true;
   bool ready = false;
@@ -169,22 +166,22 @@ class _Controller extends CfTestController {
   Completer<void>? cssGate;
   final soundProbe = Completer<CallAsyncJavaScriptResult?>();
   @override
-  Future<WebUri?> getUrl() async => WebUri(url);
+  Future<Uri?> getUrl() async => Uri.parse(url);
   @override
   Future<void> loadUrl({
     required URLRequest urlRequest,
-    WebUri? allowingReadAccessTo,
+    Uri? allowingReadAccessTo,
     Uri? iosAllowingReadAccessTo,
   }) async {
     owner.loads++;
     url = urlRequest.url.toString();
     ready = false;
-    viewParams.onLoadStart!(wrapped, WebUri(url));
-    if (viewParams.initialSettings?.useShouldInterceptRequest == true) {
+    viewParams.onLoadStart!(this, Uri.parse(url));
+    if (viewParams.initialSettings.useShouldInterceptRequest == true) {
       final response = await viewParams.shouldInterceptRequest!(
-        wrapped,
+        this,
         WebResourceRequest(
-          url: WebUri(url),
+          url: Uri.parse(url),
           method: 'GET',
           isForMainFrame: true,
           headers: {'Sec-Fetch-Dest': 'document'},
@@ -199,23 +196,20 @@ class _Controller extends CfTestController {
     required String data,
     String mimeType = 'text/html',
     String encoding = 'utf8',
-    WebUri? baseUrl,
-    WebUri? historyUrl,
-    WebUri? allowingReadAccessTo,
+    Uri? baseUrl,
+    Uri? historyUrl,
+    Uri? allowingReadAccessTo,
     Uri? androidHistoryUrl,
     Uri? iosAllowingReadAccessTo,
   }) async {
     owner.loads++;
     html = data;
     url = baseUrl.toString();
-    viewParams.onLoadStart!(wrapped, WebUri(url));
+    viewParams.onLoadStart!(this, Uri.parse(url));
   }
 
   @override
-  Future<dynamic> evaluateJavascript({
-    required String source,
-    ContentWorld? contentWorld,
-  }) async {
+  Future<dynamic> evaluateJavascript({required String source}) async {
     if (source.startsWith('window.fluxdoMiniAppHost?.setSuspended(')) {
       final suspend = source.contains('(true)');
       if (suspend) await hostSuspendGate?.future;
@@ -291,7 +285,6 @@ class _Controller extends CfTestController {
   Future<CallAsyncJavaScriptResult?> callAsyncJavaScript({
     required String functionBody,
     Map<String, dynamic> arguments = const {},
-    ContentWorld? contentWorld,
   }) async {
     if (owner.pendingSound) {
       return soundProbe.future;
@@ -334,15 +327,7 @@ class _Controller extends CfTestController {
   }
 
   @override
-  Future<void> pauseAllMediaPlayback() {
-    if (defaultTargetPlatform == TargetPlatform.android) {
-      throw UnimplementedError();
-    }
-    return Future.value();
-  }
-
-  @override
-  Future<void> disposeKeepAlive(InAppWebViewKeepAlive keepAlive) async {
+  Future<void> disposeKeepAlive(WebViewKeepAlive keepAlive) async {
     owner.released.add(keepAlive);
     owner.kept.remove(keepAlive);
   }
@@ -370,18 +355,18 @@ void main() {
   for (final engine in MiniAppEngine.values) {
     testWidgets('官方授权后文件导出、外链接续与过期取消 (${engine.name})', (tester) async {
       final platform = _Platform();
-      final previous = InAppWebViewPlatform.instance;
+      final previous = WebViewPlatform.instance;
       final previousLauncher = UrlLauncherPlatform.instance;
       final launcher = TestUrlLauncher();
       UrlLauncherPlatform.instance = launcher;
-      InAppWebViewPlatform.instance = platform;
+      WebViewPlatform.instance = platform;
       PlatformUtils.debugDesktopOverride = false;
       debugDefaultTargetPlatformOverride = TargetPlatform.android;
       addTearDown(() {
         PlatformUtils.debugDesktopOverride = null;
         debugDefaultTargetPlatformOverride = null;
         UrlLauncherPlatform.instance = previousLauncher;
-        if (previous != null) InAppWebViewPlatform.instance = previous;
+        WebViewPlatform.instance = previous;
       });
       SharedPreferences.setMockInitialValues({
         'pref_mini_app_engine': engine.name,
@@ -435,21 +420,18 @@ void main() {
       controller.ready = true;
       final callbacks = controller.viewParams;
       expect(
-        callbacks.initialUserScripts!.any(
+        callbacks.initialUserScripts.any(
           (script) => script.source.contains('assets/polyfill/compat-polyfill.js'),
         ),
         engine == MiniAppEngine.web,
       );
-      final navigationScript = callbacks.initialUserScripts!.singleWhere(
+      final navigationScript = callbacks.initialUserScripts.singleWhere(
         (script) =>
             script.source ==
             MiniAppHostAdapter.navigationScript(Uri.parse(details.embedUrl)),
       );
       expect(navigationScript.forMainFrameOnly, isTrue);
-      expect(
-        navigationScript.injectionTime,
-        UserScriptInjectionTime.AT_DOCUMENT_START,
-      );
+      expect(navigationScript.injectionTime, UserScriptInjectionTime.start);
       await tester.pump(const Duration(milliseconds: 260));
       const url = 'https://hb.lafi.sh/tips';
       var serial = 0;
@@ -473,9 +455,9 @@ void main() {
             unawaited(
               Future<void>.sync(() async {
                 await callbacks.shouldOverrideUrlLoading!(
-                  controller.wrapped,
+                  controller,
                   NavigationAction(
-                    request: URLRequest(url: WebUri(url)),
+                    request: URLRequest(url: Uri.parse(url)),
                     isForMainFrame: true,
                     hasGesture: false,
                   ),
@@ -596,16 +578,16 @@ void main() {
       await prompt(navigation: true);
       await tester.tap(find.byKey(const ValueKey('mini-app-permission-allow')));
       await tester.pump();
-      callbacks.onLoadStart!(controller.wrapped, WebUri(details.embedUrl));
+      callbacks.onLoadStart!(controller, Uri.parse(details.embedUrl));
       controller.permission = null;
       await tester.pump(const Duration(milliseconds: 260));
       await tester.pumpAndSettle();
       expect(find.text(t.externalLink_openInSystemBrowser), findsNothing);
       expect(launcher.opened, [url, url], reason: '刷新后的旧授权不能打开页面');
       await callbacks.shouldOverrideUrlLoading!(
-        controller.wrapped,
+        controller,
         NavigationAction(
-          request: URLRequest(url: WebUri(url)),
+          request: URLRequest(url: Uri.parse(url)),
           isForMainFrame: true,
         ),
       );
@@ -629,18 +611,18 @@ void main() {
 
   testWidgets('小程序当前窗口和新窗口外链确认后启动，取消和返回立即恢复触摸', (tester) async {
     final platform = _Platform()..probeNativeInput = true;
-    final previous = InAppWebViewPlatform.instance;
+    final previous = WebViewPlatform.instance;
     final previousLauncher = UrlLauncherPlatform.instance;
     final launcher = TestUrlLauncher();
     UrlLauncherPlatform.instance = launcher;
-    InAppWebViewPlatform.instance = platform;
+    WebViewPlatform.instance = platform;
     PlatformUtils.debugDesktopOverride = false;
     debugDefaultTargetPlatformOverride = TargetPlatform.android;
     addTearDown(() {
       PlatformUtils.debugDesktopOverride = null;
       debugDefaultTargetPlatformOverride = null;
       UrlLauncherPlatform.instance = previousLauncher;
-      if (previous != null) InAppWebViewPlatform.instance = previous;
+      WebViewPlatform.instance = previous;
     });
     SharedPreferences.setMockInitialValues({
       'pref_mini_app_engine': 'web',
@@ -677,11 +659,11 @@ void main() {
     final callbacks = controller.viewParams;
     const url = 'https://hb.lafi.sh/tips';
     Future<void> open(bool newWindow) async {
-      final request = URLRequest(url: WebUri(url));
+      final request = URLRequest(url: Uri.parse(url));
       if (newWindow) {
         expect(
           await callbacks.onCreateWindow!(
-            controller.wrapped,
+            controller,
             CreateWindowAction(
               request: request,
               isForMainFrame: true,
@@ -694,14 +676,14 @@ void main() {
       } else {
         expect(
           await callbacks.shouldOverrideUrlLoading!(
-            controller.wrapped,
+            controller,
             NavigationAction(
               request: request,
               isForMainFrame: true,
               hasGesture: true,
             ),
           ),
-          NavigationActionPolicy.CANCEL,
+          NavigationActionPolicy.cancel,
         );
       }
     }
@@ -727,7 +709,7 @@ void main() {
         final input = platform.views.last.input;
         input.events.clear();
         final touch = await tester.startGesture(
-          tester.getCenter(find.byType(InAppWebView)),
+          tester.getCenter(find.byType(WebView)),
         );
         await touch.moveBy(const Offset(0, 80));
         await tester.pump();
@@ -748,12 +730,12 @@ void main() {
     testWidgets('帖子弹窗收起恢复、切到完整页不重载、关闭销毁和账号清理 ($desktop)', (tester) async {
       final platform = _Platform();
       platform.probeNativeInput = true;
-      final previous = InAppWebViewPlatform.instance;
-      InAppWebViewPlatform.instance = platform;
+      final previous = WebViewPlatform.instance;
+      WebViewPlatform.instance = platform;
       PlatformUtils.debugDesktopOverride = desktop;
       addTearDown(() {
         PlatformUtils.debugDesktopOverride = null;
-        if (previous != null) InAppWebViewPlatform.instance = previous;
+        WebViewPlatform.instance = previous;
       });
       SharedPreferences.setMockInitialValues({'pref_mini_app_engine': 'web'});
       final prefs = await SharedPreferences.getInstance();
@@ -817,7 +799,7 @@ void main() {
         for (final dy in [-100.0, 100.0, -50.0, 50.0]) {
           input.events.clear();
           final touch = await tester.startGesture(
-            tester.getCenter(find.byType(InAppWebView)),
+            tester.getCenter(find.byType(WebView)),
           );
           await touch.moveBy(Offset(0, dy));
           await tester.pump(const Duration(milliseconds: 16));
@@ -834,7 +816,7 @@ void main() {
       await scrollBothWays();
       if (!desktop) {
         final runner = find.byType(MiniAppRunnerPage);
-        final viewportSize = tester.getSize(find.byType(InAppWebView));
+        final viewportSize = tester.getSize(find.byType(WebView));
         final expandedY = tester.getTopLeft(runner).dy;
         final loads = platform.loads;
         // 顶栏与把手都能下拉；停手即停、回拉即退，网页尺寸不随拖动变化。
@@ -849,7 +831,7 @@ void main() {
           await drag.moveBy(const Offset(0, 65));
           await tester.pump();
           expect(tester.getTopLeft(runner).dy, closeTo(start + 65, 1));
-          expect(tester.getSize(find.byType(InAppWebView)), viewportSize);
+          expect(tester.getSize(find.byType(WebView)), viewportSize);
           await tester.pump(const Duration(milliseconds: 120));
           expect(tester.getTopLeft(runner).dy, closeTo(start + 65, 1));
           await drag.moveBy(const Offset(0, -30));
@@ -951,7 +933,7 @@ void main() {
           final input = platform.views.last.input;
           input.events.clear();
           await tester.drag(
-            find.byType(InAppWebView),
+            find.byType(WebView),
             const Offset(0, -60),
             warnIfMissed: false,
           );
@@ -1162,14 +1144,14 @@ void main() {
     addTearDown(tester.view.resetDevicePixelRatio);
     addTearDown(tester.view.resetViewInsets);
     final platform = _Platform();
-    final previous = InAppWebViewPlatform.instance;
-    InAppWebViewPlatform.instance = platform;
+    final previous = WebViewPlatform.instance;
+    WebViewPlatform.instance = platform;
     PlatformUtils.debugDesktopOverride = false;
     debugDefaultTargetPlatformOverride = TargetPlatform.android;
     addTearDown(() {
       PlatformUtils.debugDesktopOverride = null;
       debugDefaultTargetPlatformOverride = null;
-      if (previous != null) InAppWebViewPlatform.instance = previous;
+      WebViewPlatform.instance = previous;
     });
     SharedPreferences.setMockInitialValues({
       'pref_mini_app_engine': 'web',
@@ -1222,7 +1204,7 @@ void main() {
     );
     tester.view.viewInsets = const FakeViewPadding(bottom: 400);
     await tester.pumpAndSettle();
-    final keyboardSize = tester.getSize(find.byType(InAppWebView));
+    final keyboardSize = tester.getSize(find.byType(WebView));
     controller.screenshotGate = Completer<Uint8List?>();
     // 在真实异步区发起解码链，但保持截图挂起，避免用等待时长模拟成功。
     await tester.runAsync(() async {
@@ -1291,7 +1273,7 @@ void main() {
     expect(controller.captures, 2, reason: '丢弃键盘收起前的画面，重新取得有效帧');
     expect(
       controller.lastCaptureConfiguration?.compressFormat,
-      CompressFormat.JPEG,
+      CompressFormat.jpeg,
     );
     expect(
       controller.lastCaptureConfiguration!.snapshotWidth! *
@@ -1300,10 +1282,7 @@ void main() {
     );
     final beforeReload = tester.widget<RawImage>(frame).image!;
     controller.screenshotGate = Completer<Uint8List?>();
-    controller.viewParams.onLoadStart!(
-      controller.wrapped,
-      WebUri(controller.url),
-    );
+    controller.viewParams.onLoadStart!(controller, Uri.parse(controller.url));
     await tester.pump();
     await tester.pump(const Duration(milliseconds: 300));
     expect(blur.value, isTrue, reason: '弹层期间网页重新加载，也保留当前模糊');
@@ -1331,7 +1310,7 @@ void main() {
     expect(frame, findsNothing);
     expect(captured.debugDisposed, isTrue);
     expect(
-      tester.getSize(find.byType(InAppWebView)).height,
+      tester.getSize(find.byType(WebView)).height,
       keyboardSize.height + 200,
     );
     expect(platform.views, hasLength(1));
@@ -1371,15 +1350,15 @@ void main() {
     tester.view.physicalSize = const Size(780, 1688);
     tester.view.devicePixelRatio = 2;
     addTearDown(tester.view.reset);
-    final previous = InAppWebViewPlatform.instance;
+    final previous = WebViewPlatform.instance;
     final platform = _Platform();
-    InAppWebViewPlatform.instance = platform;
+    WebViewPlatform.instance = platform;
     PlatformUtils.debugDesktopOverride = false;
     debugDefaultTargetPlatformOverride = TargetPlatform.android;
     addTearDown(() {
       PlatformUtils.debugDesktopOverride = null;
       debugDefaultTargetPlatformOverride = null;
-      if (previous != null) InAppWebViewPlatform.instance = previous;
+      WebViewPlatform.instance = previous;
     });
     SharedPreferences.setMockInitialValues({'pref_mini_app_engine': 'web'});
     final prefs = await SharedPreferences.getInstance();
@@ -1485,12 +1464,12 @@ void main() {
 
   testWidgets('轻量引擎切换销毁旧页面，隔离迟到回调，失败可切回网页且不改默认偏好', (tester) async {
     final platform = _Platform();
-    final previous = InAppWebViewPlatform.instance;
-    InAppWebViewPlatform.instance = platform;
+    final previous = WebViewPlatform.instance;
+    WebViewPlatform.instance = platform;
     PlatformUtils.debugDesktopOverride = false;
     addTearDown(() {
       PlatformUtils.debugDesktopOverride = null;
-      if (previous != null) InAppWebViewPlatform.instance = previous;
+      WebViewPlatform.instance = previous;
     });
     SharedPreferences.setMockInitialValues({
       'pref_mini_app_engine': 'lightweight',
@@ -1542,7 +1521,7 @@ void main() {
     await tester.pumpAndSettle();
     final first = platform.current;
     bool hasForumScript(_Controller controller) =>
-        controller.viewParams.initialUserScripts!.any(
+        controller.viewParams.initialUserScripts.any(
           (script) => script.source.contains('assets/polyfill/compat-polyfill.js'),
         );
     expect(hasForumScript(first), isFalse);
@@ -1551,10 +1530,10 @@ void main() {
     await tester.pump(const Duration(milliseconds: 260));
 
     first.viewParams.onReceivedError!(
-      first.wrapped,
-      WebResourceRequest(url: WebUri(first.url), isForMainFrame: true),
+      first,
+      WebResourceRequest(url: Uri.parse(first.url), isForMainFrame: true),
       WebResourceError(
-        type: WebResourceErrorType.UNKNOWN,
+        type: WebResourceErrorType.unknown,
         description: 'WebKit 测试加载错误',
       ),
     );
@@ -1587,8 +1566,8 @@ void main() {
       reason: '新的文档不能等待旧页面的状态查询结束',
     );
     first.snapshotGate!.complete({'compatible': true, 'failed': true});
-    first.viewParams.onLoadStart!(first.wrapped, WebUri(first.url));
-    first.viewParams.onLoadStop!(first.wrapped, WebUri(first.url));
+    first.viewParams.onLoadStart!(first, Uri.parse(first.url));
+    first.viewParams.onLoadStop!(first, Uri.parse(first.url));
     await tester.pump();
     expect(find.byType(MiniAppLaunchSurface), findsNothing);
 
@@ -1608,10 +1587,10 @@ void main() {
 
   testWidgets('关闭销毁页面，重开使用新实例；资源缓存开启且就绪不等待 loadStop 或声音探测', (tester) async {
     final platform = _Platform();
-    final previous = InAppWebViewPlatform.instance;
-    InAppWebViewPlatform.instance = platform;
+    final previous = WebViewPlatform.instance;
+    WebViewPlatform.instance = platform;
     addTearDown(() {
-      if (previous != null) InAppWebViewPlatform.instance = previous;
+      WebViewPlatform.instance = previous;
     });
     SharedPreferences.setMockInitialValues({});
     final prefs = await SharedPreferences.getInstance();
@@ -1690,10 +1669,10 @@ void main() {
     // 上一份文档的 loadStop 延迟完成，不能撤掉新文档的加载遮罩。
     final second = platform.current;
     second.cssGate = Completer<void>();
-    second.viewParams.onLoadStop!(second.wrapped, WebUri(second.url));
+    second.viewParams.onLoadStop!(second, Uri.parse(second.url));
     await tester.pump();
     second.compatible = false;
-    second.viewParams.onLoadStart!(second.wrapped, WebUri(second.url));
+    second.viewParams.onLoadStart!(second, Uri.parse(second.url));
     await tester.pump();
     second.cssGate!.complete();
     await tester.pump();

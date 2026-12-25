@@ -1,5 +1,5 @@
 import 'package:flutter/foundation.dart';
-import 'package:flutter_inappwebview/flutter_inappwebview.dart';
+import 'package:fluxdo_webview/fluxdo_webview.dart';
 
 import '../raw_cookie_writer.dart';
 import 'platform_cookie_strategy.dart';
@@ -11,7 +11,7 @@ class DefaultCookieStrategy implements PlatformCookieStrategy {
     CookieManager cookieManager,
     String url,
   ) async {
-    return cookieManager.getCookies(url: WebUri(url));
+    return cookieManager.getCookies(url: Uri.parse(url));
   }
 
   @override

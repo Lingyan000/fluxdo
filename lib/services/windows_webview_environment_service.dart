@@ -2,7 +2,7 @@ import 'dart:async';
 import 'dart:io';
 
 import 'package:flutter/foundation.dart';
-import 'package:flutter_inappwebview/flutter_inappwebview.dart';
+import 'package:fluxdo_webview/fluxdo_webview.dart';
 import 'package:path/path.dart' as path;
 import 'package:path_provider/path_provider.dart';
 import 'package:shared_preferences/shared_preferences.dart';
@@ -11,7 +11,7 @@ import 'package:shared_preferences/shared_preferences.dart';
 ///
 /// 目标：
 /// 1. 固定 userDataFolder，避免默认落在 exe 同级目录。
-/// 2. 让 CookieManager / InAppWebView / HeadlessInAppWebView 使用同一环境。
+/// 2. 让 CookieManager、前台页面与后台会话使用同一环境。
 /// 3. 支持通过 additionalBrowserArguments 设置代理。
 ///
 /// WebView2 Environment 一旦创建，进程运行期间绝不销毁重建。插件原生层

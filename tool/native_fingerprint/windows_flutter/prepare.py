@@ -29,12 +29,11 @@ dependencies:
   material_ui: ^1.11.1
   flutter:
     sdk: flutter
-  flutter_inappwebview: 6.2.0-beta.3
-''' + dev_dependencies.group(0) + '''dependency_overrides:
-  flutter_inappwebview_windows:
-    path: ''' + json.dumps(str(repo/'packages/flutter_inappwebview_windows').replace('\\','/')) + '\n')
+  fluxdo_webview:
+    path: ''' + json.dumps((repo/'packages/fluxdo_webview').as_posix()) + '\n' + dev_dependencies.group(0))
 source = repo/'lib/services/network/fingerprint/windows_h3_probe_environment.dart'
 shutil.copy(source, output/'lib/windows_h3_probe_environment.dart')
-shutil.copy(Path(__file__).with_name('main.dart'), output/'lib/main.dart')
+main = Path(__file__).with_name('main.dart').read_text(encoding='utf-8')
+(output/'lib/main.dart').write_text(main.replace('package:fluxdo/services/network/fingerprint/', ''), encoding='utf-8')
 (output/'production-source.json').write_text(json.dumps({'source':str(source.relative_to(repo)),
  'sha256':hashlib.sha256(source.read_bytes()).hexdigest(), 'full_flutter_app':False}, indent=2)+'\n')

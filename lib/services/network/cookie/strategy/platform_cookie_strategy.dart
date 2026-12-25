@@ -1,6 +1,6 @@
 import 'dart:io' as io;
 
-import 'package:flutter_inappwebview/flutter_inappwebview.dart';
+import 'package:fluxdo_webview/fluxdo_webview.dart';
 
 import 'android_cookie_strategy.dart';
 import 'apple_cookie_strategy.dart';

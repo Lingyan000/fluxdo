@@ -10,7 +10,7 @@ import 'package:flutter/gestures.dart';
 import 'package:flutter/foundation.dart';
 import 'package:flutter/rendering.dart';
 import 'package:flutter/services.dart';
-import 'package:flutter_inappwebview/flutter_inappwebview.dart';
+import 'package:fluxdo_webview/fluxdo_webview.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:fluxdo/l10n/s.dart';
@@ -50,8 +50,9 @@ import 'package:fluxdo/widgets/common/smart_avatar.dart';
 import 'package:m3e_ui/m3e_ui.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 
-import '../support/cf_test_platform.dart';
 import '../helpers/app_icon_finder.dart';
+import '../support/cf_test_platform.dart';
+import '../support/webview_test_resources.dart';
 
 class _RuntimePlatform extends CfTestPlatform {
   late final _runtimeController = _RuntimeController(cookies);
@@ -61,6 +62,13 @@ class _RuntimePlatform extends CfTestPlatform {
 
 class _RuntimeController extends CfTestController {
   _RuntimeController(super.cookies);
+  final released = <WebViewKeepAlive>[];
+
+  @override
+  Future<void> disposeKeepAlive(WebViewKeepAlive keepAlive) async {
+    released.add(keepAlive);
+  }
+
   @override
   Future<void> injectCSSCode({required String source}) async {}
 }
@@ -72,8 +80,8 @@ Future<void> _hostDocumentLoaded(
   await tester.pump();
   if (platform.webView != null) {
     platform.webView!.params.onLoadStop!(
-      platform.controller.wrapped,
-      WebUri('https://linux.do/apps/${_app.id}?embed_mode=true'),
+      platform.controller,
+      Uri.parse('https://linux.do/apps/${_app.id}?embed_mode=true'),
     );
   }
   await tester.pumpAndSettle();
@@ -196,6 +204,7 @@ void main() {
   late SharedPreferences prefs;
   late _Api api;
   setUp(() async {
+    await prepareTestWebViewResources();
     PlatformUtils.debugDesktopOverride = false;
     SharedPreferences.setMockInitialValues({'pref_mini_app_engine': 'web'});
     prefs = await SharedPreferences.getInstance();
@@ -354,12 +363,10 @@ void main() {
       (tester) async {
         PlatformUtils.debugDesktopOverride = desktop;
         addTearDown(() => PlatformUtils.debugDesktopOverride = null);
-        final previousPlatform = InAppWebViewPlatform.instance;
+        final previousPlatform = WebViewPlatform.instance;
         final platform = _RuntimePlatform();
-        InAppWebViewPlatform.instance = platform;
-        if (previousPlatform != null) {
-          addTearDown(() => InAppWebViewPlatform.instance = previousPlatform);
-        }
+        WebViewPlatform.instance = platform;
+        addTearDown(() => WebViewPlatform.instance = previousPlatform);
         tester.view.physicalSize = const Size(390, 844);
         tester.view.devicePixelRatio = 1;
         addTearDown(tester.view.resetPhysicalSize);
@@ -381,7 +388,7 @@ void main() {
           ),
         );
         await _hostDocumentLoaded(tester, platform);
-        final viewSize = tester.getSize(find.byType(InAppWebView));
+        final viewSize = tester.getSize(find.byType(WebView));
         expect(findAppIcon(AppIcons.chevronDown), findsNothing);
         for (var i = 0; i < 2; i++) {
           final blur = i == 0;
@@ -391,7 +398,7 @@ void main() {
           await tester.tap(find.byKey(const ValueKey('mini-app-menu-button')));
           await tester.pumpAndSettle();
           expect(find.text(S.current.miniApp_rate), findsOneWidget);
-          expect(tester.getSize(find.byType(InAppWebView)), viewSize);
+          expect(tester.getSize(find.byType(WebView)), viewSize);
           if (!desktop) {
             expect(
               find.byType(BackdropFilter),
@@ -426,7 +433,7 @@ void main() {
             find.byType(BackdropFilter),
             blur ? findsOneWidget : findsNothing,
           );
-          expect(tester.getSize(find.byType(InAppWebView)), viewSize);
+          expect(tester.getSize(find.byType(WebView)), viewSize);
           navigatorKey.currentState!.pop();
           await tester.pumpAndSettle();
         }
@@ -452,11 +459,11 @@ void main() {
   });
 
   testWidgets('独立窗口保留客户端菜单和评分面板，返回只关闭当前窗口', (tester) async {
-    final previous = InAppWebViewPlatform.instance;
+    final previous = WebViewPlatform.instance;
     final platform = _RuntimePlatform();
-    InAppWebViewPlatform.instance = platform;
+    WebViewPlatform.instance = platform;
     addTearDown(() {
-      if (previous != null) InAppWebViewPlatform.instance = previous;
+      WebViewPlatform.instance = previous;
     });
     var closed = 0;
     await tester.pumpWidget(
@@ -478,7 +485,7 @@ void main() {
       ),
     );
     await _hostDocumentLoaded(tester, platform);
-    final original = tester.element(find.byType(InAppWebView));
+    final original = tester.element(find.byType(WebView));
     await tester.tap(find.byKey(const ValueKey('mini-app-menu-button')));
     await tester.pumpAndSettle();
     expect(find.text(S.current.miniApp_separateWindow), findsNothing);
@@ -488,7 +495,7 @@ void main() {
     expect(find.byType(MiniAppFeedbackDialog), findsOneWidget);
     await tester.tap(find.text('取消'));
     await tester.pumpAndSettle();
-    expect(tester.element(find.byType(InAppWebView)), same(original));
+    expect(tester.element(find.byType(WebView)), same(original));
     expect(closed, 0);
     await tester.binding.handlePopRoute();
     await tester.pumpAndSettle();
@@ -513,24 +520,24 @@ void main() {
     addTearDown(tester.view.resetPhysicalSize);
     addTearDown(tester.view.resetDevicePixelRatio);
     addTearDown(tester.view.resetViewInsets);
-    final previous = InAppWebViewPlatform.instance;
+    final previous = WebViewPlatform.instance;
     final platform = _RuntimePlatform();
-    InAppWebViewPlatform.instance = platform;
+    WebViewPlatform.instance = platform;
     addTearDown(() {
-      if (previous != null) InAppWebViewPlatform.instance = previous;
+      WebViewPlatform.instance = previous;
     });
     final uri = 'https://linux.do/apps/${_app.id}?room=42';
     await tester.pumpWidget(wrap(Scaffold(body: MiniAppEmbedCard(url: uri))));
     await tester.pumpAndSettle();
     expect(find.text(_app.name), findsOneWidget);
     expect(find.text(_app.description), findsOneWidget);
-    expect(find.byType(InAppWebView), findsNothing);
+    expect(find.byType(WebView), findsNothing);
     await tester.tap(find.text(S.current.miniApp_open));
     await tester.pump();
     await tester.pump(const Duration(milliseconds: 300));
     await _hostDocumentLoaded(tester, platform);
     final runner = find.byType(MiniAppRunnerPage);
-    final view = find.byType(InAppWebView);
+    final view = find.byType(WebView);
     final originalToken = platform.webView!.params.keepAlive;
     expect(originalToken, isNotNull);
     expect(
@@ -574,8 +581,10 @@ void main() {
     await tester.pump(const Duration(milliseconds: 350));
     await _hostDocumentLoaded(tester, platform);
     expect(platform.webView!.params.keepAlive, same(originalToken));
+    expect(platform.controller.released, isEmpty);
     await tester.tap(find.byKey(const ValueKey('mini-app-close')));
     await tester.pumpAndSettle();
+    expect(platform.controller.released, [originalToken]);
     expect(find.text(S.current.miniApp_resumePanel), findsNothing);
     expect(find.text(S.current.miniApp_open), findsOneWidget);
     await tester.pumpWidget(const SizedBox.shrink());
@@ -596,9 +605,9 @@ void main() {
         calls.add(call);
         return null;
       });
-      final previousPlatform = InAppWebViewPlatform.instance;
+      final previousPlatform = WebViewPlatform.instance;
       final platform = _RuntimePlatform();
-      InAppWebViewPlatform.instance = platform;
+      WebViewPlatform.instance = platform;
       tester.view.devicePixelRatio = 1;
       tester.view.physicalSize = const Size(390, 844);
       tester.view.padding = const FakeViewPadding(top: 44, bottom: 34);
@@ -607,9 +616,7 @@ void main() {
         PlatformUtils.debugDesktopOverride = null;
         debugDefaultTargetPlatformOverride = null;
         PreferencesNotifier.isPortraitLocked = false;
-        if (previousPlatform != null) {
-          InAppWebViewPlatform.instance = previousPlatform;
-        }
+        WebViewPlatform.instance = previousPlatform;
         messenger.setMockMethodCallHandler(SystemChannels.platform, null);
         tester.view.resetDevicePixelRatio();
         tester.view.resetPhysicalSize();
@@ -630,7 +637,7 @@ void main() {
         ),
       );
       await _hostDocumentLoaded(tester, platform);
-      final view = find.byType(InAppWebView);
+      final view = find.byType(WebView);
       final originalElement = tester.element(view);
       final originalPlatformView = platform.webView;
       expect(tester.getSize(view), const Size(390, 710));
@@ -666,9 +673,9 @@ void main() {
       expect(tester.getRect(view).overlaps(tester.getRect(dock)), isTrue);
 
       // 网页退出自身全屏不能把用户选择的原生全屏一起关闭。
-      platform.webView!.params.onEnterFullscreen!(platform.controller.wrapped);
+      platform.webView!.params.onEnterFullscreen!(platform.controller);
       await tester.pumpAndSettle();
-      platform.webView!.params.onExitFullscreen!(platform.controller.wrapped);
+      platform.webView!.params.onExitFullscreen!(platform.controller);
       await tester.pumpAndSettle();
       expect(dock, findsOneWidget);
       tester.view.viewInsets = const FakeViewPadding(bottom: 180);
@@ -1254,12 +1261,10 @@ void main() {
       await tester.pumpAndSettle();
 
       // 关闭长按详情后，原卡片的短按仍可正常启动。
-      final previousPlatform = InAppWebViewPlatform.instance;
+      final previousPlatform = WebViewPlatform.instance;
       final platform = _RuntimePlatform();
-      InAppWebViewPlatform.instance = platform;
-      if (previousPlatform != null) {
-        addTearDown(() => InAppWebViewPlatform.instance = previousPlatform);
-      }
+      WebViewPlatform.instance = platform;
+      addTearDown(() => WebViewPlatform.instance = previousPlatform);
       await tester.tap(find.byKey(ValueKey('mini-app-recent-${_app.id}')));
       await tester.pump();
       await _hostDocumentLoaded(tester, platform);

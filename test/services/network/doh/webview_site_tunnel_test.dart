@@ -1,4 +1,4 @@
-import 'package:flutter_inappwebview/flutter_inappwebview.dart';
+import 'package:fluxdo_webview/fluxdo_webview.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:fluxdo/services/network/doh/network_settings_service.dart';
 
@@ -24,10 +24,7 @@ void main() {
       );
       expect(settings.proxyRules, hasLength(1));
       expect(settings.proxyRules.single.url, 'http://127.0.0.1:43210');
-      expect(
-        settings.proxyRules.single.schemeFilter,
-        ProxySchemeFilter.MATCH_HTTPS,
-      );
+      expect(settings.proxyRules.single.schemeFilter, ProxySchemeFilter.https);
     });
 
     test('iOS/macOS 对主站与 CF 挑战域启用 matchDomains 代理规则', () {
@@ -38,7 +35,7 @@ void main() {
       );
 
       expect(settings.reverseBypassEnabled, isFalse);
-      expect(settings.removeImplicitRules, isNull);
+      expect(settings.removeImplicitRules, isFalse);
       expect(settings.bypassRules, isEmpty);
       expect(settings.proxyRules, hasLength(1));
       expect(settings.proxyRules.single.url, 'http://127.0.0.1:43210');

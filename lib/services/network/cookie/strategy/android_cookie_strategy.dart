@@ -1,19 +1,10 @@
 import 'package:flutter/foundation.dart';
-import 'package:flutter_inappwebview/flutter_inappwebview.dart';
+import 'package:fluxdo_webview/fluxdo_webview.dart';
 
 import '../raw_cookie_writer.dart';
 import 'default_cookie_strategy.dart';
 
-/// Android cookie 策略
-///
-/// - 读取走自有 raw_cookie 通道:handler 在 app 的 cookie HandlerThread 上
-///   执行(MainActivity.onCookieThread),平台主线程零占用。插件的
-///   CookieManager.getCookies 通道 handler 注册在平台主线程,cf_clearance
-///   周期轮询/边界同步高频调用时会与 vsync 分发抢线程(ov 型掉帧来源)。
-///   字段能力与插件路径等同(都是 GET_COOKIE_INFO,旧 WebView 同样退化到
-///   name+value)。
-/// - deleteAllCookies 加 timeout 保护（避免 ANR）
-/// - 补充逐 host 精确删除残留 domain cookie
+/// Android 的批量同步共用一次 Cookie 读取。直接查询和批量查询复用同一套原生解析。
 class AndroidCookieStrategy extends DefaultCookieStrategy {
   @override
   Future<List<Cookie>> readCookiesFromWebView(
@@ -32,7 +23,8 @@ class AndroidCookieStrategy extends DefaultCookieStrategy {
               isSecure: info.isSecure,
               isHttpOnly: info.isHttpOnly,
               expiresDate: info.expiresMillis,
-              sameSite: _sameSiteFromString(info.sameSite),
+              sameSite: WebCookieSameSite.fromValue(info.sameSite),
+              isPartitioned: info.isPartitioned,
             ),
           )
           .toList(growable: false);
@@ -42,15 +34,6 @@ class AndroidCookieStrategy extends DefaultCookieStrategy {
       );
       return super.readCookiesFromWebView(cookieManager, url);
     }
-  }
-
-  /// getCookieInfo 的 SameSite 属性值大小写不定(Lax/lax/LAX),
-  /// 归一成枚举要求的首字母大写形式再解析。
-  HTTPCookieSameSitePolicy? _sameSiteFromString(String? value) {
-    if (value == null || value.isEmpty) return null;
-    final normalized =
-        value[0].toUpperCase() + value.substring(1).toLowerCase();
-    return HTTPCookieSameSitePolicy.fromValue(normalized);
   }
 
   @override
@@ -70,7 +53,7 @@ class AndroidCookieStrategy extends DefaultCookieStrategy {
     // 补充逐 host 精确删除残留 cookie（deleteAllCookies 在 Android 上可能不彻底）
     for (final host in knownHosts) {
       try {
-        final url = WebUri('https://$host');
+        final url = Uri.parse('https://$host');
         final remaining = await cookieManager.getCookies(url: url);
         for (final wc in remaining) {
           await cookieManager.deleteCookie(

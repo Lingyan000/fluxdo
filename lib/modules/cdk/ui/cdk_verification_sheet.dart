@@ -4,13 +4,13 @@ import 'dart:convert';
 
 import 'package:app_icons/app_icons.dart';
 import 'package:common_ui/common_ui.dart';
-import 'package:flutter_inappwebview/flutter_inappwebview.dart';
+import 'package:fluxdo_webview/fluxdo_webview.dart';
 import 'package:material_ui/material_ui.dart';
 
 import '../../../l10n/s.dart';
 import '../../../services/network/cookie/webview_cookie_priming.dart';
 import '../../../services/webview_settings.dart';
-import '../../../services/windows_webview_environment_service.dart';
+import '../../../widgets/browser/app_webview.dart';
 import '../../../utils/link_launcher.dart';
 import '../../../widgets/common/captcha_panel.dart';
 import '../../../widgets/common/hcaptcha_layout_script.dart';
@@ -365,7 +365,7 @@ class _CdkChallenge extends StatefulWidget {
 }
 
 class _CdkChallengeState extends State<_CdkChallenge> {
-  InAppWebViewController? _controller;
+  WebViewController? _controller;
   bool _primed = false;
   Uri get _url => Uri.parse('${CdkClient.origin}/receive/${widget.projectId}');
 
@@ -398,13 +398,13 @@ class _CdkChallengeState extends State<_CdkChallenge> {
     if (mounted) widget.onEvent(event);
   }
 
-  Future<bool> _trusted(InAppWebViewController controller) async =>
+  Future<bool> _trusted(WebViewController controller) async =>
       isCdkVerificationUrl(
         Uri.tryParse('${await controller.getUrl()}'),
         widget.projectId,
       );
 
-  Future<void> _install(InAppWebViewController controller) async {
+  Future<void> _install(WebViewController controller) async {
     if (!mounted || !await _trusted(controller)) return;
     await widget.client.check();
     if (!mounted) return;
@@ -435,17 +435,13 @@ class _CdkChallengeState extends State<_CdkChallenge> {
       ..supportZoom = false
       ..isInspectable = false
       ..useOnDownloadStart = false
-      ..useShouldOverrideUrlLoading = true
       ..javaScriptHandlersForMainFrameOnly = true
       ..javaScriptHandlersOriginAllowList = {
         '^${RegExp.escape(CdkClient.origin)}\$',
       };
     return WebViewSettings.wrapWithScrollFix(
-      InAppWebView(
-        webViewEnvironment: WindowsWebViewEnvironmentService.instance.isSupported
-            ? WindowsWebViewEnvironmentService.instance.environment
-            : null,
-        initialUrlRequest: URLRequest(url: WebUri(url)),
+      buildAppWebView(
+        initialUrlRequest: URLRequest(url: Uri.parse(url)),
         initialSettings: settings,
         initialUserScripts: UnmodifiableListView<UserScript>([
           ...WebViewSettings.initialScripts(reportErrors: false),
@@ -455,7 +451,7 @@ class _CdkChallengeState extends State<_CdkChallenge> {
               dark: theme.brightness == Brightness.dark,
               expectedUrl: url,
             ),
-            injectionTime: UserScriptInjectionTime.AT_DOCUMENT_END,
+            injectionTime: UserScriptInjectionTime.end,
             forMainFrameOnly: true,
           ),
         ]),
@@ -485,14 +481,14 @@ class _CdkChallengeState extends State<_CdkChallenge> {
         },
         shouldOverrideUrlLoading: (_, action) async {
           if (action.isForMainFrame != true) {
-            return NavigationActionPolicy.ALLOW;
+            return NavigationActionPolicy.allow;
           }
           return isCdkVerificationUrl(
                 Uri.tryParse('${action.request.url}'),
                 widget.projectId,
               )
-              ? NavigationActionPolicy.ALLOW
-              : NavigationActionPolicy.CANCEL;
+              ? NavigationActionPolicy.allow
+              : NavigationActionPolicy.cancel;
         },
         onLoadStop: (controller, _) async {
           try {
@@ -512,8 +508,6 @@ class _CdkChallengeState extends State<_CdkChallenge> {
             _send(const CdkVerificationEvent('error', 'network'));
           }
         },
-        onReceivedServerTrustAuthRequest: (_, challenge) =>
-            WebViewSettings.handleServerTrustAuthRequest(challenge),
       ),
       getController: () => _controller,
     );
@@ -544,7 +538,7 @@ String cdkVerificationScript({
     if (pending.length < 16) pending.push([type, value]);
     flush();
   };
-  window.addEventListener?.('flutterInAppWebViewPlatformReady', flush);
+  window.addEventListener?.('flutterWebViewPlatformReady', flush);
   const panel = document.createElement('div');
   let attempts = 0;
   let started = false;

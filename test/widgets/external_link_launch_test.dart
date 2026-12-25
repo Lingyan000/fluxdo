@@ -1,6 +1,6 @@
 import 'package:material_ui/material_ui.dart';
 import 'package:flutter/gestures.dart' show PointerDeviceKind, kSecondaryMouseButton;
-import 'package:flutter_inappwebview/flutter_inappwebview.dart';
+import 'package:fluxdo_webview/fluxdo_webview.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:shared_preferences/shared_preferences.dart';
@@ -256,14 +256,12 @@ Future<(SharedPreferences, TestUrlLauncher)> _setUpBrowser({
   final prefs = await SharedPreferences.getInstance();
   final previous = UrlLauncherPlatform.instance;
   final launcher = TestUrlLauncher();
-  final previousWebView = InAppWebViewPlatform.instance;
-  InAppWebViewPlatform.instance = BrowserTestPlatform();
+  final previousWebView = WebViewPlatform.instance;
+  WebViewPlatform.instance = BrowserTestPlatform();
   UrlLauncherPlatform.instance = launcher;
   addTearDown(() {
     UrlLauncherPlatform.instance = previous;
-    if (previousWebView != null) {
-      InAppWebViewPlatform.instance = previousWebView;
-    }
+    WebViewPlatform.instance = previousWebView;
   });
   return (prefs, launcher);
 }

@@ -8,7 +8,7 @@ import 'package:dio/dio.dart';
 import 'package:flutter/foundation.dart' show ValueListenable, visibleForTesting;
 import 'package:material_ui/material_ui.dart';
 import 'package:common_ui/common_ui.dart';
-import 'package:flutter_inappwebview/flutter_inappwebview.dart';
+import 'package:fluxdo_webview/fluxdo_webview.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 
 import '../constants.dart';
@@ -31,6 +31,7 @@ import 'cf_clearance_refresh_service.dart';
 import 'embedded_browser_controller_pool.dart';
 import 'toast_service.dart';
 import 'webview_settings.dart';
+import '../widgets/browser/app_webview.dart';
 import 'windows_webview_environment_service.dart';
 import '../l10n/s.dart';
 import '../providers/preferences_provider.dart';
@@ -158,18 +159,26 @@ class CfChallengeService {
     presentationNotifier.value = level;
   }
 
-  /// 等待当前验证轮次（含原生析构冷却）结束；空闲时立即返回。
-  Future<void> waitUntilIdle() {
-    if (!_isVerifying) return Future.value();
+  /// 等到本轮验证及原生析构冷却结束。请求取消时只结束自己的等待。
+  Future<void> waitUntilIdle({CancelToken? cancelToken}) async {
+    if (!_isVerifying || cancelToken?.isCancelled == true) return;
     final completer = Completer<void>();
     void listener() {
       if (inProgressNotifier.value || completer.isCompleted) return;
-      inProgressNotifier.removeListener(listener);
       completer.complete();
     }
 
     inProgressNotifier.addListener(listener);
-    return completer.future;
+    try {
+      if (cancelToken == null) {
+        await completer.future;
+      } else {
+        await Future.any<void>([completer.future, cancelToken.whenCancel]);
+      }
+    } finally {
+      // 手动验证可能长时间不结束，不能让已取消的请求一直挂在全局通知器上。
+      inProgressNotifier.removeListener(listener);
+    }
   }
 
   /// 启动屏正在承接的验证可能稍后才要求勾选，等同一轮结束再退场。
@@ -229,13 +238,8 @@ class CfChallengeService {
     }
   }
 
-  /// 验证 WebView 关闭后，原生 WebView2 控制器的销毁是异步的（发生在插件
-  /// 的后台线程），比 Flutter 侧 OverlayEntry.remove() 慢一截。如果上一个
-  /// 还没销毁干净就立刻起下一个 InAppWebView，在 Windows 上会撞上
-  /// flutter_inappwebview_windows_plugin 的一个原生崩溃（0xc0000005 访问越
-  /// 界），连续多次 CF 验证失败重试（如连续重新授权触发盾）时复现过。
-  /// 这里让 `_isVerifying` 多扛一小段时间，复用已有的 `_verifyCompleter`
-  /// 排队机制把这段时间内的新验证请求全部合流，不需要额外状态。
+  /// 关闭验证面板和释放原生页面之间有时间差。保留短暂的合流窗口，
+  /// 连续触发的请求继续等待同一轮验证结果，避免重复创建页面。
   static const _postCleanupCooldown = Duration(milliseconds: 1200);
   static const _refreshRestartCooldown = Duration(seconds: 20);
 
@@ -1143,9 +1147,9 @@ class _VerificationInteraction {
 }
 
 class _CfChallengePageState extends State<CfChallengePage> {
-  InAppWebViewController? _controller;
-  // 插件在构造 InAppWebView 时创建平台组件，整轮验证共用这一份。
-  InAppWebView? _webView;
+  WebViewController? _controller;
+  // 插件在构造 WebView 时创建平台组件，整轮验证共用这一份。
+  Widget? _webView;
   final _webViewKey = GlobalKey();
   final _pillKey = GlobalKey();
   CfStartupVerificationHost? _startupHost;
@@ -1426,7 +1430,7 @@ class _CfChallengePageState extends State<CfChallengePage> {
       return;
     }
     final generation = _loadGeneration;
-    WebUri? url;
+    Uri? url;
     try {
       url = await _controller?.getUrl();
     } catch (_) {
@@ -1649,7 +1653,7 @@ class _CfChallengePageState extends State<CfChallengePage> {
 
   /// 换页时停止旧页面的点击。勾选后跳回验证入口，沿用本轮快照和剩余时间。
   /// 用户主动刷新没有回跳地址，直接作废上一轮。
-  void _startDocument({WebUri? url}) {
+  void _startDocument({Uri? url}) {
     _loadGeneration++;
     _hasMarkedPageReady = false;
     _documentResponseBlocked = false;
@@ -1721,7 +1725,7 @@ class _CfChallengePageState extends State<CfChallengePage> {
     _pillAttentionTimer?.cancel();
     _resetInteraction();
     _releaseStartupHost();
-    // InAppWebView 自身会随 Widget 销毁平台 Controller；这里再次手动
+    // WebView 自身会随 Widget 销毁平台 Controller；这里再次手动
     // dispose 会让 Windows 插件对同一个原生对象执行双重释放。
     _controller = null;
     super.dispose();
@@ -1731,7 +1735,7 @@ class _CfChallengePageState extends State<CfChallengePage> {
   Future<String?> _readCookieValue(String name) async {
     try {
       final cookie = await _cfCookieManager.getCookie(
-        url: WebUri(AppConstants.baseUrl),
+        url: Uri.parse(AppConstants.baseUrl),
         name: name,
       );
       if (cookie != null && cookie.value.isNotEmpty) {
@@ -1791,9 +1795,7 @@ class _CfChallengePageState extends State<CfChallengePage> {
   ///    `position:fixed;z-index:max` 的全屏 div，挡住当前页面剩余的渲染。
   /// 2. Flutter 层：通过 `onChallengeNavigation` Handler 通知 Dart 端 setState，
   ///    在 PlatformView 完成新页面渲染前用 Flutter 遮罩盖住。
-  Future<void> _injectChallengeInterceptor(
-    InAppWebViewController controller,
-  ) async {
+  Future<void> _injectChallengeInterceptor(WebViewController controller) async {
     final maskColorHex = _resolveMaskColorHex();
     await controller.evaluateJavascript(
       source:
@@ -1805,23 +1807,22 @@ class _CfChallengePageState extends State<CfChallengePage> {
 
   var CP = 'cdn-cgi/challenge-platform';
 
-  // 拦截 XMLHttpRequest
+  // 同一个 XHR 可以反复 open。上次取消或失败时不会触发 load，
+  // 所以每次重新打开都要移除旧监听，避免普通请求也触发验证检查。
   var origOpen = XMLHttpRequest.prototype.open;
-  var origSend = XMLHttpRequest.prototype.send;
+  function onChallengeLoad() {
+    try {
+      window.flutter_inappwebview.callHandler('onChallengeComplete', this._cfUrl, this.status);
+    } catch(e) {}
+  }
   XMLHttpRequest.prototype.open = function(method, url) {
-    this._cfUrl = url;
-    return origOpen.apply(this, arguments);
-  };
-  XMLHttpRequest.prototype.send = function() {
-    var self = this;
-    if (self._cfUrl && self._cfUrl.indexOf(CP) !== -1) {
-      self.addEventListener('load', function() {
-        try {
-          window.flutter_inappwebview.callHandler('onChallengeComplete', self._cfUrl, self.status);
-        } catch(e) {}
-      });
+    var result = origOpen.apply(this, arguments);
+    this.removeEventListener('load', onChallengeLoad);
+    this._cfUrl = typeof url === 'string' ? url : url && url.href;
+    if (this._cfUrl && this._cfUrl.indexOf(CP) !== -1) {
+      this.addEventListener('load', onChallengeLoad, { once: true });
     }
-    return origSend.apply(this, arguments);
+    return result;
   };
 
   // 拦截 fetch
@@ -1927,13 +1928,13 @@ class _CfChallengePageState extends State<CfChallengePage> {
     return UnmodifiableListView([
       UserScript(
         source: _documentStartMaskScript(_cssColor(scheme.surface)),
-        injectionTime: UserScriptInjectionTime.AT_DOCUMENT_START,
+        injectionTime: UserScriptInjectionTime.start,
         forMainFrameOnly: true,
       ),
       // 主文档从首帧起使用当前主题底色。
       UserScript(
         source: _pagePaletteScript(scheme),
-        injectionTime: UserScriptInjectionTime.AT_DOCUMENT_START,
+        injectionTime: UserScriptInjectionTime.start,
         forMainFrameOnly: true,
       ),
       ...WebViewSettings.initialScripts(),
@@ -2177,7 +2178,7 @@ class _CfChallengePageState extends State<CfChallengePage> {
 
   /// 延迟检测页面是否存在 CF 验证盾
   /// 如果页面加载完成后没有盾，立刻走 fallback 流程，避免源站 404 露出
-  void _scheduleNoChallengeCheck(InAppWebViewController controller) {
+  void _scheduleNoChallengeCheck(WebViewController controller) {
     _noChallengeCheckTimer?.cancel();
     final generation = _loadGeneration;
     _noChallengeCheckTimer = Timer(_noChallengeCheckDelay, () async {
@@ -2559,7 +2560,7 @@ class _CfChallengePageState extends State<CfChallengePage> {
     return !_initialCfClearances.contains(CookieValueCodec.decode(cookieValue));
   }
 
-  bool _isVerifyUrl(WebUri? url) {
+  bool _isVerifyUrl(Uri? url) {
     return url != null && _isVerifyUri(Uri.tryParse(url.toString()));
   }
 
@@ -2574,7 +2575,7 @@ class _CfChallengePageState extends State<CfChallengePage> {
         actual.path == expected.path;
   }
 
-  bool _isBareVerifyUrl(WebUri? url) {
+  bool _isBareVerifyUrl(Uri? url) {
     if (!_isVerifyUrl(url)) return false;
     final actual = Uri.tryParse(url.toString());
     if (actual == null) return false;
@@ -2582,7 +2583,7 @@ class _CfChallengePageState extends State<CfChallengePage> {
   }
 
   Future<NavigationActionPolicy> _shouldOverrideVerifyNavigation(
-    InAppWebViewController controller,
+    WebViewController controller,
     NavigationAction navigationAction,
   ) async {
     final url = navigationAction.request.url;
@@ -2603,12 +2604,12 @@ class _CfChallengePageState extends State<CfChallengePage> {
       );
     }
 
-    return NavigationActionPolicy.ALLOW;
+    return NavigationActionPolicy.allow;
   }
 
   /// 两种平台回调走同一入口。仅在主框架明确到达验证入口时结束导航。
   bool _handleVerifyResponse({
-    required WebUri? url,
+    required Uri? url,
     required bool? isForMainFrame,
     required int? statusCode,
     Map<String, String>? headers,
@@ -2675,20 +2676,20 @@ class _CfChallengePageState extends State<CfChallengePage> {
   }
 
   Future<NavigationResponseAction> _handleVerifyNavigationResponse(
-    InAppWebViewController controller,
+    WebViewController controller,
     NavigationResponse navigationResponse,
   ) async {
     final response = navigationResponse.response;
     if (_handleVerifyResponse(
-      url: response?.url,
+      url: response.url,
       isForMainFrame: navigationResponse.isForMainFrame,
-      statusCode: response?.statusCode,
-      headers: response?.headers,
+      statusCode: response.statusCode,
+      headers: response.headers,
     )) {
-      return NavigationResponseAction.CANCEL;
+      return NavigationResponseAction.cancel;
     }
 
-    return NavigationResponseAction.ALLOW;
+    return NavigationResponseAction.allow;
   }
 
   void _finishFromOriginResponse({
@@ -2850,7 +2851,7 @@ class _CfChallengePageState extends State<CfChallengePage> {
   /// 在同一次主文档读取中取得 URL、加载状态和页面内容。导航交接时，
   /// 平台 getUrl 可能已更新，JS 上下文却仍指向上一页。
   Future<_VerificationDocument> _readVerificationDocument(
-    InAppWebViewController controller,
+    WebViewController controller,
   ) async {
     final generation = _loadGeneration;
     // 回跳刚开始时，脚本可能仍读到上一页的挑战内容。以发起读取时的状态为准。
@@ -2920,9 +2921,7 @@ JSON.stringify({url: location.href, ready: document.readyState === 'complete',
     caseSensitive: false,
   );
 
-  Future<bool> _hasLoadedOriginDocument(
-    InAppWebViewController controller,
-  ) async =>
+  Future<bool> _hasLoadedOriginDocument(WebViewController controller) async =>
       await _readVerificationDocument(controller) ==
       _VerificationDocument.origin;
 
@@ -2935,7 +2934,7 @@ JSON.stringify({url: location.href, ready: document.readyState === 'complete',
           _observation.stage != CfVerificationStage.loadFailed);
 
   Future<bool> _hasDisplayableVerificationPage(
-    InAppWebViewController controller,
+    WebViewController controller,
   ) async => _canDisplayVerificationDocument(
     await _readVerificationDocument(controller),
   );
@@ -3011,7 +3010,7 @@ JSON.stringify({url: location.href, ready: document.readyState === 'complete',
   }
 
   void _startChallengeRevealProbe(
-    InAppWebViewController controller,
+    WebViewController controller,
     int generation,
   ) {
     final probeGeneration = ++_challengeRevealProbeGeneration;
@@ -3041,7 +3040,7 @@ JSON.stringify({url: location.href, ready: document.readyState === 'complete',
     }());
   }
 
-  void _handlePageReady(InAppWebViewController controller, {String? reason}) {
+  void _handlePageReady(WebViewController controller, {String? reason}) {
     if (_hasMarkedPageReady || _hasPopped || _finishingFromVerifyResponse) {
       return;
     }
@@ -3069,7 +3068,7 @@ JSON.stringify({url: location.href, ready: document.readyState === 'complete',
   /// 命中明确的源站 404 → 直接走 fallback 覆盖；命中 CF 挑战 → reveal；
   /// 介于两者之间（白屏/加载中）就交给 reveal probe + noChallengeCheck 兜底。
   Future<void> _probeContentImmediately(
-    InAppWebViewController controller,
+    WebViewController controller,
     int generation,
   ) async {
     if (_hasPopped || !mounted || _finishingFromVerifyResponse) return;
@@ -3097,7 +3096,7 @@ JSON.stringify({url: location.href, ready: document.readyState === 'complete',
     }
   }
 
-  void _schedulePageReadyFallback(InAppWebViewController controller) {
+  void _schedulePageReadyFallback(WebViewController controller) {
     if ((!io.Platform.isWindows && !io.Platform.isLinux) ||
         _hasMarkedPageReady) {
       return;
@@ -3112,10 +3111,7 @@ JSON.stringify({url: location.href, ready: document.readyState === 'complete',
     });
   }
 
-  void _scheduleLoadStopFallback(
-    InAppWebViewController controller,
-    int progress,
-  ) {
+  void _scheduleLoadStopFallback(WebViewController controller, int progress) {
     if ((!io.Platform.isWindows && !io.Platform.isLinux) ||
         _hasMarkedPageReady ||
         progress < 95) {
@@ -3135,24 +3131,18 @@ JSON.stringify({url: location.href, ready: document.readyState === 'complete',
 
   Widget _buildChallengeWebView() {
     return WebViewSettings.wrapWithScrollFix(
-      _webView ??= InAppWebView(
+      _webView ??= buildAppWebView(
         key: _webViewKey,
-        webViewEnvironment:
-            WindowsWebViewEnvironmentService.instance.environment,
-        initialUrlRequest: URLRequest(url: WebUri(widget.verifyUrl)),
-        initialSettings: InAppWebViewSettings(
+        initialUrlRequest: URLRequest(url: Uri.parse(widget.verifyUrl)),
+        initialSettings: WebViewOptions(
           javaScriptEnabled: true,
           transparentBackground: true,
           userAgent: AppConstants.webViewUserAgentOverride,
           mediaPlaybackRequiresUserGesture: false,
-          useShouldOverrideUrlLoading: true,
-          useOnNavigationResponse: true,
         ),
         initialUserScripts: _initialChallengeScripts(),
         shouldOverrideUrlLoading: _shouldOverrideVerifyNavigation,
         onNavigationResponse: _handleVerifyNavigationResponse,
-        onReceivedServerTrustAuthRequest: (_, challenge) =>
-            WebViewSettings.handleServerTrustAuthRequest(challenge),
         onWebViewCreated: (controller) {
           _controller = controller;
           WebViewSettings.registerJsErrorReporter(controller);
@@ -3167,7 +3157,7 @@ JSON.stringify({url: location.href, ready: document.readyState === 'complete',
             callback: _onChallengeNavigation,
           );
           // 控件的失败与人工交互由 /challenge 主文档转发。
-          controller.addJavaScriptHandler(
+          controller.addJavaScriptFrameHandler(
             handlerName: 'onChallengeWidgetEvent',
             callback: _onChallengeWidgetEvent,
           );
@@ -3251,7 +3241,7 @@ JSON.stringify({url: location.href, ready: document.readyState === 'complete',
           // 浏览器主动停止旧连接误报成直连 DoH 加载失败。
           final isExpectedCompletionAbort =
               io.Platform.isWindows &&
-              error.type == WebResourceErrorType.CONNECTION_ABORTED &&
+              error.type == WebResourceErrorType.connectionAborted &&
               (_hasSeenChallenge ||
                   _checkingOriginFallback ||
                   _hideOriginFallbackPage);
