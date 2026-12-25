@@ -8,18 +8,24 @@ import 'package:common_ui/common_ui.dart';
 typedef MiniAppGlassFrame = SurfaceFrame;
 typedef MiniAppGlassCapture = SurfaceCapture;
 
+/// 收起时只取图标底色。展开时优先实时合成，原生视图才需保留局部底图。
+enum MiniAppGlassMode { colorOnly, texture, snapshot }
+
 class MiniAppGlassBackdrop extends StatefulWidget {
   const MiniAppGlassBackdrop({
     super.key,
     required this.capture,
-    this.showBackdrop = true,
+    this.revision,
+    this.mode = MiniAppGlassMode.snapshot,
     this.enabled = true,
     this.onSample,
     this.captureBounds,
     this.builder,
   });
   final MiniAppGlassCapture capture;
-  final bool showBackdrop, enabled;
+  final SurfaceRevision? revision;
+  final MiniAppGlassMode mode;
+  final bool enabled;
   final ValueChanged<SurfaceColorSample>? onSample;
 
   /// 本地坐标下的最终覆盖区域，展开时一次取得完整菜单背景。
@@ -34,6 +40,8 @@ class MiniAppGlassBackdrop extends StatefulWidget {
 class _MiniAppGlassBackdropState extends State<MiniAppGlassBackdrop>
     with WidgetsBindingObserver, SingleTickerProviderStateMixin {
   MiniAppGlassFrame? _frame;
+  (int, Rect)? _sampled;
+  SurfaceColorSample? _lastColor;
   Rect? _frameRequest;
   Timer? _timer;
   bool _pending = false;
@@ -70,10 +78,12 @@ class _MiniAppGlassBackdropState extends State<MiniAppGlassBackdrop>
   @override
   void didUpdateWidget(MiniAppGlassBackdrop oldWidget) {
     super.didUpdateWidget(oldWidget);
+    final changedPage = oldWidget.revision != widget.revision;
     if (oldWidget.enabled != widget.enabled ||
-        oldWidget.showBackdrop != widget.showBackdrop) {
+        oldWidget.mode != widget.mode ||
+        changedPage) {
       // 暂停取样不等于清空画面；按住、吸附和短时遮挡保留当前小块底图。
-      _restart(clear: !widget.showBackdrop);
+      _restart(clear: changedPage || widget.mode != MiniAppGlassMode.snapshot);
     }
   }
 
@@ -86,6 +96,9 @@ class _MiniAppGlassBackdropState extends State<MiniAppGlassBackdrop>
 
   void _restart({bool clear = true}) {
     _epoch++;
+    _failures = 0;
+    _sampled = null;
+    _lastColor = null;
     _timer?.cancel();
     if (clear) {
       final frame = _frame;
@@ -110,21 +123,30 @@ class _MiniAppGlassBackdropState extends State<MiniAppGlassBackdrop>
     final clock = Stopwatch()..start();
     MiniAppGlassFrame? next;
     SurfaceColorSample? sample;
+    (int, Rect)? stamp;
+    var unchanged = false;
+    final readColor =
+        widget.onSample != null &&
+        (widget.mode != MiniAppGlassMode.snapshot ||
+            !_colorClock.isRunning ||
+            _colorClock.elapsedMilliseconds >= 800);
     try {
-      next = await widget.capture(
-        bounds,
-        maxWidth: widget.showBackdrop ? 220 : 32,
-      );
-      // 玻璃与取色共享这一帧；展开时也不逐帧读回像素。
-      if (next != null &&
-          mounted &&
-          epoch == _epoch &&
-          widget.onSample != null &&
-          (!_colorClock.isRunning || _colorClock.elapsedMilliseconds >= 800)) {
-        sample = await AdaptiveSurfaceColors.fromImage(next.image);
-        _colorClock
-          ..reset()
-          ..start();
+      final revision = widget.revision;
+      final version = revision == null ? null : await revision();
+      if (version != null) stamp = (version, bounds);
+      // 静止画面复用色样，让图标明暗仍能连续两次确认。移动后必须重新取色。
+      unchanged =
+          mounted && epoch == _epoch && stamp != null && stamp == _sampled;
+      if (unchanged) {
+        if (readColor) sample = _lastColor ?? await _frame?.sampleColor();
+      } else if (mounted && epoch == _epoch) {
+        next = await widget.capture(
+          bounds,
+          maxWidth: widget.mode == MiniAppGlassMode.colorOnly ? 32 : 220,
+        );
+        if (next != null && mounted && epoch == _epoch && readColor) {
+          sample = await next.sampleColor();
+        }
       }
     } catch (_) {
       // 原生视图恢复期间可能暂不可截图，下一次取样继续；不阻塞操作。
@@ -142,13 +164,23 @@ class _MiniAppGlassBackdropState extends State<MiniAppGlassBackdrop>
       if (_enabled) _timer = Timer(Duration.zero, _capture);
       return;
     }
-    _failures = next == null ? (_failures + 1).clamp(0, 4) : 0;
-    if (sample != null) widget.onSample?.call(sample);
+    _failures = !unchanged && next == null ? (_failures + 1).clamp(0, 4) : 0;
+    if (next != null) {
+      _sampled = stamp;
+      _lastColor = next.colorSample;
+    }
+    if (sample != null) {
+      _lastColor = sample;
+      _colorClock
+        ..reset()
+        ..start();
+      widget.onSample?.call(sample);
+    }
     if (!mounted || epoch != _epoch) {
       next?.image.dispose();
       return;
     }
-    if (next != null && widget.showBackdrop) {
+    if (next != null && widget.mode == MiniAppGlassMode.snapshot) {
       final old = _frame;
       setState(() {
         _frame = next;
@@ -172,8 +204,12 @@ class _MiniAppGlassBackdropState extends State<MiniAppGlassBackdrop>
 
   void _schedule() {
     if (!mounted || !_enabled) return;
-    // 静止时每 1.2 秒取一张 32px 小图，不保留图像；慢设备按本次耗时退避。
-    final base = widget.showBackdrop ? 160 : 1200;
+    // 画面未变时只查询版本。需要读图时，根据本次耗时给慢设备留出余量。
+    final base = switch (widget.mode) {
+      MiniAppGlassMode.colorOnly => 1200,
+      MiniAppGlassMode.texture => 800,
+      MiniAppGlassMode.snapshot => 160,
+    };
     final delay = (_cost.inMilliseconds * 4).clamp(base, 2400);
     _timer?.cancel();
     _timer = Timer(
@@ -202,9 +238,7 @@ class _MiniAppGlassBackdropState extends State<MiniAppGlassBackdrop>
     child: AnimatedBuilder(
       animation: _frameFade,
       builder: (context, _) {
-        final frame = widget.showBackdrop && _foreground && _ticking
-            ? _frame
-            : null;
+        final frame = _foreground && _ticking ? _frame : null;
         final backdrop = CustomPaint(
           painter: _BackdropPainter(
             frame,

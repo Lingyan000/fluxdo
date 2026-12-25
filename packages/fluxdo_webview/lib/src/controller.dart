@@ -133,6 +133,22 @@ class WebViewController {
   Future<Uri?> getUrl() async => _url(await _call<String>('url'));
   Future<String?> getTitle() => _call<String>('title');
   Future<int?> getProgress() => _call<int>('progress');
+
+  /// 已显示画面的版本。平台无法观测绘制时返回 null，调用方按常规频率取样。
+  Future<int?> getFrameRevision() async {
+    if (!WebView.usesTexture &&
+        defaultTargetPlatform != TargetPlatform.android) {
+      return null;
+    }
+    try {
+      return await _call<int>('frameRevision');
+    } on PlatformException {
+      return null;
+    } on MissingPluginException {
+      return null;
+    }
+  }
+
   Future<bool> canGoBack() async => await _call<bool>('canBack') ?? false;
   Future<bool> canGoForward() async => await _call<bool>('canForward') ?? false;
   Future<void> goBack() => _call<void>('back');
@@ -145,6 +161,47 @@ class WebViewController {
   Future<void> setAllMediaPlaybackSuspended({required bool suspended}) =>
       _call<void>('suspendMedia', suspended);
   Future<void> setMuted({required bool muted}) => _call<void>('mute', muted);
+
+  // 每个引擎的实际合成方式由 Flutter 确定，设备支持 Vulkan 不代表启用了 HCPP。
+  late final Future<bool> _separateOverlay =
+      HybridAndroidViewController.checkIfSupported().onError((_, _) => false);
+
+  /// Android 的原始取样，走当前页面的通道，不依赖保活或平台视图编号。
+  /// [region] 是视口内的逻辑坐标，仅在没有同层控件遮挡时允许直接复制窗口。
+  Future<WebViewPixels?> capturePixels({
+    required int width,
+    Rect? region,
+    bool unobscured = false,
+  }) async {
+    if (_closed ||
+        defaultTargetPlatform != TargetPlatform.android ||
+        width < 1) {
+      return null;
+    }
+    final result = await _call<Map<Object?, Object?>>('pixels', {
+      'pixelWidth': width,
+      'window': unobscured || await _separateOverlay,
+      if (region != null) ...{
+        'x': region.left,
+        'y': region.top,
+        'width': region.width,
+        'height': region.height,
+      },
+    });
+    final pixels = result?['pixels'];
+    final w = result?['width'];
+    final h = result?['height'];
+    if (pixels is! Uint8List ||
+        w is! int ||
+        h is! int ||
+        w <= 0 ||
+        h <= 0 ||
+        pixels.length != w * h * 4) {
+      return null;
+    }
+    return (rgba: pixels, width: w, height: h);
+  }
+
   Future<Uint8List?> takeScreenshot({
     ScreenshotConfiguration? screenshotConfiguration,
   }) async {

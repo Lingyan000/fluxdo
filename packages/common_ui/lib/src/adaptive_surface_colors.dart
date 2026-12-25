@@ -42,9 +42,14 @@ class RenderTextureCaptureBoundary extends RenderRepaintBoundary {
 
 /// 原生视图的局部画面；消费者拥有 image，使用完必须释放。
 class SurfaceFrame {
-  const SurfaceFrame(this.image, this.globalBounds);
+  const SurfaceFrame(this.image, this.globalBounds, {this.colorSample});
   final ui.Image image;
   final Rect globalBounds;
+
+  /// 原生已有原始像素时直接取色，避免把上传过的画面再从 GPU 读回来。
+  final SurfaceColorSample? colorSample;
+  Future<SurfaceColorSample?> sampleColor() async =>
+      colorSample ?? await AdaptiveSurfaceColors.fromImage(image);
 
   /// 按实际截图尺寸缩小，宽高均至少为一个像素；不放大小图。
   ///
@@ -84,6 +89,9 @@ class SurfaceFrame {
     }
   }
 }
+
+/// 同一视口下的绘制版本。无法观测画面变化时返回 null，按常规间隔采样。
+typedef SurfaceRevision = Future<int?> Function();
 
 typedef SurfaceCapture =
     Future<SurfaceFrame?> Function(Rect globalBounds, {int? maxWidth});

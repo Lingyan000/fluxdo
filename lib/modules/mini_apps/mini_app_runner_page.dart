@@ -1753,14 +1753,35 @@ class _MiniAppRunnerPageState extends ConsumerState<MiniAppRunnerPage>
     }
   }
 
+  bool get _surfaceVisible =>
+      _active &&
+      widget.visible &&
+      !_covered &&
+      !_minimized &&
+      _nativeOverlays == 0 &&
+      !_pointerActive &&
+      !_nativeSurfaceCoversView &&
+      _permission == null;
+
+  bool get _canSampleSurface =>
+      _surfaceVisible &&
+      widget.panelMotion?.moving.value != true &&
+      (WidgetsBinding.instance.lifecycleState == null ||
+          WidgetsBinding.instance.lifecycleState == AppLifecycleState.resumed);
+
   Future<MiniAppGlassFrame?> _captureDockBackdrop(
     Rect globalBounds, {
     int? maxWidth,
+    bool unobscured = false,
   }) async {
-    if (_visualCapturePending || _pointerActive) return null;
+    if (_visualCapturePending || !_canSampleSurface) return null;
     _visualCapturePending = true;
     try {
-      return await _captureSurface(globalBounds, maxWidth: maxWidth ?? 220);
+      return await _captureSurface(
+        globalBounds,
+        maxWidth: maxWidth ?? 220,
+        unobscured: unobscured,
+      );
     } finally {
       _visualCapturePending = false;
     }
@@ -1769,21 +1790,11 @@ class _MiniAppRunnerPageState extends ConsumerState<MiniAppRunnerPage>
   Future<MiniAppGlassFrame?> _captureSurface(
     Rect globalBounds, {
     required int maxWidth,
+    required bool unobscured,
   }) async {
     final controller = _controller;
     final render = _viewportKey.currentContext?.findRenderObject();
-    if (!_active ||
-        widget.panelMotion?.moving.value == true ||
-        !widget.visible ||
-        (WidgetsBinding.instance.lifecycleState != null &&
-            WidgetsBinding.instance.lifecycleState !=
-                AppLifecycleState.resumed) ||
-        _covered ||
-        _nativeOverlays > 0 ||
-        controller == null ||
-        _nativeSurfaceCoversView ||
-        render is! RenderBox ||
-        !render.hasSize) {
+    if (controller == null || render is! RenderBox || !render.hasSize) {
       return null;
     }
     final epoch = _documentEpoch;
@@ -1795,10 +1806,8 @@ class _MiniAppRunnerPageState extends ConsumerState<MiniAppRunnerPage>
     final actualGlobal = render.localToGlobal(local.topLeft) & local.size;
     final density = MediaQuery.devicePixelRatioOf(context);
     final SurfaceFrame? frame;
-    if (defaultTargetPlatform == TargetPlatform.windows) {
-      // WebView2 的 CDP 局部截图会临时重设 Chromium 视口，导致正文白闪。
-      // Windows 内容本来就是 Flutter Texture，直接读取已显示的纹理；
-      // 独立边界只包含网页，不包含加载遮罩、圆弧或原生菜单。
+    if (WebView.usesTexture) {
+      // 只读取包含网页的纹理边界，避免工具栏混入色样或截图改变网页视口。
       final boundary = _textureCaptureKey.currentContext?.findRenderObject();
       if (boundary is! RenderTextureCaptureBoundary) return null;
       frame = await boundary.capture(
@@ -1808,9 +1817,8 @@ class _MiniAppRunnerPageState extends ConsumerState<MiniAppRunnerPage>
       );
     } else {
       frame = await WebViewSurfaceCapture.capture(
-        takeScreenshot: (configuration) =>
-            controller.takeScreenshot(screenshotConfiguration: configuration),
-        viewId: WebViewSurfaceCapture.keepAliveIdOf(controller),
+        controller: controller,
+        unobscured: unobscured,
         platform: defaultTargetPlatform,
         viewport: render.localToGlobal(Offset.zero) & size,
         region: actualGlobal,
@@ -1820,7 +1828,7 @@ class _MiniAppRunnerPageState extends ConsumerState<MiniAppRunnerPage>
     }
     if (frame == null) return null;
     if (!mounted ||
-        widget.panelMotion?.moving.value == true ||
+        !_canSampleSurface ||
         epoch != _documentEpoch ||
         controller != _controller ||
         size != _viewportKey.currentContext?.size ||
@@ -1867,30 +1875,11 @@ class _MiniAppRunnerPageState extends ConsumerState<MiniAppRunnerPage>
             final density = MediaQuery.devicePixelRatioOf(context);
             // 模糊底图只需约 360 个物理像素
             final width = (size.width * density).clamp(1.0, 360.0).round();
-            final viewId = WebViewSurfaceCapture.keepAliveIdOf(controller);
-            var image = viewId != null
-                ? await WebViewSurfaceCapture.androidSnapshot(
-                    viewId,
-                    width: width,
-                  )
-                : null;
-            if (image == null) {
-              final bytes = await controller.takeScreenshot(
-                screenshotConfiguration: ScreenshotConfiguration(
-                  // Android 的 snapshotWidth 是逻辑尺寸，会再次乘 DPR。
-                  snapshotWidth: width / density,
-                  compressFormat: CompressFormat.jpeg,
-                  quality: 70,
-                ),
-              );
-              if (bytes == null) return null;
-              final codec = await ui.instantiateImageCodec(bytes);
-              try {
-                image = (await codec.getNextFrame()).image;
-              } finally {
-                codec.dispose();
-              }
-            }
+            final image = await WebViewSurfaceCapture.androidSnapshot(
+              controller,
+              width: width,
+            );
+            if (image == null) return null;
             if (!mounted ||
                 captureEpoch != _documentEpoch ||
                 controller != _controller ||
@@ -2154,33 +2143,22 @@ class _MiniAppRunnerPageState extends ConsumerState<MiniAppRunnerPage>
     );
   }
 
-  bool get _canSampleSurface => const {
-    TargetPlatform.android,
-    TargetPlatform.iOS,
-    TargetPlatform.macOS,
-    TargetPlatform.windows,
-  }.contains(defaultTargetPlatform);
-
   void _syncSurfaceSampling() {
     if (!mounted) return;
     final render = _viewportKey.currentContext?.findRenderObject();
     _surfaceTheme.configure(
-      enabled:
-          _canSampleSurface &&
-          _active &&
-          widget.visible &&
-          !_covered &&
-          _nativeOverlays == 0 &&
-          !_pointerActive &&
-          widget.panelMotion?.moving.value != true &&
-          !_nativeSurfaceCoversView &&
-          _permission == null &&
-          _hostReady,
+      enabled: _canSampleSurface && _hostReady,
+      // 全屏工具条可拖到任意一侧，窗口取色应始终落在工具条之外。
+      edgeHeight: _fullscreen && defaultTargetPlatform == TargetPlatform.android
+          ? MiniAppFullscreenDock.verticalGap
+          : null,
       document: (_generation, _documentEpoch),
       bounds: render is RenderBox && render.hasSize
           ? render.localToGlobal(Offset.zero) & render.size
           : null,
-      capture: _captureDockBackdrop,
+      revision: _controller?.getFrameRevision,
+      capture: (bounds, {maxWidth}) =>
+          _captureDockBackdrop(bounds, maxWidth: maxWidth, unobscured: true),
     );
   }
 
@@ -2676,14 +2654,10 @@ class _MiniAppRunnerPageState extends ConsumerState<MiniAppRunnerPage>
                       if (_fullscreen)
                         Positioned.fill(
                           child: MiniAppFullscreenDock(
-                            samplingEnabled:
-                                !_covered &&
-                                _nativeOverlays == 0 &&
-                                !_pointerActive &&
-                                widget.visible,
-                            captureBackdrop: _canSampleSurface
-                                ? _captureDockBackdrop
-                                : null,
+                            samplingEnabled: _surfaceVisible,
+                            captureBackdrop: _captureDockBackdrop,
+                            textureBackdrop: WebView.usesTexture,
+                            revision: _controller?.getFrameRevision,
                             onExit: _leaveFullscreen,
                             onMenu: (anchor) => _menu(loggedIn, anchor),
                             onRotate: PlatformUtils.isMobile ? _rotate : null,

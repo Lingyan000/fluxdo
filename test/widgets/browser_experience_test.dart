@@ -261,18 +261,14 @@ void main() {
   TestWidgetsFlutterBinding.ensureInitialized();
   setUp(prepareTestWebViewResources);
   const safeAreaChannel = MethodChannel('com.fluxdo/browser_safe_area');
-  // 原生缩小绘制通道：测试里没有原生实例，按「拿不到」退回插件截图
-  const surfaceChannel = MethodChannel('com.fluxdo/webview_surface');
   setUp(() {
     TestDefaultBinaryMessengerBinding.instance.defaultBinaryMessenger
-      ..setMockMethodCallHandler(safeAreaChannel, (_) async => true)
-      ..setMockMethodCallHandler(surfaceChannel, (_) async => null);
+        .setMockMethodCallHandler(safeAreaChannel, (_) async => true);
   });
   tearDown(() {
     PlatformUtils.debugDesktopOverride = null;
     TestDefaultBinaryMessengerBinding.instance.defaultBinaryMessenger
-      ..setMockMethodCallHandler(safeAreaChannel, null)
-      ..setMockMethodCallHandler(surfaceChannel, null);
+        .setMockMethodCallHandler(safeAreaChannel, null);
   });
   setUpAll(() async {
     final directory = await Directory(
@@ -1780,9 +1776,11 @@ void main() {
     };
     BrowserWebViewport viewport(WidgetTester tester) =>
         tester.widget<BrowserWebViewport>(find.byType(BrowserWebViewport));
-    int edgeSamples(_Harness h) => h.platform.controller.screenshotRequests
-        .where((c) => c?.compressFormat == CompressFormat.png)
-        .length;
+    int edgeSamples(_Harness h) =>
+        h.platform.controller.pixelRequests.length +
+        h.platform.controller.screenshotRequests
+            .where((c) => c?.compressFormat == CompressFormat.png)
+            .length;
     void send(_Harness h, Map<String, Object?> payload) =>
         h.platform.controller.handlers[BrowserSafeAreaProbe.handlerName]!([
           payload,
@@ -1962,6 +1960,15 @@ void main() {
       await tester.pump();
       await tester.pump(const Duration(milliseconds: 400));
       expect(edgeSamples(h), greaterThan(0));
+      final reads = h.platform.controller.pixelRequests;
+      expect(reads, isNotEmpty);
+      expect(reads.every((r) => r.unobscured && r.width <= 48), isTrue);
+      expect(
+        h.platform.controller.screenshotRequests.where(
+          (c) => c?.compressFormat == CompressFormat.png,
+        ),
+        isEmpty,
+      );
       expect(viewport(tester).top, const Color(0xfffafafa));
       expect(viewport(tester).bottom, const Color(0xfffafafa));
       final sampled = edgeSamples(h);

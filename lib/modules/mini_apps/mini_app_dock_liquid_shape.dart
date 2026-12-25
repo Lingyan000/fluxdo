@@ -26,21 +26,25 @@ class MiniAppDockLiquidShape extends ShapeBorder {
     required Size size,
     required double amount,
     required Offset tail,
-  }) : outline = _morph(arc, _drop(size, tail), amount);
+    required bool right,
+  }) : outline = _morph(arc, _drop(size, tail, right), amount);
 
   const MiniAppDockLiquidShape.outline(this.outline);
   final Path outline;
 
-  static Path _drop(Size size, Offset tail) {
+  static Path _drop(Size size, Offset tail, bool right) {
     final length = tail.distance;
     final direction = length < .01 ? const Offset(1, 0) : tail / length;
     const r = 12.5;
     final stretch = math.min(8.5, length * .4);
-    // 起点与圆弧一致，从顶部沿左边走，避免变形时轮廓扭转。
+    // 左侧圆弧经过水平镜像。水滴也从顶部按同一方向走，逐点插值才不会交叉。
     final points = <Offset>[];
     for (var i = 0; i < 80; i++) {
       final angle = -math.pi / 2 - math.pi * 2 * i / 80;
-      final normal = Offset(math.cos(angle), math.sin(angle));
+      final normal = Offset(
+        (right ? 1 : -1) * math.cos(angle),
+        math.sin(angle),
+      );
       final towardTail = math.max(
         0.0,
         normal.dx * direction.dx + normal.dy * direction.dy,

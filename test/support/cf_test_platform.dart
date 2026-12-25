@@ -274,6 +274,8 @@ abstract class TestPlatform extends WebViewPlatform {
 abstract class TestController extends WebViewController {
   TestController() : super.test();
   @override
+  Future<int?> getFrameRevision() async => null;
+  @override
   Future<void> useLowMemoryTarget() async {}
   Future<void> disposeKeepAlive(WebViewKeepAlive keepAlive) async {}
   void dispose({bool isKeepAlive = false}) {}

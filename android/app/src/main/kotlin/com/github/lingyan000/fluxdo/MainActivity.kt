@@ -284,7 +284,6 @@ class MainActivity : FlutterFragmentActivity() {
     private var ownsProvidedFlutterEngine = false
     private var interactiveKeyboardChannel: InteractiveKeyboardChannel? = null
     private var browserSafeAreaChannel: BrowserSafeAreaChannel? = null
-    private var webViewSurfaceChannel: WebViewSurfaceChannel? = null
     private var cfNativeClickChannel: CfNativeClickChannel? = null
     private var publicFileChannel: PublicFileChannel? = null
     private var mediaTranscodeBinding: MediaTranscodeChannel.Binding? = null
@@ -359,8 +358,6 @@ class MainActivity : FlutterFragmentActivity() {
         interactiveKeyboardChannel = null
         browserSafeAreaChannel?.dispose()
         browserSafeAreaChannel = null
-        webViewSurfaceChannel?.dispose()
-        webViewSurfaceChannel = null
         cfNativeClickChannel?.dispose()
         cfNativeClickChannel = null
         MiniAppWindows.detach()
@@ -393,8 +390,6 @@ class MainActivity : FlutterFragmentActivity() {
         HcppOverlayWorkaroundFlutterJNI.bindHost(this, flutterEngine)
         browserSafeAreaChannel?.dispose()
         browserSafeAreaChannel = BrowserSafeAreaChannel(flutterEngine)
-        webViewSurfaceChannel?.dispose()
-        webViewSurfaceChannel = WebViewSurfaceChannel(flutterEngine)
         // 验证页替用户点 Turnstile 勾选框（设置里开启后才会被调用）
         cfNativeClickChannel?.dispose()
         cfNativeClickChannel = CfNativeClickChannel(flutterEngine)

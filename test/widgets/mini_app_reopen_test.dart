@@ -138,9 +138,10 @@ class _Controller extends CfTestController {
   bool destroyed = false;
   String? html;
   Completer<Map<String, dynamic>>? snapshotGate;
-  Uint8List? screenshot;
-  Completer<Uint8List?>? screenshotGate;
-  ScreenshotConfiguration? lastCaptureConfiguration;
+  WebViewPixels? screenshot;
+  Completer<WebViewPixels?>? screenshotGate;
+  int? pixelWidth;
+  Rect? pixelRegion;
   int captures = 0;
   int pauses = 0, resumes = 0;
   Completer<void>? pauseGate, hostSuspendGate;
@@ -159,7 +160,18 @@ class _Controller extends CfTestController {
     ScreenshotConfiguration? screenshotConfiguration,
   }) async {
     captures++;
-    lastCaptureConfiguration = screenshotConfiguration;
+    return null;
+  }
+
+  @override
+  Future<WebViewPixels?> capturePixels({
+    required int width,
+    Rect? region,
+    bool unobscured = false,
+  }) async {
+    captures++;
+    pixelWidth = width;
+    pixelRegion = region;
     return screenshotGate == null ? screenshot : await screenshotGate!.future;
   }
 
@@ -978,7 +990,7 @@ void main() {
         await tester.tap(find.byKey(const ValueKey('mini-app-minimize')));
       } else {
         // 快速下甩确认收起，不依赖截图完成；真实实例随后从底栏恢复。
-        original.screenshotGate = Completer<Uint8List?>();
+        original.screenshotGate = Completer<WebViewPixels?>();
         final before = original.captures;
         final gesture = await tester.startGesture(
           tester.getTopLeft(find.byType(MiniAppRunnerPage)) +
@@ -1193,10 +1205,10 @@ void main() {
     final picture = recorder.endRecording();
     controller.screenshot = await tester.runAsync(() async {
       final image = await picture.toImage(40, 80);
-      final data = await image.toByteData(format: ui.ImageByteFormat.png);
+      final data = await image.toByteData();
       image.dispose();
       picture.dispose();
-      return data!.buffer.asUint8List();
+      return (width: 40, height: 80, rgba: data!.buffer.asUint8List());
     });
     final frame = find.descendant(
       of: find.byType(MiniAppModalFrame),
@@ -1205,7 +1217,7 @@ void main() {
     tester.view.viewInsets = const FakeViewPadding(bottom: 400);
     await tester.pumpAndSettle();
     final keyboardSize = tester.getSize(find.byType(WebView));
-    controller.screenshotGate = Completer<Uint8List?>();
+    controller.screenshotGate = Completer<WebViewPixels?>();
     // 在真实异步区发起解码链，但保持截图挂起，避免用等待时长模拟成功。
     await tester.runAsync(() async {
       await tester.tap(find.byKey(const ValueKey('mini-app-menu-button')));
@@ -1271,17 +1283,10 @@ void main() {
       shot.dispose();
     });
     expect(controller.captures, 2, reason: '丢弃键盘收起前的画面，重新取得有效帧');
-    expect(
-      controller.lastCaptureConfiguration?.compressFormat,
-      CompressFormat.jpeg,
-    );
-    expect(
-      controller.lastCaptureConfiguration!.snapshotWidth! *
-          tester.view.devicePixelRatio,
-      lessThanOrEqualTo(360),
-    );
+    expect(controller.pixelRegion, isNull, reason: '弹窗读取完整视口');
+    expect(controller.pixelWidth, lessThanOrEqualTo(360));
     final beforeReload = tester.widget<RawImage>(frame).image!;
-    controller.screenshotGate = Completer<Uint8List?>();
+    controller.screenshotGate = Completer<WebViewPixels?>();
     controller.viewParams.onLoadStart!(controller, Uri.parse(controller.url));
     await tester.pump();
     await tester.pump(const Duration(milliseconds: 300));
@@ -1346,7 +1351,7 @@ void main() {
     debugDefaultTargetPlatformOverride = null;
   });
 
-  testWidgets('Android 全屏玻璃从完整快照裁出控件区域，收回后改用低频取色', (tester) async {
+  testWidgets('Android 全屏玻璃只读控件覆盖区域，收回后改用低频取色', (tester) async {
     tester.view.physicalSize = const Size(780, 1688);
     tester.view.devicePixelRatio = 2;
     addTearDown(tester.view.reset);
@@ -1388,10 +1393,10 @@ void main() {
     final picture = recorder.endRecording();
     controller.screenshot = await tester.runAsync(() async {
       final image = await picture.toImage(40, 20);
-      final bytes = await image.toByteData(format: ui.ImageByteFormat.png);
+      final data = await image.toByteData();
       image.dispose();
       picture.dispose();
-      return bytes!.buffer.asUint8List();
+      return (width: 40, height: 20, rgba: data!.buffer.asUint8List());
     });
     await tester.tap(find.byKey(const ValueKey('mini-app-fullscreen')));
     await tester.pumpAndSettle();
@@ -1410,19 +1415,12 @@ void main() {
     }
     expect(patch, isNotNull);
     expect(patch!.globalBounds.right, lessThanOrEqualTo(390));
-    expect(
-      controller.lastCaptureConfiguration!.rect,
-      isNull,
-      reason: 'Android 不再调用会干扰嵌套滚动的原生局部截图',
-    );
     expect(patch.globalBounds, const Rect.fromLTWH(250, 200, 140, 80));
-    expect(
-      controller.lastCaptureConfiguration!.snapshotWidth! * 2,
-      lessThanOrEqualTo(512),
-    );
+    expect(controller.pixelRegion!.size, patch.globalBounds.size);
+    expect(controller.pixelWidth, 220);
     patch.image.dispose();
     // 真正展开后，慢取样不挡住按钮，且不会生成全屏的截图覆盖层。
-    controller.screenshotGate = Completer<Uint8List?>();
+    controller.screenshotGate = Completer<WebViewPixels?>();
     final beforeOpen = controller.captures;
     await tester.tap(find.byKey(const ValueKey('mini-app-show-controls')));
     await tester.pump();
@@ -1453,8 +1451,8 @@ void main() {
     expect(
       tester
           .widget<MiniAppGlassBackdrop>(find.byType(MiniAppGlassBackdrop))
-          .showBackdrop,
-      isFalse,
+          .mode,
+      MiniAppGlassMode.colorOnly,
     );
     controller.screenshotGate!.complete(null);
     await tester.pumpWidget(const SizedBox.shrink());

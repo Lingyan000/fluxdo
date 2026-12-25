@@ -208,6 +208,90 @@ void main() {
     expect(tone.darkInk, isTrue);
   });
 
+  testWidgets('边缘留白变化时重新裁剪，静止前最后一次变色仍得到二次确认', (tester) async {
+    final theme = BrowserSurfaceTheme();
+    addTearDown(theme.dispose);
+    final recorder = ui.PictureRecorder();
+    Canvas(recorder).drawColor(Colors.black, BlendMode.src);
+    final picture = recorder.endRecording();
+    final image = picture.toImageSync(48, 1);
+    picture.dispose();
+    addTearDown(image.dispose);
+    var version = 1;
+    final requests = <Rect>[];
+    void show(double? height) => theme.configure(
+      enabled: true,
+      document: 1,
+      bounds: const Rect.fromLTWH(12, 32, 400, 750),
+      edgeHeight: height,
+      revision: () async => version,
+      capture: (rect, {maxWidth}) async {
+        requests.add(rect);
+        return SurfaceFrame(
+          image.clone(),
+          rect,
+          colorSample: version == 1
+              ? const SurfaceColorSample(Colors.white, 1)
+              : const SurfaceColorSample(Colors.black, 0),
+        );
+      },
+    );
+
+    show(null);
+    await tester.pump(const Duration(milliseconds: 180));
+    expect(theme.top, Colors.white);
+    expect(requests.first.height, 24);
+    show(8);
+    await tester.pump(const Duration(milliseconds: 180));
+    expect(requests.skip(2), [
+      const Rect.fromLTWH(12, 32, 400, 8),
+      const Rect.fromLTWH(12, 774, 400, 8),
+    ]);
+    version++;
+    await tester.pump(const Duration(seconds: 2));
+    expect(theme.top, Colors.white);
+    await tester.pump(const Duration(seconds: 2));
+    expect(theme.top, Colors.black);
+    expect(theme.bottom, Colors.black);
+    expect(requests, hasLength(8));
+    await tester.pump(const Duration(seconds: 2));
+    expect(requests, hasLength(8));
+  });
+
+  testWidgets('切页时丢弃在途版本，下一页只安排一次取色且不继承旧页退避', (tester) async {
+    final theme = BrowserSurfaceTheme();
+    addTearDown(theme.dispose);
+    final old = Completer<int?>();
+    final requests = <int>[];
+    final captures = <int>[];
+    void show(int page) => theme.configure(
+      enabled: true,
+      document: page,
+      bounds: const Rect.fromLTWH(0, 0, 390, 750),
+      revision: () async {
+        requests.add(page);
+        return page == 1 ? old.future : 1;
+      },
+      capture: (rect, {maxWidth}) async {
+        captures.add(page);
+        return null;
+      },
+    );
+
+    show(1);
+    await tester.pump(const Duration(milliseconds: 180));
+    show(2);
+    await tester.pump(const Duration(seconds: 1));
+    expect(requests, [1]);
+    old.complete(1);
+    await tester.pump();
+    await tester.pump(const Duration(milliseconds: 180));
+    expect(requests, [1, 2]);
+    expect(captures, [2, 2]);
+    await tester.pump(const Duration(seconds: 3));
+    expect(requests, [1, 2]);
+  });
+
   testWidgets('边缘取色串行、旋转重新定位，后台停止，迟到帧释放', (tester) async {
     final theme = BrowserSurfaceTheme();
     final regions = <Rect>[];
@@ -225,6 +309,7 @@ void main() {
       enabled: enabled,
       document: 1,
       bounds: bounds,
+      revision: () async => 7,
       capture: capture,
     );
     Future<ui.Image> image(Color color) async =>
@@ -257,6 +342,8 @@ void main() {
       await Future<void>.delayed(const Duration(milliseconds: 15));
     });
     expect(theme.bottom, Colors.black);
+    await tester.pump(const Duration(seconds: 3));
+    expect(regions, hasLength(2), reason: '相同版本的静止页面无需重新读回两条边缘');
     bounds = const Rect.fromLTWH(30, 48, 784, 320);
     gate = Completer<SurfaceFrame?>();
     configure();
