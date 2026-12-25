@@ -407,11 +407,10 @@ void main() {
     await tester.pumpWidget(const SizedBox.shrink());
   });
 
-  for (final expressive in [true, false]) {
-    for (final hasPosts in [true, false]) {
-      testWidgets('首屏骨架屏、刷新单指示器并保留内容 M3E=$expressive 有动态=$hasPosts', (
-        tester,
-      ) async {
+  for (final hasPosts in [true, false]) {
+    testWidgets(
+      '首屏骨架屏、刷新单指示器并保留内容 有动态=$hasPosts',
+      (tester) async {
         var pending = Completer<FollowingFeedResponse>();
         var requests = 0;
         final response = FollowingFeedResponse(
@@ -431,7 +430,6 @@ void main() {
         );
         final container = await _pumpFeed(
           tester,
-          expressive: expressive,
           load: (_) {
             requests++;
             return pending.future;
@@ -456,14 +454,8 @@ void main() {
         void expectSingleRefresh({bool retrying = false}) {
           expect(container.read(followingFeedProvider('alice')).loading, true);
           expect(find.byType(UserActionListSkeleton), findsNothing);
-          expect(
-            find.byType(LoadingSpinner),
-            expressive ? findsOneWidget : findsNothing,
-          );
-          expect(
-            find.byType(RefreshProgressIndicator),
-            expressive ? findsNothing : findsOneWidget,
-          );
+          expect(find.byType(LoadingSpinner), findsOneWidget);
+          expect(find.byType(RefreshProgressIndicator), findsNothing);
           if (!hasPosts) {
             expect(
               find.text('暂无关注动态'),
@@ -556,8 +548,8 @@ void main() {
         expect(find.byType(ErrorView), findsNothing);
         expect(tester.takeException(), isNull);
         await tester.pumpWidget(const SizedBox.shrink());
-      });
-    }
+      },
+    );
   }
 
   testWidgets('卡片展示动作图标、回复正文优先、分类、屏蔽过滤、滚动进度与底部留白', (
@@ -726,7 +718,6 @@ class _NullUser extends CurrentUserNotifier {
 Future<ProviderContainer> _pumpFeed(
   WidgetTester tester, {
   FollowingFeedLoader? load,
-  bool expressive = true,
   bool loggedIn = true,
   double bottomPadding = 0,
   Map<int, Category> categories = const {},
@@ -774,8 +765,7 @@ Future<ProviderContainer> _pumpFeed(
       child: TranslationProvider(
         child: MaterialApp(
           navigatorKey: navigatorKey,
-          theme:
-              theme ?? ThemeData(extensions: [M3eFlags(enabled: expressive)]),
+          theme: theme,
           locale: locale,
           debugShowCheckedModeBanner: false,
           builder: (context, child) {

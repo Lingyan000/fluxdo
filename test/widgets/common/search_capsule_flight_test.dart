@@ -5,22 +5,16 @@ import 'package:flutter_test/flutter_test.dart';
 import 'package:fluxdo/l10n/s.dart';
 import 'package:fluxdo/services/local_notification_service.dart';
 import 'package:fluxdo/widgets/common/search_capsule.dart';
-import 'package:m3e_ui/m3e_ui.dart';
 
 import '../../helpers/app_icon_finder.dart';
 
 void main() {
-  Widget buildApp({
-    required SearchCapsule homeChild,
-    required Rect origin,
-    ThemeData? theme,
-  }) {
+  Widget buildApp({required SearchCapsule homeChild, required Rect origin}) {
     final progress = ProxyAnimation(kAlwaysDismissedAnimation);
     final controller = TextEditingController();
     addTearDown(controller.dispose);
     return TranslationProvider(
       child: MaterialApp(
-        theme: theme,
         locale: const Locale('zh'),
         navigatorKey: navigatorKey,
         localizationsDelegates: GlobalMaterialLocalizations.delegates,
@@ -72,19 +66,6 @@ void main() {
     );
   }
 
-  testWidgets('关闭弹性按压时搜索胶囊保留常规按压反馈', (tester) async {
-    await tester.pumpWidget(
-      buildApp(
-        homeChild: const SearchCapsule(),
-        origin: const Rect.fromLTWH(12, 52, 366, 40),
-        theme: ThemeData(extensions: const [M3eFlags(enabled: false)]),
-      ),
-    );
-    final ink = tester.widget<InkWell>(find.byType(InkWell).last);
-    expect(ink.splashFactory, isNot(NoSplash.splashFactory));
-    expect(ink.highlightColor, isNot(Colors.transparent));
-  });
-
   for (final (name, origin, capsule) in const [
     ('展开', Rect.fromLTWH(12, 52, 366, 40), SearchCapsule()),
     (
@@ -103,6 +84,25 @@ void main() {
       ),
     ),
   ]) {
+    testWidgets('$name 状态只有独立图标使用常规按压反馈', (tester) async {
+      await tester.pumpWidget(buildApp(homeChild: capsule, origin: origin));
+      final ink = tester.widget<InkWell>(
+        find
+            .descendant(
+              of: find.byType(SearchCapsuleSource),
+              matching: find.byType(InkWell),
+            )
+            .last,
+      );
+      if (capsule.isIcon) {
+        expect(ink.splashFactory, isNot(NoSplash.splashFactory));
+        expect(ink.highlightColor, isNot(Colors.transparent));
+      } else {
+        expect(ink.splashFactory, NoSplash.splashFactory);
+        expect(ink.highlightColor, Colors.transparent);
+      }
+    });
+
     testWidgets('$name 状态打开和返回时胶囊给左侧返回键让位，提示文字向内移动', (tester) async {
       await tester.binding.setSurfaceSize(const Size(390, 844));
       addTearDown(() => tester.binding.setSurfaceSize(null));

@@ -3,12 +3,12 @@ import 'dart:math' as math;
 
 import 'package:flutter/gestures.dart';
 import 'package:material_ui/material_ui.dart';
-import 'package:common_ui/common_ui.dart' show UiShapesContext;
+import 'package:common_ui/common_ui.dart'
+    show UiShapesContext, isReducedMotionEnabled;
 import 'package:flutter/rendering.dart';
 import 'package:flutter/services.dart';
 
 import 'm3e_elastic_press.dart';
-import 'm3e_flags.dart';
 
 /// 一个联排按钮项。
 class M3eButtonGroupItem<T> {
@@ -26,7 +26,6 @@ class M3eButtonGroupItem<T> {
 /// M3E 联排选择按钮：选中项的圆角和底色连续变化，按住拖动时弹性拉伸。
 ///
 /// 复用原有接口、字号与内边距；按压仅改变绘制，不挤压邻项或改变组的尺寸。
-/// 关闭 M3E 时继续使用原生 [SegmentedButton]。
 class M3eButtonGroup<T> extends StatefulWidget {
   final List<M3eButtonGroupItem<T>> items;
   final T selected;
@@ -170,21 +169,6 @@ class _M3eButtonGroupState<T> extends State<M3eButtonGroup<T>> {
   }
 
   Widget _buildGroup(BuildContext context) {
-    if (!M3eFlags.of(context).enabled) {
-      return SegmentedButton<T>(
-        segments: [
-          for (final item in widget.items)
-            ButtonSegment<T>(
-              value: item.value,
-              label: _trackItem(item.value, item.label),
-              icon: item.icon,
-            ),
-        ],
-        selected: {widget.selected},
-        onSelectionChanged: (values) => _select(values.first),
-        showSelectedIcon: false,
-      );
-    }
     final gestureSettings = MediaQuery.maybeGestureSettingsOf(context);
     return _ConnectedRow(
       children: [
@@ -305,9 +289,7 @@ class _ConnectedButton extends StatelessWidget {
     );
     return TweenAnimationBuilder<double>(
       tween: Tween(end: selected ? 1 : 0),
-      duration:
-          (MediaQuery.disableAnimationsOf(context) ||
-              MediaQuery.reduceMotionOf(context))
+      duration: isReducedMotionEnabled(context)
           ? Duration.zero
           : const Duration(milliseconds: 240),
       curve: Curves.easeOutCubic,

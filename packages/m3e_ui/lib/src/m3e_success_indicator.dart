@@ -13,7 +13,7 @@ class M3eSuccessIndicator extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
-    final reduced = MediaQuery.disableAnimationsOf(context);
+    final reduced = isReducedMotionEnabled(context);
     final color = context.emphasis.accent;
     return ExcludeSemantics(
       child: TweenAnimationBuilder<double>(

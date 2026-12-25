@@ -1,10 +1,10 @@
 import 'dart:math' as math;
 
-import 'package:common_ui/common_ui.dart' show UiDecor, UiLoadingBuilder;
+import 'package:common_ui/common_ui.dart'
+    show UiDecor, UiLoadingBuilder, isReducedMotionEnabled;
 import 'package:material_ui/material_ui.dart' hide MaterialShapes, RoundedPolygon;
 import 'package:material_new_shapes/material_new_shapes.dart';
 
-import 'm3e_flags.dart';
 import 'm3e_motion.dart';
 
 /// Material 3 Expressive LoadingIndicator 的形状加载动画。
@@ -64,9 +64,8 @@ class _LoadingSpinnerState extends State<LoadingSpinner>
   // Compose: morphRotationTargetAngle 初始 QuarterRotation(90°),每次 +90°。
   double _morphRotationTargetAngle = 90;
 
-  /// M3E 开关缓存;关闭时回退经典转圈并停掉本组件的两个 ticker。
-  bool _m3eEnabled = true;
   UiLoadingBuilder? _decoration;
+  bool _reducedMotion = false;
 
   @override
   void initState() {
@@ -81,10 +80,8 @@ class _LoadingSpinnerState extends State<LoadingSpinner>
   @override
   void didChangeDependencies() {
     super.didChangeDependencies();
-    _m3eEnabled = M3eFlags.of(context).enabled;
-    _decoration = _m3eEnabled
-        ? UiDecor.maybeOf(context)?.loadingIndicator
-        : null;
+    _reducedMotion = isReducedMotionEnabled(context);
+    _decoration = UiDecor.maybeOf(context)?.loadingIndicator;
     _syncTickers();
   }
 
@@ -96,10 +93,10 @@ class _LoadingSpinnerState extends State<LoadingSpinner>
     }
   }
 
-  /// 宿主接管不定态时停止形状动画，确定态始终由实际进度驱动。
+  /// 减少动态时停在当前形状，确定态始终由实际进度驱动。
   void _syncTickers() {
-    if (_m3eEnabled && _decoration == null && widget.progress == null) {
-      if (!_cycleController.isAnimating) _cycleController.forward(from: 0);
+    if (!_reducedMotion && _decoration == null && widget.progress == null) {
+      if (!_cycleController.isAnimating) _cycleController.forward();
       if (!_rotationController.isAnimating) _rotationController.repeat();
     } else {
       _cycleController.stop();
@@ -125,26 +122,6 @@ class _LoadingSpinnerState extends State<LoadingSpinner>
 
   @override
   Widget build(BuildContext context) {
-    // M3E 关闭时回退经典转圈:size 语义平移,线宽按 48→4 的比例缩放。
-    if (!_m3eEnabled) {
-      final indicatorSize = widget._standardSizing ? 24.0 : widget.size;
-      return SizedBox(
-        width: widget.size,
-        height: widget.size,
-        child: Center(
-          child: SizedBox.square(
-            dimension: indicatorSize,
-            child: CircularProgressIndicator(
-              value: widget.progress?.clamp(0.0, 1.0),
-              color: widget.color,
-              strokeWidth: (indicatorSize / 12).clamp(2.0, 4.0),
-              padding: EdgeInsets.zero,
-            ),
-          ),
-        ),
-      );
-    }
-
     final decoration = _decoration;
     if (widget.progress == null && decoration != null) {
       return SizedBox.square(

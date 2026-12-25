@@ -2,6 +2,7 @@ import 'dart:convert';
 import 'dart:io';
 
 import 'package:app_icons/app_icons.dart';
+import 'package:flux_ui/flux_ui.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:fluxdo/l10n/s.dart';
@@ -230,6 +231,25 @@ void main() {
     expect(color(), isNot(initial));
     expect(_fill(tester, AppIcons.metaverse), 0);
   });
+
+  for (final reducedMotion in [false, true]) {
+    testWidgets('悬浮底栏选中背景跟随系统减少动态效果设置 $reducedMotion', (tester) async {
+      await _pump(tester, floating: true, reducedMotion: reducedMotion);
+      final pill = find.descendant(
+        of: find.byType(FluxSelectionMotion),
+        matching: find.byType(Positioned),
+      );
+      double left() => tester.widget<Positioned>(pill).left!;
+      final slot = tester.widget<Positioned>(pill).width!;
+      expect(left(), 0);
+      await tester.tap(_icon(AppIcons.metaverse));
+      await tester.pump();
+      expect(left(), reducedMotion ? slot : 0);
+      await tester.pumpAndSettle();
+      expect(left(), closeTo(slot, .01));
+      expect(_fill(tester, AppIcons.metaverse), 0);
+    });
+  }
 
   testWidgets('减少动态效果时直接显示选中状态', (tester) async {
     await _pump(tester, reducedMotion: true);

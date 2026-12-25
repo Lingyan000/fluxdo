@@ -22,6 +22,7 @@ workspace:
   - packages/common_ui
   - packages/enhanced_cookie_jar
   - packages/extended_image_lite
+  - packages/flux_ui
   - packages/fluxdo_js_runtime
   - packages/fluxdo_ocr
   - packages/fluxdo_render
@@ -108,6 +109,8 @@ dependencies:
     path: packages/pangutext
   ai_model_manager:
     path: packages/ai_model_manager
+  flux_ui:
+    path: packages/flux_ui
   common_ui:
     path: packages/common_ui
   m3e_ui:

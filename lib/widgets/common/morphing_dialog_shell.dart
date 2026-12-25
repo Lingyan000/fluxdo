@@ -5,7 +5,6 @@ import 'dart:ui' as ui;
 
 import 'package:material_ui/material_ui.dart';
 import 'package:flutter/rendering.dart';
-import 'package:m3e_ui/m3e_ui.dart';
 
 import 'morphing_dialog_anchor.dart';
 
@@ -43,7 +42,7 @@ class MorphingDialogShell extends StatelessWidget {
   Widget build(BuildContext context) {
     final theme = Theme.of(context);
     final media = MediaQuery.of(context);
-    final reducedMotion = (media.disableAnimations || media.reduceMotion);
+    final reducedMotion = isReducedMotionEnabled(context);
     final insets = EdgeInsets.fromLTRB(
       media.padding.left + 16,
       media.padding.top + 16,
@@ -70,9 +69,7 @@ class MorphingDialogShell extends StatelessWidget {
           anchorRadius: context.shapes.resolve(anchorRadius),
           targetRadius: context.shapes.resolve(targetRadius),
           dialogWidth: dialogWidth,
-          spatialCurve: M3eFlags.of(context).enabled
-              ? Curves.easeInOutCubicEmphasized
-              : Curves.easeInOutCubic,
+          spatialCurve: Curves.easeInOutCubicEmphasized,
           reducedMotion: reducedMotion,
           child: child!,
         ),

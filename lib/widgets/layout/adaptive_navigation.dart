@@ -5,7 +5,7 @@ import 'dart:ui' as ui;
 import 'package:app_icons/app_icons.dart';
 import 'package:common_ui/common_ui.dart';
 import 'package:material_ui/material_ui.dart';
-import 'package:flutter/physics.dart';
+import 'package:flux_ui/flux_ui.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:m3e_ui/m3e_ui.dart';
 import 'package:window_manager/legacy.dart';
@@ -706,7 +706,7 @@ class _FloatingBottomBarShell extends StatelessWidget {
 ///
 /// 手势语义（单击/双击已选中项的动作派发）由调用方的
 /// [onDestinationSelected] 承载，与贴底 NavigationBar 完全一致。
-class _CapsuleNavBar extends StatefulWidget {
+class _CapsuleNavBar extends StatelessWidget {
   const _CapsuleNavBar({
     required this.selectedIndex,
     required this.onDestinationSelected,
@@ -721,57 +721,12 @@ class _CapsuleNavBar extends StatefulWidget {
   final bool labelless;
   final double itemHeight;
 
-  @override
-  State<_CapsuleNavBar> createState() => _CapsuleNavBarState();
-}
-
-class _CapsuleNavBarState extends State<_CapsuleNavBar>
-    with SingleTickerProviderStateMixin {
-  /// pill 位置（以槽位序号为单位的连续值），弹簧驱动
-  late final AnimationController _position;
-
-  static final SpringDescription _spring = M3eMotion.fastSpatial.description;
-
-  @override
-  void initState() {
-    super.initState();
-    _position = AnimationController.unbounded(vsync: this)
-      ..value = widget.selectedIndex.toDouble();
-  }
-
-  @override
-  void didUpdateWidget(_CapsuleNavBar oldWidget) {
-    super.didUpdateWidget(oldWidget);
-    if (widget.selectedIndex != oldWidget.selectedIndex) {
-      if (M3eFlags.of(context).enabled) {
-        _position.animateWith(
-          SpringSimulation(
-            _spring,
-            _position.value,
-            widget.selectedIndex.toDouble(),
-            0,
-          ),
-        );
-      } else {
-        _position.animateTo(
-          widget.selectedIndex.toDouble(),
-          duration: const Duration(milliseconds: 200),
-          curve: Curves.easeOutCubic,
-        );
-      }
-    }
-  }
-
-  @override
-  void dispose() {
-    _position.dispose();
-    super.dispose();
-  }
+  static final _spring = M3eMotion.fastSpatial.description;
 
   @override
   Widget build(BuildContext context) {
     final scheme = Theme.of(context).colorScheme;
-    final count = widget.destinations.length;
+    final count = destinations.length;
 
     // pill 底色：强调色 9% 淡底。TG Android 用 multAlpha(tabSelected, 0.09)，
     // iOS 降级态用中性黑/白低透明度 —— 取前者，选中项与主题强调色同源。
@@ -782,7 +737,7 @@ class _CapsuleNavBarState extends State<_CapsuleNavBar>
       explicitChildNodes: true,
       container: true,
       child: SizedBox(
-        height: widget.itemHeight,
+        height: itemHeight,
         child: LayoutBuilder(
           builder: (context, constraints) {
             final slot = constraints.maxWidth / count;
@@ -790,24 +745,21 @@ class _CapsuleNavBarState extends State<_CapsuleNavBar>
               children: [
                 // 滑动选中 pill：铺满整个条目槽位，位置弹簧插值，
                 // 并随弹簧速度横向拉伸。
-                AnimatedBuilder(
-                  animation: _position,
-                  builder: (context, _) {
+                FluxSelectionMotion(
+                  index: selectedIndex,
+                  spring: _spring,
+                  builder: (context, position, velocity) {
                     // 入口增删导致越界时收敛到有效区间
-                    final pos = _position.value.clamp(
-                      0.0,
-                      (count - 1).toDouble(),
-                    );
+                    final pos = position.clamp(0.0, (count - 1).toDouble());
                     final stretch = axisStretch(
-                      _position.velocity /
-                          _CapsuleMetrics.fullStretchSlotsPerSecond,
+                      velocity / _CapsuleMetrics.fullStretchSlotsPerSecond,
                       maxStretch: _CapsuleMetrics.maxStretch,
                     );
                     return Positioned(
                       left: slot * pos,
                       top: 0,
                       width: slot,
-                      height: widget.itemHeight,
+                      height: itemHeight,
                       child: IgnorePointer(
                         child: Transform(
                           // 只横向拉伸；纵向不动（纵向一起缩会变成「弹性
@@ -841,10 +793,10 @@ class _CapsuleNavBarState extends State<_CapsuleNavBar>
                       for (var i = 0; i < count; i++)
                         Expanded(
                           child: _CapsuleNavItem(
-                            dest: widget.destinations[i],
-                            selected: i == widget.selectedIndex,
-                            labelless: widget.labelless,
-                            onTap: () => widget.onDestinationSelected(i),
+                            dest: destinations[i],
+                            selected: i == selectedIndex,
+                            labelless: labelless,
+                            onTap: () => onDestinationSelected(i),
                           ),
                         ),
                     ],

@@ -15,7 +15,6 @@ void main() {
       var refreshes = 0;
       await tester.pumpWidget(
         MaterialApp(
-          theme: ThemeData(extensions: const [M3eFlags(enabled: true)]),
           home: UiDecor(
             loadingIndicator: decorated ? _testLoadingDecoration : null,
             child: Scaffold(
@@ -146,78 +145,68 @@ void main() {
     }
   }
 
-  for (final expressive in [true, false]) {
-    testWidgets('达到提示阈值后松手立即刷新，M3E=$expressive', (tester) async {
-      final completion = Completer<void>();
-      var refreshes = 0;
-      await tester.pumpWidget(
-        MaterialApp(
-          theme: ThemeData(extensions: [M3eFlags(enabled: expressive)]),
-          home: Scaffold(
-            body: M3eRefreshIndicator(
-              onPullExtentChanged: (_) {},
-              onRefresh: () {
-                refreshes++;
-                return completion.future;
-              },
-              child: ListView(
-                physics: const AlwaysScrollableScrollPhysics(
-                  parent: ClampingScrollPhysics(),
-                ),
-                children: const [SizedBox(height: 1200)],
+  testWidgets('达到提示阈值后松手立即刷新', (tester) async {
+    final completion = Completer<void>();
+    var refreshes = 0;
+    await tester.pumpWidget(
+      MaterialApp(
+        home: Scaffold(
+          body: M3eRefreshIndicator(
+            onPullExtentChanged: (_) {},
+            onRefresh: () {
+              refreshes++;
+              return completion.future;
+            },
+            child: ListView(
+              physics: const AlwaysScrollableScrollPhysics(
+                parent: ClampingScrollPhysics(),
               ),
+              children: const [SizedBox(height: 1200)],
             ),
           ),
         ),
-      );
-      final drag = await tester.startGesture(const Offset(200, 150));
-      await drag.moveBy(const Offset(0, 20));
-      await tester.pump();
-      await drag.moveBy(const Offset(0, 50));
-      await tester.pump();
-      expect(_pullProgress(tester), inExclusiveRange(0, 1));
-      expect(refreshes, 0);
-      // 600 高视口的触发距离为 100，覆盖旧逻辑错误取消的 100～150 区间。
-      await drag.moveBy(const Offset(0, 60));
-      await tester.pump();
-      expect(_pullProgress(tester), 1);
-      expect(refreshes, 0);
-      await drag.up();
-      await tester.pump();
-      await tester.pump(const Duration(milliseconds: 200));
-      expect(refreshes, 1);
-      expect(find.byType(M3eCircularProgress), findsNothing);
-      expect(find.byType(LoadingSpinner), findsOneWidget);
-      completion.complete();
-      await tester.pump();
-      await tester.pump();
-      expect(find.byType(LoadingSpinner), findsWidgets);
-      await tester.pumpAndSettle();
-      expect(find.byType(LoadingSpinner), findsNothing);
-      expect(tester.takeException(), isNull);
-    });
-  }
+      ),
+    );
+    final drag = await tester.startGesture(const Offset(200, 150));
+    await drag.moveBy(const Offset(0, 20));
+    await tester.pump();
+    await drag.moveBy(const Offset(0, 50));
+    await tester.pump();
+    expect(_pullProgress(tester), inExclusiveRange(0, 1));
+    expect(refreshes, 0);
+    // 600 高视口的触发距离为 100，覆盖旧逻辑错误取消的 100～150 区间。
+    await drag.moveBy(const Offset(0, 60));
+    await tester.pump();
+    expect(_pullProgress(tester), 1);
+    expect(refreshes, 0);
+    await drag.up();
+    await tester.pump();
+    await tester.pump(const Duration(milliseconds: 200));
+    expect(refreshes, 1);
+    expect(find.byType(M3eCircularProgress), findsNothing);
+    expect(find.byType(LoadingSpinner), findsOneWidget);
+    completion.complete();
+    await tester.pump();
+    await tester.pump();
+    expect(find.byType(LoadingSpinner), findsWidgets);
+    await tester.pumpAndSettle();
+    expect(find.byType(LoadingSpinner), findsNothing);
+    expect(tester.takeException(), isNull);
+  });
 
   for (final mode in RefreshIndicatorTriggerMode.values) {
-    for (final variant in [
-      (expressive: true, stretch: false),
-      (expressive: false, stretch: false),
-      (expressive: false, stretch: true),
-    ]) {
-      testWidgets('连续滚动到顶部后按触发模式刷新 $mode $variant', (tester) async {
+    for (final stretch in [false, true]) {
+      testWidgets('连续滚动到顶部后按触发模式刷新 $mode stretch=$stretch', (tester) async {
         final controller = ScrollController(initialScrollOffset: 100);
         addTearDown(controller.dispose);
         final completion = Completer<void>();
         var refreshes = 0;
         await tester.pumpWidget(
           MaterialApp(
-            theme: ThemeData(
-              extensions: [M3eFlags(enabled: variant.expressive)],
-            ),
             home: Scaffold(
               body: M3eRefreshIndicator(
                 triggerMode: mode,
-                onPullExtentChanged: variant.stretch ? (_) {} : null,
+                onPullExtentChanged: stretch ? (_) {} : null,
                 onRefresh: () {
                   refreshes++;
                   return completion.future;
@@ -262,50 +251,80 @@ void main() {
     }
   }
 
-  for (final expressive in [true, false]) {
-    testWidgets('拉伸进度覆盖取消、刷新等待和回弹，M3E=$expressive', (tester) async {
-      final extents = <double>[];
-      final completion = Completer<void>();
-      var refreshes = 0;
-      await tester.pumpWidget(
-        MaterialApp(
-          theme: ThemeData(extensions: [M3eFlags(enabled: expressive)]),
-          home: Scaffold(
-            body: M3eRefreshIndicator(
-              onPullExtentChanged: extents.add,
-              onRefresh: () {
-                refreshes++;
-                return completion.future;
-              },
-              child: ListView(
-                physics: const AlwaysScrollableScrollPhysics(),
-                children: const [SizedBox(height: 1000)],
-              ),
+  testWidgets('拉伸进度覆盖取消、刷新等待和回弹', (tester) async {
+    final extents = <double>[];
+    final completion = Completer<void>();
+    var refreshes = 0;
+    await tester.pumpWidget(
+      MaterialApp(
+        home: Scaffold(
+          body: M3eRefreshIndicator(
+            onPullExtentChanged: extents.add,
+            onRefresh: () {
+              refreshes++;
+              return completion.future;
+            },
+            child: ListView(
+              physics: const AlwaysScrollableScrollPhysics(),
+              children: const [SizedBox(height: 1000)],
             ),
           ),
         ),
-      );
-      final listElement = tester.element(find.byType(ListView));
-      await tester.drag(find.byType(ListView), const Offset(0, 60));
-      await tester.pumpAndSettle();
-      expect(refreshes, 0);
-      expect(extents.any((extent) => extent > 0), isTrue);
-      expect(extents.last, 0);
-      extents.clear();
+      ),
+    );
+    final listElement = tester.element(find.byType(ListView));
+    await tester.drag(find.byType(ListView), const Offset(0, 60));
+    await tester.pumpAndSettle();
+    expect(refreshes, 0);
+    expect(extents.any((extent) => extent > 0), isTrue);
+    expect(extents.last, 0);
+    extents.clear();
 
-      await tester.drag(find.byType(ListView), const Offset(0, 400));
-      await tester.pump();
-      expect(extents.any((extent) => extent > 60), isTrue);
-      await tester.pump(const Duration(milliseconds: 200));
-      expect(refreshes, 1);
-      expect(extents.last, greaterThan(0));
-      completion.complete();
-      await tester.pumpAndSettle();
-      expect(extents.last, 0);
-      expect(tester.element(find.byType(ListView)), same(listElement));
-      expect(tester.takeException(), isNull);
-    });
-  }
+    await tester.drag(find.byType(ListView), const Offset(0, 400));
+    await tester.pump();
+    expect(extents.any((extent) => extent > 60), isTrue);
+    await tester.pump(const Duration(milliseconds: 200));
+    expect(refreshes, 1);
+    expect(extents.last, greaterThan(0));
+    completion.complete();
+    await tester.pumpAndSettle();
+    expect(extents.last, 0);
+    expect(tester.element(find.byType(ListView)), same(listElement));
+    expect(tester.takeException(), isNull);
+  });
+
+  testWidgets('编程式刷新在吸附和等待期间共用同一次请求', (tester) async {
+    final key = GlobalKey<M3eRefreshIndicatorState>();
+    final completion = Completer<void>();
+    var refreshes = 0;
+    await tester.pumpWidget(
+      MaterialApp(
+        home: Scaffold(
+          body: M3eRefreshIndicator(
+            key: key,
+            onRefresh: () {
+              refreshes++;
+              return completion.future;
+            },
+            child: const SizedBox.expand(),
+          ),
+        ),
+      ),
+    );
+    final state = key.currentState!;
+    final pending = state.show();
+    expect(state.show(), same(pending));
+    await tester.pump();
+    await tester.pump(const Duration(milliseconds: 200));
+    expect(refreshes, 1);
+    expect(state.show(), same(pending));
+    expect(_indeterminate, findsOneWidget);
+    completion.complete();
+    await tester.pumpAndSettle();
+    await pending;
+    expect(refreshes, 1);
+    expect(find.byType(LoadingSpinner), findsNothing);
+  });
 
   testWidgets('顶部拖动不重建列表子树(树形状稳定)', (tester) async {
     final controller = ScrollController();
@@ -380,11 +399,7 @@ final _indeterminate = find.byWidgetPredicate(
 );
 
 double _pullProgress(WidgetTester tester) =>
-    switch (tester.widget(_determinate)) {
-      LoadingSpinner(:final progress) => progress!,
-      M3eCircularProgress(:final value) => value!,
-      final widget => throw StateError('未知进度组件 $widget'),
-    };
+    tester.widget<LoadingSpinner>(_determinate).progress!;
 
 Matrix4 _overPullRotation(WidgetTester tester) => tester
     .widget<Transform>(

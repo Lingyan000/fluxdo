@@ -1,4 +1,5 @@
 import 'package:app_icons/app_icons.dart';
+import 'package:common_ui/common_ui.dart' show isReducedMotionEnabled;
 import 'package:material_ui/material_ui.dart';
 import 'package:m3e_ui/m3e_ui.dart';
 import 'package:flutter/services.dart';
@@ -87,10 +88,7 @@ class _TopicsFabState extends ConsumerState<TopicsFab>
     // isCurrentOf 会在 push/pop 时通知，普通重建和滚动不会重播入场。
     final routeVisible = ModalRoute.isCurrentOf(context) ?? true;
     final present = widget.isActive && routeVisible;
-    final reduceMotion =
-        !M3eFlags.of(context).enabled ||
-        MediaQuery.disableAnimationsOf(context) ||
-        MediaQuery.reduceMotionOf(context);
+    final reduceMotion = isReducedMotionEnabled(context);
     // IndexedStack 非活跃 tab 会禁用 ticker，反向动画无法推进。
     // 回来时从零入场，不能沿用冻结在 1 的旧进度而跳过 Appearing。
     if (!present && !TickerMode.valuesOf(context).enabled) {

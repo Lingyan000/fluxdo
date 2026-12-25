@@ -517,11 +517,7 @@ class _ToastViewState extends State<_ToastView> with TickerProviderStateMixin {
   /// 同一件事又发生一次：徽章弹一下，告诉用户"这次也生效了"
   void _onPulse() {
     if (!mounted) return;
-    final expressive =
-        !(MediaQuery.disableAnimationsOf(context) ||
-            MediaQuery.reduceMotionOf(context)) &&
-        M3eFlags.of(context).enabled;
-    if (expressive) _pulse.forward(from: 0);
+    if (!isReducedMotionEnabled(context)) _pulse.forward(from: 0);
   }
 
   void _onDataChanged() {
@@ -588,19 +584,14 @@ class _ToastViewState extends State<_ToastView> with TickerProviderStateMixin {
     final theme = Theme.of(context);
     final colorScheme = theme.colorScheme;
     final isDark = theme.brightness == Brightness.dark;
-    // 减弱动效：只保留淡入淡出；M3E 关闭：保留位移，去掉形变与回弹
-    final reduceMotion =
-        (MediaQuery.disableAnimationsOf(context) ||
-        MediaQuery.reduceMotionOf(context));
-    final expressive = !reduceMotion && M3eFlags.of(context).enabled;
+    // 减弱动效时保留淡入淡出。
+    final animate = !isReducedMotionEnabled(context);
     final data = widget.session.data.value;
     final t = _enter.value;
 
-    final lift = reduceMotion
-        ? 1.0
-        : (expressive ? _liftSpring : Curves.easeOutCubic).transform(t);
-    final reveal = expressive ? _revealSpring.transform(t) : 1.0;
-    final content = expressive ? _contentCurve.transform(t) : 1.0;
+    final lift = animate ? _liftSpring.transform(t) : 1.0;
+    final reveal = animate ? _revealSpring.transform(t) : 1.0;
+    final content = animate ? _contentCurve.transform(t) : 1.0;
     final dragFade = (1.0 + _dragOffset / 120).clamp(0.0, 1.0);
 
     return Opacity(
@@ -637,13 +628,13 @@ class _ToastViewState extends State<_ToastView> with TickerProviderStateMixin {
                     factor: reveal,
                     child: AnimatedSize(
                       duration: const Duration(milliseconds: 480),
-                      curve: expressive ? _resizeSpring : Curves.easeOutCubic,
+                      curve: animate ? _resizeSpring : Curves.easeOutCubic,
                       alignment: Alignment.centerLeft,
                       child: _buildContent(
                         context,
                         data,
                         colorScheme,
-                        expressive: expressive,
+                        animate: animate,
                         content: content,
                       ),
                     ),
@@ -661,7 +652,7 @@ class _ToastViewState extends State<_ToastView> with TickerProviderStateMixin {
     BuildContext context,
     _ToastData data,
     ColorScheme colorScheme, {
-    required bool expressive,
+    required bool animate,
     required double content,
   }) {
     final theme = Theme.of(context);
@@ -675,10 +666,10 @@ class _ToastViewState extends State<_ToastView> with TickerProviderStateMixin {
     final badgeBg = Color.lerp(fromBg, toBg, colorT)!;
     final badgeFg = Color.lerp(fromFg, toFg, colorT)!;
 
-    final petalIn = expressive ? _petalSpring.transform(t) : 1.0;
-    final popScale = expressive && settling ? _settleScale.transform(s) : 1.0;
-    final popTilt = expressive && settling ? _settleTilt.transform(s) : 0.0;
-    final pulseScale = expressive && _pulse.isAnimating
+    final petalIn = animate ? _petalSpring.transform(t) : 1.0;
+    final popScale = animate && settling ? _settleScale.transform(s) : 1.0;
+    final popTilt = animate && settling ? _settleTilt.transform(s) : 0.0;
+    final pulseScale = animate && _pulse.isAnimating
         ? _pulseScale.transform(_pulse.value)
         : 1.0;
     // 下载态花瓣错开半瓣，完成时转回正位
@@ -688,7 +679,7 @@ class _ToastViewState extends State<_ToastView> with TickerProviderStateMixin {
       colorT,
     )!;
     final check = math.min(
-      expressive ? _checkCurve.transform(t) : 1.0,
+      animate ? _checkCurve.transform(t) : 1.0,
       settling ? _settleCheckCurve.transform(s) : 1.0,
     );
 
@@ -713,7 +704,6 @@ class _ToastViewState extends State<_ToastView> with TickerProviderStateMixin {
             kind: data.kind,
             background: badgeBg,
             foreground: badgeFg,
-            petal: M3eFlags.of(context).enabled,
             scale: lerpDouble(0.72, 1, petalIn)! * popScale * pulseScale,
             tilt: lerpDouble(-0.72, 0, petalIn)! + popTilt + baseTilt,
             check: check,
@@ -800,13 +790,12 @@ class _ToastViewState extends State<_ToastView> with TickerProviderStateMixin {
       kind == _ToastKind.download ? math.pi / 8 : 0;
 }
 
-/// 状态徽章：花瓣底（M3E 关闭时为圆）+ 状态字形
+/// 状态徽章：花瓣底和状态字形
 class _ToastBadge extends StatelessWidget {
   const _ToastBadge({
     required this.kind,
     required this.background,
     required this.foreground,
-    required this.petal,
     required this.scale,
     required this.tilt,
     required this.check,
@@ -818,7 +807,6 @@ class _ToastBadge extends StatelessWidget {
   final _ToastKind kind;
   final Color background;
   final Color foreground;
-  final bool petal;
   final double scale;
   final double tilt;
   final double check;
@@ -868,9 +856,7 @@ class _ToastBadge extends StatelessWidget {
             Positioned.fill(
               child: Transform.rotate(
                 angle: tilt,
-                child: CustomPaint(
-                  painter: _BadgePainter(color: background, petal: petal),
-                ),
+                child: CustomPaint(painter: _BadgePainter(color: background)),
               ),
             ),
             glyph,
@@ -883,10 +869,9 @@ class _ToastBadge extends StatelessWidget {
 
 /// 八瓣花瓣：r(θ) = R·(1 + 0.1·cos 8θ)，外接圆恰好是徽章尺寸
 class _BadgePainter extends CustomPainter {
-  _BadgePainter({required this.color, required this.petal});
+  _BadgePainter({required this.color});
 
   final Color color;
-  final bool petal;
 
   static const _lobes = 8;
   static const _depth = 0.1;
@@ -899,10 +884,6 @@ class _BadgePainter extends CustomPainter {
       ..isAntiAlias = true;
     final center = size.center(Offset.zero);
     final outer = size.shortestSide / 2;
-    if (!petal) {
-      canvas.drawCircle(center, outer, paint);
-      return;
-    }
     final base = outer / (1 + _depth);
     final path = Path();
     for (var i = 0; i < _samples; i++) {
@@ -920,8 +901,7 @@ class _BadgePainter extends CustomPainter {
   }
 
   @override
-  bool shouldRepaint(_BadgePainter oldDelegate) =>
-      oldDelegate.color != color || oldDelegate.petal != petal;
+  bool shouldRepaint(_BadgePainter oldDelegate) => oldDelegate.color != color;
 }
 
 /// 进度胶囊占住顶部时，普通提示整体下移让位；进度提示收尾后升回原位。

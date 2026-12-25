@@ -1,16 +1,14 @@
 import 'dart:ui' as ui;
 
+import 'package:flux_ui/flux_ui.dart';
 import 'package:material_ui/material_ui.dart';
 
 import 'glass_settings.dart';
 
+export 'package:flux_ui/flux_ui.dart' show isReducedMotionEnabled;
+
 /// 模糊半径低于该阈值时关闭 [ImageFiltered]，避免静止态或尾帧常驻离屏缓冲。
 const double kBlurTransitionDisableThreshold = 0.25;
-
-/// 是否处于系统减弱动态效果状态（同时检查 Android/桌面与 iOS/macOS 信号）。
-bool isReducedMotionEnabled(BuildContext context) =>
-    MediaQuery.disableAnimationsOf(context) ||
-    MediaQuery.reduceMotionOf(context);
 
 /// 当前上下文是否允许启用内容级光学模糊过渡。
 ///

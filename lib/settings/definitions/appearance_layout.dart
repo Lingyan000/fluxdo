@@ -10,7 +10,6 @@ enum AppearanceSection {
     'pageTransition',
     'predictiveBackMode',
     'fullscreenSwipeBack',
-    'm3eStyle',
     'glassEnabled',
     'glassEffectLevel',
     'dialogBlur',

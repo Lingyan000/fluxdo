@@ -470,23 +470,6 @@ List<SettingsGroup> buildAppearanceSearchGroups(BuildContext context) {
       ],
     ),
 
-    // ── M3E 风格 ─────────────────────────────────────────────────
-    SettingsGroup(
-      title: l10n.appearance_m3eStyle,
-      icon: AppIcons.motion,
-      items: [
-        SwitchModel(
-          id: 'm3eStyle',
-          title: l10n.appearance_m3eStyle,
-          subtitle: l10n.appearance_m3eStyleDesc,
-          icon: AppIcons.motion,
-          getValue: (ref) => ref.watch(themeProvider).m3eEnabled,
-          onChanged: (ref, v) =>
-              ref.read(themeProvider.notifier).setM3eEnabled(v),
-        ),
-      ],
-    ),
-
     // ── 玻璃组件 ──────────────────────────────────────────────────
     SettingsGroup(
       title: l10n.appearance_glass,

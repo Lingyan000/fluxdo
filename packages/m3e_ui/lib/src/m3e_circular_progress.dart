@@ -1,8 +1,7 @@
 import 'dart:math' as math;
 
+import 'package:common_ui/common_ui.dart' show isReducedMotionEnabled;
 import 'package:material_ui/material_ui.dart';
-
-import 'm3e_flags.dart';
 
 /// Material 3 Expressive wavy 圆形进度环(确定态 + 不定态)。
 ///
@@ -18,8 +17,6 @@ import 'm3e_flags.dart';
 ///   走 Material 官方不定态状态机(head/tail 各 1333ms fastOutSlowIn、
 ///   2222ms/圈附加旋转),波浪弧绕环追逐,不画 track;
 /// - 波形恒以 1 波长/秒绕环爬行。
-///
-/// M3E 开关关闭时回退 [CircularProgressIndicator]。
 class M3eCircularProgress extends StatefulWidget {
   /// 进度 0..1;null = 不定态。
   final double? value;
@@ -89,6 +86,7 @@ class _M3eCircularProgressState extends State<M3eCircularProgress>
       CurveTween(curve: const SawTooth(_kRotationCount));
 
   bool get _indeterminate => widget.value == null;
+  bool _reducedMotion = false;
 
   @override
   void initState() {
@@ -106,7 +104,20 @@ class _M3eCircularProgressState extends State<M3eCircularProgress>
       duration: _kAmplitudeAnimDuration,
       value: _targetAmplitude(widget.value),
     );
-    _syncTickers();
+  }
+
+  @override
+  void didChangeDependencies() {
+    super.didChangeDependencies();
+    _reducedMotion = isReducedMotionEnabled(context);
+    if (_reducedMotion) {
+      _wave.stop();
+      // 首帧弧长为零。取第一个伸缩周期的中点，显示完整的开放弧。
+      _spin.value = .5 / _kPathCount;
+      _amplitude.value = _targetAmplitude(widget.value);
+    } else {
+      _syncTickers();
+    }
   }
 
   double _targetAmplitude(double? v) {
@@ -115,6 +126,7 @@ class _M3eCircularProgressState extends State<M3eCircularProgress>
   }
 
   void _syncTickers() {
+    if (!mounted || _reducedMotion) return;
     final needsWave = _amplitude.value > 0 || _amplitude.isAnimating;
     if (needsWave && !_wave.isAnimating) {
       _wave.repeat();
@@ -132,7 +144,11 @@ class _M3eCircularProgressState extends State<M3eCircularProgress>
   void didUpdateWidget(M3eCircularProgress oldWidget) {
     super.didUpdateWidget(oldWidget);
     final target = _targetAmplitude(widget.value);
-    if (target != _amplitude.value || _amplitude.isAnimating) {
+    if (_reducedMotion) {
+      _amplitude.value = target;
+      return;
+    }
+    if (target != _targetAmplitude(oldWidget.value)) {
       _amplitude
           .animateTo(
             target,
@@ -155,20 +171,6 @@ class _M3eCircularProgressState extends State<M3eCircularProgress>
 
   @override
   Widget build(BuildContext context) {
-    if (!M3eFlags.of(context).enabled) {
-      return SizedBox(
-        width: widget.size,
-        height: widget.size,
-        child: CircularProgressIndicator(
-          value: widget.value?.clamp(0.0, 1.0),
-          strokeWidth: widget.strokeWidth,
-          color: widget.color,
-          backgroundColor: widget.trackColor,
-          padding: EdgeInsets.zero,
-        ),
-      );
-    }
-
     final scheme = Theme.of(context).colorScheme;
     final v = widget.value?.clamp(0.0, 1.0);
     return Semantics(

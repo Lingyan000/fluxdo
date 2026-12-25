@@ -3,7 +3,7 @@
 import 'dart:math' as math;
 import 'dart:ui' as ui show PathOperation;
 
-import 'package:material_ui/material_ui.dart';
+import 'package:flutter/widgets.dart';
 
 part 'icon_glyph.dart';
 part 'navigation_icon_painter.dart';

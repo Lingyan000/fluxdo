@@ -7,7 +7,6 @@ import 'package:dio/dio.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:just_audio_platform_interface/just_audio_platform_interface.dart';
-import 'package:m3e_ui/m3e_ui.dart';
 import 'package:material_ui/material_ui.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 // 测试替换视频播放器平台后端，验证失败后自动切到本机 Range 代理。
@@ -236,7 +235,6 @@ Widget _wrapApp(Widget child) {
         useMaterial3: true,
         colorScheme: scheme,
         extensions: [
-          const M3eFlags(enabled: false),
           UiShapes.standard,
           UiEmphasis(accent: scheme.primary, selected: scheme.primary),
           ThemeStyle.material,

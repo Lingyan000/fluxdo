@@ -20,17 +20,13 @@ Widget _host(
   Widget child, {
   ThemeScene? scene = ThemeScene.galaxy,
   bool dial = false,
-  bool expressive = true,
   bool reduce = false,
   bool disable = false,
   bool visible = true,
   Brightness brightness = Brightness.light,
 }) => MaterialApp(
   themeAnimationDuration: Duration.zero,
-  theme: ThemeData(
-    brightness: brightness,
-    extensions: [M3eFlags(enabled: expressive)],
-  ),
+  theme: ThemeData(brightness: brightness),
   home: MediaQuery(
     data: MediaQueryData(reduceMotion: reduce, disableAnimations: disable),
     child: TickerMode(
@@ -62,17 +58,12 @@ Future<Uint8List> _pixels(WidgetTester tester) async {
 }
 
 void main() {
-  testWidgets('刻度加载保留小尺寸和下拉状态，减弱动效或关闭 M3E 时回退', (tester) async {
+  testWidgets('刻度加载保留小尺寸和下拉状态，减弱动效时保留静态刻度', (tester) async {
     const group = Column(
       mainAxisSize: MainAxisSize.min,
       children: [
         LoadingSpinner(size: 16),
-        M3eRefreshProgress(
-          progress: .6,
-          refreshing: false,
-          armed: false,
-          size: 38,
-        ),
+        M3eRefreshProgress(progress: .6, refreshing: false, size: 38),
         AppEmptyIcon(Symbols.notifications_rounded),
       ],
     );
@@ -92,10 +83,11 @@ void main() {
       _host(group, scene: null, dial: true, reduce: true),
     );
     expect(tester.hasRunningAnimations, isFalse);
-    await tester.pumpWidget(
-      _host(group, scene: null, dial: true, expressive: false),
-    );
+    expect(rings, findsNWidgets(2));
+    expect(tester.widget<ThemeLoadingIndicator>(rings.last).pullProgress, .6);
+    await tester.pumpWidget(_host(group, scene: null));
     expect(rings, findsNothing);
+    expect(find.byKey(const ValueKey('refresh-pull-progress')), findsOneWidget);
     await tester.pumpWidget(_host(group, scene: ThemeScene.spring, dial: true));
     expect(
       tester.widget<ThemeLoadingIndicator>(rings.first).scene,
@@ -281,7 +273,6 @@ void main() {
           M3eRefreshProgress(
             progress: progress ?? 1,
             refreshing: progress == null,
-            armed: progress == 1,
             size: 38,
           ),
           scene: null,
@@ -314,7 +305,6 @@ void main() {
             M3eRefreshProgress(
               size: 38,
               progress: progress ?? 1,
-              armed: progress == 1,
               refreshing: progress == null,
             ),
             scene: scene,
@@ -347,14 +337,8 @@ void main() {
       await tester.pumpWidget(const SizedBox.shrink());
     });
 
-    testWidgets('${scene.name} 刷新在减少动态、停用动画或隐藏时静止，关闭 M3E 用经典样式', (
-      tester,
-    ) async {
-      const refresh = M3eRefreshProgress(
-        progress: 1,
-        armed: false,
-        refreshing: true,
-      );
+    testWidgets('${scene.name} 刷新在减少动态、停用动画或隐藏时静止', (tester) async {
+      const refresh = M3eRefreshProgress(progress: 1, refreshing: true);
       for (final host in [
         _host(refresh, scene: scene, reduce: true),
         _host(refresh, scene: scene, disable: true),
@@ -375,8 +359,9 @@ void main() {
         await tester.pump(const Duration(milliseconds: 250));
         expect(listEquals(frame, await _pixels(tester)), isFalse);
       }
-      await tester.pumpWidget(_host(refresh, scene: scene, expressive: false));
+      await tester.pumpWidget(_host(refresh, scene: null));
       expect(find.byType(ThemeLoadingIndicator), findsNothing);
+      expect(find.byType(LoadingSpinner), findsOneWidget);
       await tester.pumpWidget(const SizedBox.shrink());
     });
   }
@@ -391,7 +376,6 @@ void main() {
         const LoadingSpinner(size: 18, progress: .7),
         M3eRefreshProgress(
           progress: .5,
-          armed: false,
           refreshing: refreshing,
           size: 38,
           color: color,
@@ -424,15 +408,23 @@ void main() {
     await tester.pumpWidget(_host(group(false), scene: null));
     expect(find.byType(ThemeLoadingIndicator), findsNothing);
     expect(find.byKey(const ValueKey('refresh-pull-progress')), findsOneWidget);
-    await tester.pumpWidget(_host(group(false), expressive: false));
-    expect(find.byType(ThemeLoadingIndicator), findsNothing);
-    expect(find.byType(M3eCircularProgress), findsOneWidget);
+    final pull = tester.widget<LoadingSpinner>(
+      find.byKey(const ValueKey('refresh-pull-progress')),
+    );
+    expect(pull.progress, .5);
+    expect(pull.size, 38);
+    expect(pull.color, color);
     await tester.pumpWidget(_host(const LoadingSpinner(progress: .8)));
     await tester.pumpAndSettle();
     expect(find.byType(ThemeLoadingIndicator), findsNothing);
-    await tester.pumpWidget(_host(const LoadingSpinner(), expressive: false));
+    expect(
+      tester.widget<LoadingSpinner>(find.byType(LoadingSpinner)).progress,
+      .8,
+    );
+    await tester.pumpWidget(_host(const LoadingSpinner(), scene: null));
     expect(find.byType(ThemeLoadingIndicator), findsNothing);
-    expect(find.byType(CircularProgressIndicator), findsOneWidget);
+    expect(find.byType(CircularProgressIndicator), findsNothing);
+    expect(tester.hasRunningAnimations, isTrue);
     await tester.pumpWidget(const SizedBox.shrink());
   });
 }

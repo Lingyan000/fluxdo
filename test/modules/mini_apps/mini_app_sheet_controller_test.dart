@@ -107,7 +107,7 @@ void main() {
     },
   );
 
-  testWidgets('reduced motion settles immediately; classic motion completes', (
+  testWidgets('reduced motion settles immediately; restoring motion animates', (
     tester,
   ) async {
     final sheet = MiniAppSheetController(tester)..extent = 600;
@@ -119,7 +119,6 @@ void main() {
     await closed;
     expect(sheet.isOpen, isFalse);
     sheet.reduceMotion = false;
-    sheet.expressive = false;
     sheet.open();
     await tester.pump();
     await tester.pump(const Duration(milliseconds: 100));

@@ -116,9 +116,6 @@ class ThemeState {
   /// 用户自定义主题（与 [ThemeRegistry.custom] 同步，变化时触发重建）
   final List<ThemeSpec> customThemes;
 
-  /// M3E 组件风格总开关（加载动画/进度条/滑块/按钮形变/下拉刷新）
-  final bool m3eEnabled;
-
   /// 透明模式的背景配置
   final AppBackground background;
 
@@ -145,7 +142,6 @@ class ThemeState {
     this.festivalDecorEnabled = true,
     this.debugFestivalId,
     this.customThemes = const [],
-    this.m3eEnabled = true,
     this.background = const AppBackground(),
   });
 
@@ -292,7 +288,6 @@ class ThemeState {
     bool? festivalDecorEnabled,
     String? Function()? debugFestivalId,
     List<ThemeSpec>? customThemes,
-    bool? m3eEnabled,
     AppBackground? background,
   }) {
     return ThemeState(
@@ -323,7 +318,6 @@ class ThemeState {
           ? debugFestivalId()
           : this.debugFestivalId,
       customThemes: customThemes ?? this.customThemes,
-      m3eEnabled: m3eEnabled ?? this.m3eEnabled,
       background: background ?? this.background,
     );
   }
@@ -348,7 +342,6 @@ class ThemeNotifier extends StateNotifier<ThemeState> {
   static const String _festivalSkippedKey = 'festival_skipped';
   static const String _festivalDecorKey = 'festival_decor';
   static const String _fontMonoKey = 'font_mono';
-  static const String _m3eEnabledKey = 'm3e_enabled';
   static const String _bgImagePathKey = 'bg_image_path';
   static const String _bgScrimLightKey = 'bg_scrim_light';
   static const String _bgScrimDarkKey = 'bg_scrim_dark';
@@ -600,7 +593,6 @@ class ThemeNotifier extends StateNotifier<ThemeState> {
       festival: FestivalCalendar.activeOn(FestivalCalendar.clock()),
       festivalDecorEnabled: prefs.getBool(_festivalDecorKey) ?? true,
       customThemes: customThemes,
-      m3eEnabled: prefs.getBool(_m3eEnabledKey) ?? true,
       background: background,
     );
   }
@@ -692,11 +684,6 @@ class ThemeNotifier extends StateNotifier<ThemeState> {
   Future<void> setSchemeVariant(DynamicSchemeVariant variant) async {
     state = state.copyWith(schemeVariant: variant);
     await _prefs.setString(_schemeVariantKey, variant.name);
-  }
-
-  Future<void> setM3eEnabled(bool value) async {
-    state = state.copyWith(m3eEnabled: value);
-    await _prefs.setBool(_m3eEnabledKey, value);
   }
 
   Future<void> setBackgroundImage(String path) async {

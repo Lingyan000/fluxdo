@@ -97,8 +97,6 @@
   "appearance_languageZhHK": "繁體中文（香港）",
   "appearance_languageZhTW": "繁體中文（台灣）",
   "appearance_large": "Large",
-  "appearance_m3eStyle": "M3E Component Style",
-  "appearance_m3eStyleDesc": "Loading animation, progress, button morph and pull-to-refresh",
   "appearance_motion": "Transitions & gestures",
   "appearance_pageTransition": "Page transition",
   "appearance_pageTransitionDesc": "Choose page transition style; all styles track swipe gestures",

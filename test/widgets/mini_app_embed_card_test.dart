@@ -89,7 +89,6 @@ void main() {
         theme: ThemeData(
           colorScheme: themes.light,
           extensions: const [
-            M3eFlags(),
             SegmentedCardStyle(mode: SegmentedCardMode.segmented),
           ],
         ),

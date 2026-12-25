@@ -5,6 +5,41 @@ import 'package:flutter_test/flutter_test.dart';
 import 'package:m3e_ui/m3e_ui.dart';
 
 void main() {
+  for (final indicator in const [
+    LoadingSpinner(color: Colors.red),
+    M3eCircularProgress(color: Colors.red),
+    M3eLinearProgress(color: Colors.red),
+  ]) {
+    testWidgets('${indicator.runtimeType} 减少动态时保留可见静帧，恢复后继续', (tester) async {
+      Future<void> pump(MediaQueryData data) => tester.pumpWidget(
+        MaterialApp(
+          home: MediaQuery(
+            data: data,
+            child: Center(child: indicator),
+          ),
+        ),
+      );
+
+      for (final data in const [
+        MediaQueryData(reduceMotion: true),
+        MediaQueryData(disableAnimations: true),
+      ]) {
+        await pump(data);
+        expect(tester.hasRunningAnimations, isFalse);
+        final widget = find.byWidget(indicator);
+        expect(
+          find.descendant(of: widget, matching: find.byType(CustomPaint)),
+          paints..path(color: Colors.red),
+        );
+        if (indicator is! LoadingSpinner) {
+          expect(tester.getSemantics(widget).value, isEmpty);
+        }
+        await pump(const MediaQueryData());
+        expect(tester.hasRunningAnimations, isTrue);
+      }
+    });
+  }
+
   testWidgets('标准分页加载完整周期保留留白且图形大于紧凑尺寸', (tester) async {
     await tester.pumpWidget(
       const MaterialApp(home: Center(child: LoadingSpinner.standard())),
@@ -75,15 +110,13 @@ void main() {
   });
 
   testWidgets('确定态随进度绘制且不驱动帧，可与不定态互相切换', (tester) async {
-    Future<void> pumpSpinner(double? progress, {bool expressive = true}) =>
-        tester.pumpWidget(
-          MaterialApp(
-            theme: ThemeData(extensions: [M3eFlags(enabled: expressive)]),
-            home: Scaffold(
-              body: Center(child: LoadingSpinner(progress: progress)),
-            ),
-          ),
-        );
+    Future<void> pumpSpinner(double? progress) => tester.pumpWidget(
+      MaterialApp(
+        home: Scaffold(
+          body: Center(child: LoadingSpinner(progress: progress)),
+        ),
+      ),
+    );
 
     for (final progress in [0.0, 0.3, 0.5, 1.0, 1.6]) {
       await pumpSpinner(progress);
@@ -91,21 +124,9 @@ void main() {
     }
     await pumpSpinner(null);
     expect(tester.hasRunningAnimations, isTrue);
+    expect(find.byType(CircularProgressIndicator), findsNothing);
     await pumpSpinner(0.4);
     expect(tester.hasRunningAnimations, isFalse);
-
-    // M3E 关闭时回退为经典确定态进度环。
-    await pumpSpinner(0.4, expressive: false);
-    // 主题切换有插值动画，等开关生效。
-    await tester.pumpAndSettle();
-    expect(
-      tester
-          .widget<CircularProgressIndicator>(
-            find.byType(CircularProgressIndicator),
-          )
-          .value,
-      0.4,
-    );
     expect(tester.takeException(), isNull);
   });
 }

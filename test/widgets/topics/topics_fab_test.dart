@@ -4,7 +4,7 @@ import 'package:material_ui/material_ui.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:flutter_test/flutter_test.dart';
-import 'package:m3e_ui/m3e_ui.dart' show M3eFlags;
+import 'package:m3e_ui/m3e_ui.dart' show M3eFabMenuButton;
 import 'package:fluxdo/l10n/s.dart';
 import 'package:fluxdo/models/shortcut_binding.dart';
 import 'package:fluxdo/providers/shortcut_provider.dart';
@@ -48,6 +48,7 @@ void main() {
     bool isActive = true,
     double textScale = 1,
     bool disableAnimations = false,
+    bool reduceMotion = false,
     ThemeData? theme,
     Size screen = const Size(390, 844),
     double? paneWidth,
@@ -73,6 +74,7 @@ void main() {
                   viewPadding: const EdgeInsets.only(bottom: 24),
                   textScaler: TextScaler.linear(textScale),
                   disableAnimations: disableAnimations,
+                  reduceMotion: reduceMotion,
                 ),
                 child: Scaffold(
                   body: SizedBox(
@@ -302,12 +304,9 @@ void main() {
     expect(tester.takeException(), isNull);
   });
 
-  testWidgets('关闭表现动效仍可立即展开菜单并发帖', (tester) async {
-    await pumpFab(
-      tester,
-      theme: ThemeData(extensions: const [M3eFlags(enabled: false)]),
-    );
-    expect(find.byType(FloatingActionButton), findsOneWidget);
+  testWidgets('系统减弱动态效果时仍可立即展开菜单并发帖', (tester) async {
+    await pumpFab(tester, reduceMotion: true, settle: false);
+    expect(find.byType(M3eFabMenuButton), findsOneWidget);
     await tester.tap(trigger);
     await tester.pump();
     expect(items.hitTestable(), findsNWidgets(2));

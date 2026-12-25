@@ -39,10 +39,8 @@ void main() {
   Widget host(
     Widget child, {
     bool reduced = false,
-    bool enabled = true,
     TextDirection direction = TextDirection.ltr,
   }) => MaterialApp(
-    theme: ThemeData(extensions: [M3eFlags(enabled: enabled)]),
     builder: (context, child) => MediaQuery(
       data: MediaQuery.of(context).copyWith(disableAnimations: reduced),
       child: Directionality(textDirection: direction, child: child!),
@@ -237,25 +235,42 @@ void main() {
     semantics.dispose();
   });
 
-  testWidgets('禁用不响应，关闭 M3E 自动回退原开关', (tester) async {
+  testWidgets('禁用开关不可点击，列表项重新启用后只提交一次', (tester) async {
     await tester.pumpWidget(
-      host(const M3eSwitch(value: false, onChanged: null)),
+      host(
+        const M3eSwitch(value: true, onChanged: null, semanticLabel: 'setting'),
+      ),
     );
     await tester.tap(find.byType(M3eSwitch));
     await tester.pumpAndSettle();
-    expect(tester.takeException(), isNull);
-    await tester.pumpWidget(
-      host(
-        M3eSwitchListTile(
-          value: false,
-          onChanged: (_) {},
-          title: const Text('setting'),
-        ),
-        enabled: false,
+    expect(
+      tester.getSemantics(find.bySemanticsLabel('setting')),
+      matchesSemantics(
+        label: 'setting',
+        hasToggledState: true,
+        isToggled: true,
+        hasEnabledState: true,
+        isEnabled: false,
+        hasTapAction: false,
       ),
     );
+    final changes = <bool>[];
+    Widget tile(bool enabled) => host(
+      M3eSwitchListTile(
+        value: false,
+        onChanged: enabled ? changes.add : null,
+        title: const Text('setting'),
+      ),
+    );
+    await tester.pumpWidget(tile(false));
+    await tester.tap(find.text('setting'));
+    await tester.tap(find.byType(M3eSwitch));
     await tester.pumpAndSettle();
-    expect(find.byType(SwitchListTile), findsOneWidget);
-    expect(find.byType(Switch), findsOneWidget);
+    expect(changes, isEmpty);
+    await tester.pumpWidget(tile(true));
+    await tester.tap(find.byType(M3eSwitch));
+    await tester.pumpAndSettle();
+    expect(changes, [true]);
+    expect(tester.takeException(), isNull);
   });
 }

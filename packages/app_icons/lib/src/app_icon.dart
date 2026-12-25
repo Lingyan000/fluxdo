@@ -6,7 +6,7 @@
 //   AppIcon(AppIcons.favorite, fill: 1)              // 兼容字体图标
 //
 // 字体和自绘共用尺寸、颜色与填充参数。见 docs/icon-guidelines.md §状态与主题。
-import 'package:material_ui/material_ui.dart';
+import 'package:flutter/widgets.dart';
 
 import 'app_icons.dart';
 
@@ -46,7 +46,7 @@ class AppIcon extends StatelessWidget {
   Widget build(BuildContext context) {
     final theme = IconTheme.of(context);
     final effectiveSize = size ?? theme.size ?? 24;
-    final effectiveColor = color ?? theme.color ?? Colors.black;
+    final effectiveColor = color ?? theme.color!;
     final opacity = theme.opacity ?? 1.0;
     final effectiveFill = fill ?? theme.fill ?? 0;
 

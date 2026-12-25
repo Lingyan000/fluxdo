@@ -128,7 +128,6 @@ Future<ProviderContainer> _pump(
                   colors.render,
                   shapes,
                   shapes.render,
-                  M3eFlags(enabled: state.m3eEnabled),
                 ],
               );
             }
@@ -419,6 +418,8 @@ void main() {
     await _pump(tester);
     final context = tester.element(find.byType(AppearancePage));
     final results = buildSearchIndex(context);
+    expect(results.map((item) => item.model.id), isNot(contains('m3eStyle')));
+    expect(appearanceSectionForSetting('m3eStyle'), isNull);
     final language = results.singleWhere((item) => item.model.id == 'language');
     expect(
       language.pageBuilder(highlightId: 'language'),
@@ -490,9 +491,7 @@ void main() {
     expect(state.background.imagePath, imagePath);
     expect(state.background.scrimLight, 0.25);
     expect(state.background.scrimDark, 0.65);
-    await container.read(themeProvider.notifier).setM3eEnabled(false);
-    await tester.pumpAndSettle();
-    expect(find.widgetWithText(SwitchListTile, '显示背景图'), findsOneWidget);
+    expect(tester.getSemantics(tile), isSemantics(isToggled: true));
     expect(tester.takeException(), isNull);
   });
 

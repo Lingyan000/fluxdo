@@ -1,7 +1,7 @@
 // 按语义集中注册自绘与字体图标。接入边界见 docs/icon-guidelines.md §应用接入。
 library;
 
-import 'package:material_ui/material_ui.dart';
+import 'package:flutter/widgets.dart';
 import 'package:material_symbols_icons/symbols.dart';
 
 import 'icon_painters.dart';

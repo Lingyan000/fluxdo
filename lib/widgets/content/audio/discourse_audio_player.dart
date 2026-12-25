@@ -545,7 +545,6 @@ class _AudioPlayerCardState extends State<AudioPlayerCard> {
     Color emphasisColor,
     Color onEmphasisColor,
   ) {
-    final expressive = M3eFlags.of(context).enabled;
     final dragging = _previewPosition != null;
     final displayPosition = _previewPosition ?? widget.position;
     final timeStyle = theme.textTheme.labelSmall?.copyWith(
@@ -572,7 +571,6 @@ class _AudioPlayerCardState extends State<AudioPlayerCard> {
                 duration: widget.duration,
                 isPlaying: widget.isPlaying,
                 enabled: widget.ready,
-                expressive: expressive,
                 activeColor: emphasisColor,
                 trackColor: scheme.onSurface.withValues(alpha: 0.14),
                 bufferColor: scheme.onSurface.withValues(alpha: 0.24),

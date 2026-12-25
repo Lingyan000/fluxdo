@@ -207,7 +207,7 @@ class _DraggableFloatingPillState extends State<DraggableFloatingPill>
                   mainAxisSize: MainAxisSize.min,
                   children: [
                     if (widget.busy)
-                      // 进度环包住标志；M3E 开关关闭时组件内部回退为经典转圈
+                      // 进度环包住标志
                       SizedBox.square(
                         dimension: _busyRingSize,
                         child: Stack(

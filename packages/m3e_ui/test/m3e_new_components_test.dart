@@ -68,25 +68,6 @@ void main() {
     }
   });
 
-  testWidgets('M3eButtonGroup 关闭态回退 SegmentedButton', (tester) async {
-    await tester.pumpWidget(
-      MaterialApp(
-        theme: ThemeData(extensions: const [M3eFlags(enabled: false)]),
-        home: Scaffold(
-          body: M3eButtonGroup<int>(
-            items: const [
-              M3eButtonGroupItem(value: 1, label: Text('1')),
-              M3eButtonGroupItem(value: 2, label: Text('2')),
-            ],
-            selected: 1,
-            onSelected: (_) {},
-          ),
-        ),
-      ),
-    );
-    expect(find.byType(SegmentedButton<int>), findsOneWidget);
-  });
-
   testWidgets('M3eCircularProgress 进度推进与振幅开合不抛错', (tester) async {
     for (final v in [0.0, 0.05, 0.5, 0.96, 1.0]) {
       await tester.pumpWidget(
@@ -99,16 +80,6 @@ void main() {
       }
     }
     expect(tester.takeException(), isNull);
-  });
-
-  testWidgets('M3eCircularProgress 关闭态回退 CPI', (tester) async {
-    await tester.pumpWidget(
-      MaterialApp(
-        theme: ThemeData(extensions: const [M3eFlags(enabled: false)]),
-        home: const Scaffold(body: M3eCircularProgress(value: 0.5)),
-      ),
-    );
-    expect(find.byType(CircularProgressIndicator), findsOneWidget);
   });
 
   testWidgets('M3eFabMenu 展开/收起/点击项', (tester) async {
@@ -142,27 +113,5 @@ void main() {
     await tester.pumpAndSettle();
     expect(pressed, 1);
     expect(tester.takeException(), isNull);
-  });
-
-  testWidgets('M3eFabMenu 关闭态回退普通 FAB', (tester) async {
-    await tester.pumpWidget(
-      MaterialApp(
-        theme: ThemeData(extensions: const [M3eFlags(enabled: false)]),
-        home: Scaffold(
-          floatingActionButton: M3eFabMenu(
-            icon: const Icon(Icons.add),
-            items: [
-              M3eFabMenuItem(
-                icon: const Icon(Icons.edit),
-                label: const Text('编辑'),
-                onPressed: () {},
-              ),
-            ],
-          ),
-          body: const SizedBox.expand(),
-        ),
-      ),
-    );
-    expect(find.byType(FloatingActionButton), findsOneWidget);
   });
 }

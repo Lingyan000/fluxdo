@@ -3,6 +3,7 @@ import 'package:app_icons/app_icons.dart';
 import 'package:material_ui/material_ui.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:flutter_test/flutter_test.dart';
+import 'package:flux_ui/flux_ui.dart';
 import 'package:fluxdo/l10n/app_localizations.dart';
 import 'package:fluxdo/providers/message_bus/models.dart';
 import 'package:fluxdo/providers/message_bus/notification_providers.dart';
@@ -16,15 +17,11 @@ import 'package:m3e_ui/m3e_ui.dart';
 
 import '../helpers/app_icon_finder.dart';
 
-ThemeData _theme(
-  ShapePreset preset,
-  Brightness brightness, {
-  bool m3e = true,
-}) => buildAppTheme(
+ThemeData _theme(ShapePreset preset, Brightness brightness) => buildAppTheme(
   ColorScheme.fromSeed(seedColor: Colors.teal, brightness: brightness),
   AppColors.material(brightness),
   preset.shapes,
-  ThemeState(mode: ThemeMode.light, seedColor: Colors.teal, m3eEnabled: m3e),
+  ThemeState(mode: ThemeMode.light, seedColor: Colors.teal),
   fullscreenSwipeBack: false,
   pageBackground: false,
 );
@@ -48,6 +45,10 @@ void main() {
         builder: (context, child) => AppThemeBridge(child: child!),
         home: Scaffold(
           appBar: AppBar(leading: BackButton(onPressed: () => taps++)),
+          body: FluxAppBar(
+            leading: BackButton(onPressed: () => taps++),
+            title: const Text('设置'),
+          ),
         ),
       ),
     );
@@ -55,9 +56,10 @@ void main() {
       of: find.byType(BackButton),
       matching: findAppIcon(AppIcons.back),
     );
-    expect(back, findsOneWidget);
-    await tester.tap(back);
-    expect(taps, 1);
+    expect(back, findsNWidgets(2));
+    await tester.tap(back.first);
+    await tester.tap(back.last);
+    expect(taps, 2);
   });
 
   testWidgets('首页、AppBar 和侧栏的通知图标继承相同字形，保留区域颜色和徽标', (tester) async {
@@ -69,7 +71,9 @@ void main() {
       await tester.pumpWidget(
         ProviderScope(
           overrides: [
-            notificationCountStateProvider.overrideWith(_NotificationCounts.new),
+            notificationCountStateProvider.overrideWith(
+              _NotificationCounts.new,
+            ),
           ],
           child: TranslationProvider(
             child: MaterialApp(
@@ -78,7 +82,10 @@ void main() {
               home: Scaffold(
                 appBar: AppBar(actions: const [appBarButton]),
                 body: const Column(
-                  children: [TopBarIconScope(child: homeButton), sidebarButton],
+                  children: [
+                    TopBarIconScope(child: homeButton),
+                    sidebarButton,
+                  ],
                 ),
               ),
             ),
@@ -265,27 +272,23 @@ void main() {
   }
 
   test('已构建主题的按钮状态不被其他主题的全局圆角污染', () {
-    for (final m3e in [true, false]) {
-      final standard = _theme(ShapePreset.standard, Brightness.light, m3e: m3e);
-      final sharp = _theme(ShapePreset.sharp, Brightness.dark, m3e: m3e);
-      for (final states in [
-        <WidgetState>{},
-        {WidgetState.pressed},
-        {WidgetState.selected},
-      ]) {
-        expect(
-          _radius(sharp.iconButtonTheme.style!.shape!.resolve(states))
-              .topLeft
-              .x,
-          lessThanOrEqualTo(3),
-        );
-        expect(
-          _radius(standard.iconButtonTheme.style!.shape!.resolve(states))
-              .topLeft
-              .x,
-          greaterThan(3),
-        );
-      }
+    final standard = _theme(ShapePreset.standard, Brightness.light);
+    final sharp = _theme(ShapePreset.sharp, Brightness.dark);
+    for (final states in [
+      <WidgetState>{},
+      {WidgetState.pressed},
+      {WidgetState.selected},
+    ]) {
+      expect(
+        _radius(sharp.iconButtonTheme.style!.shape!.resolve(states)).topLeft.x,
+        lessThanOrEqualTo(3),
+      );
+      expect(
+        _radius(standard.iconButtonTheme.style!.shape!.resolve(states))
+            .topLeft
+            .x,
+        greaterThan(3),
+      );
     }
   });
 }

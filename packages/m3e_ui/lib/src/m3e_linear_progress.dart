@@ -1,8 +1,7 @@
 import 'dart:math' as math;
 
+import 'package:common_ui/common_ui.dart' show isReducedMotionEnabled;
 import 'package:material_ui/material_ui.dart';
-
-import 'm3e_flags.dart';
 
 /// Material 3 Expressive wavy 线性进度条(确定态 + 不定态)。
 ///
@@ -16,7 +15,7 @@ import 'm3e_flags.dart';
 ///   (head 0→1000 / tail 250→1250 / head₂ 650→1500 / tail₂ 900→1750,
 ///   均 EmphasizedAccelerate),与 Flutter 老 painter 的 1800ms 曲线不同。
 ///
-/// [value] 为 null 时是不定态。M3E 开关关闭时回退 [LinearProgressIndicator]。
+/// [value] 为 null 时是不定态。
 class M3eLinearProgress extends StatefulWidget {
   final double? value;
   final Color? color;
@@ -71,7 +70,7 @@ class _M3eLinearProgressState extends State<M3eLinearProgress>
   double _phaseBase = 0;
   int _lastCycle = 0;
 
-  bool get _indeterminate => widget.value == null;
+  bool _reducedMotion = false;
 
   @override
   void initState() {
@@ -102,19 +101,48 @@ class _M3eLinearProgressState extends State<M3eLinearProgress>
   }
 
   @override
+  void didChangeDependencies() {
+    super.didChangeDependencies();
+    _reducedMotion = isReducedMotionEnabled(context);
+    if (_reducedMotion) {
+      // 首帧的两段波形长度均为零，停在周期中段以保留可见的加载提示。
+      _controller.value = .5;
+      _amplitudeController.value = _amplitudeTargetFor(widget.value);
+    } else {
+      _syncTickers();
+    }
+  }
+
+  void _syncTickers() {
+    if (!mounted || _reducedMotion) return;
+    final needsWave =
+        _amplitudeController.value > 0 || _amplitudeController.isAnimating;
+    if (needsWave && !_controller.isAnimating) {
+      _controller.repeat();
+    } else if (!needsWave && _controller.isAnimating) {
+      _controller.stop();
+    }
+  }
+
+  @override
   void didUpdateWidget(M3eLinearProgress oldWidget) {
     super.didUpdateWidget(oldWidget);
     final target = _amplitudeTargetFor(widget.value);
-    if (target != _amplitudeController.value ||
-        _amplitudeController.isAnimating) {
-      // 增幅 EasingStandard / 减幅 EmphasizedAccelerate,各 500ms。
-      _amplitudeController.animateTo(
-        target,
-        curve: target > _amplitudeController.value
-            ? _kEasingStandard
-            : _kEmphasizedAccelerate,
-      );
+    if (target == _amplitudeTargetFor(oldWidget.value)) return;
+    if (_reducedMotion) {
+      _amplitudeController.value = target;
+      return;
     }
+    // 振幅归零时父组件不一定重建，过渡结束后主动停掉滚动。
+    _amplitudeController
+        .animateTo(
+          target,
+          curve: target > _amplitudeController.value
+              ? _kEasingStandard
+              : _kEmphasizedAccelerate,
+        )
+        .whenComplete(_syncTickers);
+    _syncTickers();
   }
 
   @override
@@ -126,26 +154,9 @@ class _M3eLinearProgressState extends State<M3eLinearProgress>
 
   @override
   Widget build(BuildContext context) {
-    if (!M3eFlags.of(context).enabled) {
-      return LinearProgressIndicator(
-        value: widget.value,
-        color: widget.color,
-        backgroundColor: widget.trackColor,
-        minHeight: math.min(widget.minHeight, _kStrokeWidth),
-      );
-    }
-
     final scheme = Theme.of(context).colorScheme;
     final color = widget.color ?? scheme.primary;
     final trackColor = widget.trackColor ?? scheme.secondaryContainer;
-
-    // 动画驱动:不定态一直转;确定态只在振幅>0(波形滚动)时转。
-    final needsTicker = _indeterminate || _amplitudeController.value > 0;
-    if (needsTicker && !_controller.isAnimating) {
-      _controller.repeat();
-    } else if (!needsTicker && _controller.isAnimating) {
-      _controller.stop();
-    }
 
     return Semantics(
       value: widget.value == null

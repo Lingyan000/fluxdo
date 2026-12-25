@@ -564,8 +564,7 @@ class FluxdoRenderCallbacks {
       padding: EdgeInsets.symmetric(vertical: 8),
       child: AspectRatio(
         aspectRatio: 16 / 9,
-        // 与后续初始化段的 loadingBuilder 同款(LoadingSpinner 自适应
-        // M3E 开关),两段加载不换样式
+        // 与后续初始化阶段的 loadingBuilder 保持一致。
         child: Center(child: LoadingSpinner(size: 24)),
       ),
     );

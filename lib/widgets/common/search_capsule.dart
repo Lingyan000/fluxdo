@@ -2,7 +2,6 @@ import 'dart:ui' show lerpDouble;
 
 import 'package:app_icons/app_icons.dart';
 import 'package:common_ui/common_ui.dart';
-import 'package:m3e_ui/m3e_ui.dart';
 import 'package:material_ui/material_ui.dart';
 
 import '../../l10n/s.dart';
@@ -190,7 +189,7 @@ class _SearchCapsuleSourceState extends State<SearchCapsuleSource> {
   @override
   Widget build(BuildContext context) {
     final home = widget.capsule;
-    final quietPress = !home.isIcon && M3eFlags.of(context).enabled;
+    final quietPress = !home.isIcon;
     final source = Semantics(
       label: context.l10n.common_search,
       button: true,

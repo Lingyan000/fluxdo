@@ -12,7 +12,6 @@ import '../../helpers/app_icon_finder.dart';
 
 Widget _wrap(
   Widget child, {
-  bool m3e = true,
   Brightness brightness = Brightness.dark,
   ThemeStyle style = ThemeStyle.material,
   double width = 360,
@@ -32,12 +31,7 @@ Widget _wrap(
       theme: ThemeData(
         useMaterial3: true,
         colorScheme: scheme,
-        extensions: [
-          M3eFlags(enabled: m3e),
-          UiShapes.standard,
-          emphasis,
-          style,
-        ],
+        extensions: [UiShapes.standard, emphasis, style],
       ),
       home: Scaffold(
         body: Center(
@@ -170,8 +164,8 @@ void main() {
     expect(seeks.single.inSeconds, closeTo(300, 15));
   });
 
-  testWidgets('播放中 M3E 波浪与经典态在窄屏下均正常渲染且无溢出', (tester) async {
-    for (final m3e in [true, false]) {
+  testWidgets('窄屏播放切换明暗主题仍正常渲染且无溢出', (tester) async {
+    for (final brightness in Brightness.values) {
       await tester.pumpWidget(
         _wrap(
           AudioPlayerCard(
@@ -188,7 +182,7 @@ void main() {
             onSeek: (_) {},
             onSpeedChanged: (_) {},
           ),
-          m3e: m3e,
+          brightness: brightness,
           width: 260,
         ),
       );

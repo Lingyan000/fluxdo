@@ -3917,8 +3917,7 @@ class _ImageViewerPageState extends ConsumerState<ImageViewerPage>
   );
 
   /// 原图下载进度：服务端给出 Content-Length 时显示确定进度，否则显示
-  /// 不定态。M3eCircularProgress 内部读取全局 M3E 开关，开启时为波浪环，
-  /// 关闭时自动回退经典 CircularProgressIndicator。
+  /// 不定态波浪环。
   Widget _buildImageLoadingProgress(
     BuildContext context,
     ImageChunkEvent? event,

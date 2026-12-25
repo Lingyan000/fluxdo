@@ -1,9 +1,9 @@
 import 'package:app_icons/app_icons.dart';
-import 'package:common_ui/common_ui.dart' show UiShapesContext;
+import 'package:common_ui/common_ui.dart'
+    show UiShapesContext, isReducedMotionEnabled;
 import 'package:flutter/services.dart';
 import 'package:material_ui/material_ui.dart';
 
-import 'm3e_flags.dart';
 import 'm3e_motion.dart';
 
 class M3eFabMenuItem {
@@ -18,10 +18,7 @@ class M3eFabMenuItem {
   final VoidCallback onPressed;
 }
 
-bool _animateMenu(BuildContext context) =>
-    M3eFlags.of(context).enabled &&
-    !MediaQuery.disableAnimationsOf(context) &&
-    !MediaQuery.reduceMotionOf(context);
+bool _animateMenu(BuildContext context) => !isReducedMotionEnabled(context);
 
 /// 标准尺寸的菜单开关。可与 [M3eFabMenuItems] 分别放在锚点与浮层内。
 class M3eFabMenuButton extends StatefulWidget {
@@ -81,15 +78,6 @@ class _FabMenuButtonState extends State<M3eFabMenuButton>
 
   @override
   Widget build(BuildContext context) {
-    if (!M3eFlags.of(context).enabled) {
-      return FloatingActionButton(
-        heroTag: null,
-        onPressed: widget.onPressed,
-        focusNode: widget.focusNode,
-        tooltip: widget.tooltip,
-        child: widget.expanded ? widget.closeIcon : widget.icon,
-      );
-    }
     final theme = Theme.of(context);
     final fab = theme.floatingActionButtonTheme;
     final scheme = theme.colorScheme;

@@ -10,7 +10,6 @@ import 'package:flutter/services.dart';
 import 'package:flutter_avif/flutter_avif.dart' as fa;
 import 'package:flutter_test/flutter_test.dart';
 import 'package:image/image.dart' as img;
-import 'package:m3e_ui/m3e_ui.dart';
 import 'package:material_ui/material_ui.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 // 测试替换视频播放器平台后端，验证切 URL 与异步竞态释放旧 session。
@@ -410,7 +409,6 @@ class _VideoTestHost extends StatelessWidget {
           useMaterial3: true,
           colorScheme: scheme,
           extensions: [
-            const M3eFlags(enabled: false),
             UiShapes.standard,
             UiEmphasis(accent: scheme.primary, selected: scheme.primary),
             ThemeStyle.material,

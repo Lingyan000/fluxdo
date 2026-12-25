@@ -11,6 +11,8 @@ resolution: workspace
 dependencies:
   app_icons:
     path: ../app_icons
+  flux_ui:
+    path: ../flux_ui
   material_ui: ^1.11.1
   common_ui:
     path: ../common_ui

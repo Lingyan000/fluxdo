@@ -225,10 +225,7 @@ void main() {
               ? themes.light
               : themes.dark,
           fontFamily: previewFont.isEmpty ? null : 'MiniAppPreview',
-          extensions: [
-            const M3eFlags(),
-            SegmentedCardStyle(mode: cardMode),
-          ],
+          extensions: [SegmentedCardStyle(mode: cardMode)],
           searchBarTheme: const SearchBarThemeData(
             shape: WidgetStatePropertyAll(
               RoundedSuperellipseBorder(

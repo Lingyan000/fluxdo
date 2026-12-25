@@ -1,6 +1,7 @@
 import 'package:app_icons/app_icons.dart';
 import 'package:common_ui/common_ui.dart';
 import 'package:cupertino_ui/cupertino_ui.dart' show CupertinoPageTransitionsBuilder;
+import 'package:flux_ui/flux_ui.dart';
 import 'package:material_ui/material_ui.dart';
 import 'package:fluxdo_render/fluxdo_render.dart' show FluxdoRenderGlyph, FluxdoRenderIcons, FluxdoRenderStyle;
 import 'package:m3e_ui/m3e_ui.dart';
@@ -25,7 +26,7 @@ class AppThemeBridge extends StatelessWidget {
     final icons = appIconThemeDefaults.merge(Theme.of(context).iconTheme);
     // ignore: deprecated_member_use
     return MaterialUiCompatibilityBridge(
-      child: IconTheme(data: icons, child: child),
+      child: FluxThemeBridge(child: IconTheme(data: icons, child: child)),
     );
   }
 }
@@ -118,15 +119,9 @@ ButtonStyle _m3eIconButtonShapeStyle(UiShapes shapes) => ButtonStyle(
 /// 不设这一层时，Flutter 会把全局 `iconTheme`（正文图标的 onSurface）
 /// 灌给没显式设色的图标按钮，与显式写次要色的按钮同处一行时深浅不一。
 /// 顶栏图标由 AppBar 的图标主题覆盖，仍是强调色。
-ButtonStyle _iconButtonColors(ColorScheme scheme, UiEmphasis emphasis) =>
-    IconButton.styleFrom(foregroundColor: scheme.onSurfaceVariant).copyWith(
-      foregroundColor: WidgetStateProperty.resolveWith((states) {
-        if (states.contains(WidgetState.disabled)) {
-          return scheme.onSurface.withValues(alpha: 0.38);
-        }
-        if (states.contains(WidgetState.selected)) return emphasis.selected;
-        return scheme.onSurfaceVariant;
-      }),
+ButtonStyle _iconButtonColors(FluxColors colors) =>
+    IconButton.styleFrom(foregroundColor: colors.secondary).copyWith(
+      foregroundColor: WidgetStateProperty.resolveWith(colors.iconColor),
     );
 
 /// 统一构建三档输入框风格（填充 / 描边 / 下划线），保证 TextField 与
@@ -303,8 +298,7 @@ DropdownMenuThemeData _buildDropdownMenuTheme(
   ),
 );
 
-/// light/dark 共用的 ThemeData 装配(两侧必须对称,尤其 M3eFlags ——
-/// ThemeData.lerp 对单边缺失的 extension 不插值而是瞬时并入)。
+/// 明暗两侧须注入相同的扩展类型，保证主题切换时可插值。
 ThemeData buildAppTheme(
   ColorScheme scheme,
   AppColors colors,
@@ -317,14 +311,13 @@ ThemeData buildAppTheme(
   ThemeStyle style = ThemeStyle.material,
   ContentDisplayStyle contentDisplayStyle = ContentDisplayStyle.defaults,
 }) {
-  final m3e = themeState.m3eEnabled;
   final fullShape = RoundedSuperellipseBorder(
     borderRadius: BorderRadius.all(shapes.radius(9999)),
   );
   final roundButtonStyle = ButtonStyle(
     shape: WidgetStatePropertyAll(fullShape),
   );
-  final buttonStyle = m3e ? _m3ePressedShapeStyle(shapes) : roundButtonStyle;
+  final buttonStyle = _m3ePressedShapeStyle(shapes);
   // 强调 token：墨色控件的主题里，入口图标与选中标记一起换成墨色
   final inkControls = style.controls == ControlStyle.ink;
   final emphasisColor = inkControls ? scheme.onSurface : scheme.primary;
@@ -365,7 +358,6 @@ ThemeData buildAppTheme(
     ),
     listTileTheme: ListTileThemeData(iconColor: emphasis.accent),
     extensions: [
-      M3eFlags(enabled: m3e),
       colors,
       colors.render,
       const FluxdoRenderIcons(builder: _buildRenderIcon),
@@ -387,26 +379,21 @@ ThemeData buildAppTheme(
             : null,
       ),
     ],
-    // year2023: false 启用进度条/滑块的 M3E 翻新(圆角端点/track gap/
-    // stop indicator/16dp 滑轨+竖条 thumb)。字段虽标记 deprecated,但
-    // trackGap 等新样式只由它驱动,官方 M3E 独立包落地前只能走这里。
-    // circularTrackPadding 归零:新样式默认 4dp 内边距会把存量
-    // SizedBox(20) 小圈的可画区吃掉 8dp。
-    // ignore: deprecated_member_use
-    progressIndicatorTheme: ProgressIndicatorThemeData(
+    // 保留圆角轨道与竖条滑块，去掉小尺寸进度环的默认内边距。
+    progressIndicatorTheme: const ProgressIndicatorThemeData(
       // ignore: deprecated_member_use
-      year2023: !m3e,
+      year2023: false,
       circularTrackPadding: EdgeInsets.zero,
     ),
     // ignore: deprecated_member_use
-    sliderTheme: SliderThemeData(year2023: !m3e),
+    sliderTheme: const SliderThemeData(year2023: false),
     filledButtonTheme: FilledButtonThemeData(style: buttonStyle),
     elevatedButtonTheme: ElevatedButtonThemeData(style: buttonStyle),
     outlinedButtonTheme: OutlinedButtonThemeData(style: buttonStyle),
     textButtonTheme: TextButtonThemeData(style: buttonStyle),
     iconButtonTheme: IconButtonThemeData(
-      style: (m3e ? _m3eIconButtonShapeStyle(shapes) : roundButtonStyle).merge(
-        _iconButtonColors(scheme, emphasis),
+      style: _m3eIconButtonShapeStyle(shapes).merge(
+        _iconButtonColors(emphasis.colorsFor(scheme)),
       ),
     ),
     navigationBarTheme: NavigationBarThemeData(indicatorShape: fullShape),
