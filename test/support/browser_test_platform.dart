@@ -86,6 +86,17 @@ class BrowserTestController extends TestController {
     handlers[handlerName] = callback;
   }
 
+  final pixelRequests = <({Rect? region, int width, bool unobscured})>[];
+  @override
+  Future<WebViewPixels?> capturePixels({
+    required int width,
+    Rect? region,
+    bool unobscured = false,
+  }) async {
+    pixelRequests.add((region: region, width: width, unobscured: unobscured));
+    return null;
+  }
+
   final screenshotRequests = <ScreenshotConfiguration?>[];
   @override
   Future<Uint8List?> takeScreenshot({

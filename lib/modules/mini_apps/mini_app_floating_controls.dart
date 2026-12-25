@@ -21,14 +21,21 @@ class MiniAppFullscreenDock extends StatefulWidget {
     required this.landscape,
     this.onRotate,
     this.captureBackdrop,
+    this.revision,
+    this.textureBackdrop = false,
     this.samplingEnabled = true,
   });
+
+  /// 全屏工具条与视口边缘的间距，边缘取色也只读此范围。
+  static const verticalGap = 8.0;
+
   final VoidCallback onExit;
   final VoidCallback? onRotate;
   final ValueChanged<BuildContext> onMenu;
   final bool landscape;
   final MiniAppGlassCapture? captureBackdrop;
-  final bool samplingEnabled;
+  final SurfaceRevision? revision;
+  final bool textureBackdrop, samplingEnabled;
 
   @override
   State<MiniAppFullscreenDock> createState() => _MiniAppFullscreenDockState();
@@ -37,7 +44,6 @@ class MiniAppFullscreenDock extends StatefulWidget {
 class _MiniAppFullscreenDockState extends State<MiniAppFullscreenDock>
     with TickerProviderStateMixin {
   static const _hitWidth = 44.0, _height = 52.0, _edgeGap = 6.0;
-  static const _verticalGap = 8.0;
   late final AnimationController _morph =
       AnimationController(
           vsync: this,
@@ -102,7 +108,7 @@ class _MiniAppFullscreenDockState extends State<MiniAppFullscreenDock>
   double get _surfaceWidth => ui.lerpDouble(_hitWidth, _menuWidth, _progress)!;
   Offset get _travel => Offset(
     math.max(0, _area.width - _hitWidth - 2 * _edgeGap),
-    math.max(0, _area.height - _height - 2 * _verticalGap),
+    math.max(0, _area.height - _height - 2 * MiniAppFullscreenDock.verticalGap),
   );
   bool get _reduced =>
       (MediaQuery.disableAnimationsOf(context) ||
@@ -237,6 +243,7 @@ class _MiniAppFullscreenDockState extends State<MiniAppFullscreenDock>
     ShapeBorder shape,
     GlassRecipe recipe, {
     Widget? backdrop,
+    bool textureBackdrop = false,
     double readiness = 1,
   }) {
     final tint = GlassRecipe.tintFor(Theme.of(context).colorScheme);
@@ -247,6 +254,7 @@ class _MiniAppFullscreenDockState extends State<MiniAppFullscreenDock>
         // 材质始终在同一合成层；不能用 Opacity 隔离 BackdropFilter 的采样源。
         GlassSurface(
           key: const ValueKey('mini-app-dock-glass'),
+          textureBackdrop: textureBackdrop,
           recipe: recipe,
           shape: shape,
           opticalShape: context.shapes.isStandard
@@ -284,6 +292,10 @@ class _MiniAppFullscreenDockState extends State<MiniAppFullscreenDock>
     final media = MediaQuery.of(context);
     final glass = GlassSettingsScope.of(context)
         .allowsBlur(highContrast: media.highContrast);
+    final texture =
+        glass &&
+        widget.textureBackdrop &&
+        GlassSurface.canFilterTexture(context);
     return LayoutBuilder(
       builder: (context, constraints) {
         _area = constraints.biggest;
@@ -294,7 +306,8 @@ class _MiniAppFullscreenDockState extends State<MiniAppFullscreenDock>
             _edgeGap +
             location.dx * _travel.dx -
             (_right ? width - _hitWidth : 0);
-        final top = _verticalGap + location.dy * _travel.dy;
+        final top =
+            MiniAppFullscreenDock.verticalGap + location.dy * _travel.dy;
         final size = Size(width, _height);
         final arc = insetMiniAppArc(
           _DockMorphShape(
@@ -316,6 +329,7 @@ class _MiniAppFullscreenDockState extends State<MiniAppFullscreenDock>
                 size: size,
                 amount: drop,
                 tail: _tail,
+                right: _right,
               )
             : MiniAppDockLiquidShape.outline(arc);
         final materialProgress = math.max(p, drop);
@@ -397,11 +411,16 @@ class _MiniAppFullscreenDockState extends State<MiniAppFullscreenDock>
                                 if (widget.captureBackdrop != null)
                                   MiniAppGlassBackdrop(
                                     capture: widget.captureBackdrop!,
+                                    revision: widget.revision,
                                     enabled:
                                         widget.samplingEnabled &&
                                         !_pressed &&
                                         !_settle.isAnimating,
-                                    showBackdrop: glass && materialProgress > 0,
+                                    mode: !glass || materialProgress == 0
+                                        ? MiniAppGlassMode.colorOnly
+                                        : texture
+                                        ? MiniAppGlassMode.texture
+                                        : MiniAppGlassMode.snapshot,
                                     captureBounds: materialProgress > 0
                                         ? Rect.fromLTWH(
                                             _right ? width - _menuWidth : 0,
@@ -419,7 +438,10 @@ class _MiniAppFullscreenDockState extends State<MiniAppFullscreenDock>
                                             p > 0
                                                 ? GlassRecipe.toolbar
                                                 : GlassRecipe.navigation,
-                                            backdrop: glass ? backdrop : null,
+                                            textureBackdrop: texture,
+                                            backdrop: glass && !texture
+                                                ? backdrop
+                                                : null,
                                             readiness: readiness,
                                           ),
                                   ),
@@ -430,6 +452,7 @@ class _MiniAppFullscreenDockState extends State<MiniAppFullscreenDock>
                                     p > 0
                                         ? GlassRecipe.toolbar
                                         : GlassRecipe.navigation,
+                                    textureBackdrop: texture,
                                   ),
                                 if (p > 0)
                                   IgnorePointer(

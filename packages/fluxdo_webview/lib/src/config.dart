@@ -285,6 +285,9 @@ enum ServerTrustAuthResponse { proceed, cancel }
 
 enum CompressFormat { jpeg, png }
 
+/// 原生视口的 RGBA 像素，尺寸单位为物理像素。
+typedef WebViewPixels = ({Uint8List rgba, int width, int height});
+
 class ScreenshotConfiguration {
   const ScreenshotConfiguration({
     this.rect,

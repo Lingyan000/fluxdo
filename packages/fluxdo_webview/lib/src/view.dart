@@ -4,6 +4,11 @@ class WebView extends StatelessWidget {
   const WebView({super.key, required this.config});
   final WebViewConfig config;
 
+  /// 网页画面是否由 Flutter 纹理承载，可直接参与合成和取色。
+  static bool get usesTexture =>
+      defaultTargetPlatform == TargetPlatform.windows ||
+      defaultTargetPlatform == TargetPlatform.linux;
+
   @override
   Widget build(BuildContext context) => WebViewPlatform.instance.build(config);
 }
@@ -23,9 +28,6 @@ class _MountState extends State<_Mount> {
   bool ready = false;
   bool get current =>
       mounted && identical(page.owner, this) && page.session.acceptsEvents;
-  bool get desktop =>
-      defaultTargetPlatform == TargetPlatform.windows ||
-      defaultTargetPlatform == TargetPlatform.linux;
 
   @override
   void initState() {
@@ -42,7 +44,7 @@ class _MountState extends State<_Mount> {
     await page.session.start();
     if (!current) return;
     setState(() => ready = true);
-    if (desktop) await page.activate();
+    if (WebView.usesTexture) await page.activate();
   }
 
   void _created(int id) {
@@ -77,11 +79,10 @@ class _MountState extends State<_Mount> {
     if (!ready || !current) return const SizedBox.expand();
     final id = page.controller._id;
     final gestures = widget.config.gestureRecognizers;
+    if (WebView.usesTexture) {
+      return _DesktopView(controller: page.controller, texture: page.texture!);
+    }
     return switch (defaultTargetPlatform) {
-      TargetPlatform.windows || TargetPlatform.linux => _DesktopView(
-        controller: page.controller,
-        texture: page.texture!,
-      ),
       TargetPlatform.iOS => UiKitView(
         viewType: _viewType,
         creationParams: id,

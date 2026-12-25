@@ -17,7 +17,7 @@ void main() {
           width: 44,
           height: 52,
           child: MiniAppGlassBackdrop(
-            showBackdrop: false,
+            mode: MiniAppGlassMode.colorOnly,
             onSample: (value) => color = value,
             capture: (rect, {maxWidth}) {
               widths.add(maxWidth);
@@ -55,6 +55,103 @@ void main() {
     expect(widths, hasLength(1));
     await tester.pumpWidget(const SizedBox.shrink());
     tester.binding.handleAppLifecycleStateChanged(AppLifecycleState.resumed);
+  });
+
+  testWidgets('实时玻璃只为新画面读图，静止复用色样，移动后立即重新取样', (tester) async {
+    var version = 1;
+    final regions = <Rect>[];
+    final samples = <SurfaceColorSample>[];
+    final gate = Completer<MiniAppGlassFrame?>();
+    Future<int?> revision() async => version;
+    Widget scene(double x) => MaterialApp(
+      home: Stack(
+        children: [
+          Positioned(
+            left: x,
+            top: 20,
+            width: 160,
+            height: 52,
+            child: MiniAppGlassBackdrop(
+              mode: MiniAppGlassMode.texture,
+              revision: revision,
+              onSample: samples.add,
+              capture: (bounds, {maxWidth}) async {
+                regions.add(bounds);
+                return regions.length == 1 ? gate.future : null;
+              },
+            ),
+          ),
+        ],
+      ),
+    );
+    await tester.pumpWidget(scene(20));
+    await tester.pump();
+    final image = await tester.runAsync(() async {
+      final recorder = ui.PictureRecorder();
+      Canvas(recorder).drawColor(Colors.black, BlendMode.src);
+      final picture = recorder.endRecording();
+      final image = await picture.toImage(22, 8);
+      picture.dispose();
+      gate.complete(MiniAppGlassFrame(image, regions.single));
+      await Future<void>.delayed(const Duration(milliseconds: 20));
+      return image;
+    });
+    for (var i = 0; i < 20 && samples.isEmpty; i++) {
+      await tester.pump();
+      await tester.runAsync(
+        () => Future<void>.delayed(const Duration(milliseconds: 10)),
+      );
+    }
+    expect(image!.debugDisposed, isTrue);
+    expect(samples.single.luminance, 0);
+    await tester.pump(const Duration(milliseconds: 830));
+    expect(regions, hasLength(1));
+    expect(samples, hasLength(2));
+    expect(samples.first, same(samples.last));
+    await tester.pumpWidget(scene(80));
+    await tester.pump(const Duration(milliseconds: 830));
+    expect(regions.last.left - regions.first.left, 60);
+    version++;
+    await tester.pump(const Duration(milliseconds: 1700));
+    expect(regions, hasLength(3));
+    expect(samples, hasLength(2));
+    await tester.pumpWidget(const SizedBox.shrink());
+  });
+
+  testWidgets('不同网页即便版本号相同也重新取样，不能复用旧页颜色', (tester) async {
+    final recorder = ui.PictureRecorder();
+    Canvas(recorder).drawColor(Colors.white, BlendMode.src);
+    final picture = recorder.endRecording();
+    final image = picture.toImageSync(16, 4);
+    picture.dispose();
+    addTearDown(image.dispose);
+    final requests = <int>[];
+    final tones = <double>[];
+    final versions = {1: 1, 2: 1};
+    Widget scene(int page) => MaterialApp(
+      home: MiniAppGlassBackdrop(
+        mode: MiniAppGlassMode.texture,
+        revision: () async => versions[page],
+        onSample: (sample) => tones.add(sample.luminance),
+        capture: (bounds, {maxWidth}) async {
+          requests.add(page);
+          return MiniAppGlassFrame(
+            image.clone(),
+            bounds,
+            colorSample: page == 1
+                ? const SurfaceColorSample(Colors.white, 1)
+                : const SurfaceColorSample(Colors.black, 0),
+          );
+        },
+      ),
+    );
+    await tester.pumpWidget(scene(1));
+    await tester.pump();
+    await tester.pumpWidget(scene(2));
+    await tester.pump();
+    expect(requests, [1, 2]);
+    expect(tones, [1, 0]);
+    await tester.pumpWidget(const SizedBox.shrink());
   });
 
   testWidgets('局部取样串行限频，移动后更新区域，关闭释放画面并丢弃迟到帧', (tester) async {

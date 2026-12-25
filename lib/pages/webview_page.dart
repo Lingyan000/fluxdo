@@ -2304,6 +2304,7 @@ class _BrowserPageState extends ConsumerState<_BrowserPage>
       bounds: render is RenderBox && render.hasSize
           ? render.localToGlobal(Offset.zero) & render.size
           : null,
+      revision: _controller?.getFrameRevision,
       capture: _captureSurface,
     );
   }
@@ -2327,9 +2328,9 @@ class _BrowserPageState extends ConsumerState<_BrowserPage>
   Future<SurfaceFrame?> _captureSurface(Rect region, {int? maxWidth}) async {
     final controller = _controller;
     final render = _viewportKey.currentContext?.findRenderObject();
-    // 桌面端没有系统安全区，不会走到这里；Windows 的网页截图还会改动视口。
+    // 纹理平台没有系统安全区，也不应为取色调用网页截图。
     if (!mounted ||
-        defaultTargetPlatform == TargetPlatform.windows ||
+        WebView.usesTexture ||
         _surfaceCapturing ||
         _capturingPreview ||
         !_canCaptureSurface ||
@@ -2343,9 +2344,8 @@ class _BrowserPageState extends ConsumerState<_BrowserPage>
     _surfaceCapturing = true;
     try {
       final frame = await WebViewSurfaceCapture.capture(
-        takeScreenshot: (configuration) =>
-            controller.takeScreenshot(screenshotConfiguration: configuration),
-        viewId: WebViewSurfaceCapture.keepAliveIdOf(controller),
+        controller: controller,
+        unobscured: true,
         platform: defaultTargetPlatform,
         viewport: render.localToGlobal(Offset.zero) & size,
         region: region,
@@ -2354,6 +2354,7 @@ class _BrowserPageState extends ConsumerState<_BrowserPage>
       );
       if (frame != null &&
           (!mounted ||
+              !_canCaptureSurface ||
               revision != _navigationRevision ||
               controller != _controller ||
               size != _viewportKey.currentContext?.size)) {

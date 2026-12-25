@@ -71,8 +71,14 @@ class Frames {
       old = std::move(frame_);
       frame_ = std::move(frame);
       if (!frame_) ++generation_;
+      ++revision_;
     }
     if (old) old.Close();
+  }
+
+  int64_t revision() {
+    std::lock_guard lock(mutex_);
+    return revision_;
   }
 
   const FlutterDesktopGpuSurfaceDescriptor* read() noexcept {
@@ -130,6 +136,7 @@ class Frames {
     shared_ = std::move(texture);
   }
   std::mutex mutex_;
+  int64_t revision_ = 0;
   uint64_t generation_ = 0, rendered_ = 0;
   Direct3D11CaptureFrame frame_{nullptr};
   com_ptr<ID3D11Device> device_;
@@ -165,6 +172,7 @@ class CaptureSurface final : public Surface {
   }
 
   int64_t id() const override { return id_; }
+  int64_t revision() const override { return frames_->revision(); }
   void detachRegistrar() override { id_ = -1; }
 
   void resize(LONG width, LONG height) override {

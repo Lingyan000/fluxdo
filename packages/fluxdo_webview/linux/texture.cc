@@ -140,6 +140,7 @@ void Surface::detach() {
 }
 
 void Surface::available() {
+  ++revision_;
   fl_texture_registrar_mark_texture_frame_available(textures_, texture_);
 }
 

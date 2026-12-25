@@ -1,9 +1,8 @@
 // Android 真实触摸回归，无社区请求和账号数据。
 // flutter run -d <emulator> -t tool/android_mini_app_scroll_smoke.dart
-// 默认 Fixed：持续取色，上下往返滑动、选择 Daily/Weekly、开关原生菜单。
-// Switch 切换 Legacy 后重载同一夹具：局部截图后 touchmove 仍到达但不滚动。
+// 默认直接读取窗口，持续取色时上下往返滑动、选择 Daily/Weekly、开关原生菜单。
+// 切换为编码截图后重载同一夹具，两条路径都应保持滚动和页面清晰度。
 import 'dart:async';
-import 'dart:collection';
 import 'dart:convert';
 
 import 'package:flutter/foundation.dart';
@@ -32,7 +31,7 @@ class _TouchProbeState extends State<_TouchProbe>
   WebViewController? _controller;
   late final Widget _webView;
   final _viewport = GlobalKey();
-  bool _legacyCrop = false;
+  bool _encoded = false;
   int _down = 0;
   Timer? _sample;
   bool _sampling = true;
@@ -62,20 +61,12 @@ class _TouchProbeState extends State<_TouchProbe>
         },
         initialSettings: WebViewOptions(
           javaScriptEnabled: true,
-          useShouldInterceptRequest: true,
           javaScriptBridgeForMainFrameOnly: true,
           javaScriptHandlersForMainFrameOnly: true,
           automaticInsets: false,
           disallowOverScroll: true,
           iframeAllowFullscreen: true,
         ),
-        initialUserScripts: UnmodifiableListView([
-          UserScript(
-            source: MiniAppHostAdapter.frameViewportScript(_site),
-            forMainFrameOnly: false,
-            injectionTime: UserScriptInjectionTime.start,
-          ),
-        ]),
         onWebViewCreated: (controller) {
           _controller = controller;
           controller.addJavaScriptHandler(
@@ -106,7 +97,7 @@ class _TouchProbeState extends State<_TouchProbe>
                   box.size.width,
                   24,
                 );
-                if (_legacyCrop) {
+                if (_encoded) {
                   await controller.takeScreenshot(
                     screenshotConfiguration: ScreenshotConfiguration(
                       rect: local,
@@ -115,9 +106,8 @@ class _TouchProbeState extends State<_TouchProbe>
                   );
                 } else {
                   final frame = await WebViewSurfaceCapture.capture(
-                    takeScreenshot: (config) => controller.takeScreenshot(
-                      screenshotConfiguration: config,
-                    ),
+                    controller: controller,
+                    unobscured: true,
                     platform: TargetPlatform.android,
                     viewport: viewport,
                     region: local.shift(viewport.topLeft),
@@ -129,83 +119,66 @@ class _TouchProbeState extends State<_TouchProbe>
                 }
               }
               debugPrint(
-                'CAPTURE ${_legacyCrop ? "legacy" : "fixed"} ${++_captures}',
+                'CAPTURE ${_encoded ? "encoded" : "pixels"} ${++_captures}',
               );
             } finally {
               _capturing = false;
             }
           });
         },
-        shouldInterceptRequest: (_, request) async {
-          final uri = Uri.parse(request.url.toString());
-          if (uri.host != _site.host) {
-            throw StateError('Unexpected network request');
-          }
-          final path = uri.path;
-          final body = switch (path) {
-            '/app' =>
-              '''<!doctype html><meta name="viewport" content="width=device-width,initial-scale=1">
-            <style>${MiniAppHostAdapter.css}</style>
-            <main class="mini-app-page"><section class="mini-app-loader"><div class="mini-app-loader__viewport"><div class="mini-app-loader__frame">
-            <iframe class="mini-app-frame-host" height="1200" src="/mini-app-api/frame-host"></iframe>
-            </div></div></section></main><script>
-              addEventListener('message', e => {
-                if(e.source === document.querySelector('iframe').contentWindow)
-                  window.flutter_inappwebview.callHandler('metrics',e.data);
-              });
-            </script>''',
-            '/mini-app-api/frame-host' || '/old-host' =>
-              '''<!doctype html>
-            <link rel="stylesheet" href="/host.css">
-            <iframe height="1200" sandbox="allow-scripts" src="/runtime"></iframe>
-            <script>addEventListener('message', e => {
-              if(e.source === document.querySelector('iframe').contentWindow)
-                parent.postMessage({...e.data,hostHeight:innerHeight,
-                  frameHeight:document.querySelector('iframe').clientHeight,
-                  fitted:document.querySelector('iframe').style.height},'*');
-            });</script>''',
-            '/host.css' => 'html,body{margin:0;width:100%;height:100%;overflow:hidden}iframe{display:block;width:100%;border:0}',
-            '/runtime' =>
-              '''<!doctype html><meta name="viewport" content="width=device-width,initial-scale=1">
-            <style>body{margin:0;font:24px sans-serif;background:#eee}main{height:1400px;background:linear-gradient(#ffd37a,#83c9dc)}header{height:150px}button,select{font:24px sans-serif;margin:24px}button{touch-action:manipulation}</style>
-            <style>@keyframes tick{to{transform:rotate(360deg)}}aside{position:fixed;right:12px;bottom:12px;width:20px;height:20px;background:#f64;animation:tick 1s linear infinite}</style>
-            <aside></aside><main><header>Nested app — swipe both directions</header><select><option>Daily</option><option>Weekly</option></select><button>Tap</button><p style="margin-top:180px">Middle</p><p style="margin-top:600px">Bottom</p></main>
-            <script>
-              let moves=0,starts=0,ends=0,cancels=0;
-              function report(event) {parent.postMessage({event,scrollY,height:innerHeight,
-                scrollHeight:document.documentElement.scrollHeight,moves,starts,ends,cancels},'*');}
-              addEventListener('touchstart',()=>{starts++;report('start')},{passive:true});
-              addEventListener('touchmove',()=>{moves++},{passive:true});
-              addEventListener('touchend',()=>{ends++;report('end')},{passive:true});
-              addEventListener('touchcancel',()=>{cancels++;report('cancel')},{passive:true});
-              addEventListener('scroll',()=>report('scroll'),{passive:true});
-              addEventListener('load',()=>report('ready'));
-              addEventListener('change',()=>report('select-change'));
-              addEventListener('resize',()=>report('resize'));
-            </script>''',
-            _ => '',
-          };
-          return WebResourceResponse(
-            data: Uint8List.fromList(utf8.encode(body)),
-            contentType: path.endsWith('.css') ? 'text/css' : 'text/html',
-            contentEncoding: 'utf-8',
-            statusCode: 200,
-            reasonPhrase: 'OK',
-            headers: {
-              'Cache-Control': 'no-store',
-              if (path.endsWith('host'))
-                'Content-Security-Policy':
-                    "style-src 'self'; script-src 'unsafe-inline'",
-            },
-          );
-        },
       ),
     );
   }
 
-  void _load() => _controller?.loadUrl(
-    urlRequest: URLRequest(url: Uri.parse('${_site.origin}/app')),
-  );
+  // 测试页面完全自包含。插件只拦截主文档，内层页面不应产生网络请求。
+  void _load() {
+    const runtime = '''<!doctype html><meta name="viewport" content="width=device-width,initial-scale=1">
+      <style>body{margin:0;font:24px sans-serif;background:#eee}main{height:1400px;background:linear-gradient(#ffd37a,#83c9dc)}header{height:150px}button,select{font:24px sans-serif;margin:24px}button{touch-action:manipulation}</style>
+      <style>@keyframes tick{to{transform:rotate(360deg)}}aside{position:fixed;right:12px;bottom:12px;width:20px;height:20px;background:#f64;animation:tick 1s linear infinite}</style>
+      <aside></aside><main><header>Nested app — swipe both directions</header><select><option>Daily</option><option>Weekly</option></select><button>Tap</button><p style="margin-top:180px">Middle</p><p style="margin-top:600px">Bottom</p></main>
+      <script>
+        let moves=0,starts=0,ends=0,cancels=0;
+        function report(event) {parent.postMessage({event,scrollY,height:innerHeight,
+          scrollHeight:document.documentElement.scrollHeight,moves,starts,ends,cancels},'*');}
+        addEventListener('touchstart',()=>{starts++;report('start')},{passive:true});
+        addEventListener('touchmove',()=>{moves++},{passive:true});
+        addEventListener('touchend',()=>{ends++;report('end')},{passive:true});
+        addEventListener('touchcancel',()=>{cancels++;report('cancel')},{passive:true});
+        addEventListener('scroll',()=>report('scroll'),{passive:true});
+        addEventListener('load',()=>report('ready'));
+        addEventListener('change',()=>report('select-change'));
+        addEventListener('resize',()=>report('resize'));
+      </script>''';
+    final host =
+        '''
+      <!doctype html><style>
+      html,body,iframe {display:block;width:100%;height:100%;margin:0;border:0;overflow:hidden}
+      </style>
+      <iframe sandbox="allow-scripts" srcdoc="${htmlEscape.convert(runtime)}"></iframe>
+      <script>addEventListener('message', e => {
+        if (e.source === document.querySelector('iframe').contentWindow) {
+          parent.postMessage({...e.data,hostHeight:innerHeight,
+            frameHeight:document.querySelector('iframe').clientHeight}, '*');
+        }
+      });</script>''';
+    _controller?.loadData(
+      baseUrl: _site.resolve('/app'),
+      data:
+          '''
+        <!doctype html><meta name="viewport" content="width=device-width,initial-scale=1">
+        <style>${MiniAppHostAdapter.css}</style>
+        <main class="mini-app-page"><section class="mini-app-loader">
+        <div class="mini-app-loader__viewport"><div class="mini-app-loader__frame">
+          <iframe class="mini-app-frame-host" height="1200" srcdoc="${htmlEscape.convert(host)}"></iframe>
+        </div></div></section></main><script>
+          addEventListener('message', e => {
+            if (e.source === document.querySelector('iframe').contentWindow) {
+              window.flutter_inappwebview.callHandler('metrics', e.data);
+            }
+          });
+        </script>''',
+    );
+  }
 
   @override
   void dispose() {
@@ -226,17 +199,10 @@ class _TouchProbeState extends State<_TouchProbe>
       if (box == null || controller == null || !box.hasSize) return null;
       _capturing = true;
       try {
-        final bounds = box.localToGlobal(Offset.zero) & box.size;
-        final frame = await WebViewSurfaceCapture.capture(
-          takeScreenshot: (config) =>
-              controller.takeScreenshot(screenshotConfiguration: config),
-          platform: TargetPlatform.android,
-          viewport: bounds,
-          region: bounds,
-          devicePixelRatio: density,
-          maxWidth: 360,
+        return await WebViewSurfaceCapture.androidSnapshot(
+          controller,
+          width: (box.size.width * density).clamp(1, 360).round(),
         );
-        return frame?.image;
       } finally {
         _capturing = false;
       }
@@ -259,7 +225,7 @@ class _TouchProbeState extends State<_TouchProbe>
   @override
   Widget build(BuildContext context) => Scaffold(
     appBar: AppBar(
-      title: Text('${_legacyCrop ? 'Legacy' : 'Fixed'} · $_down'),
+      title: Text('${_encoded ? 'Encoded' : 'Pixels'} · $_down'),
       actions: [
         TextButton(
           onPressed: () => setState(() => _sampling = !_sampling),
@@ -267,7 +233,7 @@ class _TouchProbeState extends State<_TouchProbe>
         ),
         TextButton(
           onPressed: () {
-            setState(() => _legacyCrop = !_legacyCrop);
+            setState(() => _encoded = !_encoded);
             _load();
           },
           child: const Text('Switch'),

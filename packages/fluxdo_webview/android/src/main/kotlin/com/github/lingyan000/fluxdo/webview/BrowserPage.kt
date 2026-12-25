@@ -4,7 +4,6 @@ import android.annotation.SuppressLint
 import android.app.Activity
 import android.content.Context
 import android.content.MutableContextWrapper
-import android.graphics.Bitmap
 import android.graphics.Canvas
 import android.graphics.Color
 import android.net.Uri
@@ -23,15 +22,22 @@ import android.widget.FrameLayout
 import io.flutter.plugin.common.BinaryMessenger
 import io.flutter.plugin.common.MethodCall
 import io.flutter.plugin.common.MethodChannel
-import java.io.ByteArrayOutputStream
 import java.util.concurrent.LinkedBlockingQueue
 import java.util.concurrent.ThreadPoolExecutor
 import java.util.concurrent.TimeUnit
-import kotlin.math.roundToInt
 
 internal fun worker() = ThreadPoolExecutor(0, 1, 20, TimeUnit.SECONDS, LinkedBlockingQueue())
 
 class FluxWebView(context: Context) : WebView(context) {
+    internal var frameRevision = 0L
+        private set
+
+    override fun onDraw(canvas: Canvas) {
+        super.onDraw(canvas)
+        // 原尺寸软件截图也会进这里，不能把它当作网页产生了新画面。
+        if (canvas.isHardwareAccelerated) frameRevision++
+    }
+
     private var restore: (() -> Unit)? = null
     val isInFullscreen get() = restore != null
 
@@ -75,6 +81,7 @@ internal class BrowserPage(
     val context: MutableContextWrapper
 ) {
     val view = FluxWebView(context)
+    private val surface = WebViewCapture(view)
     private val channel = MethodChannel(messenger, "fluxdo/webview/$id")
     val bridge = PageBridge(this)
     private val decisions = mutableSetOf<Decision>()
@@ -190,6 +197,8 @@ internal class BrowserPage(
                 "title" -> return reply.success(view.title)
                 "userAgent" -> return reply.success(view.settings.userAgentString)
                 "progress" -> return reply.success(view.progress)
+                "frameRevision" -> return reply.success(
+                    view.frameRevision.takeIf { view.isHardwareAccelerated && it > 0 })
                 "canBack" -> return reply.success(view.canGoBack())
                 "canForward" -> return reply.success(view.canGoForward())
                 "back" -> view.goBack()
@@ -211,7 +220,8 @@ internal class BrowserPage(
                     view.loadDataWithBaseURL(base, arg["data"] as String, arg["mimeType"] as String,
                         arg["encoding"] as String, (arg["historyUrl"] as? String) ?: base)
                 }
-                "screenshot" -> return capture(arg as Args, reply)
+                "pixels", "screenshot" -> return surface.capture(
+                    arg as Args, reply, raw = call.method == "pixels", window = plugin.activity?.window)
                 "createPort" -> return reply.success(bridge.createPort(arg as String))
                 "port" -> bridge.port(arg as Args)
                 "find" -> view.findAllAsync(arg as String)
@@ -222,35 +232,6 @@ internal class BrowserPage(
             reply.success(null)
         } catch (e: Exception) {
             reply.failed(e)
-        }
-    }
-
-    private fun capture(args: Args, reply: Reply) {
-        if (view.width == 0 || view.height == 0) return reply.success(null)
-        val dpi = view.resources.displayMetrics.density.toDouble()
-        val width = args.number("width").takeIf { it > 0 }?.times(dpi) ?: view.width.toDouble()
-        val height = args.number("height").takeIf { it > 0 }?.times(dpi) ?: view.height.toDouble()
-        val scale = args.number("snapshotWidth").takeIf { it > 0 }?.times(dpi)?.div(width) ?: 1.0
-        val w = (width * scale).roundToInt().coerceAtLeast(1)
-        val h = (height * scale).roundToInt().coerceAtLeast(1)
-        if (w.toLong() * h > 16777216) return reply.success(null)
-        val bitmap = Bitmap.createBitmap(w, h, Bitmap.Config.ARGB_8888)
-        view.draw(Canvas(bitmap).apply {
-            scale(scale.toFloat(), scale.toFloat())
-            translate(-(view.scrollX + args.number("x") * dpi).toFloat(),
-                      -(view.scrollY + args.number("y") * dpi).toFloat())
-        })
-        encoder.execute {
-            try {
-                val buffer = ByteArrayOutputStream()
-                val format = if (args.flag("jpeg")) Bitmap.CompressFormat.JPEG else Bitmap.CompressFormat.PNG
-                bitmap.compress(format, args.number("quality").toInt(), buffer)
-                reply.success(buffer.toByteArray())
-            } catch (e: Exception) {
-                reply.failed(e)
-            } finally {
-                bitmap.recycle()
-            }
         }
     }
 
@@ -301,9 +282,5 @@ internal class BrowserPage(
         }
         view.destroy()
         context.baseContext = context.applicationContext
-    }
-
-    companion object {
-        private val encoder = worker()
     }
 }

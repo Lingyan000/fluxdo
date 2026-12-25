@@ -46,7 +46,7 @@ class FluxdoWebviewPlugin : FlutterPlugin, ActivityAware, ActivityResultListener
     private var picker: Pair<Int, ValueCallback<Array<Uri>>>? = null
     private val pickerCode = 0xf37
 
-    // 仅向宿主应用提供它所在引擎中的实例，供安全区和低成本预览使用。
+    // 仅向宿主应用提供它所在引擎中的实例，供安全区使用。
     fun webView(id: String?): FluxWebView? = id?.toIntOrNull()?.let { pages[it]?.view }
 
     override fun onAttachedToEngine(engine: FlutterPlugin.FlutterPluginBinding) {

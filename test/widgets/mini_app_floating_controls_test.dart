@@ -9,6 +9,7 @@ import 'package:flutter/rendering.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:fluxdo/l10n/s.dart';
+import 'package:fluxdo/modules/mini_apps/mini_app_dock_liquid_shape.dart';
 import 'package:fluxdo/modules/mini_apps/mini_app_floating_controls.dart';
 import 'package:fluxdo/modules/mini_apps/mini_app_glass_backdrop.dart';
 
@@ -24,6 +25,39 @@ void main() {
         ))
         .load();
   });
+  test('左右圆弧在水滴形变的每个阶段都保持镜像', () {
+    const size = Size(44, 52);
+    final arc = Path()
+      ..moveTo(36, 4)
+      ..cubicTo(16, 12, 16, 40, 36, 48)
+      ..cubicTo(26, 34, 26, 18, 36, 4)
+      ..close();
+    final mirrored = arc.transform(
+      (Matrix4.identity()
+            ..translateByDouble(size.width, 0, 0, 1)
+            ..scaleByDouble(-1, 1, 1, 1))
+          .storage,
+    );
+    for (final amount in [.24, .4, .68, 1.0]) {
+      Path outline(bool right) => MiniAppDockLiquidShape(
+        arc: right ? arc : mirrored,
+        size: size,
+        amount: amount,
+        tail: Offset(right ? 30 : -30, -6),
+        right: right,
+      ).outline;
+      final right = outline(true).computeMetrics().first;
+      final left = outline(false).computeMetrics().first;
+      expect(left.length, closeTo(right.length, .05));
+      for (var i = 0; i < 40; i++) {
+        final a = right.getTangentForOffset(i / 40 * right.length)!.position;
+        final b = left.getTangentForOffset(i / 40 * left.length)!.position;
+        expect(a.dx + b.dx, closeTo(size.width, .05));
+        expect(a.dy, closeTo(b.dy, .05));
+      }
+    }
+  });
+
   testWidgets('浮动圆弧在明暗和复杂背景的实际预览', (tester) async {
     const directory = String.fromEnvironment('MINI_APP_PREVIEW_DIR');
     if (directory.isEmpty) return;
@@ -577,6 +611,53 @@ void main() {
     await tester.pumpWidget(const SizedBox.shrink());
   });
 
+  testWidgets('纹理上的菜单直接模糊，底色取样不阻塞菜单也不创建截图遮罩', (tester) async {
+    tester.view.devicePixelRatio = 1;
+    tester.view.physicalSize = const Size(390, 844);
+    addTearDown(tester.view.reset);
+    final widths = <int?>[];
+    Widget menu({bool highContrast = false}) => _fixture(
+      settings: const GlassSettings(level: GlassEffectLevel.basic),
+      highContrast: highContrast,
+      textureBackdrop: true,
+      capture: (bounds, {maxWidth}) async {
+        widths.add(maxWidth);
+        return null;
+      },
+    );
+    await tester.pumpWidget(menu());
+    final dock = find.byKey(const ValueKey('mini-app-fullscreen-dock'));
+    await tester.tap(dock);
+    await tester.pumpAndSettle();
+    final sample = find.byType(MiniAppGlassBackdrop);
+    expect(
+      tester.widget<MiniAppGlassBackdrop>(sample).mode,
+      MiniAppGlassMode.texture,
+    );
+    expect(
+      tester.widget<GlassSurface>(find.byType(GlassSurface)).textureBackdrop,
+      isTrue,
+    );
+    expect(find.byType(BackdropFilter), findsOneWidget);
+    expect(find.byType(GlassBackdrop), findsNothing);
+    expect(
+      find.byKey(const ValueKey('mini-app-dock-frame-cover')),
+      findsNothing,
+    );
+    expect(widths, contains(220));
+    final calls = widths.length;
+    await tester.pump(const Duration(milliseconds: 500));
+    expect(widths, hasLength(calls));
+    await tester.pumpWidget(menu(highContrast: true));
+    await tester.pump();
+    expect(find.byType(BackdropFilter), findsNothing);
+    expect(
+      tester.widget<MiniAppGlassBackdrop>(sample).mode,
+      MiniAppGlassMode.colorOnly,
+    );
+    await tester.pumpWidget(const SizedBox.shrink());
+  });
+
   testWidgets('菜单遵循公共玻璃档位和开关，切换保留位置；减少动画立即完成变形', (tester) async {
     tester.view.devicePixelRatio = 1;
     tester.view.physicalSize = const Size(390, 844);
@@ -618,6 +699,8 @@ Widget _fixture({
   GlassSettings settings = const GlassSettings(),
   bool highContrast = false,
   bool reduced = false,
+  bool textureBackdrop = false,
+  MiniAppGlassCapture? capture,
 }) => TranslationProvider(
   child: MaterialApp(
     home: GlassSettingsScope(
@@ -628,6 +711,8 @@ Widget _fixture({
               .copyWith(highContrast: highContrast, disableAnimations: reduced),
           child: Scaffold(
             body: MiniAppFullscreenDock(
+              textureBackdrop: textureBackdrop,
+              captureBackdrop: capture,
               onExit: () {},
               onRotate: () {},
               onMenu: (_) {},

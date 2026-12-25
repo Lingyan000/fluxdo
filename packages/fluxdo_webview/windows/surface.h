@@ -12,6 +12,7 @@ class Surface {
                                          Composition* controller);
   virtual ~Surface() = default;
   virtual int64_t id() const = 0;
+  virtual int64_t revision() const = 0;
   virtual void resize(LONG width, LONG height) = 0;
   virtual void active(bool visible) = 0;
   virtual void detachRegistrar() = 0;

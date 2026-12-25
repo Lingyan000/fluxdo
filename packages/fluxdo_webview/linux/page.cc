@@ -214,6 +214,7 @@ void Page::handle(Call call) {
     return success(call, num(std::lround(100 * webkit_web_view_get_estimated_load_progress(view))));
   if (method == "canBack") return success(call, boolean(webkit_web_view_can_go_back(view)));
   if (method == "canForward") return success(call, boolean(webkit_web_view_can_go_forward(view)));
+  if (method == "frameRevision") return success(call, num(surface_->revision()));
   if (method == "screenshot") return surface_->capture(args, call);
 
   if (method == "loadData")

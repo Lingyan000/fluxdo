@@ -12,7 +12,10 @@ class BrowserSurfaceTheme extends ChangeNotifier with WidgetsBindingObserver {
   Color? top, bottom;
   Color? _topCandidate, _bottomCandidate;
   SurfaceCapture? _capture;
+  SurfaceRevision? _revision;
+  int? _sampledRevision;
   Rect? _bounds;
+  double? _edgeHeight;
   Object? _document;
   bool _enabled = false, _pending = false, _disposed = false;
   int _epoch = 0, _failures = 0;
@@ -29,11 +32,17 @@ class BrowserSurfaceTheme extends ChangeNotifier with WidgetsBindingObserver {
     required Object document,
     required Rect? bounds,
     required SurfaceCapture capture,
+    SurfaceRevision? revision,
+    double? edgeHeight,
   }) {
     if (_disposed) return;
     _capture = capture;
+    _revision = revision;
     final changed =
-        _document != document || _bounds != bounds || _enabled != enabled;
+        _document != document ||
+        _bounds != bounds ||
+        _edgeHeight != edgeHeight ||
+        _enabled != enabled;
     if (_document != document) {
       top = bottom = _topCandidate = _bottomCandidate = null;
       _failures = 0;
@@ -41,19 +50,21 @@ class BrowserSurfaceTheme extends ChangeNotifier with WidgetsBindingObserver {
     }
     _document = document;
     _bounds = bounds;
+    _edgeHeight = edgeHeight;
     _enabled = enabled;
-    if (changed) {
-      _epoch++;
-      _timer?.cancel();
-      if (_running) _timer = Timer(const Duration(milliseconds: 180), _sample);
-    }
+    if (changed) _restart();
   }
 
   @override
-  void didChangeAppLifecycleState(AppLifecycleState state) {
+  void didChangeAppLifecycleState(AppLifecycleState state) => _restart();
+
+  void _restart() {
+    _sampledRevision = null;
     _epoch++;
     _timer?.cancel();
-    if (_running) _timer = Timer(const Duration(milliseconds: 180), _sample);
+    if (_running && !_pending) {
+      _timer = Timer(const Duration(milliseconds: 180), _sample);
+    }
   }
 
   Future<void> _sample() async {
@@ -65,7 +76,15 @@ class BrowserSurfaceTheme extends ChangeNotifier with WidgetsBindingObserver {
     final clock = Stopwatch()..start();
     var success = false;
     try {
-      final height = bounds.height.clamp(1.0, 24.0);
+      final revision = _revision;
+      final version = revision == null ? null : await revision();
+      if (!_running || epoch != _epoch) return;
+      if (version != null && version == _sampledRevision) {
+        success = true;
+        return;
+      }
+      var complete = true;
+      final height = (_edgeHeight ?? 24.0).clamp(0.0, bounds.height);
       for (final isTop in [true, false]) {
         if (!_running || epoch != _epoch) break;
         final region = Rect.fromLTWH(
@@ -75,14 +94,17 @@ class BrowserSurfaceTheme extends ChangeNotifier with WidgetsBindingObserver {
           height,
         );
         final frame = await capture(region, maxWidth: 48);
-        if (frame == null) continue;
+        if (frame == null) {
+          complete = false;
+          continue;
+        }
         SurfaceColorSample? sample;
         try {
-          sample = await AdaptiveSurfaceColors.fromImage(frame.image);
+          sample = await frame.sampleColor();
         } finally {
           frame.image.dispose();
         }
-        if (!_running || epoch != _epoch || sample == null) break;
+        if (!_running || epoch != _epoch || sample == null) return;
         success = true;
         // 参考 WebKit PageColorSampler 的稳定背景思路；沙箱内无法做 DOM
         // hit-test，改以色块覆盖率拒绝杂乱图片，保留上一次可靠的边缘颜色。
@@ -101,6 +123,9 @@ class BrowserSurfaceTheme extends ChangeNotifier with WidgetsBindingObserver {
             }
             notifyListeners();
           }
+        } else {
+          // 颜色跳变需要第二次确认，不能因网页已静止而跳过。
+          complete = false;
         }
         if (isTop) {
           _topCandidate = next;
@@ -108,11 +133,15 @@ class BrowserSurfaceTheme extends ChangeNotifier with WidgetsBindingObserver {
           _bottomCandidate = next;
         }
       }
+      if (complete && epoch == _epoch) _sampledRevision = version;
     } catch (_) {
       // 截图不可用时保留上次有效色，首次使用项目主题色。
     } finally {
       _pending = false;
-      if (_running) {
+      if (_running && epoch != _epoch) {
+        // 视口或页面已切换，旧结果不能给新页面加上失败退避。
+        _restart();
+      } else if (_running) {
         _failures = success ? 0 : (_failures + 1).clamp(0, 3);
         // 完成后才排下一轮；慢截图自动退避，不与交互争抢逐帧预算。
         final delay = (clock.elapsedMilliseconds * 5).clamp(2000, 6000);
