@@ -1,14 +1,12 @@
 import 'package:material_ui/material_ui.dart';
-import 'package:app_icons/app_icons.dart';
-import 'package:common_ui/common_ui.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 
 import '../../../l10n/s.dart';
+import '../../../widgets/settings/settings_tiles.dart';
 import '../../../providers/preferences_provider.dart';
 import '../../../services/cf_auto_tap/cf_native_click.dart';
 import '../../../services/cf_challenge_service.dart';
 import '../../../services/toast_service.dart';
-import '../../../widgets/common/cloudflare_mark.dart';
 
 import 'package:m3e_ui/m3e_ui.dart';
 
@@ -27,40 +25,26 @@ class CfVerifyCard extends ConsumerWidget {
 
     return SegmentedCardGroup(
       children: [
-        M3eSwitchListTile(
-          secondary: AppIcon(
-            AppIcons.shield,
-            color: autoEnabled
-                ? context.emphasis.selected
-                : Theme.of(context).colorScheme.onSurfaceVariant,
-          ),
-          title: Text(context.l10n.cfVerify_autoTitle),
-          subtitle: Text(context.l10n.cfVerify_autoDesc),
+        SettingsSwitchTile(
+          title: context.l10n.cfVerify_autoTitle,
+          description: context.l10n.cfVerify_autoDesc,
           value: autoEnabled,
-          onChanged: (value) => ref
-              .read(preferencesProvider.notifier)
-              .setAutoCfChallenge(value),
+          onChanged: (value) =>
+              ref.read(preferencesProvider.notifier).setAutoCfChallenge(value),
         ),
         if (CfAutoTap.isSupported)
-          M3eSwitchListTile(
-            secondary: AppIcon(
-              AppIcons.fingerTap,
-              color: autoTapEnabled
-                  ? context.emphasis.selected
-                  : Theme.of(context).colorScheme.onSurfaceVariant,
-            ),
-            title: Text(context.l10n.cfVerify_autoTapTitle),
-            subtitle: Text(context.l10n.cfVerify_autoTapDesc),
+          SettingsSwitchTile(
+            title: context.l10n.cfVerify_autoTapTitle,
+            description: context.l10n.cfVerify_autoTapDesc,
+            compactDescription: context.l10n.cfVerify_autoTapDesc,
             value: autoTapEnabled,
             onChanged: (value) => ref
                 .read(preferencesProvider.notifier)
                 .setAutoTapCfCheckbox(value),
           ),
-        ListTile(
-          leading: const ExcludeSemantics(child: CloudflareMark.icon()),
-          title: Text(context.l10n.cfVerify_title),
-          subtitle: Text(context.l10n.error_securityChallenge),
-          trailing: AppIcon(AppIcons.chevronRight, size: 20),
+        SettingsActionTile(
+          title: context.l10n.cfVerify_title,
+          description: context.l10n.error_securityChallenge,
           onTap: () => _showManualVerify(context),
         ),
       ],

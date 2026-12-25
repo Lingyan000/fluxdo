@@ -1,446 +1,224 @@
-import 'package:material_ui/material_ui.dart';
-import 'package:common_ui/common_ui.dart' show showInteractionDialog, UiShapesContext;
 import 'package:app_icons/app_icons.dart';
+import 'package:common_ui/common_ui.dart' show InteractionPageRoute;
 import 'package:flutter_riverpod/flutter_riverpod.dart';
+import 'package:material_ui/material_ui.dart';
 
 import '../../../l10n/s.dart';
 import '../../../providers/preferences_provider.dart';
+import '../../../settings/settings_model.dart';
+import '../../../utils/dialog_utils.dart';
+import '../../../widgets/settings/settings_group_page.dart';
+import '../../../widgets/settings/settings_presentation.dart';
+import '../../../widgets/settings/settings_tiles.dart';
 
-/// 并发与限流设置卡片
-///
-/// 默认仅展示「省心 / 均衡 / 极速 / 自定义」四档预设,选自定义才展开 slider。
-/// 卡片右上角提供「恢复默认」一键复位。
-class RateLimitCard extends ConsumerStatefulWidget {
+typedef _Limits = ({int maxConcurrent, int maxPerWindow, int windowSeconds});
+
+_Limits _limitsOf(AppPreferences prefs) => (
+  maxConcurrent: prefs.maxConcurrent,
+  maxPerWindow: prefs.maxPerWindow,
+  windowSeconds: prefs.windowSeconds,
+);
+
+enum _Preset {
+  gentle((maxConcurrent: 2, maxPerWindow: 6, windowSeconds: 5)),
+  balanced((maxConcurrent: 3, maxPerWindow: 6, windowSeconds: 3)),
+  turbo((maxConcurrent: 6, maxPerWindow: 15, windowSeconds: 3)),
+  custom(null);
+
+  const _Preset(this.limits);
+
+  final _Limits? limits;
+
+  static _Preset of(_Limits current) =>
+      values.firstWhere((p) => p.limits == current, orElse: () => custom);
+
+  String label(AppLocalizations l10n) => switch (this) {
+    gentle => l10n.networkSettings_rateLimitPresetGentle,
+    balanced => l10n.networkSettings_rateLimitPresetBalanced,
+    turbo => l10n.networkSettings_rateLimitPresetTurbo,
+    custom => l10n.networkSettings_rateLimitPresetCustom,
+  };
+
+  String description(AppLocalizations l10n) => switch (this) {
+    gentle => l10n.networkSettings_rateLimitPresetGentleDesc,
+    balanced => l10n.networkSettings_rateLimitPresetBalancedDesc,
+    turbo => l10n.networkSettings_rateLimitPresetTurboDesc,
+    custom => l10n.networkSettings_rateLimitPresetCustomDesc,
+  };
+}
+
+String _summary(AppLocalizations l10n, _Limits limits) =>
+    l10n.networkSettings_rateLimitSummary(
+      limits.windowSeconds,
+      limits.maxPerWindow,
+      limits.maxConcurrent,
+    );
+
+/// 入口只显示当前档位，实际参数始终从调度器偏好推导。
+class RateLimitCard extends ConsumerWidget {
   const RateLimitCard({super.key});
 
   @override
-  ConsumerState<RateLimitCard> createState() => _RateLimitCardState();
-}
-
-class _RateLimitCardState extends ConsumerState<RateLimitCard> {
-  bool _advancedExpanded = false;
-
-  @override
-  Widget build(BuildContext context) {
-    final theme = Theme.of(context);
-    final prefs = ref.watch(preferencesProvider);
-    final notifier = ref.read(preferencesProvider.notifier);
+  Widget build(BuildContext context, WidgetRef ref) {
+    final current = ref.watch(preferencesProvider.select(_limitsOf));
     final l10n = context.l10n;
-
-    final current = _RateLimitTriple(
-      prefs.maxConcurrent,
-      prefs.maxPerWindow,
-      prefs.windowSeconds,
-    );
-    final preset = _presetOf(current);
-    final isCustom = preset == _RateLimitPreset.custom;
-
-    // 自定义模式下保持展开;反之尊重用户折叠状态。
-    final advancedOpen = isCustom || _advancedExpanded;
-
-    return Card(
-      clipBehavior: Clip.antiAlias,
-      shape: RoundedSuperellipseBorder(borderRadius: context.shapes.borderRadius(20)),
-      child: Column(
-        crossAxisAlignment: CrossAxisAlignment.stretch,
-        children: [
-          _Header(
-            title: l10n.networkSettings_rateLimitTitle,
-            subtitle: l10n.networkSettings_rateLimitSubtitle,
-            onReset: _isDefault(current)
-                ? null
-                : () => _confirmReset(context, notifier),
-          ),
-          Padding(
-            padding: const EdgeInsets.fromLTRB(16, 0, 16, 12),
-            child: Column(
-              crossAxisAlignment: CrossAxisAlignment.start,
-              children: [
-                _PresetSelector(
-                  current: preset,
-                  onSelect: (p) {
-                    if (p == _RateLimitPreset.custom) {
-                      setState(() => _advancedExpanded = true);
-                      return;
-                    }
-                    final t = _presetValues[p]!;
-                    notifier.setMaxConcurrent(t.maxConcurrent);
-                    notifier.setMaxPerWindow(t.maxPerWindow);
-                    notifier.setWindowSeconds(t.windowSeconds);
-                  },
-                ),
-                const SizedBox(height: 10),
-                Text(
-                  l10n.networkSettings_rateLimitSummary(
-                    prefs.windowSeconds,
-                    prefs.maxPerWindow,
-                    prefs.maxConcurrent,
-                  ),
-                  style: theme.textTheme.bodySmall?.copyWith(
-                    color: theme.colorScheme.onSurfaceVariant,
-                  ),
-                ),
-              ],
-            ),
-          ),
-          Divider(
-            height: 1,
-            color: theme.colorScheme.outlineVariant.withValues(alpha: 0.3),
-          ),
-          InkWell(
-            onTap: isCustom
-                ? null
-                : () => setState(() => _advancedExpanded = !_advancedExpanded),
-            child: Padding(
-              padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 12),
-              child: Row(
-                children: [
-                  AppIcon(
-                    AppIcons.tune,
-                    size: 18,
-                    color: theme.colorScheme.onSurfaceVariant,
-                  ),
-                  const SizedBox(width: 12),
-                  Expanded(
-                    child: Text(
-                      l10n.networkSettings_rateLimitAdvanced,
-                      style: theme.textTheme.bodyMedium,
-                    ),
-                  ),
-                  AnimatedRotation(
-                    turns: advancedOpen ? 0.5 : 0,
-                    duration: const Duration(milliseconds: 180),
-                    child: AppIcon(
-                      AppIcons.chevronDown,
-                      color: theme.colorScheme.onSurfaceVariant,
-                    ),
-                  ),
-                ],
-              ),
-            ),
-          ),
-          AnimatedCrossFade(
-            duration: const Duration(milliseconds: 200),
-            crossFadeState: advancedOpen
-                ? CrossFadeState.showSecond
-                : CrossFadeState.showFirst,
-            firstChild: const SizedBox(width: double.infinity),
-            secondChild: Padding(
-              padding: const EdgeInsets.only(bottom: 8),
-              child: Column(
-                children: [
-                  _SliderTile(
-                    icon: AppIcons.swap,
-                    label: l10n.networkSettings_maxConcurrent,
-                    helper: l10n.networkSettings_maxConcurrentDesc,
-                    value: prefs.maxConcurrent,
-                    min: 1,
-                    max: 10,
-                    onChanged: notifier.setMaxConcurrent,
-                  ),
-                  const Divider(height: 1, indent: 56),
-                  _SliderTile(
-                    icon: AppIcons.speed,
-                    label: l10n.networkSettings_maxPerWindow,
-                    helper: l10n.networkSettings_maxPerWindowDesc,
-                    value: prefs.maxPerWindow,
-                    min: 2,
-                    max: 30,
-                    onChanged: notifier.setMaxPerWindow,
-                  ),
-                  const Divider(height: 1, indent: 56),
-                  _SliderTile(
-                    icon: AppIcons.timer,
-                    label: l10n.networkSettings_windowSeconds,
-                    helper: l10n.networkSettings_windowSecondsDesc,
-                    value: prefs.windowSeconds,
-                    min: 1,
-                    max: 10,
-                    suffix: l10n.networkSettings_windowSecondsSuffix,
-                    onChanged: notifier.setWindowSeconds,
-                  ),
-                ],
-              ),
-            ),
-          ),
-        ],
+    final preset = _Preset.of(current);
+    return SettingsActionTile(
+      settingId: 'rateLimit',
+      title: l10n.networkSettings_rateLimitTitle,
+      value: preset.label(l10n),
+      description: preset == _Preset.custom
+          ? _summary(l10n, current)
+          : l10n.networkSettings_rateLimitSubtitle,
+      onTap: () => Navigator.of(context).push<void>(
+        InteractionPageRoute<void>(builder: (_) => const _RateLimitPage()),
       ),
     );
   }
+}
 
-  Future<void> _confirmReset(
-    BuildContext context,
-    PreferencesNotifier notifier,
-  ) async {
+class _RateLimitPage extends ConsumerStatefulWidget {
+  const _RateLimitPage();
+
+  @override
+  ConsumerState<_RateLimitPage> createState() => _RateLimitPageState();
+}
+
+class _RateLimitPageState extends ConsumerState<_RateLimitPage> {
+  // 拖动途中即使恰好命中某个预设，也不要收起仍在操作的滑块。
+  late _Preset _selected = _Preset.of(_limitsOf(ref.read(preferencesProvider)));
+
+  Future<void> _select(_Preset? preset) async {
+    if (preset == null) return;
+    final limits = preset.limits;
+    setState(() => _selected = preset);
+    if (limits == null) return;
+    final notifier = ref.read(preferencesProvider.notifier);
+    await Future.wait([
+      notifier.setMaxConcurrent(limits.maxConcurrent),
+      notifier.setMaxPerWindow(limits.maxPerWindow),
+      notifier.setWindowSeconds(limits.windowSeconds),
+    ]);
+  }
+
+  Future<void> _confirmReset() async {
     final l10n = context.l10n;
-    final ok = await showInteractionDialog<bool>(
+    final ok = await showAppDialog<bool>(
       context: context,
       builder: (ctx) => AlertDialog(
         title: Text(l10n.networkSettings_rateLimitReset),
-        content: Text(
-          l10n.networkSettings_rateLimitSummary(
-            _defaults.windowSeconds,
-            _defaults.maxPerWindow,
-            _defaults.maxConcurrent,
-          ),
-        ),
+        content: Text(_summary(l10n, _Preset.balanced.limits!)),
         actions: [
           TextButton(
-            onPressed: () => Navigator.pop(ctx, false),
+            onPressed: () => Navigator.of(ctx).pop(false),
             child: Text(MaterialLocalizations.of(ctx).cancelButtonLabel),
           ),
           FilledButton(
-            onPressed: () => Navigator.pop(ctx, true),
+            onPressed: () => Navigator.of(ctx).pop(true),
             child: Text(MaterialLocalizations.of(ctx).okButtonLabel),
           ),
         ],
       ),
     );
-    if (ok != true) return;
-    await notifier.setMaxConcurrent(_defaults.maxConcurrent);
-    await notifier.setMaxPerWindow(_defaults.maxPerWindow);
-    await notifier.setWindowSeconds(_defaults.windowSeconds);
-    if (!context.mounted) return;
+    if (ok != true || !mounted) return;
+    await _select(_Preset.balanced);
+    if (!mounted) return;
     ScaffoldMessenger.of(context).showSnackBar(
       SnackBar(content: Text(l10n.networkSettings_rateLimitResetDone)),
     );
   }
 
-  bool _isDefault(_RateLimitTriple t) => t == _defaults;
-
-  _RateLimitPreset _presetOf(_RateLimitTriple t) {
-    for (final entry in _presetValues.entries) {
-      if (entry.value == t) return entry.key;
-    }
-    return _RateLimitPreset.custom;
-  }
-}
-
-/// 卡片头部:标题 + 副标题 + 重置按钮(仅非默认值时显示)。
-class _Header extends StatelessWidget {
-  final String title;
-  final String subtitle;
-  final VoidCallback? onReset;
-
-  const _Header({required this.title, required this.subtitle, this.onReset});
-
   @override
   Widget build(BuildContext context) {
-    final theme = Theme.of(context);
-    return Padding(
-      padding: const EdgeInsets.fromLTRB(16, 14, 8, 8),
-      child: Row(
-        crossAxisAlignment: CrossAxisAlignment.start,
-        children: [
-          Expanded(
-            child: Column(
-              crossAxisAlignment: CrossAxisAlignment.start,
-              children: [
-                Text(
-                  title,
-                  style: theme.textTheme.titleMedium?.copyWith(
-                    fontWeight: FontWeight.w600,
-                  ),
-                ),
-                const SizedBox(height: 2),
-                Text(
-                  subtitle,
-                  style: theme.textTheme.bodySmall?.copyWith(
-                    color: theme.colorScheme.onSurfaceVariant,
-                  ),
-                ),
-              ],
-            ),
-          ),
-          IconButton(
-            tooltip: context.l10n.networkSettings_rateLimitReset,
-            onPressed: onReset,
-            icon: AppIcon(AppIcons.history, size: 20),
-            color: theme.colorScheme.onSurfaceVariant,
-          ),
-        ],
-      ),
-    );
-  }
-}
-
-class _PresetSelector extends StatelessWidget {
-  final _RateLimitPreset current;
-  final ValueChanged<_RateLimitPreset> onSelect;
-
-  const _PresetSelector({required this.current, required this.onSelect});
-
-  @override
-  Widget build(BuildContext context) {
-    final theme = Theme.of(context);
     final l10n = context.l10n;
-    final items = <(_RateLimitPreset, String, String)>[
-      (
-        _RateLimitPreset.gentle,
-        l10n.networkSettings_rateLimitPresetGentle,
-        l10n.networkSettings_rateLimitPresetGentleDesc,
-      ),
-      (
-        _RateLimitPreset.balanced,
-        l10n.networkSettings_rateLimitPresetBalanced,
-        l10n.networkSettings_rateLimitPresetBalancedDesc,
-      ),
-      (
-        _RateLimitPreset.turbo,
-        l10n.networkSettings_rateLimitPresetTurbo,
-        l10n.networkSettings_rateLimitPresetTurboDesc,
-      ),
-      (
-        _RateLimitPreset.custom,
-        l10n.networkSettings_rateLimitPresetCustom,
-        l10n.networkSettings_rateLimitPresetCustomDesc,
-      ),
-    ];
-
-    final selected = items.firstWhere((e) => e.$1 == current);
-
-    return Column(
-      crossAxisAlignment: CrossAxisAlignment.start,
-      children: [
-        Wrap(
-          spacing: 8,
-          runSpacing: 8,
-          children: [
-            for (final item in items)
-              ChoiceChip(
-                label: Text(item.$2),
-                selected: item.$1 == current,
-                onSelected: (s) {
-                  if (s) onSelect(item.$1);
-                },
+    final limits = ref.watch(preferencesProvider.select(_limitsOf));
+    return SettingsGroupPage(
+      title: l10n.networkSettings_rateLimitTitle,
+      isSubpage: true,
+      actions: [
+        SettingsPresentation.restoreAction(
+          context,
+          label: l10n.networkSettings_rateLimitReset,
+          standaloneIcon: true,
+          onPressed: limits == _Preset.balanced.limits ? null : _confirmReset,
+        ),
+      ],
+      groupsBuilder: (context) => [
+        SettingsGroup(
+          title: '',
+          icon: AppIcons.speed,
+          items: [
+            CustomModel(
+              id: 'rateLimitPreset',
+              title: l10n.networkSettings_rateLimitTitle,
+              subtitle: l10n.networkSettings_rateLimitSubtitle,
+              builder: (context, ref) => RadioGroup<_Preset>(
+                groupValue: _selected,
+                onChanged: _select,
+                child: Column(
+                  crossAxisAlignment: CrossAxisAlignment.stretch,
+                  children: [
+                    for (final preset in _Preset.values)
+                      SettingsRadioTile(
+                        title: preset.label(l10n),
+                        description: preset.description(l10n),
+                        value: preset,
+                      ),
+                    Padding(
+                      padding: const EdgeInsets.fromLTRB(16, 8, 16, 16),
+                      child: SettingsNote(_summary(l10n, limits)),
+                    ),
+                  ],
+                ),
               ),
+            ),
           ],
         ),
-        const SizedBox(height: 6),
-        Text(
-          selected.$3,
-          style: theme.textTheme.bodySmall?.copyWith(
-            color: theme.colorScheme.onSurfaceVariant,
+        if (_selected == _Preset.custom)
+          SettingsGroup(
+            title: l10n.networkSettings_rateLimitAdvanced,
+            icon: AppIcons.tune,
+            items: [
+              IntSliderModel(
+                id: 'maxConcurrent',
+                icon: AppIcons.swap,
+                title: l10n.networkSettings_maxConcurrent,
+                subtitle: l10n.networkSettings_maxConcurrentDesc,
+                min: 1,
+                max: 10,
+                getValue: (_) => limits.maxConcurrent,
+                onChanged: (ref, value) => ref
+                    .read(preferencesProvider.notifier)
+                    .setMaxConcurrent(value),
+              ),
+              IntSliderModel(
+                id: 'maxPerWindow',
+                icon: AppIcons.speed,
+                title: l10n.networkSettings_maxPerWindow,
+                subtitle: l10n.networkSettings_maxPerWindowDesc,
+                min: 2,
+                max: 30,
+                getValue: (_) => limits.maxPerWindow,
+                onChanged: (ref, value) => ref
+                    .read(preferencesProvider.notifier)
+                    .setMaxPerWindow(value),
+              ),
+              IntSliderModel(
+                id: 'windowSeconds',
+                icon: AppIcons.timer,
+                title: l10n.networkSettings_windowSeconds,
+                subtitle: l10n.networkSettings_windowSecondsDesc,
+                min: 1,
+                max: 10,
+                valueSuffix: l10n.networkSettings_windowSecondsSuffix,
+                getValue: (_) => limits.windowSeconds,
+                onChanged: (ref, value) => ref
+                    .read(preferencesProvider.notifier)
+                    .setWindowSeconds(value),
+              ),
+            ],
           ),
-        ),
       ],
     );
   }
 }
-
-class _SliderTile extends StatelessWidget {
-  final AppIconSpec icon;
-  final String label;
-  final String? helper;
-  final int value;
-  final int min;
-  final int max;
-  final String? suffix;
-  final ValueChanged<int> onChanged;
-
-  const _SliderTile({
-    required this.icon,
-    required this.label,
-    required this.value,
-    required this.min,
-    required this.max,
-    this.helper,
-    this.suffix,
-    required this.onChanged,
-  });
-
-  @override
-  Widget build(BuildContext context) {
-    final theme = Theme.of(context);
-    return Padding(
-      padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 4),
-      child: Row(
-        crossAxisAlignment: CrossAxisAlignment.start,
-        children: [
-          Padding(
-            padding: const EdgeInsets.only(top: 14),
-            child: AppIcon(
-              icon,
-              size: 22,
-              color: theme.colorScheme.onSurfaceVariant,
-            ),
-          ),
-          const SizedBox(width: 16),
-          Expanded(
-            child: Column(
-              crossAxisAlignment: CrossAxisAlignment.start,
-              children: [
-                Padding(
-                  padding: const EdgeInsets.only(top: 10),
-                  child: Text(label, style: theme.textTheme.bodyMedium),
-                ),
-                if (helper != null)
-                  Text(
-                    helper!,
-                    style: theme.textTheme.bodySmall?.copyWith(
-                      color: theme.colorScheme.onSurfaceVariant,
-                    ),
-                  ),
-                // 滑块样式走全局主题(M3E 开 = year2023 新样式)
-                Slider(
-                  value: value.toDouble(),
-                  min: min.toDouble(),
-                  max: max.toDouble(),
-                  divisions: max - min,
-                  label: suffix != null ? '$value $suffix' : '$value',
-                  onChanged: (v) => onChanged(v.round()),
-                ),
-              ],
-            ),
-          ),
-          SizedBox(
-            width: 40,
-            child: Padding(
-              padding: const EdgeInsets.only(top: 14),
-              child: Text(
-                suffix != null ? '$value$suffix' : '$value',
-                style: theme.textTheme.bodyMedium?.copyWith(
-                  fontWeight: FontWeight.w500,
-                  color: theme.colorScheme.primary,
-                ),
-                textAlign: TextAlign.end,
-              ),
-            ),
-          ),
-        ],
-      ),
-    );
-  }
-}
-
-enum _RateLimitPreset { gentle, balanced, turbo, custom }
-
-class _RateLimitTriple {
-  final int maxConcurrent;
-  final int maxPerWindow;
-  final int windowSeconds;
-  const _RateLimitTriple(
-    this.maxConcurrent,
-    this.maxPerWindow,
-    this.windowSeconds,
-  );
-
-  @override
-  bool operator ==(Object other) =>
-      other is _RateLimitTriple &&
-      other.maxConcurrent == maxConcurrent &&
-      other.maxPerWindow == maxPerWindow &&
-      other.windowSeconds == windowSeconds;
-
-  @override
-  int get hashCode => Object.hash(maxConcurrent, maxPerWindow, windowSeconds);
-}
-
-// 与 preferences_provider.dart 默认值保持一致(maxConcurrent=3 / 6 / 3)
-const _defaults = _RateLimitTriple(3, 6, 3);
-
-const _presetValues = <_RateLimitPreset, _RateLimitTriple>{
-  _RateLimitPreset.gentle: _RateLimitTriple(2, 6, 5),
-  _RateLimitPreset.balanced: _defaults,
-  _RateLimitPreset.turbo: _RateLimitTriple(6, 15, 3),
-};

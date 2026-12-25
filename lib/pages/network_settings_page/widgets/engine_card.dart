@@ -12,12 +12,14 @@ import '../../../services/network/cf_channel_trace_probe.dart';
 import '../../../services/network/core/net_core_service.dart';
 import '../../../services/network/core/network_health_monitor.dart';
 import '../../../services/network/doh/network_settings_service.dart';
+import '../../../services/network/fingerprint/fingerprint_presets.dart';
 import '../../../services/network/proxy/proxy_settings_service.dart';
 import '../../../services/network/webview/session_compat_activator.dart';
 import '../../../services/network/webview/webview_adapter_settings_service.dart';
 import '../../../services/toast_service.dart';
 import '../../../utils/dialog_utils.dart';
-import '../../../services/network/fingerprint/fingerprint_presets.dart';
+import '../../../widgets/settings/settings_presentation.dart';
+import '../../../widgets/settings/settings_tiles.dart';
 import 'fingerprint_preset_dialog.dart';
 import 'doh_settings_card.dart';
 import 'http_proxy_card.dart';
@@ -26,8 +28,8 @@ import 'webview_channel_card.dart';
 
 /// 网络状态卡片
 ///
-/// 首块是当前生效的网络栈与出站路径（指纹、DNS、代理、WebView 是否经核心），
-/// 启动失败、自动降级等异常就地给出原因与恢复入口，配置集中在图中节点。
+/// 显示当前生效的网络栈与出站路径。点击状态卡可查看拓扑，
+/// 启动失败、自动降级等异常就地给出原因与恢复入口。
 class EngineCard extends StatelessWidget {
   const EngineCard({super.key, this.highlightNodeId});
 
@@ -142,7 +144,9 @@ class _ConnectionOverview extends StatelessWidget {
         ? '${server?.name ?? Uri.tryParse(settings.selectedServerUrl)?.host ?? "DoH"} · DoH'
         : l10n.networkStatus_dnsSystem;
     // 应急适配器不使用应用代理；其出口由系统决定，不能沿用核心的标签。
-    final coreOutbound = ProxySettingsService.instance.current.isValid
+    final proxy = ProxySettingsService.instance.current;
+    final proxyActive = proxy.isValid;
+    final coreOutbound = proxyActive
         ? l10n.networkStatus_proxyApp
         : status.systemProxy
         ? l10n.networkStatus_systemRules
@@ -161,20 +165,7 @@ class _ConnectionOverview extends StatelessWidget {
         ? l10n.networkStatus_webViewSiteTunnel
         : l10n.networkStatus_systemNetwork;
 
-    final activeTemplate =
-        FingerprintPreset.labelFor(status.templatePreset) ??
-        switch (status.templateSource) {
-          'sampled' => l10n.fingerprintPreset_sampled,
-          'cached' => l10n.fingerprintPreset_cached,
-          _ => l10n.fingerprintPreset_standard,
-        };
-    final selectedTemplate = FingerprintPreset.labelFor(
-      settings.fingerprintPreset,
-    );
-    final templateName = selectedTemplate ??
-        (status.running
-            ? '${l10n.fingerprintPreset_auto} · $activeTemplate'
-            : l10n.fingerprintPreset_auto);
+    final template = _connectionTemplate(context, status);
 
     return NetworkConnectionOverview(
       phase: applying
@@ -195,50 +186,107 @@ class _ConnectionOverview extends StatelessWidget {
       connectivityFailed: observed != null && observed.failures > 0,
       dns: dns,
       outbound: fallback ? l10n.networkStatus_systemNetwork : coreOutbound,
+      proxyLabel: proxyActive
+          ? proxy.protocol.displayName
+          : l10n.networkMap_bypassed,
+      siteTunnelTile: NetworkSettingsService.supportsWebViewSiteTunnel
+          ? const WebViewSiteTunnelTile()
+          : null,
       webViewOutbound: coreOutbound,
       compatibility: webview.effectiveEnabled,
       webViewViaCore: webViewViaCore,
       webViewRouteLabel: webViewRouteLabel,
       highlightedNodeId: highlightNodeId,
       onRestart: service.restartProxy,
-      templateName: templateName,
-      templateDetail: status.running
-          ? l10n.fingerprintPreset_active(activeTemplate)
-          : l10n.networkStatus_fallbackScope,
-      onTemplate: () async {
-        final result = await showAppDialog<String>(
-          context: context,
-          builder: (_) =>
-              FingerprintPresetDialog(selected: settings.fingerprintPreset),
-        );
-        if (result == null) return;
-        try {
-          await service.setFingerprintPreset(result);
-        } catch (_) {
-          ToastService.showError(l10n.fingerprintPreset_saveFailed);
-        }
-      },
-      onDns: () =>
-          _showNodeSettings(context, 'DNS / ECH', const DohSettingsCard()),
+      templateName: template.name,
+      templateDetail: template.detail,
+      onTemplate: () => _selectTemplate(context),
+      onDns: () => _showNodeSettings(
+        context,
+        l10n.networkSettings_dnsTitle,
+        const DohSettingsCard(),
+      ),
       onProxy: () => _showNodeSettings(
         context,
-        l10n.networkMap_outbound,
+        l10n.networkStatus_proxyApp,
         const HttpProxyCard(),
       ),
-      onCompatibility: () => _showNodeSettings(
-        context,
-        l10n.webviewAdapter_title,
-        AnimatedBuilder(
-          animation: Listenable.merge([
-            webview.notifier,
-            webview.autoFallbackNotifier,
-            webview.effectiveNotifier,
-            service.notifier,
-          ]),
-          builder: (context, _) => WebViewChannelSwitches(webview: webview),
-        ),
-      ),
+      onCompatibility: () => showWebViewChannelSettings(context),
     );
+  }
+}
+
+/// 高级设置中的独立入口与拓扑节点共用模板名称和选择流程。
+class ConnectionTemplateTile extends StatelessWidget {
+  const ConnectionTemplateTile({super.key});
+
+  @override
+  Widget build(BuildContext context) {
+    final service = NetworkSettingsService.instance;
+    final core = NetCoreService.instance;
+    return AnimatedBuilder(
+      animation: Listenable.merge([
+        service.notifier,
+        service.isApplying,
+        core.statusNotifier,
+      ]),
+      builder: (context, _) {
+        final l10n = context.l10n;
+        final applying = service.isApplying.value || service.pendingStart;
+        return SettingsActionTile(
+          title: l10n.networkStatus_template,
+          description: l10n.fingerprintPreset_scope,
+          value: applying
+              ? l10n.networkStatus_applying
+              : _connectionTemplate(context, core.status).name,
+          enabled: !applying,
+          onTap: () => _selectTemplate(context),
+        );
+      },
+    );
+  }
+}
+
+({String name, String detail}) _connectionTemplate(
+  BuildContext context,
+  NetCoreStatus status,
+) {
+  final l10n = context.l10n;
+  final active =
+      FingerprintPreset.labelFor(status.templatePreset) ??
+      switch (status.templateSource) {
+        'sampled' => l10n.fingerprintPreset_sampled,
+        'cached' => l10n.fingerprintPreset_cached,
+        _ => l10n.fingerprintPreset_standard,
+      };
+  final selected = FingerprintPreset.labelFor(
+    NetworkSettingsService.instance.current.fingerprintPreset,
+  );
+  return (
+    name:
+        selected ??
+        (status.running
+            ? '${l10n.fingerprintPreset_auto} · $active'
+            : l10n.fingerprintPreset_auto),
+    detail: status.running
+        ? l10n.fingerprintPreset_active(active)
+        : l10n.networkStatus_fallbackScope,
+  );
+}
+
+Future<void> _selectTemplate(BuildContext context) async {
+  final service = NetworkSettingsService.instance;
+  final l10n = context.l10n;
+  final result = await showAppDialog<String>(
+    context: context,
+    builder: (_) =>
+        FingerprintPresetDialog(selected: service.current.fingerprintPreset),
+  );
+  if (result == null) return;
+  try {
+    await service.setFingerprintPreset(result);
+  } catch (_) {
+    ToastService.showError(l10n.fingerprintPreset_saveFailed);
   }
 }
 
@@ -461,9 +509,7 @@ class _ExitIpMismatchRow extends StatelessWidget {
     final l10n = context.l10n;
     final muted = Theme.of(context).colorScheme.onSurfaceVariant;
     return _NoticeRow(
-      icon: canRecommendSiteTunnel
-          ? AppIcons.swap
-          : AppIcons.routeSplit,
+      icon: canRecommendSiteTunnel ? AppIcons.swap : AppIcons.routeSplit,
       message: canRecommendSiteTunnel
           ? l10n.cf_exitIpMismatchUseSiteTunnelHint
           : l10n.cf_exitIpMismatchHint,
@@ -560,60 +606,8 @@ Future<void> _showNodeSettings(
   BuildContext context,
   String title,
   Widget child,
-) async {
-  Widget content(BuildContext context) => SafeArea(
-    child: Padding(
-      padding: const EdgeInsets.fromLTRB(16, 8, 16, 20),
-      child: Column(
-        mainAxisSize: MainAxisSize.min,
-        children: [
-          Row(
-            children: [
-              Expanded(
-                child: Padding(
-                  padding: const EdgeInsets.only(left: 8),
-                  child: Text(
-                    title,
-                    style: Theme.of(context).textTheme.titleMedium,
-                  ),
-                ),
-              ),
-              IconButton(
-                tooltip: context.l10n.common_close,
-                onPressed: () => Navigator.pop(context),
-                icon: AppIcon(AppIcons.close),
-              ),
-            ],
-          ),
-          Flexible(child: SingleChildScrollView(child: child)),
-        ],
-      ),
-    ),
-  );
-  if (MediaQuery.sizeOf(context).width < 600) {
-    await showAppBottomSheet<void>(
-      context: context,
-      blur: false,
-      isScrollControlled: true,
-      useSafeArea: true,
-      showDragHandle: true,
-      constraints: BoxConstraints(
-        maxHeight: MediaQuery.sizeOf(context).height * .85,
-      ),
-      builder: content,
-    );
-  } else {
-    await showAppDialog<void>(
-      context: context,
-      builder: (context) => Dialog(
-        child: ConstrainedBox(
-          constraints: BoxConstraints(
-            maxWidth: 500,
-            maxHeight: MediaQuery.sizeOf(context).height * .85,
-          ),
-          child: content(context),
-        ),
-      ),
-    );
-  }
-}
+) => SettingsPresentation.showPanel<void>(
+  context: context,
+  title: title,
+  builder: (_) => SingleChildScrollView(child: child),
+);

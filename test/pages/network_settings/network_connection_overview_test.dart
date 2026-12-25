@@ -2,7 +2,9 @@ import 'dart:async';
 
 import 'package:material_ui/material_ui.dart';
 import 'package:flutter_test/flutter_test.dart';
+import 'package:fluxdo/l10n/s.dart';
 import 'package:fluxdo/pages/network_settings_page/widgets/network_connection_overview.dart';
+import 'package:fluxdo/widgets/settings/settings_list_style.dart';
 
 import 'ech_settings_card_test.dart' show host;
 
@@ -13,12 +15,17 @@ Widget overview({
   FutureOr<void> Function()? restart,
   ValueChanged<String>? configure,
   String? connectivity,
+  String? highlight,
+  Widget? siteTunnelTile,
   bool failed = false,
 }) => NetworkConnectionOverview(
   phase: phase,
   engine: phase == ConnectionPhase.fallback ? '应急路径（Dart IO）' : '网络核心',
   connectivitySummary: connectivity,
   connectivityFailed: failed,
+  highlightedNodeId: highlight,
+  siteTunnelTile: siteTunnelTile,
+  proxyLabel: 'SOCKS5',
   dns: phase == ConnectionPhase.fallback ? '系统 DNS' : '阿里云 · DoH',
   outbound: phase == ConnectionPhase.fallback ? '系统网络' : '直连',
   webViewOutbound: '应用代理',
@@ -34,6 +41,81 @@ Widget overview({
 );
 
 void main() {
+  testWidgets('普通列表显示真实出口与代理配置，点击状态卡可往返拓扑', (tester) async {
+    final actions = <String>[];
+    await tester.pumpWidget(
+      host(
+        SettingsListScope(
+          showDescriptions: false,
+          child: overview(
+            configure: actions.add,
+            siteTunnelTile: const Text('WebView 主站共用出口'),
+          ),
+        ),
+      ),
+    );
+    expect(find.text('阿里云 · DoH · 直连'), findsOneWidget);
+    expect(find.text('连接设置'), findsOneWidget);
+    expect(find.text('SOCKS5'), findsOneWidget);
+    expect(find.text('WebView 主站共用出口'), findsOneWidget);
+    expect(find.text('连接模板'), findsNothing);
+    await tester.tap(find.text('DNS 与加密'));
+    await tester.tap(find.text('应用代理'));
+    expect(actions, ['dns', 'outbound']);
+    await tester.tap(find.text('网络核心运行中'));
+    await tester.pumpAndSettle();
+    expect(find.byKey(const ValueKey('network-map-core')), findsOneWidget);
+    expect(find.byTooltip('重启网络核心'), findsOneWidget);
+    await tester.tap(find.byTooltip('切换普通展示'));
+    await tester.pumpAndSettle();
+    expect(find.text('阿里云 · DoH · 直连'), findsOneWidget);
+  });
+
+  testWidgets('搜索即使在手动收起拓扑后也能定位新节点', (tester) async {
+    Widget page(String node) => host(
+      SettingsListScope(
+        showDescriptions: false,
+        child: overview(highlight: node),
+      ),
+    );
+    await tester.pumpWidget(page('dns'));
+    await tester.tap(find.byTooltip('切换普通展示'));
+    await tester.pumpAndSettle();
+    expect(find.text('DNS 与加密'), findsOneWidget);
+    await tester.pumpWidget(page('webview'));
+    expect(find.byKey(const ValueKey('network-map-webview')), findsOneWidget);
+    await tester.pump(const Duration(seconds: 2));
+  });
+
+  testWidgets('窄屏大字号保留请求失败与直接重启入口', (tester) async {
+    var restarted = false;
+    const failure = 'very-long-image-host.example.com 请求失败 · 12 次';
+    await tester.pumpWidget(
+      host(
+        SizedBox(
+          width: 290,
+          child: SingleChildScrollView(
+            child: SettingsListScope(
+              showDescriptions: false,
+              child: overview(
+                failed: true,
+                connectivity: failure,
+                restart: () => restarted = true,
+              ),
+            ),
+          ),
+        ),
+        dark: true,
+        scale: 2,
+      ),
+    );
+    expect(find.text(failure), findsOneWidget);
+    await tester.tap(find.byTooltip('重启网络核心'));
+    await tester.pumpAndSettle();
+    expect(restarted, isTrue);
+    expect(tester.takeException(), isNull);
+  });
+
   testWidgets('请求失败与核心运行分别展示，重启仍可直接使用', (tester) async {
     var restarted = false;
     await tester.pumpWidget(
@@ -84,8 +166,19 @@ void main() {
     await tester.pumpWidget(host(overview(configure: actions.add)));
     await tester.tap(find.byTooltip('切换普通展示'));
     await tester.pumpAndSettle();
-    expect(find.byType(ListTile), findsNWidgets(4));
-    await tester.tap(find.text('DNS / ECH'));
+    final l10n = tester.element(find.byType(NetworkConnectionOverview)).l10n;
+    for (final title in [
+      l10n.networkSettings_dnsTitle,
+      l10n.networkStatus_proxyApp,
+      'WebView',
+      l10n.networkStatus_template,
+    ]) {
+      expect(
+        tester.getSemantics(find.text(title)),
+        isSemantics(hasTapAction: true),
+      );
+    }
+    await tester.tap(find.text(l10n.networkSettings_dnsTitle));
     expect(actions, ['dns']);
     await tester.tap(find.byTooltip('切换图形展示'));
     await tester.pumpAndSettle();

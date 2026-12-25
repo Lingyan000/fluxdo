@@ -7,10 +7,15 @@ import 'package:material_ui/material_ui.dart';
 import 'package:m3e_ui/m3e_ui.dart';
 
 import '../../../l10n/app_localizations.dart';
+import '../../../theme/app_colors.dart';
+import '../../../widgets/settings/settings_list_style.dart';
+import '../../../widgets/settings/settings_section_header.dart';
+import '../../../widgets/settings/settings_tiles.dart';
+import 'network_status_banner.dart';
 
 enum ConnectionPhase { running, warming, applying, fallback }
 
-/// 状态与配置共用一张图；仅消费快照，不发起探测或轮询。
+/// 列表和拓扑共用连接快照与操作，不发起探测或轮询。
 class NetworkConnectionOverview extends StatefulWidget {
   const NetworkConnectionOverview({
     super.key,
@@ -29,6 +34,8 @@ class NetworkConnectionOverview extends StatefulWidget {
     required this.onCompatibility,
     required this.onRestart,
     this.webViewRouteLabel,
+    this.proxyLabel,
+    this.siteTunnelTile,
     this.highlightedNodeId,
     this.connectivitySummary,
     this.connectivityFailed = false,
@@ -39,6 +46,9 @@ class NetworkConnectionOverview extends StatefulWidget {
   final bool connectivityFailed;
   final String engine, dns, outbound, webViewOutbound;
   final String? webViewRouteLabel;
+  final String? proxyLabel;
+  final Widget? siteTunnelTile;
+
   /// 全局搜索命中某个具体配置块（`dns` / `webview` / `core` / `outbound`）时短暂高亮对应节点。
   final String? highlightedNodeId;
   final String templateName, templateDetail;
@@ -58,7 +68,7 @@ class _NetworkConnectionOverviewState extends State<NetworkConnectionOverview>
     duration: const Duration(milliseconds: 1200),
   );
   bool _started = false;
-  bool _graph = true;
+  bool? _showGraph;
   bool _restarting = false;
   String? _activeHighlightNode;
   Timer? _highlightTimer;
@@ -78,6 +88,7 @@ class _NetworkConnectionOverviewState extends State<NetworkConnectionOverview>
       });
     }
   }
+
   Future<void> _restart() async {
     if (_restarting || widget.phase == ConnectionPhase.applying) return;
     setState(() => _restarting = true);
@@ -105,6 +116,7 @@ class _NetworkConnectionOverviewState extends State<NetworkConnectionOverview>
   void didUpdateWidget(NetworkConnectionOverview oldWidget) {
     super.didUpdateWidget(oldWidget);
     if (oldWidget.highlightedNodeId != widget.highlightedNodeId) {
+      if (widget.highlightedNodeId != null) _showGraph = true;
       _scheduleNodeHighlight(widget.highlightedNodeId);
     }
     if ((oldWidget.phase != widget.phase ||
@@ -131,6 +143,10 @@ class _NetworkConnectionOverviewState extends State<NetworkConnectionOverview>
   Widget build(BuildContext context) {
     final theme = Theme.of(context);
     final c = theme.colorScheme;
+    // 设置列表优先展示可直接操作的条目，定位拓扑节点时保留原有高亮视图。
+    final scope = SettingsListScope.maybeOf(context);
+    final graph =
+        _showGraph ?? (widget.highlightedNodeId != null || scope == null);
     final l = Translations.of(context);
     final applying = _restarting || widget.phase == ConnectionPhase.applying;
     final fallback = widget.phase == ConnectionPhase.fallback;
@@ -145,8 +161,109 @@ class _NetworkConnectionOverviewState extends State<NetworkConnectionOverview>
       1.0,
       MediaQuery.textScalerOf(context).scale(14) / 14,
     );
+    final restartButton = IconButton.filledTonal(
+      tooltip: l.networkStatus_restart,
+      onPressed: applying ? null : _restart,
+      icon:
+          applying &&
+              !(MediaQuery.disableAnimationsOf(context) ||
+                  MediaQuery.reduceMotionOf(context))
+          ? const SizedBox.square(
+              dimension: 20,
+              child: CircularProgressIndicator(strokeWidth: 2),
+            )
+          : AppIcon(AppIcons.reload, size: 20),
+    );
+    final webViewLabel =
+        widget.webViewRouteLabel ??
+        (widget.compatibility
+            ? (widget.webViewViaCore
+                  ? l.networkStatus_webViewViaCore
+                  : l.networkStatus_systemNetwork)
+            : l.networkMap_bypassed);
+    if (!graph) {
+      final failed = widget.connectivityFailed;
+      final detailed = scope?.showDescriptions ?? true;
+      // 备用连接始终走系统 DNS，WebView 仍可能单独使用核心的 DoH。
+      final routeDns = fallback ? l.networkStatus_dnsSystem : widget.dns;
+      Color? tileHighlight(String id) => _activeHighlightNode == id
+          ? c.primaryContainer.withValues(alpha: 0.45)
+          : null;
+      return Column(
+        mainAxisSize: MainAxisSize.min,
+        crossAxisAlignment: CrossAxisAlignment.stretch,
+        children: [
+          NetworkStatusBanner(
+            title: _restarting ? l.networkMap_restarting : title,
+            dotColor: applying || widget.phase == ConnectionPhase.warming
+                ? context.emphasis.accent
+                : fallback
+                ? c.error
+                : context.appColors.green,
+            summary: applying ? null : '$routeDns · ${widget.outbound}',
+            connectivity: !applying && (failed || detailed)
+                ? widget.connectivitySummary
+                : null,
+            failed: failed,
+            onTap: applying ? null : () => setState(() => _showGraph = true),
+          ),
+          const SizedBox(height: 18),
+          SettingsSectionHeader(
+            title: l.networkSettings_connectionGroup,
+            icon: AppIcons.network,
+            fontWeight: FontWeight.w600,
+            trailing: (failed || fallback) ? restartButton : null,
+          ),
+          const SizedBox(height: 8),
+          SegmentedCardGroup(
+            gap: 2,
+            children: [
+              if (applying)
+                SizedBox(
+                  height: (scope == null ? 288 : 168) * scale,
+                  child: Center(child: Text(l.networkStatus_updatingRoutes)),
+                )
+              else ...[
+                SettingsActionTile(
+                  tileColor: tileHighlight('dns'),
+                  title: l.networkSettings_dnsTitle,
+                  value: widget.dns,
+                  description: l.networkStatus_dnsScope,
+                  onTap: widget.onDns,
+                ),
+                SettingsActionTile(
+                  tileColor: tileHighlight('outbound'),
+                  title: l.networkStatus_proxyApp,
+                  value: widget.proxyLabel ?? widget.outbound,
+                  description: fallback
+                      ? l.networkStatus_fallbackScope
+                      : l.networkSettings_proxyHint,
+                  onTap: widget.onProxy,
+                ),
+                widget.siteTunnelTile ??
+                    SettingsActionTile(
+                      tileColor: tileHighlight('webview'),
+                      title: 'WebView',
+                      value: webViewLabel,
+                      description: l.networkStatus_splitNote,
+                      onTap: widget.onCompatibility,
+                    ),
+                // 独立展示时没有下方的高级设置组，保留模板入口。
+                if (scope == null)
+                  SettingsActionTile(
+                    tileColor: tileHighlight('core'),
+                    title: l.networkStatus_template,
+                    value: widget.templateName,
+                    description: l.fingerprintPreset_scope,
+                    onTap: widget.onTemplate,
+                  ),
+              ],
+            ],
+          ),
+        ],
+      );
+    }
     final header = Row(
-      crossAxisAlignment: CrossAxisAlignment.center,
       children: [
         Expanded(
           child: Semantics(
@@ -158,14 +275,7 @@ class _NetworkConnectionOverviewState extends State<NetworkConnectionOverview>
                 Row(
                   crossAxisAlignment: CrossAxisAlignment.center,
                   children: [
-                    Container(
-                      width: 7,
-                      height: 7,
-                      decoration: BoxDecoration(
-                        color: accent,
-                        shape: BoxShape.circle,
-                      ),
-                    ),
+                    NetworkStatusDot(color: accent),
                     const SizedBox(width: 8),
                     Flexible(
                       child: Text(
@@ -198,84 +308,13 @@ class _NetworkConnectionOverviewState extends State<NetworkConnectionOverview>
           ),
         ),
         IconButton(
-          tooltip: _graph ? l.networkMap_showList : l.networkMap_showGraph,
-          onPressed: applying ? null : () => setState(() => _graph = !_graph),
-          icon: AppIcon(
-            _graph ? AppIcons.cards : AppIcons.nodes,
-            size: 20,
-          ),
+          tooltip: l.networkMap_showList,
+          onPressed: applying ? null : () => setState(() => _showGraph = false),
+          icon: AppIcon(AppIcons.cards, size: 20),
         ),
-        IconButton.filledTonal(
-          tooltip: l.networkStatus_restart,
-          onPressed: applying ? null : _restart,
-          icon:
-              applying &&
-                  !(MediaQuery.disableAnimationsOf(context) ||
-                      MediaQuery.reduceMotionOf(context))
-              ? const SizedBox.square(
-                  dimension: 20,
-                  child: CircularProgressIndicator(strokeWidth: 2),
-                )
-              : AppIcon(AppIcons.reload, size: 20),
-        ),
+        restartButton,
       ],
     );
-    if (!_graph) {
-      Color? tileHighlight(String id) => _activeHighlightNode == id
-          ? c.primaryContainer.withValues(alpha: 0.45)
-          : null;
-      return SegmentedCardGroup(
-        children: [
-          Padding(padding: const EdgeInsets.all(16), child: header),
-          if (applying)
-            SizedBox(
-              height: 288 * scale,
-              child: Center(child: Text(l.networkStatus_updatingRoutes)),
-            )
-          else ...[
-            ListTile(
-              tileColor: tileHighlight('core'),
-              leading: AppIcon(AppIcons.fingerprint),
-              title: Text(l.networkStatus_template),
-              subtitle: Text(widget.templateName),
-              trailing: AppIcon(AppIcons.chevronRight, size: 20),
-              onTap: widget.onTemplate,
-            ),
-            ListTile(
-              tileColor: tileHighlight('dns'),
-              leading: AppIcon(AppIcons.storage),
-              title: const Text('DNS / ECH'),
-              subtitle: Text(widget.dns),
-              trailing: AppIcon(AppIcons.chevronRight, size: 20),
-              onTap: widget.onDns,
-            ),
-            ListTile(
-              tileColor: tileHighlight('webview'),
-              leading: AppIcon(AppIcons.webView),
-              title: const Text('WebView'),
-              subtitle: Text(
-                widget.webViewRouteLabel ??
-                    (widget.compatibility
-                        ? (widget.webViewViaCore
-                              ? l.networkStatus_webViewViaCore
-                              : l.networkStatus_systemNetwork)
-                        : l.networkMap_bypassed),
-              ),
-              trailing: AppIcon(AppIcons.chevronRight, size: 20),
-              onTap: widget.onCompatibility,
-            ),
-            ListTile(
-              tileColor: tileHighlight('outbound'),
-              leading: AppIcon(AppIcons.network),
-              title: Text(l.networkMap_outbound),
-              subtitle: Text(widget.outbound),
-              trailing: AppIcon(AppIcons.chevronRight, size: 20),
-              onTap: widget.onProxy,
-            ),
-          ],
-        ],
-      );
-    }
     final graphHeight = 312 * scale;
     final coreHighlighted = _activeHighlightNode == 'core';
     return SegmentedCardGroup(
@@ -353,13 +392,7 @@ class _NetworkConnectionOverviewState extends State<NetworkConnectionOverview>
                                   id: 'webview',
                                   icon: AppIcons.webView,
                                   title: 'WebView',
-                                  value:
-                                      widget.webViewRouteLabel ??
-                                      (widget.compatibility
-                                          ? (widget.webViewViaCore
-                                                ? l.networkStatus_webViewViaCore
-                                                : l.networkStatus_systemNetwork)
-                                          : l.networkMap_bypassed),
+                                  value: webViewLabel,
                                   detail: l.networkStatus_splitNote,
                                   color:
                                       (widget.compatibility ||
@@ -405,12 +438,11 @@ class _NetworkConnectionOverviewState extends State<NetworkConnectionOverview>
                                       child: InkWell(
                                         key: const ValueKey('network-map-core'),
                                         onTap: widget.onTemplate,
-                                        customBorder:
-                                            RoundedSuperellipseBorder(
-                                              borderRadius: BorderRadius.all(
-                                                context.shapes.radius(24),
-                                              ),
-                                            ),
+                                        customBorder: RoundedSuperellipseBorder(
+                                          borderRadius: BorderRadius.all(
+                                            context.shapes.radius(24),
+                                          ),
+                                        ),
                                         child: Column(
                                           mainAxisAlignment:
                                               MainAxisAlignment.center,
@@ -494,8 +526,7 @@ class _NetworkConnectionOverviewState extends State<NetworkConnectionOverview>
                                                   ),
                                                   const SizedBox(width: 2),
                                                   AppIcon(
-                                                    AppIcons
-                                                        .chevronRight,
+                                                    AppIcons.chevronRight,
                                                     size: 13,
                                                     color: c.onSurfaceVariant,
                                                   ),

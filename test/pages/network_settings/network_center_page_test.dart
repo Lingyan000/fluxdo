@@ -71,9 +71,28 @@ void main() {
     expect(find.byType(EngineCard, skipOffstage: false), findsOneWidget);
 
     final context = tester.element(find.byType(NetworkSettingsPage));
-    final searchIds = buildNetworkSearchGroups(
-      context,
-    ).expand((g) => g.items).map((i) => i.id).toSet();
+    final groups = buildNetworkGroups(context);
+    expect(groups.first.title, isEmpty);
+    expect(groups[1].title, context.l10n.networkSettings_optimization);
+    expect(groups[1].items.map((item) => item.id), [
+      'edgeSelect',
+      'vpnAutoToggle',
+    ]);
+    expect(groups[2].title, context.l10n.networkSettings_advanced);
+    final searchItems = buildNetworkSearchGroups(context)
+        .expand((g) => g.items);
+    final searchIds = searchItems.map((i) => i.id).toSet();
+    expect(searchIds, hasLength(searchItems.length));
+    expect(
+      searchItems.singleWhere((i) => i.id == 'doh').matchesQuery('DoH'),
+      isTrue,
+    );
+    expect(
+      searchItems
+          .singleWhere((i) => i.id == 'httpProxy')
+          .matchesQuery(context.l10n.httpProxy_title),
+      isTrue,
+    );
     expect(
       searchIds,
       containsAll([
@@ -128,14 +147,20 @@ void main() {
       find.text(context.l10n.networkSettings_ipProtocol).hitTestable(),
       findsOneWidget,
     );
-    for (final (value, description) in [
-      (IpPreference.auto, context.l10n.networkSettings_ipAutoDesc),
-      (IpPreference.preferIpv4, context.l10n.networkSettings_ipV4Desc),
-      (IpPreference.preferIpv6, context.l10n.networkSettings_ipV6Desc),
+    for (final (value, label) in [
+      (IpPreference.auto, context.l10n.networkSettings_ipAuto),
+      (IpPreference.preferIpv4, context.l10n.networkSettings_ipV4),
+      (IpPreference.preferIpv6, context.l10n.networkSettings_ipV6),
     ]) {
       service.notifier.value = service.current.copyWith(ipPreference: value);
       await tester.pumpAndSettle();
-      expect(find.text(description), findsOneWidget);
+      expect(
+        find.descendant(
+          of: find.byType(IpPreferenceCard),
+          matching: find.text(label),
+        ),
+        findsOneWidget,
+      );
     }
   });
 
@@ -164,9 +189,7 @@ void main() {
     await tester.pump(const Duration(seconds: 3));
   });
 
-  testWidgets('EngineCard 出口 IP 不一致提示条优先推荐开启共用出口，已开启时降级推荐兼容模式', (
-    tester,
-  ) async {
+  testWidgets('EngineCard 出口 IP 不一致提示条优先推荐开启共用出口，已开启时降级推荐兼容模式', (tester) async {
     final settings = NetworkSettingsService.instance;
     final original = settings.current;
     final probe = CfChannelTraceProbe.instance;
@@ -175,7 +198,9 @@ void main() {
       probe.exitIpMismatchNotifier.value = null;
     });
 
-    settings.notifier.value = original.copyWith(webViewSiteTunnelEnabled: false);
+    settings.notifier.value = original.copyWith(
+      webViewSiteTunnelEnabled: false,
+    );
     probe.exitIpMismatchNotifier.value = const CfChannelTraceReport(
       triggerPath: '/',
       triggerStatusCode: 403,
@@ -224,9 +249,7 @@ void main() {
     );
   });
 
-  testWidgets('NetworkDiagnosticsPage 界面直显明文出口 IP，复制报告严格脱敏', (
-    tester,
-  ) async {
+  testWidgets('NetworkDiagnosticsPage 界面直显明文出口 IP，复制报告严格脱敏', (tester) async {
     final probe = CfChannelTraceProbe.instance;
     probe.resetForTesting();
     addTearDown(probe.resetForTesting);

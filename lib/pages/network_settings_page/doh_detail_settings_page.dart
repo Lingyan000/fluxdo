@@ -5,6 +5,7 @@ import 'package:material_ui/material_ui.dart';
 import 'package:app_icons/app_icons.dart';
 import 'package:flutter/services.dart';
 
+import '../../widgets/settings/settings_presentation.dart';
 import '../../l10n/s.dart';
 import '../../services/network/doh/doh_resolver.dart';
 import '../../utils/dialog_utils.dart';
@@ -53,7 +54,10 @@ class _DohDetailSettingsPageState extends State<DohDetailSettingsPage> {
         final settings = _service.current;
 
         return Scaffold(
-          appBar: AppBar(title: Text(context.l10n.dohDetail_title)),
+          appBar: SettingsPresentation.appBar(
+            context,
+            title: context.l10n.dohDetail_title,
+          ),
           body: ListView(
             padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 12),
             children: [

@@ -13,7 +13,9 @@ import '../../pages/network_settings_page/widgets/eruda_card.dart';
 import '../../pages/network_settings_page/widgets/protocol_advanced_card.dart';
 import '../../pages/network_settings_page/widgets/rate_limit_card.dart';
 import '../../pages/network_settings_page/widgets/vpn_auto_toggle_card.dart';
-import '../../providers/preferences_provider.dart';
+import '../../pages/network_settings_page/widgets/webview_channel_card.dart';
+import '../../services/network/doh/network_settings_service.dart';
+import '../settings_catalog.g.dart' as settings;
 import '../settings_model.dart';
 
 /// 将全局设置搜索命中的具体节点 ID 映射到 [EngineCard] 拓扑图中的节点标识。
@@ -34,9 +36,9 @@ List<SettingsGroup> buildNetworkGroups(
 }) {
   final l10n = context.l10n;
   return [
-    // 网络状态：唯一核心状态总览、可交互拓扑节点（DNS/ECH、WebView、指纹模板、出口）与异常告警
+    // 概览自带连接分组标题，状态卡放在最前面。
     SettingsGroup(
-      title: l10n.networkSettings_status,
+      title: '',
       icon: AppIcons.network,
       wrapInCard: false,
       items: [
@@ -45,54 +47,41 @@ List<SettingsGroup> buildNetworkGroups(
           title: l10n.networkSettings_status,
           subtitle:
               'DNS · DoH · ECH · ${l10n.httpProxy_title} · ${l10n.webviewAdapter_title}',
+          searchTerms: [
+            l10n.networkSettings_connectionGroup,
+            l10n.networkSettings_dnsTitle,
+            l10n.networkStatus_proxyApp,
+            l10n.webviewAdapter_siteTunnelTitle,
+          ],
           builder: (context, ref) =>
               EngineCard(highlightNodeId: highlightNodeId),
         ),
       ],
     ),
 
-    // 辅助功能
     SettingsGroup(
-      title: l10n.networkSettings_auxiliary,
-      icon: AppIcons.tune,
-      wrapInCard: false,
+      title: l10n.networkSettings_optimization,
+      icon: AppIcons.speed,
       items: [
         CustomModel(
-          id: 'edgeSelect',
+          id: EdgeSelectCard.settingId,
           title: l10n.edgeSelect_title,
           subtitle: l10n.edgeSelect_desc,
+          searchTerms: [
+            l10n.edgeSelect_configTitle,
+            l10n.edgeSelect_atlasTitle,
+            l10n.edgeSelect_atlasUrlTitle,
+            l10n.edgeSelect_communityTitle,
+            l10n.edgeSelect_reselect,
+          ],
           builder: (context, ref) => const EdgeSelectCard(),
         ),
         CustomModel(
           id: 'vpnAutoToggle',
           title: l10n.vpnToggle_title,
           subtitle: l10n.vpnToggle_subtitle,
+          searchTerms: [l10n.vpnToggle_detectionMode],
           builder: (context, ref) => const VpnAutoToggleCard(),
-        ),
-        CustomModel(
-          id: 'cfVerify',
-          title: l10n.cfVerify_title,
-          subtitle: l10n.cf_securityVerifyTitle,
-          builder: (context, ref) => const CfVerifyCard(),
-        ),
-      ],
-    ),
-
-    // 文件上传
-    SettingsGroup(
-      title: l10n.networkSettings_upload,
-      icon: AppIcons.cloudUpload,
-      items: [
-        SwitchModel(
-          id: 'forceDisableMultipartUpload',
-          title: l10n.networkSettings_forceDisableMultipart,
-          subtitle: l10n.networkSettings_forceDisableMultipartDescription,
-          icon: AppIcons.cloudUpload,
-          getValue: (ref) =>
-              ref.watch(preferencesProvider).forceDisableMultipartUpload,
-          onChanged: (ref, value) => ref
-              .read(preferencesProvider.notifier)
-              .setForceDisableMultipartUpload(value),
         ),
       ],
     ),
@@ -100,8 +89,7 @@ List<SettingsGroup> buildNetworkGroups(
     // 高级
     SettingsGroup(
       title: l10n.networkSettings_advanced,
-      icon: AppIcons.settings,
-      wrapInCard: false,
+      icon: AppIcons.tune,
       items: [
         CustomModel(
           id: 'rateLimit',
@@ -122,7 +110,41 @@ List<SettingsGroup> buildNetworkGroups(
           subtitle: l10n.networkCore_forceHttp3Desc,
           builder: (context, ref) => const ProtocolAdvancedCard(),
         ),
+        CustomModel(
+          id: 'fingerprintPreset',
+          title: l10n.networkStatus_template,
+          subtitle: l10n.fingerprintPreset_title,
+          builder: (context, ref) => const ConnectionTemplateTile(),
+        ),
+        if (NetworkSettingsService.supportsWebViewSiteTunnel)
+          CustomModel(
+            id: 'webviewCompatibility',
+            title: l10n.webviewAdapter_title,
+            subtitle: l10n.webviewAdapter_autoFallbackTitle,
+            builder: (context, ref) => const WebViewCompatibilityTile(),
+          ),
       ],
+    ),
+
+    SettingsGroup(
+      title: l10n.networkCenter_configCfSection,
+      icon: AppIcons.shield,
+      wrapInCard: false,
+      items: [
+        CustomModel(
+          id: 'cfVerify',
+          title: l10n.cfVerify_title,
+          subtitle: l10n.cf_securityVerifyTitle,
+          builder: (context, ref) => const CfVerifyCard(),
+        ),
+      ],
+    ),
+
+    // 文件上传
+    SettingsGroup(
+      title: l10n.networkSettings_upload,
+      icon: AppIcons.cloudUpload,
+      items: settings.networkUpload(l10n),
     ),
 
     // 诊断工具（按需进入独立页，平时不打扰普通用户）
@@ -174,8 +196,8 @@ List<SettingsGroup> buildNetworkGroups(
         ),
         CustomModel(
           id: 'erudaConsole',
-          title: 'Eruda 调试控制台',
-          subtitle: l10n.networkSettings_debug,
+          title: l10n.networkSettings_eruda,
+          subtitle: l10n.networkSettings_erudaDesc,
           builder: (context, ref) => const ErudaCard(),
         ),
       ],
@@ -183,7 +205,7 @@ List<SettingsGroup> buildNetworkGroups(
   ];
 }
 
-/// 供全局设置搜索索引使用：把拓扑图内的 4 个具体配置块（DoH/ECH、WebView 通道、代理出口、指纹模板）
+/// 供全局设置搜索索引使用：把连接设置里的 DoH/ECH、WebView 通道和代理出口
 /// 拆成独立可搜索条目，命中后直接高亮定位到拓扑图内对应块。
 List<SettingsGroup> buildNetworkSearchGroups(BuildContext context) {
   final l10n = context.l10n;
@@ -195,27 +217,24 @@ List<SettingsGroup> buildNetworkSearchGroups(BuildContext context) {
       items: [
         CustomModel(
           id: 'doh',
-          title: 'DNS / DoH / ECH',
+          title: l10n.networkSettings_dnsTitle,
+          searchTerms: ['DNS', 'DoH', 'ECH'],
           subtitle: l10n.networkStatus_dnsScope,
           builder: (context, ref) => const EngineCard(),
         ),
         CustomModel(
           id: 'webviewChannel',
           title: l10n.webviewAdapter_siteTunnelTitle,
-          subtitle:
-              '${l10n.webviewAdapter_title} · ${l10n.webviewAdapter_autoFallbackTitle}',
+          subtitle: NetworkSettingsService.supportsWebViewSiteTunnel
+              ? l10n.webviewAdapter_siteTunnelDesc
+              : '${l10n.webviewAdapter_title} · ${l10n.webviewAdapter_autoFallbackTitle}',
           builder: (context, ref) => const EngineCard(),
         ),
         CustomModel(
           id: 'httpProxy',
-          title: l10n.httpProxy_title,
+          title: l10n.networkStatus_proxyApp,
+          searchTerms: [l10n.httpProxy_title],
           subtitle: l10n.networkMap_outbound,
-          builder: (context, ref) => const EngineCard(),
-        ),
-        CustomModel(
-          id: 'fingerprintPreset',
-          title: l10n.fingerprintPreset_title,
-          subtitle: l10n.networkStatus_template,
           builder: (context, ref) => const EngineCard(),
         ),
       ],

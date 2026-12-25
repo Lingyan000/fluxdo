@@ -8,6 +8,7 @@ import 'package:m3e_ui/m3e_ui.dart';
 import 'package:material_ui/material_ui.dart';
 
 import '../../l10n/s.dart';
+import '../../widgets/settings/settings_presentation.dart';
 import '../../services/network/core/net_core_service.dart';
 import '../../services/network/core/network_health_monitor.dart';
 import '../../services/network/doh/network_settings_service.dart';
@@ -263,36 +264,19 @@ class _NetworkConnectionsPageState extends State<NetworkConnectionsPage>
     );
 
     if (_searching) {
-      return AppBar(
-        leading: IconButton(
-          icon: AppIcon(AppIcons.back),
-          onPressed: _stopSearch,
-        ),
-        title: TextField(
-          controller: _searchController,
-          autofocus: true,
-          decoration: InputDecoration(
-            hintText: l10n.networkCenter_connSearchHint,
-          ).withoutBorder(),
-          textInputAction: TextInputAction.search,
-          onChanged: (_) => setState(() {}),
-        ),
-        actions: [
-          if (_searchController.text.isNotEmpty)
-            IconButton(
-              icon: AppIcon(AppIcons.close),
-              onPressed: () {
-                _searchController.clear();
-                setState(() {});
-              },
-            ),
-        ],
+      return SettingsPresentation.searchBar(
+        context,
+        controller: _searchController,
+        hint: l10n.networkCenter_connSearchHint,
+        onBack: _stopSearch,
+        onChanged: () => setState(() {}),
         bottom: tabBar,
       );
     }
 
-    return AppBar(
-      title: Text(l10n.networkCenter_tabConnections),
+    return SettingsPresentation.appBar(
+      context,
+      title: l10n.networkCenter_tabConnections,
       actions: [
         IconButton(
           tooltip: l10n.networkCenter_connSearchHint,

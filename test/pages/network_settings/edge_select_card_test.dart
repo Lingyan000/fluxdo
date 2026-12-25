@@ -1,5 +1,6 @@
 import 'dart:convert';
 
+import 'package:common_ui/common_ui.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:fluxdo/l10n/s.dart';
@@ -14,8 +15,11 @@ import 'package:fluxdo/services/network/edge_select/edge_select_models.dart';
 import 'package:fluxdo/services/network/edge_select/edge_select_service.dart';
 import 'package:fluxdo/settings/definitions/network_defs.dart';
 import 'package:fluxdo/settings/search/settings_search_index.dart';
+import 'package:fluxdo/utils/platform_utils.dart';
 import 'package:fluxdo/utils/time_utils.dart';
-import 'package:m3e_ui/m3e_ui.dart';
+import 'package:fluxdo/widgets/settings/settings_detail_guard.dart';
+import 'package:fluxdo/widgets/settings/settings_list_style.dart';
+import 'package:fluxdo/widgets/settings/settings_tiles.dart';
 import 'package:material_ui/material_ui.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 
@@ -84,18 +88,222 @@ void main() {
     expect(find.byType(EdgeSelectCard), findsOneWidget);
 
     final context = tester.element(find.byType(NetworkSettingsPage));
-    final networkItems = buildNetworkSearchGroups(
-      context,
-    ).expand((g) => g.items).toList();
+    final networkItems = buildNetworkSearchGroups(context)
+        .expand((g) => g.items)
+        .toList();
     final networkEntry = networkItems.singleWhere((i) => i.id == 'edgeSelect');
     expect(networkEntry.matchesQuery('Cloudflare'), isTrue);
     expect(networkEntry.matchesQuery('节点优选'), isTrue);
     expect(networkEntry.matchesQuery('DNS'), isTrue);
     expect(networkEntry.matchesQuery('代理'), isTrue);
+    expect(networkEntry.matchesQuery('Atlas'), isTrue);
+    expect(
+      networkEntry.matchesQuery(context.l10n.edgeSelect_communityTitle),
+      isTrue,
+    );
 
     final globalIndex = buildSearchIndex(context);
+    expect(globalIndex.any((entry) => entry.model.id == 'edgeSelect'), isTrue);
+  });
+
+  testWidgets('精简列表保留延迟和隐私，长按只看说明，配置弹层可以切换来源', (tester) async {
+    final desktop = PlatformUtils.debugDesktopOverride;
+    PlatformUtils.debugDesktopOverride = false;
+    addTearDown(() => PlatformUtils.debugDesktopOverride = desktop);
+    tester.view.devicePixelRatio = 1;
+    tester.view.physicalSize = const Size(390, 800);
+    addTearDown(tester.view.resetDevicePixelRatio);
+    addTearDown(tester.view.resetPhysicalSize);
+    SharedPreferences.setMockInitialValues({
+      EdgeSelectConstants.enabledKey: true,
+    });
+    final prefs = await SharedPreferences.getInstance();
+    final core = NetCoreService.forTesting(
+      controlExecutor: _FakeControlExecutor(),
+      supportsEdgeSelect: true,
+      setEdgeSelectHandler: (_) => 0,
+      edgeSelectStatusJsonHandler: () => jsonEncode({
+        'enabled': true,
+        'phase': 'ready',
+        'winner': {'ip': '104.16.1.2', 'family': 'v4', 'rttMs': 64},
+      }),
+    );
+    await core.start(const NetCoreConfig());
+    final service = EdgeSelectService.forTesting(coreService: core);
+    addTearDown(service.disposeForTesting);
+    await service.initialize(prefs);
+    await tester.pumpWidget(
+      _wrapApp(
+        prefs,
+        Scaffold(
+          body: SettingsListScope(
+            showDescriptions: false,
+            child: EdgeSelectCard(
+              service: service,
+              proxyActiveOverride: false,
+              serverIpActiveOverride: false,
+            ),
+          ),
+        ),
+      ),
+    );
+    await tester.pumpAndSettle();
+    final l = tester.element(find.byType(EdgeSelectCard)).l10n;
+    expect(find.text(l.edgeSelect_latency(64)), findsOneWidget);
+    expect(find.text(l.edgeSelect_atlasPrivacy), findsOneWidget);
+    expect(find.text(l.edgeSelect_atlasTitle), findsNothing);
+    await tester.longPress(find.text(l.edgeSelect_title));
+    await tester.pumpAndSettle();
+    for (final text in [
+      l.edgeSelect_helpSummary,
+      l.edgeSelect_helpWhenTitle,
+      l.edgeSelect_helpBypassTitle,
+      l.edgeSelect_helpSourcesTitle,
+      l.edgeSelect_helpPrivacyTitle,
+      l.edgeSelect_helpTrafficTitle,
+    ]) {
+      expect(find.text(text), findsOneWidget);
+    }
+    expect(find.text(l.edgeSelect_desc), findsNothing);
+    expect(find.text(l.edgeSelect_enableConfirmDohTitle), findsNothing);
+    expect(find.text(l.edgeSelect_enableConfirmCustomizeSources), findsNothing);
+    expect(service.current.enabled, isTrue);
+    await tester.ensureVisible(find.text(l.common_gotIt));
+    await tester.tap(find.text(l.common_gotIt));
+    await tester.pumpAndSettle();
+    expect(find.text(l.edgeSelect_helpSummary), findsNothing);
+    await tester.tap(find.text(l.edgeSelect_configTitle));
+    await tester.pumpAndSettle();
+    expect(find.text(l.edgeSelect_atlasUrlTitle), findsOneWidget);
+    expect(find.text(l.edgeSelect_communityTitle), findsOneWidget);
+    expect(find.text(l.edgeSelect_reselect), findsOneWidget);
+    await tester.tap(find.text(l.edgeSelect_atlasTitle));
+    await tester.pumpAndSettle();
+    expect(service.current.atlasEnabled, isFalse);
+    expect(find.text(l.edgeSelect_atlasUrlTitle), findsNothing);
+    Navigator.of(tester.element(find.text(l.edgeSelect_communityTitle))).pop();
+    await tester.pumpAndSettle();
+    expect(find.text(l.edgeSelect_atlasPrivacy), findsNothing);
+    expect(find.text(l.edgeSelect_communitySource), findsOneWidget);
+  });
+
+  testWidgets('桌面优选配置使用就近导航，地址编辑支持校验、重试与离开保护', (tester) async {
+    final desktop = PlatformUtils.debugDesktopOverride;
+    PlatformUtils.debugDesktopOverride = true;
+    addTearDown(() => PlatformUtils.debugDesktopOverride = desktop);
+    const customUrl = 'https://private.example.org/v1/routes';
+    SharedPreferences.setMockInitialValues({
+      EdgeSelectConstants.enabledKey: true,
+    });
+    final prefs = await SharedPreferences.getInstance();
+    var reject = true;
+    final core = NetCoreService.forTesting(
+      controlExecutor: _FakeControlExecutor(),
+      supportsEdgeSelect: true,
+      setEdgeSelectHandler: (config) =>
+          reject && jsonDecode(config)['atlasRoutesUrl'] == customUrl ? -1 : 0,
+      edgeSelectStatusJsonHandler: () =>
+          jsonEncode({'enabled': true, 'phase': 'idle'}),
+    );
+    await core.start(const NetCoreConfig());
+    final service = EdgeSelectService.forTesting(coreService: core);
+    addTearDown(service.disposeForTesting);
+    await service.initialize(prefs);
+
+    final guards = SettingsDetailGuards();
+    final detail = GlobalKey<NavigatorState>();
+    await tester.pumpWidget(
+      _wrapApp(
+        prefs,
+        SettingsDetailScope(
+          guards: guards,
+          hasSidebarSearch: true,
+          child: Navigator(
+            key: detail,
+            onGenerateRoute: (_) => InteractionPageRoute<void>(
+              builder: (_) => Scaffold(
+                body: SettingsListScope(
+                  showDescriptions: false,
+                  child: EdgeSelectCard(
+                    service: service,
+                    proxyActiveOverride: false,
+                    serverIpActiveOverride: false,
+                  ),
+                ),
+              ),
+            ),
+          ),
+        ),
+      ),
+    );
+    await tester.pumpAndSettle();
+    final l = tester.element(find.byType(EdgeSelectCard)).l10n;
+    Future<void> tap(String label) async {
+      await tester.pump();
+      await tester.tap(find.text(label));
+      await tester.pumpAndSettle();
+    }
+
+    await tap(l.edgeSelect_configTitle);
+    expect(detail.currentState!.canPop(), isTrue);
+    expect(navigatorKey.currentState!.canPop(), isFalse);
+    expect(find.byType(AppSheetScaffold), findsNothing);
+    final field = find.byType(TextField);
+    String url() => tester.widget<TextField>(field).controller!.text;
+    expect(url(), EdgeSelectConstants.atlasRoutesUrl);
+    await tester.enterText(field, 'http://invalid.example.org');
+    await tap(l.common_save);
+    expect(find.text(l.edgeSelect_atlasUrlInvalid), findsOneWidget);
+
+    await tester.enterText(field, customUrl);
+    await tap(l.common_save);
+    expect(find.text(l.edgeSelect_atlasUrlCoreRejected), findsOneWidget);
+    expect(url(), customUrl);
+    expect(service.current.customAtlasUrl, isNull);
+    final switchPage = guards.canLeave();
+    await tester.pumpAndSettle();
+    expect(find.text(l.forumPrefs_leaveTitle), findsOneWidget);
+    await tester.tap(
+      find.descendant(
+        of: find.byType(AlertDialog),
+        matching: find.text(l.common_cancel),
+      ),
+    );
+    await tester.pumpAndSettle();
+    expect(await switchPage, isFalse);
+    expect(url(), customUrl);
+
+    reject = false;
+    await tap(l.common_save);
+    expect(service.current.customAtlasUrl, customUrl);
+    expect(await guards.canLeave(), isTrue);
+    await tap(l.common_restoreDefault);
+    expect(url(), EdgeSelectConstants.atlasRoutesUrl);
+    expect(service.current.customAtlasUrl, customUrl);
+    await tap(l.common_save);
+    expect(service.current.isUsingDefaultAtlasUrl, isTrue);
+
+    await tester.enterText(field, customUrl);
+    await tap(l.edgeSelect_atlasTitle);
+    expect(service.current.atlasEnabled, isTrue);
+    await tap(l.common_discard);
+    expect(service.current.atlasEnabled, isFalse);
+    expect(field, findsNothing);
+    await tap(l.edgeSelect_atlasTitle);
+    expect(url(), EdgeSelectConstants.atlasRoutesUrl);
+    await tester.enterText(field, customUrl);
+    await tester.pump();
+    await detail.currentState!.maybePop();
+    await tester.pumpAndSettle();
+    expect(find.text(l.forumPrefs_leaveTitle), findsOneWidget);
+    await tap(l.common_discard);
+    expect(detail.currentState!.canPop(), isFalse);
+    expect(service.current.customAtlasUrl, isNull);
     expect(
-      globalIndex.any((entry) => entry.model.id == 'edgeSelect'),
+      tester
+          .widget<SettingsActionTile>(find.byType(SettingsActionTile))
+          .focusNode!
+          .hasFocus,
       isTrue,
     );
   });
@@ -137,16 +345,18 @@ void main() {
     expect(find.text(context.l10n.edgeSelect_communityTitle), findsNothing);
     expect(find.text(context.l10n.edgeSelect_reselect), findsNothing);
 
-    final tile = tester.widget<M3eSwitchListTile>(
-      find.byType(M3eSwitchListTile),
+    expect(
+      tester.getSemantics(find.text(context.l10n.edgeSelect_title)),
+      isSemantics(
+        hasToggledState: true,
+        isToggled: false,
+        isEnabled: false,
+        hasTapAction: false,
+      ),
     );
-    expect(tile.onChanged, isNull);
-    expect(tile.value, isFalse);
   });
 
-  testWidgets('开启总开关后展示两个子开关、状态信息与重新优选按钮，冷却中给出提示', (
-    tester,
-  ) async {
+  testWidgets('开启总开关后展示两个子开关、状态信息与重新优选按钮，冷却中给出提示', (tester) async {
     SharedPreferences.setMockInitialValues({});
     final prefs = await SharedPreferences.getInstance();
     final raceIso = '2026-12-18T09:00:00Z';
@@ -201,7 +411,10 @@ void main() {
     // 打开总开关：先弹确认说明，确认后才开启
     await tester.tap(find.text(context.l10n.edgeSelect_title));
     await tester.pumpAndSettle();
-    expect(find.text(context.l10n.edgeSelect_enableConfirmTitle), findsOneWidget);
+    expect(
+      find.text(context.l10n.edgeSelect_enableConfirmTitle),
+      findsOneWidget,
+    );
     await tester.tap(find.text(context.l10n.edgeSelect_enableConfirmAction));
     await tester.pumpAndSettle();
 
@@ -238,28 +451,21 @@ void main() {
     await tester.tap(find.text(context.l10n.edgeSelect_reselect));
     await tester.pump();
     await tester.pump(const Duration(milliseconds: 200));
-    expect(
-      find.text(context.l10n.edgeSelect_reselectCooldown),
-      findsOneWidget,
-    );
+    expect(find.text(context.l10n.edgeSelect_reselectCooldown), findsOneWidget);
     // 等待 Toast 自动消失，避免测试结束残留 Timer
     await tester.pump(const Duration(seconds: 4));
     await tester.pumpAndSettle();
   });
 
-  testWidgets('开启前弹出服务与流量说明：取消保持关闭，确认才开启，已开启不补弹', (
-    tester,
-  ) async {
+  testWidgets('开启前弹出服务与流量说明：取消保持关闭，确认才开启，已开启不补弹', (tester) async {
     SharedPreferences.setMockInitialValues({});
     final prefs = await SharedPreferences.getInstance();
     final core = NetCoreService.forTesting(
       controlExecutor: _FakeControlExecutor(),
       supportsEdgeSelect: true,
       setEdgeSelectHandler: (_) => 0,
-      edgeSelectStatusJsonHandler: () => jsonEncode({
-        'enabled': true,
-        'phase': 'idle',
-      }),
+      edgeSelectStatusJsonHandler: () =>
+          jsonEncode({'enabled': true, 'phase': 'idle'}),
       edgeSelectReselectHandler: (_) => 0,
     );
     await core.start(const NetCoreConfig());
@@ -289,7 +495,10 @@ void main() {
     await tester.tap(find.text(context.l10n.edgeSelect_title));
     await tester.pumpAndSettle();
 
-    expect(find.text(context.l10n.edgeSelect_enableConfirmTitle), findsOneWidget);
+    expect(
+      find.text(context.l10n.edgeSelect_enableConfirmTitle),
+      findsOneWidget,
+    );
     expect(find.textContaining('atlas.1molchuan.top'), findsOneWidget);
     expect(find.textContaining('DNSPod'), findsOneWidget);
     expect(find.textContaining('阿里 DNS'), findsOneWidget);
@@ -342,9 +551,7 @@ void main() {
     expect(find.text(context.l10n.edgeSelect_atlasTitle), findsOneWidget);
   });
 
-  testWidgets('Atlas 地址支持默认展示、自定义编辑、非法输入就地提示与恢复默认', (
-    tester,
-  ) async {
+  testWidgets('Atlas 地址支持默认展示、自定义编辑、非法输入就地提示与恢复默认', (tester) async {
     SharedPreferences.setMockInitialValues({
       EdgeSelectConstants.enabledKey: true,
     });
@@ -360,10 +567,8 @@ void main() {
         );
         return 0;
       },
-      edgeSelectStatusJsonHandler: () => jsonEncode({
-        'enabled': true,
-        'phase': 'ready',
-      }),
+      edgeSelectStatusJsonHandler: () =>
+          jsonEncode({'enabled': true, 'phase': 'ready'}),
       edgeSelectReselectHandler: (_) => 0,
     );
     await core.start(const NetCoreConfig());
@@ -457,10 +662,8 @@ void main() {
       controlExecutor: _FakeControlExecutor(),
       supportsEdgeSelect: true,
       setEdgeSelectHandler: (_) => 0,
-      edgeSelectStatusJsonHandler: () => jsonEncode({
-        'enabled': true,
-        'phase': 'idle',
-      }),
+      edgeSelectStatusJsonHandler: () =>
+          jsonEncode({'enabled': true, 'phase': 'idle'}),
       edgeSelectReselectHandler: (_) => 0,
     );
     await core.start(const NetCoreConfig());
@@ -506,9 +709,7 @@ void main() {
     expect(find.text(context.l10n.edgeSelect_proxyBypassHint), findsNothing);
   });
 
-  testWidgets('自定义 Atlas 地址被核心拒绝时弹窗就地提示不关闭且保留旧地址，核心接受后正常保存', (
-    tester,
-  ) async {
+  testWidgets('自定义 Atlas 地址被核心拒绝时弹窗就地提示不关闭且保留旧地址，核心接受后正常保存', (tester) async {
     const initialUrl = 'https://old.atlas.test/v1/routes';
     const rejectedUrl = 'https://rejected.atlas.test/v1/routes';
     const acceptedUrl = 'https://new.atlas.test/v1/routes';
@@ -522,15 +723,12 @@ void main() {
       controlExecutor: _FakeControlExecutor(),
       supportsEdgeSelect: true,
       setEdgeSelectHandler: (configJson) {
-        final decoded = (jsonDecode(configJson) as Map)
-            .cast<String, dynamic>();
+        final decoded = (jsonDecode(configJson) as Map).cast<String, dynamic>();
         if (decoded['atlasRoutesUrl'] == rejectedUrl) return -1;
         return 0;
       },
-      edgeSelectStatusJsonHandler: () => jsonEncode({
-        'enabled': true,
-        'phase': 'ready',
-      }),
+      edgeSelectStatusJsonHandler: () =>
+          jsonEncode({'enabled': true, 'phase': 'ready'}),
       edgeSelectReselectHandler: (_) => 0,
     );
     await core.start(const NetCoreConfig());
@@ -683,15 +881,12 @@ void main() {
       controlExecutor: _FakeControlExecutor(),
       supportsEdgeSelect: true,
       setEdgeSelectHandler: (configJson) {
-        final decoded = (jsonDecode(configJson) as Map)
-            .cast<String, dynamic>();
+        final decoded = (jsonDecode(configJson) as Map).cast<String, dynamic>();
         if (rejectNext && decoded['enabled'] == true) return -1;
         return 0;
       },
-      edgeSelectStatusJsonHandler: () => jsonEncode({
-        'enabled': true,
-        'phase': 'idle',
-      }),
+      edgeSelectStatusJsonHandler: () =>
+          jsonEncode({'enabled': true, 'phase': 'idle'}),
       edgeSelectReselectHandler: (_) => 0,
     );
     await core.start(const NetCoreConfig());
@@ -760,9 +955,7 @@ void main() {
     await tester.pumpAndSettle();
   });
 
-  testWidgets('开启确认弹窗支持展开自定义来源：调整后首次下发即生效，取消则保持关闭且不保留临时改动', (
-    tester,
-  ) async {
+  testWidgets('开启确认弹窗支持展开自定义来源：调整后首次下发即生效，取消则保持关闭且不保留临时改动', (tester) async {
     SharedPreferences.setMockInitialValues({});
     final prefs = await SharedPreferences.getInstance();
     final enabledPushes = <Map<String, dynamic>>[];
@@ -771,17 +964,14 @@ void main() {
       controlExecutor: _FakeControlExecutor(),
       supportsEdgeSelect: true,
       setEdgeSelectHandler: (configJson) {
-        final decoded = (jsonDecode(configJson) as Map)
-            .cast<String, dynamic>();
+        final decoded = (jsonDecode(configJson) as Map).cast<String, dynamic>();
         if (decoded['enabled'] == true) {
           enabledPushes.add(decoded);
         }
         return 0;
       },
-      edgeSelectStatusJsonHandler: () => jsonEncode({
-        'enabled': true,
-        'phase': 'idle',
-      }),
+      edgeSelectStatusJsonHandler: () =>
+          jsonEncode({'enabled': true, 'phase': 'idle'}),
       edgeSelectReselectHandler: (_) => 0,
     );
     await core.start(const NetCoreConfig());
@@ -847,7 +1037,9 @@ void main() {
     // 改为合法自定义地址并关闭社区域名后再确认
     await tester.enterText(find.byType(TextField), customUrl);
     await tester.pumpAndSettle();
-    await tester.ensureVisible(find.text(context.l10n.edgeSelect_communityTitle));
+    await tester.ensureVisible(
+      find.text(context.l10n.edgeSelect_communityTitle),
+    );
     await tester.pumpAndSettle();
     await tester.tap(find.text(context.l10n.edgeSelect_communityTitle));
     await tester.pumpAndSettle();
@@ -902,10 +1094,8 @@ void main() {
         );
         return 0;
       },
-      edgeSelectStatusJsonHandler: () => jsonEncode({
-        'enabled': true,
-        'phase': 'ready',
-      }),
+      edgeSelectStatusJsonHandler: () =>
+          jsonEncode({'enabled': true, 'phase': 'ready'}),
       edgeSelectReselectHandler: (_) => 0,
     );
     await core.start(const NetCoreConfig());
@@ -935,17 +1125,15 @@ void main() {
     await tester.pumpAndSettle();
 
     final context = tester.element(find.byType(EdgeSelectCard));
-    final atlasTileFinder = find.ancestor(
-      of: find.text(context.l10n.edgeSelect_atlasTitle),
-      matching: find.byType(M3eSwitchListTile),
-    );
-    final communityTileFinder = find.ancestor(
-      of: find.text(context.l10n.edgeSelect_communityTitle),
-      matching: find.byType(M3eSwitchListTile),
-    );
+    void expectSource(String title, bool enabled) {
+      expect(
+        tester.getSemantics(find.text(title)),
+        isSemantics(hasToggledState: true, isToggled: enabled),
+      );
+    }
 
-    expect(tester.widget<M3eSwitchListTile>(atlasTileFinder).value, isTrue);
-    expect(tester.widget<M3eSwitchListTile>(communityTileFinder).value, isTrue);
+    expectSource(context.l10n.edgeSelect_atlasTitle, true);
+    expectSource(context.l10n.edgeSelect_communityTitle, true);
 
     // 模拟 400ms 写入延迟下间隔 120ms 依次点击关闭 Atlas 和社区域名
     await tester.tap(find.text(context.l10n.edgeSelect_atlasTitle));
@@ -957,11 +1145,8 @@ void main() {
     await tester.pump(const Duration(milliseconds: 450));
     await tester.pumpAndSettle();
 
-    expect(tester.widget<M3eSwitchListTile>(atlasTileFinder).value, isFalse);
-    expect(
-      tester.widget<M3eSwitchListTile>(communityTileFinder).value,
-      isFalse,
-    );
+    expectSource(context.l10n.edgeSelect_atlasTitle, false);
+    expectSource(context.l10n.edgeSelect_communityTitle, false);
     expect(find.text(context.l10n.edgeSelect_atlasUrlTitle), findsNothing);
     expect(service.current.atlasEnabled, isFalse);
     expect(service.current.communityEnabled, isFalse);

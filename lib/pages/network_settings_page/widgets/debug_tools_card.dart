@@ -1,10 +1,12 @@
 import 'package:common_ui/common_ui.dart';
 import 'package:material_ui/material_ui.dart';
-import 'package:app_icons/app_icons.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 
 import '../../../l10n/s.dart';
+import '../../../widgets/settings/settings_tiles.dart';
+
 import 'package:m3e_ui/m3e_ui.dart';
+
 import '../../app_logs_page.dart';
 
 /// 调试工具卡片
@@ -47,26 +49,20 @@ class _DebugToolsCardState extends State<DebugToolsCard> {
   Widget build(BuildContext context) {
     return SegmentedCardGroup(
       children: [
-        ListTile(
-          leading: AppIcon(AppIcons.article),
-          title: Text(context.l10n.appLogs_title),
-          trailing: AppIcon(AppIcons.chevronRight, size: 20),
+        SettingsActionTile(
+          title: context.l10n.appLogs_title,
           onTap: () => _openLogs(LogTypeFilter.all),
         ),
-        ListTile(
-          leading: AppIcon(AppIcons.storage),
-          title: Text(context.l10n.debugTools_networkLogs),
-          subtitle: Text(context.l10n.debugTools_networkLogsDesc),
-          trailing: AppIcon(AppIcons.chevronRight, size: 20),
+        SettingsActionTile(
+          title: context.l10n.debugTools_networkLogs,
+          description: context.l10n.debugTools_networkLogsDesc,
           onTap: () => _openLogs(LogTypeFilter.network),
         ),
         // CF 验证日志（开发者模式）
         if (_isDeveloperMode)
-          ListTile(
-            leading: AppIcon(AppIcons.shield),
-            title: Text(context.l10n.debugTools_cfLogs),
-            subtitle: Text(context.l10n.debugTools_cfLogsDesc),
-            trailing: AppIcon(AppIcons.chevronRight, size: 20),
+          SettingsActionTile(
+            title: context.l10n.debugTools_cfLogs,
+            description: context.l10n.debugTools_cfLogsDesc,
             onTap: () => _openLogs(LogTypeFilter.cfChallenge),
           ),
       ],

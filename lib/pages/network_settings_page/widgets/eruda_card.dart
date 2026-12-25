@@ -1,8 +1,12 @@
 import 'package:material_ui/material_ui.dart';
-import 'package:common_ui/common_ui.dart';
+
+import '../../../l10n/s.dart';
+import '../../../widgets/settings/settings_tiles.dart';
+
 import 'package:app_icons/app_icons.dart';
 
 import '../../../services/eruda_settings_service.dart';
+
 import 'package:m3e_ui/m3e_ui.dart';
 
 /// Eruda 设备内 DevTools 开关卡片（调试用）。
@@ -26,20 +30,9 @@ class ErudaCard extends StatelessWidget {
               ? theme.colorScheme.primaryContainer.withValues(alpha: 0.3)
               : null,
           children: [
-            M3eSwitchListTile(
-              title: const Text('Eruda 调试控制台'),
-              subtitle: Text(
-                enabled
-                    ? '已开启：页面右下角 ⚙ 可看 Console / Network / Elements'
-                    : '关闭（默认）。开启后可在页面内查看网络 / 控制台 / 元素',
-              ),
-              secondary: AppIcon(
-                AppIcons.debug,
-                fill: enabled ? 1 : 0,
-                color: enabled
-                    ? context.emphasis.selected
-                    : theme.colorScheme.onSurfaceVariant,
-              ),
+            SettingsSwitchTile(
+              title: context.l10n.networkSettings_eruda,
+              description: context.l10n.networkSettings_erudaDesc,
               value: enabled,
               onChanged: (value) => service.setEnabled(value),
             ),
@@ -59,7 +52,7 @@ class ErudaCard extends StatelessWidget {
                     const SizedBox(width: 8),
                     Expanded(
                       child: Text(
-                        '切换后需重新打开相关页面 / 重启应用才生效',
+                        context.l10n.networkSettings_erudaReload,
                         style: theme.textTheme.bodySmall?.copyWith(
                           color: theme.colorScheme.onSurfaceVariant,
                           fontSize: 11,

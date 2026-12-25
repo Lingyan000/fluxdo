@@ -7,6 +7,7 @@ import 'package:flutter/services.dart';
 import 'package:material_ui/material_ui.dart';
 
 import '../../constants.dart';
+import '../../widgets/settings/settings_presentation.dart';
 import '../../l10n/s.dart';
 import '../../services/network/adapters/platform_adapter.dart';
 import '../../services/network/cf_channel_trace_probe.dart';
@@ -223,8 +224,9 @@ class _NetworkDiagnosticsPageState extends State<NetworkDiagnosticsPage> {
     final probe = CfChannelTraceProbe.instance;
 
     return Scaffold(
-      appBar: AppBar(
-        title: Text(l10n.networkHub_toolsTitle),
+      appBar: SettingsPresentation.appBar(
+        context,
+        title: l10n.networkHub_toolsTitle,
         actions: [
           IconButton(
             tooltip: l10n.networkTools_copySanitized,
